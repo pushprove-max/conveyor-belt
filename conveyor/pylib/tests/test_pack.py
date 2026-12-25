@@ -173,14 +173,14 @@ class PackCheckTests(unittest.TestCase):
             sp = os.path.join(d, "schema.json")
             pp = os.path.join(d, "pack.json")
             with open(sp, "w", encoding="utf-8") as f:
-                json.dump({"type": "object", "if": {}}, f)
+                json.dump({"type": "object", "if": {"else": {}}, "then": {}}, f)
             with open(pp, "w", encoding="utf-8") as f:
                 json.dump({}, f)
             err_buf = io.StringIO()
             with contextlib.redirect_stderr(err_buf):
                 rc = pack.check_pack(pp, schema_path=sp)
             self.assertEqual(rc, 1)
-            self.assertIn("the schema uses if, which pack.sh does not check", err_buf.getvalue())
+            self.assertIn("the schema uses else, which pack.sh does not check", err_buf.getvalue())
 
     def test_check_links_valid_invalid_and_corrupt(self):
         # Bug it catches: test-links.json keys with ** inside a path part or invalid JSON passing pack.sh check.

@@ -55,7 +55,8 @@ names() {
   packget remote REMOTE defaultBranch BRANCH owner.name OWNER owners PACKOWNERS labels.built BUILT labels.followup FOLLOWUP labels.type TYPE \
       labels.areaPrefix AREA labels.priorities PRIOS labels.nonProductAreas NONPRODUCT labels.areaPaths AREAPATHS productPaths p review.proof r review.trustPaths TRUSTPATHS tests.patterns t \
     && mapfile -d '' -t x < <(jq -nj --argjson t "$t" "$GLOBRX"'input as $p | input as $pk | $p
-      | (map(rx) | "^(" + join("|") + ")"), join(", "), ($t | globsrx), ($t | join(", ")), ($pk.tests.patterns | if type == "array" then "1" else "" end)
+      | (if length == 0 then "", "all files except tests and documents" else (map(rx) | "^(" + join("|") + ")"), join(", ") end),
+        ($t | globsrx), ($t | join(", ")), ($pk.tests.patterns | if type == "array" then "1" else "" end)
       | . + "\u0000"' <<<"$p"$'\n'"$PACK_T") \
     && [ "${#x[@]}" = 5 ] || return 1
   # The test files' expression (TESTRX) and globs (TESTGLOBS), which testpaths() (lib/issues.sh) and bugproof.sh bugproof() read,

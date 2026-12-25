@@ -645,6 +645,16 @@ SCHEMA = {"type": "object", "required": ["a"], "additionalProperties": False, "p
 
 
 class Pack(unittest.TestCase):
+    def test_empty_product_paths_require_no_tests(self):
+        with open(os.path.join(CONVEYOR, "schema", "pack.schema.json"), encoding="utf-8") as f:
+            schema = json.load(f)
+        with open(os.path.join(CONVEYOR, "lib", "test-pack.json"), encoding="utf-8") as f:
+            pack = json.load(f)
+        pack["productPaths"] = []
+        self.assertIn(".productPaths: fewer than 1 items", facts.packcheck(pack, schema))
+        pack["test"]["command"] = ""
+        self.assertEqual(facts.packcheck(pack, schema), [])
+
     def test_packcheck(self):
         # Each mismatch of the pack against the schema, as jq/packcheck.jq words it: a pack read with one is
         # refused, so a wrong word or a missed check changes what a project may run.
@@ -658,7 +668,8 @@ class Pack(unittest.TestCase):
             ".pick.builder.opus: min high comes after max low (the efforts in order: low, medium, high)"])
         self.assertEqual(facts.packcheck({"s": "xy"}, SCHEMA), [".a: missing (required)"])
         self.assertEqual(facts.packcheck([], SCHEMA), [": array, not object"])
-        self.assertEqual(facts.packcheck({}, {"type": "object", "if": {}}), [": the schema uses if, which pack.sh does not check"])
+        self.assertEqual(facts.packcheck({}, {"type": "object", "if": {}, "then": {"else": {}}}),
+                         [": the schema uses else, which pack.sh does not check"])
         self.assertRaises(facts.PackError, facts.packcheck, {"s": "x"}, {"properties": {"s": {"pattern": "("}}})
 
     def test_packcheck_gone(self):

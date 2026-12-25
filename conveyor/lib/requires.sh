@@ -106,15 +106,11 @@ req_need_gh() {
   fi
   case $tt in
     ''|github) return 0 ;;
-    local) return 1 ;;
-    gitlab|azure-devops|linear) ;;
+    local|gitlab|azure-devops|linear) ;;
     *) return 0 ;;
   esac
   [ "$fg" != none ] || return 1
-  if [ "$tt" = gitlab ] || [ "$tt" = azure-devops ]; then
-    return 1
-  fi
-  # Linear pairs with the git remote unless tracker.forge is "none": reuse parse_remote() to test for GitHub.
+  # A non-GitHub tracker can still use GitHub for code.
   if [ "$has_pk" = 1 ]; then
     rem=$(jq -r '.remote? // "origin"' "$p" 2>/dev/null) || rem=origin
   else
@@ -124,7 +120,11 @@ req_need_gh() {
   [ -n "$main" ] || main=${p%/.conveyor/project.json}
   [ -n "$main" ] && [ -d "$main" ] || return 0
   type -P git >/dev/null && type -P python3 >/dev/null || return 0
-  url=$(git -C "$main" remote get-url -- "$rem" 2>/dev/null) || return 0
+  url=$(git -C "$main" remote get-url -- "$rem" 2>/dev/null) || {
+    url=$(git -C "$main" remote 2>/dev/null) || return 0
+    [ -n "$url" ]
+    return
+  }
   [ -n "$url" ] || return 0
   root=$(cd "$REQ_HERE/.." 2>/dev/null && pwd -P) || return 0
   prov=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from pylib.forge.slug import parse_remote; s = parse_remote(sys.argv[2]); print(s.provider if s is not None else "none")' "$root" "$url" 2>/dev/null) || return 0

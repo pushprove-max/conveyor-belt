@@ -5,6 +5,8 @@
   "description": "What Conveyor knows of one project. conveyor/jq/packcheck.jq (run through conveyor/pylib/pack.py and conveyor/lib/pack.sh) checks a pack against this file with jq, so it may use only the keywords conveyor/jq/packcheck.jq lists; a field with a default may be left out.",
   "type": "object",
   "required": ["owner", "labels", "productPaths", "test", "linkFromMain", "push", "remote", "defaultBranch", "models"],
+  "if": { "properties": { "test": { "properties": { "command": { "minLength": 1 } } } } },
+  "then": { "properties": { "productPaths": { "minItems": 1 } } },
   "additionalProperties": false,
   "properties": {
     "guards": {
@@ -69,7 +71,7 @@
         "autoCommit": { "description": "Whether a local tracker using repository storage commits issue edits automatically.", "type": "boolean" },
         "visibility": { "description": "Repository visibility hint for the tracker or forge (public or private).", "type": "string", "enum": ["public", "private"] },
         "closeOnPush": { "description": "Whether pushing landed commits closes matching issues in the tracker.", "type": "boolean" },
-        "forge": { "description": "Git forge used for pull or merge requests, commit statuses, and releases: same host as the tracker (same), auto-detect from the remote (auto), or none (none).", "type": "string", "enum": ["same", "auto", "none"] },
+        "forge": { "description": "Use the Git remote for pull or merge requests, commit statuses, and releases (same or auto), or disable the forge (none).", "type": "string", "enum": ["same", "auto", "none"] },
         "authRef": { "description": "Reference key in the machine-local tracker auth store; never put tokens, API keys, PATs, or passwords in .conveyor/project.json.", "type": "string", "minLength": 1 }
       }
     },
@@ -93,9 +95,8 @@
       }
     },
     "productPaths": {
-      "description": "Path prefixes of product code: a change under one needs the owner's yes when it is visible.",
+      "description": "Path prefixes of product code. With no tests yet an empty list counts all tracked files except tests and documents.",
       "type": "array",
-      "minItems": 1,
       "items": { "type": "string", "minLength": 1 }
     },
     "pipelineFiles": {
@@ -122,7 +123,7 @@
       "required": ["command"],
       "additionalProperties": false,
       "properties": {
-        "command": { "description": "The project's test suite command. A card never runs it: a card runs each of its test files alone with test.fileCommand.", "type": "string", "minLength": 1 },
+        "command": { "description": "The project's test suite command. An empty string means no tests yet. A card runs each of its test files alone with test.fileCommand.", "type": "string" },
         "control": { "description": "Test files, as paths from the repository root, that tell a broken machine from a broken main (conveyor/README.md, The test step's verdicts). When a card's failing cases fail on main too, the ones of these that passed before with main's content run beside them on the same slot. When no test passed before with main's content, as with a test command that records no passes, all of these run. When every control that runs fails, a failing case is the machine's unless main changed its test file, or a file the test map links to it, after the last landing whose tests ran that case: no fix card opens for it, and the loop picks no card until the failing files pass again. A case that such a change explains is main's and gets a fix card. Empty, or none of these runs: a failure on main is main's unless its test file passed before with the same inputs.", "type": "array", "default": [], "items": { "type": "string", "minLength": 1 } },
         "list": { "description": "How test.command takes a list of test files, outside a card (a card uses test.fileCommand): args (each path added at the end), placeholder (the paths in place of {files} in test.command), env (CONVEYOR_TEST_FILES, one path a line), runner (go test: the package of each *_test.go file in place of ./...; cargo test: --test <name> for each tests/<name>.rs) or none (it takes no list: the whole suite runs). A change that touches shared setup or config, or a file with no test found for it, runs the whole suite (no path given). Not set: the command is given no list.", "type": "string", "enum": ["args", "placeholder", "env", "runner", "none"] },
         "fileCommand": { "description": "Runs one test file, its path from the repository root as its first argument and in CONVEYOR_TEST_FILE. A card runs each of its test files with it, one process a file (its test step and a fix round's run again when test.poolCommand is not set, the bug-card check and the run on main). Not set: Conveyor runs each file with the runner of its language, from its package (node --test, vitest, jest or bun under a package.json, pytest, go test, cargo test for tests/<name>.rs, rspec, gradle or mvn for a src/<set>/java, kotlin or groovy class, dotnet test for a .cs class, swift test for a Tests/<target> class, phpunit, mix test, ctest in a CMake build/ folder, flutter or dart test); a card with a test file it has no runner for stops at its test step, and a bug card with a fix (any change but test files alone, test files with pages (.md, .txt, .rst) that no test reads, or comments in .js, .mjs, .cjs, .ts, .mts and .cts files with or without test files; a comment change in a .sh or .py file is a fix) at Build, where its bug-card check cannot run.", "type": "string", "minLength": 1 },

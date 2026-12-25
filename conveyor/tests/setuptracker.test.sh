@@ -438,21 +438,25 @@ t_setuptrackerreqandctrl() {
   # No pack: gh stays required.
   out=$(env -u PACK CONVEYOR_MAIN="$repo" bash -c '. "$1" && req_names' _ "$r") || fail "req_names failed (no pack)"
   grep -qwF gh <<<"$out" || fail "req_names dropped gh when no pack exists: $out"
-  # Local, GitLab, AzDO, Linear(forge=none): gh omitted.
+  # Disabled pairing omits gh even on a GitHub remote.
   local cfg
   for cfg in \
     '{"tracker":{"type":"local","storage":"state","forge":"none"}}' \
-    '{"tracker":{"type":"gitlab","host":"gitlab.example.com","repo":"acme/app"}}' \
-    '{"tracker":{"type":"azure-devops","org":"acme","project":"p"}}' \
     '{"tracker":{"type":"linear","team":"ENG","forge":"none"}}'; do
     printf '%s\n' "$cfg" > "$repo/.conveyor/project.json"
     out=$(env -u PACK CONVEYOR_MAIN="$repo" bash -c '. "$1" && req_names' _ "$r") || fail "req_names failed for $cfg"
     ! grep -qwF gh <<<"$out" || fail "req_names required gh for $cfg: $out"
   done
-  # Linear with GitHub remote (no forge=none): gh required.
-  printf '{"tracker":{"type":"linear","team":"ENG"}}\n' > "$repo/.conveyor/project.json"
-  out=$(env -u PACK CONVEYOR_MAIN="$repo" bash -c '. "$1" && req_names' _ "$r") || fail "req_names failed for linear+github"
-  grep -qwF gh <<<"$out" || fail "req_names dropped gh for linear paired with GitHub remote: $out"
+  # Setup used to skip gh and its login when only the code was on GitHub.
+  for cfg in \
+    '{"tracker":{"type":"gitlab","host":"gitlab.example.com","repo":"acme/app"}}' \
+    '{"tracker":{"type":"azure-devops","org":"acme","project":"p"}}' \
+    '{"tracker":{"type":"local","forge":"auto"}}' \
+    '{"tracker":{"type":"linear","team":"ENG"}}'; do
+    printf '%s\n' "$cfg" > "$repo/.conveyor/project.json"
+    out=$(env -u PACK CONVEYOR_MAIN="$repo" bash -c '. "$1" && req_names && req_need_gh_login' _ "$r") || fail "setup skipped gh login for $cfg"
+    grep -qwF gh <<<"$out" || fail "req_names dropped gh for $cfg paired with GitHub remote: $out"
+  done
   # Linear with GitLab remote: gh omitted.
   git -C "$repo" remote set-url origin https://gitlab.example.com/acme/app.git
   out=$(env -u PACK CONVEYOR_MAIN="$repo" bash -c '. "$1" && req_names' _ "$r") || fail "req_names failed for linear+gitlab"

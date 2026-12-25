@@ -46,9 +46,10 @@ splitof5() { # [<card>]
 # The landing gates, cardready(), as card() calls them after a GO review of card c7 that shows no visible change, for
 # the issue json in $STUB/<file> (issue #7 of $STUB/issues.json by default; number 0 makes it a card with no issue).
 # block() prints `blocked: <reason>`, a card that passes every gate prints `ready`, in $T/$CASE/run.out.
-readygate() { # [<file>]
+readygate() { # [<file>] [picked]
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'c=c7 wt=$FXWT vis=no from="" heldto="" fromk=$STUB
+    if [ "'"${2:-}"'" = picked ]; then CARDQUEUE=$(jq -c "map(select(.state != \"CLOSED\"))" "$STUB/issues.json") || exit 1; fi
     if [ -n "'"${1:-}"'" ]; then issue=$(jq -c . "$STUB/'"${1:-}"'"); else issue=$(jq -c ".[0]" "$STUB/issues.json"); fi; n=$(jq -r .number <<<"$issue")
     vrule=on; yesrule || vrule=off; nyes=$(jq -r "$SEE"" approvals" <<<"$issue")
     seen=none ybase="" inh="" yesfrom="" tsess="" msg=m pro="[]" last="" waitsec=0 mainsec=0 br="" sprompt=""
@@ -175,6 +176,30 @@ t_lintcalledfollowup() {
   readygate fu.json
   [ "$(readied)" = ready ] && grep -qxF "$CALLED" "$T/$CASE/run.out" \
     || fail "a follow-up card with no issue whose parent names the policy file stopped for the yes: $(cat "$T/$CASE/run.out")"
+}
+
+# A picked follow-up lost the lint file its parent named when the parent closed and left the open queue.
+t_lintcalledclosed() {
+  local body='Add a check to .conveyor/lint-traps.sh'
+  calledsetup 'Follow-up to #5 (Conveyor card c0-5).' 'echo t1 >> .conveyor/lint-traps.sh' \
+    "$(issue 5 2026-01-01 | jq -c --arg b "$body" '.body = $b')"
+  landed 5 '[7]' >> "$ST/cards.jsonl" || fail "record follow-up #7"
+  readygate '' picked
+  [ "$(readied)" = ready ] && [ ! -e "$STUB/viewed" ] && [ ! -e "$STUB/issue-asked" ] ||
+    fail "queued #5 blocked #7 or asked GitHub: $(cat "$T/$CASE/run.out")"
+  jq '.[1].state = "CLOSED"' "$STUB/issues.json" > "$STUB/new" && mv "$STUB/new" "$STUB/issues.json" || fail "close #5"
+  readygate '' picked
+  [ "$(readied)" = ready ] || fail "owner-opened closed #5 blocked #7: $(cat "$T/$CASE/run.out")"
+  jq '.[1].authorAssociation = "NONE" | .[1].author = "outside"' "$STUB/issues.json" > "$STUB/new" &&
+    mv "$STUB/new" "$STUB/issues.json" || fail "set outside author of #5"
+  readygate '' picked
+  [ "$(readied)" = "$STOPPED .conveyor/lint-traps.sh" ] || fail "unapproved #5 let #7 through: $(cat "$T/$CASE/run.out")"
+  mkdir -p "$ST/released-bodies" && printf '%s' "$body" > "$ST/released-bodies/5.md" && printf 'title 5' > "$ST/released-bodies/5.title" &&
+    jq --arg s "$(printf '%s' "$body" | p_sha256)" '.released["5"] = {at: "2026-11-01T00:00:00Z", sum: $s}' "$ST/control.json" > "$STUB/new" &&
+    mv "$STUB/new" "$ST/control.json" || fail "release #5"
+  readygate '' picked
+  [ "$(readied)" = ready ] && grep -qxF "$CALLED" "$T/$CASE/run.out" ||
+    fail "closed released #5 lost its lint file for #7: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches (review E4): a split part of #5 with no issue files its follow-up #7 on a filed line under issue 0,

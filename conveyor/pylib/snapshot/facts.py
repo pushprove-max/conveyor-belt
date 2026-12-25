@@ -312,6 +312,9 @@ def _is(v, t):
 
 
 def _unknown(s, p, out):
+    for key in ("if", "then"):
+        if key in s:
+            _unknown(s[key], p, out)
     k = sorted(set(s) - KNOWN)
     if k:
         out.append(f"{p}: the schema uses {', '.join(k)}, which pack.sh does not check")
@@ -371,9 +374,18 @@ def _bounds(v, s, p, out):
         out.append(f"{p}: {enc(v)} is above {enc(s['maximum'])}")
 
 
+def _conditional(v, s, p, out):
+    if "if" in s and "then" in s:
+        errors = []
+        _errs(v, s["if"], p, errors)
+        if not errors:
+            _errs(v, s["then"], p, out)
+
+
 def _errs(v, s, p, out):
     if not _typed(v, s, p, out):
         return
+    _conditional(v, s, p, out)
     if s.get("enum") is not None and v not in s["enum"]:
         out.append(f"{p}: {enc(v)} is not one of {enc(s['enum'])}")
     _bounds(v, s, p, out)

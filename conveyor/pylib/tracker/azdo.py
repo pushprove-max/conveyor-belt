@@ -804,7 +804,7 @@ class AzdoTracker(TrackerBase):
             "url": created.get("url") if isinstance(created, Mapping) else None,
         }
 
-    def close_issue(self, number: int | str, *, reason: str | None = None) -> dict[str, Any]:
+    def close_issue(self, number: int | str, *, reason: str | None = None, comment: str | None = None) -> dict[str, Any]:
         """Transition a work item to the configured `closed` or `notPlanned` state."""
         num = parse_number(number, "work item id")
         target = self.state_map.closed_state
@@ -815,7 +815,10 @@ class AzdoTracker(TrackerBase):
             if low == "not planned":
                 target = self.state_map.not_planned_state
         url = f"{self._project_base_url()}/_apis/wit/workitems/{num}?api-version={API_VERSION}"
-        self._request_json("PATCH", url, body=[{"op": "add", "path": "/fields/System.State", "value": target}], content_type="application/json-patch+json")
+        patch = [{"op": "add", "path": "/fields/System.State", "value": target}]
+        if comment:
+            patch.append({"op": "add", "path": "/fields/System.History", "value": comment})
+        self._request_json("PATCH", url, body=patch, content_type="application/json-patch+json")
         return {"key": f"#{num}", "number": num, "state": "CLOSED", "rawState": target, "stateReason": reason}
 
     def reopen_issue(self, number: int | str) -> dict[str, Any]:

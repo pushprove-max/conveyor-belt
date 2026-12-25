@@ -479,6 +479,19 @@ class GitHubAuthRefTests(unittest.TestCase):
 
         return fake_run
 
+    def test_no_remote_disables_forge_but_issue_list_targets_configured_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = self._init_project(tmp, {"type": "github", "repo": "issues/board"})
+            subprocess.run(["git", "-C", repo, "remote", "remove", "origin"], check=True)
+            self.assertIsNone(get_forge(repo_root=repo, env={}))
+            recorded = []
+            with mock.patch("pylib.forge.github.subprocess.run", side_effect=self._fake_gh_recorder(recorded)):
+                tracker = get_tracker(repo_root=repo, env={})
+                assert isinstance(tracker, GitHubTracker)
+                tracker.list_issues(state="open", include_metadata=False)
+            cmd, _env = recorded[0]
+            self.assertEqual(cmd[cmd.index("--repo") + 1], "issues/board")
+
     def test_saved_token_auth_ref_used_by_tracker_forge_and_cli_test(self):
         # Bug caught: get_tracker/get_forge dropped tracker.authRef so GitHub calls used the machine gh login.
         saved_tok = "ghp_saved_profile_secret_1111"

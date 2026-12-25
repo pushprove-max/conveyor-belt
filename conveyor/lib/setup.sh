@@ -2,9 +2,8 @@
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run(), _tracker_type()
 # /conveyor-belt:setup (plan sections 7 and 9), run by the plugin copy in the project's checkout (MAIN), safe to run
 # again: it changes only what is not there yet.
-# The pack, when there is none: the owner, the product paths and the test command have no safe default and are passed
-# in (none passed: it says which it needs and writes nothing); test.full, the full test suite the Board's Push landed
-# runs, is the test command too (given no list, it runs whole), so a new install can push what it lands;
+# A new pack needs the owner and either --no-tests or the product paths and test command.
+# When given, the command also sets test.full, the full test suite the Board's Push landed runs.
 # test.slowIssues is false (it files nothing: the test
 # rules, test.rules, replace it, and with no test.rules their switch is off and no rule is on); every project can use
 # every installed CLI and model from the catalogue (modelcatalog()); every other field is PACK0's, the default branch
@@ -104,7 +103,7 @@ mpsinstalled() { jq -e --arg p "$MPS" '.plugins[$p] | type == "array" and length
 # linkFromMain; --worktree-setup <command> writes worktree.setup, the install run in each card worktree, which a
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
-SETUP_USAGE='setup [--questions --json] [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--questions --json] [--board-only] [--no-tests] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
 BOARDONLY_HOLD='Board-only setup: seats are not configured yet; configure seats and run conveyor.sh control resume'
 BOARDONLY_HOLD_PREFIX='Board-only setup:'
 # Prints the signin reason and exits 0 when $CONTROL holds a valid explicit Board-only hold.
@@ -216,8 +215,8 @@ setup_save_pack_state() (
 )
 
 setup() { # as SETUP_USAGE
-  local setup_job=${CONVEYOR_SETUP_JOB:-}
-  unset CONVEYOR_SETUP_JOB
+  local setup_job=${CONVEYOR_SETUP_JOB:-} resume=${CONVEYOR_SETUP_RESUME:-} no_tests='' test_given=''
+  unset CONVEYOR_SETUP_JOB CONVEYOR_SETUP_RESUME
   local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_route_mode=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=() _sq_extra_ans=() _sq_route_need=() _sq_route_choices=(); local clis=() _sq_rc=''
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
@@ -239,9 +238,10 @@ setup() { # as SETUP_USAGE
     [ "$1" != --questions ] || { qmode=1; shift; continue; }
     [ "$1" != --json ] || { qjson=1; shift; continue; }
     [ "$1" != --board-only ] || { bo=1; shift; continue; }
+    [ "$1" != --no-tests ] || { no_tests=1; shift; continue; }
     [ "$1" != --foreman ] || { fm=1; shift; continue; }
     [ "$1" != --pin ] || { pin=1; shift; continue; }
-    case $1 in --owner) owner=${2-} ;; --product) prods+=("${2-}") ;; --test) test=${2-} ;;
+    case $1 in --owner) owner=${2-} ;; --product) prods+=("${2-}") ;; --test) test=${2-}; test_given=1 ;;
       --tracker-file) tf=${2-}; [ -n "$tf" ] || { set -- x; break; } ;;
       --survey) sv=${2-}; [[ $sv == yes || $sv == no ]] || { set -- x; break; } ;;
       --spine) sp=${2-}; [[ $sp =~ ^(yes|no|later)$ ]] || { set -- x; break; } ;;
@@ -288,6 +288,14 @@ setup() { # as SETUP_USAGE
         fi ;; esac
     [ $# -ge 2 ] || { set -- x; break; }; shift 2
   done
+  if [ -n "$no_tests" ]; then
+    if [ -n "$test_given" ] || [ ${#prods[@]} -gt 0 ]; then
+      echo "conveyor: use --no-tests without --test or --product" >&2; return 2
+    fi
+    if [ -e "$PACK" ] && { [ -z "$setup_job" ] || [ -z "$resume" ]; }; then
+      echo "conveyor: $PACK already exists. Run setup without --no-tests" >&2; return 2
+    fi
+  fi
   # --lint-files names the files of --lint's command only: given alone, it is a wrong call.
   [ -n "$lc" ] || [ ${#lfs[@]} = 0 ] || set -- x
   # --size-files and --size-skip belong to --size <lines>: given with no limit, or with no, they are a wrong call.
@@ -358,7 +366,8 @@ setup() { # as SETUP_USAGE
       else tr='{"type":"local","storage":"state","forge":"none"}'; fi
     fi
     mkdir -p "$(dirname "$PACK")" && jq -n --argjson research "$x" --arg o "$owner" --arg t "$test" --arg b "$b" --argjson tr "$tr" "$PACK0"' + {owner: {name: $o}, productPaths: $ARGS.positional,
-        test: {command: $t, full: $t, slowIssues: false}, defaultBranch: $b} + (if $tr == {} then {} else {tracker: $tr} end)' --args "${prods[@]}" > "$PACK.new" \
+        test: {command: $t, slowIssues: false}, defaultBranch: $b} + (if $tr == {} then {} else {tracker: $tr} end)
+        | if $t == "" then . else .test.full = $t end' --args "${prods[@]}" > "$PACK.new" \
       && "$HERE/lib/pack.sh" check "$PACK.new" && mv "$PACK.new" "$PACK" || { rm -f "$PACK.new"; return 1; }
     [ -z "$setup_job" ] || setup_save_pack_state "$setup_job" || return 1
     echo "conveyor: wrote the pack $PACK"
@@ -1464,11 +1473,15 @@ listguess() { # <test command>
   g=$(testrunner "$1" "$MAIN") || return 0
   [[ $g == named* ]] || printf '%s\n' "$g"
 }
-# What doctor says of the pack's tests.patterns: a `missing:` line when they match no tracked file, or miss a file the
+# With no command doctor prints a note. Otherwise a `missing:` line when patterns match no tracked file, or miss a file the
 # test command runs, by its words or its runner's config (cmdtests()); else an `ok:` line with the count. Fails with a `missing:` line.
 testcheck() {
   local p c n m=()
   packget tests.patterns p test.command c || return 1
+  if [ -z "$c" ]; then
+    echo "note: no tests yet; the first card that adds code adds them"
+    return 0
+  fi
   n=$(testcount "$p") || return 1
   mapfile -t m < <(cmdtests "$c" | testpaths -v)
   if [ "$n" = 0 ]; then

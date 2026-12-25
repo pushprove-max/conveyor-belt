@@ -441,6 +441,10 @@ class GitLabForgeDriverTests(unittest.TestCase):
         ):
             self._forge().commit_status_get("abc123")
 
+    def _init_checkout(self, path):
+        subprocess.run(["git", "init", "-q", path], check=True)
+        subprocess.run(["git", "-C", path, "remote", "add", "origin", f"https://{self.host}/{self.repo}.git"], check=True)
+
     def test_factory_registration_and_lazy_export(self):
         # Bug caught: GitLab missing from resolve_tracker_config/get_forge/get_tracker, or unimplemented type passing.
         self.assertIs(forge_pkg.GitLabForge, forge_gitlab.GitLabForge)
@@ -452,6 +456,9 @@ class GitLabForgeDriverTests(unittest.TestCase):
         self.assertEqual(cfg["host"], "gitlab.corp.example.com")
         self.assertEqual(cfg["repo"], "Platform/Core/infra-api")
 
+        checkout = tempfile.TemporaryDirectory()
+        self.addCleanup(checkout.cleanup)
+        self._init_checkout(checkout.name)
         forge = get_forge(
             {
                 "type": "gitlab",
@@ -459,7 +466,7 @@ class GitLabForgeDriverTests(unittest.TestCase):
                 "repo": "platform/core/infra-api",
                 "authRef": "gl-main",
             },
-            repo_root="/tmp/none",
+            repo_root=checkout.name,
             env={},
         )
         self.assertIsInstance(forge, forge_gitlab.GitLabForge)
@@ -509,7 +516,7 @@ class GitLabForgeDriverTests(unittest.TestCase):
                     },
                     f,
                 )
-            subprocess.run(["git", "init", "-q", repo_dir], check=True)
+            self._init_checkout(repo_dir)
             rec = OpenerRecorder(lambda *_a: FakeResponse({"visibility": "internal"}))
             out, err = io.StringIO(), io.StringIO()
             orig_cwd = os.getcwd()

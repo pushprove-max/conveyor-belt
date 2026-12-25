@@ -275,16 +275,20 @@ conflictfiles() { # <why>
   sed -nE -e 's/^error: patch failed: (.+):[0-9]+$/\1/p' -e 's/^error: (.+): patch does not apply$/\1/p' -e 's/^U (.+)$/\1/p' \
     -e "s/^Applied patch to '(.+)' with conflicts\\.\$/\\1/p" -e 's/^CONFLICT \([^)]*\): Merge conflict in (.+)$/\1/p' <<<"${1#rebase onto main conflicts: }" | awk '!s[$0]++'
 }
-# Format a provider-specific closing commit trailer: `Closes #N`, `Fixes #N`, or `Closes ENG-N`.
+# Commits and landing requests must not close an unrelated issue on the code host.
 closetrailer() { # <issue_num> [<issue_key>] [<keyword>]
-  local num=${1:-} key=${2:-} kw=${3:-Closes}
+  local num=${1:-} key=${2:-} kw=${3:-Closes} same
   case $kw in
     Closes | Fixes) ;;
     *) echo "conveyor: closetrailer: unsupported keyword $kw" >&2; return 1 ;;
   esac
-  if [ -n "$key" ]; then
+  if [[ $key =~ ^${TRACKER_KEY_RE}$ ]]; then
     printf '%s %s\n' "$kw" "$key"
-  elif [[ $num =~ ^[1-9][0-9]*$ ]]; then
+  elif [[ $num =~ ^[1-9][0-9]*$ && ( -z $key || $key == "#$num" ) ]]; then
+    if _push_use_forge; then
+      same=$(tracker_call shares_issue_repo) || return 1
+      [ "$same" = true ] || kw=Issue
+    fi
     printf '%s #%s\n' "$kw" "$num"
   else
     echo "conveyor: closetrailer: invalid issue reference ($num / $key)" >&2; return 1
@@ -300,7 +304,7 @@ conflictof() { # <worktree> <base commit, or ""> <why>
   local f=() by=''
   mapfile -t f < <(conflictfiles "$3")
   [ ${#f[@]} -gt 0 ] || { echo '{}'; return 0; }
-  [ -z "$2" ] || by=$(git -C "$1" log -1 --format=%B "$2..refs/heads/$BRANCH" -- "${f[@]}" 2>/dev/null | sed -nE -e 's/^(Closes|Fixes) (#[0-9]+|'"$TRACKER_KEY_RE"')$/\2/p' -e 's/^Conveyor card ([^ ,]+)(, branch [^ ]+)?$/card \1/p'); by=${by%%$'\n'*}
+  [ -z "$2" ] || by=$(git -C "$1" log -1 --format=%B "$2..refs/heads/$BRANCH" -- "${f[@]}" 2>/dev/null | sed -nE -e 's/^(Closes|Fixes|Issue) (#[0-9]+|'"$TRACKER_KEY_RE"')$/\2/p' -e 's/^Conveyor card ([^ ,]+)(, branch [^ ]+)?$/card \1/p'); by=${by%%$'\n'*}
   jq -cn --arg by "$by" '$ARGS.positional as $f | ($f | length) as $n | {reason: ("Conflict in "
     + (if $n == 1 then $f[0] elif $n <= 3 then ($f[:-1] | join(", ")) + " and " + $f[-1] else ($f[:3] | join(", ")) + " and \($n - 3) more" end)
     + (if $by == "" then "" else " with \($by)" end))}' --args "${f[@]}"

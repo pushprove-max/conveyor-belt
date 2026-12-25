@@ -13,7 +13,7 @@ from typing import Any
 
 from .. import local_checkout
 
-_KNOWN_NON_BARE_HOSTS = frozenset({"github.com", "gitlab.com", "dev.azure.com", "ssh.dev.azure.com"})
+_AZURE_SSH_HOSTS = {"ssh.dev.azure.com", "vs-ssh.visualstudio.com"}
 _SSH_SCHEMES = {"ssh": 22, "git+ssh": 22}
 _ADO_SEG_RE = re.compile(r"[a-z0-9._-]+(?:%20[a-z0-9._-]+)*")
 
@@ -180,17 +180,18 @@ def _valid_seg(seg: str, pattern: re.Pattern[str]) -> bool:
     return bool(seg) and seg not in (".", "..") and pattern.fullmatch(seg) is not None
 
 
-def _parse_azure_encoded(host: str, raw_path: str) -> RemoteSlug | None:
-    """Parse Azure Repos URLs containing %20 spaces in project or repo names."""
-    if host not in ("dev.azure.com", "ssh.dev.azure.com"):
-        return None
-    path = raw_path.strip("/")
+def _parse_azure(host: str, raw_path: str) -> RemoteSlug | None:
+    """Parse Azure Repos before a nested path can be mistaken for a GitLab subgroup."""
+    path = raw_path.strip("/").lower()
+    if host.endswith(".visualstudio.com") and host not in _AZURE_SSH_HOSTS:
+        # Legacy HTTPS URLs put the organization in the hostname.
+        path = host.removesuffix(".visualstudio.com") + "/" + path.removeprefix("defaultcollection/")
     if not path or "?" in path or "#" in path:
         return None
-    parts = [p.lower() for p in path.removesuffix(".git").split("/")]
+    parts = path.removesuffix(".git").split("/")
     if len(parts) != 4:
         return None
-    if host == "dev.azure.com":
+    if host not in _AZURE_SSH_HOSTS:
         if parts[2] != "_git":
             return None
         org, raw_project, raw_repo = parts[0], parts[1], parts[3]
@@ -238,16 +239,6 @@ def _classify_multi_segment(remote_host: str, owner_path: str, name: str) -> Rem
     host_base = _host_without_port(remote_host)
     owner_parts = owner_path.split("/")
     full_path = f"{owner_path}/{name}"
-
-    if host_base == "dev.azure.com":
-        if remote_host != "dev.azure.com" or len(owner_parts) != 3 or owner_parts[2] != "_git":
-            return None
-        return _make_azure_slug(remote_host, owner_parts[0], owner_parts[1], name, owner_path)
-
-    if host_base == "ssh.dev.azure.com":
-        if remote_host != "ssh.dev.azure.com" or len(owner_parts) != 3 or owner_parts[0] != "v3":
-            return None
-        return _make_azure_slug(remote_host, owner_parts[1], owner_parts[2], name, owner_path)
 
     if host_base == "github.com":
         if len(owner_parts) != 1:
@@ -312,11 +303,14 @@ def parse_remote(url: str) -> RemoteSlug | None:
     if split is None:
         return None
     host, raw_path, is_ssh = split
-    if is_ssh and _host_without_port(host) not in _KNOWN_NON_BARE_HOSTS:
+    base = _host_without_port(host)
+    if base in _AZURE_SSH_HOSTS or base == "dev.azure.com" or base.endswith(".visualstudio.com"):
+        return _parse_azure(host, raw_path) if host == base else None
+    if is_ssh and base not in ("github.com", "gitlab.com"):
         bare = _parse_bare_ssh(raw, host, raw_path)
         if bare is not None:
             return bare
     parsed = local_checkout.parse_git_remote(raw)
     if parsed is not None:
         return _classify_multi_segment(parsed[0], parsed[1], parsed[2])
-    return _parse_azure_encoded(host, raw_path)
+    return None

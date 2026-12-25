@@ -485,7 +485,9 @@ see only that project. It shows:
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason; not for a parent issue while
   the loop can pick one of its parts now, builds one, or will pick one when the issues it waits on are built) and a
   problem of the engine.
-  A `dependency cannot land` line also wakes the Foreman. The models with no price are one line: first how to add
+  A `dependency cannot land` line also wakes the Foreman. Retry the dependency's shut card to clear the line.
+  If the dependency is held, you can also release it to clear the line.
+  The models with no price are one line: first how to add
   them (on the Board, or with `conveyor.sh prices add` or `prices alias`), then as many names as fit, then
   `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
 - `<project> waits for a lane: <count> <kind> card(s); Card <n>, ... take <kind> and are busy; lending is off` for

@@ -328,7 +328,7 @@ t_trackerkeys() {
   ]'
   printf '%s\n' "$issues" > "$ST/issues.json"
 
-  # 1. ghissue() from cache preserves key -> cardsubject() emits (ENG-42) and Closes ENG-42; empty key falls back to #43.
+  # A missing key must not close an unrelated issue on the paired host.
   iss=$(PATH="$TS_BIN:$PATH" TS_DIR="$TS_DIR" la_eng ghissue 42 2>&1) || fail "ghissue cached 42 failed: $iss"
   out=$(la_eng cardsubject "$c1" "$iss" 2>&1) || fail "cardsubject 42 failed: $out"
   [[ $out == *"feat(product): Add widget (ENG-42)"* ]] && [[ $out == *$'\nCloses ENG-42\n'* ]] \
@@ -336,7 +336,7 @@ t_trackerkeys() {
 
   iss=$(PATH="$TS_BIN:$PATH" TS_DIR="$TS_DIR" la_eng ghissue 43 2>&1) || fail "ghissue cached 43 failed: $iss"
   out=$(la_eng cardsubject "$c2" "$iss" 2>&1) || fail "cardsubject 43 failed: $out"
-  [[ $out == *"feat(product): Local item (#43)"* ]] && [[ $out == *$'\nCloses #43\n'* ]] \
+  [[ $out == *"feat(product): Local item (#43)"* ]] && [[ $out == *$'\nIssue #43\n'* ]] \
     || fail "cardsubject empty key did not fall back to #43: $out"
 
   # 2. ghissue() fresh on non-GitHub tracker calls tracker_call get_issue (never gh) and preserves key.
@@ -457,6 +457,9 @@ t_trackerconflict() {
   echo v3 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm $'fix: local\n\nCloses #43' || fail "#43 commit failed"
   got=$(fx_in 'conflictof "'"$R"'" "'"$base"'" "'"$why"'"' >/dev/null; cat "$T/$CASE/run.out")
   [ "$got" = '{"reason":"Conflict in a.txt with #43"}' ] || fail "conflictof missed Closes #43: $got"
+  echo mixed > "$R/a.txt" && git -C "$R" commit -qam $'fix: mixed\n\nIssue #44' || fail "#44 commit failed"
+  got=$(fx_in 'conflictof "'"$R"'" "'"$base"'" "'"$why"'"' >/dev/null; cat "$T/$CASE/run.out")
+  [ "$got" = '{"reason":"Conflict in a.txt with #44"}' ] || fail "conflictof lost mixed tracker reference: $got"
   echo v4 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm $'chore: card\n\nConveyor card c1-1' || fail "card commit failed"
   got=$(fx_in 'conflictof "'"$R"'" "'"$base"'" "'"$why"'"' >/dev/null; cat "$T/$CASE/run.out")
   [ "$got" = '{"reason":"Conflict in a.txt with card c1-1"}' ] || fail "conflictof missed Conveyor card trailer: $got"

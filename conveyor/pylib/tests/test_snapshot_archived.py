@@ -106,6 +106,24 @@ class Archived(unittest.TestCase):
         seen = [x for call in parse.call_args_list for x in call.args[0].decode().splitlines() if x in ARCHIVE]
         self.assertEqual(seen, ARCHIVE[1::2])
 
+    def test_archived_shut_card_stops_warning_after_release(self):
+        """An archive copy hid the retry, so the snapshot told the owner to retry a queued dependency."""
+        a, b = ([line(card, n, "picked", "00:01:00"),
+                 line(card, n, "closed", "00:02:00", reason="shut by the owner")] for card, n in ((A, 1), (B, 2)))
+        self.gz("cards-2026-11.jsonl.gz", a + b)
+        # Release moves A's last line out of the ended list. The archive still holds both cards.
+        asm.write(os.path.join(self.st, "retried.jsonl"), a[-1] + "\n")
+        asm.write(os.path.join(self.arch, "ended.jsonl"), b[-1] + "\n")
+        issues = [{**asm.ISSUES[-1], "number": n, "body": body} for n, body in
+                  ((1, ""), (2, ""), (11, "Depends on: #1, #2"))]
+        asm.write(os.path.join(self.st, "..", "github", "issues"), json.dumps(issues))
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        snap = json.loads(out)
+        self.assertEqual([(x["issue"], x["dependency"], x["card"]) for x in snap["needsYou"]["shutDeps"]], [(11, 2, B)])
+        waiting = next(w for w in snap["queue"]["waiting"] if w["issue"] == 11)
+        self.assertEqual({w["issue"]: w["state"] for w in waiting["waitsOn"]}, {1: "queued", 2: "shut"})
+
     def test_part_waits_on_an_archived_part_off_main(self):
         """Bug caught (self-heals list, review E2): the snapshot read the landed commits main lacks (soff) from the live
         rows alone, while testpick() reads the ended list too (lib/testaction.sh). Part A landed with a commit main

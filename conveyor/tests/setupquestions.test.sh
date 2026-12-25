@@ -54,6 +54,38 @@ sq_run() {
   OUT=$(cat "$o"); ERR=$(cat "$e")
 }
 
+# --no-tests must not discard answers or an existing pack, or leave doctor looking for tests.
+t_setupnotests() {
+  local flag pack
+  doctor_sample
+  pack=$S/.conveyor/project.json
+  for flag in --test --product; do
+    sq_run bash "$X" setup "$flag" src --no-tests
+    [ "$RC" = 2 ] && [[ $ERR == *--no-tests*"$flag"* ]] && [ ! -e "$pack" ] || fail "accepted $flag with --no-tests: $ERR"
+  done
+  sq_run bash "$X" setup --no-tests --questions --json
+  [ "$RC" = 0 ] && jq -e 'any(.flag == "--owner") and all(.flag != "--test" and .flag != "--product")' <<<"$OUT" >/dev/null \
+    || fail "wrong --no-tests questions: $OUT $ERR"
+  git -C "$S" rm -q a.test.sh || fail "could not remove the sample test"
+  sq_run bash "$X" setup --no-tests --owner example --fast-lane no --research-lane no --survey no --pin
+  [ "$RC" = 0 ] && jq -e '.productPaths == [] and (.test | .command == "" and (has("full") or has("fileCommand") | not))' "$pack" >/dev/null \
+    || fail "wrong --no-tests pack: $OUT $ERR"
+  sq_run bash "$X" setup --no-tests
+  [ "$RC" = 2 ] && [[ $ERR == *"already exists"*--no-tests* ]] || fail "--no-tests accepted an existing pack: $ERR"
+  sq_run bash "$X" doctor
+  [ "$RC" = 0 ] && [[ $OUT == *"note: no tests yet; the first card that adds code adds them"* && $OUT != *"missing: test"* ]] \
+    || fail "doctor rejected no tests: $OUT $ERR"
+  jq 'del(.test.command)' "$pack" > "$pack.bad"
+  sq_run bash "$SRC/lib/pack.sh" check "$pack.bad"
+  [ "$RC" = 1 ] && [[ $OUT$ERR == *".test.command: missing"* ]] || fail "missing command accepted: $OUT $ERR"
+  jq '.test.command = "run-tests"' "$pack" > "$pack.bad"
+  sq_run bash "$SRC/lib/pack.sh" check "$pack.bad"
+  [ "$RC" = 1 ] && [[ $OUT$ERR == *".productPaths:"* ]] || fail "empty paths accepted with a command: $OUT $ERR"
+  jq '.productPaths = ["src/"]' "$pack.bad" > "$pack"
+  sq_run bash "$X" doctor
+  [ "$RC" != 0 ] && [[ $OUT == *"missing: test files"* ]] || fail "doctor missed a command with no tests: $OUT $ERR"
+}
+
 # Bug caught: setup --questions --json drifted from setup()'s `setup needs:` flags across fresh, missing-route-key,
 # conditional (link, matt-skills, lint-ready, file-command via listguess, spine-files, broken tests.patterns via
 # testcheck), and CLI-override setups, overwrote matching owner tests.patterns, made model calls, wrote state, or

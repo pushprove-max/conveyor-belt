@@ -7,13 +7,12 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
-from .. import local_checkout
 from ..forge.github import parse_number
-from ..forge.slug import RemoteSlug, parse_remote
 from ..snapshot.cards import needs as parse_depends_on
 from . import auth
 from .azdo_config import _parse_int_header, parse_base_url
 from .base import TrackerError, positive_int
+from .pairing import parse_paired_forge_url, resolve_paired_forge
 
 DEFAULT_LINEAR_HOST = "api.linear.app"
 DEFAULT_TIMEOUT = 30
@@ -304,33 +303,6 @@ def validate_forge_mode(raw: object) -> str:
     return raw
 
 
-def parse_paired_forge_url(url: str, remote: str = "origin") -> RemoteSlug:
-    """Validate and parse a remote URL as a supported paired Git forge for Linear."""
-    eff_remote = remote or "origin"
-    parsed = parse_remote(url)
-    if parsed is None:
-        raise TrackerError(f"could not parse git remote {eff_remote!r}; set tracker.forge=none or use a supported remote URL")
-    if parsed.provider not in SUPPORTED_FORGE_PROVIDERS:
-        allowed = ", ".join(sorted(SUPPORTED_FORGE_PROVIDERS))
-        raise TrackerError(
-            f"unsupported forge provider {parsed.provider!r} for remote {eff_remote!r} "
-            f"(supported: {allowed}); set tracker.forge=none"
-        )
-    return parsed
-
-
-def resolve_paired_forge(remote: str = "origin", repo_root: str | None = None) -> tuple[str, RemoteSlug]:
-    """Resolve and validate the paired Git forge coordinates for a Linear checkout."""
-    root = repo_root or local_checkout._run(["git", "rev-parse", "--show-toplevel"])
-    if not root:
-        raise TrackerError("not inside a git repository; set tracker.forge=none or run in a checkout")
-    eff_remote = remote or "origin"
-    url = local_checkout._run(["git", "-C", root, "remote", "get-url", "--", eff_remote])
-    if not url:
-        raise TrackerError(f"git remote {eff_remote!r} not found; set tracker.forge=none or configure the remote")
-    return root, parse_paired_forge_url(url, eff_remote)
-
-
 def forge_pairing_check(
     mode: str,
     remote: str,
@@ -347,6 +319,10 @@ def forge_pairing_check(
             parsed = parse_paired_forge_url(remote_url, eff_remote)
         else:
             _root, parsed = resolve_paired_forge(eff_remote, repo_root)
+            if parsed is None:
+                return {"name": "forge", "ok": True, "mode": "none", "detail": "no Git remotes configured"}
+        if parsed.provider not in SUPPORTED_FORGE_PROVIDERS:
+            raise TrackerError(f"unsupported forge provider {parsed.provider!r} for remote {eff_remote!r}; set tracker.forge=none")
     except TrackerError as err:
         return {"name": "forge", "ok": False, "mode": mode, "remote": eff_remote, "detail": str(err)}
     return {

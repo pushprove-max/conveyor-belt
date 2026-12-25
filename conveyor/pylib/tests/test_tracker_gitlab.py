@@ -23,9 +23,12 @@ import urllib.parse
 from typing import Any
 from unittest import mock
 
+from pylib.forge.azdo import AzdoForge
+from pylib.forge.github import GitHubForge
+from pylib.forge.gitlab import GitLabForge
 from pylib.tests.httphelp import FakeResponse, OpenerRecorder, http_error
 from pylib.tracker import auth as tracker_auth
-from pylib.tracker import cli, get_tracker
+from pylib.tracker import cli, get_forge, get_tracker
 from pylib.tracker.base import CAPABILITY_KEYS, TrackerError, UnsupportedCapabilityError
 from pylib.tracker.gitlab import WITHDRAWN_LABEL, GitLabTracker
 
@@ -394,6 +397,85 @@ class GitLabTrackerContractTests(unittest.TestCase):
         ):
             rc = cli.main(["test", "--json"])
         return rc, json.loads(out.getvalue()), out.getvalue()
+
+    def test_matching_remote_keeps_api_host_and_login_even_with_ssh_alias_or_port(self):
+        for provider, driver, alias in (("github", GitHubForge, "ssh.github.com"), ("gitlab", GitLabForge, "altssh.gitlab.com")):
+            for url, host in (
+                ("https://git.example.com", "git.example.com"),
+                (f"ssh://git@{provider}.example.com:2222", f"{provider}.example.com"),
+                (f"ssh://git@{alias}:443", f"{provider}.com"),
+            ):
+                with self.subTest(provider=provider, url=url), tempfile.TemporaryDirectory() as repo:
+                    _init_git_repo(repo, remote_url=f"{url}/code/app.git")
+                    cfg = {"type": provider, "host": host, "repo": "issues/board", "authRef": "shared"}
+                    forge = get_forge(cfg, repo_root=repo, env={})
+                    self.assertIsInstance(forge, driver)
+                    assert isinstance(forge, (GitHubForge, GitLabForge))
+                    self.assertEqual((forge.host, forge.repo_slug(), forge._auth_ref), (host, "code/app", "shared"))
+
+    def test_legacy_azure_remote_keeps_cloud_login_instead_of_selecting_gitlab(self):
+        for url in ("https://acme.visualstudio.com/proj/_git/app", "acme@vs-ssh.visualstudio.com:v3/acme/proj/app"):
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as repo:
+                _init_git_repo(repo, remote_url=url)
+                cfg = {"type": "azure-devops", "org": "acme", "project": "proj", "repo": "app", "authRef": "shared"}
+                forge = get_forge(cfg, repo_root=repo, env={})
+                self.assertIsInstance(forge, AzdoForge)
+                assert isinstance(forge, AzdoForge)
+                self.assertEqual((forge.host, forge.repo_slug(), forge.auth_ref), ("dev.azure.com", "acme/proj/app", "shared"))
+
+    def test_server_collection_path_is_not_a_gitlab_subgroup(self):
+        with tempfile.TemporaryDirectory() as repo:
+            _init_git_repo(repo, remote_url="https://ado.example.com/TFS/coll/proj/_git/app")
+            cfg = {"type": "azure-devops", "host": "https://ado.example.com/TFS", "org": "coll",
+                   "project": "work", "repo": "board", "authRef": "shared"}
+            forge = get_forge(cfg, repo_root=repo, env={})
+            self.assertIsInstance(forge, AzdoForge)
+            assert isinstance(forge, AzdoForge)
+            self.assertEqual((forge.host, forge.repo_slug(), forge.auth_ref),
+                             ("ado.example.com/TFS", "coll/proj/app", "shared"))
+
+    def test_remote_selects_code_repo_without_leaking_another_services_auth_ref(self):
+        for tracker, host, driver in (
+            ({"type": "github", "repo": "issues/board"}, "gitlab.com", GitLabForge),
+            ({"type": "azure-devops", "org": "org", "project": "work", "repo": "board"}, "github.com", GitHubForge),
+            ({"type": "gitlab", "host": self.host, "repo": self.repo}, "gitlab.com", GitLabForge),
+        ):
+            with self.subTest(tracker=tracker), tempfile.TemporaryDirectory() as repo:
+                _init_git_repo(repo, remote_url=f"https://{host}/code/app.git")
+                forge = get_forge({**tracker, "authRef": "issues-only"}, repo_root=repo, env={})
+                self.assertIsInstance(forge, driver)
+                assert isinstance(forge, (GitHubForge, GitLabForge))
+                self.assertEqual((forge.host, forge.repo_slug()), (host, "code/app"))
+                self.assertIsNone(forge._auth_ref)
+
+    def test_gitlab_issues_and_landing_pr_go_to_separate_services(self):
+        with tempfile.TemporaryDirectory() as repo:
+            env = {"XDG_CONFIG_HOME": repo, "GH_TOKEN": "code-token"}
+            tracker_auth.set_ref("issues", tracker_type="gitlab", method="token", host=self.host,
+                                 token=self.token, path=tracker_auth.auth_path(env))
+            tracker = {"type": "gitlab", "host": self.host, "repo": self.repo, "authRef": "issues", "useWorkItems": False}
+            _init_git_repo(repo, remote="upstream", remote_url="https://github.com/code/app.git",
+                           pack={"remote": "upstream", "tracker": tracker})
+            routes = {
+                f"/api/v4/projects/{self.encoded}/issues": [{"iid": 7, "title": "Fix", "state": "opened"}],
+                f"/api/v4/projects/{self.encoded}/members/all": [],
+                f"/api/v4/projects/{self.encoded}/issues/7/notes": [],
+            }
+            rec = OpenerRecorder(lambda _m, u, *_a: FakeResponse(routes[_parse_url(u)[0]]))
+            with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
+                issues = get_tracker(repo_root=repo, env=env).list_issues(state="open")
+            self.assertEqual(issues[0]["number"], 7)
+            self.assertEqual(rec.requests[0][2]["authorization"], f"Bearer {self.token}")
+            forge = get_forge(repo_root=repo, env=env)
+            assert isinstance(forge, GitHubForge)
+            self.assertEqual((forge.host, forge.repo_slug()), ("github.com", "code/app"))
+            self.assertIsNone(forge._auth_ref)
+            result = subprocess.CompletedProcess([], 0, "https://github.com/code/app/pull/12", "")
+            with mock.patch("pylib.forge.github.subprocess.run", return_value=result) as gh:
+                pr = forge.pr_create(title=issues[0]["title"], body="Fix", head="conveyor/landing", base="main")
+            self.assertEqual(pr["number"], 12)
+            self.assertEqual(gh.call_args.args[0][:5], ["gh", "pr", "create", "--repo", "code/app"])
+            self.assertEqual(gh.call_args.kwargs["env"]["GH_TOKEN"], "code-token")
 
     def test_factory_and_cli_test_with_auth_ref_and_pack_remote(self):
         # Bug caught: get_tracker dropping owners/useWorkItems or cli `tracker test` skipping GitLab API probes,

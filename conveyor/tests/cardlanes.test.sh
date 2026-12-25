@@ -271,7 +271,7 @@ t_lanessnap() {
     {sha: "2222222222222222222222222222222222222222", cases: [{case: "y.test.sh: t_y", file: "y.test.sh"}], card: $c},
     {sha: "3333333333333333333333333333333333333333", cases: [{case: "z.test.sh: t_z", file: "z.test.sh"}], card: "c20261101T000000-p-0"}]}' > "$ST/mainred.json"
   out=$(loop snapshot --fresh) || fail "no snapshot"
-  [ "$(jq -c '.queue.red' <<<"$out")" = '[{"title":"Main is red: x.test.sh: t_x","sha":"1111111111111111111111111111111111111111"},{"title":"Main is red: z.test.sh: t_z","sha":"3333333333333333333333333333333333333333"}]' ] || fail "the snapshot's main-red fixes queued: $(jq -c '.queue.red' <<<"$out")"
+  [ "$(jq -c '.queue.red' <<<"$out")" = '[{"title":"Main is red: x.test.sh: t_x","sha":"1111111111111111111111111111111111111111","pick":0},{"title":"Main is red: z.test.sh: t_z","sha":"3333333333333333333333333333333333333333","pick":1}]' ] || fail "the snapshot's main-red fixes queued: $(jq -c '.queue.red' <<<"$out")"
   [ "$(jq -c '[.belt[] | [.lane, .cardKind]], [.queue.order[] | [.issue, .cardKind]], [.queue.cards[] | [.title, .cardKind]]' <<<"$out" | jq -sc .)" \
     = '[[[2,"test"]],[[5,"issue"],[6,"test"],[7,"release"]],[["Land branch b","hand"],["Land branch b","hand"]]]' ] \
     || fail "the snapshot's lanes and kinds: belt $(jq -c '.belt' <<<"$out") queue $(jq -c '.queue.order, .queue.cards' <<<"$out")"

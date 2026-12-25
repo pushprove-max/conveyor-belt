@@ -117,10 +117,10 @@ Some pack settings that this site names:
     Conveyor does not read it yet and does not commit local issue edits automatically. When `visibility` is unset,
     `state` storage defaults to `private` and `repo` storage defaults to `public`.
   - `visibility`: `public` or `private`. It hints at repository visibility for the tracker or forge.
-  - `forge`: `same` (the tracker host), `auto` (detect from the remote) or `none`. It picks the Git forge for pull or
-    merge requests, commit statuses and releases. For `linear`, `auto` and `same` pair with a GitHub, GitLab, or Azure
-    Repos remote while `none` pushes directly with no forge calls. For `local`, set `forge` to `none` because no paired
-    forge driver is implemented for `local` yet.
+  - `forge`: With `auto` or `same`, Conveyor reads the Git remote to find the GitHub, GitLab or Azure Repos
+    repository for pull or merge requests. Conveyor uses the tracker's `authRef` there only when the service
+    and host match. Otherwise it uses the code host's own login. With `none` or no Git remotes, there is no
+    code host. Set `tracker.repo` to the repository that holds your GitHub issues in a checkout with no remote.
   - `authRef`: key name in the machine-local tracker auth store at `$XDG_CONFIG_HOME/conveyor/tracker-auth.json`
     (fallback `$HOME/.config/conveyor/tracker-auth.json`).
 
@@ -298,6 +298,14 @@ Some pack settings that this site names:
 
 ## How test files are found
 
+If your project has no pack and no tests, run `conveyor.sh setup --no-tests`. Leave out `--test` and `--product`.
+You can also put `--no-tests` in `setupArgs`. Setup writes `test.command` as `""` and `productPaths` as `[]`.
+It leaves out `test.full` and `test.fileCommand`.
+
+The pack must include `test.command`. An empty string means the project has no tests yet. Only then can
+`productPaths` be empty. With an empty list, Conveyor counts every tracked file except tests and documents
+(`.md`, `.txt`, `.rst`) as product code.
+
 Conveyor must know which files of your project are tests. It uses this to find the tests that a card adds or
 changes, to run those tests on main's code for a bug card, and to keep tests out of product code.
 
@@ -368,7 +376,8 @@ your own test runner prints. Correct `tests.patterns` or
 setup suggests that value when the pack has no `test.fileCommand`.
 
 Setup suggests patterns from the config of your test runner, or when the default misses your test files
-([Setup](setup.md#setup)). `conveyor.sh doctor` shows a `missing:` line when the patterns match no tracked file. It
+([Setup](setup.md#setup)). With an empty command, `conveyor.sh doctor` says the first card that adds code adds tests.
+With a test command, it shows a `missing:` line when the patterns match no tracked file. It
 also shows one when they miss a file that your test command runs: a file that a glob in the command, or in the
 runner's config that setup reads, matches.
 
@@ -2704,7 +2713,7 @@ Land as sets where the push sends the cards that landed. Either way, each card l
 order, and each next card builds on the last.
 
 - `main`: the push sends main to the default branch of the remote (`remote` and `defaultBranch` in the pack). Each
-  card's `Closes #N` line closes its issue when the push reaches the remote (see [Build](cards.md#build)).
+  issue closes when the push reaches the remote (see [Build](cards.md#build)).
 - `pr`: the push sends main to the branch `conveyor/landing` and keeps one pull request open from it into the
   default branch. The first push opens the pull request, and so does the first push after you merge it. Each later
   push updates it. Conveyor never pushes the default branch, except that a release pushes its commits and tag. The
@@ -2713,24 +2722,25 @@ order, and each next card builds on the last.
   the push says why. Otherwise a new pull request could list cards that a pull request you merged already holds.
 
 At each push, Conveyor writes the pull request's body again. It lists every card in it, in the order they landed: the
-`Closes #N` line, the title, the card id, its
+issue reference, the title, the card id, its
 Done-when check (how many items are met, and each `D<n>` line of the reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
 In the title and the `D<n>` lines, an issue after a closing word shows without its `#`: `Fixes #7` shows as
 `Fixes issue 7`. The merge then closes only the issues of the `Closes #N` lines.
-When the repository is public on GitHub (or on the paired GitHub, GitLab, or Azure Repos remote when `tracker.type` is
-`linear` and `tracker.forge` is `auto` or `same`), a line of a card's report that the privacy check flags is left out of
-the pull request's body: it shows `(left out: the privacy check flags this line)`, and a title that the check flags
-shows `(no title)`. The card records keep the whole line, and the push does not stop.
+When the code repository is public on GitHub, GitLab or Azure Repos, Conveyor replaces each report line that
+the privacy check flags with `(left out: the privacy check flags this line)` in the pull request body.
+It replaces a flagged title with `(no title)`. The card records keep the whole line, and the push does not stop.
 
-When `tracker.type` is `linear`:
+If your pack has a `tracker` block, `tracker.forge` controls how Conveyor lands cards.
 
 - With `tracker.forge` set to `auto` or `same`, Land as `pr` opens, updates, reads, and merges the pull or merge
-  request through the paired GitHub, GitLab, or Azure Repos driver. Each card uses its Linear key (such as `ENG-42`)
-  in its heading and `Closes ENG-N` line, so merging does not close `#N` in the paired repository. Conveyor closes
-  those issues in Linear after the pull or merge request merges, whether Conveyor merged it or you merged it on the
-  forge.
+  request on the GitHub, GitLab or Azure Repos remote.
 - With `tracker.forge` set to `none`, Land as `main` pushes directly with no forge calls, and Land as `pr` fails
   because no forge is configured.
+
+When GitHub or GitLab hosts the code and issues in the same repository, the commit and the pull request say
+`Closes #N`. For issues elsewhere, Conveyor writes `Issue #N` or a Linear key such as `Closes ENG-42`. This keeps
+the merge from closing an unrelated issue with the same number. Conveyor closes the issue through the tracker
+after a direct push or after you or Conveyor merge the request.
 
 The pack's `push.landAs` sets the rule for the project. `conveyor.sh control land-as main|pr`, or Land as on the Board's
 Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control land-as default`

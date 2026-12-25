@@ -21,7 +21,7 @@ JQDIR = os.path.join(CONVEYOR, "jq")
 USAGE = "usage: pack.sh check [<pack>] | get <field> [<pack>]"
 
 KNOWN = {"$schema", "$id", "$comment", "title", "description", "default", "type", "required", "properties",
-         "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern"}
+         "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern", "if", "then"}
 MOVED = {".judge": "the pack holds the review judge no more: it is set in the control record, with conveyor.sh control "
          "judge <on|off> and conveyor.sh control judge always [<kind>...], or on the Board"}
 TRACKER_SECRETS = {

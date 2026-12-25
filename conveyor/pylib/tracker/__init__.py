@@ -68,6 +68,7 @@ def _resolve_host_repo_config(
 
 def _resolve_azdo_config(out: dict[str, Any]) -> None:
     from .azdo import parse_base_url, resolve_state_map, validate_markdown_fields
+    from .azdo_config import _validate_segment
     from .base import TrackerError
 
     raw_host = out.get("host")
@@ -76,6 +77,8 @@ def _resolve_azdo_config(out: dict[str, Any]) -> None:
     try:
         display_host, base_url = parse_base_url(raw_host)
         out["host"] = base_url if base_url.startswith("http://") else display_host
+        if out.get("repo"):
+            out["repo"] = _validate_segment(out["repo"], "repo")
         if "stateMap" in out:
             out["stateMap"] = resolve_state_map(out.get("stateMap")).to_dict()
         if "markdownFields" in out:
@@ -293,25 +296,47 @@ def get_tracker(
     raise TrackerError(f"tracker driver for {tracker_type!r} is not implemented yet")
 
 
-def _resolve_linear_forge(
-    cfg: Mapping[str, Any],
-    env: Mapping[str, str] | None,
-) -> ForgeBase:
-    from .base import TrackerError
-    from .linear_config import resolve_paired_forge
+def shares_issue_repo() -> bool:
+    """A numeric closing reference must target the tracker's own repository."""
+    from .pairing import resolve_paired_forge
 
-    remote = cfg.get("remote") or "origin"
-    root, parsed = resolve_paired_forge(remote, cfg.get("repoRoot"))
-    # Never forward Linear's tracker.authRef to a paired Git forge driver.
+    cfg = resolve_tracker_config()
+    if cfg["type"] not in ("github", "gitlab") or cfg.get("forge") == "none":
+        return False
+    _, parsed = resolve_paired_forge(cfg["remote"], cfg["repoRoot"], tracker_type=cfg["type"], tracker_host=cfg["host"])
+    return (parsed is not None and parsed.provider == cfg["type"] and parsed.host == cfg["host"]
+            and (not cfg.get("repo") or parsed.repo == cfg["repo"].lower()))
+
+
+def get_forge(
+    config: Mapping[str, Any] | None = None,
+    *,
+    repo_root: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> ForgeBase | None:
+    """Instantiate the active forge driver, or return None when disabled or the checkout has no remotes."""
+    from .base import TrackerError
+    from .pairing import resolve_paired_forge
+
+    cfg = resolve_tracker_config(config, repo_root=repo_root, env=env)
+    if cfg.get("forge") == "none":
+        return None
+    auth_ref = _auth_ref(cfg)
+    remote = cfg["remote"]
+    root, parsed = resolve_paired_forge(remote, cfg["repoRoot"], tracker_type=cfg["type"], tracker_host=cfg.get("host", ""))
+    if parsed is None:
+        return None
+    if parsed.provider != cfg["type"] or parsed.host != cfg.get("host"):
+        auth_ref = None
     try:
         if parsed.provider == "github":
             from ..forge.github import GitHubForge
 
-            return GitHubForge(host=parsed.host, repo=parsed.repo, remote=remote, repo_root=root, env=env)
+            return GitHubForge(host=parsed.host, repo=parsed.repo, remote=remote, auth_ref=auth_ref, repo_root=root, env=env)
         if parsed.provider == "gitlab":
             from ..forge.gitlab import GitLabForge
 
-            return GitLabForge(host=parsed.host, repo=parsed.repo, remote=remote, repo_root=root, env=env)
+            return GitLabForge(host=parsed.host, repo=parsed.repo, remote=remote, auth_ref=auth_ref, repo_root=root, env=env)
         if parsed.provider == "azure-devops":
             from ..forge.azdo import AzdoForge
 
@@ -321,65 +346,10 @@ def _resolve_linear_forge(
                 project=parsed.project,
                 repo=parsed.repo,
                 remote=remote,
+                auth_ref=auth_ref,
                 repo_root=root,
                 env=env,
             )
     except (ValueError, TypeError) as err:
         raise TrackerError(str(err)) from None
     raise TrackerError(f"unsupported forge provider {parsed.provider!r} for remote {remote!r}; set tracker.forge=none")
-
-
-def get_forge(
-    config: Mapping[str, Any] | None = None,
-    *,
-    repo_root: str | None = None,
-    env: Mapping[str, str] | None = None,
-) -> ForgeBase | None:
-    """Instantiate the active forge driver, or return None when `tracker.forge == 'none'`."""
-    from .base import TrackerError
-
-    cfg = resolve_tracker_config(config, repo_root=repo_root, env=env)
-    if cfg.get("forge") == "none":
-        return None
-    tracker_type = cfg["type"]
-    if tracker_type == "github":
-        from ..forge.github import GitHubForge
-
-        return GitHubForge(
-            host=cfg["host"],
-            repo=cfg.get("repo"),
-            remote=cfg.get("remote", "origin"),
-            auth_ref=_auth_ref(cfg),
-            repo_root=cfg.get("repoRoot"),
-            env=env,
-        )
-    if tracker_type == "gitlab":
-        from ..forge.gitlab import GitLabForge
-
-        return GitLabForge(
-            host=cfg["host"],
-            repo=cfg.get("repo"),
-            remote=cfg.get("remote", "origin"),
-            auth_ref=_auth_ref(cfg),
-            repo_root=cfg.get("repoRoot"),
-            env=env,
-        )
-    if tracker_type == "azure-devops":
-        from ..forge.azdo import AzdoForge
-
-        try:
-            return AzdoForge(
-                host=cfg.get("host"),
-                org=cfg.get("org"),
-                project=cfg.get("project"),
-                repo=cfg.get("repo"),
-                remote=cfg.get("remote", "origin"),
-                auth_ref=cfg.get("authRef"),
-                repo_root=cfg.get("repoRoot"),
-                env=env,
-            )
-        except (ValueError, TypeError) as err:
-            raise TrackerError(str(err)) from None
-    if tracker_type == "linear":
-        return _resolve_linear_forge(cfg, env)
-    raise TrackerError(f"forge driver for {tracker_type!r} is not implemented yet")

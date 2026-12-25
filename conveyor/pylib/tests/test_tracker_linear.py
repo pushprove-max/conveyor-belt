@@ -652,6 +652,8 @@ class LinearForgePairingTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as repo:
             _init_repo(repo, remote_url=None)
+            self.assertIsNone(get_forge({"type": "linear", "team": "ENG", "forge": "auto"}, repo_root=repo))
+            subprocess.run(["git", "-C", repo, "remote", "add", "upstream", "https://github.com/acme/app"], check=True)
             with self.assertRaisesRegex(TrackerError, "not found"):
                 get_forge({"type": "linear", "team": "ENG", "forge": "auto"}, repo_root=repo)
             subprocess.run(["git", "-C", repo, "remote", "add", "origin", "not-a-valid-url"], check=True)
