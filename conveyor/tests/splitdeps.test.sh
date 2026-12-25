@@ -475,7 +475,7 @@ t_splitfullsuite() {
   printf '%s\n' '{"verdict":"split","why":"ok","core":["a.sh"],"slices":[{"title":"part","doneWhen":["b works","`scripts/verify-all.sh` passes"],"files":["b.sh"]}]}' > "$STUB/growmix"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'fc=$(fullsuitecmds) || exit 1
-    v1=$(jq -Rsc --argjson n 4 --argjson owned "[4]" --argjson fullcmds "$fc" "$SPLITREAD" "$STUB/solo") || exit 2
+    v1=$(jq -Rsc --argjson n 4 --argjson owned "[4]" --argjson fullcmds "$fc" --argjson limit 3 --argjson retry false "$SPLITREAD" "$STUB/solo") || exit 2
     jq -e ".verdict == \"invalid\"" <<<"$v1" >/dev/null || { echo "v1=$v1"; exit 3; }
     v2=$(jq -Rsc --argjson files "[\"a.sh\",\"b.sh\"]" --argjson fullcmds "$fc" "$GROWREAD" "$STUB/growbad") || exit 4
     jq -e ".verdict == \"invalid\"" <<<"$v2" >/dev/null || { echo "v2=$v2"; exit 5; }
@@ -485,18 +485,9 @@ t_splitfullsuite() {
     printf "{bad\n" > "$MAIN/.conveyor/project.json"
     i=$(jq -c ".[0]" "$STUB/issues.json")
     s=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$i")
-    err=$(splitprompt "$i" "$s" 2>&1) && { echo "splitprompt succeeded on broken pack: $err"; exit 8; }
+    err=$(splitprompt "$i" "$s" "" 3 2>&1) && { echo "splitprompt succeeded on broken pack: $err"; exit 8; }
     [[ $err == *"conveyor pack:"* ]] || { echo "splitprompt missing pack error: $err"; exit 9; }'
   [ "$RC" = 0 ] || fail "SPLITREAD/GROWREAD full-suite handling failed (exit $RC): $(cat "$T/$CASE/run.out")"
-}
-
-# Sets up a stand-in judge that answers from $STUB/a1 on call 1 and $STUB/a2 on call 2 (more calls answer $STUB/a2),
-# recording each prompt in $STUB/p1, $STUB/p2, ... and the call count in $STUB/judged.
-splitseq() { # <rule> <answer1> <answer2>
-  slices "$1" "$2" "[$(big 7)]"
-  printf '%s' "$2" > "$STUB/a1"
-  printf '%s' "$3" > "$STUB/a2"
-  export CONVEYOR_SPLIT_CMD='echo x >> "$STUB/judged"; n=$(wc -l < "$STUB/judged" | tr -d " "); cat > "$STUB/p$n"; [ "$n" = 1 ] && cat "$STUB/a1" || cat "$STUB/a2"'
 }
 
 # Bug caught: splitcheck threw away a split whose slice had "covers": [] instead of asking the judge once more with the

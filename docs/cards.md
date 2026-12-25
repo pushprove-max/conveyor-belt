@@ -73,7 +73,10 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   and its change is in the commit the suite tests, the release suite starts again ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)). The Board
   shows the card as "Release fix".
 - **Split parts**: the parts of an issue that Split large issues cuts into 2 to 6. Each part is a card with no GitHub
-  issue, under the umbrella issue, which stays open and held. A part that depends on an earlier part has the line
+  issue, under the umbrella issue, which stays open and held. If a part has more Done-when items than
+  `split.doneWhen` in `.conveyor/project.json` allows, Conveyor asks the judge once more. If the second split
+  still exceeds the limit and meets the other rules, Conveyor uses it. The `split` line names each part over
+  the limit. A part that depends on an earlier part has the line
   `Depends on: <card id>`. Each part's brief holds the umbrella issue's current title and body, so a ruling you put
   in the umbrella reaches every part, also after the split. If you released an umbrella that another person wrote,
   the brief holds the title and text you released, as the umbrella's own card does. If `conveyor.sh control hold`
@@ -97,7 +100,9 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   A part inherits the yes that the owner gave to the umbrella for a
   visible change. The parts of a change that grew past `split.growFiles` are still issues. A part whose change grows
   past `split.partFiles` files (`*.md` left out) goes to the judge before its review. In Shadow, or when the judge
-  answers keep, the part stays whole. In On, when the judge splits it, its slices are part cards too, each
+  answers keep, the part stays whole. For both file limits, if the slices together would move three files or
+  fewer, Conveyor keeps the change whole. The `grown` line says why. In On, when the judge splits off four
+  or more files from a part, its slices are part cards too, each
   "Split part of #<umbrella>" with `Depends on:` the part's card, and the umbrella also waits for them.
   The hold on the umbrella is the split's, not yours: `conveyor.sh foreman status` and the Board show it as "held as
   the umbrella of a split: waits for <part card ids>". The list has the parts that the umbrella waits for. A part

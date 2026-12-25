@@ -173,8 +173,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   sub-issues of the issue, and holds the issue as their umbrella; Conveyor closes it when all its slices are closed. Off checks no issue.
   A card whose change grows past `split.growFiles` files (`*.md` left out), or a split part's past `split.partFiles`,
   asks the judge one time before its next review: keep, or keep the core change and move the rest into 1 to 5
-  follow-up slices (a split part's slices are part cards). Shadow records the answer on the
-  card's `grown` line. On files the slices, drops their files from the change in one fix session, and goes on
+  follow-up slices (a split part's slices are part cards). If the slices together would move three files or fewer,
+  Conveyor keeps the change whole and says why on the card's `grown` line. For larger splits, Shadow records
+  the answer on that line. On files the slices, drops their files from the change in one fix session, and goes on
   ([Split large issues](../docs/configuration.md#split-large-issues)).
 - `pick`: the rule Pick settings is `off` by default. Set it with `conveyor.sh control rules pick=off` or `pick=on`.
   With `on`, after the split check and before the build, Conveyor puts each card in a group and records the builder that the rule

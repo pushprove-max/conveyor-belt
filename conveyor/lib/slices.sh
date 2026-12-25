@@ -16,6 +16,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # covers; every item of the parent is covered by exactly one slice; a slice depends only on slices before it. An answer
 # that breaks the rules (or holds no JSON object) is sent back once with the reason and its text (splitask()); a second
 # invalid answer, a keep or a call that fails keeps the issue whole, and the line says why.
+# A slice over split.doneWhen also gets one retry. A valid second split stands with the excess in its reason.
 # A forced check (splitforce()): an issue with SPLIT_TRIES blocked cards or more, given back by `retry`, is given to the
 # judge whatever its hash line and its size say, with the block reason of its last two blocked cards in the prompt (and that
 # their work is gone, if `retry --fresh` dropped it after them), and its line holds forced: true. It is made once for each text of the issue, and not when the kept patch of the last
@@ -49,6 +50,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # for its grown change (growopen(), one you opened), or whose open follow-ups cannot be read: nothing is filed, as a slice of this
 # split could build that slice's work a second time.
 SPLIT_TIMEOUT=300 SPLIT_FILE=6000 SPLIT_FILES=10
+GROW_KEEP=3 # A new build and review cost too much for a few files.
 # The blocked cards of an issue (given back by `retry`) at which splitcheck() asks the judge again, whatever the hash
 # check and the limits say (splitforce()). Its one reader is splitcheck().
 SPLIT_TRIES=2
@@ -85,7 +87,7 @@ reviewed and landed on its own, one after the other.
 The rules of a split:
 - Each slice is a complete change that works on its own. Never half a feature, and never code that works only when a
   later slice lands.
-- Each slice has a title, Done-when items of its own, and the numbers of the Done-when items of the issue that it
+- Each slice has a title, at most <doneWhen> Done-when items of its own, and the numbers of the issue items that it
   covers (D1, D2 and so on, as they are numbered below).
 - Each Done-when item of the issue (except Conveyor-owned full-suite items) is covered by exactly one slice.
 '"$SPLITASKDONE"'
@@ -134,7 +136,12 @@ SPLITREAD="$DWFULLSUITE"'def nums: type == "array" and all(.[]; type == "number"
     elif .verdict == "keep" then {verdict: "keep", why: $why}
     else {verdict: "split", why: $why, slices: [.slices[] | {title: (.title | gsub("\\s+"; " ") | .[0:200]),
       doneWhen: (.doneWhen | map(gsub("\\s+"; " ") | select(fullsuiteitem($fullcmds) | not))),
-      covers: (.covers | unique | map(select(IN($owned[]) | not))), dependsOn: (.dependsOn // [] | unique)}]} end'
+      covers: (.covers | unique | map(select(IN($owned[]) | not))), dependsOn: (.dependsOn // [] | unique)}]}
+    | ([.slices | to_entries[] | select((.value.doneWhen | length) > $limit)
+       | "slice \(.key + 1) (\(.value.title)) has \(.value.doneWhen | length) Done-when items, the limit is \($limit)"] | join("; ")) as $over
+    | if $over == "" then .
+      elif $retry then .why = ([.why, $over] | map(select(length > 0)) | join(". "))
+      else {verdict: "invalid", why: $over, answer: $raw[0:2000]} end end'
 # One call of the judge (the seat judgeseat() names; CONVEYOR_SPLIT_CMD in the cases), no tools, SPLIT_TIMEOUT at
 # most: sets the caller's ans to its answer, model to the judge's model (a Codex family name's model id: askmodel()'s
 # model file) and use to the call's usage (askuse(), lib/control.sh; "" from the stand-in); fails with why in ans.
@@ -157,12 +164,13 @@ splitcall() { # <the control record> <prompt>
 # it put its numbered steps in the reverse order. The decisions and the Done-when items go to jq as files of a process
 # substitution, never as arguments: the process list shows arguments to other local accounts, and a private issue's
 # decisions are not theirs to read.
-splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {reasons, dropped}> [<fullcmds json>]]
-  local f n=0 t p pf i d parent fc=${4:-}
+splitprompt() { # <issue json> <size json> <force> <split.doneWhen> [<fullcmds json>]
+  local f n=0 t p pf i d parent fc=${5:-}
   parent=$(jq -r .number <<<"$1") && i=$(saidbody "$parent" "$1" "${who:-}") && d=$(decidedpart "$1") || return 1
   packget split.partFiles pf || pf=split.partFiles
   [ -n "$fc" ] || fc=$(fullsuitecmds) || return 1
-  p=${SPLITASK//'<partFiles>'/$pf}$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") --argjson fullcmds "$fc" "$DWFULLSUITE"'($s | fromjson) as $s
+  p=${SPLITASK//'<partFiles>'/$pf}
+  p=${p//'<doneWhen>'/$4}$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") --argjson fullcmds "$fc" "$DWFULLSUITE"'($s | fromjson) as $s
     | ($s.doneWhen | dwfullsuite) as $owned
     | "# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\($d)\n\n# Its Done-when items\n"
     + ($s.doneWhen | to_entries | map("D\(.key + 1): \(.value)" + (if IN($owned[]; .key + 1) then " [Conveyor-owned: verified by Conveyor'\''s Test and Push-check stages; do not copy into any slice'\''s doneWhen or cover as a standalone slice]" else "" end)) | join("\n") | if . == "" then "(none)" else . end)' <<<"$i")
@@ -240,22 +248,23 @@ splituseadd() {
       | if ($a.unread? != null) and (.unread? == null) then .unread = $a.unread else . end')
 }
 # Reads one splitcall() answer ($ans) with SPLITREAD into the caller's v (invalid when no JSON object can be read).
-splitverdict() { # <size json> <owned json> <fullcmds json>
-  v=$(printf '%s' "$ans" | jq -Rsc --argjson n "$(jq '.doneWhen | length' <<<"$1")" --argjson owned "$2" --argjson fullcmds "$3" "$SPLITREAD" 2>/dev/null)
+splitverdict() { # <size json> <owned json> <fullcmds json> <split.doneWhen> <retry>
+  v=$(printf '%s' "$ans" | jq -Rsc --argjson n "$(jq '.doneWhen | length' <<<"$1")" --argjson owned "$2" --argjson fullcmds "$3" \
+    --argjson limit "$4" --argjson retry "$5" "$SPLITREAD" 2>/dev/null)
   [ -n "$v" ] || v=$(printf '%s' "${ans:0:2000}" | jq -Rsc '{verdict: "invalid", why: "the answer held no JSON object", answer: .}')
 }
 # Asks the split judge for <issue>, retrying once with the reason and first answer when SPLITREAD returns invalid
 # (including no JSON object). Sets the caller's v, model and use (summed across both calls when asked twice).
-splitask() { # <control json> <issue json> <size json> <force> <owned json> <fullcmds json>
+splitask() { # <control json> <issue json> <size json> <force> <owned json> <fullcmds json> <split.doneWhen>
   local p p2 v1 m1 u1
-  if ! p=$(splitprompt "$2" "$3" "$4" "$6"); then v='{"verdict":"failed","why":"the owner'"'"'s decisions on the issue could not be read for the judge"}'; return 0; fi
+  if ! p=$(splitprompt "$2" "$3" "$4" "$7" "$6"); then v='{"verdict":"failed","why":"the owner'"'"'s decisions on the issue could not be read for the judge"}'; return 0; fi
   if ! splitcall "$1" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}'); return 0; fi
-  splitverdict "$3" "$5" "$6"
+  splitverdict "$3" "$5" "$6" "$7" false
   [ "$(jq -r .verdict <<<"$v")" = invalid ] || return 0
   v1=$v m1=$model u1=$use
   p2="$p"$'\n\n# Your last answer broke a rule\n'"$(jq -r .why <<<"$v1")"$'\n\n'"${ans:0:6000}"$'\n\n'"$SPLITRETRY"
   if ! splitcall "$1" "$p2"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
-  else splitverdict "$3" "$5" "$6"; fi
+  else splitverdict "$3" "$5" "$6" "$7" true; fi
   model=${model:-$m1}
   splituseadd "$u1"
   v=$(jq -c --rawfile f <(printf '%s' "$v1") '($f | fromjson) as $f | . + {first: {why: $f.why, answer: $f.answer}}' <<<"$v")
@@ -308,7 +317,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   elif [ -z "$force" ] && jq -e --argjson t "[$t1,$t2,$t3,$t4]" --argjson o "$ow" '((.doneWhen | length) - ($o | length)) < $t[0] and (.files | length) < $t[1] and .areas < $t[2] and .chars < $t[3]' <<<"$size" >/dev/null; then
     v=$(jq -c --argjson o "$ow" '{verdict: "under", why: "under the pack'\''s split thresholds: \((.doneWhen | length) - ($o | length)) Done-when items, \(.files | length) files, \(.areas) areas, \(.chars) characters"}' <<<"$size")
   else
-    splitask "$c" "$issue" "$size" "$force" "$ow" "$fc"
+    splitask "$c" "$issue" "$size" "$force" "$ow" "$fc" "$t1"
   fi
   [ -n "$res" ] || split=$(jq -c --arg m "$rule" --arg h "$h" --rawfile s <(printf '%s' "$size") '($s | fromjson) as $s | {mode: $m, hash: $h, size: ($s | .doneWhen |= length | .files |= length)} + (if $f then {forced: true} else {} end) + .' --argjson f "$([ -n "$force" ] && echo true || echo false)" <<<"$v") || return 0
   [ -z "$gone" ] || split=$(jq -c --arg b "$old" --arg w "$gone" '. + {resumed: $b} | .why += $w' <<<"$split") || return 0
@@ -608,6 +617,7 @@ splitmade() { # <card> <issue> <splitfile or splitcards>
 # core files that stay on the card and 1 to 5 slices (6 parts at most, as a split), each a title, Done-when items and the files it takes (GROWASK).
 # An answer is used only when it holds to the rules (GROWREAD): every file of the change is in exactly one part, the
 # core holds one at least, and a slice depends only on slices before it.
+# growcheck() keeps the change whole if the slices together would move GROW_KEEP files or fewer.
 # The card's grown line records it (JUDGELINE, k grown): result split or kept, grown {mode, files (the count before), limit, verdict
 # (keep, split, invalid, failed), why, core, slices ({title, doneWhen, files, dependsOn}), filed and after (On: the issues filed, and the count once their files are dropped),
 # cards (On, a split part: the cards made for its slices, with filed []), withdrawn (On: the open slices of earlier cards of the issue closed in their place, growprior(); when one cannot be closed, those closed before it),
@@ -705,7 +715,12 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   elif ! splitcall "$c" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
   else v=$(jq -Rsc --argjson files "$files" --argjson fullcmds "$fc" "$GROWREAD" <<<"$ans" 2>/dev/null)
     [ -n "$v" ] || v=$(jq -cn --arg a "${ans:0:2000}" '{verdict: "invalid", why: "the answer held no JSON object", answer: $a}'); fi
-  g=$(jq -c --arg m "$rule" --argjson k "$k" --argjson l "$lim" '{mode: $m, files: $k, limit: $l} + .' <<<"$v") || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
+  g=$(jq -c --arg m "$rule" --argjson k "$k" --argjson l "$lim" --argjson keep "$GROW_KEEP" '
+    {mode: $m, files: $k, limit: $l} + .
+    | ($k - (.core | length)) as $moved
+    | if .verdict == "split" and $moved <= $keep then
+        .verdict = "keep" | .why = "The slices would move \($moved) file\(if $moved == 1 then "" else "s" end). The change stays whole for \($keep) files or fewer."
+      else . end' <<<"$v") || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
   if [ "$rule" = on ] && [ "$(jq -r .verdict <<<"$g")" = split ]; then
     # A split part (part) has no GitHub follow-ups: no earlier slices are read, waited on or closed for it.
     if [ -z "$part" ] && { ! u=$(growprior "$2" "$(jq -c .slices <<<"$g")" "$files" "$1") || ! o=$(jq -c 'map(select(.open) | .n)' <<<"$u"); }; then
