@@ -67,6 +67,7 @@ ovlwaitpick() { # <covering card's last step>
     [ "$started" = 0 ] || exit 1
     if [ "'"$1"'" = landed ]; then
       cardrecline "'"$id"'" 0 landed 2026-11-01T00:05:00Z "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}"
+      CONVEYOR_OVERLAP_CMD="echo NONE; echo cQ OUTCOME large BY '"$id"': shared parser landed"
     else
       cardrecline "'"$id"'" 0 blocked 2026-11-01T00:05:00Z "{\"result\":\"blocked\",\"reason\":\"tests: failed\"}"
     fi
@@ -74,12 +75,13 @@ ovlwaitpick() { # <covering card's last step>
     [ "$started" = 1 ] && brief cQ "$(testcardissue cQ)" build'
 }
 
-# A DEPENDS wait discarded partial evidence when the last belt card landed.
+# After a DEPENDS wait the brief must carry the fresh judgement of the landed work.
 t_ovlwaitbrief() {
   local id=c20261101T000000-p-0
   ovlwaitpick landed
-  [ "$RC" = 0 ] && grep -q "$id.*large.*shared parser" "$T/$CASE/run.out" &&
-    jq -es 'length == 1 and .[0].verdicts[0].did == "told"' "$ST/overlap.jsonl" >/dev/null ||
+  [ "$RC" = 0 ] && grep -q "$id.*large.*shared parser landed" "$T/$CASE/run.out" &&
+    jq -es --arg id "$id" 'map([.admission, .verdicts[0].did]) == [["DEPENDS","told"],["NONE","told"]]
+      and last.history == [$id]' "$ST/overlap.jsonl" >/dev/null ||
     fail "cQ lost the partial match across its wait for $id: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
 }
 
