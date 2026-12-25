@@ -636,8 +636,8 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   PICKMODE=$(jq -r '.mode // "run"' <<<"$c") || return 1 # the mode on disk as read, a pause pickstate() lifts too (room(), above, reads it again)
   pickstate "${2:-}" "${1:-}"; [ "$s" = running ] || { relpaused; [ "$s" != paused ] || [ -n "${NOWONLY:-}${REDFIRST:-}" ] || [ -n "$(blocknow "$c")" ] || ghwait > /dev/null || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now or red-first pick (NOWONLY, REDFIRST), nor while the pause after cards blocked in a row stands (blocknow(), below), nor before GitHub's limit for the account resets (ghwait(), below)
   [ -n "$issues" ] || { echo wait; return 0; }
-  # The age of the list saved now, not of the turn's copy (issuesaved(), lib/run.sh): bug, a turn longer than SAMPLE started no card.
-  [ -z "${issueuntil:-}" ] || p_newer "$ISSUES" "$SAMPLE" || { echo "conveyor: The saved list of open issues is too old. Picks wait for a new list." >&2; echo wait; return 0; }
+  # The age of the list saved now, not of the turn's copy (issuesaved(), lib/run.sh): bug, a turn longer than the limit started no card.
+  [ -z "${issueuntil:-}" ] || p_newer "$ISSUES" "$ISSUESMAX" || { echo "conveyor: The saved list of open issues is too old. Picks wait for a new list." >&2; echo wait; return 0; }
   ! ghwait > /dev/null && ! nowjoined "$c" && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets, nor while an issue joined now after the loop's turn read the record (nowjoined(), lib/control.sh), nor while the pause after cards blocked in a row stands, read again here under the records' lock (lib/blockrun.sh: a card that wrote its block after the turn read the count, blockhold(), holds this pick too); the next turn asks again
   # The lanes (above). With a free lane that has kinds, what it starts hangs on the kinds queued: the release limit is
   # read first (pickrel(), below), then the queue (lanequeue()); each card below is passed over unless a free lane

@@ -391,7 +391,7 @@ The loop:
   A release, `control now` or an issue filed through Conveyor wakes the reader. GitHub's rate limit can delay
   the read. Before an empty pick ends a `run`, Conveyor checks a list read after the run started and its last
   card ended. While GitHub takes time to answer, Conveyor can
-  start cards from the saved list. When the list reaches the age set by `tunables.sample` in seconds, picks
+  start cards from the saved list. When the list is 10 minutes old, picks
   stop and the Board says why. They resume when the reader saves a new list.
   Conveyor checks a fresh answer from GitHub before it closes a parent issue. A read that began before you
   released an issue cannot put it back on hold for an edit.

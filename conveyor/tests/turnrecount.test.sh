@@ -247,18 +247,18 @@ t_issuereaderpace() {
 }
 
 # Bug it catches (#4146): a pick checked the age of the turn's copy of the open issues, so a turn whose same-file check
-# took longer than SAMPLE started no card, though the reader had saved a new list. With no new list, no card starts.
+# took longer than the age limit started no card, though the reader had saved a new list. With no new list, no card starts.
 picklistage() { # saved|stale|closed|label|empty
   local extra=''
   [ "$1" != closed ] || extra=",$(issue 8 2026-01-02)"
   setup "[$(issue 7 2026-01-01)$extra]"
   [ "$1" != label ] || echo "[$(issue 7 2026-01-01 awaiting-deploy)]" > "$STUB/labelled"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  HOW=$1 fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"; SAMPLE=60
+  HOW=$1 fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
     overlap() {
       OVL=$1; issueuntil=$((EPOCHSECONDS - 1))
       case $HOW in
-        stale) touch -d "@$((EPOCHSECONDS - 61))" "$ISSUES" ;;
+        stale) touch -d "@$((EPOCHSECONDS - ISSUESMAX - 1))" "$ISSUES" ;;
         closed|empty) issuesdrop "[7]" || exit 8 ;;
         label) cp "$STUB/labelled" "$STUB/issues.json" && asked >/dev/null || exit 8 ;;
       esac
