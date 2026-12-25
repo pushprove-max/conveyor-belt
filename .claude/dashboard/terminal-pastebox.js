@@ -84,8 +84,8 @@
     const paste = window.DASH_TERM_PASTE;
     const { els, state, actions } = ctx;
     if (state.openModal !== els.modalPaste) return;
-    const imgMatch = paste.findClipboardImageItem(ev.clipboardData);
-    if (imgMatch) {
+    const attachment = paste.classifyClipboard(ev.clipboardData, window.DASH_TERM_UI.activeSessionOf(state));
+    if (attachment) {
       ev.preventDefault();
       ev.stopPropagation();
       const entry = connectedTargetEntry(ctx);
@@ -94,7 +94,7 @@
         return;
       }
       actions.setModalState(els.modalPaste, false);
-      paste.uploadAndPasteImage(ctx, entry, imgMatch.blob, imgMatch.type);
+      paste.pasteAttachment(ctx, entry, attachment);
       return;
     }
     const { text: raw } = paste.readClipboardDataText(ev.clipboardData);

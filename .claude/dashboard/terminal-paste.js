@@ -28,19 +28,27 @@
     return { text: parseUriList(clipboardData.getData('text/uri-list') || ''), uriList: true };
   }
 
-  function findClipboardImageItem(clipboardData) {
-    if (!clipboardData) return null;
-    for (const item of Array.from(clipboardData.items || [])) {
-      const type = item ? normalizeImageType(item.type) : '';
-      if (!type || typeof item.getAsFile !== 'function') continue;
-      const blob = item.getAsFile();
-      if (blob && blob.size !== 0) return { blob, type };
+  function classifyClipboard(data, session) {
+    const files = data?.files?.length ? Array.from(data.files) :
+      Array.from(data?.items || [], item => item.getAsFile?.()).filter(Boolean);
+    if (!files.length) return null;
+    const type = normalizeImageType(files[0].type);
+    if (files.length === 1 && type && session && session.kind !== 'shell-host' && !session.id.startsWith('host-')) {
+      return { kind: 'image', blob: files[0], type };
     }
-    for (const blob of Array.from(clipboardData.files || [])) {
-      const type = blob && normalizeImageType(blob.type);
-      if (type && blob.size !== 0) return { blob, type };
+    return { kind: 'files', files };
+  }
+
+  function pasteAttachment(ctx, entry, attachment) {
+    const session = window.DASH_TERM_UI.activeSessionOf(ctx.state);
+    if (!window.DASH_TERM_UPLOAD.supportedSession(session)) {
+      ctx.actions.showNotice(window.DASH_TERM_UPLOAD.FOREMAN_NOTICE, entry.id, true);
+    } else if (attachment.kind === 'image') {
+      return uploadAndPasteImage(ctx, entry, attachment.blob, attachment.type);
+    } else {
+      return window.DASH_TERM_UPLOAD.uploadFiles(ctx, attachment.files.map(file =>
+        file.name ? file : new window.File([file], 'clipboard.' + file.type.split('/')[1], { type: file.type })));
     }
-    return null;
   }
 
   async function uploadAndPasteImage(ctx, entry, blob, mimeType) {
@@ -91,11 +99,11 @@
     const entry = ui.activeEntryOf(ctx.state);
     const session = ui.activeSessionOf(ctx.state);
     if (!session || !ui.isEntryConnected(entry) || !entry.adapter) return;
-    const imgMatch = findClipboardImageItem(ev.clipboardData);
-    if (imgMatch) {
+    const attachment = classifyClipboard(ev.clipboardData, session);
+    if (attachment) {
       ev.preventDefault();
       ev.stopPropagation();
-      uploadAndPasteImage(ctx, entry, imgMatch.blob, imgMatch.type);
+      pasteAttachment(ctx, entry, attachment);
       return;
     }
     const { text, uriList } = readClipboardDataText(ev.clipboardData);
@@ -145,33 +153,41 @@
 
   async function readRepresentation(item, rawType, type) {
     const blob = await item.getType(rawType);
-    if (!blob || blob.size === 0) return null;
-    if (IMAGE_TYPES.has(type)) return { kind: 'image', blob, type };
+    if (!blob) return null;
+    if (blob.name) return { kind: 'file', blob };
+    if (blob.size === 0) return null;
+    if (IMAGE_TYPES.has(type)) return { kind: 'file', blob };
+    if (type !== 'text/plain' && type !== 'text/uri-list') return null;
     const raw = await blob.text();
     const text = type === 'text/uri-list' ? parseUriList(raw) : raw;
-    return text ? { kind: 'text', text } : null;
+    return text ? { kind: type, text } : null;
   }
 
   async function readClipboardItem(items) {
     if (!Array.isArray(items)) return null;
     let firstFailure;
-    for (const wanted of ['image', 'text/plain', 'text/uri-list']) {
-      for (const item of items) {
-        if (!item || !Array.isArray(item.types) || typeof item.getType !== 'function') continue;
-        for (const rawType of item.types) {
-          const type = normalizeMimeType(rawType);
-          if (wanted === 'image' ? !IMAGE_TYPES.has(type) : type !== wanted) continue;
-          let result;
-          try {
-            result = await readRepresentation(item, rawType, type);
-          } catch (error) {
-            firstFailure ??= { error };
-            continue;
-          }
-          if (result) return result;
+    const files = [];
+    let text;
+    for (const item of items) {
+      if (!item || !Array.isArray(item.types) || typeof item.getType !== 'function') continue;
+      // Count each clipboard item once even when it offers several image formats.
+      for (const rawType of item.types) {
+        let result;
+        try {
+          result = await readRepresentation(item, rawType, normalizeMimeType(rawType));
+        } catch (error) {
+          firstFailure ??= { error };
+          continue;
         }
+        if (result?.kind === 'file') {
+          files.push(result.blob);
+          break;
+        }
+        if (result && (!text || (text.kind === 'text/uri-list' && result.kind === 'text/plain'))) text = result;
       }
     }
+    if (files.length) return { files };
+    if (text) return text;
     if (firstFailure) throw firstFailure.error;
     return null;
   }
@@ -237,8 +253,8 @@
     }
     const liveEntry = ui.activeEntryOf(state);
     if (!liveEntry || !liveEntry.adapter) return;
-    if (result.kind === 'image') {
-      await uploadAndPasteImage(ctx, liveEntry, result.blob, result.type);
+    if (result.files) {
+      await pasteAttachment(ctx, liveEntry, classifyClipboard(result, ui.activeSessionOf(state)));
     } else {
       liveEntry.adapter.paste(result.text);
     }
@@ -264,7 +280,8 @@
     COPY_OK_NOTICE,
     COPY_FAIL_NOTICE,
     normalizeImageType,
-    findClipboardImageItem,
+    classifyClipboard,
+    pasteAttachment,
     readClipboardDataText,
     uploadAndPasteImage,
     pasteShortcutAction,

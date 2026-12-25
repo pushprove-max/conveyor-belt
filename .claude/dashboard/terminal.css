@@ -608,6 +608,19 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   background: var(--term-bg);
 }
 
+.drop-ov {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  padding: 2rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--info);
+  background: color-mix(in srgb, var(--info-bg) 90%, transparent);
+  border: 2px dashed currentColor;
+}
+
 .tbanner {
   display: flex;
   align-items: center;

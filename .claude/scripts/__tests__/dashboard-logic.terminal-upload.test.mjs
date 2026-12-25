@@ -7,6 +7,23 @@ import vm from 'node:vm';
 const window = {};
 vm.runInNewContext(readFileSync(new URL('../../dashboard/terminal-upload.js', import.meta.url), 'utf8'), { window });
 const { formatUploadPaths, supportedSession, ownsUpload } = window.DASH_TERM_UPLOAD;
+vm.runInNewContext(readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8'), { window });
+const { classifyClipboard } = window.DASH_TERM_PASTE;
+
+test('only a single local screenshot qualifies for image paste, even when the browser lists it twice', () => {
+  const local = { kind: 'shell-local', id: 's1' };
+  const shot = { type: 'image/png', name: 'image.png' };
+  const pdf = { type: 'application/pdf', name: 'report.pdf' };
+  const items = [{ getAsFile: () => shot }];
+  assert.equal(classifyClipboard({ items, files: [shot] }, local).kind, 'image');
+  assert.equal(classifyClipboard({ items }, { kind: 'shell-host', id: 'host-s2' }).kind, 'files');
+  assert.equal(classifyClipboard({ items: [{ getAsFile: () => null }] }, local), null);
+  for (const files of [[pdf], [shot, pdf], [shot, shot]]) {
+    const result = classifyClipboard({ files }, local);
+    assert.equal(result.kind, 'files');
+    assert.deepEqual([...result.files], files);
+  }
+});
 
 test('a reused session ID or newer upload cannot inherit a late response', () => {
   const entry = {};

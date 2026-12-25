@@ -5,15 +5,15 @@ import { bootTerminalPage, installFakeTimers, jsonResp, makeFakeTermAdapter } fr
 
 const test = cases(import.meta.url);
 
-async function boot({ width = 1100, mode = 'local', kind = 'shell-local', cli, upload, termAdapter } = {}) {
-  const sessions = [{ id: 's1', kind, cli, repo: 'api' }, { id: 's2', kind: 'shell-local', repo: 'web' }];
+async function boot({ width = 1100, mode = 'local', kind = 'shell-local', cli, upload, termAdapter, second } = {}) {
+  const sessions = [{ id: 's1', kind, cli, repo: 'api' }, second || { id: 's2', kind: 'shell-local', repo: 'web' }];
   const page = await bootTerminalPage({
     width, termAdapter,
     fetchHandler(url, opts) {
       if (url === '/api/terms') return jsonResp({ mode, enrolled: true, unlocked: true, sessions, targets: [] });
       if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tok', sessionId: JSON.parse(opts.body).sessionId });
       if (url === '/api/terms/lock' || url === '/api/terms/kill') return jsonResp({});
-      if (url === '/api/terms/s1/upload') return upload(opts);
+      if (sessions.some(s => url === '/api/terms/' + s.id + '/upload')) return upload(opts, url);
       throw new Error('Unexpected request ' + url);
     },
   });
@@ -43,6 +43,146 @@ async function boot({ width = 1100, mode = 'local', kind = 'shell-local', cli, u
   const insert = doc.querySelector('#btn-upload-insert');
   return { ...page, select, input, desktop, touch, bar, action, insert, pick };
 }
+
+test('native and dialog paste keep mixed files together and touch Paste sends a screenshot to the selected build host', async () => {
+  const second = { id: 'host-s2', kind: 'shell-host', host: 'build.example.com' };
+  const page = await boot({ second, upload: opts => jsonResp({ path: '/saved/' + opts.headers['X-File-Name'] }) });
+  try {
+    const { doc, w, sockets, adapters, calls } = page;
+    const shot = new w.Blob(['image'], { type: 'image/png' });
+    const pdf = new w.File(['report'], 'report.pdf', { type: 'application/pdf' });
+    const paste = doc.querySelector('[data-touch-key="Paste"]');
+    for (const id of ['panes', 'paste-input']) {
+      if (id === 'paste-input') {
+        paste.click();
+        await settle();
+      }
+      const ev = new w.Event('paste', { bubbles: true, cancelable: true });
+      ev.clipboardData = { files: [shot, pdf] };
+      doc.getElementById(id).dispatchEvent(ev);
+      assert.ok(ev.defaultPrevented);
+      await settle();
+      assert.equal(adapters[0].pasteCalls.at(-1), '/saved/clipboard.png /saved/report.pdf ');
+    }
+    assert.equal(adapters[0].pasteCalls.length, 2);
+    page.select(second.id);
+    await settle();
+    sockets[1].open();
+    Object.defineProperty(w.navigator, 'clipboard', {
+      value: { read: async () => [{ types: [shot.type], getType: async () => shot }] },
+    });
+    paste.click();
+    await settle();
+    assert.equal(calls.at(-1).url, '/api/terms/host-s2/upload');
+    assert.deepEqual(adapters[1].pasteCalls, ['/saved/clipboard.png ']);
+  } finally { page.close(); }
+});
+
+function drag(page, target, type, files, items = []) {
+  const ev = new page.w.Event(type, { bubbles: true, cancelable: true });
+  ev.dataTransfer = { types: ['Files'], files, items };
+  target.dispatchEvent(ev);
+  assert.ok(ev.defaultPrevented, type + ' on ' + target.id + ' must prevent navigation');
+}
+
+test('blocked file pastes explain how to retry and dismissing a Split drop warning preserves saved paths', async () => {
+  const pending = Promise.withResolvers();
+  const page = await boot({ upload: () => pending.promise });
+  try {
+    const { doc, w, sockets, adapters, insert, action, calls } = page;
+    const files = [new w.File(['data'], 'report.pdf')];
+    const notice = doc.querySelector('#term-notice');
+    function paste() {
+      const ev = new w.Event('paste', { bubbles: true, cancelable: true });
+      ev.clipboardData = { files };
+      doc.querySelector('#panes').dispatchEvent(ev);
+      assert.ok(ev.defaultPrevented);
+    }
+    doc.querySelector('#btn-split').click();
+    await settle();
+    sockets[1].open();
+    paste();
+    paste();
+    assert.match(notice.textContent, /current upload/);
+    assert.equal(action.textContent, 'Cancel');
+    doc.querySelector('#btn-find').click();
+    pending.resolve(jsonResp({ path: '/saved' }));
+    await settle();
+    paste();
+    assert.match(notice.textContent, /Close Find/);
+    doc.querySelector('#btn-find-close').click();
+    paste();
+    assert.match(notice.textContent, /Insert path/);
+    const other = doc.querySelector('.pane[data-session-id="s2"]');
+    drag(page, other, 'drop', files, [{ webkitGetAsEntry: () => ({ isDirectory: true }) }]);
+    assert.match(notice.textContent, /folders/);
+    doc.querySelector('#btn-notice-dismiss').click();
+    assert.ok(notice.hidden && !insert.hidden);
+    insert.click();
+    assert.deepEqual(adapters[0].pasteCalls, ['/saved ']);
+    assert.equal(calls.filter(call => call.url.endsWith('/upload')).length, 1);
+  } finally { page.close(); }
+});
+
+test('file drops outside the workspace, under a modal, on folders or above the batch limit never dispatch', async () => {
+  const page = await boot({ upload: () => jsonResp({ path: '/saved' }) });
+  try {
+    const { doc, w, bar, calls, adapters } = page;
+    const files = [new w.File(['x'], 'sample.csv')];
+    const panes = doc.querySelector('#panes');
+    doc.querySelector('#btn-sbar-end').click();
+    for (const id of ['btn-upload', 'srail', 'touch-bar', 'end-cancel', 'panes']) {
+      const target = doc.getElementById(id);
+      drag(page, target, 'dragover', []);
+      drag(page, target, 'drop', files);
+    }
+    doc.querySelector('#end-cancel').click();
+    drag(page, panes, 'drop', files, [{ webkitGetAsEntry: () => ({ isDirectory: true }) }]);
+    assert.match(bar.textContent, /folders/);
+    drag(page, panes, 'drop', Array(21).fill(files[0]));
+    assert.match(bar.textContent, /up to 20/);
+    assert.ok(!calls.some(c => c.url.endsWith('/upload')));
+    drag(page, panes, 'drop', files);
+    await settle();
+    assert.deepEqual(adapters[0].pasteCalls, ['/saved ']);
+  } finally { page.close(); }
+});
+
+test('Split drop focuses the connected build pane before upload and never sends to the local pane', async () => {
+  const second = { id: 'host-s2', kind: 'shell-host', host: 'build.example.com', label: 'Build shell' };
+  const page = await boot({ second, upload: () => jsonResp({ path: '/saved' }) });
+  try {
+    const { doc, w, sockets, adapters, calls } = page;
+    const overlay = doc.querySelector('#term-drop-ov');
+    const files = [new w.File(['data'], 'report.pdf')];
+    doc.querySelector('#btn-split').click();
+    await settle();
+    const local = doc.querySelector('.pane[data-session-id="s1"]');
+    const remote = doc.querySelector('.pane[data-session-id="host-s2"] .gcanvas');
+    drag(page, remote, 'drop', files);
+    assert.ok(local.classList.contains('pane-focused'));
+    sockets[1].open();
+    for (const [target, event] of [[doc, 'dragend'], [w, 'blur']]) {
+      drag(page, local, 'dragover', []);
+      assert.ok(!overlay.hidden);
+      assert.match(overlay.textContent, /s1.*local/);
+      target.dispatchEvent(new w.Event(event));
+      assert.ok(overlay.hidden);
+    }
+    drag(page, remote, 'dragover', []);
+    assert.match(overlay.textContent, /Build shell.*build\.example\.com/);
+    remote.click();
+    assert.ok(overlay.hidden);
+    local.click();
+    drag(page, remote, 'dragover', []);
+    drag(page, remote, 'drop', files);
+    assert.ok(overlay.hidden && remote.closest('.pane').classList.contains('pane-focused'));
+    await settle();
+    assert.deepEqual(calls.filter(c => c.url.endsWith('/upload')).map(c => c.url), ['/api/terms/host-s2/upload']);
+    assert.deepEqual(adapters[0].pasteCalls, []);
+    assert.deepEqual(adapters[1].pasteCalls, ['/saved ']);
+  } finally { page.close(); }
+});
 
 test('desktop Upload sends raw files in order and pastes only valid paths after partial failures', async () => {
   const requests = [];
@@ -113,6 +253,10 @@ test('touch refresh cannot enable either Upload button for a managed non-Claude 
       assert.ok(button.disabled);
       assert.match(button.title, /Foreman/);
     }
+    const panes = page.doc.querySelector('#panes');
+    drag(page, panes, 'drop', [new page.w.File(['data'], 'report.pdf')]);
+    assert.match(page.bar.textContent, /Foreman/);
+    assert.ok(!page.calls.some(c => c.url.endsWith('/upload')));
   } finally { page.close(); }
 });
 

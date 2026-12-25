@@ -469,6 +469,7 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
       panes: makeBtn(),
       touchBar: Object.assign(makeBtn(), { querySelectorAll: () => [] }),
       btnUpload: makeBtn(), touchUpload: makeBtn(), uploadInput: makeBtn(),
+      dropOverlay: { hidden: true },
       uploadAction: makeBtn(), uploadInsert: makeBtn(), uploadBar: makeBtn(), uploadText: makeBtn(),
       btnFind,
       findBar: { hidden: true },

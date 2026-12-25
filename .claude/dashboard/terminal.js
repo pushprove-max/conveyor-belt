@@ -8,7 +8,6 @@
 
   const { WS_PROTO, WS_TICKET_PREFIX, wsUrlForSession, cancelPendingConnect } = window.DASH_TERM_WS;
   const { setEntryStatus, switchActive } = window.DASH_TERM_STATE;
-
   const { parseOpenParam } = window.DASH_TERM_CHROME;
 
   function focusQuiet(el) {
@@ -956,6 +955,7 @@
       showNotice,
       focusQuiet,
       focusEntry,
+      focusSplitPane,
       setModalState,
       fetchJson,
       postJson,

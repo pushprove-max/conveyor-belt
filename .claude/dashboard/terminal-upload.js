@@ -5,6 +5,7 @@
 
   const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
   const MAX_UPLOAD_FILES = 20;
+  const FOREMAN_NOTICE = 'This Foreman cannot read uploaded files.';
   const SAFE_PATH_RE = /^[A-Za-z0-9/._+-]+$/;
 
   function formatUploadPaths(paths) {
@@ -26,6 +27,7 @@
       btnUpload: byId('btn-upload'),
       touchUpload: byId('touch-bar').querySelector('[data-touch-key="Upload"]'),
       uploadInput: byId('term-upload-input'),
+      dropOverlay: byId('term-drop-ov'),
       uploadBar: byId('term-upload-bar'),
       uploadText: byId('term-upload-text'),
       uploadInsert: byId('btn-upload-insert'),
@@ -33,13 +35,17 @@
     };
   }
 
-  function ready(ctx) {
+  function available(ctx, entry) {
     const { state, ui } = ctx;
     const term = window.DASH_TERM_UI;
-    const entry = term.activeEntryOf(state);
     return state.unlocked && !state.unloading && !document.hidden && !ui.searchOpen &&
-      !term.isInputBlocked(ctx) && supportedSession(term.activeSessionOf(state)) &&
+      !term.isInputBlocked(ctx) &&
       term.isEntryConnected(entry) && !entry.disposed && Boolean(entry.adapter);
+  }
+
+  function ready(ctx) {
+    const term = window.DASH_TERM_UI;
+    return available(ctx, term.activeEntryOf(ctx.state)) && supportedSession(term.activeSessionOf(ctx.state));
   }
 
   function ownsUpload({ state, ui }, { targetId, entry, seq }) {
@@ -52,6 +58,7 @@
   }
 
   function resetUpload(ctx) {
+    ctx.els.dropOverlay.hidden = true;
     const batch = ctx.ui.upload;
     ctx.ui.upload = null;
     if (batch) batch.controller.abort();
@@ -60,9 +67,17 @@
     ctx.els.uploadText.textContent = '';
   }
 
+  function syncDropOverlay(ctx) {
+    const overlay = ctx.els.dropOverlay;
+    if (overlay.hidden) return;
+    const target = ctx.state.tabs.get(overlay.dataset.sessionId);
+    if (ctx.ui.upload?.busy || !available(ctx, target) || target.pane.hidden) overlay.hidden = true;
+  }
+
   function syncUpload(ctx) {
     const { els, ui, state } = ctx;
     const batch = ui.upload;
+    syncDropOverlay(ctx);
     if (!state.unlocked || state.unloading) {
       // A revoked grant locks the page without disposing the tabs.
       for (const entry of state.tabs.values()) entry.pendingUpload = null;
@@ -77,7 +92,7 @@
     const disabled = Boolean(ui.upload?.busy || pending) || !ready(ctx);
     for (const button of [els.btnUpload, els.touchUpload]) {
       button.disabled = disabled;
-      button.title = session && !supportedSession(session) ? 'This Foreman cannot read uploaded files.' : 'Upload files';
+      button.title = session && !supportedSession(session) ? FOREMAN_NOTICE : 'Upload files';
     }
   }
 
@@ -90,16 +105,27 @@
     uploadBar.hidden = false;
   }
 
-  function openFilePicker(ctx) {
+  function beginUpload(ctx) {
     const entry = window.DASH_TERM_UI.activeEntryOf(ctx.state);
-    if (!ready(ctx) || ctx.ui.upload?.busy || entry.pendingUpload) return;
+    if (ctx.ui.upload?.busy || entry?.pendingUpload || !ready(ctx)) {
+      const reason = ctx.ui.upload?.busy ? 'Wait for the current upload to finish.'
+        : ctx.ui.searchOpen ? 'Close Find first.'
+        : entry?.pendingUpload ? 'Select Insert path or Dismiss first.'
+        : 'The terminal is unavailable.';
+      ctx.actions.showNotice('Cannot upload files. ' + reason, ctx.state.activeId, true);
+      return;
+    }
     ctx.ui.uploadSeq = (ctx.ui.uploadSeq || 0) + 1;
     ctx.ui.upload = {
       seq: ctx.ui.uploadSeq,
       targetId: ctx.state.activeId, entry, ws: entry.ws, adapter: entry.adapter,
       controller: new window.AbortController(), busy: false,
     };
-    ctx.els.uploadInput.click();
+    return ctx.ui.upload;
+  }
+
+  function openFilePicker(ctx) {
+    if (beginUpload(ctx)) ctx.els.uploadInput.click();
   }
 
   function finishUpload(ctx, batch, paths, warnings, stopped) {
@@ -119,7 +145,8 @@
     } else show(ctx, warnings.length ? 'warn' : 'ok', text);
   }
 
-  async function uploadFiles(ctx, batch, files) {
+  async function uploadFiles(ctx, files, batch = beginUpload(ctx)) {
+    if (!batch) return;
     if (files.length > MAX_UPLOAD_FILES) {
       show(ctx, 'warn', 'Select up to ' + MAX_UPLOAD_FILES + ' files at a time.');
       ctx.ui.upload = null;
@@ -163,7 +190,66 @@
     }
   }
 
+  function dropTarget(ctx, target) {
+    const { els, state, ui } = ctx;
+    if (!els.panes.contains(target) || ui.upload?.busy) return;
+    const pane = target.closest('.pane[data-session-id]');
+    if (!pane && (state.splitIds || target !== els.panes)) return;
+    const id = pane ? pane.dataset.sessionId : state.activeId;
+    const entry = state.tabs.get(id);
+    if (!available(ctx, entry) || entry.pane.hidden || entry.pendingUpload || (pane && pane !== entry.pane)) return;
+    return state.sessions.find(s => s.id === id);
+  }
+
+  function wireDropEvents(ctx) {
+    const { els, state, actions } = ctx;
+    const overlay = els.dropOverlay;
+    const clear = () => { overlay.hidden = true; };
+    function refuse(id, message) {
+      if (id === state.activeId) show(ctx, 'warn', message);
+      else actions.showNotice(message, null, true);
+    }
+    function handle(ev) {
+      clear();
+      const data = ev.dataTransfer;
+      if (!data || !(Array.from(data.types || []).includes('Files') || data.files?.length ||
+          Array.from(data.items || []).some(item => item.kind === 'file'))) return;
+      ev.preventDefault();
+      const session = dropTarget(ctx, ev.target);
+      if (!session) return;
+      const { id } = session;
+      if (!supportedSession(session)) {
+        if (ev.type === 'drop') refuse(id, FOREMAN_NOTICE);
+        return;
+      }
+      if (ev.type === 'dragover') {
+        overlay.dataset.sessionId = id;
+        overlay.textContent = 'Drop files into ' + window.DASH_TERM_UI.sessionNameWithSubtitle(session) +
+          ' · ' + (session.host || window.DASH_TERM_CHROME.railSectionTag([session]));
+        overlay.hidden = false;
+        return;
+      }
+      if (Array.from(data.items || []).some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
+        refuse(id, 'Select files only. You cannot upload folders.');
+        return;
+      }
+      const files = Array.from(data.files);
+      if (!files.length) return;
+      const entry = state.tabs.get(id);
+      if (state.splitIds) actions.focusSplitPane(id);
+      if (state.activeId === id && state.tabs.get(id) === entry) uploadFiles(ctx, files);
+    }
+    document.addEventListener('dragover', handle, true);
+    document.addEventListener('drop', handle, true);
+    document.addEventListener('dragend', clear, true);
+    document.addEventListener('dragleave', ev => {
+      if (!ev.relatedTarget || !els.panes.contains(ev.relatedTarget)) clear();
+    });
+    window.addEventListener('blur', clear);
+  }
+
   function wireUploadEvents(ctx) {
+    wireDropEvents(ctx);
     const { btnUpload, uploadAction, uploadInput, uploadInsert } = ctx.els;
     btnUpload.addEventListener('click', () => openFilePicker(ctx));
     uploadInput.addEventListener('cancel', () => {
@@ -179,7 +265,7 @@
         show(ctx, 'warn', 'The terminal changed or is unavailable. Select Upload again when connected.');
         return;
       }
-      uploadFiles(ctx, batch, files);
+      uploadFiles(ctx, files, batch);
     });
     uploadInsert.addEventListener('click', () => {
       const entry = window.DASH_TERM_UI.activeEntryOf(ctx.state);
@@ -194,7 +280,7 @@
     });
     uploadAction.addEventListener('click', () => {
       const entry = window.DASH_TERM_UI.activeEntryOf(ctx.state);
-      if (entry) entry.pendingUpload = null;
+      if (entry && !uploadInsert.hidden) entry.pendingUpload = null;
       resetUpload(ctx);
       syncUpload(ctx);
     });
@@ -202,7 +288,7 @@
   }
 
   window.DASH_TERM_UPLOAD = Object.freeze({
-    MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, SAFE_PATH_RE, formatUploadPaths, supportedSession, ownsUpload,
-    collectUploadEls, syncUpload, resetUpload, openFilePicker, wireUploadEvents,
+    MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, SAFE_PATH_RE, FOREMAN_NOTICE, formatUploadPaths, supportedSession, ownsUpload,
+    collectUploadEls, syncUpload, resetUpload, openFilePicker, uploadFiles, wireUploadEvents,
   });
 })();

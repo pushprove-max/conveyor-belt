@@ -182,23 +182,30 @@ local and remote sessions, the rail header shows each label separated by a comma
   alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
 - **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`, `Ctrl+Z` or `Esc`. Use
   `Ctrl+V` there to send a literal `^V`.
-- Select **Upload** to send up to 20 files to the active terminal on this machine or a build host. Each file must
-  contain data and be 25 MiB or smaller. Conveyor lists files it skips and pastes the saved paths into the prompt.
+- Select **Upload** to send files to the active terminal on this machine or a build host. You can also drag files
+  onto a connected pane. Check the session name and host before you drop them. In **Split**, the pane under the
+  pointer becomes active and receives the files. Drops outside the workspace do nothing.
+  Select up to 20 files at a time. A folder or more than 20 files stops the whole batch.
+  Each file must contain data and be 25 MiB or smaller. Conveyor lists files it skips and pastes the saved paths into the prompt.
   It adds quotes where needed and a space at the end. **Cancel** stops the upload and leaves saved files in place.
   If the terminal reconnects, the page goes into the background or you open **Find** or a dialog during an upload,
   Conveyor stops after the current file. Return to the same session and close **Find** or the dialog.
   Select **Insert path** to paste the saved paths or **Dismiss** to forget them. Locking the terminal, closing
   the session or leaving the page also clears the paths.
-  Uploads remove files older than 24 hours from inactive sessions only. Of the managed Foremen, only Claude can
-  read upload paths.
-- Press `Ctrl+V` (or `Cmd+V` on macOS) or `Ctrl+Shift+V` to paste clipboard text or images into the active terminal.
+  On each upload, Conveyor removes files older than 24 hours from inactive sessions only.
+  Shells and CLI sessions accept uploads. Of the managed Foremen, only Claude can read upload paths.
+- Press `Ctrl+V` (or `Cmd+V` on macOS) or `Ctrl+Shift+V` to paste text or files into the active terminal.
   Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables
   it. On macOS, `Ctrl+V` reads from the clipboard (and asks for permission if needed), while `Cmd+V` uses the browser's
   native paste. `Ctrl+Shift+V` also reads from the clipboard. If the browser blocks clipboard access or returns
   no text or image, the **Paste text** dialog opens. It shows the reason and a **Paste here** field.
-- Pasting a PNG, JPEG, GIF or WebP image (with the keyboard or the touch **Paste** button) saves it with mode `0600`
-  under `conveyor-term-images/<session id>/` in the server's temporary folder and pastes its path plus a space into a
-  local session; each upload removes files older than 24 hours, and remote build-host shells show a notice instead.
+- In a local session, paste one PNG, JPEG, GIF or WebP image up to 10 MiB. Conveyor saves it with mode `0600`
+  under `conveyor-term-images/<session id>/` in the server's temporary folder. It pastes the path and a space
+  into the prompt. Each image upload removes images older than 24 hours.
+  If you paste a document, several files together or an image into a build host session, Conveyor sends the
+  files to the active session with the same limits as **Upload**. Check the session and host before you paste.
+  If a file paste cannot start, read the notice and paste again after you close **Find**, finish the current
+  upload or insert or dismiss the saved paths. If your browser leaves files out, select **Upload** to choose them.
 - To send a file to a build-host shell, use `POST /api/terms/<id>/upload` with the full `host-` session ID.
   Send up to 25 MiB as `application/octet-stream` and put the file name in `X-File-Name`. The reply gives the
   private path on the build host under `/tmp/conveyor-term-uploads/`. If the request times out, check that
@@ -270,10 +277,11 @@ local and remote sessions, the rail header shows each label separated by a comma
   even if you used another CLI in that pane.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
-  **Keyboard**, **Upload**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. **Paste** pastes the text
-  or the image of the clipboard into the active terminal. If the browser blocks clipboard access or returns
+  **Keyboard**, **Upload**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**.
+  Tap **Upload** to choose files without opening the keyboard. Tap **Paste** for text, images or other files.
+  If the browser blocks clipboard access or returns
   no text or image, the **Paste text** dialog opens. It shows the reason and a **Paste here** field. Paste into the field
-  to send text or an image at once, or enter text from the keyboard and select **Send to terminal**. If the session is
+  to send text or files at once, or enter text from the keyboard and select **Send to terminal**. If the session is
   no longer active or connected, the dialog stays open with your text and shows an error. **Cancel**, **Close** and
   Escape close the dialog without sending and clear the field. On those screens, the terminal keeps
   the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
