@@ -629,7 +629,7 @@ turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || ret
 # `Depends on: <card id>` or `Depends on: #N` in its entry (tcovl(), lib/ovlcards.sh), which testpick() waits on,
 # listed in its ovlDeps. When overlap() runs, ovlended() reads retried cards too and removes the line if the card
 # or issue ended blocked, closed or shut, or if it names the split part's own parent, even while the parent is open.
-# A full belt skips overlap(). The turn then starts only the cards
+# A full belt previews one opening (ovlahead). The turn then starts only the cards
 # the check read (OVLCARDS), as it does once a queued issue got its line. A complete match can also make an issue
 # wait on a card id. A queued card is judged once against the same belt (OVL_SEEN, c:<entry id>): one judged before
 # is not sent again. It does not count in OVLN. A call no valid answer line could come from is not made.
@@ -655,6 +655,7 @@ ovlfailed() { # <original control> <belt key> <issues> <cards> <error>
   [ "$OVLN" != 0 ] || w='the queue starts no card in this turn'
   echo "conveyor: the same-file check of $(jq -rn --argjson q "$3" --argjson c "$4" '$q | map("#\(.)") + $c | join(", ")') failed ($5); $w" >&2
 }
+. "${BASH_SOURCE[0]%/*}/ovlahead.sh" || return 1
 overlap() { # <open issues json> <retried or ""> <the control record> [<free slots>, 1 when not given]: sets OVL to the open issues, with the lines it added, OVLREL, OVLN and OVLCARDS
   # A landed hold frees a slot. Check the replacement before the pick can take it.
   local held pickentries=${pickentries:-} pickfarrows=${pickfarrows:-}
@@ -678,7 +679,8 @@ ovlbatch() {
   [ "$(pauselift "$3")" = "$3" ] || MAINRED='' # a pause a red release lifts starts no main-red fix card, as in pick() (pickstate(), lib/relfix.sh): no lane is kept for one
   [ -n "$1" ] || return 0
   all=$(turncards history) || return 1
-  ovlended "$1" || return 1
+  OVLAHEAD='no comparison needed'
+  [ -n "${preview:-}" ] || ovlended "$1" || return 1
   # The record with the hold after an edit applied (edited()), as the pick applies it from the same issues before it
   # takes one (rehold()): else the check judges an issue the pick then holds, and the pick takes the next one unjudged.
   # When it cannot be applied, the pick's own rehold() fails too, and nothing is picked.
@@ -695,7 +697,11 @@ ovlbatch() {
   # The cards with no GitHub issue on the belt (a split part, a review follow-up), by card id, with their picked line's title and entry.
   bc=$(jq -c 'map(select(.issue == 0) | del(.issue))' <<<"$active") || return 0
   bk="$belt $(jq -c 'map(.card)' <<<"$bc")" # the belt an item is judged against (OVL_SEEN)
-  ovlrefresh "$all" "$active" || { echo "conveyor: could not read the covering cards" >&2; OVLN=0; return 0; }
+  if [ -n "${preview:-}" ]; then
+    OVL_COVER=$(ovlread) || return 1
+  else
+    ovlrefresh "$all" "$active" || { echo "conveyor: could not read the covering cards" >&2; OVLN=0; return 0; }
+  fi
   if [ -s "$TACARDS" ]; then
     [ -n "$pickentries" ] || pickentries "$OVL" || return 1
     [ -n "$2" ] || pickbacks || return 1
@@ -704,6 +710,7 @@ ovlbatch() {
   : "$SERVER_US" # Only the final choice is timed on a picked line.
   # If the priority choice disappears before start, no ordinary replacement has been judged.
   if jq -e '.ready[0].skipOverlap' <<<"$answer" >/dev/null; then
+    OVLAHEAD='priority pick'
     OVLQ='[]' OVLCARDS='[]'
     return 0
   fi
@@ -733,8 +740,10 @@ ovlbatch() {
     OVLQ=''
     return 0
   fi
-  overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc" "$history" defer ||
-    { OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$OVLANS"; return 0; }
+  ovlquestion "$q" "$belt" "$OVL" "$3" "$qc" "$bc" "$history" defer ||
+    { [ -z "${preview:-}" ] || return 1; OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$OVLANS"; return 0; }
+  [ -z "${preview:-}" ] || return 0
+  [ "$OVLAHEAD" != used ] || OVLCARDS=$qa
   local landed=''
   ovlholds || { echo "conveyor: could not apply the landed overlap verdict" >&2; return 1; }
   # A release overrides only this text. Even on the same belt a later edit needs a fresh judgement.

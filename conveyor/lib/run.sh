@@ -750,6 +750,10 @@ turnask() {
   fi
   if [ -z "$asking$issuewhy" ] && [ "$now" = running ] && [ -z "$nopack" ] && ! ghwait >/dev/null && issuesaved; then
     nowclosed "${ctl:-}" "$issues" "$issueseen"
+    if [ "$cap" -gt 0 ] && [ "$building" -ge "$cap" ] && [ -z "$old$nocli$mhold$bhold" ] &&
+        [ "$left" != 0 ] && ! apifresh && [ -n "${ovlfile:-}" ]; then
+      ( ovlahead "$issues" "$ctl" ) 8>&- </dev/null &
+    fi
   fi
   if [ "$lastwhy" != "$issuewhy" ]; then
     [ -z "$issuewhy" ] || echo "conveyor: $issuewhy" >&2
@@ -802,6 +806,7 @@ turnask() {
 # Its status is 0 when it started a card, 1 when it started none (why: TURNWHY), and 2 when the pick found the loop's code stale (the next turn says so, and stops picking unless its restart is due: due, turnopen()).
 # shellcheck disable=SC2034 # TURNWHY is read by turnpicks() in lib/pick.sh
 turnpick() {
+  local OVLAHEAD='priority pick'
   local TURNBUILDING=$building TURNOTHER=${others:-} TURNOWN TURNOFF=${landingcards:-} mode='' p
   local pickentries='' pickfarrows='' OVLREL=- OVLQ='' JUDGED='' RELSEEN=- NOWSEEN LANESEEN=''
   TURNWHY=none picked=''
@@ -912,6 +917,7 @@ run() { # [max-cards] [serve]
   runtraps
   local CONVEYOR_STDB_SOCK CONVEYOR_STDB_DIRECT=1 recordtried='' turnfails=0
   recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 1
+  local ovlfile=$recorddir/overlap
   CONVEYOR_STDB_SOCK=$recorddir/sock
   # Only loop questions use this socket. Writes and other commands keep their own clients.
   export -n CONVEYOR_STDB_SOCK CONVEYOR_STDB_DIRECT

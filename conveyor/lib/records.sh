@@ -60,6 +60,7 @@ lockedfor() { # <step> <command> [args]
 # locked), a clock that is not a number or one later than now, or a line that is not one JSON object, <line> as it is.
 lockstamp() { # <line>
   local line=$1
+  [ -z "${OVLAHEAD:-}" ] || line=$(jq -c --arg why "$OVLAHEAD" '.overlapAhead = $why' <<<"$line") || return 1
   [ -z "${SERVER_US:-}" ] || line=$(jq -c --argjson us "$SERVER_US" '.serverSec = ($us / 1000000)' <<<"$line") || return 1
   clockstamp "${LOCKAT:-}" '.lockSec = (($us / 1000 | round) / 1000)' "$line"
 }

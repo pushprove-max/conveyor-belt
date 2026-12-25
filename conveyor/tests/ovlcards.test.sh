@@ -45,6 +45,87 @@ ovlcadd() { # <id> <title> <time> [<fields>]
 # cQ's entry, as the check left it.
 ovlcentry() { jq -c '.cards[] | select(.id == "cQ") | {body, ovlDeps}' "$ST/testactions/cards.json"; }
 
+# Run the full turn's issue read, join its check, then let the real pick take one opening.
+ovlpreview() {
+  ovlcsetup "echo asked >> \"\$STUB/calls\"; echo '${2:-NONE}'"
+  fx_in 'cd "$R" || exit 8
+    declare -A shuts=() took=() mine=() ranon=()
+    cardrun() { echo "started $1"; }
+    building=1 cap=1 left=-1 pct= now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= serve=1 pusher= started=0 waits= ctl=$(ctl) ktried=$SECONDS
+    ovlfile=$STUB/early
+    echo "[]" > "$ISSUES"
+    '"${3:-:}"'
+    turnask; wait
+    echo "ahead $(wc -l < "$STUB/calls")"
+    ovlcentry
+    '"$1"'
+    building=0 asking=1 issues=$(asked) ctl=$(ctl)
+    turnpick; wait'
+  grep -qx 'ahead 1' "$T/$CASE/run.out" && [ "$RC" = 0 ] || fail "full turn did not ask once: $(cat "$T/$CASE/run.out")"
+}
+ovlpreviewland() {
+  ovlpreview 'cardrecline "$OVB" 0 landed 2026-11-01T00:05:00Z "{\"sha\":\"$(git rev-list --max-parents=0 HEAD)\",\"product\":false}"' NONE "${1:-:}"
+}
+# An unrelated landing used to put the model on the path to a free slot.
+t_ovlaheadland() {
+  ovlpreviewland
+  [ "$(wc -l < "$STUB/calls")" = 1 ] && jq -es 'any(.entry == "cQ" and .overlapAhead == "used")' "$ST/cards.jsonl" >/dev/null ||
+    fail "the pick did not use the early answer: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl")"
+}
+# The fixture commit adds a.txt. A check against the running card cannot clear that file after it lands.
+t_ovlaheadfile() {
+  ovlpreviewland 'jq ".cards[1].body += \" Change a.txt\"" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS"'
+  [ "$(wc -l < "$STUB/calls")" = 2 ] && grep -qx '# Recently finished work' "$STUB/asked" &&
+    jq -es 'any(.entry == "cQ" and .overlapAhead == "landing touched a named file")' "$ST/cards.jsonl" >/dev/null ||
+    fail "the pick ignored a change to a.txt: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl")"
+}
+
+# An edit must invalidate the answer even when the entry id stays the same.
+t_ovlaheadedit() {
+  ovlpreview 'jq ".cards[1].body += \" edited\"" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS"'
+  [ "$(wc -l < "$STUB/calls")" = 2 ] && grep -q edited "$STUB/asked" && [ "$(ovlcq)" = 1 ] ||
+    fail "the edited entry started without a fresh comparison: $(cat "$T/$CASE/run.out")"
+}
+# Another start after the question has never been compared with cQ.
+t_ovlaheadnew() {
+  ovlpreview 'cardrecline c20261101T000003-p-0 0 picked 2026-11-01T00:00:03Z "{\"title\":\"Another card\"}"'
+  [ "$(wc -l < "$STUB/calls")" = 2 ] && grep -q 'Another card' "$STUB/asked" &&
+    jq -es 'any(.entry == "cQ" and .overlapAhead == "running cards changed")' "$ST/cards.jsonl" >/dev/null ||
+    fail "the pick missed the new running card: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl")"
+}
+# A forecast must not put a wait in the queue until the pick confirms it.
+t_ovlaheadwait() {
+  ovlpreview ':' "cQ DEPENDS $OVB: conveyor/lib/pick.sh"
+  grep -q '"ovlDeps":null' "$T/$CASE/run.out" && [ "$(wc -l < "$STUB/calls")" = 1 ] &&
+    [ "$(ovlcq)" = 0 ] && grep -Fq "Depends on: $OVB" <<<"$(ovlcentry)" ||
+    fail "the wait was early, missing or judged twice: $(cat "$T/$CASE/run.out"; ovlcentry)"
+}
+
+# A failed comparison of inputs must not let the pick skip the foreground check.
+t_ovlaheadread() {
+  ovlpreview 'ovlinputs() { return 1; }'
+  [ "$(wc -l < "$STUB/calls")" = 2 ] && jq -es 'any(.entry == "cQ" and .overlapAhead == "cannot read early check inputs")' "$ST/cards.jsonl" >/dev/null ||
+    fail "no fresh check after the read failed: $(cat "$T/$CASE/run.out")"
+}
+# A second full turn must return while the first question is still in flight.
+t_ovlaheadbusy() {
+  ovlpreview 'recordowner=$BASHPID recorddir=${ovlfile%/*}
+    recordend; [ ! -d "$STUB/records" ] || exit 4' NONE '
+    mkdir "$STUB/records" || exit 2
+    ovlfile=$STUB/records/overlap
+    eval "real_$(declare -f overlapcall)"
+    overlapcall() {
+      if [ ! -e "$STUB/first" ]; then touch "$STUB/first"; ev_signal asked; ev_wait finish || return 1; fi
+      real_overlapcall "$@"
+    }
+    turnask
+    ev_wait asked || exit 3
+    turnask; wait "$!"
+    ev_signal finish; wait'
+  [ "$(wc -l < "$STUB/calls")" = 2 ] && jq -es 'any(.entry == "cQ" and .overlapAhead == "no early answer")' "$ST/cards.jsonl" >/dev/null ||
+    fail "the pick skipped the check after the loop discarded its answer: $(cat "$T/$CASE/run.out")"
+}
+
 # With all free lanes open, overlap preloaded the queue and pickentries parsed it again for the judge.
 t_ovlcardsreadonce() {
   ovlcsetup 'echo NONE'
