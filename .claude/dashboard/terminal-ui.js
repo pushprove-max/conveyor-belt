@@ -31,6 +31,7 @@
   );
   const TOUCH_KEYS = Object.freeze([
     Object.freeze({ id: 'Keyboard', label: 'Keyboard', bytes: null }),
+    Object.freeze({ id: 'Upload', label: 'Upload', bytes: null }),
     Object.freeze({ id: 'Esc', label: 'Esc', bytes: '\x1b' }),
     Object.freeze({ id: 'Ctrl', label: 'Ctrl', bytes: null }),
     Object.freeze({ id: 'Tab', label: 'Tab', bytes: '\t' }),
@@ -448,6 +449,7 @@
   }
 
   function resetTouch(ctx) {
+    window.DASH_TERM_UPLOAD.resetUpload(ctx);
     clearTouchSelection(ctx);
     const changed = ctx.ui.ctrlArmed || ctx.ui.keyboardOpen;
     ctx.ui.ctrlArmed = false;
@@ -463,22 +465,13 @@
   }
 
   function syncTouchBar(ctx) {
-    const { els, state, ui } = ctx;
+    const { state, ui } = ctx;
     const connected = isEntryConnected(activeEntryOf(state));
     const enabled = connected && !isInputBlocked(ctx);
     if (isInputBlocked(ctx)) clearTouchSelection(ctx);
     if (!enabled && ui.ctrlArmed) ui.ctrlArmed = false;
     if ((!enabled || !isTouchViewport(window)) && ui.keyboardOpen) ui.keyboardOpen = false;
-    for (const btn of els.touchBar.querySelectorAll('.touch-key')) {
-      btn.disabled = !enabled;
-      if (btn.dataset.touchKey === 'Ctrl') {
-        btn.classList.toggle('on', ui.ctrlArmed);
-        btn.setAttribute('aria-pressed', String(ui.ctrlArmed));
-      } else if (btn.dataset.touchKey === 'Keyboard') {
-        btn.classList.toggle('on', ui.keyboardOpen);
-        btn.setAttribute('aria-pressed', String(ui.keyboardOpen));
-      }
-    }
+    window.DASH_TERM_TOUCHBAR.renderTouchBar(ctx, enabled);
     syncAllInputModes(ctx);
   }
 
@@ -624,6 +617,7 @@
       return;
     }
     setCtrlArmed(ctx, false);
+    if (id === 'Upload') return window.DASH_TERM_UPLOAD.openFilePicker(ctx);
     if (id === 'Copy') {
       window.DASH_TERM_PASTE.handleTouchCopy(ctx);
       return;
@@ -784,6 +778,7 @@
   }
 
   function wireControlEvents(ctx) {
+    window.DASH_TERM_UPLOAD.wireUploadEvents(ctx);
     const { els, state } = ctx;
     els.sendkeyMenu.addEventListener('toggle', () => {
       els.sendkeySummary.setAttribute('aria-expanded', String(Boolean(els.sendkeyMenu.open)));

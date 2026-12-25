@@ -11,6 +11,8 @@ const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-sear
 const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
 const CT_TERM_SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
+const TERMINAL_TOUCHBAR_SRC = readFileSync(new URL('../../dashboard/terminal-touchbar.js', import.meta.url), 'utf8');
+const TERMINAL_UPLOAD_SRC = readFileSync(new URL('../../dashboard/terminal-upload.js', import.meta.url), 'utf8');
 const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
 const TERMINAL_PASTEBOX_SRC = readFileSync(new URL('../../dashboard/terminal-pastebox.js', import.meta.url), 'utf8');
 const TERMINAL_TOUCHSELECT_SRC = readFileSync(new URL('../../dashboard/terminal-touchselect.js', import.meta.url), 'utf8');
@@ -439,6 +441,8 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
     assert.equal(ov.layer.hidden, true);
 
     // Find open, History open, modal (via syncTouchBar), session change (via resetTouch), and exited session clear touch selection.
+    vm.runInNewContext(TERMINAL_TOUCHBAR_SRC, { window: env.window });
+    vm.runInNewContext(TERMINAL_UPLOAD_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_PASTEBOX_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_FIND_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_STATE_SRC, { window: env.window, document: env.doc });
@@ -464,6 +468,8 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
       sendkeyList: Object.assign(makeBtn(), { querySelectorAll: () => [] }),
       panes: makeBtn(),
       touchBar: Object.assign(makeBtn(), { querySelectorAll: () => [] }),
+      btnUpload: makeBtn(), touchUpload: makeBtn(), uploadInput: makeBtn(),
+      uploadAction: makeBtn(), uploadBar: makeBtn(), uploadText: makeBtn(),
       btnFind,
       findBar: { hidden: true },
       findInput: makeBtn(),

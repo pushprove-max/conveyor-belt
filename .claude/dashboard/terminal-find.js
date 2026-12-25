@@ -93,6 +93,7 @@
     const prevId = ui.searchSessionId;
     if (!ui.searchOpen && els.findBar.hidden) return;
     ui.searchOpen = false;
+    window.DASH_TERM_UPLOAD.syncUpload(ctx);
     ui.searchSessionId = null;
     els.findBar.hidden = true;
     setStatus(ctx, '', false);
@@ -129,6 +130,7 @@
     if (els.sendkeyMenu.open) termUi.setSendkeyOpen(els, false);
     termUi.setCtrlArmed(ctx, false);
     ui.searchOpen = true;
+    window.DASH_TERM_UPLOAD.syncUpload(ctx);
     ui.searchSessionId = entry.id;
     els.findBar.hidden = false;
     els.findInput.value = ui.searchQuery;

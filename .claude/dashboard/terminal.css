@@ -622,6 +622,9 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 .tbanner.warn { background: var(--warn-bg); color: var(--warn); border-bottom-color: var(--warn); }
 .tbanner.bad { background: var(--bad-bg); color: var(--bad); border-bottom-color: var(--bad); }
 .tbanner.info { background: var(--info-bg); color: var(--info); border-bottom-color: var(--info); }
+.tbanner.ok { background: var(--ok-bg); color: var(--ok); border-bottom-color: var(--ok); }
+#term-upload-bar { flex-wrap: nowrap; }
+#term-upload-text { overflow-wrap: anywhere; max-height: 6em; overflow-y: auto; }
 #term-notice { flex-wrap: nowrap; }
 #term-notice-text { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 .tbanner-close {
@@ -1187,6 +1190,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 
 @media (max-width: 700px) {
+  .btn-upload { display: none; }
   .shell-app.pulse-sheet .pulse-resizer { display: none; }
   .shell-app.pulse-sheet .pulse-dock {
     position: absolute;

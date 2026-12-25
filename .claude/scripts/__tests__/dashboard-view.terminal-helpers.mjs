@@ -195,6 +195,7 @@ export async function bootTerminalPage({
 } = {}) {
   const dom = new JSDOM(read('terminal.html'), { url, runScripts: 'outside-only' });
   const w = dom.window;
+  Object.defineProperty(w.document, 'hidden', { configurable: true, value: false });
   if (width !== undefined) setViewportWidth(w, width);
   const calls = [];
   const sockets = [];
@@ -221,9 +222,11 @@ export async function bootTerminalPage({
   w.eval(read('parts/ct-notify-rules.js'));
   w.eval(read('terminal-state.js'));
   w.eval(read('terminal-ws.js'));
+  w.eval(read('terminal-upload.js'));
   w.eval(read('terminal-paste.js'));
   w.eval(read('terminal-pastebox.js'));
   w.eval(read('terminal-find.js'));
+  w.eval(read('terminal-touchbar.js'));
   w.eval(read('terminal-ui.js'));
   w.eval(read('terminal-status.js'));
   w.eval(read('terminal-chrome.js'));

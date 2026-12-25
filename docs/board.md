@@ -182,6 +182,11 @@ local and remote sessions, the rail header shows each label separated by a comma
   alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
 - **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`, `Ctrl+Z` or `Esc`. Use
   `Ctrl+V` there to send a literal `^V`.
+- Select **Upload** to send up to 20 files to the active terminal on this machine or a build host. Each file must
+  contain data and be 25 MiB or smaller. Conveyor lists files it skips and pastes the saved paths into the prompt.
+  It adds quotes where needed and a space at the end. **Cancel** stops the upload and leaves saved files in place.
+  Uploads remove files older than 24 hours from inactive sessions only. Of the managed Foremen, only Claude can
+  read upload paths.
 - Press `Ctrl+V` (or `Cmd+V` on macOS) or `Ctrl+Shift+V` to paste clipboard text or images into the active terminal.
   Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables
   it. On macOS, `Ctrl+V` reads from the clipboard (and asks for permission if needed), while `Cmd+V` uses the browser's
@@ -261,7 +266,7 @@ local and remote sessions, the rail header shows each label separated by a comma
   even if you used another CLI in that pane.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
-  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. **Paste** pastes the text
+  **Keyboard**, **Upload**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. **Paste** pastes the text
   or the image of the clipboard into the active terminal. If the browser refuses the clipboard read or gives no
   clipboard access, the **Paste text** dialog opens with the reason and a **Paste here** field: paste into the field
   to send text or an image at once, or enter text from the keyboard and select **Send to terminal**. If the session is

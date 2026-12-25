@@ -9,9 +9,7 @@
   const { WS_PROTO, WS_TICKET_PREFIX, wsUrlForSession, cancelPendingConnect } = window.DASH_TERM_WS;
   const { setEntryStatus, switchActive } = window.DASH_TERM_STATE;
 
-  function parseOpenParam(search) { return window.DASH_TERM_CHROME.parseOpenParam(search); }
-
-  function byId(id) { return document.getElementById(id); }
+  const { parseOpenParam } = window.DASH_TERM_CHROME;
 
   function focusQuiet(el) {
     if (window.DASH_FOCUS && typeof window.DASH_FOCUS.focusQuiet === 'function') {
@@ -19,10 +17,11 @@
     }
   }
 
-  function collectEls() {
+  function collectEls(byId) {
     return Object.assign(
       window.DASH_TERM_CHROME.collectChromeEls(byId),
       window.DASH_TERM_UI.collectUiEls(byId),
+      window.DASH_TERM_UPLOAD.collectUploadEls(byId),
       window.DASH_TERM_PASTEBOX.collectPasteBoxEls(byId),
       window.DASH_TERM_MODALS.collectPolicyEls(byId),
       window.DASH_TERM_MODALS.collectTakeoverEls(byId),
@@ -76,7 +75,7 @@
     };
   }
 
-  const els = collectEls();
+  const els = collectEls(id => document.getElementById(id));
   const state = createState();
   let termUi = null;
   const counts = { fits: 0, resizes: 0, bytes: 0 };
