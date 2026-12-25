@@ -32,17 +32,9 @@
 # start (SessionStart): repairs the shell for older commands and moves the lane to main (follow), then the lane's rules:
 #   where reports go, that work filed by research-file starts held, that a
 #   message for the project's Foreman goes by research-file --tell (foreman/tell.sh), and last where its code is.
-# guard (PreToolUse): refuses a git command that can change what git tracks (a commit, a push; git by any path; a
-#   subcommand made by an expansion cannot be read, so it is refused too), and, so that refusal is not run round, a
-#   program whose commands cannot be read: a program the session could have written (including a clone's files), run by
-#   its path or given to a shell or an interpreter (this engine's research-file and research-ask are allowed), any interpreter run for
-#   more than its version or help (code inline, python -c, or on its input); for Claude (CONVEYOR_RESEARCH_CLI and
-#   CONVEYOR_INTERACTIVE_CLI unset or empty, or claude), any Bash call when the lane's shell is not the one Claude Code runs (Claude Code runs plain bash when
-#   CLAUDE_CODE_SHELL names no program); for Antigravity, Codex and OpenCode, any allowed Bash call is rewritten via
-#   updatedInput to run inside research-bash (refused if research-bash or its writable folders are missing); and an
-#   edit or write by the Edit tools anywhere but the folders the lane's shell may write (excluding lanes/research-config),
-#   or to a file git tracks or in a git folder
-#   there (a symbolic link is followed to the file it writes).
+# guard (PreToolUse): requires Claude Code to use research-bash and wraps commands for the other three CLIs
+#   in that shell via updatedInput. The sandbox enforces file and socket limits. Edit tools run outside it,
+#   so the guard checks their paths separately.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
@@ -592,7 +584,9 @@ start() {
   cwd=$(jq -r '.cwd // empty | strings' <<<"$in")
   [ "$src" = compact ] || at=$(follow "$cwd") || return 1
   top=$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null) || top=${cwd:-.}
-  echo "# Research lane: you research and report; you change nothing git tracks. A commit, a push and an edit to a tracked file are refused here."
+  echo "# Research lane: research and report. Commands have read-only access outside the lane's writable folders."
+  echo "# The lane moves to the project's main at each start. The sandbox blocks git fetch in this worktree."
+  echo "# You can run scripts and Git reads. Do not commit, push or edit tracked files."
   case $cli in
     antigravity | codex | opencode)
       echo "# Tracked files in this worktree are read-only; write only under $REPORT_DIR/. No subagents are available."
@@ -625,23 +619,6 @@ deny() {
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
 }
 
-# The commands that run a program they are given (a file, or what they read).
-RUNNERS='bash|sh|zsh|dash|ksh|fish|source|\.|eval|exec|env|xargs|nohup|timeout|nice|command|builtin|python[0-9.]*|node|perl|ruby|php|deno|bun|lua|tclsh'
-# The git subcommands that change nothing git tracks.
-GITREAD='status|log|show|diff|blame|grep|ls-files|ls-tree|rev-parse|cat-file|describe|shortlog|reflog|rev-list|merge-base|for-each-ref|show-ref|fetch|remote|branch|tag|help|version'
-
-# Check clone arguments before restoring quoted separators. Git can also take hooks from the environment.
-cloneok() {
-  [[ ! $1 =~ GIT_[A-Z0-9_]+= ]] && jq -en --arg w "$2" "$BACK"'
-    def safe: test("^(-[qvnsl]|--(quiet|verbose|progress|no-progress|no-checkout|single-branch|no-single-branch|no-tags|bare|mirror|sparse|no-local|no-hardlinks|shallow-submodules|reject-shallow|depth|branch|filter|origin|shallow-since|shallow-exclude)|-[bo]|--)$")
-      or test("^(--(depth|branch|filter|origin|shallow-since|shallow-exclude)=|-[bo])[-a-zA-Z0-9_./:@%+~]+$")
-      or test("^(\\$TMPDIR/|\\$\\{TMPDIR\\}/|[a-zA-Z0-9_./:@%+~])[-a-zA-Z0-9_./:@%+~ ]*$");
-    [$w | splits("[;&|()\\n]") | gsub("[<>]+"; " ") | [splits("\\s+") | select(length > 0) | back]
-      | select(any(.[]; test("(^|/)git$")))
-      | select(index("clone") != null) | .[index("clone")+1:]] |
-    length > 0 and all(.[][]; safe)' >/dev/null
-}
-
 # tracked <path> <dir>...: 0 when the path (a relative one taken from each dir), or a file under it or matching it, is
 # one git tracks, or is in a git folder; a symbolic link is followed (a write goes where it points); a path or dir made
 # by an expansion cannot be read, so it counts as tracked.
@@ -663,106 +640,6 @@ tracked() {
   done
   return 1
 }
-# A clone's index says nothing about whether the session could have written a program.
-# A previous command can create the program. Require a trusted index even for a missing path.
-writable() {
-  local p=$1 b e; shift
-  [[ $p != *['$`']* ]] || return 0
-  [[ $p != "~/"* ]] || p=$HOME/${p#"~/"}
-  for b in "$@"; do
-    if [[ $p == /* ]]; then e=$p; else [[ $b != *['$`']* ]] || return 0; e=$b/$p; fi
-    [ -x "$HERE/research-file" ] && [ "$e" -ef "$HERE/research-file" ] && continue
-    [ -x "$HERE/research-ask" ] && [ "$e" -ef "$HERE/research-ask" ] && continue
-    e=$(p_realpath "$e") || return 0
-    if [ -n "${CONVEYOR_RESEARCH_REPORTS:-}" ]; then
-      git -C "$CONVEYOR_RESEARCH_REPORTS/.." --literal-pathspecs ls-files --error-unmatch -- "$e" >/dev/null 2>&1 && continue
-    fi
-    git -C "$HERE" --literal-pathspecs ls-files --error-unmatch -- "$e" >/dev/null 2>&1 || return 0
-  done
-  return 1
-}
-# A redirection to a file descriptor (2>&1, >&2) is no command, and &> writes as > does.
-REDIRS='gsub("[0-9]*[<>]&[0-9-]*"; "") | gsub("&>"; ">")'
-PLAIN='gsub("\\$?[\"\u0027]|\\\\"; "") | '"$REDIRS"
-# Keep a literal # from starting a comment in either view, even after empty quotes start a word.
-# In QUOTED, also move quoted word separators up by 0xE000 so `"a b.txt"` stays one word. `back` restores them.
-# A $ in single quotes or after a backslash (rg '\$HOME') is held too: it expands nothing.
-# An ANSI-C quote ($'\x2d') is decoded by
-# the shell, not here, so its word keeps a held backquote: it is read as one made by an expansion.
-SHELLWORDS='def held: if test("[\\s;&|(){}<>=,:`]") then explode | map(. + 57344) | implode else . end;
-  reduce (explode[] | [.] | implode) as $c ({o: "", raw: "", q: null, e: false};
-      (if $c == "#" and (.e or .q != null or (.raw | endswith("\"") or endswith("\u0027"))) then "\ue023" else $c end) as $ch
-      | .raw += $ch
-      | if $ch == "$" and (.e or (.q != null and .q != "\"")) then .e = false | .o += ($ch | explode | map(. + 57344) | implode)
-      elif .e then .e = false | .o += ($ch | held)
-      elif $ch == "\\" and .q != "\u0027" then .e = true
-      elif .q == null and ($ch == "\"" or $ch == "\u0027") then .q = $ch
-        | if .o | endswith("$") then .o = .o[:-1] + (if $ch == "\"" then "" else "$\ue060" end) else . end
-      elif .q != null and $ch == .q then .q = null
-      elif .q != null then .o += ($ch | held)
-      else .o += $ch end)'
-QUOTED="$REDIRS | $SHELLWORDS | .o"
-BACK='def back: explode | map(if . >= 57344 and . < 57472 then . - 57344 else . end) | implode;'
-# Check each pipeline inside a group separately. Only a pipe or substitution carries the whole
-# body out. Otherwise expose just its runner to the incoming pipe and the group redirections.
-# A keyword is syntax only at command start. A completed group can end its parent immediately.
-PIPELINES='def runner: test("(^|[\\s;&|({`])(" + $r + ")([\\s;&|<>)`]|$)");
-# Mark quoted delimiters before either view removes quotes. A shell argument cannot contain NUL.
-def markdocs:
-  gsub("(?<op>(?<!<)<<-?[ \\t]*)(?=[^\\s;&|()<>`]*[\"\u0027\\\\])"; .op + "\u0000");
-def operators: gsub("\\|\\|"; ";") | gsub("\\|&"; "|");
-def pipelines:
-  {"(":")", "`":"`", "{":"}", "if":"fi", case:"esac", for:"done", select:"done", while:"done", until:"done"} as $ends
-  | operators
-  | [scan("(?<!<)<<-?[ \\t]*[^\\s;&|()<>`]+|[^\\s;&|(){}<>`]+|[ \\t]+|\\n|.")] as $tokens
-  | reduce range($tokens | length) as $i ({stack: [], pipe: "", out: [], start: true, docs: []};
-      $tokens[$i] as $part
-      # A comment cannot declare a here-document. A # inside a word is literal.
-      | if $part == "\n" then .comment = false
-        elif (.reading | not) and ($part | startswith("#")) and
-             ($i == 0 or ($tokens[$i-1] | test("^[\\s;&|()<>]+$"))) then .comment = true
-        else . end
-      # Only an expanding here-document can enter a command substitution.
-      | if .reading and ((.docs[0] | test("\\x00")) or
-          ($part != "`" and ($part != "(" or (.pipe | endswith("$") | not)))) then
-          if $part != "\n" then .pipe += $part
-          # A shell can run this line. Keep groups with their pipeline, apart from the outer stack.
-          else .out += [.pipe | pipelines]
-            | if (.docs[0] | startswith("<<-")) then .pipe |= sub("^\\t+"; "") else . end
-            | if .pipe == (.docs[0] | sub("^<<-?[ \\t]*\\x00?"; "")) then .docs = .docs[1:] else . end
-            | .pipe = "" | .reading = (.docs != [])
-          end
-        elif ($part | startswith("<<")) and (.comment or .stack[-1].arith | not) then
-          # Give held separators the same form as the closing line after scanning the whole word.
-          .docs += [$part | back | operators] | .pipe += $part
-        elif ($part | test("^\\s+$")) and (.pipe | endswith("|")) and .docs == [] then .
-        elif $part | test("^[;&\\n]$") then .out += [.pipe] | .pipe = "" | .start = true
-          | .reading = ($part == "\n" and .docs != [])
-        elif $part == "(" or ($part == "`" and (.reading or .stack[-1].close != "`")) or
-             (.start and $part != "`" and $ends[$part]) then
-          .stack += [{close: $ends[$part], from: $i, parent: .pipe, docs: (if .reading then .docs else null end),
-            arith: ($part == "(" and ($tokens[$i-1] == "(" or .stack[-1].arith))}]
-          | if .reading then .docs = [] | .reading = false | .pipe = "" else . end
-          | .pipe += $part
-          | .start = ($part | test("^(for|select|case)$") | not)
-        elif $part == .stack[-1].close and ($part == ")" or $part == "`" or .start) then
-          .stack[-1] as $group | .stack = .stack[:-1]
-          | .out += [.pipe + $part]
-          | ($part == "`" or ($part == ")" and ($group.parent | test("[<>$]$")))) as $subst
-          | .start = ($subst | not)
-          | if $group.docs then .docs = $group.docs | .reading = true else . end
-          | ($tokens[$group.from:$i+1] | join("")) as $body
-          | .pipe = ($group.parent +
-              if $subst or ($part == ")" and .stack[-1].close == "esac") or
-                 # Keep the body before a redirect substitution. Its separators belong to the inner command.
-                 (first(range($i+1; $tokens | length) | $tokens[.] | select(test("^[;&|\\n(`]$")))
-                   // "" | test("^[|(`]$")) then $body
-              elif $body | runner then " sh " else " " end)
-        else .pipe += $part
-          | .start = (($part | test("^[|)]$")) or
-              (.start and ($part | test("^(\\s+|then|else|elif|do|!|time|-p|coproc)$"))))
-        end)
-  | .out[], .pipe;'
 # writes <path> <dir>: 0 when the path (a relative one taken from dir), its symbolic links followed, is in a folder the
 # lane's shell may write (the reports folder, the lane's folder or the session's scratch folder) and is no file git tracks nor in a
 # git folder. A .. past where the path is there cannot be resolved here, so such a path is in none.
@@ -811,7 +688,7 @@ guard_edits() { # <hook input json> <dir>
 }
 
 guard() {
-  local in d c w t cmds words dirs cli reports=${CONVEYOR_RESEARCH_REPORTS:-} err
+  local in d cli reports=${CONVEYOR_RESEARCH_REPORTS:-} err
   in=$(cat)
   d=$(jq -r '.cwd // empty' <<<"$in"); d=${d:-$PWD}
   if [[ $reports == */"$REPORT_DIR" ]]; then
@@ -828,77 +705,6 @@ guard() {
         [ -x "${CLAUDE_CODE_SHELL:-}" ] && [ "$CLAUDE_CODE_SHELL" -ef "$HERE/research-bash" ] \
           || { deny "a Bash call, as the lane's sandboxed shell ($HERE/research-bash) is not the one Claude Code runs here; run \`conveyor.sh lane research create\` again and restart the session"; return 0; } ;;
     esac
-    # Quotes and backslashes are dropped first, so `git 'commit'` is seen.
-    c=$(jq -r ".tool_input.command // \"\" | $PLAIN" <<<"$in")
-    w=$(jq -r ".tool_input.command // \"\" | $QUOTED" <<<"$in")
-    local GITREAD=$GITREAD reason="a git commit, push or other git command that can change what git tracks"
-    if [[ $c == *git*clone* ]]; then
-      if cloneok "$c" "$w"; then
-        GITREAD+="|clone"
-      else
-        reason="a git clone with an unrecognized argument or Git environment setting"
-      fi
-    fi
-    # A git run by any path (/usr/bin/git) whose subcommand, past its options (with the values of those that take
-    # one), is not one that changes nothing; one made by an expansion cannot be read, so it is refused too. So is an
-    # option that can rename a subcommand or run a command (-c, with its value apart or attached, --config-env, --exec-path, git grep -O), and --output.
-    jq -en --arg c "$c" --arg r "$GITREAD" '$c | test("(^|[\\s;&|(`{/])git(?>\\s+-C\\s+\\S+|\\s+--(git-dir|work-tree|namespace|super-prefix)\\s+\\S+|\\s+-(?!c|-(config-env|exec-path)\\b)\\S+)*\\s+((?!-)(?!(" + $r + ")(\\s|$))\\S+|-c|--(config-env|exec-path)\\b)|(^|[\\s;&|(`{/])git\\s[^;&|\\n]*\\s(--output|--open-files-in-pager|-O)")' >/dev/null 2>&1 \
-      && { deny "$reason"; return 0; }
-    # What follows keeps that refusal from being run round by a program whose commands cannot be read (it could run
-    # git push): code given to an interpreter and a program the session wrote.
-    # An interpreter's own code cannot be read: it can build a tracked path no word names (open("README"+".md")). So an
-    # interpreter, run first in a part (past coproc and leading redirections) or by a shell or a command that runs one
-    # (env, timeout, xargs), is refused unless it is only asked its version or help (--version, -V, -h; -v where it
-    # runs nothing else) as its first word, which runs no code (one later can be an option's value: python3 -X --version): code inline (python -c, perl -e, node -e), on its input or in a program
-    # file (one given to it is refused below) cannot be read. The command is split with quotes kept, so quoted text
-    # is no command; a word given to a shell or a runner (bash -c "...") and a command substitution in a quoted word
-    # are read as commands too.
-    jq -e --arg r "$RUNNERS" "$BACK def quoted: $QUOTED;"'
-      def interp: test("^(.*/)?(python[0-9.]*|node|perl|ruby|php|deno|bun|lua|tclsh)$");
-      def inline($n): test("^--eval(=|$)|^-$|^<") or (($n | test("^(.*/)?python")) and test("^-[A-Za-z]*[cm]"))
-        or (($n | test("^(.*/)?(perl|ruby|lua)$")) and test("^-[A-Za-z0-9]*[eE]"))
-        or (($n | test("^(.*/)?(node|bun)$")) and test("^-[A-Za-z]*[ep]|^--print$"))
-        or (($n | test("^(.*/)?php$")) and test("^-[A-Za-z]*[rRBE]")) or (($n | test("^(.*/)?deno$")) and . == "eval");
-      def asks($n): test("^(--version|--help|-V|-h)$") or (. == "-v" and ($n | test("^(.*/)?(perl|node|php|bun)$")));
-      def lead: if length > 0 and (.[0] | test("^[0-9]*[<>]"))
-        then (if .[0] | test("^[0-9]*[<>]+$") then .[2:] else .[1:] end | lead) else . end;
-      def bad: [quoted | splits("[;&|(){}`\\n]") | [splits("\\s+") | select(length > 0) | back
-          | select(test("^[A-Za-z_][A-Za-z0-9_]*=|^(if|then|else|elif|do|while|until|!|time|coproc)$") | not)] | lead
-        | select(length > 0) | . as $a
-        | any(.[] | select(test("\\$\\(|`")) | sub("^.*?(\\$\\(|`)"; ""); bad)
-          or ((($a[0] | interp) or ($a[0] | sub("^.*/"; "") | test("^(" + $r + "|sudo|stdbuf)$")))
-            and (any($a[1:][]; bad) or ((first(range($a | length) | select($a[.] | interp)) // null) as $i | $i != null
-              and ($a[$i] as $n | ($a[$i + 1:] | any(inline($n))) or (($a[$i + 1] // "") | asks($n) | not)))))] | any;
-      .tool_input.command // "" | bad' <<<"$in" >/dev/null 2>&1 \
-      && { deny "an interpreter run for more than its version or help: its code cannot be read"; return 0; }
-    # Relative paths are taken from the session's folder and from each folder the command changes to.
-    dirs=("$d")
-    while read -r t; do [[ $t == /* || $t == "~/"* ]] && dirs+=("$t") || dirs+=("$d/$t"); done \
-      < <(grep -oE '(^|[[:space:];&|(){}`])(cd|pushd)[[:space:]]+[^[:space:];&|(){}`]+' <<<"$c" | awk '{ print $NF }')
-    # Keep quoted paths intact so a space in the engine folder does not create a missing program name.
-    cmds=$(jq -rn --arg w "$w" --arg c "$c" "$BACK"'
-      ($w, ($c | scan("(?:\\$\\(|`)[^)`]+"))) | splits("[;&|(){}`\\n]") | [splits("\\s+") | select(length > 0)
-      | select(test("^[A-Za-z_][A-Za-z0-9_]*=|^(if|then|else|elif|do|while|until|!|time|coproc)$") | not)]
-      | until(length == 0 or (.[0] | test("^[0-9]*[<>]") | not); if .[0] | test("^[0-9]*[<>]+$") then .[2:] else .[1:] end)
-      | .[0] // empty | back')
-    # A program the session could have written: a command run by its path (reports/x.sh), or any file or folder
-    # there given to a shell or an interpreter (bash reports/x.sh, sh < reports/x.sh, cat reports/x.sh | sh).
-    while IFS= read -r t; do
-      [[ $t != */* ]] || ! writable "$t" "${dirs[@]}" || { deny "running $t, a program neither the lane nor the engine tracks"; return 0; }
-    done <<<"$cmds"
-    if grep -qxE "$RUNNERS" <<<"$cmds"; then
-      words=$(jq -r --arg r "$RUNNERS" "$BACK $PIPELINES def quoted: $QUOTED; def plain: $SHELLWORDS | .raw | $PLAIN;"'
-        .tool_input.command // "" | markdocs | (quoted, plain) | pipelines | select(runner) | gsub("\\x00"; "")
-        | splits("[;&|()`\\n]") | sub("^\\s*(([{}]|if|fi|then|else|elif|do|done|esac|while|until|!|time(\\s+-p)?|coproc)\\s+)*"; "")
-        | sub("^(for|select|case)\\s+[^<>]*$"; "")
-        | sub("^[^\\s<>]+"; "")
-        | splits("[\\s<>=,:]+")
-        | select(length > 0 and (startswith("-") | not)) | back' <<<"$in" | sort -u)
-      while IFS= read -r t; do
-        [ -n "$t" ] || continue
-        ! writable "$t" "${dirs[@]}" || { deny "a shell or interpreter given $t, which neither the lane nor the engine tracks"; return 0; }
-      done <<<"$words"
-    fi
     case $cli in
       antigravity | codex | opencode)
         wrapbash "$in" || deny "a Bash call, as it could not be wrapped in the lane's sandboxed shell ($HERE/research-bash)" ;;

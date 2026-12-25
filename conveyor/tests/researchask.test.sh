@@ -227,7 +227,7 @@ t_researchaskclis() {
   chmod u+w "$w" "$w/a.txt"
 }
 
-# Verify research.sh guard() allowlists $HERE/research-ask, denies reports/research/research-ask and mutating git, and start() documents it.
+# Check research-ask routing, tracked Write refusal and start instructions.
 researchask_check_guard() { # <worktree> <lane dir>
   local w=$1 ld=$2 ver raq out wrapped
   ver=$T/$CASE/ver; mkdir -p "$ver/conveyor/lanes" "$ver/conveyor/lib"
@@ -242,12 +242,9 @@ researchask_check_guard() { # <worktree> <lane dir>
     bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex --model cx-rev <<<'ok'" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")
   wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command // empty' <<<"$out") || fail "codex guard did not allow/wrap research-ask: $out"
   [[ $wrapped == *"research-bash"* ]] || fail "codex guard did not wrap research-ask in research-bash: $wrapped"
-  for out in \
-    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" '{cwd:$d,tool_name:"Bash",tool_input:{command:"reports/research/research-ask --cli codex"}}')")" \
-    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex <<<'ok'; git commit -m x" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")" \
-    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg f "$w/a.txt" '{cwd:$d,tool_name:"Write",tool_input:{file_path:$f,content:"x"}}')")"; do
-    jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "guard allowed forbidden action: $out"
-  done
+  out=$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
+    bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg f "$w/a.txt" '{cwd:$d,tool_name:"Write",tool_input:{file_path:$f,content:"x"}}')")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "guard allowed Write to $w/a.txt: $out"
   out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
     bash "$ver/conveyor/lanes/research.sh" start <<<'{"source":"compact"}')
   [[ $out == *"research-ask"* && $out == *"conveyor.sh lane ask"* && $out != *"Bash runs in a sandbox"* && $out != *"Bash has no network"* ]] \
@@ -255,8 +252,8 @@ researchask_check_guard() { # <worktree> <lane dir>
 }
 
 # Bug caught (#3880 slice 1): research-ask must run outside research-bash over the fd 7/6 broker alongside
-# research-file (held-issue filing and --tell unchanged), conveyor.sh lane ask must not create state files, and
-# research.sh writable()/guard()/start() must allowlist only $HERE/research-ask while keeping a-w, git, and report guards.
+# research-file (held-issue filing and --tell unchanged), conveyor.sh lane ask must not create state files,
+# and the guard must route research-ask through the sandbox while protecting tracked files.
 t_researchaskbroker() {
   local w ld bin f calls startf out wake pin=9234567890123456789012345678901234567890 tmp pd
   setup '[]'

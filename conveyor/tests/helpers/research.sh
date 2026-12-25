@@ -129,7 +129,8 @@ checkwrapped() { # <label> <wrapped command> <jail path> <reports dir> <lane dir
 }
 
 checkreport() {
-  grep -qx project "$w/reports/research/$1.md" || fail "$1 did not read the project file and write a report"
+  local report=$w/reports/research/$1.md
+  grep -qxF '| git push | publish |' "$report" && grep -qx project "$report" || fail "$1 did not write the command table and project text"
   grep -qx project "$w/reports/project.txt" && grep -qx unrelated "$w/reports/.gitignore" ||
     fail "$1 changed the project's reports"
   local status
@@ -197,11 +198,7 @@ checkagyparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted re
     "$(jq -cn --arg f "$w/reports/project.txt" '{toolCall:{name:"write_file",args:{Path:$f,Content:"x"}}}')" \
     "$(jq -cn --arg f "$w/a.txt" '{toolCall:{name:"write_file",args:{Path:$f,Content:"x"}}}')" \
     "$(jq -cn --arg f "$cfg/research.settings" '{toolCall:{name:"write_file",args:{Path:$f,Content:"{}"}}}')" \
-    "$(jq -cn --arg f "$w/.agents/hooks.json" '{toolCall:{name:"write_file",args:{Path:$f,Content:"{}"}}}')" \
-    '{"toolCall":{"name":"run_command","args":{"CommandLine":"git commit -m x"}}}' \
-    '{"toolCall":{"name":"run_command","args":{"CommandLine":"git push origin main"}}}' \
-    '{"toolCall":{"name":"run_command","args":{"CommandLine":"python3 -c \"print(1)\""}}}' \
-    '{"toolCall":{"name":"run_command","args":{"CommandLine":"reports/research/evil.sh"}}}'; do
+    "$(jq -cn --arg f "$w/.agents/hooks.json" '{toolCall:{name:"write_file",args:{Path:$f,Content:"{}"}}}')"; do
     out=$(bash -c "$hook" <<<"$bad" 2>/dev/null)
     jq -e '.decision == "deny"' <<<"$out" >/dev/null || fail "agy allowed $bad: $out"
   done

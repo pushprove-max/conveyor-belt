@@ -73,6 +73,9 @@ reason and stops before the session starts.
 4. The filer and `research-ask` must answer. The check files no issue and calls no model.
 
 All four CLIs keep tracked files in the worktree read-only on disk. Shell commands can reach the network.
+Commands have read-only access outside the lane's writable folders. You can run `git log` and
+`git diff` in the worktree. The sandbox blocks `git fetch` there because Git needs to write to
+the repository. The lane moves to the project's main at each start.
 The lane saves reports in `reports/research/` and adds each one to `reports/research/INDEX.md`.
 If Git tracks a file in that folder, the lane names the file and stops before it opens.
 Move all tracked files out of that folder on the default branch and commit the move.
@@ -89,13 +92,12 @@ In Claude Code, Bash and the Edit tools can write in the session's scratch folde
 With the command that `create` prints, Claude Code saves the current folder in
 `$TMPDIR/claude-<hex id>-cwd` in the session's scratch folder. If you start Claude Code directly,
 it uses `/tmp/claude-<hex id>-cwd`. After `cd`, the next Bash call starts in the new folder.
-For a shallow clone, use `--depth 1`. The guard blocks scripts from the clone and options that run
-programs, such as `--template`, `--config` and `--upload-pack`. It also checks scripts you pipe or
-redirect into a shell, even when an `if` statement, a `case` statement or a loop feeds the shell
-in the same command as the clone. This includes a group that sends its output to `>(sh)`.
-The guard still checks the pipe after a here-document, even if a word before it has a quoted or escaped `#`.
-Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
-the writable folders, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
+For a shallow clone, use `--depth 1`. You can run scripts from a clone, use `python3 -c`, list
+worktrees and stashes, and write reports with here-documents. Only run scripts you trust.
+The sandbox protects local files. A command with credentials can still push to a remote repository.
+
+Every CLI runs shell commands through `research-bash` and checks issue filing. The guard blocks
+edits outside the writable folders and edits to tracked files. To file held issues or message the Foreman,
 sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
 read-only review outside the sandbox, sessions run
 `research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>` or

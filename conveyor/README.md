@@ -1240,12 +1240,14 @@ printed launch command, `hooks/codex-hook.sh` still enforces the guard. Keeping 
 `lanes/research-config/` (outside `lanes/research/`) makes them read-only inside `research-bash` and blocked for edit
 tools.
 
-Across all four CLIs, the guard allows web searches, page reads, `curl`, `gh api` and `git clone`.
-It refuses commits, pushes, git commands that change tracked files, untracked scripts and
-inline interpreter code. Edit tools write only where the lane allows, and the worktree is never the main checkout.
-Reports go to the untracked `reports/research/<date>/`, each with a line in `reports/research/INDEX.md`.
+Across all four CLIs, `lanes/research.sh guard` requires each Bash call to run in `lanes/research-bash`.
+Shell commands can run scripts, inline interpreters, Git reads, `curl`, `gh api`, `git clone` and here-documents,
+while the sandbox blocks writes outside the writable folders. The guard blocks Edit tools outside the writable
+folders and on tracked files, and the worktree is never the main checkout. Reports go to the untracked
+`reports/research/<date>/`, each with a line in `reports/research/INDEX.md`.
 
-The sandboxed shell can reach the network. It blocks connections to Unix sockets except for the macOS name service.
+The sandboxed shell can reach the network, so a command with credentials can still push to a remote repository.
+It blocks connections to Unix sockets except for the macOS name service.
 The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
 the sandbox. When invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
 filer flow under `filing.lock`. An issue filed that way starts held, as the Foreman's do, and is built only once the
