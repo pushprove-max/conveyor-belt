@@ -681,21 +681,24 @@ writable() {
 # A redirection to a file descriptor (2>&1, >&2) is no command, and &> writes as > does.
 REDIRS='gsub("[0-9]*[<>]&[0-9-]*"; "") | gsub("&>"; ">")'
 PLAIN='gsub("\\$?[\"\u0027]|\\\\"; "") | '"$REDIRS"
-# The command with quotes kept (QUOTED): what a pair of quotes or a backslash holds stays one word (`"a b.txt"`), each
-# character in it that splits words moved up by 0xE000; `back` puts them back. A $ in single quotes or after a
-# backslash (rg '\$HOME') is held too: it expands nothing, so it is no expansion. An ANSI-C quote ($'\x2d') is decoded by
+# Keep a literal # from starting a comment in either view, even after empty quotes start a word.
+# In QUOTED, also move quoted word separators up by 0xE000 so `"a b.txt"` stays one word. `back` restores them.
+# A $ in single quotes or after a backslash (rg '\$HOME') is held too: it expands nothing.
+# An ANSI-C quote ($'\x2d') is decoded by
 # the shell, not here, so its word keeps a held backquote: it is read as one made by an expansion.
-QUOTED='def held: if test("[\\s;&|(){}<>=,:`]") then explode | map(. + 57344) | implode else . end;
-  '"$REDIRS"'
-  | reduce (explode[] | [.] | implode) as $ch ({o: "", q: null, e: false};
-      if $ch == "$" and (.e or (.q != null and .q != "\"")) then .e = false | .o += ($ch | explode | map(. + 57344) | implode)
+SHELLWORDS='def held: if test("[\\s;&|(){}<>=,:`]") then explode | map(. + 57344) | implode else . end;
+  reduce (explode[] | [.] | implode) as $c ({o: "", raw: "", q: null, e: false};
+      (if $c == "#" and (.e or .q != null or (.raw | endswith("\"") or endswith("\u0027"))) then "\ue023" else $c end) as $ch
+      | .raw += $ch
+      | if $ch == "$" and (.e or (.q != null and .q != "\"")) then .e = false | .o += ($ch | explode | map(. + 57344) | implode)
       elif .e then .e = false | .o += ($ch | held)
       elif $ch == "\\" and .q != "\u0027" then .e = true
       elif .q == null and ($ch == "\"" or $ch == "\u0027") then .q = $ch
         | if .o | endswith("$") then .o = .o[:-1] + (if $ch == "\"" then "" else "$\ue060" end) else . end
       elif .q != null and $ch == .q then .q = null
       elif .q != null then .o += ($ch | held)
-      else .o += $ch end) | .o'
+      else .o += $ch end)'
+QUOTED="$REDIRS | $SHELLWORDS | .o"
 BACK='def back: explode | map(if . >= 57344 and . < 57472 then . - 57344 else . end) | implode;'
 # Check each pipeline inside a group separately. Only a pipe or substitution carries the whole
 # body out. Otherwise expose just its runner to the incoming pipe and the group redirections.
@@ -872,7 +875,7 @@ guard() {
       [[ $t != */* ]] || ! writable "$t" "${dirs[@]}" || { deny "running $t, a program neither the lane nor the engine tracks"; return 0; }
     done <<<"$cmds"
     if grep -qxE "$RUNNERS" <<<"$cmds"; then
-      words=$(jq -r --arg r "$RUNNERS" "$BACK $PIPELINES def quoted: $QUOTED; def plain: $PLAIN;"'
+      words=$(jq -r --arg r "$RUNNERS" "$BACK $PIPELINES def quoted: $QUOTED; def plain: $SHELLWORDS | .raw | $PLAIN;"'
         .tool_input.command // "" | markdocs | (quoted, plain) | pipelines | select(runner) | gsub("\\x00"; "")
         | splits("[;&|()`\\n]") | sub("^\\s*(([{}]|if|fi|then|else|elif|do|done|esac|while|until|!|time(\\s+-p)?|coproc)\\s+)*"; "")
         | sub("^(for|select|case)\\s+[^<>]*$"; "")

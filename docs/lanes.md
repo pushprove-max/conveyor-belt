@@ -89,6 +89,7 @@ For a shallow clone, use `--depth 1`. The guard blocks scripts from the clone an
 programs, such as `--template`, `--config` and `--upload-pack`. It also checks scripts you pipe or
 redirect into a shell, even when an `if` statement, a `case` statement or a loop feeds the shell
 in the same command as the clone. This includes a group that sends its output to `>(sh)`.
+The guard still checks the pipe after a here-document, even if a word before it has a quoted or escaped `#`.
 Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
 `reports/research/`, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
 sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
