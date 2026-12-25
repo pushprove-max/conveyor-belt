@@ -339,6 +339,10 @@ esac
         saved = json.loads(_read(cv_path))
         self.assertEqual(saved['host']['clis']['claude']['latest'], '2.1.340')
         self.assertFalse(saved['host']['cacheHit'])
+        # Only the complete handoff catches a collected update that never reaches the view or its next poll.
+        # Isolate dashboard_handlers' Board virtualenv and process-wide server fixture from the collector.
+        subprocess.run(['python3', os.path.join(SCRIPTS, '__tests__', 'dashboard_clis_chain.py'), cv_path],
+                       check=True, timeout=30)
 
     def test_failure_backoff_3600s_future_stamp_and_invalid_json(self):
         # Bug caught: missing/short 3600 s backoff in $CACHE/cli-versions-failed-at, failing to retry or clear

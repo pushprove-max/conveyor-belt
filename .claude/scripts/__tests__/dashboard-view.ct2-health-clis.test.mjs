@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, frames, full, settle } from './dashboard-view.helpers.mjs';
+import { advance, cases, frames, full, settle } from './dashboard-view.helpers.mjs';
 import { $, live } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -12,6 +12,187 @@ function machine(key) {
   Object.assign(clis.antigravity, { state: 'latest-unknown', latest: null, manualCommand: null, manualReason: 'Unmanaged' });
   return { clis };
 }
+
+async function updates(busy = false) {
+  const d = full(), data = { twoMachine: true, host: machine('host'), local: machine('local'),
+    checkedAt: d.updatedAt, history: [], drift: { clis: {} } };
+  for (const key of ['host', 'local']) {
+    Object.assign(data[key].clis.claude, { state: 'update-available', latest: '2.0', canUpdate: true });
+  }
+  if (busy) {
+    data.host.clis.claude.busyCards.push({ issue: 412, step: 'build' });
+    data.local.clis.claude.busyProcesses.push({ role: 'foreman', pid: 73 });
+  }
+  const w = live({ list: ['health'], query: '?tab=overview&view=health' }, d);
+  const fetch = w.fetch, requests = [];
+  w.fetch = async (url, options) => {
+    if (url === 'api/clis') {
+      requests.push(options?.method || 'GET');
+      return { ok: true, json: async () => structuredClone(data) };
+    }
+    if (url !== 'api/clis/update') return fetch(url, options);
+    const body = JSON.parse(options.body);
+    requests.push([options.method, body]);
+    const worker = { cli: body.cli, state: 'starting', jobId: body.machine };
+    data[body.machine].worker = worker;
+    data[body.machine].clis.claude.state = 'updating';
+    return { ok: true, status: 202, json: async () => ({ ...body, status: 'started', jobId: worker.jobId, worker }) };
+  };
+  $(w, '#sub-clis').click();
+  await settle();
+  const cell = (key) => $(w, '.cli-versions tbody').rows[0].cells[key === 'host' ? 1 : 2];
+  const poll = async () => { advance(w, 3000); await settle(); };
+  return { w, data, cell, requests, poll };
+}
+
+test('idle Local update waits three seconds per read, stops at done and keeps admin output literal', async () => {
+  const { w, data, cell, requests, poll } = await updates();
+  const update = cell('local').querySelector('button');
+  assert.equal(update.textContent, 'Update');
+  update.click();
+  await settle();
+  assert.match(cell('local').textContent, /starting/);
+  data.local.worker.state = 'updating';
+  advance(w, 2999);
+  assert.deepEqual(requests, ['GET', ['POST', { machine: 'local', cli: 'claude' }]]);
+  advance(w, 1);
+  await settle();
+  assert.match(cell('local').textContent, /updating/);
+  data.local.worker.state = 'verifying';
+  await poll();
+  assert.match(cell('local').textContent, /verifying/);
+  data.local.worker.state = 'done';
+  Object.assign(data.local.clis.claude, { state: 'up-to-date', version: '2.0' });
+  const outputTail = '<b>literal</b> &amp;';
+  data.history.push({ machine: 'local', cli: 'claude', status: 'done', ts: data.checkedAt,
+    fromVersion: '1.0', toVersion: '2.0', smokeOk: true, modelsCount: 4, outputTail });
+  await poll();
+  assert.match(cell('local').textContent, /2\.0.*Up to date.*\/opt\/local\/claude/);
+  assert.match($(w, '.cli-entry').textContent, /Local · claude · 1\.0 → 2\.0.*Smoke passed · 4 models refreshed/);
+  assert.equal($(w, '.cli-entry details pre').textContent, outputTail);
+  assert.equal($(w, '.cli-entry pre').childElementCount, 0);
+  await poll();
+  assert.deepEqual(requests.slice(2), ['GET', 'GET', 'GET']);
+});
+
+test('Host card and Local Foreman each need a second click and polling continues until both workers finish', async () => {
+  const { data, cell, requests, poll } = await updates(true);
+  for (const key of ['host', 'local']) {
+    assert.match(cell(key).textContent, key === 'host' ? /#412 \(build\)/ : /foreman \(PID 73\)/);
+    const b = cell(key).querySelector('button'), before = requests.length;
+    assert.equal(b.textContent, 'Update anyway');
+    b.click();
+    assert.equal(b.getAttribute('aria-pressed'), 'true');
+    assert.equal(requests.length, before);
+    b.click();
+    await settle();
+    assert.deepEqual(requests.slice(before), [['POST', { machine: key, cli: 'claude', force: true }]]);
+    assert.match(cell(key).textContent, /starting/);
+  }
+  data.host.worker.state = 'done';
+  Object.assign(data.host.clis.claude, { state: 'up-to-date', version: '2.0' });
+  data.local.worker.state = 'verifying';
+  await poll();
+  assert.match(cell('host').textContent, /2\.0.*Up to date/);
+  assert.match(cell('local').textContent, /verifying/);
+  data.local.worker.state = 'failed';
+  data.local.clis.claude.state = 'update-available';
+  await poll();
+  assert.match(cell('local').textContent, /Update available/);
+  await poll();
+  assert.deepEqual(requests.slice(3), ['GET', 'GET']);
+});
+
+test('a slow Host poll cannot drop a confirmed Local update or overwrite its 202 reply', async () => {
+  const { w, data, cell, requests, poll } = await updates(true);
+  const host = cell('host').querySelector('button');
+  host.click();
+  host.click();
+  await settle();
+  const fetch = w.fetch, pending = Promise.withResolvers();
+  const stale = Response.json(data);
+  w.fetch = (url, options) => {
+    if (url !== 'api/clis') return fetch(url, options);
+    requests.push('GET');
+    return pending.promise;
+  };
+  const local = cell('local').querySelector('button');
+  local.click();
+  await poll();
+  assert.equal(requests.at(-1), 'GET');
+  local.click();
+  await settle();
+  assert.deepEqual(requests.at(-1), ['POST', { machine: 'local', cli: 'claude', force: true }]);
+  pending.resolve(stale);
+  await settle();
+  assert.match(cell('local').textContent, /starting/);
+});
+
+test('a busy refusal refreshes the idle row without printing JSON or retrying and survives other worker polls', async () => {
+  const { w, data, cell, requests, poll } = await updates();
+  const fetch = w.fetch, busyCards = [{ issue: 412, step: 'build' }];
+  data.host.clis.claude.busyCards = busyCards;
+  data.local.worker = { cli: 'claude', state: 'updating', jobId: 'local' };
+  let attempts = 0;
+  w.fetch = (url, options) => {
+    if (url !== 'api/clis/update') return fetch(url, options);
+    attempts++;
+    return Promise.resolve(Response.json({ ok: false, error: 'busy', cli: 'claude', busyUnknown: false,
+      busyCards, busyProcesses: [], requiresForce: true }, { status: 409 }));
+  };
+  cell('host').querySelector('button').click();
+  await settle();
+  assert.equal(attempts, 1);
+  assert.deepEqual(requests, ['GET', 'GET']);
+  const text = $(w, '.health-clis').textContent;
+  assert.match(text, /Could not update claude on host.*busy/);
+  assert.doesNotMatch(text, /requiresForce/);
+  assert.match(cell('host').textContent, /#412 \(build\)/);
+  assert.equal(cell('host').querySelector('button').textContent, 'Update anyway');
+  data.local.worker.state = 'done';
+  await poll();
+  assert.deepEqual(requests, ['GET', 'GET', 'GET']);
+  assert.equal(attempts, 1);
+  assert.match($(w, '.health-clis').textContent, /Could not update claude on host.*busy/);
+  w.fetch = fetch;
+  cell('local').querySelector('button').click();
+  await settle();
+  assert.doesNotMatch($(w, '.health-clis').textContent, /Could not update/);
+});
+
+test('a changed busy warning cancels confirmation and leaving Telemetry stops the active poll', async () => {
+  const { w, data, cell, requests, poll } = await updates(true);
+  const button = () => cell('host').querySelector('button');
+  button().click();
+  data.host.clis.claude.busyCards[0].issue = 413;
+  const part = full().panels.health;
+  part.data.cliVersions = data;
+  w.sources[0].emit('panel', { id: 'health', part, updatedAt: data.checkedAt });
+  frames(w);
+  assert.match(cell('host').textContent, /#413/);
+  button().click();
+  assert.deepEqual(requests, ['GET']);
+  button().click();
+  await settle();
+  assert.match(cell('host').textContent, /starting/);
+  $(w, '#nav-live').click();
+  await poll();
+  assert.equal(requests.length, 2);
+});
+
+test('leaving AI CLIs cancels a pending worker timer even after returning to the same view', async () => {
+  const { w, cell, requests, poll } = await updates();
+  cell('host').querySelector('button').click();
+  await settle();
+  $(w, '#sub-health').click();
+  $(w, '#sub-clis').click();
+  await settle();
+  await poll();
+  assert.deepEqual(requests.slice(2), ['GET', 'GET']);
+  $(w, '#sub-health').click();
+  await poll();
+  assert.equal(requests.length, 4);
+});
 
 test('AI CLIs counts before opening, reads live paths and busy history, then replaces stale versions and badge on SSE', async () => {
   const d = full(), host = machine('host'), local = machine('local');

@@ -10,6 +10,18 @@ for (const name of ['update-rules', 'health-clis-rules']) {
 const { count, table } = win.HEALTH_CLIS;
 const row = (state) => ({ state, busyCards: [], busyProcesses: [] });
 
+test('unknown usage requires force and an active worker locks only its machine until it finishes or goes stale', () => {
+  const clis = { codex: { ...row('update-available'), version: '1', latest: '2', canUpdate: true } };
+  const worker = { cli: 'claude', state: 'verifying' };
+  const data = { twoMachine: true, host: { clis, worker }, local: { clis, busyUnknown: true }, history: [], drift: { clis: {} } };
+  const actions = (role) => table(data, { role }).rows[0].cells.map((c) => c.update);
+  assert.deepEqual(actions('member'), [null, null]);
+  assert.deepEqual(actions('admin'), [null, { machine: 'local', cli: 'codex', force: true }]);
+  worker.stale = true;
+  assert.equal(table(data).polling, false);
+  assert.deepEqual(actions('admin')[0], { machine: 'host', cli: 'codex' });
+});
+
 test('a cached latest cannot suggest a downgrade or an update from a missing version', () => {
   const clis = {
     claude: { ...row('up-to-date'), version: '2.1.341', latest: '2.1.340' },

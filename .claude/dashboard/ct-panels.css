@@ -557,6 +557,8 @@ strong.text-pill { font-weight: 700; }
 .health-clis > .ct-between > .ct-row-wrap { flex: 1; }
 .health-clis .btn { min-height: 0; padding: 1px 6px; border-radius: 4px; font-size: var(--fs-xs); }
 .cli-versions .cli-copy { margin-left: auto; color: var(--warn); }
+.cli-versions .ct-row-wrap .cli-update { margin-left: auto; background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.cli-versions td > .cli-update { display: block; margin-top: 3px; }
 .metrics-table.cli-versions { table-layout: fixed; margin: 0 0 var(--sp-2); }
 .cli-versions thead th:first-child { width: 33.333%; }
 .cli-versions .ct-row-wrap { row-gap: var(--sp-1); }

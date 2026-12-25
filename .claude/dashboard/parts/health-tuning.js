@@ -251,7 +251,11 @@
   // read their own data all the same; no check is drawn, so none is failing (the Telemetry badge, parts/ct-shell.js),
   // and no Snapshot row is drawn, so the panel's tick (app-feed.js ticks it in these states too) has none to age.
   // bar: the tab bar, also the Self-heals tab's sub-tabs (parts/heals-docs.js).
-  window.DASH_APP.part('health-tuning', () => ({ tabbed, bar, wake: (el) => perf().wake(el), away: () => perf().stop(), bare: (ctx, el, said) => {
+  function away() {
+    perf().stop();
+    window.DASH_APP.use('health-clis', {}).leave();
+  }
+  window.DASH_APP.part('health-tuning', () => ({ tabbed, bar, wake: (el) => perf().wake(el), away, bare: (ctx, el, said) => {
     ctx.patch(el, tabbed(ctx, [said], el)); el.dataset.faults = '0'; delete el.dataset.snapOldAt;
   } }));
 })();

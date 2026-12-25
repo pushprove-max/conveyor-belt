@@ -2008,7 +2008,7 @@ The Board records each successful action in the ruling log.
   processes shows a yellow **closed: left over** chip, with the command that stops them. **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
 - Health has four tabs. **Status** shows the checks above and **Work now**.
-- Open **Telemetry › AI CLIs** to read the installed versions and binary paths for `claude`, `codex`, `opencode`
+- Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
   and `antigravity`. On an SSH setup, compare **Host** and **Local** side by side. **Drift** marks versions that
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
   adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
@@ -2016,6 +2016,13 @@ The Board records each successful action in the ruling log.
   Admins can select **Check now** to refresh the versions, badge and **Checked** time. Only admins
   can open **Show output** in the history. For a manual update, **Copy command** copies the command
   for that machine. If Conveyor knows no command, the row shows the reason instead.
+  To install a newer version, an admin selects **Update** in the column for the machine that needs it.
+  If a card, Foreman or another process uses the CLI, read the warning first. Conveyor also warns you
+  when it cannot tell whether the CLI is busy. Select **Update anyway** twice to proceed.
+  If a CLI becomes busy or another update starts before you click, Conveyor shows why it refused
+  the update and checks the status again.
+  The update runs in the background even if you leave the view. While it runs, the view checks progress
+  every three seconds. **Update history** shows the version change, smoke test result and number of models refreshed.
 - **Performance** shows six tiles of the
   Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
