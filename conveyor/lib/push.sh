@@ -300,8 +300,7 @@ pushone() { # <card> <issue> [<commit>]
 }
 
 # A direct push checks every issue, even if posting its reminder failed.
-# When the active tracker reports close_on_push=false, explicitly closes each issue via tracker_write close_issue
-# instead of waiting for CLOSE_WAIT polling.
+# Only the issue repository itself can close issues on push.
 pushclosed() { # <card issue sha>...
   local a c n s t state round=0 pend=() rest=() auto_close=true payload err=''
   local -A said=()
@@ -312,6 +311,9 @@ pushclosed() { # <card issue sha>...
   done
   [ ${#pend[@]} != 0 ] || return 0
   if declare -F _tracker_cap >/dev/null 2>&1; then auto_close=$(_tracker_cap close_on_push); fi
+  if [ "$auto_close" = true ] && _push_use_forge; then
+    auto_close=$(tracker_call shares_issue_repo) || return 1
+  fi
   for a in "${pend[@]}"; do
     read -r c n s <<<"$a"
     dwkept "$c" "$n" "$s" main "$auto_close"
@@ -469,7 +471,10 @@ pushfill() { # <Land as>
   echo "$k"
 }
 # True when PR/MR, visibility, and post-merge close calls should route through the paired Forge/Tracker drivers.
-_push_use_forge() { declare -F _tracker_type >/dev/null 2>&1 && [ "$(_tracker_type)" = linear ]; }
+_push_use_forge() {
+  # Packs without a tracker block use the original gh landing path.
+  declare -F tracker_call >/dev/null && jq -e 'has("tracker")' <<<"$PACK_T" >/dev/null
+}
 # Before a push (pushone()): the remote's default branch fetched (prfetch(): a pull request merged on GitHub puts
 # landings there with no fetch here), then pushfill(). Succeeds, with pushone()'s pwhy set, when that branch holds the
 # commit to push (<commit>, else main's) already: nothing is left to push. Fails with 2, pwhy set and nothing pushed,
@@ -550,12 +555,12 @@ prtext() { # <text>
 # (the first push, or the first after it was merged) one is opened. Its body is written whole at each push: every card
 # in it, in landing order (the cards whose pushed line names it, and those still on LANDING of another one closed
 # unmerged, then those this push carries), each with its
-# "Closes #N" (or "Closes ENG-N" on Linear; a card of no issue has none), title, card id, Done-when check with its D<n> lines (doneLines, each with
+# issue reference (a card of no issue has none), title, card id, Done-when check with its D<n> lines (doneLines, each with
 # its state), fix rounds and the tests it ran (each file, with the cases it selected of it; "skipped by the owner" when its Test step ended on skip-tests land); in its
 # title, D<n> lines and unmet items a closing word's issue is named without its # (DWNOCLOSE, lib/dwopen.sh), so the merge closes only the Closes lines' issues. Prints the
 # pull request's number, or why it failed. $LANDPR then names it, with its link, for the Board's Merge (prstate()).
 landpr() { # <"card issue sha" of each card this push carries>...
-  local n out text url car all forge=0 team='' rows keymap='{}' cid cnum ckey ctr entries=()
+  local n out text url car all forge=0 linear=0 team='' rows keymap='{}' cid cnum ckey ctr entries=()
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
     || { echo "the open pull request from $LANDING could not be read: ${out:0:600}"; return 1; }
   url=$(jq -r '.[0].url // "" | strings' <<<"$out" 2>/dev/null)
@@ -563,7 +568,10 @@ landpr() { # <"card issue sha" of each card this push carries>...
   all=$(stdb ask lines cards 2>/dev/null) || all=''
   if _push_use_forge; then
     forge=1
-    packget tracker.team team 2>/dev/null || team=''
+    if [ "$(_tracker_type)" = linear ]; then
+      linear=1
+      packget tracker.team team 2>/dev/null || team=''
+    fi
   fi
   rows=$(jq -rs --argjson n "$n" --argjson car "$car" '. as $all | $ARGS.positional as $new
     | (map(select(.step == "pushed" and $n != 0 and .pr == $n) | .card) + $car + $new) as $in
@@ -573,7 +581,7 @@ landpr() { # <"card issue sha" of each card this push carries>...
     || { echo "the pull request's body could not be made from the card records"; return 1; }
   while IFS=$'\t' read -r cid cnum ckey; do
     [ -n "$cid" ] && [ "$cnum" != 0 ] || continue
-    if [ "$forge" = 1 ] && [ -z "$ckey" ]; then
+    if [ "$linear" = 1 ] && [ -z "$ckey" ]; then
       [ -n "$team" ] && ckey="${team}-${cnum}" \
         || { echo "the pull request's body could not be made: no issue key for card $cid (issue $cnum) and tracker.team is not set"; return 1; }
     fi
@@ -702,7 +710,7 @@ prsync() {
 # prsync() with none open from LANDING: pull request <n>, which $LANDPR names open or closed unmerged, brought to
 # GitHub's state, under prsync()'s push lock (fd $lk, closed for each gh call). One merged on GitHub is merged here too,
 # with GitHub's time, so health's landingMerged names it (lib/views.sh), and sets merged=1 for prsync() to call prmain().
-# Under Linear pairing (_push_use_forge), also closes the Linear issues of the merged pull request. A lookup that fails (GitHub does not answer, or
+# With a paired forge, also closes the tracker issues of the merged pull request. A lookup that fails (the host does not answer, or
 # the card records cannot be read) leaves $LANDPR as it is, so the next sync asks again. One recorded closed is asked
 # of again at each sync until a merge is found, and keeps the time it was first recorded closed.
 prclosed() { # <n>

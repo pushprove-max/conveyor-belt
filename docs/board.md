@@ -2430,8 +2430,7 @@ for the capability comparison table.
 - Fill in the provider's connection fields, choose a sign-in method (CLI session, local token store, or environment
   variable), and open **Advanced mapping & defaults** for state maps and optional settings. For **Linear**, choose
   whether to pair a Git forge (**Auto from git remote**) or push plain Git commits (**Plain Git push only (Main)**).
-  For **Local Markdown**, use **Plain Git push only (Main)** because no paired forge driver is implemented for `local`
-  yet.
+  With **Local Markdown**, `tracker.forge` set to `auto` or `same` also uses the Git remote for pull or merge requests.
 - Click **Test connection** to check auth, access, labels, and visibility without saving.
 - The preview separates what saves to `.conveyor/project.json` (no secrets) from what saves locally in
   `$XDG_CONFIG_HOME/conveyor/tracker-auth.json` (fallback `$HOME/.config/conveyor/tracker-auth.json`, mode `0600`).

@@ -556,8 +556,10 @@ or case, or asks for code behavior stays active and blocks if it is not met.
 
 At landing, Conveyor counts an item as met if the build or a fix verified it, even if a later fix omitted it.
 A later report of `not met` or a failed check of the item's evidence cancels that result.
-The commit and the landing pull request both say `Closes #N`. GitHub closes the issue when the push reaches the
-default branch or when you merge the pull request. If any items still need a check after landing, Conveyor lists
+When GitHub hosts the issue and the code in the same repository, the commit and the landing pull request both
+say `Closes #N`. GitHub closes the issue when the push reaches the default branch or when you merge the pull request.
+If the issue is elsewhere, [Conveyor closes it through the tracker](configuration.md#land-as).
+If any items still need a check after landing, Conveyor lists
 them in a comment when it pushes the card. These items do not delay closure. If all items are met or the card has
 no Done-when check, Conveyor sends no such comment.
 

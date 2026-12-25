@@ -465,6 +465,12 @@ class AzdoDriverApiTests(unittest.TestCase):
 
         closed = drv.close_issue(50, reason="not planned")
         self.assertEqual(closed["rawState"], "Done")
+        # Landing supplies a comment, which used to prevent the transition entirely.
+        drv.close_issue(50, reason="completed", comment="Landed on main.")
+        self.assertEqual(calls[-1][3], [
+            {"op": "add", "path": "/fields/System.State", "value": "Done"},
+            {"op": "add", "path": "/fields/System.History", "value": "Landed on main."},
+        ])
         reopened = drv.reopen_issue(50)
         self.assertEqual(reopened["rawState"], "To Do")
         attached = drv.attach_subissues(50, [51, 52])
@@ -777,7 +783,10 @@ class AzdoForgeTests(unittest.TestCase):
             {"type": "azure-devops", "host": "http://127.0.0.1:9999", "org": "acme", "project": "proj", "repo": "app"},
             repo_root="/tmp/none",
         )
-        forge = get_forge(cfg, repo_root="/tmp/none", env={"AZDO_PAT": "pat-1234"})
+        with tempfile.TemporaryDirectory() as repo:
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            subprocess.run(["git", "-C", repo, "remote", "add", "origin", "https://dev.azure.com/acme/proj/_git/app"], check=True)
+            forge = get_forge(cfg, repo_root=repo, env={"AZDO_PAT": "pat-1234"})
         self.assertIsInstance(forge, AzdoForge)
         assert isinstance(forge, AzdoForge)
         self.assertEqual(forge.repo_slug(), "acme/proj/app")
@@ -786,7 +795,7 @@ class AzdoForgeTests(unittest.TestCase):
         self.assertFalse(forge._tracker.capabilities()["close_on_push"])
         self.assertFalse(forge._tracker.capabilities()["edit_history"])
         self.assertIsNone(get_forge({"type": "azure-devops", "forge": "none"}, repo_root="/tmp/none"))
-        with self.assertRaises(TrackerError):
+        with self.assertRaisesRegex(TrackerError, "invalid Azure DevOps repo"):
             get_forge({"type": "azure-devops", "org": "acme", "project": "proj", "repo": "bad/repo"}, repo_root="/tmp/none")
         for bad in (0, -1, True, "abc"):
             with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError)):

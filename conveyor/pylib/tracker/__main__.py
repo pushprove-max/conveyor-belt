@@ -12,7 +12,7 @@ import sys
 from typing import Any
 
 from ..forge.base import ForgeError
-from . import cli, get_forge, get_tracker
+from . import cli, get_forge, get_tracker, shares_issue_repo
 from .auth import AuthError
 from .base import TrackerError, UnsupportedCapabilityError
 
@@ -143,13 +143,15 @@ def _cmd_call(args: list[str]) -> int:
         raise _UsageError("call requires <op>")
     op, rest = args[0], args[1:]
     kwargs = _parse_call_kwargs(rest)
-    if op.startswith("forge."):
+    if op == "shares_issue_repo":
+        result = shares_issue_repo()
+    elif op.startswith("forge."):
         name = op[len("forge."):]
         if name not in _FORGE_OPS:
             raise _UsageError(f"unknown forge op {op!r}")
         forge = get_forge()
         if forge is None:
-            raise TrackerError("forge is disabled for this project (tracker.forge=none)")
+            raise TrackerError("forge is disabled for this project (tracker.forge=none or no Git remotes)")
         result = getattr(forge, name)(**kwargs)
     else:
         if op not in _TRACKER_OPS:

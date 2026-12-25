@@ -354,12 +354,24 @@ t_trackerazdoforge() {
   trap 'az_stop_mock' RETURN
   pat_secret='pat_forge_secret_4321'
   az_seed_auth_refs "$pat_secret"
-  printf '{"tracker":{"type":"azure-devops","host":"http://127.0.0.1:%s","org":"acme","project":"myproj","repo":"app","authRef":"ado-pat"}}\n' \
-    "$AZ_PORT" > "$AZ_REPO/.conveyor/project.json"
+  printf '%s\n' '{"remote":"upstream","tracker":{"type":"azure-devops","org":"acme","project":"myproj","repo":"app","authRef":"ado-cloud"}}' \
+    > "$AZ_REPO/.conveyor/project.json"
+
+  # Keep the real Azure remote and host-bound login. Send only the HTTP requests to the test server.
+  local PYMOD transport
+  eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$SRC/lib/records.sh")"
+  transport='import urllib.request, os
+open_request = urllib.request.OpenerDirector.open
+def local_open(self, req, *args, **kwargs):
+    assert req.host == "dev.azure.com"
+    req.full_url = "http://127.0.0.1:" + os.environ["AZ_PORT"] + req.selector
+    return open_request(self, req, *args, **kwargs)
+urllib.request.OpenerDirector.open = local_open'
+  PYMOD="${PYMOD%import runpy*}$transport"$'\n'"${PYMOD##*$'\n'}"
 
   az_forge_call() {
     (cd "$AZ_REPO" && env -u CONVEYOR_MAIN PATH="$AZ_BIN:$PATH" HOME="$AZ_HOME" XDG_CONFIG_HOME="$AZ_XDG" \
-      AZDO_PAT="$pat_secret" CODE="$SRC" bash -c '. "$CODE/lib/tracker.sh"; tracker_call "$@"' _ "$@")
+      PYMOD="$PYMOD" AZ_PORT="$AZ_PORT" CODE="$SRC" bash -c '. "$CODE/lib/tracker.sh"; tracker_call "$@"' _ "$@")
   }
 
   out=$(az_forge_call forge.repo_slug 2>&1); rc=$?

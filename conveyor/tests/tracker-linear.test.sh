@@ -29,6 +29,7 @@ if [ "${LIN_GH_ALLOW:-0}" != 1 ]; then
   exit 99
 fi
 case "$1 ${2:-}" in
+  "issue close") exit 0 ;;
   "repo view")
     [ "${LIN_GH_VIS_FAIL:-0}" = 0 ] || { echo "gh repo view failed" >&2; exit 1; }
     printf '{"visibility":"%s"}\n' "${LIN_GH_VIS:-PUBLIC}" ;;
@@ -82,6 +83,10 @@ class _ForgeOpener:
         with open(log_path, "a", encoding="utf-8") as lf:
             lf.write(json.dumps({"host": u.hostname, "method": m, "path": u.path, "query": u.query, "auth": auth, "body": body}) + "\n")
         if u.hostname == "gitlab.example.com":
+            if u.path.endswith("/issues"):
+                return FakeResponse([{"iid": 42, "title": "T42", "state": "opened"}])
+            if u.path.endswith(("/members/all", "/issues/42/notes")):
+                return FakeResponse([])
             if u.path.endswith("/projects/group%2Fsub%2Fapp"):
                 if vis_fail:
                     raise http_error(req.full_url, 500, "{\"message\":\"boom\"}")
@@ -301,6 +306,47 @@ lin_pair_eng() { # <la_eng args...>
   ( PATH="$LIN_BIN:$PATH" HOME="$LIN_HOME" XDG_CONFIG_HOME="$LIN_XDG" \
     LINEAR_API_KEY="lin_api_pr_1" LIN_FORGE_LOG="$LIN_FORGE_LOG" LIN_GH_LOG="$LIN_GH_LOG" \
     la_eng "$@" ) 2>&1
+}
+
+# A push to another repository on the same host must close only the tracker issue.
+t_splitrepoclose() {
+  local LIN_BIN LIN_FORGE_LOG LIN_GH_LOG LIN_HOME=$T/$CASE/home LIN_XDG=$T/$CASE/xdg out
+  setup '[]'
+  lin_install_pairing_wrappers
+  tune '.tracker = {type:"github",repo:"issues/board"}'
+  git -C "$R" remote set-url origin https://github.com/code/app.git
+  out=$(LIN_GH_ALLOW=1 lin_pair_eng eval 'closetrailer 42 && pushclosed "c42 42 abc123"') || fail "split push failed: $out"
+  [[ $out == 'Issue #42' ]] && grep -q '^issue close 42 --repo issues/board ' "$LIN_GH_LOG" \
+    || fail "wrong repository for issue 42: $out $(cat "$LIN_GH_LOG")"
+  git -C "$R" remote set-url origin https://github.com/issues/board.git
+  out=$(lin_pair_eng closetrailer 42) && [ "$out" = 'Closes #42' ] || fail "same repository lost auto-close: $out"
+  # An SSH alias cannot prove a match, but must not block the commit or explicit tracker closure.
+  git -C "$R" remote set-url origin git@github-work:issues/board.git
+  out=$(LIN_GH_ALLOW=1 lin_pair_eng eval 'closetrailer 43 "#43" && pushclosed "c43 43 abc123"') || fail "alias blocked push: $out"
+  [[ $out == 'Issue #43' ]] && grep -q '^issue close 43 --repo issues/board ' "$LIN_GH_LOG" \
+    || fail "alias lost explicit closure: $out $(cat "$LIN_GH_LOG")"
+}
+
+# A non-Linear tracker used to bypass the remote driver and landpr required a Linear team for numeric issues.
+t_mixedtrackerlandpr() {
+  local LIN_BIN LIN_FORGE_LOG LIN_GH_LOG LIN_HOME=$T/$CASE/home LIN_XDG=$T/$CASE/xdg issues number sha out
+  setup '[]'
+  lin_install_pairing_wrappers
+  tune '.tracker = {type:"gitlab",host:"gitlab.example.com",repo:"group/sub/app",useWorkItems:false}'
+  git -C "$R" remote set-url origin https://github.com/acme/widget.git
+  issues=$(GITLAB_TOKEN=gl-test lin_pair_eng tracker_call list_issues) || fail "GitLab issue read failed: $issues"
+  number=$(jq -er '.[0].number' <<<"$issues") || fail "missing GitLab issue: $issues"
+  # Neither an explicit #42 key in the commit nor a numeric PR entry may close GitHub issue 42.
+  out=$(GITLAB_TOKEN=gl-test LIN_GH_ALLOW=1 lin_pair_eng cardsubject c42 "$(jq -c '.[0]' <<<"$issues")") || fail "commit failed: $out"
+  [[ $out == *$'\nIssue #42\n'* && $out != *'Closes #42'* ]] || fail "unsafe mixed commit: $out"
+  la_land "$number"
+  sha=$(git -C "$R" rev-parse HEAD)
+  out=$(GITLAB_TOKEN=gl-test LIN_GH_ALLOW=1 LIN_GH_BODY="$T/$CASE/body" lin_pair_eng eval \
+    'prfetch() { git rev-parse refs/heads/main; }; landpr "c42 42 '"$sha"'"') || fail "mixed landing failed: $out"
+  [ "$out" = 17 ] && grep -q '/projects/group%2Fsub%2Fapp/issues"' "$LIN_FORGE_LOG" \
+    && grep -q '^pr create --repo acme/widget ' "$LIN_GH_LOG" && grep -q '^## #42 T42$' "$T/$CASE/body" \
+    && grep -q '^Issue #42$' "$T/$CASE/body" && ! grep -q 'Closes #42' "$T/$CASE/body" \
+    || fail "GitLab issue did not reach GitHub landing PR: $out $(cat "$LIN_GH_LOG")"
 }
 
 # Bug caught: push.sh landAs="pr" functions called gh directly instead of the paired Forge driver for Linear,

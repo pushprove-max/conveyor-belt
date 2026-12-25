@@ -71,7 +71,7 @@
         "autoCommit": { "description": "Whether a local tracker using repository storage commits issue edits automatically.", "type": "boolean" },
         "visibility": { "description": "Repository visibility hint for the tracker or forge (public or private).", "type": "string", "enum": ["public", "private"] },
         "closeOnPush": { "description": "Whether pushing landed commits closes matching issues in the tracker.", "type": "boolean" },
-        "forge": { "description": "Git forge used for pull or merge requests, commit statuses, and releases: same host as the tracker (same), auto-detect from the remote (auto), or none (none).", "type": "string", "enum": ["same", "auto", "none"] },
+        "forge": { "description": "Use the Git remote for pull or merge requests, commit statuses, and releases (same or auto), or disable the forge (none).", "type": "string", "enum": ["same", "auto", "none"] },
         "authRef": { "description": "Reference key in the machine-local tracker auth store; never put tokens, API keys, PATs, or passwords in .conveyor/project.json.", "type": "string", "minLength": 1 }
       }
     },
