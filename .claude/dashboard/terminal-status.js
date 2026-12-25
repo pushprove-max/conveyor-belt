@@ -40,11 +40,93 @@
 
   const baseTitle = document.title;
 
-  function syncTitle(state) {
+  const rules = window.CT_NOTIFY_RULES;
+  const seen = new Set();
+  let previous;
+  let lastMessage;
+  let notify;
+  let sendAlert;
+
+  function initAlerts(activateSession, showNotice) {
     if (window.DASH_TERM_CHROME.isEmbedded()) return;
-    const count = state.unlocked ? window.CT_TERM_STATUS.countWaitingSessions(state.sessions, state.tabs) : 0;
+    const button = document.getElementById('btn-alerts');
+    const key = window.DASH_TERM_PULSE.THEME_STORE_KEY;
+    button.hidden = false;
+
+    function refresh(toggle = false) {
+      try {
+        const layout = JSON.parse(window.localStorage.getItem(key) ?? '{}');
+        if (!layout || typeof layout !== 'object' || Array.isArray(layout)) throw new Error('Invalid Board layout.');
+        if (toggle) {
+          layout.notify = rules.toggleTerminal(layout.notify);
+          window.localStorage.setItem(key, JSON.stringify(layout));
+        }
+        notify = rules.normalizePrefs(layout.notify);
+        const on = notify.enabled && notify.events.terminal;
+        button.classList.toggle('on', on);
+        button.setAttribute('aria-pressed', String(on));
+        return on;
+      } catch (err) {
+        showNotice('Could not ' + (toggle ? 'save' : 'read') + ' alert settings. ' + err.message);
+        return false;
+      }
+    }
+
+    refresh();
+    window.addEventListener('storage', ev => {
+      if (ev.key === key || ev.key === null) refresh();
+    });
+    button.addEventListener('click', async () => {
+      if (!refresh(true)) return;
+      if (!window.Notification) return showNotice('This browser does not support notifications.');
+      try {
+        if (await window.Notification.requestPermission() !== 'granted') {
+          showNotice('Allow notifications in your browser to receive terminal alerts.');
+        }
+      } catch (err) {
+        showNotice('Could not request notification permission. ' + err.message);
+      }
+    });
+    sendAlert = event => showAlert(event, activateSession, showNotice);
+  }
+
+  function showAlert(event, activateSession, showNotice) {
+    if (window.Notification?.permission !== 'granted') return;
+    try {
+      const alert = new window.Notification(event.title, { body: event.body, tag: event.key });
+      alert.onclick = () => {
+        window.DASH_FOCUS.focusWindow();
+        activateSession(event.sessionId);
+        alert.close?.();
+      };
+    } catch (err) {
+      showNotice('Could not show terminal alert. ' + err.message);
+    }
+  }
+
+  function syncActivity(state) {
+    const sessions = state.unlocked ? state.sessions : [];
+    const activity = window.CT_TERM_STATUS.sessionActivity(sessions, state.tabs);
+    if (window.DASH_TERM_CHROME.isEmbedded()) {
+      const message = { type: 'conveyor-term-agent-state', ...activity };
+      const signature = JSON.stringify(message);
+      if (signature !== lastMessage) {
+        window.parent.postMessage(message, window.location.origin);
+        lastMessage = signature;
+      }
+      return;
+    }
+    const { waitingCount: count, waitingSessions } = activity;
     const title = count ? `(${count} waiting) ${baseTitle}` : baseTitle;
     if (document.title !== title) document.title = title;
+    const active = !document.hidden && document.hasFocus() ? state.activeId : null;
+    rules.rearmTerminalSeen(waitingSessions, seen);
+    const events = rules.terminalDiff(previous, waitingSessions, notify, seen, active);
+    previous = state.unlocked ? waitingSessions : null;
+    for (const event of events) {
+      seen.add(event.key);
+      sendAlert(event);
+    }
   }
 
   function activityPoll(state, fetchJson, loadTerms, updateActivity, pollError) {
@@ -74,7 +156,7 @@
         if (rows.size !== state.sessions.length || state.sessions.some(s =>
           !rows.has(s.id) || Boolean(rows.get(s.id).dead) !== Boolean(s.dead))) return loadTerms();
         updateActivity(rows);
-        syncTitle(state);
+        syncActivity(state);
       } catch (err) {
         if (!current()) return;
         pollError('Could not refresh terminal activity. ' + err.message);
@@ -135,5 +217,5 @@
     return { loadTerms, invalidate, lock, syncPolling };
   }
 
-  window.DASH_TERM_STATUS = Object.freeze({ marker, subtitle, syncTitle, watchTerms });
+  window.DASH_TERM_STATUS = Object.freeze({ marker, subtitle, initAlerts, syncActivity, watchTerms });
 })();

@@ -64,15 +64,29 @@
     return { state, label: sanitizeProgramLabel(session.agentDetail) };
   }
 
+  function sessionActivity(sessions, tabs) {
+    const waitingSessions = [];
+    const attached = [];
+    for (const session of sessions) {
+      const { id, label, agentUpdatedAt } = session;
+      const entry = tabs.get(id);
+      const status = entry ? entry.status : 'idle';
+      // A socket handshake leaves the server's wait in effect, just like an unopened tab.
+      const agent = resolveSessionAgentStatus(session, entry, status === 'connecting' ? 'idle' : status);
+      const row = { id, label, agentState: agent?.state ?? null, agentUpdatedAt };
+      if (status === 'connected') attached.push(row);
+      if (row.agentState === 'waiting') waitingSessions.push(row);
+    }
+    return { waitingCount: waitingSessions.length, waitingSessions, attached };
+  }
+
   function countWaitingSessions(sessions, tabs) {
-    return sessions.filter((session) => {
-      const entry = tabs.get(session.id);
-      return resolveSessionAgentStatus(session, entry, entry ? entry.status : 'idle')?.state === 'waiting';
-    }).length;
+    return sessionActivity(sessions, tabs).waitingCount;
   }
 
   window.CT_TERM_STATUS = Object.freeze({
     countWaitingSessions,
+    sessionActivity,
     normalizeProgramStatus,
     resolveSessionAgentStatus,
   });

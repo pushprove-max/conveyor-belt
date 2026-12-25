@@ -3,7 +3,7 @@
 // and WS stream rendering at end of ws open, rail toggle (Full Width), ?open= preselection without
 // auto-spawning, modal inert + DASH_FOCUS restore, and F6/Ctrl+Shift+Escape focus escape.
 import assert from 'node:assert/strict';
-import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, installNotifyStub, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, installFakeTimers, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -2297,6 +2297,7 @@ test('embedded pop-out preserves active session and focus escape notifies parent
     assert.equal(popout.getAttribute('href'), '/terminal?open=foreman&repo=api&session=s-2');
 
     // Focus escape from topbar (Ctrl+Shift+Escape) notifies parent with origin check.
+    posted.length = 0;
     doc.getElementById('btn-rail').focus();
     doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
     assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ msg: { type: 'conveyor-term-focus-escape' }, origin: 'https://localhost:8443' }]);
@@ -5547,6 +5548,117 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
 test('reduced motion stops working spin and waiting pulse', () => {
   const css = read('terminal.css');
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.dot-working,\s*\.dot-waiting\s*\{\s*animation:\s*none;/);
+});
+
+const boardKey = 'conveyor-board-layout-2';
+
+async function alertsPage(layout, parent) {
+  const sessions = [{ id: 'a', agentState: 'working' }, { id: 'b', agentState: 'working' }];
+  const full = makeLastSessionFetch(() => structuredClone(sessions));
+  let alerts;
+  const page = await bootTerminalPage({
+    setup(w) {
+      captureActivityTimer(w);
+      if (parent) {
+        Object.defineProperty(w, 'self', { configurable: true, value: {} });
+        Object.defineProperty(w, 'parent', { configurable: true, value: parent });
+      }
+      if (layout) w.localStorage.setItem(boardKey, JSON.stringify(layout));
+      alerts = installNotifyStub(w, layout?.notify.enabled ? 'granted' : 'default');
+      w.focus = () => {};
+    },
+    fetchHandler: (url, opts) => url === '/api/terms?state=1' ? jsonResp({ sessions }) : full(url, opts),
+  });
+  const button = page.doc.querySelector('.tbar-right #btn-alerts');
+  const read = () => JSON.parse(page.w.localStorage.getItem(boardKey));
+  return { ...page, alerts, sessions, button, read };
+}
+
+test('Alerts opts into terminal alone, requests permission and opens one tagged background wait', async () => {
+  const { close, button, w, read, sessions, alerts, doc, sockets } = await alertsPage();
+  try {
+    assert.equal(button.hidden, false);
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    assert.equal(doc.querySelector('.gtab.active').dataset.sessionId, 'a');
+    button.click();
+    assert.equal(alerts.requested(), 1);
+    assert.equal(read().notify.enabled, true);
+    assert.deepEqual(read().notify.events, { terminal: true, needs: false, suite: false, idle: false });
+    Object.assign(sessions[1], { agentState: 'waiting', agentUpdatedAt: '2026-12-01T12:00:00Z' });
+    await w.activityTimer.fn();
+    await w.activityTimer.fn();
+    assert.equal(alerts.created.length, 1);
+    assert.equal(alerts.created[0].opts.tag, 'conveyor-term-waiting:b:2026-12-01T12:00:00Z');
+    // Opening and reconnecting in the background must not rearm the same wait.
+    doc.hasFocus = () => false;
+    alerts.created[0].onclick();
+    await settle();
+    assert.equal(doc.querySelector('.gtab.active').dataset.sessionId, 'b');
+    const socket = sockets.at(-1);
+    socket.open();
+    socket.close(1000, 'session detached');
+    await settle();
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    assert.notEqual(sockets.at(-1), socket);
+    sockets.at(-1).open();
+    assert.equal(alerts.created.length, 1);
+  } finally { close(); }
+});
+
+test('Alerts restores terminal-only opt-in on reload and tracks other tabs without overwriting Board choices', async () => {
+  const events = { terminal: true, needs: false, suite: false, idle: false };
+  const first = await alertsPage({ notify: { enabled: false, events: { needs: true, suite: true, idle: true } } });
+  let saved;
+  try {
+    first.button.click();
+    saved = first.read();
+  } finally { first.close(); }
+  const { close, button, w, read } = await alertsPage(saved);
+  try {
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(read().notify.enabled, true);
+    assert.deepEqual(read().notify.events, events);
+    const layout = { theme: 'dark', notify: { enabled: true, sound: true, events: { ...events, terminal: false, idle: true } } };
+    w.localStorage.setItem(boardKey, JSON.stringify(layout));
+    w.dispatchEvent(new w.StorageEvent('storage', { key: boardKey, newValue: JSON.stringify(layout) }));
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    button.click();
+    layout.notify.events.terminal = true;
+    assert.deepEqual(read(), layout);
+    button.click();
+    layout.notify.events.terminal = false;
+    assert.deepEqual(read(), layout);
+  } finally { close(); }
+});
+
+test('embedded terminal sends waiting and attached state only to its origin without duplicate alerts', async () => {
+  const messages = [];
+  const parent = { postMessage: (message, origin) => messages.push({ message, origin }) };
+  const { close, button, w, alerts, doc, sockets, sessions } = await alertsPage(
+    { notify: { enabled: true, events: { terminal: true } } }, parent);
+  try {
+    assert.equal(button.hidden, true);
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    sockets[0].open();
+    sessions[1].agentState = 'waiting';
+    await w.activityTimer.fn();
+    assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1))), {
+      origin: w.location.origin,
+      message: { type: 'conveyor-term-agent-state', waitingCount: 1, waitingSessions: [sessions[1]], attached: [sessions[0]] },
+    });
+    // A socket close detaches the pane without telling the Board the wait ended.
+    doc.querySelector('.sitem[data-session-id="b"] .sitem-sel').click();
+    await settle();
+    sockets[1].open();
+    sockets[1].close(1000, 'session detached');
+    assert.equal(messages.at(-1).message.waitingCount, 1);
+    assert.equal(messages.at(-1).message.attached.some(row => row.id === 'b'), false);
+    assert.equal(alerts.created.length, 0);
+    assert.equal(doc.title.includes('waiting'), false);
+  } finally { close(); }
 });
 
 function captureActivityTimer(w) {

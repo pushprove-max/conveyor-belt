@@ -15,6 +15,28 @@ import { Worker, parentPort, threadId, workerData } from 'node:worker_threads';
 import { createRequire, enableCompileCache, syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+export function installNotifyStub(w, permission = 'default', onRequest = null) {
+  const created = [];
+  let requested = 0;
+  function FakeNotification(title, opts) {
+    this.title = title;
+    this.opts = opts;
+    this.closed = false;
+    this.onclick = null;
+    this.close = () => { this.closed = true; };
+    created.push(this);
+  }
+  FakeNotification.permission = permission;
+  FakeNotification.requestPermission = () => {
+    requested += 1;
+    if (onRequest) return onRequest(FakeNotification);
+    FakeNotification.permission = 'granted';
+    return Promise.resolve('granted');
+  };
+  w.Notification = FakeNotification;
+  return { created, requested: () => requested, ctor: FakeNotification };
+}
+
 // cases(import.meta.url) -- the `test` a file registers its cases with. Each case runs in one of a few worker threads,
 // side by side, each with its own jsdom; node:test still reports every case by name, in the file's order, and a case
 // fails with the error its body threw. A case's body is found in the worker by its place in the file and checked by

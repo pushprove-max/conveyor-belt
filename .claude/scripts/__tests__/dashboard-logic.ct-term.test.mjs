@@ -45,6 +45,22 @@ test('agent status rejects stale activity on faults and uses OSC only while conn
   assert.equal(resolve({ agentState: 'unknown' }, null, 'idle'), null);
 });
 
+test('embedded activity reports connected OSC overrides without counting disconnected waits', () => {
+  const window = {};
+  vm.runInNewContext(STATUS_SRC, { window });
+  const sessions = ['a', 'b', 'c'].map(id => ({ id, agentState: 'waiting' }));
+  const tabs = new Map([
+    ['a', { status: 'connected', programStatus: { state: 'working' } }],
+    ['b', { status: 'disconnected' }],
+  ]);
+  const { sessionActivity, countWaitingSessions } = window.CT_TERM_STATUS;
+  const activity = sessionActivity(sessions, tabs);
+  assert.equal(countWaitingSessions(sessions, tabs), 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(activity)), {
+    waitingCount: 1, waitingSessions: [sessions[2]], attached: [{ id: 'a', agentState: 'working' }],
+  });
+});
+
 function dispatchTouch(env, term, type, x, y, id = 1) {
   const ev = new env.window.Event(type, { cancelable: true });
   ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];

@@ -201,7 +201,7 @@
 
   function renderTabs(ctx) {
     const { els, state, actions } = ctx;
-    window.DASH_TERM_STATUS.syncTitle(state);
+    window.DASH_TERM_STATUS.syncActivity(state);
     els.tabList.textContent = '';
     for (const session of state.sessions) {
       const entry = state.tabs.get(session.id);

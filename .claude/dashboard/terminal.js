@@ -992,6 +992,7 @@
     },
   });
   window.DASH_TERM = Object.freeze({ parseOpenParam, wsUrlForSession });
+  window.DASH_TERM_STATUS.initAlerts(activateSession, showNotice);
   populateCliOptions();
   syncViewportLayout();
   wireEvents();

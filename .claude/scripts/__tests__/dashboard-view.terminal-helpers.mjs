@@ -213,6 +213,7 @@ export async function bootTerminalPage({
   w.eval(read('focus.js'));
   const origQuiet = w.DASH_FOCUS.focusQuiet;
   w.DASH_FOCUS = Object.freeze({
+    ...w.DASH_FOCUS,
     focusQuiet(el) { focusLog.push(el); origQuiet(el); },
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });

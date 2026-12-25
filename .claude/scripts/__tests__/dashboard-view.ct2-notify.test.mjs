@@ -1,32 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // jsdom tests for Board-wide opt-in notifications, Preferences UI, Web Audio chime, background evaluation, and click navigation.
 import assert from 'node:assert/strict';
-import { cases, full, clone, settle } from './dashboard-view.helpers.mjs';
+import { cases, full, clone, installNotifyStub, settle } from './dashboard-view.helpers.mjs';
 import { v2, live, snap, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-
-function installNotifyStub(w, permission = 'default', onRequest = null) {
-  const created = [];
-  let requested = 0;
-  function FakeNotification(title, opts) {
-    this.title = title;
-    this.opts = opts;
-    this.closed = false;
-    this.onclick = null;
-    this.close = () => { this.closed = true; };
-    created.push(this);
-  }
-  FakeNotification.permission = permission;
-  FakeNotification.requestPermission = () => {
-    requested += 1;
-    if (onRequest) return onRequest(FakeNotification);
-    FakeNotification.permission = 'granted';
-    return Promise.resolve('granted');
-  };
-  w.Notification = FakeNotification;
-  return { created, requested: () => requested, ctor: FakeNotification };
-}
 
 function installAudioStub(w, shouldThrow = false) {
   let started = 0;
@@ -86,7 +64,7 @@ test('Preferences displays and persists Notifications toggles, requests permissi
   await settle();
 
   const saved = JSON.parse(w.localStorage.getItem('conveyor-board-layout-2'));
-  assert.deepEqual(saved.notify, { enabled: true, sound: true, events: { needs: true, suite: true, idle: true } });
+  assert.deepEqual(saved.notify, { enabled: true, sound: true, events: { needs: true, suite: true, idle: true, terminal: false } });
 
   // Simulate another tab updating theme only; saving density here must keep notify intact.
   const other = { ...saved, theme: 'light' };
