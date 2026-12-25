@@ -1299,7 +1299,9 @@ Click **Show more** to read a long point or open **Technical details** for the f
 For a plan item in no issue, click the issue that should include it or **Leave it out**.
 For a bullet under **Not filed** that matches no item, click **Remove the bullet** or **Keep it as a note**.
 These choices save the change without a model run. For other points, **Edit this issue** opens **Edit draft** at the issue.
-Click **Fix with the planner** for a paid turn. The planner gets the open points and only the issues they name.
+For invalid item numbers, check the issue against the plan and click **Save draft**.
+For points the planner can fix, click **Fix with the planner** for a paid turn.
+The planner gets those points and only the issues they name.
 Conveyor saves the changed issues and checks the draft again. The plan text and all other issues stay the same.
 Each save updates the list. When it says **Ready to file**, click **Run preflight**. You can file only when all checks pass.
 

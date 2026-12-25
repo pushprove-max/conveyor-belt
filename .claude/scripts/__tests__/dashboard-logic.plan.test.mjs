@@ -332,6 +332,8 @@ test('repair includes each named source issue once and keeps its batch number', 
   const draftPoints = [{ issue: 2 }, { issue: null }, { issue: 2 }];
   assert.deepEqual(plain(repairRequest(draftPoints, source)), { draftPoints, issues: [{ at: 2, title: 'Fix', body: 'Raw' }] });
   assert.equal(repairRequest([{ issue: null }], source), null);
+  // Invalid item numbers alone used to start a paid turn that could never clear them.
+  assert.equal(repairRequest([{ kind: 'planItems', issue: 2 }], source), null);
 });
 
 test('point text and choices preserve slash pairs and quoted labels in issue titles', () => {

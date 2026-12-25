@@ -1140,8 +1140,8 @@ Plans:
 - `plan edit <id> --rev <planRev> <line> <choice>` fixes one entry in `draftPoints` without a model run.
   Use the plan line number from the entry. For `planItem`, give the issue’s position in the batch, counting
   from 1, or use `leave` to put the item under `## Not filed`. For a `notFiled` bullet that matches no item,
-  use `remove` to delete it or `note` to keep its text as a note above the plan. Check the new revision and
-  line numbers before the next choice.
+  use `remove` to delete it or `note` to keep its text as a note above the plan. Both choices include the
+  bullet’s indented continuation lines. Check the new revision and line numbers before the next choice.
 - `plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->]`
   asks the planner to write the plan and its issues from your choices and the newest mockup.
   Like **Re-draft plan** on the Board, this command includes all accepted findings from any review round
@@ -1158,7 +1158,8 @@ Plans:
   reading order, skipping fenced blocks and bullets under `## Not filed`. Conveyor adds each missing item
   under `## From the plan` in that issue. The saved issues contain only `title` and `body`.
   If the planner gives invalid item numbers, Conveyor keeps the valid assignments and flags the affected
-  issues. Check those issues against the plan and save the draft before you run preflight.
+  issues. Line choices, planner repairs and `plan artifact` leave those warnings open. Check those issues against the plan
+  and save the full draft with `plan edit <id> --rev <planRev> -` before you run preflight.
   Escape every quote mark, backslash and line break inside a string. If a closed `issues`
   block fails to parse only because of unescaped quote marks, line breaks or tabs inside strings, Conveyor escapes
   them (up to 500 quote marks), checks that no text changed and that each issue has the right fields,
@@ -1203,7 +1204,8 @@ Plans:
   If you stopped the run, it reached its cost limit or the CLI failed before it finished, use `plan resume`.
   After recovery, check `draftPoints` in `plan list`. Use `plan edit` to fix a point, then run `plan preflight`.
 - `plan repair <id> [--rev <planRev> [-]]` starts a paid turn for the open points that name issues.
-  The planner gets the open points and the issues they name. It returns only the changed issues.
+  Conveyor leaves out invalid item numbers. If those are the only points, the turn does not start.
+  The planner gets the remaining points and the issues they name. It returns only the changed issues.
   Conveyor checks the draft again. With `-`, the Board sends `draftPoints` and `issues` as one JSON object on stdin.
   Each issue has its original number (`at`), title and body. Conveyor checks that they match the saved draft before the run.
   If you fix all the points that name an issue after a repair stops, `plan resume` asks for a new draft.

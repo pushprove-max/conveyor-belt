@@ -104,7 +104,7 @@ prvput() {
     if [ "$2/$3" = decision/batch ] || ! b=$(pfbatch "$batch") || [ -z "$b" ] ||
       jq -e --arg path "$2/$3" '
       $path == ("decision/" + .plan) or $path == ("mockup/" + .mockup)' <<<"$b" >/dev/null; then
-      points=$(pfdraftcheck "$id") || return 1
+      points=$(pfrecheck "$id") || return 1
       filt+=' | .draftPoints = $points[0]'
     fi
   fi

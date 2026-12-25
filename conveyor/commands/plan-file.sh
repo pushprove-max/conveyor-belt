@@ -163,6 +163,12 @@ pfdraftfreeze() {
   fi
   pffreeze "$1" "$2" "$a"
 }
+# The saved batch lacks the original item numbers. Partial saves cannot confirm them.
+pfrecheck() {
+  local points
+  points=$(pfdraftcheck "$@") || return 1
+  jq -c --slurpfile record "$PLANS/$1/plan.json" '[$record[0].draftPoints[]? | select(.kind == "planItems")] + .' <<<"$points"
+}
 # <id> [<plan markdown> <batch json>]: check a draft without the filing and preflight review gate.
 # Keep points already found if a later check cannot run. Filing runs the checks again and fails closed.
 pfdraftcheck() {
