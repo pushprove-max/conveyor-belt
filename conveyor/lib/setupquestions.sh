@@ -253,6 +253,9 @@ setup_q_eval_lint() { # <lint_ready|lint_shared>
 # and `_sq_detected` for dynamic questions.
 setup_q_eval() {
   _sq_show=0
+  if [ -n "$no_tests" ]; then
+    case $_sq_flag in --product|--test|--test-patterns|--file-command|--spine|--spine-files|--test-map) return 0 ;; esac
+  fi
   case $_sq_when in
     always) _sq_show=1 ;;
     no_pack) [ ! -e "$PACK" ] && _sq_show=1 || : ;;

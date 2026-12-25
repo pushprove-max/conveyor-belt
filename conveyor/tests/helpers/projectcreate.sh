@@ -213,6 +213,11 @@ pc_append_gh_repo_cases() { # <gh_script_path>
     exit 0 ;;
   "label list")
     case " $* " in *" --limit 1 "*) echo '[]'; exit 0 ;; esac
+    if [ -f "${PA_FAIL_LABEL_ONCE:-}" ]; then
+      rm -f "$PA_FAIL_LABEL_ONCE"
+      echo "stub gh label list failed once" >&2
+      exit 1
+    fi
     ;;
 esac
 exec "$REAL_GH" "$@"

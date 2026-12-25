@@ -566,7 +566,13 @@ testrunner() { # <test command> <folder>
 # Product code: the one place that says which paths count. A file under one of the pack's productPaths
 # (PRODUCT, made by names()) is product code, its tests (testpaths()) aside. Both product() and the visible-change check
 # ask this of a list of paths (one per line, on stdin); every line is read, so a pipe into it never ends early.
-productpaths() { [ "$(testpaths -v | grep -Ec "$PRODUCT")" != 0 ]; }
+productpaths() {
+  if [ -z "$PRODUCT" ]; then
+    testpaths -v | grep -Ev "^$|$TESTDOCRX" >/dev/null
+  else
+    testpaths -v | grep -E "$PRODUCT" >/dev/null
+  fi
+}
 # Did this commit change product code (tests aside)?
 product() { git show --name-only --format= "$1" 2>/dev/null | productpaths; }
 

@@ -2,12 +2,13 @@
 # The schema is checked with jq, not a JSON Schema library (the engine is bash + jq, plan section 4), so the schema
 # may use only the keywords in KNOWN below: a schema using another fails every check rather than going unchecked.
 def KNOWN: ["$schema", "$id", "$comment", "title", "description", "default", "type", "required", "properties",
-  "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern"];
+  "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern", "if", "then"];
 # A field the pack held once, and where its setting lives now.
 def MOVED: {".judge": "the pack holds the review judge no more: it is set in the control record, with conveyor.sh control judge <on|off> and conveyor.sh control judge always [<kind>...], or on the Board"};
 def is($t): $t == type or ($t == "integer" and type == "number" and . == floor);
 # Every subschema is walked, not only those of fields the pack has, so an optional field cannot hide a keyword.
 def unknown($p):
+  (.if, .then | objects | unknown($p)),
   (keys - KNOWN | select(. != []) | "\($p): the schema uses \(join(", ")), which pack.sh does not check"),
   (.properties // {} | to_entries[] | .key as $k | .value | unknown("\($p).\($k)")),
   (.items | select(type == "object") | unknown("\($p)[]")),
@@ -17,6 +18,7 @@ def errs($s; $p):
   | if $s.type != null and ([$s.type] | flatten | any(. as $t | $v | is($t)) | not) then
       "\($p): \(type), not \([$s.type] | flatten | join(" or "))"
     else
+      (if $s.if != null and $s.then != null and ([errs($s.if; $p)] == []) then errs($s.then; $p) else empty end),
       (if $s.enum != null and ($s.enum | any(.[]; . == $v) | not) then "\($p): \($v | tojson) is not one of \($s.enum | tojson)" else empty end),
       (if $s.minimum != null and type == "number" and . < $s.minimum then "\($p): \(.) is below \($s.minimum)" else empty end),
       (if $s.maximum != null and type == "number" and . > $s.maximum then "\($p): \(.) is above \($s.maximum)" else empty end),

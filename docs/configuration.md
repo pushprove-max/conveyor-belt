@@ -298,6 +298,14 @@ Some pack settings that this site names:
 
 ## How test files are found
 
+If your project has no pack and no tests, run `conveyor.sh setup --no-tests`. Leave out `--test` and `--product`.
+You can also put `--no-tests` in `setupArgs`. Setup writes `test.command` as `""` and `productPaths` as `[]`.
+It leaves out `test.full` and `test.fileCommand`.
+
+The pack must include `test.command`. An empty string means the project has no tests yet. Only then can
+`productPaths` be empty. With an empty list, Conveyor counts every tracked file except tests and documents
+(`.md`, `.txt`, `.rst`) as product code.
+
 Conveyor must know which files of your project are tests. It uses this to find the tests that a card adds or
 changes, to run those tests on main's code for a bug card, and to keep tests out of product code.
 
@@ -368,7 +376,8 @@ your own test runner prints. Correct `tests.patterns` or
 setup suggests that value when the pack has no `test.fileCommand`.
 
 Setup suggests patterns from the config of your test runner, or when the default misses your test files
-([Setup](setup.md#setup)). `conveyor.sh doctor` shows a `missing:` line when the patterns match no tracked file. It
+([Setup](setup.md#setup)). With an empty command, `conveyor.sh doctor` says the first card that adds code adds tests.
+With a test command, it shows a `missing:` line when the patterns match no tracked file. It
 also shows one when they miss a file that your test command runs: a file that a glob in the command, or in the
 runner's config that setup reads, matches.
 

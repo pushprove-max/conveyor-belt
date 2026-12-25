@@ -8,6 +8,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/projectcreate.sh"
 
 # Bug caught: folder project add failed to write pack, host record, run doctor, hold open issues, or apply preset.
 t_projectaddfolder() {
@@ -164,6 +165,37 @@ t_projectaddoldmachine() {
   ' <<<"$PA_ST" >/dev/null || fail "stale machine loop did not fail check with update message: $PA_ST"
   p_alive "$loop_pid" "$loop_start" || fail "running loop process did not keep its pid $loop_pid"
   [ ! -e "$S/.conveyor/project.json" ] || fail "pack created despite stale machine loop"
+}
+
+# Only the worker retry shows whether saved --no-tests answers reject the pack written before label lookup failed.
+t_projectaddnotestsretry() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  pa_fresh_sample "$CASE"
+  pa_retry_no_tests "$S" add "$S"
+}
+
+# Only a real create retry checks that a built-in starter recognizes its own pack after label lookup fails.
+t_projectcreatenotestsretry() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST dst=$T/$CASE/new-app
+  pa_fresh_sample "$CASE"
+  pc_write_github_stub "$PA_BIN" "$T/$CASE/gh-state"
+  pa_retry_no_tests "$dst" create --name new-app --folder "$dst" --starter node --home github
+}
+
+pa_retry_no_tests() {
+  local dst=$1 id ans=$T/$CASE/answers.json fail_once=$T/$CASE/fail-label-once
+  shift
+  pa_answers_github "$ans"
+  jq '.setupArgs[2:6] = ["--no-tests"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" || fail "could not set --no-tests"
+  : > "$fail_once"
+  id=$(PA_FAIL_LABEL_ONCE="$fail_once" PATH="$PA_BIN:$PATH" bash "$X" project "$@" --answers "$ans") || fail "$1 failed to start"
+  pa_wait_terminal "$id"
+  [ ! -e "$fail_once" ] && jq -e '.state == "failed" and any(.steps[]; .name == "setup" and .state == "failed")' <<<"$PA_ST" >/dev/null \
+    && jq -e '.test.command == ""' "$dst/.conveyor/project.json" >/dev/null || fail "expected label failure after pack creation: $PA_ST"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "retry failed to start"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null && git -C "$dst" show HEAD:.conveyor/project.json | jq -e '.test.command == "" and .productPaths == []' >/dev/null \
+    || fail "retry did not commit the no-tests pack: $PA_ST"
 }
 
 # Bug caught: project retry re-cloned after setup failed, or deleted the project folder on failure.

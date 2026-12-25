@@ -8,6 +8,15 @@ _pa_is_builtin_starter() { # <spec_json>
   jq -e '.kind == "create" and .starterKind == "builtin"' <<<"$1" >/dev/null 2>&1
 }
 
+_pa_no_tests() { # <spec_json>
+  jq -e 'any(.setupArgs[]?; . == "--no-tests")' <<<"$1" >/dev/null
+}
+
+_pa_skip_pack_state() { # <spec_json>
+  # Even a trusted starter needs proof that --no-tests wrote the pack it resumes.
+  _pa_is_builtin_starter "$1" && ! _pa_no_tests "$1"
+}
+
 _pa_explicitly_approved() { # <spec_json>
   jq -e '(.kind == "create" and .starterKind == "builtin") or (.reviewed.commands == true)' <<<"$1" >/dev/null 2>&1
 }
@@ -33,7 +42,7 @@ _pa_pre_setup_commands_path() { printf '%s/%s.pre-setup-commands\n' "$PA_DIR" "$
 _pa_record_pre_setup_commands() { # <dir> <spec_json>
   local dir=$1 spec=$2 pfile='' val=0
   [ -n "${PA_W_ID:-}" ] || return 0
-  _pa_is_builtin_starter "$spec" && return 0
+  _pa_skip_pack_state "$spec" && return 0
   pfile=$(_pa_pre_setup_commands_path "$PA_W_ID")
   [ ! -e "$pfile" ] || return 0
   if _pa_has_pack_commands "$dir"; then val=1; fi
@@ -76,7 +85,7 @@ _pa_verify_reviewed() { # <dir> <spec_json> [head-pack-only|head-pack-ignore-tra
 
 _pa_verify_step_state() { # <dir> <spec_json> [head-pack-ignore-tracker]
   local dir=$1 spec=$2 fallback_mode=${3:-} sfile='' out='' rc=0
-  _pa_is_builtin_starter "$spec" && return 0
+  _pa_skip_pack_state "$spec" && return 0
   if [ -n "${PA_W_ID:-}" ]; then
     sfile=$(_pa_reviewed_state_path "$PA_W_ID")
     if [ -e "$sfile" ]; then
@@ -100,7 +109,7 @@ _pa_verify_step_state() { # <dir> <spec_json> [head-pack-ignore-tracker]
 _pa_save_reviewed_state() { # <dir> <spec_json> [allow-head-move]
   local dir=$1 spec=$2 mode=${3:-} commit='' kind='' sfile='' exp_commit='' state='' new_commit='' rc=0
   [ -n "${PA_W_ID:-}" ] || return 0
-  _pa_is_builtin_starter "$spec" && return 0
+  _pa_skip_pack_state "$spec" && return 0
   IFS=$'\037' read -r commit kind < <(jq -r '[.reviewed.commit // "", .kind // ""] | join("\u001f")' <<<"$spec") || return 1
   # A job without reviewed also needs to recognize the pack it wrote on retry and in doctor.
   if [ -z "$commit" ] && _pa_had_pre_setup_commands "$dir"; then return 0; fi
@@ -131,11 +140,13 @@ _pa_save_reviewed_state() { # <dir> <spec_json> [allow-head-move]
 _pa_step_setup() { # <spec_json>
   local spec=$1 dir name='' kind='' home='' tjson='' exp='' tmp='' rc=0 msg=''
   local -a sargs=()
+  local resume=''
   IFS=$'\037' read -r dir name kind home < <(
     jq -r '[.targetDir, .name // "", .kind // "", .home // ""] | join("\u001f")' <<<"$spec"
   )
   if [ "$kind" = create ]; then _pa_verify_step_state "$dir" "$spec" head-pack-ignore-tracker || return 1
   else _pa_verify_step_state "$dir" "$spec" || return 1; fi
+  if [ -n "${PA_W_ID:-}" ] && [ -f "$(_pa_reviewed_state_path "$PA_W_ID")" ]; then resume=1; fi
   msg=$(_pa_check_machine "$dir" "$spec" 2>&1) || { echo "$msg"; return 1; }
   if [ "$kind" = url ] && jq -e '.checkTracker == null' <<<"$spec" >/dev/null 2>&1; then
     msg=$(_pa_check_tracker "$spec" "$dir" folder) || { echo "$msg"; return 1; }
@@ -168,11 +179,14 @@ _pa_step_setup() { # <spec_json>
   fi
   _pa_record_pre_setup_commands "$dir" "$spec" || return 1
   if _pa_commands_approved "$spec" "$dir"; then
-    (cd "$dir" && CONVEYOR_SETUP_JOB=${PA_W_ID:-} CONVEYOR_MAIN=$dir CONVEYOR_HOST_NAME=$name "$BASH" "$HERE/conveyor.sh" setup "${sargs[@]}") || rc=$?
+    (cd "$dir" && CONVEYOR_SETUP_JOB=${PA_W_ID:-} CONVEYOR_SETUP_RESUME=$resume CONVEYOR_MAIN=$dir CONVEYOR_HOST_NAME=$name "$BASH" "$HERE/conveyor.sh" setup "${sargs[@]}") || rc=$?
   else
     (cd "$dir" && CONVEYOR_MAIN=$dir CONVEYOR_HOST_NAME=$name CONVEYOR_NO_REPO_EXEC=1 "$BASH" "$HERE/conveyor.sh" setup "${sargs[@]}") || rc=$?
   fi
   [ -z "$tmp" ] || rm -f "$tmp"
+  # A rejected --no-tests must never mark an existing pack as this job's creation.
+  if [ "$rc" != 0 ] && [ -n "${PA_W_ID:-}" ] && [ ! -f "$(_pa_reviewed_state_path "$PA_W_ID")" ] \
+    && _pa_no_tests "$spec"; then return "$rc"; fi
   _pa_save_reviewed_state "$dir" "$spec" || return 1
   return "$rc"
 }

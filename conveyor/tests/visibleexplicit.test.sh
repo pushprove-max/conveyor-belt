@@ -6,6 +6,15 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
 
+# Empty prefixes must catch code in any folder without requiring approval for tests or documents.
+t_emptyproductpaths() {
+  setup '[]'
+  tune '.test.command = "" | .productPaths = []' || fail "could not set empty product paths"
+  fx_in 'printf "%s\n" README.md tests/page.TXT notes.rst a.test.sh | productpaths && exit 1
+    printf "%s\n" README.md other/code.xyz a.test.sh | productpaths'
+  [ "$RC" = 0 ] || fail "wrong product classification for empty paths: $(cat "$T/$CASE/run.out")"
+}
+
 # Turning off approval used to drop both explicit sections and conditions from review.
 t_visibleexplicit() {
   local section=$'## What customers or staff will see\nShow Pay' yes='Visible change approved: owner' w=$T/$CASE/cards n
