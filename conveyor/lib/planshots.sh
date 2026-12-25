@@ -28,8 +28,27 @@ planshotchange() {
     return
   fi
   path=$(jq -er --arg id "$3" '.shots[]? | select(.id == $id) | .path' "$f") || { plandie "Run plan shots list $2 to find the screenshot id."; return; }
-  [[ $3 =~ ^[0-9a-f]{12}$ && ${path##*.} =~ ^(png|jpg|webp)$ && $path = "$d/$3.${path##*.}" ]] || return 1
+  planshotpath "$d" "$3" "$path" || return 1
   plansave "$2" '.shots |= map(select(.id != $id))' --arg id "$3" && rm -f "$path"
+}
+planshotpath() {
+  [[ $2 =~ ^[0-9a-f]{12}$ && ${3##*.} =~ ^(png|jpg|webp)$ && $3 = "$1/$2.${3##*.}" ]]
+}
+# Check the staged files before publishing paths under the final plan folder.
+planmoveshots() {
+  local stage=$1 dst=$2 files shot base
+  # Earlier moves left the previous project's directory in the stored path.
+  files=$(jq -r '
+    if has("shots") then .shots else [] end |
+    if type != "array" then error("bad screenshot list") else .[] end |
+    [.id, (.path | split("/") | last)] | @tsv
+  ' "$stage/plan.json") || return 1
+  [ -n "$files" ] || return 0
+  while IFS=$'\t' read -r shot base; do
+    planshotpath "$stage/attachments" "$shot" "$stage/attachments/$base" || return 1
+    [[ -f $stage/attachments/$base && -r $stage/attachments/$base ]] || return 1
+  done <<< "$files"
+  PLANS=${stage%/*} planwrite "${stage##*/}" '.shots[].path |= ($dir + (split("/") | last))' --arg dir "$dst/attachments/"
 }
 planshotadd() (
   local id=$1 name=$2 src=$3 d=$4 tmp sig ext shot path max=5242880
