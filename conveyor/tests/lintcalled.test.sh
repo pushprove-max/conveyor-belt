@@ -296,6 +296,8 @@ yesstop() {
     || fail "#7 did not stop for the yes to its change of .lintrc after one test run and a review: $(ran 1): $(st '"\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
   jq -c '.[0].body += "\n\nVisible change approved: o, 2026-01-03 (Board user o)"' "$STUB/issues.json" > "$STUB/issues.new" \
     && mv "$STUB/issues.new" "$STUB/issues.json" || fail "the approval line"
+  # Wait for the edited issue on the next pick. A stale pick blocks again and archives the retry's lint record.
+  rm "$ST/issues.json" || fail "could not clear the saved list from before the approval"
   loop retry 7 > /dev/null || fail "the retry of #7 exited non-zero"
 }
 # The records of #7's card after the yes (`retry` takes the stopped card's lines out of the records): <step> <reason>,
