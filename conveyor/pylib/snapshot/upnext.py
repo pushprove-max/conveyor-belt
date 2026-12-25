@@ -549,7 +549,7 @@ def card_rows(lines):
             row["x"]["followups"] = r["followups"]
         if r.get("step") == "filed":
             row.pop("filing", None)
-        else:
+        elif row.get("step") != "landed" or r.get("step") in ("picked", "closed"):
             row.update(r)
     return list(rows.values())
 
