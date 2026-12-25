@@ -89,6 +89,8 @@ def _load_dossier_pairs(dossier_path, sha, spec=SPEC):
             raise TypeError(f'invalid dossier candidate: {cand!r}')
         meta = {'groupId': cand.get('id'), 'detectorKind': cand.get('kind'), 'key': cand.get('key'),
                 'locations': list(_candidate_locations(cand)), 'evidenceFingerprint': cand.get('evidenceFingerprint')}
+        if 'witness' in cand:
+            meta['witness'] = cand['witness']
         for pid in cand['pairIds']:
             if not isinstance(pid, str) or not spec.pair_id_re.fullmatch(pid):
                 raise ValueError(f'invalid dossier pairId: {pid!r}')
@@ -116,13 +118,20 @@ def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs, spec=SPEC, bind
     for label in spec.labels:
         key = label.lower()
         if key in f:
-            err, prod = _verify_quote(key, f[key], entries, blobs)
+            err, prod = _verify_quote(key, f[key], entries, blobs, spec.extra_exts)
             if err:
                 return f'FINDING {pid}: {err}'
             production |= prod
     if not production:
         return f'FINDING {pid}: no production file in quoted spans'
     return (bind or _bind_ssot)(pid, cn, cp, pair_meta[pid]['locations'])
+
+
+def bind_sides(pid, first, second, locations, *, spec):
+    for label, span, targets in [(spec.primary, first, locations[:1]), (spec.secondary, second, locations[1:])]:
+        if span and not any(span['symbol'] == loc['symbol'] and _overlaps(span, loc) for loc in targets):
+            return f'FINDING {pid}: {label} does not match the candidate location and symbol'
+    return None
 
 
 def _bind_ssot(pid, cn, cp, locations):

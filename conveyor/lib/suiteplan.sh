@@ -328,6 +328,14 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   # landed or verified finding (ca_held()), is not filed (spfileheld()).
   spfileheld "$act" "$(jq -c .todo <<<"$plan")" || { rc=$?; exec {lock}>&-; return "$rc"; }
   mapfile -t todo < <(jq -c '.todo[]' <<<"$plan")
+  if [ "$act" = guard-audit ] && jq -e 'any(.todo[]; .forceHeld)' <<<"$plan" >/dev/null; then
+    if [ -n "$queued" ]; then
+      echo "conveyor: a selected guard change needs owner review. File it with --held instead of --queue" >&2
+      exec {lock}>&-
+      return 2
+    fi
+    held=held
+  fi
   [ -n "$priority" ] && [ -n "$batch" ] && [ "${#todo[@]}" -ge 2 ] && isbatch=1
   spfilecheck "$isbatch" || { rc=$?; exec {lock}>&-; return "$rc"; }
   if [ "$isbatch" = 1 ]; then

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Import-only Guard Conflicts spike. Scan explicit, single-line literal contracts."""
+"""Scan explicit, single-line literal contracts for Guard Conflicts."""
 import ast
 import hashlib
 import json
@@ -126,6 +126,7 @@ def _conflicts(kind, key, expected, producers):
         if not re.fullmatch(r'\^?\[-?(?:a-z|A-Z|0-9|[a-zA-Z0-9_./]){1,64}-?\][+*]\$?', expected):
             return
         pattern = re.compile(expected)
+    conflicts = []
     for value, site in producers:
         if kind == 'enum' and value in expected:
             continue
@@ -135,7 +136,8 @@ def _conflicts(kind, key, expected, producers):
             continue
         if kind == 'header' and value == expected:
             continue
-        yield {'caller': site, 'actual': value}
+        conflicts.append({'caller': site, 'actual': value})
+    return conflicts
 
 
 def dossier(project, detector, site, symbol, ordinal, witness=None):
@@ -261,7 +263,7 @@ def _sites(files):
                 yield kind, key, value, site
 
 
-def scan(files, project):
+def contracts(files):
     producers = defaultdict(list)
     guards = []
     ordinals = Counter()
@@ -275,11 +277,15 @@ def scan(files, project):
         identity = detector, site['path'], key
         ordinals[identity] += 1
         guards.append((kind, key, value, site, detector, ordinals[identity]))
-    results = []
     for kind, key, expected, site, detector, ordinal in guards:
         role = {'cap': 'amount', 'header': 'response'}.get(kind, 'literal')
-        bucket = producers[role, key]
-        conflicts = list(_conflicts(kind, key, expected, bucket))
+        yield kind, key, expected, site, detector, ordinal, producers[role, key]
+
+
+def scan(files, project):
+    results = []
+    for kind, key, expected, site, detector, ordinal, bucket in contracts(files):
+        conflicts = _conflicts(kind, key, expected, bucket)
         if conflicts:
             witness = {'kind': kind, 'key': key, 'expected': expected, 'conflicts': conflicts}
             results.append(dossier(project, detector, site, key, ordinal, witness))

@@ -41,14 +41,7 @@ def scan_candidates(root, sha, project, area, exclude_ids, fingerprints):
             'skipped': skipped, **coverage}, candidates
 
 
-def _bind(pid, site, caller, locations):
-    for label, span, targets in [('SITE', site, locations[:1]), ('CALLER', caller, locations[1:])]:
-        if span and not any(span['symbol'] == loc['symbol'] and gate._overlaps(span, loc) for loc in targets):
-            return f'FINDING {pid}: {label} does not match the candidate location and symbol'
-    return None
-
-
-check_judge_output = partial(gate.check_judge_output, spec=SPEC, bind=_bind)
+check_judge_output = partial(gate.check_judge_output, spec=SPEC, bind=partial(gate.bind_sides, spec=SPEC))
 
 
 def verify_finding(repo, sha_ref, project, pair_id, site_path, caller_path, area, site_symbol, caller_symbol):
