@@ -73,7 +73,7 @@ t_planlistpending() {
   local d edit
   pf_setup
   d=$ST/plans/$PFID
-  edit=$(jq -c --slurpfile b "$d/artifacts/decision/batch" '{id,target:(.planRev+1),markdown:"# Updated",
+  edit=$(jq -c --slurpfile b "$d/artifacts/decision/batch" '{id,target:(.planRev+1),markdown:"# Updated",draftPoints:[],
     batch:($b[0] | .issues[0].title="Updated")}' "$d/plan.json") || fail "edit input"
   printf '%s\n%s\n' "$(p_sha256 <<<"$edit")" "$edit" > "$d/.edit.pending"
   loop plan list --all | jq -e --argjson rev "$(jq .target <<<"$edit")" '.[0] |
