@@ -589,6 +589,7 @@ start() {
   echo "# Research lane: research and report. Commands have read-only access outside the lane's writable folders."
   echo "# The lane moves to the project's main at each start. The sandbox blocks git fetch in this worktree."
   echo "# You can run scripts and Git reads. Do not commit, push or edit tracked files."
+  echo "# Git refuses a push from this worktree or a clone in this lane."
   case $cli in
     antigravity | codex | opencode)
       echo "# Tracked files in this worktree are read-only; write only under $REPORT_DIR/."

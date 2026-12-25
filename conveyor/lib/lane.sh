@@ -463,8 +463,7 @@ branchdrop() { # <entry id>
 LANEBR=fast-lane
 LANEPROTO='file git ssh http https ext'
 LANEREAD='git ssh https'
-LANEURL=conveyor-fast-lane-refuses-push::
-LANESIGN=conveyor-fast-lane-refuses-push
+. "${BASH_SOURCE[0]%/*}/lanepush.sh" || return 1
 # A branch at <tip> holds the lane's change when its tree holds any part of it that main's does not: a hunk of the
 # lane's change against main (no context; a binary or mode change whole) applies in reverse to <tip>'s tree and not to
 # main's. So the lane's commits under any name or with more on top, a cherry-pick, the change squashed, or mixed with

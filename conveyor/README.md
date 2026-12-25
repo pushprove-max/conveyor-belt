@@ -1265,8 +1265,10 @@ while the sandbox blocks writes outside the writable folders. The guard blocks E
 folders and on tracked files, and the worktree is never the main checkout. Reports go to the untracked
 `reports/research/<date>/`, each with a line in `reports/research/INDEX.md`.
 
-The sandboxed shell can reach the network, so a command with credentials can still push to a remote repository.
-It blocks connections to Unix sockets except for the macOS name service.
+The sandboxed shell can reach the network. It blocks connections to Unix sockets except for the macOS name service.
+Git refuses a push from the Research worktree or a clone in the lane. This setting prevents mistakes.
+It does not stop a command that changes the setting or uses the GitHub API through `gh`.
+
 The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
 the sandbox. When invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
 filer flow under `filing.lock`. An issue filed that way starts held, as the Foreman's do, and is built only once the

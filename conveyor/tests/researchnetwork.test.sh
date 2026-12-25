@@ -1,10 +1,45 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Engine cases: research shell network access.
-[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE="researchselfcheck researchnetwork" \
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE="researchselfcheck researchnetwork researchpush" \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/research.sh"
+
+# Network access let Git push from the checkout or a clone, even with a separate push address.
+t_researchpush() {
+  setup '[]'
+  . "$SRC/tests/helpers/setup.sh"
+  local G=$STUB/sandbox out
+  local -x CONVEYOR_RESEARCH_REPORTS=$R/reports/research CONVEYOR_RESEARCH_DIR=$T/$CASE/lane TMPDIR=/tmp
+  local -x GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=research.keep GIT_CONFIG_VALUE_0=yes
+  mkdir -p "$G" "$CONVEYOR_RESEARCH_REPORTS" "$CONVEYOR_RESEARCH_DIR" || fail "make research folders"
+  sandboxstubs
+  git init -q --bare "$CONVEYOR_RESEARCH_DIR/up" || fail "make push destination"
+  git -C "$R" remote add up "$R" && git -C "$R" remote set-url --push up "$CONVEYOR_RESEARCH_DIR/up" ||
+    fail "set checkout push address"
+  out=$(cd "$R" && PATH=$G:$PATH "$SRC/lanes/research-bash" -ec '
+    clone=$CONVEYOR_RESEARCH_DIR/clone
+    up=$CONVEYOR_RESEARCH_DIR/up
+    git clone -q . "$clone"
+    git -C "$clone" fetch origin
+    git -C "$clone" ls-remote --exit-code origin HEAD
+    git -C "$clone" remote set-url --push origin "$up"
+    test "$(git config research.keep)" = yes
+    for dir in . "$clone"; do
+      remote=up
+      if [ "$dir" = "$clone" ]; then remote=origin; fi
+      for dest in "$up" "$remote"; do
+        if git -C "$dir" push "$dest" HEAD:refs/heads/leak; then
+          echo "push from $dir to $dest succeeded"
+          exit 1
+        fi
+      done
+    done
+  ' 2>&1) || fail "research Git reads or push refusal: $out"
+  out=$(git -C "$CONVEYOR_RESEARCH_DIR/up" for-each-ref) || fail "read push destination"
+  [ -z "$out" ] || fail "a research push reached the remote: $out"
+}
 
 # A failed guard, shell, network or broker used to leave a working launch command and start a broken session.
 t_researchselfcheck() {
