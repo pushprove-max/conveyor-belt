@@ -191,6 +191,20 @@ EOF
     || fail "Codex Stop ran lint with the rule off: $(cat "$T/$CASE/run.out" "$STUB/stops") $(lintargs)"
 }
 
+# Bug: Stop checked the first line for exemptions instead of the last line before Done when.
+t_dwstopendline() {
+  local reply out rc
+  for reply in 'Main covers it.\nALREADY-DONE: a.sh does it' 'Choice pending.\nNEEDS-OWNER: pick a format\n \n## Done when\nD1 met: a.sh' 'ALREADY-DONE: a.sh does it\nMore work remains.'; do
+    rc=0
+    out=$(CLAUDE_PROJECT_DIR="$T/$CASE" CONVEYOR_DW_ACTIVE='[1,2]' bash "$SRC/lintstop.sh" <<<"{\"last_assistant_message\":\"$reply\"}" 2>&1) || rc=$?
+    if [[ $reply == ALREADY-DONE:* ]]; then
+      [[ $rc == 2 && $out == *'(D1, D2)'* ]] || fail "Stop accepted misplaced marker in $reply (exit $rc): $out"
+    else
+      [ "$rc" = 0 ] || fail "Stop rejected final marker in $reply (exit $rc): $out"
+    fi
+  done
+}
+
 # Bug: Stop let a missing active line through without lint, or demanded a withdrawn line or a met verdict.
 t_dwstop() {
   cxsetup

@@ -549,7 +549,8 @@ No Claude session of a card uses Claude Code's auto memory. A card does not read
 it keeps no notes for a later card.
 
 When the Stop hook receives the final reply, it asks once for any missing lines in `## Done when`. It lists only
-items that still need a reply. Both `met` and `not met` count for this check.
+items that still need a reply. Both `met` and `not met` count for this check. The hook skips this check if the last
+nonblank line before `## Done when` or the end of the reply gives an `ALREADY-DONE:` or `NEEDS-OWNER:` reason.
 
 When the issue has a `## Done when` section, Conveyor checks the build or fix session's reply before the review. The
 reply needs a `D<n> met:` or `D<n> not met:` line for each item. It must also name each TODO or [VERIFY] marker that

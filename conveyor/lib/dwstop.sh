@@ -11,10 +11,17 @@ dwstopactive() { # <step> <seat>
 
 # The same section and line syntax as DONEWHEN. The gate still checks evidence and unmet items.
 dwstopmissing() { # Stop payload on stdin
-  . "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1
-  jq -r --argjson active "$CONVEYOR_DW_ACTIVE" "$DWSECT$DWLINE"'
+  local lib=${BASH_SOURCE[0]%/*} payload missing reply
+  . "$lib/issueform.sh" && . "$lib/dwwhy.sh" && . "$lib/outsidehold.sh" || return 1
+  payload=$(cat) || return 1
+  missing=$(jq -r --argjson active "$CONVEYOR_DW_ACTIVE" "$DWSECT$DWLINE"'
     .last_assistant_message | select(. != null)
-    | select(test("^(ALREADY-DONE|NEEDS-OWNER): \\S") | not)
     | ($active - [sect(.; true) // [] | .[] | dwline | .n])
-    | map("D\(.)") | join(", ")'
+    | map("D\(.)") | join(", ")' <<<"$payload") || return 1
+  [ -n "$missing" ] || return 0
+  reply=$(jq -r '.last_assistant_message' <<<"$payload") || return 1
+  case $(endline "$reply") in
+    "ALREADY-DONE: "*[![:space:]]*|"NEEDS-OWNER: "*[![:space:]]*) return 0 ;;
+  esac
+  echo "$missing"
 }
