@@ -150,11 +150,11 @@ healsbatchgone() { # <list>
 HEALSFIXEDCALLS=3
 # The pid of the pass the loop started (healsfixedturn()), or none.
 HEALSFIXER=''
-# Wait six hours after a clean pass and one hour after a failure, across loop restarts.
-HEALSFIXEDINTERVAL=21600
+# Wait the pack's interval after a clean pass and one hour after a failure, across loop restarts.
 healsfixeddue() {
+  local interval=${HEALSFIXEDINTERVAL:-21600}
   { [ ! -e "$HEALSFIXEDTRY" ] || ! p_newer "$HEALSFIXEDTRY" 3600; } &&
-    { [ ! -e "$HEALSFIXEDMARK.scan" ] || ! p_newer "$HEALSFIXEDMARK.scan" "$HEALSFIXEDINTERVAL"; }
+    { [ "$interval" = 0 ] || [ ! -e "$HEALSFIXEDMARK.scan" ] || ! p_newer "$HEALSFIXEDMARK.scan" "$interval"; }
 }
 # The Self-heals upkeep job's call (turnupkeep(), lib/run.sh), beside healsrejudgeturn(): the pass, when it may run and none the job started still
 # runs, in the background: the judge's call takes minutes, and the loop's turn never waits in it.

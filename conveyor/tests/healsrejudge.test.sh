@@ -230,10 +230,14 @@ t_healsfixedopen() {
     || fail "healsfixed with the answer $(paste -sd'|' "$STUB/judge.1") closed an entry or did not move the mark (rc $RC, calls $(rjcalls)): list $(fxids); dropped $(cat "$ST/healsdropped.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
   grep -q '^h-a: ' "$STUB/judge-asked" && ! grep -q '^h-n: ' "$STUB/judge-asked" || fail "wrong entries asked: $(cat "$STUB/judge-asked")"
   fxland c10-1 2026-12-02T10:01:00Z "$(git -C "$R" rev-parse HEAD)"
-  fx_in 'touch -t "$(p_date "@$(($(date +%s) - 21540))" +%Y%m%d%H%M.%S)" "$HEALSFIXEDMARK.scan" && healsfixed'
+  fx_in '[ "$HEALSFIXEDINTERVAL" = 21600 ] && touch -t "$(p_date "@$(($(date +%s) - 21540))" +%Y%m%d%H%M.%S)" "$HEALSFIXEDMARK.scan" && healsfixed'
   [ "$RC" = 0 ] && grep -q ' c9-9$' "$ST/selfheals.fixedmark" || fail "automatic check ran within six hours"
-  fxnext 'healsfixed'
-  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && grep -q ' c10-1$' "$ST/selfheals.fixedmark" || fail "repeat landing skipped or unchanged OPEN asked again"
+  tune '.tunables.healsFixedInterval = 60' || fail "set one-minute wait"
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && grep -q ' c10-1$' "$ST/selfheals.fixedmark" || fail "landing skipped after pack wait or unchanged OPEN asked again"
+  tune '.tunables.healsFixedInterval = 0' || fail "disable wait"
+  fx_in 'touch -t 203701010000 "$HEALSFIXEDMARK.scan" && healsfixeddue'
+  [ "$RC" = 0 ] || fail "zero interval still waited for the scan clock"
   fxunchanged
   fxthird
   echo 'h-a FIXED c10-10' > "$STUB/judge.2"

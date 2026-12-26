@@ -785,7 +785,9 @@ The hourly archive run moves entries dropped more than 90 days ago to the archiv
 that identify a batch or let a retry take them back stay in the file. A finding that returns to the list takes its
 entry back while it is in that file. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at most once a minute, in its self-heals upkeep job.
-The loop checks landings together. It waits six hours after a successful check and one hour after a failed call.
+The loop checks landings together. Set `tunables.healsFixedInterval` in `.conveyor/project.json` to the minimum
+wait in seconds after a successful check. The default is 21,600 seconds (six hours). Set it to 0 to let the
+loop check again on the next turn. After a failed call, the loop still waits one hour.
 It skips the docs list, `harm` entries and entries that a batch card holds. For other open entries that name a file
 a landed card changed, the loop asks the judge only if the proof quotes a line that main no longer has.
 After an `OPEN` answer, the loop waits for the quoted file to change before it asks again.
