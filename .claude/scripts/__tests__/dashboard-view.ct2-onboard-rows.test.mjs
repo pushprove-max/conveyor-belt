@@ -46,18 +46,18 @@ async function walk(w) {
 // Bug: the box asked only its own hand list of rules, and each rule row added to the Rules panel later went unasked
 // (the Lint check, Merge PR, the suite rules, the dollar limits...). For a record with every rule, it asks each row
 // the Rules panel draws but Reserved cores (the machine's), Outside issues and Why the last 50 cards stopped reviewing
-// (rows that set nothing) and the five Self-heals rows (models of no key of control-defaults.json), in at most 7
+// (rows that set nothing), the five Self-heals rows and Release notes (set on the Rules tab after setup), in at most 7
 // steps; Finish records each rule asked. Also: Serena, not installed, has every box drawn off, and the box dropped it as
 // a rule of an older engine, though the record has the rule.
 test('v2 Setup: a record with every rule is asked each row the Rules panel draws, but cores, start-outside, reviewstops and the five Self-heals rows', async () => {
-  const skipped = ['cores', 'start-outside', 'reviewstops', 'heals-check-first', 'heals-check-second', 'heals-fix-fixer', 'heals-fix-judge', 'heals-fix-second'];
+  const skipped = ['cores', 'start-outside', 'reviewstops', 'heals-check-first', 'heals-check-second', 'heals-fix-fixer', 'heals-fix-judge', 'heals-fix-second', 'relnotes'];
   const w = rulesPage();
   deliver(w, snap(null));
   const drawn = drawnRows(w).map((r) => r.dataset.rule);
   assert.ok(['cores', 'lint', 'pr-merge', 'cardusd', 'standing-asked-fix', 'split-files', 'serena', ...skipped.slice(3)].every((k) => drawn.includes(k)), `the Rules panel draws each kind of row: ${drawn}`);
   assert.ok(steps(w).length <= 7, `at most 7 steps: ${steps(w)}`);
   const all = await walk(w);
-  assert.deepEqual([...all].sort(), drawn.filter((k) => !skipped.includes(k)).sort(), 'the box asks each row the Rules panel draws but cores, start-outside, reviewstops and the five Self-heals rows');
+  assert.deepEqual([...all].sort(), drawn.filter((k) => !skipped.includes(k)).sort(), `the box asks each Rules row except ${skipped.join(', ')}`);
   assert.ok(['reviewsmax', 'reviewsmin', 'minorstop'].every((k) => all.includes(k)), `the box asks the three review rules: ${all}`);
   // Finish: the last step's defaults, then onboarded.
   const fin = (await sent(w, () => act(box(w), 'onboard-next').click())).at(-1);
