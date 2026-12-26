@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The Stop hook of a Claude card session (card-settings.json, run behind guardrun.sh) and, through agy/stop.sh, of an
+# The Stop hook of a Claude card session (card-settings.json, run behind guardrun.sh), a Codex card session
+# (hooks.Stop, lib/session.sh) and, through agy/stop.sh, of an
 # agy build, fix or rebase session: before the session ends, it runs
 # the brief's lint command, named in <worktree>.briefs/lint.cmd (lintbrief(), lib/lint.sh; the worktree is
 # CLAUDE_PROJECT_DIR), in the worktree. The session can write that file, so the hook runs no code from it: it accepts
 # only the one line lintbrief() writes, `bash <this engine's folder>/conveyor.sh lint`, and then runs this engine's own
 # conveyor.sh lint; any other content is refused, naming the line, and no lint runs. Findings (the command's exit 1)
-# keep the session going: exit 2, the command's output on stderr, which Claude Code gives the session. Anything else
+# keep the session going: exit 2, the command's output on stderr, which Claude Code or Codex gives the session. Anything else
 # lets the session end, exit 0: a hook that already kept it going once (stop_hook_active), no lint.cmd, a refused
 # lint.cmd, a pass, or an execution error (any other exit, or LINTSTOP_LIMIT seconds passed: under the hook's own
 # 180 s time-out, so guardrun.sh counts no failure). The review gate's lint check then runs as its own rules say: the

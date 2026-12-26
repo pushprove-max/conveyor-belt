@@ -115,10 +115,13 @@ echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":
 EOF
   fx_in 'cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'; [ "$RC" = 0 ] || fail "the Codex build session exited $RC: $(cat "$T/$CASE/run.out")"
   # Bug it catches: Codex workspace-write sandbox omitted <worktree>.shots.d and machine/ (shots.lock), so taking pictures exited 1.
-  [ "$(grep -v '^hooks.PreToolUse=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -c 'approvals_reviewer="auto_review"' -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.shots.d" --add-dir "$T/$CASE/config/conveyor/machine" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
+  [ "$(grep -Ev '^hooks\.(PreToolUse|Stop)=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -c 'approvals_reviewer="auto_review"' -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.shots.d" --add-dir "$T/$CASE/config/conveyor/machine" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
       -c 'web_search="disabled"' -c model_auto_compact_token_limit=240000 \
-      --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] && [ "$(cat "$STUB/cx-brief")" = 'Build issue 7.' ] \
+      --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] && [ "$(cat "$STUB/cx-brief")" = 'Build issue 7.' ] \
     || fail "Codex was not run on the model, in the worktree, writing in it, /tmp, \$TMPDIR, the test slots folder and the card's briefs folder, with hooks on, no terminal for its commands and the prompt: $(cat "$STUB/cx-args" "$STUB/cx-pwd" "$STUB/cx-brief")"
+  # Without the Stop hook, Codex can end the session before it sees lint findings.
+  [ "$(cxhooks "$(grep '^hooks.Stop=' "$STUB/cx-args")")" = "$(jq -cn --arg c "bash '$SRC/lintstop.sh'" '[{hooks: [{type: "command", command: $c, timeout: 180}]}]')" ] \
+    || fail "Codex was not given the lint Stop hook: $(grep '^hooks.Stop=' "$STUB/cx-args")"
   # The hook is one TOML value (as Codex parses it): one PreToolUse hook on every tool, the guard hook on the card's settings.
   [ "$(cxhooks "$(grep '^hooks.PreToolUse=' "$STUB/cx-args")")" \
     = "$(jq -cn --arg c "node '$SRC/codex/guard.mjs' '$wt.settings' '$wt'" '[{matcher: "*", hooks: [{type: "command", command: $c, timeout: 600}]}]')" ] \

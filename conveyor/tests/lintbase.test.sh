@@ -12,6 +12,7 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lint.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 
 # Run `conveyor.sh lint` in <worktree> (default $W), storing output in OUT and exit code in RC.
 lb_lint() {
@@ -163,6 +164,31 @@ t_lintbasestop() {
   (cd "$W" && CONVEYOR_CARDS=$T/$CASE/cards CLAUDE_PROJECT_DIR=$W bash "$SRC/lintstop.sh" <<<"{\"stop_hook_active\":false}" 2> "$T/$CASE/hook"); RC=$?
   [ "$RC" = 2 ] && grep -qxF '  a.c:2:1: C901 too big' "$T/$CASE/hook" \
     || fail "Stop hook did not send session back (exit 2) with a.c:2 (got $RC): $(cat "$T/$CASE/hook" 2>&1)"
+}
+
+# Codex used to end with findings. A second block would loop, and a stale lint.cmd would run lint even with the rule off.
+t_codexlintstop() {
+  cxsetup; lintstub
+  lintcmds '[{"files":["*.txt"],"run":"$L {files}"}]'
+  fx_wt 'echo BAD >> a.txt' a.txt good
+  export -f cxhooks
+  cat > "$STUB/cx-cmd" <<'EOF'
+cmd=$(cxhooks "$(grep '^hooks.Stop=' "$STUB/cx-args")" | jq -er '.[0].hooks[0] | select(.type == "command").command') || exit 1
+for active in false true; do
+  bash -c "$cmd" <<<"{\"hook_event_name\":\"Stop\",\"stop_hook_active\":$active}" 2>> "$STUB/findings"
+  echo "$?" >> "$STUB/stops"
+done
+echo '{"type":"thread.started","thread_id":"th-3"}'
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":1}}'
+EOF
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'cardsettings "$FXWT.settings" && lintbrief "$FXWT" >/dev/null && session "$FXWT" "Build issue 7."'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/stops")" = $'2\n0' ] && grep -qF 'a.txt:2: E1 a bad word' "$STUB/findings" \
+    && [ "$(lintargs)" = 'run a.txt' ] || fail "Codex Stop did not return the finding once: $(cat "$T/$CASE/run.out" "$STUB/stops" "$STUB/findings") $(lintargs)"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'CARDCTL="{\"rules\":{\"lint\":false}}" lintbrief "$FXWT" >/dev/null && session "$FXWT" "Fix issue 7."'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/stops")" = $'2\n0\n0\n0' ] && [ "$(lintargs)" = 'run a.txt' ] \
+    || fail "Codex Stop ran lint with the rule off: $(cat "$T/$CASE/run.out" "$STUB/stops") $(lintargs)"
 }
 
 # Bug it catches (D6, #3977): a card whose base commit changed kept the old base's lint.base, two cards on the same base

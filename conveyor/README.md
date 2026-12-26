@@ -1153,6 +1153,7 @@ date.
 | `-c mcp_servers.serena.command=`, `-c mcp_servers.serena.args=`, `-c mcp_servers.serena.enabled_tools=`, `-c mcp_servers.serena.enabled=true` | `lib/serena.sh`: `serenaargs()`, for `builder()`, `codexreview()` and `judgecall()` | 0.171.0 | 2026-12-02: the calls of `codexreview()` and `judgecall()` each ran `get_symbols_overview` (an `mcp_tool_call` item, `completed`) |
 | `--enable hooks`, `--disable unified_exec_tty` | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
 | `--dangerously-bypass-hook-trust`, `-c hooks.PreToolUse=` | `lib/session.sh`: `builder()`; `cxready()` finds `--dangerously-bypass-hook-trust` in `codex exec --help` | 0.171.0 | 2026-12-02: the guard hook ran the `PreToolUse` hook of the settings file on the call's shell command |
+| `-c hooks.Stop=` | `lib/session.sh`: `builder()` runs `lintstop.sh` on new and resumed card sessions | none | not seen with the real CLI |
 | `--skip-git-repo-check` | `startcheck()`, `routecall()`, `askmodel()` | 0.171.0 | 2026-12-02 |
 | `-o <file>` (the last message) | `askmodel()`, `codexreview()`, `judgecall()` | 0.171.0 | 2026-12-02 |
 | `--output-schema <file>`, when `codexcaps()` finds it in `codex exec --help`: `schema/judge.schema.json` for a review's judge and its replay, the caller's schema for `askmodel()`, each with every property required (`CXSTRICT`); the last message is then that JSON | `judgecall()` (its answer read by `jq/judgelines.jq`), `askmodel()` | none | not seen: no run has shown a structured answer |
@@ -2781,8 +2782,11 @@ names that line and runs no lint. When the lint fails the check (exit 1), the ho
 output, and the session goes on to fix the findings. The hook exits 0, and the session ends, when its input has
 `stop_hook_active: true` (it kept the session going once already), when there is no `lint.cmd`, when the command
 passes, and when the command ends in an execution error or does not end in time. The review gate's lint check then
-runs as its own rules say. OpenCode and Codex sessions run only the PreToolUse hooks, so this hook does not run
-for them.
+runs as its own rules say.
+
+Codex runs the same script through `-c hooks.Stop` on both new and resumed card sessions. It gives the session
+one chance to fix the findings before it ends. With **Lint check** off, the brief has no `lint.cmd` and the hook
+runs no lint. OpenCode runs only the PreToolUse hooks.
 
 An `agy` build, fix or rebase session runs the same hook through `agy/stop.sh`, the `Stop` hook in the worktree's
 `.agents/hooks.json`. It gives `continuationActive` to `lintstop.sh` as `stop_hook_active`. When `lintstop.sh` exits
