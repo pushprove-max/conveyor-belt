@@ -11,6 +11,21 @@ const load = (name) => vm.runInNewContext(readFileSync(new URL(`../../dashboard/
 load('project-wizard-state');
 load('ct-shell-rules');
 
+test('a missing git flag or malformed second folder cannot enable a repository choice', () => {
+  const data = { path: '/', parent: null, git: false, folders: [{ name: 'repo', hidden: false, git: true }] };
+  assert.ok(state.validFolderList(data));
+  assert.equal(state.validFolderList({ ...data, git: 'false' }), false);
+  data.folders.push({ name: 'bad/path', hidden: false, git: false });
+  assert.equal(state.validFolderList(data), false);
+});
+
+test('folder proposals avoid duplicate slashes at root and strip .git from SSH clone names', () => {
+  assert.equal(state.proposeCreateFolder('demo', '/'), '/demo');
+  assert.equal(state.cloneName('git@example.com:team/demo.git'), 'demo');
+  assert.equal(state.cloneName('https://example.com/team/demo.git/'), 'demo');
+  assert.equal(state.cloneName(''), '');
+});
+
 test('Card Spine requires actual files only for yes and drops stale files after switching to later', () => {
   const inspect = { questions: [
     { flag: '--spine', kind: 'choice', required: true },

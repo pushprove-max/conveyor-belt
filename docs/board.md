@@ -2179,12 +2179,17 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    new issues and clears any releases from an earlier setup. If the project is already on the Board, the wizard
    stops at **Check**.
 2. **Repository**:
-   - For **Add an existing project**, choose **Folder on build machine** and enter the path in the single-line box.
-     Or choose **Address to clone** and enter a target folder on the build machine.
+   - Click **Browse…** to see folders on the build machine. Open a folder by its name. Use **Up one folder**
+     to go back up or **Show hidden folders** to see names that start with a dot. Check the path at the bottom
+     and click **Use this folder**.
+   - For **Add an existing project**, choose **Folder on build machine** and open a Git repository.
+     Or choose **Address to clone**, enter the address and browse to the folder that will hold the clone.
+     Conveyor adds the repository name to that path.
      **Next** inspects the repository in a private temporary copy, reads setup questions, the
      detected tracker, the commit SHA, and each runnable command in `.conveyor/project.json` at that commit without
      running any command, checks for uncommitted changes, and removes the temporary copy. Changes nothing.
-   - For **Create a new project**, enter the project name and folder on the build machine.
+   - For **Create a new project**, enter the project name. To change where Conveyor creates the project,
+     click **Browse…**. Conveyor adds the project name to the folder you choose.
      **Empty project** is selected by default. It starts with a short README. Conveyor adds tests with the first
      code it builds. To copy files without their history, choose **Copy another repository** and enter its address.
      **Next** inspects that repository for setup questions. Choose where the new repository will live:

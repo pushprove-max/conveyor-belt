@@ -145,6 +145,10 @@ test('D1: toggling Create a new project and Add an existing project shows each f
 
 test('D2: Empty project requires options answers and sends them with detected Advanced values', async () => {
   const startHandlers = {
+    'POST /api/projects/folders': (_, { path }) => jsonRes(200, {
+      path, parent: path === '/srv/repos' ? '/srv' : '/srv/repos', git: false,
+      folders: path === '/srv/repos' ? [{ name: 'work space', hidden: false, git: false }] : [],
+    }),
     'POST /api/projects/start': () => jsonRes(202, { id: 'job-c1', state: 'running' }),
     'GET /api/projects/job': () => jsonRes(200, {
       id: 'job-c1', state: 'done', name: 'my-app', targetDir: '/srv/repos/my-app', steps: [],
@@ -157,11 +161,24 @@ test('D2: Empty project requires options answers and sends them with detected Ad
   ] }) });
   await openCreateRepo(w);
   setInput(w, 'pw-create-name', 'my-app');
-  assert.equal(act(wiz(w), 'pw-create-folder').value, '/srv/repos/my-app', 'folder should be proposed from name and folderBase');
+  const folder = () => act(wiz(w), 'pw-create-folder').textContent;
+  assert.equal(folder(), '/srv/repos/my-app', 'folder should be proposed from name and folderBase');
+  // A rename used to overwrite the chosen parent or leave the old name in the start request.
+  act(wiz(w), 'pw-create-folder-browse').click();
+  await settle();
+  const dialog = w.document.querySelector('.pw-folders');
+  dialog.querySelector('.pw-folder-row').click();
+  await settle();
+  assert.match(dialog.textContent, /No folders in here/);
+  assert.equal(dialog.querySelector('code').textContent, '/srv/repos/work space/my-app');
+  act(dialog, 'pw-use').click();
+  assert.equal(folder(), '/srv/repos/work space/my-app');
+  setInput(w, 'pw-create-name', 'renamed');
+  assert.equal(folder(), '/srv/repos/work space/renamed');
   await walkCreateToReview(w, 'pw-q-owner');
   const reviewText = wiz(w).textContent;
   assert.match(reviewText, /Starts withEmpty project/);
-  assert.match(reviewText, /\/srv\/repos\/my-app/);
+  assert.match(reviewText, /\/srv\/repos\/work space\/renamed/);
   assert.match(reviewText, /First push/i);
   assert.equal(calls.filter((c) => c.url === '/api/projects/start').length, 0);
 
@@ -174,8 +191,8 @@ test('D2: Empty project requires options answers and sends them with detected Ad
   assert.equal(starts[0].body.starter, 'empty');
   assert.match(reviewText, /--owner example --fast-lane no/);
   assert.deepEqual(starts[0].body.answers.setupArgs, ['--owner', 'example', '--fast-lane', 'no']);
-  assert.equal(starts[0].body.name, 'my-app');
-  assert.equal(starts[0].body.folder, '/srv/repos/my-app');
+  assert.equal(starts[0].body.name, 'renamed');
+  assert.equal(starts[0].body.folder, '/srv/repos/work space/renamed');
 });
 
 test('D3: Copy blocks missing or failed addresses and requires inspection answers before starting', async () => {
@@ -224,13 +241,17 @@ test('Copy locally loses Next and Set up project and shows an unrelated error wh
     options: () => jsonRes(502, { error: 'options down' }),
     handlers: {
       'POST /api/projects/inspect': () => jsonRes(200, { questions: [{ flag: '--product', required: true }] }),
+      'POST /api/projects/folders': () => jsonRes(200, { path: '/srv/repos', parent: '/srv', git: false, folders: [] }),
       'POST /api/projects/start': () => jsonRes(202, { id: 'job-copy', state: 'running' }),
       'GET /api/projects/job': () => jsonRes(200, { id: 'job-copy', state: 'done', steps: [] }),
     },
   });
   await openCreateRepo(w);
   setInput(w, 'pw-create-name', 'copy-app');
-  setInput(w, 'pw-create-folder', '/srv/repos/copy-app');
+  act(wiz(w), 'pw-create-folder-browse').click();
+  await settle();
+  act(w.document.querySelector('.pw-folders'), 'pw-use').click();
+  assert.equal(act(wiz(w), 'pw-create-folder').textContent, '/srv/repos/copy-app');
   clickByText(wiz(w), 'Copy another repository');
   setInput(w, 'pw-template-url', 'https://example.com/team/source.git');
   clickByText(wiz(w), 'Keep on this machine only');
@@ -498,6 +519,7 @@ test('E1: renaming in Project step and after reload updates tracker.repo in Revi
 test('E2: switching between Create and Add flows resets tracker state in both directions', async () => {
   const { w, calls } = await bootCreate({
     handlers: {
+      'POST /api/projects/folders': () => jsonRes(200, { path: '/srv/app', parent: '/srv', git: true, folders: [] }),
       'POST /api/projects/inspect': () => jsonRes(200, {
         source: '/srv/app', kind: 'folder', remoteUrl: 'https://github.com/owner/app.git',
         name: 'app', defaultBranch: 'main', hasUncommittedChanges: false,
@@ -526,7 +548,9 @@ test('E2: switching between Create and Add flows resets tracker state in both di
   await settle();
   act(wiz(w), 'pw-next').click();
   await settle();
-  setInput(w, 'pw-target', '/srv/app');
+  act(wiz(w), 'pw-target-browse').click();
+  await settle();
+  act(w.document.querySelector('.pw-folders'), 'pw-use').click();
   act(wiz(w), 'pw-next').click();
   await settle();
   await settle();
@@ -567,7 +591,7 @@ test('E3: missing folderBase leaves proposed folder empty and late folderBase fi
   const { w } = await bootCreate({ options: () => defaultOptions({ folderBase: undefined }) });
   await openCreateRepo(w);
   setInput(w, 'pw-create-name', 'my-app');
-  assert.equal(act(wiz(w), 'pw-create-folder').value, '');
+  assert.equal(act(wiz(w), 'pw-create-folder').textContent, 'No folder chosen');
   act(wiz(w), 'pw-next').click();
   await settle();
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository');
@@ -580,7 +604,7 @@ test('E3: missing folderBase leaves proposed folder empty and late folderBase fi
     starterChoice: 'python', homeChoice: 'github',
   });
   const { w: w2 } = await bootCreate({ sessionData: { 'conveyor-project-wizard-draft': draft } });
-  assert.equal(act(wiz(w2), 'pw-create-folder').value, '/srv/repos/late-app');
+  assert.equal(act(wiz(w2), 'pw-create-folder').textContent, '/srv/repos/late-app');
   assert.equal(act(wiz(w2), 'pw-starter-empty').getAttribute('aria-checked'), 'true');
 });
 
@@ -871,7 +895,7 @@ test('F1: reload on Project step during 502 options read keeps folderBase on ren
   });
   await openCreateRepo(w);
   setInput(w, 'pw-create-name', 'foo');
-  assert.equal(act(wiz(w), 'pw-create-folder').value, '/srv/repos/foo');
+  assert.equal(act(wiz(w), 'pw-create-folder').textContent, '/srv/repos/foo');
   act(wiz(w), 'pw-next').click();
   await settle();
   act(wiz(w), 'pw-next').click();

@@ -72,7 +72,9 @@ try {
     await click('pw-next');
     await click('pw-mode-url');
     type('pw-target', remote);
-    type('pw-target-dir', target);
+    await click('pw-target-dir-browse');
+    act(w.document.querySelector('.pw-folders'), 'pw-use').click();
+    assert.equal(control('pw-target-dir').textContent, target);
     await click('pw-next');
     await click('tracker-pick-github');
     type('tracker-repo', issues);
@@ -93,7 +95,7 @@ try {
     await click('pw-flow-create');
     await click('pw-next');
     type('pw-create-name', basename(target));
-    type('pw-create-folder', target);
+    assert.equal(control('pw-create-folder').textContent, target);
     await click('pw-starter-empty');
     await click(remote ? 'pw-home-url' : 'pw-home-github');
     if (remote) type('pw-home-url-input', remote);

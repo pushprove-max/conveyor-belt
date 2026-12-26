@@ -98,9 +98,9 @@
       W.starters = Array.isArray(data.starters) && data.starters.includes('empty') ? ['empty'] : [];
       W.createOptions = { questions: data.questions };
       if (W.starterChoice !== 'template') W.starterChoice = W.starters[0] || '';
-      if (typeof data.folderBase === 'string' && data.folderBase.trim()) {
+      if (!W.createFolderTouched && typeof data.folderBase === 'string' && data.folderBase.trim()) {
         W.folderBase = data.folderBase.trim();
-        if (!W.createFolderTouched && !W.createFolder && W.createName.trim()) {
+        if (!W.createFolder && W.createName.trim()) {
           W.createFolder = d.ps.proposeCreateFolder(W.createName, W.folderBase);
         }
       }
@@ -206,32 +206,22 @@
     return wrap;
   }
 
-  function renderNameFolder(d, rootElOf) {
+  function renderNameFolder(d) {
     const { W, ps, hEl, textField } = d;
     const grid = hEl('div', 'tracker-form-grid');
+    const folder = d.folders.field('Folder on build machine', 'createFolder', 'pw-create-folder');
     grid.append(
       textField('Project name', W.createName, 'my-project', 'pw-create-name', 'createName', (v) => {
         W.createName = v;
         W.fieldErrors.delete('createName');
-        if (!W.createFolderTouched) {
-          W.createFolder = ps.proposeCreateFolder(v, W.folderBase);
-          W.fieldErrors.delete('createFolder');
-          const root = rootElOf();
-          const fInp = root && root.querySelector('[data-act="pw-create-folder"]');
-          if (fInp) fInp.value = W.createFolder;
-        }
-        W.maxStep = Math.min(W.maxStep, 1);
-        d.syncStepNav();
-        ps.saveDraft(W, d.ensureTracker());
-      }),
-      textField('Folder on build machine', W.createFolder, W.folderBase ? `${W.folderBase}/my-project` : '/path/to/my-project', 'pw-create-folder', 'createFolder', (v) => {
-        W.createFolder = v;
-        W.createFolderTouched = true;
+        W.createFolder = ps.proposeCreateFolder(v, W.folderBase);
         W.fieldErrors.delete('createFolder');
+        folder.update();
         W.maxStep = Math.min(W.maxStep, 1);
         d.syncStepNav();
         ps.saveDraft(W, d.ensureTracker());
       }),
+      folder.el,
     );
     return grid;
   }
@@ -350,10 +340,10 @@
       choiceCard: (t, desc, act, picked, fn) => choiceCard(d.hEl, t, desc, act, picked, fn),
       loadOptions: (mode) => loadOptions(d, mode),
       syncCreateTracker: () => syncCreateTracker(d),
-      bodyCreateRepo: (rootElOf) => [
+      bodyCreateRepo: () => [
         d.hEl('h3', 'board-head', 'Repository'),
         d.fillText(d.hEl('p', 'board-from'), `Choose the folder on \`${d.hostName()}\`, what to start with, and where the repository lives.`),
-        renderNameFolder(d, rootElOf),
+        renderNameFolder(d),
         renderStarterSection(d),
         renderHomeSection(d),
       ],

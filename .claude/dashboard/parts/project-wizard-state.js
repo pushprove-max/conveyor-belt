@@ -28,12 +28,25 @@
   }
 
   const usesTargetDir = (W) => W.mode === 'url' || looksLikeUrl(W.target);
+  const parentFolder = (path) => path.slice(0, path.lastIndexOf('/')) || '/';
+  const childFolder = (base, name) => base.replace(/\/+$/, '') + '/' + name;
+  function validFolderList(data) {
+    return isAbsPathNoDotDot(data?.path) && typeof data.git === 'boolean'
+      && data.parent === (data.path === '/' ? null : parentFolder(data.path))
+      && Array.isArray(data.folders) && data.folders.every(f =>
+        typeof f?.name === 'string' && f.name && !f.name.includes('/') && f.name !== '.' && f.name !== '..'
+        && typeof f.git === 'boolean' && f.hidden === f.name.startsWith('.'));
+  }
+  function cloneName(address) {
+    const name = address.trim().split(/[?#]/)[0].replace(/\/+$/, '').split(/[/:]/).pop().replace(/\.git$/, '');
+    return name === '.' || name === '..' ? '' : name;
+  }
   const proposeCreateFolder = (name, folderBase) => {
     const clean = strOr(name).trim();
-    const base = strOr(folderBase).trim().replace(/\/+$/, '');
+    const base = strOr(folderBase);
     if (!clean || !NAME_RE.test(clean) || clean === '.' || clean === '..') return '';
     if (!base || !isAbsPathNoDotDot(base)) return '';
-    return `${base}/${clean}`;
+    return childFolder(base, clean);
   };
   const usesAuthPayload = (W, st) => Boolean(
     st && st.draft && st.draft.type !== 'local'
@@ -70,6 +83,7 @@
       flow: W.flow === 'create' ? 'create' : 'add',
       target: W.target,
       targetDir: W.targetDir,
+      cloneBase: W.cloneBase,
       mode: W.mode,
       createName: W.createName,
       createOptions: W.flow === 'create' ? W.createOptions : null,
@@ -142,12 +156,13 @@
     W.flow = data.flow === 'create' ? 'create' : 'add';
     W.target = strOr(data.target);
     W.targetDir = strOr(data.targetDir);
-    W.mode = data.mode === 'url' ? 'url' : 'folder';
+    W.cloneBase = W.targetDir ? parentFolder(W.targetDir) : strOr(data.cloneBase);
+    W.mode = usesTargetDir({ mode: data.mode, target: W.target }) ? 'url' : 'folder';
     W.createName = strOr(data.createName);
     if (W.flow === 'create' && !W.optionsLoaded) W.createOptions = objOrNull(data.createOptions);
     W.createFolder = strOr(data.createFolder);
     W.createFolderTouched = Boolean(data.createFolderTouched);
-    W.folderBase = strOr(data.folderBase);
+    W.folderBase = W.createFolderTouched && W.createFolder ? parentFolder(W.createFolder) : strOr(data.folderBase);
     W.starterChoice = ['node', 'python'].includes(data.starterChoice) ? 'empty' : strOr(data.starterChoice);
     W.templateUrl = strOr(data.templateUrl);
     W.homeChoice = ['url', 'local'].includes(data.homeChoice) ? data.homeChoice : 'github';
@@ -205,11 +220,11 @@
   function validateCreateFolder(W, fieldErrors, msgPrefix = '') {
     const folder = strOr(W.createFolder).trim();
     if (!folder) {
-      fieldErrors.set('createFolder', `${msgPrefix}Enter a folder path on the build machine.`);
+      fieldErrors.set('createFolder', `${msgPrefix}Choose a folder on the build machine.`);
       return false;
     }
     if (!isAbsPathNoDotDot(folder)) {
-      fieldErrors.set('createFolder', `${msgPrefix}Enter an absolute folder path without .. segments.`);
+      fieldErrors.set('createFolder', `${msgPrefix}Choose an absolute folder path without .. segments.`);
       return false;
     }
     return true;
@@ -517,6 +532,10 @@
     looksLikeUrl,
     usesTargetDir,
     proposeCreateFolder,
+    parentFolder,
+    childFolder,
+    validFolderList,
+    cloneName,
     usesAuthPayload,
     trackerSummary,
     heldCountOf,
