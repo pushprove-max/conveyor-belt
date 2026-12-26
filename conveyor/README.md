@@ -1322,7 +1322,8 @@ while the sandbox blocks writes outside the writable folders. The guard blocks E
 folders and on tracked files, and the worktree is never the main checkout. Reports go to the untracked
 `reports/research/<date>/`, each with a line in `reports/research/INDEX.md`.
 
-The sandboxed shell can reach the network. It blocks connections to Unix sockets except for the macOS name service.
+The sandboxed shell can reach the network and connect to Unix sockets.
+A program behind a socket can write outside the lane's folders.
 Git refuses a push from the Research worktree or a clone in the lane. This setting prevents mistakes.
 It does not stop a command that changes the setting or uses the GitHub API through `gh`.
 

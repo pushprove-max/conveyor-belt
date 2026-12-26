@@ -86,7 +86,7 @@ The old worktree stays at its earlier commit. If the host file has no record for
 keep the new launch command. `exec` still looks in the original folder.
 You can still read earlier reports and their index in `reports/`. The lane leaves them in place.
 
-The shell blocks connections to Unix sockets except for the macOS name service.
+The shell can connect to Unix sockets. A program behind a socket can write outside the lane's folders.
 You can search the web and read pages with the CLI's tools or run `curl` and `gh api` in the shell.
 Run `git clone` in the lane's folder, `reports/research/` or a private `TMPDIR`.
 In Claude Code, Bash and the Edit tools can write in the session's scratch folder.

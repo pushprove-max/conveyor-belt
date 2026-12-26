@@ -119,7 +119,7 @@ t_researchselfcheck() {
   done
 }
 
-# The network block stopped HTTP clones. Opening HTTP must not expose host sockets or tracked files.
+# The shell blocked HTTP clones and Unix sockets. Both must work while tracked files stay read-only.
 t_researchnetwork() {
   setup '[]'
   # An existing lane must replace the old, offline shell setting on exec.
@@ -280,13 +280,8 @@ except OSError as error:
     if error.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
         raise
 
-try:
-    with socket.socket(socket.AF_UNIX) as client:
-        client.connect("reports/research/test.sock")
-except PermissionError:
-    pass
-else:
-    raise AssertionError("research shell reached the host Unix socket")
+with socket.socket(socket.AF_UNIX) as client:
+    client.connect("reports/research/test.sock")
 # A script can issue writes without naming any of them in its Bash command.
 for path in (pathlib.Path("a.txt"), pathlib.Path("new.txt"), pathlib.Path.home() / "new.txt"):
     try:

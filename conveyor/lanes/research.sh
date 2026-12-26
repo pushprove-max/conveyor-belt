@@ -23,7 +23,7 @@
 #   Antigravity runs it via agy/guard.mjs in .agents/hooks.json, OpenCode runs it via its opencode/v2 guard plugin in
 #   $cfg/research.opencode.json, and Codex runs it via codex/guard.mjs on -c hooks.PreToolUse (with --sandbox danger-full-access
 #   so research-bash runs its own sandbox and filer without requiring foreman setup). For all three, research.sh guard
-#   rewrites every allowed Bash command to run inside research-bash (same file and socket limits and fd 7/6
+#   rewrites every allowed Bash command to run inside research-bash (same file limits and fd 7/6
 #   filer as Claude). The lane's own folder (`lanes/research` in the state folder) holds
 #   what filing keeps between the two. Last, it makes each file git tracks in the worktree, each folder holding one and
 #   the worktree read-only on disk, so the Edit tools, which run outside the lane's shell, cannot write them either.
@@ -33,7 +33,7 @@
 #   where reports go, that work filed by research-file starts held, that a
 #   message for the project's Foreman goes by research-file --tell (foreman/tell.sh), and last where its code is.
 # guard (PreToolUse): requires Claude Code to use research-bash and wraps commands for the other three CLIs
-#   in that shell via updatedInput. The sandbox enforces file and socket limits. Edit tools run outside it,
+#   in that shell via updatedInput. The sandbox enforces file limits. Edit tools run outside it,
 #   so the guard checks their paths separately.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
