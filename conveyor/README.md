@@ -4430,7 +4430,9 @@ loop restarts on new code, it starts a new server too. If the server cannot star
 fault and runs Python directly. If a turn gets no answer, the loop restarts the server once.
 
 On Linux, the machine and each loop use `gcc` to build and cache the Bash builtins at first start.
-Set `CONVEYOR_SH_ACCEL_CACHED_ONLY=1` in the environment to use only a cached build.
+When a loop restarts on new code, it checks the source again and builds any missing version.
+The cached-only setting that the loader gives child shells ends at restart.
+Set `CONVEYOR_SH_ACCEL_CACHED_ONLY=1` before you start Conveyor to use only cached builds across restarts.
 Without the builtins or `libjq.so.1`, Conveyor runs the external `jq`.
 Cards on the loop's commit can use its server. If the server stops or another user owns the socket,
 the card runs Python directly. Cards on another commit run their own Python code.

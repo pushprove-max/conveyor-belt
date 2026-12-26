@@ -93,6 +93,56 @@ rc=0" ] || fail "with BASH_ENV=$d/prev.sh, load.sh and then its copy $d/copy/loa
   [ "$out" = "rc=0 so=$so" ] || fail "sourced with CONVEYOR_SH_ACCEL_SO naming a bash 3.2 build, load.sh did not load this bash's own build $so: $out"
 }
 
+# A legacy loop's cached-only export must not pin the old builtins after exec.
+t_shaccelrestart() {
+  shaccel_host || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh so old
+  so=$(shaccel_env XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"; echo "$CONVEYOR_SH_ACCEL_SO"' _ "$L") && [ -f "$so" ] \
+    || fail "load.sh did not build the restart fixture"
+  old=$d/${so##*/}
+  old=${old%-*}-old.so
+  mkdir -p "$d" && cp "$so" "$old" || fail "cannot stage the previous build"
+  shaccel_env XDG_CACHE_HOME="$d/cache" BASH_ENV="$L" CONVEYOR_SH_ACCEL_LOADER="$L" \
+    CONVEYOR_SH_ACCEL_SO="$old" CONVEYOR_SH_ACCEL_CACHED_ONLY=1 bash -c '
+      [ "$(type -t stdb_rpc)" = builtin ] || exit 1
+      # Bash can keep the library mapped after enable -d. Check the commands before loading the new build.
+      gcc() {
+        local name
+        for name in jq subreaper stdb_rpc zygote_serve zygote_call; do
+          [ "$(type -t "$name")" != builtin ] || return 1
+        done
+        command gcc "$@"
+      }
+      . "$1" --startup
+      [ -z "${CONVEYOR_SH_ACCEL_CACHED_ONLY+x}${CONVEYOR_SH_ACCEL_CACHED_BY_LOADER+x}" ] &&
+        [ "$CONVEYOR_SH_ACCEL_SO" = "$2" ] && [ -f "$2" ] && [ "$(type -t stdb_rpc)" = builtin ]
+    ' _ "$L" "$d/cache/conveyor/${so##*/}" || fail "startup kept the old build or failed to compile and load the current one"
+  # A hook must mark its restriction so startup can clear it even without the loader path.
+  shaccel_env XDG_CACHE_HOME="$d/cache" bash -c '
+    . "$1" --cached-only
+    [ "$CONVEYOR_SH_ACCEL_CACHED_BY_LOADER" = 1 ] && [ "$CONVEYOR_SH_ACCEL_CACHED_ONLY" = 1 ] || exit 1
+    unset CONVEYOR_SH_ACCEL_LOADER
+    . "$1" --startup
+    [ -z "${CONVEYOR_SH_ACCEL_CACHED_ONLY+x}${CONVEYOR_SH_ACCEL_CACHED_BY_LOADER+x}" ]
+  ' _ "$L" || fail "startup did not recognize the hook restriction"
+}
+
+# A cold cache must stay empty for an owner opt-out, a hook, or a legacy loader with an explicit compile ban.
+t_shaccelnocompile() {
+  shaccel_host || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh
+  shaccel_env XDG_CACHE_HOME="$d/cache" bash -c '
+    . "$1" --cached-only
+    [ ! -e "$XDG_CACHE_HOME" ] || exit 1
+    export CONVEYOR_SH_ACCEL_CACHED_ONLY=1
+    . "$1" --startup
+    [ "$CONVEYOR_SH_ACCEL_CACHED_ONLY" = 1 ] && [ ! -e "$XDG_CACHE_HOME" ] || exit 2
+    export CONVEYOR_SH_ACCEL_LOADER=$1 CONVEYOR_SH_ACCEL_NO_COMPILE=1
+    . "$1" --startup
+    [ ! -e "$XDG_CACHE_HOME" ]
+  ' _ "$L" || fail "a hook or explicit opt-out allowed a build (step $?)"
+}
+
 # Bugs caught: two copies of the loader, as when a test run's BASH_ENV names this checkout's and guard-dispatch.sh runs
 # from a card's copy of the engine, source each other in each child bash until it runs out of stack (exit 139, so
 # every guarded call of an OpenCode session was refused); or the copy drops the BASH_ENV file the first one kept.
