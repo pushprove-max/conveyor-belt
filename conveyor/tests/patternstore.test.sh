@@ -120,16 +120,36 @@ t_patternstoreroute() {
     && chmod +x "$STUB/python3" || fail "the Board's host file or limit stand-in could not be written"
   CONVEYOR_MAIN=$R CONVEYOR_WORKSPACES=$T/$CASE/ws CONVEYOR_SCRATCH=$T/$CASE/scratch CONVEYOR_DASHBOARD_DIR=$board CONVEYOR_HOST_OS=Linux \
     timeout "$(loadlimit 120)" bash "$web/dashboard.sh" > "$T/$CASE/collect.out" 2>&1 || fail "the Board's collect failed: $(tail -n 5 "$T/$CASE/collect.out")"
-  out=$("$py" -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import dashboard_handlers as dh
+  # dashboard_handlers sets its own empty checkout. The on-demand Tests read needs the same host file as the collect.
+  out=$("$py" -I -c 'import json, os, sys; sys.path.insert(0, sys.argv[1]); import dashboard_handlers as dh
 dh.fresh(); jar = dh.login(trust=True, label="chain")[1]; dh.ds.FEED[0] = dh.ds.Feed(sys.argv[2])
-r = dh.get("/part?repo=p0&tab=tests", jar); ps = (((r.json() if r.status == 200 else {}).get("panels") or {}).get("tests") or {}).get("data") or {}
-print(r.status, json.dumps([x for x in ps.get("tests", {}).get("patternScan", {}).get("patterns", []) if x.get("id") == "g1"]))' "$web/__tests__" "$board" 2>&1)
+os.environ["CONVEYOR_MAIN"] = sys.argv[3]
+r = dh.get("/part?repo=p0&tab=tests", jar)
+if r.status != 200: sys.exit(f"{r.status} {r.body}")
+ps = r.json()["panels"]["tests"]["data"]
+print(r.status, json.dumps([x for x in ps.get("tests", {}).get("patternScan", {}).get("patterns", []) if x.get("id") == "g1"]))' "$web/__tests__" "$board" "$R" 2>&1)
   [[ $out == '200 [{'*'"status": "closed"'*'"closedReason": "its target gone/lint.sh is no longer in the project"'* ]] \
     || fail "GET /part?repo=p0&tab=tests after the scan does not give g1 closed with its closedReason: $out"
 }
 
 # One pattern card fixture for mx/a.sh, shared by t_patternstoregone and t_patternstorestale.
 psmxcard() { printf '%s\n' "PATTERN: $1 | LINT | P2 | mx/a.sh | none | 1 | $1 again" 'CARD: Lint it' "FOR: $1" "PROOF: $2, $3" 'Add a lint.' ${4:+"$4"} '## Done when' '- The lint fails it.' 'END CARD'; }
+
+# A scan silently lost valid cards after the fifteenth, along with their patterns.
+t_patternallcards() {
+  setup '[]'
+  local ta=$ST/testactions a b n
+  a=$(printf 'a%.0s' {1..40}) b=$(printf 'b%.0s' {1..40})
+  mkdir -p "$ta" || fail "test actions folder"
+  printf '%s\n' "$a" "$b" > "$ta/0000000000c7.shas"
+  echo '{}' > "$ta/0000000000c7.facts"
+  for n in {1..22}; do
+    psmxcard "topic-$n" "$a" "$b"
+  done > "$ta/0000000000c7.txt"
+  fx_in 'psend "$TESTACTS/0000000000c7.txt" "{\"id\": \"0000000000c7\", \"mode\": \"history\"}" done'
+  [ "$RC" = 0 ] && jq -e '(.cards | length) == 22 and all(.cards[]; .wave == 1) and .skipped == []' "$T/$CASE/run.out" >/dev/null \
+    || fail "the scan did not keep all 22 first-wave cards: $(jq -c .skipped "$T/$CASE/run.out")"
+}
 
 # Bugs it catches (issue 3258): a scan's model could not say a known pattern no longer holds, so x-topic, for a gate
 # the owner turned off, stayed proposed for good; and a closed pattern that a later scan gave again stayed closed. The

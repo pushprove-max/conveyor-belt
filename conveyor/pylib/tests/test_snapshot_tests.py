@@ -386,6 +386,16 @@ class Kept(unittest.TestCase):
         self.assertEqual(rc, 0, err.getvalue()[-2000:])
         return jqv.loads(out.getvalue())
 
+    def test_live_tests_panel_lost_open_ids_and_hid_both_pattern_actions(self):
+        from pylib.snapshot.panels_views import _tests_of
+
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            write(os.path.join(st, "selfheals.jsonl"), jl({"id": "h1"}, {"id": "h2", "batched": "c2"}))
+            write(os.path.join(st, "docsdrift.jsonl"), jl({"id": "d1"}))
+            live = self.panel(main, st, d, "live")
+            self.assertEqual(_tests_of({"snap": live})["healsOpen"], ["h1"])
+
     def test_live_revisions_follow_queued_harm_and_closed_untaken_optimize(self):
         from pylib.snapshot.panels_views import _tests_of
 

@@ -52,26 +52,86 @@
   }
   // A survivor in a line of text: its source and line, its kind and its change.
   const survivorSaid = (x) => `${x.source}:${x.line}${typeof x.kind === 'string' ? ` (${x.kind})` : ''}: \`${trimmed(x.before)}\` → \`${trimmed(x.after)}\``;
-  // A Mutation check asked for the files of rows: one POST, `conveyor.sh mutate ask`, which puts them at the front of
-  // the idle queue; their rows show them queued, until their check is no longer the one each row showed at the press
-  // (mutQueued). inBar: the bar's action, whose answer shows in the bar.
-  // Not inBar: the row's (one file), whose state shows on its row's line (S.notes).
-  function mutAsk(rows, inBar) {
-    const what = 'Mutation check', kind = 'mutate', files = rows.map((f) => f.file), seen = rows.map(mutSeen);
-    const note = (state, text = '') => { if (!inBar) S.notes.set(dk(files[0]), { what, state, text }); };
-    if (files.length > FILES_MAX) { S.answers = { what, kind, lines: [], left: [], note: `At most ${FILES_MAX} files at a time: ${files.length} are selected. Select fewer.` }; draw(); return; }
-    if (S.busy) { if (inBar) S.answers = { what, kind, lines: [], left: [], note: WAIT }; else note('refused', WAIT); draw(); return; }
-    if (inBar) S.answers = { what, kind, pending: true, lines: [], left: [], note: null }; else note('sending');
-    const said = () => `Mutation check queued: ${files.length} ${files.length === 1 ? 'file' : 'files'} at the front of the idle queue. ${MUT_WHY}`;
-    const queued = (text) => {
-      files.forEach((file, i) => S.mutAsked.set(dk(file), seen[i]));
-      if (inBar) S.answers = { what, kind, lines: files.map((file) => ({ file, ok: true, text: 'queued' })), left: [], note: null, said: text.replace(/^conveyor: /, '') };
-      else note('asked');
+  // The bar's one line when a list action's request got no answer: the build machine may have done some of its files.
+  const LOST = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
+  // One answer a file: the server answers {results: [{file, id} or {file, refused}]} for a list of files, and the text
+  // of the one action (its id or address on the last line) for a single file.
+  function answersOf(files, text) {
+    let r;
+    try { r = JSON.parse(text); } catch { r = null; }
+    if (obj(r) && Array.isArray(r.results)) {
+      return r.results.filter(obj).map((x) => (typeof x.id === 'string' ? { file: String(x.file), ok: true, text: x.id } : { file: String(x.file), ok: false, text: String(x.refused || 'refused') }));
+    }
+    const last = String(text).split('\n').pop().trim();
+    return files.map((file) => ({ file, ok: true, text: last }));
+  }
+  // Keep one answer bar across requests. A successful POST can still refuse individual files.
+  function bulk(what, action, items, left, args, done, said) {
+    const mutate = action === 'mutate', kind = mutate ? 'mutate' : action === 'testaction' ? 'act' : 'issue';
+    if (S.busy) { S.answers = { what, kind, lines: [], left, note: WAIT }; draw(); return; }
+    const waves = items.length > FILES_MAX ? window.DASH_APP.use('heals-cards').wavesOf(items, FILES_MAX) : [items];
+    if (mutate) waves.reverse();  // Each mutate ask prepends its files to the idle queue.
+    const repo = S.d.repo;
+    const a = S.answers = { what, kind, pending: true, lines: [], left, note: null };
+    let taken = 0;
+    const go = (i) => {
+      const wave = waves[i], files = wave.map((f) => f.file);
+      if (waves.length > 1) a.wave = `Wave ${i + 1} of ${waves.length}…`;
+      const stop = (why) => {
+        a.pending = false;
+        a.wave = null;
+        if (waves.length > 1) {
+          a.note = `${what}: ${taken} of ${items.length} taken. Wave ${i + 1} stopped: ${why}`;
+        }
+        if (S.answers === a && taken) {
+          const filed = new Set(a.lines.filter((l) => l.ok).map((l) => l.file));
+          for (const file of filed) S.sel.delete(file);
+          if (kind === 'issue' && S.ask?.items === items) {
+            S.ask = { ...S.ask, items: items.filter((it) => !filed.has(it.file)) };
+          }
+        }
+        return a.note;
+      };
+      const accepted = (text) => {
+        const lines = mutate ? files.map((file) => ({ file, ok: true, text: 'queued' })) : answersOf(files, text);
+        a.lines.push(...lines);
+        taken += lines.filter((l) => l.ok).length;
+        if (done && repo === S.d.repo) done(lines);
+        if (mutate && waves.length === 1) a.said = text.replace(/^conveyor: /, '');
+        const refused = lines.find((l) => !l.ok);
+        if (refused) { stop(refused.text); return; }
+        if (i + 1 < waves.length) { go(i + 1); return; }
+        a.pending = false;
+        if (mutate && waves.length > 1) a.said = said();
+        if (kind === 'issue' && S.ask?.items === items) S.ask = null;
+      };
+      const summary = said || (() => a.note || `${what}: ${taken} of ${items.length} taken.`);
+      send(action, args(wave), summary, accepted, (why, lost, came) => {
+        // A 200 with lost text still queued the whole mutation request.
+        if (mutate && came) { accepted(''); return summary(); }
+        if (lost && !mutate) { a.said = LOST; return stop(LOST) || LOST; }
+        a.lines.push(...files.map((file) => ({ file, ok: false, text: why })));
+        return stop(why);
+      }, true, repo);
     };
-    // A 200 whose text was lost (came) queued them all: `mutate ask` takes the files together or none.
-    send('mutate', files, said, queued, (why, lost, came) => {
-      if (came) { queued(''); return said(); }
-      if (inBar) S.answers = { what, kind, lines: files.map((file) => ({ file, ok: false, text: why })), left: [], note: null }; else note('refused', why);
+    go(0);
+  }
+  // Keep each row queued until its check changes (mutQueued).
+  function mutAsk(rows, inBar) {
+    const what = 'Mutation check', files = rows.map((f) => f.file), seen = new Map(rows.map((f) => [f.file, mutSeen(f)]));
+    const said = () => `Mutation check queued: ${files.length} ${files.length === 1 ? 'file' : 'files'} at the front of the idle queue. ${MUT_WHY}`;
+    const queued = (file) => S.mutAsked.set(dk(file), seen.get(file));
+    if (inBar) {
+      bulk(what, 'mutate', rows, [], (wave) => wave.map((f) => f.file), (lines) => lines.forEach((l) => queued(l.file)), said);
+      return;
+    }
+    const note = (state, text = '') => S.notes.set(dk(files[0]), { what, state, text });
+    if (S.busy) { note('refused', WAIT); draw(); return; }
+    note('sending');
+    const asked = () => { queued(files[0]); note('asked'); };
+    send('mutate', files, said, asked, (why, lost, came) => {
+      if (came) { asked(); return said(); }
+      note('refused', why);
       return null;
     });
   }
@@ -98,15 +158,16 @@
 
   const actBtn = (text, act, label, fn) => button(text, 'btn-quiet tests-act', act, label, fn);
   // One action sent: POST control {action, args, repo}; then(text, at) on a yes, no(refusal, lost) on a no, and the
-  // answer or the refusal said. lost: no answer came back (the fetch failed, or the connection dropped while the answer
+  // answer or the refusal said. Return {prefix} from no to put earlier results before any failure, even a deadline.
+  // lost: no answer came back (the fetch failed, or the connection dropped while the answer
   // was read), so the action may have been done; a string no gives back is said in place of the refusal. came: lost,
   // and a 200 came before the text broke off, so the build machine did the action; only its text (each file's answer
   // of a list) is not known. then and no run only while the project sent for is shown, unless any: callbacks that keep
   // their own project's state (Run scan's S.psSent) run for an answer that comes while another project shows.
   const CAME = 'Done: the build machine took it, but its answer was lost on the way. The next snapshot shows it.';
-  function send(action, args, said, then, no, any = false) {
+  function send(action, args, said, then, no, any = false, repo = S.d.repo) {
     if (S.busy) { say(WAIT); return; }
-    const repo = S.d.repo, where = S.from;  // the panel it was sent from says its answer (say())
+    const where = S.from;  // the panel it was sent from says its answer (say())
     S.busy = true; draw(); say('Sending…', where);
     S.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
@@ -116,8 +177,10 @@
       const mine = any || repo === S.d.repo;
       if (ok && then && mine) then(text, at);
       const told = !ok && no && mine ? no(S.ctx.refusal(text), lost, came) : null;
+      if (S.busy) return;  // The next wave already drew its progress.
       draw();
-      say(error || (ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`), where);
+      const message = error || (ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`);
+      say(told?.prefix ? told.prefix + message : message, where);
     });
   }
   // The Rules tab's Skip GitHub issues for: Tests page actions (#1330, the control record's rules.testissues): with
@@ -578,7 +641,7 @@
     ({ S, num, list, obj, one, pct, dk, say, button, ACTS, FILES_MAX, RUNNER_WHY, ENDED, ID, BODY_MAX, NO_SEAT,
       WAIT, SENDING, actions, mmss, limitOf, used, tmodel, hollowOf, hollowSaid, verdictOf, causeSaid, failsOf,
       fixable, partsOf, kindSaid, casesSaid, runBy, draw, inForce, tests } = shared);
-    return { MUT_WHY, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, mutAsk, progress, mutNow, actBtn, send, CAME, merge,
+    return { MUT_WHY, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, mutAsk, bulk, progress, mutNow, actBtn, send, CAME, merge,
       copy, actArgs, start, actSaid, stopButton, verdictChip, result, running, queued, live, queuedSaid, actNow, reasonOf, box,
       rowAction, draftIssue, draftFix, drafted, caseHit, shows, neverWhy, draftHollow, draftWaits, draftRun,
       draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete, noIssue, askIssue, redraft };

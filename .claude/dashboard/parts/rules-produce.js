@@ -91,7 +91,7 @@
   }
   // Where an issue a card waits on is: its step on the belt (landed, while its push or close is still to come), blocked,
   // queued, waiting itself, held, else open.
-  const STEPS = { brief: 'getting ready', build: 'building', review: 'in review', fix: 'fixing', tests: 'testing', landing: 'landing',
+  const STEPS = { brief: 'getting ready', build: 'building', review: 'in review', fix: 'fixing', lint: 'lint', tests: 'testing', landing: 'landing',
     waiting: 'waiting on a card', push: 'pushing', issue: 'closing the issue' };
   function where(n) {
     const d = S.d, has = (l) => list(l).some((x) => x && x.issue === n);

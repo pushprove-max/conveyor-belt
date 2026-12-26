@@ -29,6 +29,44 @@ const queue = (li) => li.querySelector('.sh-row-meta button[data-act="harm"]');
 const barUp = (w) => w.document.querySelector('.sh-bar button[data-act="harm"]');
 const check = (w, id) => { const b = rows(w).get(id).querySelector('.sh-check'); b.checked = true; b.dispatchEvent(new w.Event('change')); };
 
+for (const refuse of [false, true]) {
+  test(`Move up to harm confirms 25 entries and ${refuse ? 'stops on wave two with unfinished rows selected' : 'waits for each reply before sending the next wave'}`, async () => {
+    const w = v2({ query: '?tab=selfheals&view=entries' }), d = full(T0);
+    const ids = Array.from({ length: 25 }, (_, i) => `e${i}`);
+    d.panels.declined.data.heals = [{ repo: 'sample', areas: [], entries: ids.map((id) => ENTRY(id, 'cleanup')), docs: { areas: [], entries: [] }, dropped: [] }];
+    deliver(w, d);
+    w.document.querySelector('.sh-entries [data-act="pick-matching"]').click();
+    w.posts.splice(0);
+    let reply;
+    w.reply = new Promise((resolve) => { reply = resolve; });
+    barUp(w).click();
+    assert.equal(barUp(w).textContent, 'Click again to move 25 up to harm (25 cards)');
+    assert.equal(w.posts.length, 0);
+    barUp(w).click();
+    const requests = () => w.posts.filter((p) => p.body.action === 'heals').map((p) => p.body.args);
+    const status = () => pageNote(w);
+    for (const [i, size] of (refuse ? [10, 10] : [10, 10, 5]).entries()) {
+      await settle();
+      assert.equal(requests().length, i + 1);
+      const [verb, ...files] = requests()[i];
+      assert.equal(verb, 'harm');
+      assert.equal(files.length, size);
+      assert.ok(status().includes(`Wave ${i + 1} of 3…`), status());
+      const ok = !refuse || i !== 1;
+      reply({ ok, status: ok ? 200 : 409, text: async () => ok ? 'filed' : 'queue full' });
+      w.reply = new Promise((resolve) => { reply = resolve; });
+    }
+    await settle();
+    const sent = requests().flatMap((args) => args.slice(1));
+    if (refuse) {
+      assert.equal(requests().length, 2);
+      assert.match(status(), /10 of 25.*queue full/);
+      const selected = [...rows(w)].filter(([, li]) => li.querySelector('.sh-check').checked).map(([id]) => id);
+      assert.deepEqual(selected.sort(), ids.filter((id) => !sent.slice(0, 10).includes(id)).sort());
+    } else assert.deepEqual(sent.sort(), ids.sort());
+  });
+}
+
 test('Drop keeps the completed wave and identifies the unanswered wave on timeout', async () => {
   const w = show();
   w.DASH_APP.healsMax.drop = 1;
@@ -339,9 +377,7 @@ test('Batch sheet: Add focuses the added entry\'s check box with the drawer scro
   });
 });
 
-// Bug it catches (#3668): Entries lacked smart selection controls (Select visible page, First 400, All matching, Clear),
-// omitted bulk Drop selected, and let > 10 selected entries trigger Move up to harm without a max 10 guard or Trim to 10.
-test('Entries smart selection, bulk Drop selected, and Move up to harm 10-entry guard with Trim to 10', async () => {
+test('Entries smart selection and bulk Drop selected keep all matching entries across pages', async () => {
   const w = v2({ query: '?tab=selfheals&view=entries' }), doc = w.document, d = full(T0);
   d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
     entries: Array.from({ length: 120 }, (_, i) => ENTRY(`e${i}`, 'cleanup')), docs: { areas: [], entries: [] }, dropped: [] }];
@@ -353,19 +389,10 @@ test('Entries smart selection, bulk Drop selected, and Move up to harm 10-entry 
   assert.equal(pickBar.querySelector('[data-act="pick-400"]').textContent, 'First 400 (1 wave)');
   assert.equal(pickBar.querySelector('[data-act="pick-matching"]').textContent, 'All matching (120)');
 
-  // Clicking Select visible page selects the 100 visible entries -> Move up to harm is disabled with max 10 hint + Trim to 10.
   pickBar.querySelector('[data-act="pick-all"]').click();
   await settle();
   assert.equal(doc.querySelector('.sh-bar .sh-bar-n').textContent, '100 selected');
-  assert.equal(barUp(w).disabled, true, 'Move up to harm is disabled above 10 entries');
-  assert.match(doc.querySelector('.sh-bar .sh-harm-hint').textContent, /max 10/);
-  assert.equal(doc.querySelector('.sh-bar [data-act="trim-harm"]').textContent, 'Trim to 10');
-
-  // Trim to 10 trims selection to 10 and re-enables Move up to harm.
-  doc.querySelector('.sh-bar [data-act="trim-harm"]').click();
-  await settle();
-  assert.equal(doc.querySelector('.sh-bar .sh-bar-n').textContent, '10 selected');
-  assert.equal(barUp(w).disabled, false, 'Move up to harm re-enables at 10 entries');
+  assert.equal(barUp(w).disabled, false);
   assert.equal(doc.querySelector('.sh-bar .sh-harm-hint'), null);
 
   // All matching selects all 120; bulk Drop selected confirms on second click and sends heals drop.

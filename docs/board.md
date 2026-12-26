@@ -305,7 +305,8 @@ shows the host name, **remote** or **local**.
   less), the terminal also uses smaller text. When embedded in the Board, the terminal bars are more compact.
 - At 700 pixels wide or less, a switcher below the toolbar takes the place of the tabs. It shows the open project,
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
-  terminals need input. Tap **‹** or **›** to move between terminals, or **+** to start one.
+  terminals need input. The arrows and desktop tabs follow the project order in the list.
+  Tap **‹** or **›** to move between terminals, or **+** to start one.
   Tap the switcher or **◧** to see the terminals by project. The list opens from the bottom. Tap a row to switch
   without opening the keyboard. Tap **×** or outside the list, or press Escape, to close it.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
@@ -3844,6 +3845,12 @@ issue number, as a link, and the issue title.
 - A bug card shows "Proof run" on the Build step while its new tests run on main without its fix, with its test files
   run, "297 of 1161 test files". While all the test slots are in use, it shows "waiting for a test slot". No review
   runs then.
+- The card shows `lint` while lint runs, including at landing. It says "waiting for a test slot (n of N in use)"
+  until the command starts. The time in lint includes all its commands and their waits. On the Rules tab, an
+  issue that waits on this card shows its step, for example "waits on #20 (lint)".
+  Performance counts the lint record's `slotWait` with test waits. It gives the total
+  seconds the lint commands waited, zero if a slot was free each time. The slot order, commands and time limits
+  stay the same. The wait does not count against a command's time limit.
 
 ## Tests page
 
@@ -3995,8 +4002,11 @@ or more of the sentence's content words are in one rule, the card shows a note u
 `REFACTOR` card, the note also says "If this check replaces that rule, say so in the card's text before you file it."
 The note changes nothing: you decide. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a
 `RULE-AUDIT` card get no note. **File N selected cards** files the
-cards that you checked and that show in a tier, with your edits (`conveyor.sh pattern-scan file`). The build machine checks all the cards
-before it files one: if it refuses one card, it files none. A card that is filed shows "Filed as" and
+cards that you checked and that show in a tier, with your edits (`conveyor.sh pattern-scan file`). The Board sends
+up to 15 cards per request, in wave order. It waits for each request to finish before it sends the next.
+If you switch projects, the Board continues filing in the original project. If a request fails, the Board stops
+and shows the earlier results with the reason. If the Board gets no answer, check which cards were filed
+before you try again. Cards already filed stay filed. A card that is filed shows "Filed as" and
 its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
 cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss**, **File N selected
@@ -4047,9 +4057,12 @@ When the scan read the self-heals, its drawer has four more parts:
   **Move N up to harm** moves the entries that you checked up to harm (`conveyor.sh heals harm`). Click it, then
   click it again. Each entry gets its own follow-up card at once and leaves the list.
 - **Drop stale / duplicate**: the self-heals whose file is gone, whose quoted line is gone, or that repeat a newer
-  entry on the same file and line. A duplicate names the newer entry that stays. **Drop N stale/duplicate** takes
-  the entries that you checked off the list (`conveyor.sh heals drop`). Click it, then click it again.
-- **Root-cause clusters**: the groups of self-heals that the scan finds to have one root cause, with their area (or
+  entry on the same file and line. A duplicate names the newer entry that stays. The Board checks all the open
+  entries in this group, even when the scan gives the model only the first 50. Clear any that you want to keep.
+  Click **Drop N stale/duplicate**, then click it again. Conveyor drops the checked entries that are still open
+  (`conveyor.sh heals drop`). It skips entries that left the list or that a batch card holds.
+- **Root-cause clusters** shows each group of open self-heals and the number of entries and areas in it.
+  Below the counts are the batches that the scan proposes, with their area (or
   many areas), their ids and the cause. When a card of a pattern in a tier cites an entry of the group in its proof, **File
   prevention card** files that card. When batch cards already hold or fixed every entry of the group, the row shows
   **Batch cards filed** even after a reload. Otherwise, **Batch-fix cluster** files batch cards of the remaining entries
@@ -4057,11 +4070,11 @@ When the scan read the self-heals, its drawer has four more parts:
 - **Escalation radar**: how many self-heals were moved up to harm before, by area, by file and by kind of defect. The
   scan puts the patterns of these places before P3 cleanup.
 
-At first, the entries that the scan names are checked, and the entries that only its dossier gives are not. A change
+For **Promote to harm**, only the open entries that the model names are checked at first. A change
 of the entries that a button acts on ends its first click, and so does a wait of 5 s. Other changes on the page keep
-its question. When you move up more entries than the build
-machine takes in one request, the Board sends them in parts. An entry that you moved up or dropped shows so, and you cannot check it
-again. To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
+its question. For a large selection the Board sends one request at a time, with up to 400 entries per drop.
+The Board shows progress, the result or a refusal beside the button for each move or drop.
+To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
 ([Self-heals tab](#self-heals-tab)).
 
 The **Landed patterns** table has a row for each landed pattern: its id, its summary, its recurrence and its outcome.
@@ -4455,7 +4468,7 @@ file has no active Explorer row.
 
 Each row has a checkbox. The checkbox in the heading selects every file that the search and the filter show. With one
 file or more selected, a bar at the bottom of the screen shows how many, with Judge, Optimize, Run, Mutation check and
-Clear. Judge, Run and Mutation check ask for all the selected files at once. After Mutation check, the rows show
+Clear. After Mutation check, the rows show
 "queued", and the bar says that a check starts only when no card needs a test slot. Optimize shows one issue for each file, each with a title and a text that
 you can edit, and "File N issues" files them. Remove takes one issue out, and N goes down by one. If the newest
 figures show that a file in the preview now runs other test files, "File N issues" takes its issue out, files nothing
@@ -4467,7 +4480,11 @@ not work until the build machine replies. When you click an action, the bar show
 that it left out, with the reason: Optimize leaves out a file that runs other test files, and Judge needs a model for
 the test actions. For each Judge and Run that started, the bar shows its state: queued with how many are before it,
 running with its time bar, and then its result (the verdict, or passed or failed). Open "Its text" to read the text.
-For each Mutation check, the bar shows the state of the check of that file. One action takes at most 20 files.
+For each Mutation check, the bar shows the state of the check of that file.
+The Board sends up to 20 files per wave. It shows "Wave 1 of 3…" and waits for each reply before it sends the
+next wave. If the build machine refuses a file or a wave, the bar shows how many files it took and why it stopped.
+The files it refused and the files the Board did not send stay selected. The Optimize preview keeps your edits
+for those files. If you switch projects, the Board continues to send waves to the original project.
 When no reply comes back from the Board for Judge, Run or Optimize, the bar marks no file as refused. It says that
 the build machine may have done some of them, and that you must check the row of each file before you click again. When no reply comes back for Mutation check, the bar shows each file as refused.
 
@@ -5015,8 +5032,9 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   harm <id>` as **Move up to harm** does. **Drop now** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
   **File a batch card**, **Move up to harm**, **Drop selected** and **Clear**. With only Real bug rows checked,
-  **Move up to harm** reads **Queue N harm cards**. When you select more than 10 rows, **Move up to harm** turns off
-  with a max 10 hint and a **Trim to 10** button that trims the selection to the first 10 rows. **Drop selected** asks
+  **Move up to harm** reads **Queue N harm cards**. The second click confirms the full count. The Board sends up
+  to 10 entries per wave and waits for each reply. If a wave fails, the Board shows how many entries it moved and
+  why it stopped. The remaining entries stay selected. **Drop selected** asks
   for a second click and drops checked entries in waves of up to 400. Above the rows, **Select visible page (N)**
   checks or unchecks the rows drawn on the current page while keeping off-page checks. Beside it, **First 400
   (1 wave)** picks the first 400 matching entries, **All matching (M)** picks every matching entry across pages, and

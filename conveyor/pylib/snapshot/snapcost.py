@@ -51,7 +51,10 @@ STOPS = {"go": "go", "new-p2": "newP2", "max-reviews": "maxReviews", "repeat": "
          "rebased": "other", "test-fix": "other", "lint-fix": "other", "land": "other"}
 
 
-def reviewstops(lines, n=50):
+STOP_COUNT = 50
+
+
+def laststops(lines, n=STOP_COUNT):
     """reviewStops: why the last <n> cards that ended their reviews ended them, from the stop of each card's last
     review line. lines: the review lines in record order (rowsio.judgedline(): the archive's, the set-aside ones,
     then the live ones, as the Declined part reads them). A card's last line is the one of the latest time, of one
@@ -67,9 +70,13 @@ def reviewstops(lines, n=50):
             k, at = tostring(x.get("card")), (x["time"], i)
             if k not in last or at >= last[k][0]:
                 last[k] = (at, x.get("stop"))
-    out = dict.fromkeys(("go", "newP2", "maxReviews", "repeat", "other"), 0)
     ended = sorted(((at[0], k), STOPS[s]) for k, (at, s) in last.items() if isinstance(s, str) and s in STOPS)
-    for _, k in ended[-n:]:
+    return ended[-n:]
+
+
+def reviewstops(lines, n=STOP_COUNT):
+    out = dict.fromkeys(("go", "newP2", "maxReviews", "repeat", "other"), 0)
+    for _, k in laststops(lines, n):
         out[k] += 1
     return out
 

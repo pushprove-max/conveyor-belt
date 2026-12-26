@@ -27,8 +27,8 @@
 // picked, the rows that need a look (slower than usual, waits, flaky or fails often) come first, then the highest CPU s.
 // Selected files: the header checkbox selects every row the search and filters show. With one file or more selected,
 // a bar fixed at the foot of the screen (aria-live) says how many, with Judge, Optimize, Run and Clear. Judge and Run
-// send one POST for all of them (control {action: testaction, args: [judge | run, file...]}); Optimize opens one
-// preview, an issue a file (title and body editable), and its "File N issues" sends one test-issue with them all.
+// send waves of files (control {action: testaction, args: [judge | run, file...]}); Optimize opens one
+// preview, an issue a file (title and body editable), and its "File N issues" sends test-issue in waves.
 // The bar shows the answer for each file, and each file left out with why: the runner for Optimize, every file for
 // Judge with no Tests model. From the click it shows a bar while the POST waits; then each action started shows its
 // state there (asked until a snapshot lists it, queued, running with its time, then its result and its text to open), and each Mutation check its file's.
@@ -78,7 +78,7 @@
 // Mutation checks (#79): the column Mutants caught ("14 / 20": its newest done check with a mutant or more, "—" with none, including failed or 0-mutant checks; when it ran and
 // on which commit on hover; "queued", "running" or "paused" beside it); an opened row's check state (queued with its
 // place, running with mutant n of m, paused, failed or done) and surviving mutants (source and line, before and after,
-// "tests still passed"). Mutation check, in More and in the bar, is one POST control {action: mutate, args: [file...]}
+// "tests still passed"). Mutation check, in More and in the bar, sends POST control {action: mutate, args: [file...]}
 // (`conveyor.sh mutate ask`: the front of the idle queue; no check starts while a card needs a test slot, and the bar
 // says so). Optimize's preview lists the survivors; a landed Optimize shows the mutants caught before and after.
 // Its More menu holds Explain the slowdown, Mutation check, Split it (#768: the preview Optimize opens, of an issue to split
@@ -409,7 +409,7 @@
 
   // ---- the actions ----
   const ACTS = { judge: 'Judge this test', explain: 'Explain the slowdown', run: 'Run this file now', debug: 'Debug a case', 'suite-plan': 'Suite speed plan', 'pattern-scan': 'Commit pattern scan' };
-  const FILES_MAX = 20;  // the most files of one action on a list of them, as dashboard_server.py's TEST_FILES_MAX
+  const FILES_MAX = 20;  // Files per request, as in dashboard_server_control.py's TEST_FILES_MAX.
   const RUNNER_WHY = 'It runs other test files, and each of them is timed on its own.';
   const ENDED = { done: 'Done', stopped: 'Stopped', failed: 'Failed', 'timed out': 'Timed out' };
   const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a model, as dashboard_server.py's MODEL

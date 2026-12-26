@@ -206,7 +206,11 @@ lintbaseprep() { # <worktree>
       # Wait for either resource without holding the other. Recheck publication after each wait.
       while :; do
         lintbasecopy "$cache" "$f" "$key" && exit 0
-        [ -n "$SLOT_HOME" ] || slot_try || slot_wait || continue
+        if [ -z "$SLOT_HOME" ]; then
+          [ -n "${SLOT_CLAIM:-}" ] || slot_claim || exit 1
+          slot_try || slot_wait || continue
+          slot_unclaim
+        fi
         exec 9>>"$lock" || exit 1
         flock -n 9 && p_fdis 9 "$lock" && break
         [ -n "$SLOT_HOME" ] || slot_free

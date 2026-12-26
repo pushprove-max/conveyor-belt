@@ -174,8 +174,15 @@ slot_waiting() {
   echo "waiting for a test slot ($(slot_used) of $SLOT_N in use)"
 }
 
+# A lint command can wait midway through the step. Leave its clock on the start record.
+slot_live() { # <worktree> <step> [test start]
+  jq -cn --arg step "$2" --arg at "${3:-}" --arg a "$(slot_waiting)" '{step: $step, last: (now | todate), turns: 0,
+    action: $a, waitFor: "slot"} + (if $step == "test" then {at: $at, files: {run: 0, of: null}, tests: null} else {} end)' > "$1.live.tmp" &&
+    mv -f "$1.live.tmp" "$1.live"
+}
+
 # Takes a slot of the pool that is free now: SLOT_FD is the descriptor that holds it, SLOT_K its number. 1 when none is
-# free, or when a push waits for one (slot_yield).
+# free, or when a higher rank waits for one (slot_yield).
 slot_try() {
   for ((SLOT_K = 1; SLOT_K <= SLOT_N; SLOT_K++)); do
     { exec {SLOT_FD}>>"$SLOT_DIR/$SLOT_K"; } 2>/dev/null || continue
@@ -189,7 +196,7 @@ slot_try() {
 }
 
 # Waits up to [seconds] (1) for one slot of the pool, picked at random, so a waiting worker costs no busy loop. 1 when
-# it has none yet, or a push waits for one (slot_yield): the caller asks again.
+# it has none yet, or a higher rank waits for one (slot_yield): the caller asks again.
 slot_wait() {
   SLOT_K=$((RANDOM % SLOT_N + 1))
   { exec {SLOT_FD}>>"$SLOT_DIR/$SLOT_K"; } 2>/dev/null || { sleep "${1:-1}"; return 1; }
@@ -209,29 +216,49 @@ slot_held() { # <file>
   exec {fd}<&-; return "$rc"
 }
 
-# True when a push waits for a slot (slot_first) and this is not it: the slot just taken is given back, so the push
-# takes it ahead of every test worker that waits. A push's claim is a file of $SLOT_DIR/first that its push holds an
-# flock on; one no process holds (its push was killed) counts for nothing.
+# Kept-work proofs run before review. A retry that needs a build session must wait like any other build.
+slot_cardrank() { # <branch> <mode> <owner-land or review-land, if any>
+  CONVEYOR_TEST_LANDING=''
+  if [[ -n $1 || $2 == land || ( -n $3 && ( $2 == merge || $2 == review ) ) ]]; then
+    CONVEYOR_TEST_LANDING=1
+  fi
+}
+
+# Give back a newly taken slot only for a higher rank. An unlocked claim (a killed waiter) counts for nothing.
 slot_yield() {
   local f
-  [ -z "${SLOT_FIRST:-}" ] || return 1
+  [ "${SLOT_FIRST:-}" != push ] || return 1
   for f in "$SLOT_DIR"/first/[0-9]*; do slot_held "$f" && return 0; done
+  [ -z "${CONVEYOR_TEST_LANDING:-}" ] || return 1
+  for f in "$SLOT_DIR"/first/land/[0-9]*; do slot_held "$f" && return 0; done
   return 1
 }
 
-# A slot for a push, taken ahead of every test worker that waits for one (the owner, 2026-11-15: pushes ran outside the
-# pool, beside every card's test units, and a full machine starved their pre-push checks until their limit killed
-# them). It still waits while every slot is held, but gets the next one that comes free: its claim (slot_yield) makes a
-# worker that takes that slot give it back. The claim is made under a hidden name, locked, then given its number, so no
-# worker sees it unlocked and a push that is killed leaves none that counts; the push drops claims left so. Sets SLOT_FD
-# and SLOT_K as slot_try does.
-slot_first() {
-  local d=$SLOT_DIR/first f cfd=''
-  { mkdir -p "$d" && exec {cfd}>>"$d/.$BASHPID" && flock "$cfd" && mv -f "$d/.$BASHPID" "$d/$BASHPID"; } 2>/dev/null \
-    || { [ -z "$cfd" ] || exec {cfd}>&-; rm -f "$d/.$BASHPID"; echo "conveyor: the push's claim on the next test slot could not be made in $d" >&2; return 1; }
+# Publish only after locking, so another waiter cannot drop a new claim as stale.
+slot_claim() {
+  local d=$SLOT_DIR/first f
+  if [ "${SLOT_FIRST:-}" != push ]; then
+    [ -n "${CONVEYOR_TEST_LANDING:-}" ] || return 0
+    d+=/land
+  fi
+  SLOT_CLAIM_FILE=$d/$BASHPID
+  { mkdir -p "$d" && exec {SLOT_CLAIM}>>"$d/.$BASHPID" && flock "$SLOT_CLAIM" && mv -f "$d/.$BASHPID" "$SLOT_CLAIM_FILE"; } \
+    || { [ -z "${SLOT_CLAIM:-}" ] || exec {SLOT_CLAIM}>&-; rm -f "$d/.$BASHPID"; echo "conveyor: cannot claim the next test slot in $d" >&2; return 1; }
   for f in "$d"/[0-9]*; do [ "$f" = "$d/$BASHPID" ] || slot_held "$f" || rm -f "$f"; done
-  until SLOT_FIRST=1 slot_try || SLOT_FIRST=1 slot_wait 0.1; do :; done
-  rm -f "$d/$BASHPID"; exec {cfd}>&-
+}
+slot_unclaim() {
+  [ -n "${SLOT_CLAIM:-}" ] || return 0
+  rm -f "$SLOT_CLAIM_FILE"
+  exec {SLOT_CLAIM}>&-
+  SLOT_CLAIM=''
+}
+
+# A push waits ahead of all test units. Sets SLOT_FD and SLOT_K as slot_try does.
+slot_first() {
+  local SLOT_FIRST=push
+  slot_claim || return 1
+  until slot_try || slot_wait 0.1; do :; done
+  slot_unclaim
 }
 
 # A test run's ask, which the mutation checks of every project on the machine give way to (lib/mutate.sh mutheld()):
@@ -286,20 +313,22 @@ slot_asked() {
 # starts, whose permits that run's workers hold, then runs its workers one at a time on its home slot).
 # With SLOT_STOP, the name of a function of the caller's, it asks that function before each try and returns 1, with
 # no slot, once it is true: a run that stops at its first failure (fileeach() fast, the engine's runner) sees a failure
-# while it waits, though a push takes each slot that comes free (slot_yield).
+# while it waits, though a push takes each slot that comes free (slot_yield). Returns 2 if a claim failed.
 slot_take() {
   local i=0
   while :; do
-    [ -z "${SLOT_STOP:-}" ] || ! "$SLOT_STOP" || return 1
+    [ -z "${SLOT_STOP:-}" ] || ! "$SLOT_STOP" || { slot_unclaim; return 1; }
     if [ -n "$SLOT_HOME" ] && { exec {SLOT_FD}>>"$SLOT_DIR/$SLOT_HOME_K$SLOT_TURN.t"; } 2>/dev/null; then
-      flock -n "$SLOT_FD" && { SLOT_K=$SLOT_HOME_K; SLOT_ENV=$SLOT_HOME$SLOT_TURN.t; [ -z "${SLOT_CAPFD:-}" ] || { exec {SLOT_CAPFD}>&-; SLOT_CAPFD=''; }; return 0; }
+      flock -n "$SLOT_FD" && { SLOT_K=$SLOT_HOME_K; SLOT_ENV=$SLOT_HOME$SLOT_TURN.t; [ -z "${SLOT_CAPFD:-}" ] || { exec {SLOT_CAPFD}>&-; SLOT_CAPFD=''; }; break; }
       exec {SLOT_FD}>&-
       [ -z "${SLOT_ONE:-}" ] || { sleep 0.2; continue; }
     fi
     [ -z "${SLOT_CAP:-}" ] || [ -n "${SLOT_CAPFD:-}" ] || slot_permit || { sleep 0.2; continue; }
-    if [ $((i++ % 5)) = 0 ] && slot_try; then return 0; fi
-    slot_wait 0.2 && return 0
+    [ "$i" != 0 ] || slot_claim || return 2
+    if [ $((i++ % 5)) = 0 ] && slot_try; then break; fi
+    slot_wait 0.2 && break
   done
+  slot_unclaim
 }
 
 # A whole-suite run's turn: at most two runs of a whole suite hold the pool's slots at once (the owner, 2026-11-13:

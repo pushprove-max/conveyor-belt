@@ -143,11 +143,11 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
   [ -z "$pc" ] || { fe_pool; fe_end; }
   for f in "${fs[@]}"; do
     i=$((i + 1))
-    # The waits' own processes (slot_take's, the sleep below) are the run's: one the run's end kills is not reported
-    # in its output (a "Terminated" line of bash's), so their errors go nowhere.
     # A fast run's wait for a slot reads the files that ended as it waits (SLOT_STOP: fe_red): a push that takes each
     # slot coming free would else hold it there while the files still running go on after a failure.
-    if [ -n "$sl" ]; then { SLOT_STOP=${fast:+fe_red} slot_take; } 2> /dev/null || break; else for g in "${!job[@]}"; do wait "$g"; fe_ended "$g" $?; done; fi
+    if [ -n "$sl" ]; then
+      SLOT_STOP=${fast:+fe_red} slot_take || { [ "$?" != 2 ] || r=1; break; }
+    else for g in "${!job[@]}"; do wait "$g"; fe_ended "$g" $?; done; fi
     fe_reap
     [ -z "$ff" ] || { [ -z "$sl" ] || slot_free; break; }
     fe_begin "$i" "$f"
@@ -441,7 +441,8 @@ fe_pool() {
     if [ -z "$k" ]; then
       if { [ "$max" = 0 ] || [ ${#wp[@]} -lt "$max" ]; } && { [ -n "$sl" ] || [ ${#wp[@]} = 0 ]; }; then
         if [ -z "$sl" ]; then fp_spawn
-        elif { SLOT_STOP=fp_idle slot_take; } 2> /dev/null; then fp_spawn; slot_free
+        elif SLOT_STOP=fp_idle slot_take; then fp_spawn; slot_free
+        elif [ "$?" = 2 ]; then r=1; i=${#fs[@]}; continue
         else continue; fi # a worker came free, or the run failed, while it waited for a slot
       else { sleep 0.2; } 2> /dev/null; continue; fi # sleep: as above, while each worker it may have is busy
     fi

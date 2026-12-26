@@ -157,6 +157,33 @@ t_lintgate() {
     || fail "the size finding was not listed under the gate's, with exit 0 (exit $RC): $out"
 }
 
+# A full pool used to leave lint silent. Only a live gate can show the action before the command starts.
+t_lintslotwait() {
+  lintsetup
+  lintcmds '[{"files":["*.c"],"run":"test ! -e ../c7.live && $L {files}"}]'
+  fx_wt 'echo two >> a.c' a.c one
+  local pool=$T/$CASE/pool fd pid seen=0
+  mkdir "$pool" || fail "slot pool"
+  exec {fd}>>"$pool/1"
+  flock -n "$fd" || fail "hold the only slot"
+  # shellcheck disable=SC2016 # expanded by fx_in
+  ( fx_in 'unset CONVEYOR_TEST_SLOT; export CONVEYOR_TEST_POOL=1:$T/$CASE/pool
+      lintgate c7 7 "$FXWT" "{}" prompt br &&
+      echo three >> "$FXWT/a.c" && git -C "$FXWT" add a.c &&
+      lintgate c7 7 "$FXWT" "{}" prompt br land'
+    exit "$RC" ) & pid=$!
+  # The live file is the only signal that the blocked gate has published the wait.
+  if WAIT_CEILING=15 wait_until '[ "$(jq -r .action "$FXWT.live" 2>/dev/null)" = "waiting for a test slot (1 of 1 in use)" ]'; then
+    # A command's wait start would reset the step clock in the snapshot.
+    jq -e 'has("at") | not' "$FXWT.live" >/dev/null && seen=1
+  fi
+  flock -u "$fd"
+  exec {fd}>&-
+  wait "$pid" && [ "$seen" = 1 ] && [ "$(lintargs)" = 'run a.c|run a.c' ] &&
+    jq -es '[.[] | select(.step == "lint") | .slotWait] | length == 2 and (.[0] | numbers) >= 1 and .[1] == 0' "$ST/cards.jsonl" >/dev/null ||
+    fail "lint did not show and clear its wait or record busy then free slots: $(lintargs) $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (issue 2813): the review gate reports a complexity finding on a line the change made and gives it one fix
 # session, but `conveyor.sh lint` in that session lists it under "the gate decides these" with exit 0, so the Stop hook
 # (lintstop.sh) lets the session end with it, and the gate blocks the card: "lint: N findings left after its fix

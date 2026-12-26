@@ -623,6 +623,8 @@ def _heals_batched(sh):
 
 
 def _tests_of(rec):
+    sh = g(rec, "snap", "selfheals")
+    entries = g(sh, "entries")
     oi_raw = g(rec, "snap", "open", "issues")
     oi = {g(x, "issue") for x in oi_raw} if isinstance(oi_raw, list) else None
     tests = g(rec, "snap", "tests")
@@ -651,7 +653,8 @@ def _tests_of(rec):
         "clis": clis if isinstance(clis, dict) else None,
         "flaky": fl if isinstance(fl, list) else None,
         "testMap": tm if isinstance(tm, dict) else None,
-        "healsBatched": _heals_batched(g(rec, "snap", "selfheals")),
+        "healsOpen": [g(x, "id") for x in entries if isinstance(g(x, "id"), str)] if isinstance(entries, list) else g(sh, "openIds"),
+        "healsBatched": _heals_batched(sh),
     }
 
 

@@ -381,8 +381,10 @@ def summary(f, cards, ended):
     xs = stream(os.path.join(f.st, "healsdropped.jsonl"))
     fix = readjson(os.path.join(f.st, "healsfix.json"))
     kept, _, batched = _bound_dropped(xs, f.clock(), g(fix, "id"))
+    opened = _open(es)
     return {"harms": harmrecords(f, kept + es, cards, ended),
-            "areas": _areas(_open(es)), "batched": {**batched, **_held(es), **_held(ds)},
+            "openIds": [x["id"] for x in opened if isinstance(x.get("id"), str)],
+            "areas": _areas(opened), "batched": {**batched, **_held(es), **_held(ds)},
             "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "stepModels": stepmodels(f)}
 
 

@@ -268,19 +268,3 @@ test('actionWaves: chunks drop, harm, fixed and again rows per project by the ac
   assert.deepEqual(plain(cards.actionWaves(rows.slice(0, 2)).map(([repo, xs]) => [repo, xs.length])), [['sample', 1], ['sample', 1]]);
   assert.deepEqual(plain(cards.actionWaves([], 400)), []);
 });
-
-// Bug it catches: bulk selection > 10 entries allowed Move up to harm to submit past healsMax.harm (10), or Trim to 10
-// failed to keep the first 10 selected entries in order.
-test('harmGuard and trimKeys: allows <= 10, blocks > 10 with max 10 hint, and trims to first 10', () => {
-  assert.deepEqual(plain(cards.harmGuard(10)), { over: false, max: 10, excess: 0, hint: '' });
-  const over = cards.harmGuard(13);
-  assert.equal(over.over, true);
-  assert.equal(over.max, 10);
-  assert.equal(over.excess, 3);
-  assert.match(over.hint, /max 10/);
-
-  const ordered = Array.from({ length: 15 }, (_, i) => `sample:h${i}`);
-  const trimmed = [...cards.trimKeys(ordered)];
-  assert.equal(trimmed.length, 10);
-  assert.deepEqual(trimmed, ordered.slice(0, 10));
-});

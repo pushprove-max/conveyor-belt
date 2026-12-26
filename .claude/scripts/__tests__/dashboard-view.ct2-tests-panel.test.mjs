@@ -82,12 +82,17 @@ test('File Explorer: a file with whole-suite runs only links its issue through t
   assert.equal(chip.getAttribute('href'), `${P}/480`);
 });
 
-// Bug it catches: a switch to another project dropped Run scan's sent state, also when the reader came back to the
-// project that sent it before the data showed the scan: Run scan showed again with no Started box.
-test('Commit patterns: Run scan\'s Started box stays after a switch to another project and back', async () => {
+function twoProjects() {
   const d = snap(), m = d.panels.machine.data, t = d.panels.tests.data;
   m.repos = ['sample', 'widgetshop']; m.projects.push({ ...m.projects[0], repo: 'widgetshop' });
   t.repos = ['sample', 'widgetshop']; t.others = { widgetshop: { ...JSON.parse(JSON.stringify(t)), repo: 'widgetshop' } };
+  return d;
+}
+
+// Bug it catches: a switch to another project dropped Run scan's sent state, also when the reader came back to the
+// project that sent it before the data showed the scan: Run scan showed again with no Started box.
+test('Commit patterns: Run scan\'s Started box stays after a switch to another project and back', async () => {
+  const d = twoProjects();
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
   await settle();
   const box = () => tp(w).querySelector('.tests-patterns-live');
@@ -163,13 +168,98 @@ test('Commit patterns: a second scan closed in the same view stays closed after 
 // Commit patterns with the store xs: the newest scan gives p1 and c1. The scan starts 24 hours, 1 minute and 40 seconds
 // (86,500,000 ms) before it ends, so its start and end are on two days in every time zone: the counts are of the start,
 // when the engine reads them.
-const closedScan = (xs, cards = [], clusterBatches = []) => {
-  const d = snap(), pat = (id) => ({ id, tier: 'LINT', severity: 'P2', summary: `${id} comes back`, target: 'lib/a.sh', baselinePerWeek: 1 });
+const closedScan = (xs, cards = [], clusterBatches = [], clusters = []) => {
+  const d = twoProjects(), pat = (id) => ({ id, tier: 'LINT', severity: 'P2', summary: `${id} comes back`, target: 'lib/a.sh', baselinePerWeek: 1 });
   d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1', start: new Date(T0 - 90000000).toISOString(), end: new Date(T0 - 3500000).toISOString(),
-    patterns: [pat('p1'), pat('c1')], cards, clusterBatches }, patterns: xs };
+    patterns: [pat('p1'), pat('c1')], cards, clusterBatches, selfHeals: { clusters } }, patterns: xs };
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
   return w;
 };
+async function startFiling(cards, families) {
+  const w = closedScan([{ id: 'p1', status: 'proposed' }], cards, [], families);
+  await settle();
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  let answer;
+  w.replies = { control: new Promise((r) => { answer = r; }) };
+  tp(w).querySelector('[data-act="pattern-file"]').click();
+  await settle();
+  const requests = () => w.posts.filter((p) => p.body.action === 'pattern-scan-file').map((p) => p.body);
+  assert.equal(requests().length, 1, said(w));
+  return { w, answer, requests };
+}
+
+test('Commit patterns: filing 22 cards lost the first-wave prerequisite of the second request', async () => {
+  const cards = Array.from({ length: 22 }, (_, i) => ({
+    n: i + 1, title: `Check ${i + 1}`, body: 'Add a check.', pattern: 'p1',
+    wave: i > 0 && i <= 15 ? 1 : 2, depends: i === 0 ? [16] : [],
+  }));
+  const families = Array.from({ length: 20 }, (_, i) => ({ id: `group-${i}`, count: 2, areaCount: 1 }));
+  const { w, answer, requests } = await startFiling(cards.reverse(), families);
+  assert.equal(tp(w).querySelectorAll('.tests-patterns-family').length, 20, 'families outside the model sample disappeared');
+  // Switching projects before the first reply stopped filing and left an empty result.
+  showAt(w, 'widgetshop');
+  w.replies.control = reply('Card 22: #122');
+  answer(reply('Card 16: #116'));
+  await settle();
+  assert.deepEqual(requests().map((p) => p.repo), ['sample', 'sample']);
+  assert.match(said(w), /Filed: Card 16: #116 Card 22: #122/);
+  assert.deepEqual(requests().map((p) => p.args), [
+    ['scan-1', '--cards', '2,3,4,5,6,7,8,9,10,11,12,13,14,15,16'],
+    ['scan-1', '--cards', '1,17,18,19,20,21,22'],
+  ]);
+});
+
+const filingCards = (length) => Array.from({ length }, (_, i) => ({ n: i + 1, title: 'Check', body: 'Add a check.', pattern: 'p1', wave: 1 }));
+
+test('Commit patterns: a second request timeout hid 15 confirmed filings out of 22 selected cards', async () => {
+  const { w, answer, requests } = await startFiling(filingCards(22));
+  const filed = Array.from({ length: 15 }, (_, i) => `Card ${i + 1}: #${101 + i}`);
+  w.replies.control = new Promise(() => {});
+  answer(reply(filed.join('\n')));
+  await settle();
+  assert.equal(requests().length, 2);
+  advance(w, 110000);
+  await settle();
+  assert.ok(said(w).startsWith(`Filed: ${filed.join(' ')} Request 2: No answer from the Board. The change may not have been made.`), said(w));
+});
+
+test('Commit patterns: a later refusal hid the cards already filed', async () => {
+  const { w, answer, requests } = await startFiling(filingCards(31));
+  w.replies.control = { ...reply('card 16 refused; nothing filed'), ok: false, status: 409 };
+  answer(reply('Card 15: #115'));
+  await settle();
+  assert.match(said(w), /Filed: Card 15: #115.*Request 2: Not done: .*card 16 refused; nothing filed/);
+  assert.equal(requests().length, 2);
+});
+
+test('Commit patterns: Drop sent departed ids and hid refusals away from the button', async () => {
+  const d = snap(), data = d.panels.tests.data;
+  data.healsOpen = ['h1', 'h2', 'h3'];
+  data.tests.patternScan = { latest: { id: 'scan-1', patterns: [], cards: [],
+    dropStale: [{ id: 'h1' }, { id: 'h2' }], selfHeals: { dropStale: [{ id: 'h3' }] },
+    promoteHarm: [{ id: 'h1' }, { id: 'h2' }] } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  deliver(w, d);
+  data.healsOpen = ['h2', 'h3'];
+  next(w, d); await settle();
+  const row = (kind) => tp(w).querySelector(`.tests-patterns-${kind} .tests-act-row`);
+  const press = (kind) => row(kind).querySelector('button').click();
+  assert.match(row('drop').textContent, /Drop 2 stale\/duplicate/);
+  assert.equal(tp(w).querySelectorAll('.tests-patterns-drop input').length, 2);
+  w.replies = { control: { ...reply('list locked'), ok: false, status: 409 } };
+  press('drop'); press('drop');
+  assert.match(row('drop').textContent, /Sending/);
+  await settle();
+  assert.deepEqual(w.posts.at(-1).body.args, ['drop', 'h2', 'h3']);
+  assert.match(row('drop').textContent, /Not done: .*list locked/);
+  w.replies.control = reply('filed one card');
+  press('harm'); press('harm');
+  await settle();
+  assert.deepEqual(w.posts.at(-1).body.args, ['harm', 'h2']);
+  assert.match(row('harm').textContent, /filed one card/);
+  assert.match(row('drop').textContent, /Drop 1 stale\/duplicate/);
+});
+
 test('Commit patterns: File prevention card was active for members despite requiring an admin', async () => {
   const w = closedScan([{ id: 'p1', status: 'proposed' }],
     [{ n: 1, title: 'Prevent p1', body: 'Add a check.', pattern: 'p1', proof: ['entry1'] }],

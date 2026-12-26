@@ -193,10 +193,21 @@ lintslotpool() { # <output file>
 # placeholder is), on a test slot, its stdout and stderr in <output file>. Its exit is returned; LINT_OVER is 1 when
 # it ran over LINT_LIMIT, LINT_SEC the seconds it ran. <index> (empty for the worktree's own) is the GIT_INDEX_FILE the command is given.
 lintcall() { # <worktree> <index> <run> <output file> [<file>...]
-  local rc=0
-  LINT_OVER='' LINT_SEC=0
+  local rc=0 start
+  LINT_OVER='' LINT_SEC=0 LINT_WAIT=0
   lintslotpool "$4" || return 126
-  [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
+  if [ -z "$SLOT_HOME" ]; then
+    slot_claim 2> "$4" || return 126
+    if ! slot_try; then
+      start=$SECONDS
+      until slot_wait || slot_try; do
+        [ -z "${lintlive:-}" ] || slot_live "$lintlive" lint
+      done
+      LINT_WAIT=$((SECONDS - start))
+      [ -z "${lintlive:-}" ] || rm -f "$lintlive.live"
+    fi
+    slot_unclaim
+  fi
   lintinvoke "$@" || rc=$?
   [ -n "$SLOT_HOME" ] || slot_free
   return "$rc"
@@ -358,6 +369,7 @@ lintcheck() { # <worktree> <base> [gate cache directory]
       continue
     fi
     run=$(jq -r .run <<<"$c"); sz=$(jq -r '.size // empty | "\(.file | floor)\t\(.exempt)"' <<<"$c"); f=null
+    LINT_WAIT=0
     if [ -n "$sz" ]; then
       f=${#LINT_F[@]}; at=$SECONDS; LINT_OVER=''; rc=0
       GIT_INDEX_FILE=$t/index lintsize "$1" "${sz%%$'\t'*}" "${sz#*$'\t'}" "${LINT_F[@]}" > "$t/out" 2>&1 || rc=$?; LINT_SEC=$((SECONDS - at))
@@ -368,7 +380,7 @@ lintcheck() { # <worktree> <base> [gate cache directory]
     lintfindings "$t/out" "$t/paths" > "$t/found" || : > "$t/found"
     IFS=$'\t' read -r r why < <(lintresult "$rc" "$t/out" "$(wc -l < "$t/found" | tr -d ' ')" "$LINT_OVER")
     jq -c --argjson n $n --arg r "$r" --arg w "$why" --argjson f "$f" --argjson s "$LINT_SEC" --argjson g "$([ -n "$LINT_TRIG" ] && echo true || echo false)" \
-      --slurpfile fd "$t/found" '{n: $n, run: '"$LINTRUN"', ratchet: (.ratchet != false and .size == null), complexity: (.complexity // []), result: $r,
+      --argjson sw "$LINT_WAIT" --slurpfile fd "$t/found" '{n: $n, run: '"$LINTRUN"', slotWait: $sw, ratchet: (.ratchet != false and .size == null), complexity: (.complexity // []), result: $r,
         why: (if $w == "" then null else $w end), files: $f, findings: $fd, sec: $s, triggered: ($g and .size == null)}' <<<"$c" \
       || { rm -rf "$t"; echo "conveyor lint: the result of lint command $n could not be written" >&2; return 1; }
   done < <(jq -cS '.commands // [] | .[]' <<<"$l")
@@ -508,7 +520,7 @@ lintratchet() { # <worktree> <base> <card> [gate cache directory]
   while IFS= read -r c; do
     n=$((n + 1))
     c=$(jq -c --slurpfile h "$t/hunks" "$LINTJQ"'$h[0] as $h | if .ratchet and .result == "findings" then '"$v"' else . end' <<<"$c") || { bad=1; break; }
-    : > "$t/bfound"; bf=(); bs=0
+    : > "$t/bfound"; bf=(); bs=0 LINT_WAIT=0
     [ "$(jq -r '.ratchet and .result == "findings"' <<<"$c")" != true ] \
       || mapfile -d '' -t bf < <(jq -j '[.findings[] | select(.kind != "card") | .base] | unique | .[] + "\u0000"' <<<"$c")
     if [ ${#bf[@]} != 0 ]; then
@@ -530,7 +542,7 @@ lintratchet() { # <worktree> <base> <card> [gate cache directory]
       else why='its base worktree could not be made or given the tree'"'"'s trigger and policy files'; fi
       case $r in pass|findings) ;; *) c=$(jq -c --arg w "the base run: $why" '.result = "error" | .why = $w' <<<"$c") || { bad=1; break; } ;; esac
     fi
-    jq -c --slurpfile b "$t/bfound" --argjson bs "$bs" "$LINTJQ"'.sec += $bs
+    jq -c --slurpfile b "$t/bfound" --argjson bs "$bs" --argjson sw "$LINT_WAIT" "$LINTJQ"'.sec += $bs | .slotWait += $sw
       | .complexity as $cx | def strip: map(del(.kind, .base, .at, .from, .to));
       def keepat: map(.at = (if .kind == "line" then .at else null end) | del(.kind, .base, .from, .to));
       (if .result != "findings" then {rep: []} elif .ratchet | not then {rep: .findings}
@@ -557,7 +569,7 @@ lintclean() { # <worktree>
 # ignored paths are not checked. 0: the card goes on (each command passed, was skipped, had no files, or found nothing
 # of the change's); 1: findings of the change's (reported); 2: an execution error, LINT_WHY saying what it was.
 lintrun() { # <worktree> <base> <card> <output file> [gate]
-  local w=$1 o=$4 tree rc=0 lintdir=''
+  local w=$1 o=$4 tree rc=0 lintdir='' lintlive=''
   local -a ed=()
   LINT_WHY=''; : > "$o"
   tree=$(git -C "$w" write-tree 2>/dev/null) && lintclean "$w" \
@@ -568,6 +580,7 @@ lintrun() { # <worktree> <base> <card> <output file> [gate]
   [ ${#ed[@]} = 0 ] || mapfile -d '' -t ed < <(cd "$w" && find "${ed[@]/#/./}" -type d -print0 2>/dev/null)
   if [ -n "${5:-}" ]; then
     lintdir=$(mktemp -d) || { LINT_WHY="could not make the lint cache directory"; return 2; }
+    lintlive=$w
   fi
   lintratchet "$w" "$2" "$3" "$lintdir" > "$o" 2> "$o.err" || rc=$?
   if [ "$(git -C "$w" write-tree 2>/dev/null)" != "$tree" ] || ! lintclean "$w"; then
@@ -612,7 +625,7 @@ lintline() { # <card> <issue> <output file> <lintrun's exit> <review|land>
   x=$(jq -cs --arg w "$LINT_WHY" --arg g "$5" 'map({n, run, result: (if .result == "skipped" then "skipped: missing \(.why)" else .result end), sec, findings: (.reported | length)} + (if .reported == [] then {} else {reported: (.reported | map({file, line, text}))} end) + (if .result == "error" then {why} else {} end)) as $c
     | any(.[]; .triggered and (.result | IN("no files", "skipped") | not)) as $i | [$c[] | ": \(.result)\(if .result == "findings" then ", \(.findings) of this change" else "" end), \(.sec) s"] as $t | (if $i then ["tools ran as installed"] else [] end) as $x
     | ((1500 - ([range($c | length) as $k | "lint command \($c[$k].n)\($t[$k])"] + $x | join("; ") | length)) / ([$c | length, 1] | max) - 3 | floor) as $room
-    | {lint: {commands: $c, asInstalled: $i, gate: $g}, reason: ([range($c | length) as $k | ($c[$k].run | tostring) as $r | "lint command \($c[$k].n)\(if $room < 2 then "" elif ($r | length) > $room then " (\($r[0:$room - 1])…)" else " (\($r))" end)\($t[$k])"] + $x + (if $w == "" then [] else [$w] end) | join("; "))}' "$3") \
+    | {slotWait: (map(.slotWait) | add // 0), lint: {commands: $c, asInstalled: $i, gate: $g}, reason: ([range($c | length) as $k | ($c[$k].run | tostring) as $r | "lint command \($c[$k].n)\(if $room < 2 then "" elif ($r | length) > $room then " (\($r[0:$room - 1])…)" else " (\($r))" end)\($t[$k])"] + $x + (if $w == "" then [] else [$w] end) | join("; "))}' "$3") \
     || x=$(jq -cn --arg w "$LINT_WHY" --arg g "$5" '{lint: {commands: [], asInstalled: false, gate: $g}, reason: $w}')
   record "$1" "$2" lint "$r" "$x"
 }

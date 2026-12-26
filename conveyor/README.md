@@ -1399,10 +1399,22 @@ run's line in `fulltest.jsonl` has the sum as `yieldSec`, and the Tests page sho
 A card with no slot waits before its tests start, and the Board says "waiting for a test slot (n of N in use)". The
 wait does not count against its test timeout. Builds and reviews take no slot.
 
-Pushes go first. The push step (a landed card's push, and Push landed's) runs `git push`, and so the project's
-pre-push hook, holding a test slot, on the slot's core, as a test unit runs. A push still waits while every slot is held, but it takes the next free slot before any test unit that
-waits (`slot_first`): a unit that takes a slot while a push waits gives it back. The push's time limit starts when it
-has its slot.
+The card shows `lint` during lint, including at landing. While a command waits, the card says "waiting for a test
+slot (n of N in use)". The message clears when the command starts. The lint record's `slotWait` counts the seconds
+all its commands waited, zero if none waited. Lint uses the same slot order as tests. The wait does not change
+which commands run or count against their time limits.
+
+When all test slots are in use, no running test stops. The next free slot goes to the first group that has work
+waiting, in this order.
+
+1. A push. Both a landed card's push and Push landed run `git push` and the project's pre-push hook on the slot's
+   core. The push's time limit starts when it has its slot.
+2. A landing card's lint and tests, including each test file. This includes cards that land kept work without a
+   build (`owner-land`, `review-land` and `land-branch`) and every other card during its landing step.
+3. All other work.
+
+Two landing cards share slots as other cards do. This order leaves the slot count, the share limit for each run,
+the cores kept free and the slots for a whole-suite release run unchanged.
 
 ## Why the machine is busy
 
@@ -1478,7 +1490,7 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   `codex.firstCachedPct` is the median of `cached` as a percent of `input` of the `cacheFirst` of the Codex lines.
   A line written before these fields has none of them, and these readings leave it out.
 - `pipeline`: `activeCards` and `cardCap` come from the loop's newest sample in the range. `testSlots` is
-  `{active, max}` of the test-slot pool now. `slotWaitSec` is the median wait of the test runs for a test slot.
+  `{active, max}` of the test-slot pool now. `slotWaitSec` is the median wait of test and lint steps for a test slot.
   `slotWaitCount` counts all recorded waits, including zero. `slotWaitPosCount` counts waits above zero.
   `slotWaitP95Sec` and `slotWaitP99Sec` give the 95th and 99th percentiles by nearest rank. `slotWaitMaxSec` gives
   the longest wait. These times are in seconds to one decimal place. A range with no waits has none of these fields.
@@ -1489,8 +1501,8 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   rest of a Claude session: its tools and hooks. When one try of a step gave API time and another try gave none, such
   as a session that stalled before a retry, the time of the try with none is in neither of the two. A Claude step with
   no API time from any try is all `aiWait`), `tests` (test runs, less their wait for a slot), `gitWorktree` (the
-  worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the test runs' wait
-  for a slot, and the other waits that a step line names, less the judge's).
+  worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the time test and
+  lint steps waited for a slot, and the other waits that a step line names, less the judge's).
 - `pressure.memory` appears when the host has used at least 90% of RAM and at least 0.25 GB of swap
   for 10 minutes (`level` is `warning`) or an hour (`critical`). Conveyor checks the raw samples even before
   the range starts. A gap over 180 seconds breaks the run. The latest sample must be at most 5 minutes old.
@@ -2265,7 +2277,10 @@ whole history. `selfHeals` counts the open entries by effect, severity, way of h
 entries by reason. `hotspots` names the files of open entries, with the fix commits that changed each. `promoteHarm`
 names open P0 and P1 harm entries, and open entries on a file or of a kind that was moved up to harm two times or
 more. `dropStale` names open entries whose file is gone, whose quoted line is gone from its file, or that name the same
-file and line as a newer entry (`keptId`). `escalationRadar` counts the entries moved up to harm by area, file and
+file and line as a newer entry (`keptId`). The summary gives the model up to the first 50 stale entries, 30 moves
+to harm and 15 clusters. It gives the totals in `dropStaleCount`, `promoteHarmCount` and `clustersCount`.
+With `--prompt`, the command prints the summary and keeps all three lists in full in the file for the Board.
+`escalationRadar` counts the entries moved up to harm by area, file and
 kind. `clusters` groups the open entries by kind, with sample ids.
 
 **The SSOT drift dossier.** `python3 conveyor/tools/ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>] [--max-groups <n>] [--max-bytes <n>] [--exclude-file <file>] [--batches-dir <dir>] [--max-batches <n>] [--out <file>]`
@@ -3665,12 +3680,12 @@ A line with a self-heal id that the dossier does not give goes in `skipped`, and
 one.
 
 When the session ends, its record (`action` pattern-scan, `file` null) holds `mode` (`history`, or `diff` with
-`--diff`), `since`, `area`, `diffSpec`, `diffs`, `source`, `patterns`, `cards` (`[{n, title, pattern, tier, target,
+`--diff`), `since`, `area`, `diffSpec`, `diffs`, `source`, `patterns`, `cards` (`[{n, title, pattern, tier, wave, target,
 proof, rule, body, note}]`, `rule` and `note` null when there is none), `skipped` (`[{line, why}]`), `promoteHarm` (`[{id, severity, reason}]`), `dropStale` (`[{id, kind,
 reason}]`), `clusterBatches` (`[{id, area, count, ids, cause}]`) and `closed` (`[{id, reason}]`, the patterns
 that the scan closed). Each pattern has `healIds`: the self-heal ids
 that its cards cite. A line or block that cannot be read goes in `skipped`, with its line in the
-text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is not kept when:
+text and the reason. A scan keeps at most 25 patterns and all their valid cards. A card is not kept when:
 
 - its text has no `## Done when` section with a `- <item>` line;
 - its title, text or `RULE` line names a person, an email, a link or a handle, or holds a home path, a token or another item that
@@ -3757,7 +3772,8 @@ scan counted (`estimate` null), and for each landed pattern that has only the ol
 `conveyor.sh pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of the
 pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with the same rule, records, refusals and
 `--edit`. The wave of a card is the place of its tier in the list `LINT`, `AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`,
-`REFACTOR`, `RULE-AUDIT`, so the cheapest prevention is filed first. No card needs another card. Each card that it
+`REFACTOR`, `RULE-AUDIT`, so the cheapest prevention is filed first. A dependency on a card filed in an earlier
+request uses that card's issue number or card id. Each card that it
 files sets the `status` of its pattern to `filed` in `patterns.json`, and `filedIssue` to the issue number, or to the
 card id of a card with no GitHub issue. `filedIssues` keeps each card filed for the pattern, and the pattern becomes
 `landed` when any of them lands on main (the pack's `defaultBranch`), also after the archive run moved its records
@@ -4225,7 +4241,7 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 
 ## Status
 
-`conveyor.sh status [--json]` reads local state and prints a standalone summary with no Foreman session, no model calls, no `gh` calls, and no background snapshot build. When `snapshot.json` exists in the state folder, `status` reads it through `snapprint` without starting a background writer; otherwise it builds the snapshot locally with `pylib.snapshot` against cached GitHub data only. It then overlays the live control record, cached weekly and five-hour usage readings, loop state, guard hold message, engine version and commit, and machine pause state from `host.json`.
+`conveyor.sh status [--json]` reads local state and prints a standalone summary with no Foreman session, no model calls, no `gh` calls, and no background snapshot build. It reads the newer of `snapshot.live.json` and `snapshot.json` in the state folder. If neither exists, it builds the snapshot locally with cached GitHub data only. It then overlays the live control record, cached weekly and five-hour usage readings, loop state, guard hold message, engine version and commit, and machine pause state from `host.json`.
 
 - Text mode prints the repo, loop state (with `pauseUntil` and guard hold text when set), engine version and commit, cap usage (`N/M`), cached usage guard percentages, queue counts (`ready`, `waiting`, `held`), unpushed landed commits, active belt cards, and Needs you items with one-line reasons.
 - `--json` prints one JSON object with `repo`, `time`, `snapshotAt`, `snapshotAge`, `recordsNewer`, `controlNewer`, `loop`, `engine`, `cap`, `belt`, `queue`, `unpushedCount`, `needsYou`, and `guard`.
@@ -4233,8 +4249,12 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 ## The snapshot
 
 Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
-It gives the test counts, Card Spine,
-last suite run and Self-heals counts. `partRevs` tells you when to ask for either list again.
+The live record counts archived cards in this week's totals and the previous week's totals.
+A live read leaves the history file alone. When the live
+record shows a change to the ledger, the next `conveyor.sh history` updates the file.
+The live record gives the test counts, Card Spine,
+last suite run, Self-heals counts and the ids of open self-heals (`selfheals.openIds`).
+`partRevs` tells you when to ask for either list again.
 Use `conveyor.sh snapshot --part tests` or `conveyor.sh snapshot --part heals` to read one list.
 On the Tests page, open an action or a failure to read its output. The full command includes both lists.
 
@@ -4303,7 +4323,8 @@ the live feed stops a snapshot at its time limit, it removes the files of that s
 `timed out after <n> s`. The next snapshot that is made has no `snapshotFailed`.
 
 The snapshot keeps those lists in `history.json` and the older declined findings in a separate file beside it.
-`conveyor.sh history` prints the lists together. The snapshot's `historySum` is a checksum of the lists.
+`conveyor.sh history` prints the lists together. The live record uses a key for the current ledger
+as `historySum` until the full snapshot has a checksum for it. The full snapshot's `historySum` is a checksum of the lists.
 For the older declined findings it uses the file's version. It leaves out the wait and run times of the
 Metrics cards, the origin totals and the day. The wait and run times
 grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page

@@ -198,7 +198,7 @@ spstopok() { # <id> <plan | other>
 # one filed with no GitHub issue (an issue waits only on issues). One that cannot be filed stops the run there (exit 1);
 # the ones filed before it stay filed and in the record. `pattern-scan file` (psfile(), lib/patternscan.sh) files a
 # pattern scan's cards the same way, with spact set to pattern-scan: a card's wave is its tier's place in PSTIERS
-# (cheapest to hold first), no card depends on another, a card with no GitHub issue is shown as Pattern scan, and each
+# (cheapest to hold first), a card with no GitHub issue is shown as Pattern scan, and each
 # card filed sets its pattern filed in the patterns store (psmark()). Refused too, with nothing filed: a card of a
 # pattern the owner dismissed, or that a scan closed (psclosed(): named with its reason), before the filing (exit 2), an edited card whose title or text psprivate() refuses (exit
 # 2), a store that does not read (exit 1). A pattern dismissed or closed during the filing is one that cannot be filed:
@@ -298,9 +298,9 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   [ -f "$f" ] || { echo "conveyor: no $what $id; nothing filed" >&2; return 2; }
   { exec {lock}>>"$TESTACTS/$id.filing"; } 2>/dev/null && flock -n "$lock" || { echo "conveyor: the $what $id is being filed already, or $TESTACTS cannot be written; nothing filed" >&2; return 1; }
   # An edited card is filed with its edited title and text in place of the record's (the record keeps its own). A
-  # pattern scan's card takes the wave of its tier (an audit's, its condition), and depends on none.
+  # pattern scan's card takes the wave of its tier (an audit's, its condition).
   rec=$(jq -ce --slurpfile e <(printf '%s' "$ed") --argjson priority "${priority:-null}" --arg act "$act" --argjson tiers "${PSTIERS:-[]}" 'objects | select(.action == $act) | .cards |= (arrays | map(. + ($e[0][.n | tostring] // {})))
-    | if $act == "pattern-scan" then .cards |= (arrays | map(.tier as $t | . + {wave: ((($tiers | index($t)) // ($tiers | length)) + 1), depends: []}))
+    | if $act == "pattern-scan" then .cards |= (arrays | map(.tier as $t | .wave //= ((($tiers | index($t)) // ($tiers | length)) + 1) | .depends //= []))
       elif $priority != null then .cards |= (arrays | map(. + {wave: ($priority[.condition] // 1), depends: []}))
       else . end' "$f" 2>/dev/null) \
     || { echo "conveyor: no $what $id; nothing filed" >&2; exec {lock}>&-; return 2; }

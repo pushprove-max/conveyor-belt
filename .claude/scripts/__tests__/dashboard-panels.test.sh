@@ -345,6 +345,9 @@ parts '{"limit": null}' "$HEAL_SNAP"
 HEAL_FULL=$(panels) || fail "panels failed for kept selfheals healof check"
 HEAL_HIST=$(panels history) || fail "panels history failed for kept selfheals healof check"
 HEAL_EXP='[["again","wait",null],["docs"]]'
+# Without the current open ids the Tests drawer counted entries that had left the list.
+jq -e '.panels.tests.data.healsOpen == ["legacy1","explicit1","unknown1"]' <<<"$HEAL_FULL" >/dev/null ||
+  fail "Tests must get only open self-heal ids"
 for mode in full history; do
   out=$([ "$mode" = full ] && printf '%s' "$HEAL_FULL" || printf '%s' "$HEAL_HIST")
   got=$(jq -c '.panels.declined.data.heals[0] | [(.entries | map(.heal)), (.docs.entries | map(.heal))]' <<<"$out")

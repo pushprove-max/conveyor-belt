@@ -30,15 +30,18 @@ from . import (
     bench,
     cards,
     growwaits,
+    health,
     healthin,
     healthrun,
     hostcli,
     issues,
     jqv,
     livefiles,
+    metrics,
     parts,
     procs,
     queued,
+    recent,
     records,
     release,
     rowsio,
@@ -173,17 +176,20 @@ def build(f, err):
     try:
         if f.o.get("panel") in ("tests", "heals", "full"):
             return requested(f, err)
-        got = inputs(f, err)
-        if got is None:
-            return None
-        i, k, pr, aj, tp, sp = got
         try:
-            record = snapmain.out(i)
-            record["foreman"] = i["foreman"]
-            if i.get("summary"):
-                record.update(i["summary"])
-                tabs.finish(record)
-            out = snaptail.tail(f, record, k, saw, pr, aj, err, tp, sp)
+            if f.o.get("panel") == "live":
+                out = build_live(f, err)
+            else:
+                got = inputs(f, err)
+                if got is None:
+                    return None
+                i, k, pr, aj, tp, sp = got
+                record = projection(i)
+                if i.get("summary"):
+                    tabs.finish(record)
+                out = snaptail.tail(f, record, k, saw, pr, aj, err, tp, sp)
+            if out is None:
+                return None
             live = readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"),
                                records.ctlfacts(f))
             return healthin.refreshmode(f, out, live)
@@ -195,6 +201,30 @@ def build(f, err):
         # This build's link to the kept copy (records.copy()) goes when it ends, as the shell's trap removes its own.
         with contextlib.suppress(OSError):
             os.unlink(records.link(f))
+
+
+def projection(i):
+    record = snapmain.out(i)
+    record["foreman"] = i["foreman"]
+    record.update(i.get("summary", {}))
+    return record
+
+
+def build_live(f, err):
+    """Build the operational record without reading monthly runs or publishing history."""
+    saw = f.clockstr()
+    got = inputs(f, err, live=True)
+    if got is None:
+        return None
+    i, k, pr, aj, tp, sp = got
+    r = snaptail.tail(f, projection(i), k, saw, pr, aj, err, tp, sp)
+    m = r["metrics"]
+    m["cards"] = [{a: x.get(a) for a in ("card", "issue", "state", "sha")} for x in m["cards"]]
+    for row in r["declined"] + r["declinedRest"]:
+        finding = row.get("finding")
+        if isinstance(finding, str) and len(finding) > 2048:
+            row["finding"] = finding[:2047] + "…"
+    return r
 
 
 def guarded(f, c, iss, daily):
@@ -470,9 +500,10 @@ def snapshot_host(f, c, err):
 def requested(f, err):
     """Build only the requested panels. Use the live record for Board context and harm status."""
     panel = f.o["panel"]
-    snap = readjson(os.path.join(f.st, "snapshot.json"))
+    name = "snapshot.json" if panel == "full" else "snapshot.live.json"
+    snap = readjson(os.path.join(f.st, name))
     if not isinstance(snap, dict):
-        print("conveyor: cannot read snapshot.json for " + panel, file=err)
+        print(f"conveyor: cannot read {name} for {panel}", file=err)
         return None
     got = copied(f, err)
     if got is None:
@@ -501,7 +532,7 @@ def requested(f, err):
     return r
 
 
-def inputs(f, err):
+def inputs(f, err, *, live=False):
     """(snapmain.out()'s inputs (Snap's i), the copy, the prices part, the archive's review and picked lines, the Tests
     page's parts: tests.parts(), the suite's, Serena's and the benchmarks' parts: suite.parts() and bench.parts()),
     read now; None when the card records cannot be copied or checked."""
@@ -524,8 +555,16 @@ def inputs(f, err):
     h = healthrun.health_(f, k, c, iss, host, lv, pool)
     models = h.get("models")
     acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
-    with procs.stage("archive"):
-        allrows, apushes, ajudged = rowsio.archrows(f, k.archat, cst, k.cards, rows)
+    ended = records.loads((k.ended or "").split("\n"))
+    ht = int(fromdate(h["time"]))
+    day, since, prev, t0d, t0w, t0p = parts.days(ht)
+    if live:
+        # A held issue or one of its slices can outlive both reporting weeks.
+        opened = {x["number"] for x in iss or []}
+        allrows, apushes, ajudged, keep = recent.join(f, k, cst, rows, ended, opened)
+    else:
+        with procs.stage("archive"):
+            allrows, apushes, ajudged = rowsio.archrows(f, k.archat, cst, k.cards, rows)
     aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
     redtitles = livefiles.redtitles(k.reds)
     movedout = f.o.get("movedout") or ""
@@ -536,20 +575,32 @@ def inputs(f, err):
         print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
         return None
     with procs.stage("pricing"):
-        pc, pr, pricedok, cache, codehash = pricecards(f, al, every, yes)
+        if live:
+            # A push leaves the card's step at landed. An open PR may carry it past both rate windows.
+            keep.update(x["card"] for x in h.get("unpushed") or [])
+            keep.update(r["card"] for r in al if r.get("issue") in opened)
+            lp = h.get("landingPr")
+            if lp:
+                keep.update(lp["carried"])
+                keep.update(x["card"] for x in health.pushedpr(healthrun.recs(f, k)[0]) if x["pr"] == lp["number"])
+            al = [r for r in al if not jqv.g(r, "x", "endAt") or fromdate(r["x"]["endAt"]) >= t0p
+                  or r.get("step") == "blocked" and not jqv.g(r, "x", "retried") or r["card"] in keep]
+            pc, pr, pricedok = parts.priced(f, al)
+        else:
+            pc, pr, pricedok, cache, codehash = pricecards(f, al, every, yes)
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
-    ended = records.loads((k.ended or "").split("\n"))
     current, picks = pickrecords(f, c, k, ended, h["only"], iss, area, fu, builtl)
+    # A progress write changes neither the ledger nor the Board's key for asking for it.
+    k.ledger = tabs.digest(day, [x for x in current if x.get("step") in records.ENDSTEPS and x["step"] != "picked"],
+                           k.retried, k.pushes, k.declined, parts.pk(f, "prices", {}), jqv.g(pr, "builtIn"))
     lines = current + picks["old"]
     onm, soff = parts.onmain(f, rows, ended)
-    ht = int(fromdate(h["time"]))
-    day, since, prev, t0d, t0w, t0p = parts.days(ht)
     # The keys of the kept Tests parts, read before any of them reads its inputs (testkeys.py); the test owners, kept
     # under theirs: the tests part and the flaky list read them.
-    live = f.o.get("panel") == "live"
+    compact = live or f.o.get("panel") == "base"
     summary = {}
-    if live:
+    if compact:
         summary, defs, refs = tabs.live(f, k, c, day)
     else:
         ks = testkeys.keys(f, k, c, since)
@@ -557,9 +608,12 @@ def inputs(f, err):
     np_, pnm = parts.noprice(f)
     folder, pn = writenotes(f, pnm)
     ww = f.text("foreman.waitWake")
-    cs, waits = keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash)
-    tp, sp = None, {}
     if live:
+        cs, waits = metrics.cardruns(pc, ht, k.samples, every, yes)
+    else:
+        cs, waits = keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash)
+    tp, sp = None, {}
+    if compact:
         rem = (summary["testSummary"] or {}).get("removed", ())
     else:
         with procs.stage("tests"):

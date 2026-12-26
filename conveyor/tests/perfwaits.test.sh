@@ -9,6 +9,7 @@ t_perfwaits() {
   setup '[]'
   jq -cn 'range(102; 0; -1) as $i | {card: "c\($i)", step: "test", time: (now - 60 | floor | todate)}
     + (if $i == 102 then {slotWait: "999"} elif $i == 101 then {wait: 900.26}
+       elif $i == 100 then {step: "lint", slotWait: 100.16}
        else {slotWait: (if $i <= 60 then 0 else $i + 0.16 end), wait: 1} end)' >> "$ST/cards.jsonl"
   fx_in '. "$HERE/lib/busy.sh" && . "$HERE/lib/tuning.sh" && . "$HERE/lib/perf.sh" || exit 9
     perf_pipe "" null null null < /dev/null || exit 1

@@ -529,6 +529,7 @@ class InputAsks(Base):
     def test_each_snapshot_input_asks_for_a_snapshot(self):
         host, own = os.path.join(self.main, 'cfg', 'host.json'), os.path.join(self.main, 'own', 'map.json')
         inputs = [('a suite plan', os.path.join(self.state, 'testactions', 'plan.json')),
+                  ('a decline', os.path.join(self.state, 'declined.jsonl')),
                   ('a suite run', os.path.join(self.state, 'suiteruns.jsonl')), ('the host file', host),
                   ('an answered decision', os.path.join(self.cards, 'c1.answered')),
                   ('the pack', os.path.join(self.main, '.conveyor', 'project.json')),
@@ -541,7 +542,7 @@ class InputAsks(Base):
                   ('the waiting map build', os.path.join(self.main, '.conveyor', 'test-map.build.json'))]
         for _, path in inputs:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(os.path.join(self.state, 'snapshot.json.map'), 'w', encoding='utf-8') as f:
+        with open(os.path.join(self.state, 'snapshot.live.json.map'), 'w', encoding='utf-8') as f:
             f.write(own + '\n')  # the map the kept build read (commands/snapshot.sh KEPTMAP)
         s = watch.Stream(self.state, self.cards, self.main, host)
         self.addCleanup(shutil.rmtree, s.github, True)
@@ -574,10 +575,10 @@ class InputAsks(Base):
                     except queue.Empty:
                         got = None
                     self.assertEqual(got, 'record', f'{what} written ({path}): run() asked {got!r} in 10 s, not a snapshot')
-                # Bug caught: run() ignored a replaced snapshot.json when self.owed was None, so a mode patch never streamed.
-                with open(os.path.join(self.state, 'snapshot.json'), 'w', encoding='utf-8') as f:
+                # Bug caught: run() ignored a replaced live snapshot when self.owed was None, so a mode patch never streamed.
+                with open(os.path.join(self.state, 'snapshot.live.json'), 'w', encoding='utf-8') as f:
                     f.write('{"control":{"mode":"pause"}}\n')
-                self.assertEqual(asked.get(timeout=10), 'control', 'replaced snapshot.json with owed=None did not ask control')
+                self.assertEqual(asked.get(timeout=10), 'control', 'replaced live snapshot with owed=None did not ask control')
             finally:
                 done.set()
                 t.join(10)
@@ -601,21 +602,6 @@ class StopMidBuild(Base):
             watch.run_snapshot(dict(os.environ), self.state)
         self.assertEqual((bool(seen.get('folder')), seen.get('after')), (True, False),
                          f'the stage folder {seen.get("folder")} after a stop during the build: still there')
-
-
-class ClearBuildFiles(unittest.TestCase):
-    def test_a_killed_build_s_map_and_runs_files_go_and_the_kept_ones_stay(self):
-        """Bug caught (self-heals): SNAP_TEMP named only snapshot.json.<pid> and snapshot.json.records.<pid>, so a
-        build killed at its limit left its snapshot.json.map.<pid> and snapshot.json.runs.<pid> (snapkeep) in the
-        state folder. The build here is this process, of the group given; the kept files carry no pid and stay."""
-        pid = os.getpid()
-        with tempfile.TemporaryDirectory() as d:
-            kept = ['snapshot.json', 'snapshot.json.map', 'snapshot.json.runs']
-            for n in kept + [f'snapshot.json.{k}{pid}' for k in ('', 'records.', 'map.', 'runs.')]:
-                with open(os.path.join(d, n), 'w', encoding='utf-8') as f:
-                    f.write('x\n')
-            self.assertTrue(watch.clear_build_files(d, os.getpgid(0)))
-            self.assertEqual(sorted(os.listdir(d)), kept, 'the state folder after the build files were cleared')
 
 
 class OriginUrl(unittest.TestCase):

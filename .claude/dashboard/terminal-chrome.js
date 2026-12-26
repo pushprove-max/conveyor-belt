@@ -221,7 +221,7 @@
     }
     els.tabList.setAttribute('role', 'tablist');
     els.tabList.textContent = '';
-    for (const session of state.sessions) {
+    for (const session of window.DASH_TERM_STATE.sessionsInRailOrder(state)) {
       const entry = state.tabs.get(session.id);
       const name = session.label || session.id;
       const isActive = session.id === state.activeId;
@@ -246,22 +246,12 @@
     }
   }
 
-  function groupSessionsByRepo(state) {
-    const groups = new Map();
-    for (const session of state.sessions) {
-      const key = session.repo || 'other';
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(session);
-    }
-    return groups;
-  }
-
   function renderRail(ctx) {
     const { els, state } = ctx;
     if (window.DASH_TERM_STATUS.refreshPhoneRows(ctx, refreshMarker)) return;
     els.srail.querySelector('strong').textContent = `Terminals (${state.sessions.length})`;
     els.srailList.textContent = '';
-    const groups = groupSessionsByRepo(state);
+    const groups = window.DASH_TERM_STATE.groupSessionsByRepo(state);
     const externalForemen = state.unlocked ? state.foremen.filter((f) => f && f.external && !f.managed) : [];
     if (groups.size === 0 && externalForemen.length === 0) {
       const empty = document.createElement('div');

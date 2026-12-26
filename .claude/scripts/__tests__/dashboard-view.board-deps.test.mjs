@@ -212,6 +212,15 @@ const check = async (w, input, addBtn, noteEl, label) => {
   );
 };
 
+test('Rules waiting list names lint instead of losing the step of the card it waits on', () => {
+  const w = v2({ query: '?tab=overview' }), d = full();
+  d.panels.rules.data.beltSteps = [{ issue: 20, step: 'lint', landed: false }];
+  deliver(w, d);
+  shown(w, 'rules-produce');
+  produced(w).querySelector('[data-act="waits-open"]').click();
+  assert.match(produced(w).querySelector('#rules-waits [data-issue="24"]').textContent, /waits on #20 \(lint\)/);
+});
+
 // Bug it catches (F2): after moving DEPENDS_MAX to window.DASH_APP.DEPENDS_MAX, dropping or mis-wiring the shared
 // value in panels/board.js would stop the Board card from accepting 20 depends issues or refusing 21.
 test('Board card accepts 20 depends issues and refuses 21', async () => {

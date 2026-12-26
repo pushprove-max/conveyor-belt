@@ -2601,13 +2601,14 @@ waketouch() {
   touch "${SAYS%.json}.wake" 2>/dev/null || :
   wakeloop
 }
-# Patch existing snapshot.json (or, under snapkeep()'s $KEPT.pub.lock, a staged build file passed as $1) with the
-# live control mode fields under snapshot.json.pub.lock (refreshmode_file(), pylib/snapshot/healthin.py) so Pulse and
+# Patch both kept snapshots (or, under snapkeep()'s $KEPT.pub.lock, a staged build file passed as $1) with the
+# live control mode fields under each file's publication lock (refreshmode_file(), pylib/snapshot/healthin.py) so Pulse and
 # the Board reflect pause/resume/stop before the next snapshot build runs.
 # Skips quietly when STATE/target/CONTROL are missing, empty, or redirected (e.g. undodry()).
 snapmode() {
   local st=${STATE%/*} target=${1:-}
-  [ -n "${STATE:-}" ] && [ "${CONTROL%/*}" = "$st" ] && [ -s "${target:-$st/snapshot.json}" ] && [ -s "$CONTROL" ] || return 0
+  [ -n "${STATE:-}" ] && [ "${CONTROL%/*}" = "$st" ] && [ -s "$CONTROL" ] || return 0
+  [ -s "${target:-$st/snapshot.json}" ] || [ -s "$st/snapshot.live.json" ] || return 0
   PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.healthin refreshmode \
     "$st" "$MAIN" "${REPO:-}" "${HOST:-}" "${CONVEYOR_NOW:-}" \
     "$CONTROL" "$CODE/lib/control-defaults.json" "$LANEKINDS" "$LANESMAX" "$NOWMAX" "$CARDIDRE" \

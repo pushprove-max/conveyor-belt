@@ -543,11 +543,19 @@ snapfacts() {
     "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$hd" "privshut=$PRIVSHUT"
     "movedout=$MOVEDOUT" "healsfixre=$HEALSFIXRE" "healsfixest=$HEALSFIXEST")
 }
-# history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
-# built first to write it (`conveyor.sh snapshot --live --fresh`, pylib.snapshot's build).
+# Build the whole lists on first use or when the live writer saw a change since the last history build.
 history() {
-  [ -s "$HISTORY" ] || bash "$HERE/conveyor.sh" snapshot --live --fresh >/dev/null || return 1
-  local version
+  local version live=${HISTORY%/*}/snapshot.live.json changed=false
+  if [ -s "$live" ] && [ "$live" -nt "$HISTORY.key" ]; then
+    if [ -s "$HISTORY.key" ]; then
+      changed=$(jq -r --slurpfile key "$HISTORY.key" '.historySum != $key[0].ledger and .historySum != $key[0].sum' "$live") || return 1
+    else
+      changed=true
+    fi
+  fi
+  if [ ! -s "$HISTORY" ] || [ "$changed" = true ]; then
+    bash "$HERE/conveyor.sh" snapshot --fresh >/dev/null || return 1
+  fi
   { flock -s 7 && version=$(jq -er '.declinedRest' "$HISTORY") && [[ $version =~ ^[0-9a-f]{64}$ ]] &&
     jq -ce --slurpfile rest "$HISTORY.declined-$version" 'objects | .declinedRest = ($rest | select(length == 1) | .[0] | arrays)' "$HISTORY"
   } 7>>"$HISTORY.lock" || { echo "conveyor: $HISTORY or its declined list does not read" >&2; return 1; }

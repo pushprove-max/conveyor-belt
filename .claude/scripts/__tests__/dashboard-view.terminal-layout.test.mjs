@@ -311,11 +311,13 @@ test('empty phone switcher opens the list without a false position or enabled ar
   }
 });
 
+// Mixed projects used server order for the phone position, arrows and desktop tabs.
 test('phone switcher keeps waiting sessions reachable and preserves the open terminal across turns', async () => {
   const sessions = [
     { id: 'a', repo: 'api', kind: 'foreman', cli: 'claude', label: 'api foreman (claude)', agentState: 'working' },
     { id: 'b', repo: 'web', kind: 'lane-fast', cli: 'codex', label: 'web fast lane (codex)', agentState: 'waiting' },
     { id: 'c', repo: 'api', kind: 'shell-local', label: 'api shell', agentState: 'idle' },
+    { id: 'd', repo: 'web', kind: 'shell-local', label: 'web shell', agentState: 'idle' },
   ];
   const page = await bootLayoutPage({ width: 390, sessions });
   try {
@@ -334,13 +336,16 @@ test('phone switcher keeps waiting sessions reachable and preserves the open ter
     assert.deepEqual(controls.map(el => el === button ? el.querySelector('b').textContent : el.textContent), ['‹', 'api', '›', '+']);
     assert.equal(button.querySelector('small').textContent, 'Foreman · claude · Working');
     assert.equal(button.querySelector('.term-wait').textContent, '1 waiting');
-    assert.equal(button.querySelector('.term-place').textContent, '1/3 ▾');
-    assert.equal(button.getAttribute('aria-label'), 'api foreman (claude), Working, 1/3, 1 waiting');
+    assert.equal(button.querySelector('.term-place').textContent, '1/4 ▾');
+    assert.equal(button.getAttribute('aria-label'), 'api foreman (claude), Working, 1/4, 1 waiting');
     button.click();
     assert.equal(get('srail').getAttribute('role'), 'dialog');
-    assert.equal(doc.querySelector('.srail-title strong').textContent, 'Terminals (3)');
+    assert.equal(doc.querySelector('.srail-title strong').textContent, 'Terminals (4)');
     assert.deepEqual([...doc.querySelectorAll('.srail-head')].map(el => el.textContent), ['api', 'web']);
-    assert.deepEqual([...doc.querySelectorAll('.sitem-sub')].map(el => el.textContent), ['Working', 'Idle', 'Waiting for input']);
+    assert.deepEqual([...doc.querySelectorAll('.sitem-sub')].map(el => el.textContent), ['Working', 'Idle', 'Waiting for input', 'Idle']);
+    const ids = selector => [...doc.querySelectorAll(selector)].map(el => el.dataset.sessionId);
+    const rows = ids('.sitem');
+    assert.deepEqual(rows, ['a', 'c', 'b', 'd']);
     assert.equal(doc.querySelector('.sitem.active .term-open').textContent, 'Open');
     const key = (key, shiftKey = false) => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key, shiftKey, cancelable: true }));
     key('Tab', true);
@@ -357,27 +362,31 @@ test('phone switcher keeps waiting sessions reachable and preserves the open ter
     key('Escape');
     assert.equal(get('srail-backdrop').hidden, true);
     assert.equal(doc.activeElement, button);
-    for (const id of ['b', 'c', 'a']) {
+    for (const id of [...rows.slice(1), rows[0]]) {
       get('term-next').click();
       assert.equal(active(), id);
+      assert.equal(button.querySelector('.term-place').textContent, `${rows.indexOf(id) + 1}/4 ▾`);
       assert.equal(button.querySelector('.term-wait').hidden, id === 'b');
       await settle();
       if (id !== 'a') sockets.at(-1).open();
     }
-    get('term-prev').click();
-    assert.equal(active(), 'c');
+    for (const id of [...rows].reverse()) {
+      get('term-prev').click();
+      assert.equal(active(), id);
+    }
     button.click();
     doc.querySelector('.sitem.is-waiting .sitem-sel').click();
     assert.equal(active(), 'b');
     assert.equal(get('srail-backdrop').hidden, true);
     assert.equal(doc.activeElement, button);
     const timers = installFakeTimers(w);
-    resizeWindow(w, 915, timers);
+    resizeWindow(w, 1200, timers);
     assert.equal(get('term-switch'), null);
+    assert.deepEqual(ids('.gtab'), ids('.sitem'));
     assert.equal(doc.querySelector('.gtab.active').dataset.sessionId, 'b');
     resizeWindow(w, 390, timers);
     assert.equal(doc.querySelector('.gtab'), null);
-    assert.equal(get('term-switch').querySelector('.term-place').textContent, '2/3 ▾');
+    assert.equal(get('term-switch').querySelector('.term-place').textContent, '3/4 ▾');
     assert.equal(active(), 'b');
     get('term-switch').click();
     const end = doc.querySelector('.sitem-close');

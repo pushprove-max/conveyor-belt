@@ -115,7 +115,7 @@ class PatternScan(unittest.TestCase):
                 self.assertEqual((self.out.status, rule in self.out.text, calls()), (400, True, ''), f'POST /control pattern-scan --area {v!r} answered {self.out!r}')
 
     def test_file_of_long_edits_is_taken_whole(self):
-        # Bug it catches: a File press within the Board's limits (at most 15 cards, a title of 200 characters and a text
+        # Bug it catches: a request within the Board's limits (at most 15 cards, a title of 200 characters and a text
         # of 2,500 each) refused: as a 413 when held to MAX_CONTROL_BODY (four ASCII texts of 2,200) or to SUITE_FILE_BODY
         # (five texts of 2,180 three-byte characters and a Done-when item, over 32,768 bytes), or failed to start on the
         # host when its texts went in the bash -c command (15 texts of 2,500 quotes, over 128 KiB once quoted). Each
@@ -144,19 +144,19 @@ class PatternScan(unittest.TestCase):
         self.assertEqual((self.ctl(body), calls()), (413, ''), f'pattern_scan_file_over: POST /control of {dh.ds.PS_FILE_BODY + 1} bytes answered {self.out!r}')
 
     def test_file_limit_follows_its_sources(self):
-        # Bug it catches: PS_FILE_BODY kept its own copies of the scan's card limit and the editor's title limit, so a
-        # change of PSMAXCARDS (lib/patternscan.sh) or of TITLE_MAX (panels/tests.js) left the Board refusing a File
+        # Bug it catches: PS_FILE_BODY kept its own copies of the request limit and the editor's title limit, so a
+        # change of PSFILEMAX (lib/patternscan.sh) or of TITLE_MAX (panels/tests.js) left the Board refusing a File
         # press within the new limits as a 413. Checks both readers (valid and refused shapes) and that ps_file_body()
         # actually computes PS_FILE_BODY from cards and TEST_ISSUE_TITLE rather than hardcoded literals.
-        self.assertEqual(dh.ds.PS_MAX_CARDS, dh.ds.lib_max(dh.ROOT, 'patternscan.sh', 'PSMAXCARDS'))
+        self.assertEqual(dh.ds.PS_MAX_CARDS, dh.ds.lib_max(dh.ROOT, 'patternscan.sh', 'PSFILEMAX'))
         self.assertEqual(dh.ds.TEST_ISSUE_TITLE, dh.ds.tests_title_max(dh.ROOT))
         self.assertEqual(dh.ds.PS_FILE_BODY,
                          dh.ds.PS_MAX_CARDS * (dh.ds.TEST_ISSUE_TITLE + dh.ds.TEST_ISSUE_BODY) * 3 + dh.ds.MAX_CONTROL_BODY)
         self.assertEqual(dh.ds.ps_file_body(None), dh.ds.MAX_TEST_LIST_BODY)
         with tempfile.TemporaryDirectory() as d:
             ps = os.path.join(d, 'conveyor', 'lib', 'patternscan.sh')
-            dh.write(ps, 'PSMAXCARDS=7\n')
-            self.assertEqual(dh.ds.lib_max(d, 'patternscan.sh', 'PSMAXCARDS'), 7)
+            dh.write(ps, 'PSFILEMAX=7\n')
+            self.assertEqual(dh.ds.lib_max(d, 'patternscan.sh', 'PSFILEMAX'), 7)
             p = os.path.join(d, '.claude', 'dashboard', 'panels', 'tests.js')
             dh.write(p, 'const SAID_MAX = 300, TITLE_MAX = 350, BODY_MAX = 2500; // limit\n')
             self.assertEqual(dh.ds.tests_title_max(d), 350)

@@ -20,6 +20,25 @@ arec() { jq -cn --arg c "$1" --argjson n "$2" --arg s "$3" '{card: $c, issue: $n
 filedof() { jq -c --arg i "$1" 'select(.id == $i) | .dropped.filed' "$ST/healsdropped.jsonl"; } # <id>
 filedn() { cat "$STUB/filed" 2>/dev/null | wc -l | tr -d ' '; } # the issues the stub filed
 
+# A gone id used to veto the whole drop. Held entries stay put even when the rest can leave.
+t_healsdropleft() {
+  local out rc
+  setup '[]'
+  { aline h-one null; aline h-two null; aline h-held null; aline h-three null; } |
+    jq -c 'del(.dropped) | if .id == "h-held" then .batched = "c1" else . end' > "$ST/selfheals.jsonl"
+  out=$(loop heals drop h-one h-gone h-two 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"dropped 2 entries"*"1 no longer on the list"* ]] &&
+    jq -se 'map(.id) == ["h-one","h-two"] and all(.dropped.why == "dropped")' "$ST/healsdropped.jsonl" >/dev/null ||
+    fail "one missing id prevented the two open drops or their counts (exit $rc): $out"
+  out=$(loop heals drop h-held h-three 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"dropped 1 entry"*"batch cards hold 1"* ]] ||
+    fail "the drop did not skip and report the held entry (exit $rc): $out"
+  out=$(loop heals drop h-held h-gone 2>&1); rc=$?
+  [ "$rc" = 2 ] && jq -se 'map(.id) == ["h-held"] and .[0].batched == "c1"' "$ST/selfheals.jsonl" >/dev/null &&
+    jq -se 'map(.id) == ["h-one","h-two","h-three"]' "$ST/healsdropped.jsonl" >/dev/null ||
+    fail "a drop with no open id changed the lists or did not exit 2 (exit $rc): $out"
+}
+
 t_healsharmagain() {
   local out rc gone=c20261129T095122-main-0
   setup '[]'

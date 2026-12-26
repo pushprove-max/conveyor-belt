@@ -208,16 +208,32 @@
   // or none, or with no text, is said and nothing is sent. action: suite-plan-file, or the Commit patterns box's
   // pattern-scan-file, which takes the same arguments.
   function fileCards(p, pk, sel, action = 'suite-plan-file') {
-    const args = [p.id, '--cards', sel.map((c) => c.n).join(',')];
+    const edits = new Map();
     for (const c of sel) {
       const e = pk.edits.get(c.n);
       if (!e || (e.title === c.title && e.body === c.body)) continue;
       const t = e.title.trim(), b = e.body.trim();
       if (!t || /[\r\n]/.test(t)) { say(`Not filed: the title of card ${c.n} is one line, not empty.`); return; }
       if (!b) { say(`Not filed: the text of card ${c.n} is empty.`); return; }
-      args.push('--edit', String(c.n), t, b);
+      edits.set(c.n, ['--edit', String(c.n), t, b]);
     }
-    send(action, args, (t) => `Filed: ${t.replace(/\n/g, ' ')}`);
+    // Keep the scan's tier order and card numbers across requests (PSFILEMAX).
+    const waves = action === 'pattern-scan-file'
+      ? window.DASH_APP.use('heals-cards').wavesOf(sel.slice().sort((a, b) => a.wave - b.wave || a.n - b.n), 15)
+      : [sel];
+    const repo = S.d.repo, replies = [];
+    const filed = () => `Filed: ${replies.join(' ')}`;
+    function file(i) {
+      const cards = waves[i];
+      const args = [p.id, '--cards', cards.map((c) => c.n).join(','), ...cards.flatMap((c) => edits.get(c.n) || [])];
+      send(action, args, filed, (t) => {
+        replies.push(t.replace(/\n/g, ' '));
+        if (i + 1 < waves.length) file(i + 1);
+      }, () => {
+        if (i) return { prefix: `${filed()} Request ${i + 1}: ` };
+      }, true, repo);
+    }
+    file(0);
   }
   // Once the filed cards landed: the newest timed full-suite run at the plan's start against the newest one of a
   // commit that holds the cards (p.after, spsnap()): a run that ended after they landed may have tested an older commit.

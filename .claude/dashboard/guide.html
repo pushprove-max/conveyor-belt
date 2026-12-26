@@ -1603,7 +1603,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
 
     <p>Click <strong>Optimize</strong> (or <strong>Optimize again</strong> after a landed Optimize) to open an editable issue preview with the file's numbers, hollow cases, surviving mutants, Judge verdict and a <code>## Done when</code> section. When <strong>Tests page actions</strong> (under <strong>Skip GitHub issues for</strong> in <strong>Automation &amp; Foreman</strong> on the Rules tab) is On, clicking starts a no-issue card immediately. An Optimize card speeds up, splits, merges or deletes the file while keeping its coverage. Before review, Conveyor verifies the change against main. Kept files must pass in fewer CPU seconds (<code>stabilise</code> allows up to 1.10x). Splits must stay within the old CPU time plus a start-up allowance per new file, and merges must stay within the combined baseline. Deletes and merges must prove kept coverage with <code>COVERED-BY:</code> lines.</p>
 
-    <p>Every fix button and file action below sits in the open row's Overview or its <strong>More</strong> menu. Bulk checkboxes select up to 20 files at once for <strong>Judge</strong>, <strong>Optimize</strong>, <strong>Run</strong> or <strong>Mutation check</strong>, and at most 3 test actions run concurrently.</p>
+    <p>Every fix button and file action below sits in the open row's Overview or its <strong>More</strong> menu. Select any number of files for <strong>Judge</strong>, <strong>Optimize</strong>, <strong>Run</strong> or <strong>Mutation check</strong>. The Board sends up to 20 files per wave. At most 3 test actions run concurrently.</p>
 
     <div class="table-wrap">
       <table>

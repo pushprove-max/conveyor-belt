@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Stage-timing helpers for commands/snapshot.sh (sourced by it with HERE, ST, KEPT and PYMOD set).
-SNAPTIMES=$KEPT.times
+SNAPTIMES=$ST/snapshot.json.times
 SNAPSTAGES='lockWait gap github facts records python rows archive tests pricing history parts write publish total'
 declare -A SNAPT=()
 

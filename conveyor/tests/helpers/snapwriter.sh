@@ -129,3 +129,56 @@ writerclock() {
   snapwriter
   cat "$KEPT.rest" >&3
 }
+
+# Bug it catches: snapsame() never kept an idle snapshot built in an earlier hour, so with the test-speed survey off
+# (the setup's pack), the snapshot was built again each hour. Now it keeps it while the survey, whose next date moves
+# at the hour, is off. With a weekly survey at 03:00 it still builds again: kept at 03:30 on a Monday (CONVEYOR_NOW, read in UTC), the
+# snapshot names that Monday, and at 04:30 the next Monday; a writer that kept it would name a date already gone.
+snapwritehourcase() {
+  local -x TZ=UTC
+  local mon s
+  mon=$(jq -n '"2026-11-30T03:30:00Z" | fromdate') || fail "Monday 03:30 could not be read"
+  writersetup
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  writerkept 7200
+  [ "$(writerend)" = true ] || fail "the writer built an idle snapshot of an earlier hour with the survey off"
+  loop test-settings survey weekly > /dev/null && loop test-settings survey-hour 3 > /dev/null || fail "the weekly survey at 03:00 could not be set"
+  s=$(CONVEYOR_NOW=$mon loop snapshot --fresh | jq -r '.tests.settings.survey.next')
+  [ "$s" = 2026-11-30 ] || fail "the survey's next date of a snapshot at Monday 03:30: $s"
+  writerkept 7200
+  s=$(CONVEYOR_NOW=$((mon + 3600)) writerend)
+  [ "$s" = false ] || fail "the writer kept an idle snapshot of an earlier hour with the weekly survey on"
+  # The writer must advance the live survey date without publishing the Tests panel.
+  s=$(jq -er 'select(has("tests") == false and has("testActions") == false and .partRevs.tests) | .testSummary.survey.next' "$ST/snapshot.json")
+  [ "$s" = 2026-12-07 ] || fail "the survey's next date of the snapshot the writer built at Monday 04:30: $s"
+}
+
+# Bug it catches: GitHub's limit (GHLIMIT) ended after the kept snapshot's build, and no input changed, so the writer
+# kept the snapshot whose health said picking waits for GitHub's limit until the next GitHub answer changed.
+snapwriteghlimitcase() {
+  local -x TZ
+  TZ=$(hourmid)
+  writersetup
+  jq -cn --arg u "$(utcat $((EPOCHSECONDS + 3600)))" '{until: $u}' > "$ST/ghlimit" || fail "ghlimit could not be written"
+  loop snapshot --fresh | jq -e '.health.reason | strings | contains("GitHub")' > /dev/null || fail "the snapshot's reason does not name GitHub's limit"
+  jq -cn --arg u "$(utcat $((EPOCHSECONDS - 10)))" '{until: $u}' > "$ST/ghlimit" || fail "ghlimit could not be written"
+  writerkept 120
+  [ "$(writerend)" = false ] || fail "the writer kept a snapshot whose GitHub limit ended after its build"
+  jq -e '(.health.reason // "") | contains("GitHub") | not' "$ST/snapshot.json" > /dev/null && return
+  fail "the snapshot built after GitHub's limit ended still names it: $(jq -c .health.reason "$ST/snapshot.json")"
+}
+
+# Bug it catches (#2627): `bench swe runs archive` changes only bench/swe/runs.jsonl, which snapinputs() did not
+# watch, so an idle belt kept a snapshot with the old bench.runsKey and the Board went on counting the archived run.
+# `bench swe runs delete` of the last run removes the file, which is newer than nothing: the deleted run was kept.
+snapwriterunscase() {
+  writersetup
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  mkdir -p "$ST/bench/swe" || fail "the bench folder could not be made"
+  writerkept 120
+  echo '{}' > "$ST/bench/swe/runs.jsonl" || fail "runs.jsonl could not be written"
+  [ "$(writerend)" = false ] || fail "the writer kept the snapshot after runs.jsonl changed"
+  writerkept 120
+  rm "$ST/bench/swe/runs.jsonl" || fail "runs.jsonl could not be removed"
+  [ "$(writerend)" = false ] || fail "the writer kept the snapshot after runs.jsonl was removed"
+}

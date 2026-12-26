@@ -22,7 +22,7 @@ from .snapdefs import gap, seatsof, sofar
 from .snapopen import pending
 from .track import reviews
 
-STEPOF = {"build": "build", "review": "review", "fix": "fix", "test": "tests", "rebase": "landing", "land": "landing"}
+STEPOF = {"build": "build", "lint": "lint", "review": "review", "fix": "fix", "test": "tests", "rebase": "landing", "land": "landing"}
 
 
 def waitson(s, w):
@@ -70,6 +70,9 @@ def stepof(c, ld, w):
         return "waiting"
     if truth(c.get("proof")):
         return "proof"
+    log = g(c, "x", "log")
+    if log and log[-1].get("step") == "start" and log[-1].get("of") == "lint":
+        return "lint"
     return alt(STEPOF.get(alt(g(c, "live", "step"), "")), g(c, "x", "at"))
 
 
@@ -150,17 +153,19 @@ def beltrow(s, c):
     tl = [y for y in log if y.get("step") == "test"]
     gp = gap(c)
     rv = reviews(c)
+    track = s.track(c, s.perr, rv, w)
+    start = g(track, "since") if st == "lint" else g(c, "live", "at")
     return {"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "step": st, "waitsOn": None if w is None else waitson(s, w),
             "gaveWay": None if ld else c.get("gaveWay"), "gaveWayFixing": truth(c.get("gaveWayFixing")) and not ld,
             "review": alt(x.get("review"), jadd(c.get("reviews"), 1)) if st == "review" else None, "of": i["max"],
-            "stepAt": alt(g(c, "live", "at") if isinstance(g(c, "live", "at"), str) else None, c.get("stepAt")), "landed": ld,
+            "stepAt": start if isinstance(start, str) else c.get("stepAt"), "landed": ld,
             "offCap": c.get("offCap") is True and not ld,
             "model": alt(alt(lm, {"build": g(i["m"], "claude"), "fix": g(i["m"], "claude"), "review": g(i["m"], "codex")}.get(st)), None),
             "effort": alt(g(c, "live", "effort"), None) if truth(lm) else None, "tokens": sf["tokens"], "usd": sf["usd"], "usdKnown": sf["usdKnown"],
             "notPriced": sf["notPriced"], "estimate": sf["estimate"], "reading": sf["reading"], "atEnd": sf["atEnd"], "live": liveof(c, w),
             "done": {"tokens": x.get("tokens"), "usd": c.get("usd"), **gp, "reading": any(y.get("step") != "test" for y in each(alt(c.get("runSteps"), c.get("steps")))),
                      "step": begun(c, log)},
-            "parent": s.parent(c), "reviews": rv, "track": s.track(c, s.perr, rv, w), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
+            "parent": s.parent(c), "reviews": rv, "track": track, "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
             "split": x.get("split"), "seats": seatsof(c), "stalls": jadd(x.get("stalls"), 1 if truth(g(c, "live", "stalled")) else 0),
             "beyond": None if ld else x.get("beyond"), "lane": None if ld else x.get("lane"), "cardKind": x.get("cardKind"), "followup": followup(s, c),
             "testSkipped": bool(tl) and tl[-1].get("result") == "skipped",

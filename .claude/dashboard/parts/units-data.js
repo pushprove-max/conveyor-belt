@@ -128,7 +128,7 @@
       return { name, state };
     });
     const step = track?.steps?.[at];
-    const name = step?.ready ? `${names[at]}: getting ready` : names[at];
+    const name = c.step === 'lint' ? 'Lint' : step?.ready ? `${names[at]}: getting ready` : names[at];
     const preparingTest = at === 3 && step?.ready;
     const since = preparingTest ? null : track?.since || c.stepAt;
     const elapsed = seconds(since);

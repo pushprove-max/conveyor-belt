@@ -367,15 +367,22 @@ healsgone() { # <ids json> <why> [<filed>] [<batched>] [<list>]
 }
 # `conveyor.sh heals drop <id>...` (the Board's Self-heals page, "Drop now"): the owner takes entries off the self-heals
 # list before their days run out. Each leaves for the dropped record with dropped {time, why: dropped}, kept there as an
-# expired one is: the same finding listed again takes its line back (healsadd(), lib/followups.sh). When an id is not an
-# open entry of the list (none such, or one a batch card holds), nothing is dropped (exit 2).
+# expired one is: the same finding listed again takes its line back (healsadd(), lib/followups.sh). Skip missing
+# and batch-held entries. Only a selection with no open entry returns 2.
 healsdiscard() { # <id>...
   [ $# -ge 1 ] && healsidsok h "$@" || { echo "usage: conveyor.sh heals drop <id>..." >&2; return 2; }
   ( flock 9 || exit 1
-    miss=$(healsmissing "$@") || { echo "conveyor: the self-heals list could not be read; nothing dropped" >&2; exit 1; }
-    [ -z "$miss" ] || { echo "conveyor: the self-heals list has no open entry $miss; nothing dropped" >&2; exit 2; }
-    healsgone "$(jq -cn '$ARGS.positional' --args "$@")" dropped || { echo "conveyor: the self-heals list could not be written; nothing dropped" >&2; exit 1; }
-    echo "conveyor: dropped $# entr$([ $# = 1 ] && echo y || echo ies) from the self-heals list" ) 9>>"$SELFHEALS.lock"
+    counts=$(jq -rn '($ARGS.positional | unique) as $ids | [inputs | objects | select(.id | IN($ids[]))] as $found
+      | [$found[] | select(.batched == null) | .id] as $open
+      | [($open | length), (($ids - [$found[].id]) | length), (($found | length) - ($open | length)), ($open | tojson)] | @tsv' \
+      --args "$@" < "$SELFHEALS") || { echo "conveyor: the self-heals list could not be read; nothing dropped" >&2; exit 1; }
+    read -r n missing held ids <<<"$counts"
+    note=''
+    (( missing == 0 )) || note="; $missing no longer on the list"
+    (( held == 0 )) || note+="; batch cards hold $held"
+    (( n )) || { echo "conveyor: the self-heals list has no open entry $*$note; nothing dropped" >&2; exit 2; }
+    healsgone "$ids" dropped || { echo "conveyor: the self-heals list could not be written; nothing dropped" >&2; exit 1; }
+    echo "conveyor: dropped $n entr$([ "$n" = 1 ] && echo y || echo ies) from the self-heals list$note" ) 9>>"$SELFHEALS.lock"
 }
 # What stands in for the issue of main-red fix card <card> (redissue(), lib/redfix.sh). $MAINRED no longer names a card
 # given back by `retry` and picked again, nor one that blocked or closed and that pushred() replaces. Its entry, which
