@@ -24,13 +24,12 @@ checks() { # <worktree> [<base> <head> for checks after landing]
   done
   return $rc
 }
-# The project's checks (the pack's test.checkCommand: a lint, shellcheck and the like), run in the worktree after each
-# build, fix and rebase session (checked()) and at the start of a card's Test step (card()). Their result is kept for
+# The project's checks (test.checkCommand) run at the Test step. Keep the result for
 # the tree they ran on, in <worktree>.checks/<key>.out and .rc, the key being HEAD and the tree of the worktree's
 # tracked and untracked files (git add -A in a copy of its index, so the card's own index is not touched).
 # Exit 0 on success, 1 with the command and output on failure,
 # 2 when the engine cannot run or keep the checks. Keep up to 20000 characters per attempt.
-treecheck() { # <worktree> [post: report a stopped command separately]
+treecheck() { # <worktree> [cached: lookup only | post: report a stopped command]
   local cc k h t r out d=$1.checks priority=() lf first='' why='' line failures='' mixed=''
   packget test.checkCommand cc 2>/dev/null || { out=$(packok 2>&1 >/dev/null); echo "the project pack's test.checkCommand could not be read${out:+: $out}"; return 2; }
   [ -n "$cc" ] || return 0
@@ -38,6 +37,7 @@ treecheck() { # <worktree> [post: report a stopped command separately]
   t=$(treeof "$1") || { echo "the worktree's tree could not be read for the checks"; return 2; }
   k=$d/$h-$t
   if [ -s "$k.rc" ] && [ -f "$k.out" ]; then r=$(<"$k.rc")
+  elif [ "${2:-}" = cached ]; then return 0
   else
     p_nice priority
     declare -F loadfactor >/dev/null || . "${BASH_SOURCE[0]%/*}/loadfactor.sh" || return 2
@@ -58,7 +58,7 @@ treecheck() { # <worktree> [post: report a stopped command separately]
     out=$first${out:0:20000}
     if [ "${2:-}" = post ] && [ "$r" -ge 126 ]; then echo "test.checkCommand stopped (exit $r): $out"; return 2; fi
     [ $r = 0 ] || r=1
-    # A review fix can change the tree before Test. Keep each recovery once, on the cache miss.
+    # Keep each recovery once, on the cache miss.
     mkdir -p "$d" && printf '%s\n' "$out" > "$k.out" &&
       { [ "$r" != 0 ] || [ -z "$why" ] || printf '%s\n' "$why" >> "$d/retries"; } &&
       echo $r > "$k.rc" || { echo "the result of the checks could not be kept in $d"; return 2; }
@@ -564,9 +564,8 @@ ownerwait() { # <card> <issue> <worktree> <step>
 # lines: doneLines). A session that changed nothing and asks the owner a question or waits for the owner's decision
 # (ownerwait()) blocks the card with it and holds its issue, before the check; so does each fix session below that does so. A failed check is not a block: one fix session is told the failed items, as a NO-GO's findings
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
-# The reply that check read is saved (dwsave()) with the tree the last passing check read, once the checks below pass: a narrow gate fix (checkedgate(), lib/dwwhy.sh) checks it again. Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
-# (treecheck()), before any review or test: a failure goes to one fix session told their
-# output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh), and a failed item blocks the card. Fails when the card blocked. When it holds, the card's keep-warm ping starts (warmon(), lib/claudelast.sh): it keeps the session warm through the checks after it, to the next session, which ends it (began()).
+# After any docs fix, checkedrest() saves the reply for a narrow gate fix (checkedgate(), lib/dwwhy.sh)
+# and starts the keep-warm ping (warmon(), lib/claudelast.sh).
 checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
   local dwr
   dwchecked "$@" || return 1; dwr=$(lastreply "$3.out" whole) # the reply that check read, saved by checkedrest() for a gate fix's check (checkedgate(), lib/dwwhy.sh)

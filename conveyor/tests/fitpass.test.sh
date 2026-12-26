@@ -20,7 +20,8 @@ fitpass() { # <main change> <landing steps> <expected calls>
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; mutstep() { return 0; }
     parses() { echo parse >> "$STUB/calls"; }; tests() { echo tests >> "$STUB/calls"; }; slowtests() { :; }
     echo "{\"pid\":$me,\"paths\":[\"a.txt\"],\"passed\":true,\"fit\":true}" > "$wt.claim"
-    echo "{}" > "$wt.ready" && tested "$wt" || exit 3
+    treecheck "$wt" && echo "{}" > "$wt.ready" && tested "$wt" || exit 3
+    : > "$STUB/calls"
     '"$2"
   [ "$RC" = 0 ] && [ "$(cat "$STUB/calls" 2>/dev/null)" = "$3" ] ||
     fail "expected calls [$3], got [$(cat "$STUB/calls" 2>&1)] (exit $RC): $(cat "$T/$CASE/run.out")"
@@ -53,18 +54,22 @@ t_fitpasschecks() {
   fitpass 'echo other > b.txt' 'settle c7 7 "$wt" "" land "$issue" && cardtest && [ -z "$go" ]' ''
 }
 
-# A change to the check script invalidates the project check on a clean fit.
+# A cached pass must not override a change to the check script on a clean fit.
 t_fitpassscript() {
   # shellcheck disable=SC2016 # expanded in fx_in
   fitpass 'echo : > check.sh' 'settle c7 7 "$wt" "" land "$issue" && cardtest && [ -z "$go" ]' check
 }
 
-# A rename takes the configured script away. The failed check must reach the fix session.
+# A rename takes the configured script away. Test must check the fix before advancing.
 t_fitpassrename() {
   # shellcheck disable=SC2016 # expanded in fx_in
-  fitpass 'git mv check.sh moved.sh' 'session() { echo fix >> "$STUB/calls"; echo "{}"; }
+  fitpass 'git mv check.sh moved.sh' 'session() {
+      echo fix >> "$STUB/calls"
+      git -C "$1" mv moved.sh check.sh || return 1
+      echo "{}"
+    }
     checkedgate() { :; }; mockupshots() { :; }
-    settle c7 7 "$wt" "" land "$issue" && cardtest && [ "$go" = next ]' $'check\nfix'
+    settle c7 7 "$wt" "" land "$issue" && cardtest && [ "$go" = next ]' $'check\nfix\ncheck'
 }
 
 # A conflict resolved by a session must still parse and run the command and tests.

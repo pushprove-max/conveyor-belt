@@ -1454,7 +1454,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
       <li>Up to 5 linked test files from <code>test.command</code> (when <code>test.changed</code> is set), recently failed files, and the test map (or matching names when the map has no entry). A test file past the limit of 5 also runs if its last recorded pass read a file this card changed.</li>
     </ol>
 
-    <p>When <code>test.fileCommand</code> is set, main is green, and <code>test.checkCommand</code> passes, Conveyor runs the card's changed tests once before its first review. If that run passes and the review returns <code>GO</code> without further edits, the Test step reuses that pass and lands without running tests a second time. When tests fail, Conveyor re-runs the failed cases once before spending a fix session. A card gets up to 3 test-fix rounds before blocking.</p>
+    <p>When <code>test.fileCommand</code> is set and main is green, Conveyor runs the card's changed tests once before its first review. It skips that run if it has a saved failure of <code>test.checkCommand</code> for this commit and tree. If the tests pass and the review returns <code>GO</code> without further edits, the Test step checks <code>test.checkCommand</code> and can reuse the test results. When tests fail, Conveyor re-runs the failed cases once before spending a fix session. A card gets up to 3 test-fix rounds before blocking.</p>
 
     <p>For a bug card that edits product code and tests, Conveyor proves the fix by running the new or changed tests against main's code without the fix. A test must fail there (and match the <code>Bug error:</code> line if the issue has one), or the card returns to Build.</p>
 

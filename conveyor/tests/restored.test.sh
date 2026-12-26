@@ -307,19 +307,29 @@ t_shotsfixround() {
     || fail "began fix (exit $RC) kept the run count of the build or removed .shots.d: $(cat "$FXWT.shots.d/count" "$T/$CASE/run.out" 2>&1)"
 }
 
-# Bug it catches (the follow-up of a mockup card): the check fix after a build (checked() -> checkedrest(),
-# lib/dwwhy.sh) sent CHECKFIX with no shots line (mockupshots(), lib/mockup.sh), though the card has a mockup, so its
-# fix session was never told to compare its page with the mockup. The project's checks fail once, then pass.
+# The gates around cardtest's project check.
+checkfix_in() {
+  fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" sprompt="Build it." br="" parsecheck="" tmain="" away="" go=end
+    mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; locked() { :; }
+    began() { :; }; hiddenbegin() { :; }; redbrief() { :; }; checkedgate() { :; }
+    '"$1"
+}
+
+# A build or review fix used to spend a full check before Test. The landing repair must still see the mockup.
 t_checkfixshots() {
-  setup '[]'
-  FXWT=$T/$CASE/cards/c7; git -C "$R" worktree add -q --detach "$FXWT" && echo '<p>mock</p>' > "$FXWT.mockup.html" || fail "the card's worktree and mockup"
+  ckpt after_build
+  echo '<p>mock</p>' > "$FXWT.mockup.html" || fail "the card's mockup"
+  tune --arg c 'echo run >> "$STUB/runs"; [ -f repaired ] || { echo "lint: a.sh:1 bad"; exit 1; }' '.test.checkCommand = $c' || fail "set check"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'dwchecked() { :; }; lastreply() { :; }; dwsave() { :; }; docschecked() { :; }; began() { :; }; warmon() { :; }; dwagain() { :; }; ownerwait() { :; }
-    treecheck() { [ ! -e "$STUB/fixprompt" ] || return 0; echo "lint: a.sh:1 bad"; return 1; }
-    session() { printf "%s\n" "$2" > "$STUB/fixprompt"; echo "{}"; }
-    checked c7 7 "$FXWT" "{}" "Build it." build "{}" && [[ $(<"$STUB/fixprompt") == *"$MOCKUPSHOTS"* ]] && echo "the shots line"'
-  [ "$RC" = 0 ] && grep -qx 'the shots line' "$T/$CASE/run.out" && grep -qF 'lint: a.sh:1 bad' "$STUB/fixprompt" \
-    || fail "the check fix's prompt (exit $RC) has no shots line for a card with a mockup: $(cat "$STUB/fixprompt" "$T/$CASE/run.out" 2>&1)"
+  checkfix_in 'dwchecked() { :; }; lastreply() { :; }; docschecked() { :; }; warmon() { :; }
+    session() { [[ $3 == fix && $2 == *"$MOCKUPSHOTS"* && $2 == *"$CHECKFIX"* ]] || return 1
+      printf "%s\\n" "$2" > "$STUB/fixprompt"; touch "$wt/repaired"; echo "{}"; }
+    for step in build fix; do
+      checked "$c" "$n" "$wt" "$issue" "$sprompt" "$step" "{}" && [ ! -e "$STUB/runs" ] || exit 1
+    done
+    cardtest; [ "$go" = next ]'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/runs")" -eq 2 ] && grep -qF 'lint: a.sh:1 bad' "$STUB/fixprompt" \
+    || fail "expected checks only at Test and after the mockup fix: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches (review of #2932): checked() saved the reply the Done-when check read (dwsave()) with the tree from
@@ -347,10 +357,7 @@ t_checkfixtestfile() {
   ckpt after_build
   echo 'PASS: an earlier run' > "$FXWT.test" && mkdir -p "$FXWT.testlog" && echo ok > "$FXWT.testlog/a.log" || fail "the earlier run's output"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" sprompt="Build it." br="" parsecheck="" tmain="" away=""
-    mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; locked() { :; }
-    began() { :; }; hiddenbegin() { :; }; redbrief() { :; }; checkedgate() { :; }
-    treecheck() { echo "lint: a.sh:1 bad"; return 1; }
+  checkfix_in 'treecheck() { [ ! -e "$STUB/seen" ] || return 0; echo "lint: a.sh:1 bad"; return 1; }
     session() { { cat "$wt.test"; [ ! -e "$wt.testlog" ] || echo "the old testlog"; } > "$STUB/seen"; echo "{}"; }
     cardtest; echo "go=$go"'
   [ "$RC" = 0 ] && grep -qx 'go=next' "$T/$CASE/run.out" && grep -qF 'lint: a.sh:1 bad' "$STUB/seen" \
@@ -358,7 +365,7 @@ t_checkfixtestfile() {
     || fail "the check fix session (exit $RC) saw no checks' failure in <worktree>.test, or the earlier run's: $(cat "$STUB/seen" "$T/$CASE/run.out" 2>&1)"
 }
 
-# Run the session's check first. The Test step must use its cached verdict and reason.
+# Prime the cache. The Test step must use its cached verdict and reason.
 checktimeout() {
   ckpt after_build
   tune --arg c 'echo "$CONVEYOR_LOAD_FACTOR" >> "$STUB/runs"

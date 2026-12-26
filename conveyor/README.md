@@ -1527,7 +1527,7 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 A card's changed tests also run one time before its first review session, with no lint gate and no push check. This run gets only the test files that the card's change adds or changes, with their changed cases. The test
 files that the test map, the links, the last passes and the changed-tests command add run at the Test step. A card
 whose change adds or changes no test file has no such run: its review starts with no test line. The run does not start while main is red, or when the pack sets no `test.fileCommand`. It also does not start
-when the project's checks (`test.checkCommand`) fail. The Test step then gives those checks their own fix. It does not start for
+when Conveyor has a saved failure of `test.checkCommand` for this commit and tree. The Test step gives those checks their own fix. It does not start for
 a card that starts from a kept review, for the one review of a blocked card's kept work that a card brings onto main
 after the review loop of that work ended, or for a review that is reused. A card that keeps only the findings of an
 earlier review has the run. A pass writes a `pass` line with

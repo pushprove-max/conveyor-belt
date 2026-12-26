@@ -592,11 +592,11 @@ DOCSFIX='# Docs lines that name a changed name
 This change removes, renames or adds a name, and these docs lines name the old name, or no page names the new one.
 For each line, change the page so it is true again, or end your reply with one line `Docs kept: <page>:<line> <why>`
 (`Docs kept: <name> <why>` for a name no page names) when the page is right as it is.'
-# The project's checks (donewhen.sh treecheck(), checked() and the Test step): what the one fix session after they fail is told,
+# The project's checks (donewhen.sh treecheck(), the Test step): what the one fix session after they fail is told,
 # after the brief; their output follows it.
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/card.sh
 CHECKFIX='# The project'"'"'s checks failed: fix what they name and nothing else
-These checks run after each session and before any review or test. Their output names each file and line. Fix each
+These checks run at the Test step before any test file. Their output names each file and line. Fix each
 one in the code: do not turn a check off. The checks run again on your change.'
 # The heading of the `Assumed:` lines of the card's sessions' replies (<worktree>.assumed: assumedkeep(),
 # lib/donewhen.sh, with those of the blocked card whose kept patch it carries, resumeplan(), lib/card.sh), as

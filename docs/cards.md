@@ -1840,8 +1840,9 @@ flaky entry. The card's Test step also runs the cases of that file that the flak
 running when the Test step's time limit stopped it is not flaky: it runs once more, and a pass then adds no flaky
 entry. A case that failed in it before the stop and then passed on the re-run still goes on the record.
 
-A card's changed tests also run one time before its first review, when the pack has a `test.fileCommand`, main is
-not red and the project's checks (`test.checkCommand`) pass. This run gets only the test files that the card's change
+A card's changed tests also run once before its first review when the pack has a `test.fileCommand` and main is
+not red. A saved failure of `test.checkCommand` on this tree stops that run. Conveyor waits until the Test step
+to run the checks. The run before review gets only the test files that the card's change
 adds or changes. A card whose change adds or changes no test file has no such run, and its review starts at once.
 If the run finishes and each failed case has the verdict `main` or `slow`, the card does not wait for main before
 its review. The reviewer gets each case name and verdict. A `main` case also fails on main. A `slow` case ran out

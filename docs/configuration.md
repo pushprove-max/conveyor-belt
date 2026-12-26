@@ -1534,8 +1534,8 @@ table.
 ## The project's checks
 
 Set `test.checkCommand` in `.conveyor/project.json` to a command that runs your project's checks, for example a lint
-or shellcheck. Conveyor runs it in the card's worktree after each build, fix and rebase session, and at the start of
-the card's Test step. A release also runs it on your checkout when `release.versionCommand` changed a file, before
+or shellcheck. Conveyor runs it in the card's worktree at the start of the Test step.
+A release also runs it on your checkout when `release.versionCommand` changed a file, before
 the release commit ([Releases](releases.md), step 6). Exit 0 means that the checks pass.
 
 Conveyor gives the checks `CONVEYOR_LOAD_FACTOR` and runs them once more at normal priority if the command exits
@@ -1546,14 +1546,14 @@ Board shows why the checks ran again.
 `NODE_OPTIONS`, Conveyor redirects TypeScript build information and Vite's default caches under `node_modules`
 to that folder. Conveyor removes the folder when the command ends.
 
-When the checks fail after a session, the card goes to a fix session before any review or test. The fix session
-gets the output of the checks. When the checks fail again after that fix session, the card is blocked.
+When the checks fail at the start of a Test step, no test file runs. The test line names the command.
+The card goes to one fix session with the output. Conveyor checks the fix and blocks the card if the checks
+fail again. This does not use one of the card's 3 test-fix rounds.
 
-When the checks fail at the start of a Test step, no test file runs. The test line shows one failure that names the
-command. The card goes to a fix session with the output. This does not use one of the card's 3 test-fix rounds.
-
-Conveyor keeps the result of the checks for each tree. On a tree that the checks ran on, the Test step does not run
-them again. Your test command can read that result in its test log folder: the exit is in
+Conveyor keeps the result for each commit and tree. When a card fits onto a newer main and keeps its test
+pass for the same change, the Test step can reuse the checks. It runs them again if main changed a file
+under `.conveyor/` or a file the command names.
+Your test command can read the original result in its test log folder. The exit is in
 `checks/<commit>-<tree>.rc` and the output is in `checks/<commit>-<tree>.out`.
 
 Without `test.checkCommand`, Conveyor runs no such checks.

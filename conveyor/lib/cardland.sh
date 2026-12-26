@@ -238,10 +238,8 @@ cardtest() {
   # cards that wait on its files is fixed now (orderfix(), lib/claim.sh): each lands after the card its claim names.
   hiddenbegin "$c" "$n" "$issue" # whether a split part is the last part as its step starts (lib/hidden.sh)
   locked orderfix "$c" || echo "conveyor: card $c: the engine could not fix the order of the cards that wait on its files: they wait by the claim rules alone"
-  # The project's checks first (donewhen.sh treecheck(): kept for the tree the last session's check ran on, so not run again
-  # there). When they fail, the step ends before any test file runs, its line holding one failure that names
-  # the check and its output. That is not its tests failing: no test-fix round (tfix) is used and the card
-  # is not blocked for it; one fix session is told the output (after the card prompt and its shots line, mockupshots(), lib/mockup.sh, as cardfix() puts it), and dwwhy.sh checkedgate() runs the checks again on its change.
+  # A failed project check gets one fix before any test file runs, without using a test-fix round.
+  # Check the repaired tree here so the next review cannot start with a known failure.
   # The line is marked checks: no test ran, so the card's first run of its tests is still its first (testlist.sh testedbefore()).
   # <worktree>.test, which the session's rules name as the last Test step's result (TESTSTEP, lib/buildprompt.sh), holds
   # this failure, not an earlier run's output and logs (norun(), lib/testrun.sh).
@@ -258,6 +256,9 @@ cardtest() {
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
     redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$t" fix builder "$t" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c '. + {reason: "the project'"'"'s checks failed (test.checkCommand)"}' <<<"$t")" || return
+    out=$(treecheck "$wt"); sx=$?
+    [ "$sx" != 2 ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
+    [ "$sx" = 0 ] || { block "$c" "$n" "$wt" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return; }
     go=next; return
   fi
   # The rule Skip the Test step on (testskip(), lib/testrun.sh): no test of the card runs, and
@@ -421,7 +422,8 @@ passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun
 # of a failed Test step (cardfailed()): the same verdicts, fix session and limit of fix rounds (tfix), and this runs again
 # after the fix. It runs once a card (pretested): never for a card that starts from a kept review (cardreview()'s land,
 # or a port's one review: fin), nor while main is red (redmain()), with no test.fileCommand in the pack or when the
-# project's checks fail (treecheck(): the Test step gives them their own fix): such a card goes to its review with no test line. A card that carries an earlier card's review only for its findings
+# project's checks have a saved failure for this commit and tree. A cache miss lets the tests run.
+# A card that carries an earlier card's review only for its findings
 # (resumeplan()) runs it: a block in it is never taken up at the tests with that review (issues.sh testkept()). A run
 # again after main moved (cardfailed(): again) runs the checks before a review (prereview()) on the fitted tree first; onto a main that is red now it runs no test: the card goes to its review, as
 # does a card whose main went red while it waited for its test slot (pretestok(), asked once tests() holds the slot).
@@ -439,10 +441,10 @@ pretest() {
     # A fit onto main that moved (cardfailed(): settle()) may merge files that no longer parse: they are checked
     # before the tests run there, as cardtest() checks them; the fix session after a fail is a fix round with no review.
     mergeparse; sx=$?; [ -z "${parsecheck:-}" ] || { [ "$go" != next ] || { pretested=''; pass=$((pass - 1)); }; return $sx; }
-    # The project's checks (donewhen.sh treecheck()) that fail, or cannot run, are not the tests failing: the Test step
-    # stops on them before any test runs and gives them to their own fix (cardtest()). A test.fileCommand may run them
-    # too, so no test runs here: on to the review, with no test line.
-    treecheck "$wt" > /dev/null || { tmain=''; go=''; return 0; }
+    # Leave a known failure to the Test step and its check fix. A miss costs no command.
+    out=$(treecheck "$wt" cached); sx=$?
+    [ "$sx" != 2 ] || { block "$c" "$n" "$wt" "the engine could not read the project's checks: $out"; return; }
+    [ "$sx" = 0 ] || { tmain=''; go=''; return 0; }
     began "$c" "$n" test '{"before":"review"}' # its start line marked too: the Board draws the run before the reviews, not as the Test step (track.jq)
     sec=$SECONDS; stepwait start; own=1; ran=1; repaired=''; TEST_REFUSED=''; rm -f "$wt.stop"; red=''
     tests "$wt" '' pretest; rc=$?; sec=$((SECONDS - sec)); stepwait end

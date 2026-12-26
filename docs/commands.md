@@ -579,8 +579,8 @@ Tests:
   pack's `lint` field changed). Other
   findings on lines the change did not touch are only counted. It exits 2 when a command ends in an execution error and
   no finding made it exit 1.
-- `precheck [<issue> <reply file>]` runs, in the worktree it is called in, what the engine checks after a build or fix
-  session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
+- `precheck [<issue> <reply file>]` runs the pack's `test.checkCommand` in the current worktree. It checks
+  the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
   `## Done when` section. When that reply ends with a `DONE-OUTSIDE` line, it lists each path the line names that is not
   under `conveyor/state/` (a file name with no folder too) and is not an issue comment's link. When the line has an
