@@ -9,7 +9,8 @@ import { JSDOM } from 'jsdom';
 const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
 const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
 const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
-const CT_TERM_SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
+const CT_TERM_SRC = ['ct-term-links.js', 'ct-term.js'].map((file) =>
+  readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8')).join('\n');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const TERMINAL_TOUCHBAR_SRC = readFileSync(new URL('../../dashboard/terminal-touchbar.js', import.meta.url), 'utf8');
 const TERMINAL_UPLOAD_SRC = readFileSync(new URL('../../dashboard/terminal-upload.js', import.meta.url), 'utf8');

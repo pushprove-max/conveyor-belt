@@ -9,7 +9,8 @@ import { JSDOM } from 'jsdom';
 const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
 const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
 const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
-const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
+const SRC = ['ct-term-links.js', 'ct-term.js'].map((file) =>
+  readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8')).join('\n');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
 const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
@@ -360,6 +361,23 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   };
 }
 
+function setMouseMetrics(term) {
+  const screen = term.element.querySelector('.xterm-screen');
+  const dims = term._core._renderService.dimensions;
+  for (const unit of [dims.css, dims.device]) {
+    Object.assign(unit.cell, { width: 8, height: 16 });
+    Object.assign(unit.canvas, { width: term.cols * 8, height: term.rows * 16 });
+  }
+  Object.defineProperty(term._core._charSizeService, 'hasValidSize', { get: () => true });
+  screen.getBoundingClientRect = () => ({ left: 0, top: 0, ...dims.css.canvas });
+  const { MouseEvent } = screen.ownerDocument.defaultView;
+  const mouse = (type, x, y = 5, shiftKey = false, target = screen) => target.dispatchEvent(new MouseEvent(type, {
+    bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, detail: 1,
+    buttons: type === 'mouseup' ? 0 : 1, shiftKey,
+  }));
+  return { screen, mouse };
+}
+
 function makeRealXtermEnv({ hostClass = '', scripts = [] } = {}) {
   const hostAttr = hostClass ? ` class="${hostClass}"` : '';
   const dom = new JSDOM(`<!doctype html><html><body><div id="host"${hostAttr}></div></body></html>`, {
@@ -457,15 +475,7 @@ test('single-click http(s) links enforce noopener,noreferrer, block unsafe schem
     }
     assert.deepEqual(env.openCalls, []);
 
-    // Drag beyond threshold suppresses link activation until the next clean mousedown.
-    term.element.dispatchEvent(new env.window.MouseEvent('mousedown', { button: 0, clientX: 10, clientY: 10 }));
-    term.element.dispatchEvent(new env.window.MouseEvent('mousemove', { clientX: 30, clientY: 10 }));
-    oscActivate({}, 'https://example.com/after-drag');
-    webActivate({}, 'https://example.com/after-drag');
-    assert.deepEqual(env.openCalls, []);
-
-    // Active selection also suppresses link activation even without drag distance.
-    term.element.dispatchEvent(new env.window.MouseEvent('mousedown', { button: 0, clientX: 10, clientY: 10 }));
+    // Active selection suppresses link activation.
     term.selectionActive = true;
     oscActivate({}, 'https://example.com/selected');
     assert.deepEqual(env.openCalls, []);
@@ -479,11 +489,79 @@ test('single-click http(s) links enforce noopener,noreferrer, block unsafe schem
 
     // Right click suppresses link activation.
     env.openCalls.length = 0;
-    term.element.dispatchEvent(new env.window.MouseEvent('mousedown', { button: 2, clientX: 10, clientY: 10 }));
-    webActivate({}, 'https://example.com/right-click');
+    webActivate({ button: 2 }, 'https://example.com/right-click');
     assert.deepEqual(env.openCalls, []);
     adapter.dispose();
   } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4052): small moves leaked a press to tmux and stale hover lost clicks after scrolling.
+test('terminal link clicks survive motion and output, while tmux receives drags and plain clicks', async () => {
+  const env = makeRealXtermEnv();
+  const { window, doc, host, rafs } = env;
+  let term;
+  class SpyTerminal extends window.Terminal {
+    constructor(opts) { super(opts); term = this; }
+  }
+  const adapter = window.CT_TERM.createTermAdapter({ win: window, doc, Terminal: SpyTerminal });
+  try {
+    const opened = [];
+    const inputs = [];
+    window.open = url => opened.push(url);
+    adapter.onUserInput(data => inputs.push(data));
+    await adapter.mount(host, { cols: 80, rows: 24 });
+    const { screen, mouse } = setMouseMetrics(term);
+    const write = data => new Promise(resolve => adapter.write(data, resolve));
+    const url = 'https://example.com/a';
+    await write(`${ESC}[?1002h${ESC}[?1006h${url}`);
+    for (const distance of [0, 5, 12]) {
+      mouse('mousedown', 6);
+      await write(`${ESC}[4;1Hprogress ${distance}`);
+      if (distance) mouse('mousemove', 6 + distance);
+      mouse('mouseup', 6 + distance);
+      assert.deepEqual(opened.splice(0), [url]);
+      assert.deepEqual(inputs, []);
+    }
+
+    const row = screen.appendChild(doc.createElement('span'));
+    mouse('mousedown', 6, 5, false, row);
+    await write(' more');
+    row.remove();
+    mouse('mousemove', 204);
+    mouse('mouseup', 6);
+    assert.deepEqual(inputs.splice(0), [`${ESC}[<0;1;1M`, `${ESC}[<32;26;1M`, `${ESC}[<0;1;1m`]);
+    mouse('mousedown', 204);
+    mouse('mouseup', 204);
+    assert.deepEqual(inputs.splice(0), [`${ESC}[<0;26;1M`, `${ESC}[<0;26;1m`]);
+    assert.deepEqual(opened, []);
+
+    // A wheel report makes tmux repaint the pane under a stationary pointer.
+    mouse('mousemove', 204);
+    screen.dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, deltaY: -120, clientX: 204, clientY: 5 }));
+    assert.ok(inputs.splice(0).some(data => data.startsWith(`${ESC}[<64;`)));
+    const next = 'https://example.com/b';
+    const repaint = `${ESC}[1;26H${ESC}]8;;${next}\x07${'x'.repeat(62)}${ESC}]8;;\x07`;
+    await write(repaint);
+    for (const [id, cb] of [...rafs]) {
+      rafs.delete(id);
+      cb(16);
+    }
+    assert.ok(screen.classList.contains('xterm-cursor-pointer'));
+    mouse('mousedown', 204);
+    // A new OSC 8 ID on redraw must not turn this click into a tmux drag.
+    await write(repaint);
+    mouse('mouseup', 204);
+    mouse('mousedown', 636);
+    mouse('mousemove', 6, 20);
+    mouse('mouseup', 6, 20);
+    mouse('mousedown', 204, 5, true);
+    mouse('mouseup', 204, 5, true);
+    assert.deepEqual(opened, [next, next]);
+    assert.deepEqual(inputs, []);
+  } finally {
+    adapter.dispose();
     env.cleanup();
   }
 });
@@ -627,13 +705,14 @@ test('WebLinksAddon receives file:// urlRegex and real addon routes or rejects p
     for (let i = 5; i < 8; i += 1) matched[i].activate({}, matched[i].text);
     assert.deepEqual(openCalls, []);
 
-    // Drag-select and active selection still suppress plain-text file:// link activation.
-    mountedTerm.element.dispatchEvent(new window.MouseEvent('mousedown', { button: 0, clientX: 10, clientY: 10 }));
-    mountedTerm.element.dispatchEvent(new window.MouseEvent('mousemove', { clientX: 30, clientY: 10 }));
-    matched[0].activate({}, matched[0].text);
+    // Drag off a file link in a plain shell to select from the original press.
+    const { mouse } = setMouseMetrics(mountedTerm);
+    mouse('mousedown', 2);
+    mouse('mousemove', 340);
+    mouse('mouseup', 340);
+    assert.equal(mountedTerm.getSelection().trim(), lines[0]);
     assert.deepEqual(openCalls, []);
 
-    mountedTerm.element.dispatchEvent(new window.MouseEvent('mousedown', { button: 0, clientX: 10, clientY: 10 }));
     mountedTerm.select(0, 0, 5);
     assert.equal(mountedTerm.hasSelection(), true);
     matched[0].activate({}, matched[0].text);
@@ -1605,17 +1684,7 @@ test('CT_TERM locks textarea in none mode, suppresses focusQuiet while keeping p
     await new Promise((resolve) => {
       adapter.write(`${ESC}[?1000h${ESC}[?1006h`, resolve);
     });
-    const dims = realTerm._core._renderService.dimensions;
-    dims.css.cell.width = 8;
-    dims.css.cell.height = 16;
-    dims.css.canvas.width = 640;
-    dims.css.canvas.height = 384;
-    dims.device.cell.width = 8;
-    dims.device.cell.height = 16;
-    dims.device.canvas.width = 640;
-    dims.device.canvas.height = 384;
-    Object.defineProperty(realTerm._core._charSizeService, 'hasValidSize', { get: () => true });
-    screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 384 });
+    setMouseMetrics(realTerm);
     screen.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: 8, clientY: 16 }));
     screen.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX: 8, clientY: 16 }));
     assert.notEqual(window.document.activeElement, ta);

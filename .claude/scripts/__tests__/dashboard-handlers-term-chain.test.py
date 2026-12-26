@@ -168,6 +168,7 @@ class TerminalChainTests(unittest.TestCase):
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-search.js'), os.path.join(dh.OUT, 'parts', 'ct-term-search.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-status.js'), os.path.join(dh.OUT, 'parts', 'ct-term-status.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-notify-rules.js'), os.path.join(dh.OUT, 'parts', 'ct-notify-rules.js'))
+        shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-links.js'), os.path.join(dh.OUT, 'parts', 'ct-term-links.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term.js'), os.path.join(dh.OUT, 'parts', 'ct-term.js'))
         dh.write(os.path.join(dh.OUT, 'data.js'), 'window.DASHBOARD_DATA = {"projects": []};\n')
 

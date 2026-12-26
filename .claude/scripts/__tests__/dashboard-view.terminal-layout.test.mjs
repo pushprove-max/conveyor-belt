@@ -53,6 +53,7 @@ test('WebGL skips a coarse primary pointer but still loads with a mouse on a tou
       } };
       w.eval(read('parts/ct-term-osc52.js'));
       w.eval(read('parts/ct-term-search.js'));
+      w.eval(read('parts/ct-term-links.js'));
       w.eval(read('parts/ct-term.js'));
     },
   });
