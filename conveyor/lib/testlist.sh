@@ -412,6 +412,59 @@ rerunlist() { # <worktree> <the staged change's id> <testfails() of the run> <HE
     { { jq -r '.files[] | .file as $f | .cases[] | "\($f)\t\([.name] | @tsv)"' <<<"$3"; sed -n 's/^fail\t//p' <<<"$old"; } | awk '!s[$0]++'; jq -r '.files[] | select((.cases // []) == []) | .file' <<<"$3"; } | awk -F'\t' 'NF > 1 { f[$1] = 1; print; next } !($1 in f) && !s[$1]++' | sed 's/^/fail\t/'
   } > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun"
 }
+# After settle fits the card onto a new base, compare its staged diff instead of the whole tree.
+# A moving main can leave the card's HEAD behind, so compare the branch tip too.
+prekeep() { # <worktree>
+  local base=${PREPASS[0]} tip paths='' touched='' triggers helpers tm files='' force='' file name reads nc
+  nc=$(tc_nocache) || return 1
+  if [ -n "$mw" ] || [ "$r" != 0 ] || [ "$p" != "${PREPASS[5]}" ] ||
+    { [ "$b" = "$base" ] && [ "$t" != "${PREPASS[1]}" ]; }; then
+    touched=${PREPASS[2]}
+  else
+    tip=$(git -C "$1" rev-parse --verify "refs/heads/$BRANCH") || return 1
+    if [ "$tip" != "$base" ] || [ "$b" != "$base" ]; then
+      paths=$(treediff "$1" "$base" "$tip") || return 1
+      if [ "$b" != "$base" ] && [ "$b" != "$tip" ]; then
+        paths+=$'\n'$(treediff "$1" "$base" "$b") || return 1
+      fi
+      packget test.triggers triggers test.spineHelpers helpers || return 1
+      tm=$(mapread "$1") || { echo "$tm" >&2; return 1; }
+      touched=$(jq -Rn -r --argjson tr "${triggers:-[]}" --argjson h "${helpers:-[]}" --slurpfile m <(printf '%s' "$tm") \
+        --rawfile all <(printf '%s' "${PREPASS[2]}") --rawfile reads <(printf '%s' "${PREPASS[3]}") "$SHAREDJQ"'
+        [inputs | select(. != "")] as $p | $m[0] as $m
+        | if any($p[]; shared or IN($tr[], $h[], $m.shared[]?, ".conveyor/project.json", ".conveyor/test-links.json"))
+          then $all else $p[], ($p[] | $m.sources[.][]?),
+          ($reads | split("\n")[] | split("\t") | select(any(.[2:][]; IN($p[]))) | .[1]) end' <<<"$paths") || return 1
+      touched+=$'\n'$(printf '%s\n' "$paths" | sed 'p;s/^/main:/' | linksto "$1" all | cut -d'#' -f1) || return 1
+      if [ -n "${PREPASS[4]}" ] && [ -s "$1.deps/.stored" ]; then
+        while IFS=$'\t' read -r file name; do
+          [[ $name == "$(tc_key "$file")"-* && $name != */* ]] || { echo "invalid manifest name for $file" >&2; return 1; }
+          if ! reads=$(tc_lines "$ST/testcache/v1/$name") || ! tc_clean "$paths" <<<"$reads"; then
+            touched+=$'\n'$file
+          fi
+        done < "$1.deps/.stored"
+      fi
+    fi
+  fi
+  while IFS= read -r file; do
+    if grep -qxF -- "$file" <<<"${PREPASS[2]}"; then
+      if grep -qxF -- "$file" <<<"$touched"$'\n'"$nc"; then
+        force+=$file$'\n'
+      elif grep -qxF -- "pass"$'\t'"$file" "$1.rerun"; then
+        continue
+      fi
+    fi
+    files+=${files:+$'\n'}$file
+  done <<<"$TEST_FILES"
+  TEST_FILES=$files
+  [ -n "$force" ] || return 0
+  # A whole-file retry takes precedence over case filters and cache hits.
+  [ -e "$1.rerun" ] || : > "$1.rerun" || return 1
+  awk -F'\t' 'FILENAME == ARGV[1] { f[$0] = 1; next }
+    !($1 ~ /^(pass|ok|fail|off)$/ && ($2 in f))
+    END { for (i in f) print "fail\t" i }' <(printf '%s' "$force") "$1.rerun" > "$1.rerun.new" &&
+    mv -f "$1.rerun.new" "$1.rerun" && keptprune "$1"
+}
 # What a card's run that passed passed (tests()), kept on its <worktree>.ready (tested(), lib/claim.sh): <worktree>.passed,
 # {units, cases}. units: each test file the run passed, as `<file>`, or, of a file whose log lines `ok <case>` name
 # its cases, as `<file><TAB><case>` for each case; with what the run's list (<worktree>.rerun) kept as passed, and a

@@ -10,6 +10,83 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectcreate.sh"
 
+pa_settings_job() {
+  local ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  jq --arg sha "$(git -C "$S" rev-parse HEAD)" --arg mode "$1" '
+    .reviewed = {commit: $sha, commands: true}
+    | if $mode == "off" then del(.preset) else . end
+  ' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" || fail "could not prepare answers"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans") || fail "project add failed"
+  # Only the worker records the step and reason the wizard receives.
+  pa_wait_terminal "$id"
+}
+
+# A remote rejection used to look like success. Retry must push the saved commit without repeating setup.
+t_projectaddpushretry() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id sha bare=$T/$CASE/origin.git
+  pa_fresh_sample "$CASE"
+  printf '%s\n' '#!/bin/sh' 'echo "settings rejected https://user:private@example.com/repo" >&2' 'exit 1' > "$bare/hooks/pre-receive"
+  chmod +x "$bare/hooks/pre-receive" || fail "could not install rejecting hook"
+  pa_settings_job on
+  jq -e '.state == "failed" and any(.steps[]; .name == "commit" and .state == "failed" and (.reason | contains("settings rejected")))' \
+    <<<"$PA_ST" >/dev/null || fail "missing push rejection: $PA_ST"
+  [[ $PA_ST != *private@* ]] && ! grep -q 'private@' "$PA_JOBS/$id.log" || fail "push reason exposed credentials"
+  sha=$(git -C "$S" rev-parse HEAD)
+  git -C "$S" cat-file -e "$sha:.conveyor/project.json" || fail "missing local settings commit"
+  rm "$bare/hooks/pre-receive"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "retry failed to start"
+  # Check the resumed worker's remote effect and step history together.
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "push retry failed: $PA_ST"
+  [ "$(git -C "$bare" rev-parse trunk)" = "$sha" ] && [ "$(git -C "$S" rev-parse HEAD)" = "$sha" ] \
+    && [ "$(grep -cx '=== setup ===' "$PA_JOBS/$id.log")" = 1 ] || fail "retry changed the commit or repeated setup"
+}
+
+# A successful push to a separate push URL says nothing about the branch Conveyor reads.
+t_projectaddpushverify() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id other=$T/$CASE/other.git
+  pa_fresh_sample "$CASE"
+  git init -q --bare -b trunk "$other" && git -C "$S" config remote.origin.pushurl "$other" || fail "could not set push URL"
+  pa_settings_job on
+  [ "$(git -C "$other" rev-parse trunk)" = "$(git -C "$S" rev-parse HEAD)" ] || fail "push did not reach the push URL"
+  jq -e '.state == "failed" and any(.steps[]; .name == "commit" and .state == "failed" and (.reason | contains("does not point to")))' \
+    <<<"$PA_ST" >/dev/null || fail "job accepted a stale remote branch: $PA_ST"
+}
+
+# A feature checkout was changed by setup before the commit step refused it.
+t_projectaddwrongbranch() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id
+  pa_fresh_sample "$CASE"
+  git -C "$S" switch -q feature || fail "could not switch branch"
+  pa_settings_job on
+  jq -e '.state == "failed" and any(.steps[]; .name == "check" and .state == "failed" and (.reason | contains("feature") and contains("trunk")))' \
+    <<<"$PA_ST" >/dev/null || fail "check missed feature branch: $PA_ST"
+  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "check changed the folder"
+}
+
+# A detached HEAD can match the default branch's commit without being on that branch.
+t_projectadddetached() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id
+  pa_fresh_sample "$CASE"
+  git -C "$S" switch -q --detach || fail "could not detach HEAD"
+  pa_settings_job on
+  jq -e 'any(.steps[]; .name == "check" and .state == "failed" and (.reason | contains("detached HEAD")))' \
+    <<<"$PA_ST" >/dev/null || fail "check accepted detached HEAD: $PA_ST"
+}
+
+# With push off, the wizard must explain why the settings commit is only local.
+t_projectaddpushoff() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id before
+  pa_fresh_sample "$CASE"
+  before=$(git -C "$T/$CASE/origin.git" rev-parse trunk)
+  pa_settings_job off
+  jq -e '.state == "done" and any(.steps[]; .name == "commit" and (.lastLine | contains("not pushed") and contains("next push")))' \
+    <<<"$PA_ST" >/dev/null || fail "missing deferred push message: $PA_ST"
+  [ "$(git -C "$S" rev-parse HEAD)" != "$before" ] && [ "$(git -C "$T/$CASE/origin.git" rev-parse trunk)" = "$before" ] \
+    || fail "push-off job did not keep the settings commit local"
+}
+
 # Bug caught: folder project add failed to write pack, host record, run doctor, hold open issues, or apply preset.
 t_projectaddfolder() {
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans id rc

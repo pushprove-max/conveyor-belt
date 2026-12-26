@@ -2233,9 +2233,9 @@ rule not set, and **Finish** shows only when each step is done. The step you are
 narrow window, the checklist is above the step. The first step is **Step 0: Starting preset or project**. Each other
 step is a group of the Rules tab, with the same name, the rules of that group and the same part headings:
 
-1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on, Follow-up depth, Your new issues start
-   in, Collaborators' issues start in, Outside issues, Flaky-test issues start held, and Split large issues and its
-   limits.
+1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on, Check for overlapping work,
+   Follow-up depth, Your new issues start in, Collaborators' issues start in, Outside issues, Flaky-test issues start
+   held, and Split large issues and its limits.
 2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Build prompt, Reviewer,
    Judge, Findings the Judge always accepts, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
@@ -2471,10 +2471,11 @@ for the capability comparison table.
   comment**, **Close issue**, or **Reopen issue**. Local issue reads and edits require admin access.
 
 1. **Queue & intake**
-   - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Follow-up depth** (1 to 5, 3 at
+   - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels),
+     **Wait for the issues it depends on**, **Check for overlapping work** and **Follow-up depth** (1 to 5, 3 at
      first: the card of a follow-up at this depth files no new follow-up; `conveyor.sh control rules
      followupdepth=<1-5>`; a project whose Conveyor does not have the rule shows 3 and the note "needs a newer
-     Conveyor", and its buttons do not work), **Never build** (area labels) and **Wait for the issues it depends on**.
+     Conveyor", and its buttons do not work).
      A main-red fix card is built whatever the P0 to P3 switches say, by design: held, every card that meets the red
      main would wait for good.
    - **Where new issues start**: **Your new issues start in** (Queue or Held), **Collaborators' issues start in** (Queue
@@ -3219,7 +3220,8 @@ groups of Queue. It shows `Click again to start <card id> now`, and the second c
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
 beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now" and the card id.
 
-**Start now** skips the same-file check. In the queue, if a card on the belt covers the whole change,
+**Check for overlapping work** is off by default in **Rules**, under **Queue & intake**.
+When it is on, **Start now** skips the same-file check. In the queue, if a card on the belt covers the whole change,
 the issue or card waits. Conveyor checks it again when the card lands. If the card ends without landing,
 the wait ends. For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
 Its brief names the work that covers part of the change and gives the evidence.

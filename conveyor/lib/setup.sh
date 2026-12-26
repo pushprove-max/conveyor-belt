@@ -211,7 +211,7 @@ setup_save_pack_state() (
   local PA_W_ID=$1 spec
   _pa_valid_id "$PA_W_ID" || return 1
   spec=$(<"$(_pa_job_path "$PA_W_ID")") || return 1
-  _pa_save_reviewed_state "$MAIN" "$spec"
+  _pa_save_reviewed_state "$MAIN" "$spec" "${2:-}"
 )
 
 setup() { # as SETUP_USAGE
@@ -356,9 +356,7 @@ setup() { # as SETUP_USAGE
       || { echo "conveyor: the pin could not be written: $HERE has no commit at HEAD; remove --pin to follow releases" >&2; return 1; }
   fi
   if [ ! -e "$PACK" ]; then
-    b=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) && b=${b#origin/} \
-      || b=$(timeout 60 git ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" {sub("^refs/heads/", "", $2); print $2}')
-    [ -n "$b" ] || { echo "conveyor: origin's default branch could not be read; add the remote origin (git remote add origin <url>), then run setup again" >&2; return 1; }
+    b=$(_origin_default_branch "$MAIN") || return 1
     x=$(researchdefault) || return 1
     tr=${tjson:-'{}'}
     if _origin_is_local_dir; then
@@ -656,6 +654,40 @@ desktopbundle() {
     echo "$d/conveyor-units.mcpb: open it in Claude Desktop to install it"
   fi
 }
+packpushwait() (
+  local log=$1 job=$2 ref=refs/heads/$BRANCH sha tip why detail row repo host source
+  local -a gitcmd=(git -C "$MAIN")
+  local -x GIT_TERMINAL_PROMPT=0
+  sha=$("${gitcmd[@]}" rev-parse HEAD) || return 1
+  if [ -n "$job" ]; then
+    . "$HERE/lib/projectadd.sh" || return 1
+    _pa_valid_id "$job" || return 1
+    row=$(_pa_state_read_github_repo "$job") || { echo "$row" >&2; return 1; }
+    IFS=$'\037' read -r repo host source _ <<<"$row"
+    if [ -n "$repo" ] && [ -n "$host" ] && [[ $source == https://* ]]; then
+      _pa_github_git_auth "$host" gitcmd
+    fi
+  fi
+  if ! "${gitcmd[@]}" push -- "$REMOTE" "$sha:$ref" >"$log" 2>&1 </dev/null; then
+    why="could not push the pack to $BRANCH"
+  elif ! tip=$("${gitcmd[@]}" ls-remote --exit-code -- "$REMOTE" "$ref" 2>>"$log" </dev/null); then
+    why="git ls-remote could not verify $BRANCH"
+  elif [ "$tip" != "$sha"$'\t'"$ref" ]; then
+    why="the remote branch $BRANCH does not point to $sha"
+  else
+    echo "conveyor: pushed the pack to $BRANCH ($sha)"
+    return 0
+  fi
+  # A project step keeps only the last line. Include the hook or server's reason before Git's summary.
+  detail=$(tail -n 10 "$log" | python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.project import _redact_text
+print(" ".join(_redact_text(sys.stdin.read()).splitlines()))' "$HERE") || return 1
+  echo "conveyor: $why ($log): $detail" >&2
+  return 1
+)
+
 # `conveyor.sh setup pack-commit [yes | no]`: the pack (.conveyor/project.json) committed on the default branch, in the
 # main checkout, when it is not committed or differs from its commit; /conveyor-belt:setup and the Foreman ask the owner
 # first, so the owner never types a git command. With no answer it commits nothing: it prints `ask: <the question>` and
@@ -668,10 +700,15 @@ desktopbundle() {
 # on, it is pushed to the pack's remote in the background, and pack-commit returns at once, naming the push's log
 # ($PUSHLOGS/<UTC time>-pack-<pid>.log); a push that fails leaves the commit, and main's next push takes it. no commits
 # nothing and says the pack stays on this machine. With the default branch not checked out, or a conflict in the
-# pack, it says so, asks nothing and commits nothing (exit 1).
+# pack, it says so, asks nothing and commits nothing (exit 1). With yes --wait, verify the push even on retry.
 packcommit() {
-  local f=.conveyor/project.json st on msg out o x
+  local f=.conveyor/project.json st msg out o x push_rule wait='' setup_job=${CONVEYOR_SETUP_JOB:-}
+  unset CONVEYOR_SETUP_JOB
   local -a fs
+  if [ "$#" = 2 ] && [ "$1" = yes ] && [ "$2" = --wait ]; then
+    wait=yes
+    set -- yes
+  fi
   [ $# -le 1 ] && [[ ${1-ask} =~ ^(ask|yes|no)$ ]] || { echo "usage: conveyor.sh setup pack-commit [yes | no]" >&2; return 2; }
   # The pack's size entries' exempt files go with it: a card reads them from main (lintsize()), so a pack committed
   # without its exempt file would stop the cards on the files that setup named in it.
@@ -689,13 +726,12 @@ packcommit() {
   local -a ccmd=(git -C "$MAIN")
   [ -z "${CONVEYOR_NO_REPO_EXEC:-}" ] || ccmd+=(-c core.hooksPath=/dev/null)
   st=$("${ccmd[@]}" status --porcelain -- "${fs[@]}") || return 1
-  [ -n "$st" ] || { echo "ok: the pack is committed"; return 0; }
+  [ -n "$st$wait" ] || { echo "ok: the pack is committed"; return 0; }
   # Before the pack is read (names): a pack with conflict marks in it fails its check.
   [[ $("${ccmd[@]}" status --porcelain -- "$f" | cut -c1-2) =~ ^(DD|AU|UD|UA|DU|AA|UU)$ ]] \
     && { echo "conveyor: $MAIN/$f has a conflict; resolve it, then run /conveyor-belt:setup again: the pack is not committed" >&2; return 1; }
   names || return 1
-  on=$(git -C "$MAIN" symbolic-ref -q --short HEAD)
-  [ "$on" = "$BRANCH" ] || { echo "conveyor: $MAIN has ${on:-a detached HEAD} checked out, not the default branch $BRANCH: the pack is not committed" >&2; return 1; }
+  _check_default_branch "$MAIN" "$BRANCH" || return 1
   case ${1-ask} in
     ask)
       echo "ask: Commit the Conveyor pack ($f) on $BRANCH now?"
@@ -712,11 +748,24 @@ packcommit() {
       echo "conveyor: the pack is not committed: cards read the pack from $BRANCH, so it stays on this machine until it is committed"
       return 0 ;;
   esac
-  git -C "$MAIN" cat-file -e "HEAD:$f" 2>/dev/null && msg='Update the Conveyor pack' || msg='Add the Conveyor pack'
-  # A commit with a path commits that path alone (git commit --only): the index's other entries stay staged.
-  out=$("${ccmd[@]}" add -- "${fs[@]}" 2>&1 && "${ccmd[@]}" commit -q -m "$msg" -- "${fs[@]}" 2>&1) \
-    || { echo "conveyor: the pack was not committed: $out" >&2; return 1; }
-  if [ "$(ctl 2>/dev/null | jq -r '.rules.push')" = true ]; then
+  if [ -n "$st" ]; then
+    git -C "$MAIN" cat-file -e "HEAD:$f" 2>/dev/null && msg='Update the Conveyor pack' || msg='Add the Conveyor pack'
+    # A commit with a path commits that path alone (git commit --only): the index's other entries stay staged.
+    out=$("${ccmd[@]}" add -- "${fs[@]}" 2>&1 && "${ccmd[@]}" commit -q -m "$msg" -- "${fs[@]}" 2>&1) \
+      || { echo "conveyor: the pack was not committed: $out" >&2; return 1; }
+    # A rejected push must leave the reviewed commit available to project retry.
+    [ -z "$wait" ] || [ -z "$setup_job" ] || setup_save_pack_state "$setup_job" allow-head-move || return 1
+  else
+    git -C "$MAIN" cat-file -e "HEAD:$f" || { echo "conveyor: HEAD has no pack" >&2; return 1; }
+    msg='the pack is already committed'
+  fi
+  if [ -n "$wait" ]; then
+    push_rule=$(ctl | jq -r '.rules.push | booleans') || return 1
+    [ -n "$push_rule" ] || { echo "conveyor: could not read the push rule from the control record" >&2; return 1; }
+  else
+    push_rule=$(ctl 2>/dev/null | jq -r '.rules.push')
+  fi
+  if [ "$push_rule" = true ]; then
     if [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then
       echo "conveyor: committed ${fs[*]} on $BRANCH: $msg ($(git -C "$MAIN" rev-parse --short HEAD))"
       echo "conveyor: not pushed (project commands were not approved: pre-push hook was not run)"
@@ -732,6 +781,10 @@ packcommit() {
     o=$PUSHLOGS/$(date -u +%Y%m%dT%H%M%SZ)-pack-$$.log
     mkdir -p "$PUSHLOGS" 2>/dev/null && : > "$o" 2>/dev/null \
       || { echo "conveyor: the pack's commit was not pushed: $o could not be written; it goes with main's next push" >&2; return 1; }
+    if [ -n "$wait" ]; then
+      packpushwait "$o" "$setup_job"
+      return $?
+    fi
     GIT_TERMINAL_PROMPT=0 p_setsid git -C "$MAIN" push "$REMOTE" "$BRANCH" > "$o" 2>&1 < /dev/null 8>&- {LOGFD}>&- &
     echo "conveyor: committed $(git -C "$MAIN" rev-parse --short HEAD) (${fs[*]}); it is being pushed in the background through the pre-push hook: $o"
   else

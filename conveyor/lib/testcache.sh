@@ -205,6 +205,12 @@ cachedeps() {
 # version of each tool in TC_TOOLS (installed apart from bash and the system, so an update of one changes no other
 # input: each tool .conveyor/test-machine.sh installs on its own, as the tracer does not record its paths). The manifest is hashed after the run, so a test that changes a file of the repository that it read is not one to keep.
 TC_SCHEMA=2 TC_KEEP=5000 TC_CANDIDATES=8 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
+# No file in the change was read or checked for existence, and no parent folder was listed.
+tc_clean() { # <changed paths, one per line>, tc_lines on stdin
+  awk 'FILENAME == ARGV[1] { if ($0 != "") { m[$0] = 1
+    p = $0; if (!sub(/\/[^\/]*$/, "", p)) p = "."; d[p] = 1 } next }
+    (/^[FM] / && (substr($0, 3) in m)) || (/^D / && (substr($0, 3) in d)) { exit 1 }' <(printf '%s\n' "$1") -
+}
 # Stored passes contain only lines. Live traces also carry a byte shared across forks.
 tc_complete() {
   if [ -e "$1.failed" ] || { [ -e "$1.status" ] && [ "$(< "$1.status")" != 0 ]; }; then

@@ -36,6 +36,7 @@ class Rules(Shape):
     testskip: bool = ABSENT
     pushbatch: bool = ABSENT
     flakyheld: bool = ABSENT
+    overlap: bool = ABSENT
     docsweeps: bool = ABSENT
     harmbatch: bool = ABSENT
     healbatch: bool = ABSENT

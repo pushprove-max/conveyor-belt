@@ -495,6 +495,7 @@ _pa_step_check() { # <spec_json>
   [ -n "$gn" ] || { echo "git user.name is not set"; return 1; }
   [ -n "$ge" ] || { echo "git user.email is not set"; return 1; }
   msg=$(_pa_check_machine "$dir" "$spec" 2>&1) || { echo "$msg"; return 1; }
+  if [ "$kind" = folder ]; then _pa_check_branch "$dir" || return 1; fi
   msg=$(_pa_check_tracker "$spec" "$dir" "$kind" "$gh_url") || { echo "$msg"; return 1; }
   echo "checks passed"
 }
@@ -689,7 +690,7 @@ _pa_step_preset() { # <spec_json>
 }
 
 _pa_step_commit() { # <spec_json>
-  local spec=$1 dir cp kind='' rc=0
+  local spec=$1 dir cp kind=''
   IFS=$'\037' read -r dir cp kind < <(jq -r '[.targetDir, (if .commitPack == false then "false" else "true" end), .kind // ""] | join("\u001f")' <<<"$spec")
   if [ "$cp" = false ]; then
     echo "skipped (commitPack is false)"
@@ -697,13 +698,8 @@ _pa_step_commit() { # <spec_json>
   fi
   if [ "$kind" = create ]; then _pa_verify_step_state "$dir" "$spec" head-pack-only || return 1
   else _pa_verify_step_state "$dir" "$spec" || return 1; fi
-  if _pa_explicitly_approved "$spec"; then
-    (cd "$dir" && CONVEYOR_MAIN=$dir "$BASH" "$HERE/conveyor.sh" setup pack-commit yes) || rc=$?
-  else
-    (cd "$dir" && CONVEYOR_MAIN=$dir CONVEYOR_NO_REPO_EXEC=1 "$BASH" "$HERE/conveyor.sh" setup pack-commit yes) || rc=$?
-  fi
-  [ "$rc" != 0 ] || _pa_save_reviewed_state "$dir" "$spec" allow-head-move || return 1
-  return "$rc"
+  _pa_explicitly_approved "$spec" || export CONVEYOR_NO_REPO_EXEC=1
+  (cd "$dir" && CONVEYOR_SETUP_JOB=${PA_W_ID:-} CONVEYOR_MAIN=$dir "$BASH" "$HERE/conveyor.sh" setup pack-commit yes --wait)
 }
 
 _pa_close_lock() {

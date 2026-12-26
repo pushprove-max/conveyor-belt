@@ -32,14 +32,18 @@ t_ovlreadywait() {
     fail "the ready plan did not skip covered #5 and start #7: $(cat "$T/$CASE/run.out")"
 }
 
-# A restart lost both the issue wait and the second check of a card after the last landing.
-t_ovlrestart() {
-  local id=c20261101T000000-p-0
+ovlwaitboth() {
   setup "[$(issue 5 2000-01-01T00:00:00Z P1)]"
   cardrecline "$id" 0 picked 2026-11-01T00:00:00Z '{"title":"Cover","noIssue":"Card"}'
   ppcards <<<"cQ 2026-11-01T00:00:01Z"
   export CONVEYOR_OVERLAP_CMD="printf '%s\n' NONE '#5 OUTCOME complete BY $id: same' 'cQ OUTCOME complete BY $id: same'"
   ovlcheck
+}
+
+# A restart lost both the issue wait and the second check of a card after the last landing.
+t_ovlrestart() {
+  local id=c20261101T000000-p-0
+  ovlwaitboth
   # Only the snapshot process exercises the Board's independent queue reader.
   snapfresh | jq -e --arg id "$id" '.queue | .order == [] and any(.waiting[]; .issue == 5 and .waitsFor == [$id])' >/dev/null ||
     fail "the Board did not show #5 waiting for $id"
@@ -51,6 +55,38 @@ t_ovlrestart() {
   ovlcheck
   jq -es 'length == 2 and last.queued == [5] and last.queuedCards == ["cQ"]' "$ST/overlap.jsonl" >/dev/null ||
     fail "a fresh loop skipped the second check: $(cat "$ST/overlap.jsonl")"
+}
+
+# Turning the check off must not leave an issue or queued card waiting forever on a blocked card.
+t_ovloffwait() {
+  local id=c20261101T000000-p-0
+  ovlwaitboth
+  jq -e --arg id "$id" '.["#5"] == $id and .cQ == $id' "$ST/overlap-waits.json" >/dev/null || fail "missing initial waits"
+  loop control rules overlap=off >/dev/null || fail "control rules overlap=off failed"
+  cardrecline "$id" 0 blocked 2026-11-01T00:05:00Z '{"result":"blocked","reason":"tests: failed"}'
+  ovlcheck
+  jq -e '. == {}' "$ST/overlap-waits.json" >/dev/null &&
+    jq -e '.cards[] | select(.id == "cQ") | .ovlDeps == null and (.body | contains("Depends on:") | not)' "$ST/testactions/cards.json" >/dev/null &&
+    jq -es 'length == 1' "$ST/overlap.jsonl" >/dev/null || fail "overlap off kept a blocked wait or judged again"
+}
+
+# Off must skip both the early check and the pick's check, even with work on the belt.
+t_ovloff() {
+  setup "[$(issue 5 2026-01-01 P1)]"
+  loop control rules overlap=off >/dev/null || fail "control rules overlap=off failed"
+  cardrecline cB 0 picked 2026-01-01T00:00:00Z '{"title":"Cover","noIssue":"Card"}'
+  ppcards <<<"cQ 2026-01-01T00:00:01Z"
+  fx_in 'cd "$R" || exit 1
+    declare -A mine=() ranon=()
+    cardrun() { :; }
+    asking=1 urgent= red= building=1 cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
+    ctl=$(ctl) issues=$(asked) waits= picked= ovlfile="$STUB/early"
+    CONVEYOR_OVERLAP_CMD=$(asknone)
+    ovlahead "$issues" "$ctl" && turnpick && turnpick || exit 1
+    wait'
+  [ "$RC" = 0 ] && [ ! -e "$T/$CASE/asked" ] && [ ! -e "$ST/overlap.jsonl" ] &&
+    jq -es 'any(.step == "picked" and .issue == 5) and any(.step == "picked" and .entry == "cQ")' "$ST/cards.jsonl" >/dev/null \
+    || fail "overlap off ran the check or missed #5 or cQ: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl")"
 }
 
 ovlwaitpick() { # <covering card's last step>

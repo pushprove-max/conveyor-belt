@@ -20,7 +20,7 @@ fast_machine_service() {
   [[ $FAST_PLAIN != *systemctl* ]]
 }
 
-# fast_dep <tool> <command> <file_path>: returns 0 when the call is on the fast-path (Bash with no npm, yarn, pip or uv
+# fast_dep <tool> <command> <file_path>: returns 0 when the call is on the fast-path (Bash with no npm, yarn, bun, pip or uv
 # after stripping quotes, escapes and newlines; or non-Bash whose path holds no package.json, requirements or
 # pyproject). Otherwise returns 1 (Bash that may install, or a package.json basename), 2 (requirements*.txt or
 # pyproject.toml basename), or 3 (non-Bash path naming a manifest word whose basename is not a manifest).
@@ -28,7 +28,7 @@ fast_dep() {
   local p
   if [ "$1" = Bash ]; then
     p=${2//[\'\"\\\$\`$'\n']/}
-    [[ $p != *npm* && $p != *yarn* && $p != *pip* && $p != *uv* ]]
+    [[ $p != *npm* && $p != *yarn* && $p != *bun* && $p != *pip* && $p != *uv* ]]
   else
     [[ $3 != *package.json* && $3 != *requirements* && $3 != *pyproject* ]] && return 0
     case "${3##*/}" in

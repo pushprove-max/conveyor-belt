@@ -122,6 +122,12 @@ test('isPendingRegistration and finishSummary track pending and conflicting remo
   assert.equal(pending.registrationError, '');
 });
 
+test('finishSummary keeps the deferred push message after doctor finishes', () => {
+  const lastLine = "not pushed, it goes with main's next push";
+  const steps = [{ name: 'commit', state: 'done', lastLine }, { name: 'doctor', state: 'done', lastLine: 'ready' }];
+  assert.equal(state.finishSummary({ steps }, tf).commitMessage, lastLine);
+});
+
 // Bug caught: doctor faults without fix or non-ready buildReadiness failed to mark notReady, clean job marked notReady,
 // or stale/non-fault entries in faults overrode a ready answer from a passing doctor step (E1).
 test('finishSummary captures faults, readiness, repository fallback, and clean ready state', () => {

@@ -424,6 +424,12 @@ free again. The turn counts the pick as failed, and the next turn picks again. T
 `conveyor: the snapshot's adopt ran out of time`. The picked line of a card that a pick started has `lockSec`, the
 seconds that the pick held the lock. The pick writes that line last, just before it frees the lock.
 
+The same-file check is off by default. Set **Check for overlapping work** in **Rules** under
+**Queue & intake**, or run `conveyor.sh control rules overlap=on|off`. With `rules.overlap` on,
+a model checks before a pick whether cards change the same files or another card already did the work.
+With it off, the loop skips the model call and writes no new line to `overlap.jsonl`.
+Cards still wait for their dependencies. The landing check (`fit`) still runs.
+
 The same-file check also covers cards with no GitHub issue. It reads the ready cards
 of the card queue that the free slots can start, beside the cards on the belt, with or without a queued issue. Such a
 card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, or a
@@ -2711,14 +2717,16 @@ The dispatcher starts `adversarial-review-gate.sh` on every Bash call. It can sk
 first check would let the call pass:
 `git-safety.sh` when the command has no `git`, `machine-service-guard.sh` when it has no `systemctl`,
 `dependency-addition-guard.sh` when a Bash command names no
-`npm`, `yarn`, `pip` or `uv` or an edit's path names no `package.json`, `requirements` or `pyproject`, and
+`npm`, `pnpm`, `yarn`, `bun`, `pip` or `uv` or an edit's path names no `package.json`, `requirements` or `pyproject`, and
 `ruling-cite-gate.sh` when an edit's absolute path has no `.claude`, no `..` and no symlink on the way. Quotes and
 backslashes in the command do not hide a word. A hook is skipped only when its command is the one the card's settings
 write for that generic hook. Each hook of `.conveyor/hooks.json` always runs. A call that is not one JSON object with a
 string `tool_name`, an object `tool_input`, a string `command` and `file_path` (when it has them), and no per-edit
 `file_path`, runs every hook. A skipped hook writes no row to the hook fire log.
 
-`dependency-addition-guard.sh` refuses a new package until the owner approves it. In a card session, only the
+`dependency-addition-guard.sh` refuses a package new to the project until the owner approves it.
+Global tools and their updates, paths in the checkout, packages in the project manifest and updates to
+`pip` itself pass without approval. The same rule applies over SSH. In a card session, only the
 owner's Yes to a picker headed `Dep <package>` in the main checkout approves it. The `CONVEYOR_DEP_APPROVED`
 setting (in the `env` of `.claude/settings.local.json`) and the `CONVEYOR_DEP_APPROVED=1` command prefix work only
 outside a card session (when `CONVEYOR_CARD` is not set), and the refusal in a card session does not name them.

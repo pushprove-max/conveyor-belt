@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# PreToolUse hook (Bash + Edit|Write): block adding a NEW npm dependency
+# PreToolUse hook (Bash + Edit|Write): block adding a new project dependency
 # without the owner's explicit approval. Rule 2: prefer the
 # stdlib, an existing helper (shared/, src/utils/), or a few lines of code
 # over a new package. A new dependency is the highest-signal mechanical
@@ -79,7 +79,7 @@ cmd_approved() {
                      sub(/[]=<>!~;[].*/, "", n); print n } }
           else if ($i ~ /(^|\/)git$/) git = 1
           else if ($i ~ /(^|[\/!])npm$/) npm = mgr = 1
-          else if ($i ~ /(^|[\/!])(yarn|pnpm|pip3?|uv)$/) mgr = 1
+          else if ($i ~ /(^|[\/!])(yarn|pnpm|bun|pip3?|uv)$/) mgr = 1
           else if (mgr && ($i == "install" || $i == "i" || $i == "add")) f = 1 } }')
   [ -n "$pkgs" ] || return 1
   for p in $pkgs; do owner_approved "$p" || return 1; done
@@ -94,7 +94,12 @@ whole() {
 }
 
 strip_pkg_ver() {
-  local s=$1 head=${1:0:1} tail=${1:1}
+  local s=$1 head=${1:0:1} tail=${1:1} version='^[[:alnum:]_.~^+*<>=| -]+$'
+  # A direct reference or alias is a different install, even with a declared name.
+  if [[ $tail == *@* && ( $2 == pip || $2 == uv || ! ${tail#*@} =~ $version ) ]]; then
+    printf '%s' "$s"
+    return
+  fi
   tail=${tail%%@*}
   s=$head$tail
   printf '%s' "${s%%[]=<>!~;[ ]*}"
@@ -139,7 +144,7 @@ has_option_value() {
 }
 
 check_npm_cmd() { # <ci_only> <argv...>
-  local ci_only=$1 prog=${2##*/} i d to ci_dirs prefix='' sub=''
+  local ci_only=$1 prog=${2##*/} i d to ci_dirs prefix='' sub='' global=0
   shift 2
   case "$prog" in
     cd|pushd)
@@ -147,8 +152,16 @@ check_npm_cmd() { # <ci_only> <argv...>
         case "$i" in --|-L|-P|-e|-n) continue ;; *) d=$i; break ;; esac
       done
       if [ -z "${d+x}" ]; then
+        INSTALL_DIR=""
         [ "$prog" = cd ] && NPM_DIRS+=("$HOME")
       elif to=$(folders "$d"); then
+        # Only the successful cd reaches the install in a plain && chain.
+        # Keep every possible destination for the independent npm ci check.
+        if [ "$prog" = cd ] && [ -n "$INSTALL_DIR" ] && cd_resolve "$INSTALL_DIR" "$d" 1 "$HOME"; then
+          INSTALL_DIR=$CD_RESOLVED
+        else
+          INSTALL_DIR=""
+        fi
         while IFS= read -r d; do [ ! -d "$d" ] || NPM_DIRS+=("$d"); done <<<"$to"
       else
         UNREAD=$d
@@ -163,9 +176,12 @@ check_npm_cmd() { # <ci_only> <argv...>
   for ((i = 1; i <= $#; i++)); do
     local a=${!i}
     case "$a" in
+      -g|--global|--global=true|--location=global) global=1; continue ;;
+      --location) i=$((i + 1)); [ "${!i-}" != global ] || global=1; continue ;;
+      --no-global|--global=false) global=0; continue ;;
       --prefix|-C) i=$((i + 1)); prefix=${!i-}; continue ;;
       --prefix=*|-C=*) prefix=${a#*=}; continue ;;
-      --workspace|-w|--registry|--loglevel|--cache|--userconfig|--omit|--include|--tag|--location|--install-strategy|--access|--globalconfig|--script-shell|--before|--os|--cpu|--libc)
+      --workspace|-w|--registry|--loglevel|--cache|--userconfig|--omit|--include|--tag|--install-strategy|--access|--globalconfig|--script-shell|--before|--os|--cpu|--libc)
         i=$((i + 1)); continue ;;
       --) i=$((i + 1)); [ $i -le $# ] && sub=${!i}; break ;;
       -*) local next=$((i + 1))
@@ -176,7 +192,7 @@ check_npm_cmd() { # <ci_only> <argv...>
   done
   if [ "$ci_only" = 0 ]; then
     case "$sub" in
-      install|i|add) collect_pkg_args npm "${@:$((i + 1))}" ;;
+      install|i|add) collect_pkg_args npm "$global" "${@:$((i + 1))}" ;;
       pkg)
         i=$((i + 1))
         [ "$i" -le $# ] && [ "${!i}" = set ] || return 0
@@ -195,50 +211,188 @@ check_npm_cmd() { # <ci_only> <argv...>
   check_npm_ci_dirs "$ci_dirs"
 }
 
-check_pkgs_approved() { # <pkg...>
-  local a
-  for a in "$@"; do
-    owner_approved "$(strip_pkg_ver "$a")" || block "via package-manager command"
-  done
+# Install commands and edits must agree on which names the manifest declares.
+MANIFEST_NAMES='
+def js_names(m):
+    keys = set()
+    for k in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+        v = m.get(k) if isinstance(m, dict) else None
+        if isinstance(v, dict):
+            keys.update(v)
+    return keys
+
+def normalized(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+def names(path, text):
+    if path.endswith(".toml"):
+        import tomllib
+        doc = tomllib.loads(text)
+        project = doc.get("project", {})
+        specs = list(project.get("dependencies", [])) + list(doc.get("build-system", {}).get("requires", []))
+        for group in (project.get("optional-dependencies", {}), doc.get("dependency-groups", {})):
+            for v in group.values():
+                specs += [s for s in v if isinstance(s, str)]
+    else:
+        specs = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
+    out = {}
+    for s in specs:
+        # A bare URL names its package only in the URL, so it counts whole, as
+        # an option line does: read as a name, every one of them was `https`.
+        if s.lstrip().startswith("-") or re.match(r"\s*[A-Za-z][A-Za-z0-9+.-]*://", s):
+            out.setdefault(s.strip(), set()).add(s.strip())
+            continue
+        m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", s)
+        if m:
+            out.setdefault(normalized(m.group(1)), set()).add(m.group(1))
+    return out
+'
+
+project_package() { # <kind> <operand> <name>
+  local dirs=("${NPM_DIRS[@]}")
+  [ -z "$INSTALL_DIR" ] || dirs=("$INSTALL_DIR")
+  python3 -I -c "$MANIFEST_NAMES"'
+import json, os, re, sys
+kind, arg, name, root, *dirs = sys.argv[1:]
+python = kind in ("pip", "uv")
+root = os.path.realpath(root)
+if python:
+    arg = re.sub(r"\[[\w., -]+\]$", "", arg)
+elif arg.startswith("file:") and arg[5:]:
+    arg = arg[5:] if arg.startswith("file:/") else "./" + arg[5:]
+pip_path = python and not re.search(r"^~|[:@;]", arg) and ("/" in arg or arg.endswith((".whl", ".tar.gz", ".zip")))
+if pip_path or arg in (".", "..") or arg.startswith(("./", "../", "/")):
+    for base in dirs:
+        if any(c in arg for c in "$`*?{}[]"):
+            sys.exit(1)
+        dest = os.path.realpath(os.path.join(base, arg))
+        if os.path.commonpath([root, dest]) != root:
+            sys.exit(1)
+    sys.exit(0)
+
+def declared(base):
+    base = os.path.realpath(base)
+    if os.path.commonpath([root, base]) != root:
+        return False
+    fd = os.open(base, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        files = ["package.json"]
+        if python:
+            files = ["pyproject.toml"] + [p for p in os.listdir(fd)
+                                          if p.startswith("requirements") and p.endswith(".txt")]
+        found = False
+        for path in files:
+            try:
+                f = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            except FileNotFoundError:
+                continue
+            found = True
+            with os.fdopen(f) as stream:
+                if python:
+                    if normalized(name) in names(path, stream.read()):
+                        return True
+                elif name in js_names(json.load(stream)):
+                    return True
+    finally:
+        os.close(fd)
+    return not found and base != root and declared(os.path.dirname(base))
+
+try:
+    sys.exit(0 if all(declared(d) for d in dirs) else 1)
+except (OSError, ValueError, ImportError) as error:
+    sys.exit(f"Cannot read project dependencies for {arg}: {error}")
+' "$1" "$2" "$3" "$PROJECT_ROOT" "${dirs[@]}"
 }
 
-collect_pkg_args() { # <kind: npm|pip|plain> <args...>
-  local kind=$1 i=2 a eof=0 pkgs=()
+# After install, guessing that a flag takes a value could hide a package.
+install_value_flag() {
+  case "$1:$2" in
+    npm:--prefix|npm:--workspace|npm:-w|npm:-C|npm:--loglevel|npm:--cache|npm:--userconfig|npm:--omit|npm:--include|\
+    pnpm:-C|pnpm:--dir|pnpm:-F|pnpm:--filter|pnpm:--filter-prod|pnpm:--reporter|pnpm:--loglevel|\
+    pnpm:--store-dir|pnpm:--virtual-store-dir|pnpm:--modules-dir|pnpm:--network-concurrency|\
+    yarn:--cwd|yarn:--network-timeout|yarn:--network-concurrency|yarn:--mode|yarn:--cache-folder|yarn:--modules-folder|\
+    yarn:--mutex|bun:--omit|bun:--network-concurrency|\
+    bun:--cwd|bun:--filter|bun:--backend|bun:--linker|bun:--cache-dir|bun:--concurrent-scripts|\
+    npm:--registry|pnpm:--registry|yarn:--registry|bun:--registry) return 0 ;;
+  esac
+  return 1
+}
+
+collect_pkg_args() { # <manager> <global> <args...>
+  local kind=$1 global=$2 i=3 a name eof=0 upgrade=0 pkgs=()
   while [ "$i" -le $# ]; do
     a=${!i}
     if [ "$eof" = 0 ]; then
       case "$a" in
         --) eof=1; i=$((i + 1)); continue ;;
+        --location=global) [ "$kind" != npm ] || global=1; i=$((i + 1)); continue ;;
+        --location)
+          i=$((i + 1))
+          if [ "$kind" = npm ]; then
+            [ "${!i-}" != global ] || global=1
+            i=$((i + 1))
+          fi
+          continue ;;
+        -g|--global|--global=true)
+          case "$kind" in npm|pnpm|yarn|bun) global=1 ;; esac
+          i=$((i + 1)); continue ;;
+        --no-global|--global=false) global=0; i=$((i + 1)); continue ;;
+        -U|--upgrade) upgrade=1; i=$((i + 1)); continue ;;
+        --editable=*|-e?*)
+          if [ "$kind" = pip ]; then a=${a#--editable=}; a=${a#-e}; fi ;;
         -r|--requirement)
-          if [ "$kind" = pip ]; then i=$((i + 2)); continue; fi ;;
+          i=$((i + 1))
+          if [ "$kind" = pip ]; then i=$((i + 1)); fi
+          continue ;;
         -r=*|--requirement=*|-r?*)
-          if [ "$kind" = pip ]; then i=$((i + 1)); continue; fi ;;
-        --prefix|--workspace|-w|-C|--registry|--loglevel|--cache|--userconfig|--omit|--include)
-          if [ "$kind" = npm ]; then i=$((i + 2)); continue; fi ;;
-        -*) i=$((i + 1)); continue ;;
+          i=$((i + 1)); continue ;;
+        -*)
+          i=$((i + 1))
+          if install_value_flag "$kind" "$a"; then i=$((i + 1)); fi
+          continue ;;
       esac
     fi
     pkgs+=("$a"); i=$((i + 1))
   done
-  check_pkgs_approved "${pkgs[@]}"
+  [ "$global" = 0 ] || return 0
+  for a in "${pkgs[@]}"; do
+    name=$(strip_pkg_ver "$a" "$kind")
+    if [ "$kind" = pip ] && [ "$upgrade" = 1 ] && [[ ${a,,} =~ ^pip([=!~\<\>]+[0-9][a-z0-9.*+-]*)?$ ]]; then
+      continue
+    fi
+    if [ -z "$UNREAD" ] && project_package "$kind" "$a" "$name"; then continue; fi
+    owner_approved "$name" || block "$a"
+  done
 }
 
 check_install_cmd() { # <argv...>
-  local prog=${1##*/} i=1 a
+  local prog=${1##*/} i=1 a global=0 direct=1
   shift
   case "$prog" in
-    yarn|pnpm)
+    yarn|pnpm|bun)
       while [ "$i" -le $# ]; do
         a=${!i}
-        [ "$a" = -- ] && return 0
-        [ "$a" = add ] && { collect_pkg_args plain "${@:$((i + 1))}"; return 0; }
+        case "$a" in
+          --) return 0 ;;
+          -g|--global|--global=true) global=1 ;;
+          --no-global|--global=false) global=0 ;;
+          global) if [ "$prog" = yarn ] && [ "$i" = 1 ]; then global=1; fi ;;
+          workspace) i=$((i + 1)) ;;
+          add|install|i)
+            [ "$direct" = 1 ] || [ "$a" = add ] || return 0
+            collect_pkg_args "$prog" "$global" "${@:$((i + 1))}"
+            return 0 ;;
+          -*) local next=$((i + 1))
+              if install_value_flag "$prog" "$a" || has_option_value "$a" "${!next-}"; then i=$next; fi ;;
+          *) direct=0 ;;
+        esac
         i=$((i + 1))
       done ;;
     pip|pip3)
       while [ "$i" -le $# ]; do
         a=${!i}
         [ "$a" = -- ] && return 0
-        [ "$a" = install ] && { collect_pkg_args pip "${@:$((i + 1))}"; return 0; }
+        [ "$a" = install ] && { collect_pkg_args pip 0 "${@:$((i + 1))}"; return 0; }
         i=$((i + 1))
       done ;;
     uv)
@@ -250,12 +404,12 @@ check_install_cmd() { # <argv...>
             i=$((i + 2)) ;;
           -*) i=$((i + 1))
               if has_option_value "$a" "${!i-}"; then i=$((i + 1)); fi ;;
-          add) collect_pkg_args plain "${@:$((i + 1))}"; return 0 ;;
+          add) collect_pkg_args uv 0 "${@:$((i + 1))}"; return 0 ;;
           pip)
             for ((i = i + 1; i <= $#; i++)); do
               a=${!i}
               [ "$a" = -- ] && return 0
-              [ "$a" = install ] && { collect_pkg_args pip "${@:$((i + 1))}"; return 0; }
+              [ "$a" = install ] && { collect_pkg_args pip 0 "${@:$((i + 1))}"; return 0; }
             done
             return 0 ;;
           *) return 0 ;;
@@ -274,8 +428,7 @@ check_raw_text() {
   local npm_ci='(^|[;&|([:space:]])(\S*/)?npm([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+ci([[:space:];&|)]|$)'
   local npm_tight='(\S*/)?npm'"$tight_flags"'[[:space:]]+(install|i|add)'"$trail$pkg"
   local npm_loose='(\S*/)?npm([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+(install|add)'"$trail$pkg"
-  local yarn_loose='(\S*/)?yarn([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+add'"$trail$pkg"
-  local pnpm_loose='(\S*/)?pnpm([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+add'"$trail$pkg"
+  local js_loose='(\S*/)?(yarn|pnpm|bun)([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+add'"$trail$pkg"
   local npmpkg='(\S*/)?npm[[:space:]]+pkg[[:space:]]+set[[:space:]]+\S*[Dd]ependencies'
   local py_add='(\S*/)?(pip3?([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+install|uv([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+add)'"$trail"'[[:space:]]+[^-;&|[:space:]]'
   raw=$(whole "$1")
@@ -306,7 +459,7 @@ check_raw_text() {
   cmd=$(sed -E 's/[[:space:]]*[0-9]*(>>?|<)&?[[:space:]]*[^;&|<>[:space:]]+//g' <<<"$raw")
   npm_cmd=$(sed -E 's/[[:space:]](--prefix|--workspace|-w|-C|--registry|--loglevel|--cache|--userconfig)([[:space:]]+|=)[^;&|[:space:]]+//g' <<<"$cmd")
   if grep -qE "(^|[;&|([:space:]])($npm_tight|$npm_loose)" <<<"$npm_cmd" \
-    || grep -qE "(^|[;&|([:space:]])($yarn_loose|$pnpm_loose)" <<<"$cmd"; then
+    || grep -qE "(^|[;&|([:space:]])$js_loose" <<<"$cmd"; then
     cmd_approved "$cmd" || block "via package-manager command"
   fi
   if grep -qE "(^|[;&|([:space:]])$npmpkg" <<<"$cmd"; then
@@ -319,7 +472,10 @@ check_raw_text() {
 }
 
 scan_cmd_records() { # <cmd_text> <ci_only:0|1>
-  local ci_only=${2:-0} kind argc ri word
+  local ci_only=${2:-0} kind argc ri word INSTALL_DIR="" CD_RESOLVED
+  if [[ $1 =~ ^[[:space:]]*cd[[:space:]] && ${1//&&/} != *[';&|()'$'\n']* ]]; then
+    INSTALL_DIR=$NPM_CWD
+  fi
   local -a argv
   if ! declare -F cmd_read >/dev/null; then
     check_raw_text "$1" "$ci_only"
@@ -345,11 +501,13 @@ scan_cmd_records() { # <cmd_text> <ci_only:0|1>
 . "${BASH_SOURCE[0]%/*}/lib/fast-screen.sh" 2>/dev/null
 . "${BASH_SOURCE[0]%/*}/lib/cmd-reader.sh" 2>/dev/null || true
 if [ "$TOOL" = "Bash" ]; then
+  . "${BASH_SOURCE[0]%/*}/lib/cd-dir.sh" || exit 2
   CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
   [ -z "$CMD" ] && exit 0
   if type fast_dep >/dev/null 2>&1; then fast_dep Bash "$CMD" "" && exit 0; fi
   NPM_CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
   NPM_CWD=${NPM_CWD:-${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}}}
+  PROJECT_ROOT=$(git -C "$NPM_CWD" rev-parse --show-toplevel 2>/dev/null) || PROJECT_ROOT=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-$NPM_CWD}}
   WAY_OUT="Run it from the folder itself, or name the folder: npm --prefix <folder> ci"
   NPM_DIRS=("$NPM_CWD"); UNREAD=""
   # Anchored: approval must be the documented prefix of THE command, exactly
@@ -493,34 +651,13 @@ for e in edits:
     if old and not e.get("replace_all") and after.count(old) > 1:
         raise SystemExit(3)
     after = after.replace(old, new, -1 if e.get("replace_all") else 1) if old else after + new
-def names(text):
-    if path.endswith(".toml"):
-        import tomllib
-        doc = tomllib.loads(text)
-        project = doc.get("project", {})
-        specs = list(project.get("dependencies", [])) + list(doc.get("build-system", {}).get("requires", []))
-        for group in (project.get("optional-dependencies", {}), doc.get("dependency-groups", {})):
-            for v in group.values():
-                specs += [s for s in v if isinstance(s, str)]
-    else:
-        specs = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
-    out = {}
-    for s in specs:
-        # A bare URL names its package only in the URL, so it counts whole, as
-        # an option line does: read as a name, every one of them was `https`.
-        if s.lstrip().startswith("-") or re.match(r"\s*[A-Za-z][A-Za-z0-9+.-]*://", s):
-            out.setdefault(s.strip(), set()).add(s.strip())
-            continue
-        m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", s)
-        if m:
-            out.setdefault(re.sub(r"[-_.]+", "-", m.group(1)).lower(), set()).add(m.group(1))
-    return out
+'"$MANIFEST_NAMES"'
 # One JSON array per new name, so an option line with a tab or newline in it
 # stays one spelling. A NUL would split it again where the shell reads it.
 if "\0" in after:
     raise SystemExit(1)
-spelt = names(after)
-for n in sorted(spelt.keys() - names(before).keys()):
+spelt = names(path, after)
+for n in sorted(spelt.keys() - names(path, before).keys()):
     print(json.dumps([n] + sorted(spelt[n])))
 ' "$FILE_PATH" 2>/dev/null) || {
     RC=$?
@@ -583,11 +720,8 @@ try:
     m = json.loads(text)
 except ValueError:
     raise SystemExit(5)
-keys = set()
-for k in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
-    v = m.get(k) if isinstance(m, dict) else None
-    if isinstance(v, dict):
-        keys.update(v)
+'"$MANIFEST_NAMES"'
+keys = js_names(m)
 print("\n".join(sorted(keys)))
 ' "$FILE_PATH" 2>/dev/null) || {
   RC=$?

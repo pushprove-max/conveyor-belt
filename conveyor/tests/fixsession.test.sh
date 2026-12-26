@@ -256,6 +256,32 @@ t_fixsessionperf() {
     || fail "perf's fix rounds by session of 3 resume and 1 fresh rounds in range: $(jq -c .fixRoundsBySession "$T/$CASE/got")"
 }
 
+# Fresh cards used to start a worker, and a worker inherited resume even after a switch to fresh.
+t_fixsessionwarmfresh() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "${FSWARM//@SEAT@/fix}"'; resume=$(ctl) || exit 8
+    fresh=$(jq -c ".fixSession = \"fresh\"" <<<"$resume") || exit 9
+    CARDCTL=$fresh
+    warmon c7 7 "$w" && [ -z "${kwp:-}" ] && [ ! -e "$w.warm.live" ] || { warmoff; exit 10; }
+    CARDCTL=$resume
+    FIXWARMPING=1
+    jq -c ".end -= 2" "$w.claudelast" > "$w.due" && mv "$w.due" "$w.claudelast" || exit 11
+    warmping() {
+      echo "$fresh" > "$CONTROL" || return 1
+      echo "{\"ok\":true}" >> "$1.warm"
+    }
+    record() { echo "$3" >> "$w.steps"; }
+    warmon c7 7 "$w"
+    [ -n "${kwp:-}" ] || exit 12
+    wait "${kwp%% *}"
+    warmoff
+    [ "$(cat "$w.steps")" = warm ] || exit 13
+    unset CARDCTL
+    warmon c7 7 "$w" && [ -z "${kwp:-}" ] || { warmoff; exit 14; }'
+  [ "$RC" = 0 ] || fail "wrong keep-warm behaviour (exit $RC; 10: fresh card started, 12: resume skipped, 13: expected one ping before fresh, 14: live fresh started): $(cat "$T/$CASE/run.out")"
+}
+
 # Self-heals list. Bug it catches: warmdue() asked only the fix seat (fixcanresume()), so with a fix seat on another
 # model and the testFix seat on the builder's, the session a test fix resumes (session1()) got no keep-warm ping. The
 # record is one the testFix seat resumes (FSWARM exits 7 when not), and the fix seat's model is another.

@@ -482,7 +482,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     cl=$(claimread "$3.claim") || { block "$1" "$2" "$3" "$5: the engine could not read the claim on the files of the card"; return 1; }
     [ -z "$cl" ] || ! jq -e '.was == true' <<<"$cl" >/dev/null 2>&1 || moved=2
     # After Test, take back the claim here but leave a passed change for landone() to fit under the lock.
-    if [ "${7:-}" = passed ] && [ "$moved" = 0 ] && { [ "${HIDDENAT:-}" != 0 ] || [ -n "$HIDDENREC" ]; } && testedhere "$3"; then return 0; fi
+    if [ "${7:-}" = passed ] && [ "$moved" = 0 ] && [ -z "${parsecheck:-}" ] && testedhere "$3" &&
+      { [ "${HIDDENAT:-}" != 0 ] || [ -n "${HIDDENREC:-}" ] || ! hiddenpart "$6" >/dev/null; }; then return 0; fi
     # Keep the test commit across a fit that changes only documentation.
     docs=$(cardpatch "$3" ':(exclude)*.md'); dp=''
     if [ -n "$docs" ] && testedhere "$3"; then dp=$(passedcommit "$3") || return 1; fi
@@ -675,6 +676,23 @@ indoubt() { # <worktree> <why>
 # another function has the same one); a marker with no tree there fails. After main moved, the patch-id alone decides,
 # so a card that waits while others land keeps its pass.
 testedhere() { local h t; h=$(git -C "$1" rev-parse HEAD 2>/dev/null) t=$(git -C "$1" write-tree 2>/dev/null); jq -e --arg p "$(cardpatch "$1")" --arg h "$h" --arg t "$t" '.tested == true and $p != "" and .patch == $p and $h != "" and (.head != $h or ($t != "" and .tree == $t))' "$1.ready" >/dev/null 2>&1; } # <worktree>
+# A clean fit keeps the project's checks too, unless main changed the pack or a file named by the command.
+# A part that was not last at Test may now owe the hidden run: landone cannot see the move after settle.
+fitpassed() { # <worktree> <issue json> <issue number>
+  local base cc path paths=()
+  [ -z "${parsecheck:-}" ] && [ ! -e "$1.whole" ] && testedhere "$1" || return 1
+  if [ -z "${HIDDENREC:-}" ]; then
+    [[ $3 =~ ^[1-9][0-9]*$ ]] && [ -e "$HIDDEN/$3/hidden.json" ] && return 1
+    hiddenpart "$2" >/dev/null && return 1
+  fi
+  base=$(passedcommit "$1") || return 1
+  mapfile -d '' -t paths < <(git -C "$1" diff --name-only --no-renames -z "$base" HEAD -- || printf '\0')
+  [ ${#paths[@]} != 0 ] || return 0
+  packget test.checkCommand cc || return 1
+  for path in "${paths[@]}"; do
+    [[ -n $path && $path != .conveyor/* && $cc != *"$path"* ]] || return 1
+  done
+}
 # The passes a card keeps after a fix or a move of main (testkeep(), lib/testrun.sh). With the pack's
 # test.cache "manifest" and test.fileCommand set and
 # the tracer there, each file the list keeps whole as passed (a `pass` line) is checked under test.fileCommand's key,
@@ -710,9 +728,7 @@ sharedtests() { # <worktree> [<merged files, one a line>]
       if [ -n "${own[$f]:-}" ]; then ms=("$ST/testcache/v1/${own[$f]}"); [[ ${own[$f]} == "$k"-* && ${own[$f]} != */* ]] || ms=(-)
       else ms=("$ST/testcache/v1/$k"-*); fi
       if c=$(for h in "${ms[@]}"; do tc_lines "$h" || exit 1; done 2>/dev/null) \
-        && M=$2 awk 'BEGIN { n = split(ENVIRON["M"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { m[a[i]] = 1
-          p = a[i]; if (!sub(/\/[^\/]*$/, "", p)) p = "."; d[p] = 1 } }
-          (/^[FM] / && (substr($0, 3) in m)) || (/^D / && (substr($0, 3) in d)) { r = 1; exit } END { exit r }' <<<"$c"; then
+        && tc_clean "$2" <<<"$c"; then
         clean+=("$f"); else drop+=("$f"); fi
     else drop+=("$f")
     fi

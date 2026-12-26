@@ -36,6 +36,18 @@ async function answeredAway(w, answer) {
   showAt(w, 'sample'); await settle();
 }
 
+test('Rules: the overlap switch shows the saved value and sends both changes to the host', async () => {
+  const [w, answer] = waiting('queue', twoRules((r) => { r.control.rules = { ...r.control.rules, overlap: false }; }));
+  const button = (value) => act(rulesP(w), `overlap-${value}`);
+  assert.equal(button('off').getAttribute('aria-pressed'), 'true');
+  button('on').click();
+  answer(); await settle(); await settle();
+  assert.equal(button('on').getAttribute('aria-pressed'), 'true');
+  button('off').click(); await settle(); await settle();
+  assert.equal(button('off').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(w.posts.filter((p) => p.body.action === 'rules').map((p) => p.body.args), [['overlap=on'], ['overlap=off']]);
+});
+
 // Bug it catches: a standing choice whose answer came after another project was picked was kept only for the project
 // on screen (repo === S.d.repo), so sample, picked again with a snapshot read before the change, showed Off.
 test('Rules: a standing choice answered after a project switch shows on its own project', async () => {

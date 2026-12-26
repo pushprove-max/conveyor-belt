@@ -167,7 +167,7 @@ nocmd() { # <command> <folder for the link folders>: a case hides one CLI so (in
 }
 ! command -v agy > /dev/null || nocmd agy "$T/noagy" || { echo "the machine's agy could not be left out of the cases' PATH" >&2; exit 1; }
 # The same-file check before a pick (overlap(), lib/pick.sh) is never a model call here: it fails, so each issue is
-# picked as it is. A case of that check sets its own (deps.test.sh).
+# picked as it is. The fixture enables the check so cases can supply their own answers (ovlcards.test.sh).
 export CONVEYOR_OVERLAP_CMD=false
 # So is the judge of the rule Split large issues (splitcheck(), lib/slices.sh): a case of that rule sets its own
 # (slices.test.sh).
@@ -347,7 +347,7 @@ tuned() { # <jq filter> <command...>
 # issues is off (its default is on): a card's lines are those of today's cards; its cases (slices.test.sh) turn it on.
 seed() {
   mkdir -p "$ST"
-  echo '{"mode":"run","cap":5,"guard":null,"held":[],"order":[],"rules":{"P0":true,"P1":true,"P2":true,"followups":true,"push":true,"visible":true,"split":"off","never":[]},"model":{"cli":"claude","model":"m","effort":"medium"},"reviewer":{"cli":"codex","model":"x","effort":"medium"},"judge":null,"judgeOn":false,"start":"queue","startHeld":[],"startSeen":[]}' \
+  echo '{"mode":"run","cap":5,"guard":null,"held":[],"order":[],"rules":{"P0":true,"P1":true,"P2":true,"followups":true,"push":true,"visible":true,"split":"off","overlap":true,"never":[]},"model":{"cli":"claude","model":"m","effort":"medium"},"reviewer":{"cli":"codex","model":"x","effort":"medium"},"judge":null,"judgeOn":false,"start":"queue","startHeld":[],"startSeen":[]}' \
     > "$ST/control.json"
   # The sort of the work filed before the self-heals list, logged as run: a loop picks nothing before one is
   # (healsonce(), lib/heals.sh); and the pass that fills heal, marked as run (healsrejudge()), so it takes no stub judge answer. Their cases remove them.
@@ -356,8 +356,8 @@ seed() {
 # The loop's turns, for a check that something did not happen: a case waits for turns the loop takes, not for seconds
 # in which a busy machine's loop may have taken none. watchturns (after setup, before the loop starts) has every loop
 # started from here on note the wait that ends each of its turns in $TURNS, a line holding its main checkout: the
-# engine's own sleep is this function, which knows the wait by its caller (run(), conveyor.sh) and its length (the
-# 0.1 s waits there are for a card being stopped). turns <n> [<main>] (default: $R) returns once that loop has begun <n>
+# engine's own sleep is this function, which knows the wait by its caller (runpause(), lib/run.sh).
+# turns <n> [<main>] (default: $R) returns once that loop has begun <n>
 # more of those waits; the turn between two of them ran whole after the call, so two are one whole turn at least.
 # atturn <commands>: a loop's next such wait runs them (bash) before it is noted, so `turns 1` after it returns once
 # they ran. They run between two turns, never in one: a file one part of a turn read and a later part reads again
@@ -369,7 +369,7 @@ seed() {
 # waited out: four of them would hold a card two minutes.
 watchturns() {
   export TURNS=$T/$CASE/turns; : > "$TURNS"
-  sleep() { case ${FUNCNAME[1]:-} in run) [ "$1" = 0.1 ] || { [ ! -e "$TURNS.at" ] || { bash "$TURNS.at" && rm -f "$TURNS.at"; }; echo "${CONVEYOR_MAIN:-}" >> "$TURNS"; } ;; machineloop) echo machine >> "$TURNS"; set -- 1 ;; seatwait) [ "$1" != "${SEAT_PAUSE:-}" ] || { echo seatwait >> "$TURNS"; set -- 0; } ;; esac; command sleep "$@"; } # sleep: the engine's own, passed on as called
+  sleep() { case ${FUNCNAME[1]:-} in runpause) [ ! -e "$TURNS.at" ] || { bash "$TURNS.at" && rm -f "$TURNS.at"; }; echo "${CONVEYOR_MAIN:-}" >> "$TURNS" ;; machineloop) echo machine >> "$TURNS"; set -- 1 ;; seatwait) [ "$1" != "${SEAT_PAUSE:-}" ] || { echo seatwait >> "$TURNS"; set -- 0; } ;; esac; command sleep "$@"; } # sleep: the engine's own, passed on as called
   export -f sleep
 }
 atturn() { printf '%s\n' "$1" > "$TURNS.new" && mv "$TURNS.new" "$TURNS.at"; } # <commands>

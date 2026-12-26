@@ -176,6 +176,7 @@ fn fast_dep(tool: &str, command: &str, file_path: &str) -> bool {
             .collect();
         !plain.contains("npm")
             && !plain.contains("yarn")
+            && !plain.contains("bun")
             && !plain.contains("pip")
             && !plain.contains("uv")
     } else {

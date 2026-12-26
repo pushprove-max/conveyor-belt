@@ -82,6 +82,10 @@ if [ -n "\${PA_RELEASE_SHA:-}" ] && [ "\${1:-}" = ls-remote ]; then
   exit 0
 fi
 if [ "\$1" = -c ] || [ "\$1" = -C ]; then
+  # Approved jobs push settings and verify the tip against the same bare repository as clone.
+  if [ "\$1" = -C ] && [[ \${3:-} == push || \${3:-} == ls-remote ]]; then
+    exec "\$REAL_GIT" -c "url.\$BARE.insteadOf=\$CLONE_URL" "\$@"
+  fi
   args=("\$@")
   for ((i = 0; i < \${#args[@]}; i++)); do
     if [ "\${args[i]}" = clone ]; then

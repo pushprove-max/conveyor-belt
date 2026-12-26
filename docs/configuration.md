@@ -271,7 +271,8 @@ Some pack settings that this site names:
 - `tunables.fixWarmPing`: the seconds without an answer from the model after which Conveyor sends the card's last Claude session one
   short request from the end of the card's build, through the checks before its review, and while its review runs, so
   that the fix can continue that session from the prompt cache. The default is 240. Conveyor sends two at most after
-  each build, fix or rebase session, and two at most in each review. Set it to 0 to send none ([Cards](cards.md#review-and-the-judge)).
+  each build, fix or rebase session, and two at most in each review. Conveyor sends no requests when Fix session
+  is `fresh` or when you set `tunables.fixWarmPing` to 0 ([Cards](cards.md#review-and-the-judge)).
 - `push.landAs`: the rule Land as, `main` (the default) or `pr`, until the control record sets it ([Land
   as](#land-as)).
 - `push.prMerge`: the rule Merge PR, `button` (the default), `release` or `idle`, until the control record sets it
@@ -2286,6 +2287,11 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
   (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
   it, as does `conveyor.sh control rules flakyheld=on|off`,
+- `rules.overlap` (**Check for overlapping work** in **Rules**, under **Queue & intake**) is off by default.
+  A control record without this setting also reads as off. Set it with `conveyor.sh control rules overlap=on|off`.
+  When it is on, a model checks before a pick whether cards change the same files or another card already
+  did the work. When it is off, Conveyor skips that call. Existing dependencies still apply, and Conveyor
+  still checks how the changes fit when the card lands.
 - `rules.docsweeps`: whether the loop files docs sweep cards. It is off at first, and a control record with no
   `rules.docsweeps` reads as off. When it is on, the loop files docs sweep cards of at most `rules.batchsize` entries each for each area of the docs list that
   has entries and no open docs sweep card, at most one sweep for each area in 24 hours. When it is off, only

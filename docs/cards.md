@@ -147,7 +147,8 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   its files (including open replacements recovered from older handoffs) until each lands or closes. A `Depends on:` line
   that is not one card id and not a list of issues in the form #N (`Depends on: repo #12oops`) holds the card until you
   correct it. The card is not shown as ready, and its rule names the line.
-- **Work that another card covers**. The same-file check looks for cards on the belt and cards that landed a commit.
+- **Work that another card covers**. With `rules.overlap` on (off by default), the same-file check looks for
+  cards on the belt and cards that landed a commit.
   A queued issue or card cannot cover other work. A split part and its parent cannot cover each other,
   even if the check names the parent by its title. A sibling part can cover another part only if it is
   on the belt or has landed a commit.
@@ -402,8 +403,9 @@ ends.
 A card can take pictures of its mockup and of the page it changes with `conveyor.sh shots <mockup> <page>`
 ([Commands](commands.md)). The pictures go to `<worktree>.shots.d/shots/`, beside the worktree, so the change never holds
 them, and they go when the card ends. This is the only browser a card may start: no test starts a browser. The
-machine runs one such browser at a time, and each card runs `shots` at most 3 times in each round: the build, then each fix round. When `shots` takes no pictures,
-the card goes on without them.
+machine runs one such browser at a time. Each card can start the browser 3 times during the build and 3 times in
+each fix round. If the wait for the browser or a test slot expires, the card keeps that run. When `shots` takes
+no pictures, the card goes on without them.
 
 When a card has a mockup, its build and fix briefs ask for pictures from
 [`review.screenshots.command`](configuration.md) and a list of differences under `Look:`.
@@ -1178,7 +1180,9 @@ findings again only with a new, concrete reason.
 A Claude fix session for review findings or for failed tests continues the card's last Claude session
 (`claude --resume`) while that session is still in the prompt cache. With the rule Fix session at `fresh`
 (`fixSession` in [the control record](configuration.md)), such a fix never continues a session, at any effort: it
-starts a new session with the whole brief. An OpenCode fix session continues the card's last
+starts a new session with the whole brief. Conveyor skips Claude keep-warm requests for cards that start
+with Fix session at `fresh`. If you switch to `fresh` during a card, Conveyor stops sending new requests.
+An OpenCode fix session continues the card's last
 OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
 CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
 A continued fix for review findings gets only its own part of the prompt: the section What the review will check, the
@@ -1214,8 +1218,8 @@ session's output, which Conveyor removes later. It holds no text of a prompt, a 
 - `serviceTier`: the last `service_tier` that the Codex session file names, when it names one. A Codex that reads your
   `config.toml` can ask for one.
 
-From the end of a card's build, through the checks before its review, and while its review and judge run, Conveyor
-keeps the card's last Claude session in the prompt cache for the fix. Before a session of the card starts again (a
+With Fix session at `resume`, Conveyor keeps the card's last Claude session in the prompt cache for the fix
+from the end of the build through the checks, review and judge. Before a session of the card starts again (a
 fix, a rebuild or a rebase), Conveyor stops these requests and starts them again after it. It stops them when the card ends. When the `fix` or `testFix` seat could continue that session (the same CLI, model and account), and the session has had no
 answer from the model for the time that the pack's `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
 and route as the session had. It also uses the session's effort when the record gives it. When the route changed after the session's last
@@ -1861,12 +1865,15 @@ The review after one or more test fix sessions in a row gets the cases that fail
 those sessions changed, and their diff. The diff shows the changes to test files first, so a weakened assertion or a
 skipped case stays in view when the diff is long. Later reviews do not get this part.
 
-When that run passed and the review lets the card land with the same change, its Test step does not run those test
-files again. It runs only the other test files of its list: those that the test map, the links and the changed-tests
-command give the change. When that run gave a test file only its changed cases, the Test step does not run those
+When the card's staged change stays the same, the Test step keeps each whole file that passed before review.
+Its test line shows which run passed the file. If those passes cover the list, the step needs no test slot.
+Other files on the list still run, including files from the Card Spine.
+When that run gave a test file only its changed cases, the Test step does not run those
 cases again, but it runs the other cases that its list gives that file, such as a case that a link names.
-When a fix after a `NO-GO` changed the card's files, or a merge onto main put the pass in doubt, the Test step runs
-the tests again.
+If a fix or a merge changes the card's patch, the tests run again. If only main moves, the step runs a file
+again when main changed the file, an input it reported or a path that the test map or a link gives it.
+A change to a shared helper or a path in the pack's `test.triggers` makes all those files run again.
+List these paths from the repository root in `.conveyor/project.json`.
 
 An issue can have hidden test files: test files that you store with `conveyor.sh hidden put`
 ([Commands](commands.md)), apart from the card's builder. When the card's own tests pass and its issue has such files,
@@ -2031,6 +2038,9 @@ Conveyor checks that the merged files parse. If one fails, the card goes to a fi
 The card keeps its passes for lint, product checks, the project's checks (`test.checkCommand`) and tests. It needs
 no room under the card cap to land. The `landed` line names the commit the tests ran on in `passedOn` when that
 commit differs from the parent of the new commit. Older records can show a refusal with the reason `turn` or `stale`.
+
+If Conveyor fits the change before it takes the landing lock, it checks what changed on main. It runs
+`test.checkCommand` again if main changed a file under `.conveyor/` or a file the command names.
 
 When `passedOn` differs from the parent, Conveyor checks main in a separate worktree. It runs lint on files
 changed since the last run, the product checks and `test.checkCommand`. It runs no test files. The checks use

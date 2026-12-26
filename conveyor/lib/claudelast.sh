@@ -300,6 +300,8 @@ WARMPROMPT='Reply with the one word OK.' WARMWAIT=120
 # (fixcanresume() of the fix and the testFix seat: each runs another agent, model or account, or cannot be read), as a
 # ping of it buys nothing.
 warmdue() { # <worktree>
+  # The worker inherited CARDCTL, but a fix reads the live rule in session1().
+  ctl | jq -e '.fixSession == "resume"' >/dev/null || return 1
   [[ ${FIXWARMPING:-} =~ ^[0-9]+$ ]] && [ "$FIXWARMPING" -gt 0 ] && { fixcanresume "$1" || fixcanresume "$1" testFix; } || return 1
   jq -es --argjson now "$EPOCHSECONDS" --argjson p "$FIXWARMPING" --argjson age "$FIXRESUMEAGE" --argjson cx "$FIXRESUMECTX" \
     'select(length == 1) | .[0] | objects
@@ -420,7 +422,7 @@ warmrec() { # <card> <issue> <worktree>
   [ ! -e "$3.warm" ] || : > "$3.warm"
 }
 # A card's one keep-warm handle, kwp (card()'s local, lib/card.sh): "<pid> <the shell that started it (BASHPID)> <card>
-# <issue> <worktree>". warmon() starts keepwarm() of <worktree> once a build, fix or rebase session's checks hold
+# <issue> <worktree>". For Fix session resume, warmon() starts keepwarm() once a build, fix or rebase session's checks hold
 # (checked(), lib/donewhen.sh), so the pings run through the checks before the review too, and again for a review (cardreview()). A keepwarm() of this shell
 # still running for <worktree> is kept, and given two new pings (it takes <worktree>.warm.again, keepwarm()): one kept
 # from the checks could have spent its two before the review began, and a long review then ended past FIXRESUMEAGE. It
@@ -432,6 +434,7 @@ warmrec() { # <card> <issue> <worktree>
 # session and none outlives the card. Only the shell that started it ends it: a subshell cannot wait for it, and
 # would leave the ping running beside the session. With <card>, only that card's.
 warmon() { # <card> <issue> <worktree>
+  jq -e '.fixSession == "resume"' <<<"${CARDCTL:-$(ctl)}" >/dev/null || return 0
   local p o w; read -r p o _ _ w <<<"${kwp:-}"
   if [ -n "${kwp:-}" ] && [ "$o" = "$BASHPID" ] && [ "$w" = "$3" ]; then
     while :; do # its worker runs while it has either file (keepwarm()); with neither, it has ended or is ending
