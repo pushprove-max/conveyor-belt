@@ -145,7 +145,7 @@ fixcontext() { # <worktree> <numbered findings> <review line>
 }
 
 # The prompts of the sessions after the build, each the card's prompt (cardprompt()) with its own part after it: a fix
-# of review findings, a fix of the changed tests (the failing cases, then the last 200 lines of their output), and a rebuild or a port onto main. Each fix's card prompt ends with the latest entries of the attempts record of <key> (attemptsin(), lib/attempts.sh).
+# of review findings, a fix of the changed tests (the failing cases, then the end of their output), and a rebuild or a port onto main. Each fix's card prompt ends with the latest entries of the attempts record of <key> (attemptsin(), lib/attempts.sh).
 fixprompt() { # <card prompt> <findings with ids and repeat section> [<key>] [<review line for FIXCLASS>] [<fixcontext output>]
   printf '%s' "$(attemptsin "$1" "${3:-}")${5:-}"$'\n\n'"$FIX$(jq -e '.sameClass == true' <<<"${4:-null}" >/dev/null 2>&1 && printf '\n%s' "$FIXCLASS")"$'\n'"$2"
 }
@@ -175,8 +175,18 @@ testfixprompt() { # <card prompt> <worktree> <the test run's exit> [the failures
     if [ -n "$name" ] && [[ $line != *" (at "* ]] && n=$(awk -v p="t_$name() {" -v q="[$name]" -v s="'$name'" -v d="\"$name\"" 'index($0, p) == 1 { print NR; t = 1; exit } !m && (index($0, q) || index($0, s) || index($0, d)) { m = NR } END { if (!t && m) print m }' "$2/$file" 2>/dev/null) && [ -n "$n" ]; then line+=" (at $file:$n)"; fi
     f+="- $file${line:+: $line}"$'\n'
   done < <([ -z "${4:-}" ] || jq -r '[.files[]?.file] as $l | ((.files[]? | .file as $f | if (.cases // []) != [] then .cases[] | [$f, (.name // ""), .line] elif .at then [$f, "", .at] else [$f, "", ""] end), (.ownLimit? | arrays | .[] | strings | select(IN($l[]) | not) | [., "", "went past its own time limit"])) | join("\u001f")' <<<"$4" 2>/dev/null)
-  [ -z "$f" ] || f=$'\n\n# The failing cases of the changed tests, each with its file and the place it failed, and each file that went past its own time limit:\n'"$f"
-  printf '%s' "$(attemptsin "$1" "${5:-}")$f"$'\n\n'"$(failnotes "${4:-}" "${6:-}" "$2.test")"$'\n\n# The changed tests fail (exit '"$3"$'): fix that and nothing else. The end of the test output:\n'"$(tail -n 200 "$2.test" 2>/dev/null | tr -d '\000')"
+  local lines=200 bytes=20000 raw
+  # A bare file or command can be all testfails found without a runner log.
+  if jq -e 'any(.files[]?; [.cases, .at, .fail, .output] | any(length > 0))' <<<"${4:-null}" >/dev/null; then
+    lines=40
+    bytes=4000
+  fi
+  if [ -n "$f" ]; then
+    f=$'\n\n# The failing cases of the changed tests, each with its file and the place it failed, and each file that went past its own time limit:\n'"$f"
+  fi
+  # Drop the partial first line. The extra newline protects the first line when the whole tail fits.
+  raw=$({ printf '\n'; tail -n "$lines" "$2.test"; } | tail -c "$((bytes + 1))" | tail -n +2 | tr -d '\000')
+  printf '%s' "$(attemptsin "$1" "${5:-}")$f"$'\n\n'"$(failnotes "${4:-}" "${6:-}" "$2.test")"$'\n\n# The changed tests fail (exit '"$3"$'): fix that and nothing else. The end of the test output:\n'"$raw"
 }
 tfixroute() {
   tfixseen "$wt" && { go=next; return; }

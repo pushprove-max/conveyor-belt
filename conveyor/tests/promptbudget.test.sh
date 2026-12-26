@@ -105,6 +105,30 @@ t_promptbudget() {
   promptcount "$dir/judge" 0 "$reply" '## Done when' 'D<n> met:' '# Rules' '# Reviewer findings'
 }
 
+checktesttail() { # <failures> <lines> <bytes>
+  local wt=$T/$CASE/log prompt want
+  # Short lines can exceed the line budget without reaching the byte limit.
+  want=$(awk -v n="$2" 'BEGIN { for (i=1; i<=n; i++) print i }')
+  printf 'older\n%s\n' "$want" > "$wt.test" || return 1
+  prompt=$(testfixprompt brief "$wt" 1 "$1") || return 1
+  [[ $prompt == *"$wt.test"* && ${prompt#*The end of the test output:$'\n'} == "$want" ]] || return 1
+  # The byte cut falls inside the older line. Keep only the complete diagnostic after it.
+  printf -v want '%0*d' "$(($3 - 2))" 1
+  printf 'old\n%s\n' "$want" > "$wt.test" || return 1
+  prompt=$(testfixprompt "" "$wt" 1 "$1") || return 1
+  [[ $prompt == *"$wt.test"* && ${prompt#*The end of the test output:$'\n'} == "$want" ]]
+}
+t_testfixtail() {
+  setup '[]'
+  # A command without a runner log must keep the longer tail even when listed as failed.
+  fx_in "$(declare -f checktesttail)
+    checktesttail '{\"files\":[{\"file\":\"a.test\",\"cases\":[{\"name\":\"sum\",\"line\":\"FAIL [sum]\"}]}]}' 40 4000 &&
+    checktesttail '{\"files\":[{\"file\":\"a\",\"cases\":[]},{\"file\":\"b\",\"cases\":[],\"output\":\"compile error\"}]}' 40 4000 &&
+    checktesttail '{\"files\":[{\"file\":\"npm test\",\"cases\":[]}]}' 200 20000 &&
+    checktesttail '{\"files\":[]}' 200 20000"
+  [ "$RC" = 0 ] || fail "test fix lost the log path or kept the wrong raw lines"
+}
+
 # A fix must not see excluded reasons, stale locks or unstaged changes, even on a warm resume.
 t_fixcontext() {
   ckpt after_nogo

@@ -1958,8 +1958,9 @@ to its file goes through a symbolic link. The tests need no change for this.
 The test fix session gets the failing cases first, each with its file and the place where it failed. Then it gets the
 path of the whole test output, and the parts of each failure that the end of the output can lose: the expected and
 actual values of a case, and the end of the output of a failed file that names no case. It also gets which cases fail on
-main too, and the files that did not run. This part is at most 6,000 characters. Then it gets the last 200 lines of the
-raw output. A fix session that continues the card's last session gets the same text without the card's prompt, if
+main too, and the files that did not run. This part is at most 6,000 characters. Then it gets up to 40 lines from the
+end of the raw output, at most 4,000 bytes. If Conveyor could not identify a failure, it sends up to 200 lines,
+at most 20,000 bytes. A fix session that continues the card's last session gets the same text without the card's prompt, if
 that session still holds the card's prompt in full. If that session was compacted, or it got a different card prompt,
 the fix session gets the card's prompt again too.
 
