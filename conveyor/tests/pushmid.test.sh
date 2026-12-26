@@ -86,8 +86,10 @@ workerturn() {
       ev_signal pushed
       return 1
     }
-    turnask() { asking=pick; }
-    turnpickstep() { pickstandin; return 1; }
+    # A landing wakes the loop. Spend the single start as a real pick would.
+    turnask() { turneligible; }
+    turneligible() { asking=""; if [ "$left" != 0 ]; then asking=pick; fi; }
+    turnpickstep() { pickstandin; left=0; return 1; }
     '"$1"'
     # loop: run must start the worker before the pick and join it before checking what is still owed.
     run 1
@@ -143,6 +145,7 @@ t_pushworkerlost() {
       fi
       ev_wait pushed 8 && ev_signal release && wait "$cardpid" || exit 3
       unset "mine[$cardpid]"
+      left=0
       running=0
       return 1
     }
@@ -229,6 +232,20 @@ t_pushmidretry() {
     || fail "second worker lost the retry hold: $(cat "$STUB/pushcalls" "$ST/pushwait")"
 }
 
+# The worker's final write can wake the parent while it joins a successful push.
+t_pushjoinwake() {
+  setup '[]'
+  serveeng "$SRC" '
+    left=-1 dispatch="" parent=$BASHPID
+    runtraps
+    pushworker() {
+      read -r msg && [ "$msg" = finish ] || return 1
+      kill -USR1 "$parent" && kill -USR2 "$parent"
+    }
+    pushstart && pushjoin finish && [ -z "$dispatch" ]
+  ' || fail "a record or control wake interrupted the last push"
+}
+
 # The worker must check the same pack and checkout without repeating the loop's notices.
 t_pushworkernotices() {
   workerfixture
@@ -269,7 +286,9 @@ t_pushgapbusy() {
       ev_wait release 12 && echo ended >> "$STUB/pushcalls"
     }
     turncount() { old=due; running=0; }
-    turnask() { asking=pick; }
+    # The landing can request the second pick before the next clock tick.
+    turnask() { turneligible; }
+    turneligible() { asking=pick; }
     turnpickstep() {
       if [ "$RESTARTGAP" != 0 ]; then
         stubland 1 && ev_wait startedpush 5 || exit 3

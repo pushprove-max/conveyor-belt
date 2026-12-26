@@ -37,6 +37,47 @@ t_haltfresh() {
     || fail "halt missed the session started after the first process list: $(tail "$T/$CASE/run.out")"
 }
 
+# loop: only run can show that control's URG reaches the choice and returns to wait
+# without an intervening turn or a start past a hold written during the wait.
+t_dispatchhold() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control pause >/dev/null || fail "could not pause the loop"
+  serveeng "$SRC" 'nojobs
+    IDLE=60 POLL=60
+    asked >/dev/null || exit 1
+    issuesstart() { :; }
+    machineprobe() { :; }
+    turnupkeep() { :; }
+    card() { record "$1" "$2" closed ok; }
+    eval "orig_$(declare -f turnopen)"
+    turnopen() {
+      [ ! -e "$STUB/resumed" ] || : > "$STUB/repeated"
+      orig_turnopen
+    }
+    eval "orig_$(declare -f turnwait)"
+    turnwait() {
+      if [ -n "$serve" ]; then
+        if [ ! -e "$STUB/resumed" ]; then
+          # Force the command to win the race with the record server in this subshell.
+          trap "" USR2
+          jq --argjson p "$loopid" --arg t "$(p_started "$loopid")" ".pid=\$p | .started=\$t" "$SAYS" > "$SAYS.new" && mv "$SAYS.new" "$SAYS" || exit 1
+          machinehold c1 abc123 "[\"check\"]" "[]" || exit 1
+          ( locked control resume ) || exit 1
+          [ -n "$nudged" ] || exit 1
+          : > "$STUB/resumed"
+        else
+          [ "$now" = running ] && [ -n "$mhold" ] && [ "$started" = 0 ] && [ ! -e "$STUB/repeated" ] && : > "$STUB/held"
+          serve=""
+          return
+        fi
+      fi
+      orig_turnwait "$@"
+    }
+    run 1 serve' > "$STUB/run.out" 2>&1
+  [ -e "$STUB/held" ] && grep -q "the machine hold stands; nothing recorded" "$STUB/run.out" \
+    || fail "control resume missed the machine hold or repeated the turn: $(tail "$STUB/run.out")"
+}
+
 # The replacement loop must inherit sessions started while the old worker drains.
 t_restartfresh() {
   sessionturn 'FOLLOW="" RAN=abc123 self=x new=$STUB/adopt

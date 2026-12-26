@@ -3,7 +3,7 @@
 call. Each call is one connection in the stdb_rpc wire format (tools/sh-accel/conveyor_builtins.c).
 
 Usage: python3 -S -m pylib.daemon <sock>                        (state.py --daemon <sock> runs it too)
-       python3 -S -m pylib.daemon --loop <sock> <parent-pid>    (stops when <parent-pid> is gone too)
+       python3 -S -m pylib.daemon --loop <sock> <parent-pid> [<records> <control>]
        python3 -S -m pylib.daemon --ask <sock> <folder> [args]  (calls the records module; exit 69 on transport error)
 
 A call: 'M' <module>, optional, first (with none, the module is state); 'F' <folder>; 'A' <arg> for each arg; 'D';
@@ -179,7 +179,19 @@ def start():
     sys.stdout, sys.stderr = Stream("out", sys.stdout), Stream("err", sys.stderr)
 
 
-def serve(path, parent=None):
+def filemarks(paths):
+    marks = []
+    for path in paths:
+        try:
+            st = os.stat(path)
+        except FileNotFoundError:
+            marks.append(None)
+        else:
+            marks.append((st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+    return marks
+
+
+def serve(path, parent=None, paths=()):
     """The daemon (see the usage), on the Unix socket path, until a SIGTERM, a SIGINT, or (when parent is set) its
     parent process ends; the socket file is removed then."""
     import signal
@@ -201,13 +213,18 @@ def serve(path, parent=None):
             s.bind(path)
     s.listen(64)
     if parent:
-        s.settimeout(5)
+        s.settimeout(0.1 if paths else 5)
+    marks = filemarks(paths)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     start()
     print("ready", file=sys.__stdout__, flush=True)
     timedout = socket.timeout  # Python 3.9: not an alias of TimeoutError there
     try:
         while not parent or os.getppid() == parent:
+            if parent and paths and (current := filemarks(paths)) != marks:
+                control_changed = current[1:] != marks[1:]
+                marks = current
+                os.kill(parent, signal.SIGUSR2 if control_changed else signal.SIGUSR1)
             try:
                 c, _ = s.accept()
             except timedout:
@@ -330,7 +347,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--ask"]:
         sys.exit(ask(*sys.argv[2:]))
     if sys.argv[1:2] == ["--loop"]:
-        sys.exit(serve(sys.argv[2], int(sys.argv[3])))
+        sys.exit(serve(sys.argv[2], int(sys.argv[3]), sys.argv[4:]))
     if len(sys.argv) != 2:
         fail("usage: python3 -S -m pylib.daemon <sock> | --loop <sock> <parent-pid> | --ask <sock> <folder> [args]")
     sys.exit(serve(sys.argv[1]))

@@ -2567,7 +2567,7 @@ ctlpy() { # <file> <hold log> <by> [args]
     holdlog="$2" by="$3" clock="${CONVEYOR_NOW:-}" releaseby="${CONVEYOR_RELEASEBY:-}" unlabeled="${CONVEYOR_UNLABELED:-}" "${k[@]}" \
     -- "$a" "${@:4}"
 }
-# The wake of the running loop: the process loop.json (SAYS) names, while it is that process, is sent URG, which ends
+# A landing sends WINCH at once. For other wakes the process loop.json (SAYS) names is sent URG, which ends
 # its turn's wait at once (run() and turnwait(), lib/run.sh). A loop on an engine before this one ignores URG, as its
 # default is. With no loop running, nothing is sent. Wakes are coalesced: at most one is sent each 2 s. The stamp
 # loop.wake, beside loop.json, holds when the last one was sent (microseconds, $EPOCHREALTIME). A call within 2 s of it
@@ -2579,6 +2579,7 @@ ctlpy() { # <file> <hold log> <by> [args]
 wakeloop() {
   local e t
   IFS=$'\t' read -r e t < <(jq -r '[.pid, .started] | @tsv' "$SAYS" 2>/dev/null) && [[ $e =~ ^[1-9][0-9]*$ ]] && p_alive "$e" "$t" || return 0
+  if [ "${1:-}" = land ]; then kill -WINCH "$e"; return; fi
   (
     flock -n 9 || exit 0
     s='' n=${EPOCHREALTIME//[!0-9]/}

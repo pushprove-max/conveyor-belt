@@ -4,7 +4,7 @@
 # first); a lane that names none is open and starts every kind. The control record holds them as lanes (one array a
 # lane, Card 1 first, of kind ids; [] is open; no key: every lane open, as before lanes) and laneLend (true: a lane none
 # of whose kinds is queued starts the next card of any kind; false or none: it stays free for them). The record server
-# assigns lanes for the loop in snapshot/upnext.py. At 1 the one lane is open. Lanes past
+# assigns lanes for the loop in snapshot/upnext/. At 1 the one lane is open. Lanes past
 # LANESMAX, and past the record's list, are open; entries past the cap are kept and not used. A card keeps its lane to
 # its end; a change of lanes applies to the next card a lane starts. The Board works out the same rule in the page
 # (parts/rules-lanes.js laneFlow()), from the snapshot's queue. The kinds (LANEKINDS) and LANESMAX are lib/control.sh's,

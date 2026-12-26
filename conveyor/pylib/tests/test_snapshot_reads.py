@@ -8,7 +8,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_reads.py."""
 # unit: conveyor/pylib/snapshot/benefit.py
 # unit: conveyor/pylib/snapshot/rellimit.py
 # unit: conveyor/pylib/snapshot/issues.py
-# unit: conveyor/pylib/snapshot/upnext.py
+# unit: conveyor/pylib/snapshot/upnext/__init__.py
 # unit: conveyor/pylib/snapshot/facts.py
 # unit: conveyor/pylib/snapshot/timesplan.py
 # unit: conveyor/pylib/snapshot/rowsio.py

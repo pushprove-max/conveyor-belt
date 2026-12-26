@@ -1340,7 +1340,9 @@ pushread() {
 # No more turns after this point. A trapped wake must not interrupt the join before exec.
 pushjoin() {
   [ -n "${worker:-}" ] || return 0
-  trap - URG
+  trap - URG WINCH
+  # The record server can still signal during the last push. Both signals default to termination.
+  trap '' USR1 USR2
   if [ -z "${PUSHWORK[1]:-}" ] || ! echo "$1" >&"${PUSHWORK[1]}" || ! wait "$worker"; then
     echo "conveyor: the push worker failed" >&2
     return 1

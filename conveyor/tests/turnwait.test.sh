@@ -206,6 +206,108 @@ t_jobclocks() {
     || fail "wrong waits, lost checks, side jobs or archives: $(cat "$STUB"/{timers,lost,side,archive} "$T/$CASE/run.out")"
 }
 
+t_dispatchend() { dispatchcase end; }
+t_dispatchland() { dispatchcase land; }
+t_dispatchrecord() { dispatchcase record; }
+t_dispatchurg() { dispatchcase urg; }
+t_dispatchcontrol() { dispatchcase control; }
+
+# loop: a dead card used to give its slot to #8 before its block paused picks.
+t_dispatchblock() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
+  loop control cap 1 >/dev/null && loop control rules blockrun=1 >/dev/null || fail "blockrun setup failed"
+  ev_open die
+  serveeng "$SRC" 'nojobs
+    asked >/dev/null || exit 1
+    issuesstart() { :; }
+    IDLE=1 POLL=1
+    turnupkeep() { :; }
+    card() {
+      if [ "$2" = 7 ]; then ev_wait die 30; return 1; fi
+      : > "$STUB/extra"
+      record "$1" "$2" closed ok
+    }
+    eval "orig_$(declare -f turnwait)"
+    turnwait() {
+      [ "$started" != 1 ] || ev_signal die
+      orig_turnwait "$@"
+    }
+    run 2' > "$STUB/run.out" 2>&1
+  grep -q "picks paused:" "$STUB/run.out" && [ ! -e "$STUB/extra" ] \
+    || fail "a dead card did not pause picks before #8: $(tail "$STUB/run.out")"
+}
+
+# A wake used to start another round of housekeeping before the free slot got a pick.
+dispatchcase() {
+  local event=$1 limit pipe
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
+  loop control cap 1 >/dev/null || fail "cap 1 was refused"
+  limit=$(loadlimit 8)
+  for pipe in fire next upkeep side release ending; do ev_open "$pipe"; done
+  # loop: only the parent waits on the real card and starts its successor beside the jobs.
+  serveeng "$SRC" 'nojobs
+    POLL=60
+    asked >/dev/null || exit 1
+    issuesstart() { :; }
+    cardchecks() { :; }
+    ovlahead() { :; }
+    overlap() { OVL=$1; OVLN=1; }
+    turnupkeep() {
+      ev_signal upkeep
+      if [ "$event" = end ]; then
+        ev_wait ending 30 && ev_wait next "$limit" || : > "$STUB/late"
+      fi
+      ev_wait release 60 || : > "$STUB/late"
+    }
+    maintest() { ev_signal side; ev_wait release 60 || : > "$STUB/late"; }
+    eval "orig_$(declare -f turnwait)"
+    turnwait() {
+      if [ "$started" = 1 ] && [ -n "$serve" ]; then
+        # serveeng runs in a subshell, so the landing must signal the loop instead of $$.
+        jq --argjson p "$loopid" --arg t "$(p_started "$loopid")" ".pid=\$p | .started=\$t" "$SAYS" > "$SAYS.new" && mv "$SAYS.new" "$SAYS" || exit 1
+        serve=""
+        # Force URG to arrive without a server wake or an early landing mark.
+        if [ "$event" = urg ]; then trap "" USR1; dispatch=""; fi
+        ev_wait upkeep 10 && ev_wait side 10 && ev_signal fire
+      fi
+      orig_turnwait "$@"
+    }
+    eval "orig_$(declare -f turnmark)"
+    turnmark() {
+      if [ -e "$STUB/fired" ] && [ "$started" = 1 ]; then
+        case $1 in
+          picks) if [ "$event" = urg ]; then echo land > "$CARDS/${mine[${!mine[*]}]% *}.nocap"; fi ;;
+          open|ended|side|count|restart|issues) echo "$1" >> "$STUB/between" ;;
+        esac
+      fi
+      orig_turnmark "$@"
+    }
+    card() {
+      if [ "$2" = 7 ]; then
+        [ "$event" != end ] || record "$1" "$2" closed ok
+        ev_wait fire 30 || return 1
+        : > "$STUB/fired"
+        case $event in
+          end) ev_signal ending; return 0 ;;
+          land) capmark "$1" land ;;
+          record) echo land > "$CARDS/$1.nocap"; record "$1" "$2" review ok ;;
+          urg) record "$1" "$2" review ok && wakeloop ;;
+          control) jq ".cap = 2" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" ;;
+        esac
+        ev_wait next "$limit" || : > "$STUB/late"
+      else
+        : > "$STUB/picked"
+        ev_signal next
+        ev_signal release
+        ev_signal release
+      fi
+      record "$1" "$2" closed ok
+    }
+    run 2 serve' > "$STUB/run.out" 2>&1
+  [ -e "$STUB/fired" ] && [ -e "$STUB/picked" ] && [ ! -e "$STUB/between" ] && [ ! -e "$STUB/late" ] \
+    || fail "$event did not pick #8 directly within $limit s: $(cat "$STUB/between" "$STUB/run.out" 2>&1)"
+}
+
 # A stuck-card probe used to hold the next pick even after the only builder ended.
 t_stuckpick() {
   local limit
