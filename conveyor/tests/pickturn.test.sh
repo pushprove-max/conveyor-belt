@@ -190,7 +190,38 @@ t_pickturnlatewait() {
     || fail "expected one retry for waiting #10, its dependency #9 then #7: $(cat "$T/$CASE/run.out")"
 }
 
-# A lane edit and three additions must exhaust one budget, even if the loop wakes.
+# A retry with the old cap missed that the new now issue needed a slot beyond the cap.
+t_pickturnlowercap() {
+  latepick 'locked control cap 2 >/dev/null || exit 8
+    cap=2 ctl=$(ctl) building=1 running=1 mine[1]="cBusy 6"
+    eval "saved_$(declare -f overlap)"
+    overlap() {
+      saved_overlap "$@" || return 1
+      locked control cap 1 >/dev/null && locked control now 8 >/dev/null || exit 8
+    }
+    turnpick; wait' full
+  [ "$(grep "^started " "$T/$CASE/run.out")" = "started 8" ] && [ "$(st 'select(.issue == 8) | .beyond')" = "control now" ] \
+    || fail "the retry did not count #8 beyond the lower cap: $(cat "$T/$CASE/run.out")"
+}
+
+# A locked re-query after a hold must count toward the same limit as a lost slot.
+t_pickturnholdcap() {
+  latepick 'others=0
+    eval "saved_$(declare -f pickquery)"
+    pickquery() {
+      saved_pickquery "$@" || return 1
+      [ -n "${stamp:-}" ] || return 0
+      jq -r ".ready[0].id" <<<"$answer" >> "$STUB/choices"
+      if [ ! -e "$STUB/held" ]; then locked control hold 7 > "$STUB/held" || exit 8; fi
+    }
+    cardsother() { if [ -n "${LOCKHELD:-}" ]; then echo cBranch; fi; }
+    turnpick; wait'
+  [ "$(tr '\n' ' ' < "$STUB/choices")" = '7 8 8 ' ] && [ "$(grep -c 'Dropped #8 .*cap' "$T/$CASE/run.out")" = 1 ] \
+    && grep -q 'No card started after 3 tries' "$T/$CASE/run.out" && ! grep -q '^started ' "$T/$CASE/run.out" && [ -z "$(st 'select(.step == "picked")')" ] \
+    || fail "hold and lost slot did not stop the third choice: $(cat "$STUB/choices" "$T/$CASE/run.out")"
+}
+
+# A lane edit and two additions must exhaust one budget, even if the loop wakes.
 t_pickturnlatelimit() {
   latepick 'tries=0 nudged=1 ISSUESWOKE=0 runcards=""
     eval "saved_$(declare -f overlap)"
@@ -198,12 +229,12 @@ t_pickturnlatelimit() {
       saved_overlap "$@" || return 1
       tries=$((tries + 1))
       if [ "$tries" = 1 ]; then locked control lanes "[[\"issue\"]]" >/dev/null || exit 8
-      elif [ "$tries" -le 4 ]; then locked control now "$((tries + 6))" >/dev/null || exit 8; fi
+      else locked control now "$((tries + 6))" >/dev/null || exit 8; fi
     }
     turnpicks; wait
     echo "tries $tries"'
-  grep -qx 'tries 4' "$T/$CASE/run.out" && grep -q 'joined the now list' "$T/$CASE/run.out" && ! grep -q '^started ' "$T/$CASE/run.out" \
-    || fail "expected three retries and the now reason: $(cat "$T/$CASE/run.out")"
+  grep -qx 'tries 3' "$T/$CASE/run.out" && grep -q 'joined the now list' "$T/$CASE/run.out" && ! grep -q '^started ' "$T/$CASE/run.out" \
+    && grep -q 'No card started after 3 tries' "$T/$CASE/run.out" || fail "expected three tries and the now reason: $(cat "$T/$CASE/run.out")"
 }
 
 # Each now pick must leave the next card available.

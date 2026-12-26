@@ -28,6 +28,10 @@
 
 If a setting changes or another card lands before a card starts, Conveyor checks the queue again.
 If the same card is still first and can start, Conveyor starts it in that turn.
+If another card comes first or the slot closes, Conveyor logs the card it dropped and why.
+It tries again in the same turn. It repeats the same-file check if the new issue needs it or the release limit changed.
+Each pick gets three tries in all, including the first choice, checks of the queue and retries for changes to lanes
+or `now`. If all three fail, Conveyor logs that it stopped the pick.
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
   them be built again. When you release a held issue whose prior cards all ended shut, Conveyor moves those shut cards
@@ -52,8 +56,7 @@ If the same card is still first and can start, Conveyor starts it in that turn.
   ready issue of `now` before the queue order, with no lane or same-file check. If you press **Start now** during
   a pick, the loop checks the new list in the same turn. If the current issue list lacks a `now` issue, the loop
   keeps picking other ready issues. The usual `now` order applies when the issue appears.
-  Changes to `now` and the lanes share a limit of three
-  retries per turn. A main-red fix goes first only if
+  A main-red fix goes first only if
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
   including cards outside `now`. If no free lane can take a waiting card and no card can start, the loop skips
   the pick. When all slots are full, the `now` card takes a slot beyond the cap, and the
@@ -100,7 +103,7 @@ If the same card is still first and can start, Conveyor starts it in that turn.
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
 - `conveyor.sh control rules overlap=on|off` sets the same-file check. It is off by default.
   With the check off, the pick uses the latest lanes and cap. With it on, if a lane edit changes
-  which cards can start, the loop checks again up to three times in the same turn.
+  which cards can start, the loop checks again within the same three tries.
   A ready issue or card in `now` does not wait for this check.
   With it on, before a pick the loop asks the builder's CLI whether an issue and a card on the belt change
   the same part of the same file. Claude Code chooses the model for `haiku`. The check records the model ID

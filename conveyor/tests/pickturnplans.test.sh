@@ -23,6 +23,7 @@ serverturn() {
       local answer
       answer=$(jq ".ctl.order = [8]" | real_recordask "$@") || return 1
       if [ -n "${LOCKHELD:-}" ]; then echo rechecked >&2; echo "$answer"; return; fi
+      if [ "$(jq -r .ready[0].id <<<"$answer")" = 7 ]; then echo "$answer"; return; fi
       [ "$(jq -r .ready[0].id <<<"$answer")" = 8 ] || exit 3
       echo chosen >&2
       '"$1"'
@@ -39,11 +40,12 @@ t_pickserver() {
   grep -qx "started 8" "$T/$CASE/run.out" && jq -se 'map(select(.step=="picked")) | length == 1 and .[0].issue == 8 and (.[0].serverSec | numbers > 0)' "$ST/cards.jsonl" >/dev/null \
     || fail "the loop missed the server choice or its duration: $(cat "$T/$CASE/run.out")"
 }
-# A hold after the answer must win over the choice.
+# A hold after the answer used to waste the turn instead of starting #7.
 t_pickserverheld() {
   serverturn 'locked control hold 8 >/dev/null || exit 4'
   jq -e '.held | index(8)' "$ST/control.json" >/dev/null && grep -qx rechecked "$T/$CASE/run.out" && ! grep -qx 'started 8' "$T/$CASE/run.out" && [ "$(ppcount 8)" = 0 ] \
-    || fail "the loop started #8 despite the hold after selection"
+    && grep -qx 'started 7' "$T/$CASE/run.out" && [ "$(ppcount 7)" = 1 ] && [ "$(grep -c 'Dropped #8 .*held' "$T/$CASE/run.out")" = 1 ] \
+    || fail "expected one logged hold of #8 and one start of #7: $(cat "$T/$CASE/run.out")"
 }
 # An unrelated setting used to lose the turn even when the server still chose #8.
 t_pickserversetting() {

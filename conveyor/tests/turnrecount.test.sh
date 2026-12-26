@@ -40,6 +40,8 @@ t_pickcapother() {
   kill $alive 2>/dev/null; wait $alive 2>/dev/null
   ! grep -q 'did not ask' "$T/$CASE/run.out" || fail "the case's turn did not reach its pick: $(cat "$T/$CASE/run.out")"
   [ -n "$(st 'select(.issue == 9 and .step == "worktree")')" ] || fail "the same-file check was not run, so no land-branch card started during it: $(cat "$T/$CASE/run.out")"
+  [ "$(grep -c 'Dropped #7 .*cap' "$T/$CASE/run.out")" = 1 ] && ! grep -q 'after 3 tries' "$T/$CASE/run.out" \
+    || fail "the retry missed the live branch and kept offering #7: $(cat "$T/$CASE/run.out")"
   [ -z "$(st 'select(.issue == 7)')" ] || fail "cap 2, one loop card and a land-branch card started during the same-file check: the pick started #7 as a third card: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
 }
 

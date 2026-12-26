@@ -50,7 +50,7 @@ t_h28redbig() {
 # Self-heals entry hb9d0e95d08cd. Bug it catches: the loop's turn (turnpick(), lib/run.sh) read control, the same-file
 # check judged #21 alone (one free slot, #4's card on the belt), and `control hold 21` landed while the check ran; the
 # pick after it passed #21 over and started #5, which the check never judged. The hold is made by the check's own
-# command, so it lands at that point; turnpick() must hand the judged issues (JUDGED) to the pick. Now the turn waits.
+# command, so it lands at that point. The turn must judge #5 before starting it.
 t_h28heldjudged() {
   setup "[$(issue 21 2026-01-01 P1),$(issue 5 2026-01-02 P1)]"
   cardrecline c1-4 4 picked 2026-11-01T00:00:00Z
@@ -63,9 +63,10 @@ t_h28heldjudged() {
     asking=1 urgent= red= building=1 cap=2 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
     waits= picked=; turnpick; echo "turnpick $? waits=$waits"; wait'
   unset CONVEYOR_OVERLAP_CMD
-  [ "$(cat "$STUB/judged" 2>/dev/null)" = '#21 ' ] && [ "$(jq -c .held "$ST/control.json")" = '[21]' ] \
-    && grep -qx 'turnpick 1 waits=1' "$T/$CASE/run.out" && ! grep -q '^started' "$T/$CASE/run.out" \
-    || fail "#21 judged alone, then held during the check: the turn did not wait, or started a card (exit $RC, judged '$(cat "$STUB/judged" 2>/dev/null)', held $(jq -c .held "$ST/control.json")): $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/judged" 2>/dev/null)" = '#21 #5 ' ] && [ "$(jq -c .held "$ST/control.json")" = '[21]' ] \
+    && grep -qx 'turnpick 0 waits=' "$T/$CASE/run.out" && [ "$(grep '^started' "$T/$CASE/run.out")" = 'started 5' ] \
+    && grep -q 'Dropped #5 .*same-file check' "$T/$CASE/run.out" \
+    || fail "expected #5 judged and started after the hold on #21: $(cat "$T/$CASE/run.out")"
 }
 
 # Self-heals entry hd388c73548fe. Bug it catches: the belt was paused, and the release run's process died before it
