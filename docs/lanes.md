@@ -1,7 +1,7 @@
 # Lanes
 
 A lane is a worktree of the project for work outside the belt. A lane can ask you a question in its terminal.
-Its subagents cannot ask you directly.
+If you resume an OpenCode research session, it can still ask you questions. Its subagents cannot ask you directly.
 
 `/conveyor-belt:setup` asks if you want a fast lane and a research lane. On yes, it makes the lane. You can also make a
 lane later with its `create` command, below. An existing lane keeps its worktree. A lane runs on the project's
