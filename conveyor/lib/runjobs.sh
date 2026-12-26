@@ -33,8 +33,8 @@ turnside() {
 
 # The loop owns this private socket. Keep the pid and folder until the EXIT trap, after run's locals go away.
 recordlaunch() {
-  # Only the loop installs the record and control signal handlers.
-  [ "$1" != "${loopid:-}" ] || set -- "$1" "$STATE" "$CONTROL"
+  # The server signals the loop when a record changes or a machine slot opens.
+  [ "$1" != "${loopid:-}" ] || set -- "$1" "$STATE" "$CONTROL" "$MACH/released" "$GHLIMIT" "$HOST"
   PYTHONPATH="$HERE" exec python3 -S -c "$PYMOD" pylib.daemon --loop "$CONVEYOR_STDB_SOCK" "$@"
 }
 recordstart() {

@@ -250,8 +250,18 @@ cardtest() {
   # The rule Skip the Test step on (testskip(), lib/testrun.sh): no test of the card runs, and
   # the card does not wait for a red main, where it would run nothing. The step ends as a pass does,
   # and cardlanding() writes its test line, result skipped. So too, skipped by the owner, while the owner's skip-tests land holds for its change (ownland(), lib/skiptests.sh), after main moved too; and for `heals fix`'s landing (LANDHEALSFIX, landbranch(), lib/lane.sh: comment and doc text alone).
+  local first=''
   tskip=''
-  if { ownland "$wt" && tskip=$TESTSKIPOWNER; } || { [ -n "${LANDHEALSFIX:-}" ] && tskip=$TESTSKIPHEALS; } || { testskip "$c" && tskip=$TESTSKIPPED$(mutskipped); }; then [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)
+  if ownland "$wt"; then tskip=$TESTSKIPOWNER
+  elif [ -n "${LANDHEALSFIX:-}" ]; then tskip=$TESTSKIPHEALS
+  elif testskip "$c"; then
+    if [ "$TESTSKIPPED" = "$TESTNOTYET" ]; then
+      firstcode "$wt"; sx=$?
+      case $sx in 0) first=1 ;; 1) ;; *) block "$c" "$n" "$wt" "test: could not read the staged change"; return ;; esac
+    fi
+    [ -n "$first" ] || tskip=$TESTSKIPPED$(mutskipped)
+  fi
+  if [ -n "$tskip" ]; then [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)
     sec=0; rc=0; ran=''; own=''; repaired=''; TEST_REFUSED=''; rm -f "$wt.stop"; go=''; return
   fi
   mainredhold; rc=$?; [ $rc = 9 ] || return $rc; [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) # main red: the step waits (mainredhold())
@@ -259,7 +269,20 @@ cardtest() {
   # The times its own run took go on its test line (testlist.sh slowtests()); only a test rule files an issue about a test
   # file (testrulespass(), after the test line is recorded).
   testedhere "$wt" || own=1
-  [ -z "$own" ] || { ran=1; tests "$wt"; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; }
+  if [ -n "$own" ]; then
+    ran=1
+    if [ -n "$first" ]; then
+      firsttests "$wt"; rc=$?
+      names || { block "$c" "$n" "$wt" "test: could not read the project pack on main"; return; }
+      if [ "$rc" != 0 ] && [ -z "$TEST_OWNSKIP" ]; then
+        zerobounce "The first tests did not pass (exit $rc)."$'\n'"$(tail -c 4000 "$wt.test")"
+        return 0
+      fi
+    else
+      tests "$wt"; rc=$?
+    fi
+    [ $rc != 0 ] || slowtests "$wt" || :
+  fi
   [ $rc != 0 ] || [ -z "$own" ] || { zerobounce || return 0; marktested "$c" "$n" "$wt" || return; } # a change of code with no linked test goes back once (lib/zerotests.sh)
   sec=$((SECONDS - sec)); stepwait end # its own run's wait for a slot too, which norun() clears from TEST_WAIT
   # The owner's skip-tests ended its run (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed(). A run that passed: the rule Mutation checks at Test step checks the card's changed test files (mutstep(), lib/mutate.sh), and a file under its minimum fails the step.
@@ -745,7 +768,7 @@ cardland() {
       parsecheck=1; go=end; mergeparse "$t" "$((rc - 2))"; return
     fi
     # Not landed (main moved, a release run, a conflict): it lands no more now, so the loop counts it against
-    # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
+    # the cap again (capmark(), lib/runwake.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it
     # waits for room under the cap among them (caphold()), so a landing that failed never puts more cards to work than the cap. A refusal goes on its land refused line (landrefused(), lib/claim.sh).
     rm -f "$wt.nocap"; landrefused "$t" "$lst" "${t5[@]}"

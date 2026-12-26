@@ -3,7 +3,7 @@
 call. Each call is one connection in the stdb_rpc wire format (tools/sh-accel/conveyor_builtins.c).
 
 Usage: python3 -S -m pylib.daemon <sock>                        (state.py --daemon <sock> runs it too)
-       python3 -S -m pylib.daemon --loop <sock> <parent-pid> [<records> <control>]
+       python3 -S -m pylib.daemon --loop <sock> <parent-pid> [<records> <control> <released> <ghlimit> <host>]
        python3 -S -m pylib.daemon --ask <sock> <folder> [args]  (calls the records module; exit 69 on transport error)
 
 A call: 'M' <module>, optional, first (with none, the module is state); 'F' <folder>; 'A' <arg> for each arg; 'D';
@@ -222,9 +222,9 @@ def serve(path, parent=None, paths=()):
     try:
         while not parent or os.getppid() == parent:
             if parent and paths and (current := filemarks(paths)) != marks:
-                control_changed = current[1:] != marks[1:]
+                other_changed = current[1:] != marks[1:]
                 marks = current
-                os.kill(parent, signal.SIGUSR2 if control_changed else signal.SIGUSR1)
+                os.kill(parent, signal.SIGUSR2 if other_changed else signal.SIGUSR1)
             try:
                 c, _ = s.accept()
             except timedout:
@@ -349,5 +349,5 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--loop"]:
         sys.exit(serve(sys.argv[2], int(sys.argv[3]), sys.argv[4:]))
     if len(sys.argv) != 2:
-        fail("usage: python3 -S -m pylib.daemon <sock> | --loop <sock> <parent-pid> | --ask <sock> <folder> [args]")
+        fail("usage: python3 -S -m pylib.daemon <sock> | --loop <sock> <parent-pid> [<records> <other-files>...] | --ask <sock> <folder> [args]")
     sys.exit(serve(sys.argv[1]))

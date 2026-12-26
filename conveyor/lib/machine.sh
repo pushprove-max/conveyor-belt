@@ -204,7 +204,7 @@ machineerr() {
   done
 }
 machineloop() {
-  local -A kid=() at=() rec=(); local recs known r m e p o nap='' why told='' pu=''
+  local -A kid=() at=() rec=(); local recs known r m e p o nap='' why told=''
   # On Linux this process is the child subreaper of all it starts (prctl, set through python3 and kept by the bash it
   # then becomes: this file, run again): a process left with no parent, whatever group or session it made and
   # whatever it took out of its environment, is this process's own child, and is ended with it (machinestop).
@@ -237,7 +237,7 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$(sed -n 's/^SigIgn:[[:space:]]*//p' "/pr
   trap 'machinesig INT' INT; trap 'machinesig HUP' HUP; trap 'machinesig QUIT' QUIT; trap 'machinesig USR1' USR1; trap 'machinesig USR2' USR2; trap 'machinesig ALRM' ALRM
   while :; do
     # Clear an expired machine-wide timed pause before checking records and starting loops.
-    pu=''; ! pu=$(machinepauseexpire) || [ -z "$pu" ] || echo "conveyor: timed pause ended at $pu; resuming" >&2
+    machinepauseend
     # Records that do not read stop no loop (the file may be half written); records read as none stop every loop.
     # Why they do not is said when it changes, never at every turn (as the loop's own reason is: run, told).
     known=1 why=''; recs=$(projects 2>/dev/null) || { known=''; why=$(projects 2>&1 >/dev/null) || :; why=${why:-$told}; }
@@ -303,6 +303,13 @@ machinemode() { # <pause [--for <dur> | --until <UTC|HH:MM>] | resume>
   hostset 'if $a == "pause" then .mode = "pause" | del(.pauseUntil) else del(.mode, .pauseUntil) end' "$1" || return 1
   if [ "$1" = pause ]; then echo "conveyor: the machine's Conveyor is paused: no project starts a new card (cards running finish)"
   else echo "conveyor: the machine's Conveyor runs again: each project picks as its own record says"; fi
+}
+# Only the loop that cleared the pause gets a timestamp to log.
+machinepauseend() {
+  local pu
+  if ! pu=$(machinepauseexpire); then echo "conveyor: could not clear the timed pause in $HOST" >&2
+  elif [ -n "$pu" ]; then echo "conveyor: timed pause ended at $pu; resuming" >&2
+  fi
 }
 # Under $HOST.lock: if host.json is in a timed pause (mode == "pause" and pauseUntil <= now), clear mode and
 # pauseUntil atomically and print the ended pauseUntil timestamp.

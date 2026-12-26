@@ -39,6 +39,29 @@ class ForemanControls(unittest.TestCase):
         self.assertTrue(reply.body.strip().endswith(b'ruling NOT logged'))
         self.assertGreater(int(reply.headers['X-Answered-At']), 0)
 
+    def test_pasted_spaces_cannot_send_a_different_case_or_reason_to_the_host(self):
+        text = 'adds\u00a0one\t👩‍💻'
+        run = '0123456789ab'
+        edits = ['--edit', '1', text, 'body', '--edit', '2', text, 'body']
+        for request in [
+            h.act('flaky-off', 'a.py: adds\u00a0one', text),
+            h.act('heals', 'batch', '-', '--held', '--prio', 'P2', '--title', text),
+            h.act('approve', '42', text), h.act('decline', '42', text),
+            h.act('testrules', 'set', text, 'on', 'true'),
+            h.act('test-close', '42', text),
+            h.act('test-settings', 'slow-mark', 'a.py', text),
+            h.act('suite-plan-file', run, *edits),
+            h.act('pattern-scan-file', run, *edits),
+            h.act('ssot-file', run, '--batch', *edits),
+            h.act('ssot-dismiss', 'duplicate-helper:0123456789abcdef', '--why', text),
+            h.act('pattern-scan-dismiss', run, 'p1', '--why', text),
+            h.act('release-scan-dismiss', 'p1', 'a.py', '1', '--why', text, '--sha', 'a' * 40, '--base', 'v1.0.0'),
+        ]:
+            with self.subTest(action=request['action']):
+                expected = [arg.replace('\u00a0', ' ').replace('\t', ' ') for arg in request['args']]
+                self.assertTrue(h.ds.control_ok(request))
+                self.assertEqual(request['args'], expected)
+
     @patch.dict(os.environ)
     def test_recovery_reaches_the_host_with_intact_arguments_and_logs_each_action(self):
         h.fresh()
@@ -48,6 +71,8 @@ class ForemanControls(unittest.TestCase):
         card = 'c20250101T000000-sample-42'
         split = card[:-2] + '0'
         note = "Don't expand $(echo shell)".ljust(500, '!')
+        # A pasted answer or comment used to reach the host and audit log with raw spaces.
+        pasted, clean = 'go\u00a0now\t👩‍💻', 'go now 👩‍💻'
         multiline_note = (
             "the changed tests failed again after their 2 fix rounds (exit 1); nothing landed.\n"
             + ("FAIL: $(echo shell) line padding\n" * 20)
@@ -76,6 +101,8 @@ class ForemanControls(unittest.TestCase):
             (['retry', card, '--fresh'], ['retry', '42', '--fresh']),
             (['retry', '42', '--no-decision'], None),
             (['decide', card, note], None),
+            (['decide', card, pasted], ['decide', card, clean]),
+            (['comment-retry', '42', pasted], ['retry', '42']),
             (['comment-retry', '42', note], ['retry', '42']),
             # Bug it catches (#3790): multiline/long (>500 char) first-test-failure blocks returned HTTP 400.
             (['comment-retry', '42', multiline_note], ['retry', '42']),
@@ -105,11 +132,12 @@ class ForemanControls(unittest.TestCase):
                     self.assertEqual(writes, [f'CONVEYOR_MAIN={h.HM} ' + ' '.join(expected)])
                 else:
                     self.assertEqual(h.lines(folder / 'conveyor-args'), expected or request)
+                logged = [clean if arg == pasted else arg for arg in request]
                 if request[0] == 'comment-retry':
-                    self.assertEqual(h.read(folder / 'gh-argv').split('\0'), ['issue', 'comment', '42', '--body', request[2], ''])
+                    self.assertEqual(h.read(folder / 'gh-argv').split('\0'), ['issue', 'comment', '42', '--body', logged[2], ''])
                     self.assertTrue((folder / 'gh-writes').exists())
                 rows.append(json.loads(h.lines(log)[-1]))
-                self.assertEqual(rows[-1]['question'], 'Board control: ' + ' '.join(request))
+                self.assertEqual(rows[-1]['question'], 'Board control: ' + ' '.join(logged))
                 self.assertEqual(len(h.lines(log)), len(rows))
 
         # A rejected comment must prevent the retry, even when the host would accept it.
@@ -140,7 +168,7 @@ class ForemanControls(unittest.TestCase):
             ('undo-auto', 'bad'), ('decide', card, '2'),
             *[('decide', card, text) for text in ('', ' padded', 'two\nlines', note + '!')],
             *[('comment-retry', '42', text)
-              for text in ('', '   ', '\n\n', 'a\x00b', 'a\tb', 'a\rb', 'x' * (h.ds.TEST_ISSUE_BODY + 1))],
+              for text in ('', '   ', '\n\n', 'a\x00b', '\t', 'a\rb', 'x' * (h.ds.TEST_ISSUE_BODY + 1))],
         ]:
             with self.subTest(request=request):
                 self.assertEqual(h.ctl(h.act(*request), jar).status, 400)

@@ -58,31 +58,6 @@ machined() { grep -qE '^(cmd machine |  machine\) )' "$1" 2>/dev/null; }
 # first, even with every slot taken: the cap counts every card that waits on it, and with the belt full of such cards
 # it would never be picked. A card that waited once and went on starts nothing past the cap.
 # A run with --only takes only the listed ones.
-# How many of the loop's cards in progress only wait now: alive, with <worktree>.idle standing. A card stands it while
-# it sleeps out a wait on a same-file card (settle()), or for main to change on a
-# red main (mainred.sh mainwait()), or for the machine hold to go (mainred.sh holdwait()), or for its seat's CLI to come back (seatwait()); never while it runs its checks or tests. The machine's count (room()) leaves
-# them out; the cap on the loop's cards counts them.
-idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
-  local p c n=0
-  while read -r p c; do [ -n "$c" ] && [ -e "$CARDS/$c.idle" ] && kill -0 "$p" 2>/dev/null && n=$((n + 1)); done <<<"$1"
-  echo "$n"
-}
-# The mark of a card that runs no builder session now: <worktree>.nocap, holding the step, from the start of its
-# review (with the judge), test or land step (began(), lib/card.sh) to the start of its next build, fix, rebase or file
-# step. Only a card in its land step, not waiting on another card or on main, is left out of the loop's count against
-# the cap (offcap()): every other card on the belt counts; one that files its follow-ups after its landing (landfile()) is in its land step.
-# A card that wakes from a wait at its claim (settle(), lib/claim.sh) to run its lint, checks or tests takes the mark
-# away until its next step begins: those run before the landing.
-# A card whose mark becomes land frees its place under the cap, so the mark, once written, wakes the loop (wakeloop(),
-# lib/control.sh) to fill it: once, not again while the mark stays land. Bug: the loop slept on to its turn's timer.
-capmark() { # <card> <the step it begins>
-  local o=''
-  case $2 in
-    land) read -r o 2> /dev/null < "$CARDS/$1.nocap" || :; printf '%s\n' land > "$CARDS/$1.nocap" && { [ "$o" = land ] || wakeloop land; } ;;
-    review|test) printf '%s\n' "$2" > "$CARDS/$1.nocap" ;;
-    *) rm -f "$CARDS/$1.nocap" ;;
-  esac
-}
 # The loop's cards that wait for their seat's CLI (seatwait(), lib/control.sh: alive, <worktree>.idle standing, their
 # live record's cli naming it) whose step starts again in this turn: each once the CLI is on PATH and the host's
 # report, read fresh, lists it. Each has its idle mark taken away here and the card starts its step.
@@ -237,6 +212,7 @@ turnwait() {
     wait -n -p ended "$timer" "${j[@]}" "${!mine[@]}" 2>/dev/null
     [ "$?" -gt 128 ] && [ -z "${ended:-}" ] || break
   done
+  if [ "${ended:-}" = "$timer" ]; then tick=1; fi
   nudged=''
 }
 # A `run` (not a serve) may end at this turn, read in run()'s own variables: no card of its own runs or is left in mine (one
@@ -328,7 +304,9 @@ turnopen() {
 }
 # Both paths have just read the pack. A machine hold or missing CLI stops either pick.
 pickcontrol() {
-  recordmark=$(p_filekey "$STATE")
+  recordmark=$(dispatchmarks)
+  printf -v pickday '%(%F)T' "${CONVEYOR_NOW:-$EPOCHSECONDS}"
+  ghblocked='' ruleat=''
   mhold=''; [ -n "$nopack" ] || mhold=$(machineheld)
   [ "$mhold" = "$htold" ] || { htold=$mhold; [ -z "$mhold" ] || echo "conveyor: $mhold" >&2; }
   # The seats and the host's CLIs are worked out once in this shell (clis, its words dropped), so the check below,
@@ -370,6 +348,13 @@ pickcontrol() {
   fi
   dayspend=$STATE.day; : 2>/dev/null > "$dayspend" || dayspend=''; now=$(DAYNOTE=1 DAYSPENT=$dayspend state "$ctl" "$pct") # dayspend: the file of the turn's day's spend (dayspent(), lib/records.sh: one loop a checkout, under the run lock), emptied here, so the first read of the turn, by its state or by a pick (turnpick() gives it as DAYSPENT) after a rule dayusd set since, is its only one but each pick's commit, which prices the day again under the records' lock (pick(), lib/pickserver.sh); "" for none. DAYNOTE: the daily limit's word on unpriced steps, once a turn (daywhy(), lib/records.sh); guardtell: the guard's hold, in the loop log as it starts and ends (lib/control.sh)
   guardtell "$binding" "$guardrow"
+  case $now in
+    paused) ruleat=$(jq -r 'select(.signin == null) | .pauseUntil | strings | fromdate' <<<"$ctl") ;;
+    "paused by guard") guardclock "$guardrow" ;;
+    running) machinepauseclock ;;
+    "paused by quiet hours"*) ruleat=$(jq -r --arg t "$(clock)" '
+      ($t | fromdate) as $s | (($t[:11] + .rules.quiet[6:] + ":00Z") | fromdate) | if . <= $s then . + 86400 else . end' <<<"$ctl") ;;
+  esac
   local swline
   swarn=''; [ -n "$nopack" ] || [ -z "$ctl" ] || swarn=$(seatwarns "$ctl")
   if [ "$swarn" != "${stold:-}" ]; then
@@ -696,7 +681,8 @@ turneligible() {
   # A paused belt (`control pause`) asks as a running one, for the issues, the seats and a machine slot, while a red release lifts the pause for its fix cards and no other hold stands (pauselift(), lib/relfix.sh; pick(), lib/pickserver.sh).
   local ask=$now; [ "$now" != paused ] || ask=$(DAYSPENT=${dayspend:-} state "$(pauselift "${ctl:-}")" "$pct") || ask=$now
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${ctl:-}" "$building" "$cap" "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
-    if apifresh || ! healsonce || { [ "$ask" = running ] && ghwait > /dev/null; }; then waits=1
+    if apifresh || ! healsonce; then waits=1
+    elif [ "$ask" = running ] && ghwait >/dev/null; then waits=1 ghblocked=1
     elif [ "$ask" != running ]; then asking=1
     else
       # shellcheck disable=SC2034 # turnpicks compares the wake count before each pick.
@@ -727,14 +713,13 @@ turneligible() {
   # pick holds that issue's card alone while one is at the guard (cardheld(), lib/pick.sh); the queue goes on.
   [ "$asking" != 1 ] || [ "$ask" != running ] || [ -z "$guard" ] || [ -z "$issues" ] \
     || for n in $(seatissues "$ctl" "$issues"); do
-      SEATCARD=$n guardread "$ctl" ask >/dev/null
+      guardclock "$(SEATCARD=$n guardread "$ctl" ask)"
     done
   # The machine's count of this project's cards (room()): those in review or in their Test step count, as the
   # machine's cap is over every card that builds, reviews or tests; the waiting ones are left out as here, and no card
   # of it waits for a slot when it asks for none.
   # shellcheck disable=SC2034 # RUNNING is read by room() and slotput, from lib/pick.sh
   RUNNING=$inuse; slotturn "$inuse" "$([ "$asking" = 1 ] && [ "$ask" = running ] && echo 1)"
-  return 0
 }
 issuework() {
   # A blocked card whose issue was closed leaves the blocked lists (shut), and the issue leaves the open list this
@@ -837,7 +822,7 @@ pushensure() { # <open or event>
   fi
 }
 runtraps() {
-  # Only the private record server sends USR1 (records) and USR2 (control). It stops before exec.
+  # The private record server sends USR1 for records and USR2 for any other watched file. It stops before exec.
   trap 'if [ "$left" != 0 ] || [ -s "$RETRIED" ]; then dispatch=1; [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null; fi' USR1
   trap 'dispatch=1; [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' USR2
   # A landing uses WINCH like the issue reader. dispatchready checks which cards released a slot.
@@ -850,11 +835,19 @@ runtraps() {
   trap 'p_inhibit_stop "${inhibitor:-}"; issuesend; scanend; recordend' EXIT
   trap 'p_inhibit_stop "${inhibitor:-}"; inhibitor=""; [ -z "${timer:-}" ] || { kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; timer=""; }; issuesend; upkeepend; trap - TERM; kill -TERM "$BASHPID"' TERM
 }
+dispatchclock() {
+  local day at=${CONVEYOR_NOW:-$EPOCHSECONDS}
+  printf -v day '%(%F)T' "$at"
+  if [ -n "$ghblocked" ] && ! ghwait >/dev/null; then
+    ghblocked=''
+    [ -z "$reader" ] || kill -URG "$reader"
+    return 0
+  fi
+  [ "$day" != "$pickday" ] || { [ -n "$ruleat" ] && [ "$at" -ge "$ruleat" ]; }
+}
+# Keep the original upkeep deadline across wakes. A quiet tick checks only the pick inputs.
 runpause() {
-  # An ended card returns from turnwait at once for dispatch before the next turn.
-  # A timer ends the wait too, even with every slot taken, so the loop checks for free slots; it is gone
-  # again before the cards are next counted. Its length is worked out here, not in the timer: one ended while it
-  # still worked that out wrote an error (a broken pipe) into the loop's output, at any turn.
+  local tick
   turnmark wait; { [ "$running" != 0 ] || pushbusy || [ -n "$waits" ]; } && t=$POLL || t=$IDLE
   jobtimer "$turnstart" "$deadline" '' "$lostat" "$reviver" "$scanat" "$scanner" "$archiveat" "$archiver" \
     "$((ktried + UPKEEPGAP))" "$keeper" "$((stried + UPKEEPGAP))" "$surveyor" \
@@ -862,9 +855,16 @@ runpause() {
     "$((gtried + UPKEEPGAP))" "$merger" "$((atried + UPKEEPGAP))" "$asker" \
     "$((rtried + UPKEEPGAP))" "$fixer" "$((ttook + UPKEEPGAP))" "$taker"
   deadline=$((SECONDS + t))
-  sleep "$t" 8>&- & timer=$!
-  # The timer is cleared once it is waited for: a wake then kills no other process given its pid.
-  turnwait "${RUNWAIT[@]}"; kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; timer=''
+  while :; do
+    tick=''
+    sleep 1 8>&- & timer=$!
+    turnwait "${RUNWAIT[@]}"
+    kill "$timer" 2>/dev/null
+    wait "$timer" 2>/dev/null
+    timer=''
+    [ -n "$tick" ] && [ "$SECONDS" -lt "$deadline" ] || break
+    if dispatchready mine "$landingcards" "$recordmark"; then dispatch=1; break; fi
+  done
 }
 runlock() {
   # One loop per checkout: the cap counts this loop's own cards, so a second loop beside it would double it.
@@ -927,7 +927,7 @@ run() { # [max-cards] [serve]
     left=-1 ONLYNAMED=$ONLY
     if ghwait >/dev/null; then onlyreport "$issues"; else reportonly=1; fi
   fi
-  local pushsince=$SECONDS triedat=0 firstturn=1 dispatch='' deadline='' turnstart recordmark=''
+  local pushsince=$SECONDS triedat=0 firstturn=1 dispatch='' deadline='' turnstart recordmark='' ruleat='' ghblocked='' pickday=''
   pushstart || exit 1
   runturns
   scanend
@@ -937,15 +937,12 @@ run() { # [max-cards] [serve]
 }
 runturns() {
   while :; do
-    if [ -z "$firstturn" ] && dispatchready mine "$landingcards" "$ctl" "$recordmark"; then
+    if [ -z "$firstturn" ] && dispatchready mine "$landingcards" "$recordmark"; then
       dispatch='' issueready='' waits='' stuck=()
       [ -z "${!mine[*]}" ] || issueafter=''
       dispatchpick "$left" "$recorddir" || { turnretry picks; continue; }
       turnfails=0 recordtried=''
-      if [ -z "$serve${!mine[*]}" ]; then
-        if [ "$left" = 0 ] && [ ! -s "$RETRIED" ]; then runends && break
-        else issuesstart "$loopid" "$running"; fi
-      fi
+      runends && break
       # A stream of records must not postpone the next clock tick.
       if [ -z "$deadline" ] || [ "$SECONDS" -lt "$deadline" ]; then runpause; continue; fi
     fi

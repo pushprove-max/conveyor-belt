@@ -177,7 +177,7 @@ def quiet_rule_ok(x):
 def body_ok(x):
     """Whether x is a multiline text body: non-blank printable lines, up to TEST_ISSUE_BODY chars."""
     return (1 <= len(x.strip()) and len(x) <= TEST_ISSUE_BODY
-            and all(line.isprintable() for line in x.split('\n')))
+            and all(_base.printable_line(line) for line in _base.plain_spaces(x).split('\n')))
 
 
 def control_ok(body):
@@ -299,10 +299,11 @@ def _blocked_ok(a, v):
             v[1:] in (['--fresh'], ['--no-decision']) or
             n == 3 and v[1] == '--usd' and re.fullmatch(r'[1-9][0-9]{0,3}|10000', v[2]) is not None)
     if a == 'comment-retry' and n == 2:
+        v[1] = _base.plain_spaces(v[1])
         return _base.ISSUE.fullmatch(v[0]) is not None and body_ok(v[1])
     if a == 'decide' and n == 2:
         # A bare number selects an option and must carry the question's --asked time.
-        return (_base.BELTCARD.fullmatch(v[0]) is not None and _base.said_ok(v[1], 500)
+        return (_base.BELTCARD.fullmatch(v[0]) is not None and _base.said_ok(v, 1, 500)
                 and not re.fullmatch('[0-9]+', v[1]))
     if a in ('shut', 'skip-tests'):
         return n > 0 and _base.BELTCARD.fullmatch(v[0]) is not None and (
@@ -349,7 +350,7 @@ def _heals_ok(v):
             return False
         rest = rest[2:]
     if rest[:1] == ['--title']:
-        if len(rest) < 2 or not _base.said_ok(rest[1]) or len(rest[1]) > 200:
+        if len(rest) < 2 or not _base.said_ok(v, n - len(rest) + 1, 200):
             return False
         rest = rest[2:]
     return len(rest) <= 400 and all(entry.fullmatch(x) for x in rest)
@@ -361,7 +362,7 @@ def _issue_ok(a, v):
     if a in ('order', 'unpin'):
         return _base.order_ok(a, v)
     if a in ('approve', 'decline'):  # the issue (or the card id of a card with no issue), then a condition (approve) or a reason (decline), if any
-        return 1 <= n <= 2 and (_base.ISSUE.fullmatch(v[0]) or _base.REDCARD.fullmatch(v[0])) is not None and (n == 1 or _base.said_ok(v[1]))
+        return 1 <= n <= 2 and (_base.ISSUE.fullmatch(v[0]) or _base.REDCARD.fullmatch(v[0])) is not None and (n == 1 or _base.said_ok(v, 1))
     if a == 'unlabel':  # the issue and the labels that hold it back
         return 2 <= n <= 6 and ISSUE.fullmatch(v[0]) is not None and all(LABEL.fullmatch(x) for x in v[1:])
     if a == 'depends':  # the issue, add or remove, then 1 to DEPENDS_MAX issues of its Depends on: line (the host checks each)
@@ -438,11 +439,11 @@ def _test_ok(a, v):
         return 1 <= n <= TEST_FILES_MAX and all(TEST_FILE.fullmatch(x) for x in v)
     if a == 'testrules':  # the Tests page's Auto-file: the switch, a guard, or one setting of a rule
         return (v in (['on'], ['off']) or (n == 3 and v[0] == 'guard' and v[1] in RULE_GUARDS and RULE_VALUE.fullmatch(v[2]) is not None)
-                or (n == 4 and v[0] == 'set' and said_ok(v[1]) and v[2] in RULE_KEYS and RULE_VALUE.fullmatch(v[3]) is not None))
+                or (n == 4 and v[0] == 'set' and said_ok(v, 1) and v[2] in RULE_KEYS and RULE_VALUE.fullmatch(v[3]) is not None))
     if a == 'flaky-off':  # Keep a case off: "<test file>: <case>", then why
-        return n == 2 and said_ok(v[0]) and said_ok(v[1]) and TEST_FILE.fullmatch(v[0].split(': ', 1)[0]) is not None and ': ' in v[0]
+        return n == 2 and said_ok(v, 0) and said_ok(v, 1) and TEST_FILE.fullmatch(v[0].split(': ', 1)[0]) is not None and ': ' in v[0]
     if a == 'test-close':  # Close its issue as done, or put back a flaky case (its flaky issue closed): the issue, then the comment
-        return n == 2 and ISSUE.fullmatch(v[0]) is not None and said_ok(v[1])
+        return n == 2 and ISSUE.fullmatch(v[0]) is not None and said_ok(v, 1)
 
 
 def _filing_ok(a, v):
@@ -454,9 +455,13 @@ def _filing_ok(a, v):
             v, n = v[:-2], n - 2
         return n in (1, 2) and MODEL.fullmatch(v[0]) is not None and (n == 1 or v[1] in EFFORTS)
     if a == 'test-issue':  # File an issue about a test file, or one about each of a list: the file, the title, then the body the owner read and edited
-        return n % 3 == 0 and 3 <= n <= 3 * TEST_FILES_MAX and all(
-            TEST_FILE.fullmatch(f) is not None and _base.said_ok(t) and len(t) <= TEST_ISSUE_TITLE and body_ok(b)
-            for f, t, b in zip(v[0::3], v[1::3], v[2::3]))
+        if n % 3 or not 3 <= n <= 3 * TEST_FILES_MAX:
+            return False
+        for i in range(0, n, 3):
+            v[i + 2] = _base.plain_spaces(v[i + 2])
+            if not (TEST_FILE.fullmatch(v[i]) and _base.said_ok(v, i + 1) and len(v[i + 1]) <= TEST_ISSUE_TITLE and body_ok(v[i + 2])):
+                return False
+        return True
     if a == 'preset':  # the Rules tab's presets (conveyor.sh preset; the host checks each value again)
         return preset_ok(v)
     if a in ('part', 'spine', 'tests-reset') or a.startswith(('suite-plan', 'pattern-scan', 'release-scan-')) or _patterns.is_audit_action(a):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part), pattern scan, Diff Scan and code audit actions (pattern_scan_ok(), the patterns part) and the Rules tab's Card Spine (spine_ok(), the spine part)
@@ -534,7 +539,7 @@ def test_settings_ok(v):
     if n == 2 and w in ('slow-issues', 'survey', 'survey-hour'):
         return v[1] in {'slow-issues': ('true', 'false'), 'survey': ('off', 'weekly', 'monthly'), 'survey-hour': [str(h) for h in range(24)]}[w]
     if n == 3 and w == 'slow-mark':
-        return TEST_FILE.fullmatch(v[1]) is not None and said_ok(v[2])
+        return TEST_FILE.fullmatch(v[1]) is not None and said_ok(v, 2)
     if n == 2 and w in ('slow-mark-clear', 'cpu-time'):
         return TEST_FILE.fullmatch(v[1]) is not None
     if n == 2 and w == 'history-start':
@@ -850,11 +855,15 @@ def _approval_script(action, args, conv, main, record, today, user):
 
 
 def answer_ok(body):
-    return (isinstance(body, dict) and set(body) == ANSWER_KEYS
+    """Validate the request and normalize the answer for recording and resends."""
+    if not (isinstance(body, dict) and set(body) == ANSWER_KEYS
             and isinstance(body['id'], str) and DECISION_ID.match(body['id'])
-            and isinstance(body['answer'], str) and 1 <= len(body['answer']) <= 500 and body['answer'].isprintable()
+            and isinstance(body['answer'], str) and 1 <= len(body['answer']) <= 500
             and isinstance(body['askedAt'], str) and ASKED_AT.match(body['askedAt'])
-            and isinstance(body['repo'], str) and REPO.fullmatch(body['repo']))
+            and isinstance(body['repo'], str) and REPO.fullmatch(body['repo'])):
+        return False
+    body['answer'] = _base.plain_spaces(body['answer'])
+    return _base.printable_line(body['answer'])
 
 
 def undo_auto(rows, repo):

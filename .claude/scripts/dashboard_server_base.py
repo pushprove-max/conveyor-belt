@@ -9,6 +9,7 @@ import re
 import shlex
 import threading
 import time
+import unicodedata
 import zoneinfo
 
 import dashboard_hostcache as HOSTCACHE  # noqa: F401
@@ -535,8 +536,22 @@ DEPENDS_MAX = 20  # the issues one `control depends` names (mirrored by DEPENDS_
 MAX_SAID = 300
 
 
-def said_ok(x, limit=MAX_SAID):
-    return isinstance(x, str) and x == x.strip() and 1 <= len(x) <= limit and x.isprintable()
+def plain_spaces(text):
+    return ''.join(' ' if c == '\t' or unicodedata.category(c) == 'Zs' else c for c in text)
+
+
+def printable_line(text):
+    # Keep emoji joiners in the saved text.
+    return text.replace('\u200d', ' ').isprintable()
+
+
+def said_ok(args, index, limit=MAX_SAID):
+    """Check and normalize the same argument the host will receive."""
+    x = args[index]
+    if not isinstance(x, str) or not 1 <= len(x) <= limit:
+        return False
+    args[index] = x = plain_spaces(x)
+    return x == x.strip() and printable_line(x)
 
 
 def check_extra(body, allowed, label=''):
@@ -795,30 +810,35 @@ def suite_plan_ok(a, v):
                                             or (v[0] == 'stop' and RUN_ID.fullmatch(v[1]) is not None)))
     if a == 'suite-plan-apply':
         return len(v) >= 2 and RUN_ID.fullmatch(v[0]) is not None and len(set(v[1:])) == len(v) - 1 and all(SUITE_SETTING.fullmatch(x) for x in v[1:])
-    return a == 'suite-plan-file' and len(v) >= 1 and RUN_ID.fullmatch(v[0]) is not None and suite_file_rest_ok(v[1:])
+    return a == 'suite-plan-file' and len(v) >= 1 and RUN_ID.fullmatch(v[0]) is not None and suite_file_rest_ok(v, start=1)
 
 
-def suite_file_rest_ok(v, ssot=False):
+def suite_file_rest_ok(args, ssot=False, start=0):
     """Whether v is --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
     as a test-issue's, a text of printable lines (tabs allowed) with a character that is not a space. With ssot, also
     allows --batch once, --held or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
     import dashboard_server_control as _control
     cards, edited, held, prio, batch = False, set(), False, False, False
-    while v:
+    while start < len(args):
+        v = args[start:]
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
-            cards, v = True, v[2:]
+            cards = True
+            start += 2
         elif (v[0] == '--edit' and len(v) >= 4 and re.fullmatch(r'[1-9][0-9]{0,2}', v[1]) and v[1] not in edited
-              and said_ok(v[2]) and len(v[2]) <= _control.TEST_ISSUE_TITLE and v[3].strip()
+              and said_ok(args, start + 2) and len(v[2]) <= _control.TEST_ISSUE_TITLE and v[3].strip()
               and (not ssot or len(v[3]) <= _control.TEST_ISSUE_BODY)
               and all(c in ('\n', '\t') or c.isprintable() for c in v[3])):
             edited.add(v[1])
-            v = v[4:]
+            start += 4
         elif ssot and v[0] == '--batch' and not batch:
-            batch, v = True, v[1:]
+            batch = True
+            start += 1
         elif ssot and v[0] in ('--held', '--queue') and not held:
-            held, v = True, v[1:]
+            held = True
+            start += 1
         elif ssot and v[0] == '--prio' and not prio and len(v) >= 2 and v[1] in ('P0', 'P1', 'P2', 'P3'):
-            prio, v = True, v[2:]
+            prio = True
+            start += 2
         else:
             return False
     return True

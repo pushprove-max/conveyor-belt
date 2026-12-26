@@ -107,6 +107,123 @@ t_doctormissingtests() {
   [ "$RC" != 0 ] && [[ $OUT == *"missing: test files"* ]] || fail "doctor missed a command with no tests: $OUT $ERR"
 }
 
+sq_land() {
+  fx_in 'cd "$R" && claim c7 "$FXWT" "$BASHPID" >/dev/null || exit 3
+    c=c7 n=7 wt=$FXWT issue=$(jq -c ".[0]" "$STUB/issues.json") cmsg=$(jq -r .msg "$FXWT.ready") ro="[]" mates=()
+    go="" br="" sprompt="" last="" ups="" left="" dec="" yesfrom="" tskip="" cland="" parsecheck="" fileup="" cwaived="" me=$BASHPID
+    tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" tmain="" away="" docpass="" mk=""
+    session() { printf "%s\n" "$2" > "$STUB/fix"; return 1; }
+    cardlanding
+    [ "$go" = landed ] || [ -s "$STUB/fix" ]'
+}
+
+sq_first() {
+  local file=first.check
+  setup "[$(issue 7 2026-01-01)]"
+  # Store the file before clearing the runner. Hidden put must run it on main to accept it.
+  if [ "${3:-}" = hidden ]; then
+    tune '.test.fileCommand = "bash"' || fail "hidden setup"
+    echo 'bash app.sh' > "$STUB/hidden.sh"
+    (cd "$R" && loop hidden put 7 tests/h.test.sh "$STUB/hidden.sh" --says "The app runs.") || fail "store hidden test"
+  fi
+  tune '.test = {command:""} | .productPaths = []' || fail "empty pack"
+  git -C "$R" add -f .conveyor/project.json || fail "stage empty pack"
+  fx_wt ':'
+  git -C "$R" push -q origin main || fail "push empty pack"
+  echo '{"msg":"first card"}' > "$FXWT.ready"
+  case ${3:-} in
+    skip) loop control rules testskip=on >/dev/null || fail "skip rule" ;;
+    solo) loop control cap 1 >/dev/null && loop control rules teststep=solo >/dev/null || fail "solo rule" ;;
+  esac
+  if [ "$1" = ignore ]; then
+    echo cache >> "$FXWT/.gitignore"
+  else
+    if [ "$1" = testonly ]; then file=first.test.check; else echo 'echo one' > "$FXWT/app.sh"; fi
+    if [ "$1" != missing ]; then
+      printf '%s\n' 'pwd -P > "$STUB/first-run"' "[[ \$(bash app.sh) = $1 ]]" > "$FXWT/$file"
+      jq --arg cmd "${2:-bash}" --arg file "$file" '.test = {command:("bash " + $file),fileCommand:$cmd} | .tests.patterns = ["*.check","tests/"] | .productPaths = ["app.sh"]' \
+        "$R/.conveyor/project.json" > "$FXWT/.conveyor/project.json" || fail "worktree settings"
+    fi
+  fi
+  git -C "$FXWT" add -A || fail "stage first change"
+  sq_land
+  [ "$RC" = 0 ] || fail "first card: $(tail "$T/$CASE/run.out")"
+}
+
+# Both the review and the lean build must keep the rule until a command is set.
+t_firstcoderules() {
+  local prompt
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test = {command:""} | .productPaths = []' || fail "empty pack"
+  fx_in 'rules=$(cardrules "{}") || exit 1
+    cardprompt c7 "$(header review)" "$rules" "" > "$STUB/review-rules"
+    leanprompt "$(cardprompt c7 build "$rules" "")" c7 > "$STUB/build-rules"'
+  [ "$RC" = 0 ] || fail "first test prompts: $(tail "$T/$CASE/run.out")"
+  for prompt in "$STUB/review-rules" "$STUB/build-rules"; do
+    grep -q "at least one test" "$prompt" && grep -q "test.command, test.fileCommand and productPaths" "$prompt" && grep -q tests.patterns "$prompt" || fail "missing rule in $prompt"
+  done
+  tune '.test.command = "bash suite" | .productPaths = ["src/"]' || fail "configured pack"
+  fx_in 'cardrules "{}"'
+  [ "$RC" = 0 ] && ! grep -q "project has no tests yet" "$T/$CASE/run.out" || fail "first test rule survived setup"
+}
+
+# A custom test pattern and file command on the card must run before its code lands.
+t_firstcodepass() {
+  sq_first one
+  [ "$(cat "$STUB/first-run")" = "$FXWT" ] && [ -f "$R/app.sh" ] && [ "$(st 'select(.step == "test") | .result')" = pass ] \
+    || fail "first test missed or card did not land: $(tail "$T/$CASE/run.out") $(st 'select(.step == "test")')"
+}
+
+# A failed first test cannot land as a no-tests skip.
+t_firstcodefail() {
+  sq_first two
+  [ "$(cat "$STUB/first-run")" = "$FXWT" ] && [ ! -e "$R/app.sh" ] && grep -q first.check "$STUB/fix" \
+    || fail "first failure did not reach the builder: $(st 'select(.step == "test")')"
+}
+
+# A runner that cannot start must reach the builder instead of blocking as a machine failure.
+t_firstcoderunner() {
+  sq_first one 'bash absent-runner.sh'
+  [ ! -e "$R/app.sh" ] && [ ! -e "$STUB/first-run" ] && grep -q absent-runner.sh "$STUB/fix" \
+    && [[ $(st 'select(.step == "test" and .result == "fail") | .reason') == *absent-runner.sh* ]] \
+    || fail "unavailable test runner did not reach the builder: $(st 'select(.step == "test")')"
+}
+
+# Missing settings must send the reason back to build.
+t_firstcodemissing() {
+  sq_first missing
+  [ ! -e "$R/app.sh" ] && grep -q test.command "$STUB/fix" && [[ $(st 'select(.step == "test" and .result == "fail") | .reason') == *test.command* ]] \
+    || fail "missing command did not reach the builder: $(st 'select(.step == "test")')"
+}
+
+# An empty command must not override the owner's skip or solo rule.
+t_firstskip() {
+  sq_first missing '' skip
+  [ -f "$R/app.sh" ] && [[ $(st 'select(.step == "test" and .result == "skipped") | .reason') == *"Skip the Test step"* ]] || fail "skip sent first code back"
+}
+t_firstsolo() {
+  sq_first missing '' solo
+  [ -f "$R/app.sh" ] && [[ $(st 'select(.step == "test" and .result == "skipped") | .reason') == *"Off with 1 card"* ]] || fail "solo sent first code back"
+}
+
+# Main has no runner for a hidden shell file. The card supplies one.
+t_firsthidden() {
+  sq_first one bash hidden
+  [ -f "$R/app.sh" ] && [ "$(st 'select(.step == "test") | .hidden.pass')" = true ] || fail "hidden test missed the first runner: $(st 'select(.step == "test")')"
+}
+
+# Filtering out test files as non-product used to land a failing first test.
+t_firsttestonly() {
+  sq_first testonly
+  [ "$(cat "$STUB/first-run")" = "$FXWT" ] && [ ! -e "$R/first.test.check" ] && grep -q first.test.check "$STUB/fix" || fail "test-only failure bypassed Test"
+}
+
+# An ignore file alone must not require a test command.
+t_firstignore() {
+  sq_first ignore
+  grep -qx cache "$R/.gitignore" && [ "$(st 'select(.step == "test") | .result')" = skipped ] || fail "ignore file held for tests"
+}
+
 # A document must land with a skipped Test step, never a false pass.
 t_setupdocs() {
   local hook
@@ -118,12 +235,7 @@ t_setupdocs() {
   hook=$(git -C "$R" rev-parse --path-format=absolute --git-path hooks/pre-push) || fail "no hook path"
   mkdir -p "${hook%/*}" && printf '%s\n' '#!/usr/bin/env bash' 'test -z "$CONVEYOR_PUSH_GATE"' > "$hook" && chmod +x "$hook" || fail "no push probe"
   # The reviewed card adds one line to a.txt. Run the Test step through the real landing.
-  fx_in 'cd "$R" && claim c7 "$FXWT" "$BASHPID" >/dev/null || exit 3
-    c=c7 n=7 wt=$FXWT issue=$(jq -c ".[0]" "$STUB/issues.json") cmsg=$(jq -r .msg "$FXWT.ready") ro="[]" mates=()
-    go="" br="" sprompt="" last="" ups="" left="" dec="" yesfrom="" tskip="" cland="" parsecheck="" fileup="" cwaived="" me=$BASHPID
-    tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" tmain="" away="" docpass="" mk=""
-    cardlanding
-    [ "$go" = landed ]'
+  sq_land
   [ "$RC" = 0 ] && [ "$(st 'select(.step == "landed") | .sha')" = "$(git -C "$R" rev-parse HEAD)" ] \
     && [ "$(git -C "$R" diff --name-only HEAD^ HEAD)" = a.txt ] \
     || fail "the document did not land: $(st '[.step,.result,.reason] | @tsv' | tail) $(tail "$T/$CASE/run.out")"

@@ -230,6 +230,124 @@ t_dispatchrecord() { dispatchcase record; }
 t_dispatchurg() { dispatchcase urg; }
 t_dispatchcontrol() { dispatchcase control; }
 
+t_dispatchissues() { dispatchidle issues; }
+t_dispatchslot() { dispatchidle slot; }
+t_dispatchtime() { dispatchidle time; }
+t_dispatchquiet() { dispatchidle quiet; }
+t_dispatchmidnight() { dispatchidle midnight; }
+t_dispatchreset() { dispatchidle reset; }
+t_dispatchweekly() { dispatchidle weekly; }
+t_dispatchseat() { dispatchidle seat; }
+t_dispatchmachine() { dispatchidle machine; }
+t_dispatchlost() { dispatchidle lost; }
+
+# loop: only the bounded loop can go back to sleep after its fresh list has ruled out another start.
+t_dispatchempty() {
+  setup '[]'
+  serveeng "$SRC" 'nojobs
+    issuesstart() { :; }
+    cardchecks() { :; }
+    turnupkeep() { :; }
+    turnwait() {
+      [ ! -e "$ISSUES" ] || exit 1
+      asked >/dev/null && kill -WINCH "$loopid" || exit 1
+    }
+    run 3 && [ -s "$ISSUES" ]' > "$STUB/run.out" 2>&1 \
+    || fail "run waited again after the empty issue list: $(cat "$STUB/run.out")"
+}
+
+# A free builder used to wait through another turn, or sleep to IDLE after a lost wake.
+dispatchidle() (
+  local event=$1
+  setup "[$(issue 7 2026-01-01)]"
+  loop control cap 1 >/dev/null || fail "cap 1 was refused"
+  case $event in
+    seat)
+      loop control model codex gpt-6.1-sol low >/dev/null && loop control reviewer codex gpt-6.1-sol low >/dev/null \
+        && loop control card 7 builder claude-sonnet-5-5 high >/dev/null || fail "could not set #7's own seat"
+      ;&
+    weekly) loop control guard 98 >/dev/null || fail "weekly guard was refused" ;;
+    machine) CONVEYOR_NOW=1767225600 loop machine pause --for 1m >/dev/null || fail "machine pause was refused" ;;
+    quiet) loop control rules quiet=22:00-06:00 >/dev/null || fail "quiet hours were refused" ;;
+    midnight) loop control rules dayusd=10 >/dev/null || fail "daily limit was refused" ;;
+  esac
+  # A six-second timer could still pick before upkeep. Check the actual delay requested.
+  sleep() {
+    if [ "${FUNCNAME[1]}" = runpause ] && [ "${started:?}" = 0 ]; then
+      case $event in
+        lost) echo "$1" >> "$STUB/delays" ;;
+        # These events must interrupt the wait without help from the one-second check.
+        issues|slot) ev_wait unexpected 10 || echo timeout > "$STUB/late"; return ;;
+      esac
+    fi
+    command sleep "$@" # sleep: let the loop's real timer expire with no signal to wake it
+  }
+  # loop: only run owns the signal traps, timer and the choice between upkeep and a direct pick.
+  serveeng "$SRC" 'nojobs
+    POLL=6 IDLE=6
+    issuesstart() { :; }
+    cardchecks() { :; }
+    turnupkeep() { :; }
+    case $event in
+      slot)
+        mkdir -p "$MACH" && echo "{\"cap\":1}" > "$HOST" || exit 1
+        ( MSLOT=$MACH/slots/other.json; slotturn 1 ) || exit 1 ;;
+      time)
+        export CONVEYOR_NOW=1767225600
+        jq ".mode = \"pause\" | .pauseUntil = \"2026-01-01T00:00:01Z\"" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 1 ;;
+      quiet) export CONVEYOR_NOW=1767247199 ;;
+      machine) export CONVEYOR_NOW=1767225659 ;;
+      weekly|seat)
+        # The reading is still cached when the weekly window ends.
+        export CONVEYOR_NOW=$EPOCHSECONDS
+        echo "$CONVEYOR_NOW" > "$LIMIT.asked"
+        jq -cn --argjson t "$CONVEYOR_NOW" "{time:(\$t - 59 | todate),pct:99,resetsAt:(\$t + 1 | todate)}" > "$LIMIT" || exit 1 ;;
+      midnight)
+        export TZ=UTC CONVEYOR_NOW=1767225599
+        dayspent() { if [ "$CONVEYOR_NOW" = 1767225599 ]; then echo "{\"usd\":10}"; else echo "{\"usd\":0}"; fi; } ;;
+      reset)
+        export CONVEYOR_NOW=1767225600
+        ghwait() { [ "$CONVEYOR_NOW" = 1767225600 ]; } ;;
+    esac
+    case $event in issues|lost) ;; *) asked >/dev/null || exit 1 ;; esac
+    eval "orig_$(declare -f turnwait)"
+    turnwait() {
+      if [ -n "$serve" ]; then
+        [ "$started" = 0 ] || exit 1
+        serve=""
+        case $event in
+          issues|lost)
+            asked >/dev/null || exit 1
+            if [ "$event" = issues ]; then kill -WINCH "$loopid"; fi ;;
+          slot)
+            [ -s "$ROOMF" ] || exit 1
+            ( MSLOT=$MACH/slots/other.json; slotturn 0 ) || exit 1 ;;
+          machine|weekly|seat)
+            [ "$event" != seat ] || [ "$now" = running ] || exit 1
+            [ "$ruleat" = "$((CONVEYOR_NOW + 1))" ] && clock_advance 1 || exit 1 ;;
+          *) clock_advance 1 || exit 1 ;;
+        esac
+      elif [ "$started" = 0 ]; then
+        echo "a second wait before the pick" >&2
+        exit 1
+      fi
+      orig_turnwait "$@"
+    }
+    eval "orig_$(declare -f turnopen)"
+    turnopen() {
+      if [ -z "$serve" ] && [ "$started" = 0 ]; then echo "upkeep before pick" >&2; exit 1; fi
+      orig_turnopen
+    }
+    card() { echo "$2" > "$STUB/picked"; record "$1" "$2" closed ok; }
+    run 1 serve && [ ! -e "$STUB/late" ] || exit 1
+    case $event in
+      machine) grep -Fxq "conveyor: timed pause ended at 2026-01-01T00:01:00Z; resuming" "$STUB/run.out" ;;
+      slot) jq -e ".running == 0" "$MSLOT" ;;
+      lost) [ "$(cat "$STUB/delays")" = 1 ] ;;
+    esac' > "$STUB/run.out" 2>&1 && [ "$(cat "$STUB/picked")" = 7 ] \
+    || fail "$event did not start #7 directly: $(cat "$STUB/run.out")"
+)
+
 # loop: a dead card used to give its slot to #8 before its block paused picks.
 t_dispatchblock() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"

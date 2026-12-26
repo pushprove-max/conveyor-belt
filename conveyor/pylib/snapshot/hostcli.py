@@ -372,7 +372,7 @@ def reset_time(reset):
 
 
 def guardlast(f, acct, mode="guard"):
-    """A stale reading can hold only until its own window resets."""
+    """A reading can hold only until its own window resets."""
     (lines,) = records.ask(f.st, [("limit", [acct])])
     if not lines:
         return None
@@ -396,7 +396,7 @@ def guardlast(f, acct, mode="guard"):
         end = reset_time(reset)
         if stale and end is None:
             return None
-        if end is not None and now >= end and (stale or name == "five_hour"):
+        if end is not None and now >= end:
             return {"window": name, "state": "reset-pending"} if mode == "health" else None
         return {**row, "pct": pct, "window": name, "account": acct, "stale": stale,
                 "resetsAt": reset if end is not None else None}

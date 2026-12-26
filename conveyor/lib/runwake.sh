@@ -13,6 +13,31 @@ pushwake() {
   echo wake >&"${PUSHWORK[1]}"
 }
 
+# How many of the loop's cards in progress only wait now: alive, with <worktree>.idle standing. A card stands it while
+# it sleeps out a wait on a same-file card (settle()), or for main to change on a
+# red main (mainred.sh mainwait()), or for the machine hold to go (mainred.sh holdwait()), or for its seat's CLI to come back (seatwait()); never while it runs its checks or tests. The machine's count (room()) leaves
+# them out; the cap on the loop's cards counts them.
+idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
+  local p c n=0
+  while read -r p c; do [ -n "$c" ] && [ -e "$CARDS/$c.idle" ] && kill -0 "$p" 2>/dev/null && n=$((n + 1)); done <<<"$1"
+  echo "$n"
+}
+# The mark of a card that runs no builder session now: <worktree>.nocap, holding the step, from the start of its
+# review (with the judge), test or land step (began(), lib/card.sh) to the start of its next build, fix, rebase or file
+# step. Only a card in its land step, not waiting on another card or on main, is left out of the loop's count against
+# the cap (offcap()): every other card on the belt counts; one that files its follow-ups after its landing (landfile()) is in its land step.
+# A card that wakes from a wait at its claim (settle(), lib/claim.sh) to run its lint, checks or tests takes the mark
+# away until its next step begins: those run before the landing.
+# A card whose mark becomes land frees its place under the cap, so the mark, once written, wakes the loop (wakeloop(),
+# lib/control.sh) to fill it: once, not again while the mark stays land. Bug: the loop slept on to its turn's timer.
+capmark() { # <card> <the step it begins>
+  local o=''
+  case $2 in
+    land) read -r o 2> /dev/null < "$CARDS/$1.nocap" || :; printf '%s\n' land > "$CARDS/$1.nocap" && { [ "$o" = land ] || wakeloop land; } ;;
+    review|test) printf '%s\n' "$2" > "$CARDS/$1.nocap" ;;
+    *) rm -f "$CARDS/$1.nocap" ;;
+  esac
+}
 # How many of the loop's cards in progress run no builder session: alive, with <worktree>.nocap standing (capmark()).
 # Prints "<those in their land step, not waiting> <those that wait (<worktree>.idle)> <in their review step, not
 # waiting> <in their test step, not waiting> [landing card ids]".
@@ -27,15 +52,39 @@ offcap() { # <the loop's own cards in progress, "<pid> <card>" one a line>
   done <<<"$1"
   echo "$n $w $r $t$landing"
 }
+# A seat can hold just one issue. Keep the first reset among those seats and any existing deadline.
+guardclock() {
+  local at
+  at=$(jq -r "$GUARDRESET"'select(.threshold != null and .pct >= .threshold) | .resetsAt | reset | ceil' <<<"$1") || return 1
+  if [ -n "$at" ] && { [ -z "${ruleat:-}" ] || [ "$at" -lt "$ruleat" ]; }; then ruleat=$at; fi
+}
+# A project can reach the deadline before the machine loop. Recheck under the host lock before clearing it.
+machinepauseclock() {
+  [ -f "$HOST" ] && grep -q '"pauseUntil"' "$HOST" || return 0
+  ruleat=$(jq -rs 'select(length == 1) | .[0] | objects | select(.mode == "pause")
+    | .pauseUntil | strings | fromdate?' "$HOST") || return 1
+  if [ -n "$ruleat" ] && [ "$ruleat" -le "${CONVEYOR_NOW:-$EPOCHSECONDS}" ]; then
+    machinepauseend
+    ruleat=''
+  fi
+}
+
+# The reader can replace the issue list while keeping its modification time.
+dispatchmarks() {
+  local file
+  for file in "$STATE" "$CONTROL" "$ISSUES" "$MACH/released" "$GHLIMIT" "$HOST"; do
+    [ ! -e "$file" ] || p_filekey "$file" || return 1
+  done
+}
+
 # Check the cards even when a different job or signal ended the wait first.
-dispatchready() { # <pid to card map> <cards already landing> <last control record> <card file mark>
+dispatchready() { # <pid to card map> <cards already landing> <file marks>
   local -n owned=$1
   local pid card
+  dispatchclock && return 0
   [ -z "$dispatch" ] || return 0
   # Any writer can send URG before the record server sees the write.
-  [ "$(p_filekey "$STATE")" = "$4" ] || return 0
-  if ctlread 2>/dev/null; then [ "$CTL_V" = "$3" ] || return 0
-  elif [ -n "$3" ]; then return 0; fi
+  [ "$(dispatchmarks)" = "$3" ] || return 0
   for pid in "${!owned[@]}"; do
     kill -0 "$pid" 2>/dev/null || return 0
     card=${owned[$pid]% *}
@@ -58,8 +107,12 @@ dispatchpick() { # <starts left> <record server folder>
   turnsay
   # Once a bounded run has spent its starts, only retried issues can use a slot.
   if [ "$1" != 0 ] || [ -s "$RETRIED" ]; then
+    # Set issueafter before turneligible checks whether the list can include the last card's follow-ups.
+    [ -n "$serve${!mine[*]}" ] || issuesstart "${loopid:?}" "${running:?}"
     turneligible event || return 1
     [ -z "$asking" ] || turnpickstep
+  else
+    slotturn "${inuse:?}" || return 1
   fi
   [ ! -e "$2/failed" ]
 }

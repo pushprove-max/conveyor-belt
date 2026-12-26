@@ -1875,6 +1875,17 @@ flags in a line the card itself adds gets one more fix round instead of a follow
 
 ## Tests
 
+An empty project starts with `test.command` set to `""`. A card that changes only documents, settings in
+`.conveyor/` or files such as `.gitignore` and a licence can land without tests. Its Test step says that no test
+ran because the project has no tests yet.
+
+The first card that adds product code also adds a test. It sets `test.command`, `test.fileCommand` and
+`productPaths` in `.conveyor/project.json`. It sets `tests.patterns` if the default patterns miss the test.
+The Test step reads these settings from the card's worktree, even for a card that adds only tests and settings.
+It uses them for the card's tests and any hidden tests. The usual rules for skipping tests apply. If the command
+is missing or the test cannot run or fails, Conveyor sends the reason to the builder. After the card lands,
+Conveyor reads the settings from main.
+
 When the build machine is busy, a card's tests, lint and project checks give way to the loop for CPU time.
 
 A card's tests run before it lands. When some cases fail, and none of them is in a test file that the card's change

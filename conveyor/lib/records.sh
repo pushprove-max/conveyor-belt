@@ -838,14 +838,16 @@ machinedaywhy() {
 # only (nothing is asked here): nothing when none is younger than LIMIT_OLD. Each is the account's in use (ACCT): a
 # line names its account, and one that names none is the default login's.
 lastread() { guardlast telemetry; }
-# Only health needs to distinguish a passed reset from a missing reading.
-guardlast() { # [telemetry | health | ask]
-  { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask limit "$ACCT"; else cat "$LIMIT"; fi; } 2>/dev/null \
-    | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" --arg mode "${1:-}" '
+GUARDRESET='
       def reset:
         strings | capture("^(?<t>[0-9-]{10}T[0-9:]{8})(?<frac>[.][0-9]+)?(Z|[+]00:00)$")
         | (.t + "Z") as $iso | ($iso | fromdate?) as $sec
         | select(($sec | todate) == $iso) | $sec + (("0" + .frac) | tonumber);
+'
+# Only health needs to distinguish a passed reset from a missing reading.
+guardlast() { # [telemetry | health | ask]
+  { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask limit "$ACCT"; else cat "$LIMIT"; fi; } 2>/dev/null \
+    | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" --arg mode "${1:-}" "$GUARDRESET"'
       last(inputs | fromjson? | objects
         | select((.account // "") == $a and (.pct | type == "number") and (.time | type == "string")))
       | now as $now | ($now - (.time | fromdate) > $old) as $stale
@@ -855,7 +857,7 @@ guardlast() { # [telemetry | health | ask]
               (select($mode != "" and $r.fiveHourAvailable)
                | {window:"five_hour", pct:.fiveHourPct, resetsAt:.fiveHourResetsAt}))
           | ((.resetsAt | reset) // null) as $end
-          | if $end != null and $now >= $end and ($stale or .window == "five_hour") then
+          | if $end != null and (($ENV.CONVEYOR_NOW | tonumber?) // $now) >= $end then
               select($mode == "health") | {window, state:"reset-pending"}
             elif ($stale | not) or $end != null then
               $r + {account:$a, window, pct, stale:$stale, resetsAt:(if $end then .resetsAt else null end)}

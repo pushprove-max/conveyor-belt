@@ -1253,6 +1253,7 @@ If the build machine refuses the dismiss, the row comes back with the reason.
 Choose **Custom…**, type up to 500 characters and choose **Run**. For a blocked card, **Run** posts your comment on the issue
 and retries the card. Blocked cards without an issue have no **Custom…** button.
 For a question or decision, **Run** sends your text as the answer. Choose **Custom…** again to hide the field.
+Keep your answer on one line. The Board accepts joined emoji and treats tabs and nonbreaking spaces as ordinary spaces.
 For a question, you can type the option number. If you reload the page, the Board shows your unfinished decision answer.
 
 **Safe Recommended batch bar**

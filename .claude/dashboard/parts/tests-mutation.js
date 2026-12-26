@@ -392,7 +392,7 @@
   // invariant-preserving instructions, measured numbers, optional hollow/mutant evidence, and a judge's verdict (the
   // one given, else the file's newest kept) with as much of the end of its text as the body holds, safely quoted.
   // Required sections, headings, verdict framing, and Done-when are reserved inside BODY_MAX before optional evidence.
-  // Each line is printable (the server refuses a body with a tab, non-ASCII space, or other unprintable char).
+  // Keep each line printable.
   function draftIssue(f, given) {
     const file = f.file, v = given || verdictOf(file), runs = list(f.runs).filter(obj), last = obj(f.lastRun) || {};
     const measured = [

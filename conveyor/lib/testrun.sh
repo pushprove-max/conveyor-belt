@@ -563,14 +563,18 @@ failfast() { [ "$(jq -r '.rules.failfast' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>
 # no Test step there is no pass for the run before a push to reuse, so that run runs each linked file (pushrun.sh).
 # TESTSKIPPED says why the step did not run, including when the project has no tests yet.
 testskip() { # <card>
-  local c tc
-  if packget test.command tc && [ -z "$tc" ]; then TESTSKIPPED=$TESTNOTYET; return 0; fi
+  local tc
   if testskipon; then TESTSKIPPED=$TESTSKIPON; return 0; fi # the rule Skip the Test step (lib/spine.sh)
+  if testsoloskip "${1:-}"; then TESTSKIPPED=$TESTSKIPSOLO; return 0; fi
+  packget test.command tc && [ -z "$tc" ] || return 1
+  TESTSKIPPED=$TESTNOTYET
+}
+testsoloskip() { # <card>
+  local c
   [ -n "${1:-}" ] && c=$(ctl 2>/dev/null) && [ "$(jq -r '.rules.teststep' <<<"$c" 2>/dev/null)" = solo ] && [ "$(capnow "$c")" = 1 ] || return 1
   [ "$(jq -r '.rules.teststeponly' <<<"${CARDCTL:-$c}" 2>/dev/null)" = false ] || return 1
   ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1 || return 1
-  soloalone "$1" || return 1
-  TESTSKIPPED=$TESTSKIPSOLO
+  soloalone "$1"
 }
 # Whether <card> is the one card on the belt since it started: no other card of the records has its process running
 # and no landed, closed or blocked line, and none has a landed line at or after <card>'s first line (any landed line,
