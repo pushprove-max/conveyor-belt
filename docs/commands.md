@@ -78,7 +78,9 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   card id takes one of the 3 places in `now`. It leaves `now` when its card is picked, when you shut it, or when it
   leaves the queue. `control now` refuses a card id that names no waiting card, a card already picked (running or
   ended), a card that waits on an open issue or on a card in its `Depends on:` lines, and a card that a rule keeps out.
-  A refusal changes nothing, and its message says why. On the Board, **Start now** on a card with no GitHub issue in
+  A refusal changes nothing. The message names the dependencies that still hold the card. For a review follow-up,
+  it also names the split parts of the parent issue that are on the belt or ready to start.
+  On the Board, **Start now** on a card with no GitHub issue in
   Held or Queue sends `control now` with the card id. When the card takes a slot beyond the cap, the Board shows
   "beyond the cap: control now" and the card id on it.
 - A `Depends on: #N` line in an issue's body (several numbers, comma separated) makes the issue wait while #N is open,
