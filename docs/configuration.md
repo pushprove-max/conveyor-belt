@@ -268,6 +268,8 @@ Some pack settings that this site names:
   themselves. When the free space cannot be read, the loop picks as usual. Set it to 0 to turn the floor off.
 - `tunables.sessionTestSlots`: the most test slots that a test run in a card's build, fix or rebase session holds at
   one time. The default is 2. The loop's own test step keeps its full share.
+- `tunables.codexResumeAge`: the most seconds between the end of a Codex session and a fix that continues its
+  thread. The default is 1,800. The minimum is 1.
 - `tunables.fixWarmPing`: the seconds without an answer from the model after which Conveyor sends the card's last Claude session one
   short request from the end of the card's build, through the checks before its review, and while its review runs, so
   that the fix can continue that session from the prompt cache. The default is 240. Conveyor sends two at most after
@@ -2322,7 +2324,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   Rules tab; [Merge PR](#merge-pr)),
 - the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`,
 - `fixSession`: where a review fix or a test fix runs. With `resume`, the default, the fix resumes the card's build
-  session while its prompt cache is warm. With `fresh`, each such fix starts a new session with the same prompt, as
+  session within the time limit for its CLI. With `fresh`, each such fix starts a new session with the same prompt, as
   it does when no session can be resumed. The fixes of the checks that run before a card lands (docs, lint, project
   checks and the others) and the Mutation checks resume the build session with either value. With `fresh`, the one
   fix round of a review's `harm` P2 findings does not run, as when the session goes cold: Conveyor files those
@@ -2704,14 +2706,14 @@ shows that id with the note "no longer a built-in preset", and so does the Prese
 presets stay as they are, also a preset that you copied from one of them. A new preset of yours never gets one of
 these ids. No built-in preset sets a model.
 
-Factory default (version 3) holds the rules that Conveyor recommends for a new project. It sets Cards at once (`cap`) to `8`.
+Factory default (version 4) holds the rules that Conveyor recommends for a new project. It sets Cards at once (`cap`) to `8`.
 It sets 8 lanes: lanes 1 and 2 take `release`, `issue`, `followup`, `test`; lanes 3 and 4 take `release`, `issue`,
 `followup`, `heal`, `test`; lanes 5 and 6 take `release`, `followup`, `heal`, `test`, `issue`; lane 7 takes `red`,
 `hand`, `followup`, `issue`; lane 8 takes `followup`, `issue`, `heal`. Lanes do not lend themselves. The weekly pause is
 off. Test files at once is 8, in parallel, on this machine (`suiteMachine` `local`). New issues start held, and a
 collaborator's new issues start in the queue. Test before a push, push, the judge and the dependency guard are on. It clears both judge lists: the levels the
 judge can decline as rare (`judgeRare`) and the kinds it always accepts (`judgeAlways`). Land
-as is `pr` and Merge PR is `release`. Fix session is `fresh`. The rules: P0 to P3 and follow-ups on, visible changes
+as is `pr` and Merge PR is `release`. Fix session is `resume`. The rules: P0 to P3 and follow-ups on, visible changes
 off, Split large issues on, Pick settings off, lint on, Prove a bug card's tests off, Test step on, Stop a card's tests at the first failure off, Only the Test step runs
 tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, linked tests). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
@@ -2721,7 +2723,7 @@ reviews are 3 to 4. Factory default sets no seat, model, CLI or account. A rule 
 keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you confirm its values in the Board's Setup with
 **Factory defaults** picked on Step 0 (clicking **Keep this value** on a row saves that rule's preset value at once,
 and clicking **Next** or **Finish** saves the remaining rules of that step), or `/conveyor-belt:setup` writes the
-project's first control record. A project that applied version 1 or 2 keeps its values and shows "version 3 is ready".
+project's first control record. A project that applied version 1, 2 or 3 keeps its values and shows "version 4 is ready".
 
 A preset can set Cards at once, the weekly pause, Test files at once, the release suite mode, the test rules, Test
 before a push, the combined test run, the builder, reviewer, judge and Tests seats, the judge's settings, the

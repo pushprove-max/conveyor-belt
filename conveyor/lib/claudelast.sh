@@ -24,7 +24,7 @@
 # OpenCode or agy session, no context either). It goes with the card's other worktree files (tidy(), lib/push.sh). A Codex
 # session's file is kept while the record names it, for `codex exec resume`, and removed when the record goes or names
 # another session (cxlastpurge()).
-# FIXRESUMEAGE: a fix resumes a session that ended this many seconds ago at most, under the 5 minutes the card's
+# FIXRESUMEAGE: a non-Codex fix resumes a session that ended this many seconds ago at most, under the 5 minutes the card's
 # sessions keep their prompt cache (CLAUDE_CODE_PROMPT_CACHE_TTL, card-settings.json), with room for the start.
 # FIXRESUMECTX: and only one whose context is under this many tokens.
 FIXRESUMEAGE=280 FIXRESUMECTX=120000
@@ -79,16 +79,16 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
     opencode) id=$(jq -rRn "$OCSESSID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn '[inputs | fromjson? | objects | select(.type == "step_finish") | .part.tokens? | objects] | last
         | select(. != null) | [.input, .cache.read?, .cache.write?] | select(all(type == "number")) | add' "$1.out" 2>/dev/null)
-      [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
+      [[ $ctx =~ ^[0-9]+$ ]] || ctx=null ;;
     antigravity) id=$(jq -rRn "$AGYCONVID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn "$AGYUSE"'[inputs | fromjson? | objects | agydone] | last
         | select(. != null) | agyuse | .input + .read' "$1.out" 2>/dev/null)
       if [[ $ctx =~ ^[0-9]+$ ]]; then
         at=$(agyprev "$1" "$id") || at=''
         at=$(agytotal "$1.out" "$id" "${at:-null}")
-      else id=''; fi ;;
+      else ctx=null; fi ;;
     # A Codex thread with no context read (a try the API refused before a request ended) is on record too, ctx null,
-    # so its session file stays for apitries()'s resume of a build; no fix resumes it (fixresume()).
+    # so its session file stays for apitries()'s resume of a build or fix; no later step resumes it (fixresume()).
     codex) id=$(cxthread "$1.out") && roll=$(cxroll "$id") && [ -n "$roll" ] \
       && ctx=$(grep '"token_count"' "$roll" | tail -n 1 | jq -r '.payload.info.last_token_usage.input_tokens | numbers' 2>/dev/null) \
       && cp=$(jq -Rn "$CPDEFS"'any(inputs | fromjson? | objects; cpcodex)' "$roll" 2>/dev/null)
@@ -211,7 +211,8 @@ cxlastpurge() { # <worktree>
 }
 # The session id a fix on <agent> (claude by default, opencode, codex or antigravity), <model> and <account folder> resumes: the one
 # <worktree>.claudelast names when that session ran on the same agent (a record with no agent is a Claude one), model
-# and account folder, ended FIXRESUMEAGE seconds ago or less, and its context (a number) is under FIXRESUMECTX; else
+# and account folder, within the age limit, with no known compaction and context under FIXRESUMECTX. An interrupted
+# fix can outlast the cache or lack a context count before its first request ends. Otherwise a missing count gives
 # nothing, and the fix starts fresh (a missing file, one that is not one JSON object, an id that is not of letters,
 # digits and dashes, or for OpenCode and agy not of OCIDRE's form). With <tools> given (session1(), lib/session.sh,
 # after serenaargs(): cltools() of the session about to start), a Claude session is resumed only when its record holds
@@ -219,14 +220,16 @@ cxlastpurge() { # <worktree>
 # If the static rules change, a resume would reuse the old system prompt. A record
 # with no such fields, or a <tools> that is not one JSON object, starts fresh. With no <tools> (fixcanresume(), which
 # asks before the fix's serenaargs() runs) they are not read.
-fixresume() { # <worktree> <model> <account folder> [agent: claude (the default), opencode, codex or antigravity] [<tools>]
-  local tl=null
+fixresume() { # <worktree> <model> <account folder> [agent: claude (the default), opencode, codex or antigravity] [<tools>] [interrupted fix]
+  local tl=null age=$FIXRESUMEAGE
+  [ "${4:-claude}" != codex ] || age=$CODEX_RESUME_AGE
   [ $# -lt 5 ] || tl=$(jq -ce 'objects | select(keys == ["disallowed", "mcp", "proxyNow", "route", "sysRulesHash"])' <<<"$5" 2>/dev/null) || tl=false
-  jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$FIXRESUMEAGE" --argjson cx "$FIXRESUMECTX" --argjson tl "$tl" \
+  jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$age" --arg retry "${6:-}" --argjson cx "$FIXRESUMECTX" --argjson tl "$tl" \
     'select(length == 1) | .[0] | objects
       | select((.agent // "claude") == $ag and ($ag == "claude" or $ag == "opencode" or $ag == "codex" or $ag == "antigravity")
         and (.id | type) == "string" and (.id | test(if $ag == "opencode" or $ag == "antigravity" then $ore else "^[0-9A-Za-z-]+$" end)) and .model == $m and .account == $a
-        and (.end | type) == "number" and $now - .end <= $age and (.ctx | type) == "number" and .ctx < $cx
+        and (.end | type) == "number" and ($retry != "" or $now - .end <= $age) and .compacted != true
+        and (((.ctx | type) == "number" and .ctx < $cx) or ($retry != "" and has("ctx") and .ctx == null))
         and ($ag != "claude" or $tl == null or (has("mcp") and has("route") and {disallowed, mcp, proxyNow, route, sysRulesHash} == $tl))) | .id' "$1.claudelast" 2>/dev/null
 }
 # The tools and route of a Claude session that starts now, one JSON object: disallowed (the --disallowedTools builder()
@@ -272,7 +275,7 @@ fixcanresume() { # <worktree> [<seat: fix (the default) or testFix>]
 # Whether the session <worktree>.claudelast names still holds <card prompt> whole: its record says it never compacted
 # (compacted false) and it was told that card prompt as it is now (told), each with its attempts section taken out
 # (attemptsout(), lib/attempts.sh), as a fix prompt replaces that section and the delta carries it as it is now. A fix
-# that resumes it (fixresume()) is then told only its delta (session1()'s dw); a compacted session, one whose
+# that resumes it (fixresume()) is then told only its delta (session1()'s dw); one whose
 # compaction is not known (null, a missing field, an OpenCode or agy one), one told another card prompt (a main-red
 # card's issue that changed, redbrief(), or rules from newer code, switchcode(), lib/card.sh), an empty card prompt,
 # or a missing or bad record gets the whole prompt.
@@ -450,7 +453,7 @@ warmoff() { # [<card>]
   [ "$o" = "$BASHPID" ] && [ "${1:-$c}" = "$c" ] || return 0
   kwp=''; warmstop "$c" "$i" "$w" "$p"
 }
-# The session id a build cut off (a stall, or an API refusal) resumes, from its output <file>: the one a Claude output
+# The session id a build or fix cut off (a stall, or an API refusal) resumes, from its output <file>: the one a Claude output
 # names (SESSID) when it holds an answer of the model (an assistant event whose model is not <synthetic>, the name
 # Claude Code gives the note of an API error no model answered), an OpenCode output names (OCSESSID) when it holds
 # an answer of the model (OCANSWERED: a text, a tool call or a finished step), or a Codex stream's thread (cxthread())
@@ -468,6 +471,21 @@ resumeid() { # <output file> <agent>
     *) return 1 ;;
   esac
   [ -n "$id" ] && printf '%s\n' "$id"
+}
+# A refusal before the first answer leaves no retry id. Only a previously warm fix can
+# reuse its session then. Its transcript still includes the build, even after an answer.
+warmretry() {
+  [ -n "${APIRESUME:-}" ] && [ -z "${APIRESUMED:-}" ] && jq -e '.resumedFix' <<<"$APIUSED" >/dev/null
+}
+# A fix retry with the interrupted-session brief needs an answer and a matching session on the current seat.
+retryid() { # <worktree> <agent> <step> <fix rule> <model> <account folder> <tools>
+  local id
+  case $3 in
+    build) buildresume "$1" "$2" ;;
+    fix) [ "$4" != fresh ] && id=$(resumeid "$1.out" "$2") &&
+      [ "$id" = "$(fixresume "$1" "$5" "$6" "$2" "$7" retry)" ] && printf '%s\n' "$id" ;;
+    *) return 1 ;;
+  esac
 }
 # The session a Claude, OpenCode, Codex or agy build try in <worktree> cut off resumes: resumeid() on its output.
 buildresume() { resumeid "$1.out" "$2"; } # <worktree> <agent>
@@ -577,7 +595,7 @@ ocpurge() { # <worktree>
 # error (APIERROR, lib/session.sh: a 429, a 5xx, an overload or a lost connection): the session was found, and
 # apitries() waits and tries it again. Nor an OpenCode one whose output holds the "Variant unavailable" error: OpenCode
 # refused the seat's effort, which a fresh try would meet again (nostart() blocks the card).
-# Not a try that was ended: one that stalled (it runs again fresh as it is), one a guard failure ended or that has a
+# Not a try that was ended: one that stalled (session1 handles its retry), one a guard failure ended or that has a
 # guard failure on record (<worktree>.guardfail: session1() blocks the card on a guard that failed twice, and a fresh
 # try would start with none), or one that ran into BUILD_TIMEOUT or was killed (<exit> 124 or over: the step fails, its
 # usage recorded, as a fresh fix's does). A Codex turn that failed is the model API's answer (apitries() runs it again).

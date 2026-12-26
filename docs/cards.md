@@ -422,11 +422,11 @@ skip it.` The line then says that the page's pictures are taken
 with the Needs you list closed, and that `?dock=open` added to the page pictures the list. A card with no mockup does not get the line.
 On a card with a mockup, the reviewer checks the pictures against it for missing sections, broken controls and layout errors.
 
-A Claude, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
-(`claude --resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
+A Claude, Codex, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
+(`claude --resume`, `codex exec resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
 then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a
 session that stops before it names its id, or before its first answer, starts again as a new session with the whole
-brief. When OpenCode or `agy` cannot find the session, the build runs one more time as a new session, and its line also shows
+brief. When Codex, OpenCode or `agy` cannot find the session, the build runs one more time as a new session, and its line also shows
 `resumeLost: true`. A build step resumes once at most for these causes. When the
 build still fails, the blocked line names the cause in its `class`: `stall`, `api error` or `timeout`.
 
@@ -1199,12 +1199,13 @@ A Claude fix session for review findings or for failed tests continues the card'
 (`fixSession` in [the control record](configuration.md)), such a fix never continues a session, at any effort: it
 starts a new session with the whole brief. Conveyor skips Claude keep-warm requests for cards that start
 with Fix session at `fresh`. If you switch to `fresh` during a card, Conveyor stops sending new requests.
-An OpenCode fix session continues the card's last
-OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
-CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
+Claude, OpenCode and Antigravity fixes can continue a session that ended up to 280 seconds ago.
+A Codex fix can continue a thread that ended up to 1,800 seconds ago by default. Set the limit in the pack's
+`tunables.codexResumeAge`. The session must have run on the same CLI, model and account as the fix and had a context
+under 120,000 tokens. If the session compacted its context, the fix starts fresh. A higher effort alone does not start a new session.
 A continued fix for review findings gets only its own part of the prompt: **What the review will check** (when on), the
-earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does, when the last
-session compacted its context at any time, when the card's brief changed since that session got it (new rules, or a new
+earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does,
+when the card's brief changed since that session got it (new rules, or a new
 issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same
 brief as a new session. Its line in the card's steps shows `resumedFix: true`. The line of each fix for review
 findings or failed tests shows `fixSession`: `resume`, `fresh`, or `lost` when no session was there to continue.
@@ -1218,9 +1219,13 @@ fix instructions. A Claude fix continues the last session only when the fix has 
 tools, Serena and route as that session had. A continued Claude fix that gets only its own part of the prompt does
 not get the Serena line again. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
-session, with the whole brief, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
-session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
-keeps `resumedFix: true` or `resumeLost: true`.
+session, with the whole brief, and its line shows `resumeLost: true`.
+
+If the API refuses a warm fix before the model answers, Conveyor tries the same session again while it is still warm.
+If a fix stops making progress or the API refuses it after an answer, Conveyor can continue that fix once, even after the
+cache expires. The output must name the session and show that the model answered. Conveyor tells the model that
+the session stopped and sends the whole brief again. The fix line shows `resumed: 1`. With Fix session at `fresh`, a review
+or test fix starts over with the whole brief. A fix that requires a warm session skips a cold retry.
 
 The line of a Claude or Codex session in the card's steps can show `diag`. It holds counts and names from the
 session's output, which Conveyor removes later. It holds no text of a prompt, a command or a tool result.

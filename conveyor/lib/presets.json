@@ -1,10 +1,10 @@
 {
   "conveyorPreset": 1,
   "presets": [
-    {"id": "factory-default", "name": "Factory default", "from": null, "version": 3,
+    {"id": "factory-default", "name": "Factory default", "from": null, "version": 4,
       "what": "The rules that Conveyor recommends for a new project.",
       "set": {"cap": 8, "guard": null, "judgeOn": true, "depGuard": true, "pushCheck": true, "landAs": "pr", "prMerge": "release", "suiteAtOnce": 8, "suiteMode": "parallel",
-        "start": "held", "startCollaborator": "queue", "judgeRare": [], "judgeAlways": [], "fixSession": "fresh", "suiteMachine": {"kind": "local"}, "laneLend": false,
+        "start": "held", "startCollaborator": "queue", "judgeRare": [], "judgeAlways": [], "fixSession": "resume", "suiteMachine": {"kind": "local"}, "laneLend": false,
         "lanes": [["release", "issue", "followup", "test"], ["release", "issue", "followup", "test"],
           ["release", "issue", "followup", "heal", "test"], ["release", "issue", "followup", "heal", "test"],
           ["release", "followup", "heal", "test", "issue"], ["release", "followup", "heal", "test", "issue"],

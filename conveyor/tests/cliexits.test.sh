@@ -80,7 +80,7 @@ ce_key() {
 # closes the load-time LOGFD so each cell subshell binds its own real LOGFD to its stderr.
 ce_ensure() { # <cli>
   local stdb='' pack='' ctl='' key role=builder oldpwd=$PWD
-  [ "$CE_STEP" = build ] || role=reviewer
+  case $CE_STEP in review) role=reviewer ;; fix) role=fix ;; esac
   if zyg_ok; then stdb=$(zyg_stdb); else stdb='unset CONVEYOR_STDB_SOCK'; fi
   [ -r "$R/.conveyor/project.json" ] && pack=$(<"$R/.conveyor/project.json") || return 9
   [ -r "$ST/control.json" ] && ctl=$(<"$ST/control.json") || return 9
@@ -98,7 +98,7 @@ ce_ensure() { # <cli>
   cd "$oldpwd" || return 9
   CE_ENG_KEY=$(ce_key "$1" "$stdb" "$pack" "$ctl")
 }
-# The table's runner (cr_check <runner> <folder> [<cli>]) of the step CE_STEP (build or review): the step on a fresh card
+# The table's runner (cr_check <runner> <folder> [<cli>]) of the step CE_STEP (build, fix or review): the step on a fresh card
 # c<n>-7, on a worktree of main with the card's change staged (a review reviews one, and block() keeps it as a patch and
 # so comments on the issue, as on a real card), as the card runs it (session() or review()), blocked with its reason when
 # it fails, as the card blocks it (card.sh). Prints the engine's log; writes the record: on exit 0 the step's fields and,
@@ -114,17 +114,18 @@ ce_run() { # <cli> <stub> <record file> <exit>
     git -C "$CONVEYOR_MAIN" worktree add -q --detach "$w" && echo '{}' > "$w.settings" \
       && echo change > "$w/ce.txt" && git -C "$w" add ce.txt || exit 9
     if [ "$CE_STEP" = build ]; then r=$(CONVEYOR_CLAUDEAPPEND=1 session "$w" 'Build the issue.') || rc=$?
+    elif [ "$CE_STEP" = fix ]; then r=$(session "$w" 'Fix the findings.' fix fix) || rc=$?
     else r=$(review "$w" 'Review the change.') || rc=$?; fi
     if [ "$rc" = 0 ]; then
       printf '%s\n' "$r" > "$3"
-      [ "$CE_STEP" = build ] || echo "verdict $(verdict "$w.review")" >> "$3"
+      [ "$CE_STEP" != review ] || echo "verdict $(verdict "$w.review")" >> "$3"
     else
       block "$c" 7 "$w" "$CE_STEP: $r"
     fi ) 2>&1 || { echo "ce_run: the $CE_STEP of $c did not run (exit $?)" >&2; return 1; }
   [ ! -r "$3" ] || rec=$(<"$3")
   if [ "$4" = 0 ]; then
     # Exit 0: the step succeeded with its fields, and a review wrote a verdict reviewed() takes (not none).
-    { [[ $rec == *'"input'* ]] && { [ "$CE_STEP" = build ] || { [[ $'\n'$rec$'\n' == *$'\nverdict '* ]] && [[ $'\n'$rec$'\n' != *$'\nverdict none\n'* ]]; }; }; } \
+    { [[ $rec == *'"input'* ]] && { [ "$CE_STEP" != review ] || { [[ $'\n'$rec$'\n' == *$'\nverdict '* ]] && [[ $'\n'$rec$'\n' != *$'\nverdict none\n'* ]]; }; }; } \
       || { echo "ce_run: the $CE_STEP of $c did not succeed on exit 0: ${rec:0:300}" >&2; : > "$3"; return 1; }
     return 0
   fi
@@ -136,10 +137,10 @@ ce_run() { # <cli> <stub> <record file> <exit>
     || { echo "ce_run: no $CE_STEP reason for $c, or no comment on issue 7: ${rec:0:300}; $(head -c 300 "$STUB/comments" 2>/dev/null)" >&2; : > "$3"; return 1; }
   cat "$STUB/comments" >> "$3"
 }
-# ce_table <build|review> <cli>: the table's row of <cli>, each exit path run on the step.
+# ce_table <build|fix|review> <cli>: the table's row of <cli>, each exit path run on the step.
 ce_table() {
   local e CE_STEP=$1
-  if [ "$1" = build ]; then ce_row "$2" model; else ce_row "$2" reviewer; fi
+  if [ "$1" != review ]; then ce_row "$2" model; else ce_row "$2" reviewer; fi
   # cr_check fails a cell whose stub did not run; a step may run it more than once (OpenCode tries a failed build again).
   e=$(cr_check ce_run "$T/$CASE/table" "$2" 2>&1) || fail "the $1 on $2: $(tr '\n' ' ' <<<"$e")"
 }
@@ -151,6 +152,12 @@ t_cliexitclaude() { ce_table build claude; }
 t_cliexitcodex() { ce_table build codex; }
 t_cliexitopencodev2() { ce_table build opencode-v2; }
 t_cliexitagy() { ce_table build agy; }
+
+# A fix must keep CLI secrets out of its log and record on every exit.
+t_cliexitfixclaude() { ce_table fix claude; }
+t_cliexitfixcodex() { ce_table fix codex; }
+t_cliexitfixopencodev2() { ce_table fix opencode-v2; }
+t_cliexitfixagy() { ce_table fix agy; }
 
 # The 60-character cut grouped different CLI errors with the same opening words.
 t_repeatsession() {
