@@ -549,7 +549,7 @@ ownerwait() { # <card> <issue> <worktree> <step> <prompt> <issue json> [saved re
     x=$(WARMRESUME=1 ASKOK=$ask session "$3" "${ownerprompt:-$5}"$'\n\n'"$delta" "$4" "${ownerseat:-builder}" "$delta" "$5") &&
       { [ -z "$ask" ] || x=$(askall "$1" "$2" "$3" "$x"); } || { block "$1" "$2" "$3" "$4: $x"; return 1; }
     if [ $# -lt 7 ]; then
-      dwchecked "$1" "$2" "$3" "$6" "$5" "$4" "$x"
+      dwchecked "$1" "$2" "$3" "$6" "$5" "$4" "$x" "${ownerseat:-builder}" "${ownerprompt:-$5}"
       return
     fi
     dwagain "$1" "$2" "$3" "$6" "$before" "$7" "$x" "resumed after an owner question" || return 1
@@ -592,7 +592,7 @@ docschecked() { # <card> <issue> <worktree> <the sessions' prompt> <issue json> 
   ownerwait "$1" "$2" "$3" fix "$4" "$5" "$7"
 }
 dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>: the Done-when part of checked()
-  local k t f r e tried=${ownertried:-} ownerseat=${8:-builder} ownerprompt=${9:-$5}
+  local k t f r e failures tried=${ownertried:-} ownerseat=${8:-builder} ownerprompt=${9:-$5}
   e=$(mktemp "$3.dwerr.XXXXXX") && k=$(donewhen "$3" "$4" 2> "$e") || { block "$1" "$2" "$3" "$(dwkeep "$3" "$e")"; return 1; }; rm -f -- "$e" "$3.dwerr"
   record "$1" "$2" "$6" ok "$(dwfields "$1" "$3" "$6" "$k" 'if $k == null then . else . + {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end' <<<"$7")"
   # A resume checked its own reply. Never start a fix from the superseded check.
@@ -600,16 +600,15 @@ dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <s
   [ "$tried" = "${ownertried:-}" ] || return 0
   [ -n "$k" ] && [ "$(jq '.failed | length' <<<"$k")" != 0 ] || return 0
   f=$(jq -r '.failed | join("; ")' <<<"$k")
-  # The fix session is a new one: it gets the reply the check read (read here, before the session's output replaces
-  # it), which it must correct and end with every item (#2019).
+  # Only a fresh try needs the earlier reply. Read it before session replaces the output.
+  failures=$(jq -r '.failed[] | "- " + .' <<<"$k")
   r=$(lastreply "$3.out" whole)
   began "$1" "$2" fix
-  t=$(session "$3" "$5"$'\n\n'"$DWFIX"$'\n'"$(jq -r '.failed[] | "- " + .' <<<"$k")"$'\n\n## The reply the check read (an earlier session; you do not hold it)\n'"${r:0:4000}" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
+  t=$(WARMRESUME=1 REPLYFIX=1 session "$3" "$ownerprompt"$'\n\n'"$DWFIX"$'\n'"$failures"$'\n\n## The reply the check read (an earlier session; you do not hold it)\n'"${r:0:4000}" \
+    fix "$ownerseat" "${DWFIX%%$'\n'*}"$'\n'"$failures" "$5") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   e=$(mktemp "$3.dwerr.XXXXXX") && k=$(donewhen "$3" "$4" 2> "$e") || { block "$1" "$2" "$3" "$(dwkeep "$3" "$e")"; return 1; }; rm -f -- "$e" "$3.dwerr"
   record "$1" "$2" fix ok "$(dwfields "$1" "$3" fix "$k" '. + {reason: $r} + (if $k == null then {} else {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end)' \
     --arg r "the Done-when check failed: $f" <<<"$t")"
-  ownerseat=builder
-  ownerprompt=$5
   ownerwait "$1" "$2" "$3" fix "$5" "$4" || return 1
   [ "$tried" = "${ownertried:-}" ] || return 0
   [ -z "$k" ] || [ "$(jq '.failed | length' <<<"$k")" = 0 ] \

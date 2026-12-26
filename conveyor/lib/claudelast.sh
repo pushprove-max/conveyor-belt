@@ -272,7 +272,8 @@ fixcanresume() { # <worktree> [<seat: fix (the default) or testFix>]
   { read -r model; read -r s; read -r agent; } <<<"$r"
   [ -n "$(fixresume "$1" "$model" "$s" "$agent")" ]
 }
-# Whether the session <worktree>.claudelast names still holds <card prompt> whole: its record says it never compacted
+# A Done-when repair needs only the last turn of the session fixresume selected. Other deltas require
+# that the session still holds <card prompt> whole: its record says it never compacted
 # (compacted false) and it was told that card prompt as it is now (told), each with its attempts section taken out
 # (attemptsout(), lib/attempts.sh), as a fix prompt replaces that section and the delta carries it as it is now. A fix
 # that resumes it (fixresume()) is then told only its delta (session1()'s dw); one whose
@@ -280,6 +281,7 @@ fixcanresume() { # <worktree> [<seat: fix (the default) or testFix>]
 # card's issue that changed, redbrief(), or rules from newer code, switchcode(), lib/card.sh), an empty card prompt,
 # or a missing or bad record gets the whole prompt.
 fixwarm() { # <worktree> <card prompt>
+  [ "${REPLYFIX:-}" != 1 ] || return 0
   local t c
   t=$(jq -rse 'if length == 1 and (.[0] | type == "object" and .compacted == false and (.told | type == "string")) then .[0].told else error("no") end' "$1.claudelast" 2>/dev/null) || return 1
   local prefix=${SYSRULES:+$SYSRULES$'\n\n'}

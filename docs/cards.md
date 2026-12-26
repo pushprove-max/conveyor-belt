@@ -550,8 +550,9 @@ it keeps no notes for a later card.
 
 When the issue has a `## Done when` section, Conveyor checks the build or fix session's reply before the review. The
 reply needs a `D<n> met:` or `D<n> not met:` line for each item. It must also name each TODO or [VERIFY] marker that
-the change adds, on a line with its file. A `D<n> not met:` line fails the check. One fix session gets the failed items and the first
-4000 characters of the reply that the check read. Its reply must end with a line for every item. If the check fails
+the change adds, on a line with its file. A `D<n> not met:` line fails the check. Conveyor resumes the session that
+wrote the reply and asks it to fix only the failures. If it cannot resume that session, a new session gets the
+brief, the failures and the first 4000 characters of the reply. The corrected reply must end with a line for every item. If the check fails
 again, Conveyor blocks the card before review. An older issue may have no such section and a line `Done when: <text>`
 instead, with its text up to the next empty line or heading. Conveyor then cuts that text at each `; ` and checks
 each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
