@@ -11,6 +11,7 @@ import stat
 import subprocess
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import dashboard_handlers as dh
@@ -55,6 +56,7 @@ JOB_DONE = {
 }
 
 POST_BODIES = (
+    ('/api/projects/folders', {}),
     ('/api/projects/inspect', {'target': '/srv/repos/demo'}),
     ('/api/projects/test', {'tracker': {'type': 'github', 'repo': 'example/demo'}}),
     ('/api/projects/start', {'kind': 'add', 'target': '/srv/repos/demo', 'answers': {}}),
@@ -89,6 +91,57 @@ class ProjectsHandlerTests(unittest.TestCase):
 
     def _mock_host(self, target='user@buildhost', host='buildhost', engine=HM):
         return mock.patch.object(ds, 'conveyor_host', return_value=(host, target, engine, {'sample': HM}))
+
+    def test_folders_over_ssh_preserves_quotes_links_and_git_flags_but_excludes_files(self):
+        root = Path(dh.F) / "build tree's base"
+        repo = root / "repo's folder"
+        root.mkdir()
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        (root / 'link').symlink_to(repo)
+        # A looping link must not hide the readable folders beside it.
+        (root / 'loop').symlink_to('loop')
+        (root / '.hidden').mkdir()
+        (root / 'file').touch()
+        dh.host_file([{'repo': 'sample', 'main': str(repo), 'ledger': dh.L}])
+        route = '/api/projects/folders'
+        response = dh.post(route, {}, self.adm)
+        self.assertEqual(response.status, 200, response.text)
+        self.assertEqual(response.json(), {
+            'path': str(root), 'parent': dh.F, 'git': False,
+            'folders': [
+                {'name': '.hidden', 'hidden': True, 'git': False},
+                {'name': 'link', 'hidden': False, 'git': True},
+                {'name': repo.name, 'hidden': False, 'git': True},
+            ],
+        })
+        opened = dh.post(route, {'path': str(repo)}, self.adm).json()
+        self.assertTrue(opened['git'])
+        self.assertEqual(opened['parent'], str(root))
+        (Path(dh.F) / 'ssh-down').touch()
+        failed = dh.post(route, {'path': str(root)}, self.adm)
+        self.assertEqual(failed.status, 502)
+        self.assertIn('did not answer', failed.json()['error'])
+
+    def test_folders_without_records_starts_in_build_home(self):
+        home = Path(dh.F) / 'home'
+        home.mkdir()
+        with (mock.patch.dict(os.environ, HOME=str(home)),
+              mock.patch.object(ds, 'conveyor_host', return_value=('local', None, HM, {}))):
+            result = dh.post('/api/projects/folders', {}, self.adm)
+        self.assertEqual(result.json(), {'path': str(home), 'parent': dh.F, 'git': False, 'folders': []})
+
+    def test_folders_reports_invalid_missing_and_unreadable_paths_instead_of_empty_lists(self):
+        locked = Path(dh.F) / 'locked'
+        locked.mkdir(mode=0)
+        self.addCleanup(locked.chmod, 0o700)
+        with self._mock_host(target=None, host='local'):
+            for path, reason in [('relative', 'absolute'), ('/a/../b', '..'), (None, 'absolute'),
+                                 (str(locked), 'Permission denied'),
+                                 (str(Path(dh.F) / 'missing'), 'No such file')]:
+                with self.subTest(path=path):
+                    result = dh.post('/api/projects/folders', {'path': path}, self.adm)
+                    self.assertEqual(result.status, 400, result.text)
+                    self.assertIn(reason, result.json()['error'])
 
     def test_non_admin_gets_403_and_anon_gets_401_on_project_routes(self):
         # Bug caught: any signed-in non-admin or anonymous caller inspecting, testing, starting, reading, or retrying project jobs.

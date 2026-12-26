@@ -5,6 +5,7 @@
 #   GET  /api/projects/options       admin: `conveyor.sh project options --json` (starters, questions and GitHub sign-in state)
 #   GET  /api/projects/logins        admin: names and tracker types from `conveyor.sh tracker auth list --json`
 #   POST /api/projects/inspect       admin, own_page: `conveyor.sh project inspect <target> --json`
+#   POST /api/projects/folders       admin, own_page: list folders on the build machine
 #   POST /api/projects/test          admin, own_page: unsaved tracker connection test via `conveyor.sh tracker test`
 #   POST /api/projects/start         admin, own_page: start `project add|create` (202 with job id; 409 if one runs)
 #   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered`)
@@ -44,6 +45,31 @@ _CREATE_ANSWER_KEYS = frozenset({'setupArgs', 'tracker', 'authRef', 'preset', 'c
 _TEST_KEYS = frozenset({'tracker', 'auth', 'remoteUrl', 'authOnly'})
 _INSPECT_KEYS = frozenset({'target'})
 _RETRY_KEYS = frozenset({'id', 'token'})
+
+_FOLDERS_DRIVER = r'''
+import json, os, sys
+from pathlib import Path
+
+raw = json.load(sys.stdin)
+try:
+    path = Path(raw) if raw is not None else Path.home()
+    folders = []
+    with os.scandir(path) as entries:
+        for entry in entries:
+            try:
+                is_folder = entry.is_dir()
+            except OSError:
+                continue
+            if is_folder:
+                folders.append(dict(name=entry.name, git=os.path.exists(os.path.join(entry.path, '.git')),
+                                    hidden=entry.name.startswith('.')))
+    folders.sort(key=lambda folder: folder['name'])
+    print(json.dumps(dict(path=str(path), parent=None if path == path.parent else str(path.parent),
+                          git=(path / '.git').exists(), folders=folders)))
+except (OSError, RuntimeError) as e:
+    print(f'Cannot list folders: {e}', file=sys.stderr)
+    sys.exit(2)
+'''
 
 _PROJECT_TEST_DRIVER = _tracker._AUGMENT_CHECKS_PY + r'''
 import json, os, shutil, subprocess, sys, tempfile, time
@@ -451,6 +477,13 @@ def _validate_answers(raw, allowed_keys, has_token):
     return clean, None
 
 
+def _validate_folders_body(body):
+    err = _base.check_extra(body, {'path'})
+    if err or 'path' not in body:
+        return None, err
+    return _validate_folder_path(body['path'], 'path')
+
+
 def _validate_inspect_body(body):
     err = _base.check_extra(body, _INSPECT_KEYS)
     if err:
@@ -762,6 +795,28 @@ class Projects:
         _pending.annotate_registered(data, job_id=job_id)
         return self.json_reply(200, data, {'Cache-Control': 'no-store'})
 
+    def _projects_post_folders(self, path, _user):
+        try:
+            host, target, engine, records = _control.conveyor_host()
+        except ValueError as e:
+            return self._projects_reply_err(503, str(e))
+        if path is None:
+            path = _default_folder_base(records)
+        script = _host_py_script(engine, _FOLDERS_DRIVER)
+        err, run = self._tracker_exec(host, target, script, json.dumps(path), PROJECTS_READ_LIMIT)
+        if err:
+            return self._projects_reply_err(*err)
+        if run.returncode:
+            msg = _update._last_err_line(run.stderr, f'{host} could not list folders (exit {run.returncode})')
+            return self._projects_reply_err(400 if run.returncode == 2 else 502, msg)
+        try:
+            out = json.loads(run.stdout)
+        except ValueError:
+            return self._projects_reply_err(502, f'{host} returned invalid JSON')
+        if not isinstance(out, dict) or not isinstance(out.get('folders'), list):
+            return self._projects_reply_err(502, f'{host} returned an unexpected JSON shape')
+        return self.json_reply(200, out, {'Cache-Control': 'no-store'})
+
     def _projects_post_inspect(self, data):
         info = self._projects_host()
         if info is None:
@@ -912,8 +967,9 @@ class Projects:
         return self.send_error(404)
 
     def projects_post(self, path):
-        """Handle POST /api/projects/{inspect,test,start,retry}."""
+        """Handle POST /api/projects/{folders,inspect,test,start,retry}."""
         routes = {
+            '/api/projects/folders': (_validate_folders_body, self._projects_post_folders),
             '/api/projects/inspect': (_validate_inspect_body, lambda d, _u: self._projects_post_inspect(d)),
             '/api/projects/test': (_validate_test_body, lambda d, _u: self._projects_post_test(d)),
             '/api/projects/start': (_validate_start_body, self._projects_post_start),
