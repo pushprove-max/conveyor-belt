@@ -92,7 +92,7 @@ function replayBox(r, ctx) {
   const ask = (more, done) => {
     s.busy = true; s.said = 'Asking the build machine…'; ctx.redraw();
     ctx.post('control', { action: 'replay', args: args().concat(more), repo: r.repo })
-      .then((res) => res.text().then((t) => done(res.ok, String(t).trim())), () => done(false, window.DASH_APP.NO_ANSWER))
+      .then((res) => res.text().then((t) => done(res.ok, String(t).trim())), (e) => done(false, window.DASH_APP.NO_ANSWER, e?.localError))
       .then(() => { s.busy = false; ctx.redraw(); });
   };
   const est = btn('Estimate the cost', 'replay-estimate');
@@ -110,9 +110,9 @@ function replayBox(r, ctx) {
     box.append(h('p', 'foot replay-estimate', `About ${replayCost(ctx, y.usd)} to replay ${y.findings} findings of ${y.reviews} reviews: the token use of the recorded judge, at the price of this model. The recorded judge cost ${replayCost(ctx, y.recordedUsd)}.`
       + (y.skipped ? ` ${y.skipped === 1 ? '1 review is left out: it has' : `${y.skipped} reviews are left out: they have`} no diff, or not the diff that ${y.skipped === 1 ? 'its' : 'their'} judge read.` : '')));
     const run = btn('Run the replay', 'replay-run');
-    ctx.twice(run, 'spend', 'Click again to run the replay', () => ask([], (ok, t) => {
+    ctx.twice(run, 'spend', 'Click again to run the replay', () => ask([], (ok, t, error) => {
       s.estimate = null;
-      s.said = ok ? 'The replay started. Its result shows here when it ends.' : `Not started: ${t || 'the build machine gave no reason'}`;
+      s.said = ok ? 'The replay started. Its result shows here when it ends.' : error || `Not started: ${t || 'the build machine gave no reason'}`;
     }));
     box.append(window.DASH_APP.update.adminOnly(run));
   }

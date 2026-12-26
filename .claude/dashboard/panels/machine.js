@@ -292,7 +292,7 @@
     ctx.post('machine', { action: 'daylimit', usd }).then((r) => r.text().then((t) => (r.ok
       ? [`Saved: ${usd === 'off' ? 'the all-projects daily limit is off' : `the all-projects daily limit is ${ctx.money(usd)}`}. The head shows it in about a minute.`, true]
       : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, false])),
-    () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, false]).then(([text, ok]) => {
+    (e) => [e?.localError || `Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, false]).then(([text, ok]) => {
       AP.note = text; AP.out = false;
       if (ok) { AP.sent = { usd: usd === 'off' ? 0 : usd, was }; if (same()) AP.draft = null; }
       again();

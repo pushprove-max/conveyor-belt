@@ -430,7 +430,7 @@
       const put = (o) => { if (repo === S.d.repo) Object.assign(S, o); else if (S.kept.has(repo)) Object.assign(S.kept.get(repo), o); };
       const back = (text, at) => {
         if (guess && repo === S.d.repo) S.d = was.d;
-        put(guess ? { guessed: false, ctl: was.shown, ctlAt: at !== null ? at : was.at, refused: { row: guess[1], text } } : { guessed: false });
+        put(guess ? { guessed: false, ctl: was.shown, ctlAt: at !== null ? at : was.at, refused: text && { row: guess[1], text } } : { guessed: false });
       };
       // An issue it moves shows as moved while it is out (moveMark).
       const moves = (o) => { if (MOVES[action]) moveMark(repo, action, args, o); };
@@ -480,7 +480,7 @@
         else if (guess) put({ ctlAt: null });
         if (res.rec) { left = res.rec; window.DASH_APP.control.answered(hear, repo, res.rec, res.at); }
         return next();
-      }, (e) => { moves({ error: `${MOVES[action]}: the host did not answer.` }); back('the host did not answer', null); throw e; });
+      }, (e) => { moves({ error: `${MOVES[action]}: the host did not answer.` }); back(e?.localError ? null : 'the host did not answer', null); throw e; });
     };
     const free = (ok) => { S.out.delete(repo); if (OB.out === rule) OB.out = null; window.DASH_APP.control.sending(-1, repo); draw(); return ok; };
     return next().then((ok) => {
@@ -493,7 +493,7 @@
         tell((told && told(left)) || notes.join(' ') || 'Done. Queue forecast updates in about a minute.', u);  // u: kept by a refused Undo (again)
       }
       return free(ok);
-    }, () => { tell('Not done: the host did not answer.'); return free(false); });
+    }, (e) => { tell(e?.localError || 'Not done: the host did not answer.'); return free(false); });
   }
 
   // A split limit saved shows at once too, as long as a model price (run): `split-limits <limit>=<n | default>`; one set

@@ -318,7 +318,7 @@
       try { x = JSON.parse(said); } catch { x = null; }
       const ok = r.ok && x && typeof x === 'object' && SEATS.every(([k]) => x[k] && typeof x[k].model === 'string' && typeof x[k].why === 'string');
       keep(ok ? { data: x } : { error: r.ok ? 'the judge gave no settings that the Board can read' : (said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`) });
-    })).catch(() => { keep({ error: window.DASH_APP.NO_ANSWER }); })
+    })).catch((e) => { keep({ error: window.DASH_APP.NO_ANSWER, localError: e?.localError }); })
       .then(() => { if (S.picks.has(key)) drawn(); });
   }
   // key: the pick's (seatKey).
@@ -327,7 +327,7 @@
     box.setAttribute('role', 'status');
     if (pk.busy) { box.append(h('p', 'board-from', 'Asking the judge…')); return box; }
     if (pk.error) {
-      box.append(h('p', 'board-from', `Not picked: ${pk.error}.`), button('Close', 'btn-quiet', 'seats-discard', 'Close this line', () => { S.picks.delete(key); drawn(); }));
+      box.append(h('p', 'board-from', pk.localError || `Not picked: ${pk.error}.`), button('Close', 'btn-quiet', 'seats-discard', 'Close this line', () => { S.picks.delete(key); drawn(); }));
       return box;
     }
     const x = pk.data;

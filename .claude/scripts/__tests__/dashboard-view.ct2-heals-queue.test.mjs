@@ -7,7 +7,7 @@
 // where the focus goes after the sheet's Cancel, Self-heals list (closeSheet) and Add (addEntry).
 // Shared setup: dashboard-view.helpers.mjs (the snapshot, the posts) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { T0, full, deliver, next, refresh, settle, later, cases } from './dashboard-view.helpers.mjs';
+import { T0, full, deliver, next, refresh, settle, later, advance, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -154,12 +154,20 @@ async function fileUnanswered(left, held = {}, at = SEEN, { end = (c) => c.no(ne
   const queueBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
   queueBtn().click(); await settle();
   queueBtn().click(); await settle();
-  end(ctl); await settle(); await settle(); await settle();
+  end(ctl, w); await settle(); await settle(); await settle();
   return w;
 }
 const pageNote = (w) => Array.from(w.document.querySelectorAll('.sh-note')).find((n) => !n.closest('.sh-sheet')).textContent;
 // The page's note (not the sheet's) where the reader can see it: in no hidden pane. null: none is shown.
 const shownNote = (w) => { const n = Array.from(w.document.querySelectorAll('.sh-note')).find((x) => !x.closest('.sh-sheet') && !x.closest('[hidden]')); return n ? n.textContent : null; };
+
+test('Batch sheet: a timed-out filing checks the list instead of claiming nothing was filed', async () => {
+  const w = await fileUnanswered([], { bug1: 101, bug2: 102, cln: 'c-103' }, SEEN, {
+    end: (_, page) => advance(page, (page.DASH_LIMITS.default + 10) * 1000),
+  });
+  assert.ok(w.partAsks.includes('part?repo=sample&tab=heals'));
+  assert.match(pageNote(w), /^Filed: .*3 kept entries left it/);
+});
 
 // Bug it catches (issue 3139): a filing whose call ended with no answer said "Not filed" though the build machine had
 // filed every entry; the list read again shows that they left it. The cards are those that hold them (3), not the

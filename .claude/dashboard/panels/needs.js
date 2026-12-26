@@ -52,7 +52,7 @@ const saidOf = (r) => r.text().then((t) => String(t).trim(), () => '').then((t) 
   taken: r.ok || (r.status >= 500 && /ruling NOT logged$/.test(t)) }));
 // POST /control <body>, read by saidOf.
 const controlSaid = (ctx, body) => ctx.post('control', body).then(saidOf,
-  () => ({ ok: false, taken: false, said: window.DASH_APP.NO_ANSWER }));
+  (e) => ({ ok: false, taken: false, localError: e?.localError, said: e?.localError || window.DASH_APP.NO_ANSWER }));
 window.DASH_APP.controlSaid = controlSaid;  // a card's buttons on the belt send through it too (panels/belt.js cardActs)
 // The step a blocked card's next-step line names, by its kind of block (docs/board.md, Needs you), read from the first line
 // of its reason: the rest of it is a review finding or test output, which can hold any words. A review, test or
@@ -168,7 +168,7 @@ function needsWalkRow(ctx, btn, again, g) {
   const queue = btn(`Queue #${x.issue}`, 'walk-queue', () => {
     queue.disabled = true;
     controlSaid(ctx, { action: 'release', args: [String(x.issue)], repo: x.repo })
-      .then((r) => { if (needsWalk !== w) return; if (r.ok) { if (w.i === at) w.i += 1; w.note = done(); } else w.note = `Not queued: ${r.said}`; g.dataset.key = ''; again(); });
+      .then((r) => { if (needsWalk !== w) return; if (r.ok) { if (w.i === at) w.i += 1; w.note = done(); } else w.note = r.localError || `Not queued: ${r.said}`; g.dataset.key = ''; again(); });
   });
   acts.append(queue, btn('Next', 'walk-next', () => { w.i += 1; w.note = ''; again(); }), stop);
   li.append(h('p', 'hint', `Issue ${w.i + 1} of ${w.items.length}. Read it, then queue it or go to the next one.`), head, meta, acts, note);
@@ -465,7 +465,7 @@ window.DASH_APP.panel({
         note.textContent = 'Sending…';
         return controlSaid(ctx, { action, args: [target(c), ...more], repo: c.repo });
       };
-      const refused = (r) => { if (row()) row().classList.remove('is-pending'); busy(false); note.textContent = `Not done: ${r.said}`; };
+      const refused = (r) => { if (row()) row().classList.remove('is-pending'); busy(false); note.textContent = r.localError || `Not done: ${r.said}`; };
       const send = (post, word) => {
         const [action, ...more] = post, sent = ask(action, more);
         if (sent) sent.then((r) => {
@@ -478,10 +478,10 @@ window.DASH_APP.panel({
           const said = `${word}: ${t} leaves Needs you in about a minute.`;
           note.replaceChildren(action === 'release' ? ctx.undoLine(said, () => {
             const back = ask('hold');
-            if (back) back.then((u) => { if (!u.ok) { note.textContent = `Not undone: ${u.said}`; return; } if (row()) row().classList.remove('is-pending'); busy(false); note.textContent = `Undone: the hold on ${t} is back.`; });
+            if (back) back.then((u) => { if (!u.ok) { note.textContent = u.localError || `Not undone: ${u.said}`; return; } if (row()) row().classList.remove('is-pending'); busy(false); note.textContent = `Undone: the hold on ${t} is back.`; });
           }) : action === 'unblock' ? ctx.undoLine(said, () => {
             const back = ask('release');
-            if (back) back.then((u) => { busy(true); note.textContent = u.ok ? `Undone: ${t} is released. Conveyor builds it in its turn, from its kept work.` : `Not undone: ${u.said}`; });
+            if (back) back.then((u) => { busy(true); note.textContent = u.ok ? `Undone: ${t} is released. Conveyor builds it in its turn, from its kept work.` : u.localError || `Not undone: ${u.said}`; });
           }) : said);
         });
       };
@@ -672,7 +672,7 @@ window.DASH_APP.panel({
             const li = box.closest('li');
             // The drafts go once the host did the action, its ruling logged or not (saidOf's taken).
             if (r.taken) { ctx.keep('draft', `${entry}:condition`, ''); ctx.keep('draft', `${entry}:why`, ''); }
-            if (!r.ok) { if (li) li.classList.remove('is-pending'); busy = false; draw(); note.textContent = r.taken ? r.said : `Not done: ${r.said}`; return; }
+            if (!r.ok) { if (li) li.classList.remove('is-pending'); busy = false; draw(); note.textContent = r.taken || r.localError ? r.said : `Not done: ${r.said}`; return; }
             // Taken: the entry is greyed in place and its buttons and fields go, until it leaves the panel.
             if (li) li.classList.add('is-pending');
             box.querySelectorAll('.answer').forEach((a) => { a.hidden = true; });

@@ -4,7 +4,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { cssAt, read, full, withOpen, next, tick, cases, panel, iso, settle, deliver, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
+import { cssAt, read, full, withOpen, next, tick, cases, panel, iso, settle, deliver, advance, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
 import { v2, live, two, showAt, coreOf, key, $, V2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -636,6 +636,23 @@ test('command palette finds an open.held-only issue and reveals it behind a filt
   assert.equal($(w, '.board-inspector-pane .board-inspector').dataset.issue, '40');
   assert.equal(row().closest('details').open, true);
   assert.equal(w.document.activeElement, row());
+});
+
+test('Pause all projects with no answer releases the machine controls at the machine deadline', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview' });
+  w.DASH_LIMITS.machine = 7;
+  w.replies = { machine: new Promise(() => {}) };
+  deliver(w, two());
+  await settle();
+  pickCmdk(w, 'Pause all', 'Pause all projects');
+  const note = () => $(w, '#machine-head .machine-note').textContent;
+  advance(w, 16999);
+  await settle();
+  assert.doesNotMatch(note(), /No answer/);
+  advance(w, 1);
+  await settle();
+  assert.match(note(), /^No answer from the Board\./);
+  assert.equal($(w, '#machine-head [data-act="machine-pause"]').disabled, false);
 });
 
 // Bug it catches (#3876): Pause/Resume from Cmd+K bypassed /control or /machine with Undo toast, Switch scope did not

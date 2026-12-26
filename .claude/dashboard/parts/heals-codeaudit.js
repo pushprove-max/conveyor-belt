@@ -317,7 +317,7 @@
       .then((res) => res.text().then((t) => {
         const raw = String(t).trim();
         return { ok: res.ok, status: res.status, raw, text: raw || `the build machine answered ${res.status}` };
-      }), () => ({ ok: false, status: 0, raw: '', text: window.DASH_APP.NO_ANSWER }));
+      }), (e) => ({ ok: false, status: 0, raw: '', localError: e?.localError, text: e?.localError || window.DASH_APP.NO_ANSWER }));
   }
 
   function parseRef(raw) {
@@ -361,7 +361,7 @@
           inst.ui.started = { repo, runId: RUN_ID.test(res.raw) ? res.raw : null, prevId };
         }
       } else {
-        setNote(inst, repo, `${stop ? 'Not stopped' : 'Not started'}: ${S.ctx.refusal(res.text)}`);
+        setNote(inst, repo, res.localError || `${stop ? 'Not stopped' : 'Not started'}: ${S.ctx.refusal(res.text)}`);
       }
       inst.ui.busy = false;
       S.ctx.redraw();
@@ -386,7 +386,7 @@
       if (parsed.filedNs.includes(info.cardN)) markFiled(inst, repo, item.pairId, parsed.refs.get(info.cardN));
       setNote(inst, repo, res.ok ? `Filed: ${parsed.filedSummary || parsed.summary || res.text}`
         : parsed.queueWarn ? `Partial failure (filed, not queued): ${parsed.filedSummary ? `${parsed.filedSummary}. ` : ''}${parsed.errorText}`
-          : `Not filed: ${S.ctx.refusal(parsed.errorText)}`);
+          : res.localError || `Not filed: ${S.ctx.refusal(parsed.errorText)}`);
       inst.ui.busy = false;
       S.ctx.redraw();
     });
@@ -412,7 +412,7 @@
         else if (res.ok && parsed.summary) saidAll.push(parsed.summary);
         if (!res.ok) {
           const rest = parsed.remainingNs.length + prepared.slice(idx + 1).reduce((n, x) => n + x.entries.length, 0);
-          return { ok: false, err: parsed.errorText, remaining: rest };
+          return { ok: false, err: res.localError || parsed.errorText, localError: res.localError, remaining: rest };
         }
         return step(idx + 1);
       });
@@ -442,7 +442,7 @@
     runBatchGroups(inst, repo, prepared).then((out) => {
       if (out.ok) setNote(inst, repo, `Filed ${plural(out.filedAll.length, 'card', 'cards')}: ${out.saidAll.join('; ')}${skip}`);
       else if (out.filedAll.length) setNote(inst, repo, `Partial failure: filed ${plural(out.filedAll.length, 'card', 'cards')} (${out.saidAll.join('; ')}); ${plural(out.remaining, 'card remains', 'cards remain')} selected${skip}. Error: ${S.ctx.refusal(out.err)}`);
-      else setNote(inst, repo, `Not filed: ${S.ctx.refusal(out.err)}${skip}`);
+      else setNote(inst, repo, out.localError || `Not filed: ${S.ctx.refusal(out.err)}${skip}`);
       inst.ui.busy = false;
       S.ctx.redraw();
     });
@@ -464,7 +464,7 @@
         inst.ui.reasons.delete(k);
         if (inst.ui.sel === pairId) inst.ui.sel = null;
         setNote(inst, repo, res.text);
-      } else setNote(inst, repo, `Not dismissed: ${S.ctx.refusal(res.text)}`);
+      } else setNote(inst, repo, res.localError || `Not dismissed: ${S.ctx.refusal(res.text)}`);
       inst.ui.busy = false;
       S.ctx.redraw();
     });
@@ -481,7 +481,7 @@
         localFor(inst, repo).dismissed.delete(pairId);
         localFor(inst, repo).restored.add(pairId);
         setNote(inst, repo, res.text);
-      } else setNote(inst, repo, `Not restored: ${S.ctx.refusal(res.text)}`);
+      } else setNote(inst, repo, res.localError || `Not restored: ${S.ctx.refusal(res.text)}`);
       inst.ui.busy = false;
       S.ctx.redraw();
     });

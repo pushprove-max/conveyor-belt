@@ -54,7 +54,7 @@
       note.replaceChildren();
       if (!result.ok) {
         lock(result.taken);
-        fill(note, result.taken ? result.said : `Not done: ${result.said}`);
+        fill(note, result.taken || result.localError ? result.said : `Not done: ${result.said}`);
         return;
       }
       note.append(ctx.chip('Handled', 'ok'));
@@ -177,7 +177,7 @@
         li.hidden = false;
         if (g) g.hidden = false;
         off.disabled = false;
-        fill(note, `Not dismissed: ${r.said}`);
+        fill(note, r.localError || `Not dismissed: ${r.said}`);
       }
     });
     form.append(off);
@@ -246,7 +246,7 @@
         if (result.ok) fill(status, 'Rule saved');
         else {
           save.disabled = false;
-          fill(status, `Not done: ${result.said}`);
+          fill(status, result.localError || `Not done: ${result.said}`);
         }
       });
       form.append(save, status);
@@ -295,7 +295,7 @@
       // question now, or waits on none (answered, shut or blocked), so a stale button never answers what it does not show.
       sent(ctx, { action: 'decide', args: optionArgs(x, i + 1), repo: x.repo })
         .then((r) => {
-          if (!r.ok) { lock(false); note.replaceChildren(); ctx.text.fill(note, `Not done: ${r.said}`, null, new Set(), 'why'); return; }
+          if (!r.ok) { lock(false); note.replaceChildren(); ctx.text.fill(note, r.localError || `Not done: ${r.said}`, null, new Set(), 'why'); return; }
           li.classList.add('is-pending');
           note.textContent = sentNote(i);
         });

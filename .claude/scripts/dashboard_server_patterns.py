@@ -172,11 +172,12 @@ def _flags_fault(v, flags):
     return '--since and --diff do not go together; nothing ran' if {'--since', '--diff'} <= seen else None
 
 
+AUDIT_ACTIONS = frozenset(f'{family}-{verb}' for family in CODE_AUDITS
+                          for verb in ('audit', 'audit-stop', 'dismiss', 'restore', 'file'))
+
+
 def is_audit_action(a):
-    if not isinstance(a, str):
-        return False
-    family, _, verb = a.partition('-')
-    return family in CODE_AUDITS and verb in ('audit', 'audit-stop', 'dismiss', 'restore', 'file')
+    return isinstance(a, str) and a in AUDIT_ACTIONS
 
 
 def is_audit_file_action(a):

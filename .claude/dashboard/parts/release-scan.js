@@ -171,10 +171,10 @@
   function send(ctx, repo, action, args, undo, done) {
     const status = (r) => `the build machine answered ${r.status}`;
     ctx.post('control', { action, args, repo })
-      .then((r) => r.text().then((t) => [r.ok, String(t).trim() || status(r)], () => [r.ok, status(r)]), () => [false, 'the build machine did not answer'])
-      .then(([ok, text]) => {
+      .then((r) => r.text().then((t) => [r.ok, String(t).trim() || status(r)], () => [r.ok, status(r)]), (e) => [false, 'the build machine did not answer', e?.localError])
+      .then(([ok, text, error]) => {
         if (!ok) undo();
-        S.said.set(repo, ok ? (typeof done === 'function' ? done(text) : done) : `Not done: ${ctx.refusal(text)}`);
+        S.said.set(repo, ok ? (typeof done === 'function' ? done(text) : done) : error || `Not done: ${ctx.refusal(text)}`);
         ctx.redraw();
       });
   }

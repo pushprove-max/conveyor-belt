@@ -48,9 +48,7 @@
     const body = machine ? { action } : { repo, action, args };
     const current = view.repo;
     try {
-      const result = await window.fetch(machine ? '/machine' : '/control', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      });
+      const result = await window.DASH_APP.post(machine ? '/machine' : '/control', body);
       if (!result.ok) throw new Error(await result.text());
       if (current !== view?.repo) return;
       show((machine ? 'Every project' : repo) + ' · ' + action + ' accepted');

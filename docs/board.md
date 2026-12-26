@@ -2364,6 +2364,12 @@ choose **Add an existing project** in the **Add a project** wizard ([Add a proje
 
 When the Board refreshes, the first rule in view stays in place even if a rule above it takes more or less space.
 
+If the Board gets no answer within the time limit for the change plus 10 seconds, the controls come back on.
+This limit also applies when you pause or resume all projects or change the daily limit for the machine.
+On the Rules tab, the old value shows until the next snapshot gives the saved value. The Board shows this line.
+
+> No answer from the Board. The change may not have been made. Look at the value again before you repeat it.
+
 Until you set up the project, the Rules tab opens on its **Onboarding & Setup** view
 ([Set up a new repository](#set-up-a-new-repository)).
 

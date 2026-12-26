@@ -636,10 +636,10 @@
       const [repo, xs] = steps[i];
       return ctx.post('control', { action: 'heals', args: (again ? ['harm', '--again'] : [act]).concat(xs.map((r) => r.e.id)), repo })
         .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
-          () => ({ ok: false, said: window.DASH_APP.NO_ANSWER }))
+          (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
         .then((a) => {
           if (!a.ok) {
-            S.note = i > 0 ? `${WORDS[1]} (${i} of ${steps.length} waves): ${said.join('; ')}. Wave ${i + 1} failed: ${a.said}` : `${WORDS[0]}: ${a.said}`;
+            S.note = a.localError || (i > 0 ? `${WORDS[1]} (${i} of ${steps.length} waves): ${said.join('; ')}. Wave ${i + 1} failed: ${a.said}` : `${WORDS[0]}: ${a.said}`);
             return false;
           }
           said.push(a.said);

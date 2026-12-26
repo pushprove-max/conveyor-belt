@@ -24,11 +24,11 @@
       BUSY.add(repo); b.disabled = true; SAID.delete(repo); DONE.delete(repo);
       ctx.post('control', { action: 'test-settings', args: ['record-times'], repo })
         .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]))
-        .catch(() => [false, 'the Board did not answer'])
-        .then(([ok, s]) => {
+        .catch((e) => [false, 'the Board did not answer', e?.localError])
+        .then(([ok, s, error]) => {
           BUSY.delete(repo);
           if (ok) DONE.set(repo, plan);
-          SAID.set(repo, ok ? `Done: ${s}` : `Not recorded:${ctx.refusal(s).replace(/\.$/, '')}.`);
+          SAID.set(repo, ok ? `Done: ${s}` : error || `Not recorded:${ctx.refusal(s).replace(/\.$/, '')}.`);
           ctx.redraw();
         });
     });
