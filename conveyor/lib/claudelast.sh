@@ -472,10 +472,10 @@ resumeid() { # <output file> <agent>
   esac
   [ -n "$id" ] && printf '%s\n' "$id"
 }
-# A refusal before the first answer leaves no retry id. Only a previously warm fix can
-# reuse its session then. Its transcript still includes the build, even after an answer.
+# APIRESUMED limits the interrupted-session brief. A warm fix can still reuse its
+# session when another refusal leaves no retry id. Its transcript includes the build.
 warmretry() {
-  [ -n "${APIRESUME:-}" ] && [ -z "${APIRESUMED:-}" ] && jq -e '.resumedFix' <<<"$APIUSED" >/dev/null
+  [ -n "${APIRESUME:-}" ] && jq -e '.resumedFix' <<<"$APIUSED" >/dev/null
 }
 # A fix retry with the interrupted-session brief needs an answer and a matching session on the current seat.
 retryid() { # <worktree> <agent> <step> <fix rule> <model> <account folder> <tools>

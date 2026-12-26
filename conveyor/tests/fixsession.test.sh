@@ -11,6 +11,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 
 # A sleeping host used to cost the session its whole stall allowance. Only watch can show which tick kills the child.
 t_watchsuspend() {
@@ -151,6 +152,28 @@ t_fixapiwarm() {
   [[ $(sed -n 2p "$STUB/sessions") == *"--resume s-warm"* ]] && grep -q "the fix brief" "$STUB/brief" &&
     jq -e '.resumedFix and (.resumed == null)' "$T/$CASE/line" >/dev/null ||
     fail "refusal before an answer lost the warm P2 fix: $(cat "$STUB/sessions" "$T/$CASE/line")"
+}
+
+# A second 429 before another answer used to send the third fix try cold after the first retry resumed.
+t_fixapitwice() {
+  cxwarm 'API_PAUSE=0
+    fixrun() { session "$@"; }
+    cat > "$STUB/cx-resume" <<\EOF
+try=$(wc -l < "$STUB/cx-calls")
+if (( try <= 3 )); then
+  echo "{\"type\":\"thread.started\",\"thread_id\":\"th-1\"}"
+  if (( try == 2 )); then
+    echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"started\"}}"
+  else
+    cp "$STUB/cx-brief" "$STUB/retry"
+  fi
+  echo "{\"type\":\"turn.failed\",\"error\":{\"message\":\"last status: 429 Too Many Requests\"}}"
+  exit 1
+fi
+EOF'
+  grep -q "^Your session was cut off" "$STUB/retry" && [ "$(grep -c ' resume th-1 ' "$STUB/cx-calls")" = 3 ] &&
+    jq -e '.resumedFix' "$T/$CASE/fix" >/dev/null ||
+    fail "Codex lost the warm fix after two refusals: $(cat "$STUB/cx-calls" "$T/$CASE/fix")"
 }
 
 # A refused fix needs the retry brief even when the last session is still warm. Check the stored fix line too.
