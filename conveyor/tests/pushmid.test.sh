@@ -76,6 +76,9 @@ workerturn() {
   out=$(serveeng "$SRC" '
     cd "$R" || exit 1
     nojobs
+    # Either job keeps runends open for another turn and repeats the scripted pick.
+    cardchecks() { :; }
+    archivejob() { :; }
     ev_open pushed
     push() {
       echo "$1" >> "$STUB/pushcalls"
