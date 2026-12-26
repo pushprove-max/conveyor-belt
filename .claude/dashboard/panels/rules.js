@@ -63,12 +63,9 @@
 // The setup (onboard: its steps the groups of SETS, drawOnboard), on the Rules tab only (drawn by DASH_APP.overlay, before #grid): while the project's control
 // record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels:
 // with Set up for a project not set up yet, whose setup opens by itself in the page below it; with Review for a project
-// set up before, whose setup opens only when Review is pressed (drawOnboard, rules-setup.js). The setup shows, in
-// steps, each rule's row as the Rules panel draws it, until it is set with the value of the preset or project picked on
-// Step 0 selected (onbCopy), else (none picked, or one that does not set that rule), for a record that names no rule
-// set (Build prompt: any record), its value now (onbOwn), else its default (onbValue, rules-setup.js), with a "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
-// the default); Next sets each rule of its step not set yet to the value its row shows
-// (onbValue, rules-setup.js); Later shuts it for this visit; Finish sends `onboarded` with the keys
+// set up before, whose setup opens only when Review is pressed (drawOnboard, rules-setup.js). Review without a
+// starter keeps the record's values. Each step draws the same values Next uses (onbValue, rules-setup.js).
+// Later shuts it for this visit; Finish sends `onboarded` with the keys
 // confirmed, those confirmed before too. A record with no onboarded key (an older engine, which cannot save it) is never asked.
 // Its part (dashboard.sh, rules): {repo (null: no record is on the host's main), repoUrl, state, control, cap, guard,
 // modelSettings, areaPrefix, packPick, limit, held, queue (each with areas), skipped, waits, cards, issuesError, building, onBelt, beltSteps, splitting,
@@ -633,7 +630,7 @@
     title.id = 'onboard-title'; title.tabIndex = -1;
     note.setAttribute('aria-live', 'polite');
     const foot = h('div', 'onboard-foot');
-    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows the value of the preset or project picked on Step 0. With none, or for a rule that it does not set, a rule shows its value now when no rule is set yet (Build prompt shows its value now even when rules are set), else its default. Press the default to keep the default.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
+    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'When you review new rules, each rule shows its current value and Next keeps it unless you change it. If you pick a preset or project on Step 0, Next saves the values it shows.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
       button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => onbBack()),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
     dlg.append(title, onbStudio(h('div', 'onboard-body'), note, foot));  // the rail on the left, the step on the right (rules-setup.js)

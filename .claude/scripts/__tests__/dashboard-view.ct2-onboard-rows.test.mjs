@@ -142,7 +142,7 @@ const toStep = (w, name) => {
 };
 const toBelt = (w) => toStep(w, 'Belt & lanes');
 
-test('v2 Setup: issue limits stay under Split large issues and Review defaults Split grown changes to Off', async () => {
+test('v2 Setup: issue limits stay under Split large issues and Review keeps Split grown changes On', async () => {
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
   Object.assign(d.panels.rules.data.control.rules, { split: 'off', grown: 'on' });
   const w = rulesPage();
@@ -153,8 +153,7 @@ test('v2 Setup: issue limits stay under Split large issues and Review defaults S
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   toStep(w, 'Queue & intake');
   assert.equal(act(rowOf(w, 'grown'), 'onboard-default-grown').textContent, 'default: Off');
-  const posts = await clickNext(w);
-  assert.ok(posts.some((p) => p.action === 'rules' && p.args.includes('grown=off')), JSON.stringify(posts));
+  assert.deepEqual(await clickNext(w), [], 'Next keeps the saved split rules without writing defaults');
 });
 
 // Bugs: Setup drew the Lanes row for the default's Cards at once (6) while the record ran 8, so a kind given to Card 1
@@ -244,15 +243,20 @@ test('v2 Setup: a preset\'s Cards at once 2 and a Lanes edit at cap 2 keep Card 
     'Careful (cap 2), cap 2 and lanes [[],[],["test"]]: GitHub issues on Card 1 sends Card 1 alone of the two lanes drawn');
 });
 
-// Belt & lanes with Lanes and Cards at once both unset, in a project with the lanes (lanes) and Cards at once (cap). The
-// record confirms Build alone and Review opens the setup, so Cards at once shows its default: a record that confirms
-// no rule keeps the Cards at once it holds (onbOwn; the case below).
+const reviewPreset = () => ({ file: 'presets.json', unread: null, skipped: [], here: null,
+  presets: [{ id: 'fix', name: 'Fix', from: null, version: 1, set: { rules: { p3fix: true } } }] });
+
+// In Review the preset leaves Cards at once at its default, so Next must still check for lost lanes.
 function limits(cap, lanes, onboarded = { at: '2026-11-01T00:00:00Z', rules: ['build'] }) {
   const d = snap(onboarded);
   Object.assign(d.panels.rules.data.control, { cap, lanes });
+  if (onboarded) d.panels.rules.data.presets = reviewPreset();
   const w = rulesPage();
   deliver(w, d);
-  if (onboarded) act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  if (onboarded) {
+    act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+    startFrom(w, 'preset:fix');
+  }
   toBelt(w);
   return w;
 }
@@ -266,6 +270,61 @@ test('v2 Setup: a record that confirms no rule keeps its Cards at once, and Next
     `onboard-next with cap 8 held and Card 8 at Test fixes moves on and sends no cap change: ${JSON.stringify(nexts)}`);
 });
 const clickNext = (w) => sent(w, () => act(box(w), 'onboard-next').click());
+function reviewP3(on) {
+  const w = rulesPage(), before = snap(null);
+  delete before.panels.rules.data.control.onboarded;
+  deliver(w, before);
+  const rules = drawnRows(w).map((r) => r.dataset.rule).filter((k) => k !== 'p3fix' && k !== 'docsweeps');
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules });
+  d.panels.rules.data.control.rules.p3fix = on;
+  d.panels.rules.data.presets = reviewPreset();
+  d.panels.rules.data.presets.presets.push({ id: 'pair', name: 'Pair', from: null, version: 1, set: { cap: 2 } });
+  next(w, d);
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  return { w, d };
+}
+
+test('v2 Setup: Next and Finish keep P3 fixes On and follow record changes before a click', async () => {
+  const { w, d } = reviewP3(true);
+  const pressed = (value) => act(box(w), `p3fix-${value}`).getAttribute('aria-pressed');
+  assert.equal(pressed('on'), 'true');
+  assert.equal(act(box(w), 'onboard-keep-p3fix').textContent, 'Keep this value');
+  const off = clone(d);
+  off.panels.rules.data.control.rules.p3fix = false;
+  next(w, off);
+  assert.equal(pressed('off'), 'true');
+  next(w, clone(d));
+  assert.equal(pressed('on'), 'true');
+  assert.deepEqual(await clickNext(w), []);
+  assert.ok(box(w).querySelector('.onboard-body').contains(w.document.activeElement), 'Next focuses the new step after refresh');
+  const finish = await clickNext(w);
+  assert.deepEqual(finish.map((p) => p.action), ['onboarded']);
+  assert.ok(finish[0].args.includes('p3fix'));
+});
+
+test('v2 Setup: clearing a preset without P3 fixes stops Next from turning saved P3 fixes off', async () => {
+  const { w } = reviewP3(true);
+  startFrom(w, 'preset:pair');
+  assert.equal(act(box(w), 'p3fix-off').getAttribute('aria-pressed'), 'true');
+  startFrom(w, 'preset:pair');
+  assert.equal(act(box(w), 'p3fix-on').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await clickNext(w), []);
+});
+
+test('v2 Setup: choosing default Off explicitly turns saved P3 fixes off', async () => {
+  const { w } = reviewP3(true);
+  const button = act(box(w), 'onboard-default-p3fix');
+  assert.equal(button.textContent, 'default: Off');
+  const posts = await sent(w, () => button.click());
+  assert.deepEqual(posts.map((p) => [p.action, ...p.args]), [['rules', 'p3fix=off']]);
+});
+
+test('v2 Setup: a Step 0 preset overrides saved P3 fixes Off on screen and on Next', async () => {
+  const { w } = reviewP3(false);
+  startFrom(w, 'preset:fix');
+  assert.equal(act(box(w), 'p3fix-on').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual((await clickNext(w)).map((p) => [p.action, ...p.args]), [['rules', 'p3fix=on']]);
+});
 const capSent = (posts) => posts.filter((p) => p.action === 'cap').map((p) => p.args);
 
 // Bugs: Next with Lanes not set sent the default of Cards at once (cap off), which cut the eight lanes shown to six,
