@@ -14,6 +14,29 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lint.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 
+# The project pack rejected long functions. Keep syntax and file size findings when lifting that limit.
+t_lintprojectlimits() {
+  local pack=$SRC/../.conveyor f
+  local -a files=()
+  setup '[]'
+  tune --slurpfile project "$pack/project.json" '.lint = $project[0].lint'
+  for f in "$pack"/{lint-shell.sh,lint-traps.sh,lint-funcs.*,size-exempt.txt}; do
+    [ -f "$f" ] || continue
+    files+=(".conveyor/${f##*/}" "$(<"$f")")
+  done
+  lintwt "${files[@]}" conveyor/lib/portable.sh "$(<"$SRC/lib/portable.sh")"
+  awk 'BEGIN { print "long_function() {"; for (i=1; i<=298; i++) print "  :"; print "}" }' > "$W/long.sh"
+  echo 'if true; then' > "$W/broken.sh"
+  awk 'BEGIN { for (i=1; i<=1001; i++) print ":" }' > "$W/large.sh"
+  lintin "lintcheck \"$W\" HEAD"
+  [ "$RC" = 0 ] && jq -es '
+    all(.complexity == [] and (.result == "pass" or .result == "no files" or .result == "findings"))
+    and ([.[].findings[]] | all(.file != "long.sh")
+      and any(.file == "broken.sh" and (.text | test("SC107[23]")))
+      and any(.file == "large.sh" and .text == "size 1001 lines, limit 1000"))
+  ' "$T/$CASE/out" >/dev/null || fail "project lint findings: $(cat "$T/$CASE/out")"
+}
+
 # Run `conveyor.sh lint` in <worktree> (default $W), storing output in OUT and exit code in RC.
 lb_lint() {
   local wt=${1:-$W}
