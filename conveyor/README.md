@@ -765,10 +765,14 @@ An entry of the self-heals list that no batch card holds, and that nobody saw ag
 (`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire, and a parked `cleanup` entry (a follow-up kept on the list for a harm batch card) does not either. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
 The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at most once a minute, in its self-heals upkeep job.
-After a landing, the loop leaves `harm` entries open. It checks each other open entry whose
-finding names a file that the card changed: the entry stays when main still has the line its Proof quotes, and else the judge says whether one of the candidate landed cards asked about fixed
-the problem. An entry moves to `healsdropped.jsonl` with the reason `fixed` and the id of the credited landed card only when the judge credits one of those candidate cards; if the judge answers `OPEN` (including when main no longer has the problem but none of the asked cards can be credited), names no card or another card, or gives any other answer, the entry stays open. An entry that a batch card holds is not checked,
-and the docs list is not checked. A failed judge call stops the check for an hour.
+The loop checks landings together. It waits six hours after a successful check and one hour after a failed call.
+It skips the docs list, `harm` entries and entries that a batch card holds. For other open entries that name a file
+a landed card changed, the loop asks the judge only if the proof quotes a line that main no longer has.
+After an `OPEN` answer, the loop waits for the quoted file to change before it asks again.
+You can run `heals check` at any time, including for entries with no quote.
+
+The judge must name one of the cards it was asked about as the card that fixed the problem. Only then does the
+entry move to `healsdropped.jsonl` with the reason `fixed` and that card's id. Otherwise the entry stays open.
 
 `conveyor.sh control judge <cli> <model> [effort]` names the judge (a CLI installed on the host, the reviewer's too,
 and any model, listed by that CLI or not: docs/configuration.md, Models); a judge set to the reviewer's CLI is used, of the same

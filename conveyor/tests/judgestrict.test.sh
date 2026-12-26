@@ -73,7 +73,7 @@ t_strictharm() {
   judging '[]'
   echo '2026-01-01T00:00:00Z' > "$ST/selfheals.fixedmark"
   jq -cn --arg sha "$(git -C "$R" rev-parse HEAD)" '{card:"c9-9",issue:9,step:"landed",time:"2026-01-02T00:00:00Z",result:"ok",sha:$sha}' >> "$ST/cards.jsonl"
-  jq -cn '("harm","cleanup","late") | {id:("h-"+.),effect:(if . == "late" then "cleanup" else . end),finding:"b.txt:1 stale count",card:"c1-7",issue:7,repo:"r",why:"w",from:"review"}' > "$ST/selfheals.jsonl"
+  jq -cn '("harm","cleanup","late") | {id:("h-"+.),effect:(if . == "late" then "cleanup" else . end),finding:"b.txt:1 stale count. Proof: At b.txt:1: `old_count=1`",card:"c1-7",issue:7,repo:"r",why:"w",from:"review"}' > "$ST/selfheals.jsonl"
   # Another ruling can change the effect while the judge reads the landing.
   printf 'f=%q; jq -c %q "$f" > "$f.new" && mv "$f.new" "$f"\n' "$ST/selfheals.jsonl" 'if .id == "h-late" then .effect = "harm" else . end' > "$STUB/judge-cmd"
   printf 'h-%s FIXED c9-9\n' harm cleanup late > "$STUB/judge.1"
