@@ -115,6 +115,9 @@ reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [fir
   [ "$n" != 2 ] || { echo "stalled twice at review: no progress since $(<"$1.stalled")$(keptnote "$u")"; return 1; }
   r=$(jq -r .reason <<<"$x"); printf '%s\n' "${r%%$'\n'*}; run again after ${pause}s: $u"; return 1
 }
+POSTGOFIXREVIEW='Review the fix alone. The card passed review before this test fix or conflict merge. Review only
+the diff in the test fix or fast resolver section below. Use the staged change and issue as context only.
+Leaving a duplicate helper, parser, formatter, style or fact behind still fails the reuse check below.'
 review() { # <worktree> <brief> [instructions, in place of REVIEW]
   local model effort agent s e rc t ins=${3:-$REVIEW} br=$2 PROXY_ROLE=reviewer # the reviewer's route (proxyroute())
   newtexts ins; newtexts br # the new code's texts in place of the old code's, for a card that switched (newtexts(), lib/session.sh)
@@ -124,7 +127,7 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW]
   # A review of a change (its instructions begin with REVIEW, or REVIEWOFF, or FIXREVIEW for the review of a fix
   # alone) is told what not to raise, and gets the security check when its staged change touches a trust boundary
   # (trustreview(), lib/trust.sh); the check of an ALREADY-DONE claim (CONFIRM) lists what the issue still lacks, and is not.
-  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* ]] || { trustreview ins "$1"; ins+=$(donotraise "$1" "${issue:-null}"); }
+  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* && $ins != "$POSTGOFIXREVIEW"* ]] || { trustreview ins "$1"; ins+=$(donotraise "$1" "${issue:-null}"); }
   if [ "$agent" = claude ]; then t=$(apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort")
   elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then t=$(apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort")
   else

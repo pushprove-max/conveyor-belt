@@ -194,6 +194,15 @@ testfixprompt() { # <card prompt> <worktree> <the test run's exit> [the failures
   [ -z "$f" ] || f=$'\n\n# The failing cases of the changed tests, each with its file and the place it failed, and each file that went past its own time limit:\n'"$f"
   printf '%s' "$(attemptsin "$1" "${5:-}")$f"$'\n\n'"$(failnotes "${4:-}" "${6:-}" "$2.test")"$'\n\n# The changed tests fail (exit '"$3"$'): fix that and nothing else. The end of the test output:\n'"$(tail -n 200 "$2.test" 2>/dev/null | tr -d '\000')"
 }
+tfixroute() {
+  tfixseen "$wt" && { go=next; return; }
+  [ $? = 2 ] || { block "$c" "$n" "$wt" "fix: could not compare the test fix with its starting tree"; return; }
+  # Keep the GO. The fix gave up the claim and removed the ready file.
+  bugreproof "$c" "$n" "$wt" "$issue" test || return
+  cardready; sx=$?; [ -z "$go" ] || return $sx
+  go=end; away=''; claimflag test away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
+  go=again
+}
 rebaseprompt() { # <card prompt> <worktree> <the conflict message> <the commit its patch was made against> [port]
   local p=''; [ -z "${5:-}" ] || p=$'\nOne review of this port alone follows: change nothing else.'
   printf '%s' "$1"$'\n\n'"$REBASE$p"$'\n\n## The conflict message\n'"$3"$'\n\n## The card\'s patch\nThe file '"$2.patch"$', made against commit '"$4"$'.'
@@ -343,7 +352,7 @@ card() { # <card> <issue> [<branch> <tip>]
   local yfile='' mline='' # yfile: ybase is written beside the worktree, as .approvals; mline: the brief line of the card's mockup copy (cardmockup())
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt asksaid hdr fin='' finrev earlier='' prv='' caught='' owe tdrop tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' t5=() trc ran sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false
   local PREPASS=()
-  local vrule=on rounds=0 rep hard refix='' waitsec=0 behind='[]' cpid ctree chead cseen own kept='' docpass='' docs parsecheck='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
+  local vrule=on rounds=0 rep hard refix='' waitsec=0 behind='[]' cpid ctree chead cseen own kept='' docpass='' docs parsecheck='' fitafter='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
   local sv sc scr an ex ids fl kwp='' # kwp: the keepwarm() handle (warmon(), lib/claudelast.sh) that keeps the session a fix would resume warm from the build's end through the checks before the review (cardbuild()) and while a review pass's review and judge run (cardreview()), which warmoff() ends and records before each build, fix or rebase session (began()), an end line and card()'s return; sv, sc, an, ex: a review's survived findings, whether it found more of the same kind (donewhen.sh sameclass()), its answers and the lines it cites (donewhen.sh repeats(), answers(); excerpts.sh excerpts()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
   local grown='' pretested='' tbefore='' pretfix='' pretold='' # pretold: the section on pretest()'s run (pretestseen(), lib/judgerun.sh) for the review right after it, cleared once that review has run; grown: the judge was asked about the size of its change (growcheck(), lib/slices.sh); pretested: pretest() ran or was skipped, once a card, and is not due again until a test-fix round; tbefore: review while pretest() runs, the before field of its test lines (cardfailed()); pretfix: the test-fix rounds (tfix) given before the first review
   local rline='' ended='{}' stop='' finend='{}' earlyend='' fe # rline, ended, stop: a review's line before it is written, and why the loop ended (loopstop()); finend, earlyend, fe: why the loop of a port's kept review ended, and the stop the filed line carries
@@ -638,9 +647,19 @@ freshreview() {
   # instructions opening with FIXREVIEW in place of REVIEWHEAD, unless the fix touches more than the pack's
   # review.rereviewWhole share of the change's lines (donewhen.sh fixonly()), or a retried card's (no fixtree: its session may have changed more): then the whole change.
   ins=$rv${fin:+$'\n\n'"$prv"$'\n'"The difference is the file $wt.port."}; rr=''; pinh=''; rm -f "$wt.trust" # pinh: the last review's INHERITED answer, read before this review takes its file (fixvisible()); <worktree>.trust: review() added the security check to this review (trustreview(), lib/trust.sh), which its line records as trust
-  [ -z "$refix" ] || [ -z "$fixtree" ] || [[ $ins != "$REVIEWHEAD"* ]] || ! fixonly "$wt" "$refix" || { rr=fix; ins=$FIXREVIEW${ins#"$REVIEWHEAD"}; pinh=$(inheritance "$wt.review"); }
-  warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more; { [ -z "$refix" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr" "${vis:-}")"; } \
-    && { [ ! -s "$wt.tfixseen" ] || more+=$'\n\n'"$(<"$wt.tfixseen")"; } && { [ ! -s "$wt.fitseen" ] || { t=$(<"$wt.fitseen") && more+=$'\n\n'$t && rseen+=$'\n\n'$t; }; } && t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active"); rc=$?
+  if [ "${res:-}" = GO ] && [ -z "${last:-}$fin" ] && [[ $ins == "$REVIEWHEAD"* ]] &&
+    postgofix "$wt" "$ctree"; then
+    rr=fix
+    ins=$POSTGOFIXREVIEW${ins#"$REVIEWHEAD"}
+  elif [ -n "$refix" ] && [ -n "$fixtree" ] && [[ $ins == "$REVIEWHEAD"* ]] && fixonly "$wt" "$refix"; then
+    rr=fix
+    ins=$FIXREVIEW${ins#"$REVIEWHEAD"}
+  fi
+  [ "$rr" != fix ] || pinh=$(inheritance "$wt.review")
+  warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more; { [ -z "$refix$rr" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr" "${vis:-}")"; } \
+    && { [ ! -s "$wt.tfixseen" ] || { t=$(<"$wt.tfixseen") && more+=$'\n\n'$t && { [ "$rr" != fix ] || rseen+=$'\n\n'$t; }; }; } \
+    && { [ ! -s "$wt.fitseen" ] || { t=$(<"$wt.fitseen") && more+=$'\n\n'$t && rseen+=$'\n\n'$t; }; } \
+    && t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active"); rc=$?
   local attempt ft='' jh reviewp3
   for attempt in 1 2; do
     [ $rc = 0 ] || { warmoff; rm -f "$wt.port"; block "$c" "$n" "$wt" "review $pass: $t"; return; }
@@ -735,7 +754,7 @@ cardreview() {
       ins=$rv; [ ! -f "$wt.mockup.html" ] || ins+=$'\n\n'"$(mockupreviewshots "$wt")"
       rv=$ins freshreview; sx=$?; [ -z "$go" ] || return $sx; go=end
     fi
-    scr=$refix; refix=''; rm -f "$wt.tfixbase" "$wt.tfixafter" "$wt.tfixcases" "$wt.tfixpart" "$wt.tfixseen" "$wt.fitseen" # the test fix's section (tfixseen(), lib/failat.sh) and the fast resolver's merge's (fithigh(), lib/claim.sh), in the review above, not in seen, are this review's alone, reused or not
+    scr=$refix; refix=''; tfixclear "$wt"; rm -f "$wt.fitseen" # the test fix's section (tfixseen(), lib/failat.sh) and the fast resolver's merge's (fithigh(), lib/claim.sh), in the review above, not in seen, are this review's alone, reused or not
     pvis=${vis:-}; res=$(reviewverdict "$wt.review" "$active"); vis=$(visible "$wt.review" "$vmode"); unclear=''; [ "$rr" != fix ] || vis=$(fixvisible "$wt.review" "$vis" "$pvis" "$pinh") || { block "$c" "$n" "$wt" "review $pass: the engine could not keep the last review's USER-VISIBLE answer in the review of the fix"; return; } # fixvisible(): keep the last yes on no/matches, or the last differs on a missing or invalid answer
     [ -n "$vis" ] || { [ "$res" = none ] || unclear=": it does not hold exactly one USER-VISIBLE line, written as asked"; res=none; }
     [ "$res" = none ] || [ ! -d "$wt.rounds" ] || { : > "$wt.rounds/answered"; [ "$rr" = reused ] || : > "$wt.rounds/told"; } # a review with a verdict answered the fix rounds before it, until the next round (donewhen.sh rounded()): told, which resumeplan() reads, not for a reused one, written before the round (bug: a retry's first review lost the round's finding ids and diff); answered, which keptrep() reads, for a reused one too, as the loop blocks on its repeats

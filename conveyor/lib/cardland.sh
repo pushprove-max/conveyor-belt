@@ -543,7 +543,7 @@ cardvoid() {
 }
 
 # A test run that failed (rc). go: again (the test step again: no result, a wait for main or the machine, or main
-# moved), next (a fix round, one of TESTFIXES, or a fit onto main that went back) or landed; '' when the repair lane passed it,
+# moved, or a small test fix after GO), next (a fix or fit that needs review) or landed; '' when the repair lane passed it,
 # or when main or slow cases alone failed and the card can go to review or land. A main-red fix card whose failures
 # all fail on main, but are its own to fix (redelse() 2), does not wait for
 # main: its own entry holds main red for them (mainred.sh redlisted()), and the loop starts no fix card for an entry
@@ -613,7 +613,7 @@ cardfailed() {
   # Fit only once per fix round, even if a conflict sends the card back to review on a busy main.
   # caught is cleared, as after a wait on a red main above: a change that no longer applies on main is brought there
   # by a session, not put back on its old commit (settle()), where what failed would only run again as it did.
-  if [ "$route" = moved ] || { [ "$route" = fix ] && [ -z "$tmain" ] && testcardfailure "$t" && testmainmoved "$wt"; }; then
+  if [ "$route" = moved ] || { [ "$route" = fix ] && [ -z "${tmain:-}" ] && testcardfailure "$t" && testmainmoved "$wt"; }; then
     local fitrc
     tmain=1
     if [ "$route" = moved ]; then
@@ -632,14 +632,14 @@ cardfailed() {
     tmain=''
     [ "$route" = fix ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again $(if [ "$route" = repeat ]; then testrepeatwhy "${tfix:-}"; else printf 'after their %s fix rounds' "$tfix"; fi) (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
     readyrm "$wt"
-    tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; tfixbefore "$wt" "${out:-}" || : # tfixbefore(): the tree before the first of the test-fix rounds in a row, and what failed, for the review after them (lib/failat.sh): with no base it gets no section
+    tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; tfixbefore "$wt" "${out:-}" || { block "$c" "$n" "$wt" "fix: could not save the tree before the test fix"; return; }
     # On the testFix seat (seat(): the builder's unless the control record sets testFix), at the effort of that seat, as every fix session of the card. Its prompt and its warm delta have the shots line (sh: mockupshots(), lib/mockup.sh) after the card prompt, as cardfix() puts it. Its prompt holds the earlier entries of the attempts record; this failure's entry is written after it, as the prompt gives its output (testattempt(), lib/attempts.sh). The failure after the last fix round (block, above) has its entry too, before the block's. t: the run's verdicts (above), for the prompt's notes (failnotes(), lib/failat.sh); td: the prompt without the card prompt, which session1() tells a warm session it resumes that did not compact and holds the card prompt.
     # bugdecided(): the owner's answer kept since the block of the card whose work this one took up unlocks the proved test files it names (lib/bugproof.sh).
     local tp td sh; redbrief "$c" "$n" "$br"; bugdecided "$wt" "$n" "${from:-}" "$issue"; sh=$(mockupshots "$wt"); tp=$(testfixprompt "$sprompt${sh:+$'\n\n'$sh}" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=$(testfixprompt "$sh" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=${td#"${td%%[!$'\n']*}"}; testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$tp" fix testFix "$td" "$sprompt") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
     fixed=$((fixed + 1)); t=$(mutsession "$c" "$n" "$wt" "$tp" fix testFix "$t") || { block "$c" "$n" "$wt" "fix: $t"; return; } # mutsession(): the rule Mutation checks at build or both (lib/mutate.sh)
     checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
-    tfixseen "$wt" || :; go=next; return # the section of what failed and what the rounds changed since that tree (tfixseen()), for the review after them (cardreview()): with none, that review has no section
+    tfixroute; return
   fi
   go=''
 }

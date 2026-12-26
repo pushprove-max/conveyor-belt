@@ -870,14 +870,16 @@ fixvisible() { # <review file> <its answer> <the last review's answer> <the last
 # (followups.sh), only a decline whose kind is `claim wrong`, `cannot happen` or `fixed` is listed: REREVIEW lets the
 # reviewer raise a listed one again only with a new reason, so a `rare case`, `not this change` or `other` decline, or
 # one with no kind, listed here stayed hidden for the rest of the card although the judge would judge it again.
-rereview() { # <card> <worktree> <round> [fix] [last visible answer]
+rereview() { # <card> <worktree> <round or empty for a post-GO diff> [fix] [last visible answer]
   local dec ro pv t=$REREVIEWALL
-  [ "${4:-}" != fix ] || t=$REREVIEWFIX
-  printf '%s\n%s\n\n## The findings the fix was told to fix\n' "$REREVIEW" "$t"
-  jq -rs --argjson r "$3" 'map(select(.round == $r and (.tracked | not)))[] | "\(.id) \(.line)"
-    + if .location == "needs review" then "\n  Its location needs review: the fix removed or replaced the lines it named. Find where the defect is now, if it is anywhere."
-      elif .moved != null and .moved != .at then "\n  The fix moved its location to \(.moved)." else "" end' "$2.rounds/findings.jsonl"
-  printf '\n## The diff of the fix\nThe file %s\n' "$2.rounds/$3.diff"
+  if [ -n "$3" ]; then
+    [ "${4:-}" != fix ] || t=$REREVIEWFIX
+    printf '%s\n%s\n\n## The findings the fix was told to fix\n' "$REREVIEW" "$t"
+    jq -rs --argjson r "$3" 'map(select(.round == $r and (.tracked | not)))[] | "\(.id) \(.line)"
+      + if .location == "needs review" then "\n  Its location needs review: the fix removed or replaced the lines it named. Find where the defect is now, if it is anywhere."
+        elif .moved != null and .moved != .at then "\n  The fix moved its location to \(.moved)." else "" end' "$2.rounds/findings.jsonl"
+    printf '\n## The diff of the fix\nThe file %s\n' "$2.rounds/$3.diff"
+  fi
   dec=$(stdb ask lines declined 2>/dev/null | jq -rR --arg c "$1" 'fromjson? | objects | select(.card == $c and (.kind | IN("claim wrong", "cannot happen", "fixed"))) | "- \(.finding) (declined: \(.why))"' 2>/dev/null | awk '!seen[$0]++')
   printf '\n## The findings declined on this card\n%s\n' "${dec:-None.}"
   # A review of the fix alone is told the rollout actions in force, read as cardready() (lib/cardland.sh) reads them:

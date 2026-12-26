@@ -1144,8 +1144,9 @@ does not exist, and `none` when the finding has no such part. The engine drops n
 it, and reads the code before it accepts a finding marked `differs` or `none`. The review's line in the card's steps
 keeps the number of findings of each mark as `proofLines`.
 
-A review of a change also keeps what the review read, as `scope`: `whole` for the whole change, `fix` for only the fix of
-the last review's findings, and `reused` when the last review stands and no new review runs. A fix that changes nothing
+A review records its `scope`. A `whole` review reads the whole change. A `fix` review checks only the fix of the
+last review's findings or, after a GO, the test fix or the conflicts the judge merged. With `reused`, the last
+review stands and no new review runs. A fix that changes nothing
 keeps the `D<n>` lines the last review read, so that review can stand. It does not keep them when its reply marks a new
 item `not met`, adds an `Assumed:` line or asks the owner a question. The one review of a port,
 which reads only what the port changed from the kept patch, has no `scope`: its line has `portDiff` set to `true`. A
@@ -1268,7 +1269,7 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   the same issue. After an automatic port of one of those cards, it counts only the reviews after the review of the
   port.
 - `rebased`: the one review after a conflict with main at landing.
-- `test-fix`: the one review after each fix of failed tests.
+- `test-fix`: the review after a fix of failed tests, when the fix needs one.
 - `lint-fix`: the one review after the fix of lint findings at the landing gate.
 - `land`: the card lands from a kept patch on its kept review, with no new review.
 - `repeat`: a finding comes back after its fix, and each P0 or P1 finding of the review comes back too. A `harm` P0
@@ -1866,6 +1867,11 @@ the Board shows that run before the first review. The review right after a run t
 and the changed lines that no test reached (`conveyor/README.md`, Changed lines no test reached). A card that starts from a kept review has no such run. Nor has the
 one review of a blocked card's kept work that a card brings onto main after the review loop of that work ended, or a
 review that is reused. A card that keeps only the findings of an earlier review has the run.
+After a GO, Conveyor runs the tests again without another review when the fix changes only test files outside
+the pack's `pipelineFiles` and adds and removes at most 100 lines in all. Conveyor checks for removed assertions,
+deleted cases and new skips. A change to an expected value must be in a case that failed. If Conveyor cannot
+verify the fix, or the fix exceeds those limits, the reviewer checks the fix alone.
+
 The review after one or more test fix sessions in a row gets the cases that failed, the `git diff --stat` of what
 those sessions changed, and their diff. The diff shows the changes to test files first, so a weakened assertion or a
 skipped case stays in view when the diff is long. Later reviews do not get this part.
@@ -1939,7 +1945,7 @@ again after their 3 fix rounds`.
 
 A retry of a card blocked in its test step (with either of those reasons, or with `the changed tests gave no result 3 times in a
 row`) starts at the tests, from the kept patch. It runs no build session and no review before its first test run. A
-test that fails again gets a test fix session and a review, as in any card. The retry starts so only when the card's last
+test that fails again gets a test fix session and the same review checks as on any card. The retry starts so only when the card's last
 review gave a verdict and the issue text is the text that review read. When the issue text has changed, the card runs one
 session and a review. A card blocked in a fix session also runs one session and a review. When the kept patch no longer
 applies to main, one session brings it onto main, and a review follows. When the issue's section `## What customers or

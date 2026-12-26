@@ -81,3 +81,104 @@ t_fitpassconflict() {
     cardtest && [ -z "$go" ]' $'parse\ncheck\ntests'
   [ "$(st 'select(.step == "fit") | .fitKind')" = session ] || fail "the conflict did not reach the session"
 }
+
+# Capture the scope and both prompts before spending a review or judge call.
+# shellcheck disable=SC2016 # expanded in fx_in
+POSTGOREVIEW='
+  rv=$REVIEW fin="" refix="" fixtree="" more="" active="[]" pretold="" pass=2
+  ctree=$(git -C "$wt" write-tree)
+  printf "%s\n" "ROLLOUT: restart | old settings persist | a.txt:1" "USER-VISIBLE: no" "VERDICT: GO" > "$wt.review"
+  warmon() { :; }; warmoff() { :; }
+  reviewed() { printf "%s\n%s\n" "$3" "$2" > "$STUB/reviewer"; echo "{}"; }
+  judged() { printf "%s\n%s\n" "$REVIEWWHOLE" "$4" > "$STUB/judge"; echo "{}"; }
+  minor() { :; }; judgecommit() { echo "$4"; }
+  freshreview
+  if [ "${expectwhole:-}" ]; then
+    [ -z "$rr" ] && [ "$(head -1 "$STUB/judge")" = yes ] && grep -qF "$REVIEWHEAD" "$STUB/reviewer"
+  else
+    [ "$rr" = fix ] && [ -z "$(head -1 "$STUB/judge")" ] &&
+    grep -q "^Review the fix alone" "$STUB/reviewer" && grep -q "^ROLLOUT: restart" "$STUB/reviewer" &&
+    grep -q "^+.*$delta" "$STUB/reviewer" && grep -q "^+.*$delta" "$STUB/judge"
+  fi'
+
+fitjudgereview() { # <steps between the merge and review>
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fitpass 'echo main > a.txt' 'res=GO delta=resolved
+    fastfit() { printf "resolved %s\n" {1..12} > "$1/a.txt" && git -C "$1" add a.txt; }
+    settle c7 7 "$wt" "" land "$issue"; [ $? = 2 ] || exit 4
+    '"$1"'
+    '"$POSTGOREVIEW" ''
+  [ "$(st 'select(.step == "fit") | .fitKind')" = judge ] || fail "the conflict did not reach the judge"
+}
+
+# A high-consequence judge merge used to ask for a whole review despite supplying the conflict diff.
+t_fitjudgefixscope() {
+  fitjudgereview :
+}
+
+# A later lint fix changes the staged tree outside the conflict diff. Both reviewers must read the whole change.
+t_fitjudgestalescope() {
+  fitjudgereview 'echo repaired >> "$wt/b.txt" && git -C "$wt" add b.txt || exit 5
+    expectwhole=1'
+}
+
+# Run the landing loop from a GO with a failing staged test. Stop at the call to land or inspect its next review.
+postgotestfix() { # <fix commands> <expected calls> [pipeline path]
+  ckpt after_build
+  [ -z "$3" ] || tune --arg p "$3" '.pipelineFiles = [$p]'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'cd "$R" || exit 9
+    c=c7 n=7 wt=$FXWT issue="{}" sprompt="" br="" parsecheck="" res=GO last="" fixed=0 tmain="" tfix="" tbefore=""
+    docpass="" mk="" voids=0 go=end delta=correct msg=title pro="[]" waitsec=0 mainsec=0 from="" fromk="" heldto=""
+    printf "%s\n" "USER-VISIBLE: no" "VERDICT: GO" > "$wt.review"
+    lintrule() { return 1; }; visgate() { :; }; trailergate() { go=""; }
+    printf "%s\n" "t_bad() { grep -qx two b.txt; }" "t_good() { grep -qx one b.txt; }" "t_good && t_bad" > "$wt/a.test.sh"
+    git -C "$wt" add a.test.sh || exit 3
+    claimflag() { return 1; }; settle() { :; }; locked() { :; }; redbrief() { :; }; began() { :; }
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }
+    fitpassed() { return 1; }; ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }
+    tests() { echo test >> "$STUB/calls"; (cd "$1" && bash a.test.sh); }
+    slowtests() { :; }; zerobounce() { :; }; mutstep() { :; }; hiddentest() { :; }
+    passrec() { echo "{}"; }; recordtestpass() { :; }; record() { :; }; testrulespass() { :; }
+    voidrun() { return 1; }; testfails() { echo "{\"files\":[{\"file\":\"a.test.sh\",\"cases\":[{\"name\":\"bad\"}]}]}"; }
+    verdicts() { echo "{\"verdicts\":[]}"; }; failline() { echo "{}"; }
+    testroute() { case $1 in checks) echo pass ;; verdicts) : ;; *) echo fix ;; esac; }
+    testsigkeep() { :; }; testattempt() { :; }; testfixprompt() { :; }; checked() { :; }; mutsession() { echo "{}"; }
+    session() {
+      cd "$1" || exit 3
+      { echo "t_bad() { grep -qx two a.txt; } # correct file"; tail -n +2 a.test.sh; } > fixed && mv fixed a.test.sh || exit 4
+      '"$1"'
+      echo "{}"
+    }
+    cardland() { testedhere "$wt" && echo land >> "$STUB/calls" && go=landed; }
+    cardlanding
+    if [ "$go" = next ]; then '"$POSTGOREVIEW"' && echo review >> "$STUB/calls"; else [ "$go" = landed ]; fi'
+  [ "$RC" = 0 ] && [ "$(paste -sd , "$STUB/calls")" = "$2" ] ||
+    fail "expected $2 for $1, got $(cat "$STUB/calls" 2>&1) (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A one-line replacement and 98 added lines must retest before landing, without a review.
+t_testfixskipgo() {
+  postgotestfix '{ printf "# note %.0s\n" {1..98}; cat a.test.sh; } > fixed && mv fixed a.test.sh' test,test,land ''
+}
+# A product edit must reach review even when the same fix also repairs the test.
+t_testfixproductscope() {
+  postgotestfix 'echo correct >> a.txt' test,review ''
+}
+# A test path that controls the pipeline must never take the shortcut.
+t_testfixpipescope() {
+  postgotestfix : test,review a.test.sh
+}
+# Counting only additions would let a 101-line change skip review.
+t_testfixlargescope() {
+  postgotestfix '{ printf "# note %.0s\n" {1..99}; cat a.test.sh; } > fixed && mv fixed a.test.sh' test,review ''
+}
+# Replacing a passing case with a no-op must go to review even when the failed case was fixed.
+t_testfixsiblingscope() {
+  postgotestfix 'sed "2s/grep -qx one b.txt/true/" a.test.sh > fixed && mv fixed a.test.sh' test,review ''
+}
+
+# An edit outside all cases used to hide the replacement of a passing check with a no-op.
+t_testfixunknownscope() {
+  postgotestfix 'sed "2s/grep -qx one b.txt/true/" a.test.sh > fixed && echo "helper() { :; }" >> fixed && mv fixed a.test.sh' test,review ''
+}

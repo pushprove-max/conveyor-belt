@@ -246,7 +246,7 @@ fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit>
 # when the review is due, 1 when not. A pack or a diff it cannot read makes the review due, saying so.
 FITGUARDS='["/conveyor/guards/", "/.claude/hooks/", "/hooks/", "/conveyor/card-settings.json", "/conveyor/guard-*.sh", "/conveyor/opencode/screen.mjs"]'
 FITLINES=10
-fithigh() { # <worktree> <files that conflict, one a line> <the merge with its markers, a tree>
+fithigh() { # <worktree> <files that conflict, one a line> <tree with markers> <resolved tree>
   local pipe tp f x d n='' why=()
   if packget pipelineFiles pipe review.trustPaths tp; then
     while IFS= read -r f; do
@@ -260,14 +260,20 @@ fithigh() { # <worktree> <files that conflict, one a line> <the merge with its m
       || x="the pack's review.trustPaths could not be read"
     [ -z "$x" ] || mapfile -t -O "${#why[@]}" why <<<"$x"
   else why+=("the pack's pipelineFiles and review.trustPaths could not be read"); fi
-  d=$(git -C "$1" write-tree 2>/dev/null) && d=$(git -C "$1" diff --no-color --no-ext-diff --no-textconv --text --no-renames -U0 "$3" "$d" 2>/dev/null) \
+  d=$(git -C "$1" diff --no-color --no-ext-diff --no-textconv --text --no-renames -U0 "$3" "$4" 2>/dev/null) \
     && n=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.fastfit changed <<<"$d") && [[ $n =~ ^[0-9]+$ ]] \
     || { d=''; why+=("its changed conflict lines could not be counted"); }
   [ -z "$n" ] || [ "$n" -le "$FITLINES" ] || why+=("the judge's answer changed $n lines of the conflicts, more than $FITLINES")
   [ ${#why[@]} -gt 0 ] || return 1
-  printf '## The fast resolver'"'"'s merge\nMain moved after this change was made, and its merge onto main left conflicts. One judge call wrote the text that replaced them, with no session and no review. Review that merge first: it must keep both main'"'"'s change and the card'"'"'s, and lose or add nothing else. It gets this review because:\n'
+  printf '## The fast resolver'"'"'s merge\nMain moved after this change was made, and its merge onto main left conflicts. One judge call wrote the text that replaced them, with no session and no review. Check the merge: it must keep both main'"'"'s change and the card'"'"'s, and lose or add nothing else. It gets this review because:\n'
   printf -- '- %s\n' "${why[@]}"
   [ -z "$d" ] || printf '\nThe merge, from the conflicts with their markers to the text that replaced them:\n```diff\n%s\n```\n' "$d"
+}
+# A parse or lint fix can change the tree after the judge wrote the conflict diff.
+postgofix() { # <worktree> <review tree>
+  [ -n "$2" ] || return 1
+  { [ -s "$1.fitseen" ] && [ "$2" = "${fitafter:-}" ]; } ||
+    { [ -s "$1.tfixseen" ] && [ "$2" = "$(<"$1.tfixafter")" ]; }
 }
 # The files git named in <why> (land()'s "rebase onto main conflicts: ..." text), one a line, each once (conflictof(),
 # docsdoubt() in lib/cardland.sh).
@@ -526,7 +532,10 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       # (cardreview(), lib/card.sh). It goes before the lint stop below: that review's pass meets cardready()'s lint
       # gate before it lands, so a yes to the policy diff never lands a merge that review has not read (bug: a stop
       # here first kept no section, and the yes landed the kept patch on the review from before the merge).
-      if t=$(fithigh "$3" "$cf" "$mt"); then
+      local resolved
+      resolved=$(git -C "$3" write-tree) || { block "$1" "$2" "$3" "$5: could not save the merged tree for review"; return 1; }
+      if t=$(fithigh "$3" "$cf" "$mt" "$resolved"); then
+        fitafter=$resolved
         printf '%s\n' "$t" > "$3.fitseen" || { block "$1" "$2" "$3" "$5: the engine could not write the section of the review of the fast resolver's merge, so nothing landed"; return 1; }
         echo "conveyor: card $1: the fast resolver's merge goes to one review of its merged conflicts before it lands: $(sed -n '/^$/q; s/^- //p' "$3.fitseen" | paste -sd ';')"
         parsecheck=1; rm -f "$3.base"; return 2
