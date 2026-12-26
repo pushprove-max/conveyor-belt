@@ -13,9 +13,9 @@ const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "guard.sh")
 export const researchLane = (settings) =>
   settings !== "--readonly" && JSON.parse(readFileSync(settings, "utf8")).conveyorLane === "research"
 
-export function laneTool(settings, tool, names) {
+export function laneTool(settings, tool, names, child) {
   if (!researchLane(settings)) return null
-  if (typeof tool !== "string" || !Object.hasOwn(names, tool))
+  if (typeof tool !== "string" || !Object.hasOwn(names, tool) || (child && names[tool] === "AskUserQuestion"))
     throw new Error(`conveyor: the research lane does not allow the tool ${tool}`)
   return [names[tool], (input) => input]
 }

@@ -171,6 +171,35 @@ checkclaudeweb() {
   [[ $out == *"reports/project.txt"*"reports/research/"* ]] || fail "Claude refused $payload for the wrong reason: $out"
 }
 
+# A linked lane was mistaken for a card. Only its parent sees the question.
+checkclaudequestions() {
+  local -x CONVEYOR_PROJECT_DIR=$1 CONVEYOR_LANE='' CONVEYOR_RESEARCH_REPORTS=''
+  local guard=$SRC/guards/worker-ask-guard.sh ask='{"tool_name":"AskUserQuestion"}' out
+  out=$(bash "$guard" <<<"$ask" 2>&1)
+  [ "$?" = 2 ] || fail "card did not block $ask: $out"
+  [[ $out == BLOCKED:* ]] || fail "Git error before card refusal for $ask: $out"
+  CONVEYOR_RESEARCH_REPORTS=$(jq -er '.env.CONVEYOR_RESEARCH_REPORTS' "$1/.claude/settings.local.json") || fail "missing Research reports folder"
+  out=$(bash "$guard" <<<"$ask" 2>&1) || fail "Research refused $ask: $out"
+  ask='{"tool_name":"AskUserQuestion","agent_id":"child"}'
+  out=$(bash "$guard" <<<"$ask" 2>&1)
+  [ "$?" = 2 ] || fail "Research did not block $ask: $out"
+}
+
+# Codex questions must reach the owner only for the lane parent.
+checkcodexquestions() {
+  local -x CONVEYOR_CODEX_RESEARCH_GUARD=1
+  local tool ask out
+  for tool in request_user_input request_user_input_async; do
+    ask=$(jq -cn --arg t "$tool" '{tool_name:$t,tool_input:{}}')
+    out=$(bash -c "$1" <<<"$ask" 2>&1) || fail "Codex refused $ask: $out"
+    out=$(node "$SRC/codex/guard.mjs" "$SRC/card-settings.json" "$2" <<<"$ask" 2>&1)
+    [ "$?" = 2 ] && [[ $out == *"card session"* ]] || fail "Codex card did not refuse $ask: $out"
+    ask=$(jq -c '.agent_id="child"' <<<"$ask")
+    out=$(bash -c "$1" <<<"$ask" 2>&1)
+    [ "$?" = 2 ] && [[ $out == *"research lane"* ]] || fail "Codex did not refuse $ask: $out"
+  done
+}
+
 checkagyparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted research-file>
   local ver=$1 w=$2 ld=$3 cfg=$4 rfq=$5 jail=$1/conveyor/lanes/research-bash out hook bad cmd
   tune '.lanes.research = {cli:"antigravity", model:"gem-1", effort:"high"}'
@@ -190,6 +219,15 @@ checkagyparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted re
     jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy did not approve wrapped run_command ($cmd): $out"
     checkwrapped "agy($cmd)" "$(jq -r '.overwrite.CommandLine // empty' <<<"$out")" "$jail" "$w/reports/research" "$ld" "$cmd"
   done
+  # The card allowlist blocked ask_question in the owner's terminal.
+  cmd='{"toolCall":{"name":"ask_question","args":{}}}'
+  out=$(bash -c "$hook" <<<"$cmd")
+  jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy refused $cmd: $out"
+  out=$(node "$SRC/agy/guard.mjs" "$SRC/card-settings.json" "$w" <<<"$cmd" 2>/dev/null)
+  jq -e '.decision == "deny" and (.reason | contains("card session"))' <<<"$out" >/dev/null || fail "agy card did not refuse $cmd: $out"
+  cmd=$(jq -c '.parentConversationId="parent"' <<<"$cmd")
+  out=$(bash -c "$hook" <<<"$cmd" 2>/dev/null)
+  jq -e '.decision == "deny"' <<<"$out" >/dev/null || fail "agy allowed $cmd: $out"
   # The card allowlist used to block the lane's agent and step tools.
   for cmd in '{"name":"search_web","args":{"query":"example"}}' '{"name":"read_url_content","args":{"Url":"https://example.com"}}' \
     '{"name":"invoke_subagent","args":{"Subagents":[]}}' '{"name":"manage_subagents"}' '{"name":"send_message"}' '{"name":"update_steps","args":{"steps":[]}}'; do
