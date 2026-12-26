@@ -146,7 +146,7 @@ psfacts() { # <id>
   [ "$area" = null ] || args+=(--area "$area")
   # The self-heals of the state folder, read only (a record asked before --source is a scan of the commits alone).
   [[ $src =~ ^(commits|selfheals|both)$ ]] || src=commits
-  args+=(--source "$src" --state "${STATE%/*}")
+  args+=(--source "$src" --state "${STATE%/*}" --prompt)
   # The filed patterns whose cards landed since the last scan are set landed first (psland()).
   psland
   # The store's dismissed patterns (`pattern-scan dismiss`, psgone()), which no scan proposes again; and, to a history
@@ -195,7 +195,7 @@ psfacts() { # <id>
   fi
   [ -z "$closed" ] || p+=$'\n\n'"These patterns were closed earlier. If the same topic comes back, use the same id. Do not give a new id to a topic of this list, and do not give GONE for it. Each is <id> | <tier> | <target> | <summary>:"$'\n'"$closed"
   [ "$src" = commits ] || p+=$'\n\n'"$PSASKHEALS"$'\n'"The escalation radar (selfHeals.escalationRadar): $(jq -c '.selfHeals.escalationRadar // null' "$f.facts" 2>/dev/null || echo null)"
-  p+=$'\n\n'"The dossier:"$'\n'"$(cat "$f.facts")"
+  p+=$'\n\n'"The dossier:"$'\n'"$out"
 }
 # The ids of the store's dismissed patterns, a JSON list ([] when there is no store); fails when the store does not
 # read (PSSTOREOK). psfacts(), psparse() and `pattern-scan file` (psheld()) read them so.
@@ -458,7 +458,7 @@ psparse() { # <text file> <the record>
   ccw=$(jq -c '.defenses.cardCoreWords | numbers' "$f.facts" 2>/dev/null) && [ -n "$ccw" ] || ccw=null
   # The self-heal ids the dossier gives (its selfHeals: promoteHarm, dropStale and the clusters' samples); none from a
   # dossier with no selfHeals, or one that does not read.
-  heals=$(jq -c --arg hid "$PSHEALID" '[.selfHeals | objects | ((.promoteHarm, .dropStale) | arrays | .[] | objects | .id, .keptId),
+  heals=$(jq -c --arg hid "$PSHEALID" '[.selfHeals | objects | ((.promoteHarm, .dropStale[:.dropStaleShown]) | arrays | .[] | objects | .id, .keptId),
     (.clusters | arrays | .[] | objects | .sampleIds | arrays | .[]) | strings | select(test($hid))] | unique' "$f.facts" 2>/dev/null) && [ -n "$heals" ] || heals='[]'
   # The area names of the dossier's selfHeals (the keys of its byArea, less none: an entry with no area), which a
   # CLUSTER-BATCH line's area must be one of, or multi; none from a dossier with none, or one that does not read.
@@ -803,7 +803,7 @@ pssnap() {
     hs=$(jq -cs 'if length == 1 then .[0] | objects | .selfHeals | objects | {promoteHarm, dropStale, escalationRadar, clusters} else null end // null' \
       "$TESTACTS/$i.facts" 2>/dev/null) && [ -n "$hs" ] || hs=null
   fi
-  [ "$s" = null ] || s=$(jq -c --argjson hs "$hs" '.selfHeals = $hs' <<<"$s")
+  [ "$s" = null ] || s=$(jq -c '.selfHeals = input' <<<"$s $hs")
   if [ ! -e "$TESTACTS/$PSSTORE" ]; then w=$PSEMPTY
   else w=$(jq -cs "$PSSTOREOK" "$TESTACTS/$PSSTORE" 2>/dev/null) && [ -n "$w" ] || w='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": null}'; fi
   h=$(jq -r '.watermarkSha | strings' <<<"$w")
@@ -811,9 +811,9 @@ pssnap() {
     && git -C "$MAIN" merge-base --is-ancestor "$h" "$m" 2>/dev/null; then
     n=$(git -C "$MAIN" rev-list --count "$h..$m" 2>/dev/null) && [[ $n =~ ^[0-9]+$ ]] || n=null
   fi
-  jq -cn --argjson r "$r" --argjson s "$s" --argjson n "$n" --argjson w "$w" '$w | {running: $r, latest: $s, watermarkSha, commitsSinceWatermark: $n, lastScanId, lastScanAt, patterns,
+  jq -c --argjson r "$r" --argjson n "$n" --argjson w "$w" '. as $s | $w | {running: $r, latest: $s, watermarkSha, commitsSinceWatermark: $n, lastScanId, lastScanAt, patterns,
     tracked: (.patterns | if . == null then null else [.[] | select(.status == "landed")
       | if has("before") then select((.outcome | type) == "string") | {id, landedSha, before, after, outcome, estimate: null}
         elif (.baselinePerWeek | type) == "number" and (.afterPerWeek | type) == "number" then {id, landedSha, before: null, after: null, outcome: null, estimate: {baselinePerWeek, afterPerWeek}}
-        else empty end] end)}'
+        else empty end] end)}' <<<"$s"
 }

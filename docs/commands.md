@@ -1006,8 +1006,9 @@ identify a batch or let a card take its findings back on a retry.
   files nothing, says why and exits 2, so a second run right after the first files no second card. A blocked card, or
   an issue with no card record, counts as closed when its issue is closed on GitHub. A card that is in flight or landed
   keeps that state without reading GitHub.
-- `heals drop <id>...` takes entries off the self-heals list now. Each is kept with the dropped entries, and comes
-  back when a review finds it again.
+- `heals drop <id>...` drops the entries that are still open on the self-heals list. It reports how many it dropped
+  and how many it skipped because they left the list or a batch card holds them. If none are open, it changes
+  nothing and exits 2. A dropped entry comes back when a review finds it again.
 - `heals sort` sorts the queued follow-up cards and the open finding issues: `harm` stays, `docs drift` goes to the
   docs list, and `self-heals`, `cleanup` and `already guarded` go to the self-heals list.
 - `heals areas` gives an area to what has none, from the pack's `labels.areaPaths`

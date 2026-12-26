@@ -60,13 +60,21 @@ t_h55pshealsproof() {
   local s head
   setup '[]'; mkdir -p "$ST/testactions" || fail "the test actions' folder could not be made"
   head=$(git -C "$R" rev-parse HEAD) || fail "main's head"
+  # The prompt's 50-entry limit cut the Board list too. The full list also exceeds a single command argument.
+  jq -cn 'range(1001) | {id: ("h" + (100000000000 + . | tostring)),
+    finding: ("[P2] gone/" + ("x" * 80) + tostring + ".sh:3 deleted file")}' > "$ST/selfheals.jsonl"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'exec {TALOCK}>>"$TESTACTS/queue.lock" || exit 3
     for s in commits selfheals; do
       r="{\"since\": \"all\", \"area\": null, \"diffSpec\": null, \"diffs\": \"none\", \"commit\": \"'"$head"'\", \"source\": \"$s\"}"
       p=""; psfacts 0000000000e5 && printf "%s" "$p" > "$T/$CASE/p.$s" || exit 4
-    done'
+    done
+    echo "{\"id\":\"0000000000e5\",\"action\":\"pattern-scan\",\"state\":\"done\",\"end\":\"2026-01-01T00:00:00Z\"}" > "$TESTACTS/0000000000e5.json"
+    pssnap | jq -e ".latest.selfHeals.dropStale | length == 1001"'
   [ "$RC" = 0 ] || fail "psfacts failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  tail -n 1 "$T/$CASE/p.selfheals" | jq -e '.selfHeals | .dropStaleCount == 1001 and (.dropStale | length) == 50
+    and .dropStale[0].id == "h100000001000" and .dropStale[-1].id == "h100000000951"' >/dev/null ||
+    fail "the model did not get the first 50 stale entries and their full count"
   s='Cite in PROOF only commits of the scanned range'
   grep -qF "$s" "$T/$CASE/p.commits" || fail "the commits scan's prompt lost the commit-only PROOF line"
   grep -qF 'PROOF may cite the ids of the self-heals' "$T/$CASE/p.selfheals" && ! grep -qF "$s" "$T/$CASE/p.selfheals" \

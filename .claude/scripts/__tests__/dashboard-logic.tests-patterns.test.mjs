@@ -183,6 +183,16 @@ test('openOf: a landed pattern that a new scan gives again is in no tier', () =>
   assert.deepEqual(api.openOf([{ id: 'l' }, { id: 'f' }, { id: 'n' }], xs).map((x) => x.id), ['f', 'n'], 'scan patterns l (landed), f (filed) and n (not stored)');
 });
 
+test('openRows excludes gone and just dropped entries without losing stale entries beyond the model sample', () => {
+  const l = { dropStale: [{ id: 'gone' }, { id: 'both', reason: 'scan' }],
+    selfHeals: { dropStale: [{ id: 'both' }, { id: 'extra' }, { id: 'done' }] } };
+  const pk = { done: new Set(['done']) };
+  const rows = api.openRows(l, 'drop', pk, ['both', 'extra', 'done']);
+  assert.deepEqual(Array.from(rows, (x) => x.id), ['both', 'extra']);
+  assert.equal(rows[0].reason, 'scan');
+  assert.equal(api.openRows(l, 'drop', pk, []).length, 0);
+});
+
 // Self-heals entry hd8dcb105a481. Bug it catches: clusterPart() checked only in-memory pk.batched, so reloading the
 // page cleared pk.batched and offered "Batch-fix cluster" again for entries the engine already recorded as batched.
 test('clusterState: a cluster whose entries are already batched stays filed after reload and partial clusters send only open ids', () => {

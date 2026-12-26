@@ -40,8 +40,8 @@
 // such card, Batch-fix cluster (heals [batch, <area, or - for multi>, <id>...]: one batch card or more); the move, the
 // drop and the batch each act on a second click (ctx.twice, app.js; data-arm names the entries, so a change of them
 // asks again); and Escalation radar (the entries moved
-// up to harm before, by area, file and family). An entry of the scan's own lines is checked at first, one the dossier
-// alone gives is not; an entry moved or dropped here is marked so and can no longer be checked.
+// up to harm before, by area, file and family). Both lists show only open entries. Drop checks all of them at first,
+// Move up to harm checks only the scan's own lines. Entries moved or dropped here leave both lists.
 // A mode, a model, a box ticked or a text typed is kept here (S.psForm, S.psPick) and sends nothing: only Run scan,
 // Stop, Dismiss, File and the triage buttons send.
 (function () {
@@ -108,13 +108,13 @@
   // speed box reads a plan's: filedOf()) of a pattern still proposed), the texts typed and the reasons to dismiss, kept
   // until another scan is the newest.
   // With the self-heal triage: the entries checked to move up to harm (harm) and to drop (drop), at first those of the
-  // scan's own lines, and the entries moved or dropped here (done: id → harm or drop) and the clusters batched here.
+  // scan's own harm lines and all stale entries, plus entries moved or dropped here and the clusters batched here.
   function picks(l) {
     if (!S.psPick || S.psPick.id !== l.id) {
       const open = (c) => { const s = stored(c.pattern); return !filedOf(l, c.n) && (!s || s.status === 'proposed'); };
-      const own = (k) => new Set(healRows(l, k).filter((x) => x.own).map((x) => x.id));
       S.psPick = { id: l.id, cards: new Set(cardsOf(l).filter(open).map((c) => c.n)), edits: new Map(), why: new Map(),
-        harm: own('promoteHarm'), drop: own('dropStale'), done: new Map(), batched: new Set() };
+        harm: new Set(healRows(l, 'promoteHarm').filter((x) => x.own).map((x) => x.id)),
+        drop: new Set(healRows(l, 'dropStale').map((x) => x.id)), done: new Set(), reply: {}, batched: new Set() };
     }
     return S.psPick;
   }
@@ -129,6 +129,10 @@
       by.set(x.id, was ? { ...x, ...was } : { ...x, own });
     }));
     return Array.from(by.values());
+  }
+  function openRows(l, kind, pk, entries) {
+    const open = new Set(list(entries));
+    return healRows(l, kind === 'harm' ? 'promoteHarm' : 'dropStale').filter((x) => open.has(x.id) && !pk.done.has(x.id));
   }
   const running = () => {
     const a = actions().find((x) => x.action === 'pattern-scan' && live(x)), r = obj(ps().running);
@@ -375,10 +379,14 @@
     const max = window.DASH_APP.healsMax[kind], said = [];
     const go = (i) => {
       const xs = ids.slice(i, i + max);
-      send('heals', [kind, ...xs], (t) => `${o.did}: ${(said.length ? said : [t.replace(/\n/g, ' ')]).join('; ')}`, (t) => {
+      pk.reply[kind] = [...said, 'Sending…'].join(' ');
+      send('heals', [kind, ...xs], (t) => `${o.did}: ${said.join('; ') || t}`, (t) => {
         said.push(t.replace(/\n/g, ' '));
-        xs.forEach((id) => { pk.done.set(id, kind); pk[kind].delete(id); });
+        pk.reply[kind] = said.join('; ');
+        xs.forEach((id) => pk.done.add(id));
         if (i + max < ids.length) go(i + max);
+      }, (why, lost, came) => {
+        pk.reply[kind] = [...said, came ? CAME : `Not done: ${why}`].join(' ');
       });
     };
     go(0);
@@ -386,40 +394,43 @@
   const HEALS = {
     harm: { head: 'Promote to harm', act: 'pattern-harm-move', tier: 'spend', box: 'Move up to harm', did: 'Moved up to harm',
       what: 'Self-heals that are real bugs. Each one you move up gets its own follow-up card at once (`conveyor.sh heals harm`).',
-      none: 'The scan found no self-heal to move up to harm.', label: (n) => `Move ${n} up to harm`, ask: (n) => `Click again to move ${n} up to harm` },
+      none: 'No self-heal from this scan is open to move up to harm.', label: (n) => `Move ${n} up to harm`, ask: (n) => `Click again to move ${n} up to harm` },
     drop: { head: 'Drop stale / duplicate', act: 'pattern-drop-now', tier: 'final', box: 'Drop', did: 'Dropped',
       what: 'Self-heals whose file is gone, whose quoted line is gone, or that repeat a newer entry on the same line (`conveyor.sh heals drop`). A drop cannot be undone.',
-      none: 'The scan found no stale or duplicate self-heal.', label: (n) => `Drop ${n} stale/duplicate`, ask: (n) => `Click again to drop ${n} now` },
+      none: 'No stale or duplicate self-heal from this scan is open.', label: (n) => `Drop ${n} stale/duplicate`, ask: (n) => `Click again to drop ${n} now` },
   };
   function healRow(x, kind, pk, repo) {
-    const h = S.ctx.h, li = h('li', 'tests-patterns-heal'), box = h('input'), set = pk[kind], did = pk.done.get(x.id);
+    const h = S.ctx.h, li = h('li', 'tests-patterns-heal'), box = h('input'), set = pk[kind];
     const tag = kind === 'harm' ? x.severity : x.kind, kept = typeof x.keptId === 'string' ? `The newer entry \`${x.keptId}\` stays.` : null;
     const where = typeof x.file === 'string' && x.file ? `\`${x.file}${num(x.line) !== null ? `:${x.line}` : ''}\`` : null;
     li.dataset.item = `${kind}:${x.id}`;
     box.type = 'checkbox'; box.dataset.act = `pattern-${kind}`; box.setAttribute('aria-label', `${HEALS[kind].box}: ${x.id}`);
-    box.checked = !did && set.has(x.id); box.disabled = !!did;
+    box.checked = set.has(x.id);
     box.addEventListener('change', () => { if (box.checked) set.add(x.id); else set.delete(x.id); draw(); });
     li.append(box, ' ', filled('span', 'tests-patterns-heal-id', `\`${x.id}\``, repo));
     if (typeof tag === 'string') li.append(' ', S.ctx.chip(tag, kind === 'harm' ? TONE[tag] || 'quiet' : 'quiet'));
     const said = [where, typeof x.reason === 'string' ? x.reason : null, kept].filter(Boolean).join(' ');
     if (said) li.append(' ', filled('span', 'tests-patterns-summary', said, repo));
-    if (did) li.append(' ', S.ctx.chip(HEALS[did].did, 'ok'));
     return li;
   }
   // Promote to harm or Drop stale / duplicate: its entries, and its button, which acts on the second click for the
   // entries checked at the first (data-arm: the scan, the kind and the ids).
   function healPart(l, kind, pk, repo) {
-    const h = S.ctx.h, o = HEALS[kind], rows = healRows(l, kind === 'harm' ? 'promoteHarm' : 'dropStale'), ul = h('ul', `tests-list tests-patterns-${kind}`);
+    const h = S.ctx.h, o = HEALS[kind], rows = openRows(l, kind, pk, S.d.healsOpen), ul = h('ul', `tests-list tests-patterns-${kind}`);
     ul.dataset.item = `triage:${kind}`;
-    ul.append(filled('li', 'board-label', o.head, repo), filled('li', 'board-from', rows.length ? o.what : o.none, repo));
+    const none = Array.isArray(S.d.healsOpen) ? o.none : 'The snapshot has no list of open self-heals.';
+    ul.append(filled('li', 'board-label', o.head, repo), filled('li', 'board-from', rows.length ? o.what : none, repo));
     rows.forEach((x) => ul.append(healRow(x, kind, pk, repo)));
-    if (!rows.length) return ul;
-    const sel = rows.filter((x) => pk[kind].has(x.id) && !pk.done.has(x.id)).map((x) => x.id), words = o.label(sel.length);
+    if (!rows.length && !pk.reply[kind]) return ul;
+    const sel = rows.filter((x) => pk[kind].has(x.id)).map((x) => x.id), words = o.label(sel.length);
     const b = act2(words, o.act, words, () => { if (sel.length) healsSend(kind, sel, o, pk); }, o.ask(sel.length), o.tier, `${l.id}:${kind}`, sel.join(','));
-    b.disabled = !sel.length;
+    if (!sel.length || S.busy) b.disabled = true;
     const li = h('li', 'tests-act-row');
     li.dataset.item = `${kind}-act`;
     li.append(b);
+    const status = filled('span', 'board-from', pk.reply[kind] || '', repo);
+    status.setAttribute('role', 'status');
+    li.append(status);
     ul.append(li);
     return ul;
   }
@@ -642,6 +653,6 @@
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
     Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psShut: new Set(), psFold: new Set() });
-    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf, earlierOf, clusterState };
+    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf, earlierOf, clusterState, openRows };
   });
 })();

@@ -2265,7 +2265,9 @@ whole history. `selfHeals` counts the open entries by effect, severity, way of h
 entries by reason. `hotspots` names the files of open entries, with the fix commits that changed each. `promoteHarm`
 names open P0 and P1 harm entries, and open entries on a file or of a kind that was moved up to harm two times or
 more. `dropStale` names open entries whose file is gone, whose quoted line is gone from its file, or that name the same
-file and line as a newer entry (`keptId`). `escalationRadar` counts the entries moved up to harm by area, file and
+file and line as a newer entry (`keptId`). The summary gives up to the first 50 and the total in `dropStaleCount`.
+With `--prompt`, the command prints the summary and keeps all the stale entries in the file for the Board.
+`escalationRadar` counts the entries moved up to harm by area, file and
 kind. `clusters` groups the open entries by kind, with sample ids.
 
 **The SSOT drift dossier.** `python3 conveyor/tools/ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>] [--max-groups <n>] [--max-bytes <n>] [--exclude-file <file>] [--batches-dir <dir>] [--max-batches <n>] [--out <file>]`
@@ -4234,7 +4236,8 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 
 Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
 It gives the test counts, Card Spine,
-last suite run and Self-heals counts. `partRevs` tells you when to ask for either list again.
+last suite run, Self-heals counts and the ids of open self-heals (`selfheals.openIds`).
+`partRevs` tells you when to ask for either list again.
 Use `conveyor.sh snapshot --part tests` or `conveyor.sh snapshot --part heals` to read one list.
 On the Tests page, open an action or a failure to read its output. The full command includes both lists.
 

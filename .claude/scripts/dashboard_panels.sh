@@ -180,7 +180,8 @@
 #           settings and the test steps' totals; null from a snapshot without it), and, for the page's actions, testActions (the snapshot's limit,
 #           actions, each with its text, models, the model catalogue by CLI, and debug, the limits of a debug run), control (the snapshot's control record: its tests is the Tests model), clis
 #           (the CLIs installed on the host, as the judge's role offers them), flaky (the snapshot's flaky cases),
-#           testMap (the snapshot's: the Test map part, conveyor/lib/testmap.sh mapboard()) and healsBatched (the self-heal ids
+#           testMap (the snapshot's: the Test map part, conveyor/lib/testmap.sh mapboard()), healsOpen (the ids of
+#           selfheals.entries or the live summary's openIds) and healsBatched (the self-heal ids
 #           held or fixed by batch cards, from selfheals.batched, docs.batched and fixed-batch dropped entries); each null from a snapshot
 #           without it.
 #   bench   the Benchmarks tab: each record's (repo null when none is steered; repos and others as the Tests part's)
@@ -572,6 +573,7 @@ _PANELS_JQ='
           | if (.optimize | type) == "array" then .optimize |= map(if type == "object" then tag($r) | shut($oi) else . end) else . end else . end) else . end),
         testActions: ((.snap.testActions | objects | {limit, actions, models, debug}) // null), control: (.snap.control | objects // null), clis: ((.snap.modelSettings | objects | (.judge.clis // .reviewer.clis) | objects) // null),
         flaky: (.snap.flaky | arrays // null), testMap: (.snap.testMap | objects // null),
+        healsOpen: ((.snap.selfheals | objects | ((.entries | arrays | map(objects | .id | strings)) // .openIds)) // null),
         healsBatched: (.snap.selfheals | if type != "object" then null else
           (((.batched | objects) // {}) + ((.docs | objects | .batched | objects) // {})
           + ([((.dropped | arrays) // [])[] | objects | select((.id | type) == "string" and ((.dropped | objects | .why == "fixed"

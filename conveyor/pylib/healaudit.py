@@ -18,7 +18,7 @@ is counted as "none"):
       on a file or of a family that ESCALATED or more harm drops name, at most MAXPROMOTE;
   dropStale [{id, kind, file, line, keptId}]: open entries whose file is not on HEAD (gone(), missing-file), else whose
       quoted line no line of that file on HEAD holds (line-gone), else that name the same file:line as a newer open
-      entry (duplicate; keptId names that entry, null for the other kinds), at most MAXSTALE;
+      entry (duplicate; keptId names that entry, null for the other kinds). Only the model sees at most MAXSTALE;
   clusters [{id, count, areaCount, sampleIds}]: open entries by family, most first, at most MAXCLUSTERS.
 Sample lists are newest first, at most MAXSAMPLES."""
 import os
@@ -128,7 +128,7 @@ def stale(opn, tree, blob):
             out.append({'id': e['id'], 'kind': item['kind'], 'file': f, 'line': e['_w']['line'],
                         'keptId': item.get('keptId')})
     order = ('missing-file', 'line-gone', 'duplicate')
-    return sorted(out, key=lambda x: order.index(x['kind']))[:MAXSTALE]
+    return sorted(out, key=lambda x: order.index(x['kind']))
 
 
 def radar(harms, tag):

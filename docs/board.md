@@ -4047,8 +4047,10 @@ When the scan read the self-heals, its drawer has four more parts:
   **Move N up to harm** moves the entries that you checked up to harm (`conveyor.sh heals harm`). Click it, then
   click it again. Each entry gets its own follow-up card at once and leaves the list.
 - **Drop stale / duplicate**: the self-heals whose file is gone, whose quoted line is gone, or that repeat a newer
-  entry on the same file and line. A duplicate names the newer entry that stays. **Drop N stale/duplicate** takes
-  the entries that you checked off the list (`conveyor.sh heals drop`). Click it, then click it again.
+  entry on the same file and line. A duplicate names the newer entry that stays. The Board checks all the open
+  entries in this group, even when the scan gives the model only the first 50. Clear any that you want to keep.
+  Click **Drop N stale/duplicate**, then click it again. Conveyor drops the checked entries that are still open
+  (`conveyor.sh heals drop`). It skips entries that left the list or that a batch card holds.
 - **Root-cause clusters**: the groups of self-heals that the scan finds to have one root cause, with their area (or
   many areas), their ids and the cause. When a card of a pattern in a tier cites an entry of the group in its proof, **File
   prevention card** files that card. When batch cards already hold or fixed every entry of the group, the row shows
@@ -4057,11 +4059,11 @@ When the scan read the self-heals, its drawer has four more parts:
 - **Escalation radar**: how many self-heals were moved up to harm before, by area, by file and by kind of defect. The
   scan puts the patterns of these places before P3 cleanup.
 
-At first, the entries that the scan names are checked, and the entries that only its dossier gives are not. A change
+For **Promote to harm**, only the open entries that the model names are checked at first. A change
 of the entries that a button acts on ends its first click, and so does a wait of 5 s. Other changes on the page keep
-its question. When you move up more entries than the build
-machine takes in one request, the Board sends them in parts. An entry that you moved up or dropped shows so, and you cannot check it
-again. To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
+its question. For a large selection the Board sends one request at a time, with up to 400 entries per drop.
+The Board shows progress, the result or a refusal beside the button for each move or drop.
+To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
 ([Self-heals tab](#self-heals-tab)).
 
 The **Landed patterns** table has a row for each landed pattern: its id, its summary, its recurrence and its outcome.

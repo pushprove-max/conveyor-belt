@@ -170,6 +170,34 @@ const closedScan = (xs, cards = [], clusterBatches = []) => {
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
   return w;
 };
+test('Commit patterns: Drop sent departed ids and hid refusals away from the button', async () => {
+  const d = snap(), data = d.panels.tests.data;
+  data.healsOpen = ['h1', 'h2', 'h3'];
+  data.tests.patternScan = { latest: { id: 'scan-1', patterns: [], cards: [],
+    dropStale: [{ id: 'h1' }, { id: 'h2' }], selfHeals: { dropStale: [{ id: 'h3' }] },
+    promoteHarm: [{ id: 'h1' }, { id: 'h2' }] } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  deliver(w, d);
+  data.healsOpen = ['h2', 'h3'];
+  next(w, d); await settle();
+  const row = (kind) => tp(w).querySelector(`.tests-patterns-${kind} .tests-act-row`);
+  const press = (kind) => row(kind).querySelector('button').click();
+  assert.match(row('drop').textContent, /Drop 2 stale\/duplicate/);
+  assert.equal(tp(w).querySelectorAll('.tests-patterns-drop input').length, 2);
+  w.replies = { control: { ...reply('list locked'), ok: false, status: 409 } };
+  press('drop'); press('drop');
+  assert.match(row('drop').textContent, /Sending/);
+  await settle();
+  assert.deepEqual(w.posts.at(-1).body.args, ['drop', 'h2', 'h3']);
+  assert.match(row('drop').textContent, /Not done: .*list locked/);
+  w.replies.control = reply('filed one card');
+  press('harm'); press('harm');
+  await settle();
+  assert.deepEqual(w.posts.at(-1).body.args, ['harm', 'h2']);
+  assert.match(row('harm').textContent, /filed one card/);
+  assert.match(row('drop').textContent, /Drop 1 stale\/duplicate/);
+});
+
 test('Commit patterns: File prevention card was active for members despite requiring an admin', async () => {
   const w = closedScan([{ id: 'p1', status: 'proposed' }],
     [{ n: 1, title: 'Prevent p1', body: 'Add a check.', pattern: 'p1', proof: ['entry1'] }],
