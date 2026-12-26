@@ -28,6 +28,12 @@ spec.loader.exec_module(ds)
 
 
 class UnitsSnap(unittest.TestCase):
+    def test_live_feed_keeps_step_timings_without_card_history(self):
+        steps = [{"card": "c1", "issue": 7, "steps": [{"step": "build", "sec": 42}]}]
+        metrics = {"steps": steps, "projection": None, "rates": {"h24": {"n": 2}, "d7": {"n": 9}}}
+        snap = {"metrics": dict(metrics, cards=[{"card": "old"}]), "cost": {"todayExact": 1.25}}
+        self.assertEqual(ds.units_snap(snap), {"metrics": metrics, "cost": snap["cost"]})
+
     def test_pushed_rows_keep_only_what_units_reads(self):
         row = {"card": "c1", "issue": 7, "pr": 12, "day": "2026-01-02", "time": "2026-01-02T03:04:05Z", "sha": "a" * 40,
                "name": "#7", "landed": {"track": "x" * 30000, "body": "y" * 2000}}
@@ -708,12 +714,11 @@ class FiguresCoalescing(unittest.TestCase):
             os.makedirs(cache)
             lock_path = os.path.join(cache, ".publish.lock")
             dash = os.path.join(out, "fake-dashboard.sh")
-            child_pid_file = os.path.join(out, "child.pid")
             other_run = os.path.join(out, ".run.999999.keep")
             other_pub = os.path.join(out, ".data.js.999999.keep")
             os.mkdir(other_run)
             open(other_pub, "w").close()
-            trap_line = "trap '' TERM" if ignore_term else "trap - TERM"
+            trap_line = 'trap "" TERM' if ignore_term else "trap - TERM"
             with open(dash, "w") as fp:
                 fp.write(
                     f"#!/usr/bin/env bash\n"
@@ -721,20 +726,31 @@ class FiguresCoalescing(unittest.TestCase):
                     f": > \"{out}/.data.js.$$.tmp\"\n"
                     f"exec 11>>\"{lock_path}\"\n"
                     f"flock -x 11\n"
-                    f"bash -c '{trap_line}; echo $$ > \"{child_pid_file}\"; exec sleep 60' &\n"
+                    f"bash -c '{trap_line}; echo $$; exec sleep 60' &\n"
                     f"wait\n"
                 )
             os.chmod(dash, 0o755)
             f = ds.Feed(out, dash, out, "host", out, [("sample", out)], None)
             child_pid = None
             err = io.StringIO()
+            communicate = subprocess.Popen.communicate
+
+            def after_ready(proc, timeout):
+                nonlocal child_pid
+                # Start the short timeout only after the child holds the lock and has set its TERM trap.
+                if timeout == ds.PUBLISH_TIMEOUT:
+                    ready, _, _ = select.select([proc.stdout], [], [], 10)
+                    if ready and (pid := proc.stdout.readline()):
+                        child_pid = int(pid)
+                return communicate(proc, timeout=timeout)
+
             try:
-                with mock.patch.object(ds, "PUBLISH_TIMEOUT", 0.3), \
+                with mock.patch.object(ds, "PUBLISH_TIMEOUT", 0.1), \
                         mock.patch.object(ds, "PUBLISH_TERM_GRACE", 0.3), \
+                        mock.patch.object(subprocess.Popen, "communicate", after_ready), \
                         contextlib.redirect_stderr(err):
                     f._run_publish()
-                with open(child_pid_file) as fp:
-                    child_pid = int(fp.read().strip())
+                self.assertIsNotNone(child_pid, "publish child did not report its PID")
                 # Grandchild is reparented to PID 1 when parent bash exits on SIGTERM, so waitpid() cannot reap it;
                 # p.wait() after SIGKILL returns for the dead parent alone, so wait for child exit before checking the lock.
                 deadline = time.monotonic() + 2.0

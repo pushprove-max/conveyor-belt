@@ -466,29 +466,13 @@ t_snaplive() {
   local s now c=c20261201T000000-belt-7
   local -x REALPY CONVEYOR_STDB_DIRECT=1
   REALPY=$(command -v python3)
-  # Instrument the real CLI build so a forbidden call fails even if it leaves no file.
-  cat > "$STUB/python3" <<'EOF'
-#!/bin/bash
-if [ "${4-}" = pylib.snapshot.__main__ ]; then
-  exec "$REALPY" -S -c '
-import sys
-if sys.path[:1] == [""]: del sys.path[0]
-from pylib.snapshot import assemble as a
-def forbidden(*args, **kwargs):
-    raise AssertionError("live snapshot ran history or panel code")
-a.rowsio.archrows = a.pricecards = a.keptruns = a.testkeys.keys = forbidden
-a.tests.parts = a.suite.parts = a.snaptail.history = forbidden
-open(sys.argv[2] + "/instrumented", "a").close()
-'"$3" "${@:4}"
-fi
-exec "$REALPY" "$@"
-EOF
-  chmod +x "$STUB/python3"
+  snapliveprobe
   loop snapshot --live | jq -e '.belt == [] and .control.held == []' >/dev/null && [ -e "$ST/instrumented" ] || fail "cold live build failed"
   issue 8 2026-11-01 P2 | jq -cs . > "$STUB/issues.json"
   loop control hold 8 >/dev/null || fail "cannot hold #8"
   now=$(utcat "$EPOCHSECONDS")
   keptline "$c" 7 picked "$now"
+  keptline "$c" 7 start "$now" '{"of":"build"}'
   # The history cut hid the 21st open finding from the Board and the judge count.
   jq -cn --arg t "$now" --arg c "$c" 'range(25) as $i | {id:("d"+($i|tostring)), card:$c, time:$t, by:"judge",
     finding:(if $i == 0 then "x"*160000 else ($i|tostring) end)}' > "$ST/declined.jsonl"
@@ -504,6 +488,10 @@ EOF
     and has("reviewerRates") and has("reviewStops") and .metrics.today and .metrics.week and .metrics.guardWindows
     and .cost.cards and .cost.unpriced
     ' <<<"$s" >/dev/null || fail "live refresh stale, missing fields or oversized (${#s}): $(jq -c '{belt,control:.control.held,held:.open.held,declined,prices,metrics:.metrics.cards}' <<<"$s")"
+  # A progress line must reach the Board without invalidating its history cache.
+  echo '{"step":"build","turns":3}' > "$T/$CASE/cards/$c.live"
+  loop snapshot --live --fresh | jq -e --arg key "$(jq -er '.historySum' <<<"$s")" '
+    .belt[0].live.turns == 3 and .historySum == $key' >/dev/null || fail "progress lost or history key changed"
   # A pause missed the live file, and status built a local view without the feed's issues.
   loop control pause >/dev/null && jq -e '.control.mode == "pause"' "$ST/snapshot.live.json" >/dev/null &&
     loop status --json | jq -e '.queue.held == 1 and .loop.state == "paused"' >/dev/null || fail "pause or status missed the live record"

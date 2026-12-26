@@ -37,8 +37,8 @@ def rate_window(w):
 
 
 def units_metrics(m):
-    """metrics cut to rates.h24, rates.d7 (rate_window: rates less heat) and projection, the parts the METRICS lines draw."""
-    out = {k: m[k] for k in ('rates', 'projection') if k in m}
+    """Keep the two rate windows, projection and live steps, as in hooks/units-fetch.sh."""
+    out = {k: m[k] for k in ('rates', 'projection', 'steps') if k in m}
     if isinstance(out.get('rates'), dict):
         out['rates'] = {k: rate_window(out['rates'][k]) for k in ('h24', 'd7') if k in out['rates']}
     else:

@@ -424,12 +424,12 @@ fi
 [ -e "$cfg" ] || { printf 'host\t\tnofile\t0\t%s\t%s\n' "$mine" "$cfg"; exit 0; }
 [ "$ok" = 0 ] || { printf 'host\t%s\tconfig\t0\n' "$host"; exit 0; }
 # Every name and path is quoted for the shell (@sh), here or on the host. A record `fresh` names is asked for
-# `snapshot --fresh`: its state changed since the kept snapshot may have been built, which a plain read would print.
+# `snapshot --live --fresh`: its state changed since the kept snapshot may have been built, which a plain read would print.
 [ "$mode" = fresh ] || set --
 # Each snapshot is cut, on the machine that makes it, to the parts /units and the pane draw (hooks/sources.ts parseRecord; the same
 # cut as units_snap in .claude/scripts/dashboard_stream.py, less its testMap: here the testmap line above gives it):
 # the rest, the Tests page's history above all, grows without end and made the fetch too slow and too big to read. A snapshot that jq cannot cut prints null, as a failed one does.
-# Of metrics it keeps rates.h24, rates.d7 and projection, each window (and its prev) less costly, and rates less heat:
+# Of metrics it keeps rates.h24, rates.d7, projection and steps, each window (and its prev) less costly, and rates less heat:
 # the METRICS lines draw neither (they draw stepSec as the time in each step and totals.perLanded as by model). Of
 # control it keeps order, the pins that put the follow-up cards to build next in pick order, and mode, which gives the
 # Actions tab Pause, Resume and Stop now.
@@ -445,7 +445,7 @@ view='def win: if type == "object" then del(.costly) | if (.prev | type) == "obj
   | if (.release | type) == "object" then .release |= with_entries(select(.key | IN("tag", "drafts"))) else . end
   | if (.fullTest | type) == "object" then .fullTest |=
       (with_entries(select(.key | IN("command", "running"))) + if (.runs | type) == "array" then {runs: []} else {} end) else . end
-  | if (.metrics | type) == "object" then .metrics |= (with_entries(select(.key | IN("rates", "projection")))
+  | if (.metrics | type) == "object" then .metrics |= (with_entries(select(.key | IN("rates", "projection", "steps")))
       | if (.rates | type) == "object" then .rates |= (with_entries(select(.key | IN("h24", "d7"))) | map_values(win)) else del(.rates) end) else del(.metrics) end
   | if (.open | type) == "object" then .open |= with_entries(select(.key | IN("umbrellas", "held"))) else . end
   | if (.recordsNow | type) == "object" then .recordsNow |= {building, waitingCount} else . end

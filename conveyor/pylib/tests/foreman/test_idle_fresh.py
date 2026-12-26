@@ -114,6 +114,16 @@ class Collated(unittest.TestCase):
 
 
 class Paused(unittest.TestCase):
+    def test_stale_control_refresh_stays_on_live_snapshot(self):
+        common = idle_fresh.common
+        replies = [(0, '{"controlNewer":true}'), (0, '{"belt":[{"card":"c1"}]}')]
+        with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_ASK=""), \
+                mock.patch.object(common, "recmain", return_value="/remote/main"), \
+                mock.patch.object(common, "askrun", side_effect=replies) as run:
+            idle_fresh.busy("example", set())
+        self.assertEqual([call.args[0].split('bash "$e" ')[-1] for call in run.call_args_list],
+                         ["snapshot --live", "snapshot --live --fresh"])
+
     def test_a_paused_line_no_longer_true_is_taken_out(self):
         # Issue 3131. Bug it catches: only "Conveyor is idle: ..." read as an idle line, so a pending "paused: 1
         # released card(s) wait" went to the Foreman after `control resume` had put the card on the belt, or after a
