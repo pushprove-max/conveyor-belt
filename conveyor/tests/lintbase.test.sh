@@ -20,8 +20,7 @@ t_lintprojectlimits() {
   local -a files=()
   setup '[]'
   tune --slurpfile project "$pack/project.json" '.lint = $project[0].lint'
-  for f in "$pack"/{lint-shell.sh,lint-traps.sh,lint-funcs.*,size-exempt.txt}; do
-    [ -f "$f" ] || continue
+  for f in "$pack"/{lint-shell.sh,lint-traps.sh,size-exempt.txt}; do
     files+=(".conveyor/${f##*/}" "$(<"$f")")
   done
   lintwt "${files[@]}" conveyor/lib/portable.sh "$(<"$SRC/lib/portable.sh")"

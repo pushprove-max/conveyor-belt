@@ -1,18 +1,7 @@
 .claude/dashboard/panels/bench.js
 conveyor/bench/swe.sh
-conveyor/commands/release-prep.sh	release
-conveyor/lib/claim.sh	settle
 conveyor/lib/control.sh
-conveyor/lib/control.sh	control
-conveyor/lib/install.sh	installservice
 conveyor/lib/push.sh
-conveyor/lib/session.sh	watch
 conveyor/lib/setup.sh
-conveyor/lib/setup.sh	doctor
-conveyor/lib/setup.sh	setup
 conveyor/lib/snapshot.sh
-conveyor/lib/snapshot.sh	snapshot
-conveyor/lib/testfiles.sh	testspart
-conveyor/lib/views.sh	health
-conveyor/tests/helpers/swebench.sh	swemake
 hooks/sources.ts
