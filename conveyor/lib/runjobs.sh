@@ -29,9 +29,14 @@ recordstart() {
 }
 recordstop() {
   [ -n "${recordpid:-}" ] || return 0
-  if p_alive "$recordpid" "$recordborn"; then kill -KILL "$recordpid" 2>/dev/null; fi
+  if p_alive "$recordpid" "$recordborn"; then kill -"${1:-TERM}" "$recordpid" 2>/dev/null; fi
   wait "$recordpid" 2>/dev/null
   recordpid=''
+}
+recordfallback() {
+  recordstop KILL
+  unset CONVEYOR_STDB_SOCK
+  echo "conveyor: the record server is unavailable. The loop runs Python directly." >&2
 }
 recordend() {
   [ "${recordowner:-}" = "$BASHPID" ] && [ -n "${recorddir:-}" ] || return 0
@@ -108,8 +113,8 @@ recordretry() {
   [ -z "$recordtried" ] || { echo "conveyor: the record server failed after restart. No card picked." >&2; exit 1; }
   recordtried=1
   echo "conveyor: restarting the record server" >&2
-  recordstop
-  recordstart || exit 1
+  recordstop KILL
+  recordstart || recordfallback
   rm -f "$recorddir/failed" || exit 1
 }
 # recordretry handles an unresponsive server with one immediate restart. Other failures share a limit of 5

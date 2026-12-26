@@ -4306,9 +4306,12 @@ The daemon's record server (`recordserver.py`) keeps decoded card lines in memor
 Ask for a card in the live records (`cards`), the retry history (`retried`) or the archive's ended list (`ended`).
 The loop starts its own server and asks it for open cards and their last steps, unfinished filings, occupied
 lanes, today's spend, pushes and holds, urgent issues, main repairs and dependencies to remove. When the
-loop restarts on new code, it starts a new server too. If the server fails to start or stops answering,
-the loop logs one restart. If that fails, the loop reports the fault and picks no card. It never repeats
-the question against the files.
+loop restarts on new code, it starts a new server too. If the server cannot start, the loop reports the
+fault and runs Python directly. If a turn gets no answer, the loop restarts the server once.
+
+The machine and each loop load the Bash builtins from `tools/sh-accel/load.sh` if a build is in the cache.
+Without a build they use the external `jq`. Each card runs Python from its own copy of Conveyor.
+It can finish its work when the loop restarts. Conveyor does not pass the loop's socket to sessions.
 The server checks the file before each answer. It decodes new lines after an append and reads the lines
 again after a rewrite. A missing file counts as empty. For any other read error or a line it cannot decode,
 the call fails and names the file.

@@ -221,6 +221,7 @@ for s in signal.SIGPIPE, signal.SIGXFSZ:
     if not int(sys.argv[1], 16) >> (s - 1) & 1: signal.signal(s, signal.SIG_DFL)
 os.execvp(sys.argv[2], sys.argv[2:])' "$(sed -n 's/^SigIgn:[[:space:]]*//p' "/proc/$$/status")" "$BASH" "$HERE/conveyor.sh" machine {LOGFD}>&-
   fi
+  runaccel
   MACHINE_MARK=CONVEYOR_MACHINE_ID=$$.$RANDOM$RANDOM MACHINE_READERS=''; export "$MACHINE_MARK"
   mkdir -p "$MACH" || return 1
   exec 8>>"$MACH/run"

@@ -98,7 +98,8 @@ import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=T
 # CONVEYOR_STDB_SOCK names a socket no daemon listens on. With no command (<n> 0) the 69 is the caller's.
 stdbrpc() { # <module> <sock> <n> <the caller's command: n words> <folder> [args]
   local n=$3 rc
-  stdb_rpc -m "$1" "$2" "${@:4+n}"; rc=$?
+  if type -t stdb_rpc >/dev/null; then stdb_rpc -m "$1" "$2" "${@:4+n}"; rc=$?
+  else rc=69; fi
   [ "$rc" = 69 ] && [ "$n" -gt 0 ] || return "$rc"
   if [ "$1" = views ]; then "${@:4:n}" "${@:5+n}"; else "${@:4:n}" "${@:4+n}"; fi
 }
@@ -152,21 +153,20 @@ stdb() {
   # with SIGPIPE ignored, so printf then says "write error: Broken pipe", and the loop's log fills with it: say nothing.
   printf '%s' "${ASKED_V[$q]}" 2>/dev/null
 }
-# Socket questions never retry against the files. Outside the loop use the same reader in this process's code.
+# The loop bounds each question and restarts on transport failure. Cards use their own code.
 recordask() {
-  local rc m
+  local rc m run=(python3 -S -c "$PYMOD" pylib.recordserver)
   if [ "$1" != owed ] && m=$(checkedunknown "$STATE.checked"); then set -- "$@" "--unknown=$m"; fi
-  if [ -n "${recorddir:-}" ]; then
+  if [ -n "${recorddir:-}" ] && [ -n "${CONVEYOR_STDB_SOCK:-}" ]; then
     PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.daemon --ask "$CONVEYOR_STDB_SOCK" "${STATE%/*}" "$@" && return 0
     rc=$?
     [ "$rc" != 69 ] || : > "$recorddir/failed"
-  elif [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ]; then
-    stdbrpc records "$CONVEYOR_STDB_SOCK" 0 "${STATE%/*}" "$@" && return 0
-    rc=$?
   else
     [ -d "${CODE:-}" ] || CODE=$HERE
-    PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.recordserver "${STATE%/*}" "$@"
-    return
+    [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc records "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
+    PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" && return 0
+    rc=$?
+    [ "${run[0]}" = stdbrpc ] || return "$rc"
   fi
   echo "conveyor: record server $CONVEYOR_STDB_SOCK failed to answer $1 (exit $rc)" >&2
   return "$rc"

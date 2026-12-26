@@ -4,7 +4,7 @@ sessionbinds() {
   local f SLOT_DIR budget
   slot_pool && budget=$(p_testbudget) || return 1
   tmpbinds=(--bind "$TMPDIR" /tmp)
-  for f in "$SLOT_DIR" "${CONVEYOR_TEST_SHARES:-}" "$budget" "${SSH_AUTH_SOCK:-}" "${CONVEYOR_STDB_SOCK:-}" "${CONVEYOR_TERM_SOCKET:-}"; do
+  for f in "$SLOT_DIR" "${CONVEYOR_TEST_SHARES:-}" "$budget" "${SSH_AUTH_SOCK:-}" "${CONVEYOR_TERM_SOCKET:-}"; do
     [[ $f == /tmp/* ]] || continue
     [[ $(p_realpath "$f") == "$f" && $f != /tmp/ ]] || { echo "unsafe shared path $f" >&2; return 1; }
     case $f in
