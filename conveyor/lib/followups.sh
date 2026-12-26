@@ -77,8 +77,15 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 MAIN_TEST_EVERY=3600
 mainput() { printf '%s\n' "$1" > "$MAINTEST.new" && mv -f "$MAINTEST.new" "$MAINTEST" || { rm -f "$MAINTEST.new"; return 1; }; } # <the record>
 maintest() { # [now: the owner's own call, run whatever rules.nightly says]
-  local cmd daily due=null sha was at wt=$CARDS/maintest/wt lock rc out f cases='[]' lines='[]' u r x pass n state='' prio title body told=true ran full short='' tail a
-  { [ "${1:-}" = now ] || nightlyon; } && packget test.main cmd test.mainAt daily && [ -n "$cmd" ] || return 0 # serve's call (no argument): none while rules.nightly is off (nightlyon(), lib/control.sh; off by default), before the pack, the lock or the worktree
+  local cmd daily
+  [ "${1:-}" = now ] || nightlyon || return 0
+  packget test.main cmd test.mainAt daily || return 1
+  [ -n "$cmd" ] || [ "${1:-}" = now ] || return 0
+  testconfigured main-test || return $?
+  [ -z "$cmd" ] || mainrun "$cmd" "$daily"
+}
+mainrun() { # <test.main> <test.mainAt>
+  local cmd=$1 daily=$2 due=null sha was at wt=$CARDS/maintest/wt lock rc out f cases='[]' lines='[]' u r x pass n state='' prio title body told=true ran full short='' tail a
   mkdir -p "${wt%/*}" && { exec {lock}>>"$MAINTEST.lock"; } 2>/dev/null && flock -n "$lock" || return 0
   sha=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") && at=$(clock) || return 0
   if [ -n "$daily" ]; then

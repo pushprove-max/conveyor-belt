@@ -525,9 +525,10 @@ failfast() { [ "$(jq -r '.rules.failfast' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>
 # (soloalone(): a cap lowered to 1 stops no card, so two cards can still overlap until one lands, and a card that
 # landed moved the main this one lands on). Else the step runs. A main-red fix card (named in $MAINRED) keeps its Test step always: its tests on main are its proof. With
 # no Test step there is no pass for the run before a push to reuse, so that run runs each linked file (pushrun.sh).
-# TESTSKIPPED is set to the reason of the rule that skipped.
+# TESTSKIPPED says why the step did not run, including when the project has no tests yet.
 testskip() { # <card>
-  local c
+  local c tc
+  if packget test.command tc && [ -z "$tc" ]; then TESTSKIPPED=$TESTNOTYET; return 0; fi
   if testskipon; then TESTSKIPPED=$TESTSKIPON; return 0; fi # the rule Skip the Test step (lib/spine.sh)
   [ -n "${1:-}" ] && c=$(ctl 2>/dev/null) && [ "$(jq -r '.rules.teststep' <<<"$c" 2>/dev/null)" = solo ] && [ "$(capnow "$c")" = 1 ] || return 1
   [ "$(jq -r '.rules.teststeponly' <<<"${CARDCTL:-$c}" 2>/dev/null)" = false ] || return 1

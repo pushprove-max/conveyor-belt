@@ -261,6 +261,7 @@ fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
   esac
   [ "$how" != anyway ] || { [ -z "$nc" ] && [[ $id =~ ^[0-9a-f]{12}$ ]]; } || how=bad
   [ "$how" != bad ] || { echo "usage: conveyor.sh full-test [--no-cache] [push] | anyway <run id> [--by <who>] | stop" >&2; return 2; }
+  testconfigured full-test || return $?
   packget test.full cmd || return 1
   [ -n "$cmd" ] || { echo "conveyor: the pack names no full test suite (test.full); nothing run" >&2; return 2; }
   mkdir -p "$CARDS/fulltest" && { exec {lk}>>"$FULLTEST.lock"; } 2>/dev/null || { echo "conveyor: the full test's lock could not be made; nothing run" >&2; return 1; }

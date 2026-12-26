@@ -113,3 +113,10 @@ packget() { # <field> <variable> [<field> <variable>]...: sets each variable to 
       --args "${f_[@]}" <<<"$PACK_T"$'\n'"$SCHEMA_T") && [ "${#x_[@]}" = "${#f_[@]}" ]; } || return 1
   for i_ in "${!v_[@]}"; do printf -v "${v_[i_]}" '%s' "${x_[i_]}"; done
 }
+
+TESTNOTYET='no test ran because the project has no tests yet'
+testconfigured() { # <command asking to run tests>
+  local tc
+  packget test.command tc || return 1
+  [ -n "$tc" ] || { echo "conveyor: $1: $TESTNOTYET" >&2; return 2; }
+}

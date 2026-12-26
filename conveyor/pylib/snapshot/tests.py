@@ -316,6 +316,8 @@ def testspart(f, lines, ctl, since, defs, refs):
     try:
         p = Part(f, lines, ctl, since, defs, refs)
         out = None if p.tc is None else p.make()
+        if out is not None and f.get("test.command") == "":
+            out["noTestsYet"] = True
         rt = None if out is None else releasetier(f, p.tf, p.su)
         rp = f.text("test.report")
         rp = loads(rp) if rp != "" else None

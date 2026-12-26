@@ -3743,6 +3743,9 @@ issue number, as a link, and the issue title.
 
 ## Tests page
 
+When `test.command` in `.conveyor/project.json` is empty, the Tests tab shows **no tests yet**.
+Conveyor records the Test step as skipped and gives the reason. It runs no push check or release suite.
+
 The Tests tab splits into seven views in its ribbon:
 
 - **File Explorer**: the figures and the table of active tracked test files.

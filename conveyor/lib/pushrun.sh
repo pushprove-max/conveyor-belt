@@ -61,6 +61,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   [ "$(cat "$tested" 2>/dev/null)" != "$sha$all" ] || return 0
   rm -f "$wt.log" "$wt.at.log"
   packget test.command tc test.fileCommand fc test.list lm || { why='packget failed before the push'; pushreadfail; return 1; }
+  [ -n "$tc" ] || { echo "conveyor: before the push: $TESTNOTYET" >&2; return 0; }
   # With the rule Push after a combined test run on, a push the run cannot test is not made: it fails, kind transport,
   # and is tried again later, once the pack can run one test file.
   if [ -z "$fc" ] && { [ -z "$lm" ] || [ "$lm" = runner ] || [ -n "$(listwhy "$MAIN" "$tc" "$lm")" ]; }; then
