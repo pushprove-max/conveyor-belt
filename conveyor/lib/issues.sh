@@ -86,7 +86,22 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     what="card $1"; k='.card == $n'; a=(--arg n "$1"); l=$(stdb ask card "$1" && endedrecs | jq -c "${a[@]}" "select($k)") || return 1
     [ -z "$l" ] || jq -se 'any(.step == "picked" and (.mainRed or .testFile or .noIssue or (.issue == 0 and (.branch | type) == "string")))' <<<"$l" >/dev/null \
       || { echo "conveyor: card $1 is no main-red fix card, no land-branch card and no card with no GitHub issue: retry takes a card's issue number; nothing changed" >&2; return 1; }
-    c=$(partsib "$l") && [ -n "$c" ] && { retry "$c" "${@:2}"; return; } # a part blocked on a sibling shut without landing: the sibling is retried, which gives the part back (lib/partwait.sh)
+    [ -z "${OWNERLAND:-}" ] && c=$(partsib "$l") && [ -n "$c" ] && { retry "$c" "${@:2}"; return; } # a part blocked on a sibling shut without landing: the sibling is retried, which gives the part back (lib/partwait.sh)
+  fi
+  if [ -n "${OWNERLAND:-}" ]; then
+    local kept review
+    local candidate
+    candidate=$(jq -rs 'select(all(.step != "landed" and .step != "filed"))
+      | map(select(.step == "blocked" and .retriedAt == null)) | last | select(. != null)
+      | [.card, .kept] | @tsv' <<<"$l") || return 1
+    IFS=$'\t' read -r c kept <<<"$candidate"
+    [ -n "$c" ] || { echo "conveyor: $what has no blocked card left to land; nothing changed" >&2; return 1; }
+    [[ $c != */* && $kept == kept/* && /$kept/ != */../* ]] && [ -f "$ST/$kept/$c.patch" ] && [ -s "$ST/$kept/$c.patch" ] && git apply --numstat "$ST/$kept/$c.patch" >/dev/null \
+      || { echo "conveyor: card $c has no usable kept patch; nothing changed" >&2; return 1; }
+    review=$CARDS/$c.review
+    [ -f "$review" ] && [ -s "$review" ] || review=$ST/$kept/$c.review
+    [ -f "$review" ] && [ -s "$review" ] && [[ $(verdict "$review") =~ ^(NO-)?GO$ ]] \
+      || { echo "conveyor: card $c has no kept review with a verdict; nothing changed" >&2; return 1; }
   fi
   ends=$(retryends "$k" "${a[@]}" <<<"$l") || return 1
   case $ends in
@@ -132,6 +147,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     moveout "$k" "${a[@]}" --arg why "${RETRYWHY:-}" --arg by "${RETRYREC:-${RETRYBY:-}}" --arg bk "$BACKKEPT" --arg sc "${SAIDCARD:-}" --slurpfile sd "${SAIDFILE:-/dev/null}" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
   echo "conveyor: $what $([ -n "${HELDSTAYS:-}" ] && echo 'is given back, and stays held' || echo 'can be picked again'); its old lines are in $RETRIED"; [ "$k" = '.issue == $n' ] || partback "$n" # the parts blocked waiting on this card wait on it again (lib/partwait.sh)
   [ -z "${2:-}" ] || { [ ! -d "$d" ] || freshattempt "$([ "$k" = '.issue == $n' ] && echo "$n" || attemptkey "$(jq -rs 'map(.issue | numbers) | first // 0' <<<"$l")" "$n")" "$d" "$ends" || :; echo "conveyor: its next card $([ -n "$BACKKEPT" ] && echo "starts from its branch's tip" || echo 'builds from nothing'); $([ -d "$d" ] && echo "its kept work is in $d" || echo "it had no kept work")"; return 0; } # freshattempt(): the line of the attempts record of the issue, or of the key its card's lines give (attemptkey(), lib/attempts.sh)
+  [ -z "${OWNERLAND:-}" ] || { echo "conveyor: $what is queued to land its kept patch and release open findings as follow-ups"; return 0; }
   [ "$k" = '.issue == $n' ] || return 0
   p=$(prior "$n"); ends=$(jq -r 'select(.kept != "") | "\(.kept)/\(.card).patch"' <<<"$p")
   [ -n "$ends" ] && [ -s "$ends" ] || return 0

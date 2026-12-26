@@ -1800,6 +1800,9 @@ The Board records each successful action in the ruling log.
   the option shows as ␣.
 - **Retry and Close.** Each blocked card has a **Retry** button (`conveyor.sh retry`) and a **Close** button. Close
   asks once, then closes the card's issue with a comment and shuts the card (`conveyor.sh shut`).
+- **Land it** (`l`) sits beside **Retry** when Conveyor kept the patch and its review. Click twice to land the
+  patch and release the open findings as follow-ups. You can do this at the review limit or when a fix did
+  not hold. Conveyor runs the Test step. If a test fails, the card stays blocked and the row tells you why.
 - **Hold.** Each blocked card of an issue has a **Hold** button (`conveyor.sh unblock <issue> --hold`). One click
   holds the issue and takes the card off the belt and out of Needs you. Conveyor keeps the card's work. **Undo**
   releases the issue. A released issue is built in its turn, from the kept work. A main-red fix card has no issue,

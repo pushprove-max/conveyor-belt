@@ -225,7 +225,7 @@ splitforce() { # <issue> <hash> <issue json>
   [ -n "$prev" ] && yeskept "$prev" && c=$(jq -r .card <<<"$prev") && d=$(jq -r .kept <<<"$prev")/$c.body && { [ -e "$d" ] || d=$CARDS/$c.body; [ "$(keptway "$3" "$d")" = land ]; } && return 2
   b=$(stdb ask issue retried "$1" 2>/dev/null | jq -sc --argjson n "$1" 'map(select(.issue == $n and .step == "blocked")) | sort_by(.time) | group_by(.card) | map(last) | sort_by(.time)' 2>/dev/null) || return 1
   [ "$(jq 'length' <<<"$b" 2>/dev/null)" -ge "$SPLIT_TRIES" ] 2>/dev/null || return 1
-  [ -z "$prev" ] || ! { yeskept "$prev" || [ "$(jq -r '.by' <<<"$prev")" = review-land ]; } || return 1
+  [ -z "$prev" ] || ! { yeskept "$prev" || [[ $(jq -r '.by' <<<"$prev") =~ ^(owner|review)-land$ ]]; } || return 1
   [ "$({ recs; olds; } 2>/dev/null | grep -F "\"$2\"" | jq -Rn --argjson n "$1" --arg h "$2" \
     'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h and .split.forced == true)' 2>/dev/null)" != true ] || return 1
   t=$(jq -r '.[-2:][0].time // "" | gsub("[-:]"; "")' <<<"$b") || return 1 # the folder name's form, 20261202T181200Z

@@ -9,6 +9,7 @@
   {"id": "full-test", "presses": 2, "undo": null, "key": "t"},
   {"id": "merge-pr", "presses": 2, "undo": null, "key": "g"},
   {"id": "retry", "presses": 2, "undo": null, "key": null},
+  {"id": "retry-land", "presses": 2, "undo": null, "key": null},
   {"id": "retry-fresh", "presses": 2, "undo": null, "key": null},
   {"id": "fix", "presses": 2, "undo": null, "key": null},
   {"id": "unblock", "presses": 1, "undo": "release", "key": null},

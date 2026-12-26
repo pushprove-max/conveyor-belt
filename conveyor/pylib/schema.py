@@ -557,6 +557,7 @@ class CardRecord(Shape):
     started: AStr = ABSENT
     offService: Literal[True] = ABSENT  # the card's process runs outside the machine's service (pidfields(), lib/records.sh)
     filing: Literal[True] = ABSENT  # landed: follow-ups filed next; blocked: that filing failed after it (landfile())
+    ownerLand: Literal[True] = ABSENT  # landed: release all findings even if filing needs a retry
     tail: AStr = ABSENT
     firstTry: ADict = ABSENT
     doneWhen: Annotated[DoneWhen, ALT] = ABSENT

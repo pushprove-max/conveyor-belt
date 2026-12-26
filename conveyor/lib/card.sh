@@ -719,7 +719,7 @@ cardreview() {
     if [ -z "$fin" ] && [ "${vfix:-}" != 1 ] && t=$(reusable "$c" "$cpid" "$chead" "$cseen" "$ctree"); then
       heldtree "$wt" >/dev/null; warmoff; began "$c" "$n" review; echo "conveyor: card $c: its staged change, main, trailers, D<n> lines and Assumed: lines are those of its last review: that review stands, with no review session"; fixtree=$rtree rr=reused tb=false
     else
-      reviewroom "$c" || { reviewblock "review $pass"; return; }
+      reviewroom "$c" || { [ "${rland:-}" = owner-land ] && [ -n "$fin" ]; } || { reviewblock "review $pass"; return; }
       local ptree=$ctree phead=$chead
       prereview; sx=$?; [ -z "$go" ] || return $sx; pretest; sx=$?; [ -z "$go" ] || return $sx; go=end; began "$c" "$n" review; cpid=$(cardpatch "$wt"); ctree=$(heldtree "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null) # first the checks with no model call on the tree this review reads (prereview(), lib/cardland.sh: go next, a fix round with no review), then the card's changed tests, once before its first review session (pretest(), lib/cardland.sh): a fail goes to a test-fix round, and this pass ends with no review; a fail fitted onto a main that moved (cardfailed()) and passed there leaves the review another patch and main commit, read again; a pass leaves go '', set back to end, so a block below still ends the card
       if [ "$chead" != "$phead" ] || [ "$ctree" != "$ptree" ]; then
@@ -830,7 +830,8 @@ resumeplan() {
   if [ -z "$br" ] && prev=$(prior "$n" "$([ "$n" != 0 ] || resumewas "$c")") && [ -n "$prev" ]; then
     from=$(jq -r .card <<<"$prev"); fromk=$(jq -r .kept <<<"$prev"); was=$(jq -r .reason <<<"$prev"); rev=$(jq -r .review <<<"$prev")
     [ -z "$rev" ] || cp "$rev" "$wt.review"
-    rland=''; [ "$(jq -r '.by // ""' <<<"$prev")" != review-land ] || ! { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } || [ "$(verdict "$wt.review")" = none ] || rland=1
+    rland=$(jq -r '.by // ""' <<<"$prev")
+    [[ $rland =~ ^(owner|review)-land$ ]] && { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } && [ "$(verdict "$wt.review")" != none ] || rland=''
     if [ -n "$from" ]; then
       if git -C "$wt" apply --index "$fromk/$from.patch" 2>/dev/null || { [ -z "$rland" ] && { ! yeskept "$prev" && ! testkept "$prev" "$n" || { [ -n "$issue" ] && d=$fromk/$from.body && { [ -e "$d" ] || d=$CARDS/$from.body; } && kw=$(keptway "$issue" "$d"); [ "$kw" = review ]; }; } && ! { [[ $was == "rebase onto main conflicts: "* ]] && { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } && [ -s "$wt.review" ] && [ "$(verdict "$wt.review")" != none ]; } && tried=1 && keptmerge "$wt" "$fromk/$from.patch" && m3=1; }; then # the three-way try here only for a card that would go on to a session: not one that lands with no review (yeskept(), testkept() or rland, unless keptway() below would send it to a session: the issue changed since its review), nor one whose review loop had finished (the merge branch below)
         # What the tests of the blocked card had passed (block(); revive() for a card whose process was gone), with the commit of the run that passed each (testlist.sh keptadd()),
@@ -838,7 +839,7 @@ resumeplan() {
         cp "$fromk/$from.rerun" "$wt.rerun" 2>/dev/null || :; cp "$fromk/$from.keptat" "$wt.keptat" 2>/dev/null || :
         mode=session; note="resumed from the kept patch of card $from: one session, then review"; [ -z "$m3" ] || note="merged the kept patch of card $from onto main: one session, then review"
         if yeskept "$prev"; then mode=land; cp "$fromk/$from.linted" "$wt.linted" 2>/dev/null || :; note="landing from the kept patch of card $from: no build and no review"; elif testkept "$prev" "$n"; then mode=land; tland=1; note="starting at the tests from the kept patch of card $from: no build and no review"; fi
-        [ -z "$rland" ] || { mode=land; note="landing from the kept patch of card $from, blocked by its review again after review-retry: no build and no review, its review's findings filed as follow-ups"; }
+        [ -z "$rland" ] || { mode=land; note="landing from the kept patch of card $from: no build and no review, its review's findings filed as follow-ups"; }
       elif [ -z "$tried" ] && [ -r "$fromk/$from.patch" ] && { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } && [ -s "$wt.review" ] && kv=$(verdict "$wt.review") && [ "$kv" != none ] && keptmerge "$wt" "$fromk/$from.patch"; then # a card that would land with no review, or whose review loop had finished (no try above), with a kept review that has a verdict: a clean three-way merge gets the port's one review (fin) with no session before it; a land case goes through the land checks below as a plain apply would (tland too), and one still land after them is the merge mode (mg, below). Not clean: keptmerge() put the worktree back at HEAD, and the port branch runs.
         cp "$fromk/$from.rerun" "$wt.rerun" 2>/dev/null || :; cp "$fromk/$from.keptat" "$wt.keptat" 2>/dev/null || :; m3=1 mg=1 fin=$kv mode=merge note="merged the kept patch of card $from onto main: no session, one review of the merged change"; if [ -n "$rland" ] || yeskept "$prev"; then mode=land; elif testkept "$prev" "$n"; then mode=land tland=1; fi
       elif [ -r "$fromk/$from.patch" ] && git apply --numstat "$fromk/$from.patch" >/dev/null 2>&1; then
@@ -871,22 +872,25 @@ resumeplan() {
   fi
   # The owner's yes with a condition: the kept review was written before that line was, so nothing has held the change
   # against the condition. The reviewer does (an unmet condition is a finding, and its fix session builds it). Not so for a card blocked in its Test step on the issue as its review read it, approval lines word for word (tland, keptway() wait, sameyes()): that review came after the line and held the change to it.
-  [ "$mode" != land ] || [ -z "$issue" ] || { [ -n "${tland:-}" ] && [ "$kw" = wait ] && sameyes "$d" "$issue"; } || ! conditional "$issue" \
+  [ "$mode" != land ] || [ "${rland:-}" = owner-land ] || [ -z "$issue" ] || { [ -n "${tland:-}" ] && [ "$kw" = wait ] && sameyes "$d" "$issue"; } || ! conditional "$issue" \
     || { mode=review; note="reviewing the kept patch of card $from against the condition of $OWNER's yes: no build"; }
   # Held to the section approved before the build (heldto): a kept review that did not say the change matches it was
   # not asked (or said it differs, and no second yes has come since), so the kept patch is reviewed against it: no build.
-  [ "$mode" != land ] || [ -z "$heldto" ] || [ "$(visible "$wt.review" any)" = matches ] \
+  [ "$mode" != land ] || [ "${rland:-}" = owner-land ] || [ -z "$heldto" ] || [ "$(visible "$wt.review" any)" = matches ] \
     || { mode=review; note="reviewing the kept patch of card $from against the change $OWNER approved before the build: no build"; }; [ "$mode" != land ] || [ -n "${rland:-}" ] || mockupsame "$fromk/$from.mockup.html" "$wt.mockup.html" || { mode=review; note="reviewing the kept patch of card $from against the approved mockup stored since its review: no build"; } # The approved mockup: the kept review read the copy its card kept (block(), lib/push.sh); this card's copy (made before, cardopen()), when it is another (or one where it read none), is a spec no review held the change to, so the kept patch is reviewed against it, with no build. Not for a retry by review-land: the owner's standing order lands it, as above.
   # A follow-up whose parent (or an issue up its chain) has the owner's yes (inh): a kept review that gave no INHERITED
   # answer was not asked whether the change stays inside that yes, so the kept patch is reviewed again (no build):
   # the card neither lands unasked nor blocks on the same review at every retry. So is one whose answer was
   # "beyond": that answer was given against the approval line as it was then, and the yes up the chain may since
   # have grown to cover the change; only a kept "part" lands unreviewed.
-  [ "$mode" != land ] || [ -z "$inh" ] || [ "$(inheritance "$wt.review")" = part ] \
+  [ "$mode" != land ] || [ "${rland:-}" = owner-land ] || [ -z "$inh" ] || [ "$(inheritance "$wt.review")" = part ] \
     || { mode=review; note="reviewing the kept patch of card $from: is its visible change part of the yes of #$(jq -r .from <<<"$inh")? No build"; }
   [ "$mode" != port ] || [ -z "$yk" ] || [ -z "$fin" ] || { [ "$kw" != review ] && { [ -z "$issue" ] || ! conditional "$issue"; } && { [ -z "$heldto" ] || [ "$(visible "$wt.review" any)" = matches ]; } && { [ -z "$inh" ] || [ "$(inheritance "$wt.review")" = part ]; }; } || { fin='' finend='{}'; note="the kept patch of card $from no longer applies to main: one session brings it onto main, then review"; } # The port of an approved kept patch (yk) has one review of it alone only where that patch would land unreviewed: a body changed since its review (keptway() review), a yes with a condition, a held section the kept review did not match or an inherited yes with no kept "part" (as above) give it the full loop (fin empty).
   [ -z "$mg" ] || if [ "$mode" = land ]; then mode=merge; tland=''; note="merged the kept patch of card $from onto main: no session, one review of the merged change"; elif [ "$mode" != merge ]; then fin='' finend='{}'; fi # a kept patch merged three ways (mg) never lands unreviewed: one still land after the checks above gets the one review of the merged change (merge), then its tests (not tland: no start at the tests); one sent to a review or a session by them, or built from nothing, goes round the full loop (no fin)
-  if [ -n "${rland:-}" ] && [[ $mode =~ ^(land|port|merge|review|session)$ ]]; then rlrev=$(cat "$wt.review") || rlrev=''; rlfind=${was#the fix for }; rlfind=${rlfind% did not hold after *}; else rland=''; fi # A retry by review-land that carries its kept patch keeps the kept review (rlrev, afterreview()) and the finding its block names (rlfind, "the fix for <finding> did not hold after ...": followups() files it released); one built from nothing is no such retry.
+  if [ -n "${rland:-}" ] && [[ $mode =~ ^(land|port|merge|review|session)$ ]]; then
+    if [ "$(verdict "$wt.review")" = NO-GO ]; then rlrev=$(<"$wt.review"); fi
+    if [ "$rland" = review-land ]; then rlfind=${was#the fix for }; rlfind=${rlfind% did not hold after *}; fi
+  else rland=''; fi
   # pro: the rollout actions of the retried cards whose kept patch this card carries ($from, the one whose kept patch that one resumed, and so on back to one built from nothing):
   # `retry` moved their review lines out, and a new review replaces the kept one, so its landing reads them (ro, cardready()): the newest review line with a rollout, one that
   # names any or a GO of the whole change or of the fix alone ([] when it names none). Bugs: a patch `retry --fresh` discarded brought its action back; so did a NO-GO's that its card's GO replaced,

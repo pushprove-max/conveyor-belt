@@ -292,6 +292,12 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   `decision` line), it also refuses when the card does not wait on that question now: it asks another one, or it has
   an answer, or it is shut or blocked. When it refuses, it changes nothing and exits 2. To stop the card instead, use
   `conveyor.sh shut <card id>`.
+- `conveyor.sh retry <issue | card id> --land` queues the kept patch for landing. Use the card id for a card
+  with no issue. If the blocked card has no kept patch or no kept review, Conveyor refuses and changes nothing.
+  The owner can use this command at the review limit, with auto on or off. Conveyor skips the build and review.
+  If the patch no longer applies to main, Conveyor reviews the merge once, even at the limit. It keeps your
+  approval of visible changes and lint policy changes. The Test step uses saved passes. A failed test blocks
+  the card. After landing, Conveyor releases open findings as follow-ups, including P0 and P1 findings.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
   The brief of the next card still says what the earlier cards tried and why each one stopped.

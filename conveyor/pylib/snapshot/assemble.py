@@ -538,5 +538,5 @@ def inputs(f, err):
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, current), "allp": parts.yespaths(f, k.yes),
             "reds": k.reds, "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
             "guardWindows": guardwindows(k.readings, k.samples, k.guardlog, lines, every),
-            "shots": parts.yesshots(f, k.yes), "onm": onm})
+            "shots": parts.yesshots(f, k.yes), "onm": onm, "landable": parts.landable(f, rows)})
     return i, k, pr, ajudged, tp, {**suite.parts(f, k, c, pool), **bench.parts(f, host)}

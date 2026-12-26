@@ -443,6 +443,7 @@ window.DASH_APP.panel({
     // so --fresh would drop the sibling's kept work, not the part's (lib/issues.sh retry(), partsib()). Only a row that
     // says it waits on none (waitsOn null) has it: a row with no waitsOn at all cannot tell, so it has no Retry fresh.
     const blockedActions = (c, fix) => issueActions(c, [['retry', 'Retry', 'spend', `Click again to retry ${named(c)}`, 'Retried'],
+      ...(c.canLand === true ? [['land', 'Land it', 'spend', `Click again to land ${named(c)}. Open findings become released follow-ups.`, 'Queued to land', ['retry', '--land']]] : []),
       ...(hasFresh(c) ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
       ...(fix ? [['fix', 'Fix', 'spend', `Click again to fix ${named(c)}`, 'Fixed', ['retry', ...fix[1]]]] : []),
       ...(c.issue > 0 ? [['unblock', 'Hold', null, null, 'Held']] : [])]);
@@ -490,6 +491,12 @@ window.DASH_APP.panel({
         const b = h('button', 'btn', label);
         b.type = 'button';
         b.dataset.act = action;
+        if (action === 'land') {
+          b.setAttribute('aria-keyshortcuts', 'l');
+          box.addEventListener('keydown', (e) => {
+            if (e.key === 'l' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) b.click();
+          });
+        }
         if (tier) ctx.twice(b, tier, again, () => send(post, word));
         else b.addEventListener('click', () => send(post, word));
         buttons.push(b);

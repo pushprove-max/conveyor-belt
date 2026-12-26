@@ -222,6 +222,12 @@ test('/pulse guards the current target and count, and reopens evidence without s
     assert.equal($('.shots'), null);
     $('.need-head').click();
     await cards(true);
+    // A focused blocked row must not send the Actions tab's Push shortcut for l.
+    assert.equal($('[data-act="retry-land"]'), null);
+    blocked.canLand = true;
+    update();
+    $('[data-need-card$="3354"]').focus();
+    await twice('Land it l', 'l', 'retry', ['3354', '--land']);
     for (const tag of ['changed: ct-shell.css:184', 'changed: ct-top.js:42', 'test: dashboard_stream.test.py:212',
       'log: c4-3354.test', 'finding: dashboard_stream.py:318', 'log: c4-3354.test', 'changed: ct-shell.css:184']) {
       click(tag);

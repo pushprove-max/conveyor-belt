@@ -145,6 +145,25 @@ test('Walk-through: a change of Show by Back and Forward ends it', () => {
   assert.equal(body(w).querySelector('[data-act="walk-queue"]'), null, 'the walk-through ended');
 });
 
+test('Land it requires kept work and a second click before retry --land', async () => {
+  const w = needsPage(), d = full();
+  const [card] = d.panels.needs.data.cards.blocked;
+  card.reason = 'review 2: the change needs another review after 1 reviews';
+  deliver(w, d);
+  const land = () => body(w).querySelector('[data-act="land"]');
+  assert.equal(land(), null);
+  const ready = clone(d);
+  ready.panels.needs.data.cards.blocked[0].canLand = true;
+  next(w, ready);
+  assert.equal(land().textContent, 'Land it');
+  land().click();
+  assert.match(land().textContent, /again.*follow-ups/i);
+  assert.equal(w.posts.length, 0);
+  land().click();
+  await settle();
+  assert.deepEqual(w.posts, [{ url: 'control', body: { repo: 'sample', action: 'retry', args: ['13', '--land'] } }]);
+});
+
 // The blocked card with an output and a Foreman note.
 const withOutput = (note) => { const d = full(), c = d.panels.needs.data.cards.blocked[0]; c.tail = 'step one\nstep two failed'; c.foreman = { note, ask: false, since: c.since }; return d; };
 

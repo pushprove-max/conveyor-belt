@@ -74,6 +74,8 @@ def blocked(s, c):
          **common(s, c), "seats": seatsof(c), "stalls": x.get("stalls"), "waitsOn": x.get("waitsOn")}
     if c.get("card") in s.i["onm"]:
         r["onMain"] = True
+    if c.get("card") in s.i.get("landable", []):
+        r["canLand"] = True
     return {**r, **s.umbrella(c), **s.byof(c), **s.times(c), **s.partof(c, c.get("name")), **s.issmeta(c)}
 
 

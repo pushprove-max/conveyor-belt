@@ -594,6 +594,7 @@ cardfailed() {
   fi
   if [ "$route" = block ] || [ "$route" = repeat ] || [ "$route" = fix ]; then # repeat: the run repeats one before an earlier fix round (testroute(), attempts.sh testsigseen()), and blocks with its own reason
     tmain=''
+    [ "${rland:-}" != owner-land ] || { keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "test: the changed tests failed while landing the kept patch"; return; }
     [ "$route" = fix ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again $(if [ "$route" = repeat ]; then testrepeatwhy "${tfix:-}"; else printf 'after their %s fix rounds' "$tfix"; fi) (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
     # Only a GO can stand after a small test fix (tfixseen).
     [ "${res:-}" != NO-GO ] || reviewroom "$c" || { reviewblock "test fix"; return; }
@@ -740,13 +741,13 @@ cardland() {
       left=''; [ -z "$last" ] || left='{"leftover":true}'; dec=''; fileup=1
       # A review with nothing to file blocks here, before it lands, at the depth cap or below it: the filing comes after
       # the landing, so a refusal then would leave on main a NO-GO that files nothing.
-      if [ -n "$isfu" ]; then fileup=''; dec=$(tofile "$wt.review"); [ -n "$dec" ]; else fileable "$wt.review"; fi \
+      if [ -n "$isfu" ] && [ "${rland:-}" != owner-land ]; then fileup=''; dec=$(tofile "$wt.review"); [ -n "$dec" ]; else fileable "$wt.review"; fi \
         || { block "$c" "$n" "$wt" "$(nofiling "$wt.review")"; return; }
     fi
     # A case that joined during its last test run stages its links before it lands (redbrief()).
     began "$c" "$n" land; lst=$SECONDS; redbrief "$c" "$n" "$br"
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
-    { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(zeroextra "$wt" "$(landextra "$left" "$yesfrom" "$ro")"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
+    { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c --arg by "${rland:-}" '. + {filing: true} + (if $by == "owner-land" then {ownerLand:true} else {} end)' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(zeroextra "$wt" "$(landextra "$left" "$yesfrom" "$ro")"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     if [ -n "${mainreason:-}" ]; then
       extra=$(jq -c --arg r "$mainreason" '. + {reason: $r}' <<<"$extra") ||
         { block "$c" "$n" "$wt" "could not record the cases that failed on main"; return; }
@@ -921,7 +922,8 @@ docsdoubt() { # <worktree> <old> <why>
 landconflict() {
   # The one rebuild: a card that got a GO (no last NO-GO), whose reviewed change does not apply to main as it is now.
   # The follow-ups of the judge's outside findings are filed when it comes back to land.
-  if [ -z "$rebased" ] && [ -z "${last:-}" ] && [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]]; then
+  # Land it finished the review loop even on a GO. Only the port below needs review.
+  if [ "${rland:-}" != owner-land ] && [ -z "$rebased" ] && [ -z "${last:-}" ] && [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]]; then
     fixroom || { reviewblock "$t"; return; }
     left=''; dec=''; fileup=''
     # Save the test commit before cardready() replaces the ready file after a documentation clash.
@@ -954,7 +956,7 @@ landconflict() {
   # filed, after a GO too. Once a card, and never on a card that is itself the port of an earlier card's conflict: a
   # conflict after the port blocks for the owner.
   if [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]] && [[ $was != "rebase onto main conflicts: "* ]] && [ -s "$wt.patch" ]; then
-    fixroom || { reviewblock "$t"; return; }
+    [ "${rland:-}" = owner-land ] || fixroom || { reviewblock "$t"; return; }
     ported=1; caught=1; pass=0; rounds=0; rm -rf "$wt.rounds"; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; kp=$wt.patch; prv=$PORTREVIEW; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     finend=$ended
     left=''; dec=''; fileup=''

@@ -94,6 +94,23 @@ t_keptmergeland() {
   [ "$(cat "$T/$CASE/m")" = "$(printf '%s\n' 1 TWO 3 4 five 6)" ] || fail "the worktree does not hold the merged change: $(cat "$T/$CASE/m")"
 }
 
+# Land it at the limit must review the merge once, without treating the kept GO as a finding to file.
+t_ownerlandmerge() {
+  resumesetup 9
+  loop control rules reviewsmin=1 reviewsmax=1 >/dev/null || fail "could not set the review limit"
+  printf '%s\n' 1 2 3 4 5 6 > "$R/m.txt"
+  git -C "$R" add m.txt && git -C "$R" commit -qm m || fail "could not make the base"
+  portkept 9 c1-9 'review 2: the change needs another review after 1 reviews' "printf '%s\n' 1 2 3 4 five 6 > m.txt" "$GO" "$(kline c1-9 9 review GO)"
+  printf '%s\n' 1 TWO 3 4 5 6 > "$R/m.txt"
+  git -C "$R" commit -qam near && git -C "$R" push -q origin main || fail "main could not be moved"
+  echo "$GO" > "$STUB/review.1"
+  # loop: the pick must carry the spent review into the merge and land after its one new review.
+  loop retry 9 --land && loop run >/dev/null || fail "could not resume #9: $(steps 9)"
+  [ "$(git -C "$R" show main:m.txt)" = "$(printf '%s\n' 1 TWO 3 4 five 6)" ] &&
+    jq -se 'map(select(.issue == 9)) | any(.step == "landed") and all(.step != "build") and (map(select(.step == "review")) | length == 1)' "$ST/cards.jsonl" >/dev/null ||
+    fail "the merged change did not land after one review: $(steps 9)"
+}
+
 # #9's card finished its review loop with a GO and was blocked only by a landing conflict. Main then changes line 2,
 # near the patch's line 5, so the patch no longer applies plainly but merges three ways. Bug it catches: the retried
 # card started a port session only to run that merge, or landed the merged change with no review of it; it must start
