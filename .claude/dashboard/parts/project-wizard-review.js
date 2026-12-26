@@ -89,10 +89,8 @@
     }
     row('Issue tracker', ps.trackerSummary(pack, tf));
     row('Authentication', reviewAuthSummary(W, st));
-    if (!isCreate) {
-      const args = ps.buildSetupArgs(W.qAnswers, W.inspectResult);
-      row('Setup flags', args.length ? args.join(' ') : 'Defaults');
-    }
+    const args = ps.buildSetupArgs(W.qAnswers, isCreate ? W.createOptions : W.inspectResult);
+    row('Setup flags', args.length ? args.join(' ') : 'Defaults');
     out.push(list);
     const cmds = renderCommandsSection(d);
     if (cmds) out.push(cmds);

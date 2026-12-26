@@ -158,7 +158,7 @@
     createName: '', createFolder: '', createFolderTouched: false, folderBase: '',
     starterChoice: '', templateUrl: '', homeChoice: 'github', homeUrl: '', repoPublic: false,
     trackerHomeSynced: null, lastAutoRepo: '',
-    starters: [], github: null, optionsLoaded: false, optionsLoading: false, optionsError: null,
+    starters: [], createOptions: null, github: null, optionsLoaded: false, optionsLoading: false, optionsError: null,
     githubLoading: false, termChecked: false, termOn: false,
     inspecting: false, inspectResult: null, inspectedTarget: '', commandsApproved: false,
     projectName: '', qAnswers: {}, projectAdvOpen: false, tracker: null, needsToken: false,
@@ -166,7 +166,7 @@
     retrying: false, retryToken: '', fieldErrors: new Map(), draftLoaded: false,
   };
 
-  const currentInspect = () => (W.flow === 'create' ? null : W.inspectResult);
+  const currentInspect = () => (W.flow === 'create' ? W.createOptions : W.inspectResult);
   const currentName = () => (W.flow === 'create' ? W.createName : W.projectName);
   const currentRemoteUrl = () => (W.flow === 'create'
     ? (W.homeChoice === 'url' && W.homeUrl.trim() ? W.homeUrl.trim() : null)
@@ -281,12 +281,15 @@
         W.needsToken = st.authMethod === 'token';
       }
     }
-    const nextAnswers = targetChanged ? {} : { ...W.qAnswers };
+    if (targetChanged) W.qAnswers = {};
+    fillAnswers(data);
+  }
+
+  function fillAnswers(data) {
     ps.questionsOf(data).forEach((q) => {
-      if (!q || typeof q.flag !== 'string' || Object.prototype.hasOwnProperty.call(nextAnswers, q.flag)) return;
-      nextAnswers[q.flag] = Array.isArray(q.detected) ? q.detected.join(', ') : (typeof q.detected === 'string' ? q.detected : '');
+      if (!q || typeof q.flag !== 'string' || Object.prototype.hasOwnProperty.call(W.qAnswers, q.flag)) return;
+      W.qAnswers[q.flag] = Array.isArray(q.detected) ? q.detected.join(', ') : (typeof q.detected === 'string' ? q.detected : '');
     });
-    W.qAnswers = nextAnswers;
   }
 
   const isJobDone = () => Boolean(W.job && W.job.state === 'done');
@@ -587,6 +590,7 @@
         W.lastAutoRepo = '';
         W.inspectedTarget = '';
         W.inspectResult = null;
+        W.qAnswers = {};
         W.commandsApproved = false;
         W.tracker = freshTrackerState();
         W.needsToken = false;
@@ -715,7 +719,12 @@
       if (!q.detected && !val) { const blank = hEl('option', null, 'Choose…'); blank.value = ''; blank.selected = true; sel.append(blank); }
       q.choices.forEach((c) => { const o = hEl('option', null, c); o.value = c; o.selected = c === val; sel.append(o); });
       sel.dataset.act = `pw-q-${q.flag.replace(/^--/, '')}`;
-      sel.addEventListener('change', () => { W.qAnswers[q.flag] = sel.value; W.fieldErrors.delete(`q:${q.flag}`); ps.saveDraft(W, ensureTracker()); });
+      sel.addEventListener('change', () => {
+        W.qAnswers[q.flag] = sel.value;
+        W.fieldErrors.delete(`q:${q.flag}`);
+        ps.saveDraft(W, ensureTracker());
+        if (q.flag === '--spine') render();
+      });
       wrap.append(hEl('label', 'tracker-label', q.text || q.flag), sel);
       const er = errLine(`q:${q.flag}`);
       if (er) wrap.append(er);
@@ -738,14 +747,14 @@
         W.fieldErrors.delete('name');
         ps.saveDraft(W, ensureTracker());
       }));
-      out.push(mainGrid);
       const folderErr = errLine('createFolder');
-      if (folderErr) out.push(folderErr);
-      return out;
+      if (folderErr) mainGrid.append(folderErr);
+      fillAnswers(W.createOptions);
+    } else {
+      mainGrid.append(textField('Project name', W.projectName, 'my-project', 'pw-name', 'name',
+        (v) => { W.projectName = v; W.fieldErrors.delete('name'); ps.saveDraft(W, ensureTracker()); }));
     }
-    mainGrid.append(textField('Project name', W.projectName, 'my-project', 'pw-name', 'name',
-      (v) => { W.projectName = v; W.fieldErrors.delete('name'); ps.saveDraft(W, ensureTracker()); }));
-    const qs = ps.questionsOf(W.inspectResult);
+    const qs = ps.questionsOf(currentInspect(), W.qAnswers);
     qs.filter((q) => q && !q.safeDefault).forEach((q) => mainGrid.append(questionField(q)));
     out.push(mainGrid);
     const advQs = qs.filter((q) => q && q.safeDefault);
@@ -890,6 +899,7 @@
     foot.append(hEl('span', 'onboard-count', `Step ${W.step + 1} of ${STEPS.length}`));
     if (W.step >= 5) return foot;
     foot.append(mkBtn('Back', 'btn-quiet', 'pw-back', 'Previous step', onBack, W.step === 0 || W.inspecting || W.starting));
+    if (W.flow === 'create' && W.step >= 3 && !W.createOptions) return foot;
     if (W.step === 4) foot.append(mkBtn(W.starting ? 'Starting…' : 'Set up project', 'btn-primary', 'pw-start', 'Start adding this project', runStart, W.starting));
     else foot.append(mkBtn(W.inspecting ? 'Checking…' : 'Next', 'btn-primary', 'pw-next', 'Next step', onNext, W.inspecting));
     return foot;
@@ -923,6 +933,10 @@
     lastFinishCanOpen = finishCanOpenNow();
     const body = hEl('div', 'onboard-body');
     const builders = [bodyStart, bodyRepo, bodyTracker, bodyProject, bodyReview, bodySetup];
+    if (W.flow === 'create' && (W.step === 3 || W.step === 4) && !W.optionsLoaded) {
+      const msg = W.optionsError || 'Loading project options…';
+      body.append(hEl('p', 'tracker-banner tracker-banner-warn', W.createOptions ? msg + ' Showing the draft questions.' : msg));
+    }
     body.append(...builders[W.step]());
     el.replaceChildren(buildStudio(body, buildFoot()));
     login.update(el);

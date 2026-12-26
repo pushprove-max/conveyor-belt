@@ -90,7 +90,12 @@
     const { W } = d;
     W.optionsError = null;
     if (mode === 'init' || (!W.optionsLoaded && Array.isArray(data.starters))) {
+      if (!Array.isArray(data.questions)) {
+        W.optionsError = 'Project options did not include setup questions.';
+        return;
+      }
       W.optionsLoaded = true;
+      W.createOptions = { questions: data.questions };
       W.starters = Array.isArray(data.starters) ? data.starters.filter((s) => typeof s === 'string' && s.trim()) : [];
       if (!W.starterChoice && W.starters.length) W.starterChoice = W.starters[0];
       if (typeof data.folderBase === 'string' && data.folderBase.trim()) {

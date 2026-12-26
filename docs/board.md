@@ -2179,8 +2179,10 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    If the Board cannot load saved logins, choose **Try again** to reload the list.
    **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
    **Local Markdown**. Changes nothing.
-4. **Project**: confirm the project name. For an existing project, answer each setup question that needs an answer
-   (detected values are prefilled) and open **Advanced** for questions with safe defaults. Changes nothing.
+4. **Project**: confirm the project name and answer the setup questions. For a new project, enter the owner's name.
+   Open **Advanced** to change the defaults, including whether to make fast and research lanes.
+   You can use the test file patterns that setup finds. If you select **yes** for the Card Spine, enter the test file
+   paths separated by commas.
 5. **Review**: check the summary of what the job will do. A banner states that nothing has changed yet (and for
    existing projects, that open issues start held). When an inspected project's `.conveyor/project.json` names runnable
    commands, **Review** lists each command as plain text under "This project's files name commands that Conveyor runs on

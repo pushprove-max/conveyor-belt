@@ -168,6 +168,9 @@ if [ "$subcmd" = push ] && lookup_mapped "$origin_url" >/dev/null; then
   exec "$ST_DIR/url-bin/git" "$@"
 elif [ "$subcmd" = ls-remote ]; then
   url=${{args[${{#args[@]}}-1]}}
+  if [[ $url == refs/tags/* ]]; then
+    exec "$ST_DIR/release-bin/git" "$@"
+  fi
   if bare=$(lookup_mapped "$url"); then
     [ -d "$bare" ] || {{ echo "fatal: repository '$url' not found" >&2; exit 128; }}
     exec "$REAL_GIT" ls-remote -- "$bare"
@@ -314,7 +317,11 @@ class ProjectWizardE2ETests(unittest.TestCase):
         head_sha = _git('-C', ROOT, 'rev-parse', 'HEAD', env=cls.env)
         ver_dir = os.path.join(cls.data, 'conveyor', 'versions', head_sha)
         os.makedirs(os.path.dirname(ver_dir), exist_ok=True)
-        # Pre-seed the pinned engine version from this local checkout so setup --pin never fetches from real GitHub.
+        # The wizard follows releases. Serve the same preinstalled commit for pinned and unpinned setup.
+        release_bin = os.path.join(cls.gh_state, 'release-bin')
+        os.makedirs(release_bin)
+        _run_engine_helper('pa_write_git_stub "$1" "" "" ""', release_bin)
+        cls.env['PA_RELEASE_SHA'] = head_sha
         _git('clone', '-q', '--shared', '--no-checkout', ROOT, ver_dir, env=cls.env)
         _git('-C', ver_dir, 'remote', 'set-url', 'origin', 'https://github.com/example/conveyor-belt.git', env=cls.env)
         _git('--no-replace-objects', '-C', ver_dir, '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', head_sha, env=cls.env)
@@ -427,7 +434,7 @@ class ProjectWizardE2ETests(unittest.TestCase):
         return os.path.join(cls.gh_state, 'repos', full_name.replace('/', '__'), 'bare.git')
 
     @classmethod
-    def _init_sample_repo(cls, path, remote_url=None, push_to_gh=False, with_pkg=False):
+    def _init_sample_repo(cls, path, remote_url=None, push_to_gh=False, with_pkg=False, go_test=False):
         os.makedirs(path, exist_ok=True)
         _git('init', '-q', '-b', 'main', path, env=cls.env)
         _git('-C', path, 'config', '--local', 'core.untrackedCache', 'keep', env=cls.env)
@@ -438,8 +445,8 @@ class ProjectWizardE2ETests(unittest.TestCase):
         os.makedirs(os.path.join(path, 'src'), exist_ok=True)
         with open(os.path.join(path, 'src', 'app.js'), 'w', encoding='utf-8') as f:
             f.write('export const ok = true;\n')
-        with open(os.path.join(path, 'a.test.sh'), 'w', encoding='utf-8') as f:
-            f.write('true\n')
+        with open(os.path.join(path, 'a_test.go' if go_test else 'a.test.sh'), 'w', encoding='utf-8') as f:
+            f.write('package sample\n' if go_test else 'true\n')
         if with_pkg:
             with open(os.path.join(path, 'package.json'), 'w', encoding='utf-8') as f:
                 json.dump({'name': os.path.basename(path), 'scripts': {'test': 'node --test'}}, f)
@@ -675,39 +682,55 @@ class ProjectWizardE2ETests(unittest.TestCase):
         self._assert_all_steps_done(job)
         self._assert_in_board_project_list('folder-app', folder)
 
+    def _wizard(self, flow, target, remote='', issues=''):
+        cert = os.path.join(os.path.dirname(self.auth), 'dashboard-tls', 'cert.pem')
+        proc = subprocess.Popen(
+            ['node', os.path.join(HERE, 'project-chain.mjs'), self.origin, flow, target, remote, issues],
+            env=dict(os.environ, NODE_EXTRA_CA_CERTS=cert, COOKIE=self.cookie, TEST_TOKEN=AZDO_TOKEN),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        try:
+            # The worker lock lets the page read each terminal state without waiting for poll timers.
+            ids = []
+            for line in proc.stdout:
+                job_id = line.strip()
+                ids.append(job_id)
+                job = self._wait_job_done(job_id, secret=AZDO_TOKEN if flow == 'add' else None)
+                if flow == 'retry' and len(ids) == 1:
+                    self.assertEqual(job['state'], 'failed', job)
+                    self.assertIn('push', [s['name'] for s in job['steps'] if s['state'] == 'failed'])
+                else:
+                    self._assert_all_steps_done(job)
+                print('ready', file=proc.stdin, flush=True)
+            self.assertEqual(proc.wait(timeout=10), 0, flow)
+            self.assertEqual(len(ids), 2 if flow == 'retry' else 1)
+            self.assertEqual(ids[-1], ids[0])
+        finally:
+            _stop_proc(proc)
+            proc.stdin.close()
+            proc.stdout.close()
+
     def test_flow_2_existing_project_from_address(self):
         # Bug caught: adding an existing repo URL with tracker token fails, leaks token, or omits project from Board list.
         self._reset_host_records()
         src_dir = os.path.join(self.top, 'addr-src')
         bare = os.path.join(self.top, 'addr-origin.git')
         remote_url = 'https://dev.azure.com/acme/myproj/_git/addr-app'
-        self._init_sample_repo(src_dir)
+        # Setup stops if inspection omitted the pattern choice or the files for --spine yes.
+        self._init_sample_repo(src_dir, go_test=True)
         _git('clone', '-q', '--bare', src_dir, bare, env=self.env)
         self.url_map[remote_url] = bare
         self._write_url_map()
         target_dir = os.path.join(self.repos_dir, 'addr-app')
-        status, start = self._post_json('/api/projects/start', {
-            'kind': 'add',
-            'target': remote_url,
-            'answers': {
-                'name': 'addr-app',
-                'targetDir': target_dir,
-                'setupArgs': COMMON_SETUP_ARGS,
-                'tracker': {
-                    'type': 'azure-devops', 'host': self.azdo_url, 'org': 'acme',
-                    'project': 'myproj', 'authRef': 'ado-e2e',
-                },
-                'authRef': {
-                    'ref': 'ado-e2e', 'type': 'azure-devops', 'method': 'token',
-                    'host': self.azdo_url, 'org': 'acme',
-                },
-            },
-            'token': AZDO_TOKEN,
-        })
-        self.assertEqual(status, 202, start)
-        self.assertNotIn(AZDO_TOKEN, json.dumps(start))
-        job = self._wait_job_done(start['id'], secret=AZDO_TOKEN)
-        self._assert_all_steps_done(job)
+        issues = 'example/addr-issues'
+        self._seed_gh_bare(issues, src_dir)
+        self._wizard('add', target_dir, remote_url, issues)
+        with open(os.path.join(target_dir, '.conveyor', 'project.json'), encoding='utf-8') as f:
+            pack = json.load(f)
+        self.assertIn('*_test.go', pack['tests']['patterns'])
+        self.assertEqual(pack['test']['cardSpine'], ['a_test.go'])
+        tracker = pack['tracker']
+        self.assertEqual((tracker['type'], tracker['repo']), ('github', issues))
         jobs_dir = os.path.join(self.cfg, 'conveyor', 'machine', 'project-jobs')
         for fname in os.listdir(jobs_dir):
             fpath = os.path.join(jobs_dir, fname)
@@ -720,20 +743,9 @@ class ProjectWizardE2ETests(unittest.TestCase):
         # Bug caught: creating a new project on GitHub fails to create repo, push starter, or list project on Board.
         self._reset_host_records()
         target_dir = os.path.join(self.repos_dir, 'gh-new-app')
-        status, start = self._post_json('/api/projects/start', {
-            'kind': 'create',
-            'name': 'gh-new-app',
-            'folder': target_dir,
-            'starter': 'empty',
-            'home': 'github',
-            'answers': {
-                'setupArgs': EMPTY_SETUP_ARGS,
-                'tracker': {'type': 'github'},
-            },
-        })
-        self.assertEqual(status, 202, start)
-        job = self._wait_job_done(start['id'])
-        self._assert_all_steps_done(job)
+        with open(os.path.join(self.gh_state, 'fail-push-once'), 'w'):
+            pass
+        self._wizard('retry', target_dir)
         meta = os.path.join(self.gh_state, 'repos', f'{GH_OWNER}__gh-new-app', 'meta.json')
         self.assertTrue(os.path.isfile(meta), f'expected stand-in GitHub repo created at {meta}')
         self._assert_in_board_project_list('gh-new-app', target_dir)
@@ -750,20 +762,7 @@ class ProjectWizardE2ETests(unittest.TestCase):
         self.url_map[remote_url] = bare
         self._write_url_map()
         target_dir = os.path.join(self.repos_dir, 'empty-new-app')
-        status, start = self._post_json('/api/projects/start', {
-            'kind': 'create',
-            'name': 'empty-new-app',
-            'folder': target_dir,
-            'starter': 'empty',
-            'home': remote_url,
-            'answers': {
-                'setupArgs': EMPTY_SETUP_ARGS,
-                'tracker': {'type': 'github', 'repo': 'example/empty-new-app'},
-            },
-        })
-        self.assertEqual(status, 202, start)
-        job = self._wait_job_done(start['id'])
-        self._assert_all_steps_done(job)
+        self._wizard('starter', target_dir, remote_url)
         refs = _git('-C', bare, 'for-each-ref', env=self.env)
         self.assertIn('refs/heads/main', refs, f'expected main pushed to empty bare repo: {refs}')
         self._assert_in_board_project_list('empty-new-app', target_dir)

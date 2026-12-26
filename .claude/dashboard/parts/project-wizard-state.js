@@ -76,6 +76,7 @@
       targetDir: W.targetDir,
       mode: W.mode,
       createName: W.createName,
+      createOptions: W.flow === 'create' ? W.createOptions : null,
       createFolder: W.createFolder,
       createFolderTouched: Boolean(W.createFolderTouched),
       folderBase: strOr(W.folderBase),
@@ -140,24 +141,23 @@
     W.targetDir = strOr(data.targetDir);
     W.mode = data.mode === 'url' ? 'url' : 'folder';
     W.createName = strOr(data.createName);
+    if (W.flow === 'create' && !W.optionsLoaded) W.createOptions = objOrNull(data.createOptions);
     W.createFolder = strOr(data.createFolder);
     W.createFolderTouched = Boolean(data.createFolderTouched);
     W.folderBase = strOr(data.folderBase);
     W.starterChoice = strOr(data.starterChoice);
     W.templateUrl = strOr(data.templateUrl);
-    W.homeChoice = data.homeChoice === 'url' || data.homeChoice === 'local' ? data.homeChoice : 'github';
+    W.homeChoice = ['url', 'local'].includes(data.homeChoice) ? data.homeChoice : 'github';
     W.homeUrl = strOr(data.homeUrl);
     W.repoPublic = Boolean(data.repoPublic);
     W.trackerHomeSynced = data.trackerHomeSynced ? strOr(data.trackerHomeSynced) : null;
     W.lastAutoRepo = strOr(data.lastAutoRepo);
     W.inspectResult = objOrNull(data.inspectResult);
     W.inspectedTarget = strOr(data.inspectedTarget);
-    if (W.flow === 'create') {
-      if (!W.createName.trim() || !W.createFolder.trim()) {
-        W.maxStep = Math.min(W.maxStep, 1);
-        W.step = Math.min(W.step, W.maxStep);
-      }
-    } else if (!W.inspectResult || W.target.trim() !== W.inspectedTarget) {
+    const incomplete = W.flow === 'create'
+      ? !W.createName.trim() || !W.createFolder.trim()
+      : !W.inspectResult || W.target.trim() !== W.inspectedTarget;
+    if (incomplete) {
       W.maxStep = Math.min(W.maxStep, 1);
       W.step = Math.min(W.step, W.maxStep);
     }
@@ -311,8 +311,10 @@
     return true;
   }
 
-  function questionsOf(inspectResult) {
-    return inspectResult && Array.isArray(inspectResult.questions) ? inspectResult.questions : [];
+  function questionsOf(inspectResult, answers) {
+    const qs = inspectResult && Array.isArray(inspectResult.questions) ? inspectResult.questions : [];
+    if (!answers || answers['--spine'] === 'yes') return qs;
+    return qs.filter((q) => q?.flag !== '--spine-files');
   }
 
   function inspectCommands(inspectResult) {
@@ -330,6 +332,12 @@
     return { commit, commands };
   }
 
+  function answerValues(q, answers) {
+    const raw = String(answers[q.flag] ?? '').trim();
+    if (!raw) return [];
+    return q.kind === 'list' ? raw.split(',').map((s) => s.trim()).filter(Boolean) : [raw];
+  }
+
   function validateProject(projectName, qAnswers, inspectResult, fieldErrors, W) {
     let ok = true;
     fieldErrors.clear();
@@ -344,9 +352,9 @@
     if (W && W.flow === 'create' && !validateCreateFolder(W, fieldErrors, 'Go back to Repository. ')) {
       ok = false;
     }
-    questionsOf(inspectResult).forEach((q) => {
+    questionsOf(inspectResult, qAnswers).forEach((q) => {
       if (!q || typeof q.flag !== 'string' || !q.required) return;
-      if (!String(qAnswers[q.flag] ?? '').trim()) {
+      if (!answerValues(q, qAnswers).length) {
         fieldErrors.set(`q:${q.flag}`, 'This answer is required.');
         ok = false;
       }
@@ -356,15 +364,9 @@
 
   function buildSetupArgs(qAnswers, inspectResult) {
     const args = [];
-    questionsOf(inspectResult).forEach((q) => {
+    questionsOf(inspectResult, qAnswers).forEach((q) => {
       if (!q || typeof q.flag !== 'string') return;
-      const raw = String(qAnswers[q.flag] ?? '').trim();
-      if (!raw) return;
-      if (q.kind === 'list') {
-        raw.split(',').map((s) => s.trim()).filter(Boolean).forEach((item) => args.push(q.flag, item));
-      } else {
-        args.push(q.flag, raw);
-      }
+      answerValues(q, qAnswers).forEach((item) => args.push(q.flag, item));
     });
     return args;
   }
@@ -373,7 +375,7 @@
     const starter = W.starterChoice === 'template' ? W.templateUrl.trim() : W.starterChoice;
     const home = W.homeChoice === 'url' ? W.homeUrl.trim() : W.homeChoice;
     const answers = {
-      setupArgs: [],
+      setupArgs: buildSetupArgs(W.qAnswers, W.createOptions),
       tracker: packTracker,
       ...(authRef ? { authRef } : {}),
     };

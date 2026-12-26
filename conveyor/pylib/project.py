@@ -349,6 +349,7 @@ def _read_setup_questions(
         env.pop(key, None)
     env["CONVEYOR_MAIN"] = copy_dir
     env["CONVEYOR_NO_REPO_EXEC"] = "1"
+    env["CONVEYOR_PROJECT_INSPECT"] = "1"
     env["GIT_OPTIONAL_LOCKS"] = "0"
     if source_root is not None:
         env["CONVEYOR_DEPDIRS_ROOT"] = source_root

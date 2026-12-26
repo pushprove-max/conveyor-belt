@@ -15,6 +15,7 @@ const jsonRes = (status, data) => Promise.resolve({
 });
 
 const defaultOptions = (overrides = {}) => ({
+  questions: [],
   starters: ['node', 'python'],
   folderBase: '/srv/repos',
   github: { installed: true, signedIn: true, account: 'octo-user' },
@@ -235,8 +236,8 @@ test('D5: signed-out GitHub shows conveyor login gh, respects terminal capabilit
   let signedIn = false;
   let termMode = 'local';
   const { w, calls } = await bootCreate({
-    options: () => ({
-      starters: ['node', 'python'],
+    options: () => defaultOptions({
+      folderBase: undefined,
       github: signedIn
         ? { installed: true, signedIn: true, account: 'octo-signed' }
         : { installed: true, signedIn: false, account: null },
@@ -331,10 +332,8 @@ test('D7: Keep on this machine only shows both warnings and chooses Local tracke
 test('D8: starter added to options route shows with no code change and stays fixed on GitHub refresh', async () => {
   let startersNow = ['node', 'python', 'rust'];
   const { w, calls } = await bootCreate({
-    options: () => ({
+    options: () => defaultOptions({
       starters: startersNow,
-      folderBase: '/srv/repos',
-      github: { installed: true, signedIn: true, account: 'octo-user' },
     }),
     handlers: {
       'POST /api/projects/start': () => jsonRes(202, { id: 'job-c5', state: 'running' }),
@@ -786,7 +785,12 @@ test('F1: reload on Project step during 502 options read keeps folderBase on ren
     'POST /api/projects/start': () => jsonRes(202, { id: 'job-f1', state: 'running' }),
     'GET /api/projects/job': () => jsonRes(200, { id: 'job-f1', state: 'done', name: 'bar', targetDir: '/srv/repos/bar', steps: [] }),
   };
-  const { w } = await bootCreate();
+  // A failed options refresh must not drop the draft's owner from Review or the start request.
+  const { w } = await bootCreate({
+    options: () => defaultOptions({ questions: [
+      { flag: '--owner', text: 'Owner', kind: 'text', required: true, detected: null },
+    ] }),
+  });
   await openCreateRepo(w);
   setInput(w, 'pw-create-name', 'foo');
   assert.equal(act(wiz(w), 'pw-create-folder').value, '/srv/repos/foo');
@@ -795,6 +799,7 @@ test('F1: reload on Project step during 502 options read keeps folderBase on ren
   act(wiz(w), 'pw-next').click();
   await settle();
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Project');
+  setInput(w, 'pw-q-owner', 'team');
   const savedDraft = w.sessionStorage.getItem('conveyor-project-wizard-draft');
   assert.ok(savedDraft, 'expected saved wizard draft before reload');
 
@@ -810,6 +815,8 @@ test('F1: reload on Project step during 502 options read keeps folderBase on ren
   await settle();
   assert.equal(wiz(w2).querySelector('.onboard-body h3').textContent, 'Review');
   assert.match(wiz(w2).textContent, /\/srv\/repos\/bar/);
+  assert.match(wiz(w2).textContent, /options down/);
+  assert.match(wiz(w2).textContent, /--owner team/);
   act(wiz(w2), 'pw-start').click();
   await settle();
   await settle();
@@ -817,6 +824,7 @@ test('F1: reload on Project step during 502 options read keeps folderBase on ren
   assert.ok(start, 'expected POST /api/projects/start');
   assert.equal(start.body.name, 'bar');
   assert.equal(start.body.folder, '/srv/repos/bar');
+  assert.deepEqual(start.body.answers.setupArgs, ['--owner', 'team']);
 
   // Also cover a stale draft without folderBase when options returns 502: renaming must not silently pass empty folder.
   const stale = JSON.parse(savedDraft);

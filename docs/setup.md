@@ -717,8 +717,10 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    want to check access. Tokens are not saved during the test or kept in browser session storage. **Keep on this
    machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
    **Local Markdown**. This step changes nothing.
-4. **Project**: confirm the project name. For an existing project, answer any setup questions that need input (detected
-   answers are filled in). Questions with safe defaults appear under **Advanced**. This step changes nothing.
+4. **Project**: confirm the project name and answer the setup questions. For a new project, enter the owner's name.
+   Open **Advanced** to change the defaults. If you enter a test command, you can choose whether Conveyor uses it
+   for individual files when the command accepts file names. You can also use the test file patterns that setup finds.
+   If you select **yes** for the Card Spine, enter the test file paths separated by commas.
 5. **Review**: check the summary and click **Set up project**. When an inspected project's `.conveyor/project.json`
    names runnable commands, **Review** lists them as plain text and asks you to check "I have read these commands. Run
    them." before Conveyor runs them. The checkbox starts off, and leaving it off completes setup without running the

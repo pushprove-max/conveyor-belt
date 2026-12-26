@@ -117,6 +117,11 @@ setup_q_eval_test_patterns() {
   local x tc n tn old merged kept add drop dm
   _sq_show=0
   [ "$tpa" != no ] || return 0
+  if [[ $_sq_pending_test ]]; then
+    _sq_text="Use the test file patterns that setup finds for your test command?"
+    _sq_show=1
+    return 0
+  fi
   if [ -e "$PACK" ] && jq -e '.tests.patterns' "$PACK" >/dev/null 2>&1; then
     tc=$(testcheck 2>/dev/null) && return 0
     packget tests.patterns old test.command x 2>/dev/null || { x=''; old='[]'; }
@@ -174,6 +179,12 @@ setup_q_eval_file_command() {
   local x
   _sq_show=0
   [ "$tla" != no ] && ! jq -e '.test.fileCommand | strings | select(. != "")' "$PACK" >/dev/null 2>&1 || return 0
+  # Inspection precedes the user's test command. Setup uses this answer only if listguess recognizes it.
+  if [[ $_sq_pending_test ]]; then
+    _sq_text="Use the test command for individual files if it accepts file names?"
+    _sq_show=1
+    return 0
+  fi
   x=$test; [ ! -e "$PACK" ] || packget test.command x 2>/dev/null || x=''
   [ -z "$x" ] || tl=$(listguess "$x") || tl=''
   [ "${tl%% *}" = args ] || tl=''
@@ -196,12 +207,17 @@ setup_q_eval_spine() { # <spine|spine_files>
     w=''; [ -e "$PACK" ] || w=$test
     spp=$(spinepropose "$x" "$w") || return 1
   fi
+  # The test command can identify files that the default patterns missed.
+  if [[ ! $spp && $_sq_pending_test ]]; then
+    _sq_show=1
+    return 0
+  fi
   [ -n "$spp" ] || return 0
   if [ "$1" = spine ]; then
     _sq_show=1
     return 0
   fi
-  [ "$sp" = yes ] || return 0
+  [[ $sp == yes || $_sq_inspect ]] || return 0
   case ${spp%%$'\n'*} in
     runs) w="the $(($(wc -l <<<"$spp") - 1)) fastest test files with a failure on record: $(sed 1d <<<"$spp" | paste -sd, - | sed 's/,/, /g')"
           _sq_detected=$(sed 1d <<<"$spp" | jq -Rsc 'split("\n") | map(select(. != ""))') ;;
@@ -408,6 +424,11 @@ setup_q_in_phase() { # <phase> <when>
 # Drives SETUP_QUESTIONS in <mode> (`json`, `need`, or `interactive`) for one or more phases (`project`, `early`, `route`, `late`).
 setup_q_run() { # <mode> <phase>...
   local _sq_mode=$1 _sq_raw _sq_rows=() _sq_out=() _sq_phases=() _sq_p lf='' _sq_lf_done=''
+  local _sq_inspect='' _sq_pending_test=''
+  if [[ $_sq_mode == json && ${CONVEYOR_PROJECT_INSPECT:-} == 1 ]]; then
+    _sq_inspect=1
+    if [[ ! -e $PACK && -z $test ]]; then _sq_pending_test=1; fi
+  fi
   local _sq_flag _sq_kind _sq_choices _sq_default _sq_req _sq_safe _sq_when _sq_text _sq_need _sq_show _sq_detected
   shift
   [ $# -gt 0 ] || { echo "conveyor: setup_q_run requires at least one phase" >&2; return 1; }

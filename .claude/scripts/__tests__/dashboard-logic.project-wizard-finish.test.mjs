@@ -11,6 +11,21 @@ const load = (name) => vm.runInNewContext(readFileSync(new URL(`../../dashboard/
 load('project-wizard-state');
 load('ct-shell-rules');
 
+test('Card Spine requires actual files only for yes and drops stale files after switching to later', () => {
+  const inspect = { questions: [
+    { flag: '--spine', kind: 'choice', required: true },
+    { flag: '--spine-files', kind: 'list', required: true },
+  ] };
+  const answers = { '--spine': 'yes', '--spine-files': ', ' };
+  const errors = new Map();
+  assert.equal(state.validateProject('app', answers, inspect, errors), false);
+  assert.ok(errors.has('q:--spine-files'));
+  answers['--spine'] = 'later';
+  assert.equal(state.validateProject('app', answers, inspect, errors), true);
+  answers['--spine-files'] = 'a_test.go';
+  assert.deepEqual([...state.buildSetupArgs(answers, inspect)], ['--spine', 'later']);
+});
+
 test('folder spaces cannot leave a login name that setup will reject', () => {
   const st = { draft: { type: 'linear' }, logins: [], authMethod: 'token' };
   const { proposal } = state.loginOptions(st, 'My Project');
