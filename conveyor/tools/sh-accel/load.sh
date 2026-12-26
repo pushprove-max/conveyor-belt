@@ -24,6 +24,15 @@ shaccel_load() {
   local self dir src sum so='' tmp out lk='' only=${CONVEYOR_SH_ACCEL_CACHED_ONLY:-}
   [ "${1:-}" != --cached-only ] || only=1
   case ${OSTYPE:-} in linux*) ;; *) return 0 ;; esac
+  # BASH_ENV can have enabled the previous loop's build before exec reached runaccel.
+  # Recheck the source hash without changing the owner's compile policy.
+  if [ "${1:-}" = --startup ] && [ -n "${CONVEYOR_SH_ACCEL_SO:-}" ]; then
+    local name
+    for name in jq subreaper stdb_rpc zygote_serve zygote_call; do
+      if [ "$(type -t "$name")" = builtin ]; then enable -d "$name" || return 1; fi
+    done
+    unset CONVEYOR_SH_ACCEL_SO
+  fi
   self=${BASH_SOURCE[0]}
   [ "${self#/}" != "$self" ] || self=$PWD/$self
   # A child of a shell that has loaded them: the same file, no compile, no hash; unless the child is another bash (or

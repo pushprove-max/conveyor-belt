@@ -140,8 +140,11 @@ revive() { # <the loop's own cards, one a line>
 # closing line ended (cardgone()). LOOPCARD marks it as the loop's: a step whose seat's CLI stays gone waits for the
 # loop to start it again (seatwait(), cliwake()). CONVEYOR_CARDRUN marks what it starts, for retry and shut (leftin()). Its end wakes the loop (wakeloop(), lib/control.sh): a loop that adopted the card (run()) has no job of it to wait on, and with no wake its slot stayed taken until the turn's timer ended. CARDNEW, when set: the commit whose copy it loads before card() (cardon(), copyon(), cardload(): lib/install.sh).
 cardrun() { # <card> <issue> <picks the loop has left: below 0 for no limit, which marks the card LOOPFIX (redhere(): only that loop is sure to start the main-red fix card)>
-  # A card can load another commit and outlive the loop's server.
-  unset recorddir CONVEYOR_STDB_SOCK
+  # Only the loop signals a failed turn. A matching card can use stdbrpc's fallback if it outlives the server.
+  unset recorddir
+  # Card functions pass the socket to stdb_rpc by argument. Keep it out of project commands.
+  if [ -n "${CARDNEW:-}" ]; then unset CONVEYOR_STDB_SOCK
+  else export -n CONVEYOR_STDB_SOCK; fi
   # shellcheck disable=SC2034 # LOOPCARD is read by seatwait() in lib/control.sh, LOOPFIX by redhere() in lib/mainred.sh
   ( LOOPCARD=1; [ "${3:--1}" -ge 0 ] || LOOPFIX=1; export CONVEYOR_CARDRUN=$1; [ -z "${CARDNEW:-}" ] || cardload "$CARDNEW" "$1" || { echo "conveyor: card $1: its copy of commit $CARDNEW did not load; the card ends before its first step" >&2; exit 1; }; startpicked "$1" "$2" "${issuequeue:+$issues}" ); echo $? > "$CARDS/$1.exit"; wakeloop
 }
@@ -874,7 +877,7 @@ runlock() {
   self=$(p_started $$); sayself "$RAN" "$([ -n "$OWN" ] || echo "$HERE")"; exec {sl}>&-
 }
 runaccel() {
-  [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --cached-only
+  [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --startup
 }
 run() { # [max-cards] [serve]
   # Otherwise cardrun and recordfallback can unset our local and expose the socket inherited across exec.
