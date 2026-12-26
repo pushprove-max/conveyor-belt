@@ -19,7 +19,10 @@ pickrequest() { # <open issues> <mode> <control> [issue view]
         [ -z "$sha" ] || ! atorigin "$sha" || pushed+="$sha"$'\n'
       done < <(jq -r '.[] | select(.push != null) | .sha' <<<"$reds")
     fi
-    [ ! -e "$CARDS/release/run.json" ] || run=$(jq -ce objects "$CARDS/release/run.json") || return 1
+    # pickpause only needs the run to lift a pause for release fixes.
+    if [ -n "${RELONLY:-}" ] && jq -e '.mode == "pause"' <<<"$c" >/dev/null; then
+      [ ! -e "$CARDS/release/run.json" ] || run=$(jq -ce objects "$CARDS/release/run.json") || return 1
+    fi
   fi
   jq -c --arg mode "$2" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
     --argjson cover "$cover" --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg fu "$FOLLOWUP" \

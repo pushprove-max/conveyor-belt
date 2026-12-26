@@ -121,7 +121,8 @@ t_dispatchcapend() {
 t_dispatcholdland() {
   setup '[]'
   fx_in 'cap=1 building=0 releases=("end ${EPOCHREALTIME/[.,]/} ")
-    echo land > "$CARDS/c7.nocap"; touch -d "2026-01-01T00:00:00Z" "$CARDS/c7.nocap"
+    mkdir -p "$CARDS" && echo land > "$CARDS/c7.nocap" &&
+      touch -d "2026-01-01T00:00:00Z" "$CARDS/c7.nocap" || exit 1
     slotrecount "" c7
     [ "${#releases[@]}" = 1 ] && [[ ${releases[0]} == "end "* ]] || { printf "<%s>\\n" "${releases[@]}"; exit 1; }'
   [ "$RC" = 0 ] || fail "expected the newest release ($RC): $(cat "$T/$CASE/run.out" 2>&1)"
