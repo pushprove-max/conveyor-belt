@@ -3,7 +3,7 @@
 // its entry buttons in the project picker (parts/ct-shell.js) and Rules (panels/machine.js), and
 // shared tracker form reuse (parts/rules-tracker.js).
 import assert from 'node:assert/strict';
-import { cases, full, deliver, next, settle, advance, act, panel } from './dashboard-view.helpers.mjs';
+import { cases, css, full, deliver, next, settle, advance, act, panel } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -139,6 +139,30 @@ test('D2: non-admin sees no Add project button and wizard address says an admin 
   assert.match(wiz(w).textContent, /admin is needed/i);
   assert.equal(wiz(w).querySelector('[data-act="pw-next"]'), null, 'non-admin must not see wizard controls');
   assert.equal(calls.filter((c) => c.url.startsWith('/api/projects/')).length, 0, 'non-admin must make no project API calls');
+});
+
+test('the wizard folder box does not use the 14ch row width as its height', async () => {
+  const { w } = await bootWizard();
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  const style = w.document.createElement('style');
+  style.textContent = css;
+  w.document.head.append(style);
+  const folder = wiz(w).querySelector('.tracker-field > input.field.tracker-input[data-act="pw-target"]');
+  const box = w.getComputedStyle(folder);
+  assert.equal(box.flexBasis, 'auto');
+  assert.equal(box.flexGrow, '0');
+
+  const row = w.document.createElement('div');
+  row.className = 'answer';
+  const input = w.document.createElement('input');
+  input.className = 'field';
+  row.append(input);
+  w.document.body.append(row);
+  // jsdom resolves ch to pixels using the input's font.
+  const basis = w.getComputedStyle(input).flexBasis;
+  input.style.flexBasis = '14ch';
+  assert.equal(basis, w.getComputedStyle(input).flexBasis);
 });
 
 // Bug caught: provider picker leaking another tracker's fields or missing Local's no-account message.

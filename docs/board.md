@@ -2162,8 +2162,9 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    new issues and clears any releases from an earlier setup. If the project is already on the Board, the wizard
    stops at **Check**.
 2. **Repository**:
-   - For **Add an existing project**, choose **Folder on build machine** or **Address to clone** (with a target folder
-     on the build machine). **Next** inspects the repository in a private temporary copy, reads setup questions, the
+   - For **Add an existing project**, choose **Folder on build machine** and enter the path in the single-line box.
+     Or choose **Address to clone** and enter a target folder on the build machine.
+     **Next** inspects the repository in a private temporary copy, reads setup questions, the
      detected tracker, the commit SHA, and each runnable command in `.conveyor/project.json` at that commit without
      running any command, checks for uncommitted changes, and removes the temporary copy. Changes nothing.
    - For **Create a new project**, enter the project name and folder on the build machine.

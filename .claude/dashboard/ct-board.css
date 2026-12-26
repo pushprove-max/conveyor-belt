@@ -473,6 +473,7 @@
 @media (max-width: 680px) { .tracker-form-grid { grid-template-columns: 1fr; } }
 .tracker-auth-block { margin-top: var(--sp-3); }
 .tracker-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tracker-field > .field { flex: none; }
 .tracker-field-full { grid-column: 1 / -1; }
 .tracker-label { font-size: var(--fs-sm); font-weight: 600; }
 .tracker-input { width: 100%; }
