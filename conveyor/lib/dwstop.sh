@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# session() exports the active numbers to the Stop hook, even when lint is off.
+dwstopactive() { # <step> <seat>
+  # Narrow builder fixes reuse the saved reply (checkedgate). DWFIX asks for a new one.
+  if [[ -z ${issue:-} || ( $1 == fix && $2 == builder && -z ${REPLYFIX:-} ) ]]; then
+    echo '[]'
+  else
+    reviewactive "$issue"
+  fi
+}
+
+# The same section and line syntax as DONEWHEN. The gate still checks evidence and unmet items.
+dwstopmissing() { # Stop payload on stdin
+  . "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1
+  jq -r --argjson active "$CONVEYOR_DW_ACTIVE" "$DWSECT$DWLINE"'
+    .last_assistant_message | select(. != null)
+    | select(test("^(ALREADY-DONE|NEEDS-OWNER): \\S") | not)
+    | ($active - [sect(.; true) // [] | .[] | dwline | .n])
+    | map("D\(.)") | join(", ")'
+}

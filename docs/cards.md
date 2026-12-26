@@ -548,6 +548,9 @@ call in other cases: a second `node` call in the same command, or a quoted `"nod
 No Claude session of a card uses Claude Code's auto memory. A card does not read notes that an earlier card kept, and
 it keeps no notes for a later card.
 
+When the Stop hook receives the final reply, it asks once for any missing lines in `## Done when`. It lists only
+items that still need a reply. Both `met` and `not met` count for this check.
+
 When the issue has a `## Done when` section, Conveyor checks the build or fix session's reply before the review. The
 reply needs a `D<n> met:` or `D<n> not met:` line for each item. It must also name each TODO or [VERIFY] marker that
 the change adds, on a line with its file. A `D<n> not met:` line fails the check. Conveyor resumes the session that
@@ -968,8 +971,8 @@ The gate runs the pack's lint commands on the staged change. The brief of the bu
 `# Lint` section. It lists any file size limits and tells the session to run `conveyor.sh lint` before it finishes.
 When a Claude or Codex card session or an `agy` build, fix or rebase session tries to end, a `Stop` hook runs
 that same lint command. If the check fails, the session gets the findings and can fix them once. The hook runs
-only the engine's own `conveyor.sh lint`. When the command passes, cannot run, or the brief has no `# Lint` section,
-the session ends. The gate then runs as usual.
+only the engine's own `conveyor.sh lint`. The hook can ask for missing Done-when lines in the same turn, even
+when the brief has no `# Lint` section. The gate then runs as usual.
 
 - A pass lets the card go on. So does a command whose tool is missing: the card's lint line says
   `skipped: missing <tool>` for it.

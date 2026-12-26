@@ -17,6 +17,19 @@ a=$(jq 'if type == "object" and (.continuationActive | . == null or type == "boo
   || { echo '{}'; printf 'conveyor: the agy Stop hook input is not one object with continuationActive true, false or missing, so no lint ran: %s\n' "${in:0:200}" >&2; exit 0; }
 e=$(mktemp) || { echo '{}'; exit 0; }
 trap 'rm -f "$e"' EXIT
-jq -cn --argjson a "$a" '{stop_hook_active: $a}' | CLAUDE_PROJECT_DIR=$1 bash "$here/../lintstop.sh" 2> "$e"; rc=$?
+# Only the final step can be this turn's reply. Earlier turns can already have Done-when lines.
+payload=$(jq -cn --argjson a "$a" '{stop_hook_active: $a}')
+if [[ $a == false && ${CONVEYOR_DW_ACTIVE:-[]} != '[]' && ! -f "$1/.conveyor/decision.json" ]]; then
+  path=$(jq -r '.transcriptPath | strings' <<<"$in")
+  if [[ -f $path ]] && reply=$(tail -n 1 < "$path" | jq -ce '
+    select(.type == "PLANNER_RESPONSE" and (.tool_calls | length) == 0 and (.truncated_fields | length) == 0)
+    | {stop_hook_active:false, last_assistant_message:(.content | strings)}'); then
+    payload=$reply
+  else
+    printf 'conveyor: could not check Done-when lines. No complete final reply at transcriptPath %s\n' "${path:-<missing>}" >&2
+  fi
+fi
+printf '%s\n' "$payload" |
+  CLAUDE_PROJECT_DIR=$1 bash "$here/../lintstop.sh" 2> "$e"; rc=$?
 if [ "$rc" = 2 ]; then jq -cn --rawfile r "$e" '{decision: "continue", reason: $r}'
 else cat "$e" >&2; echo '{}'; fi

@@ -410,7 +410,9 @@ t_reviewassumed() {
     sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh"; sed -n '/^assumedkeep() {/,/^}/p' "$SRC/lib/donewhen.sh"
     sed -n '/^session() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^ASKFILE=/p' "$SRC/lib/paths.sh"; } # ASKFILE: the decision file session() removes
   seen() { ( eval "$(defs)"; trailerview() { :; }; newtexts() { :; }; usdstop() { :; }; treeof() { :; }; apitries() { :; }; replyout() { :; }; claudedyn() { :; }; hiddenseen() { :; }
-    session "$w" prompt fix >/dev/null && reviewseen "$w" proof ); } # one session (its reply already in $w.out), then the review
+    dwstopactive() { echo '[]'; }; assumedshown() { :; }
+    # A Done-when fix keeps assumptions even when the enclosing review fix exports ASSUMEDALL.
+    ASSUMEDALL='' session "$w" prompt fix >/dev/null && reviewseen "$w" proof ); } # one session (its reply already in $w.out), then the review
   reply() { jq -cn --arg r "$1" '{type: "result", is_error: false, result: $r}'; }
   out=$(seen) && [ -z "$out" ] || fail "with no reply ($w.out missing), the review was shown: $out"
   reply $'Done.\nNo reading was assumed.' > "$w.out"

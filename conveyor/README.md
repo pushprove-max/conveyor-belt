@@ -2863,19 +2863,21 @@ Claude Code caps the value at the model's window. A Claude review, a judge and t
 their environment. A Codex session compacts at 240000 tokens (see the Codex builder).
 
 `card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh`. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
-the worktree. It runs nothing else: when `lint.cmd` holds any line other than the one the engine writes, the hook
-names that line and runs no lint. When the lint fails the check (exit 1), the hook exits 2 with the command's
-output, and the session goes on to fix the findings. The hook exits 0, and the session ends, when its input has
-`stop_hook_active: true` (it kept the session going once already), when there is no `lint.cmd`, when the command
-passes, and when the command ends in an execution error or does not end in time. The review gate's lint check then
-runs as its own rules say.
+the worktree. When `lint.cmd` holds any line other than the one the engine writes, the hook names that line and
+runs no lint. The hook also checks the final reply for a `D<n> met:` or `D<n> not met:` line for each active
+Done-when item. It checks the reply even when there is no `lint.cmd`, lint passes, or the command fails to run
+or times out. If lines are missing or lint finds a problem (exit 1), the hook exits 2 and gives the session
+both sets of findings in one turn. With `stop_hook_active: true`, the hook exits 0 without repeating the checks.
+The review gate runs its own checks.
 
 Codex runs the same script through `-c hooks.Stop` on both new and resumed card sessions. It gives the session
-one chance to fix the findings before it ends. With **Lint check** off, the brief has no `lint.cmd` and the hook
-runs no lint. OpenCode runs only the PreToolUse hooks.
+one chance to fix lint findings and add missing Done-when lines. With **Lint check** off, the brief has no
+`lint.cmd` and the hook still checks the reply. OpenCode runs only the PreToolUse hooks.
 
 An `agy` build, fix or rebase session runs the same hook through `agy/stop.sh`, the `Stop` hook in the worktree's
-`.agents/hooks.json`. It gives `continuationActive` to `lintstop.sh` as `stop_hook_active`. When `lintstop.sh` exits
+`.agents/hooks.json`. The hook reads the final reply from `transcriptPath`. If the transcript has no complete
+reply, the hook reports that it could not check the lines. It gives `continuationActive` to `lintstop.sh`
+as `stop_hook_active`. When `lintstop.sh` exits
 2, it prints `{"decision": "continue", "reason": <the findings>}` and the session goes on. Otherwise it prints `{}`
 and the session ends. An `agy` review, judge call, test action or ask has no `Stop` hook.
 
