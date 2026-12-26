@@ -95,9 +95,9 @@
         return;
       }
       W.optionsLoaded = true;
+      W.starters = Array.isArray(data.starters) && data.starters.includes('empty') ? ['empty'] : [];
       W.createOptions = { questions: data.questions };
-      W.starters = Array.isArray(data.starters) ? data.starters.filter((s) => typeof s === 'string' && s.trim()) : [];
-      if (!W.starterChoice && W.starters.length) W.starterChoice = W.starters[0];
+      if (W.starterChoice !== 'template') W.starterChoice = W.starters[0] || '';
       if (typeof data.folderBase === 'string' && data.folderBase.trim()) {
         W.folderBase = data.folderBase.trim();
         if (!W.createFolderTouched && !W.createFolder && W.createName.trim()) {
@@ -239,28 +239,36 @@
   function renderStarterSection(d) {
     const { W, ps, hEl, textField, errLine } = d;
     const sec = hEl('div', 'pw-section');
-    sec.append(hEl('div', 'tracker-label', 'Starter'));
+    const label = 'What should the new project start with?';
+    sec.append(hEl('div', 'tracker-label', label));
     const grid = hEl('div', 'pw-choice-grid');
     grid.setAttribute('role', 'radiogroup');
-    grid.setAttribute('aria-label', 'Project starter');
+    grid.setAttribute('aria-label', label);
     const pickStarter = (id) => {
+      if (W.inspecting) return;
+      if (id !== W.starterChoice) W.maxStep = 1;
       W.starterChoice = id;
       W.fieldErrors.delete('starter');
       if (id !== 'template') W.fieldErrors.delete('templateUrl');
       ps.saveDraft(W, d.ensureTracker());
       d.render();
     };
-    W.starters.forEach((id) => grid.append(choiceCard(hEl, ps.starterLabel(id), '', `pw-starter-${id}`, W.starterChoice === id, () => pickStarter(id))));
-    grid.append(choiceCard(hEl, 'My template', '', 'pw-starter-template', W.starterChoice === 'template', () => pickStarter('template')));
+    if (W.starters.includes('empty')) grid.append(choiceCard(hEl, 'Empty project',
+      'A folder with a short README. Conveyor adds the tests with the first code it builds.',
+      'pw-starter-empty', W.starterChoice === 'empty', () => pickStarter('empty')));
+    grid.append(choiceCard(hEl, 'Copy another repository', 'Copies the files of a repository you choose, without its history.',
+      'pw-starter-template', W.starterChoice === 'template', () => pickStarter('template')));
     sec.append(grid);
-    if (W.optionsLoading && !W.starters.length) sec.append(hEl('p', 'tracker-hint', 'Loading starters…'));
+    if (W.optionsLoading && !W.starters.length) sec.append(hEl('p', 'tracker-hint', 'Loading project options…'));
     if (W.optionsError && !W.starters.length) sec.append(hEl('div', 'tracker-banner tracker-banner-bad', W.optionsError));
     if (W.starterChoice === 'template') {
-      sec.append(textField('Template repository address', W.templateUrl, 'https://example.com/owner/template.git', 'pw-template-url', 'templateUrl', (v) => {
+      sec.append(textField('Address of the repository to copy', W.templateUrl, 'https://example.com/owner/repo.git', 'pw-template-url', 'templateUrl', (v) => {
         W.templateUrl = v;
+        if (v.trim() !== W.inspectedTarget) W.maxStep = 1;
+        d.syncStepNav();
         W.fieldErrors.delete('templateUrl');
         ps.saveDraft(W, d.ensureTracker());
-      }));
+      }, 'text', W.inspecting));
     }
     const starterErr = errLine('starter');
     if (starterErr) sec.append(starterErr);
@@ -317,7 +325,7 @@
   }
 
   function appendReviewRows(d, row) {
-    const { W, ps } = d;
+    const { W } = d;
     const name = W.createName.trim();
     const vis = W.repoPublic ? 'Public' : 'Private';
     const ghRepo = W.github && W.github.account ? `${W.github.account}/${name}` : name;
@@ -331,7 +339,7 @@
       row('Repository', 'This machine only (local bare repository)');
     }
     row('Folder', W.createFolder.trim());
-    row('Starter', W.starterChoice === 'template' ? W.templateUrl.trim() : ps.starterLabel(W.starterChoice));
+    row('Starts with', W.starterChoice === 'template' ? W.templateUrl.trim() : 'Empty project');
     row('First push', W.homeChoice === 'github' ? `main to GitHub (${vis.toLowerCase()})`
       : W.homeChoice === 'url' ? `main to ${W.homeUrl.trim()}`
         : 'main to local bare repository on this machine');
@@ -344,7 +352,7 @@
       syncCreateTracker: () => syncCreateTracker(d),
       bodyCreateRepo: (rootElOf) => [
         d.hEl('h3', 'board-head', 'Repository'),
-        d.fillText(d.hEl('p', 'board-from'), `Choose the folder on \`${d.hostName()}\`, the starter, and where the repository lives.`),
+        d.fillText(d.hEl('p', 'board-from'), `Choose the folder on \`${d.hostName()}\`, what to start with, and where the repository lives.`),
         renderNameFolder(d, rootElOf),
         renderStarterSection(d),
         renderHomeSection(d),

@@ -2156,8 +2156,8 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
 **Review** and click **Set up project**.
 
 1. **Start**: pick **Add an existing project** (connects an existing Git repository, and existing open issues start
-   held so Conveyor builds nothing until you release them) or **Create a new project** (starts from a built-in starter
-   or a template repository). This step changes nothing. When you finish the wizard, Conveyor holds all open and
+   held so Conveyor builds nothing until you release them) or **Create a new project** (start empty or copy another
+   repository). This step changes nothing. When you finish the wizard, Conveyor holds all open and
    new issues and clears any releases from an earlier setup. If the project is already on the Board, the wizard
    stops at **Check**.
 2. **Repository**:
@@ -2165,8 +2165,10 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      on the build machine). **Next** inspects the repository in a private temporary copy, reads setup questions, the
      detected tracker, the commit SHA, and each runnable command in `.conveyor/project.json` at that commit without
      running any command, checks for uncommitted changes, and removes the temporary copy. Changes nothing.
-   - For **Create a new project**, enter the project name and folder on the build machine, pick a starter
-     (**Empty starter** or **My template** with a template address), and pick the repository home:
+   - For **Create a new project**, enter the project name and folder on the build machine.
+     **Empty project** is selected by default. It starts with a short README. Conveyor adds tests with the first
+     code it builds. To copy files without their history, choose **Copy another repository** and enter its address.
+     **Next** inspects that repository for setup questions. Choose where the new repository will live:
      **Create on GitHub** (checks `gh` sign-in, lets you pick Private or Public, and shows `conveyor login gh` when
      signed out plus **Open Terminal** when standalone terminals are on), **Use an empty repository**, or
      **Keep on this machine only**. Changes nothing.
@@ -2179,20 +2181,21 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    If the Board cannot load saved logins, choose **Try again** to reload the list.
    **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
    **Local Markdown**. Changes nothing.
-4. **Project**: confirm the project name and answer the setup questions. For a new project, enter the owner's name.
+4. **Project**: confirm the project name and answer the required setup questions. The Board fills in answers it
+   detects. For a new project, enter the owner's name.
    Open **Advanced** to change the defaults, including whether to make fast and research lanes.
    You can use the test file patterns that setup finds. If you select **yes** for the Card Spine, enter the test file
    paths separated by commas.
 5. **Review**: check the summary of what the job will do. A banner states that nothing has changed yet (and for
-   existing projects, that open issues start held). When an inspected project's `.conveyor/project.json` names runnable
+   existing projects, that open issues start held). When an existing project's `.conveyor/project.json` names runnable
    commands, **Review** lists each command as plain text under "This project's files name commands that Conveyor runs on
    the build machine." with a checkbox "I have read these commands. Run them." off by default. When there are no commands,
    the list and checkbox stay hidden. The job always sends the inspected commit in `reviewed: {commit, commands}`
    (with `commands: false` when there are no commands or the checkbox is off), so Conveyor verifies that `HEAD` and
    `.conveyor/project.json` still match the inspection even for a project with no commands, and runs without the
-   project's own commands (`doctor --no-project-commands`) when not approved. **Empty starter** needs no approval.
-   For a template repository in **Create a new project**, the wizard does not inspect the template, so the template's
-   commands do not run unless approved through `reviewed` in the CLI `--answers` file. If you reloaded the page with
+   project's own commands (`doctor --no-project-commands`) when not approved. **Empty project** needs no approval.
+   **Copy another repository** uses the inspection for setup questions only. Commands from the source repository
+   do not run unless approved through `reviewed` in the CLI `--answers` file. If you reloaded the page with
    token authentication, enter the token again here. Click **Set up project** to start the background job.
 6. **Set up**: tracks the background job in the address (`?job=<id>`) so a reload resumes progress. Each step shows
    its state (`waiting`, `running`, `done`, or `failed`), last line, and failure reason.
@@ -2201,7 +2204,7 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
      `host.json`), `commit` (commits the pack), and `doctor` (checks faults, readiness, and held open issues).
    - **Create a new project** runs `check`, `mkdir` (creates the folder), `copy` (writes `README.md` or copies validated
-     template files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
+     files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
      `credential` (only for an empty repository address with a new login), `setup`, `commit`, and `doctor`.

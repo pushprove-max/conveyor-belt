@@ -21,7 +21,7 @@
   const STEP_LABELS = {
     check: 'Check repository and tools',
     mkdir: 'Create project folder',
-    copy: 'Copy starter files',
+    copy: 'Prepare project files',
     'first-commit': 'Create first commit',
     repository: 'Create repository',
     push: 'Push first commit',
@@ -166,7 +166,6 @@
     retrying: false, retryToken: '', fieldErrors: new Map(), draftLoaded: false,
   };
 
-  const currentInspect = () => (W.flow === 'create' ? W.createOptions : W.inspectResult);
   const currentName = () => (W.flow === 'create' ? W.createName : W.projectName);
   const currentRemoteUrl = () => (W.flow === 'create'
     ? (W.homeChoice === 'url' && W.homeUrl.trim() ? W.homeUrl.trim() : null)
@@ -257,15 +256,12 @@
     pollJob(pollGen);
   }
 
-  function applyInspectResult(data, target) {
+  function applyExistingRepository(data, targetChanged) {
     const tf = trackerForm();
-    const targetChanged = W.inspectedTarget !== target;
     const prevCommit = W.inspectResult && W.inspectResult.commit;
     const prevCmds = JSON.stringify(ps.inspectCommands(W.inspectResult));
     const nextCmds = JSON.stringify(ps.inspectCommands(data));
     if (targetChanged || data.commit !== prevCommit || nextCmds !== prevCmds) W.commandsApproved = false;
-    W.inspectResult = data;
-    W.inspectedTarget = target;
     if (targetChanged || !W.projectName) W.projectName = typeof data.name === 'string' ? data.name : '';
     const st = ensureTracker();
     const det = ps.normalizeDetected(data.tracker);
@@ -281,15 +277,33 @@
         W.needsToken = st.authMethod === 'token';
       }
     }
-    if (targetChanged) W.qAnswers = {};
-    fillAnswers(data);
   }
 
-  function fillAnswers(data) {
+  function finishRepository(data, target) {
+    const targetChanged = W.inspectedTarget !== target;
+    if (W.flow === 'create') {
+      if (!Array.isArray(data.questions)) {
+        W.fieldErrors.set(target === 'empty' ? 'starter' : 'templateUrl', 'The Board received no setup questions for this project.');
+        render();
+        return;
+      }
+      pc.syncCreateTracker();
+      W.inspectResult = { questions: data.questions };
+    } else {
+      applyExistingRepository(data, targetChanged);
+      W.inspectResult = data;
+    }
+    W.inspectedTarget = target;
+    if (targetChanged) W.qAnswers = {};
     ps.questionsOf(data).forEach((q) => {
       if (!q || typeof q.flag !== 'string' || Object.prototype.hasOwnProperty.call(W.qAnswers, q.flag)) return;
       W.qAnswers[q.flag] = Array.isArray(q.detected) ? q.detected.join(', ') : (typeof q.detected === 'string' ? q.detected : '');
     });
+    W.step = 2;
+    W.maxStep = Math.max(W.maxStep, 2);
+    ps.saveDraft(W, ensureTracker());
+    render();
+    focusFirst();
   }
 
   const isJobDone = () => Boolean(W.job && W.job.state === 'done');
@@ -306,8 +320,10 @@
 
   function runInspect() {
     W.fieldErrors.clear();
-    if (!checkTargetFields()) { render(); return; }
-    const target = W.target.trim();
+    const field = W.flow === 'create' ? 'templateUrl' : 'target';
+    if (field === 'templateUrl') W.maxStep = 1;
+    if (field === 'target' && !checkTargetFields()) { render(); return; }
+    const target = W[field].trim();
     if (W.inspecting) return;
     const reqGen = ++inspectGen;
     W.inspecting = true;
@@ -317,17 +333,14 @@
     }).then((r) => {
       if (reqGen !== inspectGen) return;
       W.inspecting = false;
-      if (W.target.trim() !== target) { render(); return; }
-      if (!r.ok) { W.fieldErrors.set('target', r.data.error || `Could not inspect repository (HTTP ${r.status}).`); render(); return; }
-      applyInspectResult(r.data, target);
-      W.step = 2; W.maxStep = Math.max(W.maxStep, 2);
-      ps.saveDraft(W, ensureTracker());
-      render();
-      focusFirst();
+      if (W[field].trim() !== target) { render(); return; }
+      if (!r.ok) { W.fieldErrors.set(field, r.data.error || `Could not inspect repository (HTTP ${r.status}).`); render(); return; }
+      if (field === 'templateUrl' && !ps.validateCreateRepo(W, W.fieldErrors)) { render(); return; }
+      finishRepository(r.data, target);
     }).catch(() => {
       if (reqGen !== inspectGen) return;
       W.inspecting = false;
-      W.fieldErrors.set('target', 'Could not reach the Board server to inspect this repository.');
+      W.fieldErrors.set(field, 'Could not reach the Board server to inspect this repository.');
       render();
     });
   }
@@ -474,14 +487,14 @@
     } else if (W.step === 1) {
       if (W.flow === 'create') {
         if (!ps.validateCreateRepo(W, W.fieldErrors)) { render(); return; }
-        pc.syncCreateTracker();
-        W.step = 2; W.maxStep = Math.max(W.maxStep, 2); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
+        if (W.starterChoice === 'template') runInspect();
+        else finishRepository(W.createOptions, 'empty');
       } else runInspect();
     } else if (W.step === 2) {
-      if (!ps.validateTracker(ensureTracker(), currentInspect(), W.fieldErrors, W, trackerForm())) { render(); return; }
+      if (!ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W, trackerForm())) { render(); return; }
       W.step = 3; W.maxStep = Math.max(W.maxStep, 3); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
     } else if (W.step === 3) {
-      if (!ps.validateProject(currentName(), W.qAnswers, currentInspect(), W.fieldErrors, W)) { render(); return; }
+      if (!ps.validateProject(currentName(), W.qAnswers, W.inspectResult, W.fieldErrors, W)) { render(); return; }
       W.step = 4; W.maxStep = Math.max(W.maxStep, 4); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
     }
   }
@@ -501,8 +514,8 @@
       for (let s = W.step; s < idx; s += 1) {
         if (s === 1 && !canLeaveRepo()) { W.step = 1; render(); return; }
         if (s === 1 && W.flow === 'create') pc.syncCreateTracker();
-        if (s === 2 && !ps.validateTracker(ensureTracker(), currentInspect(), W.fieldErrors, W, trackerForm())) { W.step = 2; render(); return; }
-        if (s === 3 && !ps.validateProject(currentName(), W.qAnswers, currentInspect(), W.fieldErrors, W)) { W.step = 3; render(); return; }
+        if (s === 2 && !ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W, trackerForm())) { W.step = 2; render(); return; }
+        if (s === 3 && !ps.validateProject(currentName(), W.qAnswers, W.inspectResult, W.fieldErrors, W)) { W.step = 3; render(); return; }
       }
     }
     W.step = idx;
@@ -580,7 +593,7 @@
     grid.setAttribute('aria-label', 'Project setup mode');
     [
       ['add', 'Add an existing project', 'Connect a git repository that already exists.'],
-      ['create', 'Create a new project', 'Start from a starter or template repository.'],
+      ['create', 'Create a new project', 'Start with an empty project or copy another repository.'],
     ].forEach(([val, label, desc]) => {
       grid.append(pc.choiceCard(label, desc, `pw-flow-${val}`, W.flow === val, () => {
         if (W.flow === val) return;
@@ -603,7 +616,7 @@
       }));
     });
     const note = W.flow === 'create'
-      ? 'Create a new project from a starter or template repository. Nothing changes until you confirm Review.'
+      ? 'Choose Empty project or Copy another repository. Nothing changes until you confirm Review.'
       : 'Add an existing git repository on the build machine to Conveyor with its issue tracker. Nothing changes until you confirm Review.';
     const out = [hEl('h3', 'board-head', 'Start'), grid, hEl('p', 'board-from', note)];
     if (W.flow === 'add') {
@@ -749,12 +762,11 @@
       }));
       const folderErr = errLine('createFolder');
       if (folderErr) mainGrid.append(folderErr);
-      fillAnswers(W.createOptions);
     } else {
       mainGrid.append(textField('Project name', W.projectName, 'my-project', 'pw-name', 'name',
         (v) => { W.projectName = v; W.fieldErrors.delete('name'); ps.saveDraft(W, ensureTracker()); }));
     }
-    const qs = ps.questionsOf(currentInspect(), W.qAnswers);
+    const qs = ps.questionsOf(W.inspectResult, W.qAnswers);
     qs.filter((q) => q && !q.safeDefault).forEach((q) => mainGrid.append(questionField(q)));
     out.push(mainGrid);
     const advQs = qs.filter((q) => q && q.safeDefault);

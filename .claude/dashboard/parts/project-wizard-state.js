@@ -28,10 +28,6 @@
   }
 
   const usesTargetDir = (W) => W.mode === 'url' || looksLikeUrl(W.target);
-  const starterLabel = (id) => {
-    const s = strOr(id).trim();
-    return s ? `${s.charAt(0).toUpperCase()}${s.slice(1)} starter` : '';
-  };
   const proposeCreateFolder = (name, folderBase) => {
     const clean = strOr(name).trim();
     const base = strOr(folderBase).trim().replace(/\/+$/, '');
@@ -118,6 +114,13 @@
     return st;
   }
 
+  function draftNeedsRepository(W) {
+    if (W.flow !== 'create') return !W.inspectResult || W.target.trim() !== W.inspectedTarget;
+    const source = W.starterChoice === 'template' ? W.templateUrl.trim() : W.starterChoice;
+    return !W.createName.trim() || !W.createFolder.trim()
+      || source !== W.inspectedTarget || !Array.isArray(W.inspectResult?.questions);
+  }
+
   function loadDraft(W, urlJob, makeTracker, tf) {
     if (W.draftLoaded) return false;
     W.draftLoaded = true;
@@ -145,7 +148,7 @@
     W.createFolder = strOr(data.createFolder);
     W.createFolderTouched = Boolean(data.createFolderTouched);
     W.folderBase = strOr(data.folderBase);
-    W.starterChoice = strOr(data.starterChoice);
+    W.starterChoice = ['node', 'python'].includes(data.starterChoice) ? 'empty' : strOr(data.starterChoice);
     W.templateUrl = strOr(data.templateUrl);
     W.homeChoice = ['url', 'local'].includes(data.homeChoice) ? data.homeChoice : 'github';
     W.homeUrl = strOr(data.homeUrl);
@@ -154,10 +157,7 @@
     W.lastAutoRepo = strOr(data.lastAutoRepo);
     W.inspectResult = objOrNull(data.inspectResult);
     W.inspectedTarget = strOr(data.inspectedTarget);
-    const incomplete = W.flow === 'create'
-      ? !W.createName.trim() || !W.createFolder.trim()
-      : !W.inspectResult || W.target.trim() !== W.inspectedTarget;
-    if (incomplete) {
+    if (draftNeedsRepository(W)) {
       W.maxStep = Math.min(W.maxStep, 1);
       W.step = Math.min(W.step, W.maxStep);
     }
@@ -171,11 +171,14 @@
   function validateCreateStarter(W, fieldErrors) {
     if (W.starterChoice === 'template') {
       const tpl = strOr(W.templateUrl).trim();
-      if (!tpl) { fieldErrors.set('templateUrl', 'Enter a template repository address.'); return false; }
-      if (!looksLikeUrl(tpl)) { fieldErrors.set('templateUrl', 'Enter an https or ssh template address.'); return false; }
+      if (!tpl) { fieldErrors.set('templateUrl', 'Enter the address of the repository to copy.'); return false; }
+      if (!looksLikeUrl(tpl)) { fieldErrors.set('templateUrl', 'Enter an HTTPS or SSH address for the repository to copy.'); return false; }
       return true;
     }
-    if (!W.starterChoice) { fieldErrors.set('starter', 'Choose a starter or template.'); return false; }
+    if (W.starterChoice !== 'empty' || !W.starters.includes('empty')) {
+      fieldErrors.set('starter', 'Choose Empty project or Copy another repository.');
+      return false;
+    }
     return true;
   }
 
@@ -375,7 +378,7 @@
     const starter = W.starterChoice === 'template' ? W.templateUrl.trim() : W.starterChoice;
     const home = W.homeChoice === 'url' ? W.homeUrl.trim() : W.homeChoice;
     const answers = {
-      setupArgs: buildSetupArgs(W.qAnswers, W.createOptions),
+      setupArgs: buildSetupArgs(W.qAnswers, W.inspectResult),
       tracker: packTracker,
       ...(authRef ? { authRef } : {}),
     };
@@ -513,7 +516,6 @@
     normalizeDetected,
     looksLikeUrl,
     usesTargetDir,
-    starterLabel,
     proposeCreateFolder,
     usesAuthPayload,
     trackerSummary,

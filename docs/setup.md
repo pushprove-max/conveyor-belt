@@ -710,25 +710,29 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
 2. **Repository**: for an existing project, pick a folder on the build machine or an `https` or `ssh` address to clone
    with a target folder. On **Next**, Conveyor inspects a private temporary copy without changing your folder, records
    the commit SHA and each runnable command in `.conveyor/project.json` without running any command, and removes the
-   copy when done. For a new project, choose a name, a folder on the build machine, a starter
-   (**Empty starter** or **My template**), and where the repository lives (**Create on GitHub**,
+   copy when done. For a new project, choose a name and a folder on the build machine. **Empty project** is
+   selected by default and starts with a short README. To copy files without their history, choose
+   **Copy another repository** and enter its address. **Next** inspects that repository for setup questions.
+   Choose where the new repository lives (**Create on GitHub**,
    **Use an empty repository**, or **Keep on this machine only**). This step changes nothing.
 3. **Issue tracker**: choose a tracker, enter connection details and authentication, and run **Test connection** if you
    want to check access. Tokens are not saved during the test or kept in browser session storage. **Keep on this
    machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
    **Local Markdown**. This step changes nothing.
-4. **Project**: confirm the project name and answer the setup questions. For a new project, enter the owner's name.
+4. **Project**: confirm the project name and answer the required setup questions. The Board fills in answers it
+   detects. For a new project, enter the owner's name.
    Open **Advanced** to change the defaults. If you enter a test command, you can choose whether Conveyor uses it
    for individual files when the command accepts file names. You can also use the test file patterns that setup finds.
    If you select **yes** for the Card Spine, enter the test file paths separated by commas.
-5. **Review**: check the summary and click **Set up project**. When an inspected project's `.conveyor/project.json`
+5. **Review**: check the summary and click **Set up project**. When an existing project's `.conveyor/project.json`
    names runnable commands, **Review** lists them as plain text and asks you to check "I have read these commands. Run
    them." before Conveyor runs them. The checkbox starts off, and leaving it off completes setup without running the
    project's own commands (`doctor --no-project-commands`); the finish page then says "The project's own commands were
    not run." Before setup and before doctor, the job verifies that `HEAD` and `.conveyor/project.json` still match the
    inspected commit and stops with "The project changed after you read it: inspect it again" if they differ.
-   **Empty starter** needs no approval. Templates run no commands without `reviewed` in the CLI `--answers`
-   file. If you reloaded the page and chose token authentication, enter the token again here. Clicking
+   **Empty project** needs no approval. With **Copy another repository**, commands from the source repository
+   run only if you approve them through `reviewed` in the CLI `--answers` file.
+   If you reloaded the page and chose token authentication, enter the token again here. Clicking
    **Set up project** starts a background job.
 6. **Set up**: follows each job step and shows the finish page when done or when `doctor` fails.
    - Adding an existing project runs `check` (verifies the record name, folder or clean checkout, Git name and email,
@@ -737,7 +741,7 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
      registers the project in `host.json`), `commit` (commits the pack), and `doctor` (checks readiness, faults, and
      held open issues).
    - Creating a new project runs `check`, `mkdir` (creates the target folder), `copy` (writes `README.md` or copies
-     validated template files without `.git`), `first-commit` (initializes `main` and commits the files), `repository`
+     validated files without `.git`), `first-commit` (initializes `main` and commits the files), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
      `credential` (only for an empty repository address with `authRef`), `setup`, `commit`, and `doctor`.

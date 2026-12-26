@@ -64,9 +64,6 @@ COMMON_SETUP_ARGS = [
     '--file-command', 'yes', '--fast-lane', 'no', '--research-lane', 'no',
     '--spine', 'no', '--survey', 'no', '--pin',
 ]
-EMPTY_SETUP_ARGS = [
-    '--owner', 'Dana', '--fast-lane', 'no', '--research-lane', 'no', '--survey', 'no', '--pin',
-]
 
 def _write_exec(path, text):
     with open(path, 'w', encoding='utf-8') as f:
@@ -387,7 +384,8 @@ class ProjectWizardE2ETests(unittest.TestCase):
         seed_env = dict(cls.env, CONVEYOR_MAIN=cls.seed_repo, CONVEYOR_HOST_NAME='seed')
         setup_res = subprocess.run(
             ['bash', ENGINE_SH, 'setup', *COMMON_SETUP_ARGS, '--tracker-file', seed_tracker],
-            cwd=cls.seed_repo, env=seed_env, capture_output=True, text=True, timeout=60, check=False,
+            # Full seed setup can take over a minute alongside other test files.
+            cwd=cls.seed_repo, env=seed_env, capture_output=True, text=True, timeout=180, check=False,
         )
         if setup_res.returncode != 0:
             raise RuntimeError(f'seed setup failed ({setup_res.returncode}): {setup_res.stderr}\n{setup_res.stdout}')
@@ -770,19 +768,30 @@ class ProjectWizardE2ETests(unittest.TestCase):
     def test_flow_5_new_project_machine_only_makes_no_github_calls(self):
         # Bug caught: machine-only project creation calling stand-in GitHub (gh or git) or omitting project from Board list.
         self._reset_host_records()
-        self._clear_gh_logs()
         target_dir = os.path.join(self.repos_dir, 'local-new-app')
-        status, start = self._post_json('/api/projects/start', {
-            'kind': 'create',
-            'name': 'local-new-app',
-            'folder': target_dir,
-            'starter': 'empty',
-            'home': 'local',
-            'answers': {
-                'setupArgs': EMPTY_SETUP_ARGS,
-                'tracker': {'type': 'local', 'storage': 'state', 'forge': 'none'},
-            },
-        })
+        # Handwritten setupArgs hid a missing handoff from the wizard to setup.
+        status, options = self._get_json('/api/projects/options')
+        self.assertEqual(status, 200, options)
+        # Options checks GitHub sign-in before the user chooses machine-only creation.
+        self._clear_gh_logs()
+        answers = {'--owner': 'example', '--fast-lane': 'no', '--research-lane': 'no',
+                   '--claude-key': 'none', '--codex-key': 'none'}
+        state = {
+            'flow': 'create', 'createName': 'local-new-app', 'createFolder': target_dir,
+            'starterChoice': options['starters'][0], 'homeChoice': 'local',
+            'inspectResult': options,
+            'qAnswers': {q['flag']: answers[q['flag']] for q in options['questions']},
+        }
+        payload = subprocess.check_output(['node', '-e', """
+            global.window = { DASH_APP: { part: (_, factory) => {
+                const state = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+                const draft = { type: 'local', storage: 'state', forge: 'none' };
+                const request = factory().buildStartPayload(state, { draft }, { toPackTracker: d => d });
+                process.stdout.write(JSON.stringify(request));
+            } } };
+            require('./.claude/dashboard/parts/project-wizard-state.js');
+        """], cwd=ROOT, input=json.dumps(state), text=True)
+        status, start = self._post_json('/api/projects/start', json.loads(payload))
         self.assertEqual(status, 202, start)
         job = self._wait_job_done(start['id'])
         self._assert_all_steps_done(job)
