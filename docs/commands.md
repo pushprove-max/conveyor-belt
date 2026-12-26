@@ -1654,10 +1654,11 @@ Reading the belt:
 - `snapshot --times` prints where the snapshot builds spend their time. Each build that ends, also one that fails,
   adds one JSON line to `snapshot.json.times` in the state folder, beside `snapshot.json`. The file keeps the last 500
   lines. A line has `at` (when the build ended), `pid`, `fresh`, `ok`, `why` (the reason of a failed build) and `s`:
-  the seconds of each stage that ran. The stages are `lockWait`, `gap`, `github`, `facts`, `records`, `python`,
+  the seconds of each stage that ran. The stages are `lockWait`, `github`, `facts`, `records`, `python`,
   `rows`, `archive`, `tests`, `pricing`, `history`, `parts`, `write`, `publish` and `total`. The command prints one row
   for each stage that at least one line has, in that order, with `total` last: the number of lines that have it, and
-  its p50, p95 and max. It does not start a build. When the file is not there or is empty, it prints
+  its p50, p95 and max. Only older lines have `gap`, the wait between builds. The command does not start a build.
+  When the file is not there or is empty, it prints
   `no snapshot build has ended since the times were kept`.
   When a line is not in this form, it prints the line number and stops with an error.
 - `diag <card id | issue> [--full]` prints the state of one card in one call. It changes no file. With an issue

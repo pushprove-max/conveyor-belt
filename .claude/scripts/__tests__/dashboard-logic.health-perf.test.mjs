@@ -56,8 +56,9 @@ test('installedCode: an install record is Installed; a checkout record is not', 
 // build p95 but no snapshotEvery, and the limit ignored the p95: a 4-minute-old snapshot of a host whose builds take
 // 168 s at the p95 showed Old against a one-minute limit.
 test('oldMs: with no snapshotEvery the limit still counts the build time', () => {
-  assert.equal(oldMs(null, 168), 252000, '1.5 x 168 s');
+  assert.equal(oldMs(null, 168), 636000, 'two builds and the maximum five minutes of rest');
+  assert.equal(oldMs(30, 24), 150000, 'a normal cooldown must not show Old');
   assert.ok(oldMs(null, 168) > 240000, 'a 4-minute-old snapshot is not Old');
   assert.equal(oldMs(null, null), 60000, 'with neither, one minute');
-  assert.equal(oldMs(120, 168), 372000, 'with every, as before');
+  assert.equal(oldMs(120, 168), 756000, 'with every');
 });

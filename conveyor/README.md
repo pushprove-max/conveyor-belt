@@ -4267,11 +4267,13 @@ When only `loop.json` changed, the Board shows the building count of the snapsho
 When no loop runs, the Board counts no card building. The snapshot's `health.loop` tells you if the loop runs at the
 time it is printed: it is true while the process that `loop.json` names runs. So a loop that starts or stops shows in
 /pulse and on the Board before the next snapshot is made. `health.commit` then names the commit that loop runs on. When a
-record line, the control record, a card's live record, the list of issues, the pack, the test map or the release run's
-record changes, one process makes a new snapshot in the background and puts it in place whole. It also does
-this when the snapshot is more than 30 seconds old. But while no card runs, GitHub gives the same answers and, when
-the host file sets the all-projects daily limit, no project's spend today changes, it does not make a new snapshot
-for up to 5 minutes after the last one: it dates the last one again, and `snapshotAt` and
+record line, the control record, a card's answer, the pack, the test map or the release run's record changes,
+one process makes a new snapshot in the background and puts it in place whole. After each build, even one that
+fails, it waits three times the build time, at least 5 seconds and at most 5 minutes. One more build covers
+changes that came in during the build and the wait. A live record or a new issue read time alone does not start
+another build. When the snapshot is over 30 seconds old, Conveyor checks the issue lists and other card files.
+While no card runs and nothing changes, it can keep the snapshot for up to 15 minutes after the last build.
+It dates the last one again, and `snapshotAt` and
 `snapshotAge` then count from that time. A reader does
 not wait for it, and it does not get a part of a snapshot. `conveyor.sh snapshot --fresh` makes a new snapshot now,
 prints it and keeps it. When a snapshot is already being made, it waits until that one is done. Then the calls that

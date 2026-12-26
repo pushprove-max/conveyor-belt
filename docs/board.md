@@ -1008,10 +1008,11 @@ Then the row goes away.
 
 The same row shows **Old** when the snapshot is more than a minute old and its next read is late. The live feed reads
 a project that does not change less often while no card is in progress. Each read that finds no change dates the snapshot again. The row shows **Old** only when no read comes
-in that time and the time that one snapshot build takes on that machine. That time is 1.5 times the p95 of the last
-50 recorded snapshot builds, and at least 30 seconds. Run `conveyor.sh snapshot --times` to see one summary row for
-each stage of the kept builds. Until 5 builds have ended, it is 30 seconds. When the
-live feed does not run, the Board has no time for the next read. Then the row shows **Old** only after the build time.
+in that time plus an allowance for two builds and the wait between them. The Board uses the p95 of the last
+50 recorded snapshot builds for each build. It allows three times that for the wait, up to 5 minutes.
+The total allowance is at least 30 seconds. Until 5 builds have ended, it is 30 seconds.
+Run `conveyor.sh snapshot --times` to see one summary row for each stage of the kept builds.
+Without a live feed, the Board uses only the allowance and the one-minute minimum.
 
 A refresh changes the data in place and never moves the page.
 While you scroll the page, new data waits until you stop, and then the Board shows it. A click, or a key press that does not scroll the page, shows it at once.

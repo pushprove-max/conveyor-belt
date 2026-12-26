@@ -8,13 +8,12 @@
 # /units and every watcher read the snapshot again and again: each built its own, and on a long history one build took
 # a minute, with 12 to 35 of them running at once, so no reader got one before it stopped waiting.
 # When an input changed after that build began (a record line, the retried lines, the control record, the files the
-# stream watches beside them (watch.py STATE_FILES, but for foreman-notes: each print reads it), a card's live record or a proof run's, a card begun or ended, the
-# issues list the stream keeps or the loop's, ISSUES, the read time of an empty one, ISSUESREAD, the test map or its run's progress (watch.py MAP_FILES),
+# stream watches beside them (watch.py STATE_FILES, but for foreman-notes: each print reads it), a card's answer,
+# the read time of an empty issue list, ISSUESREAD, the test map or its run's progress (watch.py MAP_FILES),
 # the pack, the map file the project keeps itself, the release run's record: snapinputs) or the kept snapshot is SNAPOLD seconds old
 # (what counts on the clock alone, and an issues list asked of GitHub), the reader starts the writer in the background.
-# The writer is one process a project (it holds KEPT.lock while it builds; a second one finds it held and ends): it
-# builds, writes the new snapshot beside KEPT, dates it when its build began and renames it into place, so a reader
-# never reads half a file; then it builds again while an input changed meanwhile, at most once every SNAPGAP seconds.
+# One writer builds under KEPT.lock. It writes beside KEPT, dates the snapshot when its build began and renames
+# it into place, so a reader never reads half a file. One waiter can queue changes during a build or its rest.
 # A writer started on the clock alone builds nothing while the kept snapshot is still what a build would make
 # (snapsame): it dates KEPT when it looked, so snapshotAt and snapshotAge then count from that look.
 # With no kept snapshot yet, and with --fresh (a caller that needs the view after its own change, as a test does; the
@@ -31,7 +30,7 @@
 # the lock, and with it every other writer (the stream's, which has its own GitHub folder), until it answers. One
 # call asks at a time (SNAPGH.lock), and a call asks nothing when another one asked after it began (--fresh) or after
 # the kept snapshot's build began (the writer): two calls for one rebuild ask GitHub once.
-KEPT=$ST/snapshot.json SNAPOLD=30 SNAPGAP=5 SNAPIDLE=300 SNAPGH=$ST/snapgh KEPTREAD=$ST/snapshot.json.records
+KEPT=$ST/snapshot.json SNAPOLD=30 SNAPGAP=5 SNAPIDLE=900 SNAPGH=$ST/snapgh KEPTREAD=$ST/snapshot.json.records
 # The stage times of each build that ends (snaptimesadd): one JSON line a build in SNAPTIMES, its last SNAPTIMESKEEP kept.
 # A build the live feed kills at its limit gets its line from the feed, with the stages it finished (snaptime's
 # CONVEYOR_SNAPSTAGES file). Both write with times_add (pylib/snapshot/facts.py), which reads SNAPTIMESKEEP from this
@@ -79,7 +78,7 @@ esac
 KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs
 snapinputs() {
   local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' me='' own=() rw='' swd=()
-  local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUES" "$ISSUESREAD" "$CARDS" "$CARDS/mainrun" "$M"
+  local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUESREAD" "$CARDS" "$M"
     "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
   { { read -r mp && { read -r me || :; }; } < "$KEPTMAP"; } 2>/dev/null
   if [ -n "$mp" ]; then
@@ -94,27 +93,38 @@ snapinputs() {
     1) [ -e "$sw/runs.jsonl" ] || return 0; swd=(! -path "$sw") ;;
     0) [ ! -e "$sw/runs.jsonl" ] || return 0; swd=(! -path "$sw") ;;
   esac
-  [ -z "$GITHUB" ] || f+=("$GITHUB/issues")
-  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$sw/*" "${swd[@]}" -o -path "$CARDS/mainrun" -o -name '*.live' \
+  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS" ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$sw/*" "${swd[@]}" -o -path "$CARDS/*.answered" \
     -o -path "$sw/runs.jsonl" -o -path "$sw/board.json" -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" -o -path "$M/test-map.build.json" -o -path "$M/project.json" -o -path "$CARDS/release/run.json" "${own[@]}" \) \
     -newer "$KEPT" -print -quit 2>/dev/null)" ]
 }
-snapdue() { snapinputs || ! p_newer "$KEPT" "$SNAPOLD"; }
+snapresting() {
+  local until
+  { read -r until < "$KEPT.rest"; } 2>/dev/null && [[ $until =~ ^[1-9][0-9]{0,10}$ ]] || return 1
+  SNAPWAIT=$((until - EPOCHSECONDS))
+  (( SNAPWAIT > 0 && SNAPWAIT <= 300 ))
+}
+# An input can start a waiter during rest. A clock tick alone cannot.
+snapwanted() { snapinputs || { ! snapresting && ! p_newer "$KEPT" "$SNAPOLD"; }; }
+snapdue() { ! snapresting && { snapinputs || ! p_newer "$KEPT" "$SNAPOLD"; }; }
+snaptrailing() { ! snapresting && snapinputs; }
 # GitHub's answers the next build reads (the feed's, or SNAPGH as snapask() asked them), with the landing pull request
 # as prsync() brought it to GitHub's state ($LANDPR: snapask() runs it, and health reads it), as one sum, then the
 # oldest readAt of the issues (none: -). KEPT.gh holds the kept snapshot's (snapkeep takes it before the build reads
-# them) and is dated when that build ended. Each issue's readAt (openissues(), lib/issues.sh: when that read began, the
-# last key of the issue) is left out of the sum: it is new on every ask, so with it the answers were never the same and
+# them) and is dated when that build ended. The sum leaves out each issue's readAt (when openissues() began
+# the read), including in the loop's ISSUES. It changes on every ask, so with it the answers were never the same and
 # an idle belt was built again on the clock alone (snapsame, which reads the oldest readAt apart). $LANDPR is not an
 # input file (snapinputs): prsync() writes it at each ask, the same or not.
 # A *.new file is left out: it is an answer still being written (`conveyor.sh github` moves it into place), which the
 # build does not read.
 snapghsum() {
-  local f a=() s r
+  local f a=() s r issues=${GITHUB:-$SNAPGH}/issues
   for f in "${GITHUB:-$SNAPGH}"/*; do [[ $f = *.new ]] || [ ! -f "$f" ] || a+=("$f"); done
-  s=$({ [ "${#a[@]}" = 0 ] || cat -- "${a[@]}" 2>/dev/null; cat -- "$LANDPR" 2>/dev/null; } | sed 's/,"readAt":"[0-9T:Z-]*"}/}/g' | cksum)
-  r=$({ [ "${#a[@]}" = 0 ] || cat -- "${a[@]}" 2>/dev/null; } | grep -o ',"readAt":"[0-9T:Z-]*"}' | LC_ALL=C sort)
-  r=${r%%$'\n'*}; r=${r#,\"readAt\":\"}; r=${r%\"\}}; printf '%s %s\n' "$s" "${r:--}"
+  [ ! -f "$ISSUES" ] || a+=("$ISSUES")
+  s=$({ [ "${#a[@]}" = 0 ] || cat -- "${a[@]}" 2>/dev/null; cat -- "$LANDPR" 2>/dev/null; } | sed 's/"readAt":[[:space:]]*"[0-9T:Z.-]*"//g' | cksum)
+  # Match snapissues() in pylib/snapshot/issues.py. An older copy must not hide a read that clears a hold.
+  if [ -s "$issues" ] && [ -s "$ISSUES" ] && [ "$ISSUES" -nt "$issues" ]; then issues=$ISSUES; fi
+  r=$(grep -o '"readAt":[[:space:]]*"[0-9T:Z-]*"' "$issues" 2>/dev/null | LC_ALL=C sort)
+  r=${r%%$'\n'*}; r=${r%\"}; r=${r##*\"}; printf '%s %s\n' "$s" "${r:--}"
 }
 # The day files of the host file's records (dayfile(), pylib/snapshot/healthin.py), as one sum, when the host file sets
 # the all-projects daily limit (dayUsd): health's machinedaywhy() reads them, and another project's loop writes its
@@ -168,7 +178,9 @@ snapghsame() {
 # commit origin holds). Bug: after `git push` by hand, the kept snapshot was redated with the stale queue.red.
 snapsame() {
   local pf k on g
-  g=$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+  # Live records and their folders change every second. Check the other card files on the clock.
+  [ -z "$(find "$CARDS" "$CARDS/mainrun" -maxdepth 1 -type f ! -name '*.live' -newer "$KEPT" -print -quit 2>/dev/null)" ] \
+    && g=$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
     && [ -z "$(find "$g/refs/remotes" "$g/packed-refs" -newer "$KEPT" -print -quit 2>/dev/null)" ] \
     && read -r k _ < <(p_mtimes "$KEPT") \
     && { [ "$(printf '%(%Y%m%d%H)T' "$k")" = "$(printf '%(%Y%m%d%H)T' -1)" ] || { packget test.survey on && [ "$(surveyon "$on" 2>/dev/null)" = off ]; }; } \
@@ -223,7 +235,7 @@ snapask() { # <since> [nowait]
 # The asked marker of a --fresh call whose process is gone is removed first: a call killed at its caller's time limit
 # (watch.py SNAPSHOT_LIMIT) left its marker, and nothing else removes it. kill -0 is a builtin, so a build with no
 # such marker runs no program more. It also fails for a pid it may not signal (another user's): that call, with its
-# marker gone, builds its own after this one.
+# marker gone, builds its own after this one. Sweep dead writers' record counts and run flags under the same lock.
 # KEPT.notes names the Foreman's plugin-bugs.md the build read its priceNotes and repeatNotes from (SNAPNOTES, snapshot()), written in
 # place as the build reads it (no program more): once that file is newer than KEPT, snapprint gives only those notes
 # whose lines it still holds.
@@ -299,10 +311,25 @@ snapbuild() {
   t=${EPOCHREALTIME/[.,]/}; snappy; rc=$?; snaptime python "$t"; return "$rc"
 }
 snapkeep() {
+  local start=$EPOCHSECONDS end rest rc
+  flock 8 || return 1
+  snapmake; rc=$?
+  end=$EPOCHSECONDS
+  rest=$((3 * (end - start)))
+  (( rest >= SNAPGAP )) || rest=$SNAPGAP
+  (( rest <= 300 )) || rest=300
+  printf '%s\n' "$((end + rest))" > "$KEPT.rest" || return 1
+  return "$rc"
+} 8>>"$KEPT.rest"
+snapmake() {
   local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep q w=$KEPTRUNS.$BASHPID
   [ -z "$feed" ] || for a in "$feed"/*; do [[ $a = *.new ]] || [ "$a" = "$feed/issues" ] || [ ! -e "$a" ] || had+=("$a"); done
-  for a in "$KEPT".*.asked; do
-    p=${a#"$KEPT".}; p=${p%.asked}
+  for a in "$KEPT".*.asked "$KEPTREAD".* "$KEPTRUNS".*; do
+    case $a in
+      "$KEPTREAD".*) p=${a#"$KEPTREAD".} ;;
+      "$KEPTRUNS".*) p=${a#"$KEPTRUNS".} ;;
+      *) p=${a#"$KEPT".}; p=${p%.asked} ;;
+    esac
     [[ $p =~ ^[0-9]+$ ]] && ! kill -0 "$p" 2>/dev/null && rm -f -- "$a"
   done
   g=$(snapsums)
@@ -341,20 +368,30 @@ snapkeep() {
   snaptimesadd "$rc" "${SNAPWHY:-}"
   return "$rc"
 }
-# The background writer (libraries sourced): it builds while the kept snapshot is due, then while an input changed,
-# asking GitHub before it takes the lock for each build, unless a call asked after the kept snapshot's build began
-# (that call's build is still to come) or one is asking now (it builds next: this writer ends). A build begins SNAPGAP
-# seconds after the last one began at the soonest (KEPT is dated when that began), whichever writer made it.
+# One waiter per project. Even after the rename a build may still owe its deadline. Join it on KEPT.rest,
+# then release that lock before sleeping so --fresh can build and set a new deadline.
+snapwait() {
+  flock -n 9 || return 1
+  while snapinputs; do
+    flock -w 600 8 8>>"$KEPT.rest" || { echo "conveyor: could not wait for $KEPT.rest" >&2; return 1; }
+    snapresting && snapinputs || break
+    sleep "$SNAPWAIT" || return 1
+  done
+} 9>>"$KEPT.wait.lock"
+# The background writer makes one build when due and at most one trailing build for changed inputs.
+# It asks GitHub before it takes the lock for each build, unless a call asked after the kept snapshot's build began
+# (that call's build is still to come) or one is asking now (it builds next: this writer ends).
 snapwriter() {
-  local due=snapdue rc SNAPWRITER=1
-  while $due; do
+  local due rc SNAPWRITER=1 SNAPWAIT
+  for due in snapdue snaptrailing; do
+    snapwait && $due || break
     snaptimereset
     SNAPT0=${EPOCHREALTIME/[.,]/}
     snapask "$KEPT" nowait || break
     [ -n "$GITHUB" ] || snaptime github "$SNAPT0"
     ( t=${EPOCHREALTIME/[.,]/}; flock -n 9 || exit 3
       snaptime lockWait "$t"
-      $due || exit 0
+      $due || exit 4
       # Still current (snapsame): KEPT and KEPT.at are dated when the look began (KEPT.checked), not built, so an input
       # that changes after the look is newer than KEPT. KEPTREAD, when it was the kept build's, is dated after them.
       # Exit 4: the writer ends.
@@ -362,14 +399,11 @@ snapwriter() {
         r=; [ ! "$KEPTREAD" -nt "$KEPT" ] || r=1; : > "$KEPT.checked" || exit 1
         ! snapinputs && snapsame && touch -r "$KEPT.checked" "$KEPT.at" "$KEPT" && { [ -z "$r" ] || touch "$KEPTREAD"; exit 4; }
       fi
-      s=$(($(p_mtimes "$KEPT" | cut -d' ' -f1) + SNAPGAP - $(date +%s))); [ "$s" -le 0 ] || { t=${EPOCHREALTIME/[.,]/}; sleep "$s"; snaptime gap "$t"; }
       # A `watch` feed folder removed since the writer began (#2214): a build from it reads no GitHub answer (ghReached
       # false), so the writer ends unbuilt; a later call with no feed builds from SNAPGH.
       [ -z "$GITHUB" ] || [ -d "$GITHUB" ] || exit 4
       snapkeep ) 9>>"$KEPT.lock"; rc=$?
-    # Another writer holds the lock (it builds again for a change after its own build began), or the build failed.
     [ "$rc" = 0 ] || break
-    due=snapinputs
   done
   snaplogkeep
 }
@@ -918,7 +952,7 @@ recordsnow() { # <snapshotAt> [<counts>]
 }
 if [ -n "$times" ]; then snaptimesprint; exit; fi
 if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
-  if [ -z "${SNAPNOWRITE:-}" ] && snapdue; then
+  if [ -z "${SNAPNOWRITE:-}" ] && snapwanted; then
     # None of the reader's descriptors stays open in the writer (the engine's own stderr, LOGFD, too): a reader that
     # reads this one's output to its end (watch.py) would wait for the writer's build.
     # Nor the feed's stages file (CONVEYOR_SNAPSTAGES, snaptime): the feed does not wait for the writer's build.
