@@ -975,10 +975,12 @@ the session ends. The gate then runs as usual.
 - A command that main added with its script after the card's worktree was made, and that has files to check, is
   skipped while the card's tree does not have the script. It runs at the landing gate, on the card's change on main as it is now
   ([Lint](configuration.md#lint)).
-- A finding on the card's change goes to one fix session. The session gets the first 50 findings and their count.
-  Then the gate runs again. A finding that is still there blocks the card with the reason
-  `lint: <n> findings left after its fix session; nothing landed`. The fix uses no review: the review of the same pass
-  reads the fixed change. When the card is split for its size, the gate runs again after the split's fix session.
+- A fix session gets the first 50 findings on the change and the total count. Then the gate runs again.
+  If any finding remains from the first check, Conveyor blocks the card, even if new findings appear too.
+  A finding is the same if the lint command, file and message match. The line number can change.
+  If all findings are new, a second session fixes them. Any finding after that blocks the card.
+  The block reason gives the number of fix sessions. The review of the same pass reads the fixed change.
+  When the card is split for its size, the gate runs again after the split's fix session.
   A review that stood for the change, and a kept patch that you approved, do not stand after
   the fix: a new review session reads the change.
 - Any other end of a command is an execution error. The card blocks with `lint: an execution error, so nothing
@@ -1007,14 +1009,14 @@ When a fix changes one file, a command with `{files}` checks only the new or cha
 on this card. It checks its full list again if a trigger changes, the pack's `lint` field changes or main
 changes a file it checked. Commands that check the whole project still run when their files or triggers call for it.
 
-- A finding goes to one fix session before any test runs. Its step is `Fix <n>: lint findings`. If the fix needs
-  a new review and the card has reached `reviewsmax`, Conveyor blocks the card. Otherwise this review is its last.
+- Each lint fix runs before the tests. Its step is `Fix <n>: lint findings`. If the fix needs
+  a new review and the card has reached `reviewsmax`, Conveyor blocks the card. Otherwise Conveyor reviews the fix.
   A `NO-GO` lands with follow-ups. A P0 or P1 in it gets no fix round, and
   becomes a follow-up ([When the fix loop ends](#when-the-fix-loop-ends)). The gate before that review does not
   run again on the fixed change.
-- At the next landing gate, a finding that is still there blocks the card with the reason
-  `lint: <n> findings left after its fix session; nothing landed`. If a different session (a test fix, for example)
-  changed the code after the lint fix, a finding gets one new fix session.
+- The next landing check uses the same rule as the check before review. Only new findings can get a second
+  fix session. Any finding after the second fix blocks the card. If another session changes the code,
+  for example to fix a test, the landing check starts again on that change.
 
 To require a review before a local deploy, set `guards.contract` in `.conveyor/project.json`.
 Set `deployScript` to the script name. Set `paths` to a list of up to 50 Git pathspecs.

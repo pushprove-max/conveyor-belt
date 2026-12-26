@@ -8,6 +8,61 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/lintgate.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/lint.sh"
+
+lintfixstart() {
+  ckpt after_build
+  lintstub
+  lintcmds '[{"files":["*.txt"],"run":"$L {files}"}]'
+  echo BAD >> "$FXWT/a.txt" && git -C "$FXWT" add a.txt || fail "stage the first finding"
+}
+
+# Moving the original finding down a line and adding another must not earn a second session.
+t_lintmovedblocks() {
+  lintfixstart
+  fx_in 'session() { echo fix >> "$STUB/did"; printf "BIG\nclean\nBAD\n" > "$1/a.txt"; echo "{}"; }
+    checkedgate() { :; }
+    block() { echo "$4"; }
+    lintgate c7 7 "$FXWT" "{}" prompt br'
+  [ "$RC" = 1 ] && [ "$(did)" = fix ] && grep -q "2 findings left after 1 fix session" "$T/$CASE/run.out" ||
+    fail "moved finding and new finding did not block after one fix: $(did), $(cat "$T/$CASE/run.out")"
+}
+
+# At landing a new message in the same file merits a second fix, but a third message must block.
+t_lintthirdblocks() {
+  lintfixstart
+  fx_in 'session() {
+      echo fix >> "$STUB/did"
+      if grep -q BAD "$1/a.txt"; then echo BIG > "$1/a.txt"; else echo @use > "$1/a.txt"; fi
+      echo "{}"
+    }
+    checkedgate() { :; }
+    block() { echo "$4"; }
+    for pass in 1 2 3; do
+      lintgate c7 7 "$FXWT" "{}" prompt br land
+      rc=$?
+      [ "$rc" = 2 ] || exit "$rc"
+    done'
+  [ "$RC" = 1 ] && [ "$(did)" = "fix fix" ] && grep -q "1 findings left after 2 fix sessions" "$T/$CASE/run.out" &&
+    grep -q "E2 not defined" "$T/$CASE/run.out" ||
+    fail "third finding did not block after two landing fixes: $(did), $(cat "$T/$CASE/run.out")"
+}
+
+# A finding with the same text in another file used to block the card after the first fix.
+t_lintnewlands() {
+  gatesetup "[$(issue 7 2026-01-01)]"
+  echo "$GO" > "$STUB/review.1"
+  gatesessions 'echo BAD >> a.txt' 'if grep -q BAD a.txt; then echo seven > a.txt; echo BAD > other.txt; else echo clean > other.txt; fi'
+  fx_in 'cd "$R" || exit 1
+    session() { cd "$1" || exit 1; echo "$2" > "$STUB/brief"; . "$STUB/build"; echo "{}"; }
+    review() { cat "$STUB/review.1" > "$1.review"; echo "{}"; }
+    card c7 7'
+  [ "$(did)" = "build lintfix lintfix" ] && [ "$(git -C "$R" show main:other.txt)" = clean ] &&
+    [ "$(st 'select(.issue == 7 and .step == "landed") | .issue')" = 7 ] ||
+    fail "new lint finding did not get a second fix and land: $(did), $(st 'select(.step == "blocked") | .reason'), $(tail "$T/$CASE/run.out")"
+}
+
 # Bug it catches: card() set lrelint after each first pass of its review loop, also when pretest()'s run failed and its
 # fix sent the loop on (go=next) before any review, so the review gate's lint of the next pass was not marked before
 # "review" and the Board placed a card with no review at Land. card() runs with its steps before the review stubbed:
