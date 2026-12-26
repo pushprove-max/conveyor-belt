@@ -680,7 +680,10 @@ turneligible() {
   # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()), nor in a running loop before GitHub's limit for the account resets (ghwait(), lib/ghlimit.sh): the issues are not asked for then, as a refused ask would end a `run` before the reset.
   # A paused belt (`control pause`) asks as a running one, for the issues, the seats and a machine slot, while a red release lifts the pause for its fix cards and no other hold stands (pauselift(), lib/relfix.sh; pick(), lib/pickserver.sh).
   local ask=$now; [ "$now" != paused ] || ask=$(DAYSPENT=${dayspend:-} state "$(pauselift "${ctl:-}")" "$pct") || ask=$now
-  asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${ctl:-}" "$building" "$cap" "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
+  # At capacity a new now entry may be the only reason to ask. Keep ctl for the guard comparison.
+  local latest
+  if [ "$building" -ge "$cap" ] && [ "$cap" -gt 0 ]; then latest=$(ctl) || return 1; fi
+  asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${latest:-}" "$building" "$cap" "${t:-}"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
     if apifresh || ! healsonce; then waits=1
     elif [ "$ask" = running ] && ghwait >/dev/null; then waits=1 ghblocked=1
     elif [ "$ask" != running ]; then asking=1
@@ -765,9 +768,6 @@ turnpick() {
   [ "$asking" = 1 ] || return 1
   TURNOWN=${runcards-$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)}
   [ "$left" != 0 ] || mode=retried
-  if [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ]; then
-    NOWSEEN=$(nowof "${NOWCTL:-$ctl}") || return 1
-  fi
   turnchoice "$mode" "$pct" "${running:-}" || return 1
   case $picked in
     stale) return 2 ;;

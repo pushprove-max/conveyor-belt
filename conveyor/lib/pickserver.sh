@@ -142,6 +142,7 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
     pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
   fi
   ! ghwait >/dev/null && [ -z "$(blocknow "$c")" ] || { [ -n "$PAUSEONLY" ] || echo wait; return 0; }
+  if nowjoined "$c"; then echo recheck-now; return 0; fi
   stamp=$(pickstamp) || return 1
   if [ -s "$TACARDS" ]; then
     [ -n "$pickentries" ] || pickentries "$issues" || return 1
@@ -157,13 +158,17 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
   fi
   : "$SERVER_US" "$PICKMODE" # Used by lockstamp and room under the lock.
   if ! jq -e '.ready[0]' <<<"$answer" >/dev/null; then
+    if [ -n "${NOWSEEN:-}" ]; then
+      c=$(ctl) || return 1
+      if nowjoined "$c"; then echo recheck-now; return 0; fi
+    fi
     [ -z "$RUNNING" ] || slotturn "$RUNNING"
     if jq -e .onlyWait <<<"$answer" >/dev/null; then echo wait
     elif [ -n "${PICKEMPTY:-}" ] && ! jq -e 'any(.waiting[]; .reason == "no free lane")' <<<"$answer" >/dev/null; then echo empty; fi
   else
     result=$(DAYSPENT='' picklocked pickstart "${2:-}" "${4:-}") || return 1
     [ -z "$result" ] || printf '%s\n' "$result"
-    case $result in stale | wait | recheck) return 0 ;; esac
+    case $result in stale | wait | recheck | recheck-now) return 0 ;; esac
     if [ "${TURNBUILDING:-0}" -ge "${cap:-$CAP0}" ] && jq -e '.ready[0].id | type == "number"' <<<"$answer" >/dev/null; then return 0; fi
   fi
   [ -n "${1:-}" ] || [ ! -s "$TACARDS" ] || picklocked tcback "$keep" "$pickentries" >/dev/null || {
@@ -175,6 +180,7 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
 pickstart() { # The server chose one card. A changed input defers the start to a fresh question.
   local current keys choice n kind again card f l lock rec i old LANEOF='' BEYOND=''
   check && current=$(ctl) && keys=$(pickstamp) || return 1
+  if nowjoined "$current"; then echo recheck-now; return 0; fi
   [ "$keys" = "$stamp" ] || { echo wait; return 0; }
   if [ "$current" != "$original" ]; then
     jq -e --argjson old "$original" 'def rest: del(.lanes,.laneLend,.cap); rest == ($old | rest)' <<<"$current" >/dev/null ||
@@ -183,7 +189,7 @@ pickstart() { # The server chose one card. A changed input defers the start to a
     jq -e '.ready[0].now' <<<"$answer" >/dev/null || { echo recheck; return 0; }
   fi
   [ -z "$2" ] || [ "$current" = "$2" ] || [ "$(acctkey "$current")" = "$(acctkey "$2")" ] || { echo wait; return 0; }
-  [ "$(state "$c" "$1")" = running ] && [ -z "$(blocknow "$c")" ] && ! nowjoined "$current" || { echo wait; return 0; }
+  [ "$(state "$c" "$1")" = running ] && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; }
   local skipOverlap
   choice=$(jq -ce '.ready[0]' <<<"$answer") && skipOverlap=$(jq -r '.skipOverlap // false' <<<"$choice") || return 1
   n=$(jq -r .id <<<"$choice") && kind=$(jq -r .kind <<<"$choice") && again=$(jq -r .again <<<"$choice") || return 1
