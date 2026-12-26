@@ -40,6 +40,30 @@ class TerminalForemanLauncher(unittest.TestCase):
     def setUp(self):
         dh.fresh()
 
+    def test_order_separates_retained_exits_and_keeps_missing_agents_across_shell_moves(self):
+        _, jar = dh.login()
+        rows = [{'id': 'old', 'repo': 'api', 'kind': 'foreman', 'dead': True},
+                {'id': 'one', 'repo': 'api', 'kind': 'shell-local'},
+                {'id': 'two', 'repo': 'api', 'kind': 'shell-local'},
+                {'id': 'new', 'repo': 'api', 'kind': 'foreman'},
+                {'id': 'research', 'repo': 'web', 'kind': 'lane-research'}]
+
+        def save(order):
+            self.assertEqual(dh.post('/api/terms/order', {'order': order}, jar).status, 200)
+            self.assertEqual(ids(), order)
+
+        def ids():
+            return [row['id'] for row in dh.get('/api/terms', jar).json()['sessions']]
+
+        with mock.patch.object(ds, 'term_list_sessions', return_value=rows), \
+                mock.patch.object(ds, 'term_host_status_sessions', return_value=([], None)):
+            save(['research', 'new', 'one', 'old', 'two'])
+            research = rows.pop()
+            foreman = rows.pop()
+            save(['two', 'old', 'one'])
+            rows.extend([{**foreman, 'id': 'restart'}, {**research, 'id': 'again'}])
+            self.assertEqual(ids(), ['again', 'restart', 'two', 'old', 'one'])
+
     def _start_tmux_fixture(self):
         if not REAL_TMUX:
             self.skipTest('tmux not installed')

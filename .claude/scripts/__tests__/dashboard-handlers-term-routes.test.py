@@ -265,6 +265,13 @@ class TerminalHttpRoutes(unittest.TestCase):
         self.assertEqual(dh.get('/api/terms', jar).json()['unlocked'], True)
         self.assertEqual(dh.post('/api/terms/lock', {}, jar).status, 200, 'lock when already locked must stay 200')
 
+    def test_order_refuses_missing_login_and_locked_terminal(self):
+        path = '/api/terms/order'
+        body = {'order': ['a', 'b']}
+        self.assertEqual(dh.post(path, body).status, 401)
+        _, jar, _ = enroll_admin_mfa_session()
+        self.assertEqual(dh.post(path, body, jar, host=MDNS_HOST, origin=MDNS_ORIGIN).status, 403)
+
     def test_perf_refuses_untrusted_or_excess_reports_and_keeps_only_200_private_lines(self):
         url = '/api/terms/perf'
         body = {'oldWidth': 390, 'oldHeight': 844, 'width': 844, 'height': 390, 'renderer': 'dom', 'embedded': 0,

@@ -110,9 +110,15 @@
     return [names[kind] || kind, cli === 'shell-local' ? 'local' : cli].filter(Boolean).join(' · ');
   }
 
+  function orderedRows(state, order = state.railSave) {
+    if (!order) return state.sessions;
+    const rank = new Map(order.map((id, i) => [id, i]));
+    return [...state.sessions].sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
+  }
+
   function groupSessionsByRepo(state) {
     const groups = new Map();
-    for (const session of state.sessions) {
+    for (const session of orderedRows(state)) {
       const key = session.repo || 'other';
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(session);
@@ -122,6 +128,17 @@
 
   function sessionsInRailOrder(state) {
     return [...groupSessionsByRepo(state).values()].flat();
+  }
+
+  function moveInRail(state, repo, id, target) {
+    const groups = groupSessionsByRepo(state);
+    const list = id ? groups.get(repo) : [...groups.keys()];
+    if (!list) return;
+    const from = id ? list.findIndex(s => s.id === id) : list.indexOf(repo);
+    if (from < 0 || target < 0 || target >= list.length || from === target) return;
+    list.splice(target, 0, list.splice(from, 1)[0]);
+    const rows = id ? [...groups.values()].flat() : list.flatMap(key => groups.get(key));
+    return rows.map(s => s.id);
   }
 
   function adjacentSession(state, step) {
@@ -135,6 +152,8 @@
     createState,
     phoneSessionLabel,
     groupSessionsByRepo,
+    orderedRows,
+    moveInRail,
     sessionsInRailOrder,
     adjacentSession,
     STATUS_RESETS,

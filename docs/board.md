@@ -307,8 +307,13 @@ shows the host name, **remote** or **local**.
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
   terminals need input. The arrows and desktop tabs follow the project order in the list.
   Tap **‹** or **›** to move between terminals, or **+** to start one.
-  Tap the switcher or **◧** to see the terminals by project. The list opens from the bottom. Tap a row to switch
+  Tap **◧** to open the side panel from the left. Tap the switcher to open the same list from the bottom. Tap a row to switch
   without opening the keyboard. Tap **×** or outside the list, or press Escape, to close it.
+- On a phone or desktop, drag the grip on the left of a terminal to move it within its project. Drag the grip
+  beside a project name to move the whole project. You can also focus a grip and press ↑ or ↓.
+  A lone project or the only terminal in a project has no grip. **Running in another terminal** rows stay
+  at the end and have no grip. The Board saves the order for all your devices. New projects and new shells
+  go last in their lists. Foreman and Research keep their places when you restart them.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,

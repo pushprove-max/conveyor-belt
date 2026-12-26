@@ -36,6 +36,15 @@ function loadModals() {
   return window.DASH_TERM_MODALS;
 }
 
+test('rail moves keep rows inside a project and move its sessions together', () => {
+  const { moveInRail } = loadState();
+  const state = { sessions: [{ id: 'a', repo: 'one' }, { id: 'b', repo: 'two' }, { id: 'c', repo: 'one' }] };
+  assert.equal(moveInRail(state, 'one', 'a', 2), undefined);
+  state.railSave = moveInRail(state, 'one', 'a', 1);
+  assert.deepEqual(state.railSave, ['c', 'a', 'b']);
+  assert.deepEqual(moveInRail(state, 'two', null, 0), ['b', 'c', 'a']);
+});
+
 function loadState() {
   const window = { DASH_TERM_CHROME: loadChrome() };
   new Function('window', STATE_SRC)(window);

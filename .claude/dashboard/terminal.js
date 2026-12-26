@@ -591,6 +591,8 @@
   }
 
   function closeAllTabs() {
+    state.railDrag = state.railSave = state.railPosting = null;
+    document.getElementById('rail-result').textContent = '';
     switchActive(state, null, state.unloading ? 'unload' : 'lock', activeHooks());
     state.splitIds = null;
     for (const entry of state.tabs.values()) disposeEntry(entry);
@@ -721,14 +723,17 @@
     els.shell.classList.toggle('rail-collapsed', !railSheet && state.railCollapsed);
     els.srailBackdrop.hidden = !(railSheet && state.railSheetOpen);
     const expanded = railSheet ? state.railSheetOpen : (!state.railCollapsed && !state.splitIds);
-    els.btnRail.setAttribute('aria-expanded', String(expanded));
-    els.btnRail.classList.toggle('on', expanded);
+    const sheet = phone && expanded && (state.railOpener || opener)?.id === 'term-switch';
+    els.srail.classList.toggle('rail-bottom', sheet);
+    els.srail.classList.toggle('rail-side', phone && expanded && !sheet);
+    els.btnRail.setAttribute('aria-expanded', String(expanded && !sheet));
+    els.btnRail.classList.toggle('on', expanded && !sheet);
+    els.tabList.querySelector('#term-switch')?.setAttribute('aria-expanded', String(sheet));
     syncRailDialog(phone, expanded, opener);
     if (termPulse) termPulse.syncLayout();
   }
 
   function syncRailDialog(phone, expanded, opener) {
-    els.tabList.querySelector('#term-switch')?.setAttribute('aria-expanded', String(expanded));
     if (phone && expanded) {
       els.srail.setAttribute('role', 'dialog');
       els.srail.setAttribute('aria-modal', 'true');
@@ -922,6 +927,7 @@
       fitVisibleEntries,
       activateSession,
       toggleRail,
+      postJson, renderChrome, invalidate, showNotice,
       setRailSheetOpen,
       openEndModal: (sessionId) => { if (termUi) termUi.openEndModal(sessionId); },
       openTakeoverModal: (fm) => termModals.openTakeoverModal(fm),
