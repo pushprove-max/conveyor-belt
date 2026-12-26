@@ -1621,14 +1621,21 @@ card: it only shows the number of open entries in each area. A docs sweep card h
 label. If you shut a docs sweep card before it lands, its entries go back to the docs list, as a batch card's do.
 When a docs sweep card lands, its entries leave the docs list as a batch card's do.
 
-The **SSOT Drift** section on the Board's Self-heals tab runs a bounded, read-only audit
-(`conveyor.sh testaction ssot-audit`, [Commands](commands.md)) against a pinned commit SHA, even when the project has
-0 active self-heals entries. Type an optional repository path in the area field beside **Run SSOT audit** to limit the
-scan to one area, or leave it blank to scan the whole repository. Click **Run SSOT audit** twice to start a scan. The
-pre-scanner checks tracked source files first, drops candidate groups whose pairs are already dismissed, filed, landed,
-or verified before batching, and skips the model call when 0 open candidates remain. When open candidates do not fit in
-one dossier, the audit splits them into sequential bounded waves under one run and merges their findings and cards once
-all waves finish. Every kept finding passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when
+You can look for problems before a card review adds them to Self-heals. Three read-only audits check tracked
+files at one commit, even when the list is empty. **SSOT Drift** compares copies with their source.
+**Silent Fallbacks** finds code that hides a failure or a missing value. **Guard Conflicts** finds guards
+that block a feature or contradict another guard. Review the evidence before you file a card.
+Conveyor holds changes that relax a security guard or add an exception for the owner to review.
+
+Conveyor saves findings, draft cards and skips after each wave. It leaves dismissed, filed and landed pairs
+out of the next review. A `SKIP` also keeps a pair out while its evidence fingerprint matches.
+If no candidates remain, Conveyor makes no model call. A verified pair can reopen if the problem returns.
+After a card lands, run the audit's [`verify` command](commands.md). It checks the original symbols or
+replays the inputs that exposed a guard conflict. If it cannot check the evidence, it reports `Could not verify`.
+
+For **SSOT Drift**, enter a repository path beside **Run SSOT audit** to limit the scan to one area.
+Leave it blank to scan the whole repository. Click **Run SSOT audit** twice or run `conveyor.sh testaction ssot-audit`.
+Every kept finding passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when
 checks. The **Canonical** quote must include at least one line from a location listed for the candidate.
 The **Copy** quote must also include a line from one of those locations or name a candidate symbol in the code.
 While an audit runs, **Stop audit** (two-click confirm) stops it, step cards and a progress bar show its

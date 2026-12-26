@@ -4964,23 +4964,44 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
-- **SSOT Drift** (`view=ssot`): runs a bounded, read-only SSOT drift audit at a pinned commit SHA ([Harm or self-heals](cards.md#harm-or-self-heals)). Type an optional repository path such as `app/[slug]` in the area field beside **Run SSOT audit** to limit the scan to one area, or leave it blank to scan the whole repository. Click **Run SSOT audit** twice to start the scan. While an audit runs, **Stop audit** or **Stop** on the Tests tab stops it, step cards show its progress, and previous results stay visible below. When the scan hits its limit, a banner reports how many candidate groups were judged, notes that groups beyond the limit were not reviewed yet, and lists skipped file counts. Above open findings for one project, **Select all (N)** checks or unchecks every finding that matches the active condition filter. It keeps selections from other filters. **Clear** unchecks all selected findings. Check two or more findings to file them with **File N selected as batch**. Each held batch card groups findings of the same audit and priority by area, up to `rules.batchsize` findings per card. Check one finding, or use **File held** or **File & queue** in the detail panel, to file a single card.
+- **SSOT Drift** (`view=ssot`) compares copies with their source at one commit
+  ([Harm or self-heals](cards.md#harm-or-self-heals)). Enter a repository path such as `app/[slug]` to scan one area.
+  Click **Run SSOT audit** twice. Step cards show progress above earlier results.
+  You can also stop the audit with **Stop** on the Tests tab.
+  The coverage banner counts the groups the judge reviewed and lists skipped file counts.
+  Filter by **Diverged**, **Bypass** or **Exact copy**. For one project, **Select all (N)** toggles all matching
+  findings and keeps selections from other filters. **Clear** removes all selections.
+  Select two or more findings and click **File N selected as batch** to file held cards.
+  Conveyor groups findings by area up to `rules.batchsize` per card. Each card takes the highest priority in its group.
+  For one finding, check its row or use **File held** or **File & queue** in the detail panel.
 
 - **Silent Fallbacks** (`view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
   Choose one project and enter an optional area path. Select **Run fallback audit** twice to start a bounded scan.
   The tab shows **LIVE** during the run and the open count afterward. You can stop the audit.
-  Filter by condition and read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
+  Filter by **Hides failure**, **Masks missing** or **Silent degrade**.
+  Read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
   Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed and landed** for verification results.
 
 - **Guard Conflicts** (`view=guards`) shows where a guard blocks a feature or conflicts with another guard.
-  Choose a project and select **Run guard audit** twice. Filter the findings by condition.
+  Choose a project and select **Run guard audit** twice.
+  Filter by **Breaks feature**, **Contradicts guard** or **False positive**.
   Read **Trigger** and **Broken functionality**, then compare the two verified quotes.
-  Edit the card or select several findings to file a held batch. If a change needs owner approval,
-  **File & queue** is disabled. Use **File held**.
+  Edit the card or select several findings to file a held batch. If a fix relaxes a security guard or
+  adds an exception, Conveyor sets `forceHeld` and disables **File & queue**. Use **File held** for owner review.
   For a deliberate restriction, give a reason and select **Dismiss as intentional**.
   Use **Restore** under **Dismissed** to reopen it. Check **Filed and landed** for verification results.
+
+On all three audit tabs, enter an area path to limit the scan or leave it blank for the whole repository.
+Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and skips after each wave.
+The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerprint changes.
+If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
+
+After a fix lands, run the audit's [`verify` command](commands.md). Read the badge under **Filed and landed**.
+**Verified** means the check found no match in the original symbols or the guard accepted both saved and
+current inputs. **Still present** means the problem remains. **Could not verify** means the check lacked
+evidence or could not finish. A finding stays open if a later scan leaves it out.
 
 ### Batch sheet
 

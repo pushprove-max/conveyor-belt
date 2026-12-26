@@ -1020,7 +1020,27 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><strong>Self-heals</strong> (<span class="kbd">7</span>)</td>
-            <td>Splits non-harm review findings into eight views in the ribbon under the tiles with live counts: <strong>Overview &amp; Areas</strong> (six summary tiles plus <strong>Ready to batch</strong> and <strong>Below threshold</strong> area cards whose kind pills jump to filtered entries), <strong>Entries</strong> (search, area and kind filters, sort, expiry rings, selection bar and detail panel), <strong>Docs</strong> (area-grouped docs sweep queue with per-row and per-area check boxes; legacy <code>list=docs</code> links open here), <strong>SSOT Drift</strong> (compare repeated code), <strong>Silent Fallbacks</strong> (review hidden failures and file cards), <strong>Guard Conflicts</strong> (compare a guard with the feature or guard it blocks), <strong>Checks &amp; Auto-Fix</strong> (<strong>Check which are fixed</strong>, <strong>Fix comments</strong>, <strong>Audit self-heal patterns</strong>, run boxes and the queued follow-up sort log), and <strong>Dropped &amp; Harm</strong> (promotes <strong>Moved up to harm (30d)</strong> and stuck <strong>Queue again</strong> cards above a searchable, reason-filterable dropped history list). Non-list views stay usable when active entries are empty.</td>
+            <td>Use the ribbon under the tiles to open any of eight views. Each shows a live count.
+              <p><strong>Overview &amp; Areas</strong> shows six summary tiles and area cards under
+              <strong>Ready to batch</strong> and <strong>Below threshold</strong>. Select a kind to filter
+              <strong>Entries</strong>. Search, sort or filter by area. Check expiry rings, select entries
+              or open the detail panel. <strong>Docs</strong> groups the sweep queue by area.
+              Select rows or whole areas. Older <code>list=docs</code> links open here.</p>
+              <p>Even with no entries, you can run three audits. <strong>SSOT Drift</strong> compares copies
+              with their source. <strong>Silent Fallbacks</strong> finds hidden failures.
+              <strong>Guard Conflicts</strong> shows what a guard blocks. Choose a project, enter an optional
+              area and click the run button twice. Click <strong>Stop audit</strong> twice to stop.
+              Conveyor saves findings, cards and skips after each wave. A <code>SKIP</code> keeps the same
+              evidence out of later reviews until its fingerprint changes.</p>
+              <p>Review the quotes and file a card. Conveyor holds changes that relax security guards for owner review.
+              After landing, run the audit's <code>verify</code> command. Check <strong>Filed and landed</strong>
+              for the result. <strong>Could not verify</strong> means Conveyor could not check the original
+              symbols or replay the guard inputs.</p>
+              <p>Use <strong>Checks &amp; Auto-Fix</strong> to <strong>Check which are fixed</strong>,
+              <strong>Fix comments</strong> or <strong>Audit self-heal patterns</strong>. Check the run boxes
+              and the queued follow-up sort log here. <strong>Dropped &amp; Harm</strong> shows
+              <strong>Moved up to harm (30d)</strong> and stuck <strong>Queue again</strong> cards above
+              the dropped history. Search it or filter by reason. These views also work with an empty list.</p></td>
           </tr>
           <tr>
             <td><strong>Telemetry</strong> (<span class="kbd">8</span>)</td>
