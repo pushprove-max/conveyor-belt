@@ -155,8 +155,9 @@ t_pickturnlatewait() {
   latepick 'locked control cap 2 >/dev/null || exit 8
     cap=2 ctl=$(ctl) tries=0 runcards=""
     issues=$(jq -c "map(if .number == 10 then .body += \"\\nDepends on: #9\" else . end)" <<<"$issues")
-    turnmark() {
-      [ "$1" = picks ] || return 0
+    eval "saved_$(declare -f overlap)"
+    overlap() {
+      saved_overlap "$@" || return 1
       tries=$((tries + 1))
       [ "$tries" != 1 ] || locked control now 10 >/dev/null || exit 8
     }
@@ -171,8 +172,9 @@ t_pickturnlatewait() {
 # A lane edit and three additions must exhaust one budget, even if the loop wakes.
 t_pickturnlatelimit() {
   latepick 'tries=0 nudged=1 ISSUESWOKE=0 runcards=""
-    turnmark() {
-      [ "$1" = picks ] || return 0
+    eval "saved_$(declare -f overlap)"
+    overlap() {
+      saved_overlap "$@" || return 1
       tries=$((tries + 1))
       if [ "$tries" = 1 ]; then locked control lanes "[[\"issue\"]]" >/dev/null || exit 8
       elif [ "$tries" -le 4 ]; then locked control now "$((tries + 6))" >/dev/null || exit 8; fi

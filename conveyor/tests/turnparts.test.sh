@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: the parts of the loop's turn (lib/run.sh) that end its own cards (turnended()) and count the cards
 # against the cap (turncount()), the loop's start (run()), the Self-heals upkeep job beside the turns (turnask(),
-# turnupkeep()) and the turn log's parts (lib/turns.sh).
+# turnupkeep()) and dispatch waits (lib/turns.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -84,10 +84,47 @@ t_restartfresh() {
     echo "echo \"\$CONVEYOR_KIDS\"" > "$new"
     pushjoin() { session=1; }
     cardcode() { echo abc123; }
-    turnlog() { :; }
     turnrestart'
   [ "$RC" = 0 ] && grep -qx "900001 900002 started" "$T/$CASE/run.out" \
     || fail "restart lost the session started during pushjoin: $(tail "$T/$CASE/run.out")"
+}
+
+# After a cap cut, the first end left no room and the stuck card's end went unrecorded.
+t_dispatchcapend() {
+  setup '[]'
+  fx_in 'declare -A mine=() took=() ranon=() kids=() stuck=()
+    asking=1 left=1 pct="" cap=2 started=0 now=running issues="" ctl=$(ctl)
+    ev_wait stop8 & active=$!
+    mine[$active]="c8 8"
+    ev_wait stop7 & first=$!
+    mine[$first]="c7 7"
+    cardsbusy && [ "$building" = 2 ] || exit 1
+    cap=1
+    stdb() { echo true; }
+    ev_signal stop7 && wait "$first" && turnended && cardsbusy && [ "$building" = 1 ] || exit 2
+    # Restoring the cap must not bring back the earlier end.
+    cap=2
+    stuck[$active]=build
+    endcard() { ENDELSE=""; ev_signal stop8; }
+    earliest=${EPOCHREALTIME/[.,]/}
+    turnended && cardsbusy || exit 3
+    latest=${EPOCHREALTIME/[.,]/}
+    fresh() { echo "c9 9 false"; }
+    cardrun() { :; }
+    turnpick && wait "$!" || exit 4
+    jq -e ".kind == \"end\" and .event >= $earliest and .event <= $latest" "$DISPATCHLOG"'
+  [ "$RC" = 0 ] || fail "expected the stuck card end after the cap cut ($RC): $(cat "$ST/dispatch.jsonl" "$T/$CASE/run.out" 2>&1)"
+}
+
+# A loop that restarts adopts a card that landed an hour ago after a new end. The next start took the old landing as
+# its event, and the log gave it a wait of an hour.
+t_dispatcholdland() {
+  setup '[]'
+  fx_in 'cap=1 building=0 releases=("end ${EPOCHREALTIME/[.,]/} ")
+    echo land > "$CARDS/c7.nocap"; touch -d "2026-01-01T00:00:00Z" "$CARDS/c7.nocap"
+    slotrecount "" c7
+    [ "${#releases[@]}" = 1 ] && [[ ${releases[0]} == "end "* ]] || { printf "<%s>\\n" "${releases[@]}"; exit 1; }'
+  [ "$RC" = 0 ] || fail "expected the newest release ($RC): $(cat "$T/$CASE/run.out" 2>&1)"
 }
 
 # Self-heals entry hd22841eec916. Bug it catches: the loop's card c7 started a session after the turn that last listed
@@ -169,31 +206,27 @@ t_runcapother() {
 }
 
 # Issue 3164. Bug it catches: the turn ran the Self-heals upkeep (healsexpire() and the steps beside it) in the loop's
-# own process before its pick, so with a step that took 30 s the released #7 waited that long for its card, and the
-# turn log had one part `ask` for all of it. Here healsexpire() waits up to 30 s for the event the card's start
-# signals (card()): only a pick that does not wait for the step starts the card in under 10 s. After the loop, the
-# real expiry ran (the entry of 2020 left the list), one job started (the turn after it ended is in its 60 s), and the
-# line of that turn has the job's healsexpire seconds.
+# own process before its pick, so with a step that took 30 s the released #7 waited that long for its card.
+# Here healsexpire() waits up to 30 s for the event the card's start signals.
 t_turnupkeepbg() {
   local t0
   setup "[$(issue 7 2026-01-01)]"
   jq -cn '{id: "h-old", card: "c1-7", issue: 7, repo: "r", area: "area:engine", finding: "F", why: "w", effect: "self-heals", from: "review", time: "2020-01-01T00:00:00Z"}' > "$ST/selfheals.jsonl"
   echo 1 > "$ST/selfheals.healed" # the judge's pass (healsrejudge()) is done: no judge to stub
-  t0=$EPOCHSECONDS
-  # loop: run() itself: the turn's parts, the job's start and the run's end that waits for it are parts of its turns.
-  serveeng "$SRC" 'nojobs; card() { record "$1" "$2" closed ok; ev_signal picked; }
-    eval "real_$(declare -f healsexpire)"; healsexpire() { echo "$BASHPID" >> "$STUB/upkeep"; ev_wait picked 30; real_healsexpire; }
+  # loop: only run starts the job beside the pick and waits for it before returning.
+  serveeng "$SRC" 'nojobs; stubissues
+    card() { record "$1" "$2" closed ok; ev_signal picked; }
+    eval "real_$(declare -f turnask)"
+    turnask() { [ -e "$STUB/firstask" ] || echo "$EPOCHSECONDS" > "$STUB/firstask"; real_turnask; }
+    eval "real_$(declare -f healsexpire)"; healsexpire() { echo "$BASHPID" >> "$STUB/upkeep"; ev_wait picked 30 && real_healsexpire; }
     run 1' > "$STUB/run.out" 2>&1
+  read -r t0 < "$STUB/firstask" || fail "no upkeep turn: $(cat "$STUB/run.out")"
   # The issue's 10 s, scaled with the run's load, stays under the step's 30 s, which a pick that waits for it takes.
   [ "$(st "select(.issue == 7 and .step == \"picked\") | .time | fromdateiso8601 - $t0 < $(loadlimit 10 30)" | sed -n 1p)" = true ] \
     || fail "with an upkeep step of 30 s, #7 was not picked in under $(loadlimit 10 30) s:$(st 'select(.issue == 7) | [.step, .time] | join(" ")' | tr '\n' ';') $(cat "$STUB/run.out")"
-  [ "$(jq -sc '.[0].parts | [has("issues"), has("healsparked"), has("ask")]' "$ST/turns.jsonl" 2>&1)" = '[true,true,false]' ] \
-    || fail "the first turn's line does not have the parts issues and healsparked and no ask: $(head -n 1 "$ST/turns.jsonl" 2>&1)"
   [ "$(wc -l < "$STUB/upkeep")" = 1 ] || fail "a turn in the 60 s after the upkeep job started a second one: $(wc -l < "$STUB/upkeep") jobs $(cat "$STUB/run.out")"
   ! grep -q '"h-old"' "$ST/selfheals.jsonl" && grep -q '"h-old"' "$ST/healsdropped.jsonl" \
     || fail "the upkeep job's expiry of h-old is not in the Self-heals list after the job ended: $(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
-  [ "$(jq -s 'map(.parts.healsexpire // 0) | add > 0' "$ST/turns.jsonl")" = true ] \
-    || fail "no turn line has the seconds of the job's healsexpire step: $(cat "$ST/turns.jsonl")"
 }
 
 # Issue 3164. Bug it catches: a `serve` restarted on new code (exec) while the Self-heals upkeep job ran, so the new loop
@@ -213,28 +246,25 @@ t_upkeeprestart() {
   [ "$(grep '^new:' "$T/$CASE/run.out")" = 'new: [/new/conveyor/conveyor.sh]' ] || fail "with the upkeep job ended, turnopen() did not name the restart script: $(cat "$T/$CASE/run.out")"
 }
 
-# A tail of two physical lines loses a turn across junk or a chunk boundary. The newest line has no newline.
-t_turnstatslast() {
+# Before the first dispatch a missing log used to report a read error.
+t_turnstatsmissing() {
   setup '[]'
-  { echo '{"parts":{"ask":99}}'
-    printf '{"parts":{"open":2},"pad":"%070000d"}\n' 0
-    printf 'broken\n{"parts":[]}\n{"parts":{"issues":3}}'
-  } > "$ST/turns.jsonl"
-  fx_in 'turnstats 2'
-  [ "$RC" = 0 ] && grep -qx 'the last 2 turns' "$T/$CASE/run.out" &&
-    grep -Eq '^open +2 +2$' "$T/$CASE/run.out" && grep -Eq '^issues +3 +3$' "$T/$CASE/run.out" &&
-    grep -Eq '^ask +- +-$' "$T/$CASE/run.out" || fail "wrong last two valid turns: $(cat "$T/$CASE/run.out")"
+  local out rc=0
+  out=$(loop history turns 2>&1) || rc=$?
+  [ "$rc" = 1 ] && [ "$out" = "conveyor: no dispatch is recorded in $ST/dispatch.jsonl" ] \
+    || fail "missing dispatch log gave $rc: $out"
 }
 
-# Issue 3164. Bug it catches: with ask gone from the parts a new line writes, `history turns` left out the ask of the
-# lines written before, so their time showed nowhere. An old line (ask) and a new one (healsparked, issues) both count.
-t_turnstatsask() {
+# A tail of two physical lines loses a wait across junk or a chunk boundary.
+t_turnstatslast() {
   setup '[]'
-  { echo '{"time":"2026-12-01T00:00:00Z","sec":9,"parts":{"open":1,"ask":7,"picks":1},"picked":0,"end":"nopick"}'
-    echo '{"time":"2026-12-01T00:01:00Z","sec":2,"parts":{"open":1,"healsparked":0.5,"issues":0.25,"ask":0},"picked":0,"end":"nopick"}' | jq -c 'del(.parts.ask)'; } > "$ST/turns.jsonl"
-  fx_in 'turnstats 5'
-  grep -Eq '^ask +7 +7$' "$T/$CASE/run.out" && grep -Eq '^issues +0.25 +0.25$' "$T/$CASE/run.out" && grep -Eq '^healsparked +0.5 +0.5$' "$T/$CASE/run.out" \
-    || fail "history turns over an old line with ask 7 and a new one with healsparked 0.5 and issues 0.25 did not show all three: $(cat "$T/$CASE/run.out")"
+  { echo '{"action":"start","card":"old","kind":"run","event":1,"choice":2,"started":3}'
+    printf '{"action":"start","card":"c1","kind":"end","event":1000000,"choice":2500000,"started":4000000,"pad":"%070000d"}\n' 0
+    printf 'broken\n{}\n{"action":"push","card":"c2","kind":"landed","event":1000000,"choice":2000000,"started":6000000}'
+  } > "$ST/dispatch.jsonl"
+  local out
+  out=$(loop history turns --last 2) && [ "$(tail -n +2 <<<"$out")" = $'start\tc1\tend\t1.5\t1.5\t3\npush\tc2\tlanded\t1\t4\t5' ] \
+    || fail "wrong last two dispatch waits: $out"
 }
 
 # Issue 3164. Bug it catches: the upkeep job outlived a stop of the loop. The loop is a process group of its own, as the
@@ -245,9 +275,9 @@ t_turnupkeepstop() {
   setup '[]'; mkfifo "$T/$CASE/alive"
   # loop: the job of a real run(), stopped mid-step; no direct call has a loop's process group to stop.
   set -m
-  serveeng "$SRC" 'nojobs; healsexpire() { ev_signal upkeep; exec 7> "$T/$CASE/alive"; ev_wait never 30; }; run 1' > "$STUB/run.out" 2>&1 & p=$!
+  serveeng "$SRC" 'nojobs; stubissues; healsexpire() { ev_signal upkeep; exec 7> "$T/$CASE/alive"; ev_wait never 30; }; run 1' > "$STUB/run.out" 2>&1 & p=$!
   set +m
-  ev_wait upkeep 20 || { kill -TERM -- "-$p"; fail "the loop's upkeep job did not start: $(cat "$STUB/run.out")"; }
+  ev_wait upkeep || { kill -TERM -- "-$p"; fail "the loop's upkeep job did not start: $(cat "$STUB/run.out")"; }
   exec {a}< "$T/$CASE/alive"
   kill -TERM -- "-$p"; wait "$p" 2>/dev/null
   timeout "$(loadlimit 20 30)" cat <&"$a" > /dev/null; rc=$?; exec {a}<&- # under the step's own end at 30 s, which would close the pipe too

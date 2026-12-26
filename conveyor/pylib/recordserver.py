@@ -109,7 +109,7 @@ def pushes(q, lines, args):
     if q == "owed":
         for r in reversed(lines):
             if r.get("step") == "landed" and r.get("sha"):
-                print(r["card"], r["issue"], r["sha"])
+                print(r["time"], r["card"], r["issue"], r["sha"])
                 break
         return
     tip, ran, prefix, on, allchecks = args

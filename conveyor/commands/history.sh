@@ -12,7 +12,7 @@
 # `conveyor.sh history debug <round>`: one debug run's reports, diffs and Evidence lines against main now
 # (tadebugdetail(), lib/testdebug.sh); `conveyor.sh history misses [<card id>]`: the prompt-cache misses of a card's
 # steps by cause, or their sums over the last 7 days, with what they cost (missdetail(), lib/claudelast.sh);
-# `conveyor.sh history turns [--last <n>]`: the median and p90 seconds of each part of the loop's last turns
+# `conveyor.sh history turns [--last <n>]`: waits for the last card starts and pushes
 # (turnstats(), lib/turns.sh).
 # Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1

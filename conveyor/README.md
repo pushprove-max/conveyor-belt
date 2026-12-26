@@ -537,8 +537,8 @@ month of the card's last line. A landed card also gets one line in `landed.tsv` 
 issue, the commit and the time. The end lines of each moved card (picked, landed, pushed, closed, blocked) stay in
 `archive/ended.jsonl`, with its test runs. The pick reads these two files, so it does not pick a landed or shut issue
 again. The main-red fix cards and `conveyor.sh land-branch` read the ended list too, and the Tests page keeps the
-card's test runs. The same run moves each line of `turns.jsonl` and `overlap.jsonl` that is more than 2 days old to
-`archive/turns-YYYY-MM.jsonl.gz` and `archive/overlap-YYYY-MM.jsonl.gz`, for the month of the line.
+card's test runs. The same run moves each line of `dispatch.jsonl` and `overlap.jsonl` that is more than 2 days old to
+`archive/dispatch-YYYY-MM.jsonl.gz` and `archive/overlap-YYYY-MM.jsonl.gz`, for the month of the line.
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
@@ -4329,24 +4329,18 @@ when the step wrote at both cache times, when its model has no price, when more 
 its misses come from tries on more than one model (`missModels`, for example after `control model` between two tries).
 A sum for a cause is null when one of its costs is null.
 
-Each turn of the loop adds one line to `turns.jsonl` in the state folder: `{time, sec, parts, picked, end}`. `time` is the
-start of the turn, `sec` is its length in seconds, and `picked` is the number of cards that the turn started. `end`
-tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side error), `wake` (a wake
-came after the turn read the issues), `stale` (a pick found the loop's code stale), `judged` (the same-file check
-lets no more issues start in this turn: the issues it judged have started or got a dependency, or you released a new
-text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for a different reason,
-for example a pause or a limit) or
-`nopick` (the turn made no pick). `parts`
-gives the seconds of each part of the turn: `open`, `ended`, `side`, `count`, `restart`, `healsparked`, `issues`,
-`healsrejudge`, `healsfixed`, `healscheck`, `healsexpire`, `healssweep`, `picks`, `overlap` (the same-file check, not
-in `picks`) and `wait`. A part that the turn did not get to is 0. `healsparked` marks the parked findings of the
-self-heals list, and `issues` reads what the pick reads. `healsparked`, `healsrejudge`, `healsfixed`, `healscheck`, `healsexpire` and
-`healssweep` are the steps of the self-heals upkeep job, which runs beside the turns. Their seconds go to the first
-turn that finds the job ended, and they are not in that turn's `sec`. A line written before these parts existed has
-one part `ask` in place of the upkeep steps and `issues`, and a line written before `end` was added has
-no `end` field.
-`conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.
-With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.
+Each card start and each push adds one line to `dispatch.jsonl` in the state folder. The line names the
+`card`, the `action` (`start` or `push`) and the `kind` of event. For example, `end` means a card ended,
+`land` means a card freed its slot to land, and `landed` means a landing was ready to push.
+
+The three times are in microseconds since the Unix epoch. `event` gives the time of the event, `choice` the
+time Conveyor chose the card or push, and `started` the time the card started or the push took the lock.
+For a push that carries several landings, the line names the last landing the loop chose. The landing record
+gives its time to the second. `time` gives the start in UTC for the archive.
+
+`conveyor.sh history turns --last <n>` shows the last `<n>` starts and pushes in the live log, or the last 100
+without `--last`. Each row gives the seconds from the event to the choice, from the choice to the start
+and for the whole wait.
 
 ## One card's state
 

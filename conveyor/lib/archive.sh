@@ -108,7 +108,17 @@ archprep() { # <folder>
 archline() { # <log> <line>
   { flock 7 && printf '%s\n' "$2" >> "$1"; } 7>>"$1.archive.lock"
 }
-# Moves lines of <file> (TURNLOG, lib/turns.sh; OVLLOG, lib/ovlcards.sh) whose time is over ARCHIVE_DAYS days old, at
+# Epoch microseconds keep subsecond waits. The archive groups lines by UTC time.
+dispatchlog() { # <action> <card> <kind> <event: microseconds or landing UTC> <choice>
+  local row
+  row=$(jq -cn --arg action "$1" --arg card "$2" --arg kind "$3" --arg event "$4" \
+    --argjson choice "$5" --argjson started "${EPOCHREALTIME/[.,]/}" '
+    {action: $action, card: $card, kind: $kind,
+     event: ($event | if $kind == "landed" then fromdate * 1000000 else tonumber end),
+     choice: $choice, started: $started, time: ($started / 1000000 | floor | todate)}') &&
+    archline "$DISPATCHLOG" "$row" || echo "conveyor: could not log $1 for $2 in $DISPATCHLOG" >&2
+}
+# Moves lines of <file> (DISPATCHLOG; OVLLOG, lib/ovlcards.sh) whose time is over ARCHIVE_DAYS days old, at
 # each archive run, to <prefix>-YYYY-MM.jsonl.gz (the month of the line), the rest kept live, in their order. A line with no time
 # stays live; with none to move, no file changes. The archive is written first: a run stopped before the rewrite leaves
 # lines in both, never in neither.
@@ -134,8 +144,8 @@ archlog() { # <file> <archive prefix> <line label>
   fi
   rm -rf "$d"; return 0
 }
-archturns() { archlog "$TURNLOG" turns turn; }
-# These lists can be rewritten, unlike the append-only turn log. Hold their writers' lock through the move.
+archdispatch() { archlog "$DISPATCHLOG" dispatch dispatch; }
+# These lists can be rewritten, unlike the append-only dispatch log. Hold their writers' lock through the move.
 archfindings() { # <scratch> <declined | healsdropped>
   local d=$1/$2 name=$2 file=$HEALSDROPPED days=90 f moved='' time
   time='select(.from != "sort" and (.dropped.batch | not) and .batched == null and (.freed // [] | length) == 0) | .dropped.time'
@@ -159,7 +169,7 @@ archfindings() { # <scratch> <declined | healsdropped>
 }
 archiverun() {
   local d k size ino off sum left b='' ask shut
-  archturns
+  archdispatch
   archlog "$OVLLOG" overlap "overlap outcome"
   mkdir -p "$ARCHIVE" && d=$(mktemp -d) || return 0
   ( flock 7 && archfindings "$d" healsdropped ) 7>>"$SELFHEALS.lock" || echo "conveyor: could not archive $HEALSDROPPED" >&2

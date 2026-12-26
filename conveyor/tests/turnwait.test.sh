@@ -224,8 +224,65 @@ t_jobclocks() {
     || fail "wrong waits, lost checks, side jobs or archives: $(cat "$STUB"/{timers,lost,side,archive} "$T/$CASE/run.out")"
 }
 
-t_dispatchend() { dispatchcase end; }
+# A replacement start used to have no wait of its own.
+t_dispatchend() {
+  dispatchcase end
+  jq -es 'map(select(.action == "start" and (.card | endswith("-8")))) |
+    length == 1 and (.[0] | .kind == "end" and .event > 0 and .event <= .choice and .choice <= .started)' "$ST/dispatch.jsonl" >/dev/null \
+    || fail "missing or unordered start after #7 ended: $(cat "$ST/dispatch.jsonl" 2>&1)"
+}
 t_dispatchland() { dispatchcase land; }
+
+# A temporary wait used to reset the event time at the next count.
+t_dispatchheld() {
+  setup '[]'
+  fx_in 'declare -A mine=() ranon=()
+    asking=1 left=1 pct="" building=0 cap=1 started=0 now=running issues="" ctl=$(ctl)
+    cardrun() { :; }
+    fresh() { echo "$answer"; }
+    slotreleased end "$CARDS/c7.exit"
+    before=${EPOCHREALTIME/[.,]/}
+    answer=wait
+    turnpick || [ "$waits" = 1 ] || exit 2
+    turnended && cardsbusy || exit 3
+    answer="c8 8 false"
+    turnpick && wait "$!" || exit 4
+    jq -e --argjson before "$before" ".kind == \"end\" and .event <= \$before" "$DISPATCHLOG"'
+  [ "$RC" = 0 ] || fail "a held pick lost the original end time: $(cat "$ST/dispatch.jsonl" "$T/$CASE/run.out" 2>&1)"
+}
+
+# A landing that waited, resumed work or found no issue left stale releases for later starts.
+t_dispatchstale() {
+  setup '[]'
+  fx_in 'cd "$R" && mkdir -p "$CARDS" || exit 1
+    me=$BASHPID
+    declare -A mine=([$me]="c7 7") took=([$me]=1) ranon=()
+    asking=1 left=4 pct="" cap=3 started=0 now=running eventkind=wake issues="" ctl=$(ctl)
+    wakeloop() { :; }
+    cardrun() { :; }
+    fresh() { echo "$answer"; }
+    capmark c7 land && cardsbusy && [ "$building" = 0 ] || exit 2
+    : > "$CARDS/c7.idle"
+    cardsbusy && [ "$building" = 1 ] || exit 3
+    rm "$CARDS/c7.idle"
+    cardsbusy && [ "$building" = 0 ] || exit 4
+    answer="c8 8 false"
+    turnpick && wait "$!" || exit 5
+    capmark c7 build && cardsbusy && capmark c7 land && cardsbusy || exit 6
+    capmark c7 build && cardsbusy || exit 7
+    answer="c9 9 false"
+    turnpick && wait "$!" || exit 8
+    capmark c7 land && cardsbusy || exit 10
+    answer=empty
+    turnpick || [ "$TURNWHY" = empty ] || exit 11
+    mine=([$me]="c7 7")
+    turnended && cardsbusy || exit 12
+    answer="c10 10 false"
+    turnpick && wait "$!"'
+  [ "$RC" = 0 ] && jq -es 'map([.card,.kind]) == [["c8","wake"],["c9","wake"],["c10","wake"]]' "$ST/dispatch.jsonl" >/dev/null \
+    || fail "a later start inherited a stale landing ($RC): $(cat "$ST/dispatch.jsonl" "$T/$CASE/run.out" 2>&1)"
+}
+
 t_dispatchrecord() { dispatchcase record; }
 t_dispatchurg() { dispatchcase urg; }
 t_dispatchcontrol() { dispatchcase control; }
@@ -408,16 +465,20 @@ dispatchcase() {
       fi
       orig_turnwait "$@"
     }
-    eval "orig_$(declare -f turnmark)"
-    turnmark() {
-      if [ -e "$STUB/fired" ] && [ "$started" = 1 ]; then
-        case $1 in
-          picks) if [ "$event" = urg ]; then echo land > "$CARDS/${mine[${!mine[*]}]% *}.nocap"; fi ;;
-          open|ended|side|count|restart|issues) echo "$1" >> "$STUB/between" ;;
-        esac
+    eval "orig_$(declare -f dispatchpick)"
+    dispatchpick() {
+      if [ "$event" = urg ] && [ -e "$STUB/fired" ] && [ "$started" = 1 ]; then
+        echo land > "$CARDS/${mine[${!mine[*]}]% *}.nocap"
       fi
-      orig_turnmark "$@"
+      orig_dispatchpick "$@"
     }
+    for fn in turnopen turnside turncount turnrestart turnask; do
+      eval "orig_$(declare -f "$fn")"
+      eval "$fn() {
+        if [ -e \"\$STUB/fired\" ] && [ \"\$started\" = 1 ]; then echo $fn >> \"\$STUB/between\"; fi
+        orig_$fn \"\$@\"
+      }"
+    done
     card() {
       if [ "$2" = 7 ]; then
         [ "$event" != end ] || record "$1" "$2" closed ok

@@ -81,7 +81,7 @@ t_runoldprobeonce() {
 # one card runs, builds and waits, and #8's is gone from running and cards. The case runs run() itself, so it fails too
 # if run() stops counting again after its picks (turnpickstep()). Stand-ins: the ask (turnask()), the picks' idle check
 # (pickidle()), the pick itself (turnpicks(), which starts one card and ends #8's), the heals batches, the background
-# jobs (nojobs) and turnmark(), which starts #8's card as the first turn opens and reads loop.json as the next opens,
+# jobs (nojobs) and turnopen(), which starts #8's card as the first turn opens and reads loop.json as the next opens,
 # before that turn counts again.
 t_pickedsay() {
   local a
@@ -90,10 +90,10 @@ t_pickedsay() {
   # shellcheck disable=SC2016 # expanded in the engine shell
   serveeng "$SRC" 'nojobs; turnask() { asking=1; }; pickidle() { return 1; }; healsharmbatch() { return 1; }; healsselfbatch() { return 1; }
     turnpicks() { ev_signal c8; wait "$b"; mkdir -p "$CARDS" && : > "$CARDS/c20260101T000000-t-9.idle"; started=$((started + 1)); building=$((building + 1)); return 0; }
-    eval "orig_$(declare -f turnmark)"
-    turnmark() { [ "$1" != open ] || [ -z "${opened:-}" ] || { jq -c "[.building, .waiting, .running, .cards]" "$SAYS"; exit 0; }
-      [ "$1" != open ] || { ev_wait c8 & b=$! mine[$!]="c20260101T000000-t-8 8" opened=1; }
-      orig_turnmark "$@"; }
+    eval "orig_$(declare -f turnopen)"
+    turnopen() { [ -z "${opened:-}" ] || { jq -c "[.building, .waiting, .running, .cards]" "$SAYS"; exit 0; }
+      { ev_wait c8 & b=$! mine[$!]="c20260101T000000-t-8 8" opened=1; }
+      orig_turnopen "$@"; }
     CONVEYOR_ADOPT="'"$a"' c20260101T000000-t-9 9 x" run 1' 8>> "$ST/cards.jsonl.run" > "$STUB/run.out" 2>&1
   kill "$a" 2>/dev/null; wait "$a" 2>/dev/null
   [ "$(tail -n 1 "$STUB/run.out")" = '[1,1,1,["c20260101T000000-t-9"]]' ] \
@@ -527,7 +527,7 @@ t_restartmsg() {
   local stub=$STUB/next.sh
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$stub" && chmod +x "$stub" || fail "the stub script could not be written"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'new="'"$stub"'"; cardcode() { echo "${2:-$RAN}"; }; tree() { :; }; turnlog() { :; }; p_inhibit_stop() { :; }
+  fx_in 'new="'"$stub"'"; cardcode() { echo "${2:-$RAN}"; }; tree() { :; }; p_inhibit_stop() { :; }
     ( declare -A mine=() kids=() took=() ranon=(); FOLLOW="" RAN=abc123 pusher="" keeper="" self=x inhibitor=""
       turnrestart )
     ( declare -A mine=([999999]="c20260101T000000-t-7 7") kids=() took=() ranon=([999999]=def456); FOLLOW="" RAN=abc123 pusher="" keeper="" self=x inhibitor=""

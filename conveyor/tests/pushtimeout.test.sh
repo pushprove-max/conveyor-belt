@@ -36,7 +36,10 @@ t_pushtimeoutkill() {
     || fail "health's pushError is not a time-out with no check and no fix: $(loop health | jq -c .pushError)"
   # The loop's next turn once the pack's pushRetry time has passed since its last try (tried, triedat) pushes again.
   # shellcheck disable=SC2016 # run by pnow in the loop's shell
-  pnow eval "$STUBPUSH"'nopack="" new="" pusher="" PUSH_RETRY=600; tried=$(owed); triedat=$((SECONDS - 600)); pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"'
+  pnow eval "$STUBPUSH"'nopack="" new="" pusher="" PUSH_RETRY=600
+    readowed && [ -n "$owed" ] || exit 1
+    tried=$owed triedat=$((SECONDS - 600))
+    pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"'
   [ "$(cat "$STUB/pushcalls" 2>&1)" = "c1 1" ] \
     || fail "after the time-out and the pushRetry time, the loop's turn did not push c1 again: $(cat "$STUB/pushcalls" "$T/$CASE/push.out" 2>&1)"
 }
