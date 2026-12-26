@@ -29,7 +29,7 @@ gonewt() { # <card> <worktree> <its last step>
 # its filed or blocked line (a power cut while it filed its follow-ups; revive() skips a card that landed). It gets the
 # blocked line with filing that a failed filing gets (landfile(), lib/cardland.sh), its review kept, and is not given
 # back: it landed. Its lines are read again from the store once its process is gone, so a card that wrote its filed line
-# since the turn's read stays. Bug: with no such line its filing never ended, so each issue that depends on it waited
+# since the loop's read stays. Bug: with no such line its filing never ended, so each issue that depends on it waited
 # for good (filingnow(), DEPS in lib/prompts.sh). The follow-ups it filed before it stopped are withdrawn first, as a
 # failed filing withdraws them (unfile(), lib/followups.sh). Bug: they stayed open and named on no card line, so an
 # issue that depends on the card's issue could start before them.
@@ -42,7 +42,7 @@ revivefiling() { # <the loop's own cards, one a line>
     open=$(recordask filingopen "$c" </dev/null) || return 1
     [ "$open" = true ] || continue
     # The follow-ups it filed before it stopped (<card>.fucards), withdrawn as a failed filing's are. One not withdrawn
-    # (GitHub down) leaves the card as it is, its filing open, so its dependents still wait; the next turn tries again.
+    # (GitHub down) leaves the card as it is, its filing open, so its dependents still wait; the loop tries again.
     unfile "$n" "$CARDS/$c.review" || { echo "conveyor: card $c landed, and its process was gone before it filed its follow-ups; a follow-up it filed could not be withdrawn, so its filing stays open until it is" >&2; continue; }
     ( BLOCKFILING=1 block "$c" "$n" "$CARDS/$c" "$FILINGGONE" ) || continue
     echo "conveyor: card $c landed, and its process was gone before it filed its follow-ups; it is blocked, its review kept"

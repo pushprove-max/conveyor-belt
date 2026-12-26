@@ -231,7 +231,7 @@ def asks(cs):
 
 
 def pushwaits(pw, un, fail, loop, ctl, pushing, turn, now):
-    """pushWaits: why the loop has not pushed the landed cards, when it says or has made no turn; None otherwise."""
+    """pushWaits: why the loop has not pushed the landed cards, when it gives a reason or its push check is overdue; None otherwise."""
     u = un[-1] if un else None
     rules = ctl.get("rules") if isinstance(ctl, dict) else None
     if u is None or loop is not True or _g(rules, "push") is False or (pushing is not None and not pushing.get("stale")) \
@@ -241,7 +241,7 @@ def pushwaits(pw, un, fail, loop, ctl, pushing, turn, now):
     if w is not None and w.get("sha") == u.get("sha") and isnum(w.get("turns")) and w["turns"] >= 3 and isinstance(w.get("held"), str):
         o = {"held": w["held"], "turns": w["turns"]}
     elif w is not None and now - fromdate(un[0]["since"]) >= 3 * turn and now - fromdate(w.get("at")) >= 3 * turn:
-        o = {"held": f"the loop has made no turn since {w.get('at')}: a step of its turn has not ended", "turns": None}
+        o = {"held": f"the last recorded push check was at {w.get('at')}", "turns": None}
     else:
         return None
     return {"card": u.get("card"), "issue": u.get("issue"), "sha": u.get("sha"), "since": un[0]["since"],

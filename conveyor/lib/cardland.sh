@@ -612,11 +612,11 @@ cardfailed() {
 }
 # A card of the loop (LOOPCARD, cardrun(), lib/run.sh) whose landing did not land, before it works again (its lint,
 # checks, tests or a session): its land step was off the cap, so the loop may have filled the cap with new cards
-# meanwhile. It sleeps, <worktree>.capheld and <worktree>.idle standing, until a turn of the loop finds room for it
+# meanwhile. It sleeps, <worktree>.capheld and <worktree>.idle standing, until the loop finds room for it
 # under the cap and takes both marks away (capfree()). It wakes the loop (wakeloop(), lib/control.sh), so with room
-# already there that turn comes at once. Its start line marked waitFor: cap says so, and stop (halt(), lib/runjobs.sh)
+# already there the loop checks at once. Its start line marked waitFor: cap says so, and stop (halt(), lib/runjobs.sh)
 # and `shut` (shutopen(), lib/stuck.sh) end a card that waits here: no landing of it is under way.
-# A card that no loop runs (land-branch, `lane fast land`) has no turn to
+# A card that no loop runs (land-branch, `lane fast land`) has no loop to
 # let it go: it goes on at once. Nor does a main-red fix card or a Tests page repair card for main (capred(): named in
 # MAINRED, or redfix.sh redtacard(); redfix(), lib/run.sh; pick.sh redtests()) wait: the cards that fill the cap may
 # wait for main (mainwait(), lib/mainred.sh), so for its fix, and the loop picks no other fix card while it is open
@@ -656,15 +656,15 @@ capowed() { # <card> <issue> <worktree> <the step it waits to work in>
   [ -s "$3.capheld" ] || return 0
   caphold "$1" "$2" "$3" "$4" "waited on another card"
 }
-# In the loop's turn (turncount(), lib/run.sh): lets go of the held cards (caphold()) while the cards that work and
+# On a slot recount (cardsbusy(), lib/run.sh): lets go of the held cards (caphold()) while the cards that work and
 # count against the cap (including other active cards such as `land-branch` cards, given as <other count>) are fewer
 # than the cap, and takes away their .idle as it does, so a card let go counts from then.
 # Only a card that waits on another card at its claim (settle(), lib/claim.sh: <worktree>.idle, with its live record
 # naming that card and what it waited) is not counted here, so a card
 # that waits on a held card's files does not keep it held for ever. Before a held
-# card is let go in a turn that left such cards out, each of them gets "owed" in its <worktree>.capheld, so it waits for
+# card is let go after a count that left such cards out, each of them gets "owed" in its <worktree>.capheld, so it waits for
 # room when its wait ends (capowed()); one whose .idle is gone once the mark is written works already, so its mark goes
-# and it counts. A card marked "owed" in an earlier turn that has no .idle counts, and its mark stays: its wait may have
+# and it counts. A card marked "owed" in an earlier count that has no .idle counts, and its mark stays: its wait may have
 # ended before it read the mark. Every other waiting card counts: it works again with no look at the cap (one that
 # waits for its seat's CLI, cliwake(), lib/run.sh; for main or the machine hold, lib/mainred.sh).
 capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the cap> [cards outside the loop]

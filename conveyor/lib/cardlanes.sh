@@ -49,9 +49,9 @@ def cardorigin($fu; $filed): cardkind($fu) as $c
 def cardorigin($fu): cardorigin($fu; []);'
 : "$CARDKIND" # Used by picked-line writers and the snapshot.
 # What of a control record the lanes' plan reads, as one line: null while every lane is open (the pick is then
-# today's, at any cap). The loop's turn gives the pick that of the record the same-file check judged under (LANESEEN,
+# today's, at any cap). The loop gives the pick that of the record the same-file check judged under (LANESEEN,
 # turnpick(), lib/run.sh; overlap(), lib/pick.sh), and the pick compares its own (pick(), lanesame()): a change between the two (the Rules tab's order turned round while the model judged) can
-# start an issue the check never judged, so the turn checks again before an ordinary pick.
+# start an issue the check never judged, so the loop checks again before an ordinary pick.
 lanekey() { # <control record>
   jq -c 'if any((.lanes // [])[]; . != []) then {lanes, lend: (.laneLend == true), cap} else null end' <<<"$1"
 }
@@ -62,7 +62,7 @@ lanekey() { # <control record>
 # judged (the cap check, pickcap(), lib/pick.sh, holds the pick when no slot is free). Under a cap of 1 the one lane is
 # open, and it starts a card only with the belt empty (pickcap()): a card with no GitHub issue has nothing there to
 # change the same file as, and an issue the check did not judge is refused (pickjudged(), lib/pick.sh). Bugs: a cap
-# lowered from 2 to 1 during the check, Card 1 still free, held the pick for a turn (self-heals entry h16b88619d610),
+# lowered from 2 to 1 during the check, Card 1 still free, held the pick until the next check (self-heals entry h16b88619d610),
 # also when no free lane of the check's plan was open, or when dropping the lanes past the new cap left every kept lane
 # open so lanekey() returned null (self-heals entry hb27951f5e6a5).
 lanesame() { # <seen> <control record>

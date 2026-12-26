@@ -86,7 +86,7 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   only from an issue that Conveyor split. If the umbrella is very long, the brief holds its start
   and says where the rest is. If Conveyor cannot read the umbrella, the brief says so and the card continues. The
   Board and Pulse show each as "Split part of #<umbrella>". When the position is known, they show it
-  after the issue number, as in "Split part of #3409 (2 of 4)". At the next turn after each part card
+  after the issue number, as in "Split part of #3409 (2 of 4)". At the next check after each part card
   is done, Conveyor closes the umbrella. A part is done when it landed, when it ended `ALREADY-DONE` (main already
   does its work), or when you shut it with `conveyor.sh shut <card id> --done`. A part that you drop with
   `conveyor.sh shut <card id> --moved` is done too, but it did not land: the closing comment names it as not
@@ -107,14 +107,14 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   The hold on the umbrella is the split's, not yours: `conveyor.sh foreman status` and the Board show it as "held as
   the umbrella of a split: waits for <part card ids>". The list has the parts that the umbrella waits for. A part
   that the umbrella still waits for after a shut (a part that a grown part was cut into, or a part that Conveyor
-  shut) has "(shut)" after its id. When no part is in the list, it says "each slice landed; the loop closes it at
-  its next turn", or "each slice landed or was shut" when you shut one. A part that depends on a part that was shut and did not land does not wait with no end.
+  shut) has "(shut)" after its id. When no part is in the list, it says "each slice landed",
+  or "each slice landed or was shut" when you shut one. A part that depends on a part that was shut and did not land does not wait with no end.
   Needs you and `conveyor.sh foreman status` show it as blocked: "waits on <card id> (<title>), which was shut
   without landing". Retry on it retries the shut part, and the blocked part then waits for that part again.
   `conveyor.sh retry <card id>` of the shut part does the same. When the shut part lands by hand (`land-branch`,
-  below), the blocked part goes on at the next turn. Shut stops the blocked part. The umbrella stays held
+  below), the blocked part goes on at the next check. Shut stops the blocked part. The umbrella stays held
   while it waits for one of its other parts (see above). When it waits for no part, Conveyor closes the umbrella at
-  the next turn.
+  the next check.
   A part that was shut while it waited to be picked again is off the queue. `conveyor.sh retry <card id> --fresh` of
   it puts it back from the split, with its title, its Done-when items and its `Depends on:` lines, and its next card
   builds from nothing. The parts that depend on it wait for it again. If an older split line keeps no saved labels
@@ -125,7 +125,7 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   a part that you shut, and a part that is gone from the queue, each with its own card ID. It does not give back slices
   cut from a grown part. A part that landed or ended `ALREADY-DONE` stays as it is. Each part starts from its kept
   work. With `--fresh`, it builds from nothing, or from its branch's tip when you landed it by hand. When those parts
-  and any slices cut from grown parts (including held ones) are done, Conveyor closes the umbrella at the next turn.
+  and any slices cut from grown parts (including held ones) are done, Conveyor closes the umbrella at the next check.
   A part counts as landed only while main has its commit. To land a part by hand, put its
   change on a branch named as the part's card id and run `conveyor.sh land-branch <card id>` ([Commands](commands.md)).
   That card lands as the part, and its review holds it to the part's Done-when items.
@@ -691,7 +691,7 @@ each of its cases, the card ends as `closed`, and its `closed` line names those 
 for each case it holds. A newer card that landed counts only for a case that passes its one run on main,
 and only while main is still the commit of that run. A card that keeps a
 reviewed change from a rebuild after a landing conflict does not close this way. Otherwise the card is blocked. A
-blocked card of this kind closes later, at a turn of the loop, when newer main-red fix cards on the belt hold each of
+blocked card of this kind closes at a later check when newer main-red fix cards on the belt hold each of
 its cases. It then leaves Needs you, and you do nothing.
 
 When a main-red fix card ends as `closed` because its cases pass on main, each of those cases gets one entry on the
@@ -770,7 +770,7 @@ Before a build, fix or review session starts, Conveyor checks that the CLI of it
 reinstall can remove a CLI for a short time. So when the CLI is missing, Conveyor reads the host's CLIs again for
 about two minutes. When the CLI is still missing, the card waits in its step and still counts against the card cap. The Board and
 `/pulse` show the wait as `waiting for <cli>`. When the host's CLIs list that CLI again, the loop starts the step on
-the card's kept work in its next turn. You do not retry the card. A seat set to a CLI that this
+the card's kept work in its next check. You do not retry the card. A seat set to a CLI that this
 host never had blocks the card at once, and the reason names the seat and the CLI. When the only record of Claude
 Code is an empty `claude` entry that an engine up to v1.9 wrote in the host's CLI report, Conveyor reads the host's
 CLIs again for the two minutes, and then blocks the card with that reason. The card does not wait. A review that
@@ -1119,7 +1119,7 @@ card. Without the flag, the card stops as before.
 So a change of lint policy needs no yes when the card's issue names the file, or when you approved it at
 `land-branch`. Any other change of lint policy stops the card for your yes.
 
-To approve, add a `Visible change approved:` line to the issue, as for a visible change. The next turn of the loop
+To approve, add a `Visible change approved:` line to the issue, as for a visible change. The next check of the loop
 then gives the card back if it still waits for your yes. Its next card lands the kept patch with no build and no review, unless your yes gives a
 condition (below). Lint does not run again for that card when main has changed no file that lint reads and no lint
 setting since the lint pass before the stop. A retry with no new
@@ -1470,7 +1470,7 @@ about how likely the failure is:
   told. Private text is published, or a security hole opens. A second copy of an existing helper, parser, formatter,
   style or fact is also `harm`, never `cleanup`.
 - `self-heals`: the failure heals itself. A card waits longer, a step runs again, or a slot is over its cap for a short
-  time. Wrong or missing text is corrected at the next poll or turn. Extra work or cost gives no wrong result.
+  time. Wrong or missing text is corrected at the next poll or check. Extra work or cost gives no wrong result.
 - `cleanup`: the fix changes nothing that the code does. Examples are an unused variable, a check that another check
   repeats, a name that misleads, or a comment that is out of date. A copy of an existing helper, parser, formatter,
   style or fact is never `cleanup`.
@@ -1479,7 +1479,7 @@ about how likely the failure is:
 - `docs drift`: a guide or README leaves out, or describes wrongly, what the code does correctly.
 
 For a `self-heals` finding, the judge also names how the failure heals: `wait` (a card waits longer), `again` (a step
-runs again), `text` (the next poll or turn corrects the text), `extra` (extra work or cost only) or `docs` (a doc or
+runs again), `text` (the next poll or check corrects the text), `extra` (extra work or cost only) or `docs` (a doc or
 comment). The judge writes it after the kind, as `self-heals: wait: <reason>`. The entry on the self-heals list keeps
 it as `heal`. A new sighting of the finding changes it, but not while a batch card holds the entry. When the judge names no way, or a way that is not on this
 list, the entry has no `heal`. The finding still goes to the list.
@@ -1580,7 +1580,7 @@ After a card lands, the loop leaves `harm` entries open. It checks each other op
 that the card changed. An entry stays when main still has the line its
 Proof quotes. Otherwise the judge says whether main still has the problem. A fixed entry shows under "Dropped entries" as
 "fixed on main by" and the id of that card. An entry that a batch card holds is not checked, and the docs list is not checked.
-When a batch card lands, or closes for a reason other than a shut, its entries leave the list at the next loop turn.
+When a batch card lands, or closes for a reason other than a shut, its entries leave the list at the next upkeep check.
 They show under "Dropped entries" as "fixed on main by" and the id of that batch card. An entry of a blocked batch card
 stays on the list.
 `conveyor.sh heals check` checks all the open entries of the self-heals list and of the docs list against main as it is
@@ -1610,14 +1610,14 @@ starts it and stops it, and shows each step and the result ([Self-heals tab](boa
 Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it when
 one of the rules below is on. The Foreman's status gives the count and does not report the list as something to do.
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
-entries for you: at a turn that has a free slot, it files one harm batch card for each area that has `harm` entries
+entries for you: when the loop has a free slot, it files one harm batch card for each area that has `harm` entries
 and no open harm batch card. The card holds up to `rules.batchsize` (10 at first) of the area's `harm` entries, and it goes to the queue, so you
 do not have to release it. The loop also takes a `cleanup` entry that went on the list in place of a follow-up (a
 `[cleanup]` P2 or P3 of a follow-up card, of a card at the depth cap, or of the rule `rules.p2followups` set to
 `batch`), as it takes a `harm` entry. It does not take a `cleanup` entry that the judge sorted. When that card lands or closes, the next `harm` entries of the area get a new card. The
 rule is off at first: then the loop files no harm batch card, and you file them ([Configuration](configuration.md)).
 With the rule `rules.healbatch` on (`conveyor.sh control rules healbatch=on`), the loop also files the other
-entries: at a turn that has a free slot, it files one Self-heals batch card for each area that has ready entries that
+entries: when the loop has a free slot, it files one Self-heals batch card for each area that has ready entries that
 are not harm batch entries and no open card holding one of those entries for that area (a card filed by hand with harm
 batch entries alone does not block it). The card holds up to `rules.batchsize` (10 at first) of these entries, and it
 goes to the queue. The rule is off at first.
@@ -1683,7 +1683,7 @@ moves the finding into the collapsible **Dismissed** fold, where **Restore** ret
 
 `conveyor.sh heals sort` sorts the work that was filed before this rule, with the same judge. The loop runs it by
 itself, with `run` and `serve` alike, and picks no card until a sort has run. When the open issues cannot be read,
-the sort changes nothing and the loop tries again at a later turn. The sort reads each queued follow-up card that no
+the sort changes nothing and the loop tries again at a later check. The sort reads each queued follow-up card that no
 card has picked, also a held one, and each open issue that is one review finding (a `[P0]` to `[P3]` title with a
 Proof). To file a review finding by hand so that the sort reads it, start the title with `[P0]` to `[P3]` and
 include a `Proof:` line. The sort also reads each finding of an open audit issue that holds many findings. The sort uses the same kinds as

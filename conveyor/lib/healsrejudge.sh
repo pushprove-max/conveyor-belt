@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The one-time pass that fills heal, the way of healing, on the self-heals list's entries written before the judge
 # named it (healsput(), lib/followups.sh), and the pass after landings that closes the entries main now fixes
-# (healsfixed()), and at each turn the close of the entries a batch card that ended holds (healsbatchgone()), and the one-time mark
+# (healsfixed()), and during upkeep the close of the entries a batch card that ended holds (healsbatchgone()), and the one-time mark
 # of the entries dropped by hand that the check of 3 Dec 2026 found fixed (healscheck1203()). Sourced by lib/heals.sh.
 # The most entries one judge call is given.
 HEALSREJUDGEMAX=40
@@ -11,9 +11,9 @@ HEALSREJUDGER=''
 # (HEALSHEALTRY, a file whose time is that of the last failure: it is kept across a restart of the loop).
 healsrejudgedue() { [ "$(cat "$HEALSHEALED" 2>/dev/null)" != 1 ] && { [ ! -e "$HEALSHEALTRY" ] || ! p_newer "$HEALSHEALTRY" 3600; }; }
 # The Self-heals upkeep job's call (turnupkeep(), lib/run.sh): the pass, when it is due and none the job started still runs, in the background, as
-# healsonce() runs the sort: the judge's call takes minutes, and the loop's turn (and its signal traps) never waits in it.
+# healsonce() runs the sort: the judge's call takes minutes, and the loop (and its signal traps) never waits in it.
 healsrejudgeturn() {
-  healsrejudgedue || return 0 # only to start no job at each turn once it is done: healsrejudge() reads it again under its lock
+  healsrejudgedue || return 0 # skip a completed job: healsrejudge() reads it again under its lock
   [ -z "$HEALSREJUDGER" ] || ! p_jobruns "$HEALSREJUDGER" || return 0
   ( healsrejudge ) 8>&- < /dev/null & HEALSREJUDGER=$!
 }
@@ -92,7 +92,7 @@ Read the code a finding names, as it stands in this worktree (main), when you ne
 # (TADONE, lib/paths.sh: landed, or closed for a reason that is no shut; shut() gives the entries back, healsfree(),
 # lib/followups.sh). A blocked card, an open one, one given back (`retry` moves its lines to the retried file) and one
 # not yet picked hold them still. One read of the records and the ended list for all of them, keyed by issue, card and
-# entry in one jq pass (#3164: a read for each batch card took minutes of the turn's healsexpire step). Fails when the
+# entry in one jq pass (#3164: a read for each batch card took minutes in healsexpire). Fails when the
 # records cannot be read.
 healsbatchcards() { # <batched>...
   local r mapping=$TACARDS
@@ -120,11 +120,11 @@ healsscanfiles() {
     [ ! -e "$path" ] || p_filekey "$path" || return 1
   done
 }
-# At each turn (healsexpiry(), lib/heals.sh): the entries of <list> (the self-heals list or the docs list) that a batch
+# During upkeep (healsexpiry(), lib/heals.sh): the entries of <list> (the self-heals list or the docs list) that a batch
 # card or docs sweep card holds (batched) leave it for the dropped record, with dropped {time, why: fixed, filed: that
 # card's id, batch: its batched} (healsgone()), once that card has ended (healsbatchcards()): its change fixed them, and no other writer
 # frees them. Under the list's lock, and for the docs list the self-heals list's too (the dropped record is written
-# under it); a turn that finds a lock held changes nothing and tries at the next. Fails when the list or the records
+# under it); a held lock leaves the list unchanged until the next check. Fails when the list or the records
 # cannot be read, or the list cannot be written.
 healsbatchgone() { # <list>
   local f=$1 key list
@@ -157,7 +157,7 @@ healsfixeddue() {
     { [ "$interval" = 0 ] || [ ! -e "$HEALSFIXEDMARK.scan" ] || ! p_newer "$HEALSFIXEDMARK.scan" "$interval"; }
 }
 # The Self-heals upkeep job's call (turnupkeep(), lib/run.sh), beside healsrejudgeturn(): the pass, when it may run and none the job started still
-# runs, in the background: the judge's call takes minutes, and the loop's turn never waits in it.
+# runs, in the background: the judge's call takes minutes, and the loop never waits in it.
 healsfixedturn() {
   healsfixeddue || return 0
   [ -z "$HEALSFIXER" ] || ! p_jobruns "$HEALSFIXER" || return 0
@@ -326,7 +326,7 @@ healsfixedask() { # <w> <commit>
   ( flock -w 30 9 || exit 1
     k=$(wc -l < "$SELFHEALS") || exit 1
     # Each process substitution closes the lock's fd 9 first: the shell does not wait for it to end, and one still
-    # running held the lock past this block, so the turn's healsexpire() (flock -n) expired nothing.
+    # running held the lock past this block, so healsexpire() (flock -n) expired nothing.
     while IFS= read -r x; do
       ids=$(jq -c --arg c "$x" --slurpfile live "$SELFHEALS" '[.[] | select(.card == $c) | .id] - [$live[] | objects | select(.effect == "harm") | .id]' \
         <(exec 9>&-; jq -sc . "$w/fixed")) || exit 1

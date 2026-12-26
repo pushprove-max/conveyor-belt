@@ -279,7 +279,7 @@ Some pack settings that this site names:
 - `tunables.sessionTestSlots`: the most test slots that a test run in a card's build, fix or rebase session holds at
   one time. The default is 2. The loop's own test step keeps its full share.
 - `tunables.healsFixedInterval` sets the minimum wait in seconds after a successful Self-heals check of landings.
-  The default is 21,600 seconds (six hours). Set it to 0 to allow a check on the next turn. After a failed call,
+  The default is 21,600 seconds (six hours). Set it to 0 to allow a check at the next upkeep job. After a failed call,
   the loop still waits one hour.
 - `tunables.codexResumeAge`: the most seconds between the end of a Codex session and a fix that continues its
   thread. The default is 1,800. The minimum is 1.
@@ -1157,7 +1157,7 @@ of expired entries, with the date and the reason `expired`. A finding that the j
 its entry back until [the archive run](commands.md) moves it. A finding seen again
 while its entry is on the list is of the card that saw it: the next batch card of its area waits until that card lands or
 closes. An entry that a shut batch card gave back counts its days from that day. An entry with no date of its own is dated
-when Conveyor first checks the list, so it stays for the whole number of days. Conveyor checks the list at each turn of its loop.
+when Conveyor first checks the list, so it stays for the whole number of days. Conveyor checks the list at most once a minute.
 
 ## Batch card size
 
@@ -2048,7 +2048,7 @@ invalid JSONL. Because the manual append keeps existing lines (including lines r
 JSONL line remains until you fix or remove `self-update-history.jsonl`, or until later entries push the line past the
 history limit.
 
-When a loop turn starts no card because the machine holds back new cards, the loop prints the refusal reason from
+When a pick starts no card because the machine holds back new cards, the loop prints the refusal reason from
 `room.json` once until the reason changes. This covers the machine cap, the host pause, another project's turn, an
 unread host file, a machine lock timeout, and a restart marker. For a restart marker, the loop prints the reason once
 for each marker. It does not repeat that line while the same marker stays in place. That includes when the marker moves
@@ -2419,7 +2419,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
   list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in
   place of a follow-up. The card holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes
-  to the queue, so you do not have to release it. The loop files it at a turn that has a free slot. When it is off,
+  to the queue, so you do not have to release it. The loop files it when the loop has a free slot. When it is off,
   only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules harmbatch=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
@@ -2427,7 +2427,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   `rules.healbatch` reads as off. When it is on, the loop files one Self-heals batch card for each area of the
   self-heals list that has ready entries that are not harm batch entries and no open card holding one of those entries
   for that area (a card filed by hand with harm batch entries alone does not block it). The card
-  holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes to the queue. The loop files it at a turn that has a free slot. When it is
+  holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes to the queue. The loop files it when the loop has a free slot. When it is
   off, only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules healbatch=on|off`, or **Auto-file self-heals batches** on the Board's Rules tab, sets it,
   and a preset holds it,
@@ -2658,8 +2658,8 @@ reason "Changed by @<login> after your yes: read it again to build it". If the e
 the author's login or `ghost` if the author is unknown too. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
 new text. If you release it while the same-file check runs, Conveyor does not hold it again: it starts no card from
-the queue in that turn. A card that a card on the belt waits on can still start. A `run --only` that does not name
-the issue starts its cards as usual. When the issue is ready to start on a later turn, the same-file check judges the new text first, unless
+the queue at that pick. A card that a card on the belt waits on can still start. A `run --only` that does not name
+the issue starts its cards as usual. When the issue is ready to start on a later check, the same-file check judges the new text first, unless
 the check that ran during your release made the issue wait on another issue: the issue then keeps that `Depends on:
 #N` line, and the check does not judge it again. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
 check adds is not a change by someone else: if no one else changed the text, Conveyor keeps the text with that line

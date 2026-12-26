@@ -48,7 +48,7 @@ t_pushrecordrestart() {
     || fail "the push worker did not survive the record restart: $out"
 }
 
-# Bug: one failed read of the card records at the start of a turn ended the loop with no message, and with it every card
+# Bug: one failed read of the card records ended the loop with no message, and with it every card
 # in flight. A read that never works must still end it, with the reason.
 t_turnreadretry() {
   workerfixture
@@ -57,14 +57,14 @@ t_turnreadretry() {
     nojobs
     eval "orig_$(declare -f stdbkeeps)"
     stdbkeeps() { [ -e "$STUB/readfailed" ] || { : > "$STUB/readfailed"; return 1; }; orig_stdbkeeps; }
-    turnask() { asking=""; echo turnwenton; }
-    # loop: only run can show that the next turn reaches turnask after a failed read.
-    run 1' 2>&1) && [[ $out == *"the step 'open' of the turn failed. The loop tries the turn again."*turnwenton* ]] \
+    turnask() { asking=""; echo recovered; }
+    # loop: only run can show that the retry reaches turnask after a failed read.
+    run 1' 2>&1) && [[ $out == *"the step 'open' failed. The loop tries again in 1 second."*recovered* ]] \
     || fail "one failed read ended the loop: $out"
   out=$(serveeng "$SRC" '
     nojobs; sleep() { :; }
     stdbkeeps() { return 1; }
-    # loop: run owns the failure count and must keep it across turns until the fifth failure.
+    # loop: run owns the failure count and must keep it until the fifth failure.
     run 1' 2>&1) && fail "a loop that can never read the records did not end: $out"
   [[ $out == *"failed 5 times in a row. The loop ends."* ]] || fail "the loop ended without its reason: $out"
 }
@@ -313,6 +313,11 @@ workerbatch() {
   workerturn '
     stubland 1 || exit 2
     pushfillturn() { return 1; }
+    # Keep the finite run open for the next maintenance check without waiting on wall time.
+    nextcheck() {
+      if [ "$picks" -ge "$1" ]; then left=0; return 1; fi
+      waits=1 deadline=$SECONDS
+    }
     '"$1"
 }
 
@@ -339,7 +344,7 @@ t_pushheldturns() {
   [ "$(jq -r .at "$ST/pushwait")" = "$(cat "$STUB/firstturn")" ] || fail "worker checks hid a stalled turn from health"
 }
 
-# In a finite run, turns during the first push must not count against the next batch.
+# Maintenance checks during the first push must not count against the next batch.
 t_pushbusyturns() {
   # shellcheck disable=SC2016 # evaluated by serveeng
   workerbatch '
@@ -347,7 +352,7 @@ t_pushbusyturns() {
     batchdue() { [[ $owed == c1\ * ]]; }
     push() {
       ev_signal pushed
-      # Let the fifth pick end the push even when the intervening turns take longer under load.
+      # Let the fifth pick end the push even under load.
       ev_wait release && echo "$1" >> "$STUB/pushcalls"
       return 1
     }
@@ -358,16 +363,15 @@ t_pushbusyturns() {
         ev_wait pushed 5 && stubland 2 || exit 3
       elif [ "$picks" = 5 ]; then
         ev_signal release
-        return 1
       fi
-      return 0
+      nextcheck 5
     }'
-  [ "$(cat "$STUB/pushcalls")" = c1 ] || fail "first push did not span the turns"
+  [ "$(cat "$STUB/pushcalls")" = c1 ] || fail "first push did not span the checks"
   jq -e --arg sha "$(git -C "$R" rev-parse HEAD)" '.sha == $sha and .turns == 1' "$ST/pushwait" >/dev/null \
-    || fail "turns during the push counted against the next batch: $(cat "$ST/pushwait")"
+    || fail "checks during the push counted against the next batch: $(cat "$ST/pushwait")"
 }
 
-# A held push with unchanged marks must still reach the health warning on the third turn.
+# A held push with unchanged marks must still reach the health warning on the third check.
 t_pushwaithealth() {
   # shellcheck disable=SC2016 # evaluated by serveeng
   workerbatch '
@@ -378,10 +382,10 @@ t_pushwaithealth() {
     turnpickstep() {
       picks=$((picks + 1))
       ev_wait held 5 || exit 3
-      [ "$picks" -lt 3 ]
+      nextcheck 3
     }'
   jq -e '.turns == 3 and (.held | contains("pushbatchwhen"))' "$ST/pushwait" >/dev/null \
-    || fail "worker missed a held turn: $(cat "$ST/pushwait")"
+    || fail "worker missed a held check: $(cat "$ST/pushwait")"
 }
 
 # A restart due during a pick must hold the landing for the new worker, even before the next turn.

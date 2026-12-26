@@ -53,9 +53,9 @@ NOBENEFIT='no live benefit'
 # sets nothing: only the projects' own caps apply. Cards already running are never stopped by either.
 # MACH holds, under MACH/lock, one file per project loop that asked (MACH/slots/<project>.json, a folder of their own,
 # so no project's name takes the machine loop's own file, MACH/loop.json): {pid, started, running, wants, last}: its cards
-# running at its last turn (or since, one more for each card granted), whether a card of it waits for a slot, and its
+# running at its last count (or since, one more for each card granted), whether a card of it waits for a slot, and its
 # place in the round-robin (last: the machine's count of slots granted when it last got one; MACH/seq is that count).
-# A file whose loop is gone counts for nothing once no card of it runs (run: its project's run lock, which they hold). RUNNING is the loop's count of its cards running at this turn, set by
+# A file whose loop is gone counts for nothing once no card of it runs (run: its project's run lock, which they hold). RUNNING is the loop's count of its cards running at this count, set by
 # run() before a pick; a pick outside a loop (none) never asks. A card a card on the belt waits on (urgent()), and a
 # main-red fix (redfix()), go past their project's cap, never past the machine's.
 MACH=${HOST%/*}/machine; MSLOT=$MACH/slots/$RTAG.json; RUNNING=''
@@ -91,7 +91,7 @@ slotput() {
   [ "$released" != true ] || touch "$MACH/released"
 }
 mlocked() { mkdir -p "$MACH/slots" && ( flock -w 30 4 || exit 1; "$@" ) 4>>"$MACH/lock"; }
-# The loop's turn: its cards running now, and no card waiting for a slot when it does not ask for one (asking empty).
+# The loop's slot request: its cards running now, and no card waiting for a slot when it does not ask for one (asking empty).
 slotturn() { # <running> [asking]
   ! nohost || { rm -f "$MSLOT" "$ROOMF"; return 0; }
   [ -n "${2:-}" ] || rm -f "$ROOMF"
@@ -102,7 +102,7 @@ slotturn() { # <running> [asking]
 # projects with a card waiting for a slot, the one that got its last slot longest ago goes first. No host file holds
 # nothing back. Once the slot is taken, the control record's mode is read again: one that is not the mode the pick
 # read (PICKMODE, pick()) fails, with nothing on stdout. A `control pause` or stop takes the control record's lock
-# alone, so it can be saved while this waits up to 30 s for the machine's lock; the next turn reads it. Bug: a pick
+# alone, so it can be saved while this waits up to 30 s for the machine's lock; the next pick reads it. Bug: a pick
 # that waited for another project's hold of that lock claimed a card after the pause was saved.
 room() { # <issue>
   local h; [ -n "$RUNNING" ] && ! nohost || { rm -f "$ROOMF"; return 0; }
@@ -250,7 +250,7 @@ relgone() {
 }
 # Whether <the record's pid> is a live process of conveyor.sh: a release run under way (rellimit(), relpaused()).
 relalive() { [[ $1 =~ ^[1-9][0-9]*$ ]] && kill -0 "$1" 2>/dev/null && [[ $(ps -o args= -p "$1" 2>/dev/null) == *conveyor.sh* ]]; }
-# A paused pick (pick()) returns before rellimit(), and a turn with a machine hold (turnopen(), lib/run.sh) skips
+# A paused pick (pick()) returns before rellimit(), and a loop with a machine hold (turnopen(), lib/run.sh) skips
 # pick(): both write the end of a lost release run here, as rellimit() does, so the record does not say running for
 # the whole pause or hold (self-heals entries hd388c73548fe, he5a7360f73ae). Not a dry pick.
 relpaused() {
@@ -260,11 +260,11 @@ relpaused() {
 }
 rellimit() { # <the open issues json, as the pick was given them>
   local f=$CARDS/release/run.json r k p v why set='' fc ta hd rd='' ys cr pm pl='' was=''
-  cr=$(ctl) && pm=$(jq -r '.mode // "" | tostring' <<<"$cr") || { echo "conveyor: the release limit: the control record could not be read; nothing is picked this turn" >&2; return 1; }
+  cr=$(ctl) && pm=$(jq -r '.mode // "" | tostring' <<<"$cr") || { echo "conveyor: the release limit: the control record could not be read; nothing was picked" >&2; return 1; }
   [ ! -e "$f" ] || [ "$(pauselift "$cr")" = "$cr" ] || pl=1
   if [ -z "${DRYPICK:-}" ] && jq -e --argjson idle "${IDLE:-0}" 'objects | (.ended | type) == "string" and .restarted == null and .waitStopped == null and (.state | IN("failed", "waiting"))
     and (.fixesRead | numbers // 0) + $idle <= now' "$f" > /dev/null 2>&1; then
-    rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
+    rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing was picked" >&2; return 1; }
   fi
   if [ ! -e "$f" ]; then why="the release limit is off: no release has run; pick takes the queue in its order"
   elif ! r=$(jq -cer --arg pl "$pl" 'objects | [(if .ended == null or .coverage == "running" then "run"
@@ -287,7 +287,7 @@ rellimit() { # <the open issues json, as the pick was given them>
       fc=$(pickended) && fc=$fc$'\n'$(recs) && ta=$(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') \
         && hd=$(ctl) && hd=$(adopted "$hd" "${1:-[]}") && hd=$(jq -c '.held' <<<"$hd") && ys=$(relfixtexts "${1:-[]}") \
         && { [ "$k" = refused ] || set=$(relfixset "$f" "${1:-[]}" "$ys" "${ta:-[]}" "$hd" "$fc"); } \
-        || { echo "conveyor: the release limit: the fix cards of $v, the card records or the control record could not be read; nothing is picked this turn" >&2; return 1; }
+        || { echo "conveyor: the release limit: the fix cards of $v, the card records or the control record could not be read; nothing was picked" >&2; return 1; }
       [ "$k" = red ] || break
       # No fix holds the limit, but the last pick saw an open fix, or the record's last read (within IDLE, as `run`
       # reads it in the background with no pick) lists a fix issue open that is no longer open: it closed since that
@@ -295,7 +295,7 @@ rellimit() { # <the open issues json, as the pick was given them>
       [ -z "$set" ] && [ -z "${DRYPICK:-}" ] && [ -z "$rd" ] && { [[ $(cat "$RELLIMITF" 2>/dev/null) == "the release limit is on: $v waits on its fix cards;"* ]] \
         || jq -e --slurpfile is <(printf '%s' "${1:-[]}") '($is[0] | map(.number)) as $open
           | any(.fixes | arrays | .[]; .state == "open" and (.issue | numbers | IN($open[]) | not))' "$f" > /dev/null 2>&1; } || break
-      rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
+      rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing was picked" >&2; return 1; }
       done
       # Each fix landed or closed, and the run neither started again (restarted, relfixes()) nor its wait stopped: the
       # run is about to start again, so the limit stays on (issue 1846: the queue started between the two). Only a fix
@@ -309,7 +309,7 @@ rellimit() { # <the open issues json, as the pick was given them>
       # Under a pause (`control pause`) the limit takes the fix cards alone (pausefixes(), lib/relfix.sh): no follow-up
       # of them, no other kind of card.
       [ "$k" != fix ] || [ "$pm" != pause ] || set=$(pausefixes "$f" "$ys" "${ta:-[]}" "$hd" "$fc") \
-        || { echo "conveyor: the release limit: the fix cards of $v that pass the pause could not be read; nothing is picked this turn" >&2; return 1; }
+        || { echo "conveyor: the release limit: the fix cards of $v that pass the pause could not be read; nothing was picked" >&2; return 1; }
       [ "$was" != refused ] || jq -e '.issues != [] or .cards != []' <<<"$set" > /dev/null 2>&1 || { set=''; k=off; }
     fi
     case $k in
@@ -545,12 +545,12 @@ pickfields() { # <issue> <the open issues>
 pickjudged() { # <issue> <server's skipOverlap>
   [ "$2" = true ] || [ -z "${JUDGED:-}" ] || jq -e --argjson n "$1" 'index($n)' <<<"$JUDGED" >/dev/null
 }
-# The cap as pick() reads it again, on <the control record> it read and <the one the turn's reading was taken for>
+# The cap as pick() reads it again, on <the control record> it read and <the one the loop's reading was taken for>
 # (or none): returns 3 when the slot is gone. Not a pick beyond the cap (BEYOND).
-pickcap() { # <the control record now> [the control record the turn read]
+pickcap() { # <the control record now> [the control record the loop read]
   local ob
   [ -z "${2:-}" ] || [ "$1" = "$2" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$2" --argjson b "$1" --argjson d "$CAP0" --arg n "${TURNBUILDING:-}" '($b.cap // $d) as $k | $k >= ($a.cap // $d) or ($n != "" and $k > ($n | tonumber))' >/dev/null || return 3
-  # The loop's turn (TURNOTHER set, turnpick(), lib/run.sh): a `land-branch` card started since its count (cardsother(), lib/run.sh, read anew; TURNOWN: the loop's own cards) takes a slot too, seen here under the records' lock in the commit pass, so one that starts during the same-file check is not missed.
+  # The loop's pick (TURNOTHER set, turnpick(), lib/run.sh): a `land-branch` card started since its count (cardsother(), lib/run.sh, read anew; TURNOWN: the loop's own cards) takes a slot too, seen here under the records' lock in the commit pass, so one that starts during the same-file check is not missed.
   [ -n "${TURNOTHER:-}" ] && [ -z "${BEYOND:-}" ] || return 0
   ob=$(cardsother "${TURNOWN:-}") || return 1
   ob=$(grep -c . <<<"$ob") || ob=0
@@ -637,7 +637,7 @@ turnchoice() { # <mode> <guard percent> <running count>
     esac
     [ "$picktries" -lt 3 ] || break
     current=$(ctl) || return 1
-    # Keep the turn's slot limit unless the control cap itself changed.
+    # Keep the pick's slot limit unless the control cap itself changed.
     if jq -en --argjson old "$plan" --argjson new "$current" '$old.cap != $new.cap' >/dev/null; then
       cap=$(capnow "$current") || return 1
       [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
@@ -652,7 +652,7 @@ turnchoice() { # <mode> <guard percent> <running count>
     fi
     picked='' pickentries='' pickfarrows=''
   done
-  echo "conveyor: No card started after 3 tries. The next turn checks again." >&2
+  echo "conveyor: No card started after 3 tries. The loop checks again at the next pick." >&2
   picked=wait
 }
 
@@ -690,18 +690,18 @@ turnpicked() {
 # clash when the second lands, and that card goes back to a fix session; holding every card that might share a file
 # waits far longer. So the issues the free slots would take now (upnext's first <free slots>, in queue order) are read
 # beside the cards on the belt (a card of an issue with a picked line and no landed, closed or blocked one) and beside
-# each other by one short judgement before the turn starts them (turnpick(), lib/run.sh; again if a card with no GitHub issue or the last judged issue starts and another check is needed): the builder's CLI on the
+# each other by one short judgement before the loop starts them (turnpick(), lib/run.sh; again if a card with no GitHub issue or the last judged issue starts and another check is needed): the builder's CLI on the
 # haiku alias for Claude, else the builder's model (with the low suffix if Antigravity lists that variant),
 # at low effort, with no tools, OVERLAP_TIMEOUT at most. Only when it answers that an issue
 # and card #N, or an issue #N before it in that list, clearly change the same part of the same file does the issue get
 # `Depends on: #N` (depends(), the Board's "Depends on…", which refuses a cycle) and a one-line comment naming the file
 # and #N; the open issues the pick reads then hold that line, so it takes the next issue, and this one waits on #N as
-# any dependency does. OVLN is the count of judged issues with no dependency added: the turn starts no more issues than
+# any dependency does. OVLN is the count of judged issues with no dependency added: the loop starts no more issues than
 # that on this judgement (turnpick(); a card with no GitHub issue it starts does not count, and the next pick judges again, as it does once that many have started: an issue then next is judged before it starts). A call that fails, times out or answers anything else, or a dependency that cannot be written, leaves
 # the issues to be picked as they are (OVLN empty: no count), unless the owner released a new text while the call ran
-# (ovlrel(), lib/relfix.sh: the queue then starts no card in this turn). An issue is judged once against the same cards on the
+# (ovlrel(), lib/relfix.sh: the queue then starts no card on this pick). An issue is judged once against the same cards on the
 # belt, landed history and other issues (OVL_SEEN, ovlseen()), so a pick the machine holds back is not asked again
-# at every turn. A new landing needs another judgement even after a dependency. ovlapply() keeps the loop from
+# at every pick. A new landing needs another judgement even after a dependency. ovlapply() keeps the loop from
 # adding the line again after the owner's × on the Board. That line is the engine's own edit: an
 # issue the owner released, whose text no one else changed, is not held again for it (relkeep()). CONVEYOR_OVERLAP_CMD runs in place of
 # the CLI, the prompt on its stdin and the answer on its stdout (the tests' seam).
@@ -712,7 +712,7 @@ turnpicked() {
 # `Depends on: <card id>` or `Depends on: #N` in its entry (tcovl(), lib/ovlcards.sh), which testpick() waits on,
 # listed in its ovlDeps. When overlap() runs, ovlended() reads retried cards too and removes the line if the card
 # or issue ended blocked, closed or shut, or if it names the split part's own parent, even while the parent is open.
-# A full belt previews one opening (ovlahead). The turn then starts only the cards
+# A full belt previews one opening (ovlahead). The loop then starts only the cards
 # the check read (OVLCARDS), as it does once a queued issue got its line. A complete match can also make an issue
 # wait on a card id. A queued card is judged once against the same belt (OVL_SEEN, c:<entry id>): one judged before
 # is not sent again. It does not count in OVLN. A call no valid answer line could come from is not made.
@@ -729,13 +729,13 @@ ovlseen() { # <space-separated issue numbers> <belt>
   return 0
 }
 # A failed call (its timeout too) judged nothing, but a release made while it ran still gives the pick its new text,
-# and then the queue starts no card in this turn (ovlrel(): OVLN 0), which the log says in place of a pick without
+# and then the queue starts no card on this pick (ovlrel(): OVLN 0), which the log says in place of a pick without
 # the check (bug: it said they are picked without it, self-heals entry hde0b8191d13b).
 ovlfailed() { # <original control> <belt key> <issues> <cards> <error>
   local w='they are picked without it'
   OVLN=''
   ovlrel "$1" "$2" '[]'
-  [ "$OVLN" != 0 ] || w='the queue starts no card in this turn'
+  [ "$OVLN" != 0 ] || w='the queue starts no card on this pick'
   echo "conveyor: the same-file check of $(jq -rn --argjson q "$3" --argjson c "$4" '$q | map("#\(.)") + $c | join(", ")') failed ($5); $w" >&2
 }
 . "${BASH_SOURCE[0]%/*}/ovlahead.sh" || return 1

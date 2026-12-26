@@ -644,7 +644,7 @@ askheldgone() {
 }
 # needsjob: the loop's job beside the cards: the standing review-retry, the
 # items put to the owner (and the Needs-you items of held follow-ups released since, askheldgone()), the auto pass,
-# and, when it ran, the steps its answers name at once (a second needsask and needsmain), not a turn later.
+# and, when it ran, the steps its answers name at once (a second needsask and needsmain).
 needsjob() { needsretry; needsask; needsmain; askheldgone; needsnotify || :; ! needsauto || { needsask; needsmain; }; }
 # runasks <card ids, one a line>: a `run`'s needs job (askjob(), lib/run.sh): only the decisions of its own cards'
 # questions (askcards()), none of needsjob()'s other steps, which act on any issue (an approval's retry, a review-retry).

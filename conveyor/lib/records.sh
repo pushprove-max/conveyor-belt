@@ -116,7 +116,7 @@ stdbrpc() { # <module> <sock> <n> <the caller's command: n words> <folder> [args
 # question) while the files of the tables it reads are unchanged since (ASKED_K: p_filekey of each, or that it is not
 # there, read before the database was asked): each append and rewrite goes to the file too, and the database takes its
 # lines from the files alone, so unchanged files get the same answer. A file that changed is asked again; an answer
-# that failed is kept no more. A subshell finds what its shell kept: the loop keeps what its turn and its cards read
+# that failed is kept no more. A subshell finds what its shell kept: the loop keeps what it and its cards read
 # most (stdbkeeps, run()), a card its issue's retried lines (card()), and a waiting card the card records before each
 # look (settle()), so their readers, in subshells, ask the database once between two writes, not once each.
 declare -A ASKED_K=() ASKED_V=()
@@ -184,7 +184,7 @@ stdbkeeps() {
   } >/dev/null 2>&1
   return 0
 }
-# The open cards at the start of the turn, updated after writes. Some readers need the whole history.
+# The open cards when the loop reads them, updated after writes. Some readers need the whole history.
 turncards() {
   if [ "${1:-}" = history ]; then
     ( stdb ask lines cards | skipunknown )
@@ -762,9 +762,9 @@ usdstop() { # <worktree>
 # (SPENTSTEPS) in the card records and the retried lines whose line ended on the machine's local day (TZ; now is
 # CONVEYOR_NOW when set), at spent()'s list prices; unpriced how many of those steps have no price, left out of usd.
 # The lines are the readers' own (recs(), olds()): a dry pick's or a snapshot's copies, never the live database then.
-# Fails when the lines or the prices could not be read. DAYSPENT, when set, is the file of the loop's turn (turnopen(),
-# lib/run.sh, empties it as each turn starts): the first call of the turn reads the spend and writes its reading there,
-# "-" for one that failed, and each later call prints that reading and reads nothing, so a turn prices the day once.
+# Fails when the lines or the prices could not be read. DAYSPENT, when set, is the loop's daily spend cache (turnopen(),
+# lib/run.sh, empties it on the maintenance clock): the first call after that reads the spend and writes its reading there,
+# "-" for one that failed, and each later call prints that reading and reads nothing.
 # A pick prices the day again under the records lock (pickstart(), lib/pickserver.sh).
 # The reading is written beside the file first and moved in only when that write's local day is the day its lines
 # were chosen for (n): the readers of another project (machinedaywhy(); dayfile(), pylib/snapshot/healthin.py) take
@@ -795,7 +795,7 @@ dayspent() {
 # daily limit", and succeeds; state() (lib/control.sh) then says "paused by daily limit", and health gives this as its
 # reason. Only new cards wait: a card in flight goes on to its next session (usdstop() has its own limits). It fails
 # when the rule is off, the spend is under 90%, or the spend could not be read (that pauses nothing). With DAYNOTE set
-# (the loop's own turn reads the state with it, once a turn), it says in the loop's log when steps of today have no
+# (the loop reads the state with it on the maintenance clock), it says in the loop's log when steps of today have no
 # price, or when the spend could not be read.
 daywhy() { # <control record>
   local d s

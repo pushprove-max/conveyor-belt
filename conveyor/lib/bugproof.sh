@@ -897,7 +897,7 @@ redblockedq() {
       | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or ($e[$i + 1:] | all(.step == "blocked"))))] | last) as $l
     | select($l.step == "blocked" and ($l.reason | strings | startswith($nc))) | "\(.[0].card)\t\($l.reason | split("\n")[0] | .[0:600])"' 2>/dev/null
 }
-# At each turn of the loop: a main-red fix card that nochange() blocked before newer fix cards took its work over is
+# When the loop checks main: a main-red fix card that nochange() blocked before newer fix cards took its work over is
 # closed as replaced once they hold each of its cases (redreplaced()), so it leaves Needs you with no person (the shut
 # check of the loop skips issue 0). Only cards on the belt count: no run on main now shows a case passes (REDPASS is
 # []). A card that keeps a patch ($ST/kept/<card>/<card>.patch: a rebuild's reviewed change) stays blocked, as in

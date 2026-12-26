@@ -287,9 +287,9 @@ guardhold() { # <state> <selected reading>
      else "picks resume when the weekly reading falls under \(.threshold)%, or the guard is set above \(.pct)% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)" end)
     + (if .resetsAt then " (\(.window) resets at \(.resetsAt))" else "" end)' <<<"$2"
 }
-# The loop log's word on the usage guard, at each turn (turnopen(), lib/run.sh), in run()'s own variables (now, guard,
+# The loop log's word on the usage guard, on the maintenance clock (turnopen(), lib/run.sh), in run()'s own variables (now, guard,
 # pct) and the file GUARDTOLD (there while a hold has been said): one line as the guard starts to hold back the picks
-# (guardhold()) and one as it stops, never at every turn: a hold of hours, its reading going up, is said once. The mark
+# (guardhold()) and one as it stops, never on each wake: a hold of hours, its reading going up, is said once. The mark
 # is a file, not a variable, so a loop that restarts on new code (turnrestart(), lib/run.sh), or a `run` after
 # another, does not say the same hold again.
 # GUARDTOLD names the window and account so a change also goes to the history, without another loop log line.
@@ -518,7 +518,7 @@ defaultmodel() { # <CLI list key> <default name>
 # seat's or the research lane's, not one only offered) that the built-in table does not price, whatever the pack's
 # prices, is also noted as a plugin problem, in the Foreman's plugin-bugs.md (foremandir(); foreman/stop.sh's form),
 # which the Overview's Plugin problems pane files to the plugin's repository on the owner's yes: once for each model
-# whatever the loop's turns or restarts ($NOPRICE's noted), the projects of its group (a note in that file counts) and
+# whatever the loop's wakes or restarts ($NOPRICE's noted), the projects of its group (a note in that file counts) and
 # a note filed or dismissed since (that folder's noprice-noted).
 # Each such note's line, or the line another project of the group noted, is kept too ($NOPRICE's notes): the snapshot
 # reads the models they name, and gives the notes for them as the Foreman's plugin-bugs.md holds them now (priceNotes),
@@ -788,7 +788,7 @@ seatready() { # <role> <its seat> [installed-only]
 # the host's CLIs are read again SEAT_TRIES times, SEAT_PAUSE seconds apart, the card keeping its build slot. When the CLI is
 # still missing, a card of the loop (LOOPCARD, cardrun()) waits in its step: its live record names the CLI (its cli
 # and action) and <worktree>.idle stands, so the machine's count leaves it out (the card cap counts it), until the loop takes
-# that mark away in a turn once the host's report lists the CLI again, with no look at the free slots (cliwake(), lib/run.sh); the step then starts, or waits again
+# that mark away once the host's report lists the CLI again, with no look at the free slots (cliwake(), lib/run.sh); the step then starts, or waits again
 # when the CLI is gone again. Outside the loop (a lane's preview review), and for a CLI that no report of this host
 # has listed, it fails with seatready's reason. A clis.claude null with no claude on seen is no proof Claude Code was
 # ever installed (an engine up to v1.9 wrote it for a `control` request that named claude on a host without it), so it
@@ -2183,7 +2183,7 @@ control() { # [action [arguments]]
         names && open=$(openissues number 2>/dev/null | jq -ce 'arrays') || { echo "conveyor: cannot read the open issues; nothing changed" >&2; return 1; }
       fi
       f='if $v[0] == "off" then .filing = null else .filing //= $n end' ;;
-    # release: one released is not held again by adopted(), whatever the setting or who opened it, unless a turn saw
+    # release: one released is not held again by adopted(), whatever the setting or who opened it, unless the loop saw
     # it closed while an open issue had a higher number (with no hold or release since that read started, so startSeen drops it) and it is reopened. The owner's
     # release (the command line, the Board's Queue) dates each issue the record held in released (foreman status: "you
     # released it <time>"), and each issue named when CONVEYOR_UNLABELED is set: the Board's "Remove the label and
@@ -2443,7 +2443,7 @@ control() { # [action [arguments]]
   # parts that a rerun of the same release releases.
   [ -z "$um" ] || [ "$um" = '[]' ] || { mapfile -t ul < <(jq -r '.[]' <<<"$um") && umbrellaparts "${ul[@]}"; } || return 1
   # A resume, and the owner's release (not the engine's: CONVEYOR_RELEASEBY), set the count of the cards blocked in a
-  # row back to none (blockclear(), lib/blockrun.sh), so the loop's picks go on at its next turn.
+  # row back to none (blockclear(), lib/blockrun.sh), so the loop's picks go on when it wakes.
   if [ "$a" = resume ] || { [ "$a" = release ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; }; then blockclear || return 1; fi
   # The owner's release of a held issue whose prior cards all ended shut gives those shut cards back (shutback(),
   # lib/issues.sh) before waking the loop, so the next pick starts a new card instead of skipping the issue.
@@ -2456,7 +2456,7 @@ control() { # [action [arguments]]
   [ "$fl" != 1 ] || [ "$a" != release ] || lanefastlog "$@" || return 1
   # A hold, a release, a now, an order, a resume, the filing hooks' own actions (adopt, start: foreman/foreman.sh filing
   # and filed), and a cap, guard, dep-guard, force, rules or unpin, which can give the cards more room or let an issue be
-  # picked, wake the running loop, so it picks from the new record now, not once its turn's timer or its slot fill ends.
+  # picked, wake the running loop, so it picks from the new record now, not once its timer or its slot fill ends.
   case $a in hold | release | now | order | resume | adopt | start | cap | guard | guard-5h | dep-guard | force | rules | unpin) wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked (signinback()): once an issue, once a red main commit for
   # its main-red fix cards (startonce(), lib/session.sh), and never a Tests page card.
@@ -2568,12 +2568,12 @@ ctlpy() { # <file> <hold log> <by> [args]
     -- "$a" "${@:4}"
 }
 # A landing sends WINCH at once. For other wakes the process loop.json (SAYS) names is sent URG, which ends
-# its turn's wait at once (run() and turnwait(), lib/run.sh). A loop on an engine before this one ignores URG, as its
+# its wait at once (run() and turnwait(), lib/run.sh). A loop on an engine before this one ignores URG, as its
 # default is. With no loop running, nothing is sent. Wakes are coalesced: at most one is sent each 2 s. The stamp
 # loop.wake, beside loop.json, holds when the last one was sent (microseconds, $EPOCHREALTIME). A call within 2 s of it
 # sends no wake now: it starts one wake, sent once those 2 s end, in a process of its own that holds the stamp's flock
 # until then and no other descriptor of the caller's (closefds(), lib/slots.sh). Bug: such a call sent nothing, so a
-# card that ended just after a wake's turn, with the loop waiting again, waited for the turn's timer. A stamp that is
+# card that ended just after a wake, with the loop waiting again, waited for the timer. A stamp that is
 # empty, not a number or later than now is read as no stamp. A call while another one holds the stamp's flock sends
 # nothing: that one sends the wake now, or once its 2 s end, after this call.
 wakeloop() {
@@ -2736,8 +2736,8 @@ ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]:
 }
 # <command> [args], run under the control record's lock (CONTROL.lock), which each write of the record takes (ctlput()
 # and pylib/control/core.py write(), told by CTLHELD that the caller holds it). `control pause` takes this lock alone
-# (commands/control.sh), not the card records' one, which a turn's pick holds while it commits: a pause given in a
-# turn's pick part is saved at once. Never take the card records' lock under it: their writers take this one under theirs.
+# (commands/control.sh), not the card records' one, which a pick holds while it commits: a pause given during a
+# pick is saved at once. Never take the card records' lock under it: their writers take this one under theirs.
 ctllocked() {
   ( { exec {CTLFD}>>"$CONTROL.lock"; } 2>/dev/null && flock "$CTLFD" || { echo "conveyor: the control record's lock $CONTROL.lock could not be taken; nothing changed" >&2; exit 1; }
     export CTLHELD=1; "$@" )
@@ -2911,7 +2911,7 @@ movedundo() { # <issue> <entry>
 # yes), a collaborator's (startCollaborator says where it starts: ownstart, lib/paths.sh) or startSeen already has
 # it (held once, or released), which it then joins. So an issue opened while the
 # setting is Held is held from its first sight, even when the setting is Queue again by then; one released, before
-# its first sight or after, is not held again while it stays open (a turn that sees it closed while an open issue has a
+# its first sight or after, is not held again while it stays open (a loop that sees it closed while an open issue has a
 # higher number, with no hold or release since that read started, drops it from startSeen, so a reopened one is held again: adopted()); and one opened before the switch keeps its place. Whatever the
 # setting, an open issue opened while the filing hooks' mark is set (filing, `control filing`), a follow-up too, one
 # opened by someone outside the project (its authorAssociation known, and openedby's role outside), and, while
@@ -3074,10 +3074,10 @@ nowcardwhy() { # <card id> <open issues json> <control record>
            (if $parts != [] then "waits until the split parts of #\(.parent) that are on the belt or ready have landed (\($parts | join(", ")))" else empty end)]
         | if . != [] then join(" and ") else "waits on an open issue its parent issue'"'"'s `Depends on:` lines name, or on a line of its own that is not a list of #N or one card id" end end' <<<"$rows"
 }
-# Whether the loop's turn picks from the now list (turnask() and turnpick(), lib/run.sh): the record lists an issue
+# Whether the loop picks from the now list (turnask() and turnpick(), lib/run.sh): the record lists an issue
 # or a card id there, the cap is above 0, and a slot under the cap is free or fewer than NOWMAX of the loop's own cards in progress
 # took a slot beyond it for control now (their picked lines' beyond): the other cards beyond the cap (a main-red fix)
-# take none of NOWMAX. The record is read in bash with no jq at every turn; the card records only at the cap.
+# take none of NOWMAX. The record is read in bash with no jq for each pick; the card records only at the cap.
 nowroom() { # <control record> <cards counted against the cap> <cap> <the loop's own cards in progress, card ids one a line>
   local n
   [[ $1 == *'"now":['[1-9]* || $1 == *'"now":["'* ]] && [ "$3" -gt 0 ] || return 1
@@ -3086,11 +3086,11 @@ nowroom() { # <control record> <cards counted against the cap> <cap> <the loop's
     | [inputs | fromjson? | objects | select(.step == "picked" and .beyond == "control now" and (.card | IN($o[]))) | .card] | unique | length') || return 1
   [ "$n" -lt "$NOWMAX" ]
 }
-# A turn with no pick still drops closed issues from now, using the reader's list and the control record it saw.
+# The loop, even without a pick, still drops closed issues from now, using the reader's list and the control record it saw.
 nowclosed() { # <control record> <saved open issues> <control values before the read>
   [ "$(nowof "$1")" != '[]' ] || return 0
   lockedfor "the now list's adopt" adopt "$2" "$3" \
-    || echo "conveyor: could not update the now list. Closed issues stay there until a later turn." >&2
+    || echo "conveyor: could not update the now list. Closed issues stay there until the next check." >&2
 }
 # The now list of a control record (ctl() prints it whole on one line), a JSON array: [] for none, or for no record.
 # Read in bash with no jq, as the loop reads it at each pick: issue numbers and card ids, none with a "]".
@@ -3104,7 +3104,7 @@ nowjoined() { # <control record>
 # Under the lock: a picked line appended, and its issue out of the record's now list. Each writer of a picked line of an
 # issue calls it (pick(), lib/pick.sh; pickbranch(), lib/lane.sh), so an issue leaves now, and its key leaves nowAt,
 # once a card of it is picked, by the now pick or any other. adopted() also removes a closed issue when a list read
-# after its latest control now includes a higher issue number, even on a turn with no pick (nowclosed()).
+# after its latest control now includes a higher issue number, even without a pick (nowclosed()).
 # The picked issue leaves now first, and the line, with the seconds the pick held the lock
 # (lockstamp(), lib/records.sh), is the last write before the lock is free. Fails only when the line is not appended:
 # the issue is then put back in now, with its nowAt. A now list it cannot write is said on stderr.

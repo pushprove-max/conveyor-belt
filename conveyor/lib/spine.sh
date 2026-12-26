@@ -30,7 +30,7 @@ spineareas() {
 }
 # Of the `<glob><tab><rule file>` lines on stdin (spineareas()), the globs whose rule file, read from main's checkout as
 # cardrules() reads it, has a line that is exactly `Core: yes` among its first 10 lines, one a line. A glob whose rule
-# file is missing or no plain file is not core. Starts no program, so names() can run it each turn. With `file`, each
+# file is missing or no plain file is not core. Starts no program, so names() can run it on each wake. With `file`, each
 # line is `<glob>  <rule file>`, as `tests spine core` (spinecoreshow()) prints it.
 spinemarks() { # [file]
   local g f l ls

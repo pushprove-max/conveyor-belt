@@ -234,7 +234,7 @@ t_pickturnlatelimit() {
     turnpicks; wait
     echo "tries $tries"'
   grep -qx 'tries 3' "$T/$CASE/run.out" && grep -q 'joined the now list' "$T/$CASE/run.out" && ! grep -q '^started ' "$T/$CASE/run.out" \
-    && grep -q 'No card started after 3 tries' "$T/$CASE/run.out" || fail "expected three tries and the now reason: $(cat "$T/$CASE/run.out")"
+    && grep -qF 'No card started after 3 tries. The loop checks again at the next pick.' "$T/$CASE/run.out" || fail "expected three tries and the now reason: $(cat "$T/$CASE/run.out")"
 }
 
 # Each now pick must leave the next card available.

@@ -538,8 +538,8 @@ the note under **Pause all projects** say what the button does, at each width.
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. When a timed pause
     is active, a **Resumes in <remaining>** chip shows the live countdown beside the state chip (hover it for the end
     time). This is the one pause of a project. The pause is saved within seconds of your click, also while
-    a turn picks cards. When the pause is not saved and you picked another project before the answer came, the line
-    names the project of the pause: "Not done for <project>: ...". After it is saved, the loop picks no more cards, also in a turn that started before it. Cards
+    the loop picks cards. When the pause is not saved and you picked another project before the answer came, the line
+    names the project of the pause: "Not done for <project>: ...". After it is saved, the loop picks no more cards, even if it started to pick before the pause. Cards
     that started before the pause go on to their end. A release that waits on its fix cards or its notes card still
     starts them while the belt is paused ([Releases](releases.md)). The machine head has **Pause all projects**, and its
     tiles show today's landed count and cost.
@@ -3273,7 +3273,7 @@ When the slices are cards with no GitHub issue, **Order first** refuses the umbr
 that the umbrella's hold held: it prints one line for each slice with its card id. A slice that waits on another slice that has not landed stays held by that wait,
 and its line says so: it is picked after that slice lands. A slice that has a hold of its own, or whose card waits for your yes to a visible change, stays as it is, and its line says why. A slice whose card is blocked on a slice that was shut without landing stays blocked: its line names that card, and you retry it or shut the slice. A shut slice that the umbrella still waits for has "(shut)" after its id. The umbrella is
 in **Parents of parts**. **All open issues** shows **Split into parts**. If you held it before the split, it keeps your hold too. When each
-slice has landed, it says "each slice landed; the loop closes it at its next turn", or "each slice landed or was shut"
+slice has landed, it says "each slice landed", or "each slice landed or was shut"
 when you shut one. If a slice's landed commit is not on the default branch (`defaultBranch` in `.conveyor/project.json`),
 the Board can still show that line, while the loop keeps the umbrella open and names the umbrella and that slice in its
 log as not landed.
@@ -4841,7 +4841,7 @@ never $0.
 ## Self-heals tab
 
 The Self-heals tab shows the Self-heals list ([Harm or self-heals](cards.md#harm-or-self-heals)): real findings
-whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next turn. Conveyor
+whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next check. Conveyor
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).

@@ -27,7 +27,7 @@ h36cards() { # <lane or ""> <id>=<labels json>...
 
 # Self-heals entry hde0b8191d13b. Bug it catches: the check's call failed while the owner released #8 (held in the
 # record the check was given), so ovlrel() set OVLN to 0 and the turn started no card; but the log first said the
-# issues "are picked without it". It now says the queue starts no card in this turn.
+# issues "are picked without it". The queue must report that it skipped this pick.
 t_h36ovlfailrel() {
   local ctl
   setup "[$(issue 6 2026-01-01 P1),$(issue 7 2026-01-02 P1),$(issue 8 2026-01-03 P1 | jq -c '.authorAssociation = "NONE" | .author = {login: "o8"}')]" # #8 an outsider's: a release keeps its text
@@ -38,7 +38,7 @@ t_h36ovlfailrel() {
   fx_in 'cd "$R" && c=$(ctl) && is=$(asked) || exit 8
     CONVEYOR_OVERLAP_CMD=". \"$STUB/judge\"" overlap "$is" "" "$c" 2; echo "picks: ${OVLN:-none}"'
   grep -qx 'picks: 0' "$T/$CASE/run.out" && grep -q 'the same-file check of #6, #7 failed' "$T/$CASE/run.out" \
-    && ! grep -q 'picked without it' "$T/$CASE/run.out" \
+    && grep -q 'the queue starts no card on this pick' "$T/$CASE/run.out" && ! grep -q 'picked without it' "$T/$CASE/run.out" \
     || fail "the check of #6 and #7 failed while #8 was released: the turn did not stop its picks, or the log said they are picked without it (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 

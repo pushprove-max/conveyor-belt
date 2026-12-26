@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Waits set by overlap() in lib/pick.sh. Loaded by lib/ovlcards.sh.
 # Tracker dependencies survive a blocked build. Pin each wait to the actual card across loop restarts.
-ovlsave() { # <new waits> (the pick turn is the only writer)
+ovlsave() { # <new waits> (the pick is the only writer)
   [ "$1" != "$OVL_COVER" ] || return 0
   printf '%s\n' "$1" > "$OVLWAITS.new" && mv -f "$OVLWAITS.new" "$OVLWAITS" || {
     echo "conveyor: could not save covering cards in $OVLWAITS" >&2
@@ -22,7 +22,7 @@ ovlrefresh() { # <card records> <active cards>
   ovlsave "$next"
 }
 
-# Apply the check to the queues read by overlap() before the turn can take another item.
+# Apply the check to the queues read by overlap() before the loop can take another item.
 # shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
 ovlapply() { # <answer> <belt issues> <read cards> <ready cards> <active cards>
   local ans=$1 belt=$2 rd=$3 qa=$4 active=$5 n d f r c w b m l=() covered ref next TCOVLWAIT
@@ -63,9 +63,9 @@ ovlapply() { # <answer> <belt issues> <read cards> <ready cards> <active cards>
     [ "$covered" != "#$d" ] || continue
     # A queued card with no GitHub issue: the line goes in its entry (no issue to comment on), and ovlDeps lists it, so
     # ovlended() can remove it if the card or issue ends without landing. tcovl() adds no line on a split part's own
-    # parent. ovlended() removes any such line even while the parent is open. The turn then starts only the cards this
+    # parent. ovlended() removes any such line even while the parent is open. The loop then starts only the cards this
     # check read (OVLCARDS, tcready(), lib/testaction.sh): the card that now waits frees a slot, which the next ready
-    # card, never judged, would take; the next turn judges it.
+    # card, never judged, would take; the next pick judges it.
     if [[ $n == c:* ]]; then w=$d; [[ $d != [0-9]* ]] || w=#$d
       if tcovl add "${n#c:}" "$d"; then
         if [ -n "$TCOVLWAIT" ]; then OVLCARDS=$qa; waited+=("${n#c:}"); fi
@@ -77,7 +77,7 @@ ovlapply() { # <answer> <belt issues> <read cards> <ready cards> <active cards>
     b=$(mktemp) || b=''
     ans=$(DEPSBODY=$b depends "$n" add "$d" 2>&1) || { rm -f "$b" "$b.title"; echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; continue; }
     # The pick's first ready issue may now be one after it, and a card placed before that one in the order, which
-    # this check never read, would start: the turn starts only the cards it read (bug: self-heals entry h465cf3059e6b).
+    # this check never read, would start: the loop starts only the cards it read (bug: self-heals entry h465cf3059e6b).
     OVL_SEEN[$n]=1
     waited+=("#$n")
     [ -n "$covered" ] || OVLN=$((OVLN - 1))
@@ -88,7 +88,7 @@ ovlapply() { # <answer> <belt issues> <read cards> <ready cards> <active cards>
     # The body written (depends(): DEPSBODY; the body read when the line was there already), which the pick reads: a
     # released issue's kept sum follows it (relkeep()), else the pick holds it again for this edit and takes the next one
     # unjudged. The pick reads it only when depends() read the body the check judged: an edit made while the check ran is
-    # not read by this turn (nor with no file): the line is added to the issue the pick reads. Unless the owner released
+    # not read by this pick (nor with no file): the line is added to the issue the pick reads. Unless the owner released
     # that edit meanwhile: relkeep() moved its sum to the body written, so the pick reads it, and waits (ovlrel(), lib/relfix.sh).
     if [ -n "$b" ] && [ -s "$b" ]; then
       if [ -n "${LOCKHELD:-}" ]; then relkeep "$n" "$b"; else relkeepout "$n" "$b"; fi \

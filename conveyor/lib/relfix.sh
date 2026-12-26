@@ -314,7 +314,7 @@ queueissues() { # <control values before the read>
 # not held, has a sum or a time (at: a release of the old text) the record overlap() was given did not have) has in OVL
 # its old text, which the pick holds (edited()), or a text the check did not judge. It gets the text kept at that
 # release (RELBODIES); unless the check judged that text, or the check's record released it unheld with that text (a
-# new time alone), or a run's --only (ONLY) leaves the issue out, the turn's pick
+# new time alone), or a run's --only (ONLY) leaves the issue out, the pick
 # from the queue starts no card (OVLN 0; the urgent pick, turnpick(), still can) and waits (run()'s waits: else a `run` ends here, runends()), and the next one judges it (OVL_SEEN),
 # unless this check's answer made it wait (overlap(): OVL_SEEN[<issue>]).
 # shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
@@ -332,7 +332,7 @@ ovlrel() { # <the control record overlap() was given> <the cards on the belt jso
     # OVL has that text already: the check judged it when it queued the issue (<the issues judged>), or the check's
     # record released it with that text and did not hold it (same: only the release's time is new), so the check left it
     # out by the queue's order alone, as the pick does; else (held in the check's record, so not queued) the pick would
-    # start it unjudged. Bug: an issue released again with the same text past the free slots stopped the turn's picks.
+    # start it unjudged. Bug: an issue released again with the same text past the free slots stopped the loop's picks.
     if [ "$(jq -j --argjson n "$n" '.[] | select(.number == $n) | .body // ""' <<<"$OVL" | p_sha256)" = "$s" ]; then
       [ "$same" != true ] || continue
       ! jq -e --argjson n "$n" 'index($n) != null' <<<"${3:-[]}" >/dev/null 2>&1 || continue
@@ -341,7 +341,7 @@ ovlrel() { # <the control record overlap() was given> <the cards on the belt jso
     # An issue outside a run's --only (ONLY) gets its text for rehold() alone: the run cannot pick it, so its picks go on.
     [ -z "${ONLY:-}" ] || jq -e --argjson n "$n" 'index($n) != null' <<<"$ONLY" >/dev/null 2>&1 || continue
     OVLN=0 waits=1
-    echo "conveyor: you released a new text of #$n while the same-file check ran; the queue starts no card in this turn (a card that a card on the belt waits on still can), and the next turn picks from that text" >&2
+    echo "conveyor: you released a new text of #$n while the same-file check ran; the queue starts no card on this pick (a card that a card on the belt waits on still can), and the loop reads the new text on the next pick" >&2
   done <<<"$x"
 }
 # The notes card a pause lets through: the card release-prep started that the project's release record waits on (state
@@ -363,7 +363,7 @@ pausenotes() {
 # reads it (rellimit(), lib/pick.sh); else prints the record as it is. Each reader that would let those cards start
 # judges the lifted record as a running belt's, with every other hold of it: the pick (pick()) and the dry pick
 # (drypick(), lib/pick.sh), the seats' guard (cardheld(), lib/pick.sh), the same-file check's lanes (overlap(),
-# lib/pick.sh: no lane kept for a main-red fix, as pickstate() below) and the loop's turn, which asks for the issues
+# lib/pick.sh: no lane kept for a main-red fix, as pickstate() below) and the loop, which asks for the issues
 # and a machine slot (turnask(), lib/run.sh). The release limit, which reads the record's mode itself, then takes the
 # fix cards alone (pausefixes(), below), or nothing. A pause after a failed sign-in (signinpause(), lib/control.sh)
 # is never lifted: each card would meet the same failure.

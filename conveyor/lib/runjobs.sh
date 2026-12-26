@@ -125,13 +125,13 @@ archivejob() {
 
 # A long idle or poll setting must not postpone a clock. A job still running
 # past its deadline gets no second copy.
-jobtimer() { # <turn start> <deadline and job pid> ...
+jobtimer() { # <last clock check> <deadline and job pid> ...
   local start=$1 at pid clocknow=$SECONDS
   shift
   while (( $# )); do
     at=$1 pid=$2
     shift 2
-    # The turn already considered earlier clocks, including jobs with no work.
+    # Earlier clocks were already checked, including jobs with no work.
     (( at > start && at - clocknow < t )) || continue
     if (( at <= clocknow )); then
       p_jobruns "$pid" && continue
@@ -150,12 +150,12 @@ recordretry() {
   rm -f "$recorddir/failed" || exit 1
 }
 # recordretry handles an unresponsive server with one immediate restart. Other failures share a limit of 5
-# across event picks, open, ended and count. A successful dispatch or turn count resets it.
-turnretry() { # <part>
+# across picks, open, ended and count. A successful dispatch resets it.
+dispatchretry() { # <part>
   if [ -e "$recorddir/failed" ]; then recordretry; return; fi
-  turnfails=$((turnfails + 1))
-  [ "$turnfails" -lt 5 ] || { echo "conveyor: the step '$1' of the turn failed 5 times in a row. The loop ends." >&2; exit 1; }
-  echo "conveyor: the step '$1' of the turn failed. The loop tries the turn again." >&2
+  failures=$((failures + 1))
+  [ "$failures" -lt 5 ] || { echo "conveyor: the step '$1' failed 5 times in a row. The loop ends." >&2; exit 1; }
+  echo "conveyor: the step '$1' failed. The loop tries again in 1 second." >&2
   sleep 1
 }
 # stop, under the lock: which of the loop's cards in progress end, given as "<pid> <card>" lines. A card that
@@ -164,7 +164,7 @@ turnretry() { # <part>
 # filed them: stopped, its issue would go back to the queue with its slices open. Under the lock, none of them can
 # begin either while this asks. A card that waits at its land step for a release run (releasewait(), lib/push.sh),
 # or after a landing that failed waits for room under the cap (caphold(), lib/cardland.sh), or waits for its seat's CLI (seatwait(), lib/control.sh: its live record names the CLI, so a filed line before it does not spare it), has begun neither (it files its follow-ups only once it has landed), and ends (bug #1076:
-# left, it landed after the stop once the run ended), unless it has filed slices: then it is left to finish, and the stopped loop's turn lets it go from its wait for room
+# left, it landed after the stop once the run ended), unless it has filed slices: then it is left to finish, and the stopped loop lets it go from its wait for room
 # (capfree(), lib/cardland.sh, in turncount()). Each card that ends has its processes killed here, all of them (the card, its session or review, the timeout around it), and prints its card id.
 halt() { # <pid> <card> lines
   local p c localprocs

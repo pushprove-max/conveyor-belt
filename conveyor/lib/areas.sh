@@ -35,7 +35,7 @@ AREAJQ='def areaof($m): . as $p | if ($m | type) != "object" or ($p | type) != "
         | select(test("/") or (. as $f | $m | objects | .paths | objects | has($f)))), (select(test("^[A-Za-z0-9_./-]+$")))) | repopath($c)) // null;
   def areatext($m; $c): fileof($m; $c) | areaof($m);
   def filingarea($m; $c): areatext($m; $c) // ($m | objects | .other);'
-# The pack's map as JSON, null when it has none. names() (lib/prompts.sh) reads it at every turn; a shell that has not
+# The pack's map as JSON, null when it has none. names() (lib/prompts.sh) reads it on each wake; a shell that has not
 # run names() reads it here.
 areamap() {
   [ -v AREAPATHS ] || { packget labels.areaPaths AREAPATHS 2> /dev/null || AREAPATHS=''; }

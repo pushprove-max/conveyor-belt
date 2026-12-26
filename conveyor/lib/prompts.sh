@@ -9,8 +9,8 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # lib/paths.sh; not OWNERS, the test files' jq in lib/testfiles.sh), and what is
 # made of them, of the product paths, of the test files' globs (tests.patterns) and of review.proof: PRODUCT, TESTRX,
 # TESTGLOBS, YES, LINTYES, REVIEW and REVIEWOFF; and review.trustPaths as it is (TRUSTPATHS, lib/trust.sh). Read at the start of every
-# command that uses them and again at every turn of the loop, so a pack a card changed counts from the next turn; a
-# pack that fails the check fails that command, or holds that turn's push and pick.
+# command that uses them and again on each wake, so a pack a card changed counts from the next wake; a
+# pack that fails the check fails that command, or holds the loop's push and pick.
 # BUILT is built and merged, open until the owner deploys it: such an issue looks like work not started, so it
 # is never picked, follow-up or not. The owner sets and clears it; the loop never does.
 # A string as a regular expression that matches it and nothing else, as jq and grep -E take one.
@@ -35,11 +35,11 @@ LINKRX=$LINKBAD'def linkrx: if linkbad then null else linkparts as $s | ($s | le
           elif $i < $n - 1 then $d + "([^/]*/)*" elif $d != "" then "(/[^/]*)*" else "([^/]*/)*[^/]*" end) + "$" end;
   def linkof($p): . == $p or (contains("*") and (linkrx as $r | $r != null and ($p | test($r))));'
 # What names sets is kept while the pack's and the schema's text are those it read (NAMED, cleared by packok when either
-# changes), so a turn on an unchanged pack starts no program for it. Main's package.json, whose scripts can name the
+# changes), so a check on an unchanged pack starts no program for it. Main's package.json, whose scripts can name the
 # test runner (runnerfiles()), is read too: when its text is not the one kept (NAMED_PJ), names makes all again. So is
 # the control record the Spine text reads (CARDCTL, else the live one through ctlread(), which keeps its own copy, when
 # lib/control.sh is loaded): when its text is not the one kept (NAMED_CTL) and the Spine text it gives is not SPINE,
-# names makes all again, so the rule Skip the Test step counts from the next turn on an unchanged pack. With SPINE set,
+# names makes all again, so the rule Skip the Test step counts from the next wake on an unchanged pack. With SPINE set,
 # so does a change of the area rule files' `Core: yes` marks (spinemarks(), read before SPINE: NAMED_CORE).
 NAMED='' NAMED_PJ='' NAMED_CTL='' NAMED_AREAS='' NAMED_CORE=''
 names() {

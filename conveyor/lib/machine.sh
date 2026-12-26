@@ -24,7 +24,7 @@ reccards() {
 # it, for doctor): it keeps one loop running for each project of the host file's records, each `serve` in its own
 # main checkout, on its own state folder, cards folder, pack, pin, issue repo and push, so nothing of one project is
 # read or written by another's card; the machine's cap and room (room()) are over them all. A record added is
-# served from the next turn; a loop whose record is gone is stopped; a loop that ends is started again after
+# served from the next check; a loop whose record is gone is stopped; a loop that ends is started again after
 # MACHINE_RESTART seconds. Each loop's output is its lines with its repo in front. TERM ends every loop and all under
 # it (its cards, their sessions, reviews and tests), then this, within seconds (machinestop); a TERM sent while its
 # service runs, by no stop of it, ends nothing (machinenostop). Any other end (INT too) says why, on its last line
@@ -239,7 +239,7 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$(sed -n 's/^SigIgn:[[:space:]]*//p' "/pr
     # Clear an expired machine-wide timed pause before checking records and starting loops.
     machinepauseend
     # Records that do not read stop no loop (the file may be half written); records read as none stop every loop.
-    # Why they do not is said when it changes, never at every turn (as the loop's own reason is: run, told).
+    # Why they do not is said when it changes, never on each wake (as the loop's own reason is: run, told).
     known=1 why=''; recs=$(projects 2>/dev/null) || { known=''; why=$(projects 2>&1 >/dev/null) || :; why=${why:-$told}; }
     [ "$why" = "$told" ] || { told=$why; [ -z "$why" ] || printf '%s\n' "$why" >&2; }
     for p in "${!kid[@]}"; do
@@ -404,7 +404,7 @@ restartgoing() { restarting >/dev/null && [ "$(jq -r '.go // false' "$RESTARTF" 
 # already. With <marker>, it fails with 2 and names the projects when one has a card (restartbusy(), read again here)
 # or when they cannot be read: a loop on a pin older than the marker reads no marker in its roomed(), but takes its
 # slot under this lock, so a card it started after the last restartbusy() is seen here, and none starts until the old
-# service is stopped. Such a card that waits by now has left its slot file's count, but its loop's turn wrote it in
+# service is stopped. Such a card that waits by now has left its slot file's count, but its loop wrote it in
 # loop.json (turncount(), lib/run.sh) before it wrote the slot file under this lock (slotturn()), so it is in one count
 # or the other. A loop starts a release run (relfixes(), lib/fulltest.sh) under this lock too, so a run is seen here
 # (its release lock held) or starts only after the service is restarted. An older pin's loop starts its run with no
@@ -581,8 +581,8 @@ relrelost() {
 }
 # The projects with a card running, "<repo> (<n> card(s) running)" joined by ", "; nothing when none has. A project's
 # count is the larger of its loop's (loop.json running: every card of it, in any step, waiting or not) and its slot
-# file's (the cards granted since that turn), each while its loop lives. A loop that lives and gives no count (its
-# record between turns, sayself() in lib/run.sh, as it moves to another engine: a card that waits is in no count then)
+# file's (the cards granted since that count), each while its loop lives. A loop that lives and gives no count (its
+# record during restart, sayself() in lib/run.sh, as it moves to another engine: a card that waits is in no count then)
 # counts as busy. A loop that is gone counts while its run lock is held (its cards run on). A state folder that cannot
 # be named counts as busy: its cards are not known. A record whose release run is under way (relunder(), lib/pick.sh,
 # on the cards folder its state folder keeps) is named too, "<repo> (a release run is under way)".

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the parts of the loop's turn (lib/run.sh) that end its own cards (turnended()) and count the cards
-# against the cap (turncount()), the loop's start (run()), the Self-heals upkeep job beside the turns (turnask(),
+# Engine cases: the loop events (lib/run.sh) that end its own cards (turnended()) and count the cards
+# against the cap (turncount()), the loop's start (run()), the Self-heals upkeep job beside the cards (turnask(),
 # turnupkeep()) and dispatch waits (lib/turns.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -78,6 +78,66 @@ t_dispatchhold() {
     || fail "control resume missed the machine hold or repeated the turn: $(tail "$STUB/run.out")"
 }
 
+# A bare URG used to repeat maintenance before looking for work.
+t_dispatchsignal() {
+  setup '[]'
+  # loop: only the parent installs the signal traps and chooses which work runs after wait.
+  serveeng "$SRC" 'nojobs; stubissues
+    IDLE=60
+    turnupkeep() { :; }
+    cardchecks() { :; }
+    check() { [ -z "${signalled:-}" ] || { echo "early maintenance"; exit 1; }; }
+    eval "orig_$(declare -f turnwait)"
+    turnwait() {
+      [ -z "${signalled:-}" ] || exit 2
+      signalled=1 dispatch="" issueready=""
+      kill -URG "$loopid"
+      orig_turnwait "$@"
+    }
+    eval "orig_$(declare -f turneligible)"
+    turneligible() {
+      [ -z "${signalled:-}" ] || exit 0
+      orig_turneligible "$@"
+    }
+    run 1 serve' > "$STUB/run.out" 2>&1 || fail "URG did not go directly to eligibility: $(tail "$STUB/run.out")"
+}
+
+# Dropping either child or the run lock at exec leaves a live card outside the new loop.
+t_dispatchrestart() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
+  loop control cap 2 >/dev/null || fail "cap 2 was refused"
+  # Use a bounded replacement so it exits after both children finish.
+  printf 'exec bash "%s/conveyor.sh" run 1\n' "$SRC" > "$STUB/replacement"
+  # loop: only exec across two real runs exercises fd 8 and adoption of the same children.
+  serveeng "$SRC" 'nojobs; stubissues
+    RESTARTGAP=0
+    cardchecks() { :; }
+    archivejob() { :; }
+    turnupkeep() { :; }
+    stale() { [ -e "$STUB/moved" ]; }
+    turndue() { due=""; if stale; then due=$STUB/replacement; fi; }
+    turnwait() {
+      [ "$started" = 2 ] || exit 2
+      echo "[]" > "$STUB/issues.json"
+      : > "$STUB/moved"
+      deadline=$SECONDS
+    }
+    card() {
+      # Only the new loop writes its own PID (serveeng runs the old loop in a subshell).
+      if [ "$2" = 7 ]; then
+        wait_until "jq -e \".pid == $loopid and .running == 2\" \"\$SAYS\" >/dev/null" || return 1
+        ev_signal adopted
+      else
+        ev_wait adopted 30 || return 1
+      fi
+      record "$1" "$2" closed ok
+    }
+    run 2 serve' > "$STUB/run.out" 2>&1 &&
+    grep -q "2 cards in flight carry on" "$STUB/run.out" &&
+    [ "$(st 'select(.step == "closed") | .issue' | sort)" = $'7\n8' ] ||
+    fail "restart lost a card: $(tail "$STUB/run.out")"
+}
+
 # The replacement loop must inherit sessions started while the old worker drains.
 t_restartfresh() {
   sessionturn 'FOLLOW="" RAN=abc123 self=x new=$STUB/adopt
@@ -122,7 +182,7 @@ t_dispatcholdland() {
   setup '[]'
   fx_in 'cap=1 building=0 releases=("end ${EPOCHREALTIME/[.,]/} ")
     mkdir -p "$CARDS" && echo land > "$CARDS/c7.nocap" &&
-      touch -d "2026-01-01T00:00:00Z" "$CARDS/c7.nocap" || exit 1
+      touch -d "2026-01-01T00:00:00Z" "$CARDS/c7.nocap" || exit 2
     slotrecount "" c7
     [ "${#releases[@]}" = 1 ] && [[ ${releases[0]} == "end "* ]] || { printf "<%s>\\n" "${releases[@]}"; exit 1; }'
   [ "$RC" = 0 ] || fail "expected the newest release ($RC): $(cat "$T/$CASE/run.out" 2>&1)"

@@ -304,7 +304,7 @@ machinehold() { # <card> <main's commit> <the files, json> <the cases, json>
 # What the loop says while the machine hold stands, nothing when none does: the files that must pass on main again,
 # and the failing cases (issue 1613: the controls alone did not say which case the hold is for).
 machineheld() {
-  [ -s "$MACHINEHOLD" ] || return 0 # no hold: no jq at each turn of the loop (#1542)
+  [ -s "$MACHINEHOLD" ] || return 0 # no hold: no jq on each check (#1542)
   jq -re 'objects | "the machine fails \(.controls | join(", ")) on main, with no change to main that explains it (found by card \(.card) at \(.sha[0:12]), since \(.since)\(if (.cases // []) == [] then "" else "; failing: \(.cases | join(", "))" end)): no card is picked until they pass again"' "$MACHINEHOLD" 2>/dev/null || :
 }
 # The loop's look at the hold (run()), at most once every POLL seconds while it stands: the hold's files run on main as it is now, in a
@@ -762,7 +762,7 @@ redpick() {
     [ "$p" != true ] || ! atorigin "$s" || { jq -c --arg s "$s" '{reds: map(if .sha == $s then del(.push) else . end | select(.cases != [] or .push != null or .post != null))}' <<<"$rec" > "$MAINRED.new" \
       && mv -f "$MAINRED.new" "$MAINRED" && rec=$(jq -c .reds "$MAINRED") || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; its fix card waits" >&2; return 1; }
       jq -e --arg s "$s" 'any(.[]; .sha == $s)' <<<"$rec" >/dev/null || continue; }
-    # The machine's yes (room()), as for any card: held back, the loop asks again at its next turn.
+    # The machine's yes (room()), as for any card: held back, the loop asks again at its next check.
     [ -z "${REDPROBE:-}" ] || { exec {lock}>&-; echo red; return 0; }; roomwait 0 || { exec {lock}>&-; echo wait; return 0; }
     # A card id is its second, its project and its issue: a card of issue 0 takes an id no card, retried line or entry of
     # the record of the cards with no GitHub issue holds (tcfree()), as a queued entry may hold a later second (tcadd()).

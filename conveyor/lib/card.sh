@@ -283,8 +283,8 @@ bugstep() { # <the exit of bugproof.sh bugproof()> [again]
     *) [ -n "${2:-}" ] && echo unproved || echo build ;;
   esac
 }
-# Use the turn's copy even if the reader replaced it between the pick and this job.
-startpicked() { # <card> <issue> <turn queue or empty>
+# Use the loop's copy even if the reader replaced it between the pick and this job.
+startpicked() { # <card> <issue> <issue queue or empty>
   local CARDISSUE='' CARDQUEUE=$3
   if [ -n "$CARDQUEUE" ] && [ "$2" != 0 ]; then
     CARDISSUE=$(ghissue "$2") ||

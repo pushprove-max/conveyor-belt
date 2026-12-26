@@ -256,7 +256,7 @@ SELFHEALS=${STATE%/*}/selfheals.jsonl
 # shellcheck disable=SC2034 # read by lib/heals.sh, which conveyor.sh sources beside this file
 HEALSPARKED=${STATE%/*}/selfheals.parked HEALSPARKEDAS=2
 # Its mark, a file holding the line 1: the one-time pass that asks the judge the way of healing (heal) of each open
-# self-heals entry that has none had every call answered (healsrejudge(), lib/healsrejudge.sh), so no turn runs it again.
+# self-heals entry that has none had every call answered (healsrejudge(), lib/healsrejudge.sh), so the loop never runs it again.
 # HEALSHEALTRY: an empty file, touched when a pass failed; the pass does not run again within the hour after its time.
 # shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
 HEALSHEALED=${STATE%/*}/selfheals.healed HEALSHEALTRY=${STATE%/*}/selfheals.healtry
@@ -280,7 +280,7 @@ HEALSCHECK=${STATE%/*}/healscheck.json HEALSCHECKLOCK=${STATE%/*}/healscheck.loc
 HEALSFIX=${STATE%/*}/healsfix.json HEALSFIXLOG=${STATE%/*}/healsfix.log
 # The one-time mark of the entries the check of 3 Dec 2026 found fixed, which the owner dropped by hand
 # (healscheck1203(), lib/healsrejudge.sh): HEALSCHECK1203 their reasons, a line {id, file, why} each; HEALSCHECK1203DONE
-# an empty file, written once the mark ran, so no later turn reads them again.
+# an empty file, written once the mark ran, so the loop never reads them again.
 # shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
 HEALSCHECK1203=${STATE%/*}/healscheck-20261203-fixed.jsonl HEALSCHECK1203DONE=${STATE%/*}/healscheck-20261203.done
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
@@ -359,7 +359,7 @@ jqranmove() {
 # signed in on this host (CLAUDE_CONFIG_DIR=<folder> claude, then sign in). The control record's account (the
 # builder's) and reviewAccount (a Claude reviewer's; none: the builder's) name one; none is the host's default login.
 # ACCT and RACCT are the names in use: a card sets them once, as it starts, from the record the loop's guard read
-# (pick waits a turn when the record's accounts changed since), so a change of the record reaches the cards started
+# (pick waits for the next wake when the record's accounts changed since), so a change of the record reaches the cards started
 # after it and never one in flight; the guard reads every account the next card will use (guardread). RACCT is set
 # only when the reviewer is Claude as the card starts and its review account is another than ACCT: only then did the
 # guard read it, so a card whose reviewer is changed to Claude while it runs reviews on its builder's account, which
@@ -536,7 +536,7 @@ ovlread() {
   if [ -e "$OVLWAITS" ]; then cat "$OVLWAITS"; else echo '{}'; fi
 }
 # shellcheck disable=SC2034 # read by lib/turns.sh
-PICKINPUTS=${STATE%/*}/pickinputs PICKFULL=300 # the inputs of the last full pick of an empty turn, and the most seconds an empty turn goes with no full pick (pickidle(), lib/turns.sh)
+PICKINPUTS=${STATE%/*}/pickinputs PICKFULL=300 # the inputs of the last full pick while idle, and the most seconds the idle loop goes with no full pick (pickidle(), lib/turns.sh)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/partwait.sh
 PICKPARENTS=${STATE%/*}/pickparents # the review follow-ups' parents' lines the last pick read (tcparentskeep(), lib/partwait.sh; pickfar(), lib/turns.sh)
 # shellcheck disable=SC2034 # read by lib/run.sh
@@ -559,7 +559,7 @@ RESTARTTOLD=${STATE%/*}/restart-told # the restart marker already logged (refuse
 # shellcheck disable=SC2034 # read by lib/pick.sh and lib/run.sh, which conveyor.sh sources beside this file
 ROOMWHYF=${STATE%/*}/room-why # refusal reason from the latest pick's room() call (roomwait(), lib/pick.sh; refusetell(), lib/run.sh)
 # shellcheck disable=SC2034 # read by lib/run.sh, which conveyor.sh sources beside this file
-REFUSETOLD=${STATE%/*}/refuse-told # the last turn refusal reason already logged (refusetell(), lib/run.sh)
+REFUSETOLD=${STATE%/*}/refuse-told # the last pick refusal reason already logged (refusetell(), lib/run.sh)
 # shellcheck disable=SC2034 # read by lib/blockrun.sh, which lib/records.sh sources
 BLOCKRUNF=${STATE%/*}/blockrun.json # the count of the cards blocked in a row (blockstep(), blockclear(); its lock is blockrun.json.lock)
 # shellcheck disable=SC2034 # read by lib/ghlimit.sh, which lib/control.sh sources
@@ -911,8 +911,8 @@ TADEPLANDED='def taentlanded($l; $landed): [$l[] | select(.step == "picked" and 
 # rule Follow-up depth, rules.followupdepth of the control record (a whole number from 1 to FUDEPTHMAX,
 # `conveyor.sh control rules followupdepth=<n>`), 3 when the record has none or cannot be read. fudepthcap() sets
 # MAX_DEPTH and FUCAP (FUCAPAT with the cap), the reason of a finding put on the self-heals list at the cap (capheals(),
-# lib/fufile.sh). It runs here, and the loop runs it at each turn (turnask(), lib/run.sh), so a changed rule holds
-# from the next turn's filing. The readers of a chain already filed do not read the rule: a chain filed under a higher
+# lib/fufile.sh). It runs here, and the loop runs it on the maintenance clock (turnask(), lib/run.sh), so a changed rule holds
+# from the next filing after that. The readers of a chain already filed do not read the rule: a chain filed under a higher
 # one stays that deep after the rule is lowered, so the pick's wait read (ups() of DEPS, lib/prompts.sh) reads the
 # whole chain and inherit() (lib/prompts.sh) up to FUDEPTHMAX levels.
 # shellcheck disable=SC2034 # read by inherit() (lib/prompts.sh)
