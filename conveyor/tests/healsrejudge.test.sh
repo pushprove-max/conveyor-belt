@@ -139,13 +139,11 @@ t_healsrejudgeempty() {
     || fail "healsrejudge with no self-heals list called the judge, wrote no mark or said something (rc $RC, calls $(rjcalls)): $(cat "$T/$CASE/run.out")"
 }
 
-# turnask() runs the pass at a turn, as the loop does. The turn is called whole, as t_healsexpireturn does: a call of
-# healsrejudge() alone cannot show that the turn calls it.
+# A call of healsrejudge() alone cannot show that the turn calls it.
 t_healsrejudgeturn() {
   rjstart
   printf '%s\n' 'F1: wait' 'F2: text' > "$STUB/judge.1"
-  fx_in 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
-    turnask; wait "$keeper"'
+  kturn
   [ "$(rjheals)" = 'h-a:wait h-b:text h-c:again h-d:- h-e:-' ] && [ "$(cat "$ST/selfheals.healed")" = 1 ] \
     || fail "a turn did not run the pass that fills heal (rc $RC, calls $(rjcalls)): $(rjheals) $(cat "$T/$CASE/run.out")"
 }
@@ -260,8 +258,7 @@ t_healsfixedfail() {
 t_healsfixedturn() {
   fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
   rm -f "$ST/selfheals.fixedmark"; echo 1 > "$ST/selfheals.healed"
-  fx_in 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
-    turnask; wait "$keeper"'
+  kturn
   [ "$(cat "$ST/selfheals.fixedmark")" = '2026-12-02T10:00:00Z c9-9' ] && [ "$(rjcalls)" = 0 ] && [ "$(fxids)" = h-a ] \
     || fail "a turn with no mark did not write the newest landed time with its card c9-9 (calls $(rjcalls)): mark $(cat "$ST/selfheals.fixedmark" 2>&1); list $(fxids) $(cat "$T/$CASE/run.out")"
 }
