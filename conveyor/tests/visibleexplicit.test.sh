@@ -7,22 +7,87 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 
-# With approval off, a wording difference stopped a GO before it could land and report the difference.
-t_visiblediffersoff() {
+# A GO used to land without a fix. Only a difference left after that fix belongs in the landing note.
+visiblealignment() {
   ckpt after_build
+  . "$SRC/tests/helpers/prereview.sh"
+  tune '.productPaths = ["src/"]' || fail "could not set product paths"
+  mkdir -p "$FXWT/src" && echo Buy > "$FXWT/src/button" && git -C "$FXWT" add src/button || fail "could not stage button"
   # shellcheck disable=SC2016 # expanded by landturn_in
-  landturn_in 'c=c7 n=7 wt=$FXWT cmsg=title vrule=off heldto=1 nyes=0 vl=null ph="" pf="" res=GO vis="differs: other wording"
-    productpaths() { cat >/dev/null; }
+  landturn_in "$PREREVIEW"'first='"${2:-GO}"' cmsg=title vrule=off heldto=1 sect="Show Pay" nyes=0 vl=null ph="" pf="" vmode=held
+    rv=$REVIEW pretold="" fixtree="" rounds=0 earlier="" merged="" rebased="" tfix="" lfix="" privfix="" p1fix=""
+    pretest() { :; }; prereview() { go=""; }
+    reviewsnow() { echo "3 1 on"; }
+    fixcanresume() { return 1; }
+    finding="[P2] a.txt:1 drops the saved value"
+    freshreview() {
+      echo review >> "$o"
+      local verdict=GO
+      [ "$pass" != 1 ] || verdict=$first
+      {
+        [ "$verdict" = GO ] || echo "$finding"
+        printf "%s\n" "USER-VISIBLE: $answer" "VERDICT: $verdict"
+      } > "$wt.review"
+      t="{}" rr="" tb=false go=""
+    }
+    session() {
+      echo "$WARMRESUME $3 $4" >> "$o"
+      printf "%s\n" "$5" > "$STUB/prompt"
+      echo "{}"
+    }
+    for answer in "differs: says Buy" "'"$1"'"; do
+      go=end; cardreview
+      [ -z "$go" ] || exit 3
+      go=end; cardfix
+      [ "$go" = next ] || break
+      pass=$((pass + 1))
+    done
+    [ -z "$go" ] || exit 4
     releasewait() { :; }; claimflag() { return 1; }
     locked() { [ "$1" = land ] && echo landed >> "$STUB/order"; }
     gh_write() { echo "$*" >> "$STUB/order"; }
-    landfile() { :; }
+    followups() { grep -Fx "$finding" "$3" > "$STUB/filed" && echo "[]"; }
+    record() { [ "$3" != filed ] || echo "$5" > "$STUB/filing"; }
     visgate || exit 2
     cardland
+    [ "$first" = GO ] || { [ -s "$STUB/filed" ] && [ "$(jq -r .stop "$STUB/filing")" = new-p2 ]; } || exit 5
     [ "$go" = landed ]'
-  [ "$RC" = 0 ] && [ "$(head -1 "$STUB/order")" = landed ] &&
-    grep -q "^issue comment 7 --body .*other wording" "$STUB/order" ||
-    fail "the GO did not land and report the difference: $(cat "$T/$CASE/run.out" "$STUB/order" 2>&1)"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/order")" = $'review\n1 fix fix\nreview' ] &&
+    grep -qF "Show Pay" "$STUB/prompt" && grep -qF "differs: says Buy" "$STUB/prompt" &&
+    [ "$(head -1 "$STUB/order")" = landed ] ||
+    fail "expected one warm fix and re-review before landing ($RC): $(cat "$T/$CASE/run.out" "$T/$CASE/order" "$STUB/order" 2>&1)"
+}
+
+t_visiblediffersoff() {
+  visiblealignment "differs: says Order"
+  grep -q "^issue comment 7 --body .*says Order" "$STUB/order" || fail "missing latest difference: $(cat "$STUB/order")"
+}
+
+t_visiblealigned() {
+  visiblealignment matches
+  [ "$(cat "$STUB/order")" = landed ] || fail "posted a stale difference: $(cat "$STUB/order")"
+}
+
+# A matching GO after alignment lost the last NO-GO's P2 and its stop reason before filing.
+t_visiblelastfile() {
+  visiblealignment matches NO-GO
+}
+
+# A broad fix trigger would spend a session on an unheld, matching, gated or non-product change, or exceed the review limit.
+t_visiblenofix() {
+  ckpt after_build
+  . "$SRC/tests/helpers/prereview.sh"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in "$PREREVIEW"'vrule=off heldto=1 vis="differs: says Buy" res=GO rounds=0 earlier="" rebased="" tfix="" lfix="" rline=""
+    productpaths() { cat >/dev/null; [ "$product" = yes ]; }
+    product=yes
+    nofix() { go=end; cardfix; [ -z "$go" ] || exit 1; }
+    heldto="" nofix
+    vrule=on nofix
+    vis=matches nofix
+    product=no nofix
+    reviewcount=3 nofix'
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/order" ] || fail "unexpected visible fix: $(cat "$T/$CASE/run.out" "$T/$CASE/order" 2>&1)"
 }
 
 # Empty prefixes must catch code in any folder without requiring approval for tests or documents.
