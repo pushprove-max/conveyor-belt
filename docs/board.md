@@ -2536,6 +2536,7 @@ for the capability comparison table.
      Select **Off** to stop these calls for this project. The Board saves the switch (`rules.relnotes`) at once.
      To set the `relnotes` seat, pick a CLI, model and effort, then press **Save**.
      To use a light model again, pick **Default** in the CLI menu and press **Save**.
+     With **Default**, the Board leaves effort unset. Conveyor uses no effort for Antigravity and **low** for other CLIs.
    - **Automatic model routing**: **Auto-pick models by card group**.
    - **Accounts & code search**: **Card account** and **Review account** pick the accounts ([Accounts](#accounts)).
      **Serena (code search in card sessions)** has one checkbox for each kind of card session: Build, Fix, Test fix,

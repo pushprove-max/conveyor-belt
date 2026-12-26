@@ -37,6 +37,26 @@ function shown(q = '?tab=rules&group=models', models = null, width = undefined, 
 const { pick, type } = TA;
 const texts = (sel) => [...sel.options].map((o) => o.textContent);
 
+test('Release notes on Default must not show low effort for an Antigravity Flash builder', async () => {
+  const d = snapOf(), { control, modelSettings: { builder } } = d.panels.rules.data;
+  const model = 'gemini-3.1-flash';
+  control.rules.relnotes = true;
+  control.relnotes = null;
+  control.model = { cli: 'antigravity', model };
+  Object.assign(builder, { agent: 'antigravity', model, effort: null, effortFrom: 'seed' });
+  builder.models.antigravity = [model];
+  builder.clis.antigravity = { models: [model], efforts: [] };
+  const w = v2({ query: '?tab=rules&group=models' });
+  deliver(w, d);
+  const row = () => rulesP(w).querySelector('[data-rule="relnotes"]');
+  assert.equal(texts(act(row(), 'relnotes-effort'))[0], 'Default effort');
+  pick(act(row(), 'relnotes-cli'), 'opencode');
+  await settle();
+  const current = row().querySelector('.rules-in-force');
+  assert.equal(current.hidden, false);
+  assert.match(current.textContent, /Effort\s*not set/);
+});
+
 test('Release notes saves the project seat while off and reads both values back independently', async () => {
   const d = snapOf(), c = d.panels.rules.data.control;
   c.rules.relnotes = true;

@@ -82,8 +82,8 @@
     });
     return { s, missing };
   }
-  // seat relnotes in conveyor/lib/control.sh runs without effort on Antigravity.
-  const relnotesEffort = (cli) => cli === 'antigravity' ? null : 'low';
+  // On Default the host picks the light model's CLI. Antigravity runs without effort.
+  const relnotesEffort = (cli) => cli && cli !== 'antigravity' ? 'low' : null;
   // The role s as in force, and why the host cannot start it (missing, from the snapshot). A record the host answered
   // with since the snapshot says what is set here (as the Board's). A role the host took since the snapshot is one it
   // can start.
