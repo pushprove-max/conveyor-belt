@@ -130,6 +130,39 @@ t_finalreview() {
     || fail "wrong P1 review allowance (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
 }
 
+# These fixes used to start after the last review and block only on the changed tree.
+t_landingfixlimit() {
+  ckpt ready_to_land
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in "$PREREVIEW"'reviewcount=3 go=end tmain="" sec=0 HIDDENFAIL=failed
+    began() { [ "$3" != fix ] || { echo fix >> "$o"; exit 5; }; }
+    record() { :; }; testrec() { echo "{}"; }; stepwait() { :; }
+    pushgate() { :; }; checks() { :; }; hiddenbegin() { :; }; fitpassed() { return 1; }
+    contractrun() { CONTRACT_OUT=""; }; cardcheck() { out=failed; return 1; }
+    cardtest
+    contractrun() { CONTRACT_OUT="BLOCKED: writer"; return 2; }; contractwaived() { return 1; }
+    cardtest
+    parsecheck=1; parses() { echo broken; return 1; }
+    cardtest
+    testsigseen() { return 1; }
+    hiddenfailed
+    zerobounce failed
+    [ $? = 1 ] && [ "$go" = end ]'
+  [ "$RC" = 0 ] && [ "$(grep -c '^block: .*reviewsmax' "$T/$CASE/order")" = 5 ] ||
+    fail "a fix ran without a review left: $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
+# A kept patch spent a new build session with all its reviews already used.
+t_retrybuildlimit() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in "$PREREVIEW"'mode=session from=c1 was=blocked reviewcount=3
+    began() { echo "$3" >> "$o"; exit 1; }
+    cardbuild'
+  [ "$(head -1 "$T/$CASE/order")" != build ] && grep -q '^block: .*reviewsmax' "$T/$CASE/order" ||
+    fail "retry started a build with no reviews left: $(tail "$T/$CASE/run.out")"
+}
+
 # A retry lost both the reviews before a port and the review of the port itself.
 t_portreviewlimit() {
   resumesetup 7

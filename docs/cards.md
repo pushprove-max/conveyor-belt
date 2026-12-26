@@ -503,13 +503,13 @@ HTML comment, and a path that a link takes out of the briefs folder. The refusal
 too short, with its line.
 
 When the plan file holds a `## Reuse` section, Conveyor includes that excerpt in the review and judge prompt under
-`# The reuse plan the build wrote`. Conveyor quotes each line as untrusted builder testimony, caps the excerpt at 1,500
+`# The reuse plan the build wrote`. If the plan has several `## Reuse` sections, Conveyor joins them in plan order.
+Conveyor quotes each line as untrusted builder testimony, caps the combined excerpt at 1,500
 characters, and omits the briefs folder path. The builder can edit the plan during the session, and a changed
 `## Reuse` excerpt causes a fresh review instead of reusing an earlier review. When the plan or its `## Reuse` section
 is absent, Conveyor omits the section. That covers `small docs` cards, kept-patch reviews, merge retries and fixes with
 no plan. If the plan file or briefs folder is unsafe, Conveyor blocks the card before review with the plan error. This
-covers a symlink, a FIFO or other special file, an oversized plan, a path escape, invalid Markdown or a second
-`## Reuse` heading.
+covers a symlink, a FIFO or other special file, an oversized plan, a path escape, invalid UTF-8 or invalid Markdown.
 
 When the same guard fails a second time in one session, the session stops at once and the card blocks. The reason
 names the guard and the cause, for example `build: guard git-safety.sh is failing: it crashed with exit 1: <error>`. The card
@@ -1359,7 +1359,10 @@ A P0 or P1 also gets no extra fix session when the last fix before that review w
 gate or at the landing gate. The card lands, and the finding becomes a follow-up. A fix of review findings or of failed
 tests after the lint fix restores that extra fix session only if the card has not already spent it. A fix of lint findings does not reset the count of
 reviews. A rebase, a port, a test fix and a lint fix all use the same limit. If the change needs another review
-and none remains, Conveyor blocks the card. You can raise `reviewsmax` and retry the card.
+and none remains, Conveyor blocks the card. It checks the limit before it starts a build on a kept patch
+or a fix that needs a new review. This includes lint fixes at both gates, fixes for failed project checks,
+persisted contracts and merge errors that prevent a file from parsing. It also includes fixes for hidden
+tests, missing or failed first tests and test failures after a `NO-GO`. You can raise `reviewsmax` and retry the card.
 
 In a repository that is public on GitHub, a privacy hit in the card's own change never lands. In a private one, the
 privacy check does not stop the card, and such a finding lands as any other. In a public repository, if a finding of the last review is such a hit, the card gets

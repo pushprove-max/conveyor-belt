@@ -102,6 +102,10 @@ test('nextPlan keeps an urgent retry and a now card ahead of a pinned issue', ()
 
 // Order first (bulk('order'), parts/rules-produce.js) run through its part, with run() caught: the steps it sends and
 // the Undo it keeps. RELEASE_MAX 50, as the page's (panels/rules.js).
+const ROWCOPY = {
+  willcheck: ['What the review will check'], bugproof: ["Prove a bug card's tests"], p3fix: ['Fix P3 review findings'],
+  batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'],
+};
 function orderFirst(issues) {
   const factories = {};
   const c = vm.createContext({ DASH_APP: { part: (name, f) => { factories[name] = f; } } });
@@ -112,7 +116,7 @@ function orderFirst(issues) {
   vm.runInContext(read('parts/rules-produce.js'), c);
   const sent = {}, rec = { mode: 'run', order: [], held: issues.map(Number) };
   const list = (v) => (Array.isArray(v) ? v : []);
-  const { keptPhrase } = factories['rules-moves']({ ROWCOPY: { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] }, list, S: {} });
+  const { keptPhrase } = factories['rules-moves']({ ROWCOPY, list, S: {} });
   const { bulk, orderBack } = factories['rules-produce']({ RELEASE_MAX: 50, S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`,
     keptPhrase, say: () => {}, run: (steps, what, done, back) => Object.assign(sent, { steps, back }) });
   if (issues.length) bulk('order', issues.map((n) => ({ issue: Number(n), plainHold: true })));
@@ -157,6 +161,13 @@ test('bulk order: Undo does not hold again an issue another tab held and queued 
     `the Undo holds ${JSON.stringify(holds)}`);
 });
 
+test('orderBack: a lost hold receipt cannot count as Undo holding every issue again', () => {
+  const { orderBack } = orderFirst([]);
+  const [hold] = orderBack([['hold-back', [T1, '2']]]);
+  assert.throws(() => hold[2]({ ok: true, rec: null, said: 'the build machine answered 200, but the reply text was lost' }),
+    /Undo stopped/);
+});
+
 // Bug it catches: the other tab queued #2 after the record read, so only the host can tell. The Undo's hold of #2 and
 // #3 is answered with a line that names #3 alone; the line after Undo said Done and nothing of #2, which it left as is.
 test('orderBack: the Undo of Order first says which issues it did not change', () => {
@@ -184,13 +195,13 @@ test('orderBack: the Undo of Order first that pinned 51 issues unpins all 51, 50
 // record: dashboard_server_handler.py) as one JSON text, so the step had no record and no line that names the issues
 // released, and bulk order counted none.
 test('post: release --plain gives the host line as said and the record as rec', async () => {
-  let factory = null;
-  const c = vm.createContext({ DASH_APP: { part: (name, f) => { if (name === 'rules-moves') factory = f; } } });
+  const c = vm.createContext({ document: {} });
   c.window = c;
+  vm.runInContext(read('app.js'), c);
   vm.runInContext(read('parts/rules-moves.js'), c);
   let answer = `${plainSaid(['7'], T1)}\n{"mode":"run","held":[]}`;
   const response = { ok: true, status: 200, headers: { get: () => null }, text: async () => answer };
-  const { post } = factory({ ROWCOPY: { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] }, list: (v) => (Array.isArray(v) ? v : []),
+  const { post } = c.DASH_APP.use('rules-moves', { ROWCOPY, list: (v) => (Array.isArray(v) ? v : []),
     S: { ctx: { post: async () => response } } });
   const res = await post('release', ['--plain', '7'], 'o/r');
   assert.deepEqual(plain({ said: res.said, rec: res.rec }), { said: plainSaid(['7'], T1), rec: { mode: 'run', held: [] } });
@@ -200,4 +211,10 @@ test('post: release --plain gives the host line as said and the record as rec', 
   answer = `${heldSaid}\n{"mode":"run","held":[7]}`;
   const again = await post('hold', ['--released', T1, '7'], 'o/r');
   assert.deepEqual(plain({ said: again.said, rec: again.rec }), { said: heldSaid, rec: { mode: 'run', held: [7] } });
+  // A broken 200 body must not turn a saved change into a refusal or supply a record.
+  response.text = async () => { throw new Error('connection lost'); };
+  const lost = await post('release', ['--plain', '7'], 'o/r');
+  assert.equal(lost.ok, true);
+  assert.equal(lost.rec, null);
+  assert.match(lost.said, /answered 200.*lost/);
 });

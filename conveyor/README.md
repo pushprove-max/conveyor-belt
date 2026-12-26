@@ -314,7 +314,8 @@ The loop also removes it if a list of open issues read after the latest `control
 omits it but includes a higher issue number.
 The loop checks this even when all three extra slots are full. If you run `control now` for the issue while the
 loop reads the list, the issue stays in `now` until the next check or pick.
-When `control now` adds an issue while the loop's pick is under way, that pick starts no other issue, and the next turn takes the issue of `now` first.
+When `control now` adds an issue during a pick, the loop checks the list again in the same turn.
+If the issue list lacks that issue, the loop can still start another ready card.
 A paused loop, a paused project and the daily dollar limit still stop the pick. `control now` refuses (exit 2), and
 changes nothing, when the issue is the umbrella of a split or when the queue would not pick it once released. The
 queue reads it as it reads every issue: closed, the parent of GitHub sub-issues, a card in the card records or the
@@ -460,7 +461,9 @@ Each turn calls these functions in this order:
 The loop asks the record server which card to start. The server reads the queue again for each pick.
 If it cannot answer, the loop reports the error and starts no card. The loop reads GitHub before it takes
 the card records' lock. Under the lock it checks the control record again. If you hold the card after the
-server chooses it, the card waits.
+server chooses it, the card waits. The loop logs the card and the reason and tries the next ready card in the same turn.
+Each pick has three tries in all. A second question under the lock and a retry each count as a try.
+After three failed tries the loop logs why it stopped.
 
 Each picked line shows how long the server took to answer in seconds (`serverSec`). For example, a value
 of 0.25 means 250 milliseconds. A pick can hold the
@@ -484,8 +487,8 @@ others first. For a queued card with no GitHub issue, the next turn removes that
 when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card (it does not edit GitHub issue bodies). A split part never
 waits on its own parent issue: the check adds no such line, and the next turn that runs the check removes one that an
 entry has, while the parent is still open. The check reads two queued issues together before they start side by
-side. If you hold an issue that the check read, or `control order` moves an issue ahead of them, and the pick would start an issue that the check did not read, that
-turn starts no card. The next turn checks the queue again.
+side. If a hold or `control order` puts an issue first that the check did not read, the loop checks the queue
+again within the same three tries. It also checks again if the release limit changes.
 
 The same-file check writes one line per judged batch to `overlap.jsonl` in the state folder. Its prompt
 includes a bounded list of recently finished work: landed cards and verified already-done closures. Each line records
@@ -2830,7 +2833,8 @@ or straight to the shell. The guard also checks installs run through Docker, Pod
 
 `machine-service-guard.sh` lets you write a note with `systemctl --user restart conveyor-machine.service`
 in a here-document or print it with Python. It refuses the restart if you send that command to a shell
-or through `ssh`, even when you pass the `ssh` command to a script.
+or through `ssh`, even when you pass the `ssh` command to a script. In Research and Fast lanes,
+the guard allows both restarts and stops.
 
 When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a

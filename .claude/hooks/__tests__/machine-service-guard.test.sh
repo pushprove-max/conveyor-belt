@@ -6,6 +6,7 @@
 # guard is registered as a PreToolUse Bash hook both in the plugin's hooks/hooks.json (every project's Foreman
 # sessions) and in conveyor/card-settings.json (card sessions, which load no plugin).
 set -u
+unset CONVEYOR_CARD CONVEYOR_LANE CONVEYOR_RESEARCH_REPORTS CONVEYOR_PROJECT_DIR CLAUDE_PROJECT_DIR
 SRC=$(cd "$(dirname "$0")/../../.." && pwd)
 HOOK=$SRC/conveyor/guards/machine-service-guard.sh
 PIN=0123456789abcdef0123456789abcdef01234567
@@ -274,6 +275,8 @@ check "old Claude settings still refuse a restart" rc=2 \
 git init -q "$T/proj"; mkdir -p "$T/proj/.conveyor" "$T/data/conveyor/versions/$PIN/conveyor/guards/lib"
 jq -n --arg c "$PIN" '{plugin: {commit: $c}}' > "$T/proj/.conveyor/project.json"
 cp "$HOOK" "$T/data/conveyor/versions/$PIN/conveyor/guards/"
+mkdir -p "$T/data/conveyor/versions/$PIN/conveyor/foreman"
+cp "$SRC/conveyor/foreman/lanefast.sh" "$T/data/conveyor/versions/$PIN/conveyor/foreman/"
 cp "$SRC/conveyor/guards/lib/"*.sh "$T/data/conveyor/versions/$PIN/conveyor/guards/lib/"
 # registered <file>: each blocking PreToolUse Bash command hook of <file> that runs the guard, one a line. Claude Code
 # runs an entry as a command only when its type is command.
@@ -288,6 +291,24 @@ for f in hooks/hooks.json:"$T/proj" conveyor/card-settings.json:"$SRC"; do
   mapfile -t cmds < <(registered "$SRC/${f%%:*}")
   check "${f%%:*} registers the guard once as a blocking PreToolUse Bash hook" 1 "${#cmds[@]}"
   [ "${#cmds[@]}" = 1 ] || continue
+  # The shared hook blocked lane restarts along with main and card restarts.
+  if [[ $f == hooks/* ]]; then
+    check "main refuses $restart" rc=2 "$(via "${cmds[0]}" "$T/proj" "$restart" | tail -n 1)"
+    for lane in research fast; do
+      check "$lane allows $restart" rc=0 "$(CONVEYOR_LANE=$lane via "${cmds[0]}" "$T/proj" "$restart" | tail -n 1)"
+    done
+    check "Research settings allow $restart without a lane flag" rc=0 \
+      "$(CONVEYOR_RESEARCH_REPORTS=$T/proj/reports via "${cmds[0]}" "$T/proj" "$restart" | tail -n 1)"
+    git -C "$T/proj" add -- .conveyor/project.json &&
+      git -C "$T/proj" -c user.name=test -c user.email=test@example.com commit -qm init &&
+      git -C "$T/proj" worktree add -q --detach "$T/fast" &&
+      git -C "$T/proj" config extensions.worktreeConfig true &&
+      git -C "$T/fast" config --worktree protocol.allow never || exit 1
+    check "Fast worktree allows $restart without a lane flag" rc=0 "$(via "${cmds[0]}" "$T/fast" "$restart" | tail -n 1)"
+  else
+    check "card refuses $restart even with an inherited lane flag" rc=2 \
+      "$(CONVEYOR_CARD=card CONVEYOR_LANE=fast via "${cmds[0]}" "$SRC" "$restart" | tail -n 1)"
+  fi
   out=$(via "${cmds[0]}" "${f#*:}" "systemctl --user stop conveyor-machine.service")
   check "${f%%:*}: its registered command refuses a stop" rc=2 "$(tail -n 1 <<<"$out")"
   check "${f%%:*}: its registered command's refusal names conveyor.sh machine-restart" yes "$(names "$out")"

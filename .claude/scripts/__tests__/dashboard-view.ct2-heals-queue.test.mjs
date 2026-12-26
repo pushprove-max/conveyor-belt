@@ -7,7 +7,7 @@
 // where the focus goes after the sheet's Cancel, Self-heals list (closeSheet) and Add (addEntry).
 // Shared setup: dashboard-view.helpers.mjs (the snapshot, the posts) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { T0, full, deliver, next, refresh, settle, later, advance, cases } from './dashboard-view.helpers.mjs';
+import { T0, full, deliver, next, refresh, settle, later, advance, lostBody, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -28,6 +28,22 @@ const rows = (w) => new Map(Array.from(w.document.querySelectorAll('.sh-entries 
 const queue = (li) => li.querySelector('.sh-row-meta button[data-act="harm"]');
 const barUp = (w) => w.document.querySelector('.sh-bar button[data-act="harm"]');
 const check = (w, id) => { const b = rows(w).get(id).querySelector('.sh-check'); b.checked = true; b.dispatchEvent(new w.Event('change')); };
+
+test('Drop keeps the completed wave and identifies the unanswered wave on timeout', async () => {
+  const w = show();
+  w.DASH_APP.healsMax.drop = 1;
+  check(w, 'bug1'); check(w, 'bug2');
+  const drop = w.document.querySelector('.sh-bar button[data-act="drop"]');
+  // A lost body must not strand Drop after the first wave's 200.
+  w.replies = { control: lostBody() };
+  drop.click(); drop.click();
+  w.replies = { control: new Promise(() => {}) };
+  await settle();
+  assert.equal(pageNote(w), 'Wave 2 of 2…');
+  advance(w, 110000);
+  await settle();
+  assert.match(pageNote(w), /^Dropped \(1 of 2 waves\): the build machine answered 200, but the reply text was lost\. Wave 2: No answer from the Board\./);
+});
 
 // Bug it catches: a Real bug row with no button of its own, or one drawn on a row of another kind.
 test('Real bug row: Queue harm card on its meta line, none on a row of another kind', () => {

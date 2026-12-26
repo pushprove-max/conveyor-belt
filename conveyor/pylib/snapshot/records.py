@@ -135,7 +135,7 @@ def redpush(v):
 
 def checked(lines):
     """schema.check() of the lines: (bad line numbers, unknown line numbers), from 1."""
-    out = _schema().check(lines)
+    out = _schema().check(lines, jload)
     return {n for n, _, k in out if k == "bad"}, [(n, w) for n, w, k in out if k == "unknown"]
 
 
@@ -608,7 +608,7 @@ class Copy:
     there is none, None when it cannot be read). link is this build's link to the kept copy (link()); lineage is
     (lineage, bytes) of it, None once check() dropped a line from cards (cards is then no longer the kept copy: the
     shell's READG='', check()). health is what health reads of cards and retried (healthrun.recs()), None until it is
-    read."""
+    read. Assembly sets daily to the lazy spend reading shared by health and the issue guards."""
 
     def __init__(self):
         self.cards, self.retried, self.declined, self.pushes, self.yes, self.samples = [], [], [], [], [], []
@@ -812,7 +812,7 @@ def check(f, k, err):
         bad, unk = checked(k.cards)
         if not bad:
             drop = {n for n, _ in unk}
-            times = [json.loads(k.cards[n - 1]).get("time") for n in drop]
+            times = [jload(k.cards[n - 1]).get("time") for n in drop]
             k.unknown = {"count": len(drop), "newest": max((t for t in times if isinstance(t, str)), default=None)} if drop else None
             k.cards = [l for i, l in enumerate(k.cards, 1) if i not in drop]
             if drop:

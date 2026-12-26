@@ -102,7 +102,7 @@ t_h34ordertimeout() {
 # (#4's card on the belt), `control hold 8`, `control release 8` with the same text (so ovlrel() keeps the picks), then
 # `control order 8 6 7` put #8 first; the pick read the new order and started #8, which the check never judged, as
 # pickjudged() (lib/pick.sh) stopped a pick only when a judged issue was held. The check's own command runs the three
-# through the real `conveyor.sh control`, so they land at that point. Now the turn waits.
+# through the real `conveyor.sh control`, so they land at that point. The turn must judge the new order.
 t_h34ordermoved() {
   local ctl
   h34rel
@@ -116,9 +116,9 @@ t_h34ordermoved() {
     asking=1 urgent= red= building=1 cap=3 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
     waits= picked=; turnpick; echo "turnpick $? waits=$waits"; wait'
   unset CONVEYOR_OVERLAP_CMD
-  [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && [ "$(jq -c .order "$ST/control.json")" = '[8,6,7]' ] && h34same \
-    && grep -qx 'turnpick 1 waits=1' "$T/$CASE/run.out" && ! grep -q '^started' "$T/$CASE/run.out" \
-    || fail "#6 and #7 judged, then control hold 8, release 8 with the same text and order 8 6 7 during the check: the turn did not wait, or started a card (exit $RC, judged '$(cat "$STUB/judged" 2>/dev/null)', order $(jq -c .order "$ST/control.json" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 #8 #6 ' ] && [ "$(jq -c .order "$ST/control.json")" = '[8,6,7]' ] && h34same \
+    && grep -qx 'turnpick 0 waits=' "$T/$CASE/run.out" && [ "$(grep '^started' "$T/$CASE/run.out")" = 'started 8' ] \
+    || fail "expected #8 judged first in the new order before starting: $(cat "$STUB/judged" "$T/$CASE/run.out")"
 }
 
 # Self-heals entry hc3617db20673. Bug it catches: decide on a landed no-issue card whose entry was trimmed read

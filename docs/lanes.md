@@ -157,7 +157,13 @@ If it cannot tell where a `cd` or `git -C` leads, it treats the folder as a poss
 
 Interactive Claude Code, Codex, OpenCode and Antigravity sessions run the same shared Bash and file-edit guards from
 `hooks/hooks.json` in Conveyor projects. These guards block destructive Git commands, forbidden shell writes,
-machine-service restarts, unreviewed deploys, unapproved dependency additions and unlogged ruling citations.
+unreviewed deploys, unapproved dependency additions and unlogged ruling citations.
+
+In a Research or Fast lane, you can use `systemctl` to restart or stop `conveyor-machine.service`.
+This interrupts active cards across all projects on the machine. The guard blocks both commands
+in card sessions and in the main checkout, including the Foreman. Use `conveyor.sh machine-restart`
+to wait for active cards to finish before the restart.
+
 After a `cd`, the shell guard checks relative paths from the new folder. This includes writes from Python and
 Node scripts in here-documents. A `cd` in a subshell changes the folder only inside that subshell.
 If a command before `&&` can fail and skip a `cd`, the guard checks both possible folders after the list ends.

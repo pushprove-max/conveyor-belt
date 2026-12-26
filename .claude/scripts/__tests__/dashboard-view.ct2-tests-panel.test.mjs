@@ -5,11 +5,34 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, cases, measures, P, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, lostBody, cases, measures, P, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, snap, tp, sp, rowOf, said, setSaid, type, reply } = TA;
+
+test('Issue filing keeps the 200 when the reply body is lost and closes the filing form', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  deliver(w, snap());
+  TA.open(w, MERGE).querySelector('[data-act="optimize"]').click();
+  w.replies = { control: lostBody() };
+  tp(w).querySelector('[data-act="issue-file"]').click();
+  await settle();
+  assert.match(said(w), /^Done: the build machine took it, but its answer was lost/);
+  assert.equal(tp(w).querySelector('[data-act="issue-file"]'), null);
+});
+
+test('Survey save timeout leaves the result unknown in both settings notes', async () => {
+  const w = v2({ query: '?tab=tests&view=settings' });
+  deliver(w, snap());
+  w.replies = { control: new Promise(() => {}) };
+  TA.pick(sp(w).querySelector('[data-act="survey-field"]'), 'weekly');
+  sp(w).querySelector('[data-act="survey-save"]').click();
+  advance(w, 110000);
+  await settle();
+  assert.match(setSaid(w), /^No answer from the Board\. The change may not have been made\./);
+  assert.equal(sp(w).querySelector('.rules-refused').textContent, setSaid(w));
+});
 
 test('Tests: members cannot start a map or suite plan and a late admin role unlocks both', async () => {
   const d = snap(), w = v2({ query: '?tab=tests&view=map' });

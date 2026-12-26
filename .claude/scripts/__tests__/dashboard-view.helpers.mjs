@@ -696,6 +696,9 @@ export const countTiles = (el) => Array.from(el.querySelectorAll('.fact-count'),
 // The measures in an element, each as [label, value]: [['Cost', 'about $112'], ['Conveyor', '3 of 5']].
 export const measures = (el) => Array.from(el.querySelectorAll('.fact-measure'), (m) => [m.querySelector('.fact-label').textContent, m.querySelector('.fact-value').textContent.trim()]);
 export const settle = () => new Promise((r) => setImmediate(r));
+export const lostBody = () => new Response(new ReadableStream({
+  start(controller) { controller.error(new Error('connection lost')); },
+}));
 // Runs fn while recording each HTMLElement.prototype.focus call in w as [el, JSON.stringify(args)], then restores focus.
 export function recordFocus(w, fn) {
   const calls = [], own = w.HTMLElement.prototype.focus;

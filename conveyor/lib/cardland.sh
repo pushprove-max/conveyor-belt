@@ -173,6 +173,7 @@ mergeparse() {
   [ $t != 0 ] || { parsecheck=''; return 0; }
   [ $t = 1 ] || { block "$c" "$n" "$wt" "the engine could not check that the files of the merge onto main parse, so nothing landed: $out"; return; }
   [ -z "$pfix" ] || { block "$c" "$n" "$wt" "a file the card's merge onto main changed still does not parse after its one fix session; nothing landed."$'\n'"$out"; return; }
+  fixroom || { reviewblock "merge parse fix"; return; }
   pfix=1; rm -f "$wt.ready" "$wt.rerun"; echo 'merge in doubt: a file of the merge onto main did not parse' > "$wt.whole"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
   redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt"$'\n\n# A file no longer parses after the card\'s change was merged onto main: fix that and nothing else\nA merge can keep lines of both sides that do not go together. Each file that fails, the check run on it and its output:\n'"$out" fix) \
     || { block "$c" "$n" "$wt" "fix: $t"; return; }
@@ -239,6 +240,7 @@ cardtest() {
     norun "$wt" "$out"$'\n'"No test file ran."
     record "$c" "$n" test fail "$(jq -cn --arg k "$t" --arg o "$out" '{reason: "the project'"'"'s checks failed (test.checkCommand: \($k)); no test file ran",
       checks: true, failures: {of: 0, files: [{file: $k, cases: []}], timeout: null}, tail: ($o | .[-4000:])}')"
+    fixroom || { reviewblock "project check fix"; return; }
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
     redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$t" fix builder "$t" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c '. + {reason: "the project'"'"'s checks failed (test.checkCommand)"}' <<<"$t")" || return
@@ -498,15 +500,6 @@ cardvoid() {
   go=again
 }
 
-tfixroute() {
-  tfixseen "$wt" && { go=next; return; }
-  [ $? = 2 ] || { block "$c" "$n" "$wt" "fix: could not compare the test fix with its starting tree"; return; }
-  # Keep the GO. The fix gave up the claim and removed the ready file.
-  bugreproof "$c" "$n" "$wt" "$issue" test || return
-  cardready; sx=$?; [ -z "$go" ] || return $sx
-  go=end; away=''; claimflag test away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
-  go=again
-}
 # A test run that failed (rc). go: again (the test step again: no result, a wait for main or the machine, or main
 # moved, or a small test fix after GO), next (a fix or fit that needs review) or landed; '' when the repair lane passed it,
 # or when main or slow cases alone failed and the card can go to review or land. A main-red fix card whose failures
@@ -602,6 +595,8 @@ cardfailed() {
   if [ "$route" = block ] || [ "$route" = repeat ] || [ "$route" = fix ]; then # repeat: the run repeats one before an earlier fix round (testroute(), attempts.sh testsigseen()), and blocks with its own reason
     tmain=''
     [ "$route" = fix ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again $(if [ "$route" = repeat ]; then testrepeatwhy "${tfix:-}"; else printf 'after their %s fix rounds' "$tfix"; fi) (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
+    # Only a GO can stand after a small test fix (tfixseen).
+    [ "${res:-}" != NO-GO ] || reviewroom "$c" || { reviewblock "test fix"; return; }
     readyrm "$wt"
     tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; tfixbefore "$wt" "${out:-}" || { block "$c" "$n" "$wt" "fix: could not save the tree before the test fix"; return; }
     # On the testFix seat (seat(): the builder's unless the control record sets testFix), at the effort of that seat, as every fix session of the card. Its prompt and its warm delta have the shots line (sh: mockupshots(), lib/mockup.sh) after the card prompt, as cardfix() puts it. Its prompt holds the earlier entries of the attempts record; this failure's entry is written after it, as the prompt gives its output (testattempt(), lib/attempts.sh). The failure after the last fix round (block, above) has its entry too, before the block's. t: the run's verdicts (above), for the prompt's notes (failnotes(), lib/failat.sh); td: the prompt without the card prompt, which session1() tells a warm session it resumes that did not compact and holds the card prompt.

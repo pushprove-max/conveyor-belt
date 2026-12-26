@@ -118,6 +118,15 @@ researchver() { # <version dir>
   ln -s "$(type -P true)" "$G/curl"
 }
 
+# The report and broker probes each start two sandboxes under one timer on a busy test host.
+researchtimeout() {
+  export RESEARCH_TEST_LIMIT
+  RESEARCH_TEST_LIMIT=$(loadlimit 15)
+  printf '%s\n' '#!/bin/bash' 'if [[ $* == *research-check.py* ]]; then set -- "${@:1:2}" "$RESEARCH_TEST_LIMIT" "${@:4}"; fi' \
+    "exec \"$(type -P timeout)\" \"\$@\"" > "$STUB/timeout"
+  chmod +x "$STUB/timeout" || fail "install Research probe timer"
+}
+
 checkwrapped() { # <label> <wrapped command> <jail path> <reports dir> <lane dir> <orig command>
   local label=$1 cmd=$2 jail=$3 r=$4 ld=$5 orig=$6 q
   q=$(jq -rn --arg c "$orig" '$c | @sh')

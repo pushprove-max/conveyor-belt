@@ -27,11 +27,8 @@ t_h50stalenotice() {
     || fail "an idle loop past RESTARTGAP, whose pick run() skips, and a busy one did not say nothing new is picked and cards are still picked: $(cat "$T/$CASE/run.out")"
 }
 
-# Self-heals entry ha2092916655a. Bug it catches: after a wake, the picks went on on the turn's issue list while the
-# fresh now list named #7, filed and put in now after that list was read: the now pick could not start #7, so the
-# turn started #9 and #7 waited for the plan to run out. `control now 7` comes during the first pick (in cardon(),
-# which turnpick() runs as it starts the card), and its wake is counted before the next (stdbkeeps(), which
-# turnpicks() runs between two picks): the picks end there, so the next turn reads the issues and starts #7.
+# Self-heals entry ha2092916655a. A wake for #7, absent from the list, used to stop the turn before #9.
+# cardon() adds #7 to now as #8 starts. The turn should report the wake only after it runs out of ready issues.
 t_h50nownew() {
   setup "[$(issue 8 2026-01-01), $(issue 9 2026-01-02)]"; loop control cap 3 > /dev/null || fail "cap 3 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
@@ -43,8 +40,8 @@ t_h50nownew() {
     turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait; echo "end: $TURNEND"'
   local out; out=$(cat "$T/$CASE/run.out")
   [ -e "$STUB/woke" ] && ! grep -q 'did not ask\|was not saved' <<<"$out" || fail "the turn did not reach its picks, or #7 was not put in now after the first: $out"
-  [ "$(grep -c '^started: issue' <<<"$out")" = 1 ] && grep -qx 'end: wake' <<<"$out" \
-    || fail "a wake that put #7, not in the turn's issues, in now: the picks did not end at the wake after 1 card: $out"
+  [ "$(grep '^started: issue' <<<"$out" | sort)" = $'started: issue 8\nstarted: issue 9' ] && grep -qx 'end: wake' <<<"$out" \
+    || fail "expected #8 and #9 to start before the turn ended with the wake for missing #7: $out"
 }
 
 # Bug it catches: turnpicks() kept counting #5 after it ended during overlap. Only the new card should
@@ -54,7 +51,14 @@ t_h50picksaycounts() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; loop control cap 4 > /dev/null || fail "cap 4 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; ev_wait picked; }; cp "$STUB/issues.json" "$ISSUES"
-    overlap() { ev_signal prior && wait "$prior" || exit 8; OVL=$1; }
+    overlap() {
+      # The next pick can reach overlap after the only reader of the prior pipe has exited.
+      if [ -n "$prior" ]; then
+        ev_signal prior && wait "$prior" || exit 8
+        prior=""
+      fi
+      OVL=$1
+    }
     stdbkeeps() { [ -e "$STUB/paused" ] || { echo "loop.json: $(jq -c "[.building, .running, (.cards | length)]" "$SAYS")"; loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
     ev_wait prior & prior=$!
     declare -A shuts=() took=() mine=([$prior]="c20260101T000000-r-5 5"); asking="" urgent="" building=1 others=0 cap=4 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
@@ -75,7 +79,9 @@ t_h50picksaycounts() {
 t_h50checkbusy() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'echo "{\"id\": \"h-a\", \"file\": null, \"why\": \"w\"}" > "$HEALSCHECK1203"
+  fx_in 'declare -A took=()
+    echo "$HEALSPARKEDAS" > "$HEALSPARKED" || exit 8
+    echo "{\"id\": \"h-a\", \"file\": null, \"why\": \"w\"}" > "$HEALSCHECK1203"
     echo "{\"id\": \"h-a\", \"dropped\": {\"why\": \"dropped\", \"time\": \"2026-12-01T00:00:00Z\"}}" > "$HEALSDROPPED"
     says() { echo "$1 mark=$([ -e "$HEALSCHECK1203DONE" ] && echo y || echo n) why=$(jq -r .dropped.why "$HEALSDROPPED")"; }
     f=$T/$CASE/upkeep.fifo; mkfifo "$f" && exec 7<>"$f" || exit 8; now=paused

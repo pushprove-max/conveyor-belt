@@ -23,7 +23,7 @@
       const ctx = S.ctx, repo = repoOf();
       if (!repo) return;
       ctx.post('control', { action: 'pattern-scan', args: ['--source', 'selfheals'], repo })
-        .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
+        .then((res) => window.DASH_APP.textOrStatus(res).then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
           (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
         .then((a) => {
           if (!a.ok) { S.note = a.localError || `Not started: ${ctx.refusal(a.said)}`; ctx.redraw(); return; }

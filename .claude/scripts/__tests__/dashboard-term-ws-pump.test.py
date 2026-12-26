@@ -33,6 +33,22 @@ class TermWsPumpUnitTests(unittest.TestCase):
         return twh.make_pump(self, sid, ws_proto=WS_PROTO, ticket_prefix=TICKET_PREFIX,
                              wsproto_mod=wsproto, ws_events=ws_events, ws_utils=ws_utils, sock=sock)
 
+    def test_socket_error_close_audits_error_duration_and_unsent_bytes(self):
+        # Bug: socket-error discarded the exception and bytes still in the current send chunk.
+        sock = mock.Mock()
+        sock.send.side_effect = BrokenPipeError()
+        with mock.patch.object(ds.time, 'monotonic', return_value=10) as clock:
+            pump, slot, _, _ = self._new_pump('ct-0123456789ab', sock=sock)
+            pump.ws_out.extend(b'x' * (pump.chunk_size + 7))
+            clock.return_value = 12.5
+            pump._flush_ws()
+        handler = mock.Mock()
+        ds._term_ws_cleanup(handler, 'user', {'user': 'user', 'mode': 'local'}, slot.session_id,
+                            -1, mock.Mock(), slot, pump.close_reason)
+        handler._term_audit.assert_called_once_with(
+            'term-ws-close', 'user', 'user', result='ok', mode='local', sessionId=slot.session_id,
+            reason='socket-error', error='BrokenPipeError', durationMs=2500, queuedBytes=pump.chunk_size + 7)
+
     def test_backpressure_stall_since_resets_on_progress_and_detaches_when_stalled(self):
         # Bug: stall_since was never reset on ACK lowering unacked_bytes or sock.send succeeding while paused,
         # detaching slow-but-draining clients at 30s; no-op ACKs when unacked_bytes == 0 must not extend the timer.

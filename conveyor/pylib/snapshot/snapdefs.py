@@ -6,6 +6,7 @@ who opened its issue, a landed card's row and the forecast). The comments in lib
 import math
 import time
 
+from ..rowsview import jkey
 from . import cards
 from .cards import seatsof
 from .jqv import (
@@ -19,7 +20,6 @@ from .jqv import (
     isnum,
     jadd,
     jcmp,
-    jin,
     jround,
     r4,
     sort_by,
@@ -118,11 +118,12 @@ class Snap:
         self.tac, self.tid = i["tt"]["tac"], i["tt"]["tid"]
         self.runsOf = runsof(self.all0)
         self.laterk = {tostring(k["card"]): True for r in self.runsOf.values() for k in r[:-1]}
-        self.un = [g(u, "sha") for u in each(self.h.get("unpushed"))]
+        self.un = {jkey(g(u, "sha")) for u in each(self.h.get("unpushed"))}
+        self.open_numbers = {jkey(y.get("number")) for y in self.iss or []}
         self.c = [self.after(dict(c)) for c in self.all0 if not truth(g(c, "x", "retried"))]
         self.bycard = {c.get("card"): {"s": c.get("startedAt"), "e": g(c, "x", "endAt"), "from": g(c, "x", "from")} for c in self.all0}
-        froms = [g(c, "x", "from") for c in self.all0 if isinstance(g(c, "x", "from"), str)]
-        self.rowof = {c.get("card"): c for c in self.all0 if jin(c.get("card"), froms)}
+        froms = {g(c, "x", "from") for c in self.all0 if isinstance(g(c, "x", "from"), str)}
+        self.rowof = {c.get("card"): c for c in self.all0 if c.get("card") in froms}
         self.parents = {tostring(f): c.get("issue") for c in self.all0 if g(c, "x", "followups") is not None for f in each(c["x"]["followups"])}
         self.ums = {tostring(x.get("number")): x["umbrella"] for x in alt(self.iss, []) if x.get("umbrella") is not None}
         self.bys = {tostring(x.get("number")): self.byis(x) for x in alt(self.iss, [])}
@@ -146,8 +147,7 @@ class Snap:
     def after(self, c):
         """$c: a card not given back, with x.shut (its issue known closed) and x.after (its push and issue close)."""
         x = c["x"] = dict(alt(c.get("x"), {}))
-        iss = self.iss
-        x["shut"] = c.get("issue") != 0 and iss is not None and not any(jcmp(y.get("number"), c.get("issue")) == 0 for y in iss)
+        x["shut"] = c.get("issue") != 0 and self.iss is not None and jkey(c.get("issue")) not in self.open_numbers
         x["after"] = self.afterof(c)
         return c
 
@@ -155,7 +155,7 @@ class Snap:
         if c.get("step") != "landed":
             return None
         h = self.h
-        if jin(c.get("sha"), self.un):
+        if jkey(c.get("sha")) in self.un:
             pe = h.get("pushError")
             if pushoff(self.ctl):
                 return "wait"
@@ -206,8 +206,8 @@ class Snap:
     def times(self, c):
         """times: the card's start, pick-up, the seconds and rows of the earlier cards whose work it resumes, total."""
         r = self.chain(g(c, "x", "from"), 0)
-        seen = [e["card"] for e in r["earlier"]]
-        more = [k for k in alt(self.runsOf.get(c.get("card")), [])[:-1] if not jin(k.get("card"), seen)]
+        seen = {e["card"] for e in r["earlier"]}
+        more = [k for k in alt(self.runsOf.get(c.get("card")), [])[:-1] if k.get("card") not in seen]
         prior = r["sec"] + alt(add([secof(k.get("startedAt"), g(k, "x", "endAt")) for k in more]), 0)
         st = [s for s in [r["start"], *[k.get("startedAt") for k in more], c.get("startedAt")] if isinstance(s, str)]
         e = g(c, "x", "endAt")
@@ -271,7 +271,7 @@ class Snap:
         r = {"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "step": c.get("step"), "time": x.get("endAt"), "usd": c.get("usd"),
              **gap(c), "reviews": c.get("runReviews"), "followups": x.get("followups"), "parent": self.parent(c), "rounds": reviews(c),
              "fixes": c.get("runFixes"), "track": self.track(c, self.perr), "sha": c.get("sha"),
-             "pushed": None if c.get("step") == "closed" or c.get("sha") == "" else not jin(c.get("sha"), self.un), "metrics": c.get("metrics"),
+             "pushed": None if c.get("step") == "closed" or c.get("sha") == "" else jkey(c.get("sha")) not in self.un, "metrics": c.get("metrics"),
              "doneWhen": x.get("doneWhen"), "split": x.get("split"), "seats": seatsof(c), "stalls": x.get("stalls"), "batch": x.get("batch"),
              "rollout": x.get("rollout"), "releaseNotes": x.get("releaseNotes"), **self.times(c), **self.issmeta(c)}
         # What the owner's FILE answers filed (the row's asked: an issue number or a follow-up card's id), only when any.

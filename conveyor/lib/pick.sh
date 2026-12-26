@@ -327,11 +327,11 @@ rellimit() { # <the open issues json, as the pick was given them>
   [ -z "$set" ] || printf '%s\n' "$set"
 }
 # pick()'s read of the release limit: sets RELONLY (pick()'s) from rellimit(); 3 when it is not the limit the same-file
-# check judged the queue under (RELSEEN, pick() below), saying so.
+# check judged the queue under (RELSEEN).
 pickrel() { # <the open issues json, as the pick was given them>
   RELONLY=$(rellimit "$1") || return 1
   [ "${RELSEEN--}" = - ] || [ "$RELSEEN" = "$RELONLY" ] \
-    || { echo "conveyor: the release limit changed after the same-file check; nothing is picked, and the next turn checks again" >&2; return 3; }
+    || return 3
 }
 # The hold after an edit. An open issue not the owner's that the owner released (its released entry {at, sum}:
 # relsums(), lib/control.sh), that the record does not hold, and whose body's sha256 is no longer that sum, is held
@@ -543,19 +543,18 @@ pickfields() { # <issue> <the open issues>
       + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$is" 2>/dev/null
 }
 pickjudged() { # <issue> <server's skipOverlap>
-  [ "$2" = true ] || [ -z "${JUDGED:-}" ] || jq -e --argjson n "$1" 'index($n)' <<<"$JUDGED" >/dev/null \
-    || { echo "conveyor: #$1 was not among the issues the same-file check judged (a hold or an order changed after it); nothing is picked, and the next turn checks again" >&2; return 1; }
+  [ "$2" = true ] || [ -z "${JUDGED:-}" ] || jq -e --argjson n "$1" 'index($n)' <<<"$JUDGED" >/dev/null
 }
 # The cap as pick() reads it again, on <the control record> it read and <the one the turn's reading was taken for>
-# (or none): fails when the pick must wait for the next turn's count. Not a pick beyond the cap (BEYOND).
+# (or none): returns 3 when the slot is gone. Not a pick beyond the cap (BEYOND).
 pickcap() { # <the control record now> [the control record the turn read]
   local ob
-  [ -z "${2:-}" ] || [ "$1" = "$2" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$2" --argjson b "$1" --argjson d "$CAP0" --arg n "${TURNBUILDING:-}" '($b.cap // $d) as $k | $k >= ($a.cap // $d) or ($n != "" and $k > ($n | tonumber))' > /dev/null 2>&1 || return 1 # the turn picks below the cap it read in <the control record> (cap, CAP0 when none: turnpick(), lib/run.sh); a lower one read here (`control cap` since) waits for the next turn's count, unless it still has a slot free for the turn's cards on the belt (TURNBUILDING, turnpick())
+  [ -z "${2:-}" ] || [ "$1" = "$2" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$2" --argjson b "$1" --argjson d "$CAP0" --arg n "${TURNBUILDING:-}" '($b.cap // $d) as $k | $k >= ($a.cap // $d) or ($n != "" and $k > ($n | tonumber))' >/dev/null || return 3
   # The loop's turn (TURNOTHER set, turnpick(), lib/run.sh): a `land-branch` card started since its count (cardsother(), lib/run.sh, read anew; TURNOWN: the loop's own cards) takes a slot too, seen here under the records' lock in the commit pass, so one that starts during the same-file check is not missed.
   [ -n "${TURNOTHER:-}" ] && [ -z "${BEYOND:-}" ] || return 0
   ob=$(cardsother "${TURNOWN:-}") || return 1
   ob=$(grep -c . <<<"$ob") || ob=0
-  [ "$ob" -le "$TURNOTHER" ] || jq -en --argjson b "$1" --argjson d "$CAP0" --argjson n "$((${TURNBUILDING:-0} + ob - TURNOTHER))" '($b.cap // $d) > $n' > /dev/null 2>&1
+  [ "$ob" -le "$TURNOTHER" ] || jq -en --argjson b "$1" --argjson d "$CAP0" --argjson n "$((${TURNBUILDING:-0} + ob - TURNOTHER))" '($b.cap // $d) > $n' >/dev/null || return 3
 }
 
 # `pick --dry` (plan section 13, A7: the shadow-comparison contract): the issue pick would take now, from frozen inputs:
@@ -586,12 +585,12 @@ drypick() { # <open issues file> <state folder>
   STATE=$2/${STATE##*/} upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
 }
 
-# Recount between starts. After a wake a newly named issue missing from this read needs a fresh turn.
+# Recount between starts. A missing now issue can wait for the next list while other cards start.
 turnpicks() {
   local -I building
-  local r s k f inuse woke='' NOWCTL='' OVLN='' OVLCARDS='' pickretries=0
+  local r s k f inuse woke='' NOWCTL='' OVLN='' OVLCARDS='' picktries=0
   turnpicked; r=$?; s=$r
-  while [ "$r" = 0 ] || { [ "$r" = 1 ] && [ "$pickretries" -le 3 ] && [ -z "$woke" ] && ! relunder && [ "${nudged:-}" != "${ISSUESWOKE:-}" ]; }; do
+  while [ "$r" = 0 ] || { [ "$r" = 1 ] && [ "$picktries" -lt 3 ] && [ -z "$woke" ] && ! relunder && [ "${nudged:-}" != "${ISSUESWOKE:-}" ]; }; do
     # A card can end during overlap. Recount cards and slots together before the next pick.
     [ "$r" != 0 ] || { cardsbusy || break; RUNNING=$inuse; turnsay; }
     f=$(ctl 2>/dev/null) || f=''; k=$(jq -r --argjson d "$CAP0" '.cap // $d' <<<"$f" 2>/dev/null) && [ -n "$k" ] && cap=$k
@@ -601,17 +600,19 @@ turnpicks() {
     [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || ! relunder || { TURNEND=wake; break; }
     [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || woke=1
     # A waiting entry already offered on a retry must not cost another retry on each later pick.
-    if [ -n "$woke" ] || [ "$pickretries" -gt 0 ]; then NOWCTL=$f; fi
-    [ -z "$NOWCTL" ] || ! jq -e --argjson n "$(nowof "$NOWCTL")" '[.[]?.number] as $h | any($n[] | numbers; IN($h[]) | not)' <<<"${issues:-[]}" > /dev/null 2>&1 || { TURNEND=wake; break; }
+    if [ -n "$woke" ] || [ "$picktries" -gt 1 ]; then NOWCTL=$f; fi
+    [ "$r" != 0 ] || picktries=0
     turnpicked; r=$?; case $r in 0) [ "$s" = 2 ] || s=0 ;; 2) s=2 ;; esac
   done
   case $r in 1) TURNEND=${woke:+wake}; TURNEND=${TURNEND:-${TURNWHY:-none}} ;; 2) TURNEND=stale ;; esac; return "$s"
 }
-# Plan again on a lane edit or a new now entry. Keep the original guard reading for pickstart.
+# Each fresh plan and each locked re-query costs one try. Keep the original guard reading for pickstart.
 turnchoice() { # <mode> <guard percent> <running count>
-  local plan=${NOWCTL:-${ctl:-}} current
-  [[ -v pickretries ]] || local pickretries=0
-  while :; do
+  local plan=${NOWCTL:-${ctl:-}} current OVLCHOICE=''
+  local -I building cap othercards
+  [[ -v picktries ]] || local picktries=0
+  while [ "$picktries" -lt 3 ]; do
+    picktries=$((picktries + 1))
     NOWSEEN=$(nowof "$plan") || return 1
     : "$NOWSEEN" # nowjoined() in control.sh compares the latest list with this attempt's list.
     if [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ]; then
@@ -628,20 +629,31 @@ turnchoice() { # <mode> <guard percent> <running count>
       [ "$3" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || { pushjoin finish; askend; exit 1; }
       return 1
     }
-    case $picked in recheck | recheck-now) ;; *) return 0 ;; esac
-    pickretries=$((pickretries + 1))
-    if [ "$pickretries" -gt 3 ]; then
-      if [ "$picked" = recheck-now ]; then
-        echo "conveyor: an entry joined the now list during the pick. Nothing is picked. The next turn checks again." >&2
-      else
-        echo "conveyor: the lanes changed after the same-file check. Nothing is picked. The next turn checks again." >&2
-      fi
-      picked='wait'
-      return 0
+    case $picked in
+      recheck-now) echo "conveyor: an entry joined the now list during the pick." >&2 ;;
+      recheck-locked) picktries=$((picktries + 1)) ;;
+      recheck) ;;
+      *) return 0 ;;
+    esac
+    [ "$picktries" -lt 3 ] || break
+    current=$(ctl) || return 1
+    # Keep the turn's slot limit unless the control cap itself changed.
+    if jq -en --argjson old "$plan" --argjson new "$current" '$old.cap != $new.cap' >/dev/null; then
+      cap=$(capnow "$current") || return 1
+      [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
     fi
-    plan=$(ctl) || return 1
-    picked=''
+    plan=$current
+    if [ -n "$TURNOTHER" ]; then
+      othercards=$(cardsother "$TURNOWN") || return 1
+      building=$((building - TURNOTHER))
+      TURNOTHER=$(grep -c . <<<"$othercards") || TURNOTHER=0
+      building=$((building + TURNOTHER))
+      TURNBUILDING=$building
+    fi
+    picked='' pickentries='' pickfarrows=''
   done
+  echo "conveyor: No card started after 3 tries. The next turn checks again." >&2
+  picked=wait
 }
 
 turnpicked() {
@@ -667,7 +679,7 @@ turnpicked() {
   [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"
   turndue
   [ -n "$due" ] || return 2
-  # A wake since the issue read stops the retry just as it stops the next pick in turnpicks.
+  # A wake since the issue read stops this retry.
   [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { TURNWHY=wake; return 1; }
   pickentries='' pickfarrows=''
   turnpick
@@ -745,7 +757,7 @@ ovlbatch() {
   local all n belt bc bk r c q qc qa nq=() k=${4:-1} o=$3 MAINRED=${MAINRED:-} rd='' answer SERVER_US
   local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} back='[]' retryids='' keep=null
   local OVL_COVER OVLANS OVLARGS=() waited=() active
-  OVL=$1 OVLREL=- OVLN='' OVLCARDS='' OVLQ=''
+  OVL=$1 OVLREL=- OVLN='' OVLCARDS='' OVLQ='' OVLCHOICE=''
   : "$back" "$keep" "$retryids" # pickbacks sets back and retryids. Only pick needs retryids for the start.
   : "$OVLCARDS" "$OVLQ" # Shell outputs read by tcready() in testaction.sh and turnpick() in run.sh.
   [ -n "$1" ] || return 0
@@ -775,8 +787,7 @@ ovlbatch() {
   c=$(edited "$3" "$1" "${issueseen:-}" 2>/dev/null) && [ -n "$c" ] || c=$3
   set -- "$1" "$2" "$c"
   # The release limit, as the pick reads it (rellimit()), given to upnext() as RELONLY: it then gives the issue the
-  # pick takes. OVLREL keeps it (- when none was read): the pick after this check takes nothing when it reads another
-  # (pick(): RELSEEN).
+  # pick takes. OVLREL keeps it (- when none was read) so the pick can repeat the check if the limit changes.
   r=$(rellimit "$1") || return 1
   OVLREL=$r
   belt=$(jq -c 'map(.issue | select(. != 0)) | unique' <<<"$active") || return 0
@@ -788,6 +799,7 @@ ovlbatch() {
     [ -n "$2" ] || pickbacks || return 1
   fi
   PICKBATCH=$k RELONLY=$OVLREL pickquery "$OVL" "$2" "$3" || return 1
+  OVLCHOICE=$(jq -r '.ready[0].id // empty' <<<"$answer") || return 1
   : "$SERVER_US" # Only the final choice is timed on a picked line.
   # If the priority choice disappears before start, no ordinary replacement has been judged.
   if jq -e '.ready[0].skipOverlap' <<<"$answer" >/dev/null; then

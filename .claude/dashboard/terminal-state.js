@@ -3,8 +3,7 @@
 (() => {
   'use strict';
 
-  // 'idle', 'connecting' and 'error' keep reconnectAttempts so backoff still stops at RECONNECT_MAX_ATTEMPTS
-  // (browsers fire WebSocket error right before close(1006)) and leaving a retrying tab keeps its retry count.
+  // Keep backoff across WebSocket errors and tab switches until the connection opens.
   const STATUS_RESETS = Object.freeze({
     idle: Object.freeze({ errorMessage: '', programStatus: null }),
     connecting: Object.freeze({ errorMessage: '', programStatus: null }),

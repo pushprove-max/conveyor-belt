@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The card rows the snapshot reads (assemble.py): the rows of the copy, from the row summary kept
-beside the card records (keptrows(): snaprows(), in its file and format), and of the retried lines (made here from
-the lines whole by pylib.rowsview, with no summary kept), those of the archived cards (archrows(): the archive files
+beside the card records (keptrows(): snaprows(), in its file and format), and a separate summary of the retried
+lines, those of the archived cards (archrows(): the archive files
 to the sizes the copy noted), their join (ARCHJOIN), and each row with its live record, its proof run and the other
 marks of the cards folder (the jq that writes $d/all)."""
 import contextlib
@@ -64,33 +64,34 @@ def byterange(data, link):
     return part
 
 
-def keptrows(f, k, c, err):
+def keptrows(f, k, c, err, *, retried=False):
     """snaprows() of the copy k: its rows, from the summary kept in <state>/cards.jsonl.rows (`<key> <offset> <sum>`,
     then `<card as JSON> TAB <row> TAB <state>` a card, in card order). Only the copy's bytes past the offset are
     parsed, each card they name made from its kept state; the summary is made anew from the whole copy when it is
     missing, has another key, no longer fits the copy or a value of it does not read. With the copy's lineage
     (k.lineage) the sum is the lineage and the copy is not read to check it; without one (check() dropped a line) it
     is the crc of the copy's bytes."""
-    text = readtext(f.state + ".rows", "")
+    sf = (f.path("RETRIED") if retried else f.state) + ".rows"
+    text = readtext(sf, "")
     try:
-        return summaryrows(f, k, c, err, text, text)
+        return summaryrows(f, k, c, err, text, text, sf, retried)
     except views.Refused:
-        return summaryrows(f, k, c, err, "", text)
+        return summaryrows(f, k, c, err, "", text, sf, retried)
 
 
-def summaryrows(f, k, c, err, text, had):
+def summaryrows(f, k, c, err, text, had, sf, retried):
     """keptrows() with the summary text (had: the summary file's text, for what is said of a whole build)."""
-    key, sf = rowskey(f, c), f.state + ".rows"
-    if k.lineage is not None:
+    key = rowskey(f, c)
+    if not retried and k.lineage is not None:
         cs, size, data = k.lineage[0], k.lineage[1], None
     else:
-        data = "".join(x + "\n" for x in k.cards).encode("utf-8")
+        data = "".join(x + "\n" for x in (k.retried if retried else k.cards)).encode("utf-8")
         cs, size = None, len(data)
     part = byterange(data, k.link)
     n = summed(text, key, size, cs, data)
     kept = [x for x in text.split("\n")[1:] if x]
     if n != size:
-        if n < 0 and size != 0:
+        if not retried and n < 0 and size != 0:
             print("conveyor: the snapshot is being made anew from the whole card records (a retry or a resume rewrote them, or the engine changed); this one takes longer"
                   if had else "conveyor: the snapshot is being made from the whole card records (no summary of them is kept yet); this one takes longer", file=err)
         new = views.records(part(max(n, 0), size))

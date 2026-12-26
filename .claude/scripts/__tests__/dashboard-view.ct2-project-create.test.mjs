@@ -15,7 +15,8 @@ const jsonRes = (status, data) => Promise.resolve({
 });
 
 const defaultOptions = (overrides = {}) => ({
-  starters: ['node', 'python'],
+  starters: ['empty'],
+  questions: [],
   folderBase: '/srv/repos',
   github: { installed: true, signedIn: true, account: 'octo-user' },
   ...overrides,
@@ -91,12 +92,20 @@ async function openCreateRepo(w) {
   await settle();
 }
 
-async function walkCreateToReview(w) {
+async function walkCreateToReview(w, required) {
   act(wiz(w), 'pw-next').click();
   await settle();
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Issue tracker');
   act(wiz(w), 'pw-next').click();
   await settle();
+  if (required) {
+    act(wiz(w), 'pw-next').click();
+    await settle();
+    assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Project');
+    assert.equal(wiz(w).querySelector('.pw-field-err').textContent, 'This answer is required.');
+    if (required === 'pw-q-owner') assert.ok(act(wiz(w), 'pw-q-fast-lane').closest('details'));
+    setInput(w, required, 'example');
+  }
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Project');
   act(wiz(w), 'pw-next').click();
   await settle();
@@ -110,9 +119,13 @@ test('D1: toggling Create a new project and Add an existing project shows each f
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository');
   assert.ok(wiz(w).querySelector('[data-act="pw-create-name"]'));
   assert.ok(wiz(w).querySelector('[data-act="pw-create-folder"]'));
-  assert.match(wiz(w).textContent, /Node starter/);
-  assert.match(wiz(w).textContent, /Python starter/);
-  assert.match(wiz(w).textContent, /My template/);
+  const group = wiz(w).querySelector('[aria-label="What should the new project start with?"]');
+  assert.deepEqual(Array.from(group.querySelectorAll('[role="radio"]'), (card) =>
+    [card.firstChild.textContent, card.lastChild.textContent, card.getAttribute('aria-checked')]), [
+    ['Empty project', 'A folder with a short README. Conveyor adds the tests with the first code it builds.', 'true'],
+    ['Copy another repository', 'Copies the files of a repository you choose, without its history.', 'false'],
+  ]);
+  assert.doesNotMatch(wiz(w).textContent, /starter/i);
   assert.match(wiz(w).textContent, /Create on GitHub/);
   assert.match(wiz(w).textContent, /Use an empty repository/);
   assert.match(wiz(w).textContent, /Keep on this machine only/);
@@ -130,8 +143,7 @@ test('D1: toggling Create a new project and Add an existing project shows each f
   assert.equal(wiz(w).querySelector('[data-act="pw-create-name"]'), null);
 });
 
-// Bug caught: starter selection failing to appear on Review or missing/wrong starter in POST /api/projects/start.
-test('D2: selecting Node starter then Python starter names each on Review and sends it in start request', async () => {
+test('D2: Empty project requires options answers and sends them with detected Advanced values', async () => {
   const startHandlers = {
     'POST /api/projects/start': () => jsonRes(202, { id: 'job-c1', state: 'running' }),
     'GET /api/projects/job': () => jsonRes(200, {
@@ -139,43 +151,46 @@ test('D2: selecting Node starter then Python starter names each on Review and se
     }),
   };
 
-  for (const [label, expectedStarter] of [['Node starter', 'node'], ['Python starter', 'python']]) {
-    const { w, calls } = await bootCreate({ handlers: startHandlers });
-    await openCreateRepo(w);
-    setInput(w, 'pw-create-name', 'my-app');
-    assert.equal(act(wiz(w), 'pw-create-folder').value, '/srv/repos/my-app', 'folder should be proposed from name and folderBase');
-    clickByText(wiz(w), label);
-    await settle();
-    await walkCreateToReview(w);
-    const reviewText = wiz(w).textContent;
-    assert.match(reviewText, new RegExp(label));
-    assert.match(reviewText, /\/srv\/repos\/my-app/);
-    assert.match(reviewText, /First push/i);
-    assert.equal(calls.filter((c) => c.url === '/api/projects/start').length, 0);
+  const { w, calls } = await bootCreate({ handlers: startHandlers, options: () => defaultOptions({ questions: [
+    { flag: '--owner', text: 'Owner', required: true },
+    { flag: '--fast-lane', safeDefault: true, detected: 'no' },
+  ] }) });
+  await openCreateRepo(w);
+  setInput(w, 'pw-create-name', 'my-app');
+  assert.equal(act(wiz(w), 'pw-create-folder').value, '/srv/repos/my-app', 'folder should be proposed from name and folderBase');
+  await walkCreateToReview(w, 'pw-q-owner');
+  const reviewText = wiz(w).textContent;
+  assert.match(reviewText, /Starts withEmpty project/);
+  assert.match(reviewText, /\/srv\/repos\/my-app/);
+  assert.match(reviewText, /First push/i);
+  assert.equal(calls.filter((c) => c.url === '/api/projects/start').length, 0);
 
-    act(wiz(w), 'pw-start').click();
-    await settle();
-    await settle();
-    const starts = calls.filter((c) => c.url === '/api/projects/start');
-    assert.equal(starts.length, 1);
-    assert.equal(starts[0].body.kind, 'create');
-    assert.equal(starts[0].body.starter, expectedStarter);
-    assert.equal(starts[0].body.name, 'my-app');
-    assert.equal(starts[0].body.folder, '/srv/repos/my-app');
-  }
+  act(wiz(w), 'pw-start').click();
+  await settle();
+  await settle();
+  const starts = calls.filter((c) => c.url === '/api/projects/start');
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].body.kind, 'create');
+  assert.equal(starts[0].body.starter, 'empty');
+  assert.match(reviewText, /--owner example --fast-lane no/);
+  assert.deepEqual(starts[0].body.answers.setupArgs, ['--owner', 'example', '--fast-lane', 'no']);
+  assert.equal(starts[0].body.name, 'my-app');
+  assert.equal(starts[0].body.folder, '/srv/repos/my-app');
 });
 
-// Bug caught: My template allowing empty address to advance past Repository, or dropping template URL on Review/start.
-test('D3: My template blocks advancing with an empty address and proceeds with a valid address', async () => {
+test('D3: Copy blocks missing or failed addresses and requires inspection answers before starting', async () => {
   const { w, calls } = await bootCreate({
     handlers: {
+      'POST /api/projects/inspect': (_, { target }) => target.endsWith('/bad')
+        ? jsonRes(422, { error: 'Repository unavailable' })
+        : jsonRes(200, { questions: [{ flag: '--product', required: true }] }),
       'POST /api/projects/start': () => jsonRes(202, { id: 'job-c2', state: 'running' }),
       'GET /api/projects/job': () => jsonRes(200, { id: 'job-c2', state: 'done', name: 'tpl-app', targetDir: '/srv/repos/tpl-app', steps: [] }),
     },
   });
   await openCreateRepo(w);
   setInput(w, 'pw-create-name', 'tpl-app');
-  clickByText(wiz(w), 'My template');
+  clickByText(wiz(w), 'Copy another repository');
   await settle();
   assert.ok(wiz(w).querySelector('[data-act="pw-template-url"]'));
 
@@ -185,16 +200,51 @@ test('D3: My template blocks advancing with an empty address and proceeds with a
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository');
   assert.ok(wiz(w).querySelector('.pw-field-err'));
 
-  // Valid address advances and appears on Review and start payload.
+  setInput(w, 'pw-template-url', 'https://example.com/bad');
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.equal(act(wiz(w), 'pw-template-url').closest('.tracker-field').querySelector('.pw-field-err').textContent, 'Repository unavailable');
+
   const tplUrl = 'https://example.com/team/starter.git';
   setInput(w, 'pw-template-url', tplUrl);
-  await walkCreateToReview(w);
+  await walkCreateToReview(w, 'pw-q-product');
+  assert.equal(calls.filter(c => c.url === '/api/projects/inspect').at(-1).body.target, tplUrl);
+  assert.match(wiz(w).textContent, /--product example/);
   assert.match(wiz(w).textContent, /https:\/\/example\.com\/team\/starter\.git/);
   act(wiz(w), 'pw-start').click();
   await settle();
   await settle();
   const start = calls.find((c) => c.url === '/api/projects/start');
   assert.equal(start.body.starter, tplUrl);
+  assert.deepEqual(start.body.answers.setupArgs, ['--product', 'example']);
+});
+
+test('Copy cannot skip home validation during inspection or keep forward links after a source edit', async () => {
+  let finish;
+  const inspection = new Promise(resolve => { finish = resolve; });
+  const { w } = await bootCreate({
+    handlers: { 'POST /api/projects/inspect': () => inspection },
+  });
+  await openCreateRepo(w);
+  setInput(w, 'pw-create-name', 'copy-app');
+  clickByText(wiz(w), 'Keep on this machine only');
+  clickByText(wiz(w), 'Copy another repository');
+  setInput(w, 'pw-template-url', 'https://example.com/team/source.git');
+  act(wiz(w), 'pw-next').click();
+  assert.equal(act(wiz(w), 'pw-next').textContent, 'Checking…');
+  clickByText(wiz(w), 'Use an empty repository');
+  finish(jsonRes(200, { questions: [] }));
+  await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository');
+  assert.equal(wiz(w).querySelector('.pw-field-err').textContent, 'Enter the empty repository address.');
+
+  setInput(w, 'pw-home-url-input', 'https://example.com/team/new.git');
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  act(wiz(w), 'pw-back').click();
+  assert.equal(act(wiz(w), 'pw-step-2').disabled, false);
+  setInput(w, 'pw-template-url', 'https://example.com/team/other.git');
+  assert.equal(act(wiz(w), 'pw-step-2').disabled, true);
 });
 
 // Bug caught: Create on GitHub hiding account name or defaulting to public instead of private.
@@ -235,8 +285,8 @@ test('D5: signed-out GitHub shows conveyor login gh, respects terminal capabilit
   let signedIn = false;
   let termMode = 'local';
   const { w, calls } = await bootCreate({
-    options: () => ({
-      starters: ['node', 'python'],
+    options: () => defaultOptions({
+      folderBase: undefined,
       github: signedIn
         ? { installed: true, signedIn: true, account: 'octo-signed' }
         : { installed: true, signedIn: false, account: null },
@@ -327,14 +377,11 @@ test('D7: Keep on this machine only shows both warnings and chooses Local tracke
   assert.equal(act(wiz(w), 'tracker-storage-repo').getAttribute('aria-pressed'), 'true');
 });
 
-// Bug caught: starter added to options route ignored or replaced on GitHub refresh.
-test('D8: starter added to options route shows with no code change and stays fixed on GitHub refresh', async () => {
-  let startersNow = ['node', 'python', 'rust'];
+test('D8: old language choices stay hidden and GitHub refresh preserves Empty project', async () => {
+  let startersNow = ['node', 'python', 'empty'];
   const { w, calls } = await bootCreate({
-    options: () => ({
+    options: () => defaultOptions({
       starters: startersNow,
-      folderBase: '/srv/repos',
-      github: { installed: true, signedIn: true, account: 'octo-user' },
     }),
     handlers: {
       'POST /api/projects/start': () => jsonRes(202, { id: 'job-c5', state: 'running' }),
@@ -342,25 +389,25 @@ test('D8: starter added to options route shows with no code change and stays fix
     },
   });
   await openCreateRepo(w);
-  assert.match(wiz(w).textContent, /Rust starter/);
+  assert.match(wiz(w).textContent, /Empty project/);
 
-  // Changing starters later and clicking Create on GitHub must NOT replace the page-load starter list.
+  assert.doesNotMatch(wiz(w).textContent, /Node starter|Python starter/);
   startersNow = ['node'];
   clickByText(wiz(w), 'Create on GitHub');
   await settle();
   await settle();
-  assert.match(wiz(w).textContent, /Rust starter/);
+  assert.match(wiz(w).textContent, /Empty project/);
 
   setInput(w, 'pw-create-name', 'rust-app');
-  clickByText(wiz(w), 'Rust starter');
+  clickByText(wiz(w), 'Empty project');
   await settle();
   await walkCreateToReview(w);
-  assert.match(wiz(w).textContent, /Rust starter/);
+  assert.match(wiz(w).textContent, /Empty project/);
   act(wiz(w), 'pw-start').click();
   await settle();
   await settle();
   const start = calls.find((c) => c.url === '/api/projects/start');
-  assert.equal(start.body.starter, 'rust');
+  assert.equal(start.body.starter, 'empty');
 });
 
 // Bug caught (E1): renaming in Project step or in Repository step after reload left tracker.repo pointing at the old name.
@@ -500,10 +547,11 @@ test('E3: missing folderBase leaves proposed folder empty and late folderBase fi
   const draft = JSON.stringify({
     step: 1, maxStep: 1, flow: 'create',
     createName: 'late-app', createFolder: '', createFolderTouched: false,
-    starterChoice: 'node', homeChoice: 'github',
+    starterChoice: 'python', homeChoice: 'github',
   });
   const { w: w2 } = await bootCreate({ sessionData: { 'conveyor-project-wizard-draft': draft } });
   assert.equal(act(wiz(w2), 'pw-create-folder').value, '/srv/repos/late-app');
+  assert.equal(act(wiz(w2), 'pw-starter-empty').getAttribute('aria-checked'), 'true');
 });
 
 // Bug caught (E4): stale draft with a non-local tracker on Keep on this machine only bypassed validateTracker.
@@ -511,7 +559,7 @@ test('E4: Keep on this machine only blocks advancing with a non-local tracker fr
   const draft = JSON.stringify({
     step: 2, maxStep: 3, flow: 'create',
     createName: 'local-app', createFolder: '/srv/repos/local-app', createFolderTouched: true,
-    starterChoice: 'node', homeChoice: 'local', trackerHomeSynced: 'local',
+    starterChoice: 'empty', inspectedTarget: 'empty', inspectResult: { questions: [] }, homeChoice: 'local', trackerHomeSynced: 'local',
     tracker: { draft: { type: 'github', host: 'github.com', repo: 'owner/app' }, authMethod: 'cli' },
   });
   const { w } = await bootCreate({ sessionData: { 'conveyor-project-wizard-draft': draft } });
@@ -550,7 +598,7 @@ test('E5: Create on GitHub hides token controls, disables Linear, and names Host
   const draft = JSON.stringify({
     step: 2, maxStep: 3, flow: 'create',
     createName: 'lin-app', createFolder: '/srv/repos/lin-app', createFolderTouched: true,
-    starterChoice: 'node', homeChoice: 'github', trackerHomeSynced: 'github',
+    starterChoice: 'empty', inspectedTarget: 'empty', inspectResult: { questions: [] }, homeChoice: 'github', trackerHomeSynced: 'github',
     tracker: { draft: { type: 'linear', team: 'ENG' }, authMethod: 'token' },
   });
   const { w: w2 } = await bootCreate({ sessionData: { 'conveyor-project-wizard-draft': draft } });
@@ -563,7 +611,7 @@ test('E5: Create on GitHub hides token controls, disables Linear, and names Host
   const draftTok = JSON.stringify({
     step: 2, maxStep: 3, flow: 'create',
     createName: 'gh-tok', createFolder: '/srv/repos/gh-tok', createFolderTouched: true,
-    starterChoice: 'node', homeChoice: 'github', trackerHomeSynced: 'github',
+    starterChoice: 'empty', inspectedTarget: 'empty', inspectResult: { questions: [] }, homeChoice: 'github', trackerHomeSynced: 'github',
     tracker: { draft: { type: 'github', host: 'github.com', repo: 'octo-user/gh-tok' }, authMethod: 'token' },
   });
   const { w: w3 } = await bootCreate({ sessionData: { 'conveyor-project-wizard-draft': draftTok } });
@@ -643,12 +691,11 @@ test('E8: failed first options read retries on Create on GitHub and populates st
   await openCreateRepo(w);
   assert.equal(calls.filter((c) => c.url === '/api/projects/options').length, 3, 'failed retries must not loop');
   assert.match(wiz(w).textContent, /options down/);
-  assert.doesNotMatch(wiz(w).textContent, /Node starter/);
+  assert.doesNotMatch(wiz(w).textContent, /Empty project/);
 
   clickByText(wiz(w), 'Create on GitHub');
   await settle(); await settle();
-  assert.match(wiz(w).textContent, /Node starter/);
-  assert.match(wiz(w).textContent, /Python starter/);
+  assert.match(wiz(w).textContent, /Empty project/);
   assert.match(wiz(w).textContent, /octo-user/);
   assert.doesNotMatch(wiz(w).textContent, /options down/);
   setInput(w, 'pw-create-name', 'recovered');
@@ -786,7 +833,12 @@ test('F1: reload on Project step during 502 options read keeps folderBase on ren
     'POST /api/projects/start': () => jsonRes(202, { id: 'job-f1', state: 'running' }),
     'GET /api/projects/job': () => jsonRes(200, { id: 'job-f1', state: 'done', name: 'bar', targetDir: '/srv/repos/bar', steps: [] }),
   };
-  const { w } = await bootCreate();
+  // A failed options refresh must not drop the draft's owner from Review or the start request.
+  const { w } = await bootCreate({
+    options: () => defaultOptions({ questions: [
+      { flag: '--owner', text: 'Owner', kind: 'text', required: true, detected: null },
+    ] }),
+  });
   await openCreateRepo(w);
   setInput(w, 'pw-create-name', 'foo');
   assert.equal(act(wiz(w), 'pw-create-folder').value, '/srv/repos/foo');
@@ -795,6 +847,7 @@ test('F1: reload on Project step during 502 options read keeps folderBase on ren
   act(wiz(w), 'pw-next').click();
   await settle();
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Project');
+  setInput(w, 'pw-q-owner', 'team');
   const savedDraft = w.sessionStorage.getItem('conveyor-project-wizard-draft');
   assert.ok(savedDraft, 'expected saved wizard draft before reload');
 
@@ -810,6 +863,8 @@ test('F1: reload on Project step during 502 options read keeps folderBase on ren
   await settle();
   assert.equal(wiz(w2).querySelector('.onboard-body h3').textContent, 'Review');
   assert.match(wiz(w2).textContent, /\/srv\/repos\/bar/);
+  assert.match(wiz(w2).textContent, /options down/);
+  assert.match(wiz(w2).textContent, /--owner team/);
   act(wiz(w2), 'pw-start').click();
   await settle();
   await settle();
@@ -817,6 +872,7 @@ test('F1: reload on Project step during 502 options read keeps folderBase on ren
   assert.ok(start, 'expected POST /api/projects/start');
   assert.equal(start.body.name, 'bar');
   assert.equal(start.body.folder, '/srv/repos/bar');
+  assert.deepEqual(start.body.answers.setupArgs, ['--owner', 'team']);
 
   // Also cover a stale draft without folderBase when options returns 502: renaming must not silently pass empty folder.
   const stale = JSON.parse(savedDraft);

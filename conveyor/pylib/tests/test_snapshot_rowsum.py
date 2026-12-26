@@ -5,14 +5,20 @@ function under test. Each run of the view rows (rowsview.rows()) is noted throug
 `<lines given>:<kept states given>`. Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_rowsum.py."""
 # unit: conveyor/pylib/snapshot/rowsio.py
+# unit: conveyor/pylib/snapshot/assemble.py
+# unit: conveyor/pylib/snapshot/__main__.py
+# unit: conveyor/pylib/cardruns.py
+# unit: conveyor/pylib/views.py
 # unit: conveyor/pylib/snapshot/release.py
 # unit: conveyor/pylib/rowsview.py
 import calendar
 import contextlib
+import gc
 import importlib
 import io
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -73,6 +79,58 @@ class Checksum(unittest.TestCase):
         self.assertEqual(rowsio.crc(("\n" + large + "\n").encode()), "3079955613")
 
 
+class SnapshotReuse(unittest.TestCase):
+    def test_cli_alone_disables_gc(self):
+        """Putting the switch inside assemble would disable collection for later daemon requests."""
+        assemble = importlib.import_module("pylib.snapshot.assemble")
+        with mock.patch.object(gc, "disable") as disable, mock.patch.object(assemble, "main", return_value=0):
+            with self.assertRaises(SystemExit):
+                runpy.run_module("pylib.snapshot", run_name="__main__")
+            disable.assert_called_once_with()
+
+    def test_build_does_not_reparse_copies_refold_retries_or_reprice_each_guard(self):
+        asm = importlib.import_module("pylib.tests.asmfix")
+        asm.putback(self)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        st, args = asm.fixture(folder.name)
+        cid = "c20261110T000000-ex-7"
+        retry = [asm.line(cid, 7, step, f"00:0{i}:00") for i, step in enumerate(("picked", "review", "blocked"))]
+        pushed = asm.line(asm.LANDED, 4, "pushed", "03:01:00")
+        asm.write(os.path.join(st, "cards.jsonl"), "\n".join([*asm.CARDS, pushed]) + "\n")
+        ended = asm.line("c20261110T000000-ex-8", 8, "landed", "00:10:00")
+        asm.write(os.path.join(st, "retried.jsonl"), "\n".join(retry) + "\n")
+        asm.write(os.path.join(st, "archive", "ended.jsonl"), ended + "\n")
+        seats = {n: {"builder": {"model": "claude-unlisted"}} for n in ("4", "5")}
+        asm.write(os.path.join(st, "control.json"), json.dumps({"guard": 90, "rules": {"dayusd": 100}, "cards": seats}))
+        a = asm.assemble
+        reads = dict.fromkeys([*asm.CARDS, pushed, *retry, ended], 0)
+        decode = json.loads
+
+        def count(text, *args, **kw):
+            if text in reads:
+                reads[text] += 1
+            return decode(text, *args, **kw)
+
+        with mock.patch.object(a.procs, "dfk", return_value=10 * 1048576), \
+                mock.patch.object(a.hostcli, "guardread", return_value=None) as guard, \
+                mock.patch.object(a.healthin, "dayspent", wraps=a.healthin.dayspent) as spent, \
+                mock.patch.object(gc, "disable") as disable, mock.patch.object(json, "loads", count):
+            rc, first, err = asm.run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(reads, dict.fromkeys(reads, 1))
+            self.assertGreaterEqual(guard.call_count, 3)
+            spent.assert_called_once()
+            with mock.patch.object(rowsview, "rows", wraps=rowsview.rows) as fold:
+                rc, again, err = asm.run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(reads, dict.fromkeys(reads, 2))
+            self.assertEqual(spent.call_count, 2)
+            disable.assert_not_called()
+            self.assertFalse(any(row["card"] == cid for call in fold.call_args_list for row in call.args[0]))
+        self.assertEqual(decode(first)["metrics"]["cards"], decode(again)["metrics"]["cards"])
+
+
 class RowSummary(unittest.TestCase):
 
     def setUp(self):
@@ -127,8 +185,7 @@ class RowSummary(unittest.TestCase):
         # Nothing recorded since: no rows made, the same rows.
         self.assertEqual((self.snap(recs), self.runs, self.err.getvalue()), (one, [], ""), "a snapshot of unchanged records made their rows again")
         # `retry` moves the card's lines out of the records into the retried file (moveout(), lib/issues.sh): the rows
-        # of the records are made anew, without it, and the retried file's rows (made whole: rowsio.rows(), as
-        # assemble.py reads k.retried) hold c1 as the records' rows held it, so a retried card is never lost.
+        # of the records are made anew, without it, and the retried file's rows hold c1 as the records' rows held it.
         self.assertEqual((self.snap([]), self.err.getvalue()), ([], ""), "the rows after a retry keep the records' rows as they were")
         self.assertEqual(rowsio.rows(recs, self.c), one, "the retried file's rows after a retry are not the rows c1 had in the records")
 

@@ -6,7 +6,7 @@
 // Needs you (panels/needs.js rulesLink).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, full, settle, act, rulesP, pricesP, panel, issuesP, advance, cases, record, bcard } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, settle, act, rulesP, pricesP, panel, issuesP, advance, cases, record, lostBody, bcard } from './dashboard-view.helpers.mjs';
 import { v2, two, showAt, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -251,6 +251,29 @@ test('Rules: a late refusal for another project keeps the Undo of the project on
   assert.deepEqual(w.posts.map((p) => p.body.repo), ['sample', 'widgetshop']);
   assert.ok(undoAt(), 'sample\'s late refusal left widgetshop\'s Undo');
 });
+
+for (const step of ['order', 'release']) {
+  test(`Order first keeps the selection and stops without claiming Done after a lost ${step} record`, async () => {
+    const d = full(), r = d.panels.rules.data;
+    r.open.issues = [r.open.held.find((x) => x.issue === 76)];
+    const w = v2({ query: '?tab=overview&view=issues' });
+    deliver(w, d);
+    const pick = () => issuesP(w).querySelector('[data-issue="76"] [data-act="pick"]');
+    pick().click();
+    w.reply = step === 'order' ? lostBody() : record({ order: [76, 21] });
+    act(issuesP(w), 'bulk-order').click();
+    if (step === 'release') w.reply = lostBody();
+    await settle();
+    const posts = w.posts.filter((p) => p.url === 'control').map((p) => p.body);
+    assert.deepEqual(posts.map((p) => p.action), step === 'order' ? ['order'] : ['order', 'release']);
+    if (step === 'release') assert.deepEqual(posts[1].args, ['--plain', '76']);
+    const line = w.document.querySelector('#panel-rules-issues-body > .rules-note');
+    assert.match(line.textContent, /Order first stopped/);
+    assert.doesNotMatch(line.textContent, /Done/);
+    assert.equal(line.querySelector('[data-act="undo"]'), null);
+    assert.ok(pick().checked);
+  });
+}
 
 // Self-heals entry h5e3f485c4a98. Bug it catches: clicking Rules Undo of Order first while a Board pin change is
 // Sending showed "Wait: the build machine did not answer the last change yet.", and when the Board answered,

@@ -312,10 +312,10 @@ shows the host name, **remote** or **local**.
 - Select **×** on a tab or rail row, or **End** in the phone list, to see **Disconnect** and **End session** for that
   session. **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session**
   stops the process and deletes the tmux session.
-- If a connection drops, `/terminal` retries automatically with increasing delays before showing the **Disconnected**
-  banner with **Reconnect** (or **Unlock to reconnect** if locked). If a
-  connection fails, the **Error.** banner shows the error message and offers **Retry** (or **Unlock to reconnect** if
-  locked).
+- If a connection drops, the terminal keeps its text and shows **Reconnecting…**. While the pane is visible,
+  the Board retries after 1 second, then 2 seconds, then 4 seconds, then every 8 seconds. If you select
+  **Disconnect**, select **Reconnect** to open the link again. If the Board is locked, select **Unlock to reconnect**.
+  If the connection fails to open, the **Error.** banner shows the error and offers **Retry**.
 - Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. If a
   command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
   **Session exited** banner. When terminals are unlocked, the banner for an exited Foreman pane also offers
@@ -2156,8 +2156,8 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
 **Review** and click **Set up project**.
 
 1. **Start**: pick **Add an existing project** (connects an existing Git repository, and existing open issues start
-   held so Conveyor builds nothing until you release them) or **Create a new project** (starts from a built-in starter
-   or a template repository). This step changes nothing. When you finish the wizard, Conveyor holds all open and
+   held so Conveyor builds nothing until you release them) or **Create a new project** (start empty or copy another
+   repository). This step changes nothing. When you finish the wizard, Conveyor holds all open and
    new issues and clears any releases from an earlier setup. If the project is already on the Board, the wizard
    stops at **Check**.
 2. **Repository**:
@@ -2165,8 +2165,10 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      on the build machine). **Next** inspects the repository in a private temporary copy, reads setup questions, the
      detected tracker, the commit SHA, and each runnable command in `.conveyor/project.json` at that commit without
      running any command, checks for uncommitted changes, and removes the temporary copy. Changes nothing.
-   - For **Create a new project**, enter the project name and folder on the build machine, pick a starter
-     (**Empty starter** or **My template** with a template address), and pick the repository home:
+   - For **Create a new project**, enter the project name and folder on the build machine.
+     **Empty project** is selected by default. It starts with a short README. Conveyor adds tests with the first
+     code it builds. To copy files without their history, choose **Copy another repository** and enter its address.
+     **Next** inspects that repository for setup questions. Choose where the new repository will live:
      **Create on GitHub** (checks `gh` sign-in, lets you pick Private or Public, and shows `conveyor login gh` when
      signed out plus **Open Terminal** when standalone terminals are on), **Use an empty repository**, or
      **Keep on this machine only**. Changes nothing.
@@ -2179,18 +2181,21 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    If the Board cannot load saved logins, choose **Try again** to reload the list.
    **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
    **Local Markdown**. Changes nothing.
-4. **Project**: confirm the project name. For an existing project, answer each setup question that needs an answer
-   (detected values are prefilled) and open **Advanced** for questions with safe defaults. Changes nothing.
+4. **Project**: confirm the project name and answer the required setup questions. The Board fills in answers it
+   detects. For a new project, enter the owner's name.
+   Open **Advanced** to change the defaults, including whether to make fast and research lanes.
+   You can use the test file patterns that setup finds. If you select **yes** for the Card Spine, enter the test file
+   paths separated by commas.
 5. **Review**: check the summary of what the job will do. A banner states that nothing has changed yet (and for
-   existing projects, that open issues start held). When an inspected project's `.conveyor/project.json` names runnable
+   existing projects, that open issues start held). When an existing project's `.conveyor/project.json` names runnable
    commands, **Review** lists each command as plain text under "This project's files name commands that Conveyor runs on
    the build machine." with a checkbox "I have read these commands. Run them." off by default. When there are no commands,
    the list and checkbox stay hidden. The job always sends the inspected commit in `reviewed: {commit, commands}`
    (with `commands: false` when there are no commands or the checkbox is off), so Conveyor verifies that `HEAD` and
    `.conveyor/project.json` still match the inspection even for a project with no commands, and runs without the
-   project's own commands (`doctor --no-project-commands`) when not approved. **Empty starter** needs no approval.
-   For a template repository in **Create a new project**, the wizard does not inspect the template, so the template's
-   commands do not run unless approved through `reviewed` in the CLI `--answers` file. If you reloaded the page with
+   project's own commands (`doctor --no-project-commands`) when not approved. **Empty project** needs no approval.
+   **Copy another repository** uses the inspection for setup questions only. Commands from the source repository
+   do not run unless approved through `reviewed` in the CLI `--answers` file. If you reloaded the page with
    token authentication, enter the token again here. Click **Set up project** to start the background job.
 6. **Set up**: tracks the background job in the address (`?job=<id>`) so a reload resumes progress. Each step shows
    its state (`waiting`, `running`, `done`, or `failed`), last line, and failure reason.
@@ -2199,7 +2204,7 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
      `host.json`), `commit` (commits the pack), and `doctor` (checks faults, readiness, and held open issues).
    - **Create a new project** runs `check`, `mkdir` (creates the folder), `copy` (writes `README.md` or copies validated
-     template files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
+     files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
      `credential` (only for an empty repository address with a new login), `setup`, `commit`, and `doctor`.
@@ -2369,6 +2374,13 @@ This limit also applies when you pause or resume all projects or change the dail
 On the Rules tab, the old value shows until the next snapshot gives the saved value. The Board shows this line.
 
 > No answer from the Board. The change may not have been made. Look at the value again before you repeat it.
+
+You also see this message when you save Test settings or the Card Spine and the time runs out.
+If the machine accepts **Pause all projects** or **Resume all projects** but the reply text is lost,
+the Board still shows the result and **Undo**.
+If you drop entries in Self-heals, the Board lists the waves it finished and names the wave with no answer.
+If the build machine accepted an issue from the Tests tab but the reply lost its text, the Board says **Done**
+and closes the form. Check the issue list before you file it again.
 
 Until you set up the project, the Rules tab opens on its **Onboarding & Setup** view
 ([Set up a new repository](#set-up-a-new-repository)).
@@ -2766,8 +2778,12 @@ that change finishes. A pending change in another project does not block it. An 
 comes after you picked another project
 does not replace the line of the project on screen while that line has an **Undo** or a change of its own is sending.
 
-**Order first** also queues each selected issue that only your hold keeps back, as **Queue** does. Conveyor does not
-build a held issue, pinned or not. These holds stay: the hold of a split issue, the hold on an issue that someone
+**Order first** also queues each selected issue that only your hold keeps back, as **Queue** does.
+If the Board cannot read which issues the host still holds after a step, **Order first** stops and keeps your selection.
+**Undo** also stops if the Board cannot read which holds the host restored.
+The steps the host accepted stay in effect. Check the issue list before you continue.
+
+Conveyor does not build a held issue, pinned or not. These holds stay: the hold of a split issue, the hold on an issue that someone
 outside the project opened, and your hold that came back when someone changed the issue after your release. That hold
 stays even when it comes back while **Order first** is still queueing issues. The line
 after **Order first** says how many of the pinned issues are still held. **Undo** of that **Order first** holds again
@@ -3031,6 +3047,7 @@ longer a built-in preset, such as `solo`, the line says **no longer a built-in p
 the list and is not in the **Change preset** menu, so you cannot apply it again. **Put back the preset** still works.
 The buttons **Save its
 rules as a preset**, **Export these rules**, **Import** and **New preset** follow.
+If an export or import times out, the Board says it cannot read the answer from the host. Your rules stay the same.
 
 **Overwrite** saves the rules of this project over one of your presets. Choose the preset in the menu after **New
 preset**. The menu shows only your presets. A built-in preset is not in it. Until you choose a preset,

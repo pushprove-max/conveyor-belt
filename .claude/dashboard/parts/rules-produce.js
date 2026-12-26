@@ -492,6 +492,10 @@
     const at = r && typeof r === 'object' ? r.at : r;
     return held && !held.includes(n) && typeof at === 'string' && RELEASED_AT.test(at) ? at : null;
   };
+  function stopOrder(action) {
+    const message = `${action} stopped. The host accepted the last step, but the Board could not read which issues are held. Check the issue list before you continue.`;
+    throw Object.assign(new Error(message), { localError: message });
+  }
   // The batches of Order first's `release --plain` (bulk): frees(rec, left) sends those of left that rec still holds as
   // a plain hold, RELEASE_MAX at a time, each chosen from the answer to the one before. Its Undo (orderUndo) holds again
   // those the host's line names (plainReleased), not those its record no longer holds: an issue another tab queued
@@ -507,7 +511,9 @@
   function plainFrees(orderUndo) {
     let reheld = 0;  // the holds orderUndo has, ahead of its order-back
     const frees = (rec, left) => {
-      const held = heldIn(rec) || [], rel = rec && rec.released && typeof rec.released === 'object' ? rec.released : {};
+      const held = heldIn(rec);
+      if (!held) stopOrder('Order first');
+      const rel = rec.released && typeof rec.released === 'object' ? rec.released : {};
       const changed = (n) => rel[n] && typeof rel[n] === 'object' && rel[n].changed != null;
       const now = left.filter((n) => held.includes(n) && !changed(n)), first = now.slice(0, RELEASE_MAX);
       return first.length ? [['release', ['--plain'].concat(first), (res) => {
@@ -548,10 +554,9 @@
       const frees = plainFrees(orderUndo);
       steps.push(['order', ['--was', JSON.stringify(was)].concat(to), (res) => frees(res.rec, xs.filter((x) => x.plainHold).map((x) => String(x.issue)))]);
     }
-    // The line after Order first: how many of its issues the host's last record still holds (none, or no record:
-    // the forecast line).
+    // The line after Order first counts the issues the last record still holds.
     const told = action !== 'order' ? null : (rec) => {
-      const held = heldIn(rec), still = held ? ns.filter((n) => held.includes(n)).length : 0;
+      const held = heldIn(rec), still = ns.filter((n) => held.includes(n)).length;
       return still === 1 ? 'Done. 1 pinned issue is still held: Queue it to build it.'
         : still ? `Done. ${still} pinned issues are still held: Queue them to build them.` : null;
     };
@@ -597,7 +602,9 @@
         const [t, ...ns] = s[1];
         if (!RELEASED_AT.test(t || '') || !ns.length || !ns.every((n) => /^[1-9][0-9]{0,8}$/.test(n))) { say(`Not done: this Undo cannot be read: ${JSON.stringify(s)}.`); return null; }
         out.push(['hold', ['--released', t].concat(ns), (res) => {
-          const got = hostNamed(`hold --released ${t}`, res.said), stay = got ? ns.filter((n) => !got.includes(n)) : [];
+          const got = hostNamed(`hold --released ${t}`, res.said);
+          if (!got) stopOrder('Undo');
+          const stay = ns.filter((n) => !got.includes(n));
           if (stay.length) {
             const it = stay.length === 1 ? 'it' : 'them';
             kept.push(...stay);

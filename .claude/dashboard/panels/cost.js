@@ -92,7 +92,7 @@ function replayBox(r, ctx) {
   const ask = (more, done) => {
     s.busy = true; s.said = 'Asking the build machine…'; ctx.redraw();
     ctx.post('control', { action: 'replay', args: args().concat(more), repo: r.repo })
-      .then((res) => res.text().then((t) => done(res.ok, String(t).trim())), (e) => done(false, window.DASH_APP.NO_ANSWER, e?.localError))
+      .then((res) => window.DASH_APP.textOrStatus(res).then((t) => done(res.ok, String(t).trim())), (e) => done(false, window.DASH_APP.NO_ANSWER, e?.localError))
       .then(() => { s.busy = false; ctx.redraw(); });
   };
   const est = btn('Estimate the cost', 'replay-estimate');

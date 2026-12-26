@@ -351,27 +351,20 @@
     mountAndConnectEntry(entry);
   }
 
+  function canContinueConnect(entry) {
+    if (state.unloading || !state.unlocked || entry.ws || entry.status !== 'connecting') return false;
+    if (isEntryVisible(entry)) return true;
+    cancelPendingConnect(entry);
+    return false;
+  }
+
   function scheduleReconnect(entry) {
-    if (!entry || entry.disposed || state.unloading || !state.unlocked || entry.ws) return;
-    if (state.tabs.get(entry.id) !== entry) return;
-    if (entry.status === 'ended' || entry.status === 'exited' || entry.status === 'error') return;
+    if (!canContinueConnect(entry)) return;
     window.DASH_TERM_WS.clearReconnectTimer(entry);
-    const ui = window.DASH_TERM_UI;
-    if (entry.reconnectAttempts >= ui.RECONNECT_MAX_ATTEMPTS) {
-      setEntryStatus(entry, 'disconnected');
-      renderChrome();
-      return;
-    }
-    entry.reconnectAttempts += 1;
-    const delay = ui.reconnectDelayMs(entry.reconnectAttempts);
-    setEntryStatus(entry, 'connecting');
-    renderChrome();
+    const delay = window.DASH_TERM_UI.reconnectDelayMs(entry.reconnectAttempts);
     entry.reconnectTimer = window.setTimeout(() => {
       entry.reconnectTimer = null;
-      if (entry.disposed || state.unloading || !state.unlocked || entry.ws) return;
-      if (state.tabs.get(entry.id) !== entry) return;
-      if (entry.status === 'ended' || entry.status === 'exited' || entry.status === 'disconnected') return;
-      connectSession(entry);
+      if (canContinueConnect(entry)) connectSession(entry);
     }, delay);
   }
 
@@ -408,9 +401,8 @@
         renderChrome();
         return;
       }
-      if (entry.status !== 'error' || (ev && ev.code === 1006)) {
-        setEntryStatus(entry, state.unlocked ? 'connecting' : 'disconnected');
-      }
+      entry.reconnectAttempts += 1;
+      setEntryStatus(entry, state.unlocked ? 'connecting' : 'disconnected');
       clearExternalNotice(entry.id);
       renderChrome();
       if (entry.status === 'connecting') termUi.reconcileClosedSession(entry);
@@ -425,6 +417,7 @@
 
   async function runConnectSession(entry) {
     const seq = (entry.connectSeq += 1);
+    const current = () => seq === entry.connectSeq && canContinueConnect(entry);
     setEntryStatus(entry, 'connecting');
     restoreLastingError();
     renderChrome();
@@ -432,10 +425,10 @@
     try {
       ticketData = await postJson('/api/terms/ticket', { sessionId: entry.id });
     } catch (err) {
-      if (entry.disposed || state.tabs.get(entry.id) !== entry || seq !== entry.connectSeq) return;
+      if (!current()) return;
       const status = err && err.status;
-      if (status !== 401 && status !== 403 && status !== 404
-        && entry.reconnectAttempts > 0 && entry.reconnectAttempts < window.DASH_TERM_UI.RECONNECT_MAX_ATTEMPTS) {
+      if (status !== 401 && status !== 403 && status !== 404 && entry.reconnectAttempts > 0) {
+        entry.reconnectAttempts += 1;
         scheduleReconnect(entry);
         return;
       }
@@ -443,7 +436,7 @@
       renderChrome();
       return;
     }
-    if (entry.disposed || state.tabs.get(entry.id) !== entry || seq !== entry.connectSeq) return;
+    if (!current()) return;
     if (!ticketData || !ticketData.ticket) {
       setEntryError(entry, 'Server returned no terminal ticket.');
       renderChrome();

@@ -341,8 +341,8 @@ heldform() {
 # A required heading may carry a leading number (`## 1. Design`) and a trailing colon (`## Cause:`).
 # Refuses unparseable Markdown (unfenced()) and duplicate required headings, naming the line in PLAN_ERR (exit 2).
 # Populates caller associative arrays PLAN_AT (<section> -> 1-based line) and PLAN_BODY (<section> -> lines; keeps
-# unfenced()'s \001/\002 markers when <keepmarks> is 1, else strips them). When <only> is non-empty, checks duplicates
-# and collects body lines only for that section (any other level-1 or level-2 heading still ends it).
+# unfenced()'s \001/\002 markers when <keepmarks> is 1, else strips them). Review reads only Reuse and joins
+# repeated sections in plan order. The pre-edit guard checks the whole plan and rejects duplicates.
 PLAN_HEAD_RE='^ {0,3}##?([[:space:]]|$)'
 PLAN_NEED_RE='^ {0,3}##[[:space:]]+([0-9]+\.[[:space:]]+)?(Cause|Design|Invariants|Reuse|Tests):?[[:space:]]*$'
 PLAN_MAX_BYTES=65536
@@ -366,6 +366,7 @@ plansections() { # <text> [<only section>] [<keepmarks: 0|1>]
           if [[ $line =~ $PLAN_NEED_RE ]] && { [ -z "$only" ] || [ "${BASH_REMATCH[2]}" = "$only" ]; }; then
             sec=${BASH_REMATCH[2]}
             if [ -n "${PLAN_AT[$sec]:-}" ]; then
+              [ "$only" = Reuse ] && continue
               PLAN_ERR="line $ln: a second '## $sec' heading (the first is on line ${PLAN_AT[$sec]}); keep one of each."
               return 2
             fi
@@ -459,7 +460,7 @@ PYEOF
 # Extracts the builder's optional `## Reuse` section from <worktree>.briefs/plan for reviewseen(), capped at
 # PLAN_REUSE_MAX UTF-8 characters and quoted line-by-line under REUSEREVIEW without exposing the briefs path.
 # Prints nothing and exits 0 when the plan or section is absent or blank; prints an explicit diagnostic and exits 1
-# when the plan is unsafe, unparseable, or has duplicate `## Reuse` headings.
+# when the plan is unsafe or unparseable.
 planreuse() { # <worktree>
   local text rc=0 body
   text=$(planread "$1"); rc=$?

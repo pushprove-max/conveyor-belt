@@ -346,7 +346,7 @@
     return S.ctx.post('control', { action: 'preset', args, repo: S.d.repo }).then((r) => r.text().then((t) => {
       if (r.ok) return String(t).trim();
       say(`Not done: ${S.ctx.refusal(String(t).trim())}`); return null;
-    }), () => { say('Not done: the host did not answer.'); return null; });
+    })).catch(() => { say('Cannot read the answer from the host.'); return null; });
   }
   function exportIt(id, label) {
     return ask(id ? ['export', id] : ['export']).then((text) => {

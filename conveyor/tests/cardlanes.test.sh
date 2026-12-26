@@ -355,12 +355,12 @@ t_lanesnowedit() {
   grep -qx 'started: 7' "$T/$CASE/run.out" && [ "$(pickline 'issue, lane')" = '{"issue":7,"lane":null}' ] && [ "$(wc -l < "$T/$CASE/edits")" = 1 ] \
     || fail "the lane edit delayed now #7: $(cat "$T/$CASE/run.out")"
 }
-# Repeated edits must end the turn after three rechecks without starting an unjudged issue.
+# Repeated edits must end the pick after three tries without starting an unjudged issue.
 t_laneseditlimit() {
   kindsqueue
   LANEEDIT=always laneturn '' '[["issue"], ["test", "issue"]]'
-  [ "$(wc -l < "$T/$CASE/edits")" = 4 ] && [ "$(st 'select(.step == "picked") | .issue')" = 9 ] && grep -q 'the lanes changed after the same-file check' "$T/$CASE/run.out" \
-    || fail "expected the turn to stop after three rechecks: $(cat "$T/$CASE/run.out")"
+  [ "$(wc -l < "$T/$CASE/edits")" = 3 ] && [ "$(st 'select(.step == "picked") | .issue')" = 9 ] && [ "$(grep -c 'the lanes changed after the same-file check' "$T/$CASE/run.out")" = 3 ] \
+    && grep -q 'No card started after 3 tries' "$T/$CASE/run.out" || fail "expected the pick to stop after three tries: $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: the same-file check, outside the records' lock, gave back a blocked Tests page card due for its retry
 # (retry() rewrites the card records) as it read the kinds queued for a free lane: a line another card added between

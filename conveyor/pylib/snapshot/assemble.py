@@ -14,6 +14,7 @@ The files it reads and writes are the shell's, with the names and formats it giv
 records: records.py; the row summary: rowsio.keptrows()).
 It calls git and gh only where the shell does."""
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -167,6 +168,7 @@ def build(f, err):
     err)."""
     saw = f.clockstr()
     cardruns.fresh()
+    token = cardruns.record_objects.set({})
     try:
         got = inputs(f, err)
         if got is None:
@@ -183,12 +185,13 @@ def build(f, err):
             print(f"conveyor: the snapshot's record cannot be made: {e}", file=err)
             return None
     finally:
+        cardruns.record_objects.reset(token)
         # This build's link to the kept copy (records.copy()) goes when it ends, as the shell's trap removes its own.
         with contextlib.suppress(OSError):
             os.unlink(records.link(f))
 
 
-def guarded(f, c, iss, lines):
+def guarded(f, c, iss, daily):
     """The server's guarded list: each open issue with seats of its own whose accounts are at the guard (cardheld())."""
     if (c.get("guard") or c.get("guard5h")) is None or not isinstance(c.get("cards"), dict):
         return []
@@ -198,7 +201,7 @@ def guarded(f, c, iss, lines):
         if not re.fullmatch("[0-9]+", n) or n not in open_:
             continue
         r = hostcli.guardread(hostcli.Host(f, c, n))
-        st = healthin.statenow(f, c, r, procs.dfk(f.cards), lambda: healthin.dayspent(f, lines))
+        st = healthin.statenow(f, c, r, procs.dfk(f.cards), daily)
         if st == "paused by guard":
             out.append(int(n))
     return out
@@ -220,7 +223,7 @@ def keptpicks(f, c, iss, k, cs, old, landed, area, fu, builtl, only):
         o = {"mode": "", "all": "all", "ctl": c, "only": only, "sh": f.get("test.surveyHour"), "ow": f.get("owners") or [],
              "fu": fu, "prio": f.get("labels.priorities"), "area": area,
              "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": builtl,
-             "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried), "shuts": [f.shut, f.ownshut, f.engshut]}
+             "now": f.clock(), "guarded": guarded(f, c, iss, k.daily), "shuts": [f.shut, f.ownshut, f.engshut]}
         path = os.path.join(f.st, "overlap-waits.json")
         if os.path.exists(path):
             cover = readjson(path)
@@ -360,6 +363,11 @@ def copied(f, err):
     # hold read after the copy would show its umbrella held with no split line in the records.
     c = None if k.control is None else readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"),
                                                    records.ctlfacts(f), k.control)
+    cache = cardruns.record_objects.get()
+    if cache is not None:
+        for lines in (k.cards, k.retried, (k.ended or "").split("\n")):
+            for line in lines:
+                cache.setdefault(line, cardruns.MISS)
     if not records.check(f, k, err):
         return None
     return iss, k, c
@@ -435,9 +443,19 @@ def pickrecords(f, c, k, ended, only, iss, area, fu, builtl):
     allowed = expanded(only, iss or [], history) if only is not None else None
     ended_ids = {x["card"] for x in ended}
     queued = release.redqueued(f, k.reds, grouped, ended_ids, pushedto(f, c))
-    return current + old, {"pickRecords": grouped, "allowed": allowed, "history": history, "old": old, "ended": ended_ids,
-                           "ua": ua, "rw": rw, "q": q, "next": nx, "built": bl,
-                           "repairs": queued, "rq": [{"title": r["title"], "sha": r["sha"]} for r in queued]}
+    return current, {"pickRecords": grouped, "allowed": allowed, "history": history, "old": old, "ended": ended_ids,
+                     "ua": ua, "rw": rw, "q": q, "next": nx, "built": bl,
+                     "repairs": queued, "rq": [{"title": r["title"], "sha": r["sha"]} for r in queued]}
+
+
+def snapshot_host(f, c, err):
+    host = hostcli.Host(f, c)
+    try:
+        hostcli.hostclis(host, due=not f.github)
+    except (OSError, ValueError) as exc:
+        print(f"conveyor: cannot read or refresh {host.clisfile()}: {exc}", file=err)
+        return None
+    return host
 
 
 def inputs(f, err):
@@ -454,14 +472,12 @@ def inputs(f, err):
     procs.snaphook(f, "rows")
     with procs.stage("rows"):
         rows = rowsio.keptrows(f, k, cst, err)
-    host = hostcli.Host(f, c)
     pool, ts = machine(f)
-    try:
-        hostcli.hostclis(host, due=not f.github)
-    except (OSError, ValueError) as exc:
-        print(f"conveyor: cannot read or refresh {host.clisfile()}: {exc}", file=err)
+    host = snapshot_host(f, c, err)
+    if host is None:
         return None
     lv = {"live": livefiles.live(f.cards), "proof": livefiles.proofs(f.cards), "testout": livefiles.testouts(f.cards)}
+    k.daily = functools.cache(functools.partial(healthin.dayspent, f, k.cards + k.retried))
     h = healthrun.health_(f, k, c, iss, host, lv, pool)
     models = h.get("models")
     acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
@@ -470,7 +486,8 @@ def inputs(f, err):
     aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
     redtitles = livefiles.redtitles(k.reds)
     movedout = f.o.get("movedout") or ""
-    al = rowsio.withlive(allrows, rowsio.rows(k.retried, cst), models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
+    old = rowsio.keptrows(f, k, cst, err, retried=True) if k.retried else []
+    al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
     every, wait = f.tun("sample"), closewait(f)
     if not isnum(every) or not isnum(wait):
         print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
@@ -480,7 +497,8 @@ def inputs(f, err):
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
     ended = records.loads((k.ended or "").split("\n"))
-    lines, picks = pickrecords(f, c, k, ended, h["only"], iss, area, fu, builtl)
+    current, picks = pickrecords(f, c, k, ended, h["only"], iss, area, fu, builtl)
+    lines = current + picks["old"]
     onm, soff = parts.onmain(f, rows, ended)
     ht = int(fromdate(h["time"]))
     day, since, prev, t0d, t0w, t0p = parts.days(ht)
@@ -517,7 +535,7 @@ def inputs(f, err):
             "accts": cards.accounts(f.host), "ga": hostcli.guardaccts(host), "pla": f.text("push.landAs"),
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "rr": parts.reports(f), "psp": parts.splitset(f), "prv": parts.reviewset(f),
             "pst": parts.presetlist(f), "sd": parts.suitedefaults(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
-            "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
+            "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, current), "allp": parts.yespaths(f, k.yes),
             "reds": k.reds, "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
             "guardWindows": guardwindows(k.readings, k.samples, k.guardlog, lines, every),
             "shots": parts.yesshots(f, k.yes), "onm": onm})

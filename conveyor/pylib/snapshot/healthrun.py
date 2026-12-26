@@ -379,13 +379,7 @@ def health_(f, k, c, issues, host, files, pool):
         cyc, bf = cycles(r, issues), befores(f, issues, r, c)
     guard = hostcli.guardread(host, ask=True) if isinstance(c, dict) and (c.get("guard") or c.get("guard5h")) else None
     now = f.clock()
-    spent = {}
-
-    def daily():
-        if "v" not in spent:
-            spent["v"] = healthin.dayspent(f, k.cards + k.retried)
-        return spent["v"]
-    m = Machine(f, c, guard, daily, now)
+    m = Machine(f, c, guard, k.daily, now)
     n = int(f.now) if re.fullmatch("[0-9]+", f.now or "") else int(now)
     st = stoppednow(f, wt, m.loop, m.says, n)
     ahead, carry, pl = pushes(f, c, m.pushlast, m.pushing)

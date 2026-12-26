@@ -521,6 +521,7 @@ greenclose() { # <card> <issue number> <worktree>
 # shellcheck disable=SC2034 # it declares no variable of its own: mk, as the rest, is card()'s, read in lib/cardland.sh
 cardbuild() {
   if [ -z "$br" ] && [ "$mode" != land ] && [ "$mode" != review ] && [ "$mode" != merge ]; then
+    fixroom || { reviewblock build; return; }
     if dwallgone "$issue"; then
       block "$c" "$n" "$wt" "build: $GONECLOSE. Do you want to turn on mutation checks with \`conveyor.sh control rules mutwhen=test\` and retry, or close the issue?"
       return
@@ -718,10 +719,7 @@ cardreview() {
     if [ -z "$fin" ] && [ "${vfix:-}" != 1 ] && t=$(reusable "$c" "$cpid" "$chead" "$cseen" "$ctree"); then
       heldtree "$wt" >/dev/null; warmoff; began "$c" "$n" review; echo "conveyor: card $c: its staged change, main, trailers, D<n> lines and Assumed: lines are those of its last review: that review stands, with no review session"; fixtree=$rtree rr=reused tb=false
     else
-      if ! reviewroom "$c"; then
-        block "$c" "$n" "$wt" "review $pass: the change needs another review after $reviewcount reviews. Raise reviewsmax with conveyor.sh control rules reviewsmax=<n> and retry"
-        return
-      fi
+      reviewroom "$c" || { reviewblock "review $pass"; return; }
       local ptree=$ctree phead=$chead
       prereview; sx=$?; [ -z "$go" ] || return $sx; pretest; sx=$?; [ -z "$go" ] || return $sx; go=end; began "$c" "$n" review; cpid=$(cardpatch "$wt"); ctree=$(heldtree "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null) # first the checks with no model call on the tree this review reads (prereview(), lib/cardland.sh: go next, a fix round with no review), then the card's changed tests, once before its first review session (pretest(), lib/cardland.sh): a fail goes to a test-fix round, and this pass ends with no review; a fail fitted onto a main that moved (cardfailed()) and passed there leaves the review another patch and main commit, read again; a pass leaves go '', set back to end, so a block below still ends the card
       if [ "$chead" != "$phead" ] || [ "$ctree" != "$ptree" ]; then

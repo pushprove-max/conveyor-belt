@@ -81,6 +81,10 @@ t_reviewreuse() {
   printf '## Reuse\n%sTAIL\n## Tests\nDone.\n' "$u1500" > "$w.briefs/plan"
   out=$(seen "$w") || fail "over-1,500-char UTF-8 ## Reuse failed: $out"
   [[ $out == *"> $u1500"$'\n[truncated to 1500 characters]' && $out != *'TAIL'* ]] || fail "over-1,500-char UTF-8 truncation wrong"
+  # A second section must not get a fresh character allowance.
+  printf '## Reuse\n%s\n## 3. Reuse:\nTAIL\n' "$u1500" > "$w.briefs/plan"
+  out=$(seen "$w") || fail "repeated ## Reuse failed: $out"
+  [[ $out == *"> $u1500"$'\n[truncated to 1500 characters]' && $out != *'TAIL'* ]] || fail "combined ## Reuse limit wrong"
   printf '## Reuse\n0123456789TAIL\n## Tests\nDone.\n' > "$w.briefs/plan"
   out=$(seen "$w" 10) || fail "custom PLAN_REUSE_MAX ## Reuse failed: $out"
   [[ $out == *"> 0123456789"$'\n[truncated to 10 characters]' && $out != *'TAIL'* ]] || fail "custom PLAN_REUSE_MAX truncation note wrong: $out"
@@ -95,7 +99,7 @@ t_reviewreuse() {
   [[ $out != *'Top Override'* && $out != *'Dropped tail.'* ]] || fail "level-1 heading did not end ## Reuse: $out"
 }
 
-# Bug it catches: reviewseen() accepted or hung on duplicate ## Reuse headings, HTML comments, symlink plan/briefs,
+# Bug it catches: reviewseen() accepted or hung on invalid UTF-8, HTML comments, symlink plan/briefs,
 # FIFOs, directories, oversized plans, or .. path escapes, leaked briefs paths, or cardreview() collapsed the
 # specific unsafe-plan diagnostic into the generic commit-trailer error.
 t_reviewreuseunsafe() {
@@ -112,8 +116,8 @@ t_reviewreuseunsafe() {
     [[ $out == *"$want"* ]] || fail "$label diagnostic lacked '$want': $out"
     [[ $out != *"$w.briefs"* ]] || fail "$label diagnostic leaked briefs path: $out"
   }
-  printf '%s\n' '## Reuse' 'First reuse.' '## 3. Reuse:' 'Second reuse.' > "$w.briefs/plan"
-  bad "duplicate ## Reuse" "$w" "line 3: a second '## Reuse' heading (the first is on line 1)"
+  printf '## Reuse\nInvalid byte: \377\n' > "$w.briefs/plan"
+  bad "invalid UTF-8" "$w" "unsafe build plan: plan file is not valid UTF-8"
   printf '%s\n' '<!--' '## Reuse' 'Hidden.' '-->' > "$w.briefs/plan"
   bad "HTML comment" "$w" "line 1:"
   printf '## Reuse\nSecret outside.\n' > "$T/$CASE/outside/plan"
@@ -149,13 +153,14 @@ t_reviewreuseunsafe() {
     || fail "cardreview() did not preserve FIFO diagnostic without leaking path: $out"
 }
 
-# Bug it catches: cardreview()/freshreview() did not deliver ## Reuse through reviewseen() to both reviewer and judge
+# Bug it catches: a second ## Reuse blocked review instead of delivering both notes to reviewer and judge
 # (rseen), did not invalidate cseen/reusable() when ## Reuse changed, or failed on a kept-patch retry with no plan.
 t_reviewreusewire() {
   local dir=$T/$CASE c1 c2
   ckpt after_build
   mkdir -p "$FXWT.briefs"
-  printf '%s\n' '## Cause' 'Bug.' '## Reuse' 'Reuse helper_v1() in lib/a.sh.' '## Tests' 'Test.' > "$FXWT.briefs/plan"
+  printf '%s\n' '## Cause' 'Bug.' '## Reuse' 'Reuse helper_v1() in lib/a.sh.' '## Tests' 'Test.' \
+    '## Reuse' 'Keep the existing parser.' > "$FXWT.briefs/plan"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'dir=$T/$CASE
     c=c7 n=7 wt=$FXWT br="" sprompt="Build it." sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" pass=1 issue="{}" docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" from="" refix="" vmode="" rv=$REVIEW prv="" pretold="" fixtree="" ftree="" rtree=""
@@ -181,7 +186,8 @@ t_reviewreusewire() {
     cardreview || exit 15'
   [ "$RC" = 0 ] || fail "reviewreusewire failed (exit $RC): $(cat "$dir/run.out" "$dir/block.reason" 2>&1)"
   for f in "$dir/rev-1.prompt" "$dir/judge-1.prompt"; do
-    grep -qF '# The reuse plan the build wrote' "$f" && grep -qF '> Reuse helper_v1() in lib/a.sh.' "$f" \
+    [ "$(grep -Fc '# The reuse plan the build wrote' "$f")" = 1 ] \
+      && [[ $(<"$f") == *$'> Reuse helper_v1() in lib/a.sh.\n> Keep the existing parser.'* ]] \
       && ! grep -qF "$FXWT.briefs" "$f" || fail "$f missing ## Reuse excerpt or leaked briefs path"
   done
   read -r c1 c2 < <(tr '\n' ' ' < "$dir/seen.hashes")

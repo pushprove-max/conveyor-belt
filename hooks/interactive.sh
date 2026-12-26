@@ -83,6 +83,11 @@ run_shared_guards() (
     return 1
   }
   dir=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || dir=$main
+  # Direct Codex starts detect the worktree. Antigravity inherits it from lane research exec.
+  if [[ ${research_wt:-} -ef $dir ||
+        ( ${CONVEYOR_RESEARCH_CLI:-} == antigravity && ${CONVEYOR_PROJECT_DIR:-} -ef $dir ) ]]; then
+    export CONVEYOR_LANE=research
+  fi
   if [ ! -f "$dir/.conveyor/project.json" ] && [ "$(git -C "$dir" config --worktree --get protocol.allow 2>/dev/null)" != never ]; then
     dir=$main
   fi

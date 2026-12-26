@@ -41,7 +41,7 @@ redreview() {
     mainprobe() {
       echo "$2" > "$STUB/probed"
       sha=$(git rev-parse HEAD); mf=$failures
-      case $kind in mixed|both) mf=$(jq -c ".files[0].cases |= .[:1]" <<<"$mf") ;; slow|edited|slowrepair|assertion) mf=null ;; esac
+      case $kind in mixed|both) mf=$(jq -c ".files[0].cases |= .[:1]" <<<"$mf") ;; slow|edited|slowrepair|assertion|exhausted) mf=null ;; esac
       m=$(jq -cn --arg s "$sha" --argjson f "$mf" "{sha:\$s,sec:1,exit:(if \$f then 1 else 0 end)}")
     }
     mainwaited() { echo waited; }; settle() { return 1; }
@@ -63,6 +63,10 @@ redreview() {
       pretest || exit 1
       if [ -z "$go" ]; then echo "$pretold" > "$STUB/review"; fi
       exit 0
+    fi
+    if [ "$kind" = exhausted ]; then
+      res=NO-GO last=1 reviewcount=3
+      block() { echo "blocked $4"; }
     fi
     cardfailed || [ "$kind" = unreadable ] || exit 1
     echo "route=$route go=$go"
@@ -152,6 +156,13 @@ t_mainreviewassertion() {
   [ "$(cat "$STUB/fix")" = 'fix testFix' ] &&
     jq -es 'any(.step == "test" and .verdicts == [{case:"a.test: two", verdict:"card"}])' "$ST/cards.jsonl" >/dev/null ||
     fail "timeout hid an assertion: $(tail "$T/$CASE/run.out")"
+}
+
+# A NO-GO spent a test fix even though the fix could never get its required review.
+t_testfixlimit() {
+  redreview exhausted
+  [ ! -e "$STUB/fix" ] && grep -q '^blocked .*reviewsmax' "$T/$CASE/run.out" ||
+    fail "test fix ran without a review left: $(tail "$T/$CASE/run.out")"
 }
 
 # A shared failure must not excuse the second, card-only failure or send it to main's fix card.

@@ -30,6 +30,7 @@ t_researchmcp() {
   mkdir -p "$engine/lanes" "$CODEX_HOME"
   local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
   researchver "${engine%/conveyor}"
+  researchtimeout
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}
     | .models = (.models // {})'
   researchexec_stubs
@@ -66,6 +67,19 @@ t_researchmcp() {
   researchlaunch agy "$out" | jq -e '.args == ["--model","gem-1","--effort","high","--mode","auto"]' >/dev/null &&
     jq -e '.mcpServers.mail.command == "mail"' "$w/.agents/mcp_config.json" >/dev/null ||
     fail "agy lost workspace MCP: $out"
+
+  # Interactive hooks lost the Research lane before the shared service guard saw the restart.
+  local restart='systemctl --user restart conveyor-machine.service' hooks=${engine%/conveyor}/hooks
+  local -x CONVEYOR_FOREMAN_SESSION_PID=$$
+  out=$(jq -cn --arg d "$w" --arg c "$restart" '{cwd:$d,session_id:"c1",tool_name:"Bash",tool_input:{command:$c}}' |
+    bash "$hooks/codex-hook.sh" PreToolUse)
+  jq -e '.hookSpecificOutput.permissionDecision == "allow"' <<<"$out" >/dev/null ||
+    fail "direct Codex Research hook refused $restart: $out"
+  out=$(jq -cn --arg d "$w" --arg c "$restart" '{cwd:$d,conversationId:"a1",toolCall:{name:"run_command",args:{CommandLine:$c}}}' |
+    CONVEYOR_PROJECT_DIR=$(jq -er '.env.CONVEYOR_PROJECT_DIR' "$STUB/exec-agy.json") \
+    CONVEYOR_RESEARCH_CLI=$(jq -er '.env.CONVEYOR_RESEARCH_CLI' "$STUB/exec-agy.json") \
+    bash "$hooks/agy-hook.sh" PreToolUse)
+  jq -e '.decision == "allow"' <<<"$out" >/dev/null || fail "Antigravity Research hook refused $restart: $out"
 }
 
 # Bug caught (follow-up to #3676): `lane research create` for opencode left $ld/ochome empty with no
@@ -79,6 +93,7 @@ t_researchopencodestart() {
   mkdir -p "$ver/conveyor/lanes" "$XDG_CONFIG_HOME/conveyor" "$XDG_CONFIG_HOME/opencode/plugins"
   local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
   researchver "$ver"
+  researchtimeout
   printf '{"mcp":{"ambient":{"type":"local","command":["false"]}}}\n' > "$XDG_CONFIG_HOME/opencode/opencode.json"
   printf 'export default { id: "user-other", async setup() {} }\n' > "$XDG_CONFIG_HOME/opencode/plugins/user-other.js"
   jq -n --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
@@ -238,6 +253,7 @@ t_researchparity() {
   local realpath_env=$PATH
   local -x PATH=$STUB/sandbox:$PATH
   researchver "$ver"
+  researchtimeout
   rfq=$(printf %q "$ver/conveyor/lanes/research-file")
   tune --arg pin "$pin" '.plugin = {commit:$pin}
     | .models = (.models // {})'
@@ -365,6 +381,7 @@ t_lanenote() {
   mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
   local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
   researchver "${engine%/conveyor}"
+  researchtimeout
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
 
   # 1. Single shared helper: lib/lanenote.sh defines lanenote, lib/lane.sh loads it from there, and no second copy exists.
@@ -390,12 +407,14 @@ t_lanenote() {
   jq -cn --arg odd $'/tmp/a\tb\nc' --arg m "$link/." '{records:[{repo:"odd",main:$odd},{repo:"alpha",main:$m}]}' > "$host"
   fb=$T/$CASE/flockbin; mkdir -p "$fb"; mkfifo "$T/$CASE/flock.ready"
   realflock=$(type -P flock)
-  printf '#!/usr/bin/env bash\necho ready > %q\nexec %q "$@"\n' "$T/$CASE/flock.ready" "$realflock" > "$fb/flock"
+  printf '#!/usr/bin/env bash\nif [[ /dev/fd/9 -ef %q ]]; then echo ready > %q; fi\nexec %q "$@"\n' \
+    "$host.lock" "$T/$CASE/flock.ready" "$realflock" > "$fb/flock"
   chmod +x "$fb/flock"
   ( exec 9>>"$host.lock" && "$realflock" 9 || exit 1
     ( PATH=$fb:$PATH loop lane fast create >"$T/$CASE/fast.out" 2>&1 ) 9>&- &
     pid=$!
-    read -r -t 10 _ < "$T/$CASE/flock.ready" || { exec 9>&-; kill "$pid" 2>/dev/null; wait "$pid"; exit 1; }
+    # Open both ends so the timer also covers a caller that never reaches the host lock.
+    read -r -t "$(loadlimit 10)" _ <> "$T/$CASE/flock.ready" || { exec 9>&-; kill "$pid" 2>/dev/null; wait "$pid"; exit 1; }
     jq '.mode = "pause"' "$host" > "$host.tmp" && mv "$host.tmp" "$host"
     exec 9>&-
     wait "$pid"

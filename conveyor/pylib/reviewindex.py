@@ -8,7 +8,7 @@ import sqlite3
 import sys
 import zlib
 
-from . import pickhist
+from . import cardruns, pickhist
 
 
 def create(db):
@@ -95,7 +95,7 @@ def live(db, table, previous=None, *, rebuild=False):
         clear(db, src)
         start = 0
     for n, line in db.execute(f"SELECT n,line FROM {table} WHERE n>? AND step='review'", (start,)):
-        add(db, src, n, json.loads(line))
+        add(db, src, n, cardruns.record(line))
     db.execute(f"INSERT OR REPLACE INTO review_sources SELECT ?,?,coalesce(max(n),0) FROM {table}", (src, stamp))
 
 
