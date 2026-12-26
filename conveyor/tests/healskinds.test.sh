@@ -277,7 +277,12 @@ t_kindsrelease() {
 # card has landed and a day has gone since it was filed, must file the next one with all the area's new entries, so
 # the open check is not "never again".
 kturn() { fx_in 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
-    turnask >/dev/null 2>&1; wait "$keeper"'; } # the sweep is the upkeep job's (turnupkeep()): read once it ended
+    # With no saved issues, turnask calls turnsay before we can wait for the docs sweep.
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said= runcards= bhold=
+    turnask; result=$?
+    wait "$keeper" && exit "$result"'
+  [ "$RC" = 0 ] || fail "docs sweep turn failed (rc $RC): $(cat "$T/$CASE/run.out")"
+}
 ksweepon() { loop control rules docsweeps=on >/dev/null || fail "control rules did not take docsweeps=on"; } # the loop's docs sweeps are off at first
 kswept() { jq -c '[.cards[]? | select(.title | startswith("Docs sweep")) | .title]' "$ST/testactions/cards.json" 2>&1; }
 # <seconds>: each sweep the docs list keeps, and the dropped record keeps of a sweep that landed (healsbatchgone()), was filed that long ago
