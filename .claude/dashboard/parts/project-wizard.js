@@ -911,7 +911,7 @@
     foot.append(hEl('span', 'onboard-count', `Step ${W.step + 1} of ${STEPS.length}`));
     if (W.step >= 5) return foot;
     foot.append(mkBtn('Back', 'btn-quiet', 'pw-back', 'Previous step', onBack, W.step === 0 || W.inspecting || W.starting));
-    if (W.flow === 'create' && W.step >= 3 && !W.createOptions) return foot;
+    if (W.flow === 'create' && W.starterChoice === 'empty' && W.step >= 3 && !W.createOptions) return foot;
     if (W.step === 4) foot.append(mkBtn(W.starting ? 'Starting…' : 'Set up project', 'btn-primary', 'pw-start', 'Start adding this project', runStart, W.starting));
     else foot.append(mkBtn(W.inspecting ? 'Checking…' : 'Next', 'btn-primary', 'pw-next', 'Next step', onNext, W.inspecting));
     return foot;
@@ -945,7 +945,7 @@
     lastFinishCanOpen = finishCanOpenNow();
     const body = hEl('div', 'onboard-body');
     const builders = [bodyStart, bodyRepo, bodyTracker, bodyProject, bodyReview, bodySetup];
-    if (W.flow === 'create' && (W.step === 3 || W.step === 4) && !W.optionsLoaded) {
+    if (W.flow === 'create' && W.starterChoice === 'empty' && (W.step === 3 || W.step === 4) && !W.optionsLoaded) {
       const msg = W.optionsError || 'Loading project options…';
       body.append(hEl('p', 'tracker-banner tracker-banner-warn', W.createOptions ? msg + ' Showing the draft questions.' : msg));
     }

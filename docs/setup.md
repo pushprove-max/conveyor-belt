@@ -714,7 +714,8 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    selected by default and starts with a short README. To copy files without their history, choose
    **Copy another repository** and enter its address. **Next** inspects that repository for setup questions.
    Choose where the new repository lives (**Create on GitHub**,
-   **Use an empty repository**, or **Keep on this machine only**). This step changes nothing.
+   **Use an empty repository**, or **Keep on this machine only**). If project options fail to load, you can
+   still copy a repository to an empty repository or keep the copy on this machine. This step changes nothing.
 3. **Issue tracker**: choose a tracker, enter connection details and authentication, and run **Test connection** if you
    want to check access. Tokens are not saved during the test or kept in browser session storage. **Keep on this
    machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or

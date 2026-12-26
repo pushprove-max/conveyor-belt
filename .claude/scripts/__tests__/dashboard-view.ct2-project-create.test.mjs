@@ -219,6 +219,36 @@ test('D3: Copy blocks missing or failed addresses and requires inspection answer
   assert.deepEqual(start.body.answers.setupArgs, ['--product', 'example']);
 });
 
+test('Copy locally loses Next and Set up project and shows an unrelated error when options returns 502', async () => {
+  const { w, calls } = await bootCreate({
+    options: () => jsonRes(502, { error: 'options down' }),
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, { questions: [{ flag: '--product', required: true }] }),
+      'POST /api/projects/start': () => jsonRes(202, { id: 'job-copy', state: 'running' }),
+      'GET /api/projects/job': () => jsonRes(200, { id: 'job-copy', state: 'done', steps: [] }),
+    },
+  });
+  await openCreateRepo(w);
+  setInput(w, 'pw-create-name', 'copy-app');
+  setInput(w, 'pw-create-folder', '/srv/repos/copy-app');
+  clickByText(wiz(w), 'Copy another repository');
+  setInput(w, 'pw-template-url', 'https://example.com/team/source.git');
+  clickByText(wiz(w), 'Keep on this machine only');
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  setInput(w, 'pw-q-product', 'example');
+  assert.doesNotMatch(wiz(w).textContent, /options down/);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.doesNotMatch(wiz(w).textContent, /options down/);
+  act(wiz(w), 'pw-start').click();
+  await settle();
+  const start = calls.find(c => c.url === '/api/projects/start');
+  assert.deepEqual(start.body.answers.setupArgs, ['--product', 'example']);
+});
+
 test('Copy cannot skip home validation during inspection or keep forward links after a source edit', async () => {
   let finish;
   const inspection = new Promise(resolve => { finish = resolve; });
