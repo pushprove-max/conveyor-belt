@@ -128,7 +128,13 @@
   // The draft is make(f); the preview keeps make and the test history's start it was made under (history), so a
   // snapshot with another start makes it again (redraft()).
   const noIssue = () => { const c = obj(S.d && S.d.control); return !!(c && obj(c.rules) && c.rules.testissues === false); };
-  function askIssue(make, f, keep) {
+  function askIssue(make, f, keep, given) {
+    const judge = given || verdictOf(f.file);
+    const ids = make === draftFix ? fixable(f).map((x) => x.tailId)
+      : make === draftIssue || (make === draftSplit && judge?.verdict === 'split') ? [judge?.hasText && judge.id] : [];
+    S.withEvidence(ids, () => previewIssue(given ? (x) => make(x, given) : make, f, keep));
+  }
+  function previewIssue(make, f, keep) {
     const d = make(f), k = dk(d.file), note = (state, text = '') => S.notes.set(k, { what: d.what || 'Optimize', state, text });
     S.notes.delete(k);
     // A draft that cannot be made (refused: why, as draftDirect() gives it) opens no preview and sends nothing.
@@ -273,6 +279,10 @@
       return el;
     }
     if (!running(a) && a.action === 'judge' && typeof a.verdict === 'string') parts.push(verdictLine(a, f, readOnly));
+    if (a.hasText && !S.texts.has(a.id)) {
+      el.append(...parts, S.showOutput(a), btns);
+      return el;
+    }
     const out = boxText(a, text);
     btns.append(button('Copy', 'btn-quiet', 'copy', `Copy the text: ${name}, ${a.file}`, () => copy(text)));
     el.append(...parts, out, btns);
@@ -287,7 +297,8 @@
       // The preview is on the Overview tab: it opens there, scrolled to, with the cursor in its body (#130).
       const fix = a.verdict === 'stabilise';
       const b = button('Optimize with this verdict', 'btn-quiet tests-act', 'optimize-verdict', `${fix ? 'Fix failures' : 'Optimize'} ${a.file}: preview an issue with this verdict`, () => {
-        S.tabs.set(dk(f.file), 'overview'); askIssue((x) => (fix ? draftFix(x, a) : draftIssue(x, a)), f, { act: 'issue-body', file: f.file, scroll: true });
+        S.tabs.set(dk(f.file), 'overview');
+        askIssue(fix ? draftFix : draftIssue, f, { act: 'issue-body', file: f.file, scroll: true }, a);
       });
       // A runner's time is its files' time, so no Optimize; its failures are its own, so Fix failures holds.
       if (window.DASH_TESTS_RULES.runner(f) && !fix) { b.disabled = true; b.title = RUNNER_WHY; }
@@ -295,11 +306,11 @@
     }
     return line;
   }
-  // The text of action a in its box (box): the text as it comes while it runs, else drawn from its Markdown.
+  // The open log uses plain text while the action runs, then Markdown for reports.
   function boxText(a, text) {
     const h = S.ctx.h;
     if (running(a) || a.action === 'run') {
-      const out = h('pre', 'tests-out', text || (running(a) ? 'Started. Its text shows here as it comes.' : 'No text.'));
+      const out = h('pre', 'tests-out', text || (running(a) ? 'Started. No output yet.' : 'No text.'));
       out.setAttribute('aria-live', 'polite');
       return out;
     }
@@ -455,8 +466,10 @@
     // The end of each failure's output, newest first, while the body holds it; the last one cut to its end.
     const tails = [];
     let room = BODY_MAX - head.concat(done).join('\n').length - 40;
-    for (const x of xs.filter((y) => typeof y.tail === 'string' && y.tail.trim())) {
-      const top = `The end of the output of card ${num(x.issue) ? `#${x.issue}` : x.card} (${x.time}):`, text = quoted(x.tail.split('\n').map(line).join('\n').trim());
+    for (const x of xs) {
+      const tail = x.tail ?? S.texts.get(x.tailId);
+      if (typeof tail !== 'string' || !tail.trim()) continue;
+      const top = `The end of the output of card ${num(x.issue) ? `#${x.issue}` : x.card} (${x.time}):`, text = quoted(tail.split('\n').map(line).join('\n').trim());
       const need = top.length + text.length + 2;
       if (room < top.length + 40) break;
       if (need <= room) { tails.push('', top, text); room -= need; continue; }

@@ -292,11 +292,11 @@ def _blocked_ok(a, v):
     if a in ('force', 'now'):  # force: one waiting issue built before its dependencies land (the host refuses it while the guard is on); now: Start now's issue, or its card id for a card with no issue (the base part's CARD; the host checks it names a waiting card)
         return (n == 1 and ISSUE.fullmatch(v[0]) is not None) or (a == 'now' and n == 1 and _base.CARD.fullmatch(v[0]) is not None)
     if a == 'retry' and n > 1:
-        if v[1:] == ['--fresh'] and _base.BELTCARD.fullmatch(v[0]):
+        if v[1:] in (['--fresh'], ['--land']) and _base.BELTCARD.fullmatch(v[0]):
             target = _base.retry_target(v[0])
             return target == v[0] or _base.ISSUE.fullmatch(target) is not None
         return _base.ISSUE.fullmatch(v[0]) is not None and (
-            v[1:] in (['--fresh'], ['--no-decision']) or
+            v[1:] in (['--fresh'], ['--land'], ['--no-decision']) or
             n == 3 and v[1] == '--usd' and re.fullmatch(r'[1-9][0-9]{0,3}|10000', v[2]) is not None)
     if a == 'comment-retry' and n == 2:
         v[1] = _base.plain_spaces(v[1])
@@ -676,8 +676,8 @@ def direct_script(action, args, conv, record):
     if action == 'comment-retry':
         issue = q(args[0])
         return f'cd {q(record)} || exit 1; {conv} gh-write issue comment {issue} --body {q(args[1])} && {conv} retry {issue}'
-    if action == 'retry' and args[1:] == ['--fresh']:
-        args = [_base.retry_target(args[0]), '--fresh']
+    if action == 'retry' and args[1:] in (['--fresh'], ['--land']):
+        args = [_base.retry_target(args[0]), args[1]]
     return f'{conv} {action} ' + ' '.join(q(x) for x in args)
 
 

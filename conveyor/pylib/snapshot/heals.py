@@ -356,6 +356,15 @@ def _bound_dropped(xs, now, fix_id):
     return kept, total, dropped_batched
 
 
+def summary(f):
+    es = stream(os.path.join(f.st, "selfheals.jsonl"))
+    ds = stream(os.path.join(f.st, "docsdrift.jsonl"))
+    xs = stream(os.path.join(f.st, "healsdropped.jsonl"))
+    batched = _bound_dropped(xs, f.clock(), None)[2]
+    return {"areas": _areas(_open(es)), "batched": {**batched, **_held(es), **_held(ds)},
+            "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "stepModels": stepmodels(f)}
+
+
 def healssnap(f, cards=(), ended=None, snap=None):
     """healssnap(): the selfheals part, with the card lines cards and the ended list's text ended (the snapshot's copy
     of each) for whether each move up to harm's card has ended, and the snapshot record snap ($d/out: its inFlight,

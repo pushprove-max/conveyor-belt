@@ -98,7 +98,7 @@
   const onbSlug = () => S.ctx.text.ownerRepo(S.d.repoUrl) || S.d.repo;
   // Each rule's default, in words; the changes that set it, sent as the Rules tab sends them, whatever the record holds
   // (none only for a Never build list that is empty already: no command sets it); and the record c with the rule at
-  // its default, as the box shows it until it is set (control-defaults.json: a record with no setting). A rule with
+  // its default (control-defaults.json: a record with no setting). A rule with
   // no default here (one added to the Rules tab later) has no words, nothing to send and the record as it is: the box
   // keeps it as shown.
   function onbDefault(k, c) {
@@ -268,18 +268,16 @@
     const out = onbCopyOf(k, onbInForce(p.control, p), c, d);
     return out && k === 'pick' ? onbCopyPick(out, p, d) : out;
   }
-  // Rule k at this project's own value, for a record that names no rule confirmed (onboarded null, as ctlcheck() reads
-  // a record with no onboarded key too, or an object whose rules are missing or an empty list) but holds a setting for
-  // k: a value of k's keys (keysOf) other than its default's (onbDefault). The setup then keeps that value, and sends
-  // nothing for it, in place of the default. null for a rule at its default (the default is shown), and for a record
-  // that confirms a rule (a Review asks only rules added since), but Build prompt: a record holds buildPrompt only once
-  // `control build-prompt` set it (control-defaults.json has none), so a Review keeps its value too.
+  const onbReviewOwn = (c) => onbSetUp(c) && OB.preset === null && OB.from === null;
+  const atDefault = (k, c, dflt) => keysOf(k).every((x) => same(valOf(c, x), valOf(dflt, x)));
+  // Review without a starter keeps the live record, even for a rule at its default. With a starter,
+  // only Build prompt keeps a saved override in Review when the starter has no value for it.
   function onbOwn(k, c, d) {
     const me = ctl(), ob = me && me.onboarded;
     if (!me || !me.rules || typeof me.rules !== 'object') return null;
+    if (onbReviewOwn(me)) return [null, [], c];
     if (k !== 'build-prompt' && ob != null && (typeof ob !== 'object' || Array.isArray(ob) || list(ob.rules).length)) return null;
-    const dflt = onbDefault(k, me)[2];
-    if (keysOf(k).every((x) => same(valOf(me, x), valOf(dflt, x)))) return null;
+    if (atDefault(k, me, onbDefault(k, me)[2])) return null;
     return onbCopyFrom(k, Object.assign({}, S.d, { control: me }), c, d);
   }
   // Rule k as in the preset p picked: each key of its row that p holds (p.set, the record's keys, its rules under
@@ -452,20 +450,25 @@
     return pre.flatMap((x) => { const cp = onbCopy(x, c); return cp && ONB_OFF[x](cp[2].rules) ? cp[1] : []; }).concat(out);
   }
   // ---- Step 0, Starting preset or project: the first step (a Review, which asks only the new rules, opens past it) ----
-  // A project or a preset no longer listed is no longer picked: the rules start at the defaults again.
+  // A starter no longer listed loses its pick. Review then shows this project's current values.
   function onbStale() {
     if (OB.from !== null && !onbSources().some(([r]) => r === OB.from)) OB.from = null;
     if (OB.preset !== null && !onbPresets().some((p) => p.id === OB.preset)) OB.preset = null;
   }
   // Its starter cards: Factory defaults (it picks the built-in preset Factory default, FACTORY; with that preset not
-  // listed, onbStale leaves none picked and each rule starts at its default), each other preset (what it does and its
+  // listed, onbStale leaves none picked), each other preset (what it does and its
   // summary chips, as the Presets panel's cards show them: presetHighlights, rules-presets.js) and each other project (on this build machine or another: HOSTBOUND
   // rules are copied only from this one). A card pressed picks it (OB.preset, OB.from: one at most) and sends nothing:
   // the rows of the next steps show its values, and Next (or a click) sets them.
   function onbStartDraw(body) {
+    const review = onbSetUp(ctl());
     const h = S.ctx.h, fill = (cls, text) => window.DASH_APP.text.fill(h('span', cls), text, null, new Set(), 'notes');
     const card = (act, name, what, chips, on, pick) => {
-      const b = button('', 'btn-quiet onboard-starter', act, `Start from ${name}`, () => { pick(); onbDraw(); });
+      const b = button('', 'btn-quiet onboard-starter', act, `Start from ${name}`, () => {
+        if (review && on) { OB.from = null; OB.preset = null; }
+        else pick();
+        onbDraw();
+      });
       b.setAttribute('aria-pressed', String(on));
       const tags = h('span', 'onboard-starter-chips'), said = fill('onboard-starter-what', what);
       tags.append(...chips);
@@ -479,7 +482,7 @@
     const cards = h('div', 'onboard-starters');
     cards.setAttribute('role', 'group'); cards.setAttribute('aria-label', 'Starting preset or project');
     cards.append(card('onboard-start-default', 'Factory defaults', 'Each rule starts at the value Conveyor recommends for a new project.', [],
-      OB.from === null && (OB.preset === null || OB.preset === FACTORY), pick(null, FACTORY)),
+      OB.preset === FACTORY || (OB.from === null && OB.preset === null && !review), pick(null, FACTORY)),
       ...onbPresets().filter((p) => p.id !== FACTORY).map((p) => card(`onboard-start-preset-${p.id}`, presetName(p), typeof p.what === 'string' ? p.what : '',
         [S.ctx.chip('Preset', 'info')].concat(shared0.presetHighlights(p.set).map((t) => S.ctx.chip(t, 'quiet'))), OB.preset === p.id, pick(null, p.id))),
       ...onbSources().map(([r, p]) => card(`onboard-start-project-${r}`, r, sameHost(p)
@@ -487,7 +490,8 @@
         : 'A project on another build machine: its rules are copied, but its accounts and its suite machine keep the defaults.',
       [S.ctx.chip(sameHost(p) ? 'Same build machine' : 'Other build machine', sameHost(p) ? 'ok' : 'warn')], OB.from === r, pick(r, null))));
     body.replaceChildren(h('h3', 'board-head', 'Starting preset or project'),
-      h('p', 'board-from', 'Pick where the rules start. Nothing is saved here: each next step shows the values picked, and Next sets them.'), cards);
+      h('p', 'board-from', review ? 'Pick a preset or project. Click the selected card again to keep your current values.'
+        : 'Pick where the rules start. Nothing is saved here: each next step shows the values picked, and Next sets them.'), cards);
     lock(body);
   }
   // A setup (not a Review) with no rule set yet opens on Step 0 when it has a preset or another project to start
@@ -642,9 +646,7 @@
     const [, keys] = steps[OB.step]; onbStale();
     const a = OB.act, set = (k) => OB.set.has(k), n = onbHead(dlg, c, steps, set);
     if (OB.start) { onbStartDraw(dlg.querySelector('.onboard-body')); onbFoot(dlg, n, steps.length, a); return; }
-    // A rule not yet set (nor out) shows its default selected, or the value copied from a project, not the value in
-    // force (but for a record whose setup names no rule confirmed: onbOwn): the rows are drawn from the record with each such rule at that value, and from the snapshot with a copied
-    // rule of the snapshot (Foreman acts without asking, the Split limits) at its value.
+    // Draw each unset row from the same record and snapshot values that Next will use.
     const keep = S.ctl, keepD = S.d;
     let shown = S.d;
     const drawn = OB.keys.filter((k) => !set(k) && k !== OB.out).reduce((x, k) => { const v = onbValue(k, x, shown); shown = v[3] || shown; return v[2]; }, c);
@@ -670,12 +672,14 @@
     const farLine = onbFar(keys, rows, label, from);
     let part = null;  // the heading of the part drawn last: a row of another part starts under its own heading
     dlg.querySelector('.onboard-body').replaceChildren(h('h3', 'board-head', steps[OB.step][0]), ...farLine, ...keys.filter((k) => rows.has(k)).map((k) => {
-      const row = rows.get(k), [text] = onbDefault(k, c), name = label(k);
+      const row = rows.get(k), [text, , dflt] = onbDefault(k, c), name = label(k), key = row.querySelector('.rules-key');
+      const keep = onbReviewOwn(c);
       row.dataset.set = String(set(k));
-      row.querySelector('.rules-key').append(text === null
-        ? button('Keep this value', 'btn-quiet onboard-default', `onboard-keep-${k}`, `${name}: keep this value`, () => onbConfirm(k, name))
-        : button(`default: ${text}`, 'btn-quiet onboard-default', `onboard-default-${k}`, `${name}: the default, ${text}`, () => onbConfirm(k, name, true)),
-        set(k) ? S.ctx.chip('Set', 'ok') : h('span', 'board-from', onbCopy(k, c) ? `As in ${onbFromName()}: click a choice to change it` : 'Click a choice to set it'));
+      if (keep || text === null) key.append(button('Keep this value', 'btn-quiet onboard-default', `onboard-keep-${k}`, `${name}: keep this value`, () => onbConfirm(k, name)));
+      if (text !== null && (!keep || !atDefault(k, c, dflt))) {
+        key.append(button(`default: ${text}`, 'btn-quiet onboard-default', `onboard-default-${k}`, `${name}: the default, ${text}`, () => onbConfirm(k, name, true)));
+      }
+      key.append(set(k) ? S.ctx.chip('Set', 'ok') : h('span', 'board-from', onbCopy(k, c) ? `As in ${onbFromName()}: click a choice to change it` : 'Click a choice to set it'));
       // The Judge's setup rule sets its always-accepted kinds too (onbDefault): their row, drawn apart on the Rules
       // tab, comes with it, as part of that one rule.
       const always = k === 'judge' && rows.get('judge-always'), head = partOf(k), sub = head && head !== part ? [h('h5', 'rules-group-name', head)] : [];
@@ -691,7 +695,7 @@
   function onbHead(dlg, c, steps, set) {
     const h = S.ctx.h;
     dlg.querySelector('.onboard-title').textContent = onbSetUp(c) ? `New rules for ${onbSlug()}` : `Set up Conveyor for ${onbSlug()}`;
-    const start = h('li', `onboard-start-step${OB.start ? '' : ' onboard-done'}`, `0. Starting preset or project: ${onbFromName() || 'Factory defaults'}`);
+    const start = h('li', `onboard-start-step${OB.start ? '' : ' onboard-done'}`, `0. Starting preset or project: ${onbReviewOwn(c) ? 'None' : onbFromName() || 'Factory defaults'}`);
     if (OB.start) start.setAttribute('aria-current', 'step');
     dlg.querySelector('.onboard-steps').replaceChildren(start, ...steps.map(([name, ks], i) => {
       const li = h('li', ks.every(set) ? 'onboard-done' : null), go = button(`${i + 1}. ${name}`, 'onboard-step', `onboard-step-${i + 1}`, null, () => { OB.start = false; OB.step = i; onbDraw(); onbFocusStep(); });

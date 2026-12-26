@@ -46,6 +46,7 @@ from . import (
     snapmain,
     snaptail,
     suite,
+    tabs,
     testkeys,
     tests,
     wakes,
@@ -170,6 +171,8 @@ def build(f, err):
     cardruns.fresh()
     token = cardruns.record_objects.set({})
     try:
+        if f.o.get("panel") in ("tests", "heals", "full"):
+            return requested(f, err)
         got = inputs(f, err)
         if got is None:
             return None
@@ -177,6 +180,7 @@ def build(f, err):
         try:
             record = snapmain.out(i)
             record["foreman"] = i["foreman"]
+            record.update(i.get("summary", {}))
             out = snaptail.tail(f, record, k, saw, pr, aj, err, tp, sp)
             live = readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"),
                                records.ctlfacts(f))
@@ -347,7 +351,8 @@ def pushedto(f, c):
 def copied(f, err):
     """(the open issues, the copy, the control record) after the set-aside records went back; None when the copy
     cannot be taken or checked."""
-    iss = issues.snapissues(f)
+    building = f.o.get("panel") not in ("full", "tests", "heals")
+    iss = issues.snapissues(f) if building else None
     with contextlib.suppress(OSError):
         if os.path.getsize(f.path("QUARANTINE")) > 0 and not records.putback(f, err):
             return None
@@ -356,7 +361,9 @@ def copied(f, err):
     except (OSError, ValueError):
         print("conveyor: cannot copy the card records", file=err)
         return None
-    procs.snaphook(f, "copied")
+    # Only the snapshot writer signals the copy barrier. A panel read can run alongside it.
+    if building:
+        procs.snaphook(f, "copied")
     if rc == 3:
         iss = None
     # The control record as the copy read it, before the card records (records.copy()), never the live file: a split's
@@ -458,6 +465,39 @@ def snapshot_host(f, c, err):
     return host
 
 
+def requested(f, err):
+    """Build only the requested panels. Use the live record for Board context and harm status."""
+    panel = f.o["panel"]
+    snap = readjson(os.path.join(f.st, "snapshot.json"))
+    if not isinstance(snap, dict):
+        print("conveyor: cannot read snapshot.json for " + panel, file=err)
+        return None
+    got = copied(f, err)
+    if got is None:
+        return None
+    _, k, c = got
+    day, since = parts.days(f.clock())[:2]
+    r = {"control": c, "modelSettings": snap.get("modelSettings")}
+    if panel != "heals":
+        ks = testkeys.keys(f, k, c, since)
+        defs, refs = parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
+        tp = tests.parts(f, ks, c, since, defs, refs)
+        sp = suite.parts(f, k, c, machine(f)[0])
+        snaptail.testsin(f, r, tp, sp)
+        if panel == "tests":
+            tabs.details(f, r["tests"])
+            opened = (snap.get("open") or {}).get("issues")
+            if isinstance(opened, list):
+                r["open"] = {"issues": [{"issue": x.get("issue")} for x in opened]}
+    if panel != "tests":
+        records_key, _, hs, _ = tabs.revisions(f, k, c, day)
+        r["selfheals"] = parts.keyed(f, "heals", tabs.digest(hs, records_key, snap.get("snapshotAt")),
+                                     lambda: tabs.heals.healssnap(f, k.cards, k.ended, snap))
+    if panel == "full":
+        del r["control"], r["modelSettings"]
+    return r
+
+
 def inputs(f, err):
     """(snapmain.out()'s inputs (Snap's i), the copy, the prices part, the archive's review and picked lines, the Tests
     page's parts: tests.parts(), the suite's, Serena's and the benchmarks' parts: suite.parts() and bench.parts()),
@@ -504,15 +544,25 @@ def inputs(f, err):
     day, since, prev, t0d, t0w, t0p = parts.days(ht)
     # The keys of the kept Tests parts, read before any of them reads its inputs (testkeys.py); the test owners, kept
     # under theirs: the tests part and the flaky list read them.
-    ks = testkeys.keys(f, k, c, since, issueinputs(iss))
-    defs, refs = parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
+    live = f.o.get("panel") == "live"
+    summary = {}
+    if live:
+        summary, defs, refs = tabs.live(f, k, c, day)
+    else:
+        ks = testkeys.keys(f, k, c, since)
+        defs, refs = parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
     np_, pnm = parts.noprice(f)
     folder, pn = writenotes(f, pnm)
     ww = f.text("foreman.waitWake")
     cs, waits = keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash)
-    with procs.stage("tests"):
-        tp = tests.parts(f, ks, c, since, defs, refs)
-    rem = {x["file"] for x in (tp[0].get("files") or []) if isinstance(x, dict) and x.get("removed") is True} if isinstance(tp[0], dict) else ()
+    tp, sp = None, {}
+    if live:
+        rem = (summary["testSummary"] or {}).get("removed", ())
+    else:
+        with procs.stage("tests"):
+            tp = tests.parts(f, ks, c, since, defs, refs)
+        rem = {x["file"] for x in (tp[0].get("files") or []) if isinstance(x, dict) and x.get("removed") is True} if isinstance(tp[0], dict) else ()
+        sp = suite.parts(f, k, c, pool)
     tt = tacards(f)
     i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
             **picks, "live": lv["live"], "others": h.pop("others"),
@@ -538,5 +588,6 @@ def inputs(f, err):
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, current), "allp": parts.yespaths(f, k.yes),
             "reds": k.reds, "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
             "guardWindows": guardwindows(k.readings, k.samples, k.guardlog, lines, every),
-            "shots": parts.yesshots(f, k.yes), "onm": onm})
-    return i, k, pr, ajudged, tp, {**suite.parts(f, k, c, pool), **bench.parts(f, host)}
+            "shots": parts.yesshots(f, k.yes), "onm": onm, "landable": parts.landable(f, rows)})
+    i["summary"] = summary
+    return i, k, pr, ajudged, tp, {**sp, **bench.parts(f, host)}

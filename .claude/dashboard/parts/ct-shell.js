@@ -315,7 +315,7 @@
   function drawNav() {
     const nav = byId('top-nav'), m = app.machinePart(), t = read('tests');
     const got = CT.badges({ terms: term.count(), waitingCount: term.waitingCount(), projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
-      files: t && t.tests && t.tests.files, heals: app.attention('selfheals'), faults: healthFaults(), rules: app.attention('rules') });
+      files: t?.tests?.files, warnings: t?.testSummary?.warnings, heals: app.attention('selfheals'), faults: healthFaults(), rules: app.attention('rules') });
     const density = document.documentElement.dataset.density || '', isNarrow = narrow(1100);
     if (!keyed(nav, [cur.dest, got, term.isOn(), term.count(), density, isNarrow, window.innerWidth])) return;
     DESTS.forEach(([k, name, tab]) => {

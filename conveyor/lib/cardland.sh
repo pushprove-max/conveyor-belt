@@ -90,12 +90,12 @@ cardlanding() {
   [ -z "$docpass" ] || restorepass "$c" "$n" "$wt" || return
   away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''
+  merged=''
   if [ -z "$away" ]; then
     redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
     [ $rc != 1 ] || return
     [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
   fi
-  merged=''
   while :; do
     if [ -n "$trc" ]; then
       # A product check failed on its change on main as it is now, in the pass that runs again there what failed in a
@@ -594,6 +594,7 @@ cardfailed() {
   fi
   if [ "$route" = block ] || [ "$route" = repeat ] || [ "$route" = fix ]; then # repeat: the run repeats one before an earlier fix round (testroute(), attempts.sh testsigseen()), and blocks with its own reason
     tmain=''
+    [ "${rland:-}" != owner-land ] || { keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "test: the changed tests failed while landing the kept patch"; return; }
     [ "$route" = fix ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again $(if [ "$route" = repeat ]; then testrepeatwhy "${tfix:-}"; else printf 'after their %s fix rounds' "$tfix"; fi) (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
     # Only a GO can stand after a small test fix (tfixseen).
     [ "${res:-}" != NO-GO ] || reviewroom "$c" || { reviewblock "test fix"; return; }
@@ -611,11 +612,11 @@ cardfailed() {
 }
 # A card of the loop (LOOPCARD, cardrun(), lib/run.sh) whose landing did not land, before it works again (its lint,
 # checks, tests or a session): its land step was off the cap, so the loop may have filled the cap with new cards
-# meanwhile. It sleeps, <worktree>.capheld and <worktree>.idle standing, until a turn of the loop finds room for it
+# meanwhile. It sleeps, <worktree>.capheld and <worktree>.idle standing, until the loop finds room for it
 # under the cap and takes both marks away (capfree()). It wakes the loop (wakeloop(), lib/control.sh), so with room
-# already there that turn comes at once. Its start line marked waitFor: cap says so, and stop (halt(), lib/runjobs.sh)
+# already there the loop checks at once. Its start line marked waitFor: cap says so, and stop (halt(), lib/runjobs.sh)
 # and `shut` (shutopen(), lib/stuck.sh) end a card that waits here: no landing of it is under way.
-# A card that no loop runs (land-branch, `lane fast land`) has no turn to
+# A card that no loop runs (land-branch, `lane fast land`) has no loop to
 # let it go: it goes on at once. Nor does a main-red fix card or a Tests page repair card for main (capred(): named in
 # MAINRED, or redfix.sh redtacard(); redfix(), lib/run.sh; pick.sh redtests()) wait: the cards that fill the cap may
 # wait for main (mainwait(), lib/mainred.sh), so for its fix, and the loop picks no other fix card while it is open
@@ -655,15 +656,15 @@ capowed() { # <card> <issue> <worktree> <the step it waits to work in>
   [ -s "$3.capheld" ] || return 0
   caphold "$1" "$2" "$3" "$4" "waited on another card"
 }
-# In the loop's turn (turncount(), lib/run.sh): lets go of the held cards (caphold()) while the cards that work and
+# On a slot recount (cardsbusy(), lib/run.sh): lets go of the held cards (caphold()) while the cards that work and
 # count against the cap (including other active cards such as `land-branch` cards, given as <other count>) are fewer
 # than the cap, and takes away their .idle as it does, so a card let go counts from then.
 # Only a card that waits on another card at its claim (settle(), lib/claim.sh: <worktree>.idle, with its live record
 # naming that card and what it waited) is not counted here, so a card
 # that waits on a held card's files does not keep it held for ever. Before a held
-# card is let go in a turn that left such cards out, each of them gets "owed" in its <worktree>.capheld, so it waits for
+# card is let go after a count that left such cards out, each of them gets "owed" in its <worktree>.capheld, so it waits for
 # room when its wait ends (capowed()); one whose .idle is gone once the mark is written works already, so its mark goes
-# and it counts. A card marked "owed" in an earlier turn that has no .idle counts, and its mark stays: its wait may have
+# and it counts. A card marked "owed" in an earlier count that has no .idle counts, and its mark stays: its wait may have
 # ended before it read the mark. Every other waiting card counts: it works again with no look at the cap (one that
 # waits for its seat's CLI, cliwake(), lib/run.sh; for main or the machine hold, lib/mainred.sh).
 capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the cap> [cards outside the loop]
@@ -731,22 +732,20 @@ cardland() {
     if [ -n "$last" ] || [ -s "$wt.outside" ]; then
       # The earlier loop's last NO-GO is filed here, after the checks above read this card's own review: alone after a
       # GO, its findings before this review's after a NO-GO.
-      [ -z "$last" ] || [ -n "$merged" ] || [ -z "$earlier" ] || { filingreview "$wt.review" "$res" "$earlier" > "$wt.review.new" \
-        && mv -f "$wt.review.new" "$wt.review"; } || { block "$c" "$n" "$wt" "the engine could not put back the last review of the earlier loop, so it could not file the findings of that review"; return; }
-      [ -z "$last" ] || merged=1
+      mergeearlier || return
       # After a GO, the depth cap is read here: a follow-up at the cap files none of them, as after a last NO-GO.
       [ -n "$last" ] || { isfu=1; [ "$(fudepth "$issue")" -lt "$MAX_DEPTH" ] 2>/dev/null && isfu=''; }
       # The landed line's leftover says it landed on a NO-GO; its filing, that the follow-ups are on a filed line after it (DEPS landed()); at the depth cap, when a P0 or P1 gets its own card (capfiles(); bug: there it had none, so a pick took an issue that depends on this one while they were filed).
       left=''; [ -z "$last" ] || left='{"leftover":true}'; dec=''; fileup=1
       # A review with nothing to file blocks here, before it lands, at the depth cap or below it: the filing comes after
       # the landing, so a refusal then would leave on main a NO-GO that files nothing.
-      if [ -n "$isfu" ]; then fileup=''; dec=$(tofile "$wt.review"); [ -n "$dec" ]; else fileable "$wt.review"; fi \
+      if [ -n "$isfu" ] && [ "${rland:-}" != owner-land ]; then fileup=''; dec=$(tofile "$wt.review"); [ -n "$dec" ]; else fileable "$wt.review"; fi \
         || { block "$c" "$n" "$wt" "$(nofiling "$wt.review")"; return; }
     fi
     # A case that joined during its last test run stages its links before it lands (redbrief()).
     began "$c" "$n" land; lst=$SECONDS; redbrief "$c" "$n" "$br"
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
-    { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(zeroextra "$wt" "$(landextra "$left" "$yesfrom" "$ro")"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
+    { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c --arg by "${rland:-}" '. + {filing: true} + (if $by == "owner-land" then {ownerLand:true} else {} end)' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(zeroextra "$wt" "$(landextra "$left" "$yesfrom" "$ro")"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     if [ -n "${mainreason:-}" ]; then
       extra=$(jq -c --arg r "$mainreason" '. + {reason: $r}' <<<"$extra") ||
         { block "$c" "$n" "$wt" "could not record the cases that failed on main"; return; }
@@ -921,7 +920,8 @@ docsdoubt() { # <worktree> <old> <why>
 landconflict() {
   # The one rebuild: a card that got a GO (no last NO-GO), whose reviewed change does not apply to main as it is now.
   # The follow-ups of the judge's outside findings are filed when it comes back to land.
-  if [ -z "$rebased" ] && [ -z "${last:-}" ] && [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]]; then
+  # Land it finished the review loop even on a GO. Only the port below needs review.
+  if [ "${rland:-}" != owner-land ] && [ -z "$rebased" ] && [ -z "${last:-}" ] && [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]]; then
     fixroom || { reviewblock "$t"; return; }
     left=''; dec=''; fileup=''
     # Save the test commit before cardready() replaces the ready file after a documentation clash.
@@ -954,7 +954,7 @@ landconflict() {
   # filed, after a GO too. Once a card, and never on a card that is itself the port of an earlier card's conflict: a
   # conflict after the port blocks for the owner.
   if [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]] && [[ $was != "rebase onto main conflicts: "* ]] && [ -s "$wt.patch" ]; then
-    fixroom || { reviewblock "$t"; return; }
+    [ "${rland:-}" = owner-land ] || fixroom || { reviewblock "$t"; return; }
     ported=1; caught=1; pass=0; rounds=0; rm -rf "$wt.rounds"; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; kp=$wt.patch; prv=$PORTREVIEW; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     finend=$ended
     left=''; dec=''; fileup=''

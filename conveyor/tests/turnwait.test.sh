@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
-# Engine cases: the wait that ends each turn of the loop (turnwait(), lib/run.sh), and the end of a `run` (runends(),
+# Engine cases: the wait for events and clocks (turnwait(), lib/run.sh), and the end of a `run` (runends(),
 # and its end on a moved pin).
 # t_runreaps calls serveeng() and nojobs(), from helpers/serve.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -48,11 +48,12 @@ t_sleepdefault() {
 
 t_sleepunavailable() {
   setup "[$(issue 7 2026-01-01)]"; tune '.tunables.preventSleep = true'
+  G=$STUB sandboxstubs
   echo "$GO" > "$STUB/review.1"
-  fx_in 'asked >/dev/null'
-  [ "$RC" = 0 ] || fail "could not seed the open list: $(cat "$T/$CASE/run.out")"
-  # loop: a failed inhibitor must neither flood later turns with notices nor prevent a real landing.
-  CONVEYOR_INHIBIT_CMD=false CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" run 1 > "$STUB/run.out" 2>&1 &&
+  # loop: a failed inhibitor must warn only once across card updates and still allow a real landing.
+  serveeng "$SRC" 'nojobs; stubissues
+    turnupkeep() { :; }
+    CONVEYOR_INHIBIT_CMD=false run 1' > "$STUB/run.out" 2>&1 &&
     [ "$(grep -c 'cannot prevent idle sleep' "$STUB/run.out")" = 1 ] && # sleep: count the notice about idle sleep
     [ -n "$(st 'select(.issue == 7 and .step == "landed" and .result == "ok")')" ] \
     || fail "failed inhibitor did not warn once and let #7 land: $(tail "$STUB/run.out"); $(tail -1 "$ST/cards.jsonl")"
@@ -162,18 +163,21 @@ t_runstrayjob() {
     || fail "with a live job that is no card beside card c1-1, then with the card gone, cardsrun() and runends() gave '$got', not '1 c1-1 | 0 ends 0': the job was counted as a card"
 }
 
-# Bug (1.12.0 release, serve): a `run` counted its cards running (cardsrun()) after its turn's turnended() had looked at
+# Bug (1.12.0 release, serve): a `run` counted its cards running (cardsrun()) after turnended() had looked at
 # them, so a card whose job ended between the two was in no count and was not ended: the run ended with the card still
 # in mine, its <card>.exit left in the cards folder, and any process of it left holding the run lock. Here run() picks
-# #7, and its card() stand-in waits until turnside(), which run() calls between turnended() and its count, lets it
-# close and waits for its job to end. The run must end that card before it ends: no <card>.exit is left.
+# #7 and lets it close just after turnended(). The run must reap that card before it ends.
 t_runreaps() {
   local c
   setup "[$(issue 7 2026-01-01)]"; tune '.tunables += {idle: 1, poll: 1}'
-  # run() itself, not runends() alone: the weak point lies between two steps of its turn, in the order only run() calls them.
+  # loop: only run can miss a child between processing exits and recounting slots.
   serveeng "$SRC" 'nojobs
-    card() { wait_until "[ -e \"\$STUB/go\" ]"; record "$1" "$2" closed ok; }
-    turnside() { local p; for p in "${!mine[@]}"; do : > "$STUB/go"; wait "$p"; done; }
+    card() { ev_wait close7 20 && : > "$STUB/go" && record "$1" "$2" closed ok; }
+    eval "orig_$(declare -f turnended)"
+    turnended() {
+      orig_turnended || return 1
+      if [ -n "${!mine[*]}" ]; then ev_signal close7 && wait "${!mine[@]}"; fi
+    }
     run 1' > "$STUB/run.out" 2>&1
   c=$(st 'select(.issue == 7 and .step == "picked") | .card')
   [ -n "$c" ] && [ -e "$STUB/go" ] || fail "run 1 did not pick #7 and start its card: $(cat "$STUB/run.out")"
@@ -461,7 +465,7 @@ dispatchcase() {
         serve=""
         # Force URG to arrive without a server wake or an early landing mark.
         if [ "$event" = urg ]; then trap "" USR1; dispatch=""; fi
-        ev_wait upkeep 10 && ev_wait side 10 && ev_signal fire
+        ev_signal fire
       fi
       orig_turnwait "$@"
     }
@@ -482,7 +486,8 @@ dispatchcase() {
     card() {
       if [ "$2" = 7 ]; then
         [ "$event" != end ] || record "$1" "$2" closed ok
-        ev_wait fire 30 || return 1
+        # A record wake can interrupt reads in the parent. Wait in the card before releasing its slot.
+        ev_wait fire 30 && ev_wait upkeep 10 && ev_wait side 10 || return 1
         : > "$STUB/fired"
         case $event in
           end) ev_signal ending; return 0 ;;

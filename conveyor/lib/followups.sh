@@ -397,19 +397,21 @@ followups() { # <card> <issue json> <review file>
     '. as $f | first($e[] | select(.finding == $f)) | [.effect, .reason, .finding, (.heal | strings // "")] | map(gsub("[[:space:]]+"; " ")) | join("\t")')
   [ ${#found[@]} != 0 ] || { [ "$healed" = 0 ] && [ ! -s "$cof" ] || { echo '[]'; return 0; }; nofiling "$3"; return 1; }
   p2=$(p2rule "${found[@]}")
+  # Land it releases one follow-up per distinct finding in the kept review.
+  if [ "${rland:-}" = owner-land ]; then local FUMAX=1; fi
   for f in "${found[@]}"; do
     mark=''; [[ $f =~ \[P([0-3])\] ]] && mark=${BASH_REMATCH[1]}; cost=$(onpipeline "$f" <<<"$pipe") || { unfile "$n" "$3" "${nums[@]}"; echo "cannot tell whether a finding names a pipeline file (finding: ${f:0:200})"; return 1; }
-    if [ "$depth" -ge "$MAX_DEPTH" ]; then # at the cap (an unread depth counts as it), as capheals() files it (healscap()): a P0 or P1 its own card, which unfile() withdraws (fc), a P2 or P3 on the self-heals list (FUCAP)
+    if [ "${rland:-}" != owner-land ] && [ "$depth" -ge "$MAX_DEPTH" ]; then # at the cap (an unread depth counts as it), as capheals() files it (healscap()): a P0 or P1 its own card, which unfile() withdraws (fc), a P2 or P3 on the self-heals list (FUCAP)
       lw=$(healscap "$1" "$(jq -r .number <<<"$2")" "$area" "$f"); k=$?; [ -z "$lw" ] || printf '%s\t%s\n' "$lw" "$f" >> "$fc"
       [ "$k" != 0 ] || { printf '%s\n' "$f" >> "${3%.review}.fulow"; continue; }; unfile "$n" "$3" "${nums[@]}"; echo "a finding at the follow-up depth cap could not be written to $SELFHEALS, or filed as its own card (finding: ${f:0:200})"; return 1
     fi
-    pk=harm; [[ $mark != [23] ]] || ! cleanmark "$f" || pk=cleanup; lw=''; [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review "$pk" >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS (finding: ${f:0:200})"; return 1; } # below the cap, at depth 1 or more, a P2 or P3 goes on the self-heals list (FULOW), unless it names a pipeline file: that one goes there with PIPEHEAL (below)
+    pk=harm; [[ $mark != [23] ]] || ! cleanmark "$f" || pk=cleanup; lw=''; [ "${rland:-}" = owner-land ] || [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review "$pk" >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS (finding: ${f:0:200})"; return 1; } # below the cap, at depth 1 or more, a P2 or P3 goes on the self-heals list (FULOW), unless it names a pipeline file: that one goes there with PIPEHEAL (below)
     # A finding that holds a word or phrase of auto.reserved (in any case, as auto decide reads it) is never let
     # through: it waits for the owner. Bug: a follow-up on the card's own file about security went unheld.
     free='' rsv=''; if [ -n "$cost" ] && [ -n "$own" ]; then
       if [ "$(jq --arg f "$f" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$res" 2>/dev/null)" = false ]; then free=$(ownonly "$f" "${3%.review}"); else rsv=1; fi
     fi
-    rl=$(rlpick "$f" "$held") # the finding of a retry by review-land: it keeps its own path, released or held
+    if [ "${rland:-}" = owner-land ]; then rl=rl; else rl=$(rlpick "$f" "$held"); fi # the finding of a retry by review-land: it keeps its own path, released or held
     # A finding on a pipeline file that nothing lets through goes on the self-heals list as a real bug (effect harm, or cleanup for a [cleanup] P2 or P3: pk; bug: it was harm, so its batch was a bug with no Cleanup: line),
     # with PIPEHEAL as its reason (PIPERES when a word of auto.reserved stopped it), and files no card: the owner sorts and
     # batches it there. One not written fails the filing, so it is not lost. Bug (#2542): each was a held card in Needs you.

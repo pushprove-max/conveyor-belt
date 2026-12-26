@@ -87,7 +87,11 @@
     if (v) {
       const why = reasonOf(S.texts.get(v.id) || '');
       line.append(verdictChip(v.verdict));
-      if (why) line.append(h('span', 'tests-diag-why', why));
+      if (v.hasText && !S.texts.has(v.id)) {
+        const reason = h('span', 'tests-diag-why');
+        line.append(reason);
+        S.output(v.id, reason, reasonOf);
+      } else if (why) line.append(h('span', 'tests-diag-why', why));
       line.append(button('Full report', 'btn-quiet tests-act', 'judge-report', `The judge's full report on ${f.file}`, () => showTab(f.file, 'judge')));
     } else line.append(h('span', 'board-from', 'Not judged yet.'));
     el.append(h('p', 'tests-diag-state', stateOf(f)), line,
@@ -294,11 +298,15 @@
         }
         li.append(line);
       });
-      if (typeof step.tail === 'string' && step.tail.trim()) {
+      if (step.tailId || (typeof step.tail === 'string' && step.tail.trim())) {
         const det = h('details', 'tests-fail-out'), outKey = `out|${dk(f.file)}|${stepKey}`;
         det.dataset.item = outKey;
         det.open = openOuts.has(outKey);
-        det.append(h('summary', 'tests-fail-out-sum', 'Show output · End of failed output'), h('pre', 'tests-out', step.tail));
+        const pre = h('pre', 'tests-out', step.tail || S.texts.get(step.tailId) || '');
+        det.append(h('summary', 'tests-fail-out-sum', 'Show output · End of failed output'), pre);
+        if (step.tailId) det.addEventListener('toggle', () => {
+          if (det.open) S.output(step.tailId, pre);
+        });
         li.append(det);
       } else {
         li.append(h('p', 'board-from tests-fail-no-out', 'No output kept'));

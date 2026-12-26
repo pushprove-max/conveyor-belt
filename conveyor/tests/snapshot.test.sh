@@ -476,7 +476,8 @@ t_snapwritehour() {
   writerkept 7200
   s=$(CONVEYOR_NOW=$((mon + 3600)) writerend)
   [ "$s" = false ] || fail "the writer kept an idle snapshot of an earlier hour with the weekly survey on"
-  s=$(jq -r '.tests.settings.survey.next' "$ST/snapshot.json")
+  # The writer must advance the live survey date without publishing the Tests panel.
+  s=$(jq -er 'select(has("tests") == false and has("testActions") == false and .partRevs.tests) | .testSummary.survey.next' "$ST/snapshot.json")
   [ "$s" = 2026-12-07 ] || fail "the survey's next date of the snapshot the writer built at Monday 04:30: $s"
 }
 

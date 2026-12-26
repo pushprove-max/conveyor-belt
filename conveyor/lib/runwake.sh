@@ -39,7 +39,7 @@ slotrecount() { # <previous landing and waiting ids> <current landing ids>
   if ((free <= 0)); then
     releases=()
   elif ((${#releases[@]} > free)); then
-    # A landing is added after an end of the same turn, but its mark can be older.
+    # A landing is added after an end of the same recount, but its mark can be older.
     mapfile -t releases < <(printf '%s\n' "${releases[@]}" | sort -s -n -k2,2 | tail -n "$free")
   fi
 }
@@ -74,7 +74,7 @@ idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 # A card that wakes from a wait at its claim (settle(), lib/claim.sh) to run its lint, checks or tests takes the mark
 # away until its next step begins: those run before the landing.
 # A card whose mark becomes land frees its place under the cap, so the mark, once written, wakes the loop (wakeloop(),
-# lib/control.sh) to fill it: once, not again while the mark stays land. Bug: the loop slept on to its turn's timer.
+# lib/control.sh) to fill it: once, not again while the mark stays land. Bug: the loop slept on to its timer.
 capmark() { # <card> <the step it begins>
   local o=''
   case $2 in
@@ -143,23 +143,97 @@ dispatchready() { # <pid to card map> <cards already landing> <file marks>
   return 1
 }
 
-dispatchpick() { # <starts left> <record server folder>
-  pushensure event || return 1
-  packturn
-  pickcontrol
-  # A dead card's block counts towards blockrun before its slot can be used.
-  turnended || return 1
-  cardsbusy wake || return 1
-  blockhold
-  turnsay
-  # Once a bounded run has spent its starts, only retried issues can use a slot.
-  if [ "$1" != 0 ] || [ -s "$RETRIED" ]; then
-    # Set issueafter before turneligible checks whether the list can include the last card's follow-ups.
-    [ -n "$serve${!mine[*]}" ] || issuesstart "${loopid:?}" "${running:?}"
-    turneligible event || return 1
-    [ -z "$asking" ] || turnpickstep
-  else
-    slotturn "${inuse:?}" || return 1
+# A pin can change after the restart check. Recheck it before sleeping.
+pinchanged() {
+  [ -z "$FOLLOW" ] || return 0
+  enginepin p f || { p=''; f=''; }
+  if installed "$p" ro && [ -f "$VERSIONS/$p/conveyor/conveyor.sh" ]; then
+    machined "$VERSIONS/$p/conveyor/conveyor.sh" && return 0
+    echo "conveyor: the pack pins Conveyor commit $p, which has no machine's Conveyor: its cards would pass the machine's cap, pause and room; pin a newer commit" >&2; exit 1
   fi
-  [ ! -e "$2/failed" ]
+  # Following the plugin's main with no commit taken yet: the loop waits, picking nothing, for take() to take one.
+  if [ -n "$p" ] || [ -z "$f" ]; then
+    echo "conveyor: the pack pins Conveyor commit ${p:-(none readable)}, which is not installed and verified: run conveyor install <commit>" >&2; exit 1
+  fi
+  return 1
+}
+
+dispatchpick() {
+  local hb=1
+  case $eventkind in
+    run|timer)
+      deadline='' turnstart=$SECONDS
+      [ -z "$reviver" ] || kill -0 "$reviver" 2>/dev/null || reviver=''
+      [ -z "$archiver" ] || kill -0 "$archiver" 2>/dev/null || archiver=''
+      failed=open
+      turnopen || return 1 ;;
+    *)
+      failed=picks
+      pushensure event || return 1
+      packturn
+      pickcontrol ;;
+  esac
+  # Apply blocks before a released slot can be used.
+  failed=ended
+  if [ "$eventkind" != wake ] || { [ -n "$scanner" ] && ! kill -0 "$scanner" 2>/dev/null; }; then
+    cardchecks mine stuck || return 1
+  fi
+  turnended || return 1
+  failed=count
+  case $eventkind in
+    run|timer)
+      turncount || return 1
+      [ -z "$old" ] || [ -z "$new" ] || turnrestart
+      if pinskips; then
+        [ -n "$serve" ] || return 0
+        if pinchanged; then deadline=$SECONDS; return 0; fi
+      fi
+      failed=picks
+      turnask || return 1 ;;
+    *)
+      cardsbusy wake || return 1
+      blockhold
+      turnsay
+      failed=picks
+      # Only retried issues may use a slot once a bounded run has spent its starts.
+      if [ "$left" = 0 ] && [ ! -s "$RETRIED" ]; then
+        slotturn "$inuse" && [ ! -e "$recorddir/failed" ]
+        return
+      fi
+      issuesstart "$loopid" "$running"
+      turneligible event || return 1 ;;
+  esac
+  [ ! -e "$recorddir/failed" ] || return 1
+  if [ -n "$asking" ]; then
+    turnpickstep; hb=$?
+    [ ! -e "$recorddir/failed" ] || return 1
+  fi
+  if [ "$hb" = 2 ]; then deadline=$SECONDS waits=1; return 0; fi
+  # A first start can arm the stuck-card clock while the loop was idle.
+  if [ "$hb" = 0 ] && [ -z "$scanner" ] && (( SECONDS >= scanat )); then
+    cardchecks mine stuck || return 1
+  fi
+  if [ "$eventkind" = run ] || [ "$eventkind" = timer ]; then
+    turnside
+    archivejob
+  fi
+  # The first issue list can arrive after startup. A bounded run may end on that wake.
+  if [ "$asking" = 1 ] && [ "$now" = running ] && [ "$building" -lt "$cap" ]; then
+    # A newly filed batch can use a free slot immediately.
+    if healsharmbatch; then
+      healsselfbatch
+      dispatch=1 waits=1
+      return 0
+    elif healsselfbatch; then
+      dispatch=1 waits=1
+      return 0
+    fi
+  fi
+  case $eventkind in wake|job) return 0 ;; esac
+  [ "$hb" = 1 ] || return 0
+  if [ -n "$serve" ] && [ -z "$nopack" ] && [ -z "$new" ] && [ "$running" = 0 ] && ! pushbusy && [ $((SECONDS - gtried)) -ge "$UPKEEPGAP" ] \
+    && { [ -z "$merger" ] || ! p_jobruns "$merger"; }; then
+    gtried=$SECONDS; ( idlemerge ) 8>&- < /dev/null & merger=$!
+  fi
+  return 0
 }

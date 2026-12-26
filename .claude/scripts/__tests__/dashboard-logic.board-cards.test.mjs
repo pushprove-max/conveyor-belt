@@ -36,6 +36,13 @@ const shared = { S, issues, ctl: () => S.d.control, num: (x) => Number.isFinite(
 for (const name of ['board-filters', 'board-push', 'board-cards']) Object.assign(shared, parts[name](shared));
 const { waitingChip, chipsOf, groupOf, groupTitle, tilesOf, counted } = shared;
 
+test('a finished split reports the outcome without promising a loop turn', () => {
+  const sliceCards = [{ card: 'ca', state: 'landed' }];
+  assert.equal(shared.splitHold({ sliceCards }), 'Split into parts: each slice landed');
+  sliceCards.push({ card: 'cb', state: 'ended' });
+  assert.equal(shared.splitHold({ sliceCards }), 'Split into parts: each slice landed or was shut');
+});
+
 // Bug it catches: a same-owner reference that issueRef cannot read ("tools #0": GitHub rejects issue 0, and the wait
 // stays) was drawn as a card chip, as if it named a card. A card id stays a card chip and a read issue a link.
 test('waitingChip: an issue reference it cannot read is its text, a card id a card chip, a read issue a link', () => {

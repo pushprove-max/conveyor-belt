@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Idle mode: an empty turn of a `serve` (the loop running, the saved issues read this turn, no card of the loop's in
+# Idle mode: an idle check in `serve` (the loop running, the saved issues read on this check, no card of the loop's in
 # progress) whose pick inputs are the kept line's (PICKINPUTS) makes no pick while that line's full pick is under
 # PICKFULL seconds old: the pick would read what the last one read, which found nothing ready. In run()'s own
-# variables; sets PICKIN, the turn's inputs, which pickkept() keeps after the full pick (empty in a turn that is not
+# variables; sets PICKIN, the pick inputs, which pickkept() keeps after the full pick (empty when the loop is not
 # empty, which keeps nothing).
 pickidle() {
   PICKIN=''
@@ -15,7 +15,7 @@ pickidle() {
 # the record of the cards with no GitHub issue, `none` for one that is not there. readAt (when the read began,
 # openissues(), lib/issues.sh) is new at each read of the same answer, so it stays out of the hash. A pick weighs it
 # only against the card records' lines (upnext.py holds a split slice until a read in a later second than its split
-# line), so a read that is not in a later second than the card records' last write fails here: the turn makes a full
+# line), so a read that is not in a later second than the card records' last write fails here: the loop makes a full
 # pick and keeps nothing. An answer that is not a list of issues fails too, and so do inputs while a card with no GitHub
 # issue waits on an issue of another repository (pickfar()), whose state no input holds.
 pickinputs() { # <open issues json>
@@ -53,21 +53,21 @@ pickfar() { # <open issues json>
   [ "$l" != false ]
 }
 # 0 when the kept line is `<epoch seconds> <sha256>` with these inputs, written under PICKFULL seconds ago. Any other
-# file (empty, two lines, another shape) is refused with its first line named, and the turn makes a full pick.
+# file (empty, two lines, another shape) is refused with its first line named, and the loop makes a full pick.
 pickfresh() { # <pick inputs>
   local l=() a
   [ -e "$PICKINPUTS" ] || return 1
   mapfile -t l < "$PICKINPUTS" 2>/dev/null || l=()
   if [ "${#l[@]}" != 1 ] || ! [[ ${l[0]} =~ ^([0-9]{1,12})\ ([0-9a-f]{64})$ ]]; then
-    echo "conveyor: $PICKINPUTS is not one line \"<epoch seconds> <sha256>\" (line 1: \"${l[0]:0:100}\", ${#l[@]} line(s)): this turn makes a full pick" >&2
+    echo "conveyor: $PICKINPUTS is not one line \"<epoch seconds> <sha256>\" (line 1: \"${l[0]:0:100}\", ${#l[@]} line(s)): the loop makes a full pick" >&2
     return 1
   fi
   a=$((EPOCHSECONDS - 10#${BASH_REMATCH[1]}))
   [ "${BASH_REMATCH[2]}" = "$1" ] && [ "$a" -ge 0 ] && [ "$a" -lt "$PICKFULL" ]
 }
-# After the full pick of an empty turn (PICKIN, pickidle()): one that found nothing ready (TURNEND empty, turnpicks(),
+# After the full pick of an idle loop (PICKIN, pickidle()): one that found nothing ready (TURNEND empty, turnpicks(),
 # lib/pick.sh) keeps its inputs with its time; any other (it started a card, failed or was cut short) drops the kept
-# line, so the next empty turn picks again.
+# line, so the idle loop picks again.
 pickkept() { # <the status of turnpicks()>
   [ -n "${PICKIN:-}" ] || return 0
   if [ "$1" = 1 ] && [ "${TURNEND:-}" = empty ]; then

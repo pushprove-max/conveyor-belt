@@ -393,6 +393,15 @@ class NewHeldOnce(Watcher):
         self.assertIn("held as the umbrella of a split: waits for ca cb", out.getvalue())
         self.assertNotIn("your hold", out.getvalue())
 
+    def test_finished_split_does_not_promise_a_loop_turn(self):
+        held = {"issue": 7, "reasons": [{"kind": "split", "cards": ["ca", "cb"], "waiting": 0}],
+                "sliceCards": [{"card": "ca", "state": "landed"}, {"card": "cb", "state": "ended"}]}
+        out = io.StringIO()
+        with redirect_stdout(out):
+            W.status_belt("acme", json.dumps({"belt": [], "open": {"held": [held]}}), NOW, 0)
+        self.assertIn("each slice landed or was shut", out.getvalue())
+        self.assertNotIn("next turn", out.getvalue())
+
     def test_benefit_wake_and_status_use_short_text_even_for_old_long_rule(self):
         # Bug (#3954): the benefit wake printed .rule whole, so a paragraph appeared in wakes; status must name the rule in three words.
         old = 'no live benefit: a "Benefit:" or "Guards:" line says "Not measured" or "No live case"; long details'

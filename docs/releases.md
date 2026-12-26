@@ -504,10 +504,10 @@ names the fix issue that the paused loop would start.
 
 Other issues and cards stay in the queue. Each issue or card that waits shows `waits for release <version>` on its line
 in the Queue on the Board and in /pulse. `conveyor.sh foreman status` lists both on the `waits for release <version>:`
-line. A fix that you file holds the queue at the next loop turn, also before the
+line. A fix that you file holds the queue at the next pick, also before the
 run's `fixes` list shows it. When you remove the line `Release fix: <version>` from an open issue or card, the next
-loop turn does not start it as a fix. A card that is already on the belt continues. When the release goes out,
-when the next run starts and ends, or when you stop the run with `conveyor.sh release-run stop`, the next loop turn
+pick does not start it as a fix. A card that is already on the belt continues. When the release goes out,
+when the next run starts and ends, or when you stop the run with `conveyor.sh release-run stop`, the loop
 picks from the full queue again. The Board has no **Stop** for a run that waits on its fix cards. A stop of such a
 run leaves the cards open, and the run does not start again by itself. The run's `fixes` list still shows each listed
 fix when it lands. When no listed fix can still land (each one landed, or its issue is closed or deleted and no card

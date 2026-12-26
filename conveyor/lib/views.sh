@@ -326,12 +326,12 @@ cards() {
 # ahead: the commits main has now that the remote lacks, landings since the last push included},
 # whoever started it, else null; a landing during it waits for the next push); pushLast (the last push that ended, as
 # pushlast() in lib/push.sh writes it, its ahead counted now, else null); pushWaits ({card, issue, sha: the newest
-# unpushed landing, since: the oldest's landing time, lastTurn: the loop's last turn (PUSHWAIT, pushheld() in
-# lib/push.sh), held: why no push starts, turns: the turns in a row that held it, null for a loop whose turn has not
+# unpushed landing, since: the oldest's landing time, lastTurn: the loop's last push check (PUSHWAIT, pushheld() in
+# lib/push.sh), held: why no push starts, turns: the checks in a row that held it, null for a loop whose check has not
 # ended}: while the loop runs with the push rule on, no push runs and none of the newest landing's commit failed (its
 # failure is pushError; a failed push of an older commit, even one that ended after that landing, does not count: no
-# push of the newest has been made), either three turns in a row held the push, or
-# the oldest landing and the loop's last turn are both older than three turns, a turn being
+# push of the newest has been made), either three checks in a row held the push, or
+# the oldest landing and the loop's last push check are both older than three intervals, an interval being
 # the longer of the poll and idle tunables; else null); gh (signed in); diskFreeKb (free space
 # on the cards folder, null when df gives none); refused (card, issue, reason: "refused full run: <why>", since: the
 # line's time): each test line of the last 24 hours whose run refused a full run (tests()), for the Foreman's watcher;
@@ -373,7 +373,7 @@ cards() {
 # guard is set and there is no reading: the guard then pauses nothing), said (while the state is "paused by guard",
 # the line that says the guard holds back the picks: guardhold(), lib/control.sh; null otherwise), start (where new issues start: queue or held;
 # null when the record does not read), builderCap (the cap in force), building (the running loop's cards counted against that
-# cap at its last turn: every card on the belt but one that lands, run()) and waitingCount (its cards left
+# cap at its last count: every card on the belt but one that lands, run()) and waitingCount (its cards left
 # out of the machine's count as they only wait; null for both when no loop runs), models and
 # efforts (the ones in force, {claude, codex}: the next session's and the next review's), and homes (plan section 6).
 # homes: each setting the loop reads, by its name in the pack (tunables.poll, rulings.log, checks)
@@ -670,7 +670,7 @@ health() {
   [ "$loop" = true ] && cm=$(jq -ce '.commit | strings' "$SAYS" 2>/dev/null) || cm=null
   # The running loop is limited by --only (turnsay()'s only): it picks no fix card.
   [ "$loop" = true ] && ol=$(jq -e '.only | arrays | length > 0' "$SAYS" 2>/dev/null) || ol=false
-  # The running loop's count at its last turn: {building: the cards counted against the cap, waiting: those left out of the machine's count}.
+  # The running loop's last count: {building: the cards counted against the cap, waiting: those left out of the machine's count}.
   [ "$loop" = true ] && bw=$(jq -ce 'select((.building | type) == "number" and (.waiting | type) == "number") | {building, waiting}' "$SAYS" 2>/dev/null) || bw='{"building":null,"waiting":null}'
   # The pause of the loop's picks after cards blocked in a row, or "" (blockPause below: blocknow(), lib/blockrun.sh).
   bp=$(blocknow "$c")
@@ -850,7 +850,7 @@ health() {
          | if $u == null or $loop != true or $ctl.rules.push == false or ($pushing != null and ($pushing.stale | not)) or any($fail[]; .sha == $u.sha) then null
            elif $w != null and $w.sha == $u.sha and ($w.turns | numbers) >= 3 and ($w.held | type) == "string" then {held: $w.held, turns: $w.turns}
            elif $w != null and $now - ($un[0].since | fromdate) >= 3 * $turn and $now - ($w.at | fromdate) >= 3 * $turn
-             then {held: "the loop has made no turn since \($w.at): a step of its turn has not ended", turns: null}
+             then {held: "the last recorded push check was at \($w.at)", turns: null}
            else null end
          | if . == null then null else {card: $u.card, issue: $u.issue, sha: $u.sha, since: $un[0].since, lastTurn: ($w.at // null)} + . end),
        pushFlaky: ([.[] | select(.step == "pushed" and (.flaky | type) == "object" and $now - (.time | fromdate) < 86400)] | last | if . then {time, card, issue, files: .flaky.files, issues: .flaky.issues, held: [.flaky.issues | arrays | .[] | select(IN($ctl | objects | .held | arrays | .[]))]} else null end),

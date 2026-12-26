@@ -124,7 +124,7 @@ enginepin() { # <commit variable> [<follow variable>]
 # whose HEAD (the commit its conveyor/ came from) is no longer the one it started on. A loop run from a checkout has
 # no version folder, and never restarts on the pin; a `run` from one is not restarted, and its own landings move HEAD.
 # A new commit of the checkout, or one taken following the plugin's main or releases, that changes no engine code
-# since RAN (samecode()) is not stale. A pack that does not read is not said here: the loop asks at every turn, and
+# since RAN (samecode()) is not stale. A pack that does not read is not said here: the loop asks on each wake, and
 # says why once (packturn(), lib/run.sh).
 stale() {
   local p f
@@ -148,7 +148,7 @@ samecode() {
 # (FOLLOW) that the checkout has moved on from (stale(): its restart is due, or a release run holds it), the
 # checkout's HEAD. The card's files on disk are then that commit's while the loop's functions are RAN's, so the card
 # loads that commit's code before it starts (cardload()).
-cardon() { # stale() only past RAN: in this subshell a move of RAN (samecode()) would be said again at the next turn
+cardon() { # stale() only past RAN: in this subshell a move of RAN (samecode()) would be said again at the next check
   local h; if [ -n "$FOLLOW" ] && h=$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$RAN" ] && stale; then echo "$h"; else echo "$RAN"; fi
 }
 copyon() { [ -n "$OWN" ] || [ -z "$RAN" ] || ! noengine "${HERE%/*}" "$RAN" || echo 1; } # At a loop start (run(), lib/run.sh, which keeps it in RANCOPY): 1 when a card the loop starts on RAN loads a copy of RAN too (turnpick(): CARDNEW, cardload()), as from a checkout (a `run` or a `serve`) whose engine files are RAN's: a landing can move the checkout during a step, or switchcode() (lib/card.sh) keep the card on its old code, and the card must not then read the next commit's files. Read once, as the loop's files load, not at each pick, which a landing's write to the checkout can come before. None from an install (its folder never moves), or from a checkout whose engine files differ from RAN (noengine() of RAN and its files): the copy would hold RAN's files, not the ones the loop runs

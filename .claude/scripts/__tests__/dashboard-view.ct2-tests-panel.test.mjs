@@ -863,6 +863,83 @@ test('Expanded row tabs: lazily constructs only the active pane while preserving
     'Optimize draft body survives switching away from Overview and back');
 });
 
+test('a judge reason and Optimize evidence load without Show output even when the draft opens during the read', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  deliver(w, snap({ acts: [TA.rec({ action: 'judge', file: MERGE, state: 'done', verdict: 'split', hasText: true, text: undefined })] }));
+  const reason = 'Each case rebuilds the same fixture.';
+  w.fetch = async () => ({ ok: true, json: async () => ({ text: reason + '\nVERDICT: split' }) });
+  const detail = TA.open(w, MERGE);
+  detail.querySelector('[data-act="optimize"]').click();
+  await settle();
+  assert.equal(detail.querySelector('.tests-diag-why').textContent, reason);
+  assert.ok(detail.querySelector('[data-act="issue-body"]').value.includes(reason));
+});
+
+test('Fix failures includes the failed output without first opening its disclosure', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer' }), d = snap();
+  const f = d.panels.tests.data.tests.files.find((x) => x.file === MERGE);
+  f.failures = [{ time: new Date(T0).toISOString(), issue: 480, verdict: 'main', cases: ['mergeclean'], tailId: 'a'.repeat(64) }];
+  deliver(w, d);
+  w.fetch = async () => ({ ok: true, json: async () => ({ text: 'missing fixture' }) });
+  const detail = TA.open(w, MERGE);
+  detail.querySelector('[data-act="fix-failures"]').click();
+  await settle();
+  assert.match(detail.querySelector('[data-act="issue-body"]').value, /> missing fixture/);
+});
+
+test('a running log follows the next part and a late read cannot replace the final output', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  const action = TA.rec({ action: 'run', file: MERGE, hasText: true, text: undefined });
+  // Log growth changes the feed revision while the running action's metadata stays the same.
+  const part = (state, rev) => ({ ...snap({ acts: [{ ...action, state }] }), revs: { tests: rev } });
+  deliver(w, part('running', 1));
+  let late;
+  const response = (text) => ({ ok: true, json: async () => ({ text }) });
+  w.fetch = async () => response('partial log');
+  TA.open(w, MERGE).querySelector('[data-act="show-output"]').click();
+  await settle();
+  assert.match(tp(w).textContent, /partial log/);
+  w.fetch = () => new Promise((resolve) => { late = resolve; });
+  next(w, part('running', 2));
+  assert.equal(typeof late, 'function', 'the second running revision must start a log read');
+  w.fetch = async () => response('complete log');
+  next(w, part('done', 3));
+  await settle();
+  late(response('late partial log'));
+  await settle();
+  assert.match(tp(w).textContent, /complete log/);
+  assert.doesNotMatch(tp(w).textContent, /partial log/);
+});
+
+test('a completed action without inline text reads its log on click', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer' }), calls = [];
+  const action = TA.rec({ state: 'done', action: 'run', hasText: true, text: undefined });
+  const d = snap({ acts: [action] });
+  deliver(w, d);
+  w.fetch = async (url) => { calls.push(url); return { ok: true, json: async () => ({ text: 'test run log' }) }; };
+  const detail = TA.open(w, MERGE);
+  assert.equal(calls.length, 0);
+  detail.querySelector('[data-act="show-output"]').click();
+  await settle();
+  assert.deepEqual(calls, [`part?repo=${d.panels.tests.data.repo}&tab=tests&output=${action.id}`]);
+  assert.match(tp(w).textContent, /test run log/);
+});
+
+test('failure expansion reads only the selected tail and displays it as text', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer' }), d = snap(), id = 'a'.repeat(64);
+  const f = d.panels.tests.data.tests.files.find((x) => x.file === MERGE);
+  f.failures = [{ card: 'c-1', issue: 501, time: new Date(T0).toISOString(), verdict: 'main', cases: ['one'], tailId: id }];
+  deliver(w, d);
+  const detail = TA.open(w, MERGE), calls = [];
+  w.fetch = async (url) => { calls.push(url); return { ok: true, json: async () => ({ text: '<b>failed</b>' }) }; };
+  const det = detail.querySelector('details.tests-fail-out');
+  det.open = true;
+  det.dispatchEvent(new w.Event('toggle'));
+  await settle();
+  assert.deepEqual(calls, [`part?repo=${d.panels.tests.data.repo}&tab=tests&output=${id}`]);
+  assert.equal(det.querySelector('pre').textContent, '<b>failed</b>');
+});
+
 // Bug it catches: Overview → Failures dropped retained failure output, duplicated the disclosure per verdict line
 // when partsOf() split one step, closed an opened disclosure on live redraws, or parsed tail text as HTML.
 test('File Explorer Overview → Failures: shows one collapsed text-only output disclosure per step and keeps it open on redraw', () => {

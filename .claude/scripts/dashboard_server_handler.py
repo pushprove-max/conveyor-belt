@@ -828,6 +828,10 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         events = feed.wait(None, 0)[3]
         if events is None:
             return self.reply(503, 'the Board has read no data yet')
+        panels = events.data['panels']
+        if ('output' in q or (tab == 'tests' and 'testsRev' in (_feed.one_project(_feed.part_data(panels.get('tests')) or {}, repo) or {}))
+                or (tab == 'heals' and 'healParts' in (_feed.part_data(panels.get('declined')) or {}))):
+            return _feed.serve_part(self, feed, events, repo, tab, q)
         body = events.part(repo, tab)
         if body is None:
             return self.reply(404, f'the Board holds no project {repo}')

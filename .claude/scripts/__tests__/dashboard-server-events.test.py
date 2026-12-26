@@ -9,6 +9,7 @@ import math
 import os
 import queue
 import socket
+import subprocess
 import threading
 import time
 import unittest
@@ -485,6 +486,75 @@ class FeedEvents(unittest.TestCase):
                 for g in (got1, got2):
                     self.assertNotIn('heals', g['declined'])
                     self.assertEqual(g['declined']['healsSummary'], {'active': 2, 'byRepo': {'sample': 2}})
+
+    def test_remote_part_uses_host_checkout_and_tags_test_failures(self):
+        # Only the real dashboard.sh handoff checks quoting and panel projection for a remote-only main.
+        remote = os.path.join(dh.M, 'not here')
+        with mock.patch.object(dh, 'HM', os.path.join(dh.M, 'engine')):
+            dh.host_file([{'repo': 'sample', 'main': remote, 'ledger': dh.L}])
+            dh.write(os.path.join(dh.BIN, 'ssh'), dh.SSH_STUB.replace('"F/', f'"{dh.F}/'), 0o755)
+            data = {'tests': {'files': [{'file': 'a.test.sh', 'failures': [{'issue': 7, 'tailId': 'a' * 64}]}]}}
+            dh.write(os.path.join(dh.HM, 'conveyor', 'conveyor.sh'),
+                     f'test "$*" = "snapshot --part tests" || exit 2\necho \'{json.dumps(data)}\'\n', 0o755)
+            meta = json.dumps({'repo': 'sample', 'repoUrl': 'https://example.com/project'})
+            part = dh.ds._feed.fetch_part(dh.OUT, 'sample', 'tests', meta)
+            self.assertIn(f"CONVEYOR_MAIN='{remote}'", dh.read(os.path.join(dh.F, 'ssh-calls')))
+            self.assertEqual(part['tests']['files'][0]['failures'][0]['url'], 'https://example.com/project/issues/7')
+
+    def test_standalone_snapshot_merges_remote_lists_without_a_part_server(self):
+        # The export crosses Node, dashboard.sh and remote snapshot projection before either renderer reads it.
+        with mock.patch.object(dh, 'HM', os.path.join(dh.M, 'engine')):
+            dh.host_file([{'repo': 'sample', 'main': os.path.join(dh.M, 'remote only'), 'ledger': dh.L}])
+            dh.write(os.path.join(dh.BIN, 'ssh'), dh.SSH_STUB.replace('"F/', f'"{dh.F}/'), 0o755)
+            full = {'tests': {'files': [{'file': 'a.test.sh'}]}, 'selfheals': {'entries': [{'id': 'h1'}]}}
+            dh.write(os.path.join(dh.HM, 'conveyor', 'conveyor.sh'),
+                     f'test "$*" = snapshot || exit 2\necho \'{json.dumps(full)}\'\n', 0o755)
+            panels = {'tests': {'data': {'repo': 'sample', 'testsRev': 't', 'tests': None}},
+                      'declined': {'data': {'healParts': [{'repo': 'sample', 'rev': 'h'}]}}}
+            path = os.path.join(dh.OUT, 'data.js')
+            dh.write(path, 'window.DASH = ' + json.dumps({'panels': panels}) + ';\n')
+            js = "import {snapshot} from './mockup-diff.mjs'; console.log(snapshot(process.argv[1]))"
+            raw = subprocess.check_output(['node', '--input-type=module', '-e', js, path], cwd=dh.SCRIPTS,
+                                          env=dict(os.environ, CONVEYOR_DASHBOARD_DIR=dh.OUT), text=True)
+            out = json.loads(raw.strip().removeprefix('window.DASH = ').removesuffix(';'))['panels']
+            self.assertEqual(out['tests']['data']['tests']['files'][0]['file'], 'a.test.sh')
+            self.assertEqual(out['declined']['data']['heals'][0]['entries'][0]['id'], 'h1')
+            self.assertNotIn('testsRev', out['tests']['data'])
+            self.assertNotIn('healParts', out['declined']['data'])
+
+    def test_compact_feed_builds_missing_parts_once_and_never_inlines_output(self):
+        panels = {'tests': {'data': {'repo': 'sample', 'repos': ['sample'], 'testsRev': 'r1', 'tests': None}},
+                  'declined': {'data': {'healParts': [{'repo': 'sample', 'rev': 'h1'}],
+                                        'healsSummary': {'active': 1, 'byRepo': {'sample': 1}}}}}
+        feed, _ = self._start_feed('compact', initial='window.DATA = ' + json.dumps({'panels': panels}) + ';\n')
+
+        def fetch(directory, repo, tab, arg):
+            if tab == 'output':
+                return {'text': 'action output'}
+            if tab == 'heals':
+                return {'repo': repo, 'entries': [{'id': 'a'}]}
+            return {'repo': repo, 'tests': {'files': []}, 'testActions': {'actions': []}, 'testMap': {}}
+
+        path = '/part?repo=sample&tab='
+        with mock.patch.object(dh.ds, 'FEED', [feed]), mock.patch.object(dh.ds._feed, 'fetch_part', side_effect=fetch) as build:
+            first = dh.get(path + 'tests', self.jar)
+            self.assertEqual(first.json()['panels']['tests']['data']['tests']['files'], [])
+            self.assertEqual(dh.get(path + 'tests', self.jar).body, first.body)
+            self.assertEqual(dh.get(path + 'tests', self.jar, headers=[('If-None-Match', first.headers['ETag'])]).status, 304)
+            self.assertEqual(build.call_count, 1)
+            heals = dh.get(path + 'heals', self.jar)
+            self.assertEqual(heals.json()['panels']['declined']['data']['heals'][0]['entries'], [{'id': 'a'}])
+            # A batch retry must see a later host read even when no entry changed.
+            now = '2026-12-17T00:00:02Z'
+            panels['declined']['data']['healParts'][0]['readAt'] = now
+            self._replace_data(feed, 'window.DATA = ' + json.dumps({'panels': panels}) + ';\n')
+            again = dh.get(path + 'heals', self.jar, headers=[('If-None-Match', heals.headers['ETag'])])
+            self.assertEqual(again.status, 200)
+            self.assertNotEqual(again.headers['ETag'], heals.headers['ETag'])
+            self.assertEqual(again.json()['panels']['declined']['data']['heals'][0]['readAt'], now)
+            self.assertEqual(dh.get(path + 'tests&output=aaaaaaaaaaaa', self.jar).json()['text'], 'action output')
+            self.assertEqual(dh.get(path + 'tests&output=../bad', self.jar).status, 400)
+            self.assertEqual(build.call_count, 3)
 
     def test_part_tab_board_returns_only_board_while_overview_keeps_board_and_rules(self):
         # Bug it catches (#3626): /pulse had to ask for GET /part?tab=overview (board + rules) and discard rules;

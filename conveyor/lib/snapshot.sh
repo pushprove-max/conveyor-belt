@@ -544,9 +544,9 @@ snapfacts() {
     "movedout=$MOVEDOUT" "healsfixre=$HEALSFIXRE" "healsfixest=$HEALSFIXEST")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
-# built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).
+# built first to write it (`conveyor.sh snapshot --live --fresh`, pylib.snapshot's build).
 history() {
-  [ -s "$HISTORY" ] || bash "$HERE/conveyor.sh" snapshot --fresh >/dev/null || return 1
+  [ -s "$HISTORY" ] || bash "$HERE/conveyor.sh" snapshot --live --fresh >/dev/null || return 1
   local version
   { flock -s 7 && version=$(jq -er '.declinedRest' "$HISTORY") && [[ $version =~ ^[0-9a-f]{64}$ ]] &&
     jq -ce --slurpfile rest "$HISTORY.declined-$version" 'objects | .declinedRest = ($rest | select(length == 1) | .[0] | arrays)' "$HISTORY"

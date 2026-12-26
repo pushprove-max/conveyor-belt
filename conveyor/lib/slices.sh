@@ -225,7 +225,7 @@ splitforce() { # <issue> <hash> <issue json>
   [ -n "$prev" ] && yeskept "$prev" && c=$(jq -r .card <<<"$prev") && d=$(jq -r .kept <<<"$prev")/$c.body && { [ -e "$d" ] || d=$CARDS/$c.body; [ "$(keptway "$3" "$d")" = land ]; } && return 2
   b=$(stdb ask issue retried "$1" 2>/dev/null | jq -sc --argjson n "$1" 'map(select(.issue == $n and .step == "blocked")) | sort_by(.time) | group_by(.card) | map(last) | sort_by(.time)' 2>/dev/null) || return 1
   [ "$(jq 'length' <<<"$b" 2>/dev/null)" -ge "$SPLIT_TRIES" ] 2>/dev/null || return 1
-  [ -z "$prev" ] || ! { yeskept "$prev" || [ "$(jq -r '.by' <<<"$prev")" = review-land ]; } || return 1
+  [ -z "$prev" ] || ! { yeskept "$prev" || [[ $(jq -r '.by' <<<"$prev") =~ ^(owner|review)-land$ ]]; } || return 1
   [ "$({ recs; olds; } 2>/dev/null | grep -F "\"$2\"" | jq -Rn --argjson n "$1" --arg h "$2" \
     'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h and .split.forced == true)' 2>/dev/null)" != true ] || return 1
   t=$(jq -r '.[-2:][0].time // "" | gsub("[-:]"; "")' <<<"$b") || return 1 # the folder name's form, 20261202T181200Z
@@ -500,7 +500,7 @@ splitcards() { # <card> <issue json> <slices json> <unused: 1 or 0, as splitfile
   jq -cn --argjson h "$([ -n "$held" ] && echo true || echo false)" --argjson l "$x" '{filed: [], cards: $ARGS.positional, held: $h, labels: $l}' --args "${ids[@]}"
 }
 # Under the lock: the slices of <issue> start where it is now. The control record is read here, not taken from the
-# card: the card's copy is the one the loop read at the start of its turn, and an owner's release of the issue just
+# card: the card's copy is the one the loop read before the pick, and an owner's release of the issue just
 # before its pick is not in it (#782). Held when the record holds <issue>, dated as `control hold` dates them; and
 # with <order> 1, when the pick order names <issue>, the slices stand in its place there, in their order. The kept
 # slices <made> (splitmade(), the numbers in it) whose hold is still the one a withdrawal set (splitmine(), lib/grow.sh)
@@ -824,7 +824,7 @@ growclose() { # <card> <issue> <prior json>
   done
 }
 # Before the earlier slices <slices> of <issue> (growprior()) close, each other open issue that waits on one of them
-# waits on <issue> too (`control depends`): their work lands with <issue>'s change or after it. Bug: a loop turn
+# waits on <issue> too (`control depends`): their work lands with <issue>'s change or after it. Bug: the loop
 # between the close and growafter() picked such an issue, as nothing open held it back. When one cannot be done,
 # prints why and fails: the caller closes nothing.
 growwait() { # <issue> <slices json>
@@ -893,10 +893,10 @@ growstop() { # <card> <issue> <worktree> <grown json> <why>
 # defaultBranch changed to a branch without it leaves its parent open. A landed commit git no longer has (pruned once
 # its branch went) is not on main either. An umbrella whose slice cards each have a done line, but some only with a
 # landed commit off main (the status reader can count those as landed), is not closed, and one line names it and those
-# slices. With no open issue that has parts and no split line in the records, none can be closed: once the ended list and the card records are read (endedrecs(), recs(): that read starts programs, such as stdb()'s stat and the cat of skipunknown()), it stops, and neither git, jq nor GitHub is asked (it runs at each turn: its reader at a turn that asks GitHub for nothing, turnask(), lib/run.sh). With <done line>, a card record line read as the last one (a part's own landed line: hiddenlast(), lib/hidden.sh), it is the reader alone: it closes nothing, and prints `<kind>\t<issue>` (parts, split or unlanded) for each issue it would read so, a filed slice plainly shut read as ended; exit 1 when the records or main cannot be read.
+# slices. With no open issue that has parts and no split line in the records, none can be closed: once the ended list and the card records are read (endedrecs(), recs(): that read starts programs, such as stdb()'s stat and the cat of skipunknown()), it stops, and neither git, jq nor GitHub is asked. With <done line>, a card record line read as the last one (a part's own landed line: hiddenlast(), lib/hidden.sh), it is the reader alone: it closes nothing, and prints `<kind>\t<issue>` (parts, split or unlanded) for each issue it would read so, a filed slice plainly shut read as ended; exit 1 when the records or main cannot be read.
 umbrellas() { # <open issues, a json list> [<done line>]
   local k n s w cur more sl x m b cs off g mv u=${2:+1}
-  # The ended list (endedrecs()) first, as older cards: a slice whose lines went to the archive is still done. Then the records now (recs(), not the turn's turncards(): a `retry <umbrella>` while the turn asked GitHub moves a
+  # The ended list (endedrecs()) first, as older cards: a slice whose lines went to the archive is still done. Then the records now (recs(), not the loop's turncards(): a `retry <umbrella>` while the loop asked GitHub moves a
   # shut slice's line out; one after this read umbrellagate() (lib/partwait.sh) reads again before the close. Bug: the kept shut line closed the umbrella).
   cs=$(endedrecs && echo && recs) || return "${u:-0}"
   [[ $1 == *'"parts"'* || $cs == *'"split"'* ]] || return 0
@@ -904,7 +904,7 @@ umbrellas() { # <open issues, a json list> [<done line>]
   # its grown line among them, and the slices it was cut into are still the umbrella's (SPLITGROWN). Bug: after a
   # retry of a grown part, the umbrella closed while its slice was held.
   x=$(olds | jq -cR 'fromjson? | objects | select(.step == "grown")') || return "${u:-0}"; cs=$x$'\n'$cs${2:+$'\n'$2}
-  b=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || { echo "conveyor: main ($BRANCH) could not be read; no parent is closed this turn" >&2; return "${u:-0}"; }
+  b=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || { echo "conveyor: main ($BRANCH) could not be read; no parent was closed" >&2; return "${u:-0}"; }
   off=$(jq -r 'select(.step == "landed") | .sha | strings' <<<"$cs" | offmain "$b") || return "${u:-0}"
   while IFS=$'\t' read -r k n s w cur more; do
     [ -z "$u" ] || { printf '%s\t%s\n' "$k" "$n"; continue; }
@@ -923,7 +923,7 @@ umbrellas() { # <open issues, a json list> [<done line>]
     elif [ -n "$g$mv" ]; then m="Conveyor: each follow-up of this issue ended ($s), so this issue is closed."; else m="Conveyor: the last follow-up of this issue is done ($s), so each of its Done-when items is built."; fi; [ -z "$g" ] || m+=" These were closed before their build because $GONECLOSE, so their Done-when items are not built: $g."
     [ -z "$mv" ] || m+=" These were moved out of this issue by the owner and did not land, so their Done-when items are not built here: $mv."
     x=$(CUT=$cur GHGATE=$([ -z "$w" ] || echo umbrellagate) gh_write issue close "$n" --comment "$m" 2>&1 >/dev/null) \
-      || { echo "conveyor: #$n is $([ "$k" = parts ] && echo "a parent whose parts are all closed or landed" || echo "an umbrella whose follow-ups have all landed, are already done on main or were shut"), and it could not be closed (${x:0:300}); the next turn tries again" >&2; continue; }
+      || { echo "conveyor: #$n is $([ "$k" = parts ] && echo "a parent whose parts are all closed or landed" || echo "an umbrella whose follow-ups have all landed, are already done on main or were shut"), and it could not be closed (${x:0:300}); the loop tries again" >&2; continue; }
     CONVEYOR_RELEASEBY=closed locked control release "$n" >/dev/null 2>&1 || :
     # Remove it from both the previous list and the one asked() is about to save.
     closedparents+=",$n"

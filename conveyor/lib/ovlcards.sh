@@ -457,7 +457,7 @@ tcovl() { # add|drop <entry id> <card id, or issue number>
 # issue no longer open, or whose newest card has such lines; the entry's own parent (tcovl() no longer adds it, but a
 # record can hold one from before). The lines of the retried cards are read too: a retry
 # (`conveyor.sh retry`) moves a blocked card's lines there. Else the card would wait on it with no end. A line that
-# cannot be taken out, or a retried file that cannot be read, is said in the log, and the next turn tries again.
+# cannot be taken out, or a retried file that cannot be read, is said in the log, and the loop tries again.
 ovlended() { # <open issues json>
   local e x r
   [ -s "${TACARDS:-}" ] && jq -e 'any(.cards[]?; (.ovlDeps // []) != [])' "$TACARDS" >/dev/null 2>&1 || return 0

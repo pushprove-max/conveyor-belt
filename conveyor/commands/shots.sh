@@ -198,6 +198,7 @@ fs.writeFileSync(`${out}.views`, `${names.join('\n')}\n`);
 const { file, at: given } = address(page);
 const pageBody = fs.readFileSync(file);
 const board = boardPage(pageBody.toString());
+const source = data || (board && path.join(path.dirname(file), 'data.js'));
 const cut = given.indexOf('#');
 const query = cut < 0 ? given : given.slice(0, cut);
 const at = !board || /[?&]dock([=&]|$)/.test(query) ? given
@@ -213,15 +214,15 @@ try {
   if (!run) {
     srv = await serveInert({ 'page.html': pageBody });
     url = `http://127.0.0.1:${srv.address().port}/page.html`;
-  } else if (data) {
-    srv = await serve(path.dirname(file), snapshot(data));
+  } else if (source) {
+    srv = await serve(path.dirname(file), snapshot(source));
     url = `http://127.0.0.1:${srv.address().port}/${encodeURIComponent(path.basename(file))}${at}`;
   }
   msrv = await serveInert(Object.fromEntries(Object.entries(bodies).map(([k, v]) => [`${k}.html`, v])));
   for (const name of names) {
     for (const w of W) await shoot(b, `http://127.0.0.1:${msrv.address().port}/${name}.html`, name, w, { inert: true });
   }
-  for (const w of W) await shoot(b, url, 'page', w, run ? { wait: board && Boolean(data) } : { inert: true });
+  for (const w of W) await shoot(b, url, 'page', w, run ? { wait: board } : { inert: true });
   await b.send('Browser.close').catch(() => {});
 } catch (e) {
   process.stderr.write(`shots: ${e.message}\n`);
@@ -237,8 +238,8 @@ EOF
 # else 1.
 SHOTS_CHECK='import fs from "node:fs"; import { pathToFileURL } from "node:url";
 const [page, diffjs, data, board] = process.argv.slice(1);
-const { boardPage, snapshot } = await import(pathToFileURL(diffjs).href);
-if (data) try { snapshot(data); } catch (e) { process.stderr.write(e.message); process.exit(11); }
+const { boardPage, snapshotOf } = await import(pathToFileURL(diffjs).href);
+if (data) try { snapshotOf(data, true); } catch (e) { process.stderr.write(e.message); process.exit(11); }
 process.exit(board && boardPage(fs.readFileSync(page, "utf8")) ? 10 : 0);'
 
 # 0 when <page file> may run its scripts in the browser: it is a file of the project, either by where it is (its real

@@ -11,7 +11,7 @@
 # issue only in test.surveyHour, of that day or a later one, and the card runs its measurements first, so they start in
 # that hour.
 # $SURVEY keeps {period: "<year>-<month>" or "<ISO year>-W<ISO week>" of the last issue filed, issue, at} (one kept
-# before the weekly survey has month in place of period): one issue a period, whatever the loop's turns or restarts in
+# before the weekly survey has month in place of period): one issue a period, whatever the loop's wakes or restarts in
 # that hour. A filing GitHub did not take keeps nothing, and is tried again at the next look within the hour. A loop
 # not running in that hour of the day files none that period. One look at a time (a lock).
 SURVEY=${STATE%/*}/survey.json

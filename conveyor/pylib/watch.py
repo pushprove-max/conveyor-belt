@@ -156,7 +156,7 @@ def run_snapshot(env, state):
     ended (end_group), what it leaves in the state folder <state> is cleared and recorded (snapshot_timed_out), and
     SnapshotTimeout (a TimeoutExpired) is raised: a child it started (a gh or git read) does not live on and hold its pipes. When this
     process ends first, GUARD ends the group."""
-    cmd = ['bash', SH, 'snapshot']
+    cmd = ['bash', SH, 'snapshot', '--live']
     before, began = kept_key(state), time.monotonic()
     # The build's stages so far: the shell's in stages (commands/snapshot.sh snaptime), the Python build's in
     # stages.py (procs.stage()), for the times line of a build killed here. Out.end removes the folder too: a stop of

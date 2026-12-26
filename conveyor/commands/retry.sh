@@ -40,15 +40,19 @@
 # named by its number of up to 9 digits (the keys ctlcheck(), lib/control.sh, reads: a longer one would make the control
 # record unreadable); USDRAISE holds it for retryagain(), FRESH the --fresh of the other form, and NODECISION its
 # --no-decision (ownerdecided(), below), each given once at most, in either order.
-USDRAISE='' FRESH='' NODECISION=''
-if [ "${3:-}" = --usd ]; then
+USDRAISE='' FRESH='' NODECISION='' OWNERLAND=''
+if [ "${3:-}" = --land ]; then
+  [ $# = 3 ] && [[ $2 =~ ^([1-9][0-9]{0,8}|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] \
+    || { echo "usage: conveyor.sh retry <issue | card id> --land" >&2; exit 2; }
+  OWNERLAND=1
+elif [ "${3:-}" = --usd ]; then
   [ $# = 4 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] && [[ $4 =~ ^[1-9][0-9]{0,5}$ ]] && [ "$4" -le 100000 ] \
     || { echo "usage: conveyor.sh retry <issue> --usd <dollars>; the issue is its number (up to 9 digits), and the dollars a whole number from 1 to 100000; nothing changed" >&2; exit 2; }
   USDRAISE=$4
 else
   argok=1; [[ ${2:-} =~ ^([0-9]+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || argok=''
   for o in "${@:3}"; do case $o in --fresh) [ -z "$FRESH" ] || argok=''; FRESH=fresh ;; --no-decision) [ -z "$NODECISION" ] || argok=''; NODECISION=1 ;; *) argok='' ;; esac; done
-  [ -n "$argok" ] || { echo "usage: conveyor.sh retry <issue | card id> [--fresh] [--no-decision] | retry <issue> --usd <dollars>; a card id is the one of a main-red fix card, a Tests page card, a land-branch card or another card with no GitHub issue (a Foreman order, a review follow-up, a release fix card, a split part)" >&2; exit 2; }
+  [ -n "$argok" ] || { echo "usage: conveyor.sh retry <issue | card id> [--fresh] [--no-decision] | retry <issue | card id> --land | retry <issue> --usd <dollars>; a card id is the one of a main-red fix card, a Tests page card, a land-branch card or another card with no GitHub issue (a Foreman order, a review follow-up, a release fix card, a split part)" >&2; exit 2; }
 fi
 # A card whose last blocked line's reason (after its "<step>: ") starts with ASKSOWNER or NEEDSOWNER (lib/records.sh):
 # its session changed nothing and asks the owner, or waits for the owner's decision. Given back with no decision kept
@@ -372,10 +376,11 @@ refrecs() { # <issue | card id>
     || { echo "conveyor: the card records of $1 could not be read; nothing changed" >&2; return 1; }
 }
 # The jq of refiling() and refileout() ($r: ASKEDUNREAD), of card lines: for each card that landed once and is blocked
-# last as its filed list could not be read, its card, issue, file when its landed line has filing or leftover (else
+# last on an unread filed list or a failed Land it filing, its card, issue, file when its landed line has filing or leftover (else
 # asked) and its kept folder under the state folder (kept/<card> when its blocked line names none), tab-separated.
 REFOUND='map(select(.step | IN("landed", "closed", "blocked"))) | group_by(.card)[]
-  | select((last | .step == "blocked" and .filing == true and (.reason | strings | startswith($r)))
+  | select((last | .step == "blocked" and .filing == true)
+    and ((last.reason | strings | startswith($r)) or any(.[]; .step == "landed" and .ownerLand == true))
     and (map(select(.step == "landed")) | length == 1))
   | [.[0].card, (last | .issue), (if any(.[]; .step == "landed" and (.filing == true or .leftover == true)) then "file" else "asked" end),
     (last | if (.kept | type) == "string" and .kept != "" then .kept else "kept/\(.card)" end)] | @tsv'
@@ -420,7 +425,8 @@ refileout() { # <issue | card id>
 # landfail()). Fails, the cause said, when the kept review or the issue cannot be read, or a step fails.
 # shellcheck disable=SC2034 # its locals are landfile()'s inputs and outputs (lib/cardland.sh), read there by bash's dynamic scope
 refileup() { # <card> <issue> <kept review, less .review> <the card's lines>
-  local c=$1 n=$2 wt=$3 issue fileup='' dec='' res='' earlyend='' ended ups='' fe d br tip='' ls base REFILE=1
+  local c=$1 n=$2 wt=$3 issue fileup='' dec='' res='' earlyend='' ended ups='' fe d br tip='' ls base REFILE=1 rland=''
+  rland=$(jq -rs --arg c "$c" 'if any(.[]; .card == $c and .step == "landed" and .ownerLand == true) then "owner-land" else "" end' <<<"$4") || return 1
   ! jq -se --arg c "$c" 'any(.[]; .card == $c and .step == "filed")' <<<"$4" > /dev/null 2>&1 || return 0
   [ -s "$wt.review" ] || { echo "conveyor: card $c landed, but its kept review $wt.review is not there, so its findings cannot be filed; nothing changed" >&2; return 1; }
   # The pack's labels (names(), lib/prompts.sh) that followups() and testcardissue() read.
@@ -442,7 +448,7 @@ refileup() { # <card> <issue> <kept review, less .review> <the card's lines>
   { unfile "$n" "$wt.review" && unfile "$n" "$CARDS/$c.review"; } \
     || { echo "conveyor: card $c landed, but a follow-up that an earlier retry filed could not be withdrawn; nothing changed: retry it again once GitHub answers" >&2; return 1; }
   ended=$(jq -cs --arg c "$c" '[.[] | select(.card == $c and .step == "review")] | last // {} | if (.stop | type) == "string" then {stop, pass, rounds} else {} end' <<<"$4" 2>/dev/null) || ended='{}'
-  if d=$(fudepth "$issue") && [ "$d" -lt "$MAX_DEPTH" ] 2>/dev/null; then fileup=1; else dec=$(tofile "$wt.review"); fi
+  if [ "$rland" = owner-land ] || { d=$(fudepth "$issue") && [ "$d" -lt "$MAX_DEPTH" ] 2>/dev/null; }; then fileup=1; else dec=$(tofile "$wt.review"); fi
   landfile || { echo "conveyor: card $c landed, and its filing step failed again: $REFILE; it stays blocked" >&2; return 1; }
   landgone "$n" "$c" || echo "conveyor: card $c: its attempts record could not be removed" >&2
 }
@@ -520,7 +526,7 @@ retryagain() { # <issue | card id> [fresh]
   # retry() refused for no card and said nothing changed.
   [ "$aw" != back ] || [ -z "${2:-}" ] || { echo "conveyor: card $ab of issue #$1 was given back already, so --fresh has no card to give back; nothing changed: retry it without --fresh, which releases its hold" >&2; return 1; }
   [ "$aw" != back ] || { issuesdrop "[$1]" retry && saidback "$1" "$ab"; } || return 1
-  u=1; [ -n "$USDRAISE" ] || [[ ! $1 =~ ^[0-9]+$ ]] || { umbrellaback "$@"; u=$?; }
+  u=1; [ -n "$USDRAISE$OWNERLAND" ] || [[ ! $1 =~ ^[0-9]+$ ]] || { umbrellaback "$@"; u=$?; }
   # A card given back already (aw back) has no line to move: its hold alone is released below. Bug: retry() refused it
   # as a held issue with no card, so the hold stayed for good.
   if [ "$aw" = back ]; then echo "conveyor: card $ab of issue #$1 was given back already; its old lines are in $RETRIED"
@@ -572,7 +578,7 @@ PICKGONE='pick: its process was gone after its pick, before its first step, and 
 # once the stuck cards' processes can write no more spend to <card>.spent, before it ends one. Bugs: a refused raise
 # blocked a stuck card, then said nothing changed; then so did one whose worker wrote its .spent after the first check.
 [ -z "$USDRAISE" ] || usdcheck "$2" "$USDRAISE" || exit 1
-if [[ $2 =~ ^[0-9]+$ ]]; then
+if [ -z "$OWNERLAND" ] && [[ $2 =~ ^[0-9]+$ ]]; then
   if [ -n "$USDRAISE" ]; then unstick "$2" usdcheck "$2" "$USDRAISE" || exit 1; else unstick "$2"; fi
   for pc in $(stdb ask issue cards "$2" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u); do
     ! pickgone "$pc" || ! endcard "$pc" "$2" "" pick "$PICKGONE" || echo "conveyor: card $pc ended at its pick: no line came after its picked line, and no process of it runs; it is blocked"
@@ -622,6 +628,10 @@ if [ -n "${CONVEYOR_REVIEWRETRY:-}" ]; then RETRYBY=review-retry; elif [ -n "${C
 # Bug: it was kept as owner, and review-retry gave the issue back a second time.
 # shellcheck disable=SC2034 # read by retry() in lib/issues.sh
 if [ -n "${CONVEYOR_RETRYYES:-}" ] && [ "$RETRYBY" = owner ]; then RETRYREC=yes; else RETRYREC=$RETRYBY; fi
+if [ -n "$OWNERLAND" ]; then
+  [ "$RETRYREC" = owner ] || { echo "conveyor: only the owner can retry with --land" >&2; exit 1; }
+  RETRYREC=owner-land
+fi
 # A retry by review-land reads its issue's follow-up depth from GitHub here, before the lock: every card's record
 # writes wait on that lock, and a GitHub call can take as long as the network does. Bug: it ran under the lock.
 RLDEPTH='' RLLED=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
@@ -652,7 +662,8 @@ DEPSHOLD=$(jq -r "$DEPS"'cardbaddeps | badrule // empty' <<<"$GHISSUE" 2>/dev/nu
 PARTLABELS=$(partlabels "$2" "$GHISSUE")
 # A landed card blocked only by the filed list's read runs that step again, and is not given back (refiling()); one
 # whose landing left follow-ups to file runs its whole filing step again outside the lock (4: refileout()).
-locked refiling "$2"; rc=$?
+rc=2
+[ -n "$OWNERLAND" ] || { locked refiling "$2"; rc=$?; }
 [ "$rc" != 4 ] || { refileout "$2"; rc=$?; }
 [ "$rc" != 2 ] || { locked retryagain "$2" ${FRESH:+fresh}; rc=$?; }
 rm -f "$SAIDFILE"

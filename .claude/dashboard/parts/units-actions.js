@@ -80,13 +80,15 @@
       if (def.presses === 2 && (armed?.token !== token || Date.now() >= armed.until)) {
         disarm();
         armed = { token, until: Date.now() + 5000 };
-        show('Press again within 5 seconds · ' + repo + ' · ' + caption + ' ' + args.join(' '));
+        const effect = id === 'retry-land' ? ' · Open findings become released follow-ups' : '';
+        show('Press again within 5 seconds · ' + repo + ' · ' + caption + ' ' + args.join(' ') + effect);
         timer = window.setTimeout(() => { notice.hidden = true; disarm(); }, 5000);
         refresh();
         return;
       }
       const posts = {
         'full-test-push': ['full-test', ['push']], 'retry-fresh': ['retry', [...args, '--fresh']],
+        'retry-land': ['retry', [...args, '--land']],
         fix: ['retry', args], 'release-skip': ['release-run', ['skip', ...args]],
       };
       const [action, values] = posts[id] || [id, args];
@@ -162,6 +164,7 @@
       add('decline', 'Decline', 'd');
     } else {
       add('retry', 'Retry', 'r');
+      if (c.canLand === true) add('retry-land', 'Land it', 'l');
       if (needActions.hasFresh(c)) add('retry-fresh', 'Retry fresh');
       const fix = needActions.fixOf(c);
       if (fix) add('fix', 'Fix', 'f', fix[1]);

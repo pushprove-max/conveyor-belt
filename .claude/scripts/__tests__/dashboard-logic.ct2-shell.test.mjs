@@ -259,6 +259,11 @@ test('addressOf: another tab drops Rules\' ?rule= and ?group=; Rules keeps them'
   assert.equal(CT.addressOf(at, 'rules', 'settings'), at, 'Rules keeps its own asks');
 });
 
+test('Tests warnings and Explorer count survive a live summary without file rows', () => {
+  assert.deepEqual(plain(CT.badges({ warnings: 2 }).tests), [2, 'warn']);
+  assert.equal(CT.subFigures('tests', { read: () => ({ testSummary: { active: 7 } }) }).explorer, '7');
+});
+
 // Bug it catches: badges() and subFigures() counted deleted historical files (tracked false) and Optimize-removed files
 // (removed true) toward the Tests flaky/slower badge and the File Explorer tab count.
 test('badges and subFigures: Tests badge and Explorer count include only active tracked test files', () => {

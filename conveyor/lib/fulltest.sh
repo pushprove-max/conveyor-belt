@@ -57,7 +57,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # suiteStarted, mode and atOnce (its line of $WHOLERUNS: wholerun(), fullstop()), and, once a red
 # run's failed cases are run alone, counts: the whole run's suiteprog(). Each run's files, with their results and
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
-# A run whose process was killed leaves $FULLTEST.running with the lock free (fulldead()): the loop's next turn (fullreap()) removes
+# A run whose process was killed leaves $FULLTEST.running with the lock free (fulldead()): the loop's next check (fullreap()) removes
 # the marker and records it as an error line with the reason (as the next ask does), so the end is still on record.
 . "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" && . "${BASH_SOURCE[0]%/*}/fullside.sh" && . "${BASH_SOURCE[0]%/*}/fulllimit.sh" && . "${BASH_SOURCE[0]%/*}/areabatch.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop(); fulllimit(); fullonce() and fullside(), which fulljudge() calls; fullarea() and areabatch(), which fullfix() calls
 FULLTEST=${STATE%/*}/fulltest.jsonl
@@ -84,15 +84,15 @@ fullgone() { # <line> [end]
   wholegone "full test" "$(cat "$FULLTEST.running" 2>/dev/null)" "${2:-}" || echo "conveyor: the full test run's line of $WHOLERUNS could not be written" >&2
   fullline "$1" && rm -f "$FULLTEST.running"
 }
-# A marker whose run's process is gone, recorded as an error line (as the next ask does, below) and removed, at each turn
+# A marker whose run's process is gone, recorded as an error line (as the next ask does, below) and removed, on each maintenance check
 # of the loop: with no ask, a marker left by a killed run, or by an engine older than this one, stayed for days and the
 # status named that run as the one under way. The line keeps the marker's own time (fulldead()), so the Foreman's wake
-# for that end (the snapshot's suites, which keys it by that time) is the same one a poll before the turn saw, and a run
+# for that end (the snapshot's suites, which keys it by that time) is the same one a poll before the check saw, and a run
 # that ended between two polls still wakes it, however old the marker is: a run killed by an outage of days has its end
 # seen once, not dropped. A free lock is the proof that no run holds it; the lock is held here, so no run starts
 # meanwhile. It is held shared, as the snapshot tries it: a snapshot taken meanwhile finds it free and never shows the
 # run as one under way, but as ended (fulldead()) while the marker is there. The line is written before the marker is
-# removed: a machine that stops in between leaves the marker, which the next turn records again, never a run that is
+# removed: a machine that stops in between leaves the marker, which the loop records again, never a run that is
 # recorded nowhere. A line that could not be written leaves the marker.
 fullreap() {
   local lk dead

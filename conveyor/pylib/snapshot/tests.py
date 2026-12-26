@@ -50,7 +50,7 @@ from .testhist import (
     suitetimed,
     testruns,
 )
-from .testmap import mapboard, testacts
+from .testmap import exportactions, mapboard, testacts
 from .testscan import cases, hollow, neverwhy, proxy
 from .timesplan import cpuplan
 
@@ -178,6 +178,11 @@ def nums(xs):
     return [x for x in xs if isnum(x)]
 
 
+def slowdown(c, rn, mn, sh, whole):
+    usual = median(c[:-rn]) if len(c) >= mn and len(c) > rn else None
+    return usual, not whole and usual is not None and all(x > usual * (1 + sh) for x in c[-rn:])
+
+
 class Part:
     """testspart()'s program: its inputs read once, then each file's row (row()) and the part (make()). lines: the
     record lines it reads (testlines(), read once by keys(); the part sorts them by time)."""
@@ -272,7 +277,7 @@ class Part:
         m, now, rn = median(c), c[-1] if c else None, int(self.rn)
         own = alt(ix(self.fs, fl), {})
         wo = g(own, "wholeOnly") is True
-        usual = median(c[:-rn]) if jcmp(len(c), self.mn) >= 0 and jcmp(len(c), self.rn) > 0 else None
+        usual, slower = slowdown(c, rn, self.mn, self.sh, wo)
         last = None
         if r:
             x = r[-1]
@@ -292,7 +297,7 @@ class Part:
                "flakyAgain": self.o.again(fl, self.fl, self.f.clock(), self.f.flakydays),
                "issue": jmax([x["issue"] for x in [*objs(arr(g(self.sf, "filed"))), *self.fd] if jcmp(x.get("file"), fl) == 0 and isnum(x.get("issue"))]),
                "slowOnPurpose": alt(g(own, "slowOnPurpose"), None), "usual": r3(usual),
-               "slower": not wo and usual is not None and all(x > usual * (1 + self.sh) for x in c[-rn:]),
+               "slower": slower,
                "hollow": alt(self.hv.get(fl), None), "proxy": alt(self.px.get(fl), None),
                "mutation": None if mut is None else {**{k: mut.get(k) for k in ("file", "at", "sha", "seed", "state", "reason")},
                                                      "of": jlen(mut.get("mutants")),
@@ -416,7 +421,10 @@ def parts(f, ks, ctl, since, defs, refs):
     r = None if t is None else testsreset.reset(f)
     if r is not None:
         t["reset"] = r
-    return t, keyed(f, "testMap", ks.map, lambda: mapboard(f, ks.tool)), testacts(f.st)
+    actions = testacts(f.st)
+    if f.o.get("panel") != "tests":
+        exportactions(f.st, actions)
+    return t, keyed(f, "testMap", ks.map, lambda: mapboard(f, ks.tool)), actions
 
 
 def testactions(f, r, acts):

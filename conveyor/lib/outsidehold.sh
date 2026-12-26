@@ -25,15 +25,15 @@ outsidecomments() { # <DONE-OUTSIDE line>
     | awk -F'\t' '!s[$2]++'
 }
 
-# The snapshot the Board reads (`conveyor.sh snapshot`, commands/snapshot.sh, the reader `foreman status` asks), at most
-# OUTSIDEAGE seconds old: the kept one, else one built fresh (`snapshot --fresh`); both within OUTSIDEWAIT seconds in
+# The snapshot the Board reads (`conveyor.sh snapshot --live`, commands/snapshot.sh, the reader `foreman status` asks), at most
+# OUTSIDEAGE seconds old: the kept one, else one built fresh (`snapshot --live --fresh`); both within OUTSIDEWAIT seconds in
 # all. Fails when none could be read in that time (#3049).
 OUTSIDEAGE=60 OUTSIDEWAIT=90
 outsidesnap() {
   local s t=$SECONDS
-  s=$(timeout "$OUTSIDEWAIT" bash "$HERE/conveyor.sh" snapshot 2>/dev/null </dev/null) \
+  s=$(timeout "$OUTSIDEWAIT" bash "$HERE/conveyor.sh" snapshot --live 2>/dev/null </dev/null) \
     && jq -e --argjson a "$OUTSIDEAGE" '.snapshotAge | numbers | . <= $a' <<<"$s" >/dev/null 2>&1 \
-    || { t=$((OUTSIDEWAIT - (SECONDS - t))); [ "$t" -gt 0 ] && s=$(timeout "$t" bash "$HERE/conveyor.sh" snapshot --fresh 2>/dev/null </dev/null); } \
+    || { t=$((OUTSIDEWAIT - (SECONDS - t))); [ "$t" -gt 0 ] && s=$(timeout "$t" bash "$HERE/conveyor.sh" snapshot --live --fresh 2>/dev/null </dev/null); } \
     || return 1
   printf '%s\n' "$s"
 }

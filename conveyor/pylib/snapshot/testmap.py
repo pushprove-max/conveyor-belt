@@ -184,7 +184,7 @@ def mapboard(f, tool=None):
 
 
 def testacts(st):
-    """testacts(): the test actions' records, newest first, each with the end of its text."""
+    """Test actions, newest first. Read the log only on a detail or full export request."""
     d = os.path.join(st, "testactions")
     a = markdead(sort_by(actrecords(d), lambda x: x.get("start"))[::-1])
     top, old = a[:SHOWN], a[SHOWN:]
@@ -203,12 +203,17 @@ def testacts(st):
     out = sort_by(top + judged + debug + live, lambda x: x.get("start"))[::-1]
     for x in out:
         i = x.get("id")
-        t = None
-        if isinstance(i, str) and len(i) == 12 and all(c in "0123456789abcdef" for c in i):
-            try:
-                with open(os.path.join(d, i + ".txt"), encoding="utf-8", errors="replace") as fh:
-                    t = fh.read()
-            except OSError:
-                t = None
-        x.update({"text": t[-TEXTMAX:], "textCut": len(t) > TEXTMAX} if t is not None else {"text": None, "textCut": False})
+        x["hasText"] = isinstance(i, str) and len(i) == 12 and all(c in "0123456789abcdef" for c in i) and os.path.isfile(os.path.join(d, i + ".txt"))
     return out
+
+
+def actiontext(st, ident):
+    with open(os.path.join(st, "testactions", ident + ".txt"), encoding="utf-8", errors="replace") as fh:
+        t = fh.read()
+    return {"text": t[-TEXTMAX:], "textCut": len(t) > TEXTMAX}
+
+
+def exportactions(st, actions):
+    for x in actions:
+        x.update(actiontext(st, x["id"]) if x.pop("hasText") else {"text": None, "textCut": False})
+    return actions

@@ -98,6 +98,14 @@ t_doneoutsidename() {
     || fail "a state file name with carriage returns went into the evidence unchanged: $(cat -A "$T/$CASE/run.out")"
 }
 
+# The review used to build the full Tests and Self-heals panels just to read the held list.
+t_doneoutsidelive() {
+  setup '[]'
+  fx_in 'outsidesnap'
+  jq -e '.open.held and .partRevs.tests and (has("tests") | not) and (.selfheals | has("entries") | not)' "$T/$CASE/run.out" >/dev/null \
+    || fail "the hold read did not return a compact live snapshot"
+}
+
 # D1, D2 and D3 of #3049. Bug it catches: the review worked each hold out by rules of its own (the control record's held
 # and DEPS' waits), not from the snapshot's held list the Board shows: #8, held by the built label alone, read "not in
 # the control record"; #9, which waits on a card ID, read no wait; #10, which `control force` put in the queue past its

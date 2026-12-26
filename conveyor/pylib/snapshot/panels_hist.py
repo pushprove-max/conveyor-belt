@@ -358,10 +358,14 @@ def _dropped_total(v):
 def _panel_declined(records, cerr):
     if records is None:
         return {"error": cerr, "data": None}
-    heals = []
+    heals, sources = [], []
     for r in records:
         sh = g(r, "snap", "selfheals")
         if not isinstance(sh, dict):
+            continue
+        if "entries" not in sh and g(r, "snap", "partRevs", "heals"):
+            sources.append({"repo": r["repo"], "repoUrl": r.get("repoUrl"), "readAt": r.get("readAt"),
+                            "rev": r["snap"]["partRevs"]["heals"], "active": sum(x["count"] for x in sh["areas"])})
             continue
         ms = g(r, "snap", "modelSettings")
         seats = {"reviewer": ms.get("reviewer"), "builder": ms.get("builder")} if isinstance(ms, dict) else None
@@ -405,7 +409,8 @@ def _panel_declined(records, cerr):
         "data": {
             "lines": _declined_rows(records, "declined"),
             "rest": _declined_rows(records, "declinedRest"),
-            "heals": heals,
+            **({"healParts": sources, "healsSummary": {"active": sum(x["active"] for x in sources),
+                "byRepo": {x["repo"]: x["active"] for x in sources}}} if sources else {"heals": heals}),
         },
     }
 

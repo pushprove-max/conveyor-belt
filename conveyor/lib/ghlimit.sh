@@ -109,7 +109,7 @@ ghpicked() { # <issue> from the picked queue, including who opened it
 # optional key (when non-empty): from the open issues the pick read (ISSUES, asked() in lib/issues.sh) when that list
 # holds its body, else from tracker_call get_issue for a non-GitHub tracker or from GitHub (gh issue view), error on
 # stderr. Fails with 3 when a rate limit refused that read. Bug: each card asked GitHub again for the issue it was picked from.
-# A queued start reads the issue and its parents from the same turn, including authors and verified approvals.
+# A queued start reads the issue and its parents from the same issue list, including authors and verified approvals.
 # With fresh, always ask the active tracker (land-branch reads no list).
 # With queue, the pre-build check uses only the latest saved copy.
 # With parent (an issue a review follow-up names), one the picked queue does not hold is asked of GitHub: the queue holds

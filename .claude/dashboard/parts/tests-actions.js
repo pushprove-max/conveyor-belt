@@ -146,6 +146,7 @@
     if (x) {
       li.append(`${l.file}: ${a.what}: `, ...actNow(x));
       const text = S.texts.get(x.id) || '';
+      if (!live(x) && x.hasText && !text) li.append(S.showOutput(x));
       if (!live(x) && text) {
         const d = h('details', 'tests-bar-text');
         d.open = S.barText.has(x.id);
@@ -181,10 +182,12 @@
       S.answers = null;  // the preview names the files left out
       if (!fs.length) { S.answers = { what: 'Optimize', lines: [], left, note: 'No file to act on.' }; draw(); return; }
       if (fs.length > FILES_MAX) { S.answers = { what: 'Optimize', lines: [], left, note: `At most ${FILES_MAX} files at a time: ${fs.length} are selected. Select fewer.` }; draw(); return; }
-      const items = fs.map((f) => { const d = draftIssue(f); return { file: f.file, title: d.title, body: d.body }; });
-      if (noIssue()) { bulk('Optimize', 'test-issue', items.flatMap((it) => [it.file, it.title, it.body]), items.map((it) => it.file), left); return; }
-      S.ask = { kind: 'many', repo: S.d.repo, items, left };
-      S.keep = { act: 'many-title', file: fs[0].file }; draw();
+      S.withEvidence(fs.map((f) => S.judgeId(f.file)), () => {
+        const items = fs.map((f) => { const d = draftIssue(f); return { file: f.file, title: d.title, body: d.body }; });
+        if (noIssue()) { bulk('Optimize', 'test-issue', items.flatMap((it) => [it.file, it.title, it.body]), items.map((it) => it.file), left); return; }
+        S.ask = { kind: 'many', repo: S.d.repo, items, left };
+        S.keep = { act: 'many-title', file: fs[0].file }; draw();
+      });
     });
     if (!chosen(picked, 'optimize').files.length) opt.title = RUNNER_WHY;
     const mut = actBtn('Mutation check', 'bulk-mutate', `Mutation check of the ${n} selected files: at the front of the idle queue. ${MUT_WHY}`,
@@ -433,7 +436,9 @@
         } else if (queued(a)) line.append(h('span', 'board-from', queuedSaid(a)));
         else line.append(...result(a));
         if (live(a) && ID.test(a.id)) line.append(stopButton(a, `Stop: ${actSaid(a)}`));
+        else if (a.hasText && !S.texts.has(a.id)) line.append(S.showOutput(a));
         else line.append(button('Copy', 'btn-quiet', 'copy', `Copy the text: ${actSaid(a)}`, () => copy(S.texts.get(a.id) || '')));
+        if (a.hasText && S.texts.has(a.id)) line.append(h('pre', 'tests-out', S.texts.get(a.id)));
       }
       li.append(line);
       ul.append(li);

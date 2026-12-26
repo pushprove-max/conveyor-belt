@@ -16,6 +16,7 @@ import time
 
 from ..control import presets as presetmod
 from ..foreman.context import filed_note
+from ..rowsview import filingfail
 from ..views import Num, enc
 from . import healthin, testfiles
 from .cards import followup as isfollowup
@@ -141,6 +142,32 @@ def _unpriced(r):
     if r.get("live"):
         r["live"] = {**r["live"], "usd": None}
     return r
+
+
+def landable(f, rows):
+    """Only the blocked card's own patch and review can authorize a landing retry."""
+    out = []
+    for r in rows:
+        c, k = r.get("card"), r.get("kept")
+        if r.get("step") != "blocked" or filingfail(r) or not isinstance(c, str) or not isinstance(k, str):
+            continue
+        if not c or "/" in c or not k.startswith("kept/") or ".." in k.split("/"):
+            continue
+        folder = os.path.join(f.st, k)
+        patch = os.path.join(folder, c + ".patch")
+        try:
+            size = os.path.getsize(patch)
+        except FileNotFoundError:
+            continue
+        if not size or not os.path.isfile(patch):
+            continue
+        for root in (f.cards, folder):
+            review = readtext(os.path.join(root, c + ".review"))
+            if review:
+                if review.rstrip(" \t\n").split("\n")[-1] in ("VERDICT: GO", "VERDICT: NO-GO"):
+                    out.append(c)
+                break
+    return out
 
 
 def yespaths(f, yes):

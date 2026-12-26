@@ -50,7 +50,7 @@ partfreed() { # <card>
 }
 # Under the record's lock (testpick()), before partshut(), with the card records read: each part blocked waiting on a
 # sibling (partshut()) now done (TADONE), by its own card or by one its entry took after it (a branch
-# landed by hand as the sibling: `land-branch`, slicetake(), lib/lane.sh), is given back (retry()), so this turn's pick
+# landed by hand as the sibling: `land-branch`, slicetake(), lib/lane.sh), is given back (retry()), so this pick
 # can take it: no retry of the sibling comes to give it back. With [look] (testpick() asked to look only, outside the
 # lock), none is given back, but each is read as given back, as the pick under the lock would read it. Prints the card
 # lines read without the lines of the parts given back; when the records cannot be read, the lines as they are given.
@@ -210,10 +210,10 @@ issuesread() { # <the fields, as `state closedAt`> <seconds> <the issue numbers,
   printf '%s\n' "$out"
 }
 # The issues of the blocked cards that GitHub says are closed (turnask(), lib/run.sh), one a line. An issue in the open
-# list read this turn is open and is not asked again; the others are asked in one GraphQL question for each 100 of
+# list is open and is not asked again; the others are asked in one GraphQL question for each 100 of
 # them, not one `gh issue view` each, as parentbodies() below. Only an answer of closed: true counts: an issue the
 # answer lacks (deleted, a pull request) or a question that failed is no answer, so it is not printed.
-closedissues() { # <the issue numbers, one a line> <the open issues read this turn, a json list, or '' when none was read>
+closedissues() { # <the issue numbers, one a line> <the open issues read for this check, a json list, or '' when none was read>
   local n i=0 q; local -a asks=()
   for n in $(jq -Rrn --slurpfile o <(printf '%s' "${2:-[]}") '($o[0] // [] | map(.number)) as $o | inputs | tonumber? | select(. >= 1 and (IN($o[]) | not))' <<<"$1"); do
     asks[i / 100]+=" i$n: issue(number: $n) { closed }"; i=$((i + 1))
@@ -412,7 +412,7 @@ partrestore() { # <card>
 # `conveyor.sh shut <card id> --done` (#1909), under the lock: split part <card>, ended blocked or shut with no landed
 # line, whose work main already has (its session made no change and said so, say). It ends with a landed line that
 # holds done "main" and no commit (sha ""), so TADONE reads it as landed: each part whose `Depends on:` names it is
-# picked, and one blocked on it (partshut()) is given back at the next turn (partfree()). A plain `shut` writes no
+# picked, and one blocked on it (partshut()) is given back at the next check (partfree()). A plain `shut` writes no
 # landed line, so those parts stay blocked. The part is its entry in the record of the cards with no GitHub issue
 # (TACARDS), the one whose id, card or one of whose was is <card>, labelled "Split part of #<n>": the pick reads a part
 # done by the entry's card alone (partshut(), partfree()), so <card> must be that card. A card that land-branch made
@@ -655,5 +655,5 @@ umbrellagate() {
     | $c != [] and all($c[]; . as $d | $end[$d] as $e
       | $e != null and ($e | plainshut($shut; $own)) and (any($tc[] | .was // [] | .[]; . == $d) | not))' <<<"$ok" 2>/dev/null) || { echo "conveyor: the card records could not be read again before the close" >&2; return 1; }
   [ "$ok" = true ] && return 0
-  echo "conveyor: a slice card it names as shut (${CUT:-none named}) was given back, taken over by another card or ended otherwise since this turn read the records, so it waits for that slice again" >&2; return 1
+  echo "conveyor: a slice card it names as shut (${CUT:-none named}) was given back, taken over by another card or ended otherwise since the loop read the records, so it waits for that slice again" >&2; return 1
 }

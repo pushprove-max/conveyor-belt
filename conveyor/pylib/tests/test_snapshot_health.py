@@ -102,6 +102,12 @@ EXPECT = {
 
 
 class Health(unittest.TestCase):
+    def test_stale_push_check_does_not_claim_a_loop_step_is_stuck(self):
+        at = DAY0 + "11:55:00Z"
+        landing = {"card": "ca", "issue": 7, "sha": "abc", "since": at}
+        wait = stuck.pushwaits({"at": at}, [landing], [], True, CTL, None, 60, NOW)
+        self.assertEqual(wait["held"], f"the last recorded push check was at {at}")
+
     def test_stale_queue_fault_reaches_board(self):
         """A running loop hid ten minutes of failed reads from the Board."""
         asmfix = importlib.import_module("pylib.tests.asmfix")

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The list ONLY is at a turn of a run limited by --only that asks for the open issues (turnask(), lib/run.sh): the
+# The list ONLY is for a run limited by --only that asks for the open issues (turnask(), lib/run.sh): the
 # issues the run names (ONLYNAMED, given) and the closed GitHub sub-issues of this repository under them now, at any
 # depth, printed. The pick grows ONLY from the open issues alone (upnext.py, testpick(): the parts of an open one,
 # and each whose parent, its umbrella, is in ONLY), so a closed part gave no follow-up and no part of its own. Read
@@ -72,7 +72,7 @@ issuesend() {
 }
 
 issuesstart() { # <loop pid> <running cards>
-  # The first turn without cards needs a read that can see their follow-ups.
+  # The first check without cards needs a read that can see their follow-ups.
   if [ -z "$serve$nopack" ] && [ "$2" = 0 ] && [ -z "${!mine[*]}" ] && [ -z "$issueafter" ]; then
     issueafter=${EPOCHREALTIME//[!0-9]/}
     [ -z "$reader" ] || kill -URG "$reader"
@@ -102,7 +102,7 @@ onlyreport() { # <issues> what a run limited by --only will not build by itself,
         | (select($out != []) | "conveyor: #\($n) depends on \($out | join(", ")), outside this run: it waits until \(if ($out | length) == 1 then "that issue closes" else "those close" end)"),
           (select($n | IN($cyc[])) | "conveyor: #\($n) is in a dependency cycle: it will not be picked"),
           (select($n | IN($taken[]) | not) | if (.parts // []) != [] then "conveyor: #\($n) is a parent: it is not built, " + ([.parts[] | select(.open) | .ref]
-              | if . == [] then "and its parts are all closed: the loop closes it at its next turn" else "its open parts \(join(", ")) are built in its place, and it closes when each is closed or landed" end)
+              | if . == [] then "and its parts are all closed: the loop closes it when it checks the parts" else "its open parts \(join(", ")) are built in its place, and it closes when each is closed or landed" end)
             elif $e == null then "conveyor: #\($n) is kept off the belt by a label: it will not be picked"
             elif $e.hold then "conveyor: #\($n) is held: the run waits until it is released"
             elif $e.rule != null then "conveyor: #\($n) is excluded by the rule \($e.rule): it will not be picked" else empty end))' <<<"$issues"

@@ -210,6 +210,55 @@
   // A setting's key: historyStart, mark:<file> (the project's); dk is the key with the project, so a value typed for
   // one project is never sent for another.
   const dk = (key) => `${S.d.repo}|${key}`;
+  const reading = new Map(), following = new Map();
+  function readOutput(id) {
+    if (reading.has(id)) return reading.get(id);
+    const repo = S.d.repo;
+    const request = (async () => {
+      const r = await window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=tests&output=${encodeURIComponent(id)}`);
+      if (!r.ok) throw new Error(await r.text() || `the Board answered ${r.status}`);
+      const data = await r.json();
+      if (typeof data.text !== 'string') throw new Error('the Board sent no output');
+      if (reading.get(id) === request) S.texts.set(id, data.text);
+    })().finally(() => { if (reading.get(id) === request) reading.delete(id); });
+    reading.set(id, request);
+    return request;
+  }
+  S.output = async (id, el, format = (text) => text) => {
+    const repo = S.d.repo;
+    if (el) el.textContent = 'Loading output…';
+    try {
+      if (!el || !S.texts.has(id)) await readOutput(id);
+      if (repo !== S.d.repo || !S.texts.has(id)) return;
+      if (el && el.tagName !== 'BUTTON') el.textContent = format(S.texts.get(id));
+      else draw();
+    } catch (e) {
+      const why = `Could not read output. ${e.message}`;
+      if (el) el.textContent = why;
+      else if (repo === S.d.repo) say(why);
+    }
+  };
+  S.withEvidence = async (ids, ready) => {
+    const repo = S.d.repo;
+    const missing = ids.filter((id) => id && !S.texts.has(id));
+    if (missing.length) {
+      try { await Promise.all(missing.map(readOutput)); }
+      catch (e) { if (repo === S.d.repo) say(`Could not read output. ${e.message}`); return; }
+      if (repo !== S.d.repo || !missing.every((id) => S.texts.has(id))) return;
+    }
+    ready();
+  };
+  S.judgeId = (file) => {
+    const v = verdictOf(file);
+    return v?.hasText && v.id;
+  };
+  S.showOutput = (a) => {
+    const b = button('Show output', 'btn-quiet', 'show-output', 'Show action output', () => {
+      if (live(a)) following.set(a.id, a);
+      S.output(a.id, b);
+    });
+    return b;
+  };
   function inForce(key) {
     const s = settings();
     if (key === 'historyStart') return typeof s.historyStart === 'string' ? s.historyStart : '';
@@ -773,6 +822,9 @@
   function take(d, view, read, ctx) {
     if (S.repo !== undefined && view.repo !== S.repo) {
       cancelSearch();
+      S.texts.clear();
+      reading.clear();
+      following.clear();
       S.open.clear(); S.filter = 'all'; S.query = ''; S.refused = null; S.ask = null;
       S.sel.clear(); S.answers = null; S.menu = null; S.edit.clear(); S.mapSent = null; S.mapRefused = null;
       // Run scan's state (S.psSent, parts/tests-patterns.js) is kept: each project's shows on that one alone.
@@ -789,7 +841,17 @@
       const ss = S.seatSaved;
       if (ss && ss.repo === view.repo && (sameSeat(ctlTests(), ss.value) || (after(ss) && !sameSeat(ctlTests(), ss.was)))) S.seatSaved = null;
       // Each action's text joined to what was seen of it; an action asked for here leaves its place once listed.
-      actions().forEach((a) => { if (typeof a.text === 'string') S.texts.set(a.id, a.textCut === true ? merge(S.texts.get(a.id) || '', a.text) : a.text); });
+      actions().forEach((a) => {
+        if (typeof a.text === 'string') S.texts.set(a.id, a.textCut === true ? merge(S.texts.get(a.id) || '', a.text) : a.text);
+        else if (following.has(a.id) && following.get(a.id) !== a) {
+          // A late running read must never overwrite the final log.
+          reading.delete(a.id);
+          if (!live(a) || !a.hasText) S.texts.delete(a.id);
+          if (live(a)) following.set(a.id, a);
+          else following.delete(a.id);
+          if (a.hasText) S.output(a.id);
+        }
+      });
       // One refused stays until the next action asked of its file; one sending with no POST in flight lost its answer
       // (another project was shown when it came).
       S.started.forEach((s, k) => {

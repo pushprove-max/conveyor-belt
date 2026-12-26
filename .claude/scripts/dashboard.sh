@@ -263,7 +263,7 @@ conveyor() {
   [ -n "$remote" ] || one=true
   fail() { jq -cn --arg h "${host:-}" --argjson r "$1" --arg e "$2" --argjson l "$one" '{host: (if $h == "" then null else $h end), local: $l, reachable: $r, error: $e, records: null}'; }
   [ "$read" = 0 ] || { fail null "$why"; return 0; }
-  cmd=$(jq -r --arg e "$engine/conveyor/conveyor.sh" 'map((.main | @sh) as $m | "CONVEYOR_MAIN=\($m) bash \($e | @sh) snapshot && { git -C \($m) remote get-url origin 2>/dev/null || echo; } && { stat -c %Y \"$(CONVEYOR_MAIN=\($m) bash \($e | @sh) state-dir)\"/pushed 2>/dev/null || echo 0; }") | join(" && ")
+  cmd=$(jq -r --arg e "$engine/conveyor/conveyor.sh" 'map((.main | @sh) as $m | "CONVEYOR_MAIN=\($m) bash \($e | @sh) snapshot --live && { git -C \($m) remote get-url origin 2>/dev/null || echo; } && { stat -c %Y \"$(CONVEYOR_MAIN=\($m) bash \($e | @sh) state-dir)\"/pushed 2>/dev/null || echo 0; }") | join(" && ")
     + " && echo @@end"' <<<"$recs")
   [ -z "$target" ] || cmd="date +%s && $cmd && $(jq -r --arg c "$engine/conveyor" --arg s "$_REMOTE_GHHOST_SNIP" 'map("{ bash -c \($s | @sh) _ \($c | @sh) \(.main | @sh) 2>/dev/null || echo; }") | join(" && ")' <<<"$recs")"
   t0=$EPOCHSECONDS; out=$(onhost "$cmd" 2>"$RUN/err-conveyor") || rc=$?; t1=$EPOCHSECONDS
@@ -969,6 +969,9 @@ case "${1:-}" in
            ensure_main; ensure_out
            mkdir -p "$OUT" || exit 1
            bench "$2" "${3:-}" || exit 1 ;;
+  --part) [ $# = 4 ] || exit 2
+          ensure_main; ensure_out
+          dashboard_part "$2" "$3" "$4" || exit 1 ;;
   --older) [ $# = 3 ] || { echo "usage: dashboard.sh --older <repo> <test file>" >&2; exit 2; }
            ensure_main; ensure_out
            mkdir -p "$OUT" || exit 1

@@ -12,7 +12,7 @@ on the values in `conveyor/lib/control-defaults.json`; a record keeps each value
 cards while cards in progress finish. `--for` accepts `<N>m` (1 to 1440) or `<N>h` (1 to 168). `--until` accepts a UTC
 time `YYYY-MM-DDTHH:MM:SSZ` within 7 days, or `HH:MM` for the next UTC time of that clock hour. A timed pause saves
 that UTC ISO-8601 time in `pauseUntil`. Plain `control pause`, `control resume` and `control stop` clear `pauseUntil`
-to `null`. At the start of a turn, when `pauseUntil` has passed and no sign-in pause is active (`signin` is `null`),
+to `null`. At the start of a pick, when `pauseUntil` has passed and no sign-in pause is active (`signin` is `null`),
 the loop sets `mode` back to `"run"`, clears `pauseUntil`, and logs `conveyor: timed pause ended at <time>; resuming`.
 A timed pause never clears a sign-in pause.
 
@@ -305,7 +305,7 @@ follow-up of an issue with no split part is picked as before. The Board's queue 
 `Depends on: <card id>` line: the follow-up waits for the card ids of those parts.
 
 `conveyor.sh control now <issue>` adds the issue to `now` in the record (an empty list in a new record, 3 issues at
-most). It releases the issue as `control release` does and wakes the loop. At the loop's next turn, after a card that
+most). It releases the issue as `control release` does and wakes the loop. At the loop's next check, after a card that
 a card on the belt waits on and a main-red fix card that a free lane starts, the pick takes a ready issue of `now`. It goes ahead of the order
 list and the queue, with no lane and no same-file check. When no slot under the cap is free, the card takes a slot
 beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 3 cards
@@ -314,7 +314,7 @@ The loop also removes it if a list of open issues read after the latest `control
 omits it but includes a higher issue number.
 The loop checks this even when all three extra slots are full. If you run `control now` for the issue while the
 loop reads the list, the issue stays in `now` until the next check or pick.
-When `control now` adds an issue during a pick, the loop checks the list again in the same turn.
+When `control now` adds an issue during a pick, the loop checks the list again before it waits.
 If the issue list lacks that issue, the loop can still start another ready card.
 A paused loop, a paused project and the daily dollar limit still stop the pick. `control now` refuses (exit 2), and
 changes nothing, when the issue is the umbrella of a split or when the queue would not pick it once released. The
@@ -355,18 +355,18 @@ and drops a line left with none; the rest of the body is kept byte for byte. It 
 written, for an issue depending on itself, an issue that is not open in the project, a dependency that would make a
 cycle, an add to an issue whose card is already running, and a remove of a number no `Depends on:` line names.
 
-## The loop's turn
+## Loop events and clocks
 
 `run()` in `lib/run.sh` is the loop of `conveyor.sh run` and `conveyor.sh serve`. It takes the run lock and then
-goes turn after turn. A loop that was stopped alone, for example after an update, can leave the processes of its cards
+waits for events and clocks. A loop that was stopped alone, for example after an update, can leave the processes of its cards
 behind. They hold its run lock, and no loop is over them. When `loop.json` names a loop whose process is gone, the
 next `run` or `serve` stops those processes, says so on one line and takes the lock. `conveyor.sh health` then says
 `"loop": false` until that start, as the snapshot does.
 
-If the record server stops answering at the start of a turn, the loop reports the fault and restarts the server
-at once. If the server fails again on the next turn, the loop says why it stops.
+If the record server stops answering, the loop reports the fault and restarts the server
+at once. If the server fails again on the next check, the loop says why it stops.
 
-For other failures in `open`, `ended` or `count`, the loop names the step and tries the turn again after 1 second.
+For failures in `open`, `ended`, `count` or `picks`, the loop names the step and retries after 1 second.
 Cards in flight keep running. On the fifth failure in a row across these steps, the loop gives the reason and stops.
 
 The loop starts one push worker for the project. A landing, a change to the control record or the end of a push
@@ -377,7 +377,7 @@ and the batch hold from the project state.
 
 If a pass fails, the worker logs the step that failed and tries again after one second. It starts no push
 if it cannot read the card records. If the worker exits unexpectedly, the loop starts it again at the next
-turn. Cards in flight keep running.
+wake. Cards in flight keep running.
 
 The loop checks for a card to start as soon as it gets a new issue list or another project
 gives back a machine slot. It also checks when a timed pause ends for a project or the machine,
@@ -387,10 +387,10 @@ once a second in case it missed a signal.
 Every 30 seconds the loop checks for stuck cards and cards whose process is gone.
 The loop can start another card while it checks. It runs Self-heals and the other
 side jobs once a minute and the archive once an hour. If a check comes due while
-the loop picks cards, the next turn starts without a wait. If the job still
+the loop picks cards, the next check starts without a wait. If the job still
 runs, the loop can wait and starts no second copy.
 
-Each turn calls these functions in this order:
+The event or clock tells the loop which work to do.
 
 - `turnopen` reads the pack, the machine hold and the control record. It also
   finds the code that a `serve` restarts on.
@@ -437,23 +437,23 @@ Each turn calls these functions in this order:
   too. If the job is filing an issue, a stop of the loop itself first lets it record the issue's number on its list,
   whereas stopping the machine service (`conveyor.sh machine`) signals the whole process tree including the upkeep job's
   children and can interrupt an in-flight filing. A restart on new code and the end of a `run` wait for the job to end.
-- `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn can fill
+- `turnpicks` picks an issue and starts its card. It keeps picking below the cap to fill
   the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
-  error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
-  the next turn starts. When engine code lands during the turn, the turn goes on picking if the loop can pick until its
-  restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
-  loop after the turn read its list of issues. A pick can use the queue at any age.
+  error is fresh, and makes every check the first pick made. Picks stop when one starts no card.
+  If engine code lands, the loop can keep picking until the restart when the new code is ready
+  (see `turnrestart` above). A `control hold`, `release` or `order` can wake the
+  loop after it reads its list of issues. A pick can use the queue at any age.
   If the list is missing or unreadable, the loop reports why it waits for the first read.
-  A pick skips an issue if it left the saved list or its labels or body changed during the turn.
-  The card starts from the copy the turn read. Its `picked` line gives the time that read began in
+  A pick skips an issue if it left the saved list or its labels or body changed during the pick.
+  The card starts from the copy the loop read. Its `picked` line gives the time that read began in
   `queueReadAt`. When the picks started a card, the loop writes `loop.json`
   again, with those cards counted.
-  In a `serve`, an idle turn makes no pick. An idle turn is a turn with none of the loop's cards in progress, where
+  An idle `serve` skips the pick when none of its cards are in progress and
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
   GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
   no GitHub issue. The loop keeps them as one line, `pickinputs`, in the state folder. A full pick still runs every
-  300 seconds, and at the first turn after one of the inputs changes. While a card with no GitHub issue that has not
-  started waits on an issue of another repository, each turn makes a full pick: the inputs do not show when that issue
+  300 seconds, and at the first check after one of the inputs changes. While a card with no GitHub issue that has not
+  started waits on an issue of another repository, the loop always makes a full pick: the inputs do not show when that issue
   closes. This includes a review follow-up whose parent issue names such an issue. The pick reads the `Depends on:`
   lines of a closed parent from GitHub and keeps them in the state folder as `pickparents`; until a pick has read
   them, a follow-up of a closed parent counts as one that waits.
@@ -461,14 +461,14 @@ Each turn calls these functions in this order:
 The loop asks the record server which card to start. The server reads the queue again for each pick.
 If it cannot answer, the loop reports the error and starts no card. The loop reads GitHub before it takes
 the card records' lock. Under the lock it checks the control record again. If you hold the card after the
-server chooses it, the card waits. The loop logs the card and the reason and tries the next ready card in the same turn.
+server chooses it, the card waits. The loop logs the card and the reason and tries the next ready card in the same pick.
 Each pick has three tries in all. A second question under the lock and a retry each count as a try.
 After three failed tries the loop logs why it stopped.
 
 Each picked line shows how long the server took to answer in seconds (`serverSec`). For example, a value
 of 0.25 means 250 milliseconds. A pick can hold the
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
-free again. The turn counts the pick as failed, and the next turn picks again. The loop's log shows
+free again. The loop counts the pick as failed, and the next check picks again. The loop's log shows
 `conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows
 `conveyor: the snapshot's adopt ran out of time`. The picked line of a card that a pick started has `lockSec`, the
 seconds that the pick held the lock. The pick writes that line last, just before it frees the lock.
@@ -482,10 +482,10 @@ Cards still wait for their dependencies. The landing check (`fit`) still runs.
 The same-file check also covers cards with no GitHub issue. It reads the ready cards
 of the card queue that the free slots can start, beside the cards on the belt, with or without a queued issue. Such a
 card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, or a
-`Depends on: #N` line to a queued issue, that turn starts only the cards the check read, and the next turn checks the
-others first. For a queued card with no GitHub issue, the next turn removes that line from its entry
+`Depends on: #N` line to a queued issue, the loop starts only the cards the check read. It checks the
+others first. For a queued card with no GitHub issue, the next check removes that line from its entry
 when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card (it does not edit GitHub issue bodies). A split part never
-waits on its own parent issue: the check adds no such line, and the next turn that runs the check removes one that an
+waits on its own parent issue: the check adds no such line, and the next check removes one that an
 entry has, while the parent is still open. The check reads two queued issues together before they start side by
 side. If a hold or `control order` puts an issue first that the check did not read, the loop checks the queue
 again within the same three tries. It also checks again if the release limit changes.
@@ -565,16 +565,16 @@ the line failed`, `the append failed twice, a second apart`, or `the line was wr
 the record check gives them, run `python3 -S conveyor/pylib/state.py <state folder> check cards`. It exits 1 when a
 line is `bad`.
 
-When the turn picks nothing, it waits (`turnwait`) until a card or the machine hold's check ends, or until
-the turn's timer ends. `conveyor.sh control` actions that can start or unblock work (`hold`, `release`, `now`, `order`,
+The loop waits (`turnwait`) for a card or the machine hold's check to end, or for
+the next clock tick. `conveyor.sh control` actions that can start or unblock work (`hold`, `release`, `now`, `order`,
 `resume`, `adopt`, `start`, `cap`, `guard`, `guard-5h`, `dep-guard`, `force`, `rules`, `unpin`), `preset apply` and
 `undo`, an unheld `retry`, a ready card added to the queue, a card entering its `land` step or waiting for cap room, and
-the Foreman's filing hooks also end the wait, so the next turn starts at once. When no card, machine hold check
+the Foreman's filing hooks also end the wait, so the next check starts at once. When no card, machine hold check
 or pick remains (`runends`), a `run` waits for the worker to check the last landing and finish any push.
 After its pin moves, with no card or push left, it starts no new machine hold check.
 
 A card with no GitHub issue (a Tests page card or a Foreman card) can be stopped before the loop picks it. `conveyor.sh
-control hold <card id>` holds it, so no turn picks it, and `conveyor.sh control release <card id>` lets the next turn
+control hold <card id>` holds it, so the loop skips it, and `conveyor.sh control release <card id>` lets the next check
 pick it. `conveyor.sh shut <card id>` takes it off the record, and it is never picked. These two commands also work on
 a card that was given back (by `conveyor.sh retry <card id>`, or by the loop after its first block) and waits for the
 loop to pick it again. `conveyor.sh retry` refuses such a card and tells you this. `conveyor.sh retry <card id>
@@ -722,7 +722,7 @@ The judge also gives each finding that it accepts or marks outside a kind, from 
 how likely it is. `harm`: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail,
 the belt or a card gets stuck and only a person can free it, or the change writes a second copy of an existing helper,
 parser, formatter, style or fact (never `cleanup`). `self-heals`: the failure heals itself (a longer wait,
-a step run again, a slot over its cap for a short time), text that the next poll or turn corrects, or extra work or cost
+a step run again, a slot over its cap for a short time), text that the next poll or check corrects, or extra work or cost
 with no wrong result. `cleanup`: the fix changes nothing that the code does, and never a second copy of an existing
 helper, parser, formatter, style or fact. `already guarded`: another check, which
 the reason names as `file:line`, already stops the bad result. `docs drift`: a guide or README leaves out, or
@@ -793,7 +793,7 @@ entry back while it is in that file. An entry with no date is dated at the loop'
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at most once a minute, in its self-heals upkeep job.
 The loop checks landings together. Set `tunables.healsFixedInterval` in `.conveyor/project.json` to the minimum
 wait in seconds after a successful check. The default is 21,600 seconds (six hours). Set it to 0 to let the
-loop check again on the next turn. After a failed call, the loop still waits one hour.
+loop check again at the next upkeep check. After a failed call, the loop still waits one hour.
 It skips the docs list, `harm` entries and entries that a batch card holds. For other open entries that name a file
 a landed card changed, the loop asks the judge only if the proof quotes a line that main no longer has.
 After an `OPEN` answer, the loop waits for the quoted file to change before it asks again.
@@ -1779,7 +1779,7 @@ failure gets a verdict:
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
   that passes its one run on main, and only while main is still the commit of that run. A card whose build
   session makes no change, and that keeps a reviewed change from a rebuild after a landing conflict, does not close this way. Otherwise it is blocked, and the reason gives the result on main.
-  A card blocked because its session made no change (with no kept patch) closes later, at a turn of the loop, when newer
+  A card blocked because its session made no change (with no kept patch) closes at a later check when newer
   main-red fix cards on the belt hold each of its cases, so it leaves Needs you with no step from you; a card blocked
   after fitting keeps its patch and stays blocked. An
   `ALREADY-DONE` line in the session's reply does not change this.
@@ -3932,9 +3932,9 @@ session changed the card. When a check no longer holds, the card is blocked with
 The snapshot's `testActions` holds `seat` (the Tests seat, or null), `limit` and `actions`: the records of the 20
 newest actions, running and kept, of each file's newest older judge with a verdict, and of each debugger of a debug
 run that one of these is part of or that is one of a file's 5 newest debug runs, newest first; the other records stay
-in the state folder. Each also has `text`, the last 16,000 characters of its `<id>.txt` as it is at the
-snapshot (null when there is none), and `textCut`, true when that left the start out. So the Board's Tests page shows
-the text as it comes, and each result it lists has its text after the action ends and after a reload.
+in the state folder. The full `snapshot` command includes `text`, the last 16,000 characters of `<id>.txt`
+(null when there is none), and `textCut`, true when that leaves the start out. The Tests part gives
+`hasText` instead. Select **Show output** on the Board to read the log.
 
 ## Mutation checks
 
@@ -4232,6 +4232,12 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 
 ## The snapshot
 
+Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
+It gives the test counts, Card Spine,
+last suite run and Self-heals counts. `partRevs` tells you when to ask for either list again.
+Use `conveyor.sh snapshot --part tests` or `conveyor.sh snapshot --part heals` to read one list.
+On the Tests page, open an action or a failure to read its output. The full command includes both lists.
+
 `conveyor.sh snapshot` prints one JSON record of everything the Board's live views show: what needs you, the belt,
 the queue and the open issues, health, the day's and the week's totals of cost and metrics, and the newest of the
 history. Each item in `needsYou` has a `triage` record. It gives the cause, a step to take and other choices.
@@ -4265,7 +4271,7 @@ was made, `snapshotAge`, its age in seconds, and `recordsNewer`. `recordsNewer` 
 after the snapshot was made, so its belt can leave out a card that started since. The Foreman does not call such a
 snapshot idle. When the card records or `loop.json` changed after the snapshot was made, a fourth field, `recordsNow`,
 gives what the card records and `loop.json` say now: `blocked`, each card the records hold blocked now, `waiting`,
-each card that waits for your yes now, and `building` and `waitingCount`, the running loop's count at its last turn.
+each card that waits for your yes now, and `building` and `waitingCount`, the running loop's last count.
 When this machine has no `loop.json`, the loop does not run here, and `recordsNow` has no `building` or
 `waitingCount`. With `recordsNow` comes `recordsReadAt`, the time the records were read, in seconds since 1970 UTC.
 `conveyor.sh foreman status` takes its building count from `recordsNow` when the snapshot
@@ -4441,7 +4447,7 @@ Ask for a card in the live records (`cards`), the retry history (`retried`) or t
 The loop starts its own server and asks it for open cards and their last steps, unfinished filings, occupied
 lanes, today's spend, pushes and holds, urgent issues, main repairs and dependencies to remove. When the
 loop restarts on new code, it starts a new server too. If the server cannot start, the loop reports the
-fault and runs Python directly. If a turn gets no answer, the loop restarts the server once.
+fault and runs Python directly. If the loop gets no answer, the loop restarts the server once.
 
 On Linux, the machine and each loop use `gcc` to build and cache the Bash builtins at first start.
 When a loop restarts on new code, it checks the source again and builds any missing version.

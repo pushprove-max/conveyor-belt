@@ -12,8 +12,8 @@
 # STUCK seconds; the step then waits REVIEW_PAUSE and runs once more, writing nothing meanwhile. So a card in its build,
 # review, fix or test step with no live record, and with no new line and no write to its files for over STUCK and
 # REVIEW_PAUSE on both wall and awake clocks, has no process of that step. Prints "<pid>
-# <step> gone" or "<pid> <step> stuck"; fails otherwise. With `turn` it reads the records the loop's turn kept
-# (turncards()), which can lack the newest line: only a reading from the store (fresh) ends a card. Outside the turn
+# <step> gone" or "<pid> <step> stuck"; fails otherwise. With `turn` it reads the records the loop kept
+# (turncards()), which can lack the newest line: only a reading from the store (fresh) ends a card. Outside the loop
 # (`retry`, `shut`), a process that a signal stopped (ps state T: `kill -STOP`, Ctrl-Z) does no work, so it prints
 # "<pid> <step> stopped"; the loop never leaves one stopped (freeze() kills it). With `any` (`shut`), a card whose
 # process runs prints "<pid> <step> running" too.

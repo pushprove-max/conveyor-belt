@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh snapshot [--fresh|--times]`: the snapshot the Board reads, built by pylib.snapshot (snapbuild), sourced by
+# `conveyor.sh snapshot [--live|--part tests|heals|--fresh|--times]`: built by pylib.snapshot (snapbuild), sourced by
 # conveyor.sh.
-# A reader prints the kept snapshot (KEPT, <state>/snapshot.json) at once and builds nothing. Its first four fields are
+# A live reader prints the kept snapshot (KEPT, <state>/snapshot.json) at once. A full export adds the panels.
+# Its first four fields are
 # snapshotAt (when the build that made it began, UTC), snapshotAge (its age in seconds as it is printed),
 # recordsNewer (the card records changed after that build began: snapprint) and controlNewer (the control record
 # changed after that build began); then, while a build since has failed, snapshotFailed {since, error} (snapfailed). The Board,
@@ -44,11 +45,21 @@ NOTES=$ST/foreman-notes NOTELEASE=300
 SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest relskip testaction testdebug suiteplan patternscan testfiles testrules survey lane run machine install setup'
 . "$HERE/lib/triage.sh" || exit 1
 times=''
+panel=full
 case ${2-} in
   '') fresh='' ;;
+  --live)
+    [ "$#" = 2 ] || { [ "$#" = 3 ] && [ "$3" = --fresh ]; } || { echo 'usage: conveyor.sh snapshot --live [--fresh]' >&2; exit 2; }
+    fresh=${3-} panel=live ;;
+  --part)
+    [ "$#" = 3 ] && [[ $3 = tests || $3 = heals ]] || { echo 'usage: conveyor.sh snapshot --part tests|heals' >&2; exit 2; }
+    fresh='' panel=$3 ;;
+  --output)
+    [ "$#" = 3 ] || exit 2
+    PYTHONPATH="$HERE" exec python3 -S -c "$PYMOD" pylib.snapshot.tabs "$ST" "$3" ;;
   --fresh) fresh=1 ;;
   --times) fresh='' times=1 ;;
-  *) echo "usage: conveyor.sh snapshot [--fresh|--times]" >&2; exit 2 ;;
+  *) echo "usage: conveyor.sh snapshot [--fresh|--times|--live|--part tests|heals]" >&2; exit 2 ;;
 esac
 # Whether an input of the kept snapshot changed after its build began (KEPT's time is when that build began). The map's
 # folder (M) counts by its own time as well as by its map files': a run's progress file that is removed (mapend(), as
@@ -308,6 +319,7 @@ snappy() {
 snapbuild() {
   local t=${EPOCHREALTIME/[.,]/} rc
   snapfacts; rc=$?; snaptime facts "$t"; [ "$rc" = 0 ] || return "$rc"
+  SNAPARGS+=(panel=live)
   t=${EPOCHREALTIME/[.,]/}; snappy; rc=$?; snaptime python "$t"; return "$rc"
 }
 snapkeep() {
@@ -950,6 +962,8 @@ recordsnow() { # <snapshotAt> [<counts>]
       # With no loop.json the loop does not run on this machine: its counts are not here to read, so none is given.
       | if $here then . else del(.building, .waitingCount, .running) end'
 }
+# shellcheck source=snapshot-reply.sh
+. "$HERE/commands/snapshot-reply.sh" || exit 1
 if [ -n "$times" ]; then snaptimesprint; exit; fi
 if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
   if [ -z "${SNAPNOWRITE:-}" ] && snapwanted; then
@@ -961,7 +975,11 @@ if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
       # shellcheck source=/dev/null # the engine's lib files, as below
       for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done; names && snapwriter ) < /dev/null > /dev/null 2>> "$SNAPLOG" 8>&- &
   fi
-  snapprint; exit
+  if [ "$panel" != live ]; then
+    for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done
+    names || exit 1
+  fi
+  snapreply; exit
 fi
 # shellcheck source=/dev/null # the engine's lib files SNAPLIBS names, in that order
 for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done
@@ -977,4 +995,4 @@ asked=$KEPT.$$.asked SNAPT0=${EPOCHREALTIME/[.,]/}
   { [ -s "$KEPT" ] && { [ -z "$fresh" ] || { [ -e "$asked" ] && [ "$KEPT" -nt "$asked" ]; }; }; } || snapkeep ) 9>>"$KEPT.lock"; rc=$?
 rm -f "$asked"
 [ "$rc" = 0 ] || exit "$rc"
-snapprint
+snapreply

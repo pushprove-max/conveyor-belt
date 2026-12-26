@@ -84,7 +84,7 @@ tcfar() {
       | $r | map(if (.held | not) and $landed[.card // ""] == null then {body: ((.body // "") + "\n" + (.pdeps // ""))} else {} end)')"
 }
 
-pickholds() { adopt "$1" "${2:-}" && rehold "$1" "${3:-}"; } # <open issues json> [<the control record the loop's turn read before them>] [put]
+pickholds() { adopt "$1" "${2:-}" && rehold "$1" "${3:-}"; } # <open issues json> [<the control record the loop read before them>] [put]
 # The records a pick's choice is made from, as they are now. A running card logs a line every few seconds, and the reader
 # writes the issue list anew each minute: with the file keys of both, a pick that took 20 s was given up nearly each
 # time while cards ran. So only the card lines that can change the choice count (by a line's own step, not one nested

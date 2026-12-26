@@ -86,13 +86,28 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     what="card $1"; k='.card == $n'; a=(--arg n "$1"); l=$(stdb ask card "$1" && endedrecs | jq -c "${a[@]}" "select($k)") || return 1
     [ -z "$l" ] || jq -se 'any(.step == "picked" and (.mainRed or .testFile or .noIssue or (.issue == 0 and (.branch | type) == "string")))' <<<"$l" >/dev/null \
       || { echo "conveyor: card $1 is no main-red fix card, no land-branch card and no card with no GitHub issue: retry takes a card's issue number; nothing changed" >&2; return 1; }
-    c=$(partsib "$l") && [ -n "$c" ] && { retry "$c" "${@:2}"; return; } # a part blocked on a sibling shut without landing: the sibling is retried, which gives the part back (lib/partwait.sh)
+    [ -z "${OWNERLAND:-}" ] && c=$(partsib "$l") && [ -n "$c" ] && { retry "$c" "${@:2}"; return; } # a part blocked on a sibling shut without landing: the sibling is retried, which gives the part back (lib/partwait.sh)
+  fi
+  if [ -n "${OWNERLAND:-}" ]; then
+    local kept review
+    local candidate
+    candidate=$(jq -rs 'select(all(.step != "landed" and .step != "filed"))
+      | map(select(.step == "blocked" and .retriedAt == null)) | last | select(. != null)
+      | [.card, .kept] | @tsv' <<<"$l") || return 1
+    IFS=$'\t' read -r c kept <<<"$candidate"
+    [ -n "$c" ] || { echo "conveyor: $what has no blocked card left to land; nothing changed" >&2; return 1; }
+    [[ $c != */* && $kept == kept/* && /$kept/ != */../* ]] && [ -f "$ST/$kept/$c.patch" ] && [ -s "$ST/$kept/$c.patch" ] && git apply --numstat "$ST/$kept/$c.patch" >/dev/null \
+      || { echo "conveyor: card $c has no usable kept patch; nothing changed" >&2; return 1; }
+    review=$CARDS/$c.review
+    [ -f "$review" ] && [ -s "$review" ] || review=$ST/$kept/$c.review
+    [ -f "$review" ] && [ -s "$review" ] && [[ $(verdict "$review") =~ ^(NO-)?GO$ ]] \
+      || { echo "conveyor: card $c has no kept review with a verdict; nothing changed" >&2; return 1; }
   fi
   ends=$(retryends "$k" "${a[@]}" <<<"$l") || return 1
   case $ends in
     none) if [ "$k" != '.issue == $n' ] && [ -n "${TACARDS:-}" ] && p=$(jq -ce --arg c "$1" 'first(.cards[]? | select((.card | type) == "string" and (.id == $c or .card == $c)))' "$TACARDS" 2>/dev/null); then
         f=$(jq -r .card <<<"$p"); [ "$f" = "$1" ] || { retry "$f" "${@:2}"; return; }; l=$(stdb ask lines retried | jq -Rc --arg n "$1" 'fromjson? | objects | select(.card == $n)') || return 1; g=1
-        [ -n "${2:-}" ] || { echo "conveyor: $what was given back already: its old lines are in $RETRIED, and the loop picks it again in its turn unless it is held; to stop it, hold it with \`conveyor.sh control hold $1\` or shut it with \`conveyor.sh shut $1\`; $(freshsay "$1" "$l"); nothing changed" >&2; return 1; }; if jq -e '.held == true' <<<"$p" >/dev/null; then local HELDSTAYS=1; fi
+        [ -n "${2:-}" ] || { echo "conveyor: $what was given back already: its old lines are in $RETRIED, and the loop picks it again unless it is held; to stop it, hold it with \`conveyor.sh control hold $1\` or shut it with \`conveyor.sh shut $1\`; $(freshsay "$1" "$l"); nothing changed" >&2; return 1; }; if jq -e '.held == true' <<<"$p" >/dev/null; then local HELDSTAYS=1; fi
       else [ "$k" = '.issue == $n' ] || { partrestore "$1"; f=$?; [ "$f" != 0 ] || { [ -n "${2:-}" ] || { echo "conveyor: $what can be picked again; its old lines are in $RETRIED"; partback "$1"; return 0; }; retry "$1" "${@:2}"; return; }; [ "$f" = 2 ] || echo "conveyor: $what has no card; nothing to retry" >&2; return 1; } # a split part whose entry a shut took off gets it back from its split line (partrestore(), lib/partwait.sh)
         # The state folder read is named, and any other folder (strays) that holds a card of the issue: two commands that disagree on a card have read two folders. An issue the control record holds is said to be held there, never to have no card (#2699: retry and the status each sent the owner to the other).
         p=$(strays | while IFS= read -r f; do jq -Rne --argjson n "$n" 'any(inputs | fromjson? | objects; .issue == $n)' "$f/cards.jsonl" >/dev/null 2>&1 && printf ' %s' "$f"; done)
@@ -132,6 +147,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     moveout "$k" "${a[@]}" --arg why "${RETRYWHY:-}" --arg by "${RETRYREC:-${RETRYBY:-}}" --arg bk "$BACKKEPT" --arg sc "${SAIDCARD:-}" --slurpfile sd "${SAIDFILE:-/dev/null}" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
   echo "conveyor: $what $([ -n "${HELDSTAYS:-}" ] && echo 'is given back, and stays held' || echo 'can be picked again'); its old lines are in $RETRIED"; [ "$k" = '.issue == $n' ] || partback "$n" # the parts blocked waiting on this card wait on it again (lib/partwait.sh)
   [ -z "${2:-}" ] || { [ ! -d "$d" ] || freshattempt "$([ "$k" = '.issue == $n' ] && echo "$n" || attemptkey "$(jq -rs 'map(.issue | numbers) | first // 0' <<<"$l")" "$n")" "$d" "$ends" || :; echo "conveyor: its next card $([ -n "$BACKKEPT" ] && echo "starts from its branch's tip" || echo 'builds from nothing'); $([ -d "$d" ] && echo "its kept work is in $d" || echo "it had no kept work")"; return 0; } # freshattempt(): the line of the attempts record of the issue, or of the key its card's lines give (attemptkey(), lib/attempts.sh)
+  [ -z "${OWNERLAND:-}" ] || { echo "conveyor: $what is queued to land its kept patch and release open findings as follow-ups"; return 0; }
   [ "$k" = '.issue == $n' ] || return 0
   p=$(prior "$n"); ends=$(jq -r 'select(.kept != "") | "\(.kept)/\(.card).patch"' <<<"$p")
   [ -n "$ends" ] && [ -s "$ends" ] || return 0
@@ -165,18 +181,18 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   fi
   echo "conveyor: its next card starts from the kept patch $ends: applied if it still applies to main; if not, merged onto main three ways (a card that would land with no review gets one review of the merged change, and no session), and brought onto main by a session when that merge fails or leaves a conflict"
 }
-# Under the lock, at a turn of the loop that found a blocked card's issue closed: a blocked card whose issue is closed
+# Under the lock, when the loop finds a blocked card's issue closed: a blocked card whose issue is closed
 # (among the issue numbers given), for whatever reason, is done waiting on the owner. It ends with a closed line whose
 # reason is SHUT, as a card that found its issue already fixed ends closed, so it leaves the blocked and waiting lists
 # and pick does not take the issue again from an open list asked before it closed. Its kept work stays where it is:
-# Once the issue is opened again, a turn of the loop gives it back as `retry` does (reopened()), the new card starting from that work.
+# Once the issue is opened again, the loop gives it back as `retry` does (reopened()), the new card starting from that work.
 # A main-red fix card (issue 0, mainred.sh redpick()), which has no issue to close, is shut by its card id: its main commit then
 # starts no card again, and `retry <card id>` gives it back. So is a card of no issue (a Tests page card, a Foreman order, a review follow-up, a release fix card or a split part: testpick(),
 # lib/testaction.sh): its action then starts no card again until `retry <card id>`. So is a land-branch card of issue 0 (landbranch(), a
 # branch that names no issue), whose change landed some other way: its kept work stays where block() put it, and its
 # branch is left alone.
 # A card the owner stopped with `shut` (shutopen(), lib/stuck.sh), named in <own> (a json array of card ids), ends with a
-# closed line whose reason is OWNSHUT: its issue is still open, so no turn of the loop gives it back; `retry` does.
+# closed line whose reason is OWNSHUT: its issue is still open, so the loop never gives it back; `retry` does.
 # It is known by the list, not by its blocked line: the loop can block the card first, with its own reason, once
 # shutopen() kills it, and block() can add to a reason (a comment GitHub refused). A blocked line whose reason starts
 # with OWNSHUT (a shut that ended the card but did not close it) counts as the owner's too. Such a card is shut by its
@@ -204,11 +220,11 @@ shut() { # <closed issue numbers, a json array, or a card id: of a card of an is
     | "\(.[0].card) \(.[0].issue) \(if .[0].issue == 0 and any(.[]; .step == "picked" and .branch) then "branch" else "-" end) \(if (.[0].card | IN($own[])) or (map(select(.step == "blocked")) | last | .reason // "" | startswith($ownshut)) then "own" else "-" end)"' < <(stdb ask lines cards))
   [[ $1 == '['* ]] || [ -n "$found" ] || { echo "conveyor: card $1 is no open or blocked card (one of issue 0 must be a main-red fix card, a Tests page card or a land-branch card): it has no card lines, or it landed, closed or was shut already; nothing changed" >&2; return 1; }
 }
-# At a turn of the loop, outside the lock: an issue of the open list given whose newest card was shut (above) is given
+# Outside the lock: an issue of the open list given whose newest card was shut (above) is given
 # back with `retry` (under the lock) once GitHub says the issue itself is open: a stale open list alone gives nothing
 # back. Its lines move to the retried file and its next card starts from the kept work. An issue with a card that
 # landed, was pushed or closed it as already fixed is not asked: its work is on main, and retry refuses it. retry
-# also leaves a card whose process is still ending; a later turn gives it back once that process has ended.
+# also leaves a card whose process is still ending; the loop gives it back once that process has ended.
 reopened() { # <open issues, a json list>
   local n t
   while read -r n; do
@@ -219,9 +235,9 @@ reopened() { # <open issues, a json list>
     | select((.[0].issue | IN($open[].number)) and all(.step != "landed" and .step != "pushed" and (.step != "closed" or .reason == $shut)))
     | group_by(.card) | max_by(.[0].time) | select(any(.step == "closed" and .reason == $shut)) | .[0].issue' < <(endedrecs; echo; turncards history) 2>/dev/null)
 }
-# At a turn of the loop, outside the lock: an issue of the open list given whose newest card stopped for the owner's
+# Outside the lock: an issue of the open list given whose newest card stopped for the owner's
 # yes (to a visible change, YES, or to a lint policy change, LINTYES) is given back with `retry` (under the lock) once its body, as the list has it (relbody(), lib/pick.sh: a released outside issue's counts only the owner's lines), holds more approval lines than
-# the body that card's review read (the .body file it kept: keptway()): a line added after the stop. The next card then takes up the kept patch as `retry` would have it. A card that kept no body is left for `retry`. A card an engine before #349 stopped for a budget of its own for its test file (OLDOWN: that stop is gone) is given back with no approval line, its patch kept or not, whenever it was blocked: a project upgrades after #349 lands. Once only: an issue that approved() gave back so before (a retried blocked line with OLDOWNWHY as its retriedWhy) already waits for the yes, given back as above once its body holds a new approval line, as this engine writes no such stop and a visible change worded as one must not be built again at each turn. An old block that an older engine's retry moved to the retried file (the stop an approval with a condition followed) has no such mark and does not count. OLDOWN: a reason such an engine wrote: `<the yes form, or "the build changed nothing and proposes ">a budget of its own for the test file <file>: <CPU s> CPU s: `, `<owner>'s yes to a budget of its own for <file>, <CPU s> CPU s, gives a condition, ` or `the owner's yes to a budget of its own for <file> could not be saved in the pack: `.
+# the body that card's review read (the .body file it kept: keptway()): a line added after the stop. The next card then takes up the kept patch as `retry` would have it. A card that kept no body is left for `retry`. A card an engine before #349 stopped for a budget of its own for its test file (OLDOWN: that stop is gone) is given back with no approval line, its patch kept or not, whenever it was blocked: a project upgrades after #349 lands. Once only: an issue that approved() gave back so before (a retried blocked line with OLDOWNWHY as its retriedWhy) already waits for the yes, given back as above once its body holds a new approval line, as this engine writes no such stop and a visible change worded as one must not be built again at each check. An old block that an older engine's retry moved to the retried file (the stop an approval with a condition followed) has no such mark and does not count. OLDOWN: a reason such an engine wrote: `<the yes form, or "the build changed nothing and proposes ">a budget of its own for the test file <file>: <CPU s> CPU s: `, `<owner>'s yes to a budget of its own for <file>, <CPU s> CPU s, gives a condition, ` or `the owner's yes to a budget of its own for <file> could not be saved in the pack: `.
 OLDOWN='def oldown($yes): . as $r | any(($yes, "the build changed nothing and proposes ") + "a budget of its own for the test file "; . as $p | $r | startswith($p) and (.[($p | length):] | test("^\\S+: [0-9.]+ CPU s: "))) or test("^.+'"'"'s yes to a budget of its own for \\S+, [0-9.]+ CPU s, gives a condition, ") or test("^the owner'"'"'s yes to a budget of its own for \\S+ could not be saved in the pack: "); '
 OLDOWNWHY='retried: a budget of its own for a test file no longer needs the owner'"'"'s yes'
 approved() { # <open issues, a json list>
@@ -236,7 +252,7 @@ approved() { # <open issues, a json list>
     | ($r | oldown($yes)) as $o | select($o or (($r | startswith($yes) or startswith($lintyes)) and (.kept // "") != ""))
     | "\(.issue) \(.card) \(if (.kept // "") == "" then "-" else .kept end) \(if $o then "old" else "-" end)"' < <(turncards history) 2>/dev/null)
 }
-# At a turn of the loop, outside the lock: an issue of the open list given whose newest card was blocked by a session
+# Outside the lock: an issue of the open list given whose newest card was blocked by a session
 # or review that never began its work (nostart(): its spent names the seat, CLI, model and account it ran on), or by a
 # session the model API refused at each of its tries (apitries(), lib/session.sh: its spent names them too), is given
 # back with `retry` (under the lock) once a check session starts (startcheck()) on its seat's CLI and model as set now
@@ -250,7 +266,7 @@ startagain() { # <open issues, a json list>
   local n s last ok
   declare -A tried=()
   last=$(cat "$ST/startcheck" 2>/dev/null); [[ $last =~ ^[0-9]+$ ]] || last=0
-  # A whole number of seconds is compared in the shell: no jq at each turn of the loop (#1542).
+  # A whole number of seconds is compared in the shell: no jq on each check (#1542).
   if [[ $API_PAUSE =~ ^[0-9]+$ ]]; then [ $((last + API_PAUSE)) -le "$EPOCHSECONDS" ] || return 0
   else jq -en --argjson l "$last" --argjson p "$API_PAUSE" '$l + $p <= now' >/dev/null 2>&1 || return 0; fi
   while IFS=$'\t' read -r n s; do
@@ -425,7 +441,7 @@ withdrawn() { # <issue>
 # matches (TESTRX, made by names(); the schema's default when the pack sets none) is a test file. Of the paths on stdin
 # (one a line; with -z, each ended by a NUL), prints those that are test files; with -v, those that are not. Every
 # line is read, so a pipe into it never ends early. TESTRX is the one names() made last, as PRODUCT is (a pack a card
-# changed counts from the loop's next turn); with none made yet, names() makes it here. Fails when the pack cannot be
+# changed counts from the loop's next wake); with none made yet, names() makes it here. Fails when the pack cannot be
 # read. A file the pack's test commands run as the runner (TESTRUNNERS, runnerfiles() in lib/prompts.sh) is no test file
 # though a pattern matches it (#350): run alone, as a test, it would run every test. Nor is a document (.md, .txt,
 # .rst; #367), though it is in a test folder (tests/speed/<page>.md): run as a test, it fails, and was taken for main red.
@@ -952,7 +968,7 @@ farstates() { # <open issues json>
   rm -f "$e"
   jq -c --argjson s "$s" "$DEPS"'map(([farneeds[] | {key: ., value: $s[.]}] | from_entries) as $f | if $f == {} then . else .far = $f end)' <<<"$1"
 }
-# Publish the control values last. A turn reads them first, so it never treats a request
+# Publish the control values last. The loop reads them first, so it never treats a request
 # made during or after the GitHub read as one the saved list could have answered.
 asked() {
   local i seen closedparents='' mode=${now:-running} began=${EPOCHREALTIME//[!0-9]/}

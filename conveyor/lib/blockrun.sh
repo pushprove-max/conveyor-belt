@@ -70,8 +70,8 @@ blocknow() { # <control record, or null>
   jq -r --argjson k "$k" 'select(length >= $k) | "\(length) cards in a row blocked: \(map(.show | if type == "number" then "#\(.)" else . end) | join(", "))"' <<<"$b"
 }
 
-# At each turn (turncount(), lib/run.sh), in run()'s own variables (ctl, blockrun, bhold): the count's issues and the
-# pause's reason, as the count and the rule now give them. While a reason stands the turn picks no card, as under the
+# Before the loop picks, in run()'s own variables (ctl, blockrun, bhold): the count's issues and the
+# pause's reason, as the count and the rule now give them. While a reason stands the loop picks no card, as under the
 # machine hold, and pick() reads it again under the records' lock before it picks (lib/pick.sh), as append() writes
 # the count under that lock; the cards in flight go on. The loop log says it once as it begins, and once as it ends.
 blockhold() {

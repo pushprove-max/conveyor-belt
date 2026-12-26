@@ -521,6 +521,10 @@ show their loading state. If the data does not come, the panels show the error. 
 to try again. The **Waiting to build** tile adds the issues of all projects. It shows a dash until the Board has the
 data of each project.
 
+If the live feed stops, the Board keeps the open Tests or Self-heals list on screen while it checks for changes.
+When you use a compact Board snapshot with `shots` or `mockup-diff.mjs`, the tool reads both lists from the
+project host before it draws the page.
+
 A help line under a part of a panel says what that part means, for example under the heading of On the belt. A panel
 that is empty, or that cannot show its data, has no help line. The note under **Pause <project> after current** and
 the note under **Pause all projects** say what the button does, at each width.
@@ -538,8 +542,8 @@ the note under **Pause all projects** say what the button does, at each width.
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. When a timed pause
     is active, a **Resumes in <remaining>** chip shows the live countdown beside the state chip (hover it for the end
     time). This is the one pause of a project. The pause is saved within seconds of your click, also while
-    a turn picks cards. When the pause is not saved and you picked another project before the answer came, the line
-    names the project of the pause: "Not done for <project>: ...". After it is saved, the loop picks no more cards, also in a turn that started before it. Cards
+    the loop picks cards. When the pause is not saved and you picked another project before the answer came, the line
+    names the project of the pause: "Not done for <project>: ...". After it is saved, the loop picks no more cards, even if it started to pick before the pause. Cards
     that started before the pause go on to their end. A release that waits on its fix cards or its notes card still
     starts them while the belt is paused ([Releases](releases.md)). The machine head has **Pause all projects**, and its
     tiles show today's landed count and cost.
@@ -1800,6 +1804,9 @@ The Board records each successful action in the ruling log.
   the option shows as ␣.
 - **Retry and Close.** Each blocked card has a **Retry** button (`conveyor.sh retry`) and a **Close** button. Close
   asks once, then closes the card's issue with a comment and shuts the card (`conveyor.sh shut`).
+- **Land it** (`l`) sits beside **Retry** when Conveyor kept the patch and its review. Click twice to land the
+  patch and release the open findings as follow-ups. You can do this at the review limit or when a fix did
+  not hold. Conveyor runs the Test step. If a test fails, the card stays blocked and the row tells you why.
 - **Hold.** Each blocked card of an issue has a **Hold** button (`conveyor.sh unblock <issue> --hold`). One click
   holds the issue and takes the card off the belt and out of Needs you. Conveyor keeps the card's work. **Undo**
   releases the issue. A released issue is built in its turn, from the kept work. A main-red fix card has no issue,
@@ -2281,7 +2288,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Follow-up depth, Your new issues start in, Collaborators' issues start in, Outside issues, Flaky-test issues start
    held, Split large issues and its limits, and Split grown changes.
 2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Build prompt, Reviewer,
-   Judge, Findings the Judge always accepts, Auto-pick models by card group, Card account, Review account and Serena.
+   Judge, Findings the Judge always accepts, Fix P3 review findings, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
 3. **Belt & lanes**: Cards at once, Lanes and Quiet hours (UTC).
@@ -2297,14 +2304,14 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 8. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
 
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
-Rules tab. The default is already selected. There is one exception: when the project's control record marks no rule
-as set, a rule that has a value other than its default shows its value now, and **Next** keeps that value. In a
-review of new rules, the default is selected also when the rule has another value now. Build prompt is an exception:
-in a review too, it shows its value now, and **Next** keeps that value. Clicking the selected choice confirms the
-value shown. To set the default (for example when a rule shows another saved value, such as Lean for Build prompt),
-choose that default option or click the **default: <value>** button. A rule with no default in the setup shows its
-value now and a
-**Keep this value** button.
+Rules tab. When you review new rules without picking a preset or project on Step 0, each rule shows its current
+value. If that value changes while the form is open, a row you have not touched shows the new value.
+Click **Keep this value** or go to the next step to keep it. If the default differs, click **default: <value>**
+to use the default instead. For example, if **Fix P3 review findings** is On, **Next** keeps it On and
+**default: Off** turns it off.
+
+During first setup, a rule with a saved value keeps it unless you pick a preset or project that sets it.
+A rule with no default in the setup has a **Keep this value** button.
 **Step 0: Starting preset or project** shows a card for **Factory defaults**, a card for each other preset of the
 **Presets** panel, with what it does and chips of its main rules, and a card for each other project on this machine.
 The **Factory defaults** card picks the built-in preset Factory default. Its text is "Each rule starts at the value
@@ -2313,7 +2320,9 @@ review of new rules starts with no preset picked. When the Presets panel does no
 picks no preset, and each rule shows its default or the value that the project set.
 A project's card says if the project is on the same build machine or on another one. The setup opens on Step 0 when
 there is a preset or another project to pick and no rule is set yet. Otherwise it opens on the first group, or on the
-step it showed last, and **Back** from the first group shows Step 0. Click a card to pick it. The checklist names the card picked. Step 0 saves nothing: **Next** shows the
+step it showed last, and **Back** from the first group shows Step 0. Click a card to pick it. The checklist names
+the card you picked. When you review new rules, click that card again to clear your choice. The checklist shows
+**None** and each rule you have not changed shows its current value. Step 0 saves nothing. **Next** shows the
 first group. Pick a preset, and each rule that the preset holds shows the preset's value. The setup does not copy
 a preset's Lanes, Card account, Review account or Release suite runs on: they belong to this project and its build
 machine. Each other rule shows its default, or the value that the project set. When the
@@ -2334,9 +2343,8 @@ account and Release suite runs on are copied only from a project on the same bui
 another build machine, a line in the step says that these rules keep their defaults.
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
 that level off.
-A rule is set when the build machine saves your choice, or when you click **Keep this value**. **Next** sets each rule
-of the step that is not set yet to the value shown: the value of the preset or the project picked on Step 0, else its value now in the exceptions above, else its default, else its value now. A click
-on the selected choice keeps the same value. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+A rule is set when the build machine saves your choice, or when you click **Keep this value**. **Next** accepts the
+values shown and opens the next step. On the last step, **Finish** confirms the rules. The footer says how many rules are set.
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge pull request** at a preset's Pack's setting.
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
@@ -3269,7 +3277,7 @@ When the slices are cards with no GitHub issue, **Order first** refuses the umbr
 that the umbrella's hold held: it prints one line for each slice with its card id. A slice that waits on another slice that has not landed stays held by that wait,
 and its line says so: it is picked after that slice lands. A slice that has a hold of its own, or whose card waits for your yes to a visible change, stays as it is, and its line says why. A slice whose card is blocked on a slice that was shut without landing stays blocked: its line names that card, and you retry it or shut the slice. A shut slice that the umbrella still waits for has "(shut)" after its id. The umbrella is
 in **Parents of parts**. **All open issues** shows **Split into parts**. If you held it before the split, it keeps your hold too. When each
-slice has landed, it says "each slice landed; the loop closes it at its next turn", or "each slice landed or was shut"
+slice has landed, it says "each slice landed", or "each slice landed or was shut"
 when you shut one. If a slice's landed commit is not on the default branch (`defaultBranch` in `.conveyor/project.json`),
 the Board can still show that line, while the loop keeps the umbrella open and names the umbrella and that slice in its
 log as not landed.
@@ -3911,8 +3919,8 @@ in the last seven days, the list shows "No card-test CPU was recorded in the las
 **Plan suite speedup** starts a session on the Tests model. The session reads the suite and plans the settings to
 change and the cards to file for the target (`conveyor.sh testaction suite-plan`, in
 [commands](commands.md)). It changes nothing. With no Tests model, the button is off and says "Set the Tests model
-first." While the plan runs, the box shows a bar of the time used, the text of the session as it comes, **Stop** and
-**Copy**. Only an admin can start or stop a plan.
+first." While the plan runs, the box shows the time used. Select **Show output** to read the session log.
+Only an admin can start or stop a plan.
 
 When a plan is done, its drawer opens in the box. Each setting that the plan switches has a checkbox, with its value
 and the reason. **Apply N settings** sets the settings that you checked (`conveyor.sh suite-plan apply`). The cards are
@@ -3955,7 +3963,7 @@ the box shows "Started." with its answer, until the scan shows as running. If yo
 back, the box is still there, also when you started a scan in the other project. If the build machine refuses the scan,
 **Run scan** comes back with "Not started:" and the reason under it. If the scan does not show as running 5 minutes
 after it started, **Run scan** comes back with a line that gives the time the build machine took the scan. While the scan runs, the box shows a
-bar of the time used, the text of the session as it comes, **Stop** and **Copy**. Only an admin can start or stop a
+bar of the time used. Select **Show output** to read the scan log. Only an admin can start or stop a
 scan.
 
 When a scan is done, its drawer opens in the box. When you close the drawer, it stays closed when you go to another
@@ -4362,8 +4370,9 @@ longest ago (`conveyor/README.md`, Mutation checks).
 An open row also shows its newest action, in a box under its buttons. When Judge ends, its result moves to the Judge tab. When you click Judge, Run or Explain the
 slowdown, the box shows at once, with a bar and "Starting", until the build machine answers. When the build machine
 takes the action, the box shows "Asked" until the next update says whether the action runs or waits. A queued action shows a
-bar, "Queued, N ahead" and Stop. While it runs, you see its time bar, the time it used, its text as it comes, Stop and
-Copy. When it ends, you see its result in the same box. When the build machine refuses the action, the box shows "Not
+bar, "Queued, N ahead" and Stop. While it runs, you see its time bar, the time it used and Stop.
+When the action writes a log, select **Show output** to read it. The open log updates with the Tests list.
+Select **Copy** to copy the text. When the action ends, you see its result in the same box. When the build machine refuses the action, the box shows "Not
 started" and the reason. With no model for the test actions, Judge and Explain the slowdown send nothing, and the box
 says "Set the Tests model first.". Optimize and Mutation check show on a line under the buttons in the same way: sent,
 the reason when they are refused, the issue filed, or the state of the check (queued with the files before it, running
@@ -4837,7 +4846,7 @@ never $0.
 ## Self-heals tab
 
 The Self-heals tab shows the Self-heals list ([Harm or self-heals](cards.md#harm-or-self-heals)): real findings
-whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next turn. Conveyor
+whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next check. Conveyor
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).

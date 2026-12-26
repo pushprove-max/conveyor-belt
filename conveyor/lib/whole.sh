@@ -10,7 +10,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # dir}, written once the review has ended: a restart reads it and runs no second review. result is kept (findings kept
 # and filed; followups: each #<issue> or card id filed), none (no finding kept), failed (the review did not run: its
 # CLI failed twice; reason says why), dismissed (a failed line dismissed via `conveyor.sh whole dismiss`; by says who)
-# or unfiled (findings kept that could not be filed yet: their judged review files stay in dir, and each turn files
+# or unfiled (findings kept that could not be filed yet: their judged review files stay in dir, and the loop files
 # them again, with no second review). The snapshot lists a failed line in Needs you (wholefailed(),
 # pylib/snapshot/parts.py).
 # Once the result is kept, none or failed, the parent's card (its newest card, else whole-<parent>) gets a whole line in
@@ -92,12 +92,12 @@ wrparts() { # <parent json> <records> <stored mockup, or "">
 # The review of <parent> (<parent json>: its open-list entry, with body, labels and parts) read with <records> (card
 # lines, umbrellas()'s): prints its WHOLE line, one of result unfiled when the judge kept findings (wrfile() files
 # them). Fails, with nothing written, when a part's body or the records cannot be read: the parent stays open and the
-# next turn asks again. The review runs in a worktree of main in <dir> (WHOLE's folder, then the parent's number), whose
+# loop asks again. The review runs in a worktree of main in <dir> (WHOLE's folder, then the parent's number), whose
 # judged review files (<dir>/whole.review and those beside it) stay there until their findings are filed.
 wrrun() { # <parent> <parent json> <records>
   local p=$1 ps t x fs='' mk='' d=${WHOLE%.jsonl}/$1 wt rc card f out ran=true
   ps=$(wrparts "$2" "$3" "$([ ! -f "$MOCKUPS/$p.html" ] || echo 1)") \
-    || { echo "conveyor: #$p stays open: the bodies of its parts could not be read for its whole-feature review; the next turn tries again" >&2; return 1; }
+    || { echo "conveyor: #$p stays open: the bodies of its parts could not be read for its whole-feature review; the loop tries again" >&2; return 1; }
   # The files the parts' landed commits changed, each once.
   for x in $(jq -r --argjson parts "$(jq -c '[.parts[].number | numbers]' <<<"$2")" 'select(.step == "landed" and (.issue | IN($parts[]))) | .sha | strings' < <(printf '%s\n' "$3") 2>/dev/null); do
     fs+=$(git diff --name-only "$x^" "$x" 2>/dev/null)$'\n'
@@ -127,7 +127,7 @@ wrrun() { # <parent> <parent json> <records>
     else out=$(jq -c --argjson n "$p" --arg t "$(clock)" --arg c "$card" --arg d "$d" --args '{issue: $n, time: $t, result: "unfiled", card: $c, dir: $d, findings: $ARGS.positional} + .' "${x[@]}" <<<"$out"); fi
   fi
   tadrop "$wt"; [ "$(jq -r .result <<<"$out")" = unfiled ] || rm -rf "$d"
-  [[ $out != *$'\n'* ]] && jq -Re "$WRLINE" <<<"$out" > /dev/null 2>&1 || { rm -rf "$d"; echo "conveyor: #$p stays open: the line of its whole-feature review could not be built; the next turn runs it again" >&2; return 1; }
+  [[ $out != *$'\n'* ]] && jq -Re "$WRLINE" <<<"$out" > /dev/null 2>&1 || { rm -rf "$d"; echo "conveyor: #$p stays open: the line of its whole-feature review could not be built; the loop runs it again" >&2; return 1; }
   printf '%s\n' "$out"
 }
 # Files the findings of <the unfiled line> as follow-ups of the parent (<parent json>) from its judged review files:
@@ -146,18 +146,18 @@ wrfile() { # <the unfiled line> <parent json>
 # Writes <line> of <parent> to WHOLE, synced (the file and its folder: stdb sync). Fails, saying so.
 wrput() { # <parent> <line> [<error>]
   { printf '%s\n' "$2" >> "$WHOLE" && stdb sync "$WHOLE"; } \
-    || { echo "conveyor: ${3:-#$1 stays open: the line of its whole-feature review could not be written to $WHOLE; the next turn runs it again}" >&2; return 1; }
+    || { echo "conveyor: ${3:-#$1 stays open: the line of its whole-feature review could not be written to $WHOLE; the loop runs it again}" >&2; return 1; }
 }
 # The whole line of <parent>'s card in the card records (record(), lib/records.sh), from its kept, none or failed WHOLE
-# <line>, written unless the records, read now under WHOLE's lock (the ended list too), hold one: a turn whose write
-# failed after the WHOLE line was written writes it on the next turn, and no turn writes it twice. Fails, saying so.
+# <line>, written unless the records, read now under WHOLE's lock (the ended list too), hold one: the loop whose write
+# failed after the WHOLE line was written writes it on the next check, and the loop never writes it twice. Fails, saying so.
 wrrec() { # <parent> <line>
   local x
   x=$({ endedrecs && echo && recs; } 2>/dev/null) || { echo "conveyor: #$1 stays open: the card records could not be read to write the whole line of its whole-feature review" >&2; return 1; }
   jq -eRn --argjson n "$1" 'any(inputs | fromjson? | objects; .step == "whole" and .issue == $n)' <<<"$x" > /dev/null && return 0
   x=$(jq -c '{reason: (.reason // ""), followups: [.followups[]? | strings | ltrimstr("#") | tonumber? // empty]} + (.spent // {})' <<<"$2") \
     && record "$(jq -r .card <<<"$2")" "$1" whole "$(jq -r .result <<<"$2")" "$x" \
-    || { echo "conveyor: #$1 stays open: the whole line of its whole-feature review could not be written to the card records; the next turn writes it again" >&2; return 1; }
+    || { echo "conveyor: #$1 stays open: the whole line of its whole-feature review could not be written to the card records; the loop writes it again" >&2; return 1; }
 }
 # Whether <parent>'s WHOLE line lets it close: 0 when it is none or failed, or kept and each follow-up it names has
 # landed on main (a landed line with no Done-when item open whose commit main holds: offmain(), lib/lane.sh) or is shut
@@ -240,7 +240,7 @@ wrlocked() { # <parent> <parent json> <open issues json> <records>
   fi
   r=$(jq -r .result <<<"$l")
   if [ "$r" = unfiled ]; then
-    r=$(wrfile "$l" "$2") || { echo "conveyor: #$1 stays open: the findings its whole-feature review kept could not be filed (${r:0:300}); the next turn files them again" >&2; return 1; }
+    r=$(wrfile "$l" "$2") || { echo "conveyor: #$1 stays open: the findings its whole-feature review kept could not be filed (${r:0:300}); the loop files them again" >&2; return 1; }
     l=$r; wrput "$1" "$l" || return 1; r=${WHOLE%.jsonl}; rm -rf "${r:?}/$1"
     r=$(jq -r .result <<<"$l")
   fi
@@ -249,7 +249,7 @@ wrlocked() { # <parent> <parent json> <open issues json> <records>
 }
 # Whether umbrellas() may close <parent>, a parent with parts, now: 0 for one of fewer than 2 parts or one none of
 # whose parts landed (each was closed by hand: there is no change to review), else as wrlocked() says; 1 leaves it
-# open this turn.
+# open until the next check.
 wrgate() { # <parent> <parent json> <open issues json> <records>
   [ "$(jq -r '.parts // [] | length' <<<"$2" 2>/dev/null)" -ge 2 ] 2>/dev/null || return 0
   jq -eRn --argjson ps "$(jq -c '[.parts[].number | numbers]' <<<"$2")" 'any(inputs | fromjson? | objects; .step == "landed" and (.issue | IN($ps[])))' <<<"$4" > /dev/null || return 0

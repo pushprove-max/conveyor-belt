@@ -19,8 +19,7 @@
     const s = issues(x && x.sliceCards).filter((c) => c && typeof c.card === 'string');
     if (!s.length) return null;
     const w = s.filter((c) => c.state !== 'landed' && c.state !== 'ended').map((c) => ({ card: c.card, shut: c.state === 'shut' }));
-    // Each slice landed or was ended by a plain shut: the loop closes it at its next turn (umbrellas()).
-    return { w, lead: `${SPLIT_HELD}: waits for ${w.length} part${w.length === 1 ? '' : 's'}`, done: `each slice landed${s.some((c) => c.state === 'ended') ? ' or was shut' : ''}; the loop closes it at its next turn` };
+    return { w, lead: `${SPLIT_HELD}: waits for ${w.length} part${w.length === 1 ? '' : 's'}`, done: `each slice landed${s.some((c) => c.state === 'ended') ? ' or was shut' : ''}` };
   }
   const SPLIT_HELD = 'Split into parts';
   function splitHold(x) {

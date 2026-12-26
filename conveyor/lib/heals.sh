@@ -152,7 +152,7 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
       | (reduce $tc[0][] as $t ({}; reduce (($t.was // []) | arrays | .[] | tojson) as $w (.; if has($w) then . else .[$w] = $t.card end))) as $new
       | map(objects | select((if $ids == [] then (.area // "") == $a else $want[.id | tojson] != null end) and .batched == null))
       | map(.card as $c | . + {wait: (([$c, ($new[$c | tojson] // $c)] | any($bc[tojson] != null)) or (.from == "review" and $bi[.issue | tojson] != null))})' "$hd/list" 2>/dev/null) || es='[]'
-    # A parked [cleanup] entry written as harm before cleanmark() (cleanparked) files as cleanup: healsparked() has not set it when no loop turn ran since the upgrade (bug: a bug label and no Cleanup: line).
+    # A parked [cleanup] entry written as harm before cleanmark() (cleanparked) files as cleanup: healsparked() has not set it when the loop has not run upkeep since the upgrade (bug: a bug label and no Cleanup: line).
     harmargs ha; w=$(jq 'map(select(.wait)) | length' <<<"$es") && es=$(jq -c "${ha[@]}" "$HEALSHARMJQ"'map(select(.wait | not) | del(.wait) | if cleanparked then .effect = "cleanup" else . end)' <<<"$es") || exit 1
     k=$(jq length <<<"$es")
     [ "$k" -gt 0 ] || [ -z "$count" ] || { echo 0; exit 0; }
@@ -467,8 +467,8 @@ healsholdnow() { # <n>...
 }
 # The loop's docs sweeps (the Self-heals upkeep job, turnupkeep(), lib/run.sh, while the loop runs, which starts at most
 # once in UPKEEPGAP seconds; in one process, at most once a minute: HEALSSWEPT, this
-# process's, set only by a call that checks with the rule on; a call that may be in the last turn of a `run` (not a serve:
-# runends(), in run()'s own variables; turnask() makes that call in the turn when no upkeep job runs) checks whatever
+# process's, set only by a call that checks with the rule on; a call that may be at the end of a `run` (not a serve:
+# runends(), in run()'s own variables; turnask() makes that call when no upkeep job runs) checks whatever
 # the minute, so the run does not end with a sweep ready),
 # only while the control record's rules.docsweeps is true (`control rules docsweeps=on`; false at first
 # and in a record with no such key): for each area of the docs list with an open entry, no docs sweep card of that area open
@@ -477,7 +477,7 @@ healsholdnow() { # <n>...
 # release-prep, and an area gets at most one sweep a day. healsbatch() checks both again under the docs list's
 # lock (HEALSRECHECK), as the Board's sweep can file while this waits for it. An area whose entries all wait for their
 # card, or that the check under the lock holds back (exit 2), files none. Prints what it filed; a card that could not be
-# filed is said on stderr, and a later turn tries again.
+# filed is said on stderr, and the loop tries again.
 # The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSSWEPT=-1000000
 HEALSSWEEPGAP=86400 # seconds: the loop files at most one docs sweep per area in this time
@@ -800,8 +800,8 @@ healsmove() { # <part item>...
       '{issue: $i, moved: (if $d then $h | map(.entry) else [] end), closed: $c, done: $d} + (if $note == "" then {} else {note: $note} end)'
   done
 }
-# The loop's own sort, in run()'s own variables (turnask(), lib/run.sh, at each turn that would pick, in a `run` and
-# a `serve` alike): 0 once HEALSSORT logs a sort. Until then it is 1 and the turn picks nothing, so no follow-up
+# The loop's own sort, in run()'s own variables (turnask(), lib/run.sh, before a pick, in a `run` and
+# a `serve` alike): 0 once HEALSSORT logs a sort. Until then it is 1 and the loop picks nothing, so no follow-up
 # queued before the rule is built before the sort has read it. It starts healssort() as a job beside the cards
 # (sorter), never counted as one, with no run lock (fd 8), when none runs and none started in the last minute
 # (HEALSTRIED, this process's): a sort that could log nothing (the open issues or the holds could not be read) is tried
@@ -814,7 +814,7 @@ HEALSTRIED=-1000000
 # count from its seen, else its time; one with neither (written before the list was dated) is dated now (seen), so it stays
 # this run. One a shut batch card gave back (freed, healsfree()) counts its days from the give-back, and expires as the rest
 # do; a retry of that card (healstake()) after that takes it back from HEALSDROPPED. The docs list never expires. Both files change under the list's lock, as healsadd()
-# takes it: an entry seen again in the meantime stays. A turn that finds the lock held checks nothing and tries at the next. The dropped lines are written before the list is, so a failure
+# takes it: an entry seen again in the meantime stays. A check that finds the lock held checks nothing and tries at the next. The dropped lines are written before the list is, so a failure
 # between the two leaves an entry in both, never in neither. The loop's Self-heals upkeep job (turnupkeep(), lib/run.sh) calls it, so it says
 # on stderr when it could not check the list. First, the entries of each list that a batch card that ended holds leave it as fixed by that card (healsbatchgone(), lib/healsrejudge.sh).
 healsexpire() { healsexpiry || { echo "conveyor: the self-heals list could not be checked for expired entries" >&2; return 1; }; }
@@ -823,7 +823,7 @@ healsexpiry() {
   healsbatchgone "$SELFHEALS" && healsbatchgone "$DOCSDRIFT" || g=1
   [ -s "$f" ] || return "$g"
   # Neither the age nor the time is read before the lock is held, so an age saved while this waited is the one used. A
-  # list locked by another writer (healsbatch() holds it across its GitHub calls) is left to the next turn: the loop never waits on it.
+  # list locked by another writer (healsbatch() holds it across its GitHub calls) is left to the next check: the loop never waits on it.
   ( flock -n 9 || exit 0
     days=$(ctl 2>/dev/null | jq -r '.rules.healsdays // empty') && [ -n "$days" ] && t=$(clock) || exit 1
     # An entry of effect harm (a real bug), or a parked cleanup one (a follow-up the owner's batch files: harmentry, lib/healsharmbatch.sh), never expires, however long nobody sees it.
@@ -845,9 +845,9 @@ healsexpiry() {
 # started on, which can write a parked finding as self-heals after the fix ran. Nor while the process a card's worktree
 # line names (p_alive()) runs on another commit than the loop's (RAN), whether or not the card has its landed line, as
 # capheals() writes after it: switchcode() (lib/card.sh) never moves a `land-branch` card to the loop's commit; nor while
-# an open card picked in the last hour names no process yet, or the records (read anew, not as the turn kept them, and
+# an open card picked in the last hour names no process yet, or the records (read anew, not as the loop kept them, and
 # before the processes) or processes cannot be read. After the mark, each upkeep job runs it with none of these waits
-# only when the list changed: a card on older code (a `land-branch` card whose pick the turn could not yet see)
+# only when the list changed: a card on older code (a `land-branch` card whose pick the loop could not yet see)
 # can still write such an entry. An older mark (not HEALSPARKEDAS) is no mark. turnupkeep() (lib/run.sh) calls it
 # first. It says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
 healsparked() { # <old cards>
@@ -867,7 +867,7 @@ healsparked() { # <old cards>
       [ ! -f "$HEALSPARKED.key" ] || [ "$key" != "$(<"$HEALSPARKED.key")" ] || exit 0
     fi
     q=$HEALSHARMJQ'def open: type == "object" and .batched == null; def parked: open and .effect == "self-heals" and (.why == $fulow or (.why | fucapwhy)) and (cleanfinding | not); def cleaned: open and cleanparked;'
-    harmargs ha; n=0 c=0; [ ! -s "$f" ] || read -r n c < <(exec 9>&-; jq -rn "${ha[@]}" "$q"'[inputs] | "\(map(select(parked)) | length) \(map(select(cleaned)) | length)"' "$f") || exit 1; [[ $n =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]] || exit 1 # the count's jq closes the lock's fd 9 first: read does not wait for it to end, and on a loaded machine it held the lock past this block, so the turn's healsexpire() (flock -n) found the list locked and expired nothing
+    harmargs ha; n=0 c=0; [ ! -s "$f" ] || read -r n c < <(exec 9>&-; jq -rn "${ha[@]}" "$q"'[inputs] | "\(map(select(parked)) | length) \(map(select(cleaned)) | length)"' "$f") || exit 1; [[ $n =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]] || exit 1 # the count's jq closes the lock's fd 9 first: read does not wait for it to end, and on a loaded machine it held the lock past this block, so the loop's healsexpire() (flock -n) found the list locked and expired nothing
     [ "$n$c" = 00 ] || { jq -c "${ha[@]}" "$q"'if parked then .effect = "harm" elif cleaned then .effect = "cleanup" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
       || { rm -f "$f.new"; exit 1; }
     [ "$c" = 0 ] || echo "conveyor: marked $c parked findings marked [cleanup] on the self-heals list as cleanup" >&2

@@ -27,9 +27,9 @@
 ## Issues
 
 If a setting changes or another card lands before a card starts, Conveyor checks the queue again.
-If the same card is still first and can start, Conveyor starts it in that turn.
+If the same card is still first and can start, Conveyor starts it at that pick.
 If another card comes first or the slot closes, Conveyor logs the card it dropped and why.
-It tries again in the same turn. It repeats the same-file check if the new issue needs it or the release limit changed.
+It tries again in the same pick. It repeats the same-file check if the new issue needs it or the release limit changed.
 Each pick gets three tries in all, including the first choice, checks of the queue and retries for changes to lanes
 or `now`. If all three fail, Conveyor logs that it stopped the pick.
 
@@ -54,7 +54,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` before the queue order, with no lane or same-file check. If you press **Start now** during
-  a pick, the loop checks the new list in the same turn. If the current issue list lacks a `now` issue, the loop
+  a pick, the loop checks the new list before it waits. If the current issue list lacks a `now` issue, the loop
   keeps picking other ready issues. The usual `now` order applies when the issue appears.
   A main-red fix goes first only if
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
@@ -105,7 +105,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
 - `conveyor.sh control rules overlap=on|off` sets the same-file check. It is off by default.
   With the check off, the pick uses the latest lanes and cap. With it on, if a lane edit changes
-  which cards can start, the loop checks again within the same three tries.
+  which cards can start, the loop checks again within the same three tries before it waits.
   A ready issue or card in `now` does not wait for this check.
   With it on, before a pick the loop asks the builder's CLI whether an issue and a card on the belt change
   the same part of the same file. Claude Code chooses the model for `haiku`. The check records the model ID
@@ -114,25 +114,25 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   It adds no wait or comment until a slot opens. It checks again if the queue, card texts, control record or
   check changes, if another card starts, or if a card lands with changes to a file the next card names.
   The picked line records `overlapAhead` as `used` or gives the reason the loop did not use the answer.
-  The first check of a turn covers every free slot: it asks about the queued issues
+  The first check after a wake covers every free slot: it asks about the queued issues
   that the free slots can take, in queue order, against the cards on the belt and against the issues before them in
-  that list. A card with no GitHub issue can take a lane and make another issue eligible. After the turn starts such a
-  card or the last issue that the check looked at, the turn continues if a slot is still free (for example, when
-  `control cap` opens another slot). In a normal turn, the check runs again only when the next card to start is an
+  that list. A card with no GitHub issue can take a lane and make another issue eligible. After the loop starts such a
+  card or the last issue that the check looked at, the loop continues if a slot is still free (for example, when
+  `control cap` opens another slot). The check runs again only when the next card to start is an
   issue. While a release run is under way, the check runs again before the next pick even when that pick starts a card
   with no GitHub issue and no issue is next.
   If an issue and card or issue #N change the same part of the same file, it adds `Depends on: #N` to the issue, with a
   comment. The issue then waits on
   #N. If you released the issue, the line does not take your yes away. If you release a new text of the issue while
-  the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an
+  the check runs, your yes stays on that text with the line added. Until its next check, the loop then starts only an
   issue that a card on the belt waits on. To remove a wrong
   dependency, use the Board's **Depends on…** ×, or `conveyor.sh control depends <issue> remove <N>`.
 - The same check also covers cards with no GitHub issue, such as split parts and review follow-ups. It sees each such
   card on the belt by its card id, and it asks about the ready cards with no GitHub issue that the free slots can
   start. Such a card waits only on a card on the belt. The check then adds `Depends on: <card id>` or
-  `Depends on: #N` to the card's entry, with no comment, and the card waits until that card lands. In that turn, the
-  loop starts only the cards that the check asked about, and the next turn asks about the others first. If that card
-  or issue ends blocked, closed or shut, the next turn removes the line, also after a `retry` of that card, and the
+  `Depends on: #N` to the card's entry, with no comment, and the card waits until that card lands. The
+  loop starts only the cards that the check asked about, and the next check asks about the others first. If that card
+  or issue ends blocked, closed or shut, the next check removes the line, also after a `retry` of that card, and the
   card is picked as before. An issue does not wait on a card with no GitHub issue.
 - Just before the build, a card reads its issue on GitHub again. If the issue has a `Depends on:` line that its pick did
   not read, the card goes back to the queue with no block. The card's log names the new dependencies, and the issue
@@ -216,10 +216,10 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   card or its card landed. A failure, such as card records that it cannot lock, exits with another code.
 - `conveyor.sh shut <card id> --done` shuts a split part whose work main already has, for example when its session
   made no change and said that main already does the part. The part must be blocked or shut. It counts as landed,
-  with no commit, so the next turn picks each part whose `Depends on:` line names it. A part that waits on it blocked
+  with no commit, so the next check picks each part whose `Depends on:` line names it. A part that waits on it blocked
   is given back. A plain `shut` of a part does not count as landed, and the parts that depend on it stay blocked.
   But the umbrella does not wait for a part whose current card you shut. It still waits for a part that a grown part
-  was cut into, until that part lands. When the umbrella waits for no part, Conveyor closes it at the next turn. Its comment names each part that you shut without landing, and says that `conveyor.sh retry <umbrella>`
+  was cut into, until that part lands. When the umbrella waits for no part, Conveyor closes it at the next check. Its comment names each part that you shut without landing, and says that `conveyor.sh retry <umbrella>`
   builds them again. If the parts are GitHub issues with no sub-issue links, Conveyor also closes the umbrella
   when the last part ends. The comment names the issues you shut. Retry each of those issues separately.
   `--done` refuses a card of an issue (close the issue and use `shut <issue> --closed`), a part that is open, not
@@ -228,7 +228,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   example after `land-branch` gave the part a new card: the refusal names the part's card now, so use that card id.
   It then says why and exits 2.
 - `conveyor.sh shut <card id> --moved` drops a split part whose work you moved out of its issue, for example to a
-  later card. The part must be blocked or shut. It is closed as not built and does not count as landed. The next turn
+  later card. The part must be blocked or shut. It is closed as not built and does not count as landed. The next check
   picks each part whose `Depends on:` line names it. The pick log says which blocked cards no longer wait on the
   part and are given back. The comment that closes the umbrella names the part as moved out and not built.
   Use `--done` only when main already has the part's work. `--moved` refuses the same cards as `--done`, and also
@@ -292,6 +292,12 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   `decision` line), it also refuses when the card does not wait on that question now: it asks another one, or it has
   an answer, or it is shut or blocked. When it refuses, it changes nothing and exits 2. To stop the card instead, use
   `conveyor.sh shut <card id>`.
+- `conveyor.sh retry <issue | card id> --land` queues the kept patch for landing. Use the card id for a card
+  with no issue. If the blocked card has no kept patch or no kept review, Conveyor refuses and changes nothing.
+  The owner can use this command at the review limit, with auto on or off. Conveyor skips the build and review.
+  If the patch no longer applies to main, Conveyor reviews the merge once, even at the limit. It keeps your
+  approval of visible changes and lint policy changes. The Test step uses saved passes. A failed test blocks
+  the card. After landing, Conveyor releases open findings as follow-ups, including P0 and P1 findings.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
   The brief of the next card still says what the earlier cards tried and why each one stopped.
@@ -308,7 +314,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   After `conveyor.sh control release <issue>`, the loop picks the issue again and starts from that kept work. This is
   the Board's **Hold**.
 - A parent issue keeps a large piece of work as one issue. Its parts are its GitHub sub-issues, and each part is an
-  issue with its own number and its own card. The loop never picks an open issue that has sub-issues. At each turn,
+  issue with its own number and its own card. The loop never picks an open issue that has sub-issues. At each check,
   the loop closes an open parent when each of its parts is closed or landed on main with every Done-when item met, with a comment that names them
   and says which landed. This is the same with the rule **Push on landing** on or off. If the rule **Split large
   issues** also split the parent into slices before it got its parts, the parent stays open and held until each of
@@ -343,10 +349,10 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   order given. A card also takes the place of its parent issue, or of the umbrella of that parent: an umbrella issue in
   the list puts its split parts and their follow-ups there. Then the other cards with no GitHub issue start, then the
   other issues. `control unpin` takes an issue number or a card ID. Any other word is refused, and the order
-  stays as it was. An order wakes the running loop, as a hold or a release does. A turn that is filling free slots
-  then starts none of the cards it chose in the old order. A pick that reads the new order chooses again, so the turn
-  can still start a card in the new order before it ends. The next turn starts at once, in the new order. With
-  no wake, a turn fills every free slot.
+  stays as it was. An order wakes the running loop, as a hold or a release does. The loop
+  starts none of the cards it chose in the old order. A pick that reads the new order chooses again.
+  The loop can start a card in the new order at once. With
+  no wake, the loop fills every free slot.
   `control rules bugproof=on` turns on **Prove a bug card's tests**. Conveyor runs the new tests on main's code
   without the fix before review. `control rules bugproof=off` restores the default. The review then judges whether
   the tests would fail. Main-red cards keep their checks with either setting.
@@ -424,11 +430,11 @@ The loop:
   unreadable, Conveyor reports that it waits for the first read.
   Conveyor checks a fresh answer from GitHub before it closes a parent issue. A read that began before you
   released an issue cannot put it back on hold for an edit.
-- At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
-  cap`). It stops at the first pick that starts no card, and tries again at the next turn. A hold, a release, an
-  order, the end of a card or a new card that is not held wakes it. The turn then starts the cards it had already
+- When an event or clock wakes it, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
+  cap`). It stops at the first pick that starts no card, and tries again at the next check. A hold, a release, an
+  order, the end of a card or a new card that is not held wakes it. The loop then starts the cards it had already
   chosen, in free slots, and stops. After an order, it starts none of them, but it can still start a card in the new order. Cards that `control now` added start first. When `control now` names an
-  issue missing from the saved list, the turn stops at the wake. Conveyor can pick that issue once the reader
+  issue missing from the saved list, the loop can still pick other ready issues. Conveyor can pick that issue once the reader
   saves a list that includes it.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file.
   `machine pause [--for <duration> | --until <UTC|HH:MM>]` and `machine resume` pause and resume every project.

@@ -112,11 +112,11 @@ t_pushranfixowed() {
     || fail "the landed fix card $c of the failed run before the push was not pushed at the next turn: $(cat "$STUB/pushcalls" "$T/$CASE/push.out" 2>&1)"
 }
 
-# Bug it catches: a push the rule Push when a card lands refused as it started (turned off after the turn read it:
+# Bug it catches: a push the rule Push when a card lands refused as it started (turned off after the loop read it:
 # pushrules()) was taken as a failed try, so once the rule was on again the same landing waited for the pack's
-# pushRetry time, though no push had gone. The Board's save is made where it can come between the turn's read of the
+# pushRetry time, though no push had gone. The Board's save is made where it can come between the loop's read of the
 # rule (owed()) and the push's own: in a stand-in of holdtake(), which push() calls first, as no other point holds a
-# started push there. The next turn, with the rule on again, starts the push.
+# started push there. The next check, with the rule on again, starts the push.
 t_pushruleoffretry() {
   pushfix true
   loop control rules push=on > /dev/null || fail "control rules push=on failed"
@@ -128,10 +128,10 @@ t_pushruleoffretry() {
     echo "why: $(jq -r .why "$PUSHLAST")"
     bash "$SRC/conveyor.sh" control rules push=on > /dev/null
     '"$STUBPUSH"'pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"' # wait: the stub push runs in the background and writes pushcalls, read below
-  [ "$(head -n 1 "$T/$CASE/push.out")" = "why: the rule Push when a card lands was turned off after this turn read it" ] \
+  [ "$(head -n 1 "$T/$CASE/push.out")" = "why: the rule Push when a card lands was turned off after the loop read it" ] \
     || fail "the push did not stop for the rule turned off as it started: $(cat "$T/$CASE/push.out")"
   [ "$(cat "$STUB/pushcalls" 2>&1)" = "c2 2" ] && [ "$(tail -n 1 "$T/$CASE/push.out")" = null ] \
-    || fail "with the rule on again, the turn did not start the push at once: $(cat "$STUB/pushcalls" "$T/$CASE/push.out" 2>&1)"
+    || fail "with the rule on again, the worker did not start the push at once: $(cat "$STUB/pushcalls" "$T/$CASE/push.out" 2>&1)"
 }
 
 # Bug it catches: the run before the push looks for the landing that broke lib/cart.test.js (it fails on c2) by
