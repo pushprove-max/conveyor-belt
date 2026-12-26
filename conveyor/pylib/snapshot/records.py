@@ -796,8 +796,9 @@ def copy(f, issues, err):
             try:
                 k.recent = recent.read(arch)
             except FileNotFoundError:
-                if os.path.exists(os.path.join(arch, "ended.jsonl")):
-                    print("conveyor: recent.jsonl is missing. Run conveyor.sh snapshot --fresh to include archived cards in live totals.", file=err)
+                if archnames(arch):
+                    recent.update(arch)
+                    k.recent = recent.read(arch)
         k.ended = readtext(os.path.join(arch, "ended.jsonl"))
         k.cards, k.lineage = keepcopy(f, since)
         k.link = link(f)

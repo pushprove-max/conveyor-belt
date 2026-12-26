@@ -4249,7 +4249,11 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 ## The snapshot
 
 Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
-The live record counts archived cards in this week's totals and the previous week's totals.
+The live record reads `archive/recent.jsonl` for this week's totals and the previous week's totals.
+If that file is missing, the first live read builds it from the monthly archives. Later live reads
+skip those archives. For the queue, Conveyor also checks `archive/ended.jsonl` for older cards and
+the entry IDs on their `picked` lines. Finished cards stay in `testactions/cards.json` but leave
+the queue. Cards given back for another try stay in the queue.
 A live read leaves the history file alone. When the live
 record shows a change to the ledger, the next `conveyor.sh history` updates the file.
 The live record gives the test counts, Card Spine,

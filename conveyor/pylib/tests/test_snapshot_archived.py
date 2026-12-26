@@ -76,6 +76,43 @@ class Archived(unittest.TestCase):
         self.assertEqual(live["cost"]["picks"], full["cost"]["picks"])
         self.assertEqual(live["reviewStops"], full["reviewStops"])
 
+    def test_first_live_read_lost_recent_totals_and_requeued_old_landings(self):
+        direct, renamed, retry, retained = (f"c20261001T0{n}0000-ex-0" for n in range(4))
+        old = [x.replace("2026-11-10", "2026-10-01") for x in (
+            line(direct, 0, "picked", "00:00:00"),
+            line(direct, 0, "landed", "00:01:00", sha="c" * 40),
+            line(renamed, 0, "picked", "01:00:00", entry="other"),
+            line(renamed, 0, "landed", "01:01:00", sha="d" * 40))]
+        self.gz("cards-2026-10.jsonl.gz", old)
+        self.gz("cards-2026-11.jsonl.gz", ARCHIVE)
+        asm.write(os.path.join(self.arch, "ended.jsonl"), "\n".join(old + ARCHIVE) + "\n")
+        # Open follow-up #11 keeps this old landing in current records, where live used to requeue it.
+        current = [x.replace("2026-11-10", "2026-10-01") for x in (
+            line(retained, 0, "picked", "03:00:00"),
+            line(retained, 0, "landed", "03:01:00", sha="e" * 40, filing=True),
+            line(retained, 0, "filed", "03:02:00", followups=[11]),
+            line(retained, 0, "pushed", "03:03:00"))]
+        asm.write(os.path.join(self.st, "cards.jsonl"), "\n".join(current + asm.CARDS) + "\n")
+        asm.write(os.path.join(self.st, "retried.jsonl"), line(retry, 0, "picked", "02:00:00", entry="again") + "\n"
+                  + line(retry, 0, "blocked", "02:01:00") + "\n")
+        entries = [{"id": key, "card": card, "title": key, "released": True, "time": "2026-10-01T00:00:00Z"}
+                   for key, card in (("first", direct), ("other", None), ("again", retry), ("kept", retained))]
+        asm.write(os.path.join(self.st, "testactions", "cards.json"), json.dumps({"cards": entries}))
+        with mock.patch("time.time", return_value=asm.NOW):
+            rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            recent = asm.assemble.recent.read(self.arch).decode().splitlines()
+            self.assertEqual({json.loads(x)["card"] for x in recent}, {A, B})
+            rc, full, err = asm.run_in(self.st, self.args)
+            self.assertEqual(rc, 0, err)
+        live, full = json.loads(live), json.loads(full)
+        self.assertEqual(live["metrics"]["week"], full["metrics"]["week"])
+        q, expected = live["queue"], full["queue"]
+        self.assertEqual([x["card"] for x in expected["cards"]], ["again"])
+        self.assertEqual(q["cards"], expected["cards"])
+        for key in ("ready", "waiting"):
+            self.assertEqual(q["picks"][key], expected["picks"][key])
+
     def summary(self):
         name = "cards-2026-11.jsonl.gz"
         self.gz(name, ARCHIVE)
