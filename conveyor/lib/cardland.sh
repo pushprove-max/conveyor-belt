@@ -90,12 +90,12 @@ cardlanding() {
   [ -z "$docpass" ] || restorepass "$c" "$n" "$wt" || return
   away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''
+  merged=''
   if [ -z "$away" ]; then
     redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
     [ $rc != 1 ] || return
     [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
   fi
-  merged=''
   while :; do
     if [ -n "$trc" ]; then
       # A product check failed on its change on main as it is now, in the pass that runs again there what failed in a
@@ -732,9 +732,7 @@ cardland() {
     if [ -n "$last" ] || [ -s "$wt.outside" ]; then
       # The earlier loop's last NO-GO is filed here, after the checks above read this card's own review: alone after a
       # GO, its findings before this review's after a NO-GO.
-      [ -z "$last" ] || [ -n "$merged" ] || [ -z "$earlier" ] || { filingreview "$wt.review" "$res" "$earlier" > "$wt.review.new" \
-        && mv -f "$wt.review.new" "$wt.review"; } || { block "$c" "$n" "$wt" "the engine could not put back the last review of the earlier loop, so it could not file the findings of that review"; return; }
-      [ -z "$last" ] || merged=1
+      mergeearlier || return
       # After a GO, the depth cap is read here: a follow-up at the cap files none of them, as after a last NO-GO.
       [ -n "$last" ] || { isfu=1; [ "$(fudepth "$issue")" -lt "$MAX_DEPTH" ] 2>/dev/null && isfu=''; }
       # The landed line's leftover says it landed on a NO-GO; its filing, that the follow-ups are on a filed line after it (DEPS landed()); at the depth cap, when a P0 or P1 gets its own card (capfiles(); bug: there it had none, so a pick took an issue that depends on this one while they were filed).

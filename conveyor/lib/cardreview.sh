@@ -32,3 +32,14 @@ filingreview() { # <review file> <verdict> <earlier review>
     cat "$1"
   fi
 }
+
+# A port reads the same outstanding findings as filing, even if it starts before cardland.
+mergeearlier() {
+  [ -n "$last" ] && [ -z "$merged" ] && [ -n "$earlier" ] || return 0
+  filingreview "$wt.review" "$res" "$earlier" > "$wt.review.new" &&
+    mv -f "$wt.review.new" "$wt.review" || {
+      block "$c" "$n" "$wt" "the engine could not put back the last review of the earlier loop, so it could not file the findings of that review"
+      return 1
+    }
+  merged=1
+}

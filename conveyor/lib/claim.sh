@@ -485,7 +485,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # Its slot under the cap may have gone to a held card while it waited: it waits for room first (capowed(), lib/cardland.sh).
     rm -f "$3.idle" "$3.nocap"; [ -z "$waited" ] || { rm -f "$3.live"; waited=''; locked waitlap "$1" "$3" || :; }; capowed "$1" "$2" "$3" "$5"
     old=$(git -C "$3" rev-parse HEAD 2>&1) || { block "$1" "$2" "$3" "$5: the engine could not read the commit of the worktree:${old:0:300}"; return 1; }
-    [ "$old" != "$(git rev-parse "$onto" 2>/dev/null)" ] || return $moved
+    [ "$old" != "$(git rev-parse "$onto" 2>/dev/null)" ] || break
     # A card an ordered card went past is reviewed again on main as it is now, even when its patch applies there, and
     # even when that card landed before this claim.
     cl=$(claimread "$3.claim") || { block "$1" "$2" "$3" "$5: the engine could not read the claim on the files of the card"; return 1; }
@@ -516,8 +516,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     betweenstart "$1" "$2" fit
     fs=$SECONDS
     t=$(claimpy move "$3" "$onto" "$old" 2>&1); case $? in
-      0) fitrec "$1" "$2" ok clean "$fs"; return $moved ;;
-      3) parsecheck=1; fitrec "$1" "$2" ok threeway "$fs"; return $moved ;;
+      0) fitrec "$1" "$2" ok clean "$fs"; break ;;
+      3) parsecheck=1; fitrec "$1" "$2" ok threeway "$fs"; break ;;
       5) mt=${t%%$'\n'*} cf=${t#*$'\n'} ;;
       7) block "$1" "$2" "$3" "$5: the engine could not remove the three-way merge of the card onto main:${t:0:300}"; return 1 ;;
       *) block "$1" "$2" "$3" "$5: the engine could not move the change of the card onto main:${t:0:300}"; return 1 ;;
@@ -552,7 +552,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         fitafter=$resolved
         printf '%s\n' "$t" > "$3.fitseen" || { block "$1" "$2" "$3" "$5: the engine could not write the section of the review of the fast resolver's merge, so nothing landed"; return 1; }
         echo "conveyor: card $1: the fast resolver's merge goes to one review of its merged conflicts before it lands: $(sed -n '/^$/q; s/^- //p' "$3.fitseen" | paste -sd ';')"
-        parsecheck=1; rm -f "$3.base"; return 2
+        parsecheck=1; rm -f "$3.base"; moved=2; break
       fi
       # The owner's yes to a lint policy change covers one policy diff (lintyes()), and no landing gate runs after this
       # merge: a policy diff (lintpolicy()) that is not the one the gate let through (card()'s ph, cardready()) stops
@@ -577,14 +577,14 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
           fi
         fi
       fi
-      parsecheck=1; rm -f "$3.base"; return $moved
+      parsecheck=1; rm -f "$3.base"; break
     fi
     if [ "${7:-}" = conflict ] || [ -n "$caught" ]; then
       err=$(git -C "$3" reset -q --hard "$old" 2>&1 && git -C "$3" apply --index "$3.patch" 2>&1) \
         || { block "$1" "$2" "$3" "$5: the engine could not put the change of the card back in the worktree:${err:0:300}"; return 1; }
       rm -f "$3.base"
       [ "${7:-}" != conflict ] || return 3
-      return $moved
+      break
     fi
     # Not ready: the card gives way while one session fits it onto main, and is reviewed before it claims again (unless
     # it clashed in documentation alone, docsonly(), and the session left the rest as it was: below).
@@ -628,8 +628,16 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # tested() writes none on it, so cardtest() runs its tests whole (tests()).
     if [ -n "$before" ] && [ "$(cardpatch "$3" ':(exclude)*.md')" = "$before" ]; then [ -z "$dp" ] || marktested "$1" "$2" "$3" "$dp" || return 1; continue; fi
     moved=2
-    [ -z "$away" ] || return 2
+    [ -z "$away" ] || break
   done
+  # Every owner-requested merge review carries the open findings before it replaces the review file.
+  if [ "$moved" = 2 ] && [ "${rland:-}" = owner-land ]; then
+    [ "$res" != NO-GO ] || mergeearlier || return 1
+    fin=$res
+    finend=$ended
+    prv=$PORTREVIEW
+  fi
+  return "$moved"
 }
 
 # Each card lands alone. A card ready to land: one whose own product checks and changed tests passed after a GO, its

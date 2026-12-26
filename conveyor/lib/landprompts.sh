@@ -29,7 +29,7 @@ Resolve the conflict and change nothing else: keep what main has gained, and add
 # shellcheck disable=SC2034 # used in lib/card.sh
 PORTREVIEW='# This review is of a port alone
 The change below finished its review loop on this card or an earlier card of this issue. It did not land because of a
-landing conflict, a stop for the owner'"'"'s yes, or a block that review-land gave back, and main has moved on since. A session has since brought that change onto main as it is now. Review the port alone: a
+landing conflict, a stop for the owner'"'"'s yes, or a block that review-land gave back, and main has moved on since. Conveyor has since brought that change onto main as it is now. Review the port alone: a
 conflict resolved wrongly, a part of the change lost, something added that the change did not hold, or a change main
 made undone. Do not review the rest of the change again: it was reviewed. The difference between the kept patch and
 the staged change, line for line (- is the kept patch, + the staged change), is the file named below. Its hunk
