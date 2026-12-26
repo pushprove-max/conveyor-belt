@@ -3784,6 +3784,9 @@ issue number, as a link, and the issue title.
 
 ## Tests page
 
+On **Tests**, **Benchmarks** and **Cost**, a button that needs an admin is off for other users.
+Point to it to see “Only an admin can do this”. You can still estimate the cost of a judge replay.
+
 When `test.command` in `.conveyor/project.json` is empty, the Tests tab shows **no tests yet**.
 Conveyor records the Test step as skipped and gives the reason. It runs no push check or release suite.
 

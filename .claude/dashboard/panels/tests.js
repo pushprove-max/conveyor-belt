@@ -275,9 +275,12 @@
     const at = where === 'set' && S.setEl ? S.setEl : S.el, n = at && at.querySelector('.tests-note');
     if (n) n.textContent = text;
   }
+  const adminActions = new Set(['cpu-save', 'map-build', 'map-update', 'map-stop', 'reset-save', 'reset-review', 'reset-apply',
+    'pattern-stop', 'pattern-dismiss', 'pattern-cluster-file', 'suite-stop']);
   function button(text, cls, act, label, fn) {
     const b = S.ctx.h('button', `btn ${cls || ''}`.trim(), text);
     b.type = 'button'; b.dataset.act = act; b.setAttribute('aria-label', label || text);
+    if (adminActions.has(act)) window.DASH_APP.update.adminOnly(b);
     b.onclick = fn;  // a property, not a listener: a button the draw keeps (parts/tests-rows.js PLACE) takes its new copy's
     return b;
   }

@@ -129,6 +129,7 @@
       send('suite-plan', ['--target', m], (t) => `Started: ${NAME}, target ${m} min. ${t.replace(/^conveyor: /, '')}`.trim());
     });
     b.disabled = !seat;
+    window.DASH_APP.update.adminOnly(b);
     row.append(b, h('span', 'board-from', seat ? 'A session on the Tests model reads the suite and plans settings and cards. It changes nothing.' : NO_SEAT));
     return row;
   }
@@ -154,6 +155,7 @@
     const apply = button(`Apply ${sel.length} ${sel.length === 1 ? 'setting' : 'settings'}`, 'btn-primary', 'suite-apply', `Apply the ${sel.length} settings checked`,
       () => send('suite-plan-apply', [p.id, ...sel], (t) => `Applied: ${t.replace(/\n/g, ' ')}`));
     apply.disabled = !sel.length;
+    window.DASH_APP.update.adminOnly(apply);
     el.append(ul, apply);
     return el;
   }
@@ -198,6 +200,7 @@
     const sel = cs.filter((c) => !filedOf(p, c.n) && pk.cards.has(c.n));
     const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary', 'suite-file', `File the ${sel.length} cards selected`, () => fileCards(p, pk, sel));
     file.disabled = !sel.length;
+    window.DASH_APP.update.adminOnly(file);
     el.append(file);
     return el;
   }

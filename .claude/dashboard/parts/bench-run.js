@@ -352,6 +352,7 @@
     const off = why || (l && l.state === 'running' ? 'A run goes now: this task can run again when it ends.' : K.B.busy ? 'The Board waits for the answer to the last action.' : '');
     b.disabled = Boolean(off);
     b.title = off || `Runs this task alone on ${K.plural(names.length, 'arm')}, and keeps the results apart.`;
+    window.DASH_APP.update.adminOnly(b);
     return [b, off ? h('p', 'bench-small bench-muted bench-again-why', off) : '', K.refusedAt(`again-${id}`)];
   }
   // The mockup's Back to the page the task was opened from (the Scoreboard when that is not known: a reload, a link),

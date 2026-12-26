@@ -8,7 +8,7 @@
   let PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
     section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING, ta,
     ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send, copy,
-    actArgs, actSaid, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
+    actArgs, actSaid, stopButton, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
     anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control;
   // The bar's one line when a list action's request got no answer: the build machine may have done some of its files.
   const LOST = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
@@ -432,7 +432,7 @@
             lim ? S.ctx.text.measure('Runs', mmss(u), mmss(lim), u / lim) : S.ctx.text.measure('Runs', mmss(u)));
         } else if (queued(a)) line.append(h('span', 'board-from', queuedSaid(a)));
         else line.append(...result(a));
-        if (live(a) && ID.test(a.id)) line.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', `Stop: ${actSaid(a)}`, () => stop(a)));
+        if (live(a) && ID.test(a.id)) line.append(stopButton(a, `Stop: ${actSaid(a)}`));
         else line.append(button('Copy', 'btn-quiet', 'copy', `Copy the text: ${actSaid(a)}`, () => copy(S.texts.get(a.id) || '')));
       }
       li.append(line);
@@ -709,7 +709,7 @@
     ({ PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
       section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING,
       ta, ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send,
-      copy, actArgs, actSaid, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
+      copy, actArgs, actSaid, stopButton, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
       anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control } = shared);
     return { actionsHead, selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress, seatSelect, viewHas, goto };

@@ -8,7 +8,7 @@
 // with it. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { css, lookCss, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
-  trackOf, openEvery } from './dashboard-view.helpers.mjs';
+  trackOf, openEvery, TA } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, coreOf, two, live, snap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -22,6 +22,22 @@ const prefs = (w) => {
 };
 // The ids of the panels v2's grid shows (not hidden by the reader; a panel of another view is still in the list).
 const listed = (w) => Array.from(w.document.getElementById('grid').children).filter((p) => !p.hidden).map((p) => p.dataset.panel);
+
+test('Cost: a member can estimate a replay but only an admin can run it', async () => {
+  const w = v2({ query: '?tab=telemetry&view=cost' }), d = full();
+  d.panels.cost.data.cards.replays = [{ repo: 'sample', judge: { choices: ['model'] } }];
+  deliver(w, d);
+  await settle();
+  w.DASH_APP.update.setMe({ role: 'member' });
+  w.replies = { control: TA.reply(JSON.stringify({ model: 'model', reviews: 1, findings: 1, usd: 1 })) };
+  act(shown(w, 'cost'), 'replay-estimate').click();
+  await settle();
+  const run = () => act(panel(w, 'cost'), 'replay-run');
+  assert.equal(run().disabled, true);
+  assert.equal(run().title, 'Only an admin can do this');
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  assert.equal(run().disabled, false);
+});
 
 // ---- motion ----
 test('under reduced motion nothing animates', () => {

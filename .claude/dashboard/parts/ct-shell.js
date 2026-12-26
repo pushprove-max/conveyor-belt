@@ -830,7 +830,7 @@
   const upd = CT_UPD.create({ app: () => app, R: UPD_R, OV, go, redraw: () => {
     if (!started) return;
     draw();
-    for (const id of ['health', 'machine-all', 'machine']) {
+    for (const id of ['health', 'machine-all', 'machine', 'tests', 'bench', 'cost']) {
       const p = app.panels.get(id);
       if (!p?.ctx || p.body.hidden || p.el.hasAttribute('data-ct-off')) continue;
       if (p.state === 'ready' || (id === 'health' && cur.sub === 'clis')) p.ctx.redraw();
