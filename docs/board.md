@@ -1312,6 +1312,7 @@ Click **Open →** to read **2. Decisions** for free. **1. Brief** keeps your se
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
 On a plan card, click **Rename** to change the title or description. Enter 1 to 80 characters on one line for the title.
+You can change the title and keep a long description, even one with 6,000 characters.
 Click **Save changes** or **Cancel**. In an open plan, click **More**, then **Rename** and **Save name**.
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.

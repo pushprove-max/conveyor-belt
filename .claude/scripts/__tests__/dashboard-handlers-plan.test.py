@@ -164,7 +164,8 @@ class PlanRoutes(PlanLimits):
     def test_rename_bounds_the_body_and_keeps_the_name_out_of_the_command(self):
         path = f'/api/plans/{ID}/rename'
         body = {'repo': 'sample', 'rev': 3, 'name': "Queue ' $(filters)"}
-        for name, status in [(' ' * 4096 + 'x', 413), ('a\u2028b', 400), ('a' * 81, 400), (None, 400)]:
+        self.assertEqual(dh.post(path, dict(body, description='x' * ds.PLAN_BODY), self.adm).status, 413)
+        for name, status in [('a\u2028b', 400), ('a' * 81, 400), (None, 400)]:
             self.assertEqual(dh.post(path, dict(body, name=name), self.adm).status, status)
         self.assert_nothing_ran('bad_name_runs_nothing')
         self.assertEqual(dh.post(path, body, self.adm).status, 200)
@@ -723,7 +724,8 @@ jq ".[:${BASH_REMATCH[1]:-30}]" "F/issues"
             self.assertEqual(dh.post(url, {'repo': 'sample'}, self.adm).status, 400)
             self.assertEqual(dh.post(url, body, self.adm).status, 200)
             self.assertTrue(calls().endswith(f'plan {act} {ID} --rev 4'), calls())
-        rename = dict(body, name='Queue', description="It's $(echo safe)")
+        # The name-only byte limit used to reject a rename with a 6000-character description.
+        rename = dict(body, name='Queue', description="It's $(echo safe)".ljust(6000, 'x'))
         self.assertEqual(dh.post(f'/api/plans/{ID}/rename', rename, self.adm).status, 200)
         self.assertTrue(calls().endswith(' --description ' + rename['description']), calls())
 

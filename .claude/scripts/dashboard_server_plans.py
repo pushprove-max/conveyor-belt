@@ -687,7 +687,7 @@ class Plans:
         if (delete and not PLAN_ID.fullmatch(m.group(2))) or (plan is not None and not PLAN_ID.fullmatch(plan)):
             return self.reply(400, 'check the plan and screenshot ids')
         limits = {'edit': 16 << 20, 'repair': 16 << 20, 'start': PLAN_BODY + PLAN_SHOT_COUNT * PLAN_SHOT_BODY, 'shots': PLAN_SHOT_BODY,
-                  'rename': 4096, 'copy': 4096, 'move': 4096, 'delete': 4096, 'restore': 4096}
+                  'copy': 4096, 'move': 4096, 'delete': 4096, 'restore': 4096}
         body = self.json_body(limits.get(act, PLAN_BODY))
         if body is None:
             return None
