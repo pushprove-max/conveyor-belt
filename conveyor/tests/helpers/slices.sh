@@ -14,10 +14,10 @@ big() { # <number> [<label>...]
 # A valid split: slice 1 covers D1 and D2, slice 2 covers D3 and depends on slice 1.
 SPLIT2='{"verdict":"split","why":"two parts","slices":[{"title":"part one","files":["src/app.sh"],"doneWhen":["one done"],"covers":[1,2]},{"title":"part two","files":["src/test.sh"],"doneWhen":["two done"],"covers":[3],"dependsOn":[1]}]}'
 # The case's main with src/app.sh, the rule set to <rule>, the stub judge answering <answer>.
-slices() { # <rule> <answer> <issues json>
+slices() { # <split rule> <answer> <issues json> [<grown rule>]
   setup "$3"; tune '.split.doneWhen = 3'
   mkdir -p "$R/src" && echo 'hello split' > "$R/src/app.sh" && git -C "$R" add src && git -C "$R" commit -qm app || fail "main's src/app.sh"
-  jq -c --arg r "$1" '.rules.split = $r' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  jq -c --arg r "$1" --arg g "${4:-off}" '.rules.split = $r | .rules.grown = $g' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   printf '%s\n' "$2" > "$STUB/answer"
   export CONVEYOR_SPLIT_CMD='cat > "$STUB/prompt"; echo x >> "$STUB/judged"; cat "$STUB/answer"'
 }
@@ -47,7 +47,8 @@ GROWN='{"verdict":"split","why":"the tests apart","core":["src/c1.sh"],"slices":
 FIVE='for f in c1 c2 c3; do echo "$f" > "src/$f.sh"; done; echo more >> src/s1.sh; echo new > src/s2.sh'
 GYES='Visible change approved: yes, 2026-11-02'
 grown() { # <rule>
-  slices "$1" "$GROWN" "[$(big 7 | jq -c --arg l "$GYES" '.body = "Change src/app.sh.\n\nDone when:\n- first\n- second\n\n" + $l')]"; tune '.split.growFiles = 3'
+  slices off "$GROWN" "[$(big 7 | jq -c --arg l "$GYES" '.body = "Change src/app.sh.\n\nDone when:\n- first\n- second\n\n" + $l')]" "$1"
+  tune '.split.growFiles = 3'
 }
 
 # A later card (c7) of issue 7 whose change grows past split.growFiles again (FIVE: 5 files over 3), the judge splitting

@@ -49,6 +49,7 @@ class Rules(Shape):
     relnotes: bool = ABSENT
     splitissues: bool = ABSENT
     split: Literal["off", "shadow", "on"] = ABSENT
+    grown: Literal["off", "shadow", "on"] = ABSENT
     pick: Literal["off", "on"] = ABSENT
     healsdays: float = ABSENT
     batchsize: float = ABSENT

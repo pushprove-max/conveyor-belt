@@ -30,6 +30,7 @@
     "push": false,
     "visible": false,
     "split": "on",
+    "grown": "off",
     "pick": "off",
     "lint": true,
     "testissues": true,

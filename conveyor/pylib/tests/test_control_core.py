@@ -724,6 +724,16 @@ class RuleBoundaries(Base):
         for k in flags:
             self.assert_stored_bad_values(k, (("on", "field rules"), (1, "field rules"), (None, "field rules")))
 
+    def test_grown_independent_of_split(self):
+        """An older record with split on must not enable the staged check or accept invalid modes."""
+        self.put({"rules": {"split": "on"}})
+        self.assertEqual(self.read_current()["rules"]["grown"], "off")
+        for mode in ("shadow", "on", "off"):
+            r = self.rec("rules", f"grown={mode}", keys=["prefix=area:"])
+            self.assertEqual((r["rules"]["grown"], r["rules"]["split"]), (mode, "on"))
+        self.assert_rule_bad_values("grown", ("maybe", ""))
+        self.assert_stored_bad_values("grown", (("maybe", "field rules"), (True, "field rules")))
+
     def test_lint_visible_push_and_split_boundaries(self):
         """Bug caught: lint, visible, push or split lost its default (true, false, false, on), overrode a saved
         non-default value, polluted rules.never, accepted invalid values (such as visible=shadow or split=maybe) or

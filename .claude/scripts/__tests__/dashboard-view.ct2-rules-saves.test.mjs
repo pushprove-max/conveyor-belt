@@ -116,6 +116,20 @@ test('All open issues: an armed Retry in a collapsed panel leaves no data-armed 
   assert.deepEqual(Array.from(w.document.querySelectorAll('[data-armed]'), (b) => b.dataset.act), [], 'a control keeps data-armed after its arming ended');
 });
 
+test('Rules: saving and undoing Split grown changes leaves the pre-build check on', async () => {
+  const d = full(), c = d.panels.rules.data.control;
+  c.rules = { ...c.rules, split: 'on', grown: 'off' };
+  const w = v2({ query: '?tab=rules&group=queue' }); deliver(w, d);
+  const pressed = (key) => act(rulesP(w), key).getAttribute('aria-pressed');
+  assert.equal(pressed('grown-off'), 'true');
+  act(rulesP(w), 'grown-shadow').click(); await settle(); await settle();
+  assert.equal(pressed('grown-shadow'), 'true');
+  assert.equal(pressed('split-on'), 'true');
+  undo(w).click(); await settle(); await settle();
+  assert.equal(pressed('grown-off'), 'true');
+  assert.deepEqual(w.posts.map((p) => p.body.args), [['grown=shadow'], ['grown=off']]);
+});
+
 // Bug it catches: the Undo of an Undo read a rule that keeps a word (off, shadow or on) as on or off, so Off to Shadow,
 // then Undo twice on the Done line, sent split=on: real splits the user never chose.
 test('Rules: the second Undo on the Done line puts Shadow back, not On', async () => {

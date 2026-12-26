@@ -1269,7 +1269,7 @@ sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next chec
 When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules tab). The judge gets the issue
 and the files that it names, as they are on main. The judge is told to keep each slice to at most `split.partFiles`
 files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. Conveyor does not count the files of an
-answer. A split part that grows past that limit goes to the judge again before its review (see the grown change below).
+answer. With **Split grown changes** set to Shadow or On, a part that exceeds that limit goes to the judge before review.
 
 The judge keeps the issue whole if all slices would have to wait their turn to change the same files.
 It combines a small slice with the slice it needs if the small slice changes only one file, changes 150 lines
@@ -1382,7 +1382,11 @@ all declined or found outside the card's change counts as a GO.
 
 ### A change that grows while it is built
 
-A card's change can grow large while it is built and fixed. Before each review, Conveyor counts the files of the
+On the Rules tab, **Split grown changes** controls this check independently of **Split large issues**.
+It is off by default, including for projects that have never set it.
+Use `conveyor.sh control rules grown=shadow` to record the judge's answer, `grown=on` to act on it or `grown=off` to stop the check.
+
+With Shadow or On, before each review Conveyor counts the files of the
 card's change, with documentation (`*.md`) left out. When the count is more than `split.growFiles` in
 `.conveyor/project.json`, the next review also asks the judge one time. The judge gets the issue and the change. It
 answers keep, or it keeps the core change of the issue on the card and names 1 to 5 slices. Each slice has a title,
@@ -1433,7 +1437,7 @@ example a fix card of a red main, are not counted.
 A card can start after an earlier card of the issue stopped while it filed slices. If a slice that you opened and that
 the stopped card filed is still open and takes files of the change, Conveyor blocks the card before each review. Only
 slices that you opened count (your account or a login in `owners`). This is true with each
-setting of Split large issues, also when the judge keeps the change, when the card files slices of its own for other
+setting of Split grown changes, also when the judge keeps the change, when the card files slices of its own for other
 files, and when a fix session adds such a file after the first review. If you
 rename the file heading of such a slice, it still counts, with the files that the stopped card planned for it. If
 Conveyor cannot find the files of such a slice, it counts all the same, and the blocked line tells you that its files

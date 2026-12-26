@@ -439,7 +439,7 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
           + $from + "## The Done-when items of #\($n) this slice covers\n" + ($s.covers | map("- D\(.): \($dw[. - 1])") | join("\n"))
           + (if $s.dependsOn == [] then "" else "\n\n" + ($s.dependsOn | map("Depends on: #\($nums[. - 1])") | join("\n")) end)
         else
-          "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c) moved this part out of its change for #\($n), which grew past the pack'"'"'s split.growFiles files, under the rule Split large issues: #\($n) lands without it.\n\n"
+          "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c) moved this part out of its change for #\($n), which grew past the pack'"'"'s split.growFiles files, under the rule Split grown changes: #\($n) lands without it.\n\n"
           + $from + "## The files of that change this slice builds again\n" + ($s.files | map("- " + .) | join("\n"))
           + "\n\nDepends on: #\($n)" + ($s.dependsOn | map("\nDepends on: #\($nums[. - 1])") | join(""))
         end
@@ -623,7 +623,7 @@ splitmade() { # <card> <issue> <splitfile or splitcards>
 }
 # A change that grew while it was built (#448). card() calls growcheck() before each review of a card of an issue of
 # its own or of a split part (not a branch), until it has asked the judge once (it sets the caller's grown). With
-# the rule Shadow or On, a card whose issue is no follow-up, and whose staged change holds more files than the pack's
+# Split grown changes set to Shadow or On, a card whose issue is no follow-up, and whose staged change holds more files than the pack's
 # split.growFiles (documentation, *.md, left out), the judge is given the issue, the files with their lines added and
 # removed, and the change (its first GROW_DIFF characters), once and SPLIT_TIMEOUT at most. A split part (a card of
 # issue 0 whose picked line has noIssue "Split part of #<n>", growpart()) is checked as well, follow-up label and all,
@@ -709,7 +709,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   local c=${CARDCTL:-} rule lim files k p d ans model='' use='' v g nums f t after u o x w part='' ids sn fc
   [ "$2" != 0 ] || { part=$(growpart "$1") && [ -n "$part" ]; } || return 0
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
-  rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
+  rule=$(jq -r '.rules.grown // "off"' <<<"$c" 2>/dev/null)
   # Each way on with no slice filed first blocks on open slices a stopped grown filing left on this change's files
   # (growbeside(), lib/grow.sh). Bug: the kept patch was built whole beside them and they built the same files again.
   [ "$rule" = shadow ] || [ "$rule" = on ] || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }

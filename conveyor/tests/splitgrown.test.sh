@@ -41,6 +41,36 @@ t_splitoversizetwice() {
     fail "second overage missing from split reason"
 }
 
+# Split on must ask about the issue without asking again about the five staged files.
+t_grownoff() {
+  slices on '{"verdict":"keep","why":"one change"}' "[$(big 7)]"
+  tune '.split.growFiles = 3'
+  fx_wt "$FIVE" src/s1.sh 'main s1'
+  fx_in 'splitcheck c7 7 && growcheck c7 7 "$FXWT" "$(big 7)" brief'
+  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] &&
+    st 'select(.step == "split" or .step == "grown")' | jq -se 'length == 1 and .[0].split.verdict == "keep"' >/dev/null ||
+    fail "expected only the pre-build verdict, got $(judged) calls and exit $RC"
+}
+
+# Turning the judge off must not let a patch duplicate an open slice from a stopped filing.
+t_grownoffbeside() {
+  grownagain "" 'began c6 7 file "{\"replaces\":[],\"slices\":[{\"files\":[\"src/s1.sh\"]}]}" || exit 3
+    CARDCTL="{\"rules\":{\"grown\":\"off\"}}"; ' '["src/s1.sh"]'
+  [ "$RC" = 1 ] && [ "$(judged)" = 0 ] && grep -q 'Split grown changes' "$STUB/filed" &&
+    st 'select(.step == "blocked")' | jq -e '.reason | contains("src/s1.sh")' >/dev/null ||
+    fail "expected the earlier slice of src/s1.sh to block the patch with grown off (exit $RC)"
+}
+
+# Shadow must record the proposed split even with pre-build splitting off, without removing files.
+t_grownshadow() {
+  grown shadow
+  fx_wt "$FIVE" src/s1.sh 'main s1'
+  fx_in 'growcheck c7 7 "$FXWT" "$(big 7)" brief'
+  [ "$RC" = 0 ] && [ ! -s "$STUB/filed" ] && [ "$(git -C "$FXWT" diff --cached --name-only | wc -l)" -eq 5 ] &&
+    st 'select(.step == "grown")' | jq -e '.grown.mode == "shadow" and .grown.verdict == "split"' >/dev/null ||
+    fail "expected a proposed split with the patch intact: $(grownwhy)"
+}
+
 # A late split used to drop three files from the patch and file a follow-up.
 t_grownthree() {
   grownagain "$(jq -c '.core += [.slices[0].files[0]] | .slices[0].files |= .[1:]' <<<"$GROWN")" ""

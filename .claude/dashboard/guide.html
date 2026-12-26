@@ -832,7 +832,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
     <p>Large work fits better as a parent issue with smaller parts than as one huge card. Conveyor supports two ways to break up big issues:</p>
     <ul>
       <li>Attach existing smaller issues as GitHub sub-issues of a parent issue, or create held parts in order with <code>Depends on:</code> links between them. Conveyor never builds the parent issue and closes it automatically once all parts land or close.</li>
-      <li>Keep <strong>Split large issues</strong> On (the default on the Rules tab under <strong>Queue &amp; intake</strong>). When an issue crosses a limit (Done-when items, Files named, Areas named or Characters, all set on the Rules tab), the judge keeps it whole or cuts it into 2 to 6 slices. Conveyor holds the original issue as an umbrella and closes it once every slice lands. If a card's diff grows too wide during build, the judge can also keep the core change and split the rest into follow-up slices.</li>
+      <li>Keep <strong>Split large issues</strong> On (the default on the Rules tab under <strong>Queue &amp; intake</strong>). When an issue crosses a limit (Done-when items, Files named, Areas named or Characters, all set on the Rules tab), the judge keeps it whole or cuts it into 2 to 6 slices. Conveyor holds the original issue as an umbrella and closes it once every slice lands. To let the judge move files from a large change into follow-ups before review, turn on <strong>Split grown changes</strong>. It is off by default.</li>
     </ul>
 
     <p>To attach existing issues as sub-issues of a parent issue, run:</p>
@@ -1138,7 +1138,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
         <tbody>
           <tr>
             <td><strong>Queue &amp; intake</strong></td>
-            <td><strong>Issue filtering</strong>: <strong>Build issues</strong> (P0 to P3 and Follow-ups), <strong>Never build</strong> area labels, <strong>Wait for the issues it depends on</strong> and <strong>Follow-up depth</strong> (1 to 5, default 3). <strong>Where new issues start</strong>: <strong>Your new issues start in</strong>, <strong>Collaborators' issues start in</strong>, <strong>Outside issues</strong> (always Held) and <strong>Flaky-test issues start held</strong>. <strong>Large issue splitting</strong>: <strong>Split large issues</strong> (Off, Shadow or On, plus its four limits).</td>
+            <td><strong>Issue filtering</strong>: <strong>Build issues</strong> (P0 to P3 and Follow-ups), <strong>Never build</strong> area labels, <strong>Wait for the issues it depends on</strong> and <strong>Follow-up depth</strong> (1 to 5, default 3). <strong>Where new issues start</strong>: <strong>Your new issues start in</strong>, <strong>Collaborators' issues start in</strong>, <strong>Outside issues</strong> (always Held) and <strong>Flaky-test issues start held</strong>. <strong>Large issue splitting</strong>: <strong>Split large issues</strong> (Off, Shadow or On, plus its four limits) and <strong>Split grown changes</strong> (Off, Shadow or On).</td>
           </tr>
           <tr>
             <td><strong>Models &amp; AI</strong></td>

@@ -252,6 +252,13 @@ class ReleaseNotesControlContract(unittest.TestCase):
         self.assertTrue(script.endswith(' control'))
 
 
+class GrownControlContract(unittest.TestCase):
+    def test_control_ok_accepts_grown_shadow_on_save_and_undo(self):
+        body = {'action': 'rules', 'args': ['grown=shadow'], 'repo': 'sample'}
+        self.assertTrue(dh.ds.control_ok(body))
+        self.assertTrue(dh.ds.control_ok({**body, 'undoes': [['rules', ['grown=off']]]}))
+
+
 class TimedPauseAndQuietControlContract(unittest.TestCase):
     # Bug it catches: control_ok/machine_ok rejected valid timed-pause args or quiet=... rules, or accepted
     # out-of-range durations, bad UTC dates, equal quiet-hours bounds, quiet=on, or extra args.

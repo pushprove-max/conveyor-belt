@@ -114,6 +114,21 @@ const toStep = (w, name) => {
 };
 const toBelt = (w) => toStep(w, 'Belt & lanes');
 
+test('v2 Setup: issue limits stay under Split large issues and Review defaults Split grown changes to Off', async () => {
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
+  Object.assign(d.panels.rules.data.control.rules, { split: 'off', grown: 'on' });
+  const w = rulesPage();
+  deliver(w, d);
+  const rows = drawnRows(w).map((r) => r.dataset.rule);
+  assert.deepEqual(rows.slice(rows.indexOf('split'), rows.indexOf('grown') + 1),
+    ['split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'grown']);
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  toStep(w, 'Queue & intake');
+  assert.equal(act(rowOf(w, 'grown'), 'onboard-default-grown').textContent, 'default: Off');
+  const posts = await clickNext(w);
+  assert.ok(posts.some((p) => p.action === 'rules' && p.args.includes('grown=off')), JSON.stringify(posts));
+});
+
 // Bugs: Setup drew the Lanes row for the default's Cards at once (6) while the record ran 8, so a kind given to Card 1
 // sent six lanes and dropped Card 8's kinds. A kind dropped on a lane was saved, but the box heard no drop, so Lanes
 // stayed unset. A second click on a kind picked in the tray set Lanes and kept the pick, where the Rules panel drops it.

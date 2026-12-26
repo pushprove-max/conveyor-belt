@@ -2235,7 +2235,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 
 1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on, Check for overlapping work,
    Follow-up depth, Your new issues start in, Collaborators' issues start in, Outside issues, Flaky-test issues start
-   held, and Split large issues and its limits.
+   held, Split large issues and its limits, and Split grown changes.
 2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Build prompt, Reviewer,
    Judge, Findings the Judge always accepts, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
@@ -2481,7 +2481,7 @@ for the capability comparison table.
    - **Where new issues start**: **Your new issues start in** (Queue or Held), **Collaborators' issues start in** (Queue
      or Held: `conveyor.sh control start collaborator queue|held`), **Outside issues** (always Held: its one choice
      does nothing) and **Flaky-test issues start held** (On or Off).
-   - **Large issue splitting**: **Split large issues** and its limits.
+   - **Large issue splitting**: **Split large issues** and its limits, then **Split grown changes**.
 2. **Models & AI**
    - **Reviews**: the review rules of `conveyor.sh control rules` ([Commands](commands.md)). A rule that you have not
      set shows the pack's value, or the default, with a line that says which.
@@ -2886,6 +2886,9 @@ issue that reaches one limit goes to the Judge. With the rule Off, the limits ha
 you set with the command, and that the row does not list, shows as one more choice. Click a number to set the limit in
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
 does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
+
+**Split grown changes** is off by default. It controls the [check before review](configuration.md#a-change-that-grows-while-it-is-built).
+Shadow records the Judge's answer. On lets Conveyor move files into follow-ups.
 
 **Auto-pick models by card group** has two settings, Off and On. Off is the default. With On, Conveyor records
 each card's group, its builder and the Judge's choice of seats. The card uses those seats for the build and review.

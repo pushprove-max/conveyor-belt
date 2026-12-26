@@ -98,7 +98,7 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   It names a part that you dropped with `--moved` apart from them, as moved out and not built.
   `conveyor.sh retry` does not build that part again.
   A part inherits the yes that the owner gave to the umbrella for a
-  visible change. The parts of a change that grew past `split.growFiles` are still issues. A part whose change grows
+  visible change. The parts of a change that grew past `split.growFiles` are still issues. With **Split grown changes** set to Shadow or On, a part that grows
   past `split.partFiles` files (`*.md` left out) goes to the judge before its review. In Shadow, or when the judge
   answers keep, the part stays whole. For both file limits, if the slices together would move three files or
   fewer, Conveyor keeps the change whole. The `grown` line says why. In On, when the judge splits off four
