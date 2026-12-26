@@ -269,6 +269,7 @@ t_reviewtestedits() {
 t_reviewtesteditswire() {
   local dir=$T/$CASE
   ckpt after_build
+  tune '.review.maxReviews = 4' # The scan failure below needs a fourth review.
   printf '%s\n' 't_keep() {' '  ok || fail "keep"' '}' > "$FXWT/a.test.sh"
   git -C "$FXWT" add a.test.sh && git -C "$FXWT" -c user.name=t -c user.email=t@example.com commit -qm testbase
   printf '%s\n' 't_keep() {' '  :' '}' > "$FXWT/a.test.sh"
@@ -322,7 +323,11 @@ t_reviewtesteditswire() {
     # Pass 4: scan failure during cardreview() logs diagnostic and omits summary without blocking.
     printf "%s\n" "t_keep() {" "  :" "}" > "$wt/a.test.sh" && git -C "$wt" add a.test.sh
     pretest() { go=""; }; testedits() { return 1; }
-    pass=4; cardreview 2>"$dir/pass4.err" || exit 20'
+    pass=4; cardreview 2>"$dir/pass4.err" || exit 20
+    # An unchanged test fix at the limit blocked instead of reusing the last GO.
+    record "$c" "$n" review "$res" "$rline"
+    pass=5 tfix=1
+    cardreview && [ "$rr:$res:$reviewcount" = reused:GO:4 ] || exit 21'
   [ "$RC" = 0 ] || fail "t_reviewtesteditswire failed (exit $RC): $(cat "$dir/run.out" "$dir/block.reason" 2>&1)"
   local want1='Test edits (clues only). Check for lost coverage in scope. Assertions removed 1, expected values changed 0, skips added 0, timeouts raised 0, cases deleted 0.'
   local want2='Test edits (clues only). Check for lost coverage in scope. Assertions removed 2, expected values changed 0, skips added 0, timeouts raised 0, cases deleted 0.'

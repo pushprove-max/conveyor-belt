@@ -458,37 +458,6 @@ beforemark() { jq -c --arg b "${tbefore:-}" 'if $b == "" then . else . + {before
 # The step a fit onto main in a failed run (cardfailed(): settle()) waits to begin: test while pretest() runs (tbefore),
 # as the card has had no review yet and its start lines must not show it landing; else land.
 tstep() { if [ -n "${tbefore:-}" ]; then echo test; else echo land; fi; }
-# For a void run caused by a file's filter running no case (nocasewhy(), lib/zerotests.sh: <worktree>.noresult with no
-# <worktree>.zerocase), records what the run passed (rerunlist()) so its changed/main lines do not force passed files
-# to run again, keeps off lines (flaky and cache-off), and replaces every ok, fail and pass line of each file nocases()
-# names with cases with a bare fail line (`fail<TAB><file>`) so the next try runs that file whole even when only its
-# fail line puts it on the list (failsleft(), lib/testlist.sh).
-# Rewrites <worktree>.rerun before logging so a failed write does not claim the file runs whole.
-dropfilter() { # <card> <worktree> <exit>
-  local z ch b t off='' f tmp
-  [ "$3" -le 128 ] && [ -s "$2.noresult" ] && [ -s "$2.rerun" ] || return 0
-  z=$(nocases "$2" | grep $'\t') || return 0
-  ch=$(sed -n '1s/^change\t//p' "$2.rerun")
-  b=$(sed -n 's/^base\t//p' "$2.rerun")
-  t=$(sed -n 's/^tree\t//p' "$2.rerun")
-  if [ -n "$ch" ] && [ -n "$b" ] && [ -n "$t" ] && f=$(testfails "$2.test" 0) && f=$(nopass "$2" "$f"); then
-    off=$(grep $'^off\t' "$2.rerun" 2>/dev/null || :)
-    if ! { rerunlist "$2" "$ch" "$f" "$b" "$t" && { [ -z "$off" ] || printf '%s\n' "$off" >> "$2.rerun"; }; }; then
-      echo "conveyor: card $1: could not update $2.rerun to drop empty filters" >&2
-      return 0
-    fi
-  fi
-  tmp=$2.rerun.new
-  if { awk -F'\t' 'FILENAME == ARGV[1] { if ($1 != "") f[$1] = 1; next }
-      ($1 == "ok" || $1 == "fail" || $1 == "pass") && ($2 in f) { next } 1' \
-      <(printf '%s\n' "$z") "$2.rerun"
-    awk -F'\t' '$1 != "" && !s[$1]++ { print "fail\t" $1 }' <<<"$z"; } > "$tmp" && mv -f "$tmp" "$2.rerun"; then
-    jq -Rr --arg card "$1" "$CASENAME$FILTERWHY"'split("\t") | "conveyor: card \($card): \(filterwhy), so \(.[0]) runs whole"' <<<"$z"
-  else
-    rm -f "$tmp"
-    echo "conveyor: card $1: could not update $2.rerun to drop empty filters" >&2
-  fi
-}
 # A run with no result proves nothing. Retry it without a fix or a run on main. The third in a row blocks
 # the card. A host wait does not count, but when no file can give back room the owner must free space.
 cardvoid() {
@@ -506,6 +475,15 @@ cardvoid() {
   go=again
 }
 
+tfixroute() {
+  tfixseen "$wt" && { go=next; return; }
+  [ $? = 2 ] || { block "$c" "$n" "$wt" "fix: could not compare the test fix with its starting tree"; return; }
+  # Keep the GO. The fix gave up the claim and removed the ready file.
+  bugreproof "$c" "$n" "$wt" "$issue" test || return
+  cardready; sx=$?; [ -z "$go" ] || return $sx
+  go=end; away=''; claimflag test away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
+  go=again
+}
 # A test run that failed (rc). go: again (the test step again: no result, a wait for main or the machine, or main
 # moved, or a small test fix after GO), next (a fix or fit that needs review) or landed; '' when the repair lane passed it,
 # or when main or slow cases alone failed and the card can go to review or land. A main-red fix card whose failures
@@ -967,7 +945,7 @@ landconflict() {
       git -C "$wt" reset -q --hard "$old" 2>/dev/null && git -C "$wt" clean -fdq 2>/dev/null && git -C "$wt" apply --index "$wt.patch" 2>/dev/null \
         || t="${t%%$'\n'*} [the engine could not put the reviewed change back in the worktree. The kept patch is what the failed port left]$([[ $t != *$'\n'* ]] || printf '\n%s' "${t#*$'\n'}")"
       block "$c" "$n" "$wt" "rebase: $t"; return; }
-    # Its rebase line has port: a retry counts only the reviews after it (resumeplan(), lib/card.sh), as pass and rounds start again here.
+    # Mark the port so a retry restarts fix history here. The total review count carries over.
     checked "$c" "$n" "$wt" "$issue" "$sprompt" rebase "$(jq -c --arg r "$why" '. + {reason:$r, port:true}' <<<"$t")" || return
     parsecheck=1; go=next; return
   fi
@@ -980,7 +958,7 @@ landconflict() {
   [[ $t != "rebase onto main conflicts: "* ]] || keepbody "$wt" "$issue"
   block "$c" "$n" "$wt" "$t"; return
 }
-# A card whose last review still holds a privacy hit in its own change after its PRIVFIXES fix rounds for it
+# A card whose last review still holds a privacy hit in its own change with no round left
 # (afterreview(), lib/card.sh: after priv; issue 1670): nothing of it lands, and nothing waits for the owner. The hit
 # goes on the self-heals list (healsadd(), lib/followups.sh) as a possible false hit of the privacy check; then the card
 # is blocked, its work kept (block(), lib/push.sh), with a reason that starts with PRIVSHUT, which needsask() (lib/needsask.sh),
@@ -989,7 +967,7 @@ landconflict() {
 # engine, lib/issues.sh: ENGSHUT), so `retry` can take it again. A hit that cannot be written to the list leaves the card
 # blocked for the owner, saying so.
 privshut() { # <card> <issue number> <worktree> <issue json> <the hit> <the review's number>
-  local area t="review $6 still holds a privacy hit in the card's own change after $PRIVFIXES fix rounds"
+  local area t="review $6 still holds a privacy hit in the card's own change with no fix round left"
   area=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$4" 2>/dev/null) || area=''
   healsadd "$1" "$2" "$area" "a possible false hit of the privacy check: $t" "$5" review >/dev/null \
     || { block "$1" "$2" "$3" "$t, and the hit could not be written to the self-heals list: ${5:0:300}"; return; }

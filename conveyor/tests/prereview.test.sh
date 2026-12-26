@@ -11,6 +11,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
 
 # An unrequested policy edit used to spend a review before the builder could undo it.
 # Leaving it in place gets one fix only and still requires the owner's yes.
@@ -80,6 +81,70 @@ EOF
   allset
   [ "$(paste -sd "|" "$T/$CASE/order")" = "walk|test|walk|test|walk|test|walk|test|walk|test" ] ||
     fail "wrong contract walks across prereview and cardtest: $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
+# shellcheck disable=SC2016 # expanded in fx_in
+CEILING=$PREREVIEW'vmode="" rv=$REVIEW pretold="" fixtree="" rounds=2 earlier="" rebased="" tfix="" lfix="" privfix="" p1fix=""
+    pretest() { :; }; prereview() { go=""; }; began() { :; }
+    reviewed() {
+      echo review >> "$o"
+      printf "%s\n" "[P1] a.txt:1 drops the change" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"
+      echo "{}"
+    }
+    judgeon() { return 1; }
+    cardreview
+    [ -z "$go" ] || exit 2
+    afterreview || exit 3
+'
+# A rebase, test fix or landing lint fix used to start a review even after the last allowed round.
+t_reviewceiling() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in "$CEILING"'
+    [ "$after:$stop" = last:max-reviews ] || { echo "default P1 added a review: $after $stop"; exit 1; }
+    for path in rebased tfix lfix; do
+      ( rounds=0 pass=1
+        printf -v "$path" 1
+        cardreview
+        [ "$go" = end ] || { echo "$path started another review"; exit 1; }
+      ) || exit 1
+    done'
+  [ "$RC" = 0 ] && [ "$(grep -c ^review "$T/$CASE/order")" = 1 ] && [ "$(grep -c "^block: .*reviewsmax" "$T/$CASE/order")" = 3 ] \
+    || fail "review limit after rebase, test fix or lint fix: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+}
+
+# The ceiling blocked the opted-in P1 review, or let a later test fix spend a fifth review.
+t_finalreview() {
+  ckpt after_build
+  tune '.review.extraReview = true'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in "$CEILING"'
+    [ "$after" = fix ] || exit 4
+    p1fix=1 pass=2
+    cardreview
+    [ -z "$go" ] && afterreview && [ "$after" = last ] || exit 5
+    tfix=1 pass=3
+    cardreview
+    [ "$go" = end ]'
+  [ "$RC" = 0 ] && [ "$(grep -cx review "$T/$CASE/order")" = 2 ] && grep -q "^block: .*after 4 reviews" "$T/$CASE/order" \
+    || fail "wrong P1 review allowance (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
+# A retry lost both the reviews before a port and the review of the port itself.
+t_portreviewlimit() {
+  resumesetup 7
+  portkept 7 c1-7 'review 2: the change needs another review after 3 reviews' 'echo changed > a.txt' '' "$(
+    kline c1-7 7 review NO-GO
+    kline c1-7 7 review GO
+    kline c1-7 7 rebase ok '{"port":true}'
+    kline c1-7 7 review NO-GO '{"portDiff":true}'
+  )"
+  loop retry 7 >/dev/null || fail "retry of the port failed"
+  # shellcheck disable=SC2016 # expanded after resumeplan in the retry worktree
+  resumed 7 'FXWT=$wt
+    '"$PREREVIEW"'c=c9
+    cardreview'
+  grep -q "^block: .*after 3 reviews" "$T/$CASE/order" || fail "retry reset the review count: $RESUMED $(cat "$T/$CASE/run.out")"
 }
 
 # The queue switch used to decide whether the same P3 review reached the fixer.

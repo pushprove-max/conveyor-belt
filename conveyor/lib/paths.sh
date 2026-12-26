@@ -868,7 +868,7 @@ PRIVFIXES=3   # the fix rounds a privacy hit in a card's own change gets before 
 # The start of the reason of the block that shuts such a card (privshut(), lib/cardland.sh): needsask() (lib/needsask.sh),
 # a job beside the card that can read the block before the shut, puts no such card to the owner.
 # shellcheck disable=SC2034 # read by lib/cardland.sh and lib/needsask.sh, which conveyor.sh sources beside this file
-PRIVSHUT="a privacy hit in the card's own change is still there after its $PRIVFIXES fix rounds"
+PRIVSHUT="a privacy hit in the card's own change is still there"
 # The reason of the closed line of a card the engine shut (privshut(): shut() with engine, lib/issues.sh): read as
 # OWNSHUT is (its issue still open, nothing landed), but it names no owner.
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/views.sh, lib/snapshot.sh, lib/slices.sh, lib/testaction.sh and commands/shut.sh

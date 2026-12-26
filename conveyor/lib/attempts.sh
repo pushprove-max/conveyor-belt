@@ -7,7 +7,7 @@
 # (cardfix(), lib/card.sh: kind fix), each failed Test step (cardfailed(), lib/cardland.sh: kind testfix) and a block
 # (block(), lib/push.sh: kind block); `retry --fresh` adds a line naming the folder its kept work went to (retry(),
 # lib/issues.sh: kind fresh). Lines are never edited; the files go when a card of the key lands (landgone(): after
-# its follow-ups are filed, when it files them). Read by attempts() (fixprompt(), testfixprompt(), lib/card.sh;
+# its follow-ups are filed, when it files them). Read by attempts() (fixprompt(), lib/card.sh, testfixprompt(), lib/cardtestfix.sh;
 # cardopen(), lib/card.sh, the build brief of a card with no GitHub issue too) and fuattempts() (a follow-up's body, followups(), lib/followups.sh).
 
 # The fields of a line, each cut to its limit: card, round, kind, approach (the session's reply: the fixer's FIXBACK

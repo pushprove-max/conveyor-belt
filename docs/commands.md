@@ -360,8 +360,9 @@
   loop reports `paused by quiet hours (until <HH:MM> UTC)`, while running cards finish. Picks resume when UTC time
   leaves the window.
 
-  With the three defaults, a card gets 3 reviews at most. Extra reviews can still follow a fix of a privacy hit, of a
-  P0 or P1 on a last review, or of lint findings at the landing gate. The first review whose findings are all new and
+  With the three defaults, a card gets 3 reviews at most. A rebase, port, test fix or lint fix does not raise the limit.
+  Set `review.extraReview` to `true` in `.conveyor/project.json` to allow one extra review for a final fix of a
+  privacy hit or a P0 or P1 finding. The first review whose findings are all new and
   all P2 or P3 ends the reviews. When no other stop applies (such as `reviewsmax`), a review with a `harm` P2 still
   gets one fix round per card while the build session is warm
   ([When the fix loop ends](cards.md#when-the-fix-loop-ends)).
