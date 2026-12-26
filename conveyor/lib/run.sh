@@ -901,6 +901,8 @@ runaccel() {
   [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --cached-only
 }
 run() { # [max-cards] [serve]
+  # Otherwise cardrun and recordfallback can unset our local and expose the socket inherited across exec.
+  unset CONVEYOR_STDB_SOCK
   runaccel
   local inhibitor='' inhibitfailed=''
   local loopid=$BASHPID reader='' issuewhy='' issuequeue='' issueready='' issueseen reportonly='' issueafter=''

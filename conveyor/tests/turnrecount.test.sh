@@ -20,6 +20,8 @@ t_recordrestart() {
   setup '[]'
   serveeng "$SRC" 'nojobs
     unset CONVEYOR_STDB_DIRECT
+    # A card must not see the socket inherited from the loop before exec.
+    export CONVEYOR_STDB_SOCK=$STUB/old/sock
     checksession() {
       ! printenv CONVEYOR_STDB_SOCK && [[ " ${tmpbinds[*]} " != *" $recorddir/sock "* ]]
     }
@@ -56,6 +58,8 @@ t_recordnostart() {
   setup '[{"number":7,"title":"build"}]'
   serveeng "$SRC" 'nojobs
     unset CONVEYOR_SH_ACCEL_SO BASH_ENV
+    # Direct fallback must not restore the socket inherited across exec.
+    export CONVEYOR_STDB_SOCK=$STUB/old/sock
     export XDG_CACHE_HOME=$STUB/empty
     if [ "$(type -t jq)" = builtin ]; then enable -d jq; fi
     recordlaunch() { return 1; }
