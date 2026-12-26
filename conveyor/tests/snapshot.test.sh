@@ -456,59 +456,57 @@ t_snapkeptbuildsince() {
   [ "$s" = '[1,1]' ] || fail "with loop.json (building 1, cards [$c]) and $c picked since: recordsNow [building, running] are $s, not [1,1]"
 }
 
-# The writer cases below use the helpers of helpers/snapwriter.sh: writersetup, writerkept, hourmid and writerend.
+t_snapwritehour() { snapwritehourcase; }
+t_snapwriteghlimit() { snapwriteghlimitcase; }
+t_snapwriteruns() { snapwriterunscase; }
 
-# Bug it catches: snapsame() never kept an idle snapshot built in an earlier hour, so with the test-speed survey off
-# (the setup's pack), the snapshot was built again each hour. Now it keeps it while the survey, whose next date moves
-# at the hour, is off. With a weekly survey at 03:00 it still builds again: kept at 03:30 on a Monday (CONVEYOR_NOW, read in UTC), the
-# snapshot names that Monday, and at 04:30 the next Monday; a writer that kept it would name a date already gone.
-t_snapwritehour() {
-  local -x TZ=UTC
-  local mon s
-  mon=$(jq -n '"2026-11-30T03:30:00Z" | fromdate') || fail "Monday 03:30 could not be read"
-  writersetup
-  loop snapshot --fresh > /dev/null || fail "no snapshot"
-  writerkept 7200
-  [ "$(writerend)" = true ] || fail "the writer built an idle snapshot of an earlier hour with the survey off"
-  loop test-settings survey weekly > /dev/null && loop test-settings survey-hour 3 > /dev/null || fail "the weekly survey at 03:00 could not be set"
-  s=$(CONVEYOR_NOW=$mon loop snapshot --fresh | jq -r '.tests.settings.survey.next')
-  [ "$s" = 2026-11-30 ] || fail "the survey's next date of a snapshot at Monday 03:30: $s"
-  writerkept 7200
-  s=$(CONVEYOR_NOW=$((mon + 3600)) writerend)
-  [ "$s" = false ] || fail "the writer kept an idle snapshot of an earlier hour with the weekly survey on"
-  # The writer must advance the live survey date without publishing the Tests panel.
-  s=$(jq -er 'select(has("tests") == false and has("testActions") == false and .partRevs.tests) | .testSummary.survey.next' "$ST/snapshot.json")
-  [ "$s" = 2026-12-07 ] || fail "the survey's next date of the snapshot the writer built at Monday 04:30: $s"
-}
-
-# Bug it catches: GitHub's limit (GHLIMIT) ended after the kept snapshot's build, and no input changed, so the writer
-# kept the snapshot whose health said picking waits for GitHub's limit until the next GitHub answer changed.
-t_snapwriteghlimit() {
-  local -x TZ
-  TZ=$(hourmid)
-  writersetup
-  jq -cn --arg u "$(utcat $((EPOCHSECONDS + 3600)))" '{until: $u}' > "$ST/ghlimit" || fail "ghlimit could not be written"
-  loop snapshot --fresh | jq -e '.health.reason | strings | contains("GitHub")' > /dev/null || fail "the snapshot's reason does not name GitHub's limit"
-  jq -cn --arg u "$(utcat $((EPOCHSECONDS - 10)))" '{until: $u}' > "$ST/ghlimit" || fail "ghlimit could not be written"
-  writerkept 120
-  [ "$(writerend)" = false ] || fail "the writer kept a snapshot whose GitHub limit ended after its build"
-  jq -e '(.health.reason // "") | contains("GitHub") | not' "$ST/snapshot.json" > /dev/null && return
-  fail "the snapshot built after GitHub's limit ended still names it: $(jq -c .health.reason "$ST/snapshot.json")"
-}
-
-# Bug it catches (#2627): `bench swe runs archive` changes only bench/swe/runs.jsonl, which snapinputs() did not
-# watch, so an idle belt kept a snapshot with the old bench.runsKey and the Board went on counting the archived run.
-# `bench swe runs delete` of the last run removes the file, which is newer than nothing: the deleted run was kept.
-t_snapwriteruns() {
-  writersetup
-  loop snapshot --fresh > /dev/null || fail "no snapshot"
-  mkdir -p "$ST/bench/swe" || fail "the bench folder could not be made"
-  writerkept 120
-  echo '{}' > "$ST/bench/swe/runs.jsonl" || fail "runs.jsonl could not be written"
-  [ "$(writerend)" = false ] || fail "the writer kept the snapshot after runs.jsonl changed"
-  writerkept 120
-  rm "$ST/bench/swe/runs.jsonl" || fail "runs.jsonl could not be removed"
-  [ "$(writerend)" = false ] || fail "the writer kept the snapshot after runs.jsonl was removed"
+# A cold or fresh live read ran the archive and history pipeline before cutting the record.
+t_snaplive() {
+  setup '[]'
+  local s now c=c20261201T000000-belt-7
+  local -x REALPY CONVEYOR_STDB_DIRECT=1
+  REALPY=$(command -v python3)
+  # Instrument the real CLI build so a forbidden call fails even if it leaves no file.
+  cat > "$STUB/python3" <<'EOF'
+#!/bin/bash
+if [ "${4-}" = pylib.snapshot.__main__ ]; then
+  exec "$REALPY" -S -c '
+import sys
+if sys.path[:1] == [""]: del sys.path[0]
+from pylib.snapshot import assemble as a
+def forbidden(*args, **kwargs):
+    raise AssertionError("live snapshot ran history or panel code")
+a.rowsio.archrows = a.pricecards = a.keptruns = a.testkeys.keys = forbidden
+a.tests.parts = a.suite.parts = a.snaptail.history = forbidden
+open(sys.argv[2] + "/instrumented", "a").close()
+'"$3" "${@:4}"
+fi
+exec "$REALPY" "$@"
+EOF
+  chmod +x "$STUB/python3"
+  loop snapshot --live | jq -e '.belt == [] and .control.held == []' >/dev/null && [ -e "$ST/instrumented" ] || fail "cold live build failed"
+  issue 8 2026-11-01 P2 | jq -cs . > "$STUB/issues.json"
+  loop control hold 8 >/dev/null || fail "cannot hold #8"
+  now=$(utcat "$EPOCHSECONDS")
+  keptline "$c" 7 picked "$now"
+  # The history cut hid the 21st open finding from the Board and the judge count.
+  jq -cn --arg t "$now" --arg c "$c" 'range(25) as $i | {id:("d"+($i|tostring)), card:$c, time:$t, by:"judge",
+    finding:(if $i == 0 then "x"*160000 else ($i|tostring) end)}' > "$ST/declined.jsonl"
+  s=$(loop snapshot --live --fresh) && [ "${#s}" -lt 150000 ] && jq -e --arg c "$c" '
+    .snapshotAt and has("recordsNow") and .belt[0].card == $c and .control.held == [8] and .open.held[0].issue == 8
+    and .needsYou.waiting and .needsYou.blocked and .landed and .landedCount == 0 and .queue and (.cost | has("todayExact"))
+    and .health.models and has("awaitingDeploy") and .suites and has("testSkip") and has("testMap") and .open.umbrellas
+    and .control.order and .control.mode and has("fullTest") and has("release") and .metrics.rates.h24 and .metrics.rates.d7
+    and (.metrics | has("projection")) and .metrics.steps and .metrics.cards[0].card == $c and .pushedCards
+    and (.declined | map(.id) | unique | length) == 25 and .prices.overrides and .selfheals.areas and .partRevs.tests and .partRevs.heals
+    and any(.declined[]; .id == "d0" and .finding == (("x"*2047)+"…")) and .prices.builtIn and .open.held[0].since
+    and has("pushCheck") and has("standing") and has("lintCommands") and has("serena") and has("bench")
+    and has("reviewerRates") and has("reviewStops") and .metrics.today and .metrics.week and .metrics.guardWindows
+    and .cost.cards and .cost.unpriced
+    ' <<<"$s" >/dev/null || fail "live refresh stale, missing fields or oversized (${#s}): $(jq -c '{belt,control:.control.held,held:.open.held,declined,prices,metrics:.metrics.cards}' <<<"$s")"
+  # A pause missed the live file, and status built a local view without the feed's issues.
+  loop control pause >/dev/null && jq -e '.control.mode == "pause"' "$ST/snapshot.live.json" >/dev/null &&
+    loop status --json | jq -e '.queue.held == 1 and .loop.state == "paused"' >/dev/null || fail "pause or status missed the live record"
 }
 
 # Bug it catches: a `watch` feed's refresh removes its issues file when gh cannot list the issues (github(),

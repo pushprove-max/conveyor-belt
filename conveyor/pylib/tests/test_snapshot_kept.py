@@ -342,6 +342,46 @@ class SnapshotRows(unittest.TestCase):
             self.feed(clock, issues)
             self.assertCountEqual([x["issue"] for x in json.loads(self.build())["queue"]["order"]], ready, clock)
 
+    def test_live_keeps_older_pr_and_today_without_pricing_unrelated_old_runs(self):
+        a = self.asm
+        old = "c20261001T010000-ex-6"
+        other = "c20261001T010000-ex-9"
+        lines = [a.line(card, issue, step, t, **fields).replace("2026-11-10", "2026-10-01")
+                 for card, issue, pr in ((old, 6, 42), (other, 9, 41))
+                 for step, t, fields in (("picked", "01:00:00", {}), ("landed", "02:00:00", {"sha": str(issue) * 40, "product": True}),
+                                         ("pushed", "03:00:00", {"pr": pr}))]
+        a.write(self.path, "\n".join(lines + a.CARDS) + "\n")
+        a.write(os.path.join(self.st, "landingpr.json"), '{"number":42}')
+        full = self.build()
+        a.write(os.path.join(self.st, "snapshot.json"), full)
+        self.args.append("panel=live")
+        parts = a.assemble.parts
+        with mock.patch.object(parts, "priced", wraps=parts.priced) as priced:
+            live = json.loads(self.build())
+        self.assertNotIn(other, [r["card"] for r in priced.call_args.args[1]])
+        base = json.loads(full)
+        for key in ("day", "historySum", "landedCount", "landed", "pushedCards"):
+            self.assertEqual(live[key], base[key], key)
+        self.assertEqual(live["pushedCards"][0]["card"], old)
+        self.assertEqual(live["cost"]["todayExact"], base["cost"]["todayExact"])
+        self.assertIn({"card": a.LANDED, "issue": 4, "state": "landed", "sha": "a" * 40}, live["metrics"]["cards"])
+
+    def test_live_history_key_tracks_land_and_midnight_without_rewriting_history(self):
+        a = self.asm
+        initial = json.loads(self.build())
+        path = os.path.join(self.st, "history.json")
+        before = os.stat(path)
+        self.args.append("panel=live")
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(a.line(a.OPEN, 5, "landed", "11:00:00", sha="b" * 40, product=True) + "\n")
+        landed = json.loads(self.build())
+        self.assertNotEqual(initial["historySum"], landed["historySum"])
+        with mock.patch.object(a.assemble.Facts, "clock", return_value=a.NOW + 86400):
+            tomorrow = json.loads(self.build())
+        self.assertTrue(tomorrow["historySum"])
+        self.assertNotEqual(landed["historySum"], tomorrow["historySum"])
+        self.assertTrue(os.path.samestat(before, os.stat(path)))
+
     def test_history_reuses_ended_card_checksum_ranges(self):
         before = json.loads(self.build())
         tail = self.asm.assemble.snaptail

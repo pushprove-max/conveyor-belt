@@ -7,6 +7,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_archived.py."""
 # unit: conveyor/pylib/snapshot/parts.py
 # unit: conveyor/pylib/snapshot/rowsio.py
 # unit: conveyor/pylib/snapshot/records.py
+# unit: conveyor/pylib/snapshot/recent.py
 import gzip
 import importlib
 import json
@@ -55,6 +56,25 @@ class Archived(unittest.TestCase):
             self.assertEqual(rc, 0, err)
         if first != second:
             self.fail(asm.snapshot_diff(first, second))
+
+    def test_live_keeps_both_weeks_after_archive_upgrade(self):
+        """A live read lost both reporting weeks and the last review after the cards moved."""
+        self.gz("cards-2026-11.jsonl.gz", ARCHIVE[:1] + [
+            line(A, 1, "review", "00:02:00", stop="go", pick={
+                "by": "auto", "choice": {"model": "m", "effort": None}, "group": "ex", "mode": "on"}),
+            ARCHIVE[2], *[x.replace("11-10", "11-02") for x in ARCHIVE[1::2]]])
+        with mock.patch.object(asm.assemble.procs, "dfk", return_value=1000), mock.patch("time.time", return_value=asm.NOW):
+            rc, base, err = asm.run_in(self.st, self.args + ["panel=base"])
+            self.assertEqual(rc, 0, err)
+            with mock.patch.object(rowsio, "archived", side_effect=AssertionError("live read the archive")):
+                rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+        full, live = json.loads(base), json.loads(live)
+        for key in ("week", "prev"):
+            self.assertEqual(live["metrics"][key], full["metrics"][key], key)
+        self.assertEqual(live["metrics"]["rates"]["d7"], full["metrics"]["rates"]["d7"])
+        self.assertEqual(live["cost"]["picks"], full["cost"]["picks"])
+        self.assertEqual(live["reviewStops"], full["reviewStops"])
 
     def summary(self):
         name = "cards-2026-11.jsonl.gz"

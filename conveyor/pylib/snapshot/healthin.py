@@ -863,6 +863,8 @@ def _cli(argv):
             return 2
         f = Facts.for_project(st, main, repo, host, now, os.environ.get("PATH"))
         refreshmode_file(f, os.path.join(st, "snapshot.json"), ctl_path, defaults_path, ctlfacts, rest[0] if rest else None)
+        if not rest:
+            refreshmode_file(f, os.path.join(st, "snapshot.live.json"), ctl_path, defaults_path, ctlfacts)
         return 0
     if len(argv) not in (7, 8) or argv[0] != "machinedaywhy":
         print("usage: pylib.snapshot.healthin machinedaywhy <state-dir> <main> <repo> <host> <now> <bash> [<own>]", file=sys.stderr)

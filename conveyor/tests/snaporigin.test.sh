@@ -11,7 +11,7 @@
 
 # Bug it catches: the shell serves the compact writer's record for full and single-panel requests too.
 t_snapparts() {
-  setup '[]'
+  setup "$(issue 8 2026-11-01 P2 | jq -cs .)"
   local s
   mkdir -p "$ST/testactions"
   echo '{"id":"aaaaaaaaaaaa","action":"run","state":"done"}' > "$ST/testactions/aaaaaaaaaaaa.json"
@@ -19,7 +19,8 @@ t_snapparts() {
   echo '{"id":"h1","area":"docs","finding":"example"}' > "$ST/selfheals.jsonl"
   s=$(loop snapshot --live) && jq -e '.partRevs.tests and .partRevs.heals and .selfheals.areas[0].count == 1
     and (.selfheals | has("entries") | not) and (has("tests") | not)' <<<"$s" >/dev/null || fail "live snapshot lost counts or included panels"
-  loop snapshot --part tests | jq -e '(.testActions.actions[0] | .hasText and (has("text") | not)) and (has("selfheals") | not)' >/dev/null || fail "Tests part leaked logs or heals"
+  # A part read the last full export and showed a new Optimize issue as closed.
+  loop snapshot --part tests | jq -e '.open.issues[0].issue == 8 and (.testActions.actions[0] | .hasText and (has("text") | not)) and (has("selfheals") | not)' >/dev/null || fail "Tests part missed the live issue or leaked logs or heals"
   loop snapshot --output aaaaaaaaaaaa | jq -e '.text == "action log\n"' >/dev/null || fail "no action output"
   loop snapshot --part heals | jq -e '.selfheals.entries[0].id == "h1" and (has("tests") | not)' >/dev/null || fail "missing Self-heals part"
   loop snapshot | jq -e '.selfheals.entries[0].id == "h1" and .testActions.actions[0].text == "action log\n" and .tests.spine' >/dev/null || fail "incomplete full snapshot"

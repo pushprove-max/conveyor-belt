@@ -14,7 +14,7 @@ import sys
 from .. import locks, views
 from . import metrics, procs
 from .declined import declined, reviewerrates
-from .facts import PackError, lastline, readtext, writeatomic
+from .facts import PackError, lastline, readjson, readtext, writeatomic
 from .heals import healssnap
 from .healthin import _run
 from .jqv import (
@@ -289,7 +289,7 @@ def _history_cards(cards):
     return "[" + ",".join(printed) + "]", "[" + ",".join(stable) + "]"
 
 
-def history(f, r, err, version=None):
+def history(f, r, err, version=None, ledger=None):
     """Publish the short history and its declined component together. Keep the Board's clock-free cksum."""
     p = f.path("HISTORY")
     try:
@@ -308,6 +308,7 @@ def history(f, r, err, version=None):
         path = p + ".declined-" + version
         suffix = middle + enc(version) + end
         text = '{"day":' + enc(r.get("day")) + ',' + start + live + ',"origins":' + enc(origins) + suffix
+        checksum = cksum(("{" + start + fixed + suffix).encode()).replace(" ", "-")
         with locks.held(p + ".lock"):
             if not os.path.exists(path):
                 if data is None:
@@ -316,10 +317,12 @@ def history(f, r, err, version=None):
                     raise OSError(path)
             if not writeatomic(p, text, mode=0o600):
                 raise OSError(p)
+            if ledger is not None and not writeatomic(p + ".key", enc({"ledger": ledger, "sum": checksum}), mode=0o600):
+                raise OSError(p + ".key")
             for old in glob.glob(glob.escape(p) + ".declined-" + "[0-9a-f]" * 64):
                 if old != path:
                     os.unlink(old)
-        return cksum(("{" + start + fixed + suffix).encode()).replace(" ", "-")
+        return checksum
     except (OSError, JqError) as exc:
         print(f"conveyor: cannot write {p}: {exc}", file=err)
         return None
@@ -432,6 +435,16 @@ def tail(f, r, k, saw, pr, archjudged, err=sys.stderr, tp=None, sp=None):
     sh = r["selfheals"] if "partRevs" in r else healssnap(f, k.cards, k.ended, r)
     r = full(f, r, dec, rr, sh, pr, mv, tp, sp)
     r["reviewStops"] = reviewstops([*archjudged, *jold, *jrec])
-    with procs.stage("history"):
-        hs = history(f, r, err, dec.get("version"))
+    if f.o.get("panel") == "live":
+        path = f.path("HISTORY") + ".key"
+        hs = k.ledger
+        if os.path.exists(path):
+            cached = readjson(path)
+            if not isinstance(cached, dict) or not all(isinstance(cached.get(key), str) for key in ("ledger", "sum")):
+                raise JqError(f"cannot read ledger and sum from {path}")
+            if cached["ledger"] == k.ledger:
+                hs = cached["sum"]
+    else:
+        with procs.stage("history"):
+            hs = history(f, r, err, dec.get("version"), k.ledger)
     return cuts(f, r, hs, lanekeys(f))

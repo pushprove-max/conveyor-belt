@@ -373,6 +373,8 @@ def qhome(f, s):
             g.write(gzip.compress("".join(x + "\n" for x in timeplace(lines, rs, True)).encode("utf-8", "surrogateescape")))
         os.replace(p + ".qput", p)
         qended(a, rs)
+        from . import recent
+        recent.update(a)
     return True
 
 
@@ -616,6 +618,7 @@ class Copy:
         self.redpush, self.ended, self.control = None, None, None
         self.reds = []
         self.archat = []
+        self.recent = b""
         self.link, self.lineage, self.health = None, None, None
 
 
@@ -784,7 +787,17 @@ def copy(f, issues, err):
                 f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
                        ("lines", ["declined"]), ("lines", ["limit"]), ("lines", ["guardlog"])])
         arch = os.path.join(f.st, "archive")
-        k.archat = [archstat(os.path.join(arch, n)) for n in archnames(arch)]
+        from . import recent
+        if f.o.get("panel") != "live":
+            k.archat = [archstat(os.path.join(arch, n)) for n in archnames(arch)]
+            if k.archat and f.o.get("panel") == "base" and not os.path.exists(os.path.join(arch, "recent.jsonl")):
+                recent.update(arch)
+        else:
+            try:
+                k.recent = recent.read(arch)
+            except FileNotFoundError:
+                if os.path.exists(os.path.join(arch, "ended.jsonl")):
+                    print("conveyor: recent.jsonl is missing. Run conveyor.sh snapshot --fresh to include archived cards in live totals.", file=err)
         k.ended = readtext(os.path.join(arch, "ended.jsonl"))
         k.cards, k.lineage = keepcopy(f, since)
         k.link = link(f)

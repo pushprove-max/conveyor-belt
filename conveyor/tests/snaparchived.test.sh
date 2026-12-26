@@ -9,6 +9,40 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # qrec()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapwriter.sh" # daymid()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # keptline(), utcat()
+
+# Moving finished cards lost the week's spend, landings, review stops and held reasons.
+t_snaplivearchive() {
+  local -x CONVEYOR_STDB_DIRECT=1
+  local tm s evp sp go d=$T/$CASE
+  setup "$(issue 8 2026-11-01 P2 | jq -cs .)"
+  loop control hold 8 >/dev/null || fail "cannot hold #8"
+  tm=$(utcat "$((EPOCHSECONDS - 5*86400))")
+  keptline c0-7 7 picked "$tm"
+  usdline c0-7 7 build 3 "$T/$CASE/spend"
+  jq -c --arg t "$tm" '.time=$t' "$T/$CASE/spend" >> "$ST/cards.jsonl"
+  keptline c0-7 7 review "$tm" '{"stop":"go"}'
+  keptline c0-7 7 landed "$tm" '{"sha":"dddddddddddddddddddddddddddddddddddddddd","product":true}'
+  keptline c0-7 7 pushed "$tm"
+  keptline c0-7 7 issue "$tm"
+  keptline c0-8 8 picked "$tm"
+  keptline c0-8 8 closed "$tm"
+  # Only the real archive writer acting after the live copy can expose a double count across the move.
+  ev_open resume && go=$evp && ev_open copied &&
+    printf '#!/bin/sh\n[ "$1" != copied ] || { echo copied > %q; read -r _ < %q; }\n' "$evp" "$go" > "$d/pause" &&
+    chmod +x "$d/pause" || fail "cannot set the snapshot barrier"
+  ( CONVEYOR_SNAP_HOOK=$d/pause loop snapshot --live --fresh > "$d/before" || { ev_signal copied; exit 1; } ) & sp=$!
+  ev_wait copied 50 || { kill "$sp"; wait "$sp"; fail "no live copy"; }
+  fx_in 'archiverun'
+  ev_signal resume
+  wait "$sp" && jq -e '.cost.week == 3 and .metrics.week.cards == 2' "$d/before" >/dev/null ||
+    fail "live counted the moved cards twice or missed them"
+  [ ! -s "$ST/cards.jsonl" ] && [ -s "$ST/archive/ended.jsonl" ] || fail "archive did not move both cards"
+  s=$(loop snapshot --live --fresh) && jq -e '
+    .cost.week == 3 and .reviewStops.go == 1 and .metrics.week.cards == 2 and .metrics.rates.d7.totals.cards == 2
+    and any(.open.held[].reasons[]; .step == "closed" and .card == "c0-8")
+  ' <<<"$s" >/dev/null || fail "live lost archived cards: $(jq -c '{week:.metrics.week,cost:.cost.week,reviewStops,held:.open.held}' <<<"$s")"
+}
 
 # Only the history command joins the component the snapshot writes for the Board.
 t_snaphistoryrest() {
@@ -17,6 +51,15 @@ t_snaphistoryrest() {
   loop history > "$T/$CASE/history" && jq -e '.declinedRest | type == "string"' "$ST/history.json" >/dev/null &&
     jq -e '[.declinedRest[].id] == ["hidden"]' "$T/$CASE/history" >/dev/null \
     || fail "history did not return the snapshot's full declined list"
+  # The Board kept the old history key after a decline. A progress line alone must leave it unchanged.
+  local key
+  key=$(jq -er '.historySum' "$ST/snapshot.json") || fail "no history checksum"
+  echo '{"card":"c2","id":"next","time":"2000-01-02T00:00:00Z","finding":"second"}' >> "$ST/declined.jsonl"
+  loop snapshot --live --fresh | jq -e --arg key "$key" '.historySum and .historySum != $key' >/dev/null &&
+    loop history | jq -e '[.declinedRest[].id] == ["next","hidden"]' >/dev/null || fail "history missed a new decline"
+  key=$(jq -er '.historySum' "$ST/snapshot.json") || fail "no refreshed checksum"
+  echo '{"step":"build","turns":2}' > "$T/$CASE/cards/c2.live"
+  loop snapshot --live --fresh | jq -e --arg key "$key" '.historySum == $key' >/dev/null || fail "progress invalidated history"
 }
 
 # Bug it catches (review E1, and E2 of its follow-up): after the snapshot's copy, the archive run moved landed card

@@ -4227,7 +4227,7 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 
 ## Status
 
-`conveyor.sh status [--json]` reads local state and prints a standalone summary with no Foreman session, no model calls, no `gh` calls, and no background snapshot build. When `snapshot.json` exists in the state folder, `status` reads it through `snapprint` without starting a background writer; otherwise it builds the snapshot locally with `pylib.snapshot` against cached GitHub data only. It then overlays the live control record, cached weekly and five-hour usage readings, loop state, guard hold message, engine version and commit, and machine pause state from `host.json`.
+`conveyor.sh status [--json]` reads local state and prints a standalone summary with no Foreman session, no model calls, no `gh` calls, and no background snapshot build. It reads the newer of `snapshot.live.json` and `snapshot.json` in the state folder. If neither exists, it builds the snapshot locally with cached GitHub data only. It then overlays the live control record, cached weekly and five-hour usage readings, loop state, guard hold message, engine version and commit, and machine pause state from `host.json`.
 
 - Text mode prints the repo, loop state (with `pauseUntil` and guard hold text when set), engine version and commit, cap usage (`N/M`), cached usage guard percentages, queue counts (`ready`, `waiting`, `held`), unpushed landed commits, active belt cards, and Needs you items with one-line reasons.
 - `--json` prints one JSON object with `repo`, `time`, `snapshotAt`, `snapshotAge`, `recordsNewer`, `controlNewer`, `loop`, `engine`, `cap`, `belt`, `queue`, `unpushedCount`, `needsYou`, and `guard`.
@@ -4235,7 +4235,10 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 ## The snapshot
 
 Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
-It gives the test counts, Card Spine,
+The live record counts archived cards in this week's totals and the previous week's totals.
+A live read leaves the history file alone. When the live
+record shows a change to the ledger, the next `conveyor.sh history` updates the file.
+The live record gives the test counts, Card Spine,
 last suite run, Self-heals counts and the ids of open self-heals (`selfheals.openIds`).
 `partRevs` tells you when to ask for either list again.
 Use `conveyor.sh snapshot --part tests` or `conveyor.sh snapshot --part heals` to read one list.
@@ -4306,7 +4309,8 @@ the live feed stops a snapshot at its time limit, it removes the files of that s
 `timed out after <n> s`. The next snapshot that is made has no `snapshotFailed`.
 
 The snapshot keeps those lists in `history.json` and the older declined findings in a separate file beside it.
-`conveyor.sh history` prints the lists together. The snapshot's `historySum` is a checksum of the lists.
+`conveyor.sh history` prints the lists together. The live record uses a key for the current ledger
+as `historySum` until the full snapshot has a checksum for it. The full snapshot's `historySum` is a checksum of the lists.
 For the older declined findings it uses the file's version. It leaves out the wait and run times of the
 Metrics cards, the origin totals and the day. The wait and run times
 grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page

@@ -114,7 +114,7 @@ class Times(unittest.TestCase):
                 self.assertEqual(lines[:-1], after)
                 self.assertRegex(lines[-1], '^{"at":"[0-9-]+T[0-9:]+Z","pid":-1,"fresh":false,"ok":false,'
                                             '"why":"timed out after [0-9.]+ s","s":{"total":2.500}}$')
-                os.remove(os.path.join(d, "snapshot.json.failed"))
+                os.remove(os.path.join(d, "snapshot.live.json.failed"))
 
     def test_build_lines_with_pending_ones_cut_once(self):
         """A build's line with the pending lines before it (snaptimesadd, commands/snapshot.sh, by PYMOD), one call

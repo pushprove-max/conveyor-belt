@@ -54,7 +54,7 @@ ends). Every line has `type` and `at` (when it was printed):
             on, and the next change tries again.
 
 What it watches, by looking every POLL seconds (one way on every system; each look is a stat of a few files): the state folder (cards.jsonl, retried.jsonl, control.json, pushed, maintest.json,
-limit.jsonl, issues.json, foreman-notes: the Foreman's notes, snapshot.json: the kept snapshot, loop.json: what the running loop makes of the control record, and loop.wake: the loop's wake file), the cards folder (each *.live), the
+limit.jsonl, issues.json, declined.jsonl, foreman-notes: the Foreman's notes, snapshot.live.json: the kept snapshot, loop.json: what the running loop makes of the control record, and loop.wake: the loop's wake file), the cards folder (each *.live), the
 main checkout's .conveyor folder (MAP_FILES: the test map and its run's progress, the snapshot's testMap) and its own GitHub folder. GitHub is asked by `conveyor.sh github <folder>`
 every GITHUB_EVERY seconds, and at once when loop.wake is touched, in a thread of its own, and every snapshot runs with CONVEYOR_GITHUB naming that folder:
 the snapshot reads GitHub's last answers and never waits on GitHub. The first snapshot waits for the first answer, at
@@ -110,7 +110,7 @@ POLL = 0.5
 SNAPSHOT_LIMIT = 120  # a snapshot that hangs is killed, and the next change tries again
 KILL_GRACE = 5  # after SIGTERM, the seconds a timed-out snapshot's process group has before SIGKILL
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
-               'issues.json': 'record', 'loop.json': 'record', 'snapshot.json': 'kept',
+               'issues.json': 'record', 'loop.json': 'record', 'declined.jsonl': 'record', 'snapshot.live.json': 'kept',
                # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.
                'foreman-notes': 'record',
                # The suite's timings (SUITERUNS, lib/testlist.sh), an input of the kept snapshot (commands/snapshot.sh snapinputs).
@@ -196,15 +196,14 @@ class SnapshotTimeout(subprocess.TimeoutExpired):
 
 
 # A build's files beside the kept snapshot, named by the pid of the shell that builds (commands/snapshot.sh snapkeep:
-# snapshot.json.<pid>, the snapshot it writes, snapshot.json.records.<pid>, its records' counts, and
-# snapshot.json.map.<pid> and snapshot.json.runs.<pid>, the inputs it keeps for snapinputs).
-SNAP_TEMP = re.compile(r'snapshot\.json\.(?:records\.|map\.|runs\.)?([0-9]+)')
+# the snapshot, its records' counts, and the map and runs inputs it keeps for snapinputs).
+SNAP_TEMP = re.compile(r'snapshot(?:\.live)?\.json\.(?:records\.|map\.|runs\.)?([0-9]+)')
 
 
 def kept_key(state):
     """What says the kept snapshot of <state> was replaced or dated again: its (inode, mtime, size), None with none."""
     try:
-        st = os.stat(os.path.join(state, 'snapshot.json'))
+        st = os.stat(os.path.join(state, 'snapshot.live.json'))
     except OSError:
         return None
     return st.st_ino, st.st_mtime_ns, st.st_size
@@ -239,7 +238,7 @@ def snapshot_timed_out(state, group, before, took=None, stages=None):
     """After the snapshot of process group <group> was ended at SNAPSHOT_LIMIT: a build killed there removes nothing
     and records nothing, so each build file (SNAP_TEMP) in <state> whose process is gone or was of that group is
     removed (a live build of another caller keeps its own), and the failure is recorded as snapfailed (commands/
-    snapshot.sh) records one: snapshot.json.failed, the one line {since, error} that snapfailjson reads, since the kept
+    snapshot.sh) records one: snapshot.live.json.failed, the one line {since, error} that snapfailjson reads, since the kept
     snapshot's time (its mtime, null with none), written whole (writeatomic). It is recorded as snapfailed records it,
     under the kept snapshot's lock (snapshot.json.lock), and only while no other build holds that lock and the kept
     snapshot is still the one of <before> (kept_key when the snapshot began): a call that waited for the lock, and
@@ -260,20 +259,22 @@ def snapshot_timed_out(state, group, before, took=None, stages=None):
 
     if not clear_build_files(state, group):
         return None
-    kept, failed = os.path.join(state, 'snapshot.json'), os.path.join(state, 'snapshot.json.failed')
+    shared = os.path.join(state, 'snapshot.json')
+    kept = os.path.join(state, 'snapshot.live.json')
+    failed = kept + '.failed'
     error = f'timed out after {SNAPSHOT_LIMIT:g} s'
     line = None if took is None else killed_line(iso(), group, error, took, stages)
     try:
-        lock = os.open(kept + '.lock', os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        lock = os.open(shared + '.lock', os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     except OSError as e:
-        print(f'conveyor: {kept}.lock could not be opened; the timeout is not recorded: {e}', file=sys.stderr)
+        print(f'conveyor: {shared}.lock could not be opened; the timeout is not recorded: {e}', file=sys.stderr)
         return None
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:  # another build holds it: that build keeps a snapshot or records why not
         os.close(lock)
         if line is not None:
-            pending_publish(state, kept, line, group)
+            pending_publish(state, shared, line, group)
         return None
     try:
         rec = None
@@ -646,17 +647,17 @@ class Stream:
             return REFRESH if any(not b.get('landed') for b in self.belt.values()) else IDLE_REFRESH
 
     def kept_at(self):
-        """The kept snapshot's snapshotAt as a time: snapshot.json's mtime, as commands/snapshot.sh dates it; None when
+        """The kept snapshot's snapshotAt as a time: snapshot.live.json's mtime, as commands/snapshot.sh dates it; None when
         there is none."""
         try:
-            return os.stat(os.path.join(self.state, 'snapshot.json')).st_mtime
+            return os.stat(os.path.join(self.state, 'snapshot.live.json')).st_mtime
         except OSError:
             return None
 
     def kept_lag(self):
         """The whole seconds since the snapshotAt of the snapshot the reader shows: the last one this feed sent or
         dated (a same line), or,
-        before it sent one, the one kept when it started (sent_at). Never snapshot.json as it is now: the read that
+        before it sent one, the one kept when it started (sent_at). Never snapshot.live.json as it is now: the read that
         timed out can have replaced it, and the reader does not have that one. None with no snapshot; a snapshotAt
         after now is 0 behind."""
         if self.sent_at is None:
@@ -852,7 +853,7 @@ class Stream:
     def own_map_path(self):
         """Each build writes the path of the project's own map to the first line of KEPTMAP."""
         try:
-            with open(os.path.join(self.state, 'snapshot.json.map'), encoding='utf-8') as f:
+            with open(os.path.join(self.state, 'snapshot.live.json.map'), encoding='utf-8') as f:
                 return f.readline().rstrip('\n')
         except (OSError, ValueError):
             return ''
@@ -914,7 +915,7 @@ class Stream:
                         self.send_issues_now()
                     if STATE_FILES[name] == 'kept':
                         # A new kept snapshot reads the change the last one was too old to read, or a mode patch
-                        # written over snapshot.json (refreshmode_file). send_snapshot() emits only a same line when
+                        # written over snapshot.live.json (refreshmode_file). send_snapshot() emits only a same line when
                         # content is unchanged.
                         if self.started:
                             self.ask(self.owed or 'control')
