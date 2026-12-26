@@ -689,6 +689,11 @@ capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the
   done
   for c in "${held[@]}"; do [ "$n" -lt "$2" ] || break; rm -f "$CARDS/$c.capheld" "$CARDS/$c.idle"; n=$((n + 1)); done
 }
+keeplast() { # A full review replaces the file. Keep the last findings for filing even after a GO. Pass earlier unless cardland already merged it.
+  [ -n "$last" ] && [ "$res" = NO-GO ] || return 0
+  earlier=$(filingreview "$wt.review" "$res" "${1:-}") || return 1
+  earlyend=$ended
+}
 # A landing conflict gets one fit before the rebuild. Keep the refusal in t for landconflict().
 landfit() {
   fitclash=1
@@ -698,11 +703,7 @@ landfit() {
     0) go=again ;;
     1) return 1 ;;
     2)
-      # A full review replaces the file. Keep the last findings for filing even after a GO.
-      if [ -n "$last" ] && [ "$res" = NO-GO ]; then
-        earlier=$(<"$wt.review") || { block "$c" "$n" "$wt" "could not read the last review after the merge"; return; }
-        earlyend=$ended
-      fi
+      keeplast || { block "$c" "$n" "$wt" "could not read the last review after the merge"; return; }
       readyrm "$wt"; locked giveway "$c" "$wt"; go=next ;;
     3) go=out ;;
   esac
@@ -735,7 +736,7 @@ cardland() {
     if [ -n "$last" ] || [ -s "$wt.outside" ]; then
       # The earlier loop's last NO-GO is filed here, after the checks above read this card's own review: alone after a
       # GO, its findings before this review's after a NO-GO.
-      [ -z "$last" ] || [ -n "$merged" ] || [ -z "$earlier" ] || { { if [ "$res" = GO ]; then printf '%s\n' "$earlier"; else grep -Ev "$NOTFINDING" <<<"$earlier"; cat "$wt.review"; fi; } > "$wt.review.new" \
+      [ -z "$last" ] || [ -n "$merged" ] || [ -z "$earlier" ] || { filingreview "$wt.review" "$res" "$earlier" > "$wt.review.new" \
         && mv -f "$wt.review.new" "$wt.review"; } || { block "$c" "$n" "$wt" "the engine could not put back the last review of the earlier loop, so it could not file the findings of that review"; return; }
       [ -z "$last" ] || merged=1
       # After a GO, the depth cap is read here: a follow-up at the cap files none of them, as after a last NO-GO.

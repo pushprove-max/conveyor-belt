@@ -111,7 +111,10 @@ If Conveyor cannot find a light model, set the seat with the command above.
   slices), and an issue whose `## What customers or staff will see` section names a change is
   not picked without one. Off, the build can start without that line. The reviewer still checks any change the
   section names and any condition on a `Visible change approved:` line. An unmet condition is a finding.
-  With approval off, Conveyor posts any difference the reviewer reports on the issue when the card lands.
+  With approval off, if the reviewer says the product change differs from the section or its conditions,
+  Conveyor asks the builder to fix the difference once and reviews the result. It skips this fix if the card
+  has reached its review limit. A difference alone does not stop the card. When the card lands, Conveyor
+  posts any difference the last review reports on the issue.
   A follow-up still carries the parent issue's approval in its build brief. If the reviewer omits `USER-VISIBLE`
   with approval off and no section or condition to check, Conveyor records `unknown` and keeps the verdict.
   Otherwise the reviewer has one more try to supply the line before the card blocks.
