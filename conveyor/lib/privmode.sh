@@ -106,8 +106,17 @@ privmodeheld() { # <remaining seconds> [fresh]: privmode(), under its lock
   v=''; [ -z "$r" ] || [ "$rem" -le 0 ] || v=$(gh_run --timeout "$rem" repo view "$r" --json visibility 2>/dev/null < /dev/null | jq -r '.visibility | strings' 2>/dev/null)
   case $v in PUBLIC) v=public ;; PRIVATE | INTERNAL) v=private ;; *) v='' ;; esac
   if [ -n "$v" ]; then
-    jq -cn --arg r "$r" --arg v "$v" '{repo: $r, visibility: $v, at: ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | floor | todate)}' \
-      > "$PRIVVIS.$BASHPID" 2>/dev/null && mv -f "$PRIVVIS.$BASHPID" "$PRIVVIS" 2>/dev/null || rm -f "$PRIVVIS.$BASHPID"
+    # A caller can outwait the lock. Keep live writes outside the old numeric names.
+    local tmp=$PRIVVIS.tmp.$BASHPID
+    if jq -cn --arg r "$r" --arg v "$v" '{repo: $r, visibility: $v, at: ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | floor | todate)}' \
+      > "$tmp" && mv -f "$tmp" "$PRIVVIS"; then
+      if [ ! -s "$PRIVVIS.lock" ]; then
+        find -H "${PRIVVIS%/*}" -maxdepth 1 -type f -name "${PRIVVIS##*/}.[0-9]*" ! -name "${PRIVVIS##*/}.*[!0-9]*" -exec rm -f {} + \
+          && echo cleaned >> "$PRIVVIS.lock"
+      fi
+    else
+      rm -f "$tmp"
+    fi
     printf '%s\n' "$v"; return 0
   fi
   [ "${k%% *}" != stale ] || { printf '%s\n' "${k#* }"; return 0; }
