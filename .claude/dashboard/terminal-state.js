@@ -110,8 +110,23 @@
     return [names[kind] || kind, cli === 'shell-local' ? 'local' : cli].filter(Boolean).join(' · ');
   }
 
-  function adjacentSession({ sessions, activeId }, step) {
-    const index = sessions.findIndex(s => s.id === activeId);
+  function groupSessionsByRepo(state) {
+    const groups = new Map();
+    for (const session of state.sessions) {
+      const key = session.repo || 'other';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(session);
+    }
+    return groups;
+  }
+
+  function sessionsInRailOrder(state) {
+    return [...groupSessionsByRepo(state).values()].flat();
+  }
+
+  function adjacentSession(state, step) {
+    const sessions = sessionsInRailOrder(state);
+    const index = sessions.findIndex(s => s.id === state.activeId);
     const start = index < 0 && step < 0 ? 0 : index;
     return sessions[(start + step + sessions.length) % sessions.length];
   }
@@ -119,6 +134,8 @@
   window.DASH_TERM_STATE = Object.freeze({
     createState,
     phoneSessionLabel,
+    groupSessionsByRepo,
+    sessionsInRailOrder,
     adjacentSession,
     STATUS_RESETS,
     ACTIVE_REASONS,

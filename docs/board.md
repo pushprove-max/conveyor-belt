@@ -305,7 +305,8 @@ shows the host name, **remote** or **local**.
   less), the terminal also uses smaller text. When embedded in the Board, the terminal bars are more compact.
 - At 700 pixels wide or less, a switcher below the toolbar takes the place of the tabs. It shows the open project,
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
-  terminals need input. Tap **‹** or **›** to move between terminals, or **+** to start one.
+  terminals need input. The arrows and desktop tabs follow the project order in the list.
+  Tap **‹** or **›** to move between terminals, or **+** to start one.
   Tap the switcher or **◧** to see the terminals by project. The list opens from the bottom. Tap a row to switch
   without opening the keyboard. Tap **×** or outside the list, or press Escape, to close it.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.

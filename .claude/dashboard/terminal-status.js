@@ -50,7 +50,8 @@
         arrow.addEventListener('click', () => actions.activateSession(window.DASH_TERM_STATE.adjacentSession(state, step).id));
       }
     }
-    const { sessions, activeId, tabs } = state;
+    const { activeId, tabs } = state;
+    const sessions = window.DASH_TERM_STATE.sessionsInRailOrder(state);
     const index = sessions.findIndex(s => s.id === activeId);
     const session = sessions[index];
     const waiting = window.CT_TERM_STATUS.countWaitingSessions(sessions.filter(s => s !== session), tabs);
