@@ -2036,6 +2036,9 @@ The card keeps its passes for lint, product checks, the project's checks (`test.
 no room under the card cap to land. The `landed` line names the commit the tests ran on in `passedOn` when that
 commit differs from the parent of the new commit. Older records can show a refusal with the reason `turn` or `stale`.
 
+If Conveyor fits the change before it takes the landing lock, it checks what changed on main. It runs
+`test.checkCommand` again if main changed a file under `.conveyor/` or a file the command names.
+
 When `passedOn` differs from the parent, Conveyor checks main in a separate worktree. It runs lint on files
 changed since the last run, the product checks and `test.checkCommand`. It runs no test files. The checks use
 no card slot and hold up no landing. If more cards land during the run, one run follows on the newest commit.

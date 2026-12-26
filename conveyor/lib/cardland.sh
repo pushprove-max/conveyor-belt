@@ -178,7 +178,7 @@ cardlanding() {
       redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue" passed; rc=$?
       [ $rc != 1 ] || return
       [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
-      [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || continue
+      [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || fitpassed "$wt" "$issue" "$n" || continue
     fi
     go=end; cardland; sx=$?
     if [ "$go" = again ] && [ "${t:-}" = "$STALE" ]; then
@@ -220,6 +220,7 @@ prereview() {
 # project's checks; then its changed tests. go: '' (the run ended, its exit in rc), again (the
 # failed product check is its run's result) or next.
 cardtest() {
+  local parsing=${parsecheck:-}
   MUTLINE='[]' MUTWHY=''; mergeparse; sx=$?; [ -z "$parsecheck" ] || return $sx
   # The landing gate (lintgate(), lib/lint.sh), before any check or test: a fix of lint findings goes round to a review, a last review (lfix), and back here, where a finding left on the change
   # that fix left blocks. Then the pre-push hook's persisted-contract check (contractgate(), lib/contract.sh): a refusal goes to one fix session and back to review the same way. Then the Test step begins, and main's push checks on the card's change (pushgate(), lib/contract.sh): a failure, or a run past its time limit, blocks it.
@@ -244,7 +245,10 @@ cardtest() {
   # The line is marked checks: no test ran, so the card's first run of its tests is still its first (testlist.sh testedbefore()).
   # <worktree>.test, which the session's rules name as the last Test step's result (TESTSTEP, lib/buildprompt.sh), holds
   # this failure, not an earlier run's output and logs (norun(), lib/testrun.sh).
-  out=$(treecheck "$wt"); t=$(testroute checks $?)
+  if [ -z "$parsing" ] && fitpassed "$wt" "$issue" "$n"; then t=pass
+  else
+    out=$(treecheck "$wt"); t=$(testroute checks $?)
+  fi
   [ "$t" != block ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
   if [ "$t" = checkfix ]; then
     packget test.checkCommand t || t=test.checkCommand
@@ -731,7 +735,7 @@ cardland() {
       redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
       [ $rc != 1 ] || return
       [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
-      [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || { go=again; return; }
+      [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || fitpassed "$wt" "$issue" "$n" || { go=again; return; }
     fi
     # A last NO-GO's findings, and the findings the judge found outside the card's change (<worktree>.outside,
     # judged()) after a GO too, are filed as follow-ups (followups()) once the card has landed (landfile()): fileup.
