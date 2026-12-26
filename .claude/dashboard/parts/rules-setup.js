@@ -42,6 +42,7 @@
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project', reviewstops: 'a row that sets nothing: why the last 50 cards stopped reviewing',
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
+    'rules.p3fix': 'no row sets it: conveyor.sh control rules p3fix=on lets P3 review findings trigger a fix round',
     'rules.p2followups':'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
     defaults: 'Conveyor reads the model defaults from control-defaults.json outside the control record',

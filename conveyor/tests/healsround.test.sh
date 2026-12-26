@@ -13,6 +13,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/heals.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 
 # Bug (issue 3037): the first review of a card that is no follow-up, whose one accepted finding inside the change the
 # judge sorts as <kind>, gave GO and put the finding on its list, so the card landed with a fault its own patch made.
@@ -30,6 +31,7 @@ kinside() { # <kind> <the judge's reason>
   local f='[P3] a.txt:2 the name tmp says nothing. Proof: a.txt:2' is l
   is=$(issue 8 2026-01-01 P1 area:engine)
   judging "[$is]"; l=$ST/selfheals.jsonl; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  ctlset '.rules.p3fix = true'
   [ "$1" != 'already guarded' ] || hguard
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' "F1 ACCEPT: $1: $2. Cost to every card: none" | tee "$STUB/judge.1" > "$STUB/judge.2"

@@ -555,7 +555,7 @@ confirmation, Conveyor tries once more without waiting. If the reviewer gave a `
 and supplied the required `USER-VISIBLE` answer, Conveyor keeps the first answers and asks the reviewer
 to check only the missing items. Reviews of unchanged worktrees need no `USER-VISIBLE` answer.
 If the review still gives a `GO` with a missing confirmation and an
-`OUTSIDE` finding, Conveyor sends the finding and the missing item to the fix session, even with P3 off.
+`OUTSIDE` finding, Conveyor sends the finding and the missing item to the fix session, even with `p3fix` off.
 The usual round limit applies. Without such a finding, the missing confirmation blocks the card.
 The same confirmations must be present for a saved `GO` to stand.
 
@@ -1135,8 +1135,8 @@ The rule `reviewsmax` sets that most, and the rules `reviewsmin` and `minorstop`
 - P1: the change does not do what the issue asks, breaks behaviour the project uses today, or copies an existing helper,
   parser, formatter or fact in place of using it.
 - P2: a real defect with a limited effect.
-- P3: a real but minor defect with no wrong result that users or the next card meet. While the rule `P3` is on, an
-  accepted P3 is handled as a P2 is: fixed and filed, or put on its list when its kind is not `harm` (below). Off, the card only lists it.
+- P3: a real but minor defect with no wrong result that users or the next card meet. By default the card lists
+  an accepted P3 as `MINOR:`. With `p3fix` on, Conveyor handles it as a P2.
 
 The `review.proof` of the pack (the project's settings, `.conveyor/project.json`) sets the proof that a finding
 needs. `any`, the default, takes any proof that can be reproduced. `real` asks for a proof with what the project really
@@ -1467,8 +1467,9 @@ whatever kind the judge gives it.
   The review shows each listed finding as a `SELFHEALS:` line with its kind and the judge's reason.
 - On a card that is not a follow-up, an accepted finding in the card's own change that is `self-heals`, `cleanup`,
   `already guarded` or `docs drift` gets one fix round first. At the card's first review, such a finding makes the
-  review give NO-GO and the fix round gets it, also when it is P2 or P3 and `new-p2` would end the loop. The review's record marks the finding with `round1: true` on its line of the
-  judge's `accepted` list.
+  review give NO-GO even when `new-p2` would end the loop. For P3 this applies only with `p3fix` on.
+  With `p3fix` off, Conveyor lists that P3 as `MINOR:` and skips its fix. The review's record marks a finding
+  sent for this first fix with `round1: true` on its line of the judge's `accepted` list.
 - At a later review, when each accepted finding is P2 or P3 and its kind is
   `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
   finding goes to its list. When a P0 or P1, a `harm` finding, or a finding with no kind, is beside

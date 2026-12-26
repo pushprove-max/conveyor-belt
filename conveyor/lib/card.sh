@@ -666,10 +666,10 @@ freshreview() {
     # The judge (judged()): a finding it declines is no finding from here on, and a review left with none is a GO; the issue tells it whether the card is a follow-up, and its area. It reads the card's prompt with reviewseen()'s section (rseen) and the fast resolver's merge (<worktree>.fitseen: what the merge may have dropped from the card), not the rereview() part: fixedbefore() gives it the last fix round's findings. While it runs, <worktree>.reviewed holds the review's fields (its usage; began() drops it), as a bench reads its cost (SWE_LIVES). REVIEWWHOLE=yes tells it this review read the whole change (not the fix alone, rr=fix, nor a port's difference, fin): its GO with no finding line takes each entry the card's reviews listed whose own file:line, the first it cites, is in a file the code changed since off its list (healsnone(), lib/review.sh).
     jh=''; [ "$attempt" != 1 ] || [ "$active" = '[]' ] || [ -e "$wt.firsttry" ] || jh=1
     # Judge and minor must agree on which findings survive this attempt.
-    reviewp3=$(ctl 2>/dev/null | jq -r '.rules.P3' 2>/dev/null)
+    reviewp3=$(ctl | jq -er '.rules.p3fix | tostring') || { block "$c" "$n" "$wt" "review $pass: could not read rules.p3fix"; return; }
     redbrief "$c" "$n" "$br"; printf '%s\n' "$t" > "$wt.reviewed"; t=$(JUDGEHOLD=$jh REVIEWWHOLE=$([ -n "$rr$fin" ] || echo yes) judged "$c" "$n" "$wt" "$sprompt$rseen" "$t" "$issue" "$fixtree" "${ftree:-}" "$active"); warmoff
     ! jq -e '.judge.stalled | strings' <<<"$t" >/dev/null 2>&1 || { t=$(judgecommit "$c" "$n" "$wt" "$t"); jq -c '{step: "review"} + . | .stalls = ((.stalls // 0) + 2)' <<<"$t" > "$wt.spent"; block "$c" "$n" "$wt" "review $pass: $(jq -r .judge.failed <<<"$t")"; return; } # a judge that stalled twice (judgecall(): judge.stalled) blocks the card, as a review that stalled twice does (reviewed()), its line priced with the review's fields and the judge's stalls added
-    # With P3 off, list P3 findings unless the fixer needs them for a missing hold.
+    # With p3fix off, list P3 findings unless the fixer needs them for a missing hold.
     minor "$wt" "$t" "$reviewp3"
     if [ "$attempt" = 1 ] && [ "$active" != '[]' ] && [ ! -e "$wt.firsttry" ] && [ "$(verdict "$wt.review")" = GO ] && [ "$(reviewverdict "$wt.review" "$active")" = none ]; then
       rm -f "$wt.judge.hold" "$wt.judge.said" "$wt.judge.said.pre" "$wt.review.pre" "$wt.judge.raw"

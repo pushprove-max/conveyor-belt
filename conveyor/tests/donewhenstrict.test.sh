@@ -101,14 +101,14 @@ t_dwaccepted() {
 t_dwoutsidefix() { dwfix outside; }
 # List routing and the P2 stop rule must not end a review with a broken D1.
 t_dwcleanupfix() { dwfix cleanup; }
-# With P3 off, minor used to drop the only accepted proof of a broken D1.
+# With p3fix off, minor used to drop the only accepted proof of a broken D1.
 t_dwp3fix() { dwfix harm; }
 # A P3 that minor would drop must not hide the OUTSIDE blocker on retry.
 t_dwmixedfix() { dwfix mixed; }
 dwfix() {
   ckpt after_build
   if [[ $1 == harm || $1 == mixed ]]; then
-    loop control rules P3=off >/dev/null || fail "could not turn P3 off"
+    loop control rules p3fix=off >/dev/null || fail "could not turn p3fix off"
   fi
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in "$PREREVIEW scenario=$1
@@ -215,7 +215,7 @@ dwreviewholds_retry() {
 dwreviewholds_wrap() {
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in 'wt=$FXWT
-    ctl() { echo "{\"rules\":{\"P3\":false}}"; }
+    ctl() { echo "{\"rules\":{\"p3fix\":false}}"; }
     while IFS= read -r line; do
       printf "USER-VISIBLE: no\n%s\nVERDICT: GO\n" "$line" > "$wt.review"
       [ "$(reviewholds "$wt.review")" = "[5]" ] || { echo "good reviewholds ($line): $(reviewholds "$wt.review")"; exit 1; }
@@ -349,7 +349,7 @@ t_dwreviewholds() {
   # GO prose invented findings, but ignoring all GO lines also lost minor P3s.
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in 'wt=$FXWT
-    ctl() { echo "{\"rules\":{\"P3\":false}}"; }
+    ctl() { echo "{\"rules\":{\"p3fix\":false}}"; }
     for row in prose minor; do
       echo "$row"
       if [ "$row" = prose ]; then

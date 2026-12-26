@@ -546,7 +546,7 @@ rollouts() { # <file> <prefix>
   { grep -E "^$2: $ROLLOUT" "$1" 2>/dev/null || :; } | jq -cRn --arg k "$2: " "$ROLLOUTJQ"'[inputs] | rollouts($k)'
 }
 # A `DECLINED:` line is a finding the judge declined (judged()), with the judge's reason: it holds no verdict, causes
-# no fix round and is never filed. A `MINOR:` line is an accepted P3 finding while the control record's rule P3 is
+# no fix round and is never filed. A `MINOR:` line is an accepted P3 finding while the control record's rule p3fix is
 # off (minor()): it is listed only, holds no verdict, causes no fix round and is never filed, but it is counted
 # (donewhen.sh counts()). An `OUTSIDE:` line is a finding the judge found real but not caused by the card's change
 # (judged()): it holds no verdict and causes no fix round, and it is filed as a follow-up when the card lands

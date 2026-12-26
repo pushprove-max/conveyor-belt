@@ -822,7 +822,7 @@ judgecommit() { # <card> <issue> <worktree> <fields json>
       out=$(jq -ce --argjson j "$j" '.judge = ((.judge | {before, read, judgedAt, back} | del(.[] | nulls)) + $j)' <<<"$out" 2>/dev/null) || out=$4
     else
       if ! cmp -s "$wt.judge.said.pre" "$wt.judge.said"; then
-        [ ! -f "$wt.review.pre" ] || ! judgerewrite "$wt" "$wt.review.pre" "$wt.judge.said" || minor "$wt"
+        [ ! -f "$wt.review.pre" ] || ! judgerewrite "$wt" "$wt.review.pre" "$wt.judge.said" || minor "$wt" "$out"
         j=$(judgeinfo "$(jq -c '.judge | del(.accepted, .declined, .outside, .selfheals, .failed, .decided, .raw)' <<<"$out")" "$wt.judge.said" "$wt.judge.raw") \
           && out=$(jq -ce --argjson j "$j" '.judge = $j' <<<"$out" 2>/dev/null) || out=$4
       fi
@@ -927,14 +927,14 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   jq -ce --slurpfile j <(printf '%s' "${j:-null}") --arg b "$back" --arg d "$before" --arg rd "$readat" --arg je "$je" '. + {judge: ($j[0] | '"$JUDGEREFUSED"' | if . == null then . else . + {before: ($d | split("\n") | map(select(startswith("- ")))), read: $rd} + (if $je == "" then {} else {judgedAt: $je} end) end
     | if $b == "" or . == null then . else . + {back: ($b | split("\n") | map(select(startswith("- "))))} end)}' <<<"$5" 2>/dev/null || printf '%s\n' "$5"
 }
-# The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the
-# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, is under its reviewsmin reviews, has minorstop off or has a harm P2 while its build session is warm and has not had that warm round yet (afterreview()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
+# The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule p3fix.
+# On, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, is under its reviewsmin reviews, has minorstop off or has a harm P2 while its build session is warm and has not had that warm round yet (afterreview()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
 # after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()). Off, each except a finding kept for a missing hold becomes a line
 # `MINOR: <finding>` of the review: listed on the card's review line and counted there (donewhen.sh counts()), but no finding
 # (NOTFINDING): no fix round and no follow-up, and a review left with no finding is a GO. A finding's level is the
 # first [P<n>] it names, as donewhen.sh counts() reads it. A review with no verdict is left as it is.
-minor() { # <worktree> [review fields [P3 rule]]
-  [ "${3-$(ctl 2>/dev/null | jq -r '.rules.P3' 2>/dev/null)}" = false ] && [ "$(verdict "$1.review")" != none ] || return 0
+minor() { # <worktree> [review fields [p3fix]]
+  [ "${3-${reviewp3-$(ctl | jq -r '.rules.p3fix')}}" = false ] && [ "$(verdict "$1.review")" != none ] || return 0
   # Keep P3 findings sent to the fixer for a missing hold.
   jq -rRn --arg nf "$NOTFINDING" --argjson fields "${2:-null}" '
     [$fields.judge.accepted[]? | select(.round1 and .effect == "harm") | .finding] as $keep

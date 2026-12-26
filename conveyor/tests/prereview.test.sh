@@ -12,6 +12,29 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
 
+# The queue switch used to decide whether the same P3 review reached the fixer.
+t_p3minor() { p3review on off; }
+t_p3repair() { p3review off on; }
+p3review() {
+  ckpt after_build
+  loop control rules "P3=$1" "p3fix=$2" minorstop=off >/dev/null || fail "could not set P3=$1 p3fix=$2"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in "$PREREVIEW fixes=$2
+  "'vmode="" rv=$REVIEW pretold="" fixtree="" rounds=0 earlier="" rebased="" tfix="" lfix="" privfix="" p1fix=""
+    pretest() { :; }; prereview() { go=""; }; began() { :; }
+    reviewed() { printf "%s\n" "[P3] a.txt:1 typo" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }
+    judgeon() { return 1; }
+    cardreview
+    [ -z "$go" ] || exit 2
+    afterreview
+    if [ "$fixes" = off ]; then
+      [ "$res $after" = "GO go" ] && grep -Fxq "MINOR: [P3] a.txt:1 typo" "$wt.review"
+    else
+      [ "$res $after" = "NO-GO fix" ]
+    fi || { echo "$res $after: $(cat "$wt.review")"; exit 3; }'
+  [ "$RC" = 0 ] || fail "p3fix=$2 gave the wrong review outcome (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (issue 2938): a fast resolver's merge (fastfit()) or a landing conflict set parsecheck and went back
 # to cardreview(), where only pretest() ran mergeparse(), and pretest() returns first once the tests before a review
 # ran (pretested) or do not run: a merged file that does not parse went to a review and its judge. c7's change gains

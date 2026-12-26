@@ -26,6 +26,7 @@
     "P1": true,
     "P2": true,
     "P3": true,
+    "p3fix": false,
     "followups": true,
     "push": false,
     "visible": false,

@@ -229,8 +229,13 @@ t_chain() {
   # #7's review is the same P2 and P3 each time: back after its one fix round, it is the last review (card.sh), filed
   # as a third NO-GO is, in two reviews. The follow-ups need only be picked: their builds fail terminally with tokens
   # (no API retry, no-start, auto-return or review), and rules.testskip skips the Test step.
-  ctlset '.rules.testskip = true'
+  ctlset '.rules.testskip = true | .rules.p3fix = true'
   tune '.tunables.poll = 1'; watchturns; mkfifo "$STUB/f8" "$STUB/turned" || fail "the case's FIFOs could not be made"
+  # Two loop turns under load can outlast gh's 60 s. The case deadline bounds the FIFO wait.
+  timeout() {
+    if [[ ${*:2:3} == 'gh issue create' ]]; then "${@:2}"; else command timeout "$@"; fi
+  }
+  export -f timeout
   # shellcheck disable=SC2016 # expanded where the loop's turn hook runs
   # A signal opens its FIFO read-write, so it never waits for a reader; each waiter opens its FIFO before it looks for
   # the signal's mark, so a signal given before it reads stays in the FIFO, and one given before it opened is the mark.
@@ -257,7 +262,7 @@ EOF
   at() { grep -nx "$1" <<<"$steps" | cut -d: -f1; }
   [ "$(st 'select(.step == "filed") | [.issue, .followups] | tojson' | tr '\n' ' ')" = '[7,[100101,100102]] ' ] \
     && [ "$(st 'select(.step == "picked" and .issue > 100000) | .issue' | sort | tr '\n' ' ')" = '100101 100102 ' ] \
-    || fail "the follow-ups were not picked in the run that filed them: $(tr '\n' ',' <<<"$steps")"
+    || fail "the follow-ups were not picked in the run that filed them: $(tr '\n' ',' <<<"$steps") $(st 'select(.issue == 7 and .step == "blocked") | .reason, .tail? // empty')"
   [ "$(at '7 landed')" -lt "$(at '8 blocked')" ] && [ "$(at '8 blocked')" -lt "$(at '7 filed')" ] \
     || fail "the test made no pick while #7's follow-ups were being filed after its landing: $(tr '\n' ',' <<<"$steps")"
   [ "$(at '7 filed')" -lt "$(at '100101 picked')" ] || fail "follow-up #100101 was picked before its parent filed it: $(tr '\n' ',' <<<"$steps")"

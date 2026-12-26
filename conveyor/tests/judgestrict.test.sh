@@ -3,6 +3,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 
 # A comment could stand in for a check, even when the only real guard was too far away.
 t_strictguard() {
@@ -156,6 +157,7 @@ t_reuseharm() {
   local cln='[P3] a.txt:2 unused local tmp. Proof: a.txt:2' is
   is=$(issue 8 2026-01-01 P1 area:engine)
   judging "[$is]"
+  ctlset '.rules.p3fix = true'
   # 1. Accepted P1 harm alone on first review stays NO-GO with harm effect and no round1/list entry.
   printf '%s\n' "$dup" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   echo 'F1 ACCEPT: harm: duplicates canonical helper lib/a.sh:10. Cost to every card: none' > "$STUB/judge.1"

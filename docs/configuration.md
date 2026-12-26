@@ -2302,6 +2302,9 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - the builder, reviewer and judge, each a CLI, a model and an effort, and the ones an issue has of its own ([Settings
   for one card](#settings-for-one-card)),
 - the rules: P0 to P3, follow-ups, push, visible changes, split large issues and the dependency guard,
+- whether to fix P3 review findings (`conveyor.sh control rules p3fix=on`) or list them as `MINOR:`
+  (`p3fix=off`, the default, also for projects with no saved `p3fix` setting). The `P3` rule controls only
+  which issues Conveyor picks from the queue,
 - the levels at which the judge can decline a finding as a rare case (`conveyor.sh control judge rare <level>...`,
   P2 or P3, or May decline as a rare case on the Rules tab). P0 and P1 stay off even if selected. A rare case is a finding whose proof needs an input, timing or setup that the project runs only
   rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the

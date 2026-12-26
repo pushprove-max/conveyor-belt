@@ -27,6 +27,7 @@ class Rules(Shape):
     P1: bool = ABSENT
     P2: bool = ABSENT
     P3: bool = ABSENT
+    p3fix: bool = ABSENT
     followups: bool = ABSENT
     push: bool = ABSENT
     visible: bool = ABSENT
