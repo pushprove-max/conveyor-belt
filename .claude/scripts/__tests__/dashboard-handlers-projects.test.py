@@ -21,7 +21,7 @@ SECRET = 'tok_super_secret_9876543210'
 JOB_1 = 'pa-20261223T010000Z-101-1'
 JOB_2 = 'pa-20261223T010500Z-102-2'
 
-OPTIONS_OK = {'starters': ['node', 'python'], 'github': {'installed': True, 'signedIn': True, 'account': 'octo'}}
+OPTIONS_OK = {'starters': ['empty'], 'github': {'installed': True, 'signedIn': True, 'account': 'octo'}}
 INSPECT_OK = {
     'source': '/srv/repos/demo',
     'kind': 'folder',
@@ -181,7 +181,7 @@ class ProjectsHandlerTests(unittest.TestCase):
                 'kind': 'create',
                 'name': 'newproj',
                 'folder': '/srv/repos/newproj',
-                'starter': 'node',
+                'starter': 'empty',
                 'home': 'local',
                 'answers': {},
             }, self.adm).status, 202)
@@ -611,7 +611,7 @@ exit 1
             'kind': 'create',
             'name': 'demo',
             'folder': '/srv/repos/demo',
-            'starter': 'node',
+            'starter': 'empty',
             'home': 'local',
             'public': True,
             'answers': {},

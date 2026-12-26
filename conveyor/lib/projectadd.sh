@@ -460,7 +460,7 @@ _pa_step_check() { # <spec_json>
     )
     [ "$home" = local ] || [ "$home" = url ] || [ "$home" = github ] || { echo "unsupported home '$home'"; return 1; }
     case $starter_kind in
-      builtin) [ -d "$HERE/starters/$starter" ] || { echo "starter '$starter' not found at $HERE/starters/$starter"; return 1; } ;;
+      builtin) _pa_check_builtin_starter "$starter" || return 1 ;;
       url) _pa_check_template_remote "$starter" "$safe_starter" || return 1 ;;
       *) echo "unsupported starterKind '$starter_kind'"; return 1 ;;
     esac

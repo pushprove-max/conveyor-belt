@@ -2,7 +2,7 @@
 # Part of dashboard_server.py: admin-only HTTP routes for adding and creating projects (/api/projects/*), run on the
 # Conveyor host over ssh (two-machine) or locally (one machine). Handler (dashboard_server_handler.py) inherits
 # Projects after Terms and before Plans.
-#   GET  /api/projects/options       admin: `conveyor.sh project options --json` (starters and GitHub sign-in state)
+#   GET  /api/projects/options       admin: `conveyor.sh project options --json` (starters, questions and GitHub sign-in state)
 #   GET  /api/projects/logins        admin: names and tracker types from `conveyor.sh tracker auth list --json`
 #   POST /api/projects/inspect       admin, own_page: `conveyor.sh project inspect <target> --json`
 #   POST /api/projects/test          admin, own_page: unsaved tracker connection test via `conveyor.sh tracker test`
@@ -558,7 +558,7 @@ def _validate_start_create(body, token):
     folder, ferr = _validate_folder_path(body.get('folder'), 'folder')
     if ferr:
         return None, ferr
-    starter, safe_starter, serr = _validate_url_or_choice(body.get('starter'), ('node', 'python'), 'starter')
+    starter, safe_starter, serr = _validate_url_or_choice(body.get('starter'), ('empty',), 'starter')
     if serr:
         return None, serr
     home, safe_home, herr = _validate_url_or_choice(body.get('home'), ('github', 'local'), 'home')

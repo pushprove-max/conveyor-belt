@@ -256,7 +256,7 @@ t_projectcreatenotestsretry() {
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST dst=$T/$CASE/new-app
   pa_fresh_sample "$CASE"
   pc_write_github_stub "$PA_BIN" "$T/$CASE/gh-state"
-  pa_retry_no_tests "$dst" create --name new-app --folder "$dst" --starter node --home github
+  pa_retry_no_tests "$dst" create --name new-app --folder "$dst" --starter empty --home github
 }
 
 pa_retry_no_tests() {

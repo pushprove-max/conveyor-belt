@@ -10,7 +10,7 @@ pc_seed_github_repo) and the tracker host (projectadd.sh's pa_write_azdo_server)
   1. POST /api/projects/inspect project questions with detected answers.
   2. POST /api/projects/test connection result or failed check and reason.
   3. conveyor.sh project add read by GET /api/projects/job showing each step done.
-  4. GET /api/projects/options starter list (node and python starters).
+  4. GET /api/projects/options for the empty starter.
   5. GET /api/projects/options GitHub sign-in state (account name when signed in, signedIn false when
      signed out so the page shows the `conveyor login gh` sign-in command).
 - The machine-only flow makes zero calls to the stand-in GitHub host.
@@ -63,10 +63,8 @@ COMMON_SETUP_ARGS = [
     '--file-command', 'yes', '--fast-lane', 'no', '--research-lane', 'no',
     '--spine', 'no', '--survey', 'no', '--pin',
 ]
-PY_SETUP_ARGS = [
-    '--owner', 'Dana', '--product', 'app.py', '--test', 'python3 -m unittest',
-    '--file-command', 'yes', '--fast-lane', 'no', '--research-lane', 'no',
-    '--spine', 'no', '--survey', 'no', '--pin',
+EMPTY_SETUP_ARGS = [
+    '--owner', 'Dana', '--fast-lane', 'no', '--research-lane', 'no', '--survey', 'no', '--pin',
 ]
 
 def _write_exec(path, text):
@@ -165,7 +163,9 @@ lookup_mapped() {{
   [ -n "$mapped" ] || return 1
   printf '%s\\n' "$mapped"
 }}
-if [ "$subcmd" = ls-remote ]; then
+if [ "$subcmd" = push ] && lookup_mapped "$origin_url" >/dev/null; then
+  exec "$ST_DIR/url-bin/git" "$@"
+elif [ "$subcmd" = ls-remote ]; then
   url=${{args[${{#args[@]}}-1]}}
   if bare=$(lookup_mapped "$url"); then
     [ -d "$bare" ] || {{ echo "fatal: repository '$url' not found" >&2; exit 128; }}
@@ -566,14 +566,13 @@ class ProjectWizardE2ETests(unittest.TestCase):
                 os.remove(path)
 
     def test_chain_options_starters_and_github_signin_state(self):
-        # Bug caught: GET /api/projects/options losing node/python starters or misreporting GitHub signed-in/out state.
+        # Bug caught: GET /api/projects/options losing the empty starter or misreporting GitHub signed-in/out state.
         signed_out = os.path.join(self.gh_state, 'signed-out')
         with contextlib.suppress(FileNotFoundError):
             os.remove(signed_out)
         status, body = self._get_json('/api/projects/options')
         self.assertEqual(status, 200, body)
-        self.assertIn('node', body.get('starters', []))
-        self.assertIn('python', body.get('starters', []))
+        self.assertEqual(body['starters'], ['empty'])
         self.assertEqual(body.get('github'), {'installed': True, 'signedIn': True, 'account': GH_OWNER})
 
         try:
@@ -721,10 +720,10 @@ class ProjectWizardE2ETests(unittest.TestCase):
             'kind': 'create',
             'name': 'gh-new-app',
             'folder': target_dir,
-            'starter': 'node',
+            'starter': 'empty',
             'home': 'github',
             'answers': {
-                'setupArgs': COMMON_SETUP_ARGS,
+                'setupArgs': EMPTY_SETUP_ARGS,
                 'tracker': {'type': 'github'},
             },
         })
@@ -740,15 +739,21 @@ class ProjectWizardE2ETests(unittest.TestCase):
         self._reset_host_records()
         remote_url = 'https://github.com/example/empty-new-app.git'
         bare = self._seed_gh_bare('example/empty-new-app', src_dir=None)
+        # An existing address uses the URL push fixture. Only --home github sets up gh credentials.
+        url_bin = os.path.join(self.gh_state, 'url-bin')
+        os.makedirs(url_bin)
+        _run_engine_helper('pc_write_url_git_stub "$@"', url_bin, bare, remote_url, os.path.join(self.gh_state, 'push.log'))
+        self.url_map[remote_url] = bare
+        self._write_url_map()
         target_dir = os.path.join(self.repos_dir, 'empty-new-app')
         status, start = self._post_json('/api/projects/start', {
             'kind': 'create',
             'name': 'empty-new-app',
             'folder': target_dir,
-            'starter': 'python',
+            'starter': 'empty',
             'home': remote_url,
             'answers': {
-                'setupArgs': PY_SETUP_ARGS,
+                'setupArgs': EMPTY_SETUP_ARGS,
                 'tracker': {'type': 'github', 'repo': 'example/empty-new-app'},
             },
         })
@@ -768,10 +773,10 @@ class ProjectWizardE2ETests(unittest.TestCase):
             'kind': 'create',
             'name': 'local-new-app',
             'folder': target_dir,
-            'starter': 'node',
+            'starter': 'empty',
             'home': 'local',
             'answers': {
-                'setupArgs': COMMON_SETUP_ARGS,
+                'setupArgs': EMPTY_SETUP_ARGS,
                 'tracker': {'type': 'local', 'storage': 'state', 'forge': 'none'},
             },
         })

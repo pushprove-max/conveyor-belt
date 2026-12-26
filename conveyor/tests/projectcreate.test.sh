@@ -1,76 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Tests for `conveyor.sh project create` (issue #3961): Node and Python starters, `project options --json`, all three
+# Tests for `conveyor.sh project create` (issue #3961): empty starter, `project options --json`, all three
 # homes (local, url, github with private default and --public), idempotent GitHub retry, and failure safety.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectcreate.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 # shellcheck disable=SC2034 # SRC is read by tools/closure.sh to follow paths
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# Copy <starter> into a fresh git repo, verify its exact file list, run its test command with no packages installed,
-# and verify testcheck() in lib/setup.sh accepts its test file using the schema's default tests.patterns.
-starter_check() { # <starter> <product> <test cmd> <output regex> <expected file>... -- <runner argv>...
-  local name=$1 prod=$2 tcmd=$3 want_out=$4 want got out rc
-  local src_dir=$SRC/starters/$name dst=$T/$CASE/$name files=()
-  shift 4
-  while [ $# -gt 0 ] && [ "$1" != -- ]; do files+=("$1"); shift; done
-  [ "${1:-}" = -- ] && shift || fail "starter_check missing -- for $name"
-  [ -d "$src_dir" ] || fail "missing starter directory: $src_dir"
-  want=$(printf '%s\n' "${files[@]}" | LC_ALL=C sort)
-  # Ignore Python bytecode created when the test runner runs starters/python/test_app.py in place.
-  got=$(cd "$src_dir" && find . -type f ! -path '*/__pycache__/*' ! -name '*.py[cod]' | sed 's|^\./||' | LC_ALL=C sort)
-  [ "$got" = "$want" ] || fail "$name starter files mismatch: got [$got], want [$want]"
-  mkdir -p "$dst" || fail "could not create $dst"
-  local f
-  for f in "${files[@]}"; do
-    mkdir -p "$dst/$(dirname "$f")" && cp -p "$src_dir/$f" "$dst/$f" || fail "could not copy $name starter file $f"
-  done
-  git -C "$dst" init -q -b main && git -C "$dst" add -A \
-    && git -C "$dst" -c user.name=t -c user.email="t${AT}example.com" commit -q -m "Initial starter" \
-    || fail "could not initialize fresh git copy for $name starter"
-  rc=0; out=$(cd "$dst" && "$@" 2>&1) || rc=$?
-  [ "$rc" = 0 ] && grep -qE -- "$want_out" <<<"$out" \
-    || fail "$name starter test command ($*) failed or did not run 1 test (rc $rc): $out"
-  mkdir -p "$dst/.conveyor" \
-    && jq --arg p "$prod" --arg c "$tcmd" 'del(.tests) | .productPaths = [$p] | .test.command = $c' \
-      "$SRC/lib/test-pack.json" > "$dst/.conveyor/project.json" \
-    || fail "could not write default pack for $name starter"
-  rc=0
-  out=$(
-    export CONVEYOR_MAIN=$dst CONVEYOR_CARDS=$T/$CASE/cards
-    mkdir -p "$CONVEYOR_CARDS"
-    # shellcheck disable=SC1091 # loaded from $SRC
-    . "$SRC/conveyor.sh" state-dir > /dev/null \
-      && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" \
-      && . "$HERE/lib/setup.sh" \
-      && names \
-      && testcheck 2>&1
-  ) || rc=$?
-  [ "$rc" = 0 ] && [ "$out" = "ok: the pack's tests.patterns match 1 tracked file" ] \
-    || fail "testcheck() rejected $name starter (rc $rc): $out"
-}
-
-# Bug caught: Node starter was missing a required file, pulled external packages, failed `node --test` in a fresh
-# copy, or was rejected by testcheck() under the default tests.patterns.
-t_starternode() {
-  starter_check node src/ "node --test" '(^|[^0-9])pass 1([^0-9]|$)' \
-    .gitignore README.md src/app.mjs test/app.test.mjs \
-    -- node --test
-}
-
-# Bug caught: Python starter was missing a required file, pulled external packages, failed `python3 -m unittest`
-# in a fresh copy with user site packages disabled, or was rejected by testcheck() under the default tests.patterns.
-t_starterpython() {
-  starter_check python app.py "python3 -m unittest" '^Ran 1 test ' \
-    .gitignore README.md app.py test_app.py \
-    -- env PYTHONNOUSERSITE=1 python3 -m unittest
-}
-
-# Bug caught: `project options --json` missed starters from conveyor/starters/, reported GitHub as signed in when
+# Bug caught: `project options --json` missed the empty starter, reported GitHub as signed in when
 # stand-in gh had no token, reported signed out when auth status failed while gh held a token, failed to report the
 # signed-in account name (from auth status or api user), or accepted calls without --json.
 t_projectoptions() {
@@ -120,22 +60,22 @@ EOF
 
   run_opts out --json
   [ "$rc" = 0 ] && [ ! -s "$err" ] || fail "options signed-out failed: rc=$rc err=$(cat "$err") out=$out"
-  jq -e '.starters == ["node", "python"] and .github == {installed: true, signedIn: false, account: null}' \
+  jq -e '.starters == ["empty"] and .github == {installed: true, signedIn: false, account: null}' \
     <<<"$out" >/dev/null || fail "options signed-out JSON mismatch: $out"
 
   run_opts in --json
   [ "$rc" = 0 ] && [ ! -s "$err" ] || fail "options signed-in failed: rc=$rc err=$(cat "$err") out=$out"
-  jq -e '.starters == ["node", "python"] and .github == {installed: true, signedIn: true, account: "octocat"}' \
+  jq -e '.starters == ["empty"] and .github == {installed: true, signedIn: true, account: "octocat"}' \
     <<<"$out" >/dev/null || fail "options signed-in JSON mismatch: $out"
 
   run_opts status_fail --json
   [ "$rc" = 0 ] && [ ! -s "$err" ] || fail "options status_fail failed: rc=$rc err=$(cat "$err") out=$out"
-  jq -e '.starters == ["node", "python"] and .github == {installed: true, signedIn: true, account: null}' \
+  jq -e '.starters == ["empty"] and .github == {installed: true, signedIn: true, account: null}' \
     <<<"$out" >/dev/null || fail "options status_fail JSON mismatch: $out"
 
   run_opts api --json
   [ "$rc" = 0 ] && [ ! -s "$err" ] || fail "options api fallback failed: rc=$rc err=$(cat "$err") out=$out"
-  jq -e '.starters == ["node", "python"] and .github == {installed: true, signedIn: true, account: "fallbackuser"}' \
+  jq -e '.starters == ["empty"] and .github == {installed: true, signedIn: true, account: "fallbackuser"}' \
     <<<"$out" >/dev/null || fail "options api fallback JSON mismatch: $out"
 
   run_opts out
@@ -148,7 +88,7 @@ EOF
 t_projectcreatelocal() {
   # shellcheck disable=SC2034 # PA_URL, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local ghlog dst bare first_sha ans id rc wt land_out bye_src
+  local ghlog dst bare first_sha ans id rc wt land_out bye_src options doctor
   pa_fresh_sample "$CASE"
   ghlog=$T/$CASE/gh.log
   # stub: fail and log every gh call to prove machine-only project creation and landing never invoke gh.
@@ -162,15 +102,16 @@ EOF
   dst=$T/$CASE/my-local-app
   bare=$XDG_DATA_HOME/conveyor/repos/my-local-app.git
   ans=$T/$CASE/answers.json
-  jq -n '{
-    setupArgs: [
-      "--owner", "Dana", "--product", "src/", "--test", "node --test",
-      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no",
-      "--spine", "no", "--survey", "no"
-    ]
-  }' > "$ans"
+  options=$(PATH="$PA_BIN:$PATH" bash "$X" project options --json) || fail "could not read setup questions"
+  rm -f "$ghlog"
+  # Catch questions that need test settings or cannot create the advertised empty project.
+  jq -e '{setupArgs: [.questions[].flag as $flag | $flag,
+    (if $flag == "--owner" then "example"
+     elif $flag == "--fast-lane" or $flag == "--research-lane" then "no"
+     elif $flag == "--claude-key" or $flag == "--codex-key" then "none"
+     else error("unexpected question: " + $flag) end)]}' <<<"$options" > "$ans" || fail "wrong questions: $options"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name my-local-app --folder "$dst" --starter node --home local --answers "$ans"); rc=$?
+    --name my-local-app --folder "$dst" --starter empty --home local --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create local failed: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
@@ -188,6 +129,11 @@ EOF
   first_sha=$(git -C "$dst" rev-list --max-parents=0 HEAD)
   [ -n "$first_sha" ] && git -C "$bare" merge-base --is-ancestor "$first_sha" refs/heads/main \
     || fail "first commit ($first_sha) is not on origin refs/heads/main"
+  [ "$(git -C "$dst" ls-tree --name-only "$first_sha")" = README.md ] &&
+    [ "$(git -C "$dst" show "$first_sha:README.md")" = "# my-local-app" ] || fail "wrong empty starter commit"
+  jq -e '.test.command == "" and .productPaths == []' "$dst/.conveyor/project.json" >/dev/null || fail "expected no tests"
+  doctor=$(cd "$dst" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN="$dst" bash "$X" doctor 2>&1) || fail "doctor: $doctor"
+  [[ $doctor == *"no tests yet"* && $doctor != *"missing: test"* ]] || fail "doctor reported missing tests: $doctor"
   jq -e '.tracker == {"type":"local","storage":"state","forge":"none"} and .defaultBranch == "main" and (.plugin.commit | test("^[0-9a-f]{40}$"))' \
     "$dst/.conveyor/project.json" >/dev/null \
     || fail "project.json missing local tracker with forge=none or pinned plugin.commit: $(cat "$dst/.conveyor/project.json")"
@@ -196,6 +142,7 @@ EOF
   # Land a card branch straight on main through locked land() with the failing gh still first on PATH.
   wt=$T/$CASE/card-wt
   git -C "$dst" worktree add -q -b card-local "$wt" main || fail "could not create card worktree"
+  mkdir -p "$wt/src" || fail "could not create src"
   printf 'export function bye() { return "bye"; }\n' > "$wt/src/bye.mjs"
   git -C "$wt" add src/bye.mjs || fail "could not stage card change"
   rc=0
@@ -226,23 +173,24 @@ t_projectcreateurl() {
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
   local bare dst ans push_log tok='ghp_create_url_secret_777' id rc first_sha
   pa_fresh_sample "$CASE"
-  bare=$T/$CASE/empty-origin.git
+  pc_write_github_stub "$PA_BIN" "$T/$CASE/gh-state"
+  pc_seed_github_repo "$T/$CASE/gh-state" example/sample true
+  bare=$T/$CASE/gh-state/repos/example__sample/bare.git
   push_log=$T/$CASE/push.log
   dst=$T/$CASE/my-url-app
   ans=$T/$CASE/answers.json
-  git init -q --bare -b main "$bare" || fail "could not init empty bare repository"
   pc_write_url_git_stub "$PA_BIN" "$bare" "$PA_URL" "$push_log"
   jq -n '{
     setupArgs: [
-      "--owner", "Dana", "--product", "src/", "--test", "node --test",
-      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no",
-      "--spine", "no", "--survey", "no", "--pin"
+      "--owner", "Dana",
+      "--fast-lane", "no", "--research-lane", "no",
+      "--survey", "no", "--pin"
     ],
     tracker: {type: "github", authRef: "gh-create"},
     authRef: {ref: "gh-create", type: "github", method: "token"}
   }' > "$ans"
   id=$(printf '%s\n' "$tok" | PC_LS_WARN=1 PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name my-url-app --folder "$dst" --starter node --home "$PA_URL" --answers "$ans" --token-stdin); rc=$?
+    --name my-url-app --folder "$dst" --starter empty --home "$PA_URL" --answers "$ans" --token-stdin); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create url failed: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
@@ -265,29 +213,26 @@ t_projectcreateurl() {
   pa_assert_no_token_leak "$tok"
 }
 
-# Bug caught: `project create --home github` created a public repo when --public was omitted, ignored --public,
-# skipped naming `conveyor login gh` when signed out, allowed interactive gh prompts, or failed to push main.
-t_projectcreategithub() {
-  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local gh_st ans priv_dst pub_dst out_dst id rc first_sha bare reason
+pc_setup_github() {
   pa_fresh_sample "$CASE"
   gh_st=$T/$CASE/gh-state
   ans=$T/$CASE/answers.json
-  priv_dst=$T/$CASE/gh-priv-app
-  pub_dst=$T/$CASE/gh-pub-app
-  out_dst=$T/$CASE/gh-out-app
   pc_write_github_stub "$PA_BIN" "$gh_st"
   jq -n '{
     setupArgs: [
-      "--owner", "Dana", "--product", "src/", "--test", "node --test",
-      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no",
-      "--spine", "no", "--survey", "no", "--pin"
+      "--owner", "Dana",
+      "--fast-lane", "no", "--research-lane", "no",
+      "--survey", "no", "--pin"
     ]
   }' > "$ans"
+}
 
+# Bug caught: signed-out creation prompted for login or omitted the login command.
+t_projectcreategithubsignedout() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST gh_st ans id rc reason out_dst=$T/$CASE/gh-out-app
+  pc_setup_github
   id=$(STUB_GH_SIGNED_IN=0 PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name gh-out-app --folder "$out_dst" --starter node --home github --answers "$ans"); rc=$?
+    --name gh-out-app --folder "$out_dst" --starter empty --home github --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "signed-out github create did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
@@ -301,9 +246,14 @@ t_projectcreategithub() {
     || fail "signed-out failure must not create folder or repository"
   ! grep -qF "auth login" "$gh_st/gh.log" || fail "project create prompted gh auth login"
   ! grep -q '^prompt_disabled= ' "$gh_st/gh.log" || fail "gh was called without GH_PROMPT_DISABLED=1: $(cat "$gh_st/gh.log")"
+}
 
+# Bug caught: creation made a public repo by default or failed to push main.
+t_projectcreategithub() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST gh_st ans id rc first_sha bare priv_dst=$T/$CASE/gh-priv-app
+  pc_setup_github
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name gh-priv-app --folder "$priv_dst" --starter node --home github --answers "$ans"); rc=$?
+    --name gh-priv-app --folder "$priv_dst" --starter empty --home github --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "private github create failed: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
@@ -325,9 +275,15 @@ t_projectcreategithub() {
     || fail "first commit ($first_sha) is not on GitHub origin refs/heads/main"
   jq -e '.defaultBranch == "main" and ((.tracker.type // "github") == "github")' "$priv_dst/.conveyor/project.json" >/dev/null \
     || fail "project.json missing expected branch/tracker: $(cat "$priv_dst/.conveyor/project.json")"
+  ! grep -q '^prompt_disabled= ' "$gh_st/gh.log" || fail "gh was called without GH_PROMPT_DISABLED=1: $(cat "$gh_st/gh.log")"
+}
 
+# Bug caught: creation ignored --public.
+t_projectcreategithubpublic() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST gh_st ans id rc pub_dst=$T/$CASE/gh-pub-app
+  pc_setup_github
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name gh-pub-app --folder "$pub_dst" --starter node --home github --public --answers "$ans"); rc=$?
+    --name gh-pub-app --folder "$pub_dst" --starter empty --home github --public --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "public github create failed: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '.state == "done" and .repository == "octocat/gh-pub-app"' <<<"$PA_ST" >/dev/null \
@@ -335,12 +291,15 @@ t_projectcreategithub() {
   jq -e '.isPrivate == false' "$gh_st/repos/octocat__gh-pub-app/meta.json" >/dev/null \
     || fail "--public repository was not public: $(cat "$gh_st/repos/octocat__gh-pub-app/meta.json")"
   ! grep -q '^prompt_disabled= ' "$gh_st/gh.log" || fail "gh was called without GH_PROMPT_DISABLED=1: $(cat "$gh_st/gh.log")"
+}
 
-  # Bug caught: GitHub home ignored gh's SSH git_protocol and forced an https origin on create and retry.
-  local ssh_dst=$T/$CASE/gh-ssh-app
+# Bug caught: GitHub home ignored gh's SSH git_protocol and forced an https origin on create and retry.
+t_projectcreategithubssh() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST gh_st ans id rc ssh_dst=$T/$CASE/gh-ssh-app
+  pc_setup_github
   touch "$gh_st/fail-push-once"
   id=$(STUB_GH_PROTOCOL=ssh PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name gh-ssh-app --folder "$ssh_dst" --starter node --home github --answers "$ans"); rc=$?
+    --name gh-ssh-app --folder "$ssh_dst" --starter empty --home github --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "ssh github create did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '.state == "failed" and .source == "git@github.com:octocat/gh-ssh-app.git" and .repositoryState == "created" and (.repositoryId | type == "string" and length > 0) and (.steps[] | select(.name == "push") | .state == "failed")' \
@@ -373,16 +332,16 @@ t_projectcreategithubretry() {
   pc_write_github_stub "$PA_BIN" "$gh_st"
   jq -n '{
     setupArgs: [
-      "--owner", "Dana", "--product", "src/", "--test", "node --test",
-      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no",
-      "--spine", "no", "--survey", "no", "--pin"
+      "--owner", "Dana",
+      "--fast-lane", "no", "--research-lane", "no",
+      "--survey", "no", "--pin"
     ]
   }' > "$ans"
 
   # Create exited nonzero after creating the repo, so repositoryState stays "creating" with no repositoryId.
   touch "$gh_st/fail-after-create-once"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name retry-app --folder "$dst" --starter node --home github --answers "$ans"); rc=$?
+    --name retry-app --folder "$dst" --starter empty --home github --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "github retry create did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
@@ -407,7 +366,7 @@ t_projectcreategithubretry() {
   # Saved repositoryId after create lets retry reuse the repo without creating a second one.
   touch "$gh_st/fail-push-once"
   ok_id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name retry-ok-app --folder "$ok_dst" --starter node --home github --answers "$ans"); rc=$?
+    --name retry-ok-app --folder "$ok_dst" --starter empty --home github --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $ok_id == pa-* ]] || fail "github retry-ok create did not start: rc=$rc id=$ok_id"
   pa_wait_terminal "$ok_id"
   jq -e '.state == "failed" and .repositoryState == "created" and (.repositoryId | type == "string" and length > 0) and (.steps[] | select(.name == "push") | .state == "failed")' \
@@ -440,7 +399,7 @@ t_projectcreategithubretry() {
   # Pre-existing repo of the same name is refused in check without recording .repository in state.
   pc_seed_github_repo "$gh_st" "octocat/pre-app" true "$foreign_src"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name pre-app --folder "$pre_dst" --starter node --home github --answers "$ans"); rc=$?
+    --name pre-app --folder "$pre_dst" --starter empty --home github --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "pre-existing repo create did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '.state == "failed" and (.repository // null) == null and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("already exists")))' \
@@ -451,7 +410,7 @@ t_projectcreategithubretry() {
   # Non-404 error from gh repo view must stop without calling gh repo create.
   touch "$gh_st/view-fail"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name err-app --folder "$T/$CASE/err-app" --starter node --home github --answers "$ans"); rc=$?
+    --name err-app --folder "$T/$CASE/err-app" --starter empty --home github --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "view-fail create did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("HTTP 502")))' \
@@ -477,9 +436,9 @@ t_projectcreatefailsafe() {
   pc_write_github_stub "$PA_BIN" "$gh_st"
   jq -n '{
     setupArgs: [
-      "--owner", "Dana", "--product", "src/", "--test", "node --test",
-      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no",
-      "--spine", "no", "--survey", "no", "--pin"
+      "--owner", "Dana",
+      "--fast-lane", "no", "--research-lane", "no",
+      "--survey", "no", "--pin"
     ]
   }' > "$ans"
 
@@ -495,7 +454,7 @@ t_projectcreatefailsafe() {
 
   mkdir -p "$ro_parent" && chmod 555 "$ro_parent" || fail "could not create read-only parent"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name fail-mkdir-app --folder "$ro_parent/app" --starter node --home github --answers "$ans"); rc=$?
+    --name fail-mkdir-app --folder "$ro_parent/app" --starter empty --home github --answers "$ans"); rc=$?
   if [ "$rc" = 0 ] && [[ $id == pa-* ]]; then
     pa_wait_terminal "$id"
     jq -e '.state == "failed" and (.steps[] | select(.name == "mkdir") | .state == "failed")' <<<"$PA_ST" >/dev/null \
@@ -511,33 +470,33 @@ t_projectcreatefailsafe() {
     || fail "copy failure deleted target folder or created repository"
 
   touch "$gh_st/fail-first-commit"
-  run_expect_fail first-commit fail-fc-app "$fc_dst" node
-  [ -d "$fc_dst/.git" ] && [ -f "$fc_dst/src/app.mjs" ] && [ ! -e "$gh_st/repos/octocat__fail-fc-app" ] \
+  run_expect_fail first-commit fail-fc-app "$fc_dst" empty
+  [ -d "$fc_dst/.git" ] && [ -f "$fc_dst/README.md" ] && [ ! -e "$gh_st/repos/octocat__fail-fc-app" ] \
     || fail "first-commit failure deleted project folder or starter files"
 
   touch "$gh_st/fail-push-once"
-  run_expect_fail push fail-push-app "$push_dst" node
-  [ -d "$push_dst/.git" ] && [ -f "$push_dst/src/app.mjs" ] \
+  run_expect_fail push fail-push-app "$push_dst" empty
+  [ -d "$push_dst/.git" ] && [ -f "$push_dst/README.md" ] \
     && [ -d "$gh_st/repos/octocat__fail-push-app/bare.git" ] \
     || fail "push failure deleted project folder or created repository"
 
   touch "$gh_st/fail-pack-commit"
-  run_expect_fail commit fail-commit-app "$commit_dst" node
-  [ -d "$commit_dst/.git" ] && [ -f "$commit_dst/src/app.mjs" ] && [ -f "$commit_dst/.conveyor/project.json" ] \
+  run_expect_fail commit fail-commit-app "$commit_dst" empty
+  [ -d "$commit_dst/.git" ] && [ -f "$commit_dst/README.md" ] && [ -f "$commit_dst/.conveyor/project.json" ] \
     && [ -n "$(git -C "$gh_st/repos/octocat__fail-commit-app/bare.git" rev-list --max-parents=0 refs/heads/main 2>/dev/null || :)" ] \
     || fail "commit failure deleted project folder, pack, or pushed repository"
 
   touch "$gh_st/fail-doctor-after-commit"
-  run_expect_fail doctor fail-doctor-app "$doc_dst" node
+  run_expect_fail doctor fail-doctor-app "$doc_dst" empty
   rm -f "$gh_st/fail-auth-status"
-  [ -d "$doc_dst/.git" ] && [ -f "$doc_dst/src/app.mjs" ] && [ -f "$doc_dst/.conveyor/project.json" ] \
+  [ -d "$doc_dst/.git" ] && [ -f "$doc_dst/README.md" ] && [ -f "$doc_dst/.conveyor/project.json" ] \
     && [ -n "$(git -C "$gh_st/repos/octocat__fail-doctor-app/bare.git" rev-list --max-parents=0 refs/heads/main 2>/dev/null || :)" ] \
     || fail "doctor failure deleted project folder, pack, or pushed repository"
 
   # Fail in setup with an invalid setup flag so folder, commit, and pushed repo all exist when setup fails.
   jq -n '{setupArgs: ["--no-such-setup-flag"]}' > "$ans"
-  run_expect_fail setup fail-setup-app "$setup_dst" node
-  [ -d "$setup_dst/.git" ] && [ -f "$setup_dst/src/app.mjs" ] \
+  run_expect_fail setup fail-setup-app "$setup_dst" empty
+  [ -d "$setup_dst/.git" ] && [ -f "$setup_dst/README.md" ] \
     && [ -n "$(git -C "$gh_st/repos/octocat__fail-setup-app/bare.git" rev-list --max-parents=0 refs/heads/main 2>/dev/null || :)" ] \
     || fail "setup failure deleted or emptied project folder or created GitHub repository"
 }
@@ -545,15 +504,22 @@ t_projectcreatefailsafe() {
 # Bug caught: project_create() or _validate-create printed a Python traceback with exit 1 instead of a short message,
 # usage, and exit 2 when invoked through conveyor.sh with invalid arguments.
 t_projectcreateusage() {
-  local ans=$T/$CASE/answers.json dst=$T/$CASE/app out err=$T/$CASE/err rc
+  local ans=$T/$CASE/answers.json dst=$T/$CASE/app out err=$T/$CASE/err rc starter
   mkdir -p "$T/$CASE"
   printf '{}\n' > "$ans"
+  # Retired starters must point users to both supported choices.
+  for starter in node python; do
+    rc=0
+    out=$(bash "$SRC/conveyor.sh" project create --name demo --folder "$dst" --starter "$starter" \
+      --home local --answers "$ans" 2>"$err") || rc=$?
+    [ "$rc" = 2 ] && grep -q 'unsupported starter.*empty.*address' "$err" || fail "$starter: $(cat "$err") $out"
+  done
   for spec in \
-    "--name demo --folder $dst --starter node --home local --public --answers $ans" \
-    "--name demo --folder $dst --starter node --home github --public --public --answers $ans" \
-    "--name demo --folder $dst --starter node --home file:///tmp/repo.git --answers $ans" \
-    "--name demo --folder $dst --starter node --home https://user:pass${AT}github.com/example/repo.git --answers $ans" \
-    "--name demo --name two --folder $dst --starter node --home local --answers $ans" \
+    "--name demo --folder $dst --starter empty --home local --public --answers $ans" \
+    "--name demo --folder $dst --starter empty --home github --public --public --answers $ans" \
+    "--name demo --folder $dst --starter empty --home file:///tmp/repo.git --answers $ans" \
+    "--name demo --folder $dst --starter empty --home https://user:pass${AT}github.com/example/repo.git --answers $ans" \
+    "--name demo --name two --folder $dst --starter empty --home local --answers $ans" \
     "--name demo --bogus" \
     "--name" \
     "extra"
@@ -568,7 +534,7 @@ t_projectcreateusage() {
   done
   for home in local github; do
     rc=0; out=$(printf 'tok\n' | bash "$SRC/conveyor.sh" project create \
-      --name demo --folder "$dst" --starter node --home "$home" --answers "$ans" --token-stdin 2>"$err") || rc=$?
+      --name demo --folder "$dst" --starter empty --home "$home" --answers "$ans" --token-stdin 2>"$err") || rc=$?
     [ "$rc" = 2 ] && [ -z "$out" ] \
       && grep -qF "conveyor: project:" "$err" \
       && grep -qF "usage: conveyor.sh project" "$err" \

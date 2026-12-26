@@ -710,8 +710,8 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
 2. **Repository**: for an existing project, pick a folder on the build machine or an `https` or `ssh` address to clone
    with a target folder. On **Next**, Conveyor inspects a private temporary copy without changing your folder, records
    the commit SHA and each runnable command in `.conveyor/project.json` without running any command, and removes the
-   copy when done. For a new project, choose a name, a folder on the build machine, a starter (built-in
-   `Node starter`, `Python starter`, or **My template**), and where the repository lives (**Create on GitHub**,
+   copy when done. For a new project, choose a name, a folder on the build machine, a starter
+   (**Empty starter** or **My template**), and where the repository lives (**Create on GitHub**,
    **Use an empty repository**, or **Keep on this machine only**). This step changes nothing.
 3. **Issue tracker**: choose a tracker, enter connection details and authentication, and run **Test connection** if you
    want to check access. Tokens are not saved during the test or kept in browser session storage. **Keep on this
@@ -724,8 +724,8 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    them." before Conveyor runs them. The checkbox starts off, and leaving it off completes setup without running the
    project's own commands (`doctor --no-project-commands`); the finish page then says "The project's own commands were
    not run." Before setup and before doctor, the job verifies that `HEAD` and `.conveyor/project.json` still match the
-   inspected commit and stops with "The project changed after you read it: inspect it again" if they differ. Built-in
-   starters need no approval; template repository addresses run no commands without `reviewed` in the CLI `--answers`
+   inspected commit and stops with "The project changed after you read it: inspect it again" if they differ.
+   **Empty starter** needs no approval. Templates run no commands without `reviewed` in the CLI `--answers`
    file. If you reloaded the page and chose token authentication, enter the token again here. Clicking
    **Set up project** starts a background job.
 6. **Set up**: follows each job step and shows the finish page when done or when `doctor` fails.
@@ -734,7 +734,7 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
      the tracker `authRef` in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and
      registers the project in `host.json`), `commit` (commits the pack), and `doctor` (checks readiness, faults, and
      held open issues).
-   - Creating a new project runs `check`, `mkdir` (creates the target folder), `copy` (copies starter files or
+   - Creating a new project runs `check`, `mkdir` (creates the target folder), `copy` (writes `README.md` or copies
      validated template files without `.git`), `first-commit` (initializes `main` and commits the files), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
