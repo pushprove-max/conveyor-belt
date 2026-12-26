@@ -41,6 +41,9 @@ done
 # A tool subcommand and lockfile options were mistaken for new packages.
 for cmd in 'pnpm exec tool install plugin' 'yarn tool install plugin' \
   'pnpm install --filter web' 'yarn install --cwd sub' 'pnpm install -r' 'pnpm install -w -C sub' \
+  'yarn install --network-timeout 100000' 'yarn install --mode skip-build' \
+  'pnpm install --reporter append-only' 'pnpm install --loglevel error' 'pnpm install -F web' \
+  'bun install --backend copy' \
   "python3 -c \"run('bun exec tool install plugin')\""; do
   check "$cmd" rc=0 "$(run "$cmd")"
 done
@@ -57,6 +60,11 @@ refuses 'pip install --upgrade pip flask' flask
 refuses 'uv pip install -e . flask' flask
 refuses 'bun add left-pad' left-pad
 refuses 'pnpm install --filter web left-pad' left-pad
+# A value before install hid the command. After install only the separate value can be skipped.
+refuses 'pnpm -F web install left-pad' left-pad
+refuses 'yarn --network-timeout 100000 install --mode skip-build left-pad' left-pad
+refuses 'bun --backend copy install --frozen-lockfile left-pad' left-pad
+refuses 'ssh devhost "pnpm --reporter append-only install --loglevel=error left-pad"' left-pad
 refuses 'bun install left-pad' left-pad
 # A workspace named global is not the yarn global subcommand.
 refuses 'yarn workspace global add left-pad' left-pad

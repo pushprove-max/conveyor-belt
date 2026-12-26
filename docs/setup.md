@@ -454,6 +454,8 @@ the lane, or keeps the lane that is already there.
 
 Only a package new to the project needs your approval. A session can install packages in the project manifest,
 install or update global tools, install code from the checkout and update `pip` itself. This also applies over SSH.
+For example, `pnpm install -F web` selects a workspace. Only `left-pad` needs approval in
+`pnpm -F web install left-pad` if the manifest omits it.
 Outside a virtual environment, `pip install requests` still needs your approval if the manifest omits `requests`.
 The guard names the package that needs approval.
 

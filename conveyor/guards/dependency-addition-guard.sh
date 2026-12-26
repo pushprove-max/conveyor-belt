@@ -304,6 +304,20 @@ except (OSError, ValueError, ImportError) as error:
 ' "$1" "$2" "$3" "$PROJECT_ROOT" "${dirs[@]}"
 }
 
+# After install, guessing that a flag takes a value could hide a package.
+install_value_flag() {
+  case "$1:$2" in
+    npm:--prefix|npm:--workspace|npm:-w|npm:-C|npm:--loglevel|npm:--cache|npm:--userconfig|npm:--omit|npm:--include|\
+    pnpm:-C|pnpm:--dir|pnpm:-F|pnpm:--filter|pnpm:--filter-prod|pnpm:--reporter|pnpm:--loglevel|\
+    pnpm:--store-dir|pnpm:--virtual-store-dir|pnpm:--modules-dir|pnpm:--network-concurrency|\
+    yarn:--cwd|yarn:--network-timeout|yarn:--network-concurrency|yarn:--mode|yarn:--cache-folder|yarn:--modules-folder|\
+    yarn:--mutex|bun:--omit|bun:--network-concurrency|\
+    bun:--cwd|bun:--filter|bun:--backend|bun:--linker|bun:--cache-dir|bun:--concurrent-scripts|\
+    npm:--registry|pnpm:--registry|yarn:--registry|bun:--registry) return 0 ;;
+  esac
+  return 1
+}
+
 collect_pkg_args() { # <manager> <global> <args...>
   local kind=$1 global=$2 i=3 a name eof=0 upgrade=0 pkgs=()
   while [ "$i" -le $# ]; do
@@ -334,11 +348,7 @@ collect_pkg_args() { # <manager> <global> <args...>
           i=$((i + 1)); continue ;;
         -*)
           i=$((i + 1))
-          case "$kind:$a" in
-            npm:--prefix|npm:--workspace|npm:-w|npm:-C|npm:--loglevel|npm:--cache|npm:--userconfig|npm:--omit|npm:--include|\
-            pnpm:-C|pnpm:--dir|pnpm:--filter|pnpm:--filter-prod|yarn:--cwd|bun:--cwd|bun:--filter|\
-            npm:--registry|pnpm:--registry|yarn:--registry|bun:--registry) i=$((i + 1)) ;;
-          esac
+          if install_value_flag "$kind" "$a"; then i=$((i + 1)); fi
           continue ;;
       esac
     fi
@@ -367,12 +377,13 @@ check_install_cmd() { # <argv...>
           -g|--global|--global=true) global=1 ;;
           --no-global|--global=false) global=0 ;;
           global) if [ "$prog" = yarn ] && [ "$i" = 1 ]; then global=1; fi ;;
-          --filter|--filter-prod|--cwd|--dir|-C|--registry|workspace) i=$((i + 1)) ;;
+          workspace) i=$((i + 1)) ;;
           add|install|i)
             [ "$direct" = 1 ] || [ "$a" = add ] || return 0
             collect_pkg_args "$prog" "$global" "${@:$((i + 1))}"
             return 0 ;;
-          -*) ;;
+          -*) local next=$((i + 1))
+              if install_value_flag "$prog" "$a" || has_option_value "$a" "${!next-}"; then i=$next; fi ;;
           *) direct=0 ;;
         esac
         i=$((i + 1))
