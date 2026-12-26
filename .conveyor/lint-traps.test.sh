@@ -32,4 +32,23 @@ else
   bad=1
   echo "not ok 3 - stat -c %Y file in a shared guard got exit $rc: $out"
 fi
+# The old jq save opened a different file from the one mv tried to rename.
+# A multiline filter inside $() left the next save hidden behind a false opening quote.
+printf '%s\n' 'jq . > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"' \
+  "k=\$(jq -r 'if .repo then .visibility" "  else \"bad\" end' \"\$PRIVVIS\") || k=bad" \
+  'jq -cn "{}" \' '  > "$PRIVVIS.$BASHPID" 2>/dev/null' \
+  'printf x | cat 2>>"log.${BASHPID}"' > "$T/child.sh"
+# A multiline jq filter used to hide the redirect after its closing quote.
+printf '%s\n' 'jq -cn \' "  '{round: 1," "    findings: []}' \\" '  > "$d/round.json.$BASHPID"' >> "$T/child.sh"
+printf '%s\n' 'printf x > "$f.$BASHPID" && exec {fd}>>"$f.${BASHPID}"' \
+  'tmp=$f.$BASHPID; jq . > "$tmp" && mv "$tmp" "$f"' \
+  'jq . > out "$BASHPID" # > "$f.$BASHPID"' "cat > 'file.\$BASHPID'" > "$T/safe.sh"
+out=$(cd "$T" && bash "$HERE/lint-traps.sh" child.sh safe.sh 2>&1); rc=$?
+if [[ $rc == 1 && $(cut -d: -f1-3 <<<"$out") == $'child.sh:1: bashpid-redirect\nchild.sh:5: bashpid-redirect\nchild.sh:6: bashpid-redirect\nchild.sh:10: bashpid-redirect' ]]; then
+  echo "ok 4 - only external redirects expand BASHPID in the child"
+else
+  bad=1
+  echo "not ok 4 - only external redirects expand BASHPID in the child"
+  echo "# wanted child.sh lines 1, 5, 6 and 10 only, got exit $rc: $out"
+fi
 exit "$bad"

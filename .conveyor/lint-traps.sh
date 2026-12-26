@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# A lint script for eight bash traps that shellcheck does not see: `bash .conveyor/lint-traps.sh <file>...` prints
+# A lint script for bash traps that shellcheck does not see: `bash .conveyor/lint-traps.sh <file>...` prints
 # each line that has one in the lint form (as the engine reads a lint command's findings), `<file>:<line>: <rule>: <why>`:
 # - argjson-list: `--argjson <name> "[${x# }]"` (or `##`, `%`, `%%` with a space), a space-joined list made into a
 #   JSON array: two or more items are not JSON, so jq fails. Build the array with jq (`jq -cn '$ARGS.positional'
@@ -14,6 +14,8 @@
 # - bashpid-subshell: `$BASHPID` or `${BASHPID}` inside `$(...)` on one line: it names the subshell, which has exited
 #   when the value is used. Take it into a variable first (`p=$BASHPID; me=$(f "$p")`). A line that needs the
 #   subshell's own PID while it runs (its CPU affinity, its children) opts out, as below, with that why.
+# - bashpid-redirect: an external command expands a redirect like `jq . > "$f.$BASHPID"` in the child.
+#   Save the name in a variable before the command so the parent can use the same file.
 # - awk-v-newline: an `awk -v name=<value>` whose value can hold a newline, which the awk of macOS refuses (`awk:
 #   newline in string`). The value is read as one shell word: a finding when it has an ANSI-C string with `\n`
 #   (`$'a\nb'`, also after `"$a"`), a quote that does not close on the line, or, in double quotes, `$x`, `${x}`,
@@ -48,6 +50,9 @@ done
 LINT_TRAPS_PF=$(awk '{ l = $0; gsub(/\047[^\047]*\047|"([^"\\]|\\.)*"/, "", l) }
   l ~ /(^|[;&|({ \t])set[ \t]+(-[A-Za-z]*o|-o)[ \t]+pipefail/ { print FILENAME; nextfile }' "${fs[@]}") || exit 2
 export LINT_TRAPS_PF
+# The build host can load extra builtins such as jq through BASH_ENV.
+LINT_TRAPS_BUILTINS=$(BASH_ENV='' "$BASH" -c 'compgen -b') || exit 2
+export LINT_TRAPS_BUILTINS
 awk '
     function say(rule, why) { sayat(FNR, rule, why) }
     function sayat(n, rule, why) { printf "%s:%d: %s: %s\n", f, n, rule, why; bad = 1 }
@@ -75,13 +80,17 @@ awk '
         sub(/^[ \t;&|(]/, "", a); sub(/\+?=.*/, "", a); ml[a] = 1
       }
     }
+    function pidvar(s) { return s ~ /^(BASHPID([^A-Za-z0-9_]|$)|\{BASHPID\})/ }
     # vword(s): reads the shell word at the start of s, a -v value, by its quotes and $( ); returns 1 when the word
     # holds a newline of its own (an ANSI-C string with \n, or a quote of the word that does not close on the line).
     # Sets vq to the text of the word inside double quotes (with the $( ) in them) and vlen to the length of the word.
-    function vword(s,   n, i, c, d, k, inq) {
+    # In redirect mode read past literal newlines and set vpid for an expansion outside single quotes.
+    function vword(s, redirect,   n, i, c, d, k, inq) {
       n = length(s); d = 0; wst[0] = "w"; inq = 0; vq = ""
+      vlen = n; vpid = 0
       for (i = 1; i <= n; i++) {
         c = substr(s, i, 1)
+        if (redirect && c == "$" && pidvar(substr(s, i + 1))) vpid = 1
         if (inq) vq = vq c
         if (wst[d] == "dq") {
           if (c == "\\") { if (inq) vq = vq substr(s, i + 1, 1); i++; continue }
@@ -90,10 +99,15 @@ awk '
           continue
         }
         if (d == 0 && c ~ /[ \t;&|<>)]/) { vlen = i - 1; return 0 }
-        if (c == "\047") { k = index(substr(s, i + 1), "\047"); if (!k) return d == 0; if (inq) vq = vq substr(s, i + 1, k); i += k; continue }
+        if (c == "\047") {
+          k = index(substr(s, i + 1), "\047")
+          if (!k) { wst[++d] = "sq"; break }
+          if (inq) vq = vq substr(s, i + 1, k)
+          i += k; continue
+        }
         if (c == "$" && substr(s, i + 1, 1) == "\047") {
-          if (!match(substr(s, i + 1), /^\047([^\047\\]|\\.)*\047/)) return d == 0
-          if (d == 0 && substr(s, i + 1, RLENGTH) ~ /\\n/) return 1
+          if (!match(substr(s, i + 1), /^\047([^\047\\]|\\.)*\047/)) { wst[++d] = "sq"; break }
+          if (!redirect && d == 0 && substr(s, i + 1, RLENGTH) ~ /\\n/) return 1
           if (inq) vq = vq substr(s, i + 1, RLENGTH); i += RLENGTH; continue
         }
         if (c == "\"") { wst[++d] = "dq"; inq++; continue }
@@ -102,10 +116,8 @@ awk '
         if (c == "(") { wst[++d] = "par"; continue }
         if (c == ")") { d--; continue }
       }
-      vlen = n
-      # A double quote of the word itself that is open at the line end holds the newline; a quote open inside a $( )
-      # is the code of that command.
-      return d == 1 && wst[1] == "dq"
+      # Redirects need quote context at any depth. Only a top-level quote adds a newline to an awk -v value.
+      return (redirect || d == 1) && (wst[d] == "sq" || wst[d] == "dq")
     }
     # awkv(t): whether an awk call in the code t gives a -v value a newline: one of its own (vword), or a variable in
     # ml expanded in double quotes (as $x, ${x}, ${x:-...} or ${x-...}). Each other -v name whose value expands
@@ -175,16 +187,42 @@ awk '
         }
         if (c == "$" && substr(s, i + 1, 2) == "((") { st[++d] = "par"; st[++d] = "par"; i += 2; continue }
         if (c == "$" && substr(s, i + 1, 1) == "(") { st[++d] = "sub"; i++; continue }
-        if (c == "$" && substr(s, i + 1) ~ /^(BASHPID([^A-Za-z0-9_]|$)|\{BASHPID\})/) {
+        if (c == "$" && pidvar(substr(s, i + 1))) {
           for (k = 1; k <= d; k++) if (st[k] == "sub") insub = 1
         }
       }
       if (pipe >= 0 && early(substr(s, ps, i - ps))) hit = 1
       return insub
     }
+    # Track the command and its file operands separately. A redirect can precede the command name.
+    function pidredirect(s,   name, file, operand, found, word) {
+      while (s != "") {
+        sub(/^[ \t]+/, "", s)
+        if (s == "" || s ~ /^#/) break
+        if (match(s, /^([0-9]+|\{[a-zA-Z_][a-zA-Z_0-9]*\})?(&>>?|>>?|>\||>&|<>|<&|<<<|<<-?|<)/)) {
+          operand = 1; file = substr(s, 1, RLENGTH) !~ /<</
+          s = substr(s, RLENGTH + 1); continue
+        }
+        if (sub(/^[;&|()]/, "", s)) {
+          name = ""; found = operand = 0; continue
+        }
+        # Keep the command name when a quoted argument continues on the next line.
+        if (vword(s, 1)) return -1
+        word = substr(s, 1, vlen); s = substr(s, vlen + 1)
+        if (operand) {
+          if (file && vpid) found = 1
+          operand = 0
+        } else if (name == "" && word !~ /^(if|then|elif|else|while|until|do|!|\{|time)$/ && word !~ /^[a-zA-Z_][a-zA-Z_0-9]*=/) {
+          name = word; gsub(/["\047\\]/, "", name)
+        }
+        if (found && name != "" && name != "[[" && !(name in builtins)) return 1
+      }
+      return 0
+    }
     # cmd: a command name starts here (the line start, after ; & | ( { ` ! or a word that runs the next), with any
     # folder before it (/usr/bin/), so the same word in text, a comment or another language is not read as a call.
     BEGIN {
+      nb = split(ENVIRON["LINT_TRAPS_BUILTINS"], bl, "\n"); for (i = 1; i <= nb; i++) builtins[bl[i]] = 1
       cmd = "(^|[;&|({`!]|(^|[ \t;&|({`!])(then|do|else|exec|command|xargs|env|-exec)[ \t])[ \t]*(/[^ \t;|&()]*/)?"
       awkre = "(^|[^A-Za-z0-9_./-])awk[ \t]"
       awkwhy = "the awk of macOS refuses a newline in a -v value (awk: newline in string); pass the text in the environment and read ENVIRON[\"NAME\"] (as conveyor/lib/prompts.sh does), or read it from stdin"
@@ -194,7 +232,7 @@ awk '
     # conveyor/conveyor.sh (which sets it) runs or sources it. ex: the file holds the raw calls on purpose (portable.sh)
     # or is a test. gd: engine or hook code, for stat, date and find -newermt.
     FNR == 1 {
-      f = FILENAME; p = "/" f; prev = ""; shq = ""; split("", ml); split("", pend); split("", told)
+      f = FILENAME; p = "/" f; prev = ""; prefix = ""; shq = ""; split("", ml); split("", pend); split("", told)
       pf = (f in pfset) || p ~ /\/conveyor\/conveyor\.sh$/ || p ~ /\/conveyor\/(lib|commands)\/.*\.sh$/
       ex = p ~ /\/conveyor\/lib\/portable\.sh$/ || p ~ /\.test\.sh$/
       gd = p ~ /\/conveyor\/(lib|commands|bench|foreman|tools|guards)\// || p ~ /\/\.claude\/hooks\//
@@ -202,6 +240,9 @@ awk '
     }
     {
       line = $0; skip = prev ~ /#[[:space:]]*lint-traps:[[:space:]]*[^[:space:]]/ || line ~ /#[[:space:]]*lint-traps:[[:space:]]*[^[:space:]]/; prev = line
+      logical = prefix line
+      pidcheck = logical ~ /[\047"]|BASHPID/ ? pidredirect(logical) : 0
+      prefix = line ~ /\\$/ ? substr(logical, 1, length(logical) - 1) : (pidcheck == -1 ? logical "\n" : "")
       # A line inside an `sh -c` string that an earlier line opened: its text up to the closing quote is sh code.
       bs = 0
       if (shq != "") {
@@ -212,6 +253,8 @@ awk '
       # An awk call that opts out leaves no -v name of its own, nor of the call before it, to awksplit.
       if (skip && line ~ awkre) split("", pend)
       if (skip || line ~ /^[ \t]*#/) next
+      if (line ~ /BASHPID/ && pidcheck == 1)
+        say("bashpid-redirect", "the child expands BASHPID in the redirect; save the file name in a variable first")
       if (line ~ /--argjson[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+"\[\$\{[A-Za-z_][A-Za-z0-9_]*(#|##|%|%%) \}\]"/)
         say("argjson-list", "a space-joined list is not JSON for two or more items; build it with jq")
       hit = 0
