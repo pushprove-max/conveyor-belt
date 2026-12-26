@@ -1,4 +1,5 @@
 - Make the smallest complete change for the issue, nothing beyond it: omit unrequested features, abstractions or options.
+- Only packages new to the project need the owner's approval, even with `pip` outside a virtual environment. Packages in the manifest, global tools and their updates, paths in the checkout and updates to `pip` itself need no approval. The same rule applies over SSH.
 - Before you write anything, find and use the project's existing helper, parser, formatter, style, or fact; read each fact from its one source.
 - No fallback that hides a failure: when a source or call fails, show what failed and why. Add a substitute only when the issue asks for it, and show that it is one.
 - Add or change a test for each behaviour changed or fixed: it must fail without the change.

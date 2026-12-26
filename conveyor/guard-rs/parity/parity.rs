@@ -572,6 +572,7 @@ fn parity_exact_stock_fastpaths_and_symlinks() {
     check_pair("ansi-c systemctl", r#"{"tool_name":"Bash","tool_input":{"command":"$'\x73ystemctl' status"}}"#, &stock("machine-service-guard.sh"), false);
     check_pair("quoted npm", r#"{"tool_name":"Bash","tool_input":{"command":"n'p'm i x"}}"#, &stock("dependency-addition-guard.sh"), false);
     check_pair("yarn", r#"{"tool_name":"Bash","tool_input":{"command":"yarn add x"}}"#, &stock("dependency-addition-guard.sh"), false);
+    check_pair("bun", r#"{"tool_name":"Bash","tool_input":{"command":"bun add x"}}"#, &stock("dependency-addition-guard.sh"), false);
     check_pair("pip", r#"{"tool_name":"Bash","tool_input":{"command":"pip install x"}}"#, &stock("dependency-addition-guard.sh"), false);
     check_pair("uv", r#"{"tool_name":"Bash","tool_input":{"command":"uv add x"}}"#, &stock("dependency-addition-guard.sh"), false);
     check_pair("write benign", r#"{"tool_name":"Write","tool_input":{"file_path":"/tmp/src/index.js"}}"#, &stock("dependency-addition-guard.sh"), true);

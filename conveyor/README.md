@@ -2711,14 +2711,16 @@ The dispatcher starts `adversarial-review-gate.sh` on every Bash call. It can sk
 first check would let the call pass:
 `git-safety.sh` when the command has no `git`, `machine-service-guard.sh` when it has no `systemctl`,
 `dependency-addition-guard.sh` when a Bash command names no
-`npm`, `yarn`, `pip` or `uv` or an edit's path names no `package.json`, `requirements` or `pyproject`, and
+`npm`, `pnpm`, `yarn`, `bun`, `pip` or `uv` or an edit's path names no `package.json`, `requirements` or `pyproject`, and
 `ruling-cite-gate.sh` when an edit's absolute path has no `.claude`, no `..` and no symlink on the way. Quotes and
 backslashes in the command do not hide a word. A hook is skipped only when its command is the one the card's settings
 write for that generic hook. Each hook of `.conveyor/hooks.json` always runs. A call that is not one JSON object with a
 string `tool_name`, an object `tool_input`, a string `command` and `file_path` (when it has them), and no per-edit
 `file_path`, runs every hook. A skipped hook writes no row to the hook fire log.
 
-`dependency-addition-guard.sh` refuses a new package until the owner approves it. In a card session, only the
+`dependency-addition-guard.sh` refuses a package new to the project until the owner approves it.
+Global tools and their updates, paths in the checkout, packages in the project manifest and updates to
+`pip` itself pass without approval. The same rule applies over SSH. In a card session, only the
 owner's Yes to a picker headed `Dep <package>` in the main checkout approves it. The `CONVEYOR_DEP_APPROVED`
 setting (in the `env` of `.claude/settings.local.json`) and the `CONVEYOR_DEP_APPROVED=1` command prefix work only
 outside a card session (when `CONVEYOR_CARD` is not set), and the refusal in a card session does not name them.

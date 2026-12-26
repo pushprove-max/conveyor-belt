@@ -16,15 +16,65 @@ mkdir -p "$T/tmp" "$T/conveyor/guards" "$T/.claude/scripts"
 # the hook's only reader of the owner's picker answers).
 ln -s "$SRC/conveyor/guards/dependency-addition-guard.sh" "$T/conveyor/guards/dependency-addition-guard.sh"
 ln -s "$SRC/conveyor/guards/lib" "$T/conveyor/guards/lib"
-printf '%s\n' '[ "$1" = "Dep requests" ] || [ "$1" = "Dep @types/node" ]' > "$T/.claude/scripts/approval.sh"
+printf '%s\n' '[ -z "${NO_PICKER:-}" ] || exit 1' '[ "$1" = "Dep requests" ] || [ "$1" = "Dep @types/node" ]' > "$T/.claude/scripts/approval.sh"
 HOOK=$T/conveyor/guards/dependency-addition-guard.sh
 PASS=0 FAIL=0
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the command the hook was given
 check() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "ok   $1"; else FAIL=$((FAIL+1)); echo "FAIL $1 (expected $2, got $3)$(said)"; fi }
 # run <command>: rc=<the hook's exit status>.
-run() { jq -cn --arg c "$1" --arg d "$T" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d}' | bash "$HOOK" >/dev/null 2>&1; echo "rc=$?"; }
+run() {
+  jq -cn --arg c "$1" --arg d "${2:-$T}" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d}' | CONVEYOR_PROJECT_DIR="$T" bash "$HOOK" >"$T/output" 2>&1
+  echo "rc=$?"
+}
 Q="'"
 NOTE="setup${Q}s pip install into the virtualenv"
+
+# Bug #4051: global tools, checkout paths and pip upgrades were treated as new packages, even over SSH.
+for cmd in 'npm install -g typescript' 'pip install -e .' 'pip install --upgrade pip' \
+  'npm install ./local-pkg' "uv pip install -e '.[dev]'" 'pnpm --global add tool' \
+  'pip install -e packages/api' 'uv pip install -e packages/api' 'pip install dist/app.whl' \
+  'yarn global add tool' 'bun add -g tool' 'npm --global update tool'; do
+  check "$cmd" rc=0 "$(run "$cmd")"
+  check "ssh devhost \"$cmd\"" rc=0 "$(run "ssh devhost \"$cmd\"")"
+done
+
+# A tool subcommand and lockfile options were mistaken for new packages.
+for cmd in 'pnpm exec tool install plugin' 'yarn tool install plugin' \
+  'pnpm install --filter web' 'yarn install --cwd sub' 'pnpm install -r' 'pnpm install -w -C sub' \
+  "python3 -c \"run('bun exec tool install plugin')\""; do
+  check "$cmd" rc=0 "$(run "$cmd")"
+done
+
+# An exemption must not clear a second operand or command. Check which name the owner is asked about.
+refuses() {
+  check "$1" rc=2 "$(NO_PICKER=1 run "$1")"
+  check "$1 needs approval for $2" "BLOCKED: adding a new dependency ($2) requires the owner's explicit approval first." "$(head -1 "$T/output")"
+}
+refuses 'pip install requests' requests
+refuses 'npm install -g typescript && npm install left-pad' left-pad
+refuses 'ssh devhost "npm install ./local-pkg left-pad"' left-pad
+refuses 'pip install --upgrade pip flask' flask
+refuses 'uv pip install -e . flask' flask
+refuses 'bun add left-pad' left-pad
+refuses 'pnpm install --filter web left-pad' left-pad
+refuses 'bun install left-pad' left-pad
+# A workspace named global is not the yarn global subcommand.
+refuses 'yarn workspace global add left-pad' left-pad
+refuses 'npm install --global --no-global left-pad' left-pad
+refuses 'npm install ./local-pkg | pnpm add left-pad' left-pad
+refuses $'ssh devhost <<\x27EOF\x27\npip install -e . requests\nEOF' requests
+refuses 'npm install ./../outside' ./../outside
+ln -s .. "$T/outside"
+refuses 'pip install -e ./outside' ./outside
+refuses 'pip install -e outside/api' outside/api
+refuses 'pip install https://example.com/x.whl' https://example.com/x.whl
+# An earlier in-tree target cannot authorize the same spelling after the link moves.
+ln -s tmp "$T/local"
+check 'pip install ./local' rc=0 "$(run 'pip install ./local')"
+unlink "$T/local"
+ln -s ../outside.whl "$T/local"
+refuses 'pip install ./local' ./local
+refuses 'npm install --location global tool && npm install left-pad' left-pad
 
 # A label or search term was mistaken for the program reading the note.
 for reader in 'gh issue create --title note --label ssh --body-file -' 'grep -c bash'; do
@@ -91,6 +141,20 @@ mkdir -p "$T/sub" "$T/src"
 printf '{\n  "name": "app",\n  "version": "1.0.0",\n  "dependencies": {\n    "existing": "1.0.0",\n    "old": "1.0.0"\n  }\n}\n' > "$T/package.json"
 printf 'requests==2.31.0\n' > "$T/requirements.txt"
 printf '[project]\nname = "app"\ndependencies = ["requests>=2"]\n' > "$T/pyproject.toml"
+# Manifest names pass without a picker, but do not approve a second package.
+check "pip install requests==2" rc=0 "$(NO_PICKER=1 run 'pip install requests==2')"
+refuses 'npm install existing@2 left-pad' left-pad
+# An alias or direct URL can install different code under a declared name.
+refuses 'npm install existing@npm:left-pad' existing@npm:left-pad
+refuses 'npm install existing@github:other/repo' existing@github:other/repo
+refuses 'pip install "requests @ https://example.com/x.whl"' 'requests @ https://example.com/x.whl'
+# The checkout includes the parent of sub, and a successful cd selects the nested manifest.
+check 'pip install -e .. from sub' rc=0 "$(run 'pip install -e ..' "$T/sub")"
+check 'npm install existing from sub' rc=0 "$(run 'npm install existing' "$T/sub")"
+mkdir -p "$T/packages/a"
+printf '%s\n' '{"dependencies":{"foo":"1"}}' > "$T/packages/a/package.json"
+check 'cd packages/a && npm install foo' rc=0 "$(run 'cd packages/a && npm install foo')"
+refuses 'cd packages/a && npm install existing' existing
 check "MultiEdit per-edit package.json adding unapproved dep is refused" rc=2 \
   "$(run_json "$(jq -cn --arg p "$T/package.json" '{tool_name:"MultiEdit",tool_input:{file_path:"src/a.js",edits:[{file_path:$p,old_string:"\"existing\": \"1.0.0\",",new_string:"\"existing\": \"1.0.0\",\n    \"evilpkg\": \"1.0.0\","}]}}')")"
 check "MultiEdit per-edit sub/../package.json adding unapproved dep is refused" rc=2 \
@@ -120,7 +184,7 @@ check "for loop with quoted pip install search argument passes" rc=0 \
 check "quoted npm ci search argument passes" rc=0 \
   "$(run 'gh issue list --search "npm ci"')"
 # Bug (#4047): Done-when D2 -- real installs, bash -c, and heredocs to bash must stay refused.
-check "npm install left-pad is refused" rc=2 "$(run 'npm install left-pad')"
+refuses 'npm install left-pad' left-pad
 check "bash -c npm install left-pad is refused" rc=2 "$(run 'bash -c "npm install left-pad"')"
 check "unquoted heredoc to bash with npm install left-pad is refused" rc=2 \
   "$(run $'bash <<EOF\nnpm install left-pad\nEOF')"

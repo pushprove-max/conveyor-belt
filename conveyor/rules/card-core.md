@@ -1,4 +1,5 @@
 Always:
+- Only packages new to the project need the owner's approval, even with `pip` outside a virtual environment. Packages in the manifest, global tools and their updates, paths in the checkout and updates to `pip` itself need no approval. The same rule applies over SSH.
 - If a soft style or hygiene rule conflicts with solving the issue, solve the issue and note the tradeoff.
 - Make the smallest complete fix. Include necessary checks and error handling. Omit unrequested features, abstractions and options.
 - Simplify a guard before adding defenses around it. Avoid layers of recovery state machines, quarantines or tests of the tests.

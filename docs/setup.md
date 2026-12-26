@@ -452,6 +452,11 @@ section "Test file times" in `conveyor/README.md` lists each runner, its report 
 Each time it runs, setup also asks if you want a fast lane and a research lane ([Lanes](lanes.md)). On yes, it makes
 the lane, or keeps the lane that is already there.
 
+Only a package new to the project needs your approval. A session can install packages in the project manifest,
+install or update global tools, install code from the checkout and update `pip` itself. This also applies over SSH.
+Outside a virtual environment, `pip install requests` still needs your approval if the manifest omits `requests`.
+The guard names the package that needs approval.
+
 Each card works in a worktree of its own, and a new worktree has no installed dependencies. Setup looks in your
 checkout for the dependency folders that git ignores, such as `node_modules` (also in each package of a workspace),
 `.venv`, `venv`, `vendor`, `target`, `.gradle` and `Pods`. It shows the list and asks if each card's worktree links
