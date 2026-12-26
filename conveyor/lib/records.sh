@@ -329,7 +329,7 @@ cardsseen() {
     ( { endedrecs && stdb ask "${o[@]}"; } | jq -Rcn --args '([inputs | fromjson? | objects | .card | strings] | unique) as $h | [$ARGS.positional[] | select(IN($h[]))] | unique' "${cids[@]}" )
   fi
 }
-# The archive run, which moves finished cards' lines there (archiverun(), at the start of a loop turn).
+# The hourly archive job moves finished cards' lines there (archiverun()).
 . "$HERE/lib/archive.sh" || exit 1
 # The attempts record of each issue (attempt(), attempts()): its writers and readers are in several files.
 . "$HERE/lib/attempts.sh" || exit 1

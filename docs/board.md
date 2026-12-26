@@ -166,7 +166,8 @@ For a project with only a remote build-host target, **+ New terminal** hides **L
 without a remote build-host target, **Build-host shell (SSH)** stays hidden. Active build-host shell sessions show the
 build host's name in place of `LOCAL` in the status bar and pane header, and in place of `local` in the left rail
 header. If a build-host shell session has no host name, those labels show `REMOTE` and `remote`. When a project has both
-local and remote sessions, the rail header shows each label separated by a comma.
+local and remote sessions, the rail header shows each label separated by a comma. On a phone, each shell row
+shows the host name, **remote** or **local**.
 
 - **Find** opens a live search bar over the active terminal (`@xterm/addon-search`). With focus in the terminal pane,
   press `Ctrl+Shift+F` (or `Cmd+F` on macOS) to open it. Plain `Ctrl+F` passes through to the program inside the
@@ -182,14 +183,33 @@ local and remote sessions, the rail header shows each label separated by a comma
   alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
 - **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`, `Ctrl+Z` or `Esc`. Use
   `Ctrl+V` there to send a literal `^V`.
-- Press `Ctrl+V` (or `Cmd+V` on macOS) or `Ctrl+Shift+V` to paste clipboard text or images into the active terminal.
+- Select **Upload** to send files to the active terminal on this machine or a build host. You can also drag files
+  onto a connected pane. Check the session name and host before you drop them. In **Split**, the pane under the
+  pointer becomes active and receives the files. Drops outside the workspace do nothing.
+  Select up to 20 files at a time. A folder or more than 20 files stops the whole batch.
+  Each file must contain data and be 25 MiB or smaller. Conveyor lists files it skips and pastes the saved paths into the prompt.
+  It adds quotes where needed and a space at the end. **Cancel** stops the upload and leaves saved files in place.
+  If you select **Disconnect**, the session exits or the connection drops during an upload, Conveyor shows
+  the reason and the saved paths. It waits for the current file to finish, reports the result and lists any
+  files it did not send. If the connection drops, wait for the terminal to reconnect before you insert the paths.
+  If the page goes into the background or you open **Find** or a
+  dialog, Conveyor also stops after the current file. Return to the same session and close **Find** or the dialog.
+  Select **Insert path** to paste the saved paths or **Dismiss** to forget them. Locking the terminal, closing
+  the session or leaving the page also clears the paths.
+  On each upload, Conveyor removes files older than 24 hours from inactive sessions only.
+  Shells and CLI sessions accept uploads. Of the managed Foremen, only Claude can read upload paths.
+- Press `Ctrl+V` (or `Cmd+V` on macOS) or `Ctrl+Shift+V` to paste text or files into the active terminal.
   Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables
   it. On macOS, `Ctrl+V` reads from the clipboard (and asks for permission if needed), while `Cmd+V` uses the browser's
-  native paste. `Ctrl+Shift+V` also reads from the clipboard. If the browser refuses a clipboard read or gives no
-  clipboard access, the **Paste text** dialog opens with the reason and a **Paste here** field.
-- Pasting a PNG, JPEG, GIF or WebP image (with the keyboard or the touch **Paste** button) saves it with mode `0600`
-  under `conveyor-term-images/<session id>/` in the server's temporary folder and pastes its path plus a space into a
-  local session; each upload removes files older than 24 hours, and remote build-host shells show a notice instead.
+  native paste. `Ctrl+Shift+V` also reads from the clipboard. If the browser blocks clipboard access or returns
+  no text or image, the **Paste text** dialog opens. It shows the reason and a **Paste here** field.
+- In a local session, paste one PNG, JPEG, GIF or WebP image up to 10 MiB. Conveyor saves it with mode `0600`
+  under `conveyor-term-images/<session id>/` in the server's temporary folder. It pastes the path and a space
+  into the prompt. Each image upload removes images older than 24 hours.
+  If you paste a document, several files together or an image into a build host session, Conveyor sends the
+  files to the active session with the same limits as **Upload**. Check the session and host before you paste.
+  If a file paste cannot start, read the notice and paste again after you close **Find**, finish the current
+  upload or insert or dismiss the saved paths. If your browser leaves files out, select **Upload** to choose them.
 - To send a file to a build-host shell, use `POST /api/terms/<id>/upload` with the full `host-` session ID.
   Send up to 25 MiB as `application/octet-stream` and put the file name in `X-File-Name`. The reply gives the
   private path on the build host under `/tmp/conveyor-term-uploads/`. If the request times out, check that
@@ -261,10 +281,11 @@ local and remote sessions, the rail header shows each label separated by a comma
   even if you used another CLI in that pane.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
-  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. **Paste** pastes the text
-  or the image of the clipboard into the active terminal. If the browser refuses the clipboard read or gives no
-  clipboard access, the **Paste text** dialog opens with the reason and a **Paste here** field: paste into the field
-  to send text or an image at once, or enter text from the keyboard and select **Send to terminal**. If the session is
+  **Keyboard**, **Upload**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**.
+  Tap **Upload** to choose files without opening the keyboard. Tap **Paste** for text, images or other files.
+  If the browser blocks clipboard access or returns
+  no text or image, the **Paste text** dialog opens. It shows the reason and a **Paste here** field. Paste into the field
+  to send text or files at once, or enter text from the keyboard and select **Send to terminal**. If the session is
   no longer active or connected, the dialog stays open with your text and shows an error. **Cancel**, **Close** and
   Escape close the dialog without sending and clear the field. On those screens, the terminal keeps
   the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
@@ -272,15 +293,19 @@ local and remote sessions, the rail header shows each label separated by a comma
   `/terminal` shrink to fit above the on-screen keyboard. Select **Keyboard** again to close it. Opening
   **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. Closing the system
   keyboard also turns **Keyboard** off so other buttons do not reopen it. On phones (700 pixels wide or
-  less), the terminal also uses smaller text. At 420 pixels wide or less, the top bar wraps the tab strip onto a second
-  row. When embedded in the Board, the terminal bars are more compact.
+  less), the terminal also uses smaller text. When embedded in the Board, the terminal bars are more compact.
+- At 700 pixels wide or less, a switcher below the toolbar takes the place of the tabs. It shows the open project,
+  the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
+  terminals need input. Tap **‹** or **›** to move between terminals, or **+** to start one.
+  Tap the switcher or **◧** to see the terminals by project. The list opens from the bottom. Tap a row to switch
+  without opening the keyboard. Tap **×** or outside the list, or press Escape, to close it.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
   Orca or SSH to share the same live session while `/terminal` stays open. If clipboard write is unavailable, the
   notice bar displays the command. Select **Dismiss notice** (**×**) on the notice bar to clear a notice, such as a
   clipboard error or a failed action. Terminal status, Foreman list and build host errors stay visible.
-- Each terminal tab and rail row has a **×** button that opens **Disconnect** and **End session** for that single
+- Select **×** on a tab or rail row, or **End** in the phone list, to see **Disconnect** and **End session** for that
   session. **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session**
   stops the process and deletes the tmux session.
 - If a connection drops, `/terminal` retries automatically with increasing delays before showing the **Disconnected**
@@ -2543,7 +2568,8 @@ for the capability comparison table.
      read the project gets the shape too. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each
      kind shows its full name and its ↑ ↓ × buttons.
 
-     Under the lanes, **The queue now, through these lanes** shows the queued cards in pick order, in three parts,
+     **The queue now, through these lanes** uses the lanes you see in Rules or in the preset editor. If you open a
+     lane, a higher priority card that waited for a lane can start first. The preview shows the cards in three parts,
      each with its own heading: **1. Would start now**, **2. Waits for an open slot** and **3. Stays in the queue (no
      lane runs its kind)**. A part with no card is not shown. A part whose cards are all past the cards listed shows its
      first card. Chips above the parts count the cards of each part, such
@@ -3724,6 +3750,9 @@ issue number, as a link, and the issue title.
   runs then.
 
 ## Tests page
+
+When `test.command` in `.conveyor/project.json` is empty, the Tests tab shows **no tests yet**.
+Conveyor records the Test step as skipped and gives the reason. It runs no push check or release suite.
 
 The Tests tab splits into seven views in its ribbon:
 

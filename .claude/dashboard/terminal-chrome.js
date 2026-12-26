@@ -13,7 +13,9 @@
 
   function sessionMarker(session, entry, container) {
     const status = effectiveStatus(session, entry);
-    return window.DASH_TERM_STATUS.marker(session, entry, status, dotClassForStatus(status), container);
+    const marker = window.DASH_TERM_STATUS.marker(session, entry, status, dotClassForStatus(status), container);
+    marker.word = marker.state?.textContent || statusLabel(status, session, entry);
+    return marker;
   }
 
   function sameProgramStatus(a, b) {
@@ -28,8 +30,8 @@
     const next = effectiveStatus(session, entry) === 'connected' ? status : null;
     if (sameProgramStatus(entry.programStatus, next)) return;
     entry.programStatus = next;
-    renderTabs(ctx);
-    renderRail(ctx);
+    window.DASH_TERM_STATUS.syncActivity(ctx.state);
+    refreshMarkers(ctx, session, entry);
   }
 
   function bindProgramStatus(ctx, entry, adapter) {
@@ -167,7 +169,24 @@
     }
   }
 
-  function updateActivity({ state, els }, rows) {
+  function refreshMarker(el, session, entry) {
+    const marker = sessionMarker(session, entry, el);
+    el.querySelector('.dot').replaceWith(marker.dot);
+    const sub = el.querySelector('.sitem-sub');
+    if (sub?.matches('small')) sub.textContent = marker.word;
+    else if (sub) window.DASH_TERM_STATUS.subtitle(sub, session, marker.state);
+    syncElementProgress(el, entry);
+  }
+
+  function refreshMarkers(ctx, session, entry) {
+    if (!session) return;
+    forSessionNodes(ctx.els, session.id, el => refreshMarker(el, session, entry));
+    if (entry) updatePaneHead(ctx.state, entry, session);
+    if (ctx.els.tabList.querySelector('#term-switch')) window.DASH_TERM_STATUS.renderSwitcher(ctx, sessionMarker);
+  }
+
+  function updateActivity(ctx, rows) {
+    const { state } = ctx;
     const resolve = window.CT_TERM_STATUS.resolveSessionAgentStatus;
     for (const session of state.sessions) {
       const entry = state.tabs.get(session.id);
@@ -178,13 +197,7 @@
         session[key] = row[key];
       }
       if (sameProgramStatus(before, resolve(session, entry, status))) continue;
-      forSessionNodes(els, session.id, el => {
-        const marker = sessionMarker(session, entry, el);
-        el.querySelector('.dot').replaceWith(marker.dot);
-        const sub = el.querySelector('.sitem-sub');
-        if (sub) window.DASH_TERM_STATUS.subtitle(sub, session, marker.state);
-      });
-      if (entry) updatePaneHead(state, entry, session);
+      refreshMarkers(ctx, session, entry);
     }
   }
 
@@ -202,6 +215,11 @@
   function renderTabs(ctx) {
     const { els, state, actions } = ctx;
     window.DASH_TERM_STATUS.syncActivity(state);
+    if (state.phoneLayout) {
+      window.DASH_TERM_STATUS.renderSwitcher(ctx, sessionMarker);
+      return;
+    }
+    els.tabList.setAttribute('role', 'tablist');
     els.tabList.textContent = '';
     for (const session of state.sessions) {
       const entry = state.tabs.get(session.id);
@@ -240,6 +258,8 @@
 
   function renderRail(ctx) {
     const { els, state } = ctx;
+    if (window.DASH_TERM_STATUS.refreshPhoneRows(ctx, refreshMarker)) return;
+    els.srail.querySelector('strong').textContent = `Terminals (${state.sessions.length})`;
     els.srailList.textContent = '';
     const groups = groupSessionsByRepo(state);
     const externalForemen = state.unlocked ? state.foremen.filter((f) => f && f.external && !f.managed) : [];
@@ -283,7 +303,8 @@
     name.textContent = repo;
     const tag = document.createElement('span');
     tag.textContent = railSectionTag(list);
-    head.append(name, tag);
+    head.append(name);
+    if (!ctx.state.phoneLayout) head.append(tag);
     sec.appendChild(head);
     for (const session of list) sec.appendChild(buildRailItem(ctx, session));
     return sec;
@@ -299,9 +320,22 @@
     const sel = document.createElement('button');
     sel.type = 'button';
     sel.className = 'sitem-sel';
+    const close = buildCloseButton('sitem-close', session.id, name, actions);
+    const marker = sessionMarker(session, entry, item);
+    if (state.phoneLayout) {
+      window.DASH_TERM_STATUS.phoneRow(sel, close, session, marker, session.id === state.activeId);
+    } else {
+      fillRailLabel(sel, session, entry, marker);
+    }
+    item.append(sel, close);
+    syncElementProgress(item, entry);
+    item.addEventListener('click', () => { actions.activateSession(session.id); });
+    return item;
+  }
+
+  function fillRailLabel(sel, session, entry, { dot, state: activity }) {
     const top = document.createElement('span');
     top.className = 'sitem-top';
-    const { dot, state: activity } = sessionMarker(session, entry, item);
     const lbl = document.createElement('span');
     lbl.textContent = window.DASH_TERM_UI.sessionNameWithSubtitle(session);
     top.append(dot, lbl);
@@ -315,10 +349,6 @@
     sub.className = 'sitem-sub';
     window.DASH_TERM_STATUS.subtitle(sub, session, activity);
     sel.append(top, sub);
-    item.append(sel, buildCloseButton('sitem-close', session.id, name, actions));
-    syncElementProgress(item, entry);
-    item.addEventListener('click', () => { actions.activateSession(session.id); });
-    return item;
   }
 
   function renderEmptyState(ctx) {
@@ -693,14 +723,15 @@
   function syncPanesInert(ctx) {
     const { els, state, actions } = ctx;
     const pulseSheet = Boolean(actions.isPulseSheetOpen());
-    const on = Boolean(state.openModal) || pulseSheet;
+    const rail = state.railSheetOpen && state.phoneLayout;
+    const on = Boolean(state.openModal) || pulseSheet || rail;
     const historyOpen = actions.isHistoryOpen();
     setElInert(els.panes, on);
     setElInert(els.paneHost, historyOpen);
     setElInert(els.touchBar, on);
-    setElInert(els.tbar, pulseSheet);
+    setElInert(els.tbar, pulseSheet || rail);
     setElInert(els.srail, pulseSheet);
-    setElInert(els.sbar, pulseSheet);
+    setElInert(els.sbar, pulseSheet || rail);
     actions.syncTouchBar();
   }
 
@@ -774,6 +805,10 @@
   function setModalState(ctx, modalEl, open, focusTarget, openerEl) {
     const { state, actions } = ctx;
     if (open) {
+      if (state.railOpener) {
+        openerEl = state.railOpener;
+        actions.setRailSheetOpen(false);
+      }
       if (!state.openModal) state.modalOpener = openerEl !== undefined ? openerEl : document.activeElement;
       if (state.openModal && state.openModal !== modalEl) state.openModal.hidden = true;
       state.openModal = modalEl;
@@ -833,6 +868,7 @@
       shell: byId('term-shell'),
       tbar: document.querySelector('.tbar'),
       btnRail: byId('btn-rail'),
+      railClose: byId('rail-close'),
       btnRailNew: byId('btn-rail-new'),
       btnRailHide: byId('btn-rail-hide'),
       btnNew: byId('btn-new'),

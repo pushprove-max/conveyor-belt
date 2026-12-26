@@ -21,12 +21,11 @@ sessionturn() {
     '"$1"
 }
 
-# A session started during revive used to escape TERM when halt reused the turn's process list.
+# A session started after the first process list used to escape TERM when halt reused it.
 t_haltfresh() {
   sessionturn 'now=stopped
-    stuckcard() { return 1; }
-    revive() { session=1; }
     kill() {
+      if [ "$1" = -0 ]; then session=1; fi
       if [ "$1" = -TERM ]; then echo "$*" > "$STUB/term"; else [ ! -e "$STUB/term" ]; fi
     }
     stopped() { :; }
@@ -35,7 +34,7 @@ t_haltfresh() {
     stdbkeeps() { :; }
     turnended'
   [ "$RC" = 0 ] && [ "$(cat "$STUB/term")" = "-TERM 900001 900002" ] \
-    || fail "halt missed the session started during revive: $(tail "$T/$CASE/run.out")"
+    || fail "halt missed the session started after the first process list: $(tail "$T/$CASE/run.out")"
 }
 
 # The replacement loop must inherit sessions started while the old worker drains.
@@ -85,10 +84,15 @@ t_turnendedretried() {
     gonewt() { real_gonewt \"\$@\" || return; ( block \"\$1\" \"\${1##*-}\" \"\$2\" 'retry ended it' ) >/dev/null 2>&1; locked retry \"\${1##*-}\" >/dev/null 2>&1; }
     declare -A mine=([$alive]='$c8 8') took=() ranon=() kids=(); now=running
     touch -d @1000000000 \"\$CARDS/$c8.live\"
-    CONVEYOR_AWAKE_CMD='echo 100' turnended
+    declare -A stuck=()
+    stdbkeeps || exit 1
+    CONVEYOR_AWAKE_CMD='echo 100' stuckscan mine
     rm -f \"\$CARDS/$c8.live\"
     mine[$ended]='$c7 7'
-    CONVEYOR_AWAKE_CMD='echo 100000' turnended"
+    scanat=0 scanner='' new=restart reviver='' lostat=0
+    CONVEYOR_AWAKE_CMD='echo 100000' recorddir=\$STUB cardchecks mine stuck
+    wait \"\$scanner\"
+    recorddir=\$STUB cardchecks mine stuck && turnended"
   kill $alive 2>/dev/null; wait $alive 2>/dev/null
   ! grep -q 'takes issue #' "$T/$CASE/run.out" \
     || fail "turnended() said a card retry had moved out is blocked and that retry takes its issue again: $(cat "$T/$CASE/run.out")"

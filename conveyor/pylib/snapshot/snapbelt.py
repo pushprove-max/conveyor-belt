@@ -226,7 +226,7 @@ def room(s, e):
     return {"room": g(r, "reason")} if g(r, "issue") == e.get("issue") else {}
 
 
-def boardpicks(s, cs):
+def boardpicks(s, cs, preview):
     i = s.i
     active = {x["card"]: x for x in s.c if x.get("result") == "" and g(x, "x", "after") is None}
     others = set(i["others"])
@@ -242,7 +242,7 @@ def boardpicks(s, cs):
                                        offcap, others)
     return upnext.pickorder(i["ua"], cs or [], repairs, s.ctl, i["fu"], i["rw"], i["cap0"], i["lmax"],
                             pause=pause if pause and pause.startswith(("paused", "stopped")) else None,
-                            nobenefit=i["nobenefit"], **priority)
+                            nobenefit=i["nobenefit"], preview=preview, **priority)
 
 
 def queue(s):
@@ -259,7 +259,8 @@ def queue(s):
                           s.places, alt(i.get("fuch"), {}))
     picks = None
     if i["ua"] is not None and isinstance(s.ctl, dict):
-        picks = boardpicks(s, cs)
+        preview = {}
+        picks = boardpicks(s, cs, preview)
         # A Foreman repair past the cap can start even when the release excludes its file.
         ready = {x["id"] for x in picks["ready"]}
         for card in cs or []:
@@ -270,6 +271,8 @@ def queue(s):
             key = row.get("issue", row.get("card", row.get("sha")))
             if key in positions:
                 row["pick"] = positions[key]
+                if preview[key] != positions[key]:
+                    row["previewPick"] = preview[key]
         if ordr:
             ordr.sort(key=lambda x: x.get("pick", len(positions)))
         if i["ua"]:

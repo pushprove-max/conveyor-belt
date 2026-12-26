@@ -58,7 +58,69 @@
     return Boolean(nextId);
   }
 
+  function createState() {
+    const pendingOpen = window.DASH_TERM_CHROME.parseOpenParam(window.location.search);
+    return {
+      mode: 'off',
+      enrolled: false,
+      unlocked: false,
+      unauth: false,
+      me: null,
+      meError: '',
+      meLoading: false,
+      policyOpening: false,
+      policySaving: false,
+      policyAdmins: [],
+      policyAdminsError: '',
+      sessions: [],
+      targets: [],
+      foremen: [],
+      foremenError: '',
+      hostError: '',
+      loadError: '',
+      noticeText: '',
+      noticeSessionId: null,
+      noticeSticky: false,
+      researchClis: {},
+      researchModels: {},
+      researchSetup: {},
+      researchSetupRunning: false,
+      researchSetupError: false,
+      researchSetupDirty: null,
+      models: {},
+      efforts: {},
+      activeId: null,
+      splitIds: null,
+      tabs: new Map(),
+      railCollapsed: false,
+      railSheetOpen: false,
+      openModal: null,
+      modalOpener: null,
+      newKind: null,
+      takeoverRepo: null,
+      pendingOpen,
+      pendingSession: window.DASH_TERM_CHROME.parseSessionParam(window.location.search) || (pendingOpen ? null : window.DASH_TERM_CHROME.readLastSession()),
+      unloading: false,
+    };
+  }
+
+  function phoneSessionLabel(session) {
+    const { kind, cli } = session;
+    if (kind === 'shell-host' || kind === 'shell-local') return 'Shell · ' + window.DASH_TERM_CHROME.railSectionTag([session]);
+    const names = { foreman: 'Foreman', 'lane-research': 'Research', 'lane-fast': 'Fast lane' };
+    return [names[kind] || kind, cli === 'shell-local' ? 'local' : cli].filter(Boolean).join(' · ');
+  }
+
+  function adjacentSession({ sessions, activeId }, step) {
+    const index = sessions.findIndex(s => s.id === activeId);
+    const start = index < 0 && step < 0 ? 0 : index;
+    return sessions[(start + step + sessions.length) % sessions.length];
+  }
+
   window.DASH_TERM_STATE = Object.freeze({
+    createState,
+    phoneSessionLabel,
+    adjacentSession,
     STATUS_RESETS,
     ACTIVE_REASONS,
     setEntryStatus,

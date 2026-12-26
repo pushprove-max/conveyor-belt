@@ -309,6 +309,7 @@ mapcost() {
 # must be built whole (mapwhole()). With none to run again it runs nothing and writes the map with ran 0.
 mapkeptpath() { echo "${STATE%/*}/test-map.failed"; }
 mapbuild() { # <dir> [update]
+  testconfigured testmap || return $?
   local lang tool tmp at=$SECONDS rc=0 sec why e k f sha MAPRUN=1 kept=1 up=() no='no test map' by="; a card's tests are found by name"
   [ "${2:-}" != update ] || { no='the test map is not updated, and the map there is kept'; by=''; }
   lang=$(maplang "$1"); tool=$(maptool "$lang" "$1") || { echo "conveyor: $no: $tool$by" >&2; return 1; }

@@ -24,9 +24,73 @@ recordstop() {
 recordend() {
   [ "${recordowner:-}" = "$BASHPID" ] && [ -n "${recorddir:-}" ] || return 0
   recordstop
-  rm -f "$recorddir/sock" "$recorddir/failed" "$recorddir/overlap" "$recorddir/overlap.new"
+  rm -f "$recorddir/sock" "$recorddir/failed" "$recorddir/overlap" "$recorddir/overlap.new" "$recorddir/stuck"
   rmdir "$recorddir"
   recorddir=''
+}
+
+# Only the parent can reap a card. Return its identity with the step so a late answer
+# cannot end another card that took the same slot or pid.
+stuckscan() { # <pid to card map>
+  local -n cards=$1
+  local pid card step how
+  for pid in "${!cards[@]}"; do
+    card=${cards[$pid]% *}
+    if read -r _ step how < <(stuckcard "$card" turn) && [ "$how" = stuck ]; then
+      echo "$pid $card $step" || return 1
+    fi
+  done
+}
+
+scanend() {
+  [ -z "${scanner:-}" ] || ! p_jobruns "$scanner" || endall "$scanner"
+  scanner=''
+}
+
+# Check the loop's own cards only while it has some. Lost cards can be left by
+# another loop even when this one has none. Neither check holds up a pick.
+checkgap=30
+cardchecks() { # <pid to card map> <pid to stuck step map>
+  local -n owned=$1 found=$2
+  local pid card step
+  if [ -n "$scanner" ] && ! kill -0 "$scanner" 2>/dev/null; then
+    scanner=''
+    while read -r pid card step; do
+      [[ ${owned[$pid]:-} != "$card "* ]] || found[$pid]=$step
+    done < "$recorddir/stuck" || return 1
+  fi
+  if [ -z "$scanner" ] && (( ${#owned[@]} > ${#found[@]} && SECONDS >= scanat )); then
+    scanat=$((SECONDS + checkgap))
+    stuckscan "$1" 8>&- </dev/null > "$recorddir/stuck" & scanner=$!
+  fi
+  if (( SECONDS >= lostat )) && [ -z "$new$reviver" ]; then
+    lostat=$((SECONDS + checkgap))
+    ( revive "$(for pid in "${!owned[@]}"; do echo "${owned[$pid]% *}"; done)" ||
+        echo "conveyor: the check for lost cards failed. The loop tries again in $checkgap seconds." >&2 ) 8>&- </dev/null & reviver=$!
+  fi
+}
+
+archivejob() {
+  local last ARCHEVERY=3600
+  if [ -z "$archiveat" ]; then
+    archiveat=0
+    if [ -f "$ARCHLAST" ] && [ "$(<"$ARCHLAST")" = 0 ] && read -r last _ < <(p_mtimes "$ARCHLAST"); then
+      archiveat=$((SECONDS + last + ARCHEVERY - EPOCHSECONDS))
+    fi
+  fi
+  if [ -z "$archiver$new" ] && (( SECONDS >= archiveat )); then
+    archiveat=$((SECONDS + ARCHEVERY))
+    archiverun 8>&- </dev/null & archiver=$!
+  fi
+}
+
+# A long idle or poll setting must not postpone a clock. A job still running
+# past its deadline gets no second copy.
+jobtimer() {
+  local at clocknow=$SECONDS
+  for at in "$@"; do
+    if (( at > clocknow && at - clocknow < t )); then t=$((at - clocknow)); fi
+  done
 }
 recordretry() {
   [ -z "$recordtried" ] || { echo "conveyor: the record server failed after restart. No card picked." >&2; exit 1; }

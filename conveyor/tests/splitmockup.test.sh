@@ -10,8 +10,8 @@ t_splitmockup() {
   fx_in 'i=$(jq -c ".[0]" "$STUB/issues.json")
     s=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$i") &&
     j=$(jq -c ".body += \"\\nMockup: stored\\nSee mockup.png\"" <<<"$i") &&
-    splitprompt "$j" "$s" > "$STUB/ref" &&
-    splitcards c1-7 "$j" "$(jq -Rsc --argjson n 3 "$SPLITREAD | .slices" "$STUB/answer")" 1'
+    splitprompt "$j" "$s" "" 3 > "$STUB/ref" &&
+    splitcards c1-7 "$j" "$(jq -Rsc --argjson n 3 --argjson limit 3 --argjson retry false "$SPLITREAD | .slices" "$STUB/answer")" 1'
   [ "$RC" = 0 ] && [ -s "$STUB/ref" ] && ! grep -qx "# Approved mockup" "$STUB/ref" \
     || fail "prose alone added mockup criteria (exit $RC): $(cat "$T/$CASE/run.out")"
   jq -e '.cards | length == 2 and all(.[]; .body | contains("Mockup: stored (inherited from #7)") | not)' "$ST/testactions/cards.json" >/dev/null \

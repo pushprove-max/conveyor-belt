@@ -965,6 +965,7 @@ if [ "$CMD_ARG" = release ]; then
   done
   [ $# = 0 ] && { [ -n "$RELBY" ] && [ -n "$RELANY${RELALLOW[*]}" ] || [ -z "$RELBY$RELANY${RELALLOW[*]}" ]; } \
     && [[ $ver =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { printf '%s\n%s\n' "$RELUSE" "$RELHELP" >&2; exit 2; }
+  testconfigured release || exit $?
   relrun release "$ver"
 elif [ "$CMD_ARG" = release-run ]; then
   if [ "$*" = stop ] || { [ $# = 2 ] && [ "$1" = stop ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$|^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; }; then releasestop "${2:-}"
@@ -985,10 +986,12 @@ elif [ "$CMD_ARG" = release-run ]; then
     if [ $# = 2 ] && [ "$1" = prep ]; then how=prep; shift
     elif [ $# = 4 ] && [ "$1" = anyway ] && [ "$3" = --by ] && [[ $4 == *[![:space:]]* && $4 != *$'\n'* ]]; then how=anyway by=$4; set -- "$2"; fi
     [ $# = 1 ] && [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "usage: conveyor.sh release-run [prep] <version: X.Y.Z> [--parallel | --serial] [--machine local] | release-run anyway <version: X.Y.Z> --by <who> | release-run skip <version: X.Y.Z> --by <who> [--allow-commit <sha>]... | release-run stop [<version: X.Y.Z> | <since>] | release-run atonce [--machine local] | release-run fixcards <version: X.Y.Z>" >&2; exit 2; }
+    testconfigured release-run || exit $?
     mkdir -p "$CARDS/release" && releasego "$1" $how "$by"
   fi
 else
   [ $# = 2 ] && [[ $2 =~ ^--(parallel|serial)$ ]] && RELMODE=${BASH_REMATCH[1]} && set -- "$1"
   [ $# = 1 ] && [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "usage: conveyor.sh release-prep <version: X.Y.Z> [--parallel | --serial]" >&2; exit 2; }
+  testconfigured release-prep || exit $?
   relrun releaseprep "$1"
 fi

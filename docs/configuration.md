@@ -1248,6 +1248,11 @@ off, anyone to merge, release or deploy the change, or a repo-wide full-suite co
 `local-checks.sh --full`) to pass inside the sandbox. Conveyor drops full-suite commands from slice Done-when lists
 and rejects a slice that holds nothing else.
 
+The judge gets `split.doneWhen` as the limit for each slice. Conveyor counts the items left in each slice.
+If any slice exceeds the limit, Conveyor asks once more and gives the slice, count and limit. If the second
+split still exceeds the limit but meets the rules below, Conveyor uses it. The `split` line names each slice
+over the limit.
+
 The judge answers keep, or split into 2 to 6 slices:
 
 - Each slice has a title, Done-when items of its own and the Done-when items of the issue that it covers.
@@ -1343,6 +1348,8 @@ card's change, with documentation (`*.md`) left out. When the count is more than
 `.conveyor/project.json`, the next review also asks the judge one time. The judge gets the issue and the change. It
 answers keep, or it keeps the core change of the issue on the card and names 1 to 5 slices. Each slice has a title,
 Done-when items of its own and the files of the change that it takes. Each file is in the core or in one slice.
+If all slices together would take three files or fewer, Conveyor keeps the change whole. This applies to
+both file limits, however far the change exceeds them. The `grown` line records `kept` and says why.
 
 A split part is a card too. Its limit is `split.partFiles` in `.conveyor/project.json`, not `split.growFiles`. On, the
 slices of a split part are cards with no GitHub issue, as the parts of a split are. Each one shows as "Split part of
@@ -1353,7 +1360,8 @@ example a fix card of a red main, are not counted.
 
 - **Off**: Conveyor does not count the files.
 - **Shadow**: the card's `grown` line records the answer, and the change stays as it is.
-- **On**: Conveyor files each slice as a follow-up of the issue, with `Depends on:` the issue. The slices of a held
+- **On**: When the slices take four or more files in all, Conveyor files each slice as a follow-up of the issue,
+  with `Depends on:` the issue. The slices of a held
   issue are held, and the others go in the queue. Conveyor puts the files of the slices back to what main has, and
   one fix session makes the rest work alone. Then the card goes on to its review. The track on the Board and in
   /pulse shows that the card was split for its size, with the count of files before and after. If an earlier card

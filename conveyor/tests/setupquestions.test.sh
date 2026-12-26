@@ -54,8 +54,18 @@ sq_run() {
   OUT=$(cat "$o"); ERR=$(cat "$e")
 }
 
-# --no-tests must not discard answers or an existing pack, or leave doctor looking for tests.
-t_setupnotests() {
+sq_remove_test() {
+  git -C "$S" rm -q a.test.sh || fail "could not remove the sample test"
+}
+
+sq_no_tests() {
+  sq_remove_test
+  sq_run bash "$X" setup --no-tests --owner example --fast-lane no --research-lane no --survey no --pin
+  [ "$RC" = 0 ] || fail "setup --no-tests: $OUT $ERR"
+}
+
+# --no-tests must not discard explicit answers or ask for them again.
+t_notestsanswers() {
   local flag pack
   doctor_sample
   pack=$S/.conveyor/project.json
@@ -66,9 +76,15 @@ t_setupnotests() {
   sq_run bash "$X" setup --no-tests --questions --json
   [ "$RC" = 0 ] && jq -e 'any(.flag == "--owner") and all(.flag != "--test" and .flag != "--product")' <<<"$OUT" >/dev/null \
     || fail "wrong --no-tests questions: $OUT $ERR"
-  git -C "$S" rm -q a.test.sh || fail "could not remove the sample test"
-  sq_run bash "$X" setup --no-tests --owner example --fast-lane no --research-lane no --survey no --pin
-  [ "$RC" = 0 ] && jq -e '.productPaths == [] and (.test | .command == "" and (has("full") or has("fileCommand") | not))' "$pack" >/dev/null \
+}
+
+# A no-tests pack must survive setup and doctor without weakening pack validation.
+t_setupnotests() {
+  local pack
+  doctor_sample
+  pack=$S/.conveyor/project.json
+  sq_no_tests
+  jq -e '.productPaths == [] and (.test | .command == "" and (has("full") or has("fileCommand") | not))' "$pack" >/dev/null \
     || fail "wrong --no-tests pack: $OUT $ERR"
   sq_run bash "$X" setup --no-tests
   [ "$RC" = 2 ] && [[ $ERR == *"already exists"*--no-tests* ]] || fail "--no-tests accepted an existing pack: $ERR"
@@ -81,9 +97,58 @@ t_setupnotests() {
   jq '.test.command = "run-tests"' "$pack" > "$pack.bad"
   sq_run bash "$SRC/lib/pack.sh" check "$pack.bad"
   [ "$RC" = 1 ] && [[ $OUT$ERR == *".productPaths:"* ]] || fail "empty paths accepted with a command: $OUT $ERR"
-  jq '.productPaths = ["src/"]' "$pack.bad" > "$pack"
+}
+
+# Doctor must still flag missing test files when the project has a command.
+t_doctormissingtests() {
+  doctordone
+  sq_remove_test
   sq_run bash "$X" doctor
   [ "$RC" != 0 ] && [[ $OUT == *"missing: test files"* ]] || fail "doctor missed a command with no tests: $OUT $ERR"
+}
+
+# A document must land with a skipped Test step, never a false pass.
+t_setupdocs() {
+  local hook
+  doctor_sample
+  sq_no_tests
+  ckpt ready_to_land
+  # Keep the loop fixture's stubs and take the test and product settings from setup --no-tests.
+  tune --slurpfile p "$S/.conveyor/project.json" '.test = $p[0].test | .productPaths = $p[0].productPaths | .push.check = true' || fail "no test settings"
+  hook=$(git -C "$R" rev-parse --path-format=absolute --git-path hooks/pre-push) || fail "no hook path"
+  mkdir -p "${hook%/*}" && printf '%s\n' '#!/usr/bin/env bash' 'test -z "$CONVEYOR_PUSH_GATE"' > "$hook" && chmod +x "$hook" || fail "no push probe"
+  # The reviewed card adds one line to a.txt. Run the Test step through the real landing.
+  fx_in 'cd "$R" && claim c7 "$FXWT" "$BASHPID" >/dev/null || exit 3
+    c=c7 n=7 wt=$FXWT issue=$(jq -c ".[0]" "$STUB/issues.json") cmsg=$(jq -r .msg "$FXWT.ready") ro="[]" mates=()
+    go="" br="" sprompt="" last="" ups="" left="" dec="" yesfrom="" tskip="" cland="" parsecheck="" fileup="" cwaived="" me=$BASHPID
+    tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" tmain="" away="" docpass="" mk=""
+    cardlanding
+    [ "$go" = landed ]'
+  [ "$RC" = 0 ] && [ "$(st 'select(.step == "landed") | .sha')" = "$(git -C "$R" rev-parse HEAD)" ] \
+    && [ "$(git -C "$R" diff --name-only HEAD^ HEAD)" = a.txt ] \
+    || fail "the document did not land: $(st '[.step,.result,.reason] | @tsv' | tail) $(tail "$T/$CASE/run.out")"
+  [ "$(st 'select(.step == "test") | .result + " " + .reason')" = "skipped no test ran because the project has no tests yet" ] \
+    || fail "wrong test record: $(st 'select(.step == "test")')"
+  loop snapshot --fresh | jq -e '.tests.noTestsYet == true' >/dev/null || fail "the Tests page and Foreman lost the no-tests state"
+  # A nightly poll with no test.main must not repeat the skip message every minute.
+  loop control rules nightly=on >/dev/null || fail "could not enable nightly tests"
+  fx_in 'nightlyon && maintest'
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "nightly poll: $(cat "$T/$CASE/run.out")"
+}
+
+# An empty command must prevent even explicitly configured push and release suites from starting.
+t_notestssuites() {
+  local out cmd args
+  setup '[]'
+  tune '.test.command = "" | .productPaths = [] | .push.check = true |
+    (.test.full, .test.main, .test.fileCommand) = "touch \"$STUB/ran\""' || fail "could not set test probes"
+  fx_in 'pushtests c7 7 "$(git rev-parse HEAD)"'
+  [ "$RC" = 0 ] && grep -q 'no tests yet' "$T/$CASE/run.out" || fail "push check: $(cat "$T/$CASE/run.out")"
+  for cmd in 'release-prep 1.0.0' 'release-run 1.0.0' 'release 1.0.0' full-test main-test 'testmap build'; do
+    read -ra args <<<"$cmd"
+    out=$(loop "${args[@]}" 2>&1)
+    [[ $out == *"no tests yet"* && ! -e $STUB/ran ]] || fail "$cmd started or missed the reason: $out"
+  done
 }
 
 # Bug caught: setup --questions --json drifted from setup()'s `setup needs:` flags across fresh, missing-route-key,

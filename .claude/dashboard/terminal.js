@@ -8,10 +8,7 @@
 
   const { WS_PROTO, WS_TICKET_PREFIX, wsUrlForSession, cancelPendingConnect } = window.DASH_TERM_WS;
   const { setEntryStatus, switchActive } = window.DASH_TERM_STATE;
-
-  function parseOpenParam(search) { return window.DASH_TERM_CHROME.parseOpenParam(search); }
-
-  function byId(id) { return document.getElementById(id); }
+  const { parseOpenParam } = window.DASH_TERM_CHROME;
 
   function focusQuiet(el) {
     if (window.DASH_FOCUS && typeof window.DASH_FOCUS.focusQuiet === 'function') {
@@ -19,10 +16,11 @@
     }
   }
 
-  function collectEls() {
+  function collectEls(byId) {
     return Object.assign(
       window.DASH_TERM_CHROME.collectChromeEls(byId),
       window.DASH_TERM_UI.collectUiEls(byId),
+      window.DASH_TERM_UPLOAD.collectUploadEls(byId),
       window.DASH_TERM_PASTEBOX.collectPasteBoxEls(byId),
       window.DASH_TERM_MODALS.collectPolicyEls(byId),
       window.DASH_TERM_MODALS.collectTakeoverEls(byId),
@@ -30,54 +28,8 @@
     );
   }
 
-  function createState() {
-    const pendingOpen = parseOpenParam(window.location.search);
-    return {
-      mode: 'off',
-      enrolled: false,
-      unlocked: false,
-      unauth: false,
-      me: null,
-      meError: '',
-      meLoading: false,
-      policyOpening: false,
-      policySaving: false,
-      policyAdmins: [],
-      policyAdminsError: '',
-      sessions: [],
-      targets: [],
-      foremen: [],
-      foremenError: '',
-      hostError: '',
-      loadError: '',
-      noticeText: '',
-      noticeSessionId: null,
-      noticeSticky: false,
-      researchClis: {},
-      researchModels: {},
-      researchSetup: {},
-      researchSetupRunning: false,
-      researchSetupError: false,
-      researchSetupDirty: null,
-      models: {},
-      efforts: {},
-      activeId: null,
-      splitIds: null,
-      tabs: new Map(),
-      railCollapsed: false,
-      railSheetOpen: false,
-      openModal: null,
-      modalOpener: null,
-      newKind: null,
-      takeoverRepo: null,
-      pendingOpen,
-      pendingSession: window.DASH_TERM_CHROME.parseSessionParam(window.location.search) || (pendingOpen ? null : window.DASH_TERM_CHROME.readLastSession()),
-      unloading: false,
-    };
-  }
-
-  const els = collectEls();
-  const state = createState();
+  const els = collectEls(id => document.getElementById(id));
+  const state = window.DASH_TERM_STATE.createState();
   let termUi = null;
   const counts = { fits: 0, resizes: 0, bytes: 0 };
   let termChrome = null;
@@ -100,7 +52,7 @@
   function activeHooks() {
     return {
       clearNotice,
-      resetTouch: () => { if (termUi) termUi.resetTouch(); },
+      resetTouch: () => termUi?.resetForTabChange(),
       closeHistory: (restore) => { if (termUi) termUi.closeHistory(restore); },
       saveLastSession: window.DASH_TERM_CHROME.writeLastSession,
     };
@@ -623,7 +575,7 @@
   }
 
   function disposeEntry(entry) {
-    entry.disposed = true;
+    Object.assign(entry, { disposed: true, pendingUpload: null });
     window.DASH_TERM_WS.clearReconnectTimer(entry);
     entry.connectSeq += 1;
     entry.mountPromise = null;
@@ -754,27 +706,51 @@
     }
   }
 
-  function setRailSheetOpen(open) {
+  function setRailSheetOpen(open, opener) {
+    if (open === state.railSheetOpen) return;
     state.railSheetOpen = Boolean(open);
-    syncViewportLayout();
+    syncViewportLayout(opener);
   }
 
-  function syncViewportLayout() {
+  function syncViewportLayout(opener) {
     if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight)) return;
     const railSheet = window.DASH_TERM_UI.isRailSheetViewport(window.innerWidth);
+    const phone = window.DASH_TERM_UI.isPhoneViewport(window.innerWidth);
+    // A hidden Board frame can still refresh sessions at 0 × 0.
+    state.phoneLayout = phone;
     const wide = window.DASH_TERM_UI.isSplitViewport(window.innerWidth);
     if (state.splitIds && !wide) {
       state.splitIds = null;
       syncPaneVisibility();
     }
-    if (!railSheet) state.railSheetOpen = false;
+    if (!railSheet || (!phone && state.railOpener)) state.railSheetOpen = false;
     els.shell.classList.toggle('rail-sheet-open', railSheet && state.railSheetOpen);
     els.shell.classList.toggle('rail-collapsed', !railSheet && state.railCollapsed);
     els.srailBackdrop.hidden = !(railSheet && state.railSheetOpen);
     const expanded = railSheet ? state.railSheetOpen : (!state.railCollapsed && !state.splitIds);
     els.btnRail.setAttribute('aria-expanded', String(expanded));
     els.btnRail.classList.toggle('on', expanded);
+    syncRailDialog(phone, expanded, opener);
     if (termPulse) termPulse.syncLayout();
+  }
+
+  function syncRailDialog(phone, expanded, opener) {
+    els.tabList.querySelector('#term-switch')?.setAttribute('aria-expanded', String(expanded));
+    if (phone && expanded) {
+      els.srail.setAttribute('role', 'dialog');
+      els.srail.setAttribute('aria-modal', 'true');
+    } else {
+      els.srail.removeAttribute('role');
+      els.srail.removeAttribute('aria-modal');
+    }
+    syncPanesInert();
+    if (phone && expanded && !state.railOpener) {
+      state.railOpener = opener || els.btnRail;
+      focusQuiet(els.railClose);
+    } else if (!state.railSheetOpen && state.railOpener) {
+      focusQuiet(phone ? state.railOpener : els.btnRail);
+      state.railOpener = null;
+    }
   }
 
   function toggleSplit() {
@@ -799,9 +775,9 @@
     for (const entry of entries) mountAndConnectEntry(entry);
   }
 
-  function toggleRail() {
+  function toggleRail(ev) {
     if (window.DASH_TERM_UI.isRailSheetViewport(window.innerWidth)) {
-      setRailSheetOpen(!state.railSheetOpen);
+      setRailSheetOpen(!state.railSheetOpen, ev.currentTarget);
       return;
     }
     if (state.splitIds) {
@@ -816,7 +792,24 @@
     fitVisibleEntries();
   }
 
+  function handleRailKeydown(ev) {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      setRailSheetOpen(false);
+      return;
+    }
+    if (ev.key !== 'Tab') return;
+    const buttons = els.srail.querySelectorAll('button:enabled:not(#btn-rail-hide)');
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (document.activeElement === (ev.shiftKey ? first : last)) {
+      ev.preventDefault();
+      focusQuiet(ev.shiftKey ? last : first);
+    }
+  }
+
   function handleKeydown(ev) {
+    if (state.railOpener && !state.openModal) return handleRailKeydown(ev);
     if (termChrome.handleFocusEscape(ev)) return;
     if (termUi && termUi.handleFindShortcut(ev)) return;
     if (termUi && termUi.handleCtrlKeydown(ev)) return;
@@ -866,6 +859,7 @@
 
   function wireEvents() {
     els.btnRail.addEventListener('click', toggleRail);
+    els.railClose.addEventListener('click', toggleRail);
     els.btnRailHide.addEventListener('click', toggleRail);
     els.btnSplit.addEventListener('click', toggleSplit);
     els.srailBackdrop.addEventListener('click', () => setRailSheetOpen(false));
@@ -934,6 +928,8 @@
       focusQuiet,
       fitVisibleEntries,
       activateSession,
+      toggleRail,
+      setRailSheetOpen,
       openEndModal: (sessionId) => { if (termUi) termUi.openEndModal(sessionId); },
       openTakeoverModal: (fm) => termModals.openTakeoverModal(fm),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
@@ -957,6 +953,7 @@
       showNotice,
       focusQuiet,
       focusEntry,
+      focusSplitPane,
       setModalState,
       fetchJson,
       postJson,

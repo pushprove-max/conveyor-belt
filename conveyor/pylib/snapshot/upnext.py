@@ -382,7 +382,7 @@ def pickpause(ctl, release, run, clock):
 
 def pickorder(issues, entries, reds, ctl, fu, release, cap0, maximum, held, urgent, repair, *,
               only=None, retried=False, pause=None, redcards=(), nowroom=True, building, nobenefit, batch=0,
-              judgedCards=None):
+              judgedCards=None, preview=None):
     """Answer one question. Lanes describe alternatives for this pick, never reservations for the next one."""
     pins = ctl.get("order") or []
     slots = lanes(ctl, cap0, maximum)
@@ -423,7 +423,7 @@ def pickorder(issues, entries, reds, ctl, fu, release, cap0, maximum, held, urge
         if first == NORMAL and judgedCards is not None and x["card"] not in judgedCards:
             reason = reason or "waiting for the same-file check"
         add(x["card"], x["cardKind"], place, first, reason, x["waitsFor"], on_now)
-    answer = pick_answer(rows, ctl, slots, held, full, batch)
+    answer = pick_answer(rows, ctl, slots, held, full, batch, preview)
     retries = {x["number"] for x in issues if x["again"]}
     for row in answer["ready"]:
         row["again"] = row["id"] in retries
@@ -434,7 +434,10 @@ def pickorder(issues, entries, reds, ctl, fu, release, cap0, maximum, held, urge
     return answer
 
 
-def pick_answer(rows, ctl, slots, held, full, batch):
+def pick_answer(rows, ctl, slots, held, full, batch, preview):
+    rows.sort(key=lambda t: t[:2])
+    if preview is not None:
+        preview.update((row["id"], n) for n, (_, _, row) in enumerate(rows))
     answer = place_rows(rows, ctl, slots, held, full)
     if batch:
         # Judge the issue queue even if a card takes its slot. Then simulate shared lanes in pick order.
@@ -462,7 +465,7 @@ def place_rows(rows, ctl, slots, held, full):
     kinds = {r["kind"] for _, _, r in rows if "reason" not in r}
     take = {} if full else assignments(ctl, slots, held, kinds)
     ready, waiting = [], []
-    for first, _, row in sorted(rows, key=lambda t: t[:2]):
+    for first, _, row in rows:
         row = row.copy()
         kind = row["kind"]
         if "reason" not in row and first not in (NOW_CARD, NOW_ISSUE) and not (full and slots and first in (REPAIR, URGENT)):
@@ -549,7 +552,7 @@ def card_rows(lines):
             row["x"]["followups"] = r["followups"]
         if r.get("step") == "filed":
             row.pop("filing", None)
-        else:
+        elif row.get("step") != "landed" or r.get("step") in ("picked", "closed"):
             row.update(r)
     return list(rows.values())
 

@@ -272,6 +272,129 @@ test('Split mounts two independent adapters side by side, refits both on resize,
   }
 });
 
+test('a connection that opens during a phone pick keeps the focused row and updates its state', async () => {
+  const sessions = [{ id: 'a', repo: 'api', kind: 'shell-local', label: 'api shell' }];
+  const page = await bootLayoutPage({ width: 390, sessions });
+  try {
+    const { doc, w, sockets } = page;
+    const button = doc.getElementById('term-switch');
+    button.click();
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    button.click();
+    const row = doc.querySelector('.sitem-sel');
+    w.DASH_FOCUS.focusQuiet(row);
+    assert.equal(row.querySelector('small').textContent, 'Connecting…');
+    sockets[0].open();
+    assert.equal(doc.activeElement, row);
+    assert.equal(row.querySelector('small').textContent, 'Connected');
+    assert.equal(button.querySelector('small').textContent, 'Shell · local · Connected');
+  } finally {
+    page.close();
+  }
+});
+
+test('empty phone switcher opens the list without a false position or enabled arrows', async () => {
+  const page = await bootLayoutPage({ width: 700 });
+  try {
+    const { doc } = page;
+    const button = doc.getElementById('term-switch');
+    assert.equal(button.textContent.trim(), 'No open terminals');
+    assert.equal(doc.querySelectorAll('.tab-list button:disabled').length, 2);
+    button.click();
+    assert.equal(doc.querySelector('.srail-title strong').textContent, 'Terminals (0)');
+    doc.getElementById('rail-close').click();
+    assert.equal(doc.activeElement, button);
+  } finally {
+    page.close();
+  }
+});
+
+test('phone switcher keeps waiting sessions reachable and preserves the open terminal across turns', async () => {
+  const sessions = [
+    { id: 'a', repo: 'api', kind: 'foreman', cli: 'claude', label: 'api foreman (claude)', agentState: 'working' },
+    { id: 'b', repo: 'web', kind: 'lane-fast', cli: 'codex', label: 'web fast lane (codex)', agentState: 'waiting' },
+    { id: 'c', repo: 'api', kind: 'shell-local', label: 'api shell', agentState: 'idle' },
+  ];
+  const page = await bootLayoutPage({ width: 390, sessions });
+  try {
+    const { doc, w, calls, sockets, adapters } = page;
+    const get = id => doc.getElementById(id);
+    const active = () => doc.querySelector('.sitem.active').dataset.sessionId;
+    const button = get('term-switch');
+    button.click();
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    sockets[0].open();
+    assert.equal(adapters[0].focusCalls, 0);
+    assert.equal(doc.activeElement, button);
+    assert.equal(doc.querySelector('.gtab'), null);
+    const controls = [...get('tab-strip').querySelectorAll('button')];
+    assert.deepEqual(controls.map(el => el === button ? el.querySelector('b').textContent : el.textContent), ['‹', 'api', '›', '+']);
+    assert.equal(button.querySelector('small').textContent, 'Foreman · claude · Working');
+    assert.equal(button.querySelector('.term-wait').textContent, '1 waiting');
+    assert.equal(button.querySelector('.term-place').textContent, '1/3 ▾');
+    assert.equal(button.getAttribute('aria-label'), 'api foreman (claude), Working, 1/3, 1 waiting');
+    button.click();
+    assert.equal(get('srail').getAttribute('role'), 'dialog');
+    assert.equal(doc.querySelector('.srail-title strong').textContent, 'Terminals (3)');
+    assert.deepEqual([...doc.querySelectorAll('.srail-head')].map(el => el.textContent), ['api', 'web']);
+    assert.deepEqual([...doc.querySelectorAll('.sitem-sub')].map(el => el.textContent), ['Working', 'Idle', 'Waiting for input']);
+    assert.equal(doc.querySelector('.sitem.active .term-open').textContent, 'Open');
+    const key = (key, shiftKey = false) => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key, shiftKey, cancelable: true }));
+    key('Tab', true);
+    assert.equal(doc.activeElement, get('btn-rail-new'));
+    key('Tab');
+    assert.equal(doc.activeElement, get('rail-close'));
+    const first = doc.querySelector('.sitem-sel');
+    w.DASH_FOCUS.focusQuiet(first);
+    adapters[0].emitProgramStatus({ state: 'idle' });
+    assert.equal(doc.activeElement, first);
+    assert.ok(first.querySelector('.dot-idle'));
+    assert.equal(first.querySelector('small').textContent, 'Idle');
+    assert.match(button.querySelector('small').textContent, /Idle$/);
+    key('Escape');
+    assert.equal(get('srail-backdrop').hidden, true);
+    assert.equal(doc.activeElement, button);
+    for (const id of ['b', 'c', 'a']) {
+      get('term-next').click();
+      assert.equal(active(), id);
+      assert.equal(button.querySelector('.term-wait').hidden, id === 'b');
+      await settle();
+      if (id !== 'a') sockets.at(-1).open();
+    }
+    get('term-prev').click();
+    assert.equal(active(), 'c');
+    button.click();
+    doc.querySelector('.sitem.is-waiting .sitem-sel').click();
+    assert.equal(active(), 'b');
+    assert.equal(get('srail-backdrop').hidden, true);
+    assert.equal(doc.activeElement, button);
+    const timers = installFakeTimers(w);
+    resizeWindow(w, 915, timers);
+    assert.equal(get('term-switch'), null);
+    assert.equal(doc.querySelector('.gtab.active').dataset.sessionId, 'b');
+    resizeWindow(w, 390, timers);
+    assert.equal(doc.querySelector('.gtab'), null);
+    assert.equal(get('term-switch').querySelector('.term-place').textContent, '2/3 ▾');
+    assert.equal(active(), 'b');
+    get('term-switch').click();
+    const end = doc.querySelector('.sitem-close');
+    assert.equal(end.textContent, 'End');
+    end.click();
+    assert.equal(get('modal-end').hidden, false);
+    assert.equal(get('end-title').textContent, 'End api foreman (claude)?');
+    const kills = () => calls.filter(c => c.url === '/api/terms/kill').map(c => [c.opts.method, JSON.parse(c.opts.body)]);
+    assert.deepEqual(kills(), []);
+    get('end-confirm').click();
+    await settle();
+    assert.deepEqual(kills(), [['POST', { sessionId: 'a' }]]);
+    assert.equal(active(), 'b');
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches (#3714, D2): phone touch accessory keys emitted wrong ANSI bytes, failed to disarm
 // one-shot sticky Ctrl after one key, or skipped userInput JSON framing; or rail sheet failed to toggle/close.
 test('phone viewport collapses rail into toggleable sheet and touch keys emit ANSI bytes and one-shot Ctrl+<key>', async () => {
@@ -296,6 +419,7 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
     assert.equal(backdrop.hidden, false);
     backdrop.click();
     assert.equal(shell.classList.contains('rail-sheet-open'), false);
+    assert.equal(doc.activeElement, railBtn);
     assert.equal(backdrop.hidden, true);
 
     railBtn.click();
@@ -630,6 +754,7 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
     // Resizing back to phone (700px) switches fontSize back to 12 and refits.
     const fitsBeforePhone = adapters[0].fitCalls;
     resizeWindow(w, 700, timers);
+    assert.equal(doc.querySelectorAll('.tab-list button:disabled').length, 2);
     assert.equal(adapters[0].fontSizeCalls.at(-1), 12);
     assert.ok(adapters[0].fitCalls > fitsBeforePhone);
   } finally {
@@ -642,7 +767,8 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
   assert.match(desktop, /\.gcanvas\s*\{[^}]*position:\s*relative;/);
   assert.match(desktop, /\.gcanvas\s*\{[^}]*overflow:\s*clip;/);
   assert.match(desktop, /\.gcanvas\s*>\s*\.xterm\s*\{[^}]*touch-action:\s*none;/);
-  assert.match(phone, /\.shell-app\.embedded\s+\.tbar\s*\{[^}]*height:\s*32px;/);
+  assert.match(phone, /\.shell-app\.embedded\s+\.tbar\s*\{[^}]*height:\s*auto;/);
+  assert.match(phone, /\.tab-strip\s*\{[^}]*width:\s*100%;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.sbar\s*\{[^}]*height:\s*22px;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.touch-bar\s*\{[^}]*padding:\s*4px\s+6px;/);
 });
@@ -834,9 +960,12 @@ test('tabs expose role="tab" with synced aria-selected and #sendkey-summary trac
     { id: 's-a', kind: 'shell-local', repo: 'api', label: 'api shell' },
     { id: 's-b', kind: 'shell-local', repo: 'web', label: 'web shell' },
   ];
-  const page = await bootLayoutPage({ width: 1280, sessions });
+  const page = await bootLayoutPage({ width: 1200, sessions });
   try {
     const { w, doc, sockets } = page;
+    assert.equal(doc.getElementById('term-switch'), null);
+    assert.equal(doc.querySelectorAll('.sitem').length, 2);
+    assert.equal(doc.querySelector('.sitem-close').textContent, '×');
     doc.querySelector('#srail-list .sitem[data-session-id="s-a"]').click();
     await settle();
     await settle();

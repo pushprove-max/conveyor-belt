@@ -29,7 +29,7 @@ t_relfixheld() {
       state: "failed", restarted: null, sha: "abc", reasons: []}' > "$run" || fail "the fixture could not be made"
   # The start of the run, `bash conveyor.sh release-run prep 1.1.0` (relfixgo()), noted and not run: the case checks
   # that the look starts it, not release-prep itself.
-  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  go='IDLE=5; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
   # The release limit's read (`relfixes record`) before the loop's first look writes all fixes landed: it must leave
   # held null, not missing, as the watcher reads a record with no held as an older engine's and wakes at once.
   fx_in "$go record"

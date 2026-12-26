@@ -28,9 +28,11 @@
 <script defer src="/parts/ct-term.js"></script>
 <script defer src="/terminal-state.js"></script>
 <script defer src="/terminal-ws.js"></script>
+<script defer src="/terminal-upload.js"></script>
 <script defer src="/terminal-paste.js"></script>
 <script defer src="/terminal-pastebox.js"></script>
 <script defer src="/terminal-find.js"></script>
+<script defer src="/terminal-touchbar.js"></script>
 <script defer src="/terminal-ui.js"></script>
 <script defer src="/terminal-status.js"></script>
 <script defer src="/terminal-chrome.js"></script>
@@ -60,6 +62,15 @@
     </div>
 
     <nav class="tab-strip" id="tab-strip" aria-label="Open terminals">
+      <template id="phone-tabs">
+        <button type="button" id="term-prev" aria-label="Previous terminal">‹</button>
+        <button type="button" id="term-switch" aria-controls="srail" aria-haspopup="dialog">
+          <span class="dot"></span>
+          <span class="term-lines"><b></b><small></small></span>
+          <span class="term-wait"></span><span class="term-place"></span>
+        </button>
+        <button type="button" id="term-next" aria-label="Next terminal">›</button>
+      </template>
       <div class="tab-list" id="tab-list" role="tablist" aria-label="Open terminal tabs"></div>
       <button type="button" class="gtab-plus" id="btn-new" title="New terminal" aria-label="New terminal">+</button>
     </nav>
@@ -67,6 +78,8 @@
     <div class="tbar-right">
       <button type="button" class="tbtn" id="btn-alerts" aria-pressed="false" title="Show browser alerts when a terminal needs input" hidden>Alerts</button>
       <button type="button" class="tbtn btn-find" id="btn-find" aria-controls="find-bar" aria-expanded="false" disabled>Find</button>
+      <button type="button" class="tbtn btn-upload" id="btn-upload" disabled>Upload</button>
+      <input type="file" id="term-upload-input" multiple hidden>
       <button type="button" class="tbtn btn-hist" id="btn-history" aria-pressed="false" disabled>History</button>
       <details class="sendkey hide-phone" id="sendkey-menu">
         <summary class="tbtn" id="sendkey-summary" aria-controls="sendkey-list" aria-expanded="false" aria-disabled="true">Send key ▾</summary>
@@ -92,6 +105,7 @@
 
   <div class="tbody">
     <aside class="srail" id="srail" aria-label="Managed terminal sessions">
+      <div class="srail-title"><strong></strong><button type="button" id="rail-close" aria-label="Close">×</button></div>
       <div class="srail-list" id="srail-list"></div>
       <div class="srail-foot">
         <button type="button" class="quick-btn" id="btn-rail-new"><span>+ New terminal</span><span>⌘</span></button>
@@ -101,6 +115,12 @@
     <div class="srail-backdrop" id="srail-backdrop" hidden></div>
 
     <main class="panes" id="panes" tabindex="-1" aria-label="Terminal workspace">
+      <div class="drop-ov" id="term-drop-ov" role="status" hidden></div>
+      <div class="tbanner info" id="term-upload-bar" role="status" hidden>
+        <span id="term-upload-text"></span>
+        <button type="button" class="tbtn" id="btn-upload-insert" hidden>Insert path</button>
+        <button type="button" class="tbtn" id="btn-upload-action">Cancel</button>
+      </div>
       <div class="tbanner warn" id="term-notice" role="status" hidden><span id="term-notice-text"></span><button type="button" class="tbanner-close" id="btn-notice-dismiss" aria-label="Dismiss notice" title="Dismiss notice" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="tbanner warn" id="banner-disc" role="status" hidden>
         <span id="banner-disc-text"><strong>Disconnected.</strong> The terminal is still running in <code>conveyor-term</code>.</span>
@@ -177,6 +197,7 @@
 
   <div class="touch-bar" id="touch-bar" role="toolbar" aria-label="Touch terminal keys">
     <button type="button" class="touch-key" data-touch-key="Keyboard" aria-label="Toggle keyboard" aria-pressed="false" disabled>Keyboard</button>
+    <button type="button" class="touch-key" data-touch-key="Upload" aria-label="Upload files" disabled>Upload</button>
     <button type="button" class="touch-key" data-touch-key="Esc" aria-label="Escape" disabled>Esc</button>
     <button type="button" class="touch-key" data-touch-key="Ctrl" aria-label="Control modifier" aria-pressed="false" disabled>Ctrl</button>
     <button type="button" class="touch-key" data-touch-key="Tab" aria-label="Tab" disabled>Tab</button>
@@ -330,7 +351,7 @@
       <button type="button" class="btn" id="paste-close">Close</button>
     </div>
     <div class="mbody">
-      <p class="modal-note">The browser did not let Conveyor read the clipboard. Press and hold in the field, then choose Paste.</p>
+      <p class="modal-note">Conveyor could not read the clipboard directly. Press and hold in the field, then choose Paste.</p>
       <p class="modal-small" id="paste-reason"></p>
       <div class="field">
         <label for="paste-input">Paste here</label>

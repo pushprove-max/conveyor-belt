@@ -32,6 +32,7 @@
     }
     const frame = document.createElement('iframe');
     frame.id = 'term-frame';
+    frame.setAttribute('allow', 'clipboard-read; clipboard-write');
     frame.className = 'term-frame';
     frame.title = 'Conveyor Terminal';
     frame.addEventListener('load', () => {

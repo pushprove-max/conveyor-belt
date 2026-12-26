@@ -397,6 +397,7 @@ STATUS_BODY = HELDWHY + r'''
           " (the snapshot, as of \(.snapshotAt // "an unknown time"), is behind the card records: it lists \($n))" else "" end)
     else "\($repo): \($n) on the belt"
       + (if .recordsNewer == true then " (as of \(.snapshotAt // "an unknown time"), the belt has changed since)" else "" end) end)
+    + (if .tests.noTestsYet? == true then ", no tests yet" else "" end)
     # While the card records changed after the snapshot was made (whether or not the line calls it behind), the loop's
     # count is the one loop.json gives now (recordsNow).
     + (((if (.recordsNow | type) == "object" then .recordsNow | {building} else (.health | objects) // {} end) as $b

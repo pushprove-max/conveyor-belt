@@ -482,7 +482,9 @@
   // Scan, parts/release-scan.js): the one list each of them draws, so a view cannot show one notice and not the other.
   // Each names the project of t in its data-repo, so Diff Scan draws only the notices of the project in view (inView(),
   // parts/release-scan.js).
-  const headChips = (t = tests(), ctx = S.ctx, repo = shownRepo()) => [nightlyChip(t, ctx, repo), spineChip(t, ctx, repo), releaseChip(t, ctx)]
+  const headChips = (t = tests(), ctx = S.ctx, repo = shownRepo()) => (t?.noTestsYet === true
+    ? [ctx.chip('no tests yet', 'quiet')]
+    : [nightlyChip(t, ctx, repo), spineChip(t, ctx, repo), releaseChip(t, ctx)])
     .filter(Boolean).map((c) => { c.dataset.repo = repo || ''; return c; });
   // Each Tests panel's folded (panels/tests.js; parts/app-feed.js defer): collapsed, it is not drawn and draw() does not
   // run, so its part gives Diff Scan its head notices here, and they never say what an older part said. S.foldHeads

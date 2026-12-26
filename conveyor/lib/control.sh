@@ -501,7 +501,7 @@ defaultmodel() { # <CLI list key> <default name>
 # count: it holds models the belt never runs. Which have no price is dashboard_limit.py's (unpriced: the built-in table
 # with the pack's prices over it; an OpenCode model keeps the cost OpenCode reports, so it is never one). `serve` looks
 # once a minute (run()), and asks that only when the models or the pack's prices changed since the last look that did
-# all it had to (NOPRICE_K). One look at a time (a lock of its own). CONVEYOR_NOPRICE_CMD, when set, runs in place of
+# all it had to (noprice.json's key). One look at a time (a lock of its own). CONVEYOR_NOPRICE_CMD, when set, runs in place of
 # dashboard_limit.py unpriced, as bash -c; one that fails changes nothing.
 # First, each issue an older Conveyor filed for a missing price ($NOPRICE's filed: [{model, issue, at}]) is closed, with
 # a comment that the price shows on the Board now, and taken off filed, so a later look closes nothing; one GitHub
@@ -550,7 +550,7 @@ notedrop() { # <line>
 }
 NOPRICE=${STATE%/*}/noprice.json
 NOPRICE_CMD=${CONVEYOR_NOPRICE_CMD:-'python3 "$CODE/../.claude/scripts/dashboard_limit.py" unpriced'} # run as LIMIT_CMD is (lib/paths.sh)
-NOPRICE_K=''
+NOPRICE_RUN=$EPOCHREALTIME # Share the key between jobs, but check built-in prices again after a restart.
 noprice() {
   local lock rc
   { exec {lock}>>"$NOPRICE.lock"; } 2>/dev/null || return 1
@@ -605,8 +605,9 @@ noprice_() {
       if [[ $m =~ ^[a-z]{2,}$ ]]; then [ "$cli" != codex ] || ! m=$(codexmodel "$m" 2>/dev/null) || printf '%s\037%s\n' "$u" "$m"; else printf '%s\037%s\n' "$u" "$m"; fi
     done <<<"$x" | jq -Rsc '[splits("\n") | select(length > 0) | split("\u001f")] | [(map(.[1]) | unique), (map(select(.[0] == "r") | .[1]) | unique)]') \
     && ms=$(jq -c '.[0]' <<<"$y") && rs=$(jq -c '.[1]' <<<"$y") || return 1
-  k=$y$'\037'$p
-  [ "$k" != "$NOPRICE_K" ] || return $rc
+  k=$NOPRICE_RUN$'\037'$y$'\037'$p
+  st=$(jq -ce 'objects' "$NOPRICE" 2>/dev/null) || st='{}'
+  [ "$k" != "$(jq -r '.key' <<<"$st")" ] || return $rc
   # miss: the models with no price, the pack's prices put over the built-in table (what the Board lists). gaps: the
   # models run that the built-in table alone does not price: a pack's price for one leaves the table's gap.
   # The check reads its input from a here-string, not a pipe: a check that ends without reading it (one that fails to
@@ -616,7 +617,6 @@ noprice_() {
     && miss=$(CODE=$CODE timeout 30 bash -c "$NOPRICE_CMD" <<<"$q" 2>/dev/null 7>&- 8>&-) && miss=$(jq -ce 'arrays | map(strings | select(. != ""))' <<<"$miss" 2>/dev/null) || return 1
   q=$(jq -cn --argjson m "$rs" '{prices: null, models: $m}') \
     && gaps=$(CODE=$CODE timeout 30 bash -c "$NOPRICE_CMD" <<<"$q" 2>/dev/null 7>&- 8>&-) && gaps=$(jq -ce 'arrays | map(strings | select(. != ""))' <<<"$gaps" 2>/dev/null) || return 1
-  st=$(jq -ce 'objects' "$NOPRICE" 2>/dev/null) || st='{}'
   # A Claude or Codex model run with no built-in price and no note yet: one plugin problem each, in stop.sh's form,
   # under the header stop.sh writes, in the Foreman's folder (foremandir()). Only an ID of the built-in table's form is
   # noted: a note is one line. The projects of a group share that file, so a model another one noted there already
@@ -644,10 +644,10 @@ noprice_() {
     [ "${#noted[@]}" = "$(wc -l <<<"$y")" ] || { echo "conveyor: a plugin problem for a model with no price could not be noted in $notes" >&2; rc=1; }
   fi
   l=$(printf '%s\n' "${lines[@]}" | jq -Rsc '[splits("\n") | select(. != "")]') || return 1
-  jq -c --argjson m "$miss" --argjson l "$l" '.missing = $m | .noted = ((.noted | arrays // []) + $ARGS.positional | unique) | .notes = ((.notes | arrays // []) + $l)' \
+  [ "$rc" = 0 ] || k=''
+  jq -c --arg key "$k" --argjson m "$miss" --argjson l "$l" '.key = $key | .missing = $m | .noted = ((.noted | arrays // []) + $ARGS.positional | unique) | .notes = ((.notes | arrays // []) + $l)' \
       --args "${noted[@]}" <<<"$st" > "$NOPRICE.new" 2>/dev/null \
     && mv -f "$NOPRICE.new" "$NOPRICE" || { rm -f "$NOPRICE.new"; echo "conveyor: the models with no price could not be written to $NOPRICE" >&2; return 1; }
-  [ "$rc" != 0 ] || NOPRICE_K=$k
   return $rc
 }
 # progs: the CLIs doctor checks, one per line.

@@ -8,6 +8,7 @@
 # file to run again (mapredo()) it writes the map in this process, on no test slot (mapbuild() update), and starts no
 # runner.
 mapask() { # [update]
+  testconfigured testmap || return $?
   local m lang tool fd i k=build t rc
   packget test.map m || { echo "conveyor: the pack's test.map could not be read; nothing started" >&2; return 1; }
   [ "$m" != off ] || { echo "conveyor: the test map is off (the pack's test.map is \"off\"), so a card's tests are found by name. To turn it on, remove test.map from $PACK, then run setup with --test-map yes, or run this command again; nothing started" >&2; return 2; }

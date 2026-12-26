@@ -52,17 +52,17 @@
     return inPick(lists.cards, lists.order, (x) => take.has(x)).filter((x) => typeof x.card !== 'string' || (!seen.has(x.card) && !!seen.add(x.card)));
   }
   // Waiting issues and local edits have no pick position. Keep their pins in the forecast.
-  function pickRows(issues, cards, reds, order) {
+  function pickRows(issues, cards, reds, order, rank = (x) => x.pick) {
     // nextUp already ranked waiting issues. Keep each unpinned one before its next ranked issue.
     const anchors = new Map();
     let next = Infinity;
     for (let i = issues.length - 1; i >= 0; i -= 1) {
       const x = issues[i];
-      if (Number.isInteger(x.pick)) next = x.pick;
+      if (Number.isInteger(rank(x))) next = rank(x);
       else if (!order.includes(x.issue)) anchors.set(x, next);
     }
     const position = (x) => {
-      if (Number.isInteger(x.pick)) return x.pick;
+      if (Number.isInteger(rank(x))) return rank(x);
       if (anchors.has(x)) return anchors.get(x);
       if (x.cardKind === 'red') return -1;
       if (x.issue === undefined) return place(order, x);

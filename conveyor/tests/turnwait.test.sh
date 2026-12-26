@@ -181,6 +181,60 @@ t_runreaps() {
     || fail "run 1 ended with card $c not ended by the loop (its job ended between turnended() and the count): $c.exit is left; $(cat "$STUB/run.out")"
 }
 
+# A long idle wait used to postpone checks. Advance the clock without sleeping,
+# with a pick between deadlines to catch jobs that ran on every turn.
+t_jobclocks() {
+  setup '[]'
+  fx_in 'unset SECONDS
+    declare -A mine=() stuck=()
+    serve=1 new= nopack= tester= muter= surveyor= scanner= reviver= archiver=
+    scanat=0 lostat=0 archiveat=0 mtried=-1000 utried=-1000 stried=-1000 ktried=-1000
+    maintest() { :; }; mutnext() { :; }; noprice() { :; }
+    survey() { echo "$SECONDS" >> "$STUB/side"; }
+    revive() { echo "$SECONDS" >> "$STUB/lost"; }
+    archiverun() { echo "$SECONDS" >> "$STUB/archive"; }
+    for SECONDS in 0 15 30 60 3599 3600; do
+      cardchecks mine stuck; turnside; archivejob
+      t=7200; jobtimer "$lostat" "$archiveat" "$((stried + UPKEEPGAP))"
+      echo "$t" >> "$STUB/timers"
+      wait; reviver= archiver=
+    done'
+  [ "$RC" = 0 ] && [ "$(head -2 "$STUB/timers" | xargs)" = "30 15" ] &&
+    [ "$(xargs < "$STUB/lost")" = "0 30 60 3599" ] &&
+    [ "$(xargs < "$STUB/side")" = "0 60 3599" ] &&
+    [ "$(xargs < "$STUB/archive")" = "0 3600" ] \
+    || fail "wrong waits, lost checks, side jobs or archives: $(cat "$STUB"/{timers,lost,side,archive} "$T/$CASE/run.out")"
+}
+
+# A stuck-card probe used to hold the next pick even after the only builder ended.
+t_stuckpick() {
+  local limit
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
+  loop control cap 1 >/dev/null || fail "cap 1 was refused"
+  limit=$(loadlimit 8)
+  ev_open next
+  # loop: only run owns both the card exit and the next pick while the probe waits.
+  serveeng "$SRC" 'nojobs
+    stuckcard() {
+      [[ $1 == *-7 ]] || return 1
+      ev_signal checking
+      ev_wait next "$limit" || : > "$STUB/late"
+      return 1
+    }
+    card() {
+      if [ "$2" = 7 ]; then
+        ev_wait checking 45 && : > "$STUB/checked"
+      else
+        ev_signal next
+        : > "$STUB/picked"
+      fi
+      record "$1" "$2" closed ok
+    }
+    run 2' > "$STUB/run.out" 2>&1
+  [ -e "$STUB/checked" ] && [ -e "$STUB/picked" ] && [ ! -e "$STUB/late" ] \
+    || fail "#8 did not start within $limit s with the probe waiting: $(cat "$STUB/run.out")"
+}
+
 # Self-heals entry ha03a28f7f155. Bug it catches: a `run` whose pinned commit moved (old) ended at the first turn with no
 # card and no push, while the machine hold's look (machineprobe()) it had just started still ran, though a run waits
 # for that look before it ends (runends()). The pin is stale (stale()), the hold stands, and the look is slow: it

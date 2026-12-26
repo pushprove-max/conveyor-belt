@@ -213,7 +213,8 @@ pushgatehook() {
 # test slot, as the push's hook does (pushone(), lib/push.sh): it waits for a slot while every one is held. A hook that
 # does not name CONVEYOR_PUSH_GATE is not run here: it can run a whole suite, which the card's own test step covers.
 # While it waits and runs, <worktree>.live says so, so the loop does not take the card for one with no process of its
-# step (stuckcard(), lib/stuck.sh) and stop it before its time limit. 0: it passed, or there is no such hook. 1: PUSH_WHY
+# step (stuckcard(), lib/stuck.sh) and stop it before its time limit.
+# 0: the hook passed, there is no such hook, or test.command is empty. 1: PUSH_WHY
 # is the reason: the hook failed (the reason names the check, the word after its last "FAILED", and the hook's output
 # follows it), it ran past its time limit (PUSHLATE), or it could not run.
 PUSHLATE='its checks not finished'
@@ -221,6 +222,9 @@ pushgaterun() { # <card> <worktree>
   local c=$1 wt=$2 p base head e=() u pf lim out rc k
   PUSH_WHY=''
   p=$(pushgatehook) || return 0
+  local tc
+  packget test.command tc || { PUSH_WHY="push check: the test command could not be read"; return 1; }
+  [ -n "$tc" ] || return 0
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && head=$(cd "$wt" && git commit-tree "$(git write-tree)" -p "$base" -m "conveyor push checks" 2>&1) \
     || { PUSH_WHY="push check: the engine could not make the card's change a commit, so its push checks did not run and nothing landed: ${head:-}"; return 1; }
   pushenv e || { PUSH_WHY="push check: the pack's push.env could not be read, so the push checks did not run and nothing landed"; return 1; }

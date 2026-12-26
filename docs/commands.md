@@ -390,6 +390,9 @@ The loop:
   starts at most `max-cards` cards. With `--only`, it builds those issues and the follow-ups filed from them, and
   the open parts of a parent among them, and `max-cards` is how many build at once.
 - `serve` runs the same loop with no end, for one project.
+- Every 30 seconds the loop checks for stuck cards and cards whose process is gone.
+  It runs Self-heals and other side jobs once a minute and the archive once an hour.
+  The loop can start cards while these jobs run.
 - Each project reads GitHub's open issues in the background. The pack's `tunables.poll` sets the seconds between
   the starts of reads, and `tunables.idle` sets them at idle. The reader can start sooner for the next sample.
   A release, `control now` or an issue filed through Conveyor wakes the reader. GitHub's rate limit can delay

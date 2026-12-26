@@ -838,15 +838,18 @@ healsexpiry() {
 }
 # Each open entry of the self-heals list (no batch card holds it) whose why is FUCAP or FULOW (lib/followups.sh) and whose effect is self-heals, as such a parked finding was written before capheals() and followups() wrote it as
 # harm, gets effect harm; each open parked entry (parkedwhy) of a [cleanup] P2 or P3 (cleanfinding, lib/healsharmbatch.sh), written as harm or self-heals before they wrote it as cleanup, gets effect cleanup
-# (it says how many on stderr when there are any; bug: such entries filed their batch as a bug with no Cleanup: line); no other entry changes. Under the list's lock, as healsadd() takes it; a turn that finds the
-# lock held changes nothing and tries at the next. The mark (HEALSPARKED, lib/paths.sh) is written last, so a failure
-# leaves the fix to run again at the next turn, and the fix then finds none it already marked. Before the mark, it does not run while
+# (it says how many on stderr when there are any; bug: such entries filed their batch as a bug with no Cleanup: line); no other entry changes. Under the list's lock, as healsadd() takes it; if the
+# lock is held, the next upkeep job tries again. The mark (HEALSPARKED, lib/paths.sh) is written last, so a failure
+# leaves the fix to run again at the next upkeep, and the fix then finds none it already marked. Before the mark, it does not run while
 # <old cards> is not 0: the cards the loop adopted from the loop before it (took, run(), lib/run.sh) run the code they
 # started on, which can write a parked finding as self-heals after the fix ran. Nor while the process a card's worktree
 # line names (p_alive()) runs on another commit than the loop's (RAN), whether or not the card has its landed line, as
 # capheals() writes after it: switchcode() (lib/card.sh) never moves a `land-branch` card to the loop's commit; nor while
 # an open card picked in the last hour names no process yet, or the records (read anew, not as the turn kept them, and
-# before the processes) or processes cannot be read. After the mark, each turn runs it with none of these waits and says nothing when it finds none: a card on older code (a `land-branch` card whose pick the turn could not yet see) can still write such an entry. An older mark (not HEALSPARKEDAS) is no mark. turnask() (lib/run.sh) calls it at each turn; it says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
+# before the processes) or processes cannot be read. After the mark, each upkeep job runs it with none of these waits
+# and says nothing when it finds none: a card on older code (a `land-branch` card whose pick the turn could not yet see)
+# can still write such an entry. An older mark (not HEALSPARKEDAS) is no mark. turnupkeep() (lib/run.sh) calls it
+# first. It says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
 healsparked() { # <old cards>
   local f=$SELFHEALS l o p t m
   [[ ${1:-} =~ ^[0-9]+$ ]] || { echo "conveyor: healsparked was given '${1:-}', not a count of adopted cards" >&2; return 2; }

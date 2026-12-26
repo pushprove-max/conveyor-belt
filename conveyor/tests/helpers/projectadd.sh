@@ -203,14 +203,12 @@ pa_answers_github() { # <out_file> [target_dir]
   ' > "$1"
 }
 
+# The worker holds the lock from before its start acknowledgement through its final state write.
 pa_wait_terminal() { # <job_id> -> sets PA_ST
-  local id=$1
-  WAIT_CEILING=$(loadlimit 60) wait_until \
-    's=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json 2>/dev/null) && jq -e ".state == \"done\" or .state == \"failed\"" <<<"$s" >/dev/null' \
-    'PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json 2>&1 || true' \
-    || fail "project job $id did not reach terminal state"
-  # shellcheck disable=SC2034 # read by callers after pa_wait_terminal
-  PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json)
+  flock -w "$WAIT_CEILING" "$PA_MACH/project-add.lock" true || fail "project worker $1 did not release its lock"
+  PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$1" --json) || fail "could not read project status for $1"
+  jq -e '.state == "done" or .state == "failed"' <<<"$PA_ST" >/dev/null \
+    || fail "project job $1 did not reach terminal state: $PA_ST"
 }
 
 pa_assert_no_token_leak() { # <token>

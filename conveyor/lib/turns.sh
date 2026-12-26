@@ -6,8 +6,7 @@
 # lib/pick.sh: full, api, wake, stale, judged, empty or none), nopick for a turn that made no pick. run() names each part as it begins (turnmark): the seconds since
 # the last mark go to the part named before, so a part a turn leaves early (a continue) keeps its time, and every part
 # the turn did not reach is 0. overlap is the same-file check of the turn's picks (overlap(), in turnpick()), left out
-# of picks. healsparked is the Self-heals step the pick reads; issues the read of what the pick reads (archiverun(),
-# the open issues, the seats). healsrejudge, healsfixed, healscheck, healsexpire and healssweep are the steps of the
+# of picks. issues covers the open issues and the seats. healsparked, healsrejudge, healsfixed, healscheck, healsexpire and healssweep are the steps of the
 # upkeep job (turnupkeep(), lib/run.sh), which runs beside the turns: their seconds go to the turn that finds the job
 # ended (turnkept()), and are not in that turn's sec. A line written before these parts has ask for the whole of
 # healsparked, the upkeep and issues. The line is written as the next turn opens, as the loop ends, before its exit mid-turn and before a restart's exec (turnlog). Only
@@ -16,7 +15,7 @@
 # shellcheck disable=SC2154 # started: run()'s own count of the cards it started (lib/run.sh)
 TURNPARTS='open ended side count restart healsparked issues healsrejudge healsfixed healscheck healsexpire healssweep picks overlap wait'
 # The parts of the upkeep job (turnupkeep(), lib/run.sh), the ones turnkept() reads.
-TURNKEPT='healsrejudge healsfixed healscheck healsexpire healssweep'
+TURNKEPT='healsparked healsrejudge healsfixed healscheck healsexpire healssweep'
 # Idle mode: an empty turn of a `serve` (the loop running, the saved issues read this turn, no card of the loop's in
 # progress) whose pick inputs are the kept line's (PICKINPUTS) makes no pick while that line's full pick is under
 # PICKFULL seconds old: the pick would read what the last one read, which found nothing ready. In run()'s own
@@ -105,14 +104,14 @@ turnmark() { # <part>
 # The open turn's line, appended to TURNLOG (nothing when no turn is open); a line that cannot be written is left out.
 turnlog() { # [<its end, in microseconds>]
   [ -n "${TURN_AT:-}" ] || return 0
-  local t=${1:-${EPOCHREALTIME/[.,]/}} p us=''
+  local t=${1:-${EPOCHREALTIME/[.,]/}} p row us=''
   [ -z "${TURN_PART:-}" ] || TURN_US[$TURN_PART]=$((${TURN_US[$TURN_PART]:-0} + t - TURN_MARK))
   for p in $TURNPARTS; do us+="${TURN_US[$p]:-0} "; done
-  jq -cn --argjson at "$TURN_AT" --argjson end "$t" --arg k "$TURNPARTS" --arg us "$us" --argjson n "$((started - TURN_STARTED))" --arg e "${TURNEND:-nopick}" '
+  row=$(jq -cn --argjson at "$TURN_AT" --argjson end "$t" --arg k "$TURNPARTS" --arg us "$us" --argjson n "$((started - TURN_STARTED))" --arg e "${TURNEND:-nopick}" '
     def s: . / 1000 | round / 1000;
     [$k | splits(" ")] as $k | [$us | splits(" ") | select(. != "") | tonumber | s] as $v
-    | {time: ($at / 1000000 | floor | todate), sec: ($end - $at | s), parts: ([range($k | length) | {key: $k[.], value: $v[.]}] | from_entries), picked: $n, "end": $e}' \
-    >> "$TURNLOG" 2>/dev/null || :
+    | {time: ($at / 1000000 | floor | todate), sec: ($end - $at | s), parts: ([range($k | length) | {key: $k[.], value: $v[.]}] | from_entries), picked: $n, "end": $e}') &&
+    archline "$TURNLOG" "$row" || echo "conveyor: could not write the turn to $TURNLOG" >&2
   TURN_AT='' TURN_PART=''
 }
 # The seconds of the upkeep job that ended (UPKEEPPARTS, written by turnupkeep(), lib/run.sh), added to the open turn's

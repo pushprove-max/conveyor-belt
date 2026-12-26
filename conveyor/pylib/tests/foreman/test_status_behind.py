@@ -47,6 +47,11 @@ def belt_line(rec, kept=0):
 
 class StatusBehind(unittest.TestCase):
 
+    def test_status_explains_why_no_tests_ran(self):
+        data = json.loads(snap(0, 0))
+        data["tests"] = {"noTestsYet": True}
+        self.assertIn("no tests yet", belt_line(json.dumps(data)))
+
     # Bug it catches (#2985): a build of p95 102 s (limit SNAPOLD + 1.5 x 102 s) called behind at its limit, while the
     # Health panel shows no Old there, or not called behind just past it (a ">=" in place of ">", or a limit too long).
     def test_measured_build_time_moves_the_limit(self):

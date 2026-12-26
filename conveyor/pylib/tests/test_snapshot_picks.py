@@ -24,9 +24,9 @@ upnext = importlib.import_module("pylib.snapshot.upnext")
 
 
 class Picks(unittest.TestCase):
-    def test_relnotes_and_pushed_do_not_reopen_card_dependencies(self):
+    def dependency_picks(self, *steps):
         landed, active = "c20261110T010000-ex-0", "c20261110T020000-ex-0"
-        lines = [{"card": landed, "issue": 0, "step": step} for step in ("picked", "landed", "relnotes", "pushed")]
+        lines = [{"card": landed, "issue": 0, "step": step} for step in ("picked", "landed", *steps)]
         lines.append({"card": active, "issue": 0, "step": "picked"})
         dependency = f"Depends on: {landed}"
         entries = [{"id": "part", "body": dependency},
@@ -38,10 +38,21 @@ class Picks(unittest.TestCase):
                 "now": asm.NOW, "sh": 1, "cap0": 3, "lmax": 100, "mode": "", "release": None,
                 "fu": labels["followup"], "prio": labels["priorities"], "nobenefit": "benefit",
                 "ow": [], "shuts": [], "off": [], "far": {}}
-        picks = upnext.pickanswer(lines, [], opts, [], {"held": set(), "urgent": [], "repair": None, "building": 0})
+        return upnext.pickanswer(lines, [], opts, [], {"held": set(), "urgent": [], "repair": None, "building": 0}), active
+
+    def test_relnotes_and_pushed_do_not_reopen_card_dependencies(self):
+        picks, active = self.dependency_picks("relnotes", "pushed")
         self.assertCountEqual([x["id"] for x in picks["ready"]], ["part", "review"])
         self.assertEqual([(x["id"], x["reason"], x["waitsFor"]) for x in picks["waiting"]],
                          [("blocked", "dependencies", [active])])
+
+    def test_later_steps_keep_dependency_landed_until_picked_again(self):
+        for step in ("whole", "unknown"):
+            with self.subTest(step=step):
+                picks, _ = self.dependency_picks(step)
+                self.assertIn("part", [x["id"] for x in picks["ready"]])
+        picks, _ = self.dependency_picks("picked")
+        self.assertIn(("part", "dependencies"), [(x["id"], x["reason"]) for x in picks["waiting"]])
 
     def test_full_turn(self):
         """Landing keeps its lane, outside builds fill slots, and only the matching, unarchived repair goes first."""

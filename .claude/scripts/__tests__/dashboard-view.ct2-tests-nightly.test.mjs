@@ -10,6 +10,15 @@ import { v2, live, showAt, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp } = TA;
+
+test('Tests head drops no tests yet when the project gains a command', () => {
+  const w = v2({ query: '?tab=tests&project=sample' }), d = snap();
+  d.panels.tests.data.tests.noTestsYet = true;
+  deliver(w, d);
+  assert.match(tp(w).textContent, /no tests yet/);
+  next(w, snap());
+  assert.doesNotMatch(tp(w).textContent, /no tests yet/);
+});
 const WORDS = 'test.main is set, but the nightly run is off (rules.nightly): the whole test on main runs only when you start it';
 const withWords = (words) => { const d = snap(); if (words) d.panels.tests.data.tests.nightlyOff = words; return d; };
 // The Test Map & Suite Speed view, which draws no File Explorer figures, with one project picked by Show.

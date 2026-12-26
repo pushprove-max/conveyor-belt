@@ -4,25 +4,51 @@
   'use strict';
 
   const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-  const CLIPBOARD_EMPTY = 'The clipboard has no text or image to paste.';
   const COPY_OK_NOTICE = 'Copied selected text.';
   const COPY_FAIL_NOTICE = 'Clipboard write is unavailable. Allow clipboard access and try again.';
 
+  function normalizeMimeType(raw) {
+    return typeof raw === 'string' ? raw.split(';', 1)[0].trim().toLowerCase() : '';
+  }
+
   function normalizeImageType(raw) {
-    if (typeof raw !== 'string') return '';
-    const mime = raw.split(';', 1)[0].trim().toLowerCase();
+    const mime = normalizeMimeType(raw);
     return IMAGE_TYPES.has(mime) ? mime : '';
   }
 
-  function findClipboardImageItem(clipboardData) {
-    const items = clipboardData && clipboardData.items;
-    if (!items || typeof items.length !== 'number') return null;
-    for (let i = 0; i < items.length; i += 1) {
-      const item = items[i];
-      const type = item ? normalizeImageType(item.type) : '';
-      if (type && typeof item.getAsFile === 'function') return { item, type };
+  function parseUriList(raw) {
+    return raw.split(/\r\n?|\n/).map(line => line.trim())
+      .filter(line => line && !line.startsWith('#')).join('\n');
+  }
+
+  function readClipboardDataText(clipboardData) {
+    if (!clipboardData || typeof clipboardData.getData !== 'function') return { text: '' };
+    const text = clipboardData.getData('text/plain');
+    if (text) return { text };
+    return { text: parseUriList(clipboardData.getData('text/uri-list') || ''), uriList: true };
+  }
+
+  function classifyClipboard(data, session) {
+    const files = data?.files?.length ? Array.from(data.files) :
+      Array.from(data?.items || [], item => item.getAsFile?.()).filter(Boolean);
+    if (!files.length) return null;
+    const type = normalizeImageType(files[0].type);
+    if (files.length === 1 && type && session && session.kind !== 'shell-host' && !session.id.startsWith('host-')) {
+      return { kind: 'image', blob: files[0], type };
     }
-    return null;
+    return { kind: 'files', files };
+  }
+
+  function pasteAttachment(ctx, entry, attachment) {
+    const session = window.DASH_TERM_UI.activeSessionOf(ctx.state);
+    if (!window.DASH_TERM_UPLOAD.supportedSession(session)) {
+      ctx.actions.showNotice(window.DASH_TERM_UPLOAD.FOREMAN_NOTICE, entry.id, true);
+    } else if (attachment.kind === 'image') {
+      return uploadAndPasteImage(ctx, entry, attachment.blob, attachment.type);
+    } else {
+      return window.DASH_TERM_UPLOAD.uploadFiles(ctx, attachment.files.map(file =>
+        file.name ? file : new window.File([file], 'clipboard.' + file.type.split('/')[1], { type: file.type })));
+    }
   }
 
   async function uploadAndPasteImage(ctx, entry, blob, mimeType) {
@@ -73,19 +99,16 @@
     const entry = ui.activeEntryOf(ctx.state);
     const session = ui.activeSessionOf(ctx.state);
     if (!session || !ui.isEntryConnected(entry) || !entry.adapter) return;
-    const imgMatch = findClipboardImageItem(ev.clipboardData);
-    if (imgMatch) {
+    const attachment = classifyClipboard(ev.clipboardData, session);
+    if (attachment) {
       ev.preventDefault();
       ev.stopPropagation();
-      const blob = imgMatch.item.getAsFile();
-      if (blob) uploadAndPasteImage(ctx, entry, blob, imgMatch.type);
+      pasteAttachment(ctx, entry, attachment);
       return;
     }
-    const raw = ev.clipboardData && typeof ev.clipboardData.getData === 'function'
-      ? ev.clipboardData.getData('text/plain')
-      : '';
-    const info = ui.splitPasteLines(raw);
-    if (!info.isMultiline) return;
+    const { text, uriList } = readClipboardDataText(ev.clipboardData);
+    const info = ui.splitPasteLines(text);
+    if (!text || (!uriList && !info.isMultiline)) return;
     ev.preventDefault();
     ev.stopPropagation();
     entry.adapter.paste(info.text);
@@ -128,28 +151,44 @@
     actions.showNotice(COPY_OK_NOTICE);
   }
 
+  async function readRepresentation(item, rawType, type) {
+    const blob = await item.getType(rawType);
+    if (!blob) return null;
+    if (blob.name) return { kind: 'file', blob };
+    if (blob.size === 0) return null;
+    if (IMAGE_TYPES.has(type)) return { kind: 'file', blob };
+    if (type !== 'text/plain' && type !== 'text/uri-list') return null;
+    const raw = await blob.text();
+    const text = type === 'text/uri-list' ? parseUriList(raw) : raw;
+    return text ? { kind: type, text } : null;
+  }
+
   async function readClipboardItem(items) {
     if (!Array.isArray(items)) return null;
+    let firstFailure;
+    const files = [];
+    let text;
     for (const item of items) {
-      const types = item && Array.isArray(item.types) ? item.types : [];
-      if (!item || typeof item.getType !== 'function') continue;
-      for (const rawType of types) {
-        const type = normalizeImageType(rawType);
-        if (type) {
-          const blob = await item.getType(rawType);
-          if (blob) return { kind: 'image', blob, type };
+      if (!item || !Array.isArray(item.types) || typeof item.getType !== 'function') continue;
+      // Count each clipboard item once even when it offers several image formats.
+      for (const rawType of item.types) {
+        let result;
+        try {
+          result = await readRepresentation(item, rawType, normalizeMimeType(rawType));
+        } catch (error) {
+          firstFailure ??= { error };
+          continue;
         }
+        if (result?.kind === 'file') {
+          files.push(result.blob);
+          break;
+        }
+        if (result && (!text || (text.kind === 'text/uri-list' && result.kind === 'text/plain'))) text = result;
       }
     }
-    for (const item of items) {
-      const types = item && Array.isArray(item.types) ? item.types : [];
-      if (!item || typeof item.getType !== 'function') continue;
-      if (types.includes('text/plain')) {
-        const blob = await item.getType('text/plain');
-        const text = blob ? await blob.text() : '';
-        return text ? { kind: 'text', text } : null;
-      }
-    }
+    if (files.length) return { files };
+    if (text) return text;
+    if (firstFailure) throw firstFailure.error;
     return null;
   }
 
@@ -180,7 +219,7 @@
   async function handleTouchPaste(ctx) {
     const ui = window.DASH_TERM_UI;
     const pasteBox = window.DASH_TERM_PASTEBOX;
-    const { state, actions } = ctx;
+    const { state } = ctx;
     const entry = ui.activeEntryOf(state);
     if (ui.isInputBlocked(ctx) || !ui.isEntryConnected(entry)) return;
     const targetId = entry.id;
@@ -209,13 +248,13 @@
     }
     if (isPasteReadStale(ctx, targetId, entry, seq)) return;
     if (!result) {
-      actions.showNotice(CLIPBOARD_EMPTY);
+      pasteBox.openPasteBox(ctx, targetId, pasteBox.EMPTY_CLIPBOARD_REASON);
       return;
     }
     const liveEntry = ui.activeEntryOf(state);
     if (!liveEntry || !liveEntry.adapter) return;
-    if (result.kind === 'image') {
-      await uploadAndPasteImage(ctx, liveEntry, result.blob, result.type);
+    if (result.files) {
+      await pasteAttachment(ctx, liveEntry, classifyClipboard(result, ui.activeSessionOf(state)));
     } else {
       liveEntry.adapter.paste(result.text);
     }
@@ -241,7 +280,9 @@
     COPY_OK_NOTICE,
     COPY_FAIL_NOTICE,
     normalizeImageType,
-    findClipboardImageItem,
+    classifyClipboard,
+    pasteAttachment,
+    readClipboardDataText,
     uploadAndPasteImage,
     pasteShortcutAction,
     handlePasteEvent,

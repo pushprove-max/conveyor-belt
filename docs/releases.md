@@ -423,7 +423,7 @@ privacy hit, gets a fix card of its own: put the line `Release fix: <version>` i
 this for you when the `release-check` kind of standing yes is on.
 With the Rules tab's **Release fix cards** On, a fix card has no GitHub issue (`conveyor.sh card --release <version> <title> <body>`). Conveyor reads its `Release fix: <version>` line, and the record of the run lists it by its card id.
 
-`conveyor.sh serve` reads these cards again after each wait of the `tunables.idle` setting in the pack. It reads every
+`conveyor.sh serve` reads these cards once a minute. It reads every
 open fix issue or card with the version's line, whenever it was filed, and any fix filed, landed or closed after the
 failed suite started. The record of the run (`release/run.json` in the cards folder) lists
 them under `fixes`, each with its state: `open`, `landed`, or `closed` (closed with no landed card). When each fix
@@ -448,8 +448,8 @@ fix card that was closed with no landed card stops this, and the Foreman's wake 
 line names it, `release-run <version>` or `release-run prep <version>`.
 
 A landed fix card's commit can be missing from the commit that step 4 tests for a short time: the push to GitHub has
-not ended, or a pull request is not merged. Then the run does not start yet, and Conveyor looks again after the next
-wait of `tunables.idle`. The record of the run keeps the reason under `held`: the commit that step 4 would test (`head`,
+not ended, or a pull request is not merged. Then the run waits and Conveyor looks again in a minute.
+The record of the run keeps the reason under `held`: the commit that step 4 would test (`head`,
 or `null` when GitHub could not be read), the fix commits it does not have (`missing`), and `looks`, the number of looks
 in a row that stopped for this reason. When the last look did not stop for this reason, or no look was made yet, `held`
 is `null`. At each such look, the loop's log shows one line:

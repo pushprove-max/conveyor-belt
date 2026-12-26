@@ -726,6 +726,31 @@ test('pasting a PNG image uploads to /api/terms/<id>/image and pastes the return
     await settle();
     assert.equal(notice.textContent, 'network down');
     assert.equal(adapters[0].pasteCalls.length, 2);
+
+    // Safari can expose native images only in files and links only in text/uri-list.
+    imageReply = () => jsonResp({ path: savedPath });
+    Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: undefined });
+    const link = 'https://example.com/path';
+    for (const target of [panes, doc.getElementById('paste-input')]) {
+      for (const [data, expected] of [
+        [{ files: [pngBlob] }, `${savedPath} `],
+        [{ getData: type => type === 'text/uri-list' ? `# link\r\n${link}\r\n` : '' }, link],
+      ]) {
+        if (target !== panes) {
+          doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
+          await settle();
+          assert.equal(doc.getElementById('modal-paste').hidden, false);
+        }
+        const before = adapters[0].pasteCalls.length;
+        const ev = new w.Event('paste', { bubbles: true, cancelable: true });
+        ev.clipboardData = data;
+        target.dispatchEvent(ev);
+        await settle();
+        assert.equal(ev.defaultPrevented, true);
+        assert.equal(doc.getElementById('modal-paste').hidden, true);
+        assert.deepEqual(adapters[0].pasteCalls.slice(before), [expected]);
+      }
+    }
   } finally {
     page.close();
   }
@@ -799,9 +824,8 @@ test('plain-text paste with clipboardData.items makes no image POST and keeps te
   }
 });
 
-// Bug it catches (#3945, D3-D5): touch Paste fell back to readText() when read() rejected, silently ignored
-// empty clipboards or empty text/plain items, or broke readText() fallback when read is missing.
-test('touch Paste rejects without readText, notifies on empty clipboard or empty text, and uses readText when read is absent', async () => {
+// Empty reads stranded touch users on a notice with no editable field for native Paste.
+test('touch Paste opens a focused box on failed or empty reads and tries all representations in one read', async () => {
   const sessions = [{ id: 's-clip', kind: 'shell-local', repo: 'api', label: 'api shell' }];
   let readTextCalls = 0;
   let clip = {
@@ -839,8 +863,6 @@ test('touch Paste rejects without readText, notifies on empty clipboard or empty
     await settle();
     await settle();
     sockets[0].open();
-    const notice = doc.getElementById('term-notice');
-
     // D4: read() rejects -> paste box opens with reason, readText() not called.
     await clickPaste();
     assert.equal(doc.getElementById('modal-paste').hidden, false);
@@ -849,27 +871,53 @@ test('touch Paste rejects without readText, notifies on empty clipboard or empty
     assert.deepEqual(adapters[0].pasteCalls, []);
     doc.getElementById('paste-cancel').click();
 
-    // D5: no image and no text -> empty notice, readText() not called.
-    setClip({
-      read: async () => [],
-      readText: async () => { readTextCalls += 1; return 'should not run'; },
+    const item = (type, value) => ({
+      types: [type],
+      getType: async raw => raw === type ? new Blob([value]) : null,
     });
-    await clickPaste();
-    assert.equal(notice.hidden, false);
-    assert.equal(notice.textContent, 'The clipboard has no text or image to paste.');
-    assert.equal(readTextCalls, 0);
-    assert.deepEqual(adapters[0].pasteCalls, []);
-
-    // D5: empty text/plain -> empty notice, readText() not called.
-    setClip({
-      read: async () => [{ types: ['text/plain'], getType: async () => new Blob([''], { type: 'text/plain' }) }],
-      readText: async () => { readTextCalls += 1; return 'should not run'; },
-    });
-    await clickPaste();
-    assert.equal(notice.hidden, false);
-    assert.equal(notice.textContent, 'The clipboard has no text or image to paste.');
-    assert.equal(readTextCalls, 0);
-    assert.deepEqual(adapters[0].pasteCalls, []);
+    const empty = item('text/plain', '');
+    const links = item('Text/URI-List; charset=utf-8', '# links\r\nhttps://example.com/a\r\n\r\nhttps://example.com/b');
+    const plain = item('text/plain', 'plain');
+    // A bad representation must not hide usable text, even on the same item.
+    const mixed = {
+      types: ['image/png', 'text/plain'],
+      async getType(type) {
+        if (type === 'image/png') throw new Error('unavailable');
+        return new Blob(['after rejection']);
+      },
+    };
+    // When every representation fails, show the first error instead of reporting an empty clipboard.
+    const denied = {
+      types: ['image/png', 'text/plain'],
+      async getType(type) {
+        if (type === 'image/png') throw new w.DOMException('denied', 'NotAllowedError');
+        return { text: async () => { throw new Error('unreadable'); } };
+      },
+    };
+    for (const [items, expected, reason = 'the browser gave no text or image to paste'] of [
+      [[denied], null, 'NotAllowedError: denied'],
+      [[], null],
+      [[empty], null],
+      [[item('text/html', '<b>unsupported</b>')], null],
+      [[item('text/plain;charset=utf-8', 'parameterized')], 'parameterized'],
+      [[empty, links], 'https://example.com/a\nhttps://example.com/b'],
+      [[empty, links, plain], 'plain'],
+      [[item('image/png', ''), plain], 'plain'],
+      [[mixed], 'after rejection'],
+    ]) {
+      let reads = 0;
+      setClip({ read: async () => { reads += 1; return items; }, readText: clip.readText });
+      await clickPaste();
+      assert.equal(reads, 1);
+      assert.equal(readTextCalls, 0);
+      assert.equal(doc.getElementById('modal-paste').hidden, expected !== null);
+      if (expected === null) {
+        assert.equal(doc.activeElement, doc.getElementById('paste-input'));
+        assert.equal(doc.getElementById('paste-reason').textContent, `Reason: ${reason}`);
+        doc.getElementById('paste-cancel').click();
+      }
+      assert.deepEqual(adapters[0].pasteCalls.splice(0), expected === null ? [] : [expected]);
+    }
 
     // D3: no read method -> readText() pastes text.
     setClip({ readText: async () => 'fallback text' });
@@ -2016,6 +2064,39 @@ test('dead session shows exited badge, exit banner, captured output without WS a
   }
 });
 
+test('a 1006 close during upload keeps the exit code reported only by the session refresh', async () => {
+  const session = { id: 's-exit', kind: 'shell-local', repo: 'api' };
+  const pending = Promise.withResolvers();
+  const page = await bootTerminalPage({
+    fetchHandler(url) {
+      if (url === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [session], targets: [] });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tok' });
+      if (url === '/api/terms/s-exit/upload') return pending.promise;
+      if (url === '/api/terms/s-exit/history?lines=2000') return jsonResp({ lines: [], historySize: 0, alternateOn: false });
+      throw new Error('Unexpected request ' + url);
+    },
+  });
+  try {
+    const { doc, w, sockets } = page;
+    doc.querySelector('#srail-list [data-session-id="s-exit"] .sitem-sel').click();
+    await settle();
+    sockets[0].open();
+    const paste = new w.Event('paste', { bubbles: true, cancelable: true });
+    paste.clipboardData = { files: [new w.File(['data'], 'b.csv')] };
+    doc.getElementById('panes').dispatchEvent(paste);
+    const bar = doc.getElementById('term-upload-bar');
+    assert.match(bar.textContent, /Uploading 1 of 1: b.csv/);
+    session.dead = true;
+    session.exitStatus = 1;
+    sockets[0].close(1006);
+    await settle();
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Session exited \(exit 1\)/);
+    assert.match(bar.textContent, /Session exited \(exit 1\)\. Upload stops after b\.csv/);
+    pending.resolve(jsonResp('Session exited', 409));
+    await settle();
+  } finally { page.close(); }
+});
+
 // Bug it catches (#3742): unexpected WS close on a deleted session (404) or a newly exited session kept
 // showing "Disconnected. The terminal is still running in conveyor-term." with a broken Reconnect button.
 test('unexpected WS close distinguishes ended sessions from newly exited sessions and renders exit output', async () => {
@@ -2708,11 +2789,17 @@ test('window focus and visibilitychange refresh loadTerms and applyCapability di
     assert.equal(doc.querySelectorAll('#pane-host .pane').length, 0);
     assert.deepEqual([...doc.querySelectorAll('#tab-list .gtab')].map((b) => b.dataset.sessionId), ['s-keep']);
 
-    // Visible visibilitychange refreshes /api/terms as well.
+    // The browser tab returns while Overview still hides the frame. Refresh must keep desktop controls.
+    w.innerWidth = 0;
+    w.innerHeight = 0;
+    sessions.push({ id: 's-new', kind: 'shell-local', repo: 'api', label: 'new shell' });
     Object.defineProperty(doc, 'hidden', { configurable: true, get: () => false });
     doc.dispatchEvent(new w.Event('visibilitychange'));
     await settle();
     assert.equal(termsCalls, beforeHidden + 2);
+    assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 2);
+    assert.equal(doc.querySelector('.srail-head span:last-child').textContent, 'local');
+    assert.equal(doc.querySelector('[data-session-id="s-new"] .sitem-close').textContent, '×');
   } finally {
     page.close();
   }
@@ -4162,7 +4249,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     adapters[0].selectedText = 'stale text';
     copyBtn.click();
     await settle();
-    doc.querySelector('#tab-list .gtab[data-session-id="s-m2"] .gtab-sel').click();
+    doc.getElementById('term-next').click();
     await settle();
     await settle();
     sockets[1].open();
@@ -4275,7 +4362,7 @@ test('phone viewport defaults inputMode to none, skips touch-bar focus while Key
     // Switching tabs resets Keyboard toggle and leaves the previous tab at inputMode='none'.
     kbdBtn.click();
     assert.equal(adapters[0].inputMode, 'text');
-    doc.querySelector('#tab-list .gtab[data-session-id="s-k2"] .gtab-sel').click();
+    doc.getElementById('term-next').click();
     await settle();
     await settle();
     sockets[1].open();
@@ -4364,7 +4451,7 @@ test('phone viewport resets keyboardOpen on active textarea blur, ignores inacti
     assert.equal(adapters[0].blurListeners, 1);
 
     // Mount a second session tab so s-k1 becomes inactive.
-    doc.querySelector('#tab-list .gtab[data-session-id="s-k2"] .gtab-sel').click();
+    doc.getElementById('term-next').click();
     await settle();
     await settle();
     sockets[1].open();
@@ -4508,8 +4595,8 @@ test('phone viewport gates focusEntry while keyboardOpen is false and falls back
     assert.equal(adapters[0].inputMode, 'none');
     assert.equal(adapters[0].focusCalls, 0);
 
-    // Tab click connects s-k2 without focusing term.textarea.
-    doc.querySelector('#tab-list .gtab[data-session-id="s-k2"] .gtab-sel').click();
+    // Next connects s-k2 without focusing term.textarea.
+    doc.getElementById('term-next').click();
     await settle();
     await settle();
     sockets[1].open();
@@ -6287,7 +6374,7 @@ test('ending the active session disarms Ctrl on the touch bar for the next tab',
     resolveKill();
     await settle();
     await settle();
-    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-k1"]').classList.contains('active'));
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-k1"].active'));
     assert.equal(ctrlBtn.disabled, false);
     assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(ctrlBtn.classList.contains('on'), false);

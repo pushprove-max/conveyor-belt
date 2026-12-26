@@ -265,7 +265,7 @@ ovllog() { # <q> <b> <qc> <bc> <hist> <parsed json> <latencyMs> <sec> <rc> <use 
       error: (if $err == "" then null else $err end)
     }' 2>/dev/null) || { echo "conveyor: overlap outcome log entry could not be formatted" >&2; return 0; }
   local logdir=${log%/*}
-  { { [ "$logdir" = "$log" ] || mkdir -p "$logdir"; } && printf '%s\n' "$row" >> "$log"; } 2>/dev/null \
+  { { [ "$logdir" = "$log" ] || mkdir -p "$logdir"; } && archline "$log" "$row"; } 2>/dev/null \
     || echo "conveyor: overlap outcome log $log could not be written" >&2
 }
 

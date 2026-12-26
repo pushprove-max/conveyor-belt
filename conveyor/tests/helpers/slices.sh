@@ -21,6 +21,15 @@ slices() { # <rule> <answer> <issues json>
   printf '%s\n' "$2" > "$STUB/answer"
   export CONVEYOR_SPLIT_CMD='cat > "$STUB/prompt"; echo x >> "$STUB/judged"; cat "$STUB/answer"'
 }
+# Sets up a stand-in judge that answers from $STUB/a1 on call 1 and $STUB/a2 on call 2 (more calls answer $STUB/a2),
+# recording each prompt in $STUB/p1, $STUB/p2, ... and the call count in $STUB/judged.
+splitseq() { # <rule> <answer1> <answer2>
+  slices "$1" "$2" "[$(big 7)]"
+  printf '%s' "$2" > "$STUB/a1"
+  printf '%s' "$3" > "$STUB/a2"
+  export CONVEYOR_SPLIT_CMD='echo x >> "$STUB/judged"; n=$(wc -l < "$STUB/judged" | tr -d " "); cat > "$STUB/p$n"; [ "$n" = 1 ] && cat "$STUB/a1" || cat "$STUB/a2"'
+}
+
 judged() { [ -f "$STUB/judged" ] && wc -l < "$STUB/judged" | tr -d ' ' || echo 0; }
 # A jq in $T/$CASE/bin, ahead of the real one on a PATH that a case gives one call alone, that adds each call's arguments
 # as a line of $T/$CASE/args: the process list shows them to other local accounts, so a case greps a private text there.
@@ -34,7 +43,7 @@ argjq() {
 # A change that grew while it was built (#448, growcheck()): issue 7 (two Done-when items, so under the split check,
 # and the owner's visible-change approval GYES), the pack's split.growFiles 3, the rule <rule>, the stub judge
 # answering GROWN. The five-file change FIVE edits src/s1.sh and adds src/c1.sh to c3.sh and src/s2.sh.
-GROWN='{"verdict":"split","why":"the tests apart","core":["src/c1.sh","src/c2.sh","src/c3.sh"],"slices":[{"title":"the rest","doneWhen":["rest done"],"files":["src/s1.sh","src/s2.sh"]}]}'
+GROWN='{"verdict":"split","why":"the tests apart","core":["src/c1.sh"],"slices":[{"title":"the rest","doneWhen":["rest done"],"files":["src/c2.sh","src/c3.sh","src/s1.sh","src/s2.sh"]}]}'
 FIVE='for f in c1 c2 c3; do echo "$f" > "src/$f.sh"; done; echo more >> src/s1.sh; echo new > src/s2.sh'
 GYES='Visible change approved: yes, 2026-11-02'
 grown() { # <rule>
@@ -42,7 +51,7 @@ grown() { # <rule>
 }
 
 # A later card (c7) of issue 7 whose change grows past split.growFiles again (FIVE: 5 files over 3), the judge splitting
-# it (GROWN, its slice src/s1.sh and src/s2.sh, or <answer>). An earlier card (c6) filed an open slice for each <files>
+# it (GROWN or <answer>). An earlier card (c6) filed an open slice for each <files>
 # (splitfile(), so each has the body GitHub shows; no record names them, as after a restart between the filing and its
 # grown line). growcheck() runs as card() calls it, after <shell>, its fix session and that session's checks left out.
 grownagain() { # <answer or ''> <shell or ''> <files json>...

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The archive run: at the start of a loop turn, before the pick (run()), the lines of finished cards whose last line is
+# The hourly archive run beside the picks (run()): the lines of finished cards whose last line is
 # over ARCHIVE_DAYS old leave the live records for the archive (ARCHIVE, archrecs(), lib/records.sh), at most
 # ARCHIVE_BATCH cards a run, the oldest last line first. The cards are those of the card records: a card given back by
 # `retry` has its lines in the retried file alone, where prior() (lib/issues.sh) finds its kept work for the next
@@ -15,10 +15,9 @@
 # each run one gzip member more; a landed card goes to the landed list (LANDEDTSV), and the end lines and test lines
 # of a card of the card records to the ended list (ENDED), so the pick, the Tests page's pick and its history,
 # umbrellas(), the main-red fix cards, the land-branch command and retry still know it ended.
-# The run is due when ARCHLAST is over ARCHEVERY seconds old (or missing), or the last run left cards to move: the
+# At startup the run is due when ARCHLAST is over ARCHEVERY seconds old (or missing), or the last run left cards to move: the
 # file holds how many it left. A run with nothing to move changes no file's bytes (ARCHLAST's time alone).
 ARCHLAST=$ARCHIVE/last
-ARCHEVERY=3600
 # The selection, of the card records' text (jq -n -R, each line an input; $off: the landed commits origin's default
 # branch does not hold, one a line; read only for a card pushed to a pull request): {left, cards: {<card>: <month>}, landed: [the landed list's lines]}. A line that is no
 # object with a card stays live. A card whose lines name a follow-up issue (followups) that has not ended stays live
@@ -105,18 +104,22 @@ archprep() { # <folder>
     jq -cR "(fromjson? | objects | select($ENDSEL)) // ($TESTLINE | $ENDTEST)" "$f" >> "$1/ended" && gzip -c < "$f" > "$1/z/${f##*/}" || return 1
   done
 }
+# The archive worker and the log writers share only the final copy of new lines and the rename.
+archline() { # <log> <line>
+  { flock 7 && printf '%s\n' "$2" >> "$1"; } 7>>"$1.archive.lock"
+}
 # Moves lines of <file> (TURNLOG, lib/turns.sh; OVLLOG, lib/ovlcards.sh) whose time is over ARCHIVE_DAYS days old, at
-# each archive run, to <prefix>-YYYY-MM.jsonl.gz (the month of the line), the rest kept live, in their order. Only the
-# loop writes these files, in this same shell between turns, so no line is added during the move. A line with no time
+# each archive run, to <prefix>-YYYY-MM.jsonl.gz (the month of the line), the rest kept live, in their order. A line with no time
 # stays live; with none to move, no file changes. The archive is written first: a run stopped before the rewrite leaves
 # lines in both, never in neither.
 # shellcheck disable=SC2016 # jq's own variables
 TURNTAG='. as $l | ((fromjson? | objects | .time | strings | select(. < $m[0]) | .[:7]) // "-") | "\(.)\t\($l)"'
 archlog() { # <file> <archive prefix> <line label>
   [ -s "$1" ] || return 0
-  local d f moved=''
+  local d f off moved=''
   d=$(mktemp -d) || return 0
-  if ! { mkdir -p "$ARCHIVE" && jq -n --argjson d "$ARCHIVE_DAYS" 'now - $d * 86400 | todate' > "$d/cut" && archsplit "$1" "$d/cut" "$d/t" "$TURNTAG"; }; then
+  if ! { mkdir -p "$ARCHIVE" && archwhole "$1" "$d/read" && off=$(wc -c < "$d/read") &&
+      jq -n --argjson d "$ARCHIVE_DAYS" 'now - $d * 86400 | todate' > "$d/cut" && archsplit "$d/read" "$d/cut" "$d/t" "$TURNTAG"; }; then
     echo "conveyor: the archive run could not read $1; no $3 line moved" >&2
   else
     for f in "$d"/t/[0-9]*; do
@@ -124,13 +127,15 @@ archlog() { # <file> <archive prefix> <line label>
       archappend "$ARCHIVE/$2-${f##*/}.jsonl.gz" gzip -c < "$f" || { echo "conveyor: the archive run could not write $ARCHIVE/$2-${f##*/}.jsonl.gz; $1 is kept whole" >&2; rm -rf "$d"; return 0; }
       moved=1
     done
-    [ -z "$moved" ] || { cp "$d/t/-" "$1.new" && mv -f "$1.new" "$1"; } || echo "conveyor: the archive run could not rewrite $1" >&2
+    if [ -n "$moved" ]; then
+      cp "$d/t/-" "$1.new" && { flock 7 && tail -c +$((off + 1)) "$1" >> "$1.new" && mv -f "$1.new" "$1"; } 7>>"$1.archive.lock" \
+        || echo "conveyor: the archive run could not rewrite $1" >&2
+    fi
   fi
   rm -rf "$d"; return 0
 }
 archturns() { archlog "$TURNLOG" turns turn; }
 archiverun() {
-  [ ! -e "$ARCHLAST" ] || ! p_newer "$ARCHLAST" "$ARCHEVERY" || [ "$(cat "$ARCHLAST" 2>/dev/null)" != 0 ] || return 0
   local d k size ino off sum left b='' ask shut
   archturns
   archlog "$OVLLOG" overlap "overlap outcome"
@@ -157,9 +162,8 @@ archiverun() {
   archprep "$d" && lockedfor "the archive run" archwrite "$d" "$ino" "$off" "$sum"
   case $? in
     0) echo "$left" > "$ARCHLAST" ;;
-    # Rewritten since the read (a retry, a line set aside): nothing moved, and the next turn runs again.
-    3) echo "conveyor: the card records were rewritten while the archive run read them; nothing moved, and the next turn runs it again" >&2; echo 1 > "$ARCHLAST" ;;
-    *) echo "conveyor: the archive run failed; the next turn runs it again" >&2; echo 1 > "$ARCHLAST" ;;
+    3) echo "conveyor: the card records were rewritten while the archive run read them; nothing moved. The loop tries again in an hour." >&2; echo 1 > "$ARCHLAST" ;;
+    *) echo "conveyor: the archive run failed. The loop tries again in an hour." >&2; echo 1 > "$ARCHLAST" ;;
   esac
   rm -rf "$d"; return 0
 }
