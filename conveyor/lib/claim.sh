@@ -728,9 +728,7 @@ sharedtests() { # <worktree> [<merged files, one a line>]
       if [ -n "${own[$f]:-}" ]; then ms=("$ST/testcache/v1/${own[$f]}"); [[ ${own[$f]} == "$k"-* && ${own[$f]} != */* ]] || ms=(-)
       else ms=("$ST/testcache/v1/$k"-*); fi
       if c=$(for h in "${ms[@]}"; do tc_lines "$h" || exit 1; done 2>/dev/null) \
-        && M=$2 awk 'BEGIN { n = split(ENVIRON["M"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { m[a[i]] = 1
-          p = a[i]; if (!sub(/\/[^\/]*$/, "", p)) p = "."; d[p] = 1 } }
-          (/^[FM] / && (substr($0, 3) in m)) || (/^D / && (substr($0, 3) in d)) { r = 1; exit } END { exit r }' <<<"$c"; then
+        && tc_clean "$2" <<<"$c"; then
         clean+=("$f"); else drop+=("$f"); fi
     else drop+=("$f")
     fi

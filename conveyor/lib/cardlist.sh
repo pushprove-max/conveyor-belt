@@ -335,11 +335,18 @@ ownnote() {
 # of those cases, kept as `ok<TAB><file><TAB><case>` lines in place of the `pass` line testlist.sh rerunlist() wrote of
 # the whole file. The Test step's list can give that file more cases (a link's case, or a link that runs it whole:
 # listown()); its runner leaves out only the cases that passed (#2169). Bug: a whole-file pass kept those from running.
-partkept() { # <worktree>
-  [ -s "$1.rerun" ] && [ -n "${TEST_CASES:-}" ] || return 0
+partkept() { # <worktree> <exit>
+  local cases=$TEST_CASES
+  [ -s "$1.rerun" ] || return 0
+  if [ "$2" = 0 ]; then
+    # A runner can narrow a file itself. Keep only the cases it reported in that file.
+    cases+=$(testrec "$1" 0 0 | jq -r '(.ranWhole // []) as $w | .ranCases // {} | to_entries[]
+      | select(.key | IN($w[]) | not) | .key as $f | .value[] | [$f, .] | @tsv') || return 1
+  fi
+  [ -n "$cases" ] || return 0
   awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { if ($1 != "" && $2 != "") c[$1] = c[$1] "\n" $2; next }
     $1 == "pass" && ($2 in c) { n = split(substr(c[$2], 2), cs, "\n"); for (i = 1; i <= n; i++) if (!s["ok" OFS $2 OFS cs[i]]++) print "ok", $2, cs[i]; next }
-    !s[$0]++' <(printf '%s\n' "$TEST_CASES") "$1.rerun" > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun" || rm -f "$1.rerun.new"
+    !s[$0]++' <(printf '%s\n' "$cases") "$1.rerun" > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun"
 }
 # The run before the first review (tests() pretest) runs the card's own changed cases alone. A list kept from a landing
 # run (<worktree>.rerun, which resumeplan() copies) can name cases that failed, and the runner runs those in place of

@@ -1865,12 +1865,15 @@ The review after one or more test fix sessions in a row gets the cases that fail
 those sessions changed, and their diff. The diff shows the changes to test files first, so a weakened assertion or a
 skipped case stays in view when the diff is long. Later reviews do not get this part.
 
-When that run passed and the review lets the card land with the same change, its Test step does not run those test
-files again. It runs only the other test files of its list: those that the test map, the links and the changed-tests
-command give the change. When that run gave a test file only its changed cases, the Test step does not run those
+When the card's staged change stays the same, the Test step keeps each whole file that passed before review.
+Its test line shows which run passed the file. If those passes cover the list, the step needs no test slot.
+Other files on the list still run, including files from the Card Spine.
+When that run gave a test file only its changed cases, the Test step does not run those
 cases again, but it runs the other cases that its list gives that file, such as a case that a link names.
-When a fix after a `NO-GO` changed the card's files, or a merge onto main put the pass in doubt, the Test step runs
-the tests again.
+If a fix or a merge changes the card's patch, the tests run again. If only main moves, the step runs a file
+again when main changed the file, an input it reported or a path that the test map or a link gives it.
+A change to a shared helper or a path in the pack's `test.triggers` makes all those files run again.
+List these paths from the repository root in `.conveyor/project.json`.
 
 An issue can have hidden test files: test files that you store with `conveyor.sh hidden put`
 ([Commands](commands.md)), apart from the card's builder. When the card's own tests pass and its issue has such files,

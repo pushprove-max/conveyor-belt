@@ -52,6 +52,63 @@ t_checkretrytree() {
     fail "the new tree lost the session check's retry: $(tail -1 "$ST/cards.jsonl"; tail "$T/$CASE/run.out")"
 }
 
+# Run both selections. A list alone cannot show that the runner skipped a file or asked for a slot.
+prepassfx() { # <change> <between runs> <expected second starts> [pack edit]
+  setup '[]'
+  tune "${4:-.}"
+  fx_wt "$1" s.test.sh spine input one p.test.sh $'t_one() {\n  echo one\n}\nt_two() {\n  echo two\n}'
+  printf '%s\n' 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/starts"' \
+    'if [ "$CONVEYOR_TEST_FILE" = o.test.sh ]; then printf "TESTRUN inputs\to.test.sh\tinput\n" >> "$CONVEYOR_TEST_LOG/inputs"; fi' \
+    'if [ "$CONVEYOR_TEST_FILE" = r.test.sh ]; then printf "TESTRUN case\tr.test.sh\tone\n" >> "$CONVEYOR_TEST_LOG/cases-run"; fi' \
+    'printf "%s" "$CONVEYOR_TEST_CASES" >> "$STUB/filters"' > "$STUB/test-cmd"
+  # shellcheck disable=SC2016 # evaluated by fx_in
+  fx_in 'real=$(declare -f tests owntests locked); '"$PRETEST"'eval "$real"
+    pretest && [ -z "$go" ] && grep -qxF o.test.sh "$STUB/starts" || exit 1
+    : > "$STUB/starts"
+    slot_ask() { touch "$STUB/asked"; }
+    '"$2"' || exit 1
+    tests "$wt" && testrec "$wt" 0 0 > "$STUB/record"'
+  allset
+  [ "$RC" = 0 ] && [ "$(sort "$STUB/starts" | paste -sd,)" = "$3" ] ||
+    fail "expected $3 after review: $(cat "$T/$CASE/run.out" "$STUB/starts" "$FXWT.test" "$FXWT.rerun" 2>&1)"
+}
+
+# An unchanged pass used to wait for a slot even with no file left to start.
+t_prepassslot() {
+  prepassfx 'echo own > o.test.sh' : ''
+  [ ! -e "$STUB/asked" ] && jq -e --arg sha "$(git -C "$FXWT" rev-parse HEAD)" \
+    '.why["o.test.sh"] == ["kept from the run at \($sha)"]' "$STUB/record" >/dev/null &&
+    jq -e '.units == ["o.test.sh"]' "$FXWT.passed" >/dev/null || fail "slot requested or pass lost: $(cat "$STUB/record" "$FXWT.passed")"
+}
+
+# Neither a changed-case filter nor a runner's own filter proves a whole file passed.
+t_prepassspine() {
+  prepassfx 'echo own > o.test.sh; sed "s/echo one/echo changed/" p.test.sh > r.test.sh && cat r.test.sh > p.test.sh' : \
+    p.test.sh,r.test.sh,s.test.sh '.test.cardSpine = ["s.test.sh"]'
+  grep -qxF $'p.test.sh\tone' "$STUB/filters" || fail "pretest did not filter p.test.sh"
+}
+
+# A fix outside the recorded inputs must still invalidate a whole pretest pass.
+t_prepassfix() {
+  prepassfx 'echo own > o.test.sh' 'echo fix >> "$wt/a.txt" && git -C "$wt" add a.txt' a.test.sh,o.test.sh
+}
+
+# Fitting onto main must rerun the linked file and reader without losing the unrelated pass.
+t_prepassmain() {
+  prepassfx 'echo own > o.test.sh; echo other > other.test.sh; echo linked >> a.test.sh' \
+    'echo two >> "$R/input" && echo two >> "$R/a.txt" && git -C "$R" commit -qm changed -- input a.txt &&
+      settle "$c" "$n" "$wt" "$sprompt" land "$issue" &&
+      [ "$(git -C "$wt" rev-parse HEAD)" = "$(git -C "$R" rev-parse HEAD)" ]' a.test.sh,o.test.sh
+  jq -e '.why["other.test.sh"] | any(startswith("kept from the run at "))' "$STUB/record" >/dev/null ||
+    fail "lost the unaffected pass on moved main: $(cat "$STUB/record")"
+}
+
+# A pack trigger invalidates the pass even when the runner named no such input.
+t_prepasstrigger() {
+  prepassfx 'echo own > o.test.sh' 'echo two >> "$R/a.txt" && git -C "$R" commit -qm changed -- a.txt' \
+    o.test.sh '.test.triggers = ["a.txt"]'
+}
+
 # A failure shared with main used to mark the passing file's times as recorded without saving them.
 t_pretestmaintimes() {
   ckpt after_build
