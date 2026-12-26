@@ -306,12 +306,10 @@ def history(f, r, err, version=None):
             data = enc(rest)
             version = hashlib.sha256(data.encode()).hexdigest()
         path = p + ".declined-" + version
-        text = '{"day":' + enc(r.get("day")) + ',' + start + live + ',"origins":' + enc(origins) + middle + enc(version) + end
+        suffix = middle + enc(version) + end
+        text = '{"day":' + enc(r.get("day")) + ',' + start + live + ',"origins":' + enc(origins) + suffix
         with locks.held(p + ".lock"):
-            if os.path.exists(path):
-                with open(path, encoding="utf-8") as src:
-                    data = src.read()
-            else:
+            if not os.path.exists(path):
                 if data is None:
                     data = enc(rest)
                 if not writeatomic(path, data, mode=0o600):
@@ -321,7 +319,7 @@ def history(f, r, err, version=None):
             for old in glob.glob(glob.escape(p) + ".declined-" + "[0-9a-f]" * 64):
                 if old != path:
                     os.unlink(old)
-        return cksum(("{" + start + fixed + middle + data + end).encode()).replace(" ", "-")
+        return cksum(("{" + start + fixed + suffix).encode()).replace(" ", "-")
     except (OSError, JqError) as exc:
         print(f"conveyor: cannot write {p}: {exc}", file=err)
         return None
