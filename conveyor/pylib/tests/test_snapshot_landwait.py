@@ -63,6 +63,26 @@ class LandWait(unittest.TestCase):
         got = {c["card"]: (c["step"], (c["waitsOn"] or {}).get("card")) for c in json.loads(out)["belt"] if c["card"] in live}
         self.assertEqual(got, {LANDS: ("landing", None), SEAT: ("waiting", LANDS)}, out[:800])
 
+    def test_lint_start_without_live_output_is_not_build_and_landing_lint_shows_its_wait(self):
+        lines = [line(LANDS, 11, "picked", "03:00:00", title="eleven"),
+                 line(LANDS, 11, "start", "03:30:00", of="lint", before="review"),
+                 line(SEAT, 12, "picked", "03:10:00", title="twelve"),
+                 line(SEAT, 12, "start", "03:40:00", of="lint")]
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in asm.CARDS + lines))
+        action = "waiting for a test slot (1 of 1 in use)"
+        asm.write(os.path.join(self.cards, SEAT + ".live"), json.dumps({
+            "step": "lint", "last": "2026-11-10T03:44:00Z",
+            "turns": 0, "waitFor": "slot", "action": action}) + "\n")
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        rows = {c["card"]: c for c in json.loads(out)["belt"]}
+        row = rows[SEAT]
+        self.assertIsNone((rows[LANDS]["live"] or {}).get("action"))
+        self.assertEqual(rows[LANDS]["stepAt"], "2026-11-10T03:30:00Z")
+        self.assertEqual((rows[LANDS]["step"], row["step"], row["live"]["action"]), ("lint", "lint", action))
+        # A later command's wait must not restart either clock.
+        self.assertEqual((row["stepAt"], row["track"]["since"]), ("2026-11-10T03:40:00Z",) * 2)
+
     def test_lint_findings_do_not_jump_to_land_before_the_fix(self):
         lines = [line(SEAT, 12, "picked", "03:10:00", title="twelve"), line(SEAT, 12, "review", "03:30:00", result="GO"),
                  line(SEAT, 12, "start", "03:40:00", of="lint"),

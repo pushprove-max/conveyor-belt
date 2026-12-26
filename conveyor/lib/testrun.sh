@@ -512,8 +512,7 @@ testslot() { # <worktree>
     at=$(date -u +%FT%TZ)
     slot_claim 2>> "$1.test" || return 1
     until slot_try || slot_wait; do
-      jq -cn --arg at "$at" --arg a "$(slot_waiting)" '{step: "test", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null,
-        action: $a, waitFor: "slot"}' > "$1.live.tmp" 2>/dev/null && mv -f "$1.live.tmp" "$1.live"
+      slot_live "$1" test "$at"
     done
     slot_unclaim
 }

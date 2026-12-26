@@ -179,6 +179,21 @@ test('Card Inspector keeps other project seats visible across scoped Board updat
 
 // Bug it catches (h8a0e1f818b76, hf8aea850d074): a new dollar total changed the 'cost' key of pieces() (panels/belt.js),
 // so pieces() replaced the whole .live-cost span, including the unchanged token tile.
+test('On the belt: lint keeps its step while waiting for a slot and drops the wait on refresh', () => {
+  const w = v2({ query: '?tab=overview', open: ['belt'] }), d = full(), c = d.panels.belt.data.cards[0];
+  const action = 'waiting for a test slot (2 of 2 in use)';
+  Object.assign(c, { step: 'lint', track: null, model: null, live: { turns: 0, action } });
+  deliver(w, d);
+  const row = () => shown(w, 'belt').querySelector(`li[data-key*="${c.card}"]`);
+  assert.match(row().textContent, /lint/i);
+  assert.ok(row().textContent.includes(action));
+  const running = full();
+  Object.assign(running.panels.belt.data.cards[0], { step: 'lint', track: null, model: null, live: null });
+  next(w, running);
+  assert.match(row().textContent, /lint/i);
+  assert.ok(!row().textContent.includes(action));
+});
+
 test('On the belt: a cost refresh updates dollars in place and keeps .live-cost and its token tile', () => {
   const w = v2({ query: '?tab=overview', open: ['belt'] }), d = full(), c = d.panels.belt.data.cards[0];
   Object.assign(c, { reading: true, usd: 1.25, tokens: { claude: 1000, codex: 500 } });

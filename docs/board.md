@@ -3845,6 +3845,12 @@ issue number, as a link, and the issue title.
 - A bug card shows "Proof run" on the Build step while its new tests run on main without its fix, with its test files
   run, "297 of 1161 test files". While all the test slots are in use, it shows "waiting for a test slot". No review
   runs then.
+- The card shows `lint` while lint runs, including at landing. It says "waiting for a test slot (n of N in use)"
+  until the command starts. The time in lint includes all its commands and their waits. On the Rules tab, an
+  issue that waits on this card shows its step, for example "waits on #20 (lint)".
+  Performance counts the lint record's `slotWait` with test waits. It gives the total
+  seconds the lint commands waited, zero if a slot was free each time. The slot order, commands and time limits
+  stay the same. The wait does not count against a command's time limit.
 
 ## Tests page
 

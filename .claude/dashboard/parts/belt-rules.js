@@ -178,13 +178,16 @@
     const t = c && typeof c === 'object' && c.track && typeof c.track === 'object' ? c.track : null;
     return !!c && c.testSkipped === true && !(t && list(t.steps)[3] && t.steps[3].state === 'now');
   }
-  // What a belt row of card c says in place of a model, when its step runs none: a proof run that waits for a test slot
+  // What a belt row of card c says in place of a model, when its step runs none: lint or a proof run waiting for a slot
   // (its live action, testrun.sh), a card whose test was skipped, a step that runs tests, else no model. A card that
   // gets ready after a review (its Test or Land step running with ready, track.jq ready: the fit check, the lint, a
   // wait) runs no test, though its step can still read tests (rowsview.py x.at).
   function idleWords(c) {
     const o = c && typeof c === 'object' ? c : {};
-    if (o.step === 'proof' && o.live && typeof o.live.action === 'string' && o.live.action.startsWith('waiting for a test slot')) return 'waiting for a test slot';
+    if (typeof o.live?.action === 'string' && o.live.action.startsWith('waiting for a test slot')) {
+      if (o.step === 'lint') return o.live.action;
+      if (o.step === 'proof') return 'waiting for a test slot';
+    }
     if (testSkippedNow(o) && (o.step === 'tests' || o.step === 'landing')) return 'waiting to land';
     const ready = o.track && typeof o.track === 'object' && list(o.track.steps).some((s) => s && s.state === 'now' && s.ready === true);
     return (o.step === 'tests' && !ready) || o.step === 'proof' ? 'running tests' : 'no AI model in this step';

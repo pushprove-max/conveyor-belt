@@ -299,7 +299,8 @@ PERF_DEFS+=$'\n''def perfcli: if (.usage | type) != "object" or (.tokens | type)
   else [(.tokens.claude | numbers) // 0, (.tokens.codex | numbers) // 0] as [$a, $o]
     | if $a == 0 and $o == 0 then null elif $o > $a then "codex" else "claude" end end;
   def r1: . * 10 | round / 10;
-  def slotwait: (.slotWait | numbers) // (.wait | numbers);'
+  def slotwait: if .step == "test" then (.slotWait | numbers) // (.wait | numbers)
+    elif .step == "lint" then .slotWait | numbers else empty end;'
 
 # The AI CLIs' readings, of the card records on stdin from <since> (a UTC time, as the records write it) on and of the
 # session readings in the file <streams> (perf_streams' lines), as one JSON object {claude, codex}, each {sessions (the
@@ -371,7 +372,7 @@ perf_hookms() { # <since> <now>
 # The pipeline's readings, as one JSON object: of the card records on stdin from <since> (as perf_ai's) on, of <sample>
 # (the loop's newest sample, sample() in lib/records.sh, or null), <slots> ({active, max}: the test-slot pool now, or
 # null) and <hook ms> (perf_hookms'). activeCards and cardCap: the sample's slots and cap. testSlots: <slots>.
-# slotWaitSec: the median of the test lines' wait for a slot (slotWait, the step's over all its runs, else wait, as
+# slotWaitSec: the median of the test and lint lines' wait for a slot (slotWait, else a test line's wait, as
 # jq/rows.jq reads it). testFileSec: the mean of the clock seconds of each test file that the test lines timed (their
 # clocks) in a run of the range: a file a line carried from a run before the range is left out (startlines, HISTFROM
 # of lib/testfiles.sh). hookMs: <hook ms>. wallSec, the seconds that went to:
@@ -381,7 +382,7 @@ perf_hookms() { # <since> <now>
 # test lines' seconds less their wait for a slot and their records-lock wait before a mutation check, which is in their
 # seconds: their waits named records, mutstep() in lib/mutate.sh), gitWorktree (the worktree and deps lines, each from the card's line
 # before it, and the pushes' seconds: a push that carried several cards wrote the same head on each one's pushed line,
-# and counts once, as jq/metrics.jq counts it) and slotLockWait (the test lines' wait for a slot and the waits of the
+# and counts once, as jq/metrics.jq counts it) and slotLockWait (test and lint waits for a slot and the waits of the
 # step lines, less the judge's, which is a session, and the slot's, which line() of lib/records.sh writes from a test
 # line's own wait, counted already). A reading with nothing to read from is left out.
 perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
@@ -393,7 +394,7 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
     | [$all[] | select(.time >= $since)] as $in
     | ($in | map({key: .card, value: true}) | from_entries) as $cs
     | [$in[] | select(.step == "test")] as $tests
-    | ([$tests[] | slotwait] | sort) as $waits
+    | ([$in[] | slotwait] | sort) as $waits
     | ([$all[] | select($cs[.card])] | group_by(.card)
       | [.[] | . as $g | range(1; length) as $i | $g[$i] as $c | select(($c.step | IN("worktree", "deps")) and $c.time >= $since)
          | [($c.time | ep), ($g[$i - 1].time | ep)] | select(all(type == "number")) | .[0] - .[1] | select(. >= 0)]) as $gaps
@@ -408,7 +409,7 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
          hooksTools: ([$ss[] | select(.c == "claude" and .api != null) | [.sec - .api - .less, 0] | max] | sum),
          tests: ([$tests[] | [(.sec | n) - (slotwait // 0) - ([.waits | arrays | .[] | objects | select(.name == "records") | .sec | n] | add // 0), 0] | max] | sum),
          gitWorktree: ($gaps + ([$in[] | select(.step == "pushed")] | group_by(.head // .time) | map(.[0].sec | n)) | sum),
-         slotLockWait: ([($in[] | .waits | arrays | .[] | objects | select(.name | IN("judge", "slot") | not) | .sec | n), ($tests[] | slotwait)] | sum)}}
+         slotLockWait: ([($in[] | .waits | arrays | .[] | objects | select(.name | IN("judge", "slot") | not) | .sec | n), $waits[]] | sum)}}
     + ($waits | if length == 0 then {} else
         {slotWaitCount: length, slotWaitPosCount: (map(select(. > 0)) | length),
          slotWaitP95Sec: (.[(length * 95 / 100 | ceil) - 1] | r1),
@@ -422,7 +423,7 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
 # 1970) that has a reading, oldest first, {t (the start of the step, as perf_trend's points), ai (perfai of the card
 # records on stdin whose time is in the step and of the session readings of the file <streams>, perf_streams' lines,
 # whose at is in it, each refused one that a try in any later step follows with its retry), pipeline {hookMs (the median ms_body of the hooks' rows of the step, perf_hookrows, to one decimal
-# place), slotWaitSec (the median wait for a slot of the step's test lines, as perf_pipe's)}}. A line with no time in
+# place), slotWaitSec (the median wait for a slot of the step's test and lint lines, as perf_pipe's)}}. A line with no time in
 # the range is left out, and so is a reading with nothing to read from, and a step left with none.
 perf_series() { # <since> <now> <step> <streams> < card records
   jq -cRn --argjson s "$1" --argjson e "$2" --argjson k "$3" --slurpfile st "$4" --rawfile h <(perf_hookrows "$1" "$2") "$PERF_DEFS"'
@@ -435,7 +436,7 @@ perf_series() { # <since> <now> <step> <streams> < card records
     | ([$h | split("\n")[] | fromjson? | objects | {t: (.timestamp | strings | fromdate?), ms: (.ms_body | numbers)} | select(.t | inrange)] | by(.t)) as $hk
     | {stepSec: $k, points: [[$rec, $ses, $hk | keys[] | tonumber] | unique[] as $t | ($t | tostring) as $i
       | {t: $t, ai: (($rec[$i] // []) | perfai($ses[$i] // [])),
-         pipeline: ({hookMs: ([($hk[$i] // [])[].ms] | m1), slotWaitSec: ([($rec[$i] // [])[] | select(.step == "test") | slotwait] | m1)} | kept // {})}
+         pipeline: ({hookMs: ([($hk[$i] // [])[].ms] | m1), slotWaitSec: ([($rec[$i] // [])[] | slotwait] | m1)} | kept // {})}
       | select(.ai != {} or .pipeline != {})]}'
 }
 

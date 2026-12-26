@@ -1057,7 +1057,7 @@ export const stoppedOf = (t: Track | null): string => {
 const DOING = ['building', 'reviewing', 'fixing', 'testing', 'landing', 'pushing']
 const doingText = (t: Track | null, since: number | null, now: number): string => {
   const at = t && t.at !== null ? t.at : null
-  if (at === 3 && t?.steps[at]?.ready) return t.label
+  if (t?.label === 'lint' || (at === 3 && t?.steps[at]?.ready)) return t.label
   const s = since === null ? null : fmtStep(Math.max(0, Math.round((now - since) / 1000)))
   if (at === 5 && t!.steps[5].state === 'failed') return `push failed${s ? ` ${s}` : ''}`
   // The follow-ups are filed before the landing, as part of Land, so the track never steps back.
@@ -1451,7 +1451,7 @@ const stepBars = (b: Belt, snap: Snap, now: number, w: number): Line[] => {
   const valueText = `step ${Math.min(done + 1, max)} of ${max}${b.review ? ` · round ${b.review}` : ''}`
   const c = b.stepAt !== null && now - b.stepAt >= SLOW_STEP_MS ? C.you : undefined
   const step = b.track?.steps[at]
-  const label = STEP_NAMES[at] + (step?.ready && b.track ? stepNote(step, b.track) : '')
+  const label = b.step === 'lint' ? 'Lint' : STEP_NAMES[at] + (step?.ready && b.track ? stepNote(step, b.track) : '')
   const runs = states[at] === 'now' && !(at === 3 && step?.ready) && !b.waitsOn
   const text = ` ${label} · ${valueText}`, room = w - (runs ? SPIN_COLS : 0)
   const bar: Seg[] = [{ t: '  ' }, ...gauge(max ? (100 * done) / max : 0)].map(x => ({ ...x, ...(c ? { c } : {}), desk: null }))

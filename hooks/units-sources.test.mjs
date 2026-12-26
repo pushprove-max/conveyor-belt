@@ -25,6 +25,17 @@ test('the belt must not say testing while Test is getting ready', () => {
   assert.match(out, /Test: getting ready/)
   assert.doesNotMatch(out, /\btesting\b/i)
 })
+test('landing lint shows its wait without saying the card is landing', () => {
+  const steps = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) =>
+    ({ name, state: i < 4 ? 'done' : i === 4 ? 'now' : 'todo', ready: i === 4 }))
+  const track = { steps, at: 4, label: 'lint', since: ago(2) }
+  const live = { action: 'waiting for a test slot (1 of 1 in use)' }
+  const s = state({ belt: [{ card: 'c1', issue: 9, title: 'Change', step: 'lint', track, live }] })
+  const out = tableText(s, 160)
+  assert.match(out, /Lint · step/)
+  assert.match(out, /waiting for a test slot/)
+  assert.doesNotMatch(out, /landing 2m/)
+})
 test('the command, pane and narrow file hint never send readers to the removed /units command', () => {
   const s = { ...state({}), pluginBugs: { n: 1, path: '/r/bookstore/plugin-problems.md' } }
   const command = tableText(s, 40)

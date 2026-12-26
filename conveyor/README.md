@@ -1399,6 +1399,11 @@ run's line in `fulltest.jsonl` has the sum as `yieldSec`, and the Tests page sho
 A card with no slot waits before its tests start, and the Board says "waiting for a test slot (n of N in use)". The
 wait does not count against its test timeout. Builds and reviews take no slot.
 
+The card shows `lint` during lint, including at landing. While a command waits, the card says "waiting for a test
+slot (n of N in use)". The message clears when the command starts. The lint record's `slotWait` counts the seconds
+all its commands waited, zero if none waited. Lint uses the same slot order as tests. The wait does not change
+which commands run or count against their time limits.
+
 When all test slots are in use, no running test stops. The next free slot goes to the first group that has work
 waiting, in this order.
 
@@ -1485,7 +1490,7 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   `codex.firstCachedPct` is the median of `cached` as a percent of `input` of the `cacheFirst` of the Codex lines.
   A line written before these fields has none of them, and these readings leave it out.
 - `pipeline`: `activeCards` and `cardCap` come from the loop's newest sample in the range. `testSlots` is
-  `{active, max}` of the test-slot pool now. `slotWaitSec` is the median wait of the test runs for a test slot.
+  `{active, max}` of the test-slot pool now. `slotWaitSec` is the median wait of test and lint steps for a test slot.
   `slotWaitCount` counts all recorded waits, including zero. `slotWaitPosCount` counts waits above zero.
   `slotWaitP95Sec` and `slotWaitP99Sec` give the 95th and 99th percentiles by nearest rank. `slotWaitMaxSec` gives
   the longest wait. These times are in seconds to one decimal place. A range with no waits has none of these fields.
@@ -1496,8 +1501,8 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   rest of a Claude session: its tools and hooks. When one try of a step gave API time and another try gave none, such
   as a session that stalled before a retry, the time of the try with none is in neither of the two. A Claude step with
   no API time from any try is all `aiWait`), `tests` (test runs, less their wait for a slot), `gitWorktree` (the
-  worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the test runs' wait
-  for a slot, and the other waits that a step line names, less the judge's).
+  worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the time test and
+  lint steps waited for a slot, and the other waits that a step line names, less the judge's).
 - `pressure.memory` appears when the host has used at least 90% of RAM and at least 0.25 GB of swap
   for 10 minutes (`level` is `warning`) or an hour (`critical`). Conveyor checks the raw samples even before
   the range starts. A gap over 180 seconds breaks the run. The latest sample must be at most 5 minutes old.

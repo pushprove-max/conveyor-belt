@@ -174,6 +174,13 @@ slot_waiting() {
   echo "waiting for a test slot ($(slot_used) of $SLOT_N in use)"
 }
 
+# A lint command can wait midway through the step. Leave its clock on the start record.
+slot_live() { # <worktree> <step> [test start]
+  jq -cn --arg step "$2" --arg at "${3:-}" --arg a "$(slot_waiting)" '{step: $step, last: (now | todate), turns: 0,
+    action: $a, waitFor: "slot"} + (if $step == "test" then {at: $at, files: {run: 0, of: null}, tests: null} else {} end)' > "$1.live.tmp" &&
+    mv -f "$1.live.tmp" "$1.live"
+}
+
 # Takes a slot of the pool that is free now: SLOT_FD is the descriptor that holds it, SLOT_K its number. 1 when none is
 # free, or when a higher rank waits for one (slot_yield).
 slot_try() {
