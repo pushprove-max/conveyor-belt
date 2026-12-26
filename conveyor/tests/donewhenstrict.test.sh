@@ -396,6 +396,7 @@ t_dwreviewholds() {
 
   # A decline or a sweep of findings outside the diff could turn a lone blocker into GO.
   loop control judge on || fail "enable judge"
+  loop control judge skip-p01 off || fail "enable judging P0/P1"
   loop control judge rare P0 P1 P2 || fail "set rare levels"
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in 'wt=$FXWT

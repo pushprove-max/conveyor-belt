@@ -1142,7 +1142,8 @@ The rule `reviewsmax` sets that most, and the rules `reviewsmin` and `minorstop`
   parser, formatter or fact in place of using it.
 - P2: a real defect with a limited effect.
 - P3: a real but minor defect with no wrong result that users or the next card meet. By default the card lists
-  an accepted P3 as `MINOR:`. With `p3fix` on, Conveyor handles it as a P2.
+  an accepted P3 as `MINOR:`. With `p3fix` on or when the review skips the judge for P0 or P1, Conveyor
+  handles it as a P2.
 
 The `review.proof` of the pack (the project's settings, `.conveyor/project.json`) sets the proof that a finding
 needs. `any`, the default, takes any proof that can be reproduced. `real` asks for a proof with what the project really
@@ -1358,8 +1359,11 @@ it is not in the comment. The
 comment ends with **Next:**, what `conveyor.sh retry <issue>` does for this card, and a small line with the card ID
 and, when the work is kept, the path of the kept patch and the commit it was built on.
 
-The judge, when it is on (`conveyor.sh control judge on`), reads each review and declines a finding that does not earn
-its place. A declined finding causes no fix and no follow-up (`conveyor/README.md`, The judge). After a fix round,
+By default, if a review has a P0 or P1 finding, Conveyor skips the judge and keeps all findings for the fix or,
+after the last review, for follow-ups. Run `conveyor.sh control judge skip-p01 off` to include these reviews.
+
+When the judge is on (`conveyor.sh control judge on`), it can decline a finding that does not earn its place.
+A declined finding causes no fix and no follow-up (`conveyor/README.md`, The judge). After a fix round,
 the judge also gets the findings that the round was told to fix. Each one comes with the reason that the judge gave
 when it accepted it, when the judge gave a reason that can be read for that finding; else it comes with no reason.
 
@@ -1380,7 +1384,8 @@ next card from it. `conveyor.sh retry <issue> --fresh` takes the blocked card.
 
 The judge's cost is a step of its own. Each review that the judge reads leaves a `judge` step in the card's steps, right
 before the review, with the judge's model, effort, seconds and usage. A judge that fails leaves it with the result
-`failed` and the reason. A review with no finding, and a review that reuses the last one, leave none.
+`failed` and the reason. A review leaves no `judge` step if it has no findings, reuses the last review or
+skips the judge because of a P0 or P1 finding.
 
 A fix session gets each finding with its `E<n>` ID. When the review finds a finding again after a fix round for it, its
 earlier fix did not hold. The session is then told one more rule: do not make the same guess narrower. It must record the fact where it is

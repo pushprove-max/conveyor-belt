@@ -10,7 +10,8 @@
 # sessions: testaction(), lib/testaction.sh) is null or {cli, model, effort}, always with its CLI; cards holds the
 # per-card seats by issue number ({"<issue>": {builder, reviewer, judge}}, each left out or {model, effort (null: the
 # project's)}, `control card`), which that issue's card runs on in place of the project's (seat(), SEATCARD);
-# judgeOn is whether the judge reads the reviews (judged()), judgeAlways the finding kinds it always accepts and judgeRare
+# judgeSkipP01 skips reviews with a P0 or P1 finding. judgeOn enables the judge (judged()),
+# judgeAlways names the finding kinds it always accepts and judgeRare
 # the levels (P2 or P3, none by default) at which it may decline a finding as a rare case (judgerare()); judgeLight
 # is null (the default: off) or the light judge {cli, model, effort (none: medium; agy's default for an Antigravity
 # model)}, `control judge light`, which judges a
@@ -176,7 +177,8 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
         and ((has("check") | not) or (.check | type == "object" and (keys - ["first", "second"]) == []))
         and ((has("fix") | not) or (.fix | type == "object" and (keys - ["fixer", "judge", "second"]) == []))
         and ([(.check // {}, .fix // {}) | .[]] | all(type == "object" and (keys - ["effort", "cli"]) == ["model"] and (.model | type == "string") and (.effort == null or (.effort | type == "string")) and (.cli == null or (.cli | IN("claude", "codex", "opencode", "antigravity")))))))
-      and (.judgeOn | type == "boolean") and (.judgeAlways | type == "array" and all(type == "string"))
+      and (.judgeOn | type == "boolean") and (.judgeSkipP01 | type == "boolean")
+      and (.judgeAlways | type == "array" and all(type == "string"))
       and (.judgeRare | type == "array" and all(IN("P0", "P1", "P2", "P3")))
       and (.depGuard | type == "boolean") and (.forced | type == "array" and all(type == "number"))
       and (.released | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "string" or (type == "object"
@@ -475,8 +477,15 @@ judgelightfor() { # <worktree>
   return 0
 }
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
-# Nothing, and a failure, when it is off or the record does not read.
-judgeon() { local c; c=$(ctl 2>/dev/null) && jq -ce 'select(.judgeOn) | .judgeAlways' <<<"$c"; }
+# Failure with false for a skipped review, with no output when off or the record does not read.
+judgeon() { # [review file: skip only explicit P0/P1 marks, not the P1 default for untagged findings]
+  local c
+  c=$(ctl 2>/dev/null) && jq -ce --rawfile review "${1:-/dev/null}" --arg nf "${NOTFINDING:-}" '
+    select(.judgeOn)
+    | if .judgeSkipP01 and any($review | split("\n")[] | select(test($nf) | not);
+        capture("\\[(?<p>P[0-3])\\]").p | IN("P0","P1"))
+      then false else .judgeAlways end' <<<"$c"
+}
 # The per-CLI model catalogue in force, in the variable named, from the host report for all logins.
 # Worked out in one pylib.control call (catalog() of pylib/control/seats.py: catalogpy()) and kept, keyed on the
 # report's text (MODELS_K).
@@ -1994,7 +2003,7 @@ control() { # [action [arguments]]
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")
-  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|p3fix|followups|push|visible|lint|willcheck|docsfix|bugproof|failfast|teststeponly|testskip|pushbatch|flakyheld|overlap|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|<areaPrefix><name>>=<on|off>... | rules split=<off|shadow|on> | rules grown=<off|shadow|on> | rules pick=off | rules pick=on | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | relnotes <cli> <model> [effort] | relnotes default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|p3fix|followups|push|visible|lint|willcheck|docsfix|bugproof|failfast|teststeponly|testskip|pushbatch|flakyheld|overlap|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|<areaPrefix><name>>=<on|off>... | rules split=<off|shadow|on> | rules grown=<off|shadow|on> | rules pick=off | rules pick=on | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | relnotes <cli> <model> [effort] | relnotes default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge skip-p01 <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -2308,6 +2317,9 @@ control() { # [action [arguments]]
     # testFix seats (default: the card's builder) as model sets the builder's.
     model | reviewer | judge | tests | relnotes | fix | test-fix)
       if [ "$a" = judge ] && [[ ${1:-} =~ ^(on|off)$ ]]; then [ $# = 1 ] || { bad; return; }; f='.judgeOn = ($v[0] == "on")'
+      elif [ "$a" = judge ] && [ "${1:-}" = skip-p01 ]; then
+        [[ $# = 2 && $2 =~ ^(on|off)$ ]] || { bad; return; }
+        f='.judgeSkipP01 = ($v[1] == "on")'
       elif [ "$a" = judge ] && [ "${1:-}" = always ]; then
         for x in "${@:2}"; do [[ $x =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$ ]] || { bad; return; }; done
         f='.judgeAlways = reduce $v[1:][] as $k ([]; if index($k) then . else . + [$k] end)'

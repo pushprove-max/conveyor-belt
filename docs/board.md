@@ -2526,7 +2526,10 @@ for the capability comparison table.
      match. Click × to clear the filter and browse the list without changing the saved model. Click a model, or press Enter for the first one, to pick it. To set a model that the list does not have,
      type its full name and press **Save**: the field then shows "(not listed)" under it. A Fix seat and a Test fix
      seat of a preset work the same way. On a phone, the field and its list take the full width of the row. The
-     Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn P2 or P3 on
+     Judge is also On or Off. With **Skip P0/P1** (the default), one P0 or P1 finding skips the Judge for the whole
+     review. Conveyor keeps all findings for the fix or for follow-ups after the last review. Select **Judge P0/P1**
+     to have the Judge check these reviews too.
+     **May decline as a rare case** has one switch for each level, P0 to P3. Turn P2 or P3 on
      to let the Judge decline a finding at that level as a rare case. P0 and P1 have no effect. **Findings the Judge always accepts** lists the
      finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
      change that is not saved, the row shows the model in force: the label **In force**, then the measures **CLI**,

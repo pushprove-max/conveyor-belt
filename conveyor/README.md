@@ -66,7 +66,7 @@ session file, and nor does a Codex run that fails before it starts a session, su
 `<card>.review-2.events` and so on. The reason on the card's line ends with the name of the events file: "its events
 are kept in <name>". A review stopped before it wrote any events or errors keeps nothing, and its reason names no file.
 
-`conveyor.sh control judge on|off`, `conveyor.sh control judge always [<kind>...]`,
+`conveyor.sh control judge on|off`, `conveyor.sh control judge skip-p01 on|off`, `conveyor.sh control judge always [<kind>...]`,
 `conveyor.sh control judge rare <level>...|none`,
 `conveyor.sh control judge light <model> [effort]|default` and
 `conveyor.sh control judge <cli> <model> [effort]` set the review's judge (below, The judge): each project's record holds
@@ -89,7 +89,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
 
 - `P0`, `P1`, `P2`, `P3`: issues of that priority. An issue with no priority counts as P3.
 - `p3fix`: when on, Conveyor handles accepted P3 review findings like P2 findings. When off, it lists them
-  as `MINOR:` (below, The judge).
+  as `MINOR:` unless the review skips the judge for P0 or P1 (below, The judge).
 - `followups`: follow-up issues.
 - `<areaPrefix><name>`: an area label; off means issues with that label are never built.
 - `push`: whether a card that lands is pushed (Push on landing). On, the loop pushes each landing.
@@ -610,8 +610,14 @@ them while the staged change, the base and the tree before the fix stay the same
 The judge is set in each project's control record, by `conveyor.sh control judge ...` or in the Judge row of the
 Board's Rules tab, never in the pack: a pack (`.conveyor/project.json`) that still holds a `judge` object fails its
 check, with a line naming these commands. `conveyor.sh control judge on` switches it on and
-`conveyor.sh control judge off` off, from the next review; it is on in a new project (docs/configuration.md, The control record). On, a judge reads each review
-that holds findings before the card acts on it, and marks each finding accepted, declined or outside with a one-line
+`conveyor.sh control judge off` off, from the next review. It is on in a new project (docs/configuration.md, The control record).
+By default, a single P0 or P1 finding skips the judge for the whole review. Conveyor keeps all findings for the fix
+or, after the last review, for follow-ups. The review line has `judgeSkipped: "P0/P1"` and the card has no Judge
+step for that review. Select **Judge P0/P1** or run
+`conveyor.sh control judge skip-p01 off` to judge these reviews too. **Skip P0/P1** or
+`conveyor.sh control judge skip-p01 on` restores the default.
+
+The judge still reads reviews with only P2, P3 or untagged findings. It marks each finding accepted, declined or outside with a one-line
 reason. It declines a finding only when its proof cannot happen with what the project really
 runs, its claim is wrong, its defect is already fixed on main, or, at a level that `control judge rare` names (below), it is a rare case. A real defect in code that the card neither changed nor broke is never
 declined for that. If it proves that an active Done-when item fails, the judge accepts it and names the item.
@@ -658,7 +664,8 @@ a P2. It goes to its list when the judge gives it a kind that is not `harm` (bel
 and otherwise makes a NO-GO as a P2 does (a review whose findings are all P2 or P3 ends the loop with no fix round,
 unless the card is at the follow-up depth cap and the review is not its last, the review comes before review `reviewsmin`,
 or the rule `minorstop` is off: `new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
-an issue with none counts as P3). With `p3fix=off` (the default), it becomes a
+an issue with none counts as P3). A review that skips the judge for P0 or P1 keeps its P3 findings too.
+Otherwise, with `p3fix=off` (the default), a P3 becomes a
 `MINOR:` line of the review: listed and counted on the card's review line, with no fix round and no follow-up, and a
 review left with no other finding is a GO. This holds with the judge off too, where every finding is accepted. A
 line the reviewer itself starts with `MINOR:` is a finding. A declined finding causes no fix round and no
@@ -680,12 +687,13 @@ such a decline starts with "rare case". At each other level, "rare case" is no r
 `conveyor.sh control judge rare none` clears the levels. The default is none: the judge declines no finding as a rare
 case. A word that is not a level is refused, and the setting does not change.
 
-`conveyor.sh control judge light [<cli>] <model> [effort]` sets a light judge: a second model that judges a review in place of
-the judge (the project's judge, a picked judge or a judge set with `control card`) when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
-other review goes to the judge. Every project can use any model of any installed CLI (name its CLI if it is not in the
+`conveyor.sh control judge light [<cli>] <model> [effort]` sets a light judge. **Skip P0/P1** applies to both judges.
+For reviews that need a judge, the light judge takes the place of the main judge (the project's judge, a picked judge
+or a judge set with `control card`) if there is no P0 finding and the change touches no file of the pack's `pipelineFiles`.
+Every project can use any model of any installed CLI (name its CLI if it is not in the
 catalogue and does not start with `claude-`, `gpt-`, `opencode:` or `gemini-`), and the effort must be one that the model takes (an Antigravity model takes the efforts that `agy models` lists for it); else the
 command refuses it and the setting does not change. With no effort, it runs at
-medium (or Antigravity's own default for an Antigravity model). `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review.
+medium (or Antigravity's own default for an Antigravity model). `conveyor.sh control judge light default` takes it off. By default there is no light judge.
 
 The judge also gives each finding that it accepts or marks outside a kind, from what its failure does, never from
 how likely it is. `harm`: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail,
@@ -781,8 +789,8 @@ before this field has none. A running step's live record names it as `seatCli`. 
 card's track that ran a model its `model`, `effort`, `usd` and that `cli` (null with none on its line), the step that runs
 now its live record's. The judge line's result is `ok`, or `failed` with `reason`, the text of why. The card's track draws the
 judge's bar to end at `judgedAt`, not at the line's `time`. A sum of `usage` by step holds the judge's tokens under step `judge`, and a sum by model holds them under the judge's model.
-The review's own line keeps the `judge` field as before. A review with no finding, and a review that reuses the last one,
-leave no `judge` line.
+The review's own line keeps the `judge` field as before. A review leaves no `judge` line if it has no findings,
+reuses the last review or skips the judge because of a P0 or P1 finding.
 An issue can have its own judge, builder and reviewer (`conveyor.sh control card`: docs/configuration.md, Settings
 for one card); its card uses them in place of the project's.
 

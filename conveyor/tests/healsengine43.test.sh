@@ -119,7 +119,7 @@ t_h43lightunresolved() {
     echo "clis_err=$(grep -cF "judgeLight names sol" "$T/$CASE/clis.err" 2>/dev/null || :)"
     jq -c ".judgeOn = false" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"
     out=$(clis 2>/dev/null); echo "clis_off_rc=$?:out=[$out]"
-    jq -c ".judgeOn = true" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"
+    jq -c ".judgeOn = true | .judgeSkipP01 = false" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"
     judgecall() { printf "CALLED_MAIN:%s" "${CALLSEAT:-empty}" > "$T/$CASE/called"; return 1; }
     res=$(judged c7 7 "$w" brief "{}")
     jf=$(jq -r ".judge.failed // \"\"" <<<"$res")

@@ -242,7 +242,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
 ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line: as check.jq did for the fields it knew, and
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
-NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
+NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust", "judgeSkipped",
            "scope", "portDiff", "caseTotal", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
            "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "offService", "filing", "zeroTests", "landedDiffers", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut", "releaseNotes"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
@@ -251,7 +251,7 @@ FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens"
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
             "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "offService", "excerpt", "fitKind", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden",
-            "timedOut", "passedOn", "releaseNotes"}
+            "timedOut", "passedOn", "releaseNotes", "judgeSkipped"}
 
 
 class Folder(unittest.TestCase):

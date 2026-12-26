@@ -89,6 +89,7 @@
   "tests": null,
   "relnotes": null,
   "judgeOn": true,
+  "judgeSkipP01": true,
   "judgeAlways": [],
   "judgeRare": [],
   "account": null,

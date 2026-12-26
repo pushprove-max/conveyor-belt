@@ -78,7 +78,7 @@ t_kindsgate() {
   local f='[P1] a.txt:2 the poll waits one turn more. Proof: a.txt:2' e='[P1][E1] a.txt:2 the poll waits one turn more. Proof: a.txt:2' is
   local sec='[P1][security] a.txt:2 the token is logged. Proof: a.txt:2' new='[P1] a.txt:2 the badge shows one turn late. Proof: a.txt:2' g
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]" on security; printf '%s\n' "$is" > "$T/$CASE/issue8"; jrecord 8 round1 # reviews 1 and 2 gave the one fix round (issue 3037)
+  judgeall "[$is]" on security; printf '%s\n' "$is" > "$T/$CASE/issue8"; jrecord 8 round1 # reviews 1 and 2 gave the one fix round (issue 3037)
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 ACCEPT: self-heals: the next turn picks it up. Cost to every card: none' > "$STUB/judge.1"
   printf '%s\n' 'F1 ACCEPT: harm: the record line is lost. Cost to every card: none' > "$STUB/judge.2"
@@ -465,7 +465,7 @@ t_kindslock() {
 # runs first (the lint fix lintgate() makes before the next review).
 kgoafterfix() { # <fix> [<fix 2> [<between>]]
   local wt=$T/$CASE/cards/c0 old is review='USER-VISIBLE: no / VERDICT: GO'
-  judging '[]'
+  judgeall '[]'
   is=$(hissue 0 "a branch landing" "$(fubody "$KHARM" | sed 's/Follow-up depth: 1/Follow-up depth: 2/')")
   printf '%s\n' "$KHARM" "$KCLEAN" "$KDRIFT" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 ACCEPT: harm: the first line is lost. Cost to every card: none' 'F2 ACCEPT: cleanup: the name changes nothing the code does. Cost to every card: none' \
@@ -557,7 +557,7 @@ t_kindsgoafterlintfix() {
 # review saw, round 2 changes only b.txt, so the later entry at a.txt:2 stands and must stay after the GO.
 t_kindsgolistedlater() {
   local wt=$T/$CASE/cards/c0 old is
-  judging '[]'
+  judgeall '[]'
   is=$(hissue 0 "a branch landing" "$(fubody "$KHARM" | sed 's/Follow-up depth: 1/Follow-up depth: 2/')")
   printf '%s\n' "$KHARM" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   echo 'F1 ACCEPT: harm: the first line is lost. Cost to every card: none' > "$STUB/judge.1"

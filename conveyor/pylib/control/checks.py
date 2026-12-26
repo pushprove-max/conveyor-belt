@@ -123,7 +123,7 @@ def tests(f):
 
 # The keys ctlcheck() needs, of any value: a record that leaves one out (with defaults that do not have it) fails.
 NEEDED = ("mode", "held", "now", "order", "start", "startCollaborator", "startSeen", "startHeld", "rules", "cards", "judgeOn",
-          "judgeAlways", "judgeRare", "depGuard", "forced", "released", "suiteAtOnce", "suiteMode", "suiteMachine",
+          "judgeSkipP01", "judgeAlways", "judgeRare", "depGuard", "forced", "released", "suiteAtOnce", "suiteMode", "suiteMachine",
           "fixSession")
 # The rules ctlcheck() needs, each of its type (a field of Rules, which may leave one out).
 RULES = ("never", "P0", "P1", "P2", "P3", "p3fix", "followups", "push", "visible", "lint", "willcheck", "docsfix", "bugproof", "failfast", "teststeponly", "testskip",

@@ -147,7 +147,7 @@
     if (k === 'builder') return [role('builder'), [['model', ['default']]], at({ model: null })];
     if (k === 'reviewer') return [role('reviewer'), [['reviewer', ['default']]], at({ reviewer: null })];
     // The judge's default is on, on its default model, and always accepting no kind.
-    if (k === 'judge') return [`On, ${role('judge')}`, [['judge', ['on']], ['judge', ['default']], ['judge', ['always']]], at({ judgeOn: true, judge: null, judgeAlways: [] })];
+    if (k === 'judge') return [`On, ${role('judge')}, skip P0/P1`, [['judge', ['on']], ['judge', ['default']], ['judge', ['skip-p01', 'on']], ['judge', ['always']]], at({ judgeOn: true, judge: null, judgeSkipP01: true, judgeAlways: [] })];
     if (k === 'account') return ['the build machine\'s own login', [['account', []]], at({ account: null })];
     if (k === 'review-account') return ['the Account', [['review-account', []]], at({ reviewAccount: null })];
     if (k === 'cap') return [(S.d.control || {}).cap == null && num(S.d.cap) !== null ? String(S.d.cap) : String(CAP0), [['cap', ['off']]], at({ cap: null })];
@@ -222,7 +222,7 @@
     if (PACK_ROWS.includes(k)) return [[k, [src[ROWKEYS[k][0]] ?? 'default']]];
     if (k === 'judge') {
       if (typeof src.judgeOn !== 'boolean') return null;
-      return [['judge', [src.judgeOn ? 'on' : 'off']], seat('judge'), undoOf(src, 'judge', ['rare']), undoOf(src, 'judge', ['always'])];
+      return [['judge', [src.judgeOn ? 'on' : 'off']], seat('judge'), undoOf(src, 'judge', ['skip-p01']), undoOf(src, 'judge', ['rare']), undoOf(src, 'judge', ['always'])];
     }
     if (k === 'never') {
       const to = list(src.rules.never).filter((a) => typeof a === 'string'), now = list(c.rules && c.rules.never);

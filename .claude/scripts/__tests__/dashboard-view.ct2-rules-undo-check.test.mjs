@@ -82,6 +82,7 @@ function answering(group, d) {
   Object.defineProperty(w, 'reply', { configurable: true, get: () => {
     const b = w.posts.at(-1).body;
     if (b.action === 'judge' && b.args[0] === 'rare') rec.judgeRare = b.args[1] === 'none' ? [] : b.args.slice(1);
+    if (b.action === 'judge' && b.args[0] === 'skip-p01') rec.judgeSkipP01 = b.args[1] === 'on';
     const t = JSON.stringify(rec);
     return { ok: true, status: 200, text: () => Promise.resolve(t) };
   } });
@@ -115,6 +116,17 @@ test('Rules: the Undo of a Pick settings save goes with the change it undoes', a
   act(note(w), 'undo').click(); await settle(); await settle();
   assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.undoes]),
     [['pick-models', undefined], ['pick-models', [['pick-models', ['reviewer', 'gpt-6.1-sol']]]]]);
+});
+
+test('Rules: skip P0/P1 and Undo change the skip flag without replacing the judge model', async () => {
+  const d = full(), c = d.panels.rules.data.control;
+  c.judgeOn = true; c.judgeSkipP01 = true;
+  const w = answering('models', d);
+  act(rulesP(w), 'judge-skip-p01-off').click(); await settle(); await settle();
+  assert.equal(act(rulesP(w), 'judge-skip-p01-off').getAttribute('aria-pressed'), 'true');
+  act(note(w), 'undo').click(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.args]),
+    [['judge', ['skip-p01', 'off']], ['judge', ['skip-p01', 'on']]]);
 });
 
 // Bug it catches: undoOf read `judge rare` as the Judge's model, so the Undo of an Undo of P2 under May decline as a

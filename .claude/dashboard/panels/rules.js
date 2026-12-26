@@ -268,6 +268,7 @@
     }
     if (action === 'judge' && (a[0] === 'on' || a[0] === 'off')) return ['judge', [c.judgeOn === true ? 'on' : 'off']];
     if (action === 'judge' && a[0] === 'always') return ['judge', ['always'].concat(list(c.judgeAlways).filter((k) => typeof k === 'string'))];
+    if (action === 'judge' && a[0] === 'skip-p01') return ['judge', ['skip-p01', c.judgeSkipP01 ? 'on' : 'off']];
     if (action === 'judge' && a[0] === 'rare') return ['judge', rareArgs(rareLevels(c))];
     if (action === 'model' || action === 'reviewer' || action === 'judge' || action === 'relnotes') {
       const s = c[action] && typeof c[action] === 'object' ? c[action] : null;

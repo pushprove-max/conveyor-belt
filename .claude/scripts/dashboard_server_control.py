@@ -243,7 +243,7 @@ def _suite_ok(a, v):
 
 def _seat_ok(a, v):
     n = len(v)
-    if a == 'judge' and v in (['on'], ['off']):  # the review's judge, on or off
+    if a == 'judge' and v in (['on'], ['off'], ['skip-p01', 'on'], ['skip-p01', 'off']):
         return True
     if a == 'judge' and n and v[0] == 'always':  # the finding kinds it always accepts, whole; none clears them
         return n <= 1 + KINDS_MAX and all(KIND.fullmatch(x) for x in v[1:])

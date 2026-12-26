@@ -181,6 +181,7 @@ class ControlRecord(Shape):
     relnotes: SeatRecord | None = ABSENT
     cards: dict[str, CardSeats] = ABSENT
     judgeOn: bool = ABSENT
+    judgeSkipP01: bool = ABSENT
     judgeAlways: list[str] = ABSENT
     judgeRare: list[Literal["P0", "P1", "P2", "P3"]] = ABSENT
     account: str | None = ABSENT

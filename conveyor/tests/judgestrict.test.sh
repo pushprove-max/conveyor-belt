@@ -4,6 +4,44 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
+
+# A later high finding must bypass the model without losing the lower finding from the fix.
+t_judgeskipp01() {
+  local low='[P2] a.txt:2 late retry' high='[P1] a.txt:2 lost read'
+  judging "[$(issue 7 2026-01-01)]"
+  printf '%s\n' "$low" "$high" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
+  # Capture the fix prompt at dispatch. Running a builder would also require its sandbox.
+  jpasses 1 "session() { echo \"\$2\" > \"\$STUB/brief\"; echo '{}'; }"
+  [ ! -s "$STUB/judges" ] && [ -z "$(st 'select(.step == "judge" or (.step == "review" and .judge))')" ] \
+    && grep -qF "$low" "$STUB/brief" && grep -qF "$high" "$STUB/brief" \
+    || fail "mixed P1 review ran the judge or lost findings from the fix brief"
+
+  printf '%s\n' '[P0] a.txt:2 lost write' 'VERDICT: NO-GO' > "$STUB/review"
+  judgeone 7 "$STUB/review"
+  [ ! -s "$STUB/judges" ] && [ "$(jf 7 .verdict)" = NO-GO ] || fail "P0 review reached the judge"
+
+  # A note or an untagged finding must not suppress a judge GO.
+  printf '%s\n' 'NOTE: [P1] old' "$low" '[P3] a.txt:2 style' 'a.txt:2 missing check' 'VERDICT: NO-GO' > "$STUB/review"
+  printf 'F%s DECLINE: claim wrong: the check is present\n' 1 2 3 > "$STUB/judge.1"
+  judgeone 7 "$STUB/review"
+  [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined | length')" = 3 ] || fail "lower findings did not reach the judge: $(jr 7)"
+}
+
+# With p3fix off, a P3 must still reach the fixer when the whole review skips the judge.
+t_judgeskipminor() {
+  local wt=$T/$CASE/cards/c7
+  judging "[$(issue 7 2026-01-01)]"
+  printf '%s\n' '[P0] a.txt:1 lost write' '[P3] a.txt:2 style' 'VERDICT: NO-GO' > "$STUB/review"
+  judgeone 7 "$STUB/review" fix
+  [ "$(jf 7 .judgeSkipped)" = P0/P1 ] && [ ! -s "$STUB/judges" ] && grep -qF '[P3] a.txt:2 style' "$wt.fix" \
+    || fail "skipped review lost its P3 or ran a judge: $(jr 7)"
+  loop control judge skip-p01 off >/dev/null || fail "cannot turn off P0/P1 skipping"
+  printf 'F%s DECLINE: claim wrong: the check is present\n' 1 2 > "$STUB/judge.1"
+  judgeone 7 "$STUB/review"
+  [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined | length')" = 2 ] \
+    || fail "switching off the skip did not restore judging for the same review: $(jr 7)"
+}
 
 # A comment could stand in for a check, even when the only real guard was too far away.
 t_strictguard() {
@@ -47,7 +85,7 @@ t_strictharm() {
 
 # A forbidden decline used to remove the finding even when rare cases were off.
 t_strictdecline() {
-  judging "[$(issue 8 2026-01-01 P1 area:engine)]"
+  judgeall "[$(issue 8 2026-01-01 P1 area:engine)]"
   printf '%s\n' '[P0] lost write' '[P1] lost read' '[P0] bad lock' '[P1] stale lock' '[P2] late retry' '[P2] no retry' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 DECLINE: rare case: cold start' 'F2 DECLINE: rare case: cold start' 'F3 DECLINE: other: unlikely' \
     'F4 DECLINE: other: unlikely' 'F5 DECLINE: rare case: cold start' 'F6 DECLINE: fixed: main retries' > "$STUB/judge.1"
@@ -62,7 +100,7 @@ t_strictdecline() {
 
 # Neither a follow-up nor an OUTSIDE ruling may send blocking findings straight to a list.
 t_strictlist() {
-  judging "[$(issue 8 2026-01-01 P1 area:engine)]"
+  judgeall "[$(issue 8 2026-01-01 P1 area:engine)]"
   printf '%s\n' '[P0] a.txt:2 lost write' '[P1] b.txt:1 lost read' '[P2] missing retry rule' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 ACCEPT: cleanup: redundant write. Cost to every card: none' 'F2 OUTSIDE: self-heals: reads again' \
     'F3 ACCEPT: cleanup: redundant retry. Cost to every card: none' > "$STUB/judge.1"
@@ -73,7 +111,7 @@ t_strictlist() {
 
 # A later review used to sweep even a P0 along with lower levels when all findings had list kinds.
 t_strictsweep() {
-  judging "[$(issue 8 2026-01-01 P1 area:engine)]"
+  judgeall "[$(issue 8 2026-01-01 P1 area:engine)]"
   jrecord 8 round1
   printf '%s\n' '[P0] b.txt:1 lost write' '[P2] a.txt:2 late retry' 'VERDICT: NO-GO' > "$STUB/review"
   printf 'F%s ACCEPT: self-heals: the next turn retries. Cost to every card: none\n' 1 2 > "$STUB/judge.1"
@@ -156,7 +194,7 @@ t_reuseharm() {
   local sty='[P2] a.txt:2 copies style token from styles.css:10 with same contract. Proof: a.txt:2'
   local cln='[P3] a.txt:2 unused local tmp. Proof: a.txt:2' is
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]"
+  judgeall "[$is]"
   ctlset '.rules.p3fix = true'
   # 1. Accepted P1 harm alone on first review stays NO-GO with harm effect and no round1/list entry.
   printf '%s\n' "$dup" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
@@ -202,7 +240,7 @@ t_reuserepeat() {
   local base='[P1] a.txt:2 copies helper foo() from lib/a.sh:10 with same contract. Proof: a.txt:2'
   local rep='[P1] [E1] a.txt:2 copies helper foo() from lib/a.sh:10 with same contract. Proof: a.txt:2' is
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"; jrecord 8 round1
+  judgeall "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"; jrecord 8 round1
   printf '%s\n' "$rep" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   echo 'F1 DECLINE: other: the fix now calls lib/a.sh:10' > "$STUB/judge.1"
   echo 'F1 DECLINE: claim wrong: the fix now calls lib/a.sh:10' > "$STUB/judge.2"
@@ -232,7 +270,7 @@ t_reusecold() {
   local dup='[P1] a.txt:2 copies helper foo() from lib/a.sh:10 with same contract. Proof: a.txt:2'
   local sty='[P2] a.txt:2 copies style token from styles.css:10 with same contract. Proof: a.txt:2' is
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  judgeall "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"
   printf '%s\n' "$dup" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   echo 'F1 ACCEPT: harm: duplicates canonical helper lib/a.sh:10. Cost to every card: none' > "$STUB/judge.1"
   JUDGEISSUE=$is judgeone 8 "$STUB/review"

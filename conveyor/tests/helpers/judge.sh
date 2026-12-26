@@ -2,6 +2,12 @@
 # Case helpers from judge.test.sh that other case files use too: each file that uses one sources this file.
 . "$(dirname "${BASH_SOURCE[0]}")/slices.sh"
 
+# Cases that check the judge's rulings on P0/P1 findings need the model at every level.
+judgeall() {
+  judging "$@"
+  loop control judge skip-p01 off >/dev/null || fail "cannot enable judging P0/P1"
+}
+
 # The setup of a judge case: main holds b.txt beside a.txt (a card's build changes a.txt alone, so b.txt is outside
 # its diff), and the stubs keep what they were asked. The stub reviewer is Codex's (x), so the judge is Claude's: a
 # Claude call with the review's read-only tools is the judge, its prompt kept in $STUB/judge-asked, its answer
@@ -43,7 +49,7 @@ judgeone() { # <issue> <review file | -> [fix]
     && { [ "$2" = - ] || cp "$2" "$wt.review"; } || fail "the worktree of c$1 could not be made"
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names && eval "${JUDGEWRAP:-}" && { [ "$2" != - ] || review "$wt" "body of $1" > /dev/null; } \
-    && f=$(judged "c$1" "$1" "$wt" "body of $1" '{}' "${JUDGEISSUE:-}") && minor "$wt" \
+    && f=$(judged "c$1" "$1" "$wt" "body of $1" '{}' "${JUDGEISSUE:-}") && minor "$wt" "$f" \
     && jq -c --arg v "$(verdict "$wt.review")" --argjson k "$(counts "$wt.review")" '. + {verdict: $v, counts: $k}' <<<"$f" > "$wt.fields" \
     && { [ "${3:-}" != fix ] || [ "$(verdict "$wt.review")" != NO-GO ] || { ids=$(numbered "$wt") && fixlines "$wt" "$ids" > "$wt.fix"; }; } ) \
     || fail "review() or judged() on c$1 failed"

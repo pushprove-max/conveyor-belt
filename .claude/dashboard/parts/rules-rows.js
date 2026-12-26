@@ -472,6 +472,12 @@
     el.append(row('judge', 'Judge', 'Decides which review findings count.',
       seg('Judge', choice('On', 'judge-on', 'Judge: on', judgeOn, () => { if (!judgeOn) send('judge', ['on'], null, ['judge', ['off']]); }),
         choice('Off', 'judge-off', 'Judge: off', !judgeOn, () => { if (judgeOn) send('judge', ['off'], null, ['judge', ['on']]); })),
+      seg('Reviews with a P0 or P1 finding', ...['on', 'off'].map((v) => {
+        const label = v === 'on' ? 'Skip P0/P1' : 'Judge P0/P1', active = c.judgeSkipP01 === (v === 'on');
+        return choice(label, 'judge-skip-p01-' + v, label, active, () => {
+          if (!active) send('judge', ['skip-p01', v]);
+        });
+      })),
       m && m.judge ? modelCtl('Judge', 'judge', m.judge) : h('span', 'board-from', 'The build machine names no model for the reviewer, so none for the judge.'), judgeRare(c)));
     el.append(row('judge-always', 'Findings the Judge always accepts','Finding kinds the Judge accepts every time.', always, kindForm));
     rulesRelnotes(el, c, m);

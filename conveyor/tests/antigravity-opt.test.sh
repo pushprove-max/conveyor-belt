@@ -21,6 +21,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lintgate.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -286,8 +287,9 @@ EOF
 # caller names its own role (a review that asked as a judge, or a judge as a review, would get none).
 t_agyserenareview() {
   local want
-  command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
-  judging "[$(issue 7 2026-01-01)]"; serenaon '["review"]' serena
+  judgeall "[$(issue 7 2026-01-01)]"
+  guardnode
+  serenaon '["review"]' serena
   printf '%s\n' "$ST/control.json" > "$STUB/agy-control"
   # stub: agy is not installed where the tests run, and a real one would call Google's API
   cat > "$STUB/agy" <<'EOF'

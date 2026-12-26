@@ -2307,15 +2307,21 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - whether to fix P3 review findings (`conveyor.sh control rules p3fix=on`) or list them as `MINOR:`
   (`p3fix=off`, the default, also for projects with no saved `p3fix` setting). The `P3` rule controls only
   which issues Conveyor picks from the queue,
+- whether to skip the judge for a whole review with a P0 or P1 finding. With **Skip P0/P1** on the Rules tab's
+  Judge row (the default), Conveyor keeps all findings for the fix or for follow-ups after the last review.
+  This includes P3 findings even with `p3fix=off`.
+  Select **Judge P0/P1** or run `conveyor.sh control judge skip-p01 off` to have the judge check these reviews too.
+  `conveyor.sh control judge skip-p01 on` restores the default. P2, P3 and untagged findings alone do not skip the judge,
 - the levels at which the judge can decline a finding as a rare case (`conveyor.sh control judge rare <level>...`,
   P2 or P3, or May decline as a rare case on the Rules tab). P0 and P1 stay off even if selected. A rare case is a finding whose proof needs an input, timing or setup that the project runs only
   rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the
   levels. The default is none: the judge declines no finding as a rare case,
-- the light judge (`conveyor.sh control judge light [<cli>] <model> [effort]`): a model that judges a review in place of the
-  judge (the project's judge, a picked judge or a judge set with `control card`) when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any other
-  review goes to the judge. The model can be any model of any installed CLI (name its CLI if it is not in the
+- the light judge (`conveyor.sh control judge light [<cli>] <model> [effort]`). **Skip P0/P1** applies to both judges.
+  For reviews that need a judge, the light judge takes the place of the main judge (the project's judge, a picked judge
+  or a judge set with `control card`) if there is no P0 finding and the change touches no file of the pack's `pipelineFiles`.
+  The model can be any model of any installed CLI (name its CLI if it is not in the
   catalogue and does not start with `claude-`, `gpt-`, `opencode:` or `gemini-`).
-  `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review,
+  `conveyor.sh control judge light default` takes it off. By default there is no light judge,
 - where new issues start: yours (`start`) and a collaborator's (`startCollaborator`; [Who opened an
   issue](#who-opened-an-issue)),
 - Land as: `main` or `pr` (`conveyor.sh control land-as main|pr`, or Land as on the Rules tab; [Land

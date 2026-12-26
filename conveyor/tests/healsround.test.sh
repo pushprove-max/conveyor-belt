@@ -57,7 +57,7 @@ t_insideguarded() { kinside 'already guarded' 'the check at a.txt:1 stops the ou
 t_roundlater() {
   local h='[P1] a.txt:2 the record line is lost. Proof: a.txt:2' f='[P2] a.txt:2 the poll waits one turn more. Proof: a.txt:2' is
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]"
+  judgeall "[$is]"
   printf '%s\n' "$h" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 ACCEPT: harm: the record line is lost. Cost to every card: none' > "$STUB/judge.1"
   printf '%s\n' 'F1 ACCEPT: self-heals: the next turn picks it up. Cost to every card: none' > "$STUB/judge.2"
