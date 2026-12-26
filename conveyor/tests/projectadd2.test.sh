@@ -10,6 +10,65 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/linear.sh"
 
+# Only the worker shows whether the service can see an old queue and releases when host.json first names the folder.
+t_projectaddoldqueue() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans id ctl snapshot
+  pa_fresh_sample "$CASE"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  jq 'del(.preset)' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" || fail "remove preset"
+  ctl=$S/conveyor/state/control.json
+  mkdir -p "${ctl%/*}"
+  # Earlier setup excludes its state folder from the wizard's clean-tree check.
+  echo /conveyor/state/ >> "$S/.git/info/exclude" || fail "exclude setup state"
+  printf '[{"number":3,"state":"open"},{"number":8,"state":"open"}]\n' > "$G/issues"
+  jq 'del(.defaults) | .start = "queue" | .cap = 2 | .startSeen = [3,8]
+    | .released = {"3":"2026-12-01T00:00:00Z","8":"2026-12-01T00:00:00Z"}' \
+    "$SRC/lib/control-defaults.json" > "$ctl" || fail "seed old releases"
+  snapshot=$T/$CASE/before-host
+  cat > "$PA_BIN/mv" <<EOF
+#!/usr/bin/env bash
+if [[ \${!#} == ${PA_HOST@Q} && ! -e ${snapshot@Q} ]]; then
+  cat ${ctl@Q} > ${snapshot@Q} || exit 1
+fi
+exec $(command -v mv) "\$@"
+EOF
+  chmod +x "$PA_BIN/mv"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans") || fail "add old folder"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and any(.steps[]; .name == "doctor" and .heldCount == 2)' <<<"$PA_ST" >/dev/null \
+    || fail "missing held issues on finish page: $PA_ST"
+  jq -e --arg m "$S" 'any(.records[]; .main == $m)' "$PA_HOST" >/dev/null || fail "folder not registered"
+  jq -se 'length == 2 and all(.[]; .start == "held" and .held == [3,8] and .released == {} and .startSeen == []
+    and .startHeld == [{"from":8,"to":null}] and .cap == 2)' "$snapshot" "$ctl" >/dev/null \
+    || fail "wrong holds before host registration or after setup: $(cat "$snapshot" "$ctl")"
+}
+
+# A different record name must not let a second wizard job reset a live project's releases.
+t_projectaddlivefolder() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans id
+  pa_fresh_sample "$CASE"
+  mkdir -p "${PA_HOST%/*}"
+  jq -n --arg m "$S" '{records:[{repo:"other-name",main:$m}]}' > "$PA_HOST"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans") || fail "start duplicate add"
+  pa_wait_terminal "$id"
+  jq -e 'any(.steps[]; .name == "check" and .state == "failed" and (.reason | contains("this project is on the Board already")))
+    and any(.steps[]; .name == "setup" and .state == "waiting")' <<<"$PA_ST" >/dev/null || fail "live folder accepted: $PA_ST"
+}
+
+# Plain setup must not reset a live project's queue or erase releases.
+t_setupkeeplivequeue() {
+  local ctl before out
+  doctordone
+  ctl=$S/conveyor/state/control.json
+  before=$(jq -c '.start = "queue" | .startHeld = [] | .held = [] | .released = {"3":"2026-12-01T00:00:00Z"}' "$ctl") || fail "read control"
+  printf '%s\n' "$before" > "$ctl"
+  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --spine no --survey no --pin 2>&1) || fail "repeat setup: $out"
+  [ "$(cat "$ctl")" = "$before" ] || fail "plain setup changed live control: $(cat "$ctl")"
+}
+
 # Set up the sample repo with a local Azure DevOps stand-in server for credential cases.
 pa2_azdo_setup() { # <base> <tok>
   pa_fresh_sample "$1" "https://dev.azure.com/acme/myproj/_git/app"

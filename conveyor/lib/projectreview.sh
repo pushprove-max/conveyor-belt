@@ -162,6 +162,7 @@ _pa_step_setup() { # <spec_json>
     msg=$(_pa_check_tracker "$spec" "$dir" folder) || { echo "$msg"; return 1; }
   fi
   mapfile -d '' -t sargs < <(jq -j '.setupArgs[] | . + "\u0000"' <<<"$spec")
+  sargs+=(--start-held)
   ! _pa_auto_pin_local "$spec" || sargs+=(--pin)
   tjson=$(jq -c '.tracker // empty' <<<"$spec")
   if [ "$kind" = create ]; then

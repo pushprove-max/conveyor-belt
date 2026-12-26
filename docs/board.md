@@ -2150,7 +2150,9 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
 
 1. **Start**: pick **Add an existing project** (connects an existing Git repository, and existing open issues start
    held so Conveyor builds nothing until you release them) or **Create a new project** (starts from a built-in starter
-   or a template repository). Changes nothing.
+   or a template repository). This step changes nothing. When you finish the wizard, Conveyor holds all open and
+   new issues and clears any releases from an earlier setup. If the project is already on the Board, the wizard
+   stops at **Check**.
 2. **Repository**:
    - For **Add an existing project**, choose **Folder on build machine** or **Address to clone** (with a target folder
      on the build machine). **Next** inspects the repository in a private temporary copy, reads setup questions, the

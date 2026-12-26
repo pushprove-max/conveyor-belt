@@ -215,6 +215,7 @@ setup_save_pack_state() (
 )
 
 setup() { # as SETUP_USAGE
+  local start_held=''
   local setup_job=${CONVEYOR_SETUP_JOB:-} resume=${CONVEYOR_SETUP_RESUME:-} no_tests='' test_given=''
   unset CONVEYOR_SETUP_JOB CONVEYOR_SETUP_RESUME
   local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_route_mode=''
@@ -238,6 +239,7 @@ setup() { # as SETUP_USAGE
     [ "$1" != --questions ] || { qmode=1; shift; continue; }
     [ "$1" != --json ] || { qjson=1; shift; continue; }
     [ "$1" != --board-only ] || { bo=1; shift; continue; }
+    [ "$1" != --start-held ] || { start_held=1; shift; continue; }
     [ "$1" != --no-tests ] || { no_tests=1; shift; continue; }
     [ "$1" != --foreman ] || { fm=1; shift; continue; }
     [ "$1" != --pin ] || { pin=1; shift; continue; }
@@ -419,7 +421,7 @@ setup() { # as SETUP_USAGE
   if [ -n "$f" ]; then take wait && enginepin p && [ -n "$p" ] || { echo "conveyor: no commit of the plugin's $f is taken on this machine; conveyor.sh doctor says why" >&2; return 1; }
   else install "$p" && default_version_set "$p" || return 1; fi
   # Before hostadd: once the host file names the project, a machine's service already running serves it.
-  heldstart "$([ -n "$bo" ] && echo board-only || :)" ${tswitched:+switch} || return 1
+  heldstart "$([ -n "$bo" ] && echo board-only || :)" ${tswitched:+switch} ${start_held:+start-held} || return 1
   # With the control record there: Serena installed and the rule Serena set on --serena yes (serenasetup(), lib/serena.sh).
   serenasetup "$se" || return 1
   # The machine's lean settings on --lean-settings yes|no (leanset(), lib/lean.sh): a settings file it cannot change
@@ -568,28 +570,28 @@ setup() { # as SETUP_USAGE
 # start in the Queue, and it would queue the whole backlog. The newest number is read before the open issues, so an
 # issue opened between the two reads is in the span (adopt() holds it) or in the list. setup writes it before the
 # host file names the project (hostadd), and doctor names a project with no record as missing, so the service is not
-# offered before it is there. A record already there, with the owner's later `start queue` and releases, is never
-# changed. No lock: no loop serves the project yet, and the record is written whole beside its place and moved in.
+# offered before it is there. Only the wizard and a tracker switch reset an existing record under CONTROL.lock.
+# A new record is written whole beside its place and moved in.
 # A hold time left beside it (CONTROL.heldat, ctlstamp()) goes first: the record's own file time then dates its lists.
-# Apply a tracker switch to an existing control record under CONTROL.lock so concurrent writers are never lost.
-heldswitch() { # <top> <open-json> <bo>
+heldswitch() { # <top> <open-json> <bo> <reason>
   local top=$1 open=$2 bo=$3 c new
   c=$(ctl) || return 1
   new=$(jq -c --argjson top "$top" --argjson open "$open" --arg bo "$bo" --arg msg "$BOARDONLY_HOLD" \
     '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = ((.held + $open) | unique) | .startSeen = [] | .released = {}
      | if $bo == "1" then .mode = "pause" | .signin = $msg | .model = null | .reviewer = null | .judge = null else . end' <<<"$c") \
     && [ -n "$new" ] \
-    && ctlput "$c" "$new" "setup tracker-switch"
+    && ctlput "$c" "$new" "setup $4"
 }
-heldstart() { # [board-only] [switch]
+heldstart() { # [board-only] [switch] [start-held]
   local top open raw new bo='' sw='' a
   for a; do
     case $a in
       board-only) bo=1 ;;
-      switch) sw=1 ;;
+      switch) sw=tracker-switch ;;
+      start-held) sw=start-held ;;
     esac
   done
-  if [ -e "$CONTROL.tracker-switch" ]; then sw=1; fi
+  if [ -e "$CONTROL.tracker-switch" ]; then sw=tracker-switch; fi
   if [ -s "$CONTROL" ] && [ -z "$sw" ]; then return 0; fi
   top=$(newestissue) \
     && { if [ "$(_tracker_type)" = github ]; then raw=$(gh_run --timeout 60 issue list --state open --limit 100000 --json number 2>/dev/null)
@@ -597,11 +599,11 @@ heldstart() { # [board-only] [switch]
     && open=$(jq -ce 'map(.number | numbers) | unique' <<<"$raw") \
     || { echo "conveyor: the control record $CONTROL could not be written with the open issues held (the tracker's issue list, or the folder); run setup again" >&2; return 1; }
   if [ -s "$CONTROL" ]; then
-    ctllocked heldswitch "$top" "$open" "$bo" \
-      || { echo "conveyor: the control record $CONTROL could not be updated with the new tracker's open issues held; run setup again" >&2; return 1; }
+    ctllocked heldswitch "$top" "$open" "$bo" "$sw" \
+      || { echo "conveyor: could not hold the open issues in $CONTROL. Run setup again" >&2; return 1; }
     rm -f "$CONTROL.tracker-switch" \
       || { echo "conveyor: could not remove pending tracker switch marker $CONTROL.tracker-switch" >&2; return 1; }
-    echo "conveyor: updated the control record $CONTROL after tracker switch: new issues start held; $(heldline "$(jq length <<<"$open")")"
+    echo "conveyor: updated the control record $CONTROL: new issues start held; $(heldline "$(jq length <<<"$open")")"
     return 0
   fi
   new=$(jq -c --argjson top "$top" --argjson open "$open" --arg bo "$bo" --arg msg "$BOARDONLY_HOLD" \

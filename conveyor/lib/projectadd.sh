@@ -362,11 +362,17 @@ _pa_check_machine() { # <target_dir> <spec_json>
   )
 }
 
-_pa_check_host_name() { # <name>
-  local name=$1 taken=''
+_pa_check_host_name() { # <name> <target_dir>
+  local name=$1 dir=$2 main taken=''
   [ -e "$PA_HOST" ] || return 0
   jq -e 'type == "object" and (.records == null or (.records | type == "array"))' "$PA_HOST" >/dev/null 2>&1 \
     || { echo "the host file $PA_HOST cannot be read as an object with a records list"; return 1; }
+  while IFS= read -r -d '' main; do
+    if [[ $main == "$dir" || $main -ef $dir ]]; then
+      echo "this project is on the Board already"
+      return 1
+    fi
+  done < <(jq -j '.records[]? | objects | .main | strings | . + "\u0000"' "$PA_HOST")
   taken=$(jq -r --arg n "$name" '
     .records // [] | .[] | objects | select(.repo == $n) | .repo
   ' "$PA_HOST" | head -n 1)
@@ -447,7 +453,7 @@ _pa_step_check() { # <spec_json>
   IFS=$'\037' read -r kind source dir name < <(
     jq -r '[.kind, .source, .targetDir, .name] | join("\u001f")' <<<"$spec"
   )
-  _pa_check_host_name "$name" || return 1
+  _pa_check_host_name "$name" "$dir" || return 1
   if [ "$kind" = create ]; then
     IFS=$'\037' read -r home starter starter_kind safe_starter repo_dir < <(
       jq -r '[.home // "", .starter // "", .starterKind // "", .safeStarter // "", .repoDir // ""] | join("\u001f")' <<<"$spec"
