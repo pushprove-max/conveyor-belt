@@ -775,14 +775,14 @@ issuework() {
 turnpick() {
   local OVLAHEAD='priority pick'
   local TURNBUILDING=$building TURNOTHER=${others:-} TURNOWN TURNOFF=${landingcards:-} mode='' p
-  local pickentries='' pickfarrows='' OVLREL=- OVLQ='' JUDGED='' RELSEEN=- NOWSEEN LANESEEN=''
+  local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} OVLREL=- OVLQ='' JUDGED='' RELSEEN=- NOWSEEN LANESEEN=''
   TURNWHY=none picked=''
   [ "$asking" = 1 ] || return 1
   TURNOWN=${runcards-$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)}
   [ "$left" != 0 ] || mode=retried
   if [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ]; then
     LANESEEN=$(lanekey "${NOWCTL:-$ctl}") || return 1
-    pickentries "$issues" || { echo "conveyor: could not read queued cards for the pick" >&2; return 1; }
+    [ -n "$pickentries" ] || pickentries "$issues" || { echo "conveyor: could not read queued cards for the pick" >&2; return 1; }
     turnmark overlap
     overlap "$issues" "$mode" "${NOWCTL:-$ctl}" "$((cap - building))" || return 1
     turnmark picks

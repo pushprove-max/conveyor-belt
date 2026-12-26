@@ -313,20 +313,6 @@ t_pickplanending() {
   grep -q '^cA lines left: 3$' <<<"$out" && grep -q '^cB lines left: 0$' <<<"$out" || fail "with cA's process still ending, cA's lines did not stay in the card records, or cB's were not given back: $out"
 }
 
-# <id> [<worktree fields>]...: each entry's card set to its id, with its picked line and a blocked one: a card blocked
-# on its first build, due to be given back (tcfirst(), lib/partwait.sh). An id's worktree fields (a JSON object, its
-# process: {"pid": ..., "started": ...}), when given, add its worktree line between the two.
-ppback() {
-  local c w
-  while [ $# -gt 0 ]; do
-    c=$1 w=null; shift; [[ ${1:-} != '{'* ]] || { w=$1; shift; }
-    jq -c --arg c "$c" '.cards |= map(if .id == $c then .card = $c else . end)' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" \
-      && jq -cn --arg c "$c" --argjson w "$w" '{card: $c, issue: 0, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: ""}
-        | (. + {step: "picked", reason: "", title: "card \($c)", noIssue: "Card", entry: $c}), (if $w then . + {step: "worktree", reason: ""} + $w else empty end),
-          (. + {step: "blocked", reason: "the build failed"})' >> "$ST/cards.jsonl" \
-      || fail "card $c was not blocked"
-  done
-}
 # The other process's look at the records' lock, made while the pick's GitHub read waits: "lock: free" when it gets the
 # lock within 2 s (the times scale with the load), else "lock: held".
 ppfree() { echo 'if flock -w '"$(loadlimit 2)"' "$STATE" true; then echo "lock: free"; else echo "lock: held"; fi'; }

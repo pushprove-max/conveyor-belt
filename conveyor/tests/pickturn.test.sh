@@ -5,7 +5,67 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pickplan.sh" # ppcards(), ppgh(), ppturn(), ppcount()
+
+busyturn() {
+  local n
+  setup "[$(issue 7 2026-01-01)]"
+  ctlset '.cap = 6 | .lanes = [["issue"],["issue"],["issue"],["issue"],["red"],["hand"]]'
+  for n in 1 2 3 4; do heldline "c$n" "$n" "$n"; done
+  case $1 in
+    release)
+      ctlset '.lanes[5] = ["release"]'
+      printf '%s\n' 'cA 2026-11-01T00:00:00Z Release fix: v1' | ppcards
+      ppback cA
+      ppgh : '' '{"state":"CLOSED"}'
+      jq '.cards[0].body += "\nDepends on: other/repo#5"' "$ST/testactions/cards.json" > "$STUB/c.new" &&
+        mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "could not set the release dependency"
+      fx_in 'tcovl add cA 8' ;;
+    red) jq -cn '{reds: [{sha: "deadbeef0000", cases: [{case: "a.test.sh: t", file: "a.test.sh"}]}]}' > "$ST/mainred.json" ;;
+    now) loop control now 7 >/dev/null || fail "control now 7 was refused" ;;
+  esac
+  fx_in 'asking=1 building=4 cap=6 left=5 pct="" running=4 serve=1 started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    declare -A mine=()
+    runcards="c1 c2 c3 c4"
+    CONVEYOR_OVERLAP_CMD=$(asknone)
+    cardrun() { echo "started $2"; }
+    eval "$(declare -f turnpick | sed "1s/^turnpick /fullpick /")"
+    turnpick() { echo pick; fullpick; }
+    if [ '"$1"' = land ]; then
+      turnpicked
+      locked append "$(line c4 4 landed ok "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}")" || exit 1
+      echo landed
+      runcards="c1 c2 c3" building=3 running=3
+    fi
+    turnpicked; wait'
+}
+
+# Free specialist lanes used to trigger a full pick until an ordinary lane opened.
+t_pickturnbusy() {
+  busyturn land
+  [ "$(cat "$T/$CASE/run.out")" = $'landed\npick\nstarted 7' ] || fail "expected one pick after c4 landed: $(cat "$T/$CASE/run.out")"
+}
+
+# A lane check must still let a main-red fix use the free red lane.
+t_pickturnbusyred() {
+  busyturn red
+  grep -qx 'started 0' "$T/$CASE/run.out" || fail "red fix did not start: $(cat "$T/$CASE/run.out")"
+}
+
+# An issue named by control now needs no issue lane.
+t_pickturnbusynow() {
+  busyturn now
+  grep -qx 'started 7' "$T/$CASE/run.out" || fail "control now 7 did not start: $(cat "$T/$CASE/run.out")"
+}
+
+# The lane check used to miss a release retry after its remote dependency closed.
+t_pickturnbusyrelease() {
+  busyturn release
+  grep -qx 'started 0' "$T/$CASE/run.out" &&
+    jq -e '.cards[0] | .was == ["cA"] and .ovlDeps == null' "$ST/testactions/cards.json" >/dev/null ||
+    fail "release retry did not start after its waits ended: $(cat "$T/$CASE/run.out")"
+}
 
 # A retried-only question must not limit the next ordinary pick.
 t_pickturnurgent() {

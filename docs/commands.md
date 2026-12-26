@@ -48,7 +48,8 @@
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` before the queue order, with no lane or same-file check. A main-red fix goes first only if
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
-  including cards outside `now`. When all slots are full, the `now` card takes a slot beyond the cap, and the
+  including cards outside `now`. If no free lane can take a waiting card and no card can start, the loop skips
+  the pick. When all slots are full, the `now` card takes a slot beyond the cap, and the
   Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
   most 3 of their cards run beyond the cap. An issue leaves `now` when the loop picks a card for it. The loop also
   removes it if an open issue list read after the latest `control now` omits it but includes a higher issue number.

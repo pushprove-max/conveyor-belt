@@ -600,7 +600,31 @@ turnpicks() {
   done
   case $r in 1) TURNEND=${woke:+wake}; TURNEND=${TURNEND:-${TURNWHY:-none}} ;; 2) TURNEND=stale ;; esac; return "$s"
 }
-turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"; turndue; [ -n "$due" ] || return 2; [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { TURNWHY=wake; return 1; }; turnpick; } # one pick of turnpicks(), above; its pick again after a stale answer is a pick after the first, so a wake since the turn's issue read stops it as it stops turnpicks()
+turnpicked() {
+  local r control=${NOWCTL:-$ctl} lanes answer SERVER_US pickentries='' pickfarrows='' OVLCARDS=''
+  local back='[]' retryids='' keep=null
+  # Ask before the same-file check and the locked pick. A lane refusal lasts only for this attempt.
+  if [ "${asking:-}" = 1 ] && [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ] && [ "${left?}" != 0 ]; then
+    lanes=$(lanekey "$control") || return 1
+    if [ "$lanes" != null ]; then
+      TURNWHY=none
+      if [ -e "$TACARDS" ]; then
+        ovlended "$issues" && pickentries "$issues" && pickbacks ||
+          { echo "conveyor: could not prepare queued cards for the lane check" >&2; return 1; }
+      fi
+      TURNOWN=${runcards?} TURNOFF=${landingcards:-} pickquery "$issues" '' "$control" || return 1
+      if jq -e '(.ready == []) and any(.waiting[]; .reason == "no free lane")' <<<"$answer" >/dev/null; then return 1; fi
+    fi
+  fi
+  turnpick; r=$?
+  [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"
+  turndue
+  [ -n "$due" ] || return 2
+  # A wake since the issue read stops the retry just as it stops the next pick in turnpicks.
+  [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { TURNWHY=wake; return 1; }
+  pickentries='' pickfarrows=''
+  turnpick
+}
 
 # The same-file check before a pick (docs/commands.md, Issues), run by the loop outside the records' lock, as a model
 # call takes seconds and every card's line waits on that lock. Cards on the belt that change the same lines of a file
