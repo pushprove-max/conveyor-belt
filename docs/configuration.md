@@ -2842,8 +2842,8 @@ pr-merge default` clears it, so the pack's value holds again.
 
 ## Models
 
-Each seat (Builder, Reviewer, Judge, Tests) is a CLI and a model. The CLI is one of `claude`, `codex`, `opencode` and
-`antigravity` (the `agy` command) that is installed on the machine that runs the loop. Each of the four seats can run
+Each seat (Builder, Reviewer, Judge, Release notes, Tests) is a CLI and a model. The CLI is one of `claude`, `codex`, `opencode` and
+`antigravity` (the `agy` command) that is installed on the machine that runs the loop. Each seat can run
 on `antigravity`. The model is one that the CLI lists, or any name you type. On the Rules
 tab, Other… in the model list gives a field for the name, and the model in force then says "(not listed)". A model the
 CLI cannot run fails in the card, and the card shows the error.
@@ -2853,6 +2853,16 @@ CLI cannot run fails in the card, and the card shows the error.
 sets the fix and test fix seats (`default`: the card's builder). The effort is one that the CLI takes; an OpenCode
 builder, fix or test-fix seat's effort is checked by one OpenCode run before it is saved ([OpenCode builder](../conveyor/README.md#opencode-builder)). The judge can run on the reviewer's CLI, and the Rules tab then says it is of
 the same family. Left at default, the judge runs on another CLI than the reviewer's.
+
+### Release notes for a card
+
+On the Rules tab, open **Models & AI** and find **Release notes** under **Card seats**.
+Each project keeps two settings in `control.json`.
+
+- `rules.relnotes` starts at `true`. Conveyor writes notes when a card lands, except for split parts and review follow-ups.
+  Use `conveyor.sh control rules relnotes=off` to stop these calls or `conveyor.sh control rules relnotes=on` to start them again.
+- `relnotes` sets the seat. Use `conveyor.sh control relnotes <cli> <model> [effort]` to choose the model.
+  Use `conveyor.sh control relnotes default` to clear the seat (`null`). Conveyor then looks for a light model on the builder's CLI first.
 
 ### The rule Serena
 

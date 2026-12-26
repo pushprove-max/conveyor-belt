@@ -238,7 +238,7 @@ def setup_script(keys, script):
 # (panels/rules.js) matches this list.
 UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
                           'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits',
-                          'pick-models'})
+                          'pick-models', 'relnotes'})
 
 
 def _undo_target_ok(action, args, _control):

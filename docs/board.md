@@ -2500,7 +2500,7 @@ for the capability comparison table.
        cards that ended their reviews for it: **Clean review**, **Minor findings**, **Limit of <n> reached** (n is
        the most reviews in force), **Repeat finding**, and **Conflict or test fix** (a rebase, a test fix, a lint fix
        or a landing ended them).
-   - **Card seats**: the rows **Builder**, **Build prompt**, **Fix session**, **Reviewer** and **Judge**, in that
+   - **Card seats**: the rows **Builder**, **Build prompt**, **Fix session**, **Reviewer**, **Judge** and **Release notes**, in that
      order. The two rules of the Builder's session are directly under the Builder's row:
      - **Build prompt** (`control build-prompt`): **Full** gives each builder all card rules. **Lean** gives each
        builder the short rules. Only Claude Code also gets a short system prompt and just the tools Bash, Read,
@@ -2510,7 +2510,7 @@ for the capability comparison table.
      - **Fix session** (`control fix-session`): **Resume** or **Fresh**. A review fix or a test fix resumes the
        card's build session, or starts a new session with the same prompt.
 
-     **Builder**, **Reviewer** and **Judge** are each a CLI installed on the loop's machine, then a
+     **Builder**, **Reviewer**, **Judge** and **Release notes** are each a CLI installed on the loop's machine, then a
      model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
      (`agy`). For opencode, the effort menu of each seat, the Builder too (and a preset's Fix seat and Test fix seat),
      lists minimal, low, medium, high, xhigh and max after **Default effort**. When the seat in force uses its
@@ -2531,6 +2531,11 @@ for the capability comparison table.
      change that is not saved, the row shows the model in force: the label **In force**, then the measures **CLI**,
      **Model** and **Effort**. A model that the CLI does not list has "(not listed)" after it, and then the line also
      shows when the seat has no change.
+
+     **Release notes** is **On** by default. Conveyor writes notes when a card lands. It skips split parts and review follow-ups.
+     Select **Off** to stop these calls for this project. The Board saves the switch (`rules.relnotes`) at once.
+     To set the `relnotes` seat, pick a CLI, model and effort, then press **Save**.
+     To use a light model again, pick **Default** in the CLI menu and press **Save**.
    - **Automatic model routing**: **Auto-pick models by card group**.
    - **Accounts & code search**: **Card account** and **Review account** pick the accounts ([Accounts](#accounts)).
      **Serena (code search in card sessions)** has one checkbox for each kind of card session: Build, Fix, Test fix,

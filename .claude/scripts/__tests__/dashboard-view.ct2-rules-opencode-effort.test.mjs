@@ -37,6 +37,60 @@ function shown(q = '?tab=rules&group=models', models = null, width = undefined, 
 const { pick, type } = TA;
 const texts = (sel) => [...sel.options].map((o) => o.textContent);
 
+test('Release notes saves the project seat while off and reads both values back independently', async () => {
+  const d = snapOf(), c = d.panels.rules.data.control;
+  c.rules.relnotes = true;
+  c.relnotes = null;
+  const w = v2({ query: '?tab=rules&group=models' });
+  deliver(w, d);
+  const row = () => rulesP(w).querySelector('[data-rule="relnotes"]');
+  const field = (key) => act(row(), `relnotes-${key}`);
+  assert.match(row().textContent, /Release notes/);
+  assert.equal(field('on').getAttribute('aria-pressed'), 'true');
+  assert.equal(field('cli').value, '');
+  w.posts.splice(0);
+  field('off').click();
+  await settle();
+  pick(field('cli'), 'opencode');
+  await settle();
+  // Save and its missing-model prompt must use the row label, without a possessive or the raw key.
+  field('save').click();
+  assert.match(w.document.body.textContent, /Pick a model for Release notes first\./);
+  const model = 'openrouter/vendor/m-1';
+  pick(field('model'), model);
+  await settle();
+  pick(field('effort'), 'high');
+  await settle();
+  field('save').click();
+  await settle();
+  assert.ok(w.document.body.textContent.includes(`Saved: Release notes now ${model} · high`));
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [
+    { action: 'rules', args: ['relnotes=off'], repo: 'sample' },
+    { action: 'relnotes', args: ['opencode', model, 'high'], repo: 'sample' },
+  ]);
+  const saved = snapOf(), record = saved.panels.rules.data.control;
+  record.rules.relnotes = false;
+  record.relnotes = { cli: 'opencode', model, effort: 'high' };
+  next(w, saved);
+  assert.equal(field('off').getAttribute('aria-pressed'), 'true');
+  assert.equal(field('save').hidden, true);
+  for (const [key, value] of Object.entries(record.relnotes)) assert.equal(field(key).value, value);
+  field('on').click();
+  await settle();
+  assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'rules', args: ['relnotes=on'], repo: 'sample' }]);
+  // An omitted effort runs at low even on OpenCode, where the builder has no default effort.
+  const seeded = snapOf();
+  seeded.panels.rules.data.control.rules.relnotes = true;
+  seeded.panels.rules.data.control.relnotes = { cli: 'opencode', model };
+  next(w, seeded);
+  assert.equal(texts(field('effort'))[0], 'Default effort (low)');
+  pick(field('effort'), 'high');
+  await settle();
+  const current = row().querySelector('.rules-in-force');
+  assert.equal(current.hidden, false);
+  assert.match(current.textContent, /Effort\s*low/);
+});
+
 // Bug it catches: the Builder row's effort menu stays disabled, or lists no effort, with opencode picked (the Board of
 // OpenCode 1.x, whose builder took none), so the owner cannot run an OpenCode builder at an effort; or Save drops the
 // effort and sends `control model opencode <model>` alone.

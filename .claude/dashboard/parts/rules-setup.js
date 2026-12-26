@@ -37,6 +37,7 @@
     'start-outside': 'a row that sets nothing: an outside issue always starts held',
     testsFrom: 'state: the start of the test history, set on the Tests page',
     tests: 'the Tests seat, set on the Tests page',
+    relnotes: 'set release notes for the project on the Rules tab after setup',
     fix: 'no row sets it: the card\'s builder repairs review findings unless the record names a seat of its own',
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project', reviewstops: 'a row that sets nothing: why the last 50 cards stopped reviewing',

@@ -240,6 +240,18 @@ process.stdout.write(JSON.stringify(out));
                                  f'suite_file_rest_ok unexpectedly accepted {name} rejected by heals-ssot.js')
 
 
+class ReleaseNotesControlContract(unittest.TestCase):
+    def test_release_notes_seat_reaches_project_control_and_can_be_undone(self):
+        seat = ['claude', 'sample', 'low']
+        body = {'action': 'relnotes', 'args': seat, 'repo': 'sample'}
+        self.assertTrue(dh.ds.control_ok(body))
+        self.assertTrue(dh.ds.control_ok(dict(body, args=['default'], undoes=[['relnotes', seat]])))
+        self.assertFalse(dh.ds.control_ok(dict(body, args=['claude', 'sample', 'bogus'])))
+        script = dh.ds.control_script('relnotes', seat, '/srv/main', '2026-12-20', record='/srv/rec')
+        self.assertIn('control relnotes claude sample low &&', script)
+        self.assertTrue(script.endswith(' control'))
+
+
 class TimedPauseAndQuietControlContract(unittest.TestCase):
     # Bug it catches: control_ok/machine_ok rejected valid timed-pause args or quiet=... rules, or accepted
     # out-of-range durations, bad UTC dates, equal quiet-hours bounds, quiet=on, or extra args.

@@ -82,13 +82,20 @@
     });
     return { s, missing };
   }
+  // seat relnotes in conveyor/lib/control.sh runs without effort on Antigravity.
+  const relnotesEffort = (cli) => cli === 'antigravity' ? null : 'low';
   // The role s as in force, and why the host cannot start it (missing, from the snapshot). A record the host answered
   // with since the snapshot says what is set here (as the Board's). A role the host took since the snapshot is one it
   // can start.
   function roleInForce(key, action, s, opts = null) {
     if (opts && opts.step) return healsRole(s, opts);
     let missing = typeof s.missing === 'string' && s.missing ? s.missing : null;
-    if (S.ctl && ownKey(S.ctl, action)) {
+    if (key === 'relnotes') {
+      const { clis, models, modelEfforts } = s;
+      s = heldRole(key, action, { clis, models, modelEfforts, default: 'light model' });
+      if (s.effortFrom === 'seed') s.effort = relnotesEffort(s.agent);
+      missing = s.agent && !ownKey(clis, s.agent) ? `${s.agent} is not installed` : null;
+    } else if (S.ctl && ownKey(S.ctl, action)) {
       if (!same(S.ctl[action], (S.d.control || {})[action])) missing = null;
       s = heldRole(key, action, s);
     }
@@ -98,7 +105,8 @@
   // reviewer's too; one no longer installed is shown as set, and as unable to start) or, named by its model alone, a
   // model of its choices, as on the host; left at default it runs on s.default, which the snapshot names whatever is set.
   function heldRole(key, action, s) {
-    const set = S.ctl[action] && typeof S.ctl[action] === 'object' ? S.ctl[action] : null;
+    const value = ctl()[action];
+    const set = value && typeof value === 'object' ? value : null;
     const r = set && (key !== 'judge' || set.cli || list(s.choices).includes(set.model)) ? set : null;
     return Object.assign({}, s, {
       model: r ? r.model : (s.modelFrom === 'seed' ? s.model : (s.default || null)), modelFrom: r ? 'control' : 'seed',
@@ -171,7 +179,11 @@
   // The words of the Default effort option of role key's seat s with the CLI cli picked: the seeded effort it runs at,
   // or none for a CLI the host runs with no effort at default (seatnow(), conveyor/pylib/control/seats.py: an
   // Antigravity seat, an OpenCode builder; healsmodel(), conveyor/lib/healscheck.sh: a Self-heals step on opencode or antigravity).
-  const effortDefault = (s, key, cli) => `Default effort${s.effortFrom === 'seed' && s.effort && cli !== 'antigravity' && !((key === 'builder' || key.startsWith('heals-')) && cli === 'opencode') ? ` (${s.effort})` : ''}`;
+  function effortDefault(s, key, cli) {
+    const effort = key === 'relnotes' ? relnotesEffort(cli) : s.effortFrom === 'seed' && s.effort;
+    const bareCli = cli === 'antigravity' || ((key === 'builder' || key.startsWith('heals-')) && cli === 'opencode');
+    return effort && !bareCli ? `Default effort (${effort})` : 'Default effort';
+  }
   function effortPick(M) {
     const { name, key, s, v, cli, of } = M, effort = S.ctx.h('select', 'field board-select');
     effort.dataset.act = `${key}-effort`; effort.setAttribute('aria-label', `${name} effort`);
@@ -187,7 +199,7 @@
     const d = draftOf(key);
     if (!d) return;
     const m = d.model.trim();
-    if (d.cli && !m) { say(`Pick the ${name}'s model first.`); return; }
+    if (d.cli && !m) { say(`Pick a model for ${name} first.`); return; }
     if (d.cli && !MODEL.test(m)) { say('A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.'); return; }
     const tail = d.cli ? [d.cli, m].concat(d.effort ? [d.effort] : []) : ['default'];
     const args = step ? [step, ...tail] : tail;
@@ -199,7 +211,7 @@
       draftDrop(key, repo);
       if (repo !== S.d.repo) return;
       draw();
-      say(`Saved: ${step ? name : key} now ${d.cli ? `${m} · ${d.effort || 'default effort'}` : 'the default'}`, null, where);
+      say(`Saved: ${name} now ${d.cli ? `${m} · ${d.effort || 'default effort'}` : 'the default'}`, null, where);
     });
   }
   // Save and Cancel of M's role, which show only while it is unsaved (with its Unsaved mark, flag), and the model in force (was), added
@@ -209,7 +221,7 @@
   function modelButtons(M) {
     const { name, key, s, clis } = M, T = S.ctx.text;
     M.flag = S.ctx.chip('Unsaved', 'warn');
-    M.save = button('Save', 'btn-primary', `${key}-save`, `Save the ${name}'s CLI, model and effort`, () => modelSaveNow(M));
+    M.save = button('Save', 'btn-primary', `${key}-save`, `Save the CLI, model and effort for ${name}`, () => modelSaveNow(M));
     M.cancel = button('Cancel', 'btn-quiet', `${key}-cancel`, `Put the ${name} back as it is in force`, () => { draftDrop(key); draw(); });
     const inForce = s.agent && clis[s.agent] && typeof clis[s.agent] === 'object' ? cliModels(s, s.agent, clis[s.agent]) : null;
     M.unlisted = !!(inForce && inForce.length && s.model && !inForce.includes(bare(s.agent, s.model)));
@@ -462,6 +474,21 @@
         choice('Off', 'judge-off', 'Judge: off', !judgeOn, () => { if (judgeOn) send('judge', ['off'], null, ['judge', ['on']]); })),
       m && m.judge ? modelCtl('Judge', 'judge', m.judge) : h('span', 'board-from', 'The build machine names no model for the reviewer, so none for the judge.'), judgeRare(c)));
     el.append(row('judge-always', 'Findings the Judge always accepts','Finding kinds the Judge accepts every time.', always, kindForm));
+    rulesRelnotes(el, c, m);
+  }
+  function rulesRelnotes(el, c, m) {
+    const name = 'Release notes', enabled = c.rules?.relnotes;
+    const known = typeof enabled === 'boolean' && ownKey(c, 'relnotes');
+    const buttons = ['on', 'off'].map((word) => {
+      const active = enabled === (word === 'on');
+      const b = choice(word === 'on' ? 'On' : 'Off', `relnotes-${word}`, `${name}: ${word}`, active,
+        () => { if (!active) send('rules', [`relnotes=${word}`]); });
+      b.disabled = !known;
+      return b;
+    });
+    el.append(row('relnotes', name, 'Write notes when a card lands. Skip split parts and review follow-ups.',
+      seg(name, ...buttons), !known ? newer(known) : m?.builder?.clis ? modelCtl(name, 'relnotes', m.builder)
+        : S.ctx.h('span', 'board-from', 'The build machine names no models yet.')));
   }
   function rulesAccounts(el, c) {
     // Card account: the Claude account of the host's accounts this project's cards use, and one for its reviews when the
