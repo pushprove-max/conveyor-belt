@@ -213,6 +213,19 @@ t_upkeeprestart() {
   [ "$(grep '^new:' "$T/$CASE/run.out")" = 'new: [/new/conveyor/conveyor.sh]' ] || fail "with the upkeep job ended, turnopen() did not name the restart script: $(cat "$T/$CASE/run.out")"
 }
 
+# A tail of two physical lines loses a turn across junk or a chunk boundary. The newest line has no newline.
+t_turnstatslast() {
+  setup '[]'
+  { echo '{"parts":{"ask":99}}'
+    printf '{"parts":{"open":2},"pad":"%070000d"}\n' 0
+    printf 'broken\n{"parts":[]}\n{"parts":{"issues":3}}'
+  } > "$ST/turns.jsonl"
+  fx_in 'turnstats 2'
+  [ "$RC" = 0 ] && grep -qx 'the last 2 turns' "$T/$CASE/run.out" &&
+    grep -Eq '^open +2 +2$' "$T/$CASE/run.out" && grep -Eq '^issues +3 +3$' "$T/$CASE/run.out" &&
+    grep -Eq '^ask +- +-$' "$T/$CASE/run.out" || fail "wrong last two valid turns: $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 3164. Bug it catches: with ask gone from the parts a new line writes, `history turns` left out the ask of the
 # lines written before, so their time showed nowhere. An old line (ask) and a new one (healsparked, issues) both count.
 t_turnstatsask() {

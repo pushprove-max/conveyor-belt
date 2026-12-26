@@ -4,6 +4,32 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/packrunners.sh"
 
+# A broken file must lose even its early matches, without losing later files or sharing their definition sets.
+t_wherebatch() {
+  local i out d=$T/$CASE
+  setup '[]'
+  packcopy .conveyor/where.sh .conveyor/funcs.awk
+  mkdir -p "$R/conveyor"
+  (
+    cd "$R/conveyor" || exit 1
+    printf '%s\n' 'target() { :; }' 'target() { :; }' > a.sh
+    printf '%s\n' 'target() { :; }' 'unfinished() {' > b.sh
+    printf '%s\n' 'target() { :; }' > c.sh
+    { echo 'target() { :; }'
+      for i in {1..26}; do echo "call$i() { target; }"; done
+    } > d.sh
+    printf 'call25\n' > listed.test.sh
+    printf 'call26\n' > omitted.test.sh
+    git add -f a.sh b.sh c.sh d.sh listed.test.sh omitted.test.sh
+  ) || fail "cannot set up the lookup"
+  out=$(bash "$R/.conveyor/where.sh" target 2>"$d/warn") || fail "lookup failed: $out"
+  [ "$out" = "$(printf 'def conveyor/%s.sh:1\n' c d
+    for i in {1..25}; do echo "caller conveyor/d.sh:$((i+1)) call$i"; done
+    printf 'and 1 more\ntest conveyor/listed.test.sh')" ] &&
+    [ "$(cat "$d/warn")" = "$(printf 'where: conveyor/%s.sh cannot be read as functions; skipped\n' a b)" ] ||
+    fail "wrong definitions, capped callers, tests or warnings: $out $(cat "$d/warn")"
+}
+
 checksfixture() {
   setup '[]'
   packcopy .conveyor/checks.sh

@@ -78,21 +78,17 @@ share_init() {
 # space has no quota for the user (or no hard limit), or it cannot be read (macOS, a kernel before quotactl_fd: Linux
 # 5.14, tmpfs from 6.6).
 share_quota() {
-  python3 -I - "$1" 2>/dev/null <<'EOF'
-import ctypes, os, sys
-if not sys.platform.startswith("linux"):
-    sys.exit(1)
-class Dqblk(ctypes.Structure):  # struct if_dqblk: limits in 1 KB blocks, dqb_curspace in bytes
-    _fields_ = [(n, ctypes.c_uint64) for n in ("bhard", "bsoft", "space", "ihard", "isoft", "inodes", "btime", "itime")] + [("valid", ctypes.c_uint32)]
-d = Dqblk()
-fd = os.open(sys.argv[1], os.O_RDONLY)
-# syscall 443, quotactl_fd, on every Linux architecture; Q_GETQUOTA (0x800007) of USRQUOTA, the user's own quota.
-if ctypes.CDLL(None, use_errno=True).syscall(ctypes.c_long(443), fd, ctypes.c_uint(0x800007 << 8), os.getuid(), ctypes.byref(d)) != 0:
-    sys.exit(1)
-if not d.valid & 1 or d.bhard == 0:  # QIF_BLIMITS unset, or no hard limit: no quota to keep to
-    sys.exit(1)
-print(max(d.bhard - (d.space + 1023) // 1024, 0))
-EOF
+  [[ $OSTYPE == linux* ]] || return 1
+  # df and stat omit user quotas. Read Linux if_dqblk directly (Q_GETQUOTA, USRQUOTA).
+  perl -e '
+    open my $dir, "<", $ARGV[0] or exit 1;
+    my $buf = "\0" x 72;
+    syscall(443, fileno($dir), 0x80000700, $< + 0, $buf) == 0 or exit 1;
+    my ($hard, $bytes, $valid) = unpack "Qx8Qx40L", $buf;
+    exit 1 unless ($valid & 1) && $hard;
+    my $left = $hard - int(($bytes + 1023) / 1024);
+    print $left > 0 ? $left : 0;
+  ' "$1"
 }
 
 # share_free <folder>: the KB this user can still write under <folder>, printed: the space's free blocks (df), or what
@@ -106,7 +102,7 @@ share_free() {
   echo "$f"
 }
 
-# share_others <folder>: the KB, printed, of the shares that files running on the space hold (share_take), less those of
+# share_others <folder> [locked]: remove stale shares only under the lock. Print the KB held (share_take), less those of
 # the run whose folder is <folder> (a file's temp folder is in its run's) and those of a file whose temp folder holds
 # <folder> (a run started inside a test file writes in that file's share). A share is a file of the shares folder,
 # SHARE_DIR (share_init), so the runs of every checkout count each other's files: two runs that each counted only their
@@ -116,8 +112,13 @@ share_others() {
   local f k s ft n=0
   [ -n "${SHARE_DIR:-}" ] || { echo 0; return 0; }
   for f in "$SHARE_DIR"/r.*; do
-    { [ -f "$f" ] && IFS=$'\t' read -r k s ft < "$f"; } 2>/dev/null || continue
-    [[ $k =~ ^[0-9]+$ ]] && [ "$s" = "$SPACE" ] && [ "${ft%/*}" != "$1" ] && [[ $1/ != "$ft"/* ]] && slot_held "$f" && n=$((n + k))
+    [ -f "$f" ] || continue
+    if ! slot_held "$f"; then
+      [ "${2:-}" != locked ] || rm -f "$f" || return 1
+      continue
+    fi
+    { IFS=$'\t' read -r k s ft < "$f"; } 2>/dev/null || continue
+    [[ $k =~ ^[0-9]+$ ]] && [ "$s" = "$SPACE" ] && [ "${ft%/*}" != "$1" ] && [[ $1/ != "$ft"/* ]] && n=$((n + k))
   done
   echo "$n"
 }
@@ -211,7 +212,7 @@ share_waitbegin() {
 
 # share_room <temp folder>: share_take's own wait and take of the share, as share_take describes them.
 share_room() {
-  local d=${SHARE_DIR:-} l f o end
+  local d=${SHARE_DIR:-} l o end
   SHARE_RES=''; SHARE_NOROOM=''; SHARE_WAITED=''
   if [ -z "$d" ]; then
     end=$((SECONDS + SHARE_WAIT))
@@ -228,8 +229,7 @@ share_room() {
   while :; do
     { exec {l}>> "$d/lock" && flock -w 60 "$l"; } 2>/dev/null || { SHARE_WHY="the lock of the shares folder $d could not be taken"; return 1; }
     # A share no process holds is left by a run that was killed: it is removed, under the lock, as none is made then.
-    for f in "$d"/r.*; do [ ! -f "$f" ] || slot_held "$f" || rm -f "$f"; done
-    o=$(share_others "$1")
+    o=$(share_others "$1" locked) || { SHARE_WHY="a stale share in $d could not be removed"; exec {l}>&-; return 1; }
     if ! share_noroom "$1" 0 "$o" >/dev/null; then
       { SHARE_RES=$(mktemp "$d/r.XXXXXX") && exec {SHARE_FD}>> "$SHARE_RES" && flock "$SHARE_FD" \
         && printf '%s\t%s\t%s\n' "$RESERVEKB" "$SPACE" "$1" > "$SHARE_RES"; } 2>/dev/null \
@@ -365,13 +365,13 @@ share_run() (
   # the size limit kills only the command that writes, so a test whose last command passes exits 0 with a file cut at
   # its share there, and a test can write many files there that each stay under the limit (#1394).
   pr=(find "$PWD" \( -path "$PWD/.git" -o -path "${ft%/*}" \) -prune -o -type f -newer "$ft.pid")
-  # The checkout scan reads other tests' files. Record neither scan in this test's manifest.
-  o=$(unset CONVEYOR_DEPS_OUT
-    "${pr[@]}" -exec du -k {} + 2>/dev/null | awk '{ s += $1 } END { print s + 0 }')
+  # Only find prints absolute paths. du prefixes its lines with the allocated KB.
   while IFS= read -r f; do
+    if [[ $f != /* ]]; then o=$f; continue; fi
     echo "$label wrote a file larger than its share, or one the size limit (ulimit -f) cut at its share of $LIMKB KB (the host file's testTmpMB, $SHARE MB): $f: it fails, or a file run beside it wrote it"; st=1
   done < <(unset CONVEYOR_DEPS_OUT
-    "${pr[@]}" -size +$((LIMKB * 1024 - 1))c -print 2>/dev/null)
+    "${pr[@]}" -exec du -k {} + -size +$((LIMKB * 1024 - 1))c -print 2>/dev/null |
+      awk '/^\// { print; next } { s += $1 } END { print s + 0 }')
   if [ "${k:-0}" -ge "$LIMKB" ]; then
     echo "$label wrote $k KB in its temp folder, and its share of the space under $SPACE is $LIMKB KB (the host file's testTmpMB, $SHARE MB): it fails"; st=1
   elif [ $((${k:-0} + o)) -ge "$LIMKB" ]; then

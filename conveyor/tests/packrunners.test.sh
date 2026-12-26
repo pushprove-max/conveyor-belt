@@ -73,7 +73,7 @@ t_packfiletimes() {
 # the real runner, run from inside a case, would time this case's own runner, not the file.
 # Follow-up of #3187, bug it catches: the case read the host's real temp space, so on a host with less free space than
 # the default share needs the runner waited, logged `TESTRUN wait` and `TESTRUN start` before the time line, and the
-# case failed at random. A df stub sets the room (python3 fails, so no host quota is read: share_quota): first ample,
+# case failed at random. A df stub sets the room (the quota probe is stubbed too): first ample,
 # where the time line must be the only line (no start line with no wait before it); then none until the log has the
 # wait line, with the default share and wait settings, where the three lines must come in that order.
 t_packfilecasetime() {
@@ -183,7 +183,7 @@ t_packfileshare() {
 }
 # Main ($R) with the one-file runner and a stand-in file t/s.sh, its `# timeout: 5` line, then <body>; the host file's
 # testTmpMB 1 and testTmpWaitSec <wait>; and stubs on $T/$CASE/bin: df shows no free room until <room> seconds from
-# the run's start (0: never), and python3 fails, so no quota is read (share_quota). The run, sharerun, is the engine's
+# the run's start (0: never), and the quota probe fails. The run, sharerun, is the engine's
 # fileeach() of that file through the runner, as a card's test step runs it, with no shares folder and load factor 1.
 sharefx() { # <wait> <room> <body>
   setup '[]'

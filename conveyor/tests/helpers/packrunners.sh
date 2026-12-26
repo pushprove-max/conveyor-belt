@@ -8,10 +8,10 @@ packcopy() { # <path>...
 
 }
 
-# Stub df and python3 in $T/$CASE/bin: python3 fails (no host quota, share_quota), df shows room when <room test> holds.
+# Stub df and the quota probe in $T/$CASE/bin. df shows room when <room test> holds.
 roomstubs() { # <room test>
   local b=$T/$CASE/bin
   mkdir -p "$b" && printf '%s\n' '#!/usr/bin/env bash' "a=0; { $1; } && a=99999999" \
     "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nstub 99999999 0 %s 0%% /stub\\n' \"\$a\"" > "$b/df" \
-    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/python3" && chmod +x "$b/df" "$b/python3"
+    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/perl" && chmod +x "$b/df" "$b/perl"
 }

@@ -139,14 +139,35 @@ turnstats() { # <n>
   [[ $1 =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: history turns --last takes a whole number over 0, not '$1'" >&2; return 2; }
   [ -s "$TURNLOG" ] || { echo "conveyor: no turn is recorded in $TURNLOG" >&2; return 1; }
   d=$(<"${BASH_SOURCE[0]%/*}/../jq/metrics.jq") || return 1
-  out=$(jq -nrR --argjson n "$1" --arg k "$TURNPARTS ask" "$d"'
-    [inputs | fromjson? | objects | select((.parts | type) == "object")] | .[-$n:] as $l
+  # Feed newest lines first. jq stops the reader after n valid turns, even across torn lines.
+  out=$(set -o pipefail
+    python3 -I -S -u - "$TURNLOG" <<'PY' | jq -nrR --argjson n "$1" --arg k "$TURNPARTS ask" "$d"'
+    [limit($n; inputs | fromjson? | objects | select((.parts | type) == "object"))] | reverse as $l
     | if $l == [] then empty else
         "the last \($l | length) turns",
         "part\tmedian\tp90",
         ($k | splits(" ") as $p | [$l[] | .parts[$p] | numbers] as $x
           | if $x == [] then "\($p)\t-\t-" else ($x | map(. * 1000) | spread) as $s | "\($p)\t\($s.p50 / 1000)\t\($s.p90 / 1000)" end)
-      end' "$TURNLOG") || { echo "conveyor: $TURNLOG does not read" >&2; return 1; }
+      end'
+import sys
+
+try:
+    with open(sys.argv[1], "rb") as log:
+        pos = log.seek(0, 2)
+        carry = b""
+        while pos:
+            size = min(pos, 65536)
+            pos -= size
+            log.seek(pos)
+            lines = (log.read(size) + carry).split(b"\n")
+            carry = lines.pop(0)
+            if lines:
+                sys.stdout.buffer.write(b"\n".join(reversed(lines)) + b"\n")
+        sys.stdout.buffer.write(carry + b"\n")
+except BrokenPipeError:
+    pass  # jq reached its limit.
+PY
+  ) || { echo "conveyor: $TURNLOG does not read" >&2; return 1; }
   [ -n "$out" ] || { echo "conveyor: no turn is recorded in $TURNLOG" >&2; return 1; }
   head -n 1 <<<"$out"
   tail -n +2 <<<"$out" | while IFS=$'\t' read -r a b c; do printf '%-8s %8s %8s\n' "$a" "$b" "$c"; done

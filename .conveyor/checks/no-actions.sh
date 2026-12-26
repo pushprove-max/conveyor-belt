@@ -10,24 +10,43 @@
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 fail() { echo "FAIL [actions]: $*" >&2; exit 1; }
-# hits <file>...: each line that names one, as <file>:<line>: <word>.
+# hits <minimum pages> <file>...: each line that names one, as <file>:<line>: <word>.
 hits() {
-  perl -ne 's/\b(?:This|The) project runs no GitHub Actions\b//g;
-    print "$ARGV:$.: $1\n" while /(\bActions\b|\b[Ww]orkflows?\b|\bCI\b|[Ss]corecard)/g; close ARGV if eof' "$@"
+  perl -e '
+    my $min = shift;
+    for my $file (@ARGV) {
+      open my $fh, "<", $file or do {
+        next if $!{ENOENT};
+        die "$file: $!\n";
+      };
+      my $page = do { local $/; <$fh> };
+      next if $page =~ /\0/ || $page !~ /./;
+      $count++;
+      my $line = 0;
+      for (split /\n/, $page) {
+        $line++;
+        s/\b(?:This|The) project runs no GitHub Actions\b//g;
+        print "$file:$line: $1\n" while /(\bActions\b|\b[Ww]orkflows?\b|\bCI\b|[Ss]corecard)/g;
+      }
+    }
+    die "too few text pages\n" if $count < $min' "$@"
 }
 # The text files git lists, but the tests, which name these words to check them, and the release notes
 # (docs/releases/*.md): `conveyor.sh release` writes them into its release commit as the owner saved them, with no card
 # that could change them, so a notes word such as "Actions" would fail every later card.
 listed() { grep -vF '.test.' | grep -v '^docs/releases/'; }
-mapfile -t F < <(cd "$ROOT" && git ls-files README.md CONTRIBUTING.md docs | listed | while IFS= read -r f; do grep -Iq . "$f" && echo "$f"; done)
+mapfile -t F < <(cd "$ROOT" && git ls-files README.md CONTRIBUTING.md docs | listed)
 [ ${#F[@]} -gt 2 ] || fail "the README, the contributing guide and docs/ are not found: ${F[*]}"
-out=$(cd "$ROOT" && hits "${F[@]}") || fail "the pages could not be read: $out"
+out=$(cd "$ROOT" && hits 3 "${F[@]}") || fail "the pages could not be read: $out"
 [ -z "$out" ] || fail "a page names GitHub Actions, a workflow, CI or Scorecard: $out"
 
 T=$(mktemp -d) || exit 1; trap 'rm -rf "$T"' EXIT
 printf '%s\n' 'Open Actions, then Release.' 'Run the release workflow.' 'A CI badge.' 'The Scorecard badge.' \
   'This project runs no GitHub Actions.' 'The project runs no GitHub Actions; CI runs at a release.' > "$T/page.md"
-out=$(cd "$T" && hits page.md | tr '\n' '|')
+# A binary image with a forbidden word must not count as a page or shift its line numbers.
+printf 'CI\n\0Actions\n' > "$T/image"
+# An unstaged deletion still appears in git ls-files and must not stop the scan.
+out=$(cd "$T" && hits 1 image deleted.md page.md | tr '\n' '|') || fail "scan failed after a deletion"
 [ "$out" = 'page.md:1: Actions|page.md:2: workflow|page.md:3: CI|page.md:4: Scorecard|page.md:6: CI|' ] \
   || fail "the check named [$out], not each word, with the allowed sentence alone left out"
 # Bug caught: release notes with a word such as "Actions" failed the check, though no card can change them.
