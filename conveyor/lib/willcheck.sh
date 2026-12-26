@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The section `# What the review will check` (willcheck()), which only the build session and the fix session of review
 # findings read when rules.willcheck is on: card() adds it as each starts (lib/card.sh: the build's after its brief, the
-# fix's after its card prompt, before its findings), never to the card's prompt (sprompt), which the review, the judge
-# and every other session read.
+# fix's after its card prompt, before its findings), never to sprompt or the review and judge prompt (rprompt).
 # - each item of the issue's Done when (SPLITSIZE's doneWhen, lib/slices.sh: the issue or the card's split slice is the
 #   issue json the card is built against) as D<n>, under its kind's rule: one line a kind, in the order the items first
 #   give it, with the reviewer's rule worded as the review prompt words it (the bullet of REVIEWT, lib/prompts.sh, that

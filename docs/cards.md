@@ -235,7 +235,7 @@ rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
 
 The card prompt starts with the card rules under `# Rules`: the core rules, then the pack's `.conveyor/card-rules.md`,
 then each area rule file that the issue's paths match. The line `Conveyor card <card id>. <header>` comes after the
-rules, then the issue and the rest of the brief. Each review gets this prompt. Builds, fixes and rebuilds get it
+rules, then the issue and the rest of the brief. Builds, fixes and rebuilds get this prompt
 unless you choose the lean build start (below). The rules come first because the
 Claude and OpenAI prompt caches match a prompt from its start. So cards with the full build start share the same
 prompt start up to the first area rule file when they have the same setting of the rule Only the Test step runs tests.
@@ -247,9 +247,13 @@ still writes them. A fix that continues its session from the cache gets only its
 card prompt again. A review on any CLI gets its own instructions after the rules and before the line `Conveyor card`,
 so reviews of cards with the same rules also share the same prompt start up to the end of the rules.
 
+The reviewer and judge get the same rules, issue and findings from blocked cards. Their prompts leave out earlier
+build attempts and the instructions to make the change, run tests, write commit trailers, run Precheck and run Lint.
+They see the trailers the builder wrote and whether the rule Skip the Test step is on.
+
 When the issue has a `## Chain` section, the brief has a `# Chain tests` section after the card record, with the text
 of `conveyor/rules/chain.md`: each Chain bullet is one test case that calls the real command or route. The review
-reads the same brief, so a Chain case that writes its own data is a finding. A review follow-up of such an issue gets
+gets this section too, so a Chain case that writes its own data is a finding. A review follow-up of such an issue gets
 the section too, and so does a follow-up of that follow-up. A `## Chain` heading inside a fenced block or an HTML
 block such as `<pre>` does not count. When GitHub's limit stops the read of the issue that a follow-up follows, the
 card goes back to the queue. When `gh` cannot read that issue for another cause, the card blocks.

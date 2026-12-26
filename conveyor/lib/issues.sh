@@ -365,17 +365,18 @@ keptway() { # <issue json> <kept body file>
     if ($now | section) != ($was | section) then "build" elif ($now | asks) != ($was | asks) then "review"
     elif ($now | approvals) > ($was | approvals) then "land" else "wait" end'
 }
-# What the brief of a retried issue's card carries: the latest entries of the issue's attempts record (attempts(), lib/attempts.sh; kept by `retry --fresh` too), the findings of the review now beside the worktree (the
+# The findings shared by build, review and judge: the review beside the worktree (the
 # blocked card's last one, put there by card()) and the finding of every follow-up withdrawn for the issue.
 # Every finding is carried, none cut: when they are too many for a brief (a prompt must not grow without bound), the
 # brief holds the first of them, whole lines, and names the file beside the worktree that holds them all.
 # The withdrawn follow-ups are read from two places, each once (by issue number): the .withdrawn files of the issue's
 # blocked cards, and GitHub, for an issue that `retry` gave back: withdrawn() below. The files alone miss a follow-up
 # withdrawn before they were written (withdrawn and closed as "completed") or on another machine.
-# When GitHub does not answer, the brief says the list may be short and where to look. Of a card with no GitHub issue (issue 0), only its attempts record, read by <card> (attemptkey()).
-carried() { # <issue> <worktree> [<card>]
-  local f w k g='' miss='' all head max=60000 old at # at: the latest entries of the issue's attempts record (lib/attempts.sh), first, apart from the findings: it has a limit of its own, so it is never cut with them nor put in their file
-  at=$(attempts "$(attemptkey "$1" "${3:-}")"); [ -z "$at" ] || printf '%s\n\n' "$at"; [ "$1" != 0 ] || return 0; f=$(grep -Ev "$NOTFINDING" "$2.review" 2>/dev/null)
+# When GitHub does not answer, the brief says the list may be short and where to look.
+carried() { # <issue> <worktree>
+  local f w k g='' miss='' all head max=60000 old
+  [ "$1" != 0 ] || return 0
+  f=$(grep -Ev "$NOTFINDING" "$2.review" 2>/dev/null)
   old=$(stdb ask issue retried "$1" 2>/dev/null)
   w=$(jq -r --argjson n "$1" --arg st "$ST" 'select(.issue == $n and .step == "blocked" and (.kept // "") != "") | "\($st)/\(.kept)/\(.card).withdrawn"' <<<"$old" 2>/dev/null \
     | while IFS= read -r k; do cat "$k" 2>/dev/null; done)
@@ -399,7 +400,7 @@ carried() { # <issue> <worktree> [<card>]
 }
 # What the brief of an issue's card says of the findings of the issue that a sort moved to the self-heals list or the
 # docs list (healsmove(), lib/heals.sh, from: sort): the body still holds them, as the sort never edits a body, but a
-# batch card or a docs sweep card fixes them. The builder, the reviewer and the judge read the same brief, so none of
+# batch card or a docs sweep card fixes them. The builder, the reviewer and the judge read this section, so none of
 # them holds the card to them.
 healsbrief() { # <issue>
   cat "$SELFHEALS" "$HEALSDROPPED" "$DOCSDRIFT" 2>/dev/null | jq -rs --argjson n "$1" --arg repo "$REPO" 'map(objects | select(.from == "sort" and .issue == $n and (.repo // $repo) == $repo)) | select(length > 0)

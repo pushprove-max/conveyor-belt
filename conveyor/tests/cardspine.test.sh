@@ -302,7 +302,7 @@ t_cardspinerelease() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = a.test.sh ] || fail "release-prep's draft did not run its linked file alone: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }
 # Bug it catches: with a Spine set, a main-red fix card still staged its entry's links in .conveyor/test-links.json
-# (card.sh redbrief(), mainred.sh testlinks()), a file no card's list reads then. With the Spine off the same entry
+# (cardred.sh redbrief(), mainred.sh testlinks()), a file no card's list reads then. With the Spine off the same entry
 # stages them: that run shows the fixture's links would land, so the first run proves the Spine kept them off.
 # Bug it catches too: with a Spine the fix card's issue (redfix.sh redissue()) still said the card links the failed
 # file to the landing's files, a link the card then never staged; with the Spine off it says so.

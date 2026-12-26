@@ -9,7 +9,7 @@ issuepart() { # <issue json> [<parent>]
 # has a `## Chain` heading outside fenced blocks (chained() below), or, for a review follow-up (its body opens
 # "Follow-up to #N (Conveyor card ", fuparent(), lib/paths.sh), when issue N's body has one, up that chain (a follow-up
 # of a follow-up) at most FUDEPTHMAX (lib/paths.sh) reads back (ghissue(), lib/ghlimit.sh), as cardmockup() reads it.
-# The review is given the card's prompt, so it holds the paragraph too, and a Chain case that writes its data itself
+# The review prompt includes the Chain paragraph too, and a Chain case that writes its data itself
 # is a finding. The brief is made only when each issue up the chain was read: one GitHub's limit refused fails with 3,
 # its number printed last, so cardopen() (lib/card.sh) gives the card back; one gh could not read (an HTTP 502) fails
 # (1), said on stderr, so the card blocks with that reason (cardopen()). Bug: such a read gave a brief with no paragraph. gh's empty answer is no such

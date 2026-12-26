@@ -215,14 +215,18 @@ yesrule() { # [the control record, when the caller has read it]
 }
 # The fixed header of a brief; its dependencies sentence (the pack's linkFromMain) is left out when that is empty, its
 # run-the-touched-tests one with teststeponly() on, and its last lines, on a visible change's yes, with "off" (yesrule()).
-header() { # [off]
+header() { # [off|review]
   local l d='' t='the loop runs the changed tests itself
 before the card lands.'
-  packget linkFromMain l && l=$(jq -r 'join(", ")' <<<"$l") || return 1
   # The rule Skip the Test step on in the record the card started on (testskipon(), lib/spine.sh, as teststeponly()
   # reads it): the Test step runs none of the card's tests (testskip(), lib/testrun.sh); d: a test-command-only item is met (DWRULED, lib/dwopen.sh).
   ! testskipon || { t='the rule Skip the Test step is on, so
 the Test step does not run the changed tests before the card lands.'; d=$'\nA Done-when item that asks only that a test command of the pack passes is met by that rule: write `D<n> met: not run by the engine (the rule Skip the Test step is on)`. Judge an item that adds one more clause to such a command on that clause alone.'; }
+  if [ "${1:-}" = review ]; then
+    printf '%s' "${d:+$t$d}"
+    return
+  fi
+  packget linkFromMain l && l=$(jq -r 'join(", ")' <<<"$l") || return 1
   printf '%s' "Make the change this issue asks for, in this worktree, and nothing beyond it.${l:+
 Dependencies are in place: each of these is linked from the main checkout: $l.}"'
 '"$(teststeponly || printf '%s' "Run only the tests your change touches, once, $RUNLOOP; $t ")$WAITLOOP$d"'

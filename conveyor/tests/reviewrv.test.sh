@@ -350,11 +350,15 @@ t_reviewtesteditswire() {
 t_dwretryjudge() {
   local dir=$T/$CASE
   ckpt after_build
+  # The judge got reviewer output instructions, and the second review could revert to the builder brief.
+  echo "D1 met: page linked in page.sh:1" > "$FXWT.donewhen"
+  echo "Checked: page link" > "$FXWT.trailers"
   # Pre-existing pass-1 side effects must survive a discarded attempt-1 retry untouched.
   jq -cn '{finding: "[P2] prev.sh:1 earlier outside", reason: "prior", effect: "harm"}' > "$FXWT.outside"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'dir=$T/$CASE; c=c7; n=7; wt=$FXWT
     REVIEW_PAUSE=0 vmode="" rv=$REVIEW prv="" sprompt="Build it." pretold="" more="" fixtree="" ftree="" rtree="" br="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" pass=1 docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" from="" refix=""
+    rprompt="Review context"
     issue="{\"number\":7,\"body\":\"Done when: Link the page\",\"labels\":[]}"
     redbrief() { :; }; growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }
     prereview() { go=""; }; pretest() { go=""; }; warmon() { :; }; warmoff() { :; }; began() { :; }
@@ -366,6 +370,7 @@ t_dwretryjudge() {
     echo 0 > "$dir/tr"
     review() {
       local tr; tr=$(($(cat "$dir/tr") + 1)); echo "$tr" > "$dir/tr"; : > "$1.events"
+      printf "%s" "$2" > "$dir/reviewer.$tr"
       if [ "$tr" = 1 ]; then
         printf "%s\n" "[P2] a.sh:1 decline me" "[P2] a.txt:2 heal me" "[P2] c.sh:1 outside me" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"
         jq -cn "{model:\"rev1\",sec:4,tokens:{claude:40,codex:0},usage:{input:30,output:10}}"
@@ -375,6 +380,7 @@ t_dwretryjudge() {
       fi
     }
     judgecall() {
+      printf "%s" "$3" > "$dir/judge.prompt"
       printf "%s\n" "F1 DECLINE: other: not needed" "F2 OUTSIDE: self-heals: log recovers" "F3 OUTSIDE: harm: pre-existing bug" > "$1.judge"
       jq -cn "{model:\"j1\",effort:\"low\",sec:7,tokens:{claude:120,codex:0},usage:{input:100,output:20}}"
     }
@@ -392,6 +398,12 @@ t_dwretryjudge() {
     [ "$(jq "[.[] | select(.step == \"judge\" and .model == \"j1\")] | length" "$dir/case1.steps")" = 1 ] || { echo "pyview steps wrong judge count"; cat "$dir/case1.steps"; exit 18; }
     cmp -s "$dir/case1.steps" "$dir/case1.jqsteps" || { echo "SPENTSTEPS != pyview steps"; diff -u "$dir/case1.steps" "$dir/case1.jqsteps"; exit 19; }'
   [ "$RC" = 0 ] || fail "t_dwretryjudge failed (exit $RC): $(cat "$dir/run.out" 2>&1)"
+  local f
+  for f in "$dir/reviewer.1" "$dir/reviewer.2" "$dir/judge.prompt"; do
+    grep -qF "Review context" "$f" && grep -qF "Checked: page link" "$f" && grep -qF "D1 met: page linked" "$f" || fail "lost review context in $f"
+  done
+  grep -qF 'DONE-WHEN: D<n> holds' "$dir/reviewer.1" && grep -qF 'DONE-WHEN: D<n> holds' "$dir/reviewer.2" || fail "review lost holds instructions"
+  grep -qFx '# Builder Done-when evidence' "$dir/judge.prompt" && ! grep -qF 'DONE-WHEN:' "$dir/judge.prompt" || fail "judge got reviewer instructions"
 }
 
 # Bug it catches: when attempt 2 of a DONE-WHEN review retry fails into block(), attempt 1's judge step/audit record

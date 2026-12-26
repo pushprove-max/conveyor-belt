@@ -313,6 +313,8 @@ fx_load() { # <commands>
   eval "$1"
 }
 fx_in() { # <commands>
+  # Stage fixtures that start after cardopen have no review brief.
+  set -- "rprompt=''; $1"
   if zyg_ok; then zyg_fx "$1" > "$T/$CASE/run.out" 2>&1; RC=$?
   else ( fx_load "$1" ) > "$T/$CASE/run.out" 2>&1; RC=$?; fi
   [ "$RC" != 9 ] || fail "the engine could not be loaded: $(cat "$T/$CASE/run.out")"
