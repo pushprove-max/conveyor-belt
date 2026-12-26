@@ -574,6 +574,57 @@ test('terminal link clicks survive motion and output, while tmux receives drags 
   }
 });
 
+test('tmux cut OSC 8 links in older messages open beyond the first letter without absorbing nearby text', async () => {
+  const env = makeRealXtermEnv();
+  const { window, doc, host } = env;
+  let term;
+  class SpyTerminal extends window.Terminal {
+    constructor(opts) { super(opts); term = this; }
+  }
+  const adapter = window.CT_TERM.createTermAdapter({ win: window, doc, Terminal: SpyTerminal, sessionId: 'ct-abc123' });
+  try {
+    const opened = [];
+    window.open = url => opened.push(url);
+    await adapter.mount(host, { cols: 80, rows: 24 });
+    const { mouse } = setMouseMetrics(term);
+    const write = data => new Promise(resolve => adapter.write(data, resolve));
+    const cut = (name, style = '4;34') =>
+      `${ESC}[${style}m${ESC}]8;;file:///reports/${name}.md\x07r${ESC}]8;;\x07eports/${name}.md${ESC}[0m`;
+    const a = '/api/terms/ct-abc123/file?path=%2Freports%2Fa.md';
+    const b = '/api/terms/ct-abc123/file?path=%2Freports%2Fb.md';
+    const click = (col, row = 0) => {
+      mouse('mousedown', col * 8 + 4, row * 16 + 5);
+      mouse('mouseup', col * 8 + 4, row * 16 + 5);
+      return opened.splice(0);
+    };
+    const wrapped = `${ESC}[3;78H${cut('a')}`;
+    await write(`${cut('a')}, ${cut('b')} normal\r\n${cut('a', '34')}${wrapped}`);
+    mouse('mousemove', 44);
+    const { range } = term._core._linkifier.value._currentLink.link;
+    assert.deepEqual([range.start.x, range.end.x], [1, 12]);
+    for (const col of [0, 5, 11]) assert.deepEqual(click(col), [a]);
+    assert.deepEqual(click(12), []);
+    assert.deepEqual(click(13), []);
+    assert.deepEqual(click(20), [b]);
+    assert.deepEqual(click(28), []);
+    assert.deepEqual(click(5, 1), []);
+    assert.deepEqual(click(5, 3), [a]);
+    mouse('mousedown', 636, 37);
+    await write(wrapped);
+    mouse('mousemove', 4, 53);
+    mouse('mouseup', 4, 53);
+    assert.deepEqual(opened.splice(0), [a]);
+
+    // An explicit line break at the right edge also continues the link, until the style changes.
+    await write(`${ESC}[5;69H${cut('a')}\r\n${ESC}[4;34mmore${ESC}[44mstop${ESC}[0m`);
+    assert.deepEqual(click(3, 5), [a]);
+    assert.deepEqual(click(4, 5), []);
+  } finally {
+    adapter.dispose();
+    env.cleanup();
+  }
+});
+
 // Bug it catches (#3865): OSC 8 file:// links fail to route through /api/terms/<id>/file in a new tab,
 // accept foreign hostnames, or allow javascript: links through after allowNonHttpProtocols is enabled.
 test('OSC 8 file:// links open through /api/terms/<id>/file for empty, localhost, or session host only', async () => {
