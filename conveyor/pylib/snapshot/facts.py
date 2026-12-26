@@ -77,7 +77,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
         "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault", "privshut",
-        "movedout", "healsfixre", "healsfixest")
+        "movedout", "healsfixre", "healsfixest", "panel")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",

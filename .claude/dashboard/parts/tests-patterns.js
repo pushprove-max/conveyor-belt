@@ -14,7 +14,7 @@
 // (`conveyor.sh testaction pattern-scan`); with no Tests model and no model picked it is disabled and says so. From its
 // click until the data shows the scan, the box shows a bar and the sending state, then the answer (S.psSent, sentBox());
 // a refusal shows under Run scan (#2680). While a
-// scan runs, the box shows a bar of its time used, its text as it comes, Stop (pattern-scan [stop, <id>]) and Copy.
+// scan runs, the box shows a bar of its time used, Show output, Stop (pattern-scan [stop, <id>]) and Copy.
 // The newest scan that ended done (latest) opens in a drawer (one the reader closed stays closed: drawer()), whose
 // summary says the counts in each pattern are of the day the scan started: its patterns by tier (not one the store holds as
 // closed: the Closed patterns fold under it lists those with their reason, closedPart(); nor one it holds as landed:
@@ -230,20 +230,20 @@
     head.append(h('span', 'board-label', NAME), progress(`${s.state === 'sending' ? 'Sending' : 'Started'}: ${NAME}`));
     if (s.state === 'sending') head.append(h('span', 'board-from', SENDING));
     el.append(head);
-    if (s.state === 'started') el.append(h('pre', 'tests-out', 'Started. Its text shows here as it comes.'), ...(s.text ? [filled('p', 'board-from', s.text, null)] : []));
+    if (s.state === 'started') el.append(h('pre', 'tests-out', 'Started. Select Show output when the log is ready.'), ...(s.text ? [filled('p', 'board-from', s.text, null)] : []));
     return el;
   }
-  // A scan that runs or waits: a bar of its time used, its text as it comes, Stop and Copy.
+  // A scan that runs or waits: a bar of its time used, Show output, Stop and Copy.
   function runBox(a) {
     const h = S.ctx.h, el = h('div', 'tests-box tests-patterns-live'), head = h('div', 'tests-box-head'), btns = h('div', 'tests-box-btns');
     const text = S.texts.get(a.id) || '';
     el.dataset.id = a.id;
     head.append(h('span', 'board-label', NAME), ...actNow(a, false));
-    const out = h('pre', 'tests-out', text || 'Started. Its text shows here as it comes.');
+    const out = a.hasText && !text ? S.showOutput(a) : h('pre', 'tests-out', text || 'Started. No output yet.');
     out.setAttribute('aria-live', 'polite');
     btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'pattern-stop', `Stop: ${NAME}`,
-      () => send('pattern-scan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id))),
-    button('Copy', 'btn-quiet', 'pattern-copy', `Copy the text: ${NAME}`, () => copy(S.texts.get(a.id) || '')));
+      () => send('pattern-scan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id))));
+    if (text) btns.append(button('Copy', 'btn-quiet', 'pattern-copy', `Copy the text: ${NAME}`, () => copy(text)));
     el.append(head, out, btns);
     return el;
   }

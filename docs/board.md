@@ -521,6 +521,10 @@ show their loading state. If the data does not come, the panels show the error. 
 to try again. The **Waiting to build** tile adds the issues of all projects. It shows a dash until the Board has the
 data of each project.
 
+If the live feed stops, the Board keeps the open Tests or Self-heals list on screen while it checks for changes.
+When you use a compact Board snapshot with `shots` or `mockup-diff.mjs`, the tool reads both lists from the
+project host before it draws the page.
+
 A help line under a part of a panel says what that part means, for example under the heading of On the belt. A panel
 that is empty, or that cannot show its data, has no help line. The note under **Pause <project> after current** and
 the note under **Pause all projects** say what the button does, at each width.
@@ -3915,8 +3919,8 @@ in the last seven days, the list shows "No card-test CPU was recorded in the las
 **Plan suite speedup** starts a session on the Tests model. The session reads the suite and plans the settings to
 change and the cards to file for the target (`conveyor.sh testaction suite-plan`, in
 [commands](commands.md)). It changes nothing. With no Tests model, the button is off and says "Set the Tests model
-first." While the plan runs, the box shows a bar of the time used, the text of the session as it comes, **Stop** and
-**Copy**. Only an admin can start or stop a plan.
+first." While the plan runs, the box shows the time used. Select **Show output** to read the session log.
+Only an admin can start or stop a plan.
 
 When a plan is done, its drawer opens in the box. Each setting that the plan switches has a checkbox, with its value
 and the reason. **Apply N settings** sets the settings that you checked (`conveyor.sh suite-plan apply`). The cards are
@@ -3959,7 +3963,7 @@ the box shows "Started." with its answer, until the scan shows as running. If yo
 back, the box is still there, also when you started a scan in the other project. If the build machine refuses the scan,
 **Run scan** comes back with "Not started:" and the reason under it. If the scan does not show as running 5 minutes
 after it started, **Run scan** comes back with a line that gives the time the build machine took the scan. While the scan runs, the box shows a
-bar of the time used, the text of the session as it comes, **Stop** and **Copy**. Only an admin can start or stop a
+bar of the time used. Select **Show output** to read the scan log. Only an admin can start or stop a
 scan.
 
 When a scan is done, its drawer opens in the box. When you close the drawer, it stays closed when you go to another
@@ -4366,8 +4370,9 @@ longest ago (`conveyor/README.md`, Mutation checks).
 An open row also shows its newest action, in a box under its buttons. When Judge ends, its result moves to the Judge tab. When you click Judge, Run or Explain the
 slowdown, the box shows at once, with a bar and "Starting", until the build machine answers. When the build machine
 takes the action, the box shows "Asked" until the next update says whether the action runs or waits. A queued action shows a
-bar, "Queued, N ahead" and Stop. While it runs, you see its time bar, the time it used, its text as it comes, Stop and
-Copy. When it ends, you see its result in the same box. When the build machine refuses the action, the box shows "Not
+bar, "Queued, N ahead" and Stop. While it runs, you see its time bar, the time it used and Stop.
+When the action writes a log, select **Show output** to read it. The open log updates with the Tests list.
+Select **Copy** to copy the text. When the action ends, you see its result in the same box. When the build machine refuses the action, the box shows "Not
 started" and the reason. With no model for the test actions, Judge and Explain the slowdown send nothing, and the box
 says "Set the Tests model first.". Optimize and Mutation check show on a line under the buttons in the same way: sent,
 the reason when they are refused, the issue filed, or the state of the check (queued with the files before it, running

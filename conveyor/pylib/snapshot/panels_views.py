@@ -643,6 +643,8 @@ def _tests_of(rec):
     return {
         "repo": g(rec, "repo"),
         "repoUrl": g(rec, "repoUrl"),
+        **({"testSummary": g(rec, "snap", "testSummary"), "testsRev": g(rec, "snap", "partRevs", "tests")}
+           if g(rec, "snap", "partRevs", "tests") and "tests" not in rec["snap"] else {}),
         "tests": tests_out,
         "testActions": ta_out,
         "control": ctl if isinstance(ctl, dict) else None,

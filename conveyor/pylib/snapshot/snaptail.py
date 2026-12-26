@@ -218,7 +218,7 @@ def testsin(f, r, tp, sp):
         r["testActions"] = testactions(f, r, tp[2])
         r["tests"], r["testMap"] = suitein(tp[0], sp), tp[1]
         nightlyin(f, r)
-    if sp is not None:
+    if sp is not None and "bench" in sp:
         r["bench"] = sp["bench"]
 
 
@@ -429,7 +429,8 @@ def tail(f, r, k, saw, pr, archjudged, err=sys.stderr, tp=None, sp=None):
     parsed = []
     dec = declined(f, k.declined, jrec, jold, archjudged, parsed=parsed)
     rr = reviewerrates(f, k.declined, jrec + jold, parsed=parsed)
-    r = full(f, r, dec, rr, healssnap(f, k.cards, k.ended, r), pr, mv, tp, sp)
+    sh = r["selfheals"] if "partRevs" in r else healssnap(f, k.cards, k.ended, r)
+    r = full(f, r, dec, rr, sh, pr, mv, tp, sp)
     r["reviewStops"] = reviewstops([*archjudged, *jold, *jrec])
     with procs.stage("history"):
         hs = history(f, r, err, dec.get("version"))

@@ -252,7 +252,7 @@
     const mode = b.control?.mode ?? p?.mode;
     const push = pushInfo(b);
     return { repo, belt, paused, mode, requeue: belt.filter(c => !c.stays).length,
-      debug: rows(projectTests?.testActions?.actions).filter(a => a.action === 'debug' && a.round),
+      debug: projectTests?.testSummary?.debug ?? rows(projectTests?.testActions?.actions).filter(a => a.action === 'debug' && a.round),
       ...stoppedCards(b, p, data('needs')), ...today(b, p, data('landed')),
       slots: (p?.used ?? belt.length) + '/' + (p?.cap ?? b.cap ?? '—'),
       ...pick(b, p, belt), push: push.text, pushInfo: push, map: mapText(map), testsFault, lanes: laneRows(lanes) };

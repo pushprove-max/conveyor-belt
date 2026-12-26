@@ -47,6 +47,14 @@ def belt_line(rec, kept=0):
 
 class StatusBehind(unittest.TestCase):
 
+    def test_live_summary_keeps_heals_count_and_no_tests_notice(self):
+        data = json.loads(snap(0, 0))
+        data.update(testSummary={"noTestsYet": True}, selfheals={"areas": [{"count": 2}, {"count": 3}]})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            watch_conveyor.status_belt("acme", json.dumps(data), NOW, 0)
+        self.assertIn("no tests yet", out.getvalue())
+        self.assertIn("self-heals list: 5 finding", out.getvalue())
+
     def test_status_explains_why_no_tests_ran(self):
         data = json.loads(snap(0, 0))
         data["tests"] = {"noTestsYet": True}

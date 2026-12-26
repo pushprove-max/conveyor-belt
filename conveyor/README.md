@@ -3932,9 +3932,9 @@ session changed the card. When a check no longer holds, the card is blocked with
 The snapshot's `testActions` holds `seat` (the Tests seat, or null), `limit` and `actions`: the records of the 20
 newest actions, running and kept, of each file's newest older judge with a verdict, and of each debugger of a debug
 run that one of these is part of or that is one of a file's 5 newest debug runs, newest first; the other records stay
-in the state folder. Each also has `text`, the last 16,000 characters of its `<id>.txt` as it is at the
-snapshot (null when there is none), and `textCut`, true when that left the start out. So the Board's Tests page shows
-the text as it comes, and each result it lists has its text after the action ends and after a reload.
+in the state folder. The full `snapshot` command includes `text`, the last 16,000 characters of `<id>.txt`
+(null when there is none), and `textCut`, true when that leaves the start out. The Tests part gives
+`hasText` instead. Select **Show output** on the Board to read the log.
 
 ## Mutation checks
 
@@ -4231,6 +4231,12 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 - `--json` prints one JSON object with `repo`, `time`, `snapshotAt`, `snapshotAge`, `recordsNewer`, `controlNewer`, `loop`, `engine`, `cap`, `belt`, `queue`, `unpushedCount`, `needsYou`, and `guard`.
 
 ## The snapshot
+
+Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
+It gives the test counts, Card Spine,
+last suite run and Self-heals counts. `partRevs` tells you when to ask for either list again.
+Use `conveyor.sh snapshot --part tests` or `conveyor.sh snapshot --part heals` to read one list.
+On the Tests page, open an action or a failure to read its output. The full command includes both lists.
 
 `conveyor.sh snapshot` prints one JSON record of everything the Board's live views show: what needs you, the belt,
 the queue and the open issues, health, the day's and the week's totals of cost and metrics, and the newest of the

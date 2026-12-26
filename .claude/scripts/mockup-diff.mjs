@@ -249,9 +249,13 @@ const SHA = /^[0-9a-f]{64}$/;  // a version's digest, as parts/plan-file.js take
 // digest (`{"<sha256>": "<text>"}`), or one text, for the plan's mockup source. Throws when the file cannot be read, is not JSON,
 // is not an object, or has no panels object (the page refuses such data, app-feed.js apply(), and draws nothing from
 // it, so a report would compare its empty view), or when its api is not an object or has a key of another shape.
-export function snapshotOf(file) {
+export function snapshotOf(file, validateOnly = false) {
   let d;
-  try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`${file}: not a JSON snapshot: ${e.message}`); }
+  try {
+    const raw = fs.readFileSync(file, 'utf8').trim();
+    const published = /^window\.DASH = ([\s\S]+);$/.exec(raw);
+    d = JSON.parse(published ? published[1] : raw);
+  } catch (e) { throw new Error(`${file}: not a JSON snapshot: ${e.message}`); }
   if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${file}: a snapshot is a JSON object`);
   if (!d.panels || typeof d.panels !== 'object' || Array.isArray(d.panels)) {
     throw new Error(`${file}: a snapshot has a panels object, as the Board's data.js does (the JSON of conveyor.sh snapshot has none)`);
@@ -272,7 +276,33 @@ export function snapshotOf(file) {
       throw new Error(`${file}: the snapshot's api key ${JSON.stringify(k)} is not a host path with no query, as api/plans or ${MOCKUP_KEY}`);
     }
   }
+  if (!validateOnly) exportParts(dash.panels);
   return { text: `window.DASH = ${JSON.stringify(dash)};`, api };
+}
+
+// Standalone pages have no /part server. One full snapshot per project also supplies logs and tails.
+function exportParts(panels) {
+  const tests = panels.tests?.data, declined = panels.declined?.data;
+  const parts = new Map();
+  function project({ repo, repoUrl, readAt }) {
+    if (!parts.has(repo)) {
+      const script = fileURLToPath(new URL('dashboard.sh', import.meta.url));
+      const meta = JSON.stringify({ repo, repoUrl, readAt });
+      const r = spawnSync('bash', [script, '--part', repo, 'export', meta], { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
+      if (r.status !== 0) throw new Error(`Cannot export ${repo}: ${r.error || r.stderr || r.signal || r.status}`);
+      parts.set(repo, JSON.parse(r.stdout));
+    }
+    return parts.get(repo);
+  }
+  if (declined?.healParts) {
+    declined.heals = declined.healParts.map((source) => project(source).heals);
+    delete declined.healParts;
+  }
+  for (const t of [tests, ...Object.values(tests?.others || {})]) {
+    if (!t?.testsRev) continue;
+    Object.assign(t, project(t).tests);
+    delete t.testsRev;
+  }
 }
 
 // A page given a snapshot is read at this address, as its host serves it (jsdom asks no interceptor for a file:

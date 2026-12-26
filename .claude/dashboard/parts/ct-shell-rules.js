@@ -214,7 +214,7 @@
     if (f.waitingCount > 0) put('terminal', f.waitingCount, 'warn');
     else put('terminal', f.terms, 'info');
     put('live', projects.filter((p) => p.state !== 'running').length + (f.paused ? 1 : 0), 'warn');
-    put('tests', files.length, 'warn');
+    put('tests', Array.isArray(f.files) ? files.length : f.warnings, 'warn');
     put('selfheals', f.heals, 'info');
     put('telemetry', f.faults, 'bad');
     put('rules', f.rules, 'warn');
@@ -247,7 +247,7 @@
       issues: (x) => { const o = obj(obj(x.read('rules')) && x.read('rules').open); return o && num(o.count) ? o.count : null; },
     },
     tests: {
-      explorer: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.files) ? t.files.filter(activeTestFile).length : null; },
+      explorer: (x) => { const t = x.read('tests'); return Array.isArray(t?.tests?.files) ? t.tests.files.filter(activeTestFile).length : t?.testSummary?.active ?? null; },
       history: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.edits) ? t.edits.length : null; },
     },
     get selfheals() { return heals.figures; },

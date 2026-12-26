@@ -379,6 +379,84 @@ class HandRuns(unittest.TestCase):
 
 
 class Kept(unittest.TestCase):
+    def panel(self, main, st, d, mode):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = assemble.run(st, [*snapfix.snapargs(main, d, LIMITS), "panel=" + mode])
+        self.assertEqual(rc, 0, err.getvalue()[-2000:])
+        return jqv.loads(out.getvalue())
+
+    def test_runner_death_without_a_record_write_invalidates_both_running_panels(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            for kind in ("check", "fix"):
+                write(os.path.join(st, f"heals{kind}.json"), jl({"state": "running", "pid": DEAD}))
+
+            def request(mode):
+                return self.panel(main, st, d, mode)
+
+            with mock.patch.object(procs, "kill0", return_value=True) as action, mock.patch.object(procs, "alive", return_value=True) as heal:
+                first = request("live")
+                write(os.path.join(st, "snapshot.json"), enc(first))
+                self.assertEqual(request("heals")["selfheals"]["check"]["state"], "running")
+                self.assertEqual(request("tests")["testActions"]["actions"][0]["state"], "running")
+                action.return_value = False
+                heal.return_value = False
+                after = request("live")
+                for tab in ("tests", "heals"):
+                    self.assertNotEqual(first["partRevs"][tab], after["partRevs"][tab])
+                self.assertEqual(request("tests")["testActions"]["actions"][0]["state"], "failed")
+                sh = request("heals")["selfheals"]
+                for kind in ("check", "fix"):
+                    self.assertEqual(sh[kind]["state"], "failed")
+
+    def test_live_skips_panels_and_details_but_keeps_badges_and_flaky_owners(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            write(os.path.join(st, "selfheals.jsonl"), jl({"id": "a", "area": "docs", "finding": "a finding"}))
+
+            def request(mode):
+                return self.panel(main, st, d, mode)
+
+            with mock.patch.object(testkeys, "keys", side_effect=AssertionError), mock.patch.object(tests, "parts", side_effect=AssertionError), \
+                    mock.patch.object(assemble.suite, "parts", side_effect=AssertionError), mock.patch.object(tests, "testacts", side_effect=AssertionError):
+                live = request("live")
+            self.assertFalse({"tests", "testActions"} & live.keys())
+            self.assertNotIn("entries", live["selfheals"])
+            self.assertEqual(live["selfheals"]["areas"], [{"area": "docs", "count": 1}])
+            self.assertEqual(live["testMap"]["state"], "made")
+            self.assertIn("t/a.test.sh", live["flaky"][0]["files"])
+            write(os.path.join(st, "snapshot.json"), enc(live))
+            self.assertEqual(request("heals")["selfheals"]["entries"][0]["finding"], "a finding")
+            part = request("tests")
+            rows = part["tests"]["files"]
+            summary = live["testSummary"]
+            self.assertEqual(summary["spine"], part["tests"]["spine"])
+            self.assertEqual(summary["warnings"], sum(x["tracked"] and bool(x["slower"] or x["flaky"]) for x in rows))
+            self.assertEqual(summary["removed"], sorted(x["file"] for x in rows if x["removed"]))
+            action = next(x for x in part["testActions"]["actions"] if x.get("hasText"))
+            self.assertNotIn("text", action)
+            self.assertEqual(assemble.tabs.detail(st, action["id"])["text"], "the judge said so\n")
+            failure = next(x for r in rows for x in r["failures"] if "tailId" in x)
+            self.assertNotIn("tail", failure)
+            self.assertTrue(assemble.tabs.detail(st, failure["tailId"])["text"])
+
+    def test_unrelated_picks_reviews_and_control_do_not_rebuild_tests(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            self.build(main, st, d)
+            path = os.path.join(st, "control.json")
+            with open(path) as fh:
+                ctl = json.load(fh)
+            ctl["tests"]["effort"] = "medium"
+            write(path, json.dumps(ctl))
+            original = testkeys.lines
+            extra = [enc(line("other", 99, step, "09T00:00:00")) for step in ("picked", "review")]
+            with mock.patch.object(assemble.issues, "snapissues", return_value=[{"number": 99, "title": "Edited", "labels": []}]), \
+                    mock.patch.object(testkeys, "lines", lambda f, k: original(f, k) + extra):
+                _, made, _ = self.build(main, st, d)
+            self.assertEqual(made["tests"], 0)
+
     def build(self, main, st, d):
         """One real build of the snapshot on the fixture, with each maker of a Tests part (testspart(), mapboard(),
         testowners()) and the test line reader of the records' running summaries (testkeys' TESTS) counted. Gives

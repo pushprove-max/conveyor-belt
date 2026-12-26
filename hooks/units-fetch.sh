@@ -47,7 +47,7 @@
 # the machine the maphost line names): only the lanes, the Foreman, the engine and, when the feed does not carry it
 # (or is of another machine), the test map are read, and the host line is
 # `host <empty> feed 0`.
-# fresh: the short check saw these records change, so their snapshots are built now (`snapshot --fresh`), not the
+# fresh: the short check saw these records change, so their snapshots are built now (`snapshot --live --fresh`), not the
 # kept ones. stamp: the short check alone (below), which prints `stamps <local | ssh | none>`, then <repo> <checksum>
 # for every record, and exits 1 when the host did not answer.
 set -uo pipefail
@@ -460,7 +460,7 @@ view='def win: if type == "object" then del(.costly) | if (.prev | type) == "obj
 pass='split("\u001e")[:-1][] | split("\u001f") | "\(.[0])\t\(.[1] // "" | try (fromjson | '"$view"' | tojson) catch "null")"'
 cutc='. "$1" && p_path && jq -R -r -s "$2"'
 cmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg l "$engine/conveyor/lib/portable.sh" --arg v "$pass" --arg c "$cutc" '$ARGS.positional as $f
-  | "{ :; ", (.records[] | "printf \"%s\\037\" \(.repo | @sh); s=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) snapshot\(.repo as $r | if any($f[]; . == $r) then " --fresh" else "" end) 2>/dev/null) && printf \"%s\" \"$s\"; printf \"\\036\"; "),
+  | "{ :; ", (.records[] | "printf \"%s\\037\" \(.repo | @sh); s=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) snapshot --live\(.repo as $r | if any($f[]; . == $r) then " --fresh" else "" end) 2>/dev/null) && printf \"%s\" \"$s\"; printf \"\\036\"; "),
     "} | bash -c \($c | @sh) _ \($l | @sh) \($v | @sh); "' --args "$@" <<<"$got")
 if [ "$remote" = 0 ]; then out=$(timeout -k 2 50 bash -c "$cmd"); rc=$?; how=local
 else out=$(rssh 50 "$tmcmd$cmd" -o ServerAliveInterval=15 -o ServerAliveCountMax=4); rc=$?; how=ssh

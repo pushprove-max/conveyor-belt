@@ -119,11 +119,11 @@ function tabsHarness({ query = '?tab=selfheals&project=sample&repo=sample', tab 
     holdInner: () => null,
     putInner() {},
     putCutSoon() {},
-    idsOf: () => [],
+    idsOf: (t) => t === 'rules' ? ['rules'] : [],
     readsOf: () => [],
     drawsFrom: () => false,
     partOf: (id) => (id === 'selfheals' ? 'declined' : id),
-    tabOf: (id) => (id === 'selfheals' ? 'selfheals' : id === 'rules' ? 'rules' : 'overview'),
+    tabOf: (id) => (['selfheals', 'rules', 'tests'].includes(id) ? id : 'overview'),
     draw() {},
     drawHead() {},
     drawTabs() {},
@@ -139,6 +139,81 @@ function tabsHarness({ query = '?tab=selfheals&project=sample&repo=sample', tab 
 const okJson = (body) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
 const errResp = (code, msg) => Promise.resolve({ ok: false, status: code, text: () => Promise.resolve(msg) });
 const tick = () => new Promise((r) => setImmediate(r));
+
+test('overlapping Tests updates keep selected rows visible and ignore the superseded reply', async () => {
+  const pending = [];
+  const { core, asks } = tabsHarness({ tab: 'tests', fetchImpl: () => new Promise((resolve) => pending.push(resolve)) });
+  const data = { repo: 'sample', repos: ['sample'] };
+  const loaded = (file) => ({ data: { ...data, tests: { files: [file] } } });
+  core.last = { cut: true, run: 'r', revs: new Map([['tests', 1]]), panels: { tests: loaded('old') } };
+  for (const rev of [2, 2, 3]) {
+    const was = core.last;
+    const tests = { data: { ...data, tests: null, testsRev: 'r' + rev } };
+    core.last = { ...was, revs: new Map([['tests', rev]]), panels: { tests } };
+    if (was.revs.get('tests') === rev) {
+      core.keepAsked(was);
+      core.askParts();
+    } else core.panelUpdated('tests', was.panels.tests, was.revs.get('tests'));
+    assert.equal(core.last.panels.tests.data.tests.files[0], 'old');
+    assert.equal(core.waiting({ id: 'tests' }), null);
+  }
+  assert.deepEqual(asks, ['part?repo=sample&tab=tests', 'part?repo=sample&tab=tests']);
+  pending[0](okJson({ panels: { tests: loaded('superseded') } }));
+  await tick();
+  assert.equal(core.last.panels.tests.data.tests.files[0], 'old');
+  pending[1](okJson({ panels: { tests: loaded('new') } }));
+  await tick();
+  assert.equal(core.last.panels.tests.data.tests.files[0], 'new');
+});
+
+test('data.js polls keep both open lists and do not restart pending reads at the same revision', async () => {
+  const repo = 'sample', repos = [repo];
+  const { core, asks } = tabsHarness({ tab: 'tests', fetchImpl: () => okJson({ panels: {
+    tests: { data: { repo, tests: { files: ['file'] } } },
+    declined: { data: { heals: [{ repo, entries: ['entry'] }] } },
+  } }) });
+  core.alsoAsks = ['selfheals'];
+  function poll(rev) {
+    const was = core.last;
+    core.last = { cut: false, revs: new Map(), panels: {
+      board: { data: { repo, repos } },
+      tests: { data: { repo, repos, testsRev: rev, tests: null } },
+      declined: { data: { healParts: [{ repo, rev }] } },
+    } };
+    core.keepAsked(was);
+    core.askParts();
+  }
+  poll('r1');
+  await tick();
+  for (const rev of ['r1', 'r2', 'r2']) {
+    poll(rev);
+    assert.equal(core.last.panels.tests.data.tests.files[0], 'file');
+    assert.equal(core.last.panels.declined.data.heals[0].entries[0], 'entry');
+    assert.equal(core.waiting({ id: 'tests' }), null);
+    assert.equal(core.waiting({ id: 'selfheals' }), null);
+    assert.equal(asks.length, rev === 'r1' ? 2 : 4);
+  }
+  await tick();
+});
+
+test('a selected project summary must fetch Tests once for the Rules Spine picker', async () => {
+  const { core, asks } = tabsHarness({ tab: 'rules', fetchImpl: () => okJson({ panels: {
+    tests: { data: { repo: 'sample', tests: { files: [{ file: 'a.test.sh' }] } } },
+  } }) });
+  core.readsOf = () => ['tests'];
+  core.last = { cut: true, panels: {
+    tests: { data: { repo: 'sample', repos: ['sample'], testsRev: 'r1', tests: null } },
+    rules: { data: { repo: 'sample', repos: ['sample'] } },
+  } };
+  core.askParts();
+  await tick(); await tick();
+  assert.deepEqual(asks, ['part?repo=sample&tab=tests']);
+  core.tab = 'tests';
+  core.askParts();
+  await tick(); await tick();
+  assert.deepEqual(asks, ['part?repo=sample&tab=tests']);
+  assert.equal(core.last.panels.tests.data.tests.files[0].file, 'a.test.sh');
+});
 
 // Bug it catches (#3550 E1): real incremental panel events always carry a bumped panel rev, so panelUpdated() dropped
 // loaded Self-heals, Rules others, and Card Inspector project data on every live change, flashing skeletons or errors.

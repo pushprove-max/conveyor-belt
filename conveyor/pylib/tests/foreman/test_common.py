@@ -750,6 +750,8 @@ class Ask(Base):
         with open(m + "/conveyor/conveyor.sh", "w", encoding="utf-8") as f:
             f.write('printf "%s|" "$CONVEYOR_MAIN" "$CONVEYOR_RETRYBY" "$@"\n')
         self.assertEqual(common.ask("beta", m, "retry", "it's \"x\"  y"), (0, f"{m}|foreman|retry|it's \"x\"  y|"))
+        # A Foreman status that invokes the full export builds both heavy panels on every poll.
+        self.assertEqual(common.ask("beta", m, "snapshot", "--fresh"), (0, f"{m}||snapshot|--live|--fresh|"))
         rc, _ = common.ask("beta", self.t + "/missing", "control")
         self.assertNotEqual(rc, 0, "a main that is not there: the ask fails")
         with self.assertRaises(ValueError):

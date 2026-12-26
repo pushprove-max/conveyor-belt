@@ -10,7 +10,7 @@
 // folded list of the top 5 tracked test files by recorded card-test CPU over the last 7 days
 // (tests.suiteNow.weeklyCardCost). Plan suite speedup sends POST control {action: suite-plan, args:
 // [--target, <min>]} (`conveyor.sh testaction suite-plan`); with no Tests model it is disabled and says so. While a plan
-// runs, the box shows a bar of its time used, its text as it comes, Stop (suite-plan [stop, <id>]) and Copy. The newest
+// runs, the box shows a bar of its time used, Show output, Stop (suite-plan [stop, <id>]) and Copy. The newest
 // plan that ended done (tests.suitePlan) opens in a drawer: a checkbox for each TOGGLE line with Apply N settings
 // (suite-plan-apply [<id>, <setting>...]: the values are the plan's), and its cards by wave, each with a checkbox, the
 // CPU seconds it saves and a fold to edit its title and text, with File N selected cards (suite-plan-file [<id>,
@@ -105,18 +105,18 @@
     });
     return row;
   }
-  // A plan that runs or waits: a bar of its time used, its text as it comes, Stop and Copy.
+  // A plan that runs or waits: a bar of its time used, Show output, Stop and Copy.
   function runBox(a) {
     const h = S.ctx.h, el = h('div', 'tests-box tests-speed-live'), head = h('div', 'tests-box-head'), btns = h('div', 'tests-box-btns');
     const text = S.texts.get(a.id) || '';
     el.dataset.id = a.id;
     head.append(h('span', 'board-label', NAME));
     head.append(...actNow(a, false));
-    const out = h('pre', 'tests-out', text || 'Started. Its text shows here as it comes.');
+    const out = a.hasText && !text ? S.showOutput(a) : h('pre', 'tests-out', text || 'Started. No output yet.');
     out.setAttribute('aria-live', 'polite');
     btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'suite-stop', `Stop: ${NAME}`,
-      () => send('suite-plan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id))),
-    button('Copy', 'btn-quiet', 'suite-copy', `Copy the text: ${NAME}`, () => copy(text)));
+      () => send('suite-plan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id))));
+    if (text) btns.append(button('Copy', 'btn-quiet', 'suite-copy', `Copy the text: ${NAME}`, () => copy(text)));
     el.append(head, out, btns);
     return el;
   }

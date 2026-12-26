@@ -8,6 +8,7 @@ import os
 import re
 import ssl
 import struct
+import subprocess
 import threading
 import time
 
@@ -100,7 +101,9 @@ def shown_part(key, part, repo=None):
     if d is None:
         return part
     if key == 'declined':
-        cut = {x: v for x, v in d.items() if x not in ('heals', 'healsSummary')}
+        cut = {x: v for x, v in d.items() if x not in ('heals', 'healParts')}
+        if 'healParts' in d:
+            cut['healsRev'] = [x['rev'] for x in d['healParts']]
         if isinstance(d.get('heals'), list):
             cut['healsSummary'] = heals_summary(d['heals'])
         return dict(part, data=cut)
@@ -153,12 +156,73 @@ def scope_texts(key, part):
     if d is None:
         return {}
     if key == 'declined':
+        if 'healParts' in d:
+            return {'heals': json.dumps([(x['repo'], x['rev']) for x in d['healParts']])}
         return {'heals': json.dumps(d['heals'], sort_keys=True)} if isinstance(d.get('heals'), list) else {}
     if key in PROJECT_PARTS and 'others' in d:
         o = d.get('others') if isinstance(d.get('others'), dict) else {}
         repos = ([d['repo']] if isinstance(d.get('repo'), str) and d['repo'] else []) + [r for r in o if isinstance(r, str) and r and r != d.get('repo')]
         return {r: json.dumps(v, sort_keys=True) for r in repos if (v := one_project(d, r)) is not None}
     return {}
+
+
+def fetch_part(directory, repo, tab, arg):
+    import dashboard_server_control as control
+    run = control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh'), '--part', repo, tab, arg],
+                             _base.OLDER_LIMIT, env=control.dash_env(directory))
+    if run.returncode:
+        raise ValueError(run.stderr.strip() or f'dashboard.sh --part {repo} {tab} exited {run.returncode}')
+    data = json.loads(run.stdout)
+    if not isinstance(data, dict) or (tab != 'output' and data.get('repo') != repo):
+        raise ValueError(f'invalid {tab} answer for {repo}')
+    return data
+
+
+def serve_part(handler, feed, events, repo, tab, q):
+    panels = events.data['panels']
+    parts = part_of(panels, repo, tab)
+    if parts is None:
+        return handler.reply(404, f'the Board holds no project {repo}')
+    try:
+        if 'output' in q:
+            ident = q['output'][0]
+            if tab != 'tests' or not re.fullmatch('[0-9a-f]{12}|[0-9a-f]{64}', ident):
+                return handler.reply(400, 'invalid test output id')
+            return handler.json_reply(200, fetch_part(handler.directory, repo, 'output', ident), {'Cache-Control': 'no-store'})
+        d = part_data(panels.get('declined')) or {}
+        t = part_data(parts.get('tests')) or {}
+        sources = d.get('healParts') if tab == 'heals' else None
+        if t.get('testsRev'):
+            sources = [{'repo': repo, 'repoUrl': t.get('repoUrl'), 'rev': t['testsRev']}]
+        if not sources:
+            raise ValueError(f'no sources for {tab}')
+        scope = [(x['repo'], x['rev'], x.get('repoUrl')) for x in sources]
+        # Batch retries need the latest read time even when the host has the same entries.
+        reads = [x.get('readAt') for x in sources]
+        tag = '"' + hashlib.sha256(json.dumps([tab, scope, t, reads], sort_keys=True).encode()).hexdigest() + '"'
+        if _base.etag_matches(handler.headers.get('If-None-Match'), tag):
+            handler.tag = tag
+            handler.send_response(304)
+            return handler.end_headers()
+        key = (repo, tab)
+        with feed.panel_lock:
+            prev, body, old_scope, rows = feed.panel_cache.get(key, (None, None, None, None))
+            if tag != prev:
+                if tab == 'tests':
+                    row = fetch_part(handler.directory, repo, tab, json.dumps(sources[0]))
+                    t.update({k: row[k] for k in ('tests', 'testActions', 'testMap')})
+                    del t['testsRev']
+                else:
+                    if scope != old_scope:
+                        rows = [fetch_part(handler.directory, x['repo'], tab, json.dumps(x)) for x in sources]
+                    heals = [dict(row, readAt=at) for row, at in zip(rows, reads)]
+                    parts['declined'] = {'error': None, 'data': {'heals': heals}}
+                body = json.dumps({'panels': parts, 'updatedAt': events.data.get('updatedAt')}, separators=(',', ':')).encode()
+                feed.panel_cache[key] = tag, body, scope, rows
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+        return handler.reply(502, f'could not read {repo} {tab}: {exc}')
+    handler.tag = tag
+    handler.send_json(200, body, {'X-Answered-At': str(int(time.time()) + 1)})
 
 
 def open_stream(handler, websocket):
@@ -302,6 +366,7 @@ class Feed:
 
     def __init__(self, directory):
         self.path = os.path.join(directory, 'data.js')
+        self.panel_cache, self.panel_lock = {}, threading.Lock()
         self.cond = threading.Condition()
         self.version, self.data, self.texts, self.events, self.seen = 0, None, None, None, None
         self.ranks, self.scope_ranks, self.read_scopes = {}, {}, {}

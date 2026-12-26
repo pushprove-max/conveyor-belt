@@ -563,6 +563,8 @@ def ask_line(repo, main, args, e):
         fm += f"CONVEYOR_REVIEWRETRY={shlex.quote(e['CONVEYOR_REVIEWRETRY'])} "
     if args[0] == "retry":
         fm += "CONVEYOR_RETRYBY=foreman "
+    if args[0] == "snapshot" and args[1:] in ((), ("--fresh",)):
+        args = ("snapshot", "--live", *args[1:])
     # An unqualified status would apply this record's issue numbers to every project on the host.
     if args == ("foreman", "status"):
         args = (*args, repo)

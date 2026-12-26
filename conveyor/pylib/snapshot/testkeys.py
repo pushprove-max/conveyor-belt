@@ -12,12 +12,8 @@ the card records, the pack and main's checkout.
 
 A file is keyed by its size, mtime and ctime to the nanosecond and inode, a link's by its target's (stats(); no line
 when it is not there): written again, even to the same size in the same second, it gives another key.
-- owners, and the start of the other two: main's HEAD, the change of its tracked files since (git diff HEAD: an edit
-  not committed is read too) and the list of its tracked files (git ls-files: a deletion or an add staged changes the
-  index, not the diff), which give the tracked test files, their text and the test-speed survey; of the pack (left
-  out of main's diff), only its test and tests objects, which the parts read, so a change to another key keeps the
-  parts; the engine's code and the pack schema; and the tools on PATH that neverwhy() looks for (node, python3).
-- tests: <since> and TZ with /etc/localtime (its 7 days are local days); open issues without readAt and control including rules;
+- owners: tracked test paths and file stamps, the pack's test settings and the engine.
+- tests: <since> and TZ with /etc/localtime, the test-speed survey, history start and testskip;
   the end offset and sum of the test lines (a card's start leaves the key as it was); the flaky entries inside the flaky days of
   now (flakyAgain counts them from the clock, so an entry that ages out changes the part with no file written); and
   the files flaky.json, slow.json, suiteruns.jsonl, testrules.json and .jsonl, and the test actions' and mutation
@@ -29,13 +25,13 @@ when it is not there): written again, even to the same size in the same second, 
   that file. None, so the part is not kept, when the pack cannot be read, or while the progress or the build record
   names a pid: whether that process still runs changes the part with no file written."""
 import glob
-import hashlib
 import os
 
 from .facts import PackError, readtext
 from .jqv import enc, fromdate_or, loads
 from .linesum import TESTS, linesum, sha
 from .parts import git
+from .testfiles import testtracked
 from .testmap import maplang, maptool
 
 
@@ -63,13 +59,22 @@ def files(d, pattern):
     return sorted(glob.glob(os.path.join(glob.escape(d), pattern)))
 
 
-def lines(f, k):
+def signatures(data):
+    """Small live revision inputs. Keep the full test lines in the separate Tests reader."""
+    for x in TESTS[1](data):
+        yield {"step": x["step"], "card": x["card"], "issue": x["issue"],
+               "rev": sha(enc(x).encode("utf-8", "surrogateescape"))}
+
+
+def lines(f, k, *, compact=False):
     """testlines(): JSON text, parsed only on a miss. The retried lines, the ended list's, then the copy's records from
     their running summaries (linesum.py: retried.jsonl.tests.copy, archive/ended.jsonl.tests.copy, <state>.tests.copy)."""
     ended = [x for x in (k.ended or "").split("\n") if x]
-    return (linesum(f.path("RETRIED") + ".tests", k.retried, TESTS, raw=True)
-            + linesum(os.path.join(f.st, "archive", "ended.jsonl.tests"), ended, TESTS, raw=True)
-            + linesum(f.state + ".tests", k.cards, TESTS, k.lineage, k.link, raw=True))
+    reader = ("testRevs", signatures, TESTS[2]) if compact else TESTS
+    suffix = "." + reader[0]
+    return (linesum(f.path("RETRIED") + suffix, k.retried, reader, raw=True)
+            + linesum(os.path.join(f.st, "archive", "ended.jsonl") + suffix, ended, reader, raw=True)
+            + linesum(f.state + suffix, k.cards, reader, k.lineage, k.link, raw=True))
 
 
 def flakynow(f):
@@ -92,29 +97,51 @@ def engine(f):
             *files(os.path.join(c, "pylib"), "*.py"), *files(os.path.join(c, "pylib", "snapshot"), "*.py")]
 
 
-def keys(f, k, ctl, since, iss):
+def ownerskey(f, paths):
+    names = [os.path.join(f.main, p) for p in paths]
+    return sha(enc([paths, stats(names), f.get("test"), f.get("tests"), stats(engine(f))]).encode("utf-8", "surrogateescape"))
+
+
+def controls(ctl):
+    c = ctl or {}
+    return [c.get("testsFrom"), (c.get("rules") or {}).get("testskip")]
+
+
+def relevant(f, ls):
+    # Picks and reviews affect only Optimize filings, including cards filed without an issue.
+    from .tests import jsonl, tacards
+    a = os.path.join(f.st, "testactions")
+    issues = {x["issue"] for x in jsonl(readtext(os.path.join(a, "filed.jsonl"))) if x.get("event") == "filed" and isinstance(x.get("issue"), int)}
+    cards = {x["card"] for x in tacards(os.path.join(a, "cards.json")) or [] if x["card"]}
+    for line in ls:
+        if '"step":"test"' in line or '"step":"landed"' in line:
+            yield line
+        else:
+            x = loads(line)
+            if x.get("issue") in issues or x.get("card") in cards:
+                yield line
+
+
+def keys(f, k, ctl, since):
     """The Keys of this build's Tests parts, read before any part reads its inputs; ctl the control record (the
     build's copy), since the first of the tests part's 7 days."""
     try:
-        tv, tsv, tm = enc(f.get("test")), enc(f.get("tests")), f.text("test.map")
+        m, tm = ownerskey(f, testtracked(f)), f.text("test.map")
     except PackError:
-        tv, tsv, tm = "", "", None
-    pk = os.path.relpath(f.pack, f.main)
-    diff = git(f, "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD", "--", f":(exclude,literal){pk}") or ""
-    ls = git(f, "ls-files", "-z") or ""
-    h = hashlib.sha256("\0".join([diff, "tracked", ls, "pack", tv, tsv, "engine", stats(engine(f))]).encode("utf-8", "surrogateescape"))
-    m = f"head {(git(f, 'rev-parse', '-q', '--verify', 'HEAD') or '').strip()}\nmain {h.hexdigest()}\nnode {f.which('node')}\npython3 {f.which('python3')}\n"
-    ls_ = lines(f, k)
-    data = "".join(x + "\n" for x in ls_).encode("utf-8", "surrogateescape")
+        m, tm = "", None
     a = os.path.join(f.st, "testactions")
+    filings = stats([os.path.join(a, "filed.jsonl"), os.path.join(a, "cards.json")])
+    ls_ = list(relevant(f, lines(f, k)))
+    data = "".join(x + "\n" for x in ls_).encode("utf-8", "surrogateescape")
     tests = (f"{m}since {since}\ntz {os.environ.get('TZ', 'unset')}\n"
-             f"inputs {sha(enc([iss, ctl]).encode('utf-8', 'surrogateescape'))}\n"
-             f"lines {len(data)} {sha(data)}\nflaky {flakynow(f)}\n"
+             f"inputs {enc(controls(ctl))} {f.which('node')} {f.which('python3')}\n"
+             f"survey {git(f, 'log', '-1', '--format=%H', '--', '.conveyor/test-times.json')}\n"
+             f"lines {len(data)} {sha(data)}\nflaky {flakynow(f)}\n{filings}"
              + stats(["/etc/localtime", *(os.path.join(f.st, n) for n in ("flaky.json", "slow.json", "suiteruns.jsonl", "testrules.json", "testrules.jsonl")),
-                      os.path.join(a, "filed.jsonl"), os.path.join(a, "cards.json"), *files(a, "*.json"),
+                      *files(a, "*.json"),
                       *files(os.path.join(a, "mutations"), "*.json"), os.path.join(a, "mutations", "asked")]))
     mk, tool = mapkey(f, m, tm)
-    return Keys(m, tests, mk, ls_, tool)
+    return Keys(m, tests if m else None, mk, ls_, tool)
 
 
 def mapkey(f, m, tm):
@@ -132,5 +159,5 @@ def mapkey(f, m, tm):
         own = f"lang {lang}\ntool {tool[0]}|{tool[1]}\n"
     else:
         own = ""
-    return f"{m}map {tm}\n{own}" + stats([os.path.join(d, n) for n in ("test-map.json", "test-map.run.json", "test-map.build.json")]
+    return f"{m}map {tm} {git(f, 'rev-parse', 'HEAD')}\n{own}" + stats([os.path.join(d, n) for n in ("test-map.json", "test-map.run.json", "test-map.build.json")]
                                          + [os.path.join(f.st, "suiteruns.jsonl")] + ([os.path.join(f.main, tm)] if tm not in ("", "off") else [])), tool

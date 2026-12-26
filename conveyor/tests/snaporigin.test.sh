@@ -9,6 +9,22 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh" # snapsamenow()
 
+# Bug it catches: the shell serves the compact writer's record for full and single-panel requests too.
+t_snapparts() {
+  setup '[]'
+  local s
+  mkdir -p "$ST/testactions"
+  echo '{"id":"aaaaaaaaaaaa","action":"run","state":"done"}' > "$ST/testactions/aaaaaaaaaaaa.json"
+  echo 'action log' > "$ST/testactions/aaaaaaaaaaaa.txt"
+  echo '{"id":"h1","area":"docs","finding":"example"}' > "$ST/selfheals.jsonl"
+  s=$(loop snapshot --live) && jq -e '.partRevs.tests and .partRevs.heals and .selfheals.areas[0].count == 1
+    and (.selfheals | has("entries") | not) and (has("tests") | not)' <<<"$s" >/dev/null || fail "live snapshot lost counts or included panels"
+  loop snapshot --part tests | jq -e '(.testActions.actions[0] | .hasText and (has("text") | not)) and (has("selfheals") | not)' >/dev/null || fail "Tests part leaked logs or heals"
+  loop snapshot --output aaaaaaaaaaaa | jq -e '.text == "action log\n"' >/dev/null || fail "no action output"
+  loop snapshot --part heals | jq -e '.selfheals.entries[0].id == "h1" and (has("tests") | not)' >/dev/null || fail "missing Self-heals part"
+  loop snapshot | jq -e '.selfheals.entries[0].id == "h1" and .testActions.actions[0].text == "action log\n" and .tests.spine' >/dev/null || fail "incomplete full snapshot"
+}
+
 # Bug it catches (self-heals list): a `git push` by hand from main's checkout moves only origin's ref here
 # (refs/remotes/origin/main), which no input of the kept snapshot watched, so snapsame() kept it, redated, and
 # queue.red still listed a push fix whose commit origin then held (redqueued(), atorigin()) until SNAPIDLE passed.

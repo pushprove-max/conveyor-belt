@@ -887,6 +887,23 @@ kept_parts() {
 # the Board's own machine, as that object with target, localAvailable and command as --tuning's and host (the host's
 # name, or "this machine").
 work() { firstread work 0 '{host: $h, groups: (.groups | sort_by(-.cpu) | map(.processes |= map(.command |= .[:200]))), other: (.other | map(.command |= .[:200]))}'; }
+
+# The same project selection and remote environment as --older. Only the host opens main.
+dashboard_part() (
+  set -o pipefail
+  local host main engine target recs why remote cmd arg
+  hostof || { echo "dashboard: no $2 part: $why" >&2; return 1; }
+  case $2 in
+    tests|heals) arg="--part $2" ;;
+    export) arg='' ;;
+    output) [[ $3 =~ ^([0-9a-f]{12}|[0-9a-f]{64})$ ]] || return 2; arg="--output $3" ;;
+    *) return 2 ;;
+  esac
+  cmd=$(jq -er --arg r "$1" --arg e "$engine/conveyor/conveyor.sh" 'first(.[] | select(.repo == $r) | .main | @sh)
+    | "CONVEYOR_MAIN=\(.) bash \($e | @sh) snapshot"' <<<"$recs") || { echo "dashboard: no project $1" >&2; return 1; }
+  if [ "$2" = output ]; then onhost "$cmd $arg"; return; fi
+  onhost "$cmd $arg" | PYTHONPATH="${HERE%/*/*}/conveyor" python3 -S -m pylib.snapshot.tabs project "$2" "$3"
+)
 tuning() { local l=0; [ $# = 0 ] || { [ "$*" = --local ] && l=1; } || { echo "usage: dashboard.sh --tuning [--local]" >&2; return 2; }
   firstread tuning "$l" 'objects | select((.host | type) == "string" and (.items | type) == "array" and (.fine | type) == "array")
   | {target: $t, localAvailable: $a, host, os, summary, scannedMs, command: $c, items, fine}'; }

@@ -273,7 +273,7 @@
   // Each snapshot and panel event holds the parts of one project alone, the one the feed asked for (feedRepo(),
   // below; the project the Board steers when it asked for none, or for one the server does not hold): the Board's,
   // the Rules', the Tests' and the Benchmarks' others are empty, and the declined part omits heals in favor of
-  // healsSummary. Data.js holds them all (app.last.cut is false).
+  // healsSummary. A testsRev marks a summary even for the selected project. Full exports have no such marker.
   // Each tab, with the server's name of it and the parts it asks for. Rules asks for every project's (Presets and Set
   // up a project list each one); Self-heals for its list, which holds every project's entries. Plan (parts/plan-page.js)
   // asks for the Rules part of the steered project alone, and waits for it.
@@ -313,15 +313,17 @@
   const staleKey = (id, repo) => (id === 'declined' ? 'declined' : `${id} ${repo}`);
   function partsNeeded(t, includeStale = false) {
     const at = PART_TABS[t];
-    if (!at || !app.last || !app.last.cut) return [];
+    if (!at || !app.last) return [];
+    if (!app.last.cut && !partData('tests')?.testsRev && !partData('declined')?.healParts) return [];
     const [tab, ids] = at;
     if (tab === 'heals') {
       const d = partData('declined'), r = projectOnly() || repoNames()[0];
       return d && (!own(d, 'heals') || (includeStale && partStale.has('declined'))) && r ? [[tab, r]] : [];
     }
-    const d = partData(ids[0]), want = t === 'rules' ? (d && Array.isArray(d.repos) ? d.repos : []) : [projectOnly() || param('repo')];
+    const d = partData(ids[0]), want = t === 'rules' ? (d && Array.isArray(d.repos) ? d.repos : []) : [projectOnly() || param('repo') || d?.repo];
     return want.filter((r) => typeof r === 'string' && ids.some((id) => {
       const pd = partData(id);
+      if (id === 'tests' && (pd?.repo === r ? pd : pd?.others?.[r])?.testsRev) return includeStale || !partStale.has(staleKey(id, r));
       if (!holds(pd, r)) return true;
       return includeStale && pd && pd.repo !== r && partStale.has(staleKey(id, r));
     })).map((r) => [tab, r]);
@@ -364,7 +366,7 @@
   function needRepo(id, repo) {
     const tabs = activeTabs();
     if (id === 'rules' && tabs.includes('rules')) return true;
-    const cur = projectOnly() || param('repo');
+    const cur = projectOnly() || param('repo') || partData(id)?.repo;
     if (cur === repo && tabs.some((t) => PART_TABS[t] && PART_TABS[t][1].includes(id))) return true;
     return extraAsks().some(([tab, r]) => r === repo && PARTS_OF[tab].includes(id));
   }
@@ -468,6 +470,11 @@
       return '';
     }
     if (p.repo !== repo) return `the Board sent the ${id} part of another project`;
+    if (id === 'tests' && d?.repo === repo && d.testsRev) {
+      if (p.testsRev || !own(p, 'tests')) return 'the Board sent no Tests list';
+      put({ tests: p.tests, testMap: p.testMap, testActions: p.testActions, testsRev: null });
+      return '';
+    }
     const v = Object.assign({}, p);
     delete v.repos; delete v.others; delete v.modelNames; delete v.openSplits;
     // fromEntries: a key is a key (a project named __proto__ sets no prototype, as Object.assign's would).
@@ -509,12 +516,13 @@
   // Reconciles loaded Self-heals details from wasPart into app.last.panels.declined.
   function reconcileDeclined(d, old, wasRev, wasPartRevs, sameRun) {
     if (!d || own(d, 'heals')) { partStale.delete('declined'); return; }
-    const fresh = !partStale.has('declined') && sameScopeRev('declined', 'heals', wasRev, wasPartRevs, sameRun);
+    const unchanged = sameScopeRev('declined', 'heals', wasRev, wasPartRevs, sameRun);
+    const fresh = !partStale.has('declined') && unchanged;
     if (old && Array.isArray(old.heals)) {
       if (fresh) { keepOne('declined', old, '', true); return; }
       if (activeTabs().includes('selfheals')) { keepOne('declined', old, '', true); partStale.add('declined'); }
       else partStale.delete('declined');
-      invalidatePart('declined', null);
+      if (!unchanged) invalidatePart('declined', null);
     } else if (!fresh) {
       partStale.delete('declined');
       invalidatePart('declined', null);
@@ -529,21 +537,31 @@
     if (!d) { for (const sk of Array.from(partStale)) if (sk.startsWith(`${id} `)) partStale.delete(sk); return; }
     const repos = Array.isArray(d.repos) ? d.repos : [];
     for (const sk of Array.from(partStale)) {
-      if (sk.startsWith(`${id} `) && (sk.slice(id.length + 1) === d.repo || !repos.includes(sk.slice(id.length + 1)))) partStale.delete(sk);
+      if (sk.startsWith(`${id} `) && (!repos.includes(sk.slice(id.length + 1)) || (sk === staleKey(id, d.repo) && !d.testsRev))) partStale.delete(sk);
     }
     const oldMap = new Map();
     if (old) {
-      if (typeof old.repo === 'string' && old.repo) oldMap.set(old.repo, old);
-      if (old.others && typeof old.others === 'object') Object.entries(old.others).forEach(([r, v]) => { if (v && typeof v === 'object') oldMap.set(r, v); });
+      if (typeof old.repo === 'string' && old.repo) {
+        // Carry only the loaded part. The pending revision belongs to the incoming summary.
+        if (!old.testsRev) oldMap.set(old.repo, old);
+        else if (old.tests) oldMap.set(old.repo, { ...old, testsRev: null });
+      }
+      if (old.others && typeof old.others === 'object') Object.entries(old.others).forEach(([r, v]) => { if (v && typeof v === 'object' && !v.testsRev) oldMap.set(r, v); });
     }
     repos.forEach((r) => {
-      if (typeof r !== 'string' || r === d.repo) return;
-      const sk = staleKey(id, r), fresh = !partStale.has(sk) && sameScopeRev(id, r, wasRev, wasPartRevs, sameRun);
+      if (typeof r !== 'string') return;
+      if (r === d.repo && !(id === 'tests' && d.testsRev)) return;
+      const sk = staleKey(id, r), unchanged = sameScopeRev(id, r, wasRev, wasPartRevs, sameRun);
+      const fresh = !partStale.has(sk) && unchanged;
       if (oldMap.has(r) && fresh) { keepOne(id, oldMap.get(r), r, true); return; }
       if (!fresh) {
-        if (oldMap.has(r) && needRepo(id, r)) { keepOne(id, oldMap.get(r), r, true); partStale.add(sk); }
+        if (oldMap.has(r) && needRepo(id, r)) {
+          keepOne(id, oldMap.get(r), r, true);
+          if (r === d.repo) partData(id).testsRev = d.testsRev;
+          partStale.add(sk);
+        }
         else partStale.delete(sk);
-        invalidatePart(id, r);
+        if (!unchanged) invalidatePart(id, r);
       }
     });
   }
@@ -569,6 +587,10 @@
       const sp = sk.indexOf(' '), id = sk.slice(0, sp), repo = sk.slice(sp + 1);
       if (repo !== dropRepo && needRepo(id, repo)) continue;
       const d = partData(id);
+      if (id === 'tests' && d?.repo === repo && d.testsRev) {
+        d.tests = null;
+        d.testActions = null;
+      }
       if (d && d.others && typeof d.others === 'object' && own(d.others, repo)) {
         const nextOthers = Object.fromEntries(Object.entries(d.others).filter(([r]) => r !== repo));
         app.last.panels[id] = Object.assign({}, app.last.panels[id], { data: Object.assign({}, d, { others: nextOthers }) });
@@ -580,15 +602,24 @@
   // stay fresh and failed asks clear so offline failures retry; on a new server run (restart), old in-flight requests
   // are cancelled while actively shown details stay visible until fresh /part replies arrive.
   function keepAsked(was) {
-    const sameRun = Boolean(was && app.last.cut && app.last.run && was.run === app.last.run);
+    // Polls have no server revision counters. Save the compact tokens before merging loaded parts.
+    const tests = partData('tests'), heals = partData('declined')?.healParts;
+    const poll = !app.last.cut && (tests?.testsRev || heals);
+    if (poll) {
+      app.last.partRevs = new Map();
+      if (tests?.testsRev) app.last.partRevs.set('tests', new Map([tests, ...Object.values(tests.others || {})].map((t) => [t.repo, t.testsRev])));
+      if (heals) app.last.partRevs.set('declined', new Map([['heals', JSON.stringify(heals.map((x) => [x.repo, x.rev]))]]));
+    }
+    const sameRun = Boolean(was && (poll ? !was.cut : app.last.cut && app.last.run && was.run === app.last.run));
     if (!sameRun) {
       dropPartCache(CACHE_PARTS);
-      if (!was || !app.last.cut) { partStale.clear(); projectWanted.clear(); return; }
+      if (!was || (!app.last.cut && !poll)) { partStale.clear(); projectWanted.clear(); return; }
     } else {
       partFailed.clear();
       projectAsked.clear();
     }
-    CACHE_PARTS.forEach((id) => reconcilePart(id, was.panels[id], was.revs.get(id), was.partRevs && was.partRevs.get(id), sameRun));
+    const ids = poll ? app.last.partRevs.keys() : CACHE_PARTS;
+    for (const id of ids) reconcilePart(id, was.panels[id], was.revs.get(id), was.partRevs && was.partRevs.get(id), sameRun);
   }
   // An incremental panel event replaced app.last.panels[id]: reconcile loaded Self-heals or multi-project details
   // (keeping unchanged scopes fresh, keeping actively shown invalidated scopes visible while refreshing, dropping
