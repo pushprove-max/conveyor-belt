@@ -7,7 +7,7 @@
 // (sh.count) by that wave partition's key. A redraw or a new snapshot with the same set asks nothing; at most one ask
 // of a sheet is on its way, and none while the sheet's filing is. It also holds the Self-heals page's other rules that
 // take data and return data: wave filing orchestration, wave titles, sheet quick-keep, smart selection, per-project action chunking, the
-// harm cap guard, the harm button's label, the sheet a selection opens, the filing limit and an area's age parts.
+// harm button's label, the sheet a selection opens, the filing limit and an area's age parts.
 (() => {
   'use strict';
   const fileOf = (p) => (typeof p === 'string' ? p.replace(/:[0-9]+(?:[–-][0-9]+)?$/, '') : '');
@@ -114,7 +114,6 @@
     }
     return { status: 'ok', total, filedWaves: total, filedItems, remainingItems: [], said };
   }
-  const harmMax = () => window.DASH_APP.healsMax.harm;
   const TITLE_MAX = 200;
   function fitTitle(base, suffix, cap) {
     if (!suffix) return base.slice(0, cap).trim();
@@ -171,21 +170,15 @@
     if (mode === 'clear') return new Set();
     return next;
   }
-  // Guard bulk Move up to harm above healsMax.harm (10): returns over flag, cap, excess, and hint text.
-  function harmGuard(count, max) {
-    const cap = capOf(max, harmMax()), n = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
-    const excess = Math.max(0, n - cap);
-    return { over: excess > 0, max: cap, excess, hint: excess > 0 ? `Move up to harm: max ${cap} entries at once.` : '' };
-  }
-  // Trim an ordered list of selected keys down to max (default healsMax.harm, 10).
-  function trimKeys(orderedKeys, max) {
-    const cap = capOf(max, harmMax());
-    return new Set((Array.isArray(orderedKeys) ? orderedKeys : []).slice(0, cap));
+  function wavesOf(items, max) {
+    const waves = [], cap = capOf(max, 1);
+    for (let i = 0; i < items.length; i += cap) waves.push(items.slice(i, i + cap));
+    return waves;
   }
   // Group rows by project and slice each project into sequential waves of at most max (default 1) for send() (harm, drop, fixed, again).
   function actionWaves(rows, max) {
     if (!Array.isArray(rows) || !rows.length) return [];
-    const cap = capOf(max, 1), by = new Map(), steps = [];
+    const by = new Map(), steps = [];
     for (const r of rows) {
       if (!r || !r.e) continue;
       const repo = r.e.repo;
@@ -193,7 +186,7 @@
       if (!xs) { xs = []; by.set(repo, xs); }
       xs.push(r);
     }
-    by.forEach((xs, repo) => { for (let i = 0; i < xs.length; i += cap) steps.push([repo, xs.slice(i, i + cap)]); });
+    by.forEach((xs, repo) => wavesOf(xs, max).forEach((wave) => steps.push([repo, wave])));
     return steps;
   }
   // The label of the selection bar's harm button for the kinds of the checked rows: Queue N harm cards when each is a
@@ -296,7 +289,7 @@
   }
   window.DASH_APP.part('heals-cards', () => ({
     fileOf, primaryFileOf, partitionWaves, countOf, retainUnfiled, runWaves, waveTitle, quickKeep,
-    visiblePageState, pickKeys, harmGuard, trimKeys, actionWaves, upLabel, sheetOf,
+    visiblePageState, pickKeys, wavesOf, actionWaves, upLabel, sheetOf,
     MOST: most(), most, overBy, ageParts, activeCount, DROPPED_PAGE, droppedPage,
     isStuckHarm, sortHarms, filterDropped, splitAreas,
   }));

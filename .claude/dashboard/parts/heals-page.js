@@ -576,12 +576,6 @@
   // The entries checked that are still on the page, and the bar that acts on them: written in place (its buttons read
   // the entries checked when clicked).
   const checkedNow = () => S.m.es.filter((r) => S.checked.has(r.key));
-  const orderedCheckedKeys = () => {
-    const seen = new Set(), out = [];
-    for (const r of shown(S.m)) if (S.checked.has(r.key)) { seen.add(r.key); out.push(r.key); }
-    for (const r of S.m.es) if (S.checked.has(r.key) && !seen.has(r.key)) out.push(r.key);
-    return out;
-  };
   function drawBar() {
     const bar = S.parts.bar, rs = checkedNow();
     bar.hidden = !rs.length;
@@ -592,7 +586,7 @@
     const drop = h('button', 'btn btn-quiet', 'Drop selected'), clear = h('button', 'btn btn-quiet', 'Clear');
     // The sheet files for one project and is labelled with one area: that of the most entries checked. The checked
     // entries of its other areas go in too. Rows checked in two projects file no card: the bar says so.
-    const many = cards.sheetOf(rs).repos > 1, hg = cards.harmGuard(rs.length);
+    const many = cards.sheetOf(rs).repos > 1;
     batch.type = 'button'; batch.dataset.act = 'heals-batch'; batch.disabled = many;
     batch.addEventListener('click', () => {
       const s = cards.sheetOf(checkedNow());
@@ -601,21 +595,17 @@
     // Its ask names the count: keyed by it, so a refresh that changes the count puts in a button that says it, and its
     // data-focus gives the focus to the button put in its place (refocus). File a batch card and Clear keep their nodes
     // (patch() matches them by their place), so they need none.
-    up.type = 'button'; up.dataset.act = 'harm'; up.dataset.key = `harm:${rs.length}`; up.dataset.focus = 'bar-harm'; up.disabled = S.busy || hg.over;
-    S.ctx.twice(up, 'spend', `Click again to file ${plural(rs.length, 'follow-up card', 'follow-up cards')}`, () => { const now = checkedNow(); if (now.length && !cards.harmGuard(now.length).over) send(now, 'harm'); });
+    up.type = 'button'; up.dataset.act = 'harm'; up.dataset.key = `harm:${rs.length}`; up.dataset.focus = 'bar-harm'; up.disabled = S.busy;
+    S.ctx.twice(up, 'spend', `Click again to move ${rs.length} up to harm (${plural(rs.length, 'card', 'cards')})`, () => {
+      const now = checkedNow();
+      if (now.length) send(now, 'harm');
+    });
     drop.type = 'button'; drop.dataset.act = 'drop'; drop.dataset.key = `drop:${rs.length}`; drop.dataset.focus = 'bar-drop'; drop.disabled = S.busy;
     S.ctx.twice(drop, 'final', `Click again to drop ${plural(rs.length, 'entry', 'entries')}`, () => { const now = checkedNow(); if (now.length) send(now, 'drop'); });
     clear.type = 'button'; clear.dataset.act = 'clear';
     clear.addEventListener('click', () => { S.checked.clear(); drawEntries(); });
     bar.push(h('strong', 'sh-bar-n', `${rs.length} selected`), batch, up);
-    if (hg.over) {
-      const trim = h('button', 'btn btn-quiet', `Trim to ${hg.max}`);
-      trim.type = 'button'; trim.dataset.act = 'trim-harm'; trim.dataset.key = 'trim-harm'; trim.dataset.focus = 'bar-trim-harm'; trim.disabled = S.busy;
-      trim.addEventListener('click', () => { S.checked = cards.trimKeys(orderedCheckedKeys(), hg.max); drawEntries(); });
-      bar.push(trim);
-    }
     bar.push(drop, clear);
-    if (hg.over) bar.push(h('span', 'sh-hint sh-harm-hint', hg.hint));
     if (many) bar.push(h('span', 'sh-hint', 'A batch card is for one project. Check the entries of one project only.'));
     return bar;
   }
@@ -630,6 +620,7 @@
     if (!S.parts.panes.entries.hidden) drawEntries();
     S.parts.panes.dropped.querySelectorAll('button[data-act="harm-again"]').forEach((b) => { b.disabled = true; });
     const said = [];
+    let moved = 0;
     const go = (i) => {
       if (i >= steps.length) return Promise.resolve(true);
       if (steps.length > 1) { S.note = `Wave ${i + 1} of ${steps.length}…`; noteTo(S.parts.note); }
@@ -640,12 +631,17 @@
         .then((a) => {
           if (!a.ok) {
             const reason = a.localError || a.said;
+            if (act === 'harm') {
+              S.note = `Moved ${moved} of ${rs.length} up to harm. Wave ${i + 1} failed: ${reason}`;
+              return false;
+            }
             S.note = i > 0
               ? `${WORDS[1]} (${i} of ${steps.length} waves): ${said.join('; ')}. Wave ${i + 1}${a.localError ? '' : ' failed'}: ${reason}`
               : a.localError || `${WORDS[0]}: ${reason}`;
             return false;
           }
           said.push(a.said);
+          moved += xs.length;
           if (!again) xs.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); if (S.sel === r.key) S.sel = null; });
           return go(i + 1);
         });

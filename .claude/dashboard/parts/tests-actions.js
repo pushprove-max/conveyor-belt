@@ -6,12 +6,10 @@
   'use strict';
   // What this part uses of panels/tests.js, set when tests.js asks for the part (DASH_APP.part, at the end).
   let PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
-    section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING, ta,
+    section, setting, ACTS, bulk, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, SENDING, ta,
     ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send, copy,
     actArgs, actSaid, stopButton, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
     anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control;
-  // The bar's one line when a list action's request got no answer: the build machine may have done some of its files.
-  const LOST = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
   const UNTRACKED_WHY = 'It is no longer tracked on main.';
 
   // A model seat as three measures: CLI, Model and Effort (In force, a running action's line).
@@ -106,36 +104,8 @@
     });
     return out;
   }
-  // One answer a file: the server answers {results: [{file, id} or {file, refused}]} for a list of files, and the text
-  // of the one action (its id or address on the last line) for a single file.
-  function answersOf(files, text) {
-    let r;
-    try { r = JSON.parse(text); } catch { r = null; }
-    if (obj(r) && Array.isArray(r.results)) {
-      return r.results.filter(obj).map((x) => (typeof x.id === 'string' ? { file: String(x.file), ok: true, text: x.id } : { file: String(x.file), ok: false, text: String(x.refused || 'refused') }));
-    }
-    const last = String(text).split('\n').pop().trim();
-    return files.map((file) => ({ file, ok: true, text: last }));
-  }
-  // An action of the bar on its files: Judge or Run (testaction, then each action started shows on its row as one
-  // started there does) or the issues of Optimize (test-issue). The bar says it is sent at once; then each file's
-  // answer (an action started shows its state there until it ends, then its result), and those left out, show in it.
-  function bulk(what, action, args, files, left, done) {
-    const kind = action === 'testaction' ? 'act' : 'issue';
-    if (files.length > FILES_MAX) { S.answers = { what, kind, lines: [], left, note: `At most ${FILES_MAX} files at a time: ${files.length} are selected. Select fewer.` }; draw(); return; }
-    if (S.busy) { S.answers = { what, kind, lines: [], left, note: WAIT }; draw(); return; }
-    S.answers = { what, kind, pending: true, lines: [], left, note: null };
-    send(action, args, (t) => { const a = answersOf(files, t); return `${what}: ${a.filter((x) => x.ok).length} of ${a.length} taken.`; }, (t) => {
-      const lines = answersOf(files, t);
-      S.answers = { what, kind, lines, left, note: null };
-      if (done) done(lines);
-    }, (why, lost) => {
-      // No answer (#1859): the build machine may have done some files, so none is marked refused; each file's row
-      // shows what the next snapshot says of it.
-      if (lost) { S.answers = { what, kind, lines: [], left, note: null, said: LOST }; return LOST; }
-      S.answers = { what, kind, lines: files.map((file) => ({ file, ok: false, text: why })), left, note: null };
-      return null;
-    });
+  function optimize(items, left) {
+    bulk('Optimize', 'test-issue', items, left, (wave) => wave.flatMap((it) => [it.file, it.title.trim(), it.body.trim()]));
   }
   // A line of the bar's answer: an action started, its state now (its record, else as started here) and, once it
   // ended, its text to open; a Mutation check, its file's check now; else what the build machine answered.
@@ -161,7 +131,7 @@
   function startMany(how, files) {
     const { files: fs, left } = chosen(files, how), names = fs.map((f) => f.file);
     if (!names.length) { S.answers = { what: ACTS[how], kind: 'act', lines: [], left, note: 'No file to act on.' }; draw(); return; }
-    bulk(ACTS[how], 'testaction', [...actArgs(how), ...names], names, left, (lines) => lines.forEach((l) => {
+    bulk(ACTS[how], 'testaction', fs, left, (wave) => [...actArgs(how), ...wave.map((f) => f.file)], (lines) => lines.forEach((l) => {
       if (!l.ok || !ID.test(l.text)) return;
       S.started.set(dk(l.file), { id: l.text, action: how, file: l.file, start: new Date(S.ctx.now()).toISOString(), state: 'asked' });
     }));
@@ -181,10 +151,9 @@
       const { files: fs, left } = chosen(picked, 'optimize');
       S.answers = null;  // the preview names the files left out
       if (!fs.length) { S.answers = { what: 'Optimize', lines: [], left, note: 'No file to act on.' }; draw(); return; }
-      if (fs.length > FILES_MAX) { S.answers = { what: 'Optimize', lines: [], left, note: `At most ${FILES_MAX} files at a time: ${fs.length} are selected. Select fewer.` }; draw(); return; }
       S.withEvidence(fs.map((f) => S.judgeId(f.file)), () => {
         const items = fs.map((f) => { const d = draftIssue(f); return { file: f.file, title: d.title, body: d.body }; });
-        if (noIssue()) { bulk('Optimize', 'test-issue', items.flatMap((it) => [it.file, it.title, it.body]), items.map((it) => it.file), left); return; }
+        if (noIssue()) { optimize(items, left); return; }
         S.ask = { kind: 'many', repo: S.d.repo, items, left };
         S.keep = { act: 'many-title', file: fs[0].file }; draw();
       });
@@ -201,7 +170,7 @@
     const a = S.answers;
     if (a) {
       const ul = h('ul', 'tests-selbar-answers');
-      if (a.pending) { const li = h('li', 'tests-sending'); li.append(progress(`Sending: ${a.what}`), `${a.what}: ${SENDING}`); ul.append(li); }
+      if (a.pending) { const li = h('li', 'tests-sending'); li.append(progress(`Sending: ${a.what}`), a.wave || `${a.what}: ${SENDING}`); ul.append(li); }
       a.lines.forEach((l) => ul.append(answerLine(a, l, files)));
       a.left.forEach((l) => { const li = h('li', 'tests-why', `${l.file}: left out of ${a.what}: ${l.why}`); li.dataset.file = l.file; ul.append(li); });
       if (a.note) ul.append(h('li', 'tests-refused', a.note));
@@ -250,7 +219,7 @@
     note.textContent = x ? refusedSaid(x, a.items.length) : '';
     note.hidden = !note.textContent;
     const wait = modal.querySelector('.sheet-body > .tests-sending'), n = a.items.length;
-    wait.replaceChildren(...(busy ? [progress(`Filing ${n} ${n === 1 ? 'issue' : 'issues'}`), ` Filing ${n} ${n === 1 ? 'issue' : 'issues'}: ${SENDING}`] : []));
+    wait.replaceChildren(...(busy ? [progress(`Filing ${n} ${n === 1 ? 'issue' : 'issues'}`), S.answers?.wave || ` Filing ${n} ${n === 1 ? 'issue' : 'issues'}: ${SENDING}`] : []));
     wait.hidden = !busy;
     modal.setAttribute('aria-busy', String(busy));
     modal.querySelectorAll('button, input, textarea').forEach((x) => { x.disabled = busy || (x.dataset.act === 'bulk-file' && !n); });
@@ -287,10 +256,10 @@
     const bad = a.items.find((it) => !it.title.trim() || /[\r\n]/.test(it.title.trim()) || !it.body.trim());
     // The bar shows why, by the button clicked; the preview already names the files left out.
     if (bad) { const why = `Type a title of one line and a text for the issue about ${bad.file} first.`; S.answers = { what: 'Optimize', lines: [], left: [], note: why, about: bad.file }; draw(); say(why); return; }
-    bulk('Optimize', 'test-issue', a.items.flatMap((it) => [it.file, it.title.trim(), it.body.trim()]), a.items.map((it) => it.file), a.left, () => { S.ask = null; });
+    optimize(a.items, a.left);
   }
   // Optimize's preview for the files selected: one issue a file, its title and body editable; "File N issues" sends
-  // them all in one test-issue, and Cancel files nothing.
+  // them in waves, and Cancel files nothing.
   function manyPreview() {
     const h = S.ctx.h, a = S.ask, el = h('div', 'tests-preview tests-selbar-preview'), n = a.items.length;
     el.dataset.armed = '';
@@ -712,7 +681,7 @@
   }
   window.DASH_APP.part('tests-actions', function (shared) {
     ({ PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
-      section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING,
+      section, setting, ACTS, bulk, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, SENDING,
       ta, ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send,
       copy, actArgs, actSaid, stopButton, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
       anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control } = shared);

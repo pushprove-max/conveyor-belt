@@ -4455,7 +4455,7 @@ file has no active Explorer row.
 
 Each row has a checkbox. The checkbox in the heading selects every file that the search and the filter show. With one
 file or more selected, a bar at the bottom of the screen shows how many, with Judge, Optimize, Run, Mutation check and
-Clear. Judge, Run and Mutation check ask for all the selected files at once. After Mutation check, the rows show
+Clear. After Mutation check, the rows show
 "queued", and the bar says that a check starts only when no card needs a test slot. Optimize shows one issue for each file, each with a title and a text that
 you can edit, and "File N issues" files them. Remove takes one issue out, and N goes down by one. If the newest
 figures show that a file in the preview now runs other test files, "File N issues" takes its issue out, files nothing
@@ -4467,7 +4467,11 @@ not work until the build machine replies. When you click an action, the bar show
 that it left out, with the reason: Optimize leaves out a file that runs other test files, and Judge needs a model for
 the test actions. For each Judge and Run that started, the bar shows its state: queued with how many are before it,
 running with its time bar, and then its result (the verdict, or passed or failed). Open "Its text" to read the text.
-For each Mutation check, the bar shows the state of the check of that file. One action takes at most 20 files.
+For each Mutation check, the bar shows the state of the check of that file.
+The Board sends up to 20 files per wave. It shows "Wave 1 of 3…" and waits for each reply before it sends the
+next wave. If the build machine refuses a file or a wave, the bar shows how many files it took and why it stopped.
+The files it refused and the files the Board did not send stay selected. The Optimize preview keeps your edits
+for those files. If you switch projects, the Board continues to send waves to the original project.
 When no reply comes back from the Board for Judge, Run or Optimize, the bar marks no file as refused. It says that
 the build machine may have done some of them, and that you must check the row of each file before you click again. When no reply comes back for Mutation check, the bar shows each file as refused.
 
@@ -5015,8 +5019,9 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   harm <id>` as **Move up to harm** does. **Drop now** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
   **File a batch card**, **Move up to harm**, **Drop selected** and **Clear**. With only Real bug rows checked,
-  **Move up to harm** reads **Queue N harm cards**. When you select more than 10 rows, **Move up to harm** turns off
-  with a max 10 hint and a **Trim to 10** button that trims the selection to the first 10 rows. **Drop selected** asks
+  **Move up to harm** reads **Queue N harm cards**. The second click confirms the full count. The Board sends up
+  to 10 entries per wave and waits for each reply. If a wave fails, the Board shows how many entries it moved and
+  why it stopped. The remaining entries stay selected. **Drop selected** asks
   for a second click and drops checked entries in waves of up to 400. Above the rows, **Select visible page (N)**
   checks or unchecks the rows drawn on the current page while keeping off-page checks. Beside it, **First 400
   (1 wave)** picks the first 400 matching entries, **All matching (M)** picks every matching entry across pages, and

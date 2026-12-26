@@ -142,6 +142,97 @@ test('Tests on a phone: the bar\'s select-all checkbox stays usable while a Run 
   assert.equal(act(tp(w), 'select-pick').disabled, false, 'the phone\'s select-all is not');
 });
 
+function selectedFiles() {
+  const d = snap(), data = d.panels.tests.data.tests;
+  const ids = Array.from({ length: 45 }, (_, i) => `t/run${i}.test.sh`);
+  data.files = ids.map((file) => ({ ...data.files[0], file }));
+  const w = show(d);
+  act(tp(w), 'select-pick').click();
+  w.posts.splice(0);
+  return { w, ids };
+}
+
+test('Run keeps sending to the original project and counts replies after a project switch', async () => {
+  const { w } = selectedFiles();
+  let reply;
+  w.reply = new Promise((resolve) => { reply = resolve; });
+  act(tp(w), 'bulk-run').click();
+  const other = snap();
+  other.panels.tests.data.repo = 'other';
+  next(w, other);
+  assert.equal(tp(w).querySelector('.tests-selbar'), null, 'the new project cleared the old selection');
+  w.reply = { ok: true, text: async () => 'sent' };
+  reply(w.reply);
+  await settle();
+  assert.deepEqual(w.posts.filter((p) => p.body.action === 'testaction').map((p) => p.body.repo), ['sample', 'sample', 'sample']);
+  assert.match(tp(w).querySelector('.tests-note').textContent, /45 of 45 taken/);
+});
+
+test('Mutation check preserves file order when each wave prepends and shows the whole queued count', async () => {
+  const { w } = selectedFiles(), expected = names(w), queue = [];
+  w.reply = { ok: true, text: async () => {
+    const { action, args } = w.posts.at(-1).body;
+    assert.equal(action, 'mutate');
+    queue.unshift(...args);
+    return `conveyor: mutation check asked of ${args.length} file(s), at the front of the idle queue.`;
+  } };
+  act(tp(w), 'bulk-mutate').click();
+  await settle();
+  assert.deepEqual(queue, expected);
+  assert.match(tp(w).querySelector('.tests-said').textContent, /45 files/);
+});
+
+test('Optimize keeps edited unfiled issues and removes filed issues after a second-wave refusal', async () => {
+  const { w } = selectedFiles();
+  act(tp(w), 'bulk-optimize').click();
+  const modal = w.document.querySelector('.tests-optimize-modal');
+  const items = () => [...modal.querySelectorAll('.tests-preview[data-file]')];
+  const before = items().map((el) => el.dataset.file);
+  TA.type(act(items().at(-1), 'many-title'), 'Edited title');
+  TA.type(act(items().at(-1), 'many-body'), 'Edited body');
+  w.reply = { ok: true, text: async () => {
+    w.reply = { ok: false, status: 409, text: async () => 'queue full' };
+    return 'filed';
+  } };
+  act(modal, 'bulk-file').click();
+  await settle();
+  assert.equal(modal.hidden, false);
+  assert.deepEqual(items().map((el) => el.dataset.file), before.slice(20));
+  assert.equal(act(items().at(-1), 'many-title').value, 'Edited title');
+  assert.equal(act(items().at(-1), 'many-body').value, 'Edited body');
+  assert.match(modal.querySelector('.tests-refused').textContent, /queue full/);
+});
+
+for (const refuse of [false, true]) {
+  test(`Run accepts 45 files and ${refuse ? 'stops on wave two with unfinished rows selected' : 'waits for each reply before sending the next wave'}`, async () => {
+    const { w, ids } = selectedFiles();
+    let reply;
+    w.reply = new Promise((resolve) => { reply = resolve; });
+    act(tp(w), 'bulk-run').click();
+    const requests = () => w.posts.filter((p) => p.body.action === 'testaction').map((p) => p.body.args);
+    const status = () => tp(w).querySelector('.tests-selbar-status').textContent;
+    for (const [i, size] of (refuse ? [20, 20] : [20, 20, 5]).entries()) {
+      await settle();
+      assert.equal(requests().length, i + 1);
+      const [verb, ...files] = requests()[i];
+      assert.equal(verb, 'run');
+      assert.equal(files.length, size);
+      assert.ok(status().includes(`Wave ${i + 1} of 3…`), status());
+      const ok = !refuse || i !== 1;
+      reply({ ok, status: ok ? 200 : 409, text: async () => ok ? JSON.stringify({ results: files.map((file) => ({ file, id: '123456789abc' })) }) : 'queue full' });
+      w.reply = new Promise((resolve) => { reply = resolve; });
+    }
+    await settle();
+    const sent = requests().flatMap((args) => args.slice(1));
+    if (refuse) {
+      assert.equal(requests().length, 2);
+      assert.match(status(), /20 of 45.*queue full/);
+      const selected = Array.from(tp(w).querySelectorAll('.tests-row [data-act="select"]:checked'), (box) => box.closest('.tests-row').dataset.file);
+      assert.deepEqual(selected.sort(), ids.filter((id) => !sent.slice(0, 20).includes(id)).sort());
+    } else assert.deepEqual(sent.sort(), ids.sort());
+  });
+}
+
 // Bug it catches: a tracked file with no timed run showed "Not timed yet" over every figure, its Mutants caught too,
 // and sorted last by Mutants caught, though its mutation check was done. TA.snap()'s timed files have no check.
 const UNTIMED = 't/untimed.test.sh';
