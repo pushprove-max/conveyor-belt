@@ -641,10 +641,10 @@ test line and the Board name the files that did not run. When the step runs the 
 after the failed one run too. The cases of that file that passed run again too, unless the test command can leave
 out one case of a file. When the rule is off, the card runs every case that it selects. A release's suite runs every
 case with either setting. When main is red, Conveyor keeps running the selected tests after a failure.
-It does the same for a main-red fix card. If changed tests before review or a GO card's tests stop early
-and all the failures also occur on main,
-Conveyor retries once with the rule off so the remaining files can run. It still skips flaky cases and files
-that passed with the same inputs. The Rules tab's row in
+It does the same for a main-red fix card. If a run stops early and all the failures also occur on main,
+the next step depends on when the tests ran. Before review, if main is red, the card goes to review
+without another test run. After GO, Conveyor retries once with the rule off so the remaining files can run.
+It still skips flaky cases and files that passed with the same inputs. The Rules tab's row in
 Capacity sets the rule, as do `conveyor.sh control rules failfast=off` and `failfast=on`.
 
 The rule **Only the Test step runs tests** is off in a new project. When it is on, the card rules that a build, fix

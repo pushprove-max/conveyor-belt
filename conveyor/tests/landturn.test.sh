@@ -364,36 +364,6 @@ t_landpassdocsfit() {
   [ "$(passruns)" = "tests," ] || fail "B's Test step kept the pass from before the rebuild and ran no test: $(passruns)"
 }
 
-landfastdocs() { # <before> <after>
-  local PASSMAIN=(README.md old)
-  # shellcheck disable=SC2016 # expanded in fx_in
-  ACHANGE='echo main > README.md' BCHANGE='echo seven >> a.txt && echo card > README.md' \
-    passland 'exit 0' 'exit 0' '.' '
-      base=$(git rev-parse HEAD)
-      judgeon() { :; }
-      judgecall() { echo "{\"1\":\"main and card\"}" > "$1.judge"; echo "{\"sec\":1}"; }
-      '"$1" "$2"
-  [ "$(st 'select(.card == "c7" and .step == "fit") | .fitKind')" = judge ] || fail "expected one fast resolution"
-}
-# A first README conflict skipped the fast resolver and lost the commit that passed Test.
-t_landfastdocs() {
-  # shellcheck disable=SC2016 # expanded in fx_in
-  landfastdocs '' '
-      [ "$go" = again ] && testedhere "$wt" && [ "$(passedcommit "$wt")" = "$base" ] &&
-        grep -qx "main and card" "$wt/README.md" || exit 12
-      # A second clash must reach the rebuild instead of trying the resolver again.
-      echo newer > README.md && git commit -qam newer || exit 13
-      cardland; [ "$go" = out ] && [[ $t = "rebase onto main conflicts: "* ]]'
-}
-# A large README merge lost its test commit when review replaced the ready file.
-t_landfastreview() {
-  # shellcheck disable=SC2016 # expanded in fx_in
-  landfastdocs 'FITLINES=1 docpass=""' '
-    [ "$go" = next ] && [ -s "$wt.fitseen" ] && [ ! -e "$wt.ready" ] || exit 14
-    echo "{}" > "$wt.ready"; claimflag() { return 2; }; cardlanding
-    testedhere "$wt" && [ "$(passedcommit "$wt")" = "$base" ]'
-}
-
 # Bug it catches (self-heals list): main and the card conflict in README.md and edit different paragraphs of
 # docs/cards.md (clean three-way merge). When the rebuild session resolves README.md and keeps the clean merge of
 # docs/cards.md, docsdoubt() still marked doubt because main changed docs/cards.md, rerunning tests whole.

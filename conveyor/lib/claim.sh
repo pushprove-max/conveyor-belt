@@ -212,8 +212,8 @@ fitmarks() { # <worktree> <files that conflict, one a line>
 # around each go to it, numbered by pylib/fastfit.py, and it answers with the merged text of each. That text is written in
 # their place. It fits when no conflict marker is left, the lines changed are only inside the conflicts (inconflicts())
 # and a change is left. Else, or when the call fails, the worktree is put back on <onto> and the session fits the card,
-# as before. The merged files' parse check and the card's tests run before it lands; it is not reviewed again unless
-# fithigh() finds the merge high-consequence (below).
+# as before. The merged files get a parse check. A prior test pass can stand when only Markdown files conflicted
+# and the rest of the change is the same. Only a high-consequence merge gets another review (fithigh() below).
 FASTFIT_ASK='Two changes to the same lines of code clash in a three-way merge. In each conflict below, the lines from `<<<<<<< ours` to `|||||||` are main as it is now (another change already landed), the lines from `|||||||` to `=======` are the base both changes started from, and the lines from `=======` to `>>>>>>> theirs` are the card'"'"'s change. Write, for each conflict, the lines that keep both changes: what main added or changed and what the card added or changed. Keep the code style. Do not read or change any file. Answer with one JSON object and nothing else: each key a conflict'"'"'s number as a string, each value the text that replaces that whole conflict, its markers included, with no markers in it. Give every conflict a value.'
 # The git and text work is in pylib/claim/settle.py, which calls pylib/fastfit.py in its own process: fastprep makes the
 # merge again, its conflicts marked diff3 style, keeps the files in a folder of their own before the worktree goes back

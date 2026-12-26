@@ -696,7 +696,13 @@ landfit() {
   case $? in
     0) go=again ;;
     1) return 1 ;;
-    2) readyrm "$wt"; locked giveway "$c" "$wt"; go=next ;;
+    2)
+      # A full review replaces the file. Keep the last findings for filing even after a GO.
+      if [ -n "$last" ] && [ "$res" = NO-GO ]; then
+        earlier=$(<"$wt.review") || { block "$c" "$n" "$wt" "could not read the last review after the merge"; return; }
+        earlyend=$ended
+      fi
+      readyrm "$wt"; locked giveway "$c" "$wt"; go=next ;;
     3) go=out ;;
   esac
 }
@@ -781,7 +787,8 @@ cardland() {
       cb=$(grep -m 1 'BLOCKED:' <<<"$t") || cb='the check could not run'
       ! grep -qxF -e "$cb" <<<"$cland" || { go=out; return; }
       cland+=$cb$'\n'
-    elif [[ $t == "rebase onto main conflicts: "* && -z ${fitclash:-} && -z ${rebased:-} && -z ${ported:-} && -z $last ]]; then
+    elif [[ $t == "rebase onto main conflicts: "* && -z ${fitclash:-} && -z ${rebased:-} && -z ${ported:-} ]]; then
+      left=''; dec=''; fileup=''
       landfit
       return
     else

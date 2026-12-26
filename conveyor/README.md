@@ -1798,8 +1798,9 @@ failure gets a verdict:
   The landed record and the pull request list each case, for example
   `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
   Main's fix card still gets the `main` cases. A release still needs every test to pass.
-  If only main's cases failed and early stopping left files untested, Conveyor retries once with early stopping off.
-  This applies to changed tests before review and to a GO card's tests.
+  If changed tests stop early and all the failures also occur on main, the card goes to review
+  without another test run when main is red. After GO, if only main's cases failed and early stopping
+  left files untested, Conveyor retries once with early stopping off.
   With a P0 or P1 left, a timeout or a run that still has untested files, the card gives way and waits for main
   to change. Conveyor then fits the change
   onto main and tests it again.
