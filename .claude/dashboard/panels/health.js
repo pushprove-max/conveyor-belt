@@ -663,9 +663,9 @@ function flakyOff(repo, f, ctx) {
     FLAKY_SAID.delete(k);
     const why = `It failed and then passed ${f.count} ${f.count === 1 ? 'time' : 'times'} in the last 7 days. Kept off from the Board's Health tab.`;
     ctx.post('control', { action: 'flaky-off', args: [f.case, why], repo })
-      .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
-      .then(([ok, said]) => {
-        FLAKY_SAID.set(k, ok ? `Kept off: ${f.case}.` : `Not kept off:${ctx.refusal(said).replace(/\.$/, '')}.`);
+      .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), (e) => [false, 'the Board did not answer', e?.localError])
+      .then(([ok, said, error]) => {
+        FLAKY_SAID.set(k, ok ? `Kept off: ${f.case}.` : error || `Not kept off:${ctx.refusal(said).replace(/\.$/, '')}.`);
         ctx.redraw();
       });
   });

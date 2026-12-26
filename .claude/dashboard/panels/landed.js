@@ -145,11 +145,11 @@ window.DASH_APP.panel({
       b.type = 'button'; b.dataset.act = 'card-issue'; b.disabled = !!(f && f.busy);
       b.setAttribute('aria-label', `File an issue on GitHub from card ${c.card}, with its title and text`);
       b.addEventListener('click', () => {
-        const done = (ok, t) => { FILING.set(keyOf(c), { said: ok ? `Filed: ${t}` : `Not filed: ${t}` }); ctx.redraw(); };
+        const done = (ok, t, error) => { FILING.set(keyOf(c), { said: error || (ok ? `Filed: ${t}` : `Not filed: ${t}`) }); ctx.redraw(); };
         FILING.set(keyOf(c), { busy: true, said: 'Asking the build machine…' }); ctx.redraw();
         ctx.post('control', { action: 'card-issue', args: [c.card], repo: c.repo })
           .then((r) => r.text().then((t) => done(r.ok, String(t).trim() || `the build machine answered ${r.status}`)),
-            () => done(false, window.DASH_APP.NO_ANSWER));
+            (e) => done(false, window.DASH_APP.NO_ANSWER, e?.localError));
       });
       box.append(b);
       if (f && f.said) box.append(h('span', 'board-from', f.said));

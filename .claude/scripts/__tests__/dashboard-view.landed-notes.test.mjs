@@ -1,9 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, clone, full, openEvery, trackOf } from './dashboard-view.helpers.mjs';
+import { advance, cases, clone, full, openEvery, settle, trackOf } from './dashboard-view.helpers.mjs';
 import { live, shown, snap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+test('Landed never says Not filed when the filing timed out', async () => {
+  const data = full(), landed = data.panels.landed.data;
+  landed.cards = [{ ...landed.cards[0], issue: 0, url: null, repoUrl: 'https://github.com/example/project',
+    step: 'landed', sha: 'abc', body: 'Work', card: 'fix', name: 'Main is red (abc)' }];
+  const w = live({ query: '?tab=overview&view=landed', open: ['landed'] }, data);
+  w.replies = { control: new Promise(() => {}) };
+  shown(w, 'landed').querySelector('[data-act="card-issue"]').click();
+  advance(w, (w.DASH_LIMITS.default + 10) * 1000);
+  await settle();
+  const text = shown(w, 'landed').textContent;
+  assert.match(text, /No answer from the Board/);
+  assert.doesNotMatch(text, /Not filed/);
+});
 
 test('Landed links the split parent instead of offering to file a duplicate and keeps earlier filings', () => {
   const data = full(), landed = data.panels.landed.data;

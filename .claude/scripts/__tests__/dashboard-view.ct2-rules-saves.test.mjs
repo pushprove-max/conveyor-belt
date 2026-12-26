@@ -36,6 +36,23 @@ async function answeredAway(w, answer) {
   showAt(w, 'sample'); await settle();
 }
 
+test('Rules: an unanswered change cannot leave controls locked or the unsaved value showing', async () => {
+  const [w] = waiting('queue', twoRules((r) => { r.control.rules = { ...r.control.rules, overlap: false }; }));
+  w.DASH_LIMITS.rules = 7;
+  const button = (value) => act(rulesP(w), `overlap-${value}`);
+  button('on').click();
+  advance(w, 16999);
+  await settle();
+  assert.equal(button('on').disabled, true);
+  assert.equal(button('on').getAttribute('aria-pressed'), 'true');
+  advance(w, 1);
+  await settle();
+  assert.equal(button('on').disabled, false);
+  assert.equal(rulesP(w).querySelector('.rules-refused'), null, 'a lost answer is not a refusal');
+  assert.equal(button('off').getAttribute('aria-pressed'), 'true');
+  assert.equal(note(w).textContent, 'No answer from the Board. The change may not have been made. Look at the value again before you repeat it.');
+});
+
 test('Rules: the overlap switch shows the saved value and sends both changes to the host', async () => {
   const [w, answer] = waiting('queue', twoRules((r) => { r.control.rules = { ...r.control.rules, overlap: false }; }));
   const button = (value) => act(rulesP(w), `overlap-${value}`);

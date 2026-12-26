@@ -24,7 +24,10 @@ try {
     pending = request(url, body).then(text => ({ ok: true, json: () => JSON.parse(text) }));
     return pending;
   };
-  for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+  for (const script of [...doc.scripts]) {
+    const src = script.getAttribute('src');
+    w.eval(src === '/bundle/limits.js' ? await request(src) : read(src.slice(1)));
+  }
   await pending;
   await settle();
   const url = new URL(feed.url);

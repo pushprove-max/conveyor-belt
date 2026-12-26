@@ -152,6 +152,7 @@ PUSHSTATE=$PUSHLAST.worker
 PUSHFULL=$PUSHLAST.full
 push() { # <card> <issue> [<commit>]
   local lk rc hk=$RELKEPT plog logs pwhy='' pcheck='' pproc=$BASHPID pstart=''
+  local requested=${EPOCHREALTIME/[.,]/}
   plog=$PUSHLOGS/$(date -u +%Y%m%dT%H%M%SZ)-$BASHPID.log
   mkdir -p "$PUSHLOGS" 2>/dev/null && : > "$plog" 2>/dev/null || plog=''
   logs=("$PUSHLOGS"/*.log); [ "${#logs[@]}" -le "$PUSHLOG_KEEP" ] || rm -f "${logs[@]:0:${#logs[@]}-PUSHLOG_KEEP}"
@@ -165,7 +166,15 @@ push() { # <card> <issue> [<commit>]
       else pwhy='the release hold could not be made'; echo "conveyor: $pwhy; nothing pushed" >&2; rc=1; fi
     fi
     # The push begins once it holds the lock (pstart, the push record's started): a push waited for is not its time.
-    [ $rc != 0 ] || { pstart=$(date -u +%FT%TZ); pushone "$@" {lk}>&- {hk}>&-; rc=$?; }
+    if [ $rc = 0 ]; then
+      pstart=$(date -u +%FT%TZ)
+      if [ -n "${push_choice:-}" ]; then
+        dispatchlog push "$1" landed "$push_event" "$push_choice"
+      else
+        dispatchlog push "$1" "${PUSHBY:-request}" "$requested" "${EPOCHREALTIME/[.,]/}"
+      fi
+      pushone "$@" {lk}>&- {hk}>&-; rc=$?
+    fi
   else
     pwhy='the push lock could not be taken'; echo "conveyor: $pwhy; nothing pushed" >&2; rc=1
   fi
@@ -1140,7 +1149,7 @@ releasewait() { # <card> <issue> <worktree>
   rm -f "$3.live" "$3.idle"
   [ $((SECONDS - ws)) = 0 ] || waitnote "$1" release "$((SECONDS - ws))" || :
 }
-# The push that is owed, as "<card> <issue> <sha>" of the last landing: its commit is in main and not at origin.
+# The push that is owed, as "<time> <card> <issue> <sha>" of the last landing: its commit is in main and not at origin.
 # None while the control record's rule "Push when a card lands" is off (rules.push: land only): the landed commits
 # wait for the Board's Push landed (fulltest()) or Push now (pushnow()). A record that does not read keeps the push on.
 # A landed line with no commit (a split part shut as done on main: partdone(), lib/partwait.sh) is no landing to push.
@@ -1154,10 +1163,11 @@ owed() {
 readowed() {
   local answer
   answer=$(owed) || case $? in 1) ;; 69) return 69 ;; *) return 1 ;; esac
-  owed=$answer
+  # Keep the timestamp out of the saved retry and batch keys.
+  read -r push_event owed <<<"$answer"
 }
 runpushed() { # [push held for a batch]
-  local owed
+  local owed push_event
   readowed || return 1
   [ -n "$owed" ] || return 0
   echo "conveyor: main (${owed##* }) is not pushed$([ "$owed" = "${1:-}" ] && echo ": $PUSHBATCHWAIT" || echo '; the push line in the card records has the reason')" >&2
@@ -1232,7 +1242,7 @@ pushfillturn() {
 }
 PUSHRESTART='the loop restarts on new code first, and the new loop starts the push'
 pushturn() {
-  local why='' c n failed='' batchdelay='' attempt='' status
+  local why='' c n failed='' batchdelay='' attempt='' status push_event
   batchheld=''
   if [ -n "$pusher" ] || [ -n "$nopack" ]; then pushheld ""; return; fi
   readowed || { status=$?; pushstep=owed; return "$status"; }
@@ -1260,7 +1270,7 @@ pushturn() {
       else
         read -r c n _ <<<"$owed"
         rm -f "$PUSHLOOP" || { pushstep=busy; return 1; }
-        push "$c" "$n" & pusher=$!
+        push_choice=${EPOCHREALTIME/[.,]/} push "$c" "$n" & pusher=$!
       fi
     fi
     if [ -n "$why" ] && [ -z "$new" ] && pushfillturn; then

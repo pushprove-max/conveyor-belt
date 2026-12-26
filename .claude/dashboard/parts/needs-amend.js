@@ -54,7 +54,7 @@
           b.disabled = false;
           // The host's refusal is drawn as a finding's text (app-text.js fill()): a part of it in backticks is a code span.
           note.textContent = r.ok ? amendDone(t, fresh) : '';
-          if (!r.ok) window.DASH_APP.text.fill(note, `Not done: ${r.said}`, null, new Set(), 'declined');
+          if (!r.ok) window.DASH_APP.text.fill(note, r.localError || `Not done: ${r.said}`, null, new Set(), 'declined');
         });
     });
     box.append(items, b, note);

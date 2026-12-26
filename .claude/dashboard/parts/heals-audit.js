@@ -24,9 +24,9 @@
       if (!repo) return;
       ctx.post('control', { action: 'pattern-scan', args: ['--source', 'selfheals'], repo })
         .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
-          () => ({ ok: false, said: window.DASH_APP.NO_ANSWER }))
+          (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
         .then((a) => {
-          if (!a.ok) { S.note = `Not started: ${ctx.refusal(a.said)}`; ctx.redraw(); return; }
+          if (!a.ok) { S.note = a.localError || `Not started: ${ctx.refusal(a.said)}`; ctx.redraw(); return; }
           ctx.params({ repo });
           ctx.goTo('tests');
           // On index.html the jump lands on the Tests tab's first view (File Explorer): the scan shows in Commit Patterns.

@@ -26,6 +26,9 @@
 
 ## Issues
 
+If a setting changes or another card lands before a card starts, Conveyor checks the queue again.
+If the same card is still first and can start, Conveyor starts it in that turn.
+
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
   them be built again. When you release a held issue whose prior cards all ended shut, Conveyor moves those shut cards
   to the retried file before waking the loop so the loop picks a new card. Open, blocked, landed and already-fixed cards
@@ -1689,16 +1692,9 @@ Reading the belt:
   writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens costs `null` when the step
   wrote at both cache times, when its model has no price, when more than one model ran the step or when its misses
   come from tries on more than one model (`control model` between two tries), and the sum for
-  that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
-  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each new line of that file has
-  an `end` field that tells why the turn stopped picking (lines written before an upgrade have none): `full` (the belt got to the cap), `api` (a recent API-side
-  error), `wake` (a wake came after the turn read the issues and no card the turn had chosen was left to start, or
-  an order changed the queue's order after the turn saw a wake, while a pick already under way can still plan again
-  and start a card in the new order),
-  `stale` (a pick found the loop's code stale), `judged`
-  (the same-file check lets no more issues start in this turn: the issues it judged have started or got a dependency,
-  or you released a new text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for
-  a different reason, for example a pause or a limit) or `nopick` (the turn made no pick).
+  that cause is `null` too. `history turns --last <n>` shows the waits for the last `<n>` card starts and pushes
+  in the state folder's `dispatch.jsonl` (100 without `--last`). Each row names the action, card and event.
+  It gives the seconds from the event to the choice, from the choice to the start or push, and in total.
 - `github <folder>` writes a snapshot's GitHub reads into a folder.
 - `state-dir [--dashboard|--codecache]` prints the state folder, or with `--dashboard` or `--codecache` the project's
   Board folder or code cache folder outside the checkout (`${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/projects/<repo>-<hash>/`).

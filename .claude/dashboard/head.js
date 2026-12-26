@@ -150,7 +150,7 @@
         : 'Resumed every project. The head shows it in about a minute.';
       return [msg, back ? null : act === 'pause' ? 'resume' : 'pause', act === 'pause' ? 'paused' : 'running', true, pu];
     }),
-    () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null, null, false, undefined]).then(([text, undo, to, ok, pu]) => say(text, undo, to, ok, pu));
+    (e) => [e?.localError || `Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null, null, false, undefined]).then(([text, undo, to, ok, pu]) => say(text, undo, to, ok, pu));
     return true;
   }
   function machine(el, d, ctx) {

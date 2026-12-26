@@ -113,8 +113,9 @@ t_prfillretry() {
   lf_state
   # shellcheck disable=SC2016 # run in the loop's shell with tried set as after the failed push turn
   out=$(la_eng eval 'nopack="" new="" pusher="" PUSH_RETRY=600
-    tried=$(owed) && triedat=$SECONDS
-    pushturn; [ -z "$pusher" ] || { wait "$pusher"; pusher=""; }
+    readowed && [ -n "$owed" ] || exit 1
+    tried=$owed triedat=$SECONDS
+    pushturn && [ -z "$pusher" ] || exit 1
     jq -r .held "$PUSHWAIT"' 2>&1) || fail "pushturn failed: $out"
   [ "$out" = null ] && [ "$(la_pushedof)" = 'c1:1:7 c2:1:8 c3:1:8' ] \
     || fail "pushturn inside pushRetry did not fetch and fill pushed lines (held=$out): $(la_pushedof)"

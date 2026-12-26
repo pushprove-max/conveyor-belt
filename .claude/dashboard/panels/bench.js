@@ -509,11 +509,11 @@
     const repo = B.repo;
     B.busy = true; say(key, sending || 'Sending…', 'quiet', repo, { ...more, out: true });
     B.ctx.post('control', { action: 'bench', args, repo }).then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the build machine answered ${r.status}`]),
-      () => [false, 'the build machine did not answer']).then(([ok, text]) => {
+      (e) => [false, 'the build machine did not answer', e?.localError]).then(([ok, text, error]) => {
       B.busy = false;
       if (ok && then && repo === B.repo) then(text);
       if (!ok && no) no();
-      say(key, ok ? done(text) : `Not done: ${B.ctx.refusal(text)}`, ok ? 'ok' : 'bad', repo, more);
+      say(key, ok ? done(text) : error || `Not done: ${B.ctx.refusal(text)}`, ok ? 'ok' : 'bad', repo, more);
     });
   }
   // A read that the page starts by itself (the diff of a pair): the text of the answer, or null when it did not come. It

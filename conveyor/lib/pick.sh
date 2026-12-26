@@ -616,9 +616,7 @@ turnchoice() { # <mode> <guard percent> <running count>
     : "$NOWSEEN" # nowjoined() in control.sh compares the latest list with this attempt's list.
     if [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ]; then
       [ -n "$pickentries" ] || pickentries "$issues" || { echo "conveyor: could not read queued cards for the pick" >&2; return 1; }
-      turnmark overlap
       overlap "$issues" "$1" "$plan" "$((cap - building))" || return 1
-      turnmark picks
       issues=$OVL RELSEEN=$OVLREL JUDGED=$OVLQ
       if [ "${OVLN:-1}" = 0 ]; then
         current=$(ctl) || return 1
@@ -627,7 +625,7 @@ turnchoice() { # <mode> <guard percent> <running count>
       fi
     fi
     [ "$picked" = recheck-now ] || picked=$(DAYSPENT=${dayspend:-} PICKEMPTY=1 fresh pick "$1" "$2" "${issues:-}" "${ctl:-null}") || {
-      [ "$3" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || { pushjoin finish; askend; turnlog; exit 1; }
+      [ "$3" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || { pushjoin finish; askend; exit 1; }
       return 1
     }
     case $picked in recheck | recheck-now) ;; *) return 0 ;; esac

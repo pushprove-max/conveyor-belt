@@ -14,6 +14,17 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/sigurg.sh"
 
+# The push worker used to lose the time from the landing to the push lock.
+t_dispatchpush() {
+  pushfix false
+  pushnow "$PUSHTURN"
+  jq -es --slurpfile cards "$ST/cards.jsonl" '
+    length == 1 and (.[0] | .action == "push" and .kind == "landed" and .card == "c2"
+      and .event == ([$cards[] | select(.step == "landed")] | last | .time | fromdate * 1000000)
+      and .event <= .choice and .choice <= .started)' "$ST/dispatch.jsonl" >/dev/null \
+    || fail "missing or unordered push for c2: $(cat "$ST/dispatch.jsonl" "$T/$CASE/push.out" 2>&1)"
+}
+
 # A finite run reported success when its final owed question failed.
 t_runpushedfailed() {
   setup '[]'
@@ -37,7 +48,7 @@ t_pushowedfailed() {
     atorigin() { return 1; }
     pushbatch() { return 1; }
     tried=$owed triedat=$SECONDS PUSH_RETRY=600
-    recordask() { [ "$available" = yes ] || return 2; echo "$tried"; }
+    recordask() { [ "$available" = yes ] || return 2; echo "2026-11-18T11:00:00Z $tried"; }
     pushfillturn() { available=no; }
     for available in no yes; do
       if pushturn; then exit 3; fi

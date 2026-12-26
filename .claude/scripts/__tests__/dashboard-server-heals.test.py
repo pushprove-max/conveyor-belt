@@ -708,6 +708,16 @@ class BoardServer(unittest.TestCase):
         self.assertEqual((d3['rev'], d3['partRevs']), (3, {'heals': 2}))
 
     @mock.patch.object(dh, 'OUT', dh.VIEW)
+    def test_page_limits_do_not_cut_off_long_merges_or_audit_filings(self):
+        page = dh.get('/', self.jar)
+        self.assertIn('src="/bundle/limits.js"', page.text)
+        script = dh.get('/bundle/limits.js', self.jar)
+        limits = json.loads(script.text.removeprefix('window.DASH_LIMITS = ').removesuffix(';'))
+        self.assertEqual(limits['machine'], dh.ds.control_timeout('machine'))
+        for action in ('rules', 'merge-pr', 'guard-audit', 'ssot-file'):
+            self.assertEqual(limits.get(action, limits['default']), dh.ds.control_timeout(action), action)
+
+    @mock.patch.object(dh, 'OUT', dh.VIEW)
     def test_startup_bundles_serve_manifest_order_gzip_and_representation_etags(self):
         # Bug it catches (#3630): HTTP Board startup issued 114 separate JS/CSS requests instead of deterministic
         # manifest-derived gzip/ETag bundles, or served shared ETags across plain and gzip representations.

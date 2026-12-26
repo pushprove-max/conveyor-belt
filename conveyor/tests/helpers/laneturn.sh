@@ -37,7 +37,8 @@ laneturn() { # <urgent> [<lanes>]
         if [ "$LANEEDIT" = once ] && [ -f "$T/$CASE/asked" ]; then mv "$T/$CASE/asked" "$T/$CASE/first"; fi
       }
       if [ "$LANEEDIT" = always ]; then
-        turnmark() { [ "$1" != picks ] || editlanes; }
+        eval "saved_$(declare -f overlap)"
+        overlap() { saved_overlap "$@" && editlanes; }
       else
         # The Board writes after the server chose a card, just before the pick locks the records.
         eval "saved_$(declare -f picklocked)"

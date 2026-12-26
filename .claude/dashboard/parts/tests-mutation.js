@@ -111,13 +111,13 @@
     S.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
       return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, false];
-    }, () => [false, 'the build machine did not answer', null, true, r.ok === true])).catch(() => [false, 'the build machine did not answer', null, true, false]).then(([ok, text, at, lost, came]) => {
+    }, () => [false, 'the build machine did not answer', null, true, r.ok === true])).catch((e) => [false, 'the build machine did not answer', null, true, false, e?.localError]).then(([ok, text, at, lost, came, error]) => {
       S.busy = false;
       const mine = any || repo === S.d.repo;
       if (ok && then && mine) then(text, at);
       const told = !ok && no && mine ? no(S.ctx.refusal(text), lost, came) : null;
       draw();
-      say(ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`, where);
+      say(error || (ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`), where);
     });
   }
   // The Rules tab's Skip GitHub issues for: Tests page actions (#1330, the control record's rules.testissues): with

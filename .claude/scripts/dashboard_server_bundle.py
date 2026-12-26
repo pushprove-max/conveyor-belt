@@ -14,6 +14,7 @@ import types
 import dashboard_server_base as _base
 
 BUNDLE_ROUTES = {
+    '/bundle/limits.js': 'text/javascript',
     '/bundle/styles.css': 'text/css',
     '/bundle/core.js': 'text/javascript',
     '/bundle/panels.js': 'text/javascript',
@@ -248,7 +249,14 @@ def _bundle_format(route, items):
 
 
 def serve_bundle(handler, route):
-    """Serves GET/HEAD /bundle/{styles.css,core.js,panels.js} with gzip, ETag/304 and immediate mtime invalidation."""
+    """Serve the server's control limits and the file bundles."""
+    if route == '/bundle/limits.js':
+        import dashboard_server_patterns as patterns
+        actions = _base.CONTROL_TIMEOUT.keys() | patterns.AUDIT_ACTIONS | {'machine'}
+        limits = {action: _base.control_timeout(action) for action in sorted(actions)}
+        limits['default'] = _base.control_timeout('')
+        body = f'window.DASH_LIMITS = {json.dumps(limits)};'
+        return handler.own_text(route, BUNDLE_ROUTES[route], body.encode())
     rev, code_mtime = BUNDLE_FORMAT_REV, BUNDLE_CODE_MTIME
     read_items = None
     try:

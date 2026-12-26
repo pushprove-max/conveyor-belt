@@ -2736,8 +2736,11 @@ label for a yes there. One of these releases the issue:
 A `Visible change approved:` line does not release the issue.
 
 Set **Approve visible changes** (`rules.visible`) on the Board. With it off, the reviewer still reports an unmet
-approval condition as a finding. A difference in wording alone does not stop the card. Conveyor posts the
-difference on the issue when the card lands. If the reviewer has no section or condition to check and omits
+approval condition as a finding. If the reviewer says a change to product files differs from the section or
+its conditions, Conveyor asks the builder to fix the difference once, then reviews the result. It skips this
+fix if the card has reached its review limit. A difference in wording alone does not stop the card.
+When the card lands, Conveyor posts any difference the last review reports on the issue.
+If the reviewer has no section or condition to check and omits
 `USER-VISIBLE`, Conveyor keeps the verdict and records `unknown`. With approval on, or with a section or
 condition to check, the reviewer gets one more try to give the required line before Conveyor blocks the card.
 

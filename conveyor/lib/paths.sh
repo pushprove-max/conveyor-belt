@@ -528,7 +528,7 @@ MISSING='def bare: if .agent == "opencode" then .model | ltrimstr("opencode:") e
   def missing($h): . as $s | if $s.agent == null then null elif ($h | has($s.agent) | not) then "\($s.agent | if . == "antigravity" then "antigravity (agy)" else . end) is not installed on this host (not on PATH)" else null end;'
 SAMPLES=${STATE%/*}/samples.jsonl # the loop's and the host's samples, one a minute (README.md)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/archive.sh
-TURNLOG=${STATE%/*}/turns.jsonl   # the seconds of each part of each loop turn (lib/turns.sh), kept ARCHIVE_DAYS days
+DISPATCHLOG=${STATE%/*}/dispatch.jsonl # one line per card start and push, kept ARCHIVE_DAYS days
 # shellcheck disable=SC2034 # read by lib/ovlcards.sh and lib/archive.sh
 OVLLOG=${STATE%/*}/overlap.jsonl  # the same-file check's outcome verdicts and latency (lib/ovlcards.sh), kept ARCHIVE_DAYS days
 OVLWAITS=${STATE%/*}/overlap-waits.json
@@ -539,8 +539,8 @@ ovlread() {
 PICKINPUTS=${STATE%/*}/pickinputs PICKFULL=300 # the inputs of the last full pick of an empty turn, and the most seconds an empty turn goes with no full pick (pickidle(), lib/turns.sh)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/partwait.sh
 PICKPARENTS=${STATE%/*}/pickparents # the review follow-ups' parents' lines the last pick read (tcparentskeep(), lib/partwait.sh; pickfar(), lib/turns.sh)
-# shellcheck disable=SC2034 # read by lib/turns.sh and lib/run.sh
-UPKEEPPARTS=${STATE%/*}/upkeepparts UPKEEPGAP=60 # the seconds of each step of the Self-heals upkeep job that ended (turnupkeep(), lib/run.sh; turnkept(), lib/turns.sh), and the fewest seconds from one start of that job to the next
+# shellcheck disable=SC2034 # read by lib/run.sh
+UPKEEPGAP=60 # the fewest seconds from one start of the Self-heals upkeep job to the next
 PUSHED=${STATE%/*}/pushed         # the last push that worked: "<commit> <remote> <branch>"
 # Any push's record (Push now's and Push landed's too), from its start to its end, with its stage and its log too:
 # push() and pushing(), lib/push.sh.

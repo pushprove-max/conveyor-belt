@@ -312,7 +312,7 @@ card() { # <card> <issue> [<branch> <tip>]
   local yfile='' mline='' # yfile: ybase is written beside the worktree, as .approvals; mline: the brief line of the card's mockup copy (cardmockup())
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt rprompt asksaid hdr fin='' finrev earlier='' prv='' caught='' owe tdrop tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' t5=() trc ran sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false ownertried=''
   local PREPASS=()
-  local reviewcount='' finalreview=''
+  local reviewcount='' finalreview='' vfix=''
   local vrule=on rounds=0 rep hard refix='' waitsec=0 behind='[]' cpid ctree chead cseen own kept='' docpass='' docs parsecheck='' fitafter='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
   local sv sc scr ids fl kwp='' # kwp: the keepwarm() handle (warmon(), lib/claudelast.sh) that keeps the session a fix would resume warm from the build's end through the checks before the review (cardbuild()) and while a review pass's review and judge run (cardreview()), which warmoff() ends and records before each build, fix or rebase session (began()), an end line and card()'s return; sv, sc: a review's survived findings and whether it found more of the same kind (donewhen.sh sameclass()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
   local grown='' pretested='' tbefore='' pretfix='' pretold='' # pretold: the section on pretest()'s run (pretestseen(), lib/judgerun.sh) for the review right after it, cleared once that review has run; grown: the judge was asked about the size of its change (growcheck(), lib/slices.sh); pretested: pretest() ran or was skipped, once a card, and is not due again until a test-fix round; tbefore: review while pretest() runs, the before field of its test lines (cardfailed()); pretfix: the test-fix rounds (tfix) given before the first review
@@ -662,14 +662,7 @@ freshreview() {
   pretold=''; rm -f "$wt.port"; tb=false; [ ! -e "$wt.trust" ] || tb=true # pretold: the section on pretest()'s run, for this review alone
   go=''
 }
-# A port resets pass and rounds. Keep the total across ports and count only passes that reached review.
-reviewroom() {
-  local limits mx
-  : "${reviewcount:=$((pass - 1 + ${rounds:-0}))}"
-  limits=$(reviewsnow "$c")
-  mx=${limits%% *}
-  (( reviewcount < mx + ${finalreview:-0} ))
-}
+. "$HERE/lib/cardreview.sh" || exit 1
 # One pass's review: the review gate and the checks before a review, then a review session and its judge, or the
 # review it reuses or keeps, its verdict in res and its line, still to be written, in rline. go: '', or prereview()'s or pretest()'s (next: a fix round, no review).
 # shellcheck disable=SC2034 # pc and active are local: docpass, as the rest, is card()'s, read in lib/cardland.sh
@@ -722,10 +715,10 @@ cardreview() {
     # The tree is held (heldtree()) only by a review that reads it: here the one reused, else the call after pretest()
     # below. Bug: it was held here, and a pass that prereview() or pretest() ended with no review kept its tree through git gc.
     cpid=$(cardpatch "$wt"); ctree=$(git -C "$wt" write-tree 2>/dev/null); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
-    if [ -z "$fin" ] && t=$(reusable "$c" "$cpid" "$chead" "$cseen" "$ctree"); then
+    if [ -z "$fin" ] && [ "${vfix:-}" != 1 ] && t=$(reusable "$c" "$cpid" "$chead" "$cseen" "$ctree"); then
       heldtree "$wt" >/dev/null; warmoff; began "$c" "$n" review; echo "conveyor: card $c: its staged change, main, trailers, D<n> lines and Assumed: lines are those of its last review: that review stands, with no review session"; fixtree=$rtree rr=reused tb=false
     else
-      if ! reviewroom; then
+      if ! reviewroom "$c"; then
         block "$c" "$n" "$wt" "review $pass: the change needs another review after $reviewcount reviews. Raise reviewsmax with conveyor.sh control rules reviewsmax=<n> and retry"
         return
       fi
@@ -776,6 +769,7 @@ cardreview() {
 # What follows the review (afterreview()): its line is written (with why the loop ended: ended), then the card is shut (privshut(), lib/cardland.sh), blocks on a NO-GO with no finding or at a fix round whose work folder is gone, goes to a fix round (go: next) or goes on to land (go: '').
 # shellcheck disable=SC2034 # last and isfu: card()'s, read by cardlanding() (lib/cardland.sh) when a warm-only fix round finds its session cold
 cardfix() {
+  [ "${vfix:-}" != 1 ] || vfix=reviewed
   # rl: this review's line, whose judge's reasons go with the fix round's findings (rounded()).
   afterreview || { block "$c" "$n" "$wt" "review $pass: could not read review.extraReview from the pack"; return; }
   local rl=$rline dwh=''; [ -z "$rline" ] || reviewlines "$c" "$n" "$res" "$(jq -c --argjson e "$ended" '. + $e' <<<"$rline")"; rline=''
@@ -804,6 +798,18 @@ cardfix() {
     # This fix round's findings, with their ids, and the diff it made, for the review after it (donewhen.sh repeats(), rereview()).
     mkdir -p "$wt.rounds" && cardgit "$wt" add -A && nt=$(cardgit "$wt" write-tree) && dwheld "$wt" "$dwh" "$nt" "$issue" && git -C "$wt" diff "$old" "$nt" > "$wt.rounds/$fr.diff" \
       && rounded "$wt" "$fr" "$ids" "$rl" && refix=$fr && fixtree=$old || ! cardhung "$c" "$n" "$wt" fix || return 0
+    go=next; return
+  fi
+  if [[ $vrule == off && -n $heldto && $vis == 'differs: '* && -z ${vfix:-} ]] && reviewroom "$c" &&
+    git -C "$wt" diff --cached --no-renames --name-only | productpaths; then
+    keeplast "$earlier" || { block "$c" "$n" "$wt" "could not read the last review before the visible fix"; return; }
+    local b='' rv=''
+    heldbrief "$issue" "$sect" "$nyes"
+    b+=$'\n\nAlign the visible change with the approval above and rerun the tests you touch. The reviewer reported:\n'"USER-VISIBLE: $vis"
+    vfix=1
+    locked giveway "$c" "$wt" fix; began "$c" "$n" fix
+    t=$(WARMRESUME=1 session "$wt" "$sprompt$b" fix fix "$b" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
+    checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
     go=next; return
   fi
   go=''

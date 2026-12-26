@@ -300,7 +300,7 @@
     return (olderRest = window.DASH_APP.joined(live, hist, key));
   };
   const answer = (r) => r.text().then((t) => ({ ok: r.ok, said: String(t).trim() || `the build machine answered ${r.status}` }));
-  const noAnswer = () => ({ ok: false, said: window.DASH_APP.NO_ANSWER });
+  const noAnswer = (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER });
   window.DASH_APP.panel({
     id: 'declined',
     title: 'Declined findings',
@@ -344,7 +344,7 @@
             ys.forEach((y) => busy.delete(key(y)));
             if (r.ok) ys.forEach((y) => gone.set(key(y), { time: new Date().toISOString(), by: 'you' }));
             return r;
-          }))).then((rs) => { done(rs.filter((r) => !r.ok).map((r) => r.said)); ctx.redraw(); });
+          }))).then((rs) => { done(rs.filter((r) => !r.ok)); ctx.redraw(); });
       };
       const rowActions = (x, k, li) => {
         const box = h('div', 'answer'), note = h('p', 'answer-note');
@@ -370,14 +370,14 @@
             .then(answer, noAnswer)
             .then((r) => {
               if (!r.ok) busy.delete(k); else filed.add(k);
-              said.set(k, r.ok ? 'Filed as an issue: Conveyor builds it in its turn. The line shows this in about a minute.' : `Not filed: ${r.said}`);
+              said.set(k, r.ok ? 'Filed as an issue: Conveyor builds it in its turn. The line shows this in about a minute.' : r.localError || `Not filed: ${r.said}`);
               draw();
             });
         });
         ctx.twice(off, 'final', 'Click again: dismiss it for good', () => {
           if (busy.has(k)) return;
           said.set(k, 'Sending…'); draw();
-          dismiss([x], (bad) => said.set(k, bad.length ? `Not dismissed: ${bad[0]}` : ''));
+          dismiss([x], (bad) => said.set(k, bad.length ? bad[0].localError || `Not dismissed: ${bad[0].said}` : ''));
           draw();
         });
         draw();
@@ -469,7 +469,7 @@
           if (allArmed[u.act] !== ids(xs)) { bulks.forEach((o) => { allArmed[o.act] = null; }); allArmed[u.act] = ids(xs); drawAll(); return; }
           bulks.forEach((o) => { allArmed[o.act] = null; o.b.disabled = true; });
           allSaid = 'Sending…'; note0(allSaid);
-          dismiss(xs, (bad) => { allSaid = bad.length ? `Not dismissed: ${bad.join('; ')}` : ''; });
+          dismiss(xs, (bad) => { allSaid = bad.map((r) => r.localError || `Not dismissed: ${r.said}`).join('; '); });
         });
       });
       // Each view's way to the others, with the count of lines it shows: the panel's open lines (Open ≤7d), every line.

@@ -1,4 +1,49 @@
 # SPDX-License-Identifier: Apache-2.0
+# Read the writer's time before the exit file goes away. A killed card has no exit file.
+slotreleased() { # <kind> <mark> [landing card]
+  local at
+  if [ -e "$2" ]; then
+    at=$(p_mtimens "$2")
+    [ -n "$at" ] || { echo "conveyor: cannot read the release time of $2" >&2; return 1; }
+    at=$((at / 1000))
+  else
+    at=${EPOCHREALTIME/[.,]/}
+  fi
+  releases+=("$1 $at ${3:-}")
+}
+
+slotended() { # <card>
+  if [[ " ${landingcards:-} " == *" $1 "* ]]; then
+    # The slot freed at landing can no longer be reclaimed by this card.
+    releases=("${releases[@]/% "$1"/ }")
+  else
+    slotreleased end "$CARDS/$1.exit"
+  fi
+}
+
+# A landing that waits or goes back to work takes its slot back. Leaving a wait
+# with the same land mark does not release the original slot a second time.
+slotrecount() { # <previous landing and waiting ids> <current landing ids>
+  local entry card kept=() landingcards=$2
+  for entry in "${releases[@]}"; do
+    card=${entry##* }
+    [[ -z $card || " $landingcards " == *" $card "* ]] && kept+=("$entry")
+  done
+  releases=("${kept[@]}")
+  for card in $landingcards; do
+    [[ " $1 " == *" $card "* ]] || slotreleased land "$CARDS/$card.nocap" "$card"
+  done
+  # Adopted builders and a lower cap can already have used the oldest releases.
+  [ "${#releases[@]}" -gt 0 ] || return 0
+  local free=$((${cap:?} - ${building:?}))
+  if ((free <= 0)); then
+    releases=()
+  elif ((${#releases[@]} > free)); then
+    # A landing is added after an end of the same turn, but its mark can be older.
+    mapfile -t releases < <(printf '%s\n' "${releases[@]}" | sort -s -n -k2,2 | tail -n "$free")
+  fi
+}
+
 pushbusy() { [ -n "${worker:-}" ] && [ -e "$PUSHSTATE.busy" ]; }
 # Only the parent reports pack and engine changes (packturn and samecode).
 pushstart() {
@@ -40,17 +85,20 @@ capmark() { # <card> <the step it begins>
 }
 # How many of the loop's cards in progress run no builder session: alive, with <worktree>.nocap standing (capmark()).
 # Prints "<those in their land step, not waiting> <those that wait (<worktree>.idle)> <in their review step, not
-# waiting> <in their test step, not waiting> [landing card ids]".
+# waiting> <in their test step, not waiting> [landing card ids]|[waiting land ids]".
 offcap() { # <the loop's own cards in progress, "<pid> <card>" one a line>
-  local p c s n=0 w=0 r=0 t=0 landing=''
+  local p c s n=0 w=0 r=0 t=0 landing='' waiting=''
   while read -r p c; do
     [ -n "$c" ] && kill -0 "$p" 2>/dev/null || continue
     read -r s 2>/dev/null < "$CARDS/$c.nocap" || continue
-    if [ -e "$CARDS/$c.idle" ]; then w=$((w + 1)); else
+    if [ -e "$CARDS/$c.idle" ]; then
+      w=$((w + 1))
+      [ "$s" != land ] || waiting+=" $c"
+    else
       case $s in land) n=$((n + 1)); landing+=" $c" ;; review) r=$((r + 1)) ;; test) t=$((t + 1)) ;; esac
     fi
   done <<<"$1"
-  echo "$n $w $r $t$landing"
+  echo "$n $w $r $t $landing|$waiting"
 }
 # A seat can hold just one issue. Keep the first reset among those seats and any existing deadline.
 guardclock() {
@@ -96,7 +144,6 @@ dispatchready() { # <pid to card map> <cards already landing> <file marks>
 }
 
 dispatchpick() { # <starts left> <record server folder>
-  turnmark picks
   pushensure event || return 1
   packturn
   pickcontrol

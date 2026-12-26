@@ -603,8 +603,8 @@
       const err = `Not changed: ${said || `${who} answered ${r.status}`}`;
       if (onToast) OV.toast(err, 'bad');
       return err;
-    }), () => {
-      const err = `Not changed: ${who} did not answer. Check it is on, then try again.`;
+    }), (e) => {
+      const err = e?.localError || `Not changed: ${who} did not answer. Check it is on, then try again.`;
       if (onToast) OV.toast(err, 'bad');
       return err;
     }).then(say);

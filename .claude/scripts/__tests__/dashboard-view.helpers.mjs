@@ -259,7 +259,7 @@ enableCompileCache();
 let jsdom = null;
 const dom = () => jsdom || (jsdom = createRequire(import.meta.url)('jsdom'));
 export const VIEW = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dashboard');
-export const read = (name) => fs.readFileSync(path.join(VIEW, name), 'utf8');
+export const read = (name) => name === 'bundle/limits.js' ? 'window.DASH_LIMITS = {default: 100};' : fs.readFileSync(path.join(VIEW, name), 'utf8');
 // The kinds of Needs you, as dashboard.sh sends them (needs.kinds): the list the Foreman watcher reads too.
 export const KINDS = JSON.parse(fs.readFileSync(path.join(VIEW, '..', 'scripts', 'dashboard_needs.json'), 'utf8'));
 // The Board's page, index.html (Control Tower v2), that boot() builds when given no other; and its own scripts, each
@@ -632,7 +632,8 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
   w.sources = [];
   if (feed) mockFeed(w, (socket) => w.sources.push(socket));
   else w.WebSocket = undefined;
-  w.eval(read('focus.js'));  // index.html loads it first: app.js and the parts call its helpers
+  w.eval(read('bundle/limits.js'));
+  w.eval(read('focus.js'));
   w.eval(read('refusals.js'));
   w.eval(read('app.js'));
   w.eval(read('head.js'));

@@ -116,21 +116,18 @@ t_archoverlap() {
     || fail "live overlap.jsonl did not keep only the fresh line: $(cat "$ST/overlap.jsonl")"
 }
 
-# The worker used to replace the live log with its earlier read, losing a turn
+# The worker used to replace the live log with its earlier read, losing a dispatch
 # the loop wrote during compression.
 t_archturnappend() {
   setup '[]'
-  echo '{"time":"2000-01-01T00:00:00Z"}' > "$ST/turns.jsonl"
-  fx_in 'started=0
-    eval "real_$(declare -f archappend)"
+  echo '{"time":"2000-01-01T00:00:00Z"}' > "$ST/dispatch.jsonl"
+  fx_in 'eval "real_$(declare -f archappend)"
     archappend() {
-      turnmark open
-      started=1
-      turnlog
+      dispatchlog start c1 run 1 2
       real_archappend "$@"
     }
     archiverun'
-  [ "$RC" = 0 ] && [ -s "$ST/archive/turns-2000-01.jsonl.gz" ] &&
-    jq -es "map(.picked) == [1]" "$ST/turns.jsonl" >/dev/null \
-    || fail "archive lost the concurrent turn: $(cat "$ST/turns.jsonl" "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ -s "$ST/archive/dispatch-2000-01.jsonl.gz" ] &&
+    jq -es "map(.card) == [\"c1\"]" "$ST/dispatch.jsonl" >/dev/null \
+    || fail "archive lost the concurrent dispatch: $(cat "$ST/dispatch.jsonl" "$T/$CASE/run.out")"
 }

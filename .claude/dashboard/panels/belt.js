@@ -182,7 +182,7 @@
           if (!r.ok) busy(false);
           // The host's reply can name a command in backticks: drawn as a code span (ctx.text.fill), with no links.
           note.replaceChildren();
-          ctx.text.fill(note, r.ok ? r.said : `Not done: ${r.said}`, null, new Set(), 'answer');
+          ctx.text.fill(note, r.ok || r.localError ? r.said : `Not done: ${r.said}`, null, new Set(), 'answer');
         });
       });
       buttons.push(b);

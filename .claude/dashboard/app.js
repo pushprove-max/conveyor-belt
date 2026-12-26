@@ -334,7 +334,36 @@
   // The page's only writes: an answer to a decision, a control action, the collector restart, Customize's Time and Open
   // at start, a plugin problem's Dismiss, preview and filing, and the Release panel's Save of notes, all to its own host.
   function post(path, body) {
-    return window.fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(goLogin);
+    const options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    if (path === 'control' || path === '/control') return postControl(path, options, body.action);
+    if (path === 'machine' || path === '/machine') return postControl(path, options, 'machine');
+    return window.fetch(path, options).then(goLogin);
+  }
+  async function postControl(path, options, action) {
+    const limits = window.DASH_LIMITS, seconds = limits?.[action] ?? limits?.default;
+    const failed = (message) => Object.assign(new Error(message), { localError: message });
+    if (!Number.isFinite(seconds) || seconds <= 0) throw failed('Cannot read the Board time limit. Reload the page.');
+    const request = new window.AbortController();
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = window.setTimeout(() => {
+        reject(failed('No answer from the Board. The change may not have been made. Look at the value again before you repeat it.'));
+        request.abort();
+      }, (seconds + 10) * 1000);
+    });
+    try {
+      const answer = window.fetch(path, { ...options, signal: request.signal }).then(goLogin).then(async (r) => {
+        // Keep the deadline through the last byte of the control reply, including a stalled body.
+        if (r.body) {
+          const text = await r.text();
+          r.text = async () => text;
+        }
+        return r;
+      });
+      return await Promise.race([answer, deadline]);
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
   function stored() {
     let s;
@@ -846,6 +875,6 @@
     return socket;
   }
 
-  window.DASH_APP = { openFeed, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
+  window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
     get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());
