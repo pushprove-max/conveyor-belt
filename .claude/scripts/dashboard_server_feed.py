@@ -1,21 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
-# Part of dashboard_server.py: the live SSE feed (GET /events), per-project and Self-heals scoping (shown_part,
+# Part of dashboard_server.py: the live feed (/ws/feed and /events), per-project and Self-heals scoping (shown_part,
 # shown_only, part_of), and per-scope revision tracking (scope_texts, Events, Feed).
+import base64
+import hashlib
 import json
 import os
+import re
+import ssl
+import struct
 import threading
 import time
 
 import dashboard_server_base as _base
+import dashboard_server_term_ws_proto as _proto
 
-# GET /events.
+# GET /ws/feed and /events.
 PING = float(os.environ.get('CONVEYOR_DASHBOARD_PING') or 15)
 MAX_FOLLOWERS = 20
 # The feed sends each panel at most once in SEND_GAP seconds: a panel that changes again sooner is sent once, with its
 # newest data, SEND_GAP seconds after its last send.
 SEND_GAP = 1.0
 # The parts that hold every project of the host ({repo, ..., repos, others: {repo: the same part}}, dashboard_panels.sh):
-# each SSE snapshot and panel event holds only the shown project's (others empty; rules adds every project's model
+# each feed snapshot and panel event holds only the shown project's (others empty; rules adds every project's model
 # names, modelNames; board adds every project's open-issue split, openSplits), and declined omits the full Self-heals
 # list (heals) in favor of its compact active summary (healsSummary). GET /part gives the rest, one project's parts of
 # one tab at a time (PART_TABS: the tab, then the parts it gives).
@@ -61,7 +67,7 @@ def heals_summary(heals):
 def model_names(d):
     """Each project's model names of the Rules part's data d ({repo: {overrides, names}}, from its prices): the page
     names a card's model by its own project's pack (app-text.js modelName), and the Belt shows every project's cards
-    while SSE events hold the shown project's prices alone."""
+    while feed events hold the shown project's prices alone."""
     o = d.get('others') if isinstance(d.get('others'), dict) else {}
     every = [(d.get('repo'), d)] + list(o.items())
     return {r: {x: v['prices'].get(x) for x in ('overrides', 'names')} for r, v in every
@@ -70,7 +76,7 @@ def model_names(d):
 
 def open_splits(d):
     """Each project's open-issue split of the Board part's data d ({repo: {queued, you, labelOrRule}}): head.js sums
-    Waiting to build across every project while SSE events hold the shown project's Board part alone."""
+    Waiting to build across every project while feed events hold the shown project's Board part alone."""
     o = d.get('others') if isinstance(d.get('others'), dict) else {}
     every = [(d.get('repo'), d)] + list(o.items())
     out = {}
@@ -85,7 +91,7 @@ _PART_EXTRAS = {'rules': ('modelNames', model_names), 'board': ('openSplits', op
 
 
 def shown_part(key, part, repo=None):
-    """One panel of data.js as an SSE event (snapshot or panel) sends it to a page that shows project repo (None: the
+    """One panel of data.js as a feed event (snapshot or panel) sends it to a page that shows project repo (None: the
     project the Board steers): a part of PROJECT_PARTS with that project's data alone (one_project; the part itself
     when it holds no such project), every project's model names on rules (model_names) and open-issue splits on board
     (open_splits), declined with no heals plus its compact healsSummary when heals is a list, and every other part or
@@ -142,7 +148,7 @@ def part_of(panels, repo, tab):
 
 
 def scope_texts(key, part):
-    """Per-scope JSON texts for trimmed SSE parts: {'heals': ...} for declined, {repo: ...} for PROJECT_PARTS."""
+    """Per-scope JSON texts for trimmed feed parts: {'heals': ...} for declined, {repo: ...} for PROJECT_PARTS."""
     d = part_data(part)
     if d is None:
         return {}
@@ -155,6 +161,78 @@ def scope_texts(key, part):
     return {}
 
 
+def open_stream(handler, websocket):
+    headers = handler.headers
+    if (websocket or 'Origin' in headers) and (
+            any(len(headers.get_all(name, [])) != 1 for name in ('Origin', 'Host')) or not handler.own_origin()):
+        handler.reply(403, 'follow the feed from the Board')
+        return False
+    if websocket:
+        key = headers.get('Sec-WebSocket-Key', '')
+        if (handler.request_version != 'HTTP/1.1' or not _proto._term_ws_upgrade_ok(headers)
+                or len(headers.get_all('Sec-WebSocket-Key')) != 1
+                or len(headers.get_all('Sec-WebSocket-Version')) != 1
+                or not re.fullmatch(r'[A-Za-z0-9+/]{21}[AQgw]==', key)):
+            handler.reply(400, 'invalid WebSocket upgrade')
+            return False
+        digest = hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()
+        handler.send_response(101)
+        handler.send_header('Upgrade', 'websocket')
+        handler.send_header('Connection', 'Upgrade')
+        handler.send_header('Sec-WebSocket-Accept', base64.b64encode(digest).decode())
+    else:
+        handler.send_response(200)
+        handler.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+        handler.send_header('X-Accel-Buffering', 'no')
+        handler.send_header('Connection', 'close')
+    handler.end_headers()
+    return True
+
+
+def socket_open(handler):
+    """Check one control frame per wakeup, including bytes buffered by the HTTP reader."""
+    sock = handler.request
+    timeout = sock.gettimeout()
+    try:
+        sock.setblocking(False)
+        opcode = handler.rfile.read(1)
+    except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
+        return True
+    finally:
+        sock.settimeout(timeout)
+    if opcode is None:
+        return True
+    if not opcode:
+        return False
+    size = handler.rfile.read(1)
+    if opcode not in (b'\x88', b'\x89', b'\x8a') or not size or not 128 <= size[0] <= 253:
+        handler.wfile.write(b'\x88\x02\x03\xea')  # protocol error: only masked, final control frames
+        return False
+    length = size[0] - 128
+    body = handler.rfile.read(4 + length)
+    if len(body) != 4 + length:
+        return False
+    if opcode == b'\x88':
+        handler.wfile.write(b'\x88\x00')
+        return False
+    if opcode == b'\x89':
+        payload = bytes(b ^ body[i % 4] for i, b in enumerate(body[4:]))
+        handler.wfile.write(b'\x8a' + bytes([length]) + payload)
+    return True
+
+
+def text_frame(payload):
+    # RFC 6455 server frames are unmasked. A full snapshot can exceed 64 KiB.
+    size = len(payload)
+    if size < 126:
+        length = bytes([size])
+    elif size <= 65535:
+        length = struct.pack('!BH', 126, size)
+    else:
+        length = struct.pack('!BQ', 127, size)
+    return b'\x81' + length + payload
+
+
 class Events:
     """One feed version's events and GET /part replies as the bytes sent: each is encoded once per distinct payload
     and kept for every other caller of that version."""
@@ -163,14 +241,14 @@ class Events:
         self.data, self.revs, self.run, self.part_revs = data, revs, run, part_revs or {}
         self.done, self.parts, self.lock, self.part_lock = {}, {}, threading.Lock(), threading.Lock()
 
-    def event(self, kind, key=None, repo=None):
+    def event(self, kind, key=None, repo=None, websocket=False):
         """The snapshot, a panel's event (key: its id, repo: the project the page shows or None) or the updated event,
         encoded once per distinct payload. The snapshot adds `revs` (panel id -> rev), `revsRun` (the Feed's run), and
         `partRevs` (per-scope revs for trimmed parts: declined.heals and each project of PROJECT_PARTS); a panel event
         adds its panel's `rev` and, when trimmed, its `partRevs` so clients keep unchanged loaded details without a
         re-fetch and refresh only invalidated scopes."""
         scope = repo if kind == 'panel' and key in PROJECT_PARTS else None
-        cache = (kind, key, scope)
+        cache = (kind, key, scope, websocket)
         with self.lock:
             if cache not in self.done:
                 d = self.data
@@ -184,7 +262,10 @@ class Events:
                         body['partRevs'] = self.part_revs[key]
                 else:
                     body = {'updatedAt': d.get('updatedAt')}
-                self.done[cache] = f'event: {kind}\ndata: {json.dumps(body, separators=(",", ":"))}\n\n'.encode()
+                if websocket:
+                    self.done[cache] = text_frame(json.dumps([kind, body], separators=(',', ':')).encode())
+                else:
+                    self.done[cache] = f'event: {kind}\ndata: {json.dumps(body, separators=(",", ":"))}\n\n'.encode()
             return self.done[cache]
 
     def part(self, repo, tab, zipped=False):
@@ -210,10 +291,10 @@ class Events:
 
 
 class Feed:
-    """data.js as the page's live feed: one thread looks at the file every 0.2 s while at least one /events follower
+    """data.js as the page's live feed: one thread looks at the file every 0.2 s while at least one follower
     is connected (sleeping when none are, so an idle server skips parsing and panel serialization) and, when it
-    changed, reads it whole; on-demand callers (GET /part, GET /bench, and each new /events follower) refresh
-    synchronously via look(), and every /events client waits on the one condition for a newer version. Each panel's
+    changed, reads it whole; on-demand callers (GET /part, GET /bench, and each new feed follower) refresh
+    synchronously via look(), and every feed client waits on the one condition for a newer version. Each panel's
     text (sorted keys), which a client compares to find the panels that changed, is worked out here once a version,
     not once a client; so is each event a client sends (Events). Each panel id has a rev, 1 at its first load and
     raised by 1 at each load where its text differs from the last load's (or the last load had no such panel): ranks
@@ -235,7 +316,7 @@ class Feed:
         self.loading = threading.Lock()
 
     def follow(self):
-        """Registers one SSE follower (up to MAX_FOLLOWERS) and wakes run() when the first attaches; False at cap."""
+        """Registers one follower (up to MAX_FOLLOWERS) and wakes run() when the first attaches; False at cap."""
         with self.cond:
             if self.followers >= MAX_FOLLOWERS:
                 return False
@@ -245,7 +326,7 @@ class Feed:
             return True
 
     def unfollow(self):
-        """Removes one SSE follower and wakes run() when the last leaves so it sleeps while idle."""
+        """Removes one feed follower and wakes run() when the last leaves so it sleeps while idle."""
         with self.cond:
             self.followers -= 1
             if self.followers == 0:
@@ -258,7 +339,7 @@ class Feed:
             self.cond.notify_all()
 
     def look(self):
-        # The feed's thread, GET /part, bench_tag() and each new /events page look: under one lock, a second look at a
+        # The feed's thread, GET /part, bench_tag() and each new feed page look: under one lock, a second look at a
         # new data.js waits for the first and finds it read, so the file is parsed and its version counted once, not
         # once a caller.
         with self.loading:

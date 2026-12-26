@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 import types
+from unittest.mock import patch
 
 try:
     import cryptography  # noqa: F401
@@ -158,7 +159,8 @@ def call(method, path, body=b'', headers=(), jar=None, save=None, client='127.0.
     h.handle_one_request()
     r = http.client.HTTPResponse(_Sock(h.wfile.getvalue()), method=method)
     r.begin()
-    reply = Reply(r.status, r.msg, r.read())
+    # HTTPResponse treats 101 as bodyless. The upgraded stream starts after its headers.
+    reply = Reply(r.status, r.msg, r.fp.read() if r.status == 101 else r.read())
     if save is not None:
         save.take(r.msg)
     return reply
@@ -166,6 +168,28 @@ def call(method, path, body=b'', headers=(), jar=None, save=None, client='127.0.
 
 def get(path, jar=None, method='GET', headers=()):
     return call(method, path, headers=headers, jar=jar)
+
+
+def feed_headers(origin=U, host=H):
+    return [('Host', host), ('Origin', origin), ('Connection', 'Upgrade'), ('Upgrade', 'websocket'),
+            ('Sec-WebSocket-Version', '13'), ('Sec-WebSocket-Key', 'dGhlIHNhbXBsZSBub25jZQ==')]
+
+
+def feed_socket(jar, path='/ws/feed', origin=U, host=H):
+    # The in-memory request has no peer. The socketpair case exercises control frames.
+    with patch.object(ds._feed, 'socket_open', return_value=True):
+        return get(path, jar, headers=feed_headers(origin, host))
+
+
+def feed_messages(reply):
+    stream = io.BytesIO(reply.body)
+    while opcode := stream.read(1):
+        if opcode != b'\x81':
+            raise AssertionError(f'expected an unmasked text frame, got {opcode!r}')
+        size = stream.read(1)[0]
+        if size in (126, 127):
+            size = int.from_bytes(stream.read(2 if size == 126 else 8), 'big')
+        yield stream.read(size).decode()
 
 
 def page(origin=U, ctype=J, host=H):

@@ -181,7 +181,7 @@ const scopedSnap = (repo, run, revs, opts = {}) => {
 // Bug it catches (#3550): refollow() only reopened disconnected feeds (readyState 0), so a healthy project switch kept
 // receiving the old project's scoped panel events, and drawnFrom() could leave a switched panel stuck on a skeleton
 // when the new subscription's snapshot carried the same rev and run; background updates also risked leaving stale cache.
-test('healthy project switch resubscribes SSE, avoids showing old project data, and invalidates stale background cache', async () => {
+test('healthy project switch resubscribes the WebSocket, avoids showing old project data, and invalidates stale background cache', async () => {
   const first = scopedSnap('sample', 'run-a', { board: 1, rules: 1 });
   const w = live({ query: '?tab=overview&view=board&project=sample&repo=sample' }, first);
   let resolvePart;
@@ -195,13 +195,13 @@ test('healthy project switch resubscribes SSE, avoids showing old project data, 
   frames(w);
   assert.ok(panel(w, 'board').textContent.includes('Sample queued item'), 'starts on sample');
   const es0 = w.sources[0];
-  assert.equal(es0.url, 'events?repo=sample');
+  assert.equal(es0.url, 'wss://dash.test/ws/feed?repo=sample');
 
   // Switch project while feed is healthy (readyState 1): old feed closes, new feed subscribes to widgetshop.
   showAt(w, 'widgetshop');
   assert.equal(es0.readyState, 2, 'healthy old feed closed on project switch');
   assert.equal(w.sources.length, 2, 'one new feed opened for widgetshop');
-  assert.equal(w.sources[1].url, 'events?repo=widgetshop');
+  assert.equal(w.sources[1].url, 'wss://dash.test/ws/feed?repo=widgetshop');
   assert.ok(!panel(w, 'board').textContent.includes('Sample queued item'), 'never renders sample data under widgetshop');
   assert.equal(panel(w, 'board').dataset.state, 'loading', 'shows loading while widgetshop data has not arrived');
 
@@ -228,7 +228,7 @@ test('healthy project switch resubscribes SSE, avoids showing old project data, 
   // Switching back to sample must not render stale rev-1 sample data; it fetches fresh rev-2 sample.
   resolvePart();
   showAt(w, 'sample');
-  assert.equal(w.sources[2].url, 'events?repo=sample');
+  assert.equal(w.sources[2].url, 'wss://dash.test/ws/feed?repo=sample');
   assert.ok(!panel(w, 'board').textContent.includes('Sample queued item'), 'stale rev-1 sample cache was invalidated');
   await settle(); await settle();
   frames(w);
@@ -236,7 +236,7 @@ test('healthy project switch resubscribes SSE, avoids showing old project data, 
 });
 
 // Bug it catches (#3550): a project switch while disconnected could keep the old feed address or show the old project's data.
-test('disconnected project switch resubscribes SSE to the new project and never renders the old project', async () => {
+test('disconnected project switch resubscribes the WebSocket to the new project and never renders the old project', async () => {
   const first = scopedSnap('sample', 'run-a', { board: 1, rules: 1 });
   const w = live({ query: '?tab=overview&view=board&project=sample&repo=sample' }, first);
   frames(w);
@@ -244,7 +244,7 @@ test('disconnected project switch resubscribes SSE to the new project and never 
   es0.readyState = 0; es0.emit('error');
   showAt(w, 'widgetshop');
   assert.equal(es0.readyState, 2, 'disconnected old feed closed on switch');
-  assert.equal(w.sources[1].url, 'events?repo=widgetshop');
+  assert.equal(w.sources[1].url, 'wss://dash.test/ws/feed?repo=widgetshop');
   await settle(); await settle();  // GET /part fails (502, offline)
   assert.ok(!panel(w, 'board').textContent.includes('Sample queued item'), 'never renders sample data while disconnected');
   assert.equal(panel(w, 'board').dataset.state, 'error', 'shows error state when offline /part fails');
@@ -392,8 +392,11 @@ test('reconnect preserves loaded Self-heals details on matching run and partRevs
   // Reconnect to same server run where declined rev bumped (1 -> 2) but partRevs.declined.heals stays 1: keeps loaded
   // heals and open detail, zero re-fetch.
   w.partAsks = [];
-  const es = w.sources[0];
-  es.readyState = 0; es.emit('error');
+  // Waiting the refusal delay after a brief drop makes the Polling alert flash at four seconds.
+  w.sources[0].onclose();
+  advance(w, 3000);
+  assert.equal(w.sources.length, 2);
+  const es = w.sources[1];
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', scopedSnap('sample', 'run-a', { declined: 2 }, { partRevs: { declined: { heals: 1 } } }));
   await settle();

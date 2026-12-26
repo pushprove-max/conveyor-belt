@@ -954,6 +954,9 @@ browser blocks notifications or does not support them, Preferences shows a note 
 the page. Click a notification to focus the Board window and open the matching **Needs you** filter, **Live Floor ›
 Release**, **Live Floor › Push & Checks**, or **Terminal**.
 
+The Board and Pulse (`/units`) use a WebSocket for live changes. You can keep several tabs open without making a click
+wait for a free HTTP connection.
+
 The status mark in the head tells you how new the data is:
 
 - **Live**: the Board's feed is open and sends changes as they come, each panel at most once a second. When a

@@ -270,7 +270,7 @@
     arrangeSoon();
   }
   // ---- what the live feed's events leave out: another project's parts and the Self-heals list (GET part) ----
-  // Each SSE snapshot and panel event holds the parts of one project alone, the one the feed asked for (feedRepo(),
+  // Each snapshot and panel event holds the parts of one project alone, the one the feed asked for (feedRepo(),
   // below; the project the Board steers when it asked for none, or for one the server does not hold): the Board's,
   // the Rules', the Tests' and the Benchmarks' others are empty, and the declined part omits heals in favor of
   // healsSummary. Data.js holds them all (app.last.cut is false).
@@ -590,7 +590,7 @@
     }
     CACHE_PARTS.forEach((id) => reconcilePart(id, was.panels[id], was.revs.get(id), was.partRevs && was.partRevs.get(id), sameRun));
   }
-  // An incremental SSE panel event replaced app.last.panels[id]: reconcile loaded Self-heals or multi-project details
+  // An incremental panel event replaced app.last.panels[id]: reconcile loaded Self-heals or multi-project details
   // (keeping unchanged scopes fresh, keeping actively shown invalidated scopes visible while refreshing, dropping
   // unused stale scopes) and start any needed background fetches.
   function panelUpdated(id, wasPart, wasRev, wasPartRevs) {
@@ -615,11 +615,8 @@
   // for a name it does not hold.
   const feedRepo = () => param('project') || (app.steers ? param('repo') || '' : '');
   let feedFor = '';  // the project of the feed the page has (app.feed)
-  // The feed's address, for the project in view, which it keeps as the feed's (follow() in app-feed.js).
-  function feedAsk() { feedFor = feedRepo(); return feedFor ? `events?repo=${encodeURIComponent(feedFor)}` : 'events'; }
-  // Reopens the live feed for the project now in view whenever it is open or reconnecting (readyState 0 or 1) on
-  // another project: incremental panel events are scoped to the feed's ?repo=, and a reconnecting feed's own retry
-  // would ask for the old address. From setProject(), steer(), popstate and the feed's error handler.
+  function feedAsk() { feedFor = feedRepo(); return feedFor; }
+  // A connecting or open socket still streams the previous project's panels until we replace it.
   function refollow() {
     const next = feedRepo();
     if (feedFor !== next) {
@@ -628,7 +625,7 @@
       pruneStale(active);
     }
     const es = app.feed;
-    if (!es || es.readyState === 2 || feedFor === next) return;
+    if (!es || feedFor === next) return;
     es.close(); app.feed = null; follow();
   }
   // The filter set from the machine head: one project (the Board and the Rules tab show it too), or every project (null).

@@ -86,7 +86,7 @@
   });
 
   const NONE = 0, CHROME = 1, BODY = 2, INIT_FALLBACK_MS = 5000;
-  let dirty = NONE, frameId = null, sseSeq = 0, initTimer = null, missedPoll = false;
+  let dirty = NONE, frameId = null, feedSeq = 0, initTimer = null, missedPoll = false;
   const controls = window.UNITS.controls(() => schedule(BODY));
   const PULSE_PARTS = [['board', 'board'], ['tests', 'tests']];
   const own = (o, k) => Boolean(o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k));
@@ -103,9 +103,9 @@
     if (ageEl.textContent !== ageText) ageEl.textContent = ageText;
     const dot = $('.pulse-dot');
     dot.classList.toggle('idle', !live);
-    const dotTitle = live ? 'SSE live' : 'Reading data.js';
+    const dotTitle = live ? 'WebSocket live' : 'Reading data.js';
     if (dot.title !== dotTitle) dot.title = dotTitle;
-    const src = $('#source'), srcText = live ? 'SSE' : 'File';
+    const src = $('#source'), srcText = live ? 'Live' : 'File';
     if (src.textContent !== srcText) src.textContent = srcText;
     window.UNITS.tickTimes?.(body);
   }
@@ -370,7 +370,7 @@
     }
     clearInitTimer();
     loading = true;
-    const seq = sseSeq;
+    const seq = feedSeq;
     const script = document.createElement('script');
     script.src = base + 'data.js';
     window.DASH = undefined;
@@ -378,7 +378,7 @@
       loading = false;
       script.remove();
       if (redirecting) return;
-      if (!live && seq === sseSeq && window.DASH?.panels) apply(window.DASH, 'file');
+      if (!live && seq === feedSeq && window.DASH?.panels) apply(window.DASH, 'file');
       else if (!panels) schedule(BODY);
     };
     document.head.append(script);
@@ -412,8 +412,8 @@
   }
   function connect() {
     if (redirecting) return;
-    if (!window.EventSource) return fallback();
-    const s = new window.EventSource('/events' + (project ? '?repo=' + encodeURIComponent(project) : ''));
+    if (!window.WebSocket) return fallback();
+    const s = window.DASH_APP.openFeed(project, receive, closed);
     stream = s;
     if (!panels && initTimer === null) {
       initTimer = window.setTimeout(() => {
@@ -421,21 +421,17 @@
         if (!panels && !live) fallback();
       }, INIT_FALLBACK_MS);
     }
-    function receive(event) {
-      if (stream !== s || redirecting) return;
-      let data;
-      try { data = JSON.parse(event.data); } catch { return; }
-      if (!data || typeof data !== 'object') return;
-      if (event.type === 'snapshot') {
+    function receive(type, data) {
+      if (stream !== s || redirecting || !data || typeof data !== 'object') return;
+      if (type === 'snapshot') {
         if (!data.panels) return;
       } else if (!panels) return;
       clearInitTimer();
-      sseSeq += 1;
+      feedSeq += 1;
       live = true;
-      apply(data, event.type);
+      apply(data, type);
     }
-    for (const name of ['snapshot', 'panel', 'updated']) s.addEventListener(name, receive);
-    s.onerror = () => {
+    function closed(retry) {
       if (stream !== s || redirecting) return;
       clearInitTimer();
       live = false;
@@ -445,7 +441,12 @@
       }
       age();
       onFeedError();
-    };
+      window.setTimeout(() => {
+        if (stream !== s) return;
+        if (document.hidden) missedPoll = true;
+        else connect();
+      }, retry);
+    }
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden || redirecting) {
@@ -456,7 +457,7 @@
     else age();
     if (missedPoll) {
       missedPoll = false;
-      if (stream?.readyState === 2) connect();
+      if (stream?.readyState === 3) connect();
       if (!live) onFeedError();
     }
   });
@@ -467,10 +468,9 @@
   window.setInterval(() => {
     if (redirecting) return;
     if (document.hidden) {
-      if (!live || stream?.readyState === 2) missedPoll = true;
+      if (!live || stream?.readyState === 3) missedPoll = true;
       return;
     }
-    if (stream?.readyState === 2) connect();
     if (!live) fallback();
   }, 15000);
 })();

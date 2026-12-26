@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Live SSE feed tests (dashboard_server_feed.py Events/Feed and dashboard_server_handler.py Handler.events()):
+"""Live feed tests (dashboard_server_feed.py Events/Feed and dashboard_server_handler.py Handler.events()):
 project-scoped snapshot and incremental panel events, cross-project Rules model names, compact Self-heals summaries,
 idle-feed pause and on-demand refresh, reconnect rev monotonicity, and SEND_GAP coalescing."""
 import gzip
@@ -8,6 +8,7 @@ import json
 import math
 import os
 import queue
+import socket
 import threading
 import time
 import unittest
@@ -265,6 +266,59 @@ class FeedEvents(unittest.TestCase):
 
         self.addCleanup(close)
         return stream, t
+
+    def test_socket_rejects_foreign_pages_and_matches_events_even_for_large_snapshots(self):
+        # A different feed path could bypass login or leak another project's panels on upgrade.
+        feed = dh.ds.Feed(dh.OUT)
+        versions = []
+        for stamp, value in enumerate((1, 2, 2)):
+            panel = {'data': {'repo': 'one', 'others': {'two': {'repo': 'two', 'value': value}}}}
+            data = {'updatedAt': stamp, 'panels': {'board': panel, 'large': 'x' * 65536}}
+            self._replace_data(feed, 'window.DATA = ' + json.dumps(data) + ';\n')
+            feed.look()
+            versions.append(feed.wait(None, 0))
+        with mock.patch.object(dh.ds, 'FEED', [feed]):
+            self.assertEqual(dh.feed_socket(None).status, 401)
+            self.assertEqual(dh.feed_socket(self.jar, origin='https://example.com').status, 403)
+            self.assertEqual(dh.feed_socket(self.jar, host='example.com').status, 403)
+            with mock.patch.object(feed, 'wait', side_effect=[*versions, BrokenPipeError]):
+                old = dh.get('/events?repo=two', self.jar)
+            with mock.patch.object(feed, 'wait', side_effect=[*versions, BrokenPipeError]):
+                new = dh.feed_socket(self.jar, '/ws/feed?repo=two')
+        self.assertEqual(old.status, 200)
+        self.assertEqual(new.status, 101)
+        self.assertEqual(new.headers['Sec-WebSocket-Accept'], 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=')
+        expected = []
+        for frame in old.text.strip().split('\n\n'):
+            event, body = frame.splitlines()
+            expected.append([event.removeprefix('event: '), json.loads(body.removeprefix('data: '))])
+        self.assertEqual([kind for kind, _ in expected], ['snapshot', 'panel', 'updated'])
+        self.assertEqual([json.loads(msg) for msg in dh.feed_messages(new)], expected)
+        self.assertEqual(feed.followers, 0)
+
+    def test_socket_close_releases_follower_after_ping_without_waiting_for_failed_write(self):
+        feed = dh.ds.Feed(dh.OUT)
+        server, client = socket.socketpair()
+        with server, client, mock.patch.object(dh.ds, 'FEED', [feed]):
+            headers = ''.join(f'{k}: {v}\r\n' for k, v in dh.feed_headers())
+            client.sendall(f'GET /ws/feed HTTP/1.1\r\n{headers}Cookie: {self.jar.header()}\r\n\r\n'.encode())
+            wait = feed.wait
+
+            def wake(version, timeout):
+                if version is not None:
+                    client.sendall(next(frames))
+                return wait(version, 0)
+
+            # Masked Ping ("x") and Close at successive feed wakeups.
+            frames = iter([b'\x89\x81abcd\x19', b'\x88\x80abcd'])
+            feed.wait = wake
+            dh.ds.Handler(server, ('127.0.0.1', 50000), dh.SERVER, directory=dh.OUT)
+            server.close()
+            with client.makefile('rb') as reader:
+                response = reader.read()
+            self.assertIn(b'\x8a\x01x', response)
+            self.assertTrue(response.endswith(b'\x88\x00'))
+            self.assertEqual(feed.followers, 0)
 
     def test_idle_feed_skips_background_parsing_and_refreshes_on_demand(self):
         # Bug it catches (#3548): Feed.run() parsed and serialized data.js in the background even with zero SSE

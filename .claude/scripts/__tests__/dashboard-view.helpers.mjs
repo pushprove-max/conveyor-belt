@@ -414,6 +414,26 @@ export const STUB_RO = 'window.observers = []; window.ResizeObserver = class { c
 // root class the page takes and whose own scripts then run in its order (loadPage()). `doc`: the page file's text the
 // document is built from (its head stays); none: `page`'s, or index.html's, whose own scripts (V2_FILES) then run before
 // `extra`, as the browser loads them.
+// A second HTTP stream per tab can exhaust the browser's six connections even with a working socket.
+export function mockFeed(w, opened) {
+  w.eventSources = [];
+  w.EventSource = class { constructor(url) { w.eventSources.push(url); } };
+  w.WebSocket = class extends w.EventTarget {
+    constructor(url) {
+      super();
+      this.url = url;
+      this.readyState = 0;
+      this.closed = false;
+      opened(this);
+    }
+    close() { this.closed = true; this.readyState = 2; }
+    emit(type, data) {
+      if (data === undefined) this.dispatchEvent(new w.Event(type));
+      else this.dispatchEvent(new w.MessageEvent('message', { data: JSON.stringify([type, data]) }));
+    }
+  };
+}
+
 export function boot({ doc = null, store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [], page = null, at = 'index.html' } = {}) {
   const { JSDOM, VirtualConsole } = dom();
   const virtualConsole = new VirtualConsole();
@@ -609,16 +629,9 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       return { left: 0, top: i * 100, right: 300, bottom: i * 100 + 90, width: 300, height: 90 };
     };
   }
-  // `feed`: the browser has EventSource. Each one the page opens is kept in w.sources; the test sends its events.
   w.sources = [];
-  if (feed) {
-    w.EventSource = class {
-      constructor(url) { this.url = url; this.readyState = 0; this.on = {}; w.sources.push(this); }
-      addEventListener(type, fn) { (this.on[type] = this.on[type] || []).push(fn); }
-      close() { this.readyState = 2; }
-      emit(type, data) { for (const fn of this.on[type] || []) fn(data === undefined ? { type } : { type, data: JSON.stringify(data) }); }
-    };
-  }
+  if (feed) mockFeed(w, (socket) => w.sources.push(socket));
+  else w.WebSocket = undefined;
   w.eval(read('focus.js'));  // index.html loads it first: app.js and the parts call its helpers
   w.eval(read('refusals.js'));
   w.eval(read('app.js'));

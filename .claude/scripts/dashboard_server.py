@@ -22,12 +22,12 @@ users (below). Every write is taken from the page's own address only (own_page),
 decisions ledger and the ruling log and sent to no pane. A dashboard-unsent/<id>.json an earlier version left beside
 the ruling log is cleared when the page posts that answer again.
 
-`GET /events` is the page's live feed, behind the login like every other route (a caller with none gets 401):
-server-sent events. It opens with `snapshot` (the whole of data.js, when there is one), then each time the feed has a
+The page opens `/ws/feed` as a WebSocket after login. Older pages use server-sent events at `/events`.
+Both start with `snapshot` (the whole of data.js, when there is one), then each time the feed has a
 new version sends one `panel` event per panel whose part changed and is not held ({id, part, rev, updatedAt}) and
-`updated` ({updatedAt}) when none did; a comment line every PING seconds keeps it open, and a login that has ended
+`updated` ({updatedAt}) when none did; a Pong or SSE comment every PING seconds keeps it open, and a login that has ended
 closes it. data.js is looked at every 0.2 s by one thread while at least one client is following (and refreshed on demand
-for GET /part, GET /bench and each new /events client when none are). A panel is sent at most once every SEND_GAP
+for GET /part, GET /bench and each new feed client when none are). A panel is sent at most once every SEND_GAP
 seconds: one that changes again sooner is held, and sent once, with only its newest part, SEND_GAP seconds after its
 last send (a page whose snapshot already has that part is not sent it again). At most MAX_FOLLOWERS are open at once (503 past that); the page falls
 back to reading data.js every 15 s while it has none.

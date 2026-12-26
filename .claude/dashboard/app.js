@@ -61,7 +61,7 @@
   let visits = 0;
   let layouts = {}, prefs = null, tab = 'overview', grid = null, loaded = false, failedLoads = 0, updatedAt = null, alive = null, aliveSeenAt = 0, aliveOld = false, aliveHeard = { at: null, seen: 0 }, view = null, dragging = null;
   let arranging = false, queued = false;
-  // The live feed: the page server's /events. While it is open each change comes as it happens, one panel at a
+  // The live feed: the page server's WebSocket. While it is open each change comes as it happens, one panel at a
   // time, and data.js is not read; while it is not, data.js is read every REFRESH_MS as before.
   // At start a page with a feed does not read data.js: it draws from the feed's first snapshot. It reads data.js at
   // once only when the feed errors before anything is drawn (dataAsked: data.js was asked for already).
@@ -761,7 +761,7 @@
   // binds a part's own names from `app` at once and again each time another part loads, so by start() every name is bound.
   const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-format.js', 'parts/app-facts.js', 'parts/app-steps.js', 'parts/app-followups.js', 'parts/app-reasons.js', 'parts/app-pins.js', 'parts/app-split.js', 'parts/app-sentence.js', 'parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-hold.js', 'parts/app-feed.js'];
   const binds = [];
-  const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
+  const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,
     chip, counter, doc, drawTabs, submitter, form, goLogin, h, icon, modules, money, motion, now, num, panels, parse, pausedSaid,
     post, prefsOf, stamp, stored, twice, uncounted, undoLine, bind(f) { binds.push(f); f(); } };
@@ -831,6 +831,21 @@
     },
     out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };
-  window.DASH_APP = { panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
+  function openFeed(repo, receive, closed) {
+    const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const query = repo ? '?repo=' + encodeURIComponent(repo) : '';
+    const socket = new window.WebSocket(`${scheme}//${window.location.host}/ws/feed${query}`);
+    // Match EventSource's short reconnect before the Polling alert, unless the server refused the feed.
+    let retry = RETRY_MS;
+    socket.addEventListener('open', () => { retry = 3000; });
+    socket.onclose = () => closed(retry);
+    socket.addEventListener('message', (event) => {
+      const [type, data] = JSON.parse(event.data);
+      if (type === 'snapshot' || type === 'panel' || type === 'updated') receive(type, data);
+    });
+    return socket;
+  }
+
+  window.DASH_APP = { openFeed, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
     get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

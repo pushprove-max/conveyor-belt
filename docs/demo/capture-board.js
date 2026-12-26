@@ -4,7 +4,7 @@
 // Usage: node capture-board.js <out dir>   writes beat4.mp4 ... beat8.mp4, tests.mp4, and belt3d.mp4 with
 // belt3d.json (the clip's seconds its card details open and close) there (ffmpeg on PATH). belt3d.mp4 is filmed frame
 // by frame on the page's clock (frame-clock.js), 30 frames a second, cut to the Belt 3D panel.
-// Nothing here reads a real Conveyor: the page's feed (/events), data.js and its control actions (POST /control) are
+// Nothing here reads a real Conveyor: the page's feed (/ws/feed), data.js and its control actions (POST /control) are
 // all answered from timeline.js, and the server listens on 127.0.0.1 only.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
+import { WebSocketServer } from 'ws';
 import { address, ready, SEL, testAnswer, testOpened, testRow, testTab } from './board-views.js';
 import { film, installClock } from './frame-clock.js';
 import { BELT3D, createTimeline, DONE_WHEN, ISSUES, PLAN_DRAFTS, PLAN_SHOT_SVG, PLAN_TALK, plansFixture, TEST_ANSWERS } from './timeline.js';
@@ -28,8 +29,7 @@ export const story = { tl: null, t0: 0, wall0: Date.now(), speed: 1, filmed: fal
 const now = () => story.t0 + ((Date.now() - story.wall0) / 1000) * story.speed;
 export function setClock(t0, speed = 1) { story.t0 = t0; story.wall0 = Date.now(); story.speed = speed; }
 
-const feeds = new Set();
-function serve(req, res) {
+function serve(req, res, feeds) {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (req.method === 'POST' && url.pathname === '/control') {
     let body = '';
@@ -41,15 +41,8 @@ function serve(req, res) {
       const head = { 'Content-Type': 'text/plain', 'X-Answered-At': String(Math.ceil(Date.now() / 1000)) };
       if (r instanceof Error) { res.writeHead(409, head); res.end(r.message); return; }
       res.writeHead(200, head); res.end(typeof r === 'string' ? r : JSON.stringify(r));
-      push();
+      push(feeds);
     });
-    return;
-  }
-  if (url.pathname === '/events') {
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
-    feeds.add(res);
-    req.on('close', () => feeds.delete(res));
-    res.write(`event: snapshot\ndata: ${JSON.stringify(story.tl.snapshot(now()))}\n\n`);
     return;
   }
   if (url.pathname === '/data.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(`window.DASH = ${JSON.stringify(story.tl.snapshot(now()))};`); return; }
@@ -107,9 +100,9 @@ function serve(req, res) {
   fs.createReadStream(file).pipe(res);
 }
 // The feed: the whole snapshot again, as the real feed's first message gives it, each time the clock moves on.
-function push() {
-  const msg = `event: snapshot\ndata: ${JSON.stringify(story.tl.snapshot(now()))}\n\n`;
-  for (const res of feeds) res.write(msg);
+function push(feeds) {
+  const msg = JSON.stringify(['snapshot', story.tl.snapshot(now())]);
+  for (const socket of feeds) socket.send(msg);
 }
 
 export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -162,8 +155,7 @@ async function beat(browser, base, name, { t0, speed = 1, view = 'live', scroll 
   const page = await ctx.newPage();
   await page.setViewport({ width: W, height, deviceScaleFactor: 1 });
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
-  // load, not networkidle2: the feed (/events) sends the whole snapshot four times a second, and with the demo's full
-  // data Chrome may never call the network idle. The page is ready once its first data is drawn (ready()).
+  // The page is ready once its first data is drawn (ready()).
   await page.goto(address(base, view), { waitUntil: 'load' });
   await page.waitForSelector(ready(view));
   if (scroll) await page.evaluate((sel) => { const el = document.querySelector(sel); if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 12); }, scroll);
@@ -297,16 +289,18 @@ async function belt3d(browser, base) {
 // The Board's page served on 127.0.0.1 from the story (story.tl, set by the caller) and a headless Chrome: base, the
 // page's address, and close(), which ends both. stills.js takes the README's pictures with them too.
 export async function open() {
-  const server = http.createServer(serve);
+  const server = http.createServer((req, res) => serve(req, res, feeds.clients));
+  const feeds = new WebSocketServer({ server, path: '/ws/feed' });
+  feeds.on('connection', (socket) => push([socket]));
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
-  const ticker = setInterval(() => { if (story.tl && !story.filmed) push(); }, 250);
+  const ticker = setInterval(() => { if (story.tl && !story.filmed) push(feeds.clients); }, 250);
   // --password-store=basic: Chrome never asks the desktop's keyring, which can hang a headless start. --no-sandbox:
   // Linux hosts that refuse unprivileged user namespaces (Ubuntu 23.10 and later) give Chrome no sandbox; it opens
   // only this script's own page on 127.0.0.1, as the hyperframes render does.
   const browser = await puppeteer.launch({ headless: true, args: ['--password-store=basic', '--no-first-run', '--no-sandbox', `--window-size=${W},${H}`] });
   return {
     base: `http://127.0.0.1:${server.address().port}`, browser,
-    async close() { clearInterval(ticker); for (const res of feeds) res.end(); await browser.close(); server.close(); },
+    async close() { clearInterval(ticker); await browser.close(); feeds.close(); server.close(); },
   };
 }
 

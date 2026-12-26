@@ -38,17 +38,17 @@ test('returning to AI CLIs before Check now finishes must not leave stale versio
   assert.equal($(w, '.health-clis time').dateTime, d.updatedAt);
 });
 
-// Bug it catches: Back and Forward set the address but never reopened a feed lost before them, so the browser's own
-// retry asked for the project of the address the feed was opened with, not the project in view.
+// Bug it catches: Back and Forward left a connecting feed subscribed to the previous project.
 test('Back or Forward with the feed lost reopens it for the project of the address now in view', () => {
   const w = live({ query: '?tab=overview&project=sample&repo=sample' }, two());
   const es = w.sources[0];
-  assert.equal(es.url, 'events?repo=sample');
+  assert.equal(es.url, 'wss://dash.test/ws/feed?repo=sample');
+  assert.deepEqual(w.eventSources, [], 'an EventSource per Board tab would exhaust HTTP connections');
   w.history.pushState({ tab: 'rules' }, '', '?tab=rules&project=widgetshop&repo=widgetshop');
-  es.readyState = 0;  // lost: the browser retries it for its own address
+  es.readyState = 0;  // still connecting to the previous project
   w.dispatchEvent(new w.PopStateEvent('popstate', { state: { tab: 'rules' } }));
   assert.equal(es.readyState, 2, 'the feed of sample is closed');
-  assert.deepEqual(w.sources.slice(1).map((s) => s.url), ['events?repo=widgetshop'], 'one new feed, for widgetshop');
+  assert.deepEqual(w.sources.slice(1).map((s) => s.url), ['wss://dash.test/ws/feed?repo=widgetshop'], 'one new feed, for widgetshop');
 });
 
 // Bug it catches: the Stages board's Push & Checks link (and Back or Forward) changed ?repo= on the tab in view, and

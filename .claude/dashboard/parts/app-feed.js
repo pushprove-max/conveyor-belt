@@ -5,13 +5,13 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, arrange, askParts, skeleton, waiting, keepAsked, panelUpdated, lacks, feedAsk, refollow,
+  let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, STALE_MS, THEMES, ago, answerer, arrange, askParts, skeleton, waiting, keepAsked, panelUpdated, lacks, feedAsk,
     arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc, drawTabs,
     dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
     setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, sinceMs, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when, withOlder;
-  const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, panelUpdated, lacks, feedAsk, refollow,
+  const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, STALE_MS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, panelUpdated, lacks, feedAsk,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
     drawTabs, dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
@@ -749,26 +749,26 @@
   }
   // True when the page asked for the feed; false when this browser or address has none.
   function follow() {
-    if (typeof window.EventSource !== 'function' || !/^https?:$/.test(window.location.protocol)) return false;
-    const es = new window.EventSource(feedAsk());  // the project in view's snapshot (app-tabs.js)
-    app.feed = es;
-    // Ignore late events from an earlier EventSource closed by a project switch (refollow()).
-    const live = (fn) => (...a) => { if (app.feed === es) fn(...a); };
-    const read = (fn) => live((e) => { let m; try { m = JSON.parse(e.data); } catch { return; } fn(m); });
-    es.addEventListener('open', live(() => feedChanged(true)));
-    es.addEventListener('snapshot', read((m) => { app.feedSeq += 1; feedChanged(true); apply(m, true); }));
-    const onPanel = (m) => hold(`panel:${m && m.id}`, () => { if (app.feed === es) applyPanel(m); });
-    es.addEventListener('panel', read(onPanel));
-    es.addEventListener('updated', read(onPanel));
-    es.addEventListener('error', live(() => {
+    if (typeof window.WebSocket !== 'function' || !/^https?:$/.test(window.location.protocol)) return false;
+    const socket = window.DASH_APP.openFeed(feedAsk(), (type, data) => {
+      if (app.feed !== socket) return;
+      if (type === 'snapshot') {
+        app.feedSeq += 1;
+        feedChanged(true);
+        apply(data, true);
+      } else {
+        hold(`panel:${data && data.id}`, () => { if (app.feed === socket) applyPanel(data); });
+      }
+    }, closed);
+    app.feed = socket;
+    socket.addEventListener('open', () => { if (app.feed === socket) feedChanged(true); });
+    socket.addEventListener('error', () => { if (app.feed === socket) feedChanged(false); });
+    function closed(retry) {
+      if (app.feed !== socket) return;  // a project switch already opened another feed
       feedChanged(false);
-      // The feed did not open at start: the page draws from data.js now, not at the next refresh.
       if (!app.loaded && !app.dataAsked) readData();
-      // A feed the server refused (logged out, too many followers) is closed for good: data.js is read meanwhile,
-      // which also finds a lost login, and the feed is asked for again later.
-      if (es.readyState === 2) { app.feed = null; window.setTimeout(follow, RETRY_MS); }
-      else refollow();
-    }));
+      window.setTimeout(() => { if (app.feed === socket) follow(); }, retry);
+    }
     return true;
   }
   function failed() {

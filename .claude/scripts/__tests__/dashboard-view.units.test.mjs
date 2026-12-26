@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { STORE, cases, read, deliver, refresh, settle, full, next, pageVisibility, seen, pending } from './dashboard-view.helpers.mjs';
+import { STORE, mockFeed, cases, read, deliver, refresh, settle, full, next, pageVisibility, seen, pending } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 function pulseDom(url) {
   const w = new JSDOM(read('pulse.html'), { url, runScripts: 'outside-only' }).window;
+  w.WebSocket = undefined;
   pageVisibility(w);
   return w;
 }
@@ -88,7 +89,7 @@ test('/pulse guards the current target and count, and reopens evidence without s
     let now = 0, feed, copied;
     w.Date.now = () => now;
     w.navigator.clipboard = { writeText(path) { copied = path; } };
-    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    mockFeed(w, (s) => { feed = s; });
     w.fetch = async (url, options) => {
       if (options) {
         posts.push([url, JSON.parse(options.body)]);
@@ -106,7 +107,7 @@ test('/pulse guards the current target and count, and reopens evidence without s
       return { ok: true, json: () => url.startsWith('/debug?') ? { debuggers: [{ text: msg }] } : { excerpts } };
     };
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
-    const update = () => feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+    const update = () => feed.emit('snapshot', data);
     update();
     await settle();
     assert.equal(doc.querySelector('a').href, 'https://example.com/index.html', '/pulse/ must link back to the Board root');
@@ -284,10 +285,10 @@ test('/pulse keeps open details live and long rows reachable across project pane
     landed.byRepo = { sample: { count: 9 } };
     landed.cards = Array.from({ length: 7 }, (_, i) => ({ ...landed.cards[0], card: 'c' + i, title: 'Landing ' + i }));
     let feed;
-    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    mockFeed(w, (s) => { feed = s; });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
-    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(snapshot) }));
-    const update = id => feed.dispatchEvent(new w.MessageEvent('panel', { data: JSON.stringify({ id, part: p[id] }) }));
+    feed.emit('snapshot', snapshot);
+    const update = id => feed.emit('panel', { id, part: p[id] });
     const tab = name => $('button[data-tab="' + name + '"]').click();
     const main = () => $('main').textContent;
     assert.match(main(), /widgetshop/);
@@ -408,10 +409,8 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
       return { ok: true };
     };
     let feed;
-    w.EventSource = class extends w.EventTarget {
-      constructor(url) { super(); this.url = url; feed = this; }
-    };
-    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+    mockFeed(w, (s) => { feed = s; });
+    const emit = (type, data) => feed.emit(type, data);
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
     let now = 0;
@@ -419,7 +418,8 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     const picked = [];
     w.HTMLElement.prototype.scrollIntoView = function () { picked.push(this.id); };
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
-    assert.equal(feed.url, '/events?repo=two');
+    assert.equal(feed.url, 'wss://dash.test/ws/feed?repo=two');
+    assert.deepEqual(w.eventSources, [], 'an EventSource per /units tab would exhaust HTTP connections');
     await settle(); // Read actions.json before the first dock click.
     const snapshot = full(), { board, machine, metrics } = snapshot.panels;
     const cards = (n) => Array.from({ length: n }, (_, issue) => ({ issue: issue + 1, title: 'Second project' }));
@@ -482,7 +482,7 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     await settle();
     assert.deepEqual(posts, ['pause', 'resume', 'push-now'].map((action) => ({ repo, action, args: [] })));
     const spend = () => $('.top-spend').textContent;
-    feed.onerror();
+    feed.onclose();
     await settle();
     record.todayUsd = 143;
     machine.data.foremen[0].waiter.state = 'waiting';
@@ -497,7 +497,7 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     refresh(w);
     emit('snapshot', { panels: { board: { data: { ...record, todayUsd: 145 } } } });
     deliver(w, snapshot);
-    assert.equal(spend(), '$145.00', 'late data.js must not overwrite SSE');
+    assert.equal(spend(), '$145.00', 'late data.js must not overwrite WebSocket');
     emit('panel', { id: 'board', part: { data: { ...record, todayUsd: 146, control: { mode: 'pause' } } } });
     assert.equal(spend(), '$146.00');
     assert.equal($('#pause').textContent, '▶ Resume');
@@ -511,10 +511,10 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
   }
 });
 
-// Bug it catches (#3550): scoped SSE snapshot and panel events send empty board.others and tests.others, so /pulse
+// Bug it catches (#3550): scoped WebSocket snapshot and panel events send empty board.others and tests.others, so /pulse
 // opened with no ?project= lost every non-steered project's queue, pick, push and test map unless it hydrates and
 // refreshes them via GET /part using partRevs and revsRun.
-test('/pulse without ?project= hydrates all projects via GET /part and preserves or refreshes them across scoped SSE events', async () => {
+test('/pulse without ?project= hydrates all projects via GET /part and preserves or refreshes them across scoped WebSocket events', async () => {
   const w = pulseDom('https://example.com/pulse');
   try {
     const doc = w.document, $ = (s) => doc.querySelector(s);
@@ -538,14 +538,12 @@ test('/pulse without ?project= hydrates all projects via GET /part and preserves
       throw new Error(`unexpected fetch ${url}`);
     };
     let feed;
-    w.EventSource = class extends w.EventTarget {
-      constructor(url) { super(); this.url = url; feed = this; }
-    };
-    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+    mockFeed(w, (s) => { feed = s; });
+    const emit = (type, data) => feed.emit(type, data);
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
-    assert.equal(feed.url, '/events');
+    assert.equal(feed.url, 'wss://example.com/ws/feed');
 
     const scoped = (run, bRev, sRev, wRev, sTitle) => {
       const s = full();
@@ -633,10 +631,8 @@ test('/pulse without ?project= surfaces failed GET /part faults without re-sendi
       throw new Error(`unexpected fetch ${url}`);
     };
     let feed;
-    w.EventSource = class extends w.EventTarget {
-      constructor(url) { super(); this.url = url; feed = this; }
-    };
-    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+    mockFeed(w, (s) => { feed = s; });
+    const emit = (type, data) => feed.emit(type, data);
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
@@ -718,9 +714,9 @@ test('/pulse without ?project= surfaces failed GET /part faults without re-sendi
   }
 });
 
-// Bug it catches (#3626): pulse.html loaded a blocking /data.js before SSE and fallback() appended ?Date.now(),
-// defeating ETag/304 caching and allowing a hung initial SSE stream to never fall back or a late data.js to overwrite SSE.
-test('/pulse boots via SSE without a /data.js tag, falls back without ?Date.now() on timeout, and rejects late data.js', () => {
+// Bug it catches (#3626): pulse.html loaded a blocking /data.js before WebSocket and fallback() appended ?Date.now(),
+// defeating ETag/304 caching and allowing a hung initial WebSocket stream to never fall back or a late data.js to overwrite WebSocket.
+test('/pulse boots via WebSocket without a /data.js tag, falls back without ?Date.now() on timeout, and rejects late data.js', () => {
   const w = pulseDom('https://example.com/pulse');
   try {
     const doc = w.document;
@@ -731,12 +727,12 @@ test('/pulse boots via SSE without a /data.js tag, falls back without ?Date.now(
     w.clearTimeout = (id) => timeouts.delete(id);
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
-    w.EventSource = class extends w.EventTarget { constructor(url) { super(); this.url = url; feed = this; } };
+    mockFeed(w, (s) => { feed = s; });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
 
-    assert.equal(feed.url, '/events');
-    assert.equal(pending(w, 'data.js'), null, 'SSE startup must not fetch data.js immediately');
-    assert.equal(timeouts.size, 1, 'SSE startup must arm a bounded initial-data fallback timeout');
+    assert.equal(feed.url, 'wss://example.com/ws/feed');
+    assert.equal(pending(w, 'data.js'), null, 'WebSocket startup must not fetch data.js immediately');
+    assert.equal(timeouts.size, 1, 'WebSocket startup must arm a bounded initial-data fallback timeout');
 
     // Firing the initial-data timeout falls back to a clean data.js URL (no ?Date.now() cache buster).
     const [initTimeout] = [...timeouts.values()];
@@ -746,17 +742,21 @@ test('/pulse boots via SSE without a /data.js tag, falls back without ?Date.now(
     assert.ok(tag, 'timeout must append fallback data.js script');
     assert.equal(tag.getAttribute('src'), 'data.js', 'fallback data.js must omit ?Date.now() so ETag/304 works');
 
-    // If SSE delivers a snapshot and then drops while that earlier data.js is still in flight, late data.js must be dropped.
+    // If WebSocket delivers a snapshot and then drops while that earlier data.js is still in flight, late data.js must be dropped.
     const sseData = full();
     sseData.panels.board.data.todayUsd = 77;
-    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(sseData) }));
+    feed.emit('open');
+    feed.emit('snapshot', sseData);
     assert.equal(doc.querySelector('.top-spend').textContent, '$77.00');
-    feed.onerror();
+    feed.onclose();
     const staleFile = full();
     staleFile.panels.board.data.todayUsd = 11;
     w.DASH = staleFile;
     tag.dispatchEvent(new w.Event('load'));
-    assert.equal(doc.querySelector('.top-spend').textContent, '$77.00', 'in-flight data.js from before SSE must not overwrite SSE after a drop');
+    assert.equal(doc.querySelector('.top-spend').textContent, '$77.00', 'in-flight data.js from before WebSocket must not overwrite WebSocket after a drop');
+    const dropped = feed;
+    for (const timer of [...timeouts.values()]) if (timer.ms <= 3000) timer.fn();
+    assert.notEqual(feed, dropped, 'a brief drop must reconnect before the 15 s poll');
   } finally {
     w.close();
   }
@@ -772,9 +772,9 @@ test('/pulse preserves <main> DOM on updated, non-Pulse, and off-tab panels whil
     w.Date.now = () => now;
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
-    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    mockFeed(w, (s) => { feed = s; });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
-    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+    const emit = (type, data) => feed.emit(type, data);
 
     const snap = full(now);
     snap.updatedAt = new Date(now).toISOString();
@@ -837,9 +837,9 @@ test('/pulse preserves <main> DOM on updated, non-Pulse, and off-tab panels whil
   }
 });
 
-// Bug it catches (#3626): consecutive SSE panel bursts ran full synchronous redraws per event instead of coalescing into
+// Bug it catches (#3626): consecutive WebSocket panel bursts ran full synchronous redraws per event instead of coalescing into
 // one requestAnimationFrame, and switching tabs before the frame could draw stale state if pending dirty state was not flushed.
-test('/pulse coalesces burst SSE panel events into one requestAnimationFrame and flushes pending state on tab click', () => {
+test('/pulse coalesces burst WebSocket panel events into one requestAnimationFrame and flushes pending state on tab click', () => {
   const w = pulseDom('https://example.com/pulse');
   try {
     const doc = w.document, $ = (s) => doc.querySelector(s);
@@ -849,9 +849,9 @@ test('/pulse coalesces burst SSE panel events into one requestAnimationFrame and
     w.cancelAnimationFrame = (id) => rafs.delete(id);
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
-    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    mockFeed(w, (s) => { feed = s; });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
-    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+    const emit = (type, data) => feed.emit(type, data);
     const runFrames = () => { for (const [id, fn] of [...rafs.entries()]) { rafs.delete(id); fn(); } };
 
     let draws = 0;
@@ -891,7 +891,7 @@ test('/pulse coalesces burst SSE panel events into one requestAnimationFrame and
   }
 });
 
-// Bug it catches (#3626): hidden /pulse tabs kept redrawing on SSE events, writing #sse-age every second, and polling
+// Bug it catches (#3626): hidden /pulse tabs kept redrawing on WebSocket events, writing #sse-age every second, and polling
 // data.js every 15s instead of pausing until visibilitychange makes the tab visible again.
 test('/pulse pauses redraws, age ticks, and fallback polling while hidden and flushes once when visible', () => {
   const w = pulseDom('https://example.com/pulse');
@@ -901,9 +901,9 @@ test('/pulse pauses redraws, age ticks, and fallback polling while hidden and fl
     w.Date.now = () => now;
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
-    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    mockFeed(w, (s) => { feed = s; });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
-    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+    const emit = (type, data) => feed.emit(type, data);
 
     let draws = 0;
     const origDraw = w.UNITS.draw;
@@ -915,18 +915,18 @@ test('/pulse pauses redraws, age ticks, and fallback polling while hidden and fl
     assert.equal(draws, 1);
     assert.equal($('#sse-age').textContent, '0s');
 
-    // Hide the tab: SSE panel events, 1s age ticks, and error/15s fallback polling must do no DOM work or data.js fetches.
+    // Hide the tab: WebSocket panel events, 1s age ticks, and error/15s fallback polling must do no DOM work or data.js fetches.
     seen(w, false);
     draws = 0;
     now += 20000;
     snap.panels.board.data.queue[0].title = 'Hidden update';
     emit('panel', { id: 'board', rev: 2, part: snap.panels.board, updatedAt: new Date(now).toISOString() });
     w.intervals.find((t) => t.ms === 1000).fn();
-    assert.equal(draws, 0, 'hidden tab must not redraw on SSE panel event');
+    assert.equal(draws, 0, 'hidden tab must not redraw on WebSocket panel event');
     assert.doesNotMatch($('main').textContent, /Hidden update/);
     assert.equal($('#sse-age').textContent, '0s', 'hidden tab must not write #sse-age');
 
-    feed.onerror();
+    feed.onclose();
     refresh(w);
     assert.equal(pending(w, 'data.js'), null, 'hidden tab must not append fallback data.js');
 
@@ -968,7 +968,7 @@ test('/pulse loads only units.css and shared parts/needs-actions.js with strict 
     // System-dark fallback applies when matchMedia reports dark and no theme is stored.
     w.matchMedia = () => ({ matches: true });
     let feed;
-    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    mockFeed(w, (s) => { feed = s; });
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
@@ -986,7 +986,7 @@ test('/pulse loads only units.css and shared parts/needs-actions.js with strict 
     doc.head.append(style);
     const snap = full();
     snap.panels.board.data.queue[0].title = '[P1] Fix `units.css` [likely]';
-    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(snap) }));
+    feed.emit('snapshot', snap);
     const code = doc.querySelector('#pick + .row code.why-code');
     const chip = doc.querySelector('#pick + .row .chip');
     const ico = chip?.querySelector('svg.ico');
@@ -1032,7 +1032,7 @@ test('/pulse mobile and narrow layout keeps dock, tabs, pinned open-only drawer,
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
     let feed;
-    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    mockFeed(w, (s) => { feed = s; });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
 
     const snap = full();
@@ -1047,7 +1047,7 @@ test('/pulse mobile and narrow layout keeps dock, tabs, pinned open-only drawer,
       baseCommit: '4958fb6aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       shots: [{ file: 'a'.repeat(40) + '.png', beforeFile: 'b'.repeat(40) + '.png', caption: 'top bar' }],
     };
-    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(snap) }));
+    feed.emit('snapshot', snap);
 
     // 100vh fallback + 100dvh shell, safe-area dock padding, wrapping .dock-acts (overriding ct-shell.css flex-shrink: 0),
     // and horizontally scrollable .tabs with flex: 1 0 auto tabs.
@@ -1171,7 +1171,7 @@ test('/pulse fast-paths plain leaf spans and raw logs while keeping rich formatt
       },
     };
     let feed;
-    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    mockFeed(w, (s) => { feed = s; });
     w.fetch = async (url) => {
       if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
       if (url.startsWith('/debug?')) return { ok: true, json: () => ({ debuggers: [{ text: 'debug `raw` [likely]\nline 2' }] }) };
@@ -1187,7 +1187,7 @@ test('/pulse fast-paths plain leaf spans and raw logs while keeping rich formatt
       return origFill.apply(this, args);
     };
 
-    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+    feed.emit('snapshot', data);
     await settle();
 
     // Plain leaf spans (including lone backtick, slash, or colon without a BARE path) skip text.fill() and .title-line.
@@ -1216,7 +1216,7 @@ test('/pulse fast-paths plain leaf spans and raw logs while keeping rich formatt
       filled.length = 0;
       w.DASH_APP.text.BARE = /CUSTOM:\d+/g;
       data.panels.board.data.queue[0].title = 'See CUSTOM:9 here';
-      feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+      feed.emit('snapshot', data);
       await settle();
       assert.ok(filled.includes('See CUSTOM:9 here'), 'fast path must consult text.BARE directly');
     } finally {
@@ -1278,7 +1278,7 @@ test('/pulse lazy-loads Needs thumbnails before src assignment, keeps drawer sho
     const doc = w.document, $ = (s) => doc.querySelector(s);
     const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
     let feed;
-    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    mockFeed(w, (s) => { feed = s; });
     const srcDesc = Object.getOwnPropertyDescriptor(w.HTMLImageElement.prototype, 'src');
     const srcWrites = [];
     Object.defineProperty(w.HTMLImageElement.prototype, 'src', {
@@ -1290,7 +1290,7 @@ test('/pulse lazy-loads Needs thumbnails before src assignment, keeps drawer sho
       },
     });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
-    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+    feed.emit('snapshot', data);
     $('.tab[data-tab="needs"]').click();
 
     const thumbs = [...doc.querySelectorAll('.shot img')];
@@ -1351,10 +1351,10 @@ for (const framed of [false, true]) {
       assert.equal(w.self !== w.top, framed);
       const doc = w.document, $ = (s) => doc.querySelector(s);
       let feed;
-      w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+      mockFeed(w, (s) => { feed = s; });
       const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
       for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
-      feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+      feed.emit('snapshot', data);
       $('.tab[data-tab="actions"]').click();
 
       const fullBoard = $('a[title="Open full Board"]');
@@ -1385,7 +1385,7 @@ test('/pulse reapplies data-theme live on storage events for conveyor-board-layo
   try {
     let prefersDark = false;
     w.matchMedia = () => ({ matches: prefersDark });
-    w.EventSource = class extends w.EventTarget {};
+    mockFeed(w, () => {});
     for (const script of [...w.document.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
     const root = w.document.documentElement;
     assert.equal(root.dataset.theme, 'light');
@@ -1446,16 +1446,7 @@ function loadPulseWithLocation(url, { meHandler } = {}) {
   const streams = [], intervals = [];
   w.intervals = intervals;
   w.setInterval = (fn, ms) => intervals.push({ fn, ms });
-  w.EventSource = class extends w.EventTarget {
-    constructor(src) {
-      super();
-      this.url = src;
-      this.readyState = 0;
-      this.closed = false;
-      this.close = () => { this.closed = true; this.readyState = 2; };
-      streams.push(this);
-    }
-  };
+  mockFeed(w, (s) => streams.push(s));
   const meCalls = [];
   w.fetch = (reqUrl, opts) => {
     if (reqUrl === '/actions.json') return Promise.resolve({ ok: true, json: () => JSON.parse(read('actions.json')) });
@@ -1482,9 +1473,9 @@ function loadPulseWithLocation(url, { meHandler } = {}) {
   return { w, went, streams, meCalls };
 }
 
-// Bug it catches (#3790): standalone /pulse had no auth check on SSE error/close, so after session expiry or device
+// Bug it catches (#3790): standalone /pulse had no auth check on WebSocket error/close, so after session expiry or device
 // revocation it looped forever on 401 /events and 302 /data.js instead of redirecting to /login?next=...
-test('/pulse redirects to /login?next=... on 401 /me after SSE error/close and stops looping', async () => {
+test('/pulse redirects to /login?next=... on 401 /me after WebSocket error/close and stops looping', async () => {
   let resolveMe;
   const ctx = loadPulseWithLocation('https://example.com/pulse?project=two', {
     meHandler: () => new Promise((resolve) => { resolveMe = resolve; }),
@@ -1492,18 +1483,18 @@ test('/pulse redirects to /login?next=... on 401 /me after SSE error/close and s
   const { w, went, streams, meCalls } = ctx;
   try {
     const feed = streams[0];
-    assert.equal(feed.url, '/events?repo=two');
+    assert.equal(feed.url, 'wss://example.com/ws/feed?repo=two');
 
-    // Duplicate SSE errors while /me is in flight send only one /me probe and append no data.js.
-    feed.readyState = 2;
-    feed.onerror();
-    feed.onerror();
+    // Duplicate WebSocket errors while /me is in flight send only one /me probe and append no data.js.
+    feed.readyState = 3;
+    feed.onclose();
+    feed.onclose();
     await settle();
     assert.equal(meCalls.length, 1);
     assert.deepEqual({ ...meCalls[0].opts }, { cache: 'no-store' });
     assert.equal(pending(w, 'data.js'), null, 'must not fetch data.js while checking auth');
 
-    // A 401 from /me (session expired or device revoked) closes SSE, redirects with ?next=, and suppresses data.js.
+    // A 401 from /me (session expired or device revoked) closes WebSocket, redirects with ?next=, and suppresses data.js.
     resolveMe({ ok: false, status: 401, redirected: false, url: 'https://example.com/me' });
     await settle();
     assert.deepEqual(went, ['/login?next=%2Fpulse%3Fproject%3Dtwo']);
@@ -1532,10 +1523,10 @@ for (const [label, meHandler, shouldRedirect] of [
   ['500 error', () => ({ ok: false, status: 500, redirected: false, url: 'https://example.com/me' }), false],
   ['network failure', () => Promise.reject(new TypeError('offline')), false],
 ]) {
-  test(`/pulse SSE error with /me ${label} ${shouldRedirect ? 'redirects to /login?next=...' : 'falls back to data.js'}`, async () => {
+  test(`/pulse WebSocket error with /me ${label} ${shouldRedirect ? 'redirects to /login?next=...' : 'falls back to data.js'}`, async () => {
     const ctx = loadPulseWithLocation('https://example.com/pulse', { meHandler });
     try {
-      ctx.streams[0].onerror();
+      ctx.streams[0].onclose();
       await settle();
       await settle();
       if (shouldRedirect) {
@@ -1551,7 +1542,7 @@ for (const [label, meHandler, shouldRedirect] of [
   });
 }
 
-// Bug it catches (#3790, #3626): SSE failure while hidden must defer the /me probe until visibilitychange shows the tab,
+// Bug it catches (#3790, #3626): WebSocket failure while hidden must defer the /me probe until visibilitychange shows the tab,
 // then redirect on 401 without fetching data.js.
 test('/pulse defers /me auth check while hidden and redirects when shown again', async () => {
   const ctx = loadPulseWithLocation('https://example.com/pulse/', {
@@ -1559,8 +1550,8 @@ test('/pulse defers /me auth check while hidden and redirects when shown again',
   });
   try {
     seen(ctx.w, false);
-    ctx.streams[0].readyState = 2;
-    ctx.streams[0].onerror();
+    ctx.streams[0].readyState = 3;
+    ctx.streams[0].onclose();
     await settle();
     assert.equal(ctx.meCalls.length, 0, 'hidden tab must not probe /me');
     assert.deepEqual(ctx.went, []);

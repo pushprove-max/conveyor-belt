@@ -64,6 +64,19 @@ echo "43 42 python3 -m pylib.foreman.watch_conveyor"
             'control': {'mode': 'pause'}, 'cost': {'today': 0, 'week': 0, 'cards': [], 'landedAfter': {}},
         }
 
+    def _page_reply(self, url, body, jar, evidence):
+        if url.startswith('/ws/feed'):
+            reply = h.feed_socket(jar, url)
+            self.assertEqual(reply.status, 101)
+            return list(h.feed_messages(reply))
+        if body:
+            reply = h.ctl(body, jar, path=url)
+        else:
+            with patch.object(h.ds, 'run_script', evidence):
+                reply = h.get(url, jar)
+        self.assertEqual(reply.status, 200, f'{url} {body}: {reply}')
+        return reply.text
+
     def test_published_changes_and_requests_reach_the_other_end(self):
         # A hand-built panel or a permissive fetch stub hides dropped fields and invalid card or round IDs.
         _, jar = h.login()
@@ -119,13 +132,8 @@ echo "43 42 python3 -m pylib.foreman.watch_conveyor"
             try:
                 for line in page.stdout:
                     url, body = json.loads(line)
-                    if body:
-                        reply = h.ctl(body, jar, path=url)
-                    else:
-                        with patch.object(h.ds, 'run_script', evidence):
-                            reply = h.get(url, jar)
-                    self.assertEqual(reply.status, 200, f'{url} {body}: {reply}')
-                    print(json.dumps(reply.text), file=page.stdin, flush=True)
+                    reply = self._page_reply(url, body, jar, evidence)
+                    print(json.dumps(reply), file=page.stdin, flush=True)
             finally:
                 page.stdin.close()
             self.assertEqual(page.wait(), 0)
