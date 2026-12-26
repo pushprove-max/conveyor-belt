@@ -120,10 +120,14 @@ t_patternstoreroute() {
     && chmod +x "$STUB/python3" || fail "the Board's host file or limit stand-in could not be written"
   CONVEYOR_MAIN=$R CONVEYOR_WORKSPACES=$T/$CASE/ws CONVEYOR_SCRATCH=$T/$CASE/scratch CONVEYOR_DASHBOARD_DIR=$board CONVEYOR_HOST_OS=Linux \
     timeout "$(loadlimit 120)" bash "$web/dashboard.sh" > "$T/$CASE/collect.out" 2>&1 || fail "the Board's collect failed: $(tail -n 5 "$T/$CASE/collect.out")"
-  out=$("$py" -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import dashboard_handlers as dh
+  # dashboard_handlers sets its own empty checkout. The on-demand Tests read needs the same host file as the collect.
+  out=$("$py" -I -c 'import json, os, sys; sys.path.insert(0, sys.argv[1]); import dashboard_handlers as dh
 dh.fresh(); jar = dh.login(trust=True, label="chain")[1]; dh.ds.FEED[0] = dh.ds.Feed(sys.argv[2])
-r = dh.get("/part?repo=p0&tab=tests", jar); ps = (((r.json() if r.status == 200 else {}).get("panels") or {}).get("tests") or {}).get("data") or {}
-print(r.status, json.dumps([x for x in ps.get("tests", {}).get("patternScan", {}).get("patterns", []) if x.get("id") == "g1"]))' "$web/__tests__" "$board" 2>&1)
+os.environ["CONVEYOR_MAIN"] = sys.argv[3]
+r = dh.get("/part?repo=p0&tab=tests", jar)
+if r.status != 200: sys.exit(f"{r.status} {r.body}")
+ps = r.json()["panels"]["tests"]["data"]
+print(r.status, json.dumps([x for x in ps.get("tests", {}).get("patternScan", {}).get("patterns", []) if x.get("id") == "g1"]))' "$web/__tests__" "$board" "$R" 2>&1)
   [[ $out == '200 [{'*'"status": "closed"'*'"closedReason": "its target gone/lint.sh is no longer in the project"'* ]] \
     || fail "GET /part?repo=p0&tab=tests after the scan does not give g1 closed with its closedReason: $out"
 }
