@@ -2,6 +2,11 @@
 (() => {
   'use strict';
 
+  // OSC 8 ranges cover one row each, but wrapped cells share the same ID.
+  function urlId(term, { x, y }) {
+    return term.buffer.active.getLine(y - 1)?.getCell(x - 1)?.extended.urlId;
+  }
+
   // xterm 6 caches both the mouse cell and the providers' answers for its row.
   // Both bundled providers answer synchronously, including after a viewport change.
   function refresh(term, ev) {
@@ -11,10 +16,16 @@
     links._handleMouseMove(ev);
     const link = links._currentLink?.link;
     if (!link || !links._lastBufferCell) return;
-    const { x, y } = links._lastBufferCell;
-    // OSC 8 ranges cover one row each, but wrapped cells share the same ID.
-    const id = term.buffer.active.getLine(y - 1).getCell(x - 1).extended.urlId;
+    const id = urlId(term, links._lastBufferCell);
     return { text: link.text, id, start: link.range.start };
+  }
+
+  function sameLink(term, link, current) {
+    if (!current || current.text !== link.text) return false;
+    if (link.id && current.id === link.id) return true;
+    if (current.start.y === link.start.y) return current.start.x === link.start.x;
+    // After a redraw, the new ID must span both rows if the pointer crossed a wrap.
+    return link.id && current.id && current.id === urlId(term, link.start);
   }
 
   function install(state, term, listen, openSafeLink, focusAdapter) {
@@ -45,10 +56,7 @@
       if (!held || (ev.type === 'mouseup' && ev.button !== 0)) return;
       const { down, link } = held;
       const current = screen.contains(ev.target) && refresh(term, ev);
-      // Redrawing an anonymous OSC 8 link gives it a new xterm ID.
-      if (current && current.text === link.text &&
-          ((link.id && current.id === link.id) ||
-           (current.start.x === link.start.x && current.start.y === link.start.y))) {
+      if (sameLink(term, link, current)) {
         ev.stopImmediatePropagation();
         if (ev.type === 'mouseup') {
           held = null;
