@@ -26,6 +26,9 @@
 
 ## Issues
 
+If a setting changes or another card lands before a card starts, Conveyor checks the queue again.
+If the same card is still first and can start, Conveyor starts it in that turn.
+
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
   them be built again. When you release a held issue whose prior cards all ended shut, Conveyor moves those shut cards
   to the retried file before waking the loop so the loop picks a new card. Open, blocked, landed and already-fixed cards

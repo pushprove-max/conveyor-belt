@@ -373,11 +373,11 @@ pauselift() { # <control record>
     jq -c 'del(.mode)' <<<"$1"
   else printf '%s\n' "${1:-}"; fi
 }
-# pick()'s state of its control record c (lib/pick.sh), in s. A pause a red release or a refused release step lifts (pauselift(), above) is
+# pickask() reads the state of control record c into s. A pause a red release or a refused release step lifts (pauselift(), above) is
 # picked as a running belt, with all its holds, under the release limit (pickrel(), lib/pick.sh), which then takes the
 # fix cards alone. An empty MAINRED leaves main-red fixes out of the server request. PAUSEONLY limits the cards
 # given back by tcback() in lib/testaction.sh. Not in a `pick retried`.
-# shellcheck disable=SC2034 # c, s, MAINRED and PAUSEONLY are pick()'s locals (lib/pick.sh)
+# shellcheck disable=SC2034 # pickask() owns s. pick() owns c, MAINRED and PAUSEONLY (lib/pickserver.sh).
 pickstate() { # <the reading's percent> <retried or "">
   local k
   [ -n "${2:-}" ] || { k=$(pauselift "$c") && [ "$k" != "$c" ] && c=$k MAINRED='' PAUSEONLY=1; } || :

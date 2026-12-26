@@ -440,12 +440,16 @@ t_pickplanpausesaved() {
 # Bug it catches: the paused pick replaced the blocked notes card before giving it back. The release waits on cN,
 # blocked once. Its lines must move out before the new picked line. cN is an id
 # of a card's shape (CARDIDRE, lib/control.sh), as pausenotes() reads only such an id.
+ppnotes() {
+  printf '%s\n' "$cN 2026-11-30T03:51:31Z" | ppcards
+  mkdir -p "$T/$CASE/cards/release" && jq -cn --arg n "$cN" '{kind: "release", step: "release-prep", version: "1.1.0", ended: "2026-11-30T03:51:31Z", state: "waiting", restarted: null, notes: {card: $n, then: "prep", mode: null, machine: null}}' > "$T/$CASE/cards/release/run.json" \
+    && loop control pause > /dev/null || fail "the release record or control pause was refused"
+}
 t_pickplanpause() {
   local cN=c20261130T035131-r-0
   setup '[]'
-  printf '%s\n' "$cN 2026-11-30T03:51:31Z" | ppcards; ppback "$cN"
-  mkdir -p "$T/$CASE/cards/release" && jq -cn --arg n "$cN" '{kind: "release", step: "release-prep", version: "1.1.0", ended: "2026-11-30T03:51:31Z", state: "waiting", restarted: null, notes: {card: $n, then: "prep", mode: null, machine: null}}' > "$T/$CASE/cards/release/run.json" \
-    && loop control pause > /dev/null || fail "the release record or control pause was refused"
+  ppnotes
+  ppback "$cN"
   fx_in "$PPSPY"'; pick "" "" ""'
   local out; out=$(cat "$T/$CASE/run.out")
   [ "$(jq -c --arg n "$cN" '.cards[] | [(.card != $n), .was == [$n]]' "$ST/testactions/cards.json")" = '[true,true]' ] \
@@ -473,10 +477,67 @@ ppfixes() { # the fixture above: release 1.1.0 failed, the belt paused
   setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(issue 21 2026-11-30T04:00:03Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0"') \
     <(issue 22 2026-11-30T04:00:04Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.0.0"'))"
   printf '%s\n' 'cO 2026-11-30T04:00:00Z Release fix: 1.0.0' 'cP 2026-11-30T04:00:01Z Do it.' 'cH 2026-11-30T04:00:01Z Release fix: 1.1.0' 'cX 2026-11-30T04:00:02Z Release fix: 1.1.0' | ppcards
-  jq -c '(.cards[] | select(.id == "cH")).label = "Branch: fix-it"' "$ST/testactions/cards.json" > "$T/$CASE/cards.new" && mv "$T/$CASE/cards.new" "$ST/testactions/cards.json" \
+  jq -c --arg branch "${1:-}" '(.cards[] | select(.id == "cH")) |=
+    (.label = "Branch: fix-it" | if $branch == "held" then .held = true else . end)' "$ST/testactions/cards.json" > "$T/$CASE/cards.new" && mv "$T/$CASE/cards.new" "$ST/testactions/cards.json" \
     && mkdir -p "$T/$CASE/cards/release" && jq -cn '{kind: "release", step: "release-prep", version: "1.1.0", ended: "2026-11-30T03:51:31Z", state: "failed", restarted: null, pid: 1}' > "$T/$CASE/cards/release/run.json" \
     && loop control pause > /dev/null || fail "the cards, the release record or control pause was refused"
 }
+# Change control after the first server choice, before the records lock.
+ppmode() {
+  fx_in 'eval "saved_$(declare -f pickquery)"
+    pickquery() {
+      saved_pickquery "$@" || return 1
+      jq -r ".ready[0].id" <<<"$answer" >&2
+      if [ -n "${LOCKHELD:-}" ]; then jq -c "map(.number)" <<<"$1" >&2
+      else locked control '"$1"' >/dev/null; fi
+    }
+    pick "" "" "$(cat "$STUB/issues.json")"'
+}
+
+# A late pause let tcback retry a blocked card even though the start stopped.
+t_picklatepause() {
+  setup '[]'
+  printf '%s\n' 'cA 2026-11-01T00:00:00Z' 'cB 2026-11-01T00:00:01Z' | ppcards
+  ppback cB
+  ppmode pause
+  grep -qx 'wait' "$T/$CASE/run.out" && jq -se 'map([.card,.step]) == [["cB","picked"],["cB","blocked"]]' "$ST/cards.jsonl" >/dev/null \
+    || fail "pause failed to stop the pick and leave cB blocked: $(cat "$T/$CASE/run.out")"
+}
+
+# A release fix can still start after pause, but its retry list must exclude cP.
+t_picklatepausefix() {
+  ppfixes held
+  loop control resume >/dev/null || fail "could not resume before the pick"
+  ppback cP
+  ppmode pause
+  jq -e '.mode == "pause"' "$ST/control.json" >/dev/null && jq -se 'any(.card == "cP" and .step == "blocked") and
+    any(.entry == "cX" and .step == "picked")' "$ST/cards.jsonl" >/dev/null \
+    || fail "the paused release pick lost cX or retried cP: $(cat "$T/$CASE/run.out")"
+}
+
+ppmainred() {
+  jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
+}
+
+# Resume must restore main-red priority before the release fix starts.
+t_picklateresume() {
+  ppfixes held
+  ppmainred
+  ppmode resume
+  grep -qx cX "$T/$CASE/run.out" && grep -qx '1111111111111111111111111111111111111111' "$T/$CASE/run.out" && grep -qx wait "$T/$CASE/run.out" && [ "$(ppcount 0)" = 0 ] \
+    || fail "resume let the release fix start ahead of the main-red fix: $(cat "$T/$CASE/run.out")"
+}
+
+# The notes-only question cleared the open issues even after resume.
+t_picklateresumenotes() {
+  local cN=c20261130T035131-r-0
+  setup "[$(issue 7 2026-01-01)]"
+  ppnotes
+  ppmode resume
+  grep -qxF '[7]' "$T/$CASE/run.out" && jq -se --arg n "$cN" 'any(.step == "picked" and .entry == $n)' "$ST/cards.jsonl" >/dev/null \
+    || fail "resume lost the issue list or the notes card: $(cat "$T/$CASE/run.out")"
+}
+
 t_pickplanpausefix() {
   ppfixes
   # Bug caught: the dry pick named #21 while the rule blockrun held every pick (blocknow()), as pick() does not.
@@ -484,7 +545,7 @@ t_pickplanpausefix() {
   dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ -z "$dry" ] || fail "paused, a card blocked at the rule blockrun 1, the dry pick printed '$dry', not nothing"
   loop control rules blockrun=0 > /dev/null || fail "rules blockrun=0 was refused"
   dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ "$dry" = 21 ] || fail "paused, with release 1.1.0 failed, the dry pick printed '$dry', not 21"
-  jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
+  ppmainred
   loop control cap 2 > /dev/null && loop control lanes '[["red"],["red"]]' > /dev/null && loop control lanes lend on > /dev/null || fail "cap 2, two lanes of main-red fixes or lend on was refused"
   heldline cB 9 1
   sleep 60 & local b=$! # sleep: a live cB keeps lane 1 held for assignments(); it is killed, not waited on

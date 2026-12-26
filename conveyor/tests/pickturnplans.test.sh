@@ -22,6 +22,7 @@ serverturn() {
       if [ "$1" != upnext ] || [ -z "${stamp:-}" ]; then real_recordask "$@"; return; fi
       local answer
       answer=$(jq ".ctl.order = [8]" | real_recordask "$@") || return 1
+      if [ -n "${LOCKHELD:-}" ]; then echo rechecked >&2; echo "$answer"; return; fi
       [ "$(jq -r .ready[0].id <<<"$answer")" = 8 ] || exit 3
       echo chosen >&2
       '"$1"'
@@ -41,8 +42,14 @@ t_pickserver() {
 # A hold after the answer must win over the choice.
 t_pickserverheld() {
   serverturn 'locked control hold 8 >/dev/null || exit 4'
-  jq -e '.held | index(8)' "$ST/control.json" >/dev/null && ! grep -qx 'started 8' "$T/$CASE/run.out" && [ "$(ppcount 8)" = 0 ] \
+  jq -e '.held | index(8)' "$ST/control.json" >/dev/null && grep -qx rechecked "$T/$CASE/run.out" && ! grep -qx 'started 8' "$T/$CASE/run.out" && [ "$(ppcount 8)" = 0 ] \
     || fail "the loop started #8 despite the hold after selection"
+}
+# An unrelated setting used to lose the turn even when the server still chose #8.
+t_pickserversetting() {
+  serverturn 'locked control rules cardusd=7 >/dev/null || exit 4'
+  grep -qx rechecked "$T/$CASE/run.out" && grep -qx 'started 8' "$T/$CASE/run.out" && [ "$(ppcount 8)" = 1 ] \
+    || fail "the card budget edit lost or duplicated #8: $(cat "$T/$CASE/run.out")"
 }
 # A failed question must never fall through to the local first issue.
 t_pickserverfault() {
@@ -79,28 +86,65 @@ t_pickservernowretry() { servernowretry 0 ""; }
 t_pickservernowcap() { servernowretry 1 "control now"; }
 
 # Bug it catches: a running card's own progress line, or the same issue list written anew, gave up each pick made in that
-# time, so free slots stayed empty while cards ran. A landing in that time still defers the start.
-t_pickstampinert() {
+# time, so free slots stayed empty while cards ran. A landing or block must ask again without losing the slot.
+stampturn() { # <step> <issue to start>
   local line='{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}'
-  setup "[$(issue 7 2026-01-01)]"
+  if [ "$2" = 0 ]; then
+    setup '[]'
+    echo 'c20261101T000001-p-0 2026-11-01T00:00:01Z' | ppcards
+  else
+    setup "[$(issue 7 2026-01-01)]"
+  fi
   printf '%s\n' "$line" > "$ST/cards.jsonl"
+  case $1 in
+    landed) jq -c '.step = "landed" | .sha = "aaa" | .product = false' <<<"$line" ;;
+    # A blocked line holds the step of its failed session, which is no progress line.
+    blocked) jq -c '.step = "blocked" | .result = "blocked" | .reason = "fix: failed" | .spent = {step: "fix"}' <<<"$line" ;;
+    test) jq -c '(.step = "start" | .of = "test"), (.step = "test" | .result = "pass")' <<<"$line" ;;
+  esac > "$STUB/lines"
   # shellcheck disable=SC2016 # expanded in the engine shell
   local run='i=$(cat "$STUB/issues.json"); printf "%s\n" "$i" > "$ISSUES"
     eval "asked_$(declare -f pickquery)"
-    pickquery() { asked_pickquery "$@" || return 1; jq -c "map(.readAt = \"2026-11-01T00:01:00Z\")" "$ISSUES" > "$ISSUES.new" && mv "$ISSUES.new" "$ISSUES"; cat "$STUB/lines" >> "$STATE"; }
+    pickquery() {
+      asked_pickquery "$@" || return 1
+      if [ -n "${LOCKHELD:-}" ]; then echo rechecked >&2; return; fi
+      jq -c "map(.readAt = \"2026-11-01T00:01:00Z\")" "$ISSUES" > "$ISSUES.new" && mv "$ISSUES.new" "$ISSUES" || return 1
+      [ -s "$TACARDS" ] || cat "$STUB/lines" >> "$STATE"
+    }
+    # Reach the second stamp check by appending after the records stamp and before the queue lock.
+    eval "saved_$(declare -f pickstamp)"
+    pickstamp() {
+      saved_pickstamp || return 1
+      if [ -s "$TACARDS" ] && [ -n "${LOCKHELD:-}" ] && [ ! -e "$STUB/added" ]; then
+        cat "$STUB/lines" >> "$STATE" && touch "$STUB/added"
+      fi
+    }
     echo "got: $(pick "" "" "$i")"'
-  jq -c '.step = "landed" | .sha = "aaa" | .product = false' <<<"$line" > "$STUB/lines"
   fx_in "$run"
-  grep -qx 'got: wait' "$T/$CASE/run.out" || fail "a card that landed during the choice did not defer the start: $(cat "$T/$CASE/run.out")"
-  # A blocked line holds the step of its failed session, which is no progress line.
-  printf '%s\n' "$line" > "$ST/cards.jsonl"
-  jq -c '.step = "blocked" | .result = "blocked" | .reason = "fix: failed" | .spent = {step: "fix"}' <<<"$line" > "$STUB/lines"
-  fx_in "$run"
-  grep -qx 'got: wait' "$T/$CASE/run.out" || fail "a card that blocked during the choice did not defer the start: $(cat "$T/$CASE/run.out")"
-  printf '%s\n' "$line" > "$ST/cards.jsonl"
-  jq -c '(.step = "start" | .of = "test"), (.step = "test" | .result = "pass")' <<<"$line" > "$STUB/lines"
-  fx_in "$run"
-  grep -q '^got: c.*-7 7 ' "$T/$CASE/run.out" || fail "a running card's progress gave up the start of #7: $(cat "$T/$CASE/run.out")"
+  local checks=1
+  [ "$1" != test ] || checks=0
+  grep -q "^got: c.*-$2 $2 " "$T/$CASE/run.out" && [ "$(ppcount "$2")" = 1 ] && [ "$(grep -cx rechecked "$T/$CASE/run.out")" = "$checks" ] \
+    || fail "$1 changed the start of issue $2 or the locked question count: $(cat "$T/$CASE/run.out")"
+}
+t_pickstampinert() { stampturn test 7; }
+t_pickstampblocked() { stampturn blocked 7; }
+t_pickstamplanded() { stampturn landed 7; }
+t_pickstampqueued() { stampturn landed 0; }
+
+# An older Tests page entry can keep the same position while its file changes.
+t_pickstampfile() {
+  setup '[]'
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [{file:"a.test.sh", title:"Split", body:"Split it.", time:"2026-11-01T00:00:00Z", card:null}]}' \
+    > "$ST/testactions/cards.json" || fail "could not write the Tests page entry"
+  fx_in 'eval "saved_$(declare -f pickquery)"
+    pickquery() {
+      saved_pickquery "$@" || return 1
+      if [ -n "${LOCKHELD:-}" ]; then jq -r ".ready[0].id" <<<"$answer" >&2; return; fi
+      jq -c ".cards[0].file = \"b.test.sh\"" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS"
+    }
+    echo "got: $(pick "" "" "[]")"'
+  grep -qx '@0' "$T/$CASE/run.out" && grep -qx 'got: wait' "$T/$CASE/run.out" && [ "$(ppcount 0)" = 0 ] \
+    || fail "the replacement file took the old pick or skipped its recheck: $(cat "$T/$CASE/run.out")"
 }
 
 # At the run limit a fresh pick must pass over #8 for retried #9.

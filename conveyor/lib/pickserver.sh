@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # A card can itself run Conveyor in another checkout.
 unset TURNOWN TURNOTHER TURNBUILDING TURNOFF
-# Older Tests page entries have only a file. Their position is valid while the record is unchanged.
+# Older Tests page entries have only a file. A recheck pairs their position with the file.
 PICKENTRIES='to_entries | map(if (.value | has("id") | not) and (.value.file | type == "string") then .value.id = "@\(.key)" else . end | .value)'
 # Send large lists on stdin, never in argv.
 pickrequest() { # <open issues> <mode> <control> [issue view]
@@ -116,19 +116,9 @@ picklocked() {
   if [ -n "${LOCKHELD:-}" ]; then "$@"; else lockedfor pick fresh "$@"; fi
 }
 
-pick() { # [mode] [guard percent] [issues] [control at the guard reading]
-  local issues=${3:-} c s k answer stamp SERVER_US PICKMODE RELONLY PAUSEONLY='' MAINRED=${MAINRED:-}
-  local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} notes='' keep=null
-  local back='[]' retryids='' result=''
-  : >> "$STATE" || return 1
-  check && c=$(ctl) || return 1
-  if [ -n "$issues" ]; then
-    [ -n "${issuequeue:-}" ] || relrevs "$issues" "$c" read
-    k=$(picklocked pickholds "$issues" "${issueseen-${4:-}}" put) || return 1
-    [ "$k" != stale ] || { echo stale; return 0; }
-    c=$(ctl) || return 1
-  fi
-  local original=$c
+pickask() { # <mode> <guard percent> [recheck under lock]
+  local s k notes=''
+  answer=''
   PICKMODE=$(jq -r '.mode // "run"' <<<"$c") || return 1
   pickstate "${2:-}" "${1:-}"
   if [ "$s" != running ]; then
@@ -143,16 +133,37 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
   fi
   ! ghwait >/dev/null && [ -z "$(blocknow "$c")" ] || { [ -n "$PAUSEONLY" ] || echo wait; return 0; }
   if nowjoined "$c"; then echo recheck-now; return 0; fi
-  stamp=$(pickstamp) || return 1
+  [ -n "${3:-}" ] || stamp=$(pickstamp) || return 1
+  back='[]' retryids=''
   if [ -s "$TACARDS" ]; then
-    [ -n "$pickentries" ] || pickentries "$issues" || return 1
+    # Parent and remote reads belong to the unlocked plan.
+    [ -n "${3:-}$pickentries" ] || pickentries "$issues" || return 1
     [ -z "$PAUSEONLY" ] || keep=$(jq -ce '.cards | arrays' <<<"$RELONLY") || return 1
-    [ -n "${1:-}" ] || pickbacks || return 1
-    pickentries=$(jq -ce ".cards | arrays | $PICKENTRIES" "$TACARDS" | jq -c --slurpfile p <(printf '%s' "$pickentries") '
-      ($p[0] | INDEX(.id)) as $by | map(select($by[.id] != null) |
+    pickentries=$(jq -ce ".cards | arrays | $PICKENTRIES" "$TACARDS" | jq -c --arg refresh "${3:-}" --slurpfile p <(printf '%s' "${pickentries:-[]}") '
+      ($p[0] | INDEX(.id)) as $by | map(select($refresh != "" or $by[.id] != null) |
         del(.pdeps,.punread) + ($by[.id] | {pdeps,punread} | with_entries(select(.value != null))))') || return 1
+    [ -n "${1:-}" ] || pickbacks || return 1
+  else
+    pickentries='[]'
   fi
-  pickquery "$issues" "${1:-}" "$c" || return 1
+  pickquery "$issues" "$1" "$c"
+}
+
+pick() { # [mode] [guard percent] [issues] [control at the guard reading]
+  local issues=${3:-} c k answer stamp SERVER_US PICKMODE RELONLY PAUSEONLY='' MAINRED=${MAINRED:-}
+  local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} keep=null
+  local back='[]' retryids='' result=''
+  : >> "$STATE" || return 1
+  check && c=$(ctl) || return 1
+  if [ -n "$issues" ]; then
+    [ -n "${issuequeue:-}" ] || relrevs "$issues" "$c" read
+    k=$(picklocked pickholds "$issues" "${issueseen-${4:-}}" put) || return 1
+    [ "$k" != stale ] || { echo stale; return 0; }
+    c=$(ctl) || return 1
+  fi
+  local original=$c openissues=$issues redfile=$MAINRED
+  pickask "${1:-}" "${2:-}" || return 1
+  [ -n "$answer" ] || return 0
   if [ -n "${LANESEEN:-}" ] && ! jq -e '.ready[0].now' <<<"$answer" >/dev/null && ! lanesame "$LANESEEN" "$c"; then
     echo recheck; return 0
   fi
@@ -166,9 +177,14 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
     if jq -e .onlyWait <<<"$answer" >/dev/null; then echo wait
     elif [ -n "${PICKEMPTY:-}" ] && ! jq -e 'any(.waiting[]; .reason == "no free lane")' <<<"$answer" >/dev/null; then echo empty; fi
   else
-    result=$(DAYSPENT='' picklocked pickstart "${2:-}" "${4:-}") || return 1
-    [ -z "$result" ] || printf '%s\n' "$result"
-    case $result in stale | wait | recheck | recheck-now) return 0 ;; esac
+    result=$(DAYSPENT='' picklocked pickstart "${2:-}" "${4:-}" "${1:-}") || return 1
+    # The locked question can change which queued cards tcback may retry.
+    if [[ $result == *$'\t'* ]]; then
+      keep=${result%%$'\t'*}
+      result=${result#*$'\t'}
+    fi
+    printf '%s\n' "${result:-wait}"
+    case $result in '' | stale | wait | recheck | recheck-now) return 0 ;; esac
     if [ "${TURNBUILDING:-0}" -ge "${cap:-$CAP0}" ] && jq -e '.ready[0].id | type == "number"' <<<"$answer" >/dev/null; then return 0; fi
   fi
   [ -n "${1:-}" ] || [ ! -s "$TACARDS" ] || picklocked tcback "$keep" "$pickentries" >/dev/null || {
@@ -177,19 +193,41 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
   }
 }
 
-pickstart() { # The server chose one card. A changed input defers the start to a fresh question.
-  local current keys choice n kind again card f l lock rec i old LANEOF='' BEYOND=''
-  check && current=$(ctl) && keys=$(pickstamp) || return 1
-  if nowjoined "$current"; then echo recheck-now; return 0; fi
-  [ "$keys" = "$stamp" ] || { echo wait; return 0; }
-  if [ "$current" != "$original" ]; then
-    jq -e --argjson old "$original" 'def rest: del(.lanes,.laneLend,.cap); rest == ($old | rest)' <<<"$current" >/dev/null ||
-      { echo wait; return 0; }
-    # A now entry takes no lane. Ask again outside the lock for any other choice.
-    jq -e '.ready[0].now' <<<"$answer" >/dev/null || { echo recheck; return 0; }
+pickidentity() {
+  jq -ce --slurpfile entries <(printf '%s' "$pickentries") '
+    .ready[0] | {id,kind} | if (.id | type == "string" and startswith("@")) then
+      .id as $id | .file = first($entries[0][] | select(.id == $id) | .file)
+    else . end' <<<"$answer"
+}
+
+pickstart() { # <guard percent> <control at the guard reading> <mode>
+  local current keys choice n kind again card f l lock rec i old LANEOF='' BEYOND='' queued=''
+  local prior latest lanes
+  check && keys=$(pickstamp) || return 1
+  if jq -e '.ready[0] | .kind != "red" and (.id | type == "string")' <<<"$answer" >/dev/null; then
+    # The pickstart command substitution closes this descriptor on every early return.
+    { exec {lock}>>"$TACARDS.lock"; } && flock "$lock" || return 1
+    queued=1
+    keys=$(pickstamp) || return 1
   fi
+  current=$(ctl) || return 1
+  if nowjoined "$current"; then echo recheck-now; return 0; fi
   [ -z "$2" ] || [ "$current" = "$2" ] || [ "$(acctkey "$current")" = "$(acctkey "$2")" ] || { echo wait; return 0; }
-  [ "$(state "$c" "$1")" = running ] && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; }
+  if [ "$keys" != "$stamp" ] || [ "$current" != "$original" ]; then
+    prior=$(pickidentity) || return 1
+    c=$current issues=$openissues MAINRED=$redfile PAUSEONLY='' RELONLY='' keep=null
+    pickask "$3" "$1" locked || return 1
+    [ -n "$answer" ] || return 0
+    latest=$(pickidentity) || return 1
+    if [ "$latest" != "$prior" ]; then
+      lanes=$(lanekey "$original") || return 1
+      if lanesame "$lanes" "$current"; then echo wait; else echo recheck; fi
+      return 0
+    fi
+    printf '%s\t' "$keep"
+  else
+    [ "$(state "$c" "$1")" = running ] && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; }
+  fi
   local skipOverlap
   choice=$(jq -ce '.ready[0]' <<<"$answer") && skipOverlap=$(jq -r '.skipOverlap // false' <<<"$choice") || return 1
   n=$(jq -r .id <<<"$choice") && kind=$(jq -r .kind <<<"$choice") && again=$(jq -r .again <<<"$choice") || return 1
@@ -201,10 +239,7 @@ pickstart() { # The server chose one card. A changed input defers the start to a
   : "$LANEOF" "$BEYOND" # Shared by the three card writers.
   pickcap "$current" "$2" || { echo wait; return 0; }
   if [ "$kind" = red ]; then REDONLY=$n redpick; return; fi
-  if jq -e '.id | type == "string"' <<<"$choice" >/dev/null; then
-    { exec {lock}>>"$TACARDS.lock"; } && flock "$lock" || return 1
-    keys=$(pickstamp) || { exec {lock}>&-; return 1; }
-    [ "$keys" = "$stamp" ] || { exec {lock}>&-; echo wait; return 0; }
+  if [ -n "$queued" ]; then
     rec=$(jq -ce '.cards | arrays' "$TACARDS") && i=$(jq -er --arg id "$n" "$PICKENTRIES | "'to_entries[] | select(.value.id == $id and (.value.held | not)) | .key' <<<"$rec") ||
       { exec {lock}>&-; echo wait; return 0; }
     if [ "$back" != '[]' ]; then
