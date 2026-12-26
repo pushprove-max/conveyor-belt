@@ -1179,7 +1179,9 @@ findings again only with a new, concrete reason.
 A Claude fix session for review findings or for failed tests continues the card's last Claude session
 (`claude --resume`) while that session is still in the prompt cache. With the rule Fix session at `fresh`
 (`fixSession` in [the control record](configuration.md)), such a fix never continues a session, at any effort: it
-starts a new session with the whole brief. An OpenCode fix session continues the card's last
+starts a new session with the whole brief. Conveyor skips Claude keep-warm requests for cards that start
+with Fix session at `fresh`. If you switch to `fresh` during a card, Conveyor stops sending new requests.
+An OpenCode fix session continues the card's last
 OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
 CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
 A continued fix for review findings gets only its own part of the prompt: the section What the review will check, the
@@ -1215,8 +1217,8 @@ session's output, which Conveyor removes later. It holds no text of a prompt, a 
 - `serviceTier`: the last `service_tier` that the Codex session file names, when it names one. A Codex that reads your
   `config.toml` can ask for one.
 
-From the end of a card's build, through the checks before its review, and while its review and judge run, Conveyor
-keeps the card's last Claude session in the prompt cache for the fix. Before a session of the card starts again (a
+With Fix session at `resume`, Conveyor keeps the card's last Claude session in the prompt cache for the fix
+from the end of the build through the checks, review and judge. Before a session of the card starts again (a
 fix, a rebuild or a rebase), Conveyor stops these requests and starts them again after it. It stops them when the card ends. When the `fix` or `testFix` seat could continue that session (the same CLI, model and account), and the session has had no
 answer from the model for the time that the pack's `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
 and route as the session had. It also uses the session's effort when the record gives it. When the route changed after the session's last

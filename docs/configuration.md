@@ -271,7 +271,8 @@ Some pack settings that this site names:
 - `tunables.fixWarmPing`: the seconds without an answer from the model after which Conveyor sends the card's last Claude session one
   short request from the end of the card's build, through the checks before its review, and while its review runs, so
   that the fix can continue that session from the prompt cache. The default is 240. Conveyor sends two at most after
-  each build, fix or rebase session, and two at most in each review. Set it to 0 to send none ([Cards](cards.md#review-and-the-judge)).
+  each build, fix or rebase session, and two at most in each review. Conveyor sends no requests when Fix session
+  is `fresh` or when you set `tunables.fixWarmPing` to 0 ([Cards](cards.md#review-and-the-judge)).
 - `push.landAs`: the rule Land as, `main` (the default) or `pr`, until the control record sets it ([Land
   as](#land-as)).
 - `push.prMerge`: the rule Merge PR, `button` (the default), `release` or `idle`, until the control record sets it
