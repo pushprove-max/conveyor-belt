@@ -66,6 +66,51 @@ class PickHistTest(unittest.TestCase):
     def db(self):
         return sqlite3.connect(os.path.join(self.folder, "state.db"))
 
+    def no_wait(self):
+        connect = tables.connect
+
+        def immediate(folder):
+            db = connect(folder)
+            db.execute("PRAGMA busy_timeout=0")
+            self.addCleanup(db.close)
+            return db
+
+        return mock.patch.object(tables, "connect", immediate)
+
+    def test_current_readers_do_not_wait_for_writer(self):
+        line = jline()
+        with mock.patch.dict(os.environ, {"CONVEYOR_STDB_MEM": ""}), self.no_wait():
+            self.assertEqual(run_state(self.folder, ["append", "retried"], line.encode())[0], 0)
+            with contextlib.closing(self.db()) as writer:
+                writer.execute("DELETE FROM retried")
+                since = state.since
+
+                def read_again(db, folder, args):
+                    self.assertTrue(db.in_transaction)
+                    self.assertEqual(run_state(folder, ["ask", "lines", "retried"]), (0, line, ""))
+                    return since(db, folder, args)
+
+                with mock.patch.object(state, "since", read_again):
+                    rc, out, err = run_state(self.folder, ["ask", "hascard", "retried", "c1", "--", "since", "retried", "0", "-"])
+                self.assertEqual((rc, err), (0, ""))
+                self.assertEqual(out.splitlines()[::2], ["true", line.strip()])
+
+    def test_rewrite_during_since_cannot_mix_two_snapshots(self):
+        old, new = jline(), jline(card="c2")
+        since = state.since
+
+        def rewrite(db, folder, args):
+            read.side_effect = since
+            self.assertEqual(run_state(folder, ["rewrite", "retried"], new.encode()), (0, "", ""))
+            return since(db, folder, args)
+
+        with mock.patch.dict(os.environ, {"CONVEYOR_STDB_MEM": ""}), self.no_wait():
+            self.assertEqual(run_state(self.folder, ["append", "retried"], old.encode())[0], 0)
+            with mock.patch.object(state, "since", side_effect=rewrite) as read:
+                rc, out, err = run_state(self.folder, ["ask", "lines", "retried", "--", "since", "retried", "0", "-"])
+            self.assertEqual((rc, err), (0, ""))
+            self.assertEqual(out.splitlines()[::2], [new.strip(), new.strip()])
+
     def test_upgrade_from_v3_and_one_row_per_issue_card(self):
         # Bug caught: upgrading a v3 state.db missed pickhist/pickmeta, or multiple lines per card created duplicate rows.
         con = self.db()

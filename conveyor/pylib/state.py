@@ -201,7 +201,7 @@ def append(folder, t, durable=False):
         return 2
     db = None
     try:
-        db = opened(folder, [t])
+        db = opened(folder, [t], write=True)
     except (sqlite3.Error, OSError) as e:
         print(f"state.py: the database could not be read ({e}); the lines go to the file alone", file=sys.stderr)
     path = os.path.join(folder, TABLES[t])
@@ -226,7 +226,7 @@ def rewrite(folder, t, data, durable=False):
         data += b"\n"
     db = None
     try:
-        db = opened(folder, [])
+        db = opened(folder, [], write=True)
     except (sqlite3.Error, OSError) as e:
         print(f"state.py: the database could not be read ({e}); the file alone is rewritten", file=sys.stderr)
     path, synced = os.path.join(folder, TABLES[t]), True
@@ -292,24 +292,28 @@ def dumps(o):
     return json.dumps(o, ensure_ascii=False, separators=(",", ":"))
 
 
+class HistoryChanged(OSError):
+    """A rewrite overtook the database snapshot during a file read."""
+
+
 def since(db, folder, a):
     """The answer to `since <table> <size> <mark>` (see the usage), from the table's file itself: the table was
-    brought up to date with it in this transaction (sync), an append adds only past <end>, and a rewrite through this
-    database waits for that transaction, so the file's first <end> bytes are the table's lines. A reader that keeps what it read before asks for the rest
+    brought up to date with it in this transaction (sync). Check that the file still matches the snapshot.
+    A reader that keeps what it read before asks for the rest
     alone, and is told when its part was rewritten (mark, as sync tells it)."""
     t, size, mk = a
     if t not in TABLES or not size.isdigit():
         fail(f"not a table, a size and a mark: {' '.join(a)}")
     end, sm = db.execute("SELECT size, sum FROM files WHERE name = ?", (t,)).fetchone()
     start = int(size)
-    try:
-        with open(os.path.join(folder, TABLES[t]), "rb") as f:
-            if not (0 < start <= end and mark(f, start) == mk):
-                start = 0
-            f.seek(start)
-            data = f.read(end - start)
-    except FileNotFoundError:
-        start, data = 0, b""
+    with tables.tablefile(folder, t) as f:
+        before = os.fstat(f.fileno()).st_mtime_ns
+        if not (0 < start <= end and mark(f, start) == mk):
+            start = 0
+        f.seek(start)
+        data = f.read(end - start)
+        if len(data) != end - start or mark(f, end) != sm or os.fstat(f.fileno()).st_mtime_ns != before:
+            raise HistoryChanged(f"{TABLES[t]} changed during since")
     lines = data.decode("utf-8", "replace").split("\n")[:-1]
     return [f"{start} {end} {sm} {len(''.join(l + chr(10) for l in lines).encode('utf-8'))}"] + lines
 
@@ -416,38 +420,54 @@ def _parse_asks(argv):
 
 def _needed_tables(asks):
     need = set()
+    picks = set()
     by_q = {"pushes": {"cards", "retried"}, "samples": {"samples"},
             "limit": {"limit"}, "declined": {"declined"}, "retriedcard": {"retried"}}
     for _, q, a in asks:
         if q in ("pickhist", "hascard", "pickcard"):
+            if a[0] not in pickhist.SOURCES:
+                fail(f"no pick history source {a[0]}")
+            picks.add(a[0])
             continue
         need |= set(a[:1]) if q in ("lines", "since", "issue", "tail") else by_q.get(q, {"cards"})
-    return sorted(t for t in need if t in TABLES)
+    return sorted(t for t in need if t in TABLES), sorted(picks)
 
 
 def _run_ask(db, folder, q, a):
     if q in ("pickhist", "hascard", "pickcard"):
-        if a[0] not in pickhist.SOURCES:
-            fail(f"no pick history source {a[0]}")
         if q == "pickhist":
-            return pickhist.query_lines(db, folder, a[0])
+            return pickhist.query_lines(db, a[0])
         if q == "hascard":
-            return pickhist.has_card(db, folder, a[0], a[1])
-        return pickhist.card_sum(db, folder, a[0], a[1])
+            return pickhist.has_card(db, a[0], a[1])
+        return pickhist.card_sum(db, a[0], a[1])
     return since(db, folder, a) if q == "since" else answer(db, q, a)
+
+
+def answers(folder, asks):
+    """Read all answers in one snapshot, including any file bytes read by since."""
+    need, picks = _needed_tables(asks)
+    for write in (False, True):
+        db = opened(folder, need, write=write, picks=picks)
+        try:
+            result = [_run_ask(db, folder, q, a) for _, q, a in asks]
+            db.commit()
+            return result
+        except HistoryChanged:
+            db.rollback()
+            if write:
+                raise
+        finally:
+            if os.environ.get("CONVEYOR_STDB_MEM") != "1":
+                db.close()
 
 
 def ask(folder, argv):
     asks = _parse_asks(argv)
-    # The tables the questions read, and no other: each is brought up to date with its file.
-    # Every answer is read in the transaction that brought the tables up to date: one reading for all.
-    db = opened(folder, _needed_tables(asks))
-    texts = [(out, "".join(l + "\n" for l in _run_ask(db, folder, q, a))) for out, q, a in asks]
     # The lock is let go before any answer is written: a reader of one call's pipe may wait on another call (two
     # process substitutions of one jq), and a call that held the lock while its pipe was full would hold that other
     # call back until its lock wait ran out.
-    db.commit()
-    for out, text in texts:
+    for (out, _, _), lines in zip(asks, answers(folder, asks)):
+        text = "".join(l + "\n" for l in lines)
         if out is None:
             say(text)
         else:

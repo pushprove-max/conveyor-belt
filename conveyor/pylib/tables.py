@@ -184,14 +184,18 @@ def tablefile(folder, t):
         return open(os.devnull, "rb")
 
 
-def sync(db, folder, t):
+def sync(db, folder, t, *, check=False):
     """Brings table t up to date with its file, in the open transaction: the whole lines past the part the table holds
     are added; a file shorter than that part, or whose marked bytes (mark) changed, was rewritten and is read anew.
-    cardlast is made anew with cards then (by its triggers): a card the rewrite took out keeps no latest line."""
+    cardlast is made anew with cards then (by its triggers): a card the rewrite took out keeps no latest line.
+    With check, only report whether the table is current."""
     with tablefile(folder, t) as f:
         kept = db.execute("SELECT size, sum FROM files WHERE name = ?", (t,)).fetchone()
-        start = kept[0] if kept and f.seek(0, 2) >= kept[0] and mark(f, kept[0]) == kept[1] else 0
+        current = kept and f.seek(0, 2) >= kept[0] and mark(f, kept[0]) == kept[1]
+        start = kept[0] if current else 0
         f.seek(start)
+        if check:
+            return bool(current and b"\n" not in f.readline())
         data = f.read()
         data = data[:data.rfind(b"\n") + 1]
         if start == 0:
@@ -201,15 +205,27 @@ def sync(db, folder, t):
         db.execute("INSERT OR REPLACE INTO files (name, size, sum) VALUES (?, ?, ?)", (t, size, mark(f, size)))
 
 
-def opened(folder, tables):
-    """The database, brought up to date for those tables, in an open write transaction. A database that cannot be
-    read is made anew from the files."""
+def _begin(db, folder, tables, write, picks):
+    if not write:
+        db.execute("BEGIN")
+        if (all(sync(db, folder, t, check=True) for t in tables)
+                and all(pickhist.ensure(db, folder, s, check=True) for s in picks)):
+            return
+        # Another writer may commit while we wait. Check every input again under the lock.
+        db.rollback()
+    db.execute("BEGIN IMMEDIATE")
+    for t in tables:
+        sync(db, folder, t)
+    for s in picks:
+        pickhist.ensure(db, folder, s)
+
+
+def opened(folder, tables, *, write=False, picks=()):
+    """Open a snapshot, taking the writer lock only for updates. Rebuild an unreadable database from the files."""
     for again in (False, True):
         try:
             db = connect(folder)
-            db.execute("BEGIN IMMEDIATE")
-            for t in tables:
-                sync(db, folder, t)
+            _begin(db, folder, tables, write, picks)
             return db
         except sqlite3.DatabaseError as e:
             # A lock not given in time (OperationalError) is no broken database.
