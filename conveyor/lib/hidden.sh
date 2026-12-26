@@ -31,8 +31,16 @@ hiddenlinked() { # <worktree> <path>
 # `== <path>` and its end line, excluding `TESTRUN sec\t` timing lines. These stay in the log for timed().
 # When the run gave no result (voidrun(), lib/testrun.sh: no command ran, a signal, logs that name no test),
 # sets hr_why to why and fails.
-hiddenone() { # <worktree> <path>
-  local o l=()
+hiddenone() { # <worktree> <path> [card worktree]
+  local o l=() tc
+  # The card runs each hidden file in a subshell. A first test run uses its pack there too.
+  if [ -n "${3:-}" ]; then
+    packget test.command tc || { hr_why="could not read test.command on main"; return 1; }
+    if [ -z "$tc" ]; then
+      local PACK=$3/.conveyor/project.json
+      names || { hr_why="could not read the test settings in $PACK"; return 1; }
+    fi
+  fi
   hr_out=''; rm -rf "$1".*; printf 'fail\t%s\n' "$2" > "$1.rerun"
   TEST_RUN=''; tests "$1" test.fileCommand alone > /dev/null 2>&1; hr_rc=$?
   mapfile -t l < <(testlogs "$1")
@@ -158,7 +166,7 @@ hiddentest() { # <card> <issue number> <worktree> <issue json>
     pushgatelive "$3" "running hidden test $((i + 1)) of ${#ps[@]}"
     s=$SECONDS
     # Each failed file's output, without the run's own worktree path, goes to <worktree>.hout as a digest for HIDDENSIG.
-    o=$(if hiddenone "$hwt" "$p"; then echo "$hr_rc"; printf '%s' "${hr_out//"$hwt"/}" | p_sha256 > "$hwt.hout"; else echo "no result: $hr_why" > "$hwt.why"; fi)
+    o=$(if hiddenone "$hwt" "$p" "$3"; then echo "$hr_rc"; printf '%s' "${hr_out//"$hwt"/}" | p_sha256 > "$hwt.hout"; else echo "no result: $hr_why" > "$hwt.why"; fi)
     # A run whose output is not kept whole in the log has no result the step can stand on, a pass too.
     ( printf -- '--- %s\n' "$p" && for t in "$hwt.test" "$hwt.why"; do [ ! -e "$t" ] || cat -- "$t" || exit 1; done \
       && printf -- '--- %s: exit %s\n' "$p" "${o:-none}" ) 2>/dev/null >> "$log" \

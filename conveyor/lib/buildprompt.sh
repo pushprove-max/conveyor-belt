@@ -30,7 +30,14 @@ TESTSTEP='The tests, in a build or fix session:
 # lib/prompts.sh) each paragraph that starts with the line TESTRUNS (up to its next empty line) left out and TESTSTEP in
 # place of the first. On failure, prints why.
 cardrulesout() { # <rules>
-  local r=$1
+  local r=$1 tc
+  packget test.command tc || { echo "the project pack $PACK could not be read"; return 1; }
+  if [ -z "$tc" ]; then
+    r+=$'\n\n''The project has no tests yet. A change that adds product code must add at least one test with the usual test tool
+of its language. Set test.command, test.fileCommand and productPaths in .conveyor/project.json. Set tests.patterns
+there too if the default patterns miss the test files. Changes to documents, .conveyor/ settings or non-program
+files such as .gitignore or a licence alone need no test.'
+  fi
   ! teststeponly || r=$(H=$TESTRUNS T=$TESTSTEP awk '$0 == ENVIRON["H"] { skip = 1; if (!done++) print ENVIRON["T"]; next } skip && !NF { skip = 0 } !skip' <<<"$r") \
     || { echo "the card rules could not be made for the rule Only the Test step runs tests"; return 1; }
   printf '%s' "$r"

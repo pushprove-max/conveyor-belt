@@ -56,15 +56,50 @@ zerocode() { # <worktree>
 # a card cannot go back for ever. Returns 1 when the step ends here (go next, or the card blocked), else 0. Reads and
 # sets card()'s locals (c, n, wt, issue, sprompt, br, sec, go).
 # shellcheck disable=SC2154,SC2034 # card()'s locals (bash's dynamic scope), as lib/cardland.sh reads and sets them
-zerobounce() {
-  local t
-  zeroowed "$wt" && echo bounced > "$wt.zerotests" || return 0
+zerobounce() { # [first test failure]
+  local t reason=$ZEROTEST instructions=$ZEROFIX
+  if [ -n "${1:-}" ]; then
+    reason=$1 instructions=$1
+  else
+    zeroowed "$wt" && echo bounced > "$wt.zerotests" || return 0
+  fi
   sec=$((SECONDS - sec)); stepwait end
-  record "$c" "$n" test fail "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$ZEROTEST" '$x[0] + {reason: $r}')"
+  record "$c" "$n" test fail "$(jq -cn --slurpfile x <(testrec "$wt" "${rc:-0}" "$sec") --arg r "$reason" '$x[0] + {reason: $r}')"
+  if [ -n "${1:-}" ]; then
+    [ "${tfix:-0}" -lt "$TESTFIXES" ] || { block "$c" "$n" "$wt" "$reason"; return 1; }
+    tfix=$((${tfix:-0} + 1))
+  fi
   rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
-  redbrief "$c" "$n" "$br"; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$ZEROFIX" fix builder "$ZEROFIX" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return 1; }
-  checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$ZEROTEST" '. + {reason: $r}' <<<"$t")" || return 1
+  redbrief "$c" "$n" "$br"; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$instructions" fix builder "$instructions" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return 1; }
+  checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$reason" '. + {reason: $r}' <<<"$t")" || return 1
   go=next; return 1
+}
+
+# Count test files too. A first test must run even when the card adds no product code.
+firstcode() { # <worktree>
+  local paths
+  paths=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AMT HEAD -- . \
+    ':(exclude).conveyor/' ':(exclude,glob)**/.gitignore' ':(exclude,icase,glob)**/LICEN[CS]E' ':(exclude,icase,glob)**/COPYING') || return 2
+  grep -Ev "^$|$TESTDOCRX" <<<"$paths" >/dev/null
+}
+
+# The caller restores main's names before landing or fixing.
+firsttests() { # <worktree>
+  local PACK=$1/.conveyor/project.json tc fc
+  norun "$1" ""
+  if ! packget test.command tc test.fileCommand fc 2>"$1.test" || ! names 2>>"$1.test"; then
+    echo "Could not read the test settings in $PACK." >> "$1.test"
+  elif [ -z "$tc" ]; then
+    echo "The first change with code or tests must set test.command in .conveyor/project.json." > "$1.test"
+  elif [ -z "$fc" ]; then
+    echo "Set test.fileCommand in .conveyor/project.json to run the first test." > "$1.test"
+  elif [ -z "$(owntests "$1")" ]; then
+    echo "No changed test file matches tests.patterns. Add a test and check tests.patterns in .conveyor/project.json." > "$1.test"
+  else
+    tests "$1" || return $?
+    [ -n "$TEST_NONE" ] || return 0
+  fi
+  return 1
 }
 # The cases each test file of a run ran, as a reporting runner that writes no case records counts them in the run's
 # output (<worktree>.test, a file's part from its `== <file>` line to its `-- ` end line): node:test's `# pass <n>` and
