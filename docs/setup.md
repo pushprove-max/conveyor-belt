@@ -974,8 +974,9 @@ blocks each one with the reason "its process was gone: the machine or the loop s
 back. This includes a card with no GitHub issue, such as a review follow-up. Two kinds of card stay blocked: a card
 whose change could not be kept, with its worktree left where it is, and a card that split its issue into slices. The
 issue of that second card stays held until its slices are done.
-In a Conveyor session, a command that restarts or stops `conveyor-machine.service` with `systemctl`, also through
-`ssh`, is refused, and the refusal names `conveyor.sh machine-restart`.
+In a Research or Fast lane, you can restart or stop `conveyor-machine.service` with `systemctl`.
+In card sessions and the main checkout, Conveyor blocks both commands, even through `ssh`.
+The refusal names `conveyor.sh machine-restart`.
 `machine-restart` starts the service again on the Conveyor commit it runs now. To move the service to a newer
 commit, use `install-service`, as above. To move it and stop no card:
 

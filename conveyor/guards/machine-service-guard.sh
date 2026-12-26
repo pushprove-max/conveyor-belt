@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# PreToolUse hook on Bash: refuses a restart or stop of the machine's Conveyor service (conveyor-machine.service) by
+# Outside Research and Fast lanes, this Bash hook refuses a restart or stop of conveyor-machine.service by
 # systemctl, here or in a command sent to another machine (ssh <host> '...'). Such a restart ends every project's card
 # sessions mid-step; conveyor.sh machine-restart waits until each project's cards are done, then restarts it.
 # A look at the service (systemctl --user is-active or status) passes.
@@ -17,6 +17,13 @@ CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null)
 if type fast_machine_service >/dev/null 2>&1; then
   fast_machine_service "$CMD" && exit 0
   [ -z "$FAST_PLAIN" ] || [[ $FAST_PLAIN == *conveyor-machine* ]] || exit 0
+fi
+if [[ -z ${CONVEYOR_CARD:-} ]]; then
+  case ${CONVEYOR_LANE:-} in research|fast) exit 0 ;; esac
+  root=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}}
+  [[ -n $root && ${CONVEYOR_RESEARCH_REPORTS:-} == "$root/"* ]] && exit 0
+  . "${BASH_SOURCE[0]%/*}/../foreman/lanefast.sh" || exit 2
+  lanefastmain "$root" >/dev/null && exit 0
 fi
 . "${BASH_SOURCE[0]%/*}/lib/cmd-reader.sh" || exit 2
 

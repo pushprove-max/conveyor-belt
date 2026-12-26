@@ -2830,7 +2830,8 @@ or straight to the shell. The guard also checks installs run through Docker, Pod
 
 `machine-service-guard.sh` lets you write a note with `systemctl --user restart conveyor-machine.service`
 in a here-document or print it with Python. It refuses the restart if you send that command to a shell
-or through `ssh`, even when you pass the `ssh` command to a script.
+or through `ssh`, even when you pass the `ssh` command to a script. In Research and Fast lanes,
+the guard allows both restarts and stops.
 
 When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a

@@ -54,12 +54,7 @@ t_researchselfcheck() {
   # DNS can time out on the host too. Only a sandbox-only timeout must stop launch.
   printf '#!/bin/sh\nexit 28\n' > "$STUB/curl"
   chmod +x "$STUB/curl"
-  # The report and broker probes each start two sandboxes under one timer on a busy test host.
-  local -x RESEARCH_TEST_LIMIT
-  RESEARCH_TEST_LIMIT=$(loadlimit 15)
-  printf '%s\n' '#!/bin/bash' 'if [[ $* == *research-check.py* ]]; then set -- "${@:1:2}" "$RESEARCH_TEST_LIMIT" "${@:4}"; fi' \
-    "exec \"$(type -P timeout)\" \"\$@\"" > "$STUB/timeout"
-  chmod +x "$STUB/timeout"
+  researchtimeout
   local -x PATH=$STUB:$STUB/sandbox:$PATH
   out=$(loop lane research create 2>&1) || fail "offline host stopped create: $out"
   [[ $out == *"host offline"* ]] || fail "offline host not reported: $out"
