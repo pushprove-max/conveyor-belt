@@ -765,14 +765,14 @@ briefsgout() { # <briefsg() output>
 # only shell files (<defs>, one a line) define has no caller in a file of another language, whose own name( is another
 # function, so that search runs only when <defs> is empty or names a file that is not shell. A file whose only match is
 # the name alone on a line (a word in a list of commands) comes after the files with a call that has more on its line.
-briefcalls() { # <word matches> <name> <defs> <briefsg output> <definition pattern>
+briefcalls() { # <uncovered word matches> <name> <defs> <briefsg output> <definition pattern>
   local n=$2 defs=$3 sg=${4-} lines lang=bash
   lines=$(grep -E "^[^:]*\\.(sh|bash):[0-9]+:(.*[;&|({]|(.*[[:space:]])?(then|do|else|if|while|until|!))?[[:space:]]*${n}([[:space:]]|;|&|$)" <<<"$1")
   if [ -z "$defs" ] || grep -qvE '\.(sh|bash)$' <<<"$defs"; then
     lines+=$'\n'$(grep -vE '^[^:]*\.(md|sh|bash):' <<<"$1" | grep -E "^[^:]*:[0-9]+:(.*[^A-Za-z0-9_.\$])?${n}[[:space:]]*\\(")
     lang=''
   fi
-  lines=$(grep -vE "$5" <<<"$lines" | briefsgout "$sg")
+  lines=$(grep -vE "$5" <<<"$lines")
   sg=$(awk -F'\t' -v l="$lang" '$1 == "call" && (l == "" || $2 == l) { sub(/^[^\t]*\t[^\t]*\t/, ""); print }' <<<"$sg")
   [ -z "$sg" ] || lines=$(printf '%s\n%s\n' "$lines" "$sg" | grep .)
   # The files with a match that is more than the name alone, then the others, each with its first lines (briefat()).
@@ -868,7 +868,7 @@ briefprevious() { # <worktree> <issue json> [<verified parent issue json>]
 # own section even when the caller search finds nothing.
 startbrief() { # <worktree> <issue json> [<parent issue json>]
   local wt=$1 toks t n defs dl hits tests m out='' lines='' fns=() files=() d sg mode left lim sizes
-  local args=() refs=() own=() matches words syntax defpattern i counts=() filespec
+  local args=() refs=() own=() matches words uncovered syntax defpattern i counts=() filespec
   local -A room=()
   mapfile -t toks < <(jq -r '[.title, .body] | map(strings) | join("\n") as $x
     | [($x | scan("`([^`\n]+)`") | .[0]), ($x | scan("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_]*\\(\\)"))
@@ -924,13 +924,12 @@ ${3:-}")
   for n in "${fns[@]}"; do
     words=$(awk -v n="$n" '{ s = $0; sub(/^[^:]*:[0-9]+:/, "", s) } s ~ ("(^|[^[:alnum:]_])" n "([^[:alnum:]_]|$)")' <<<"$matches")
     defpattern="^[^:]*:[0-9]+:([[:space:]]*(function[[:space:]]+)?${n}[[:space:]]*\\(\\)|.*(function|def|func|fn)[[:space:]]+${n}([^A-Za-z0-9_]|$))"
-    defs=$(grep -E "$defpattern" <<<"$words")
-    # With ast-grep installed, a file the syntax search covers has the definitions it found in place of the text
-    # search's, so not a name in a comment or a string (briefsg()). The files in path order, as git grep -l gives them.
+    # Skip syntax-covered files before the costly regexes on minified lines. Test hints still use all word hits.
     sg=$(awk -F'\t' -v n="$n" '$1 == "file" && NF == 2 { print; next } $1 == n { sub(/^[^\t]*\t/, ""); print }' <<<"$syntax")
-    dl=$({ briefsgout "$sg" <<<"$defs"; awk -F'\t' '$1 == "def" { print $3 }' <<<"$sg"; } | grep .)
+    uncovered=$(briefsgout "$sg" <<<"$words")
+    dl=$({ grep -E "$defpattern" <<<"$uncovered"; awk -F'\t' '$1 == "def" { print $3 }' <<<"$sg"; } | grep .)
     defs=$(cut -d: -f1 <<<"$dl" | grep . | LC_ALL=C sort -u) # bare, for the callers' search and the test map; dl, file:line, for the list
-    hits=$(briefcalls "$words" "$n" "$defs" "$sg" "$defpattern")
+    hits=$(briefcalls "$uncovered" "$n" "$defs" "$sg" "$defpattern")
     out=''
     [ -z "$defs" ] || out="defined in $(briefcap "$(briefat "$defs" <<<"$dl")")"
     [ -z "$hits" ] || out+="${out:+; }called in $(briefcap "$hits")"

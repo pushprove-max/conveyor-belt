@@ -35,6 +35,30 @@ t_briefbatch() {
   [ "$(<"$STUB/search")" = $'list\ngrep\ngrep\nast' ] || fail "repeated brief searches: $(cat "$STUB/search")"
 }
 
+# The text searches spent minutes on minified lines whose syntax results already replaced them.
+t_briefcovered() {
+  setup '[]'
+  tune '.test.map = "off" | .tests.patterns = ["*.test.js"]'
+  echo 'const briefprobe = () => 1' > "$R/min.test.js"
+  echo 'briefprobe 1' > "$R/use.sh"
+  git -C "$R" add min.test.js use.sh || fail "track brief search files"
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  fx_in 'briefsg() {
+      printf "file\tmin.test.js\nbriefprobe\tdef\tjavascript\tmin.test.js:1:const briefprobe = () => 1\n"
+    }
+    grep() {
+      case "$*" in
+        *briefprobe*) tee -a "$STUB/searched" | command grep "$@" ;;
+        *) command grep "$@" ;;
+      esac
+    }
+    startbrief "$R" "{\"body\":\"briefprobe()\"}"'
+  [ "$RC" = 0 ] && grep -Fxq -- '- `briefprobe()`: defined in min.test.js:1; called in use.sh:1; tests naming it (hints only, map off): min.test.js' "$T/$CASE/run.out" ||
+    fail "lost syntax definition, text caller or test hint: $(cat "$T/$CASE/run.out")"
+  grep -q '^use.sh:' "$STUB/searched" && ! grep -q '^min.test.js:' "$STUB/searched" ||
+    fail "text search must only see uncovered files: $(cat "$STUB/searched")"
+}
+
 # The stand-in issue of slice 1 of a split of #<parent>, a card with no GitHub issue, as splitcards() (lib/slices.sh)
 # writes it, to $STUB/slice.<parent>.json, and, unless <nosplit>, the split line of card c1 that split #<parent> and
 # the entry in the cards record that makes card c2 (brief_parentbrief()'s) one of its parts.
