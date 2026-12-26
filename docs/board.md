@@ -1812,7 +1812,8 @@ The Board records each successful action in the ruling log.
     port with the kept patch". Conveyor cannot use the kept work. Fix runs `conveyor.sh retry <issue> --fresh`: a
     new card builds the issue from nothing.
 
-  A landing conflict ("rebase onto main conflicts") has no Fix button. **Retry** already brings the kept patch onto
+  A landing conflict ("rebase onto main conflicts") has no Fix button. If the card has reached its review limit,
+  raise **Most reviews per card** (`reviewsmax`) on the Rules tab first. **Retry** brings the kept patch onto
   main. If the issue's section of what customers or staff will see changed since the review, and the kept patch no
   longer applies to main, Retry builds the issue from nothing. If the kept patch applies, Retry builds on it and
   reviews it again. A push that fails a check needs a fix on main first. When the fix card for it has landed, the card tells you to use **Push now**. A card that waits for your yes to a visible change has
@@ -1824,7 +1825,9 @@ The Board records each successful action in the ruling log.
   - A review that says main does not do what the issue asks, after the card made no change (also after its second
     session, told the reviewer's findings): "Retry: a new session
     gets the reviewer's finding and builds the issue."
-  - A landing conflict: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
+  - A card that needs another review at its limit, even after a landing conflict: "On the Rules tab, raise
+    Most reviews per card (reviewsmax). Then press Retry."
+  - A landing conflict with a review left: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
     of what customers or staff will see changed since the review, and the kept change no longer applies to main, the
     new card builds the issue from nothing." You
     do not have to wait for the conflict to go.

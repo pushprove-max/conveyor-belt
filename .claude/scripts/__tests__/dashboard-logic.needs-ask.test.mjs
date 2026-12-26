@@ -11,6 +11,15 @@ const win = { DASH_APP: { part: (name, make) => { parts[name] = make(); } } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/needs-ask.js', import.meta.url), 'utf8'), { window: win });
 const { sentNote, choices } = parts['needs-ask'];
 
+test('A landing conflict at the review limit must tell the owner to raise reviewsmax before Retry', () => {
+  const source = readFileSync(new URL('../../dashboard/panels/needs.js', import.meta.url), 'utf8');
+  const stepOf = vm.runInNewContext(source + '\nstepOf', { window: { DASH_APP: { needActions: {}, panel() {} } } });
+  const conflict = 'rebase onto main conflicts: CONFLICT (content): Merge conflict in a.txt';
+  const limit = 'the change needs another review after 3 reviews. Raise reviewsmax with conveyor.sh control rules reviewsmax=<n> and retry';
+  assert.match(stepOf({ reason: `${conflict}: ${limit}` }), /raise .*reviewsmax.*Then press Retry/i);
+  assert.match(stepOf({ reason: `${conflict}\n${limit}` }), /^Retry: a new session brings the kept change onto main/);
+});
+
 test('A covered card alone must not leave the Needs you tile or Overview at zero', () => {
   let tile, panel;
   const window = { DASH_APP: {

@@ -1362,7 +1362,9 @@ reviews. A rebase, a port, a test fix and a lint fix all use the same limit. If 
 and none remains, Conveyor blocks the card. It checks the limit before it starts a build on a kept patch
 or a fix that needs a new review. This includes lint fixes at both gates, fixes for failed project checks,
 persisted contracts and merge errors that prevent a file from parsing. It also includes fixes for hidden
-tests, missing or failed first tests and test failures after a `NO-GO`. You can raise `reviewsmax` and retry the card.
+tests, missing or failed first tests and test failures after a `NO-GO`. At a landing conflict, Conveyor checks
+the limit before it ports or rebuilds the change, even if only Markdown files conflict.
+You can raise `reviewsmax` and retry the card.
 
 In a repository that is public on GitHub, a privacy hit in the card's own change never lands. In a private one, the
 privacy check does not stop the card, and such a finding lands as any other. In a public repository, if a finding of the last review is such a hit, the card gets

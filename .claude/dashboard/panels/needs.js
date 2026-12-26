@@ -57,10 +57,11 @@ window.DASH_APP.controlSaid = controlSaid;  // a card's buttons on the belt send
 // The step a blocked card's next-step line names, by its kind of block (docs/board.md, Needs you), read from the first line
 // of its reason: the rest of it is a review finding or test output, which can hold any words. A review, test or
 // no-result block is fixed by Retry itself, as its new session gets the open finding or the failing tests; so is a
-// landing conflict, which its new session brings onto main. A block that needs the owner first says what to do, then
+// landing conflict if a review remains. A block that needs the owner first says what to do, then
 // Retry. Any other names its reason and what Retry does, and never asks the owner to wait for anything first.
 const RETRY_FIXES = 'Retry: a new session gets the open finding (or the failing tests) and starts from the kept work.';
 const STEPS = [
+  [/: the change needs another review after \d+ reviews\. Raise reviewsmax\b/, 'On the Rules tab, raise Most reviews per card (reviewsmax). Then press Retry.'],
   [/^(the fix for |review \d+ ended without one clear verdict|the review ended without one clear verdict|review: .*NO-GO)/, RETRY_FIXES],
   [/^(tests: )?(the changed tests (failed again|gave no result)|the project's checks failed again|the Done-when check failed again)/, RETRY_FIXES],
   [/^its process ended without a result/, RETRY_FIXES],
