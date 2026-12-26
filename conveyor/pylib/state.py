@@ -23,6 +23,8 @@ Usage: state.py <state folder> <command> ...
   last                      each card's latest line in the card records (the cardlast table), one a line, in the
                             records' order
   vacuum                    the database file made anew at its size now (after the archive run's rewrite)
+  findings <first> <last> <paths json> <unknown lines>
+                            matching review findings with their rounds, under the caller's shared checked lock
   sync <file>               the file, a regular file, and its folder are on disk (ondisk()); exit 3 when that sync
                             failed, 1 when the file is not a regular file or cannot be opened. The control record's
                             hold of a split's umbrella uses it (ctlput(), lib/control.sh). A folder: it and the
@@ -318,6 +320,10 @@ def since(db, folder, a):
     return [f"{start} {end} {sm} {len(''.join(l + chr(10) for l in lines).encode('utf-8'))}"] + lines
 
 
+def is_unknown(line):
+    return any(kind == "unknown" for _, _, kind in schema().check([line]))
+
+
 def answer(db, q, a):
     one = lambda sql, *p: [r[0] for r in db.execute(sql, p)]
     if q == "lines":
@@ -334,8 +340,7 @@ def answer(db, q, a):
             fail(f"not an issue and line numbers: {' '.join(a)}")
         # A rewrite can move a known line into a slot the last check marked unknown.
         rows = db.execute("SELECT n, line FROM cards WHERE issue = ? ORDER BY n", (int(a[0]),))
-        return [line for n, line in rows if str(n) not in nums or
-                not any(kind == "unknown" for _, _, kind in schema().check([line]))]
+        return [line for n, line in rows if str(n) not in nums or not is_unknown(line)]
     if q == "declined":
         if not a[1].isdigit():
             fail(f"not a card, an issue number and a repo: {' '.join(a)}")
@@ -513,6 +518,8 @@ def main(argv):
         return 0
     if cmd == "ask":
         return ask(folder, args)
+    if cmd == "findings" and len(args) == 4:
+        return tables.reviewindex.run(folder, args, tables, is_unknown)
     if cmd == "pickindex":
         return pickhist.cmd(folder, args, tables, stdin)
     fail(f"unknown command: {' '.join(argv[2:])}")

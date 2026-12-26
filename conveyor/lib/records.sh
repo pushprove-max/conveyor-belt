@@ -254,9 +254,9 @@ pickended() { if pickhist_live; then stdb ask pickhist ended; else endedrecs; fi
 # a gzip member appended to it. archrecs prints them, oldest month first and each file's members in order; allrecs
 # prints them and then the live records (recs). Only the all-time totals (the snapshot's cost, tokens, metrics and
 # history: archrows(), lib/snapshot.sh) and the review lines of `conveyor.sh pitfalls` (pitfallgroups(),
-# lib/pitfalls.sh) read allrecs, never a step under the card records' lock; the section of past review findings
-# (willcheck(), lib/willcheck.sh) and a card's excerpts and steps (exdetail(), lib/donewhen.sh) read the months they
-# need alone (archsince()): every other reader reads the live records alone. Given a file of the archive files' keys
+# lib/pitfalls.sh) read allrecs, never a step under the card records' lock. cardarch() in lib/dwopen.sh reads the
+# months a card needs with archsince(). willcheck() reads past findings with stdb findings, which indexes new
+# archive members in state.db. Given a file of the archive files' keys
 # (p_filekey) as the snapshot's copy took them, under the lock an archive run writes them under (snapcopy(),
 # lib/snapshot.sh), it prints those files to those sizes only (a member appended since holds lines the copy holds),
 # or whole one of another inode than its key's (written whole since, a set-aside record put back in it: qarchput()).
@@ -272,8 +272,7 @@ archrecs() { # [<the archive files' keys>]
 allrecs() { archrecs && recs; }
 # The archive's lines of <kind> (cards: the card records', or retried) in its files of month <YYYY-MM> and later,
 # oldest month first. A card's lines go to the month of its last line, so a line of that month or later is in one of
-# them: a reader of the last days (willcheck(), lib/willcheck.sh) reads no older file, skips the read when the issue
-# names no file, and keeps only review lines before jq parses them.
+# them. The review index (pylib/reviewindex.py) uses the same month boundary.
 archsince() { # <cards|retried> <YYYY-MM>
   local f m
   for f in "$ARCHIVE/$1"-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do

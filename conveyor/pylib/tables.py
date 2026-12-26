@@ -23,7 +23,7 @@ import os
 import sqlite3
 import sys
 
-from . import pickhist
+from . import pickhist, reviewindex
 
 TABLES = {"cards": "cards.jsonl", "retried": "retried.jsonl", "declined": "declined.jsonl",
           "samples": "samples.jsonl", "limit": "limit.jsonl", "guardlog": "guard-transitions.jsonl"}
@@ -203,6 +203,9 @@ def sync(db, folder, t, *, check=False):
         insert(db, t, data)
         size = start + len(data)
         db.execute("INSERT OR REPLACE INTO files (name, size, sum) VALUES (?, ?, ?)", (t, size, mark(f, size)))
+        if t in ("cards", "retried") and (data or not current):
+            reviewindex.create(db)
+            reviewindex.live(db, t, kept if current else None, rebuild=not current)
 
 
 def _begin(db, folder, tables, write, picks):
