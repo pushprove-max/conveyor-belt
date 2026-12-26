@@ -16,6 +16,13 @@ import dashboard_hostcache as HOSTCACHE  # noqa: F401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+REFUSALS = {
+    400: 'Check the JSON and the required fields.',
+    403: 'Check the POST address and send the request as application/json.',
+    404: 'The Board could not find that page, file or action.',
+    413: 'The request is too large or has no valid length.',
+}
+
 # An answer is {id, answer, askedAt, repo}, each checked before decision.sh sees it; repo is the host file's record
 # whose ledger holds the decision.
 MAX_ANSWER_BODY = 4096
@@ -57,8 +64,8 @@ AUDIT = os.path.join(os.path.dirname(AUTH), 'dashboard-audit.jsonl')
 # ends only the login its own cookies name. Every other method and path is behind authed().
 PUBLIC = frozenset({(m, p) for p in ('/login', '/setup') for m in ('GET', 'HEAD', 'POST')}
                    | {(m, '/login.html') for m in ('GET', 'HEAD')})
-# The served files the login page loads before there is a login: its own CSS and script, focus.js and the icon.
-LOGIN_FILES = frozenset({'/login.css', '/icon.svg', '/login.js', '/focus.js'})
+# The files the login and password setup pages load before there is a login.
+LOGIN_FILES = frozenset({'/login.css', '/icon.svg', '/login.js', '/focus.js', '/refusals.js'})
 MFA_KEY = os.path.join(os.path.dirname(AUTH), 'dashboard-mfa.key')
 MFA_ISSUER = 'Conveyor'
 MFA_TTL = 300  # seconds a login whose password passed waits for its code
@@ -95,12 +102,14 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 <p><input name=password type=password placeholder=password autocomplete=new-password minlength=8 required>
 <p><input name=again type=password placeholder="password again" autocomplete=new-password minlength=8 required>
 <p><button>Set password</button> <span id=m></span></form>
+<script src="/refusals.js"></script>
 <script>f.onsubmit = async e => {
   e.preventDefault(); const d = new FormData(f);
   if (d.get('password') !== d.get('again')) { m.textContent = 'the two passwords differ'; return; }
   const r = await fetch('/setup', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({token: location.hash.slice(1), password: d.get('password')})});
-  if (r.ok) location = '/login'; else m.textContent = await r.text();
+  if (r.ok) location = '/login';
+  else m.textContent = await r.text();
 };</script>
 '''
 # POST /control is {action, args, repo}: an action of `conveyor.sh control`, or record (no args: `conveyor.sh control`

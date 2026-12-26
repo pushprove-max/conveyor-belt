@@ -114,7 +114,7 @@ function replayBox(r, ctx) {
       s.estimate = null;
       s.said = ok ? 'The replay started. Its result shows here when it ends.' : `Not started: ${t || 'the build machine gave no reason'}`;
     }));
-    box.append(run);
+    box.append(window.DASH_APP.update.adminOnly(run));
   }
   const note = h('p', 'answer-note', s.said || '');
   note.setAttribute('aria-live', 'polite');

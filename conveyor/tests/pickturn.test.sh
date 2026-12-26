@@ -37,6 +37,7 @@ busyturn() {
       lanes=$(jq -c ".lanes[4] = [\"issue\"] | .lanes" <<<"$ctl")
       locked control lanes "$lanes" >/dev/null || exit 8
     fi
+    if [ '"$1"' = late ]; then locked control now 7 >/dev/null || exit 8; fi
     if [ '"$1"' = land ]; then
       turnpicked
       locked append "$(line c4 4 landed ok "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}")" || exit 1
@@ -70,6 +71,12 @@ t_pickturnbusynow() {
   grep -qx 'started 7' "$T/$CASE/run.out" || fail "control now 7 did not start: $(cat "$T/$CASE/run.out")"
 }
 
+# The early lane check discarded a new now request when no issue lane was free.
+t_pickturnbusylate() {
+  busyturn late
+  grep -qx 'started 7' "$T/$CASE/run.out" || fail "late control now 7 waited for a lane: $(cat "$T/$CASE/run.out")"
+}
+
 # The lane check used to miss a release retry after its remote dependency closed.
 t_pickturnbusyrelease() {
   busyturn release
@@ -86,6 +93,94 @@ t_pickturnurgent() {
     for p in 1 2; do echo "urgent: $(ONLY="[9]" pick retried "" "$i")"; echo "below: $(pick "" "" "$i" | cut -d " " -f 2)"; done'
   local out; out=$(cat "$T/$CASE/run.out")
   [ "$(sed -n 's/^below: //p' <<<"$out" | tr '\n' ' ')" = '7 8 ' ] || fail "the picks below the cap did not take #7 and #8: $out"
+}
+
+latepick() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03), $(issue 10 2026-01-04)]"
+  ctlset '.cap = 1 | .rules.overlap = true'
+  [ "${2:-}" != full ] || heldline cBusy 6 1
+  fx_in 'asking=1 building=0 cap=1 left=5 pct="" running=0 serve=1 started=0 ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    CONVEYOR_OVERLAP_CMD=$(asknone)
+    declare -A mine=() ranon=()
+    cardrun() { echo "started $2"; }
+    '"$1"
+}
+
+# A request between the server answer and the lock used to drop the pick.
+t_pickturnlate() {
+  latepick 'eval "saved_$(declare -f picklocked)"
+    picklocked() {
+      if [ "$1" = pickstart ] && [ ! -e "$STUB/added" ]; then
+        locked control now 8 > "$STUB/added" || exit 8
+      fi
+      saved_picklocked "$@"
+    }
+    turnpick; wait'
+  grep -qx 'started 8' "$T/$CASE/run.out" && [ "$(st 'select(.step == "picked") | .issue')" = 8 ] \
+    || fail "late #8 did not start before #7: $(cat "$T/$CASE/run.out")"
+}
+
+# At capacity the old empty now list could prevent the turn from asking at all.
+t_pickturnlateask() {
+  latepick 'building=1 running=1 inuse=1 mine[1]="cBusy 6" now=running old="" nopack="" nocli="" mhold="" bhold="" guard="" waits=""
+    declare -A shuts=() took=()
+    cp "$STUB/issues.json" "$ISSUES" || exit 8
+    locked control now 8 >/dev/null || exit 8
+    turneligible && turnpick; wait' full
+  grep -qx 'started 8' "$T/$CASE/run.out" && [ "$(st 'select(.issue == 8) | .beyond')" = "control now" ] \
+    || fail "full turn skipped the new now request: $(cat "$T/$CASE/run.out")"
+}
+
+# A full pick with an empty answer missed Start now. Only three such starts may run beyond the cap.
+t_pickturnlatecap() {
+  latepick 'building=1 running=1 mine[1]="cBusy 6"
+    eval "saved_$(declare -f pickquery)"
+    pickquery() {
+      saved_pickquery "$@" || return 1
+      if [ ! -e "$STUB/added" ]; then locked control now 7 > "$STUB/added" || exit 8; fi
+    }
+    turnpick; wait
+    for id in 8 9 10; do
+      locked control now "$id" >/dev/null || exit 8
+      ctl=$(ctl)
+      turnpick; wait
+    done' full
+  [ "$(st 'select(.step == "picked" and .beyond == "control now") | .issue')" = $'7\n8\n9' ] &&
+    [ "$(grep '^started ' "$T/$CASE/run.out")" = $'started 7\nstarted 8\nstarted 9' ] && jq -e '.now == [10]' "$ST/control.json" >/dev/null \
+    || fail "expected only #7 through #9 beyond the cap: $(cat "$T/$CASE/run.out")"
+}
+
+# A waiting entry must not take another retry for each queue card.
+t_pickturnlatewait() {
+  latepick 'locked control cap 2 >/dev/null || exit 8
+    cap=2 ctl=$(ctl) tries=0 runcards=""
+    issues=$(jq -c "map(if .number == 10 then .body += \"\\nDepends on: #9\" else . end)" <<<"$issues")
+    turnmark() {
+      [ "$1" = picks ] || return 0
+      tries=$((tries + 1))
+      [ "$tries" != 1 ] || locked control now 10 >/dev/null || exit 8
+    }
+    cardsbusy() { building=$started inuse=$started; }
+    turnsay() { :; }
+    turnpicks; wait
+    echo "tries $tries"'
+  grep -qx 'tries 3' "$T/$CASE/run.out" && [ "$(st 'select(.step == "picked") | .issue')" = $'9\n7' ] \
+    || fail "expected one retry for waiting #10, its dependency #9 then #7: $(cat "$T/$CASE/run.out")"
+}
+
+# A lane edit and three additions must exhaust one budget, even if the loop wakes.
+t_pickturnlatelimit() {
+  latepick 'tries=0 nudged=1 ISSUESWOKE=0 runcards=""
+    turnmark() {
+      [ "$1" = picks ] || return 0
+      tries=$((tries + 1))
+      if [ "$tries" = 1 ]; then locked control lanes "[[\"issue\"]]" >/dev/null || exit 8
+      elif [ "$tries" -le 4 ]; then locked control now "$((tries + 6))" >/dev/null || exit 8; fi
+    }
+    turnpicks; wait
+    echo "tries $tries"'
+  grep -qx 'tries 4' "$T/$CASE/run.out" && grep -q 'joined the now list' "$T/$CASE/run.out" && ! grep -q '^started ' "$T/$CASE/run.out" \
+    || fail "expected three retries and the now reason: $(cat "$T/$CASE/run.out")"
 }
 
 # Each now pick must leave the next card available.

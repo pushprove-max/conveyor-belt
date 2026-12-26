@@ -11,6 +11,21 @@ import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 const { MERGE, snap, tp, sp, rowOf, said, setSaid, type, reply } = TA;
 
+test('Tests: members cannot start a map or suite plan and a late admin role unlocks both', async () => {
+  const d = snap(), w = v2({ query: '?tab=tests&view=map' });
+  d.panels.tests.data.testMap = { state: 'made', age: 1, tool: 'coverage' };
+  deliver(w, d);
+  await settle();
+  for (const role of ['member', 'admin']) {
+    w.DASH_APP.update.setMe({ role });
+    for (const act of ['map-build', 'map-update', 'suite-plan']) {
+      const b = tp(w).querySelector(`[data-act="${act}"]`);
+      assert.equal(b.disabled, role === 'member', `${role} ${act}`);
+      assert.equal(b.title, role === 'member' ? 'Only an admin can do this' : '', act);
+    }
+  }
+});
+
 // Bug it catches: say() read the panel last clicked when the answer came, so a click in the Tests panel while a
 // setting was being saved put "Saved" in the Tests panel and left Test settings at "Sending…".
 test('Test settings: a setting\'s answer is said in Test settings after a click in the Tests panel', async () => {
@@ -51,6 +66,7 @@ test('Commit patterns: Run scan\'s Started box stays after a switch to another p
   m.repos = ['sample', 'widgetshop']; m.projects.push({ ...m.projects[0], repo: 'widgetshop' });
   t.repos = ['sample', 'widgetshop']; t.others = { widgetshop: { ...JSON.parse(JSON.stringify(t)), repo: 'widgetshop' } };
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  await settle();
   const box = () => tp(w).querySelector('.tests-patterns-live');
   tp(w).querySelector('[data-act="pattern-run"]').click();
   await settle(); await settle(); await settle();
@@ -124,13 +140,27 @@ test('Commit patterns: a second scan closed in the same view stays closed after 
 // Commit patterns with the store xs: the newest scan gives p1 and c1. The scan starts 24 hours, 1 minute and 40 seconds
 // (86,500,000 ms) before it ends, so its start and end are on two days in every time zone: the counts are of the start,
 // when the engine reads them.
-const closedScan = (xs) => {
+const closedScan = (xs, cards = [], clusterBatches = []) => {
   const d = snap(), pat = (id) => ({ id, tier: 'LINT', severity: 'P2', summary: `${id} comes back`, target: 'lib/a.sh', baselinePerWeek: 1 });
   d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1', start: new Date(T0 - 90000000).toISOString(), end: new Date(T0 - 3500000).toISOString(),
-    patterns: [pat('p1'), pat('c1')], cards: [] }, patterns: xs };
+    patterns: [pat('p1'), pat('c1')], cards, clusterBatches }, patterns: xs };
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
   return w;
 };
+test('Commit patterns: File prevention card was active for members despite requiring an admin', async () => {
+  const w = closedScan([{ id: 'p1', status: 'proposed' }],
+    [{ n: 1, title: 'Prevent p1', body: 'Add a check.', pattern: 'p1', proof: ['entry1'] }],
+    [{ id: 'cluster1', area: 'tests', ids: ['entry1'] }]);
+  await settle();
+  const file = () => tp(w).querySelector('[data-act="pattern-cluster-file"]');
+  w.DASH_APP.update.setMe({ role: 'member' });
+  assert.equal(file().disabled, true);
+  assert.equal(file().title, 'Only an admin can do this');
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  assert.equal(file().disabled, false);
+  assert.equal(file().title, '');
+});
+
 // Bug it catches (issue 3259): the drawer drew a pattern that a scan closed in its tier, counted it in its summary,
 // listed no closed pattern with its reason, and quoted the scan's counts with no date, as if they were of today.
 test('Commit patterns: a closed pattern is not in its tier, the Closed patterns fold gives its reason, the summary gives the scan\'s date', () => {
@@ -1063,6 +1093,7 @@ test('Suite speed: weekly card-test CPU list starts folded, renders columns/Spin
   next(w, d);
   assert.equal(fold().open, true, 'weekly CPU fold stays open across refresh');
   // Start a Tests page action and hold its reply so S.busy is true; the file button must stay enabled (act "goto").
+  await settle();
   w.replies = { control: new Promise(() => {}) };
   tp(w).querySelector('[data-act="suite-plan"]').click();
   await settle();
@@ -1204,6 +1235,7 @@ test('Suite speed: trend sparklines mark yielded runs; previous-run summary and 
   assert.equal(fold().open, true, 'diff disclosure stays open across refresh');
 
   // Keep goto buttons enabled while another Tests action waits for its answer.
+  await settle();
   w.replies = { control: new Promise(() => {}) };
   tp(w).querySelector('[data-act="suite-plan"]').click();
   await settle();

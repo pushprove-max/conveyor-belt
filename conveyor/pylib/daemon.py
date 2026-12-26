@@ -191,10 +191,7 @@ def filemarks(paths):
     return marks
 
 
-def serve(path, parent=None, paths=()):
-    """The daemon (see the usage), on the Unix socket path, until a SIGTERM, a SIGINT, or (when parent is set) its
-    parent process ends; the socket file is removed then."""
-    import signal
+def _listen(path, parent, paths):
     import socket
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
@@ -214,14 +211,35 @@ def serve(path, parent=None, paths=()):
     s.listen(64)
     if parent:
         s.settimeout(0.1 if paths else 5)
+    return s
+
+
+def serve(path, parent=None, paths=()):
+    """The daemon (see the usage), on the Unix socket path, until a SIGTERM, a SIGINT, or (when parent is set) its
+    parent process ends; the socket file is removed then."""
+    import signal
+    import socket
+    from pathlib import Path
+    s = _listen(path, parent, paths)
     marks = filemarks(paths)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    stopping = False
+
+    def drain(*_):
+        nonlocal stopping
+        if not stopping:
+            # New calls fall back before sending. Drain queued calls without replaying a possible write.
+            stopping = True
+            # recordend also removes the socket when it cleans up the loop's folder.
+            Path(path).unlink(missing_ok=True)
+            s.setblocking(False)
+
+    signal.signal(signal.SIGTERM, drain if parent else lambda *_: sys.exit(0))
     start()
     print("ready", file=sys.__stdout__, flush=True)
     timedout = socket.timeout  # Python 3.9: not an alias of TimeoutError there
     try:
         while not parent or os.getppid() == parent:
-            if parent and paths and (current := filemarks(paths)) != marks:
+            if not stopping and parent and paths and (current := filemarks(paths)) != marks:
                 other_changed = current[1:] != marks[1:]
                 marks = current
                 os.kill(parent, signal.SIGUSR2 if other_changed else signal.SIGUSR1)
@@ -229,12 +247,17 @@ def serve(path, parent=None, paths=()):
                 c, _ = s.accept()
             except timedout:
                 continue
-            threading.Thread(target=request, args=(c,), daemon=True).start()
+            except BlockingIOError:
+                if stopping:
+                    return 0
+                raise
+            threading.Thread(target=request, args=(c,), daemon=not parent).start()
     except KeyboardInterrupt:
         return 0
     finally:
         s.close()
-        os.remove(path)
+        if not stopping:
+            os.remove(path)
 
 
 # The state module (pylib/state.py). Its databases are in memory (CONVEYOR_STDB_MEM=1, which setup sets): one for

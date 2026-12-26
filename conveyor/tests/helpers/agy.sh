@@ -10,9 +10,9 @@ const { decide } = await import(process.argv[2])
 for (const l of readFileSync(0, "utf8").split("\n").filter(Boolean)) {
   const [at, ro, p] = l.split("\t"), c = JSON.parse(p)
   if (!ismcp(c.tool)) { console.log("not mcp"); continue }
-  const a = decide(ro === "1" ? "--readonly" : at + ".settings", at, () => JSON.stringify({toolCall: {name: c.tool, args: c.args}}))
+  const a = decide(ro === "1" ? "--readonly" : process.argv[3], at, () => JSON.stringify({toolCall: {name: c.tool, args: c.args}}))
   console.log(a.decision === "auto_approve" ? "ok" : a.reason)
-}' "$SRC/agy/mcp.mjs" "$SRC/agy/guard.mjs" < "$d/calls" > "$d/answers" 2>&1 || fail "the guard failed: $(cat "$d/answers")"
+}' "$SRC/agy/mcp.mjs" "$SRC/agy/guard.mjs" "$SRC/card-settings.json" < "$d/calls" > "$d/answers" 2>&1 || fail "the guard failed: $(cat "$d/answers")"
   [ "$(wc -l < "$d/answers")" = "$(wc -l < "$d/calls")" ] || fail "the guard's MCP decision gave $(wc -l < "$d/answers") answers to $(wc -l < "$d/calls") calls: $(cat "$d/answers")"
   while IFS=$'\t' read -r at ro p want; do
     i=$((i + 1)); got=$(sed -n "${i}p" "$d/answers")

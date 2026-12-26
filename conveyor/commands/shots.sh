@@ -125,9 +125,8 @@ async function serveInert(bodies) {
   return srv;
 }
 // Once the page loaded (and, with a snapshot, read its data.js, which sets window.DASH), its full height after two
-// frames. The Board given a snapshot has no EventSource, as in mockup-diff.mjs's jsdom: the Board reads data.js then,
-// not its live feed.
-const NOFEED = 'delete window.EventSource;';
+// frames. Disable the live feed so the Board reads the supplied data.js immediately.
+const NOFEED = 'delete window.WebSocket;';
 const settle = (wait) => `(async () => {
   const t = Date.now();
   while (${wait} && window.DASH === undefined && Date.now() - t < 10000) await new Promise((r) => setTimeout(r, 50));

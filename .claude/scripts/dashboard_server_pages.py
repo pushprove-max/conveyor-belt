@@ -529,6 +529,12 @@ class Pages:
         origin (stopping DNS rebinding, which gives another site's page a matching Origin)."""
         return self.headers.get('Content-Type') == 'application/json' and self.own_origin()
 
+    def send_error(self, code, message=None, explain=None):
+        if code == 403 and (not self.own_origin() or not self.authed()):
+            return super().send_error(code, message, explain)
+        reason = _base.REFUSALS.get(code, self.responses.get(code, ('Request refused',))[0])
+        self.reply(code, reason, {'Connection': 'close'})
+
     def reply(self, code, text, headers=None):
         body = text.encode()
         self.send_response(code)
@@ -537,7 +543,7 @@ class Pages:
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(body if self.command != 'HEAD' else b'')
 
     def login(self):
         """POST /login {user, password, trust, label}, then, for a user with MFA on, POST /login {code} with the
@@ -554,12 +560,12 @@ class Pages:
             return self.send_error(400)
         if isinstance(body, dict) and set(body) == {'code'}:
             return self.login_code(body['code'])
-        label = body.get('label', '') if isinstance(body, dict) else None
-        # The device name is optional: the login page sends '' when it is left blank (login_with_no_device_name).
         if not (isinstance(body, dict) and isinstance(body.get('user'), str) and isinstance(body.get('password'), str)
-                and isinstance(body.get('trust'), bool) and isinstance(label, str) and len(label) <= 40
-                and (label == '' or label.isprintable())):
+                and isinstance(body.get('trust'), bool)):
             return self.send_error(400)
+        label = body.get('label', '')
+        if not isinstance(label, str) or len(label) > 40 or not label.isprintable():
+            return self.reply(400, 'Use at most 40 printable characters for the device name. Use ordinary spaces.')
         with _base.LOGIN:
             now = time.time()
             store = _auth.read_store()

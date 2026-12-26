@@ -589,9 +589,9 @@ drypick() { # <open issues file> <state folder>
 # Recount between starts. After a wake a newly named issue missing from this read needs a fresh turn.
 turnpicks() {
   local -I building
-  local r s k f inuse woke='' NOWCTL='' OVLN='' OVLCARDS=''
+  local r s k f inuse woke='' NOWCTL='' OVLN='' OVLCARDS='' pickretries=0
   turnpicked; r=$?; s=$r
-  while [ "$r" = 0 ] || { [ "$r" = 1 ] && [ -z "$woke" ] && ! relunder && [ "${nudged:-}" != "${ISSUESWOKE:-}" ]; }; do
+  while [ "$r" = 0 ] || { [ "$r" = 1 ] && [ "$pickretries" -le 3 ] && [ -z "$woke" ] && ! relunder && [ "${nudged:-}" != "${ISSUESWOKE:-}" ]; }; do
     # A card can end during overlap. Recount cards and slots together before the next pick.
     [ "$r" != 0 ] || { cardsbusy || break; RUNNING=$inuse; turnsay; }
     f=$(ctl 2>/dev/null) || f=''; k=$(jq -r --argjson d "$CAP0" '.cap // $d' <<<"$f" 2>/dev/null) && [ -n "$k" ] && cap=$k
@@ -600,36 +600,49 @@ turnpicks() {
     stdbkeeps || break
     [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || ! relunder || { TURNEND=wake; break; }
     [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || woke=1
-    [ -z "$woke" ] || [ -z "$f" ] || NOWCTL=$(jq -c --argjson n "$(nowof "$f")" '.now = $n' <<<"${ctl:-null}" 2>/dev/null) || NOWCTL=''
+    # A waiting entry already offered on a retry must not cost another retry on each later pick.
+    if [ -n "$woke" ] || [ "$pickretries" -gt 0 ]; then NOWCTL=$f; fi
     [ -z "$NOWCTL" ] || ! jq -e --argjson n "$(nowof "$NOWCTL")" '[.[]?.number] as $h | any($n[] | numbers; IN($h[]) | not)' <<<"${issues:-[]}" > /dev/null 2>&1 || { TURNEND=wake; break; }
     turnpicked; r=$?; case $r in 0) [ "$s" = 2 ] || s=0 ;; 2) s=2 ;; esac
   done
   case $r in 1) TURNEND=${woke:+wake}; TURNEND=${TURNEND:-${TURNWHY:-none}} ;; 2) TURNEND=stale ;; esac; return "$s"
 }
-# A lane edit invalidates the batch, but the guard reading and the list seen by nowjoined stay fixed.
+# Plan again on a lane edit or a new now entry. Keep the original guard reading for pickstart.
 turnchoice() { # <mode> <guard percent> <running count>
-  local plan=${NOWCTL:-${ctl:-}} retries=0
+  local plan=${NOWCTL:-${ctl:-}} current
+  [[ -v pickretries ]] || local pickretries=0
   while :; do
+    NOWSEEN=$(nowof "$plan") || return 1
+    : "$NOWSEEN" # nowjoined() in control.sh compares the latest list with this attempt's list.
     if [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ]; then
       [ -n "$pickentries" ] || pickentries "$issues" || { echo "conveyor: could not read queued cards for the pick" >&2; return 1; }
       turnmark overlap
       overlap "$issues" "$1" "$plan" "$((cap - building))" || return 1
       turnmark picks
       issues=$OVL RELSEEN=$OVLREL JUDGED=$OVLQ
-      [ "${OVLN:-1}" -gt 0 ] || { TURNWHY=judged; return 1; }
+      if [ "${OVLN:-1}" = 0 ]; then
+        current=$(ctl) || return 1
+        nowjoined "$current" || { TURNWHY=judged; return 1; }
+        picked=recheck-now
+      fi
     fi
-    picked=$(DAYSPENT=${dayspend:-} PICKEMPTY=1 fresh pick "$1" "$2" "${issues:-}" "${ctl:-null}") || {
+    [ "$picked" = recheck-now ] || picked=$(DAYSPENT=${dayspend:-} PICKEMPTY=1 fresh pick "$1" "$2" "${issues:-}" "${ctl:-null}") || {
       [ "$3" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || { pushjoin finish; askend; turnlog; exit 1; }
       return 1
     }
-    [ "$picked" = recheck ] || return 0
-    if [ "$retries" = 3 ]; then
-      echo "conveyor: the lanes changed after the same-file check. Nothing is picked. The next turn checks again." >&2
+    case $picked in recheck | recheck-now) ;; *) return 0 ;; esac
+    pickretries=$((pickretries + 1))
+    if [ "$pickretries" -gt 3 ]; then
+      if [ "$picked" = recheck-now ]; then
+        echo "conveyor: an entry joined the now list during the pick. Nothing is picked. The next turn checks again." >&2
+      else
+        echo "conveyor: the lanes changed after the same-file check. Nothing is picked. The next turn checks again." >&2
+      fi
       picked='wait'
       return 0
     fi
     plan=$(ctl) || return 1
-    retries=$((retries + 1))
+    picked=''
   done
 }
 
@@ -648,7 +661,7 @@ turnpicked() {
       TURNOWN=${runcards?} TURNOFF=${landingcards:-} pickquery "$issues" '' "$control" || return 1
       if jq -e '(.ready == []) and any(.waiting[]; .reason == "no free lane")' <<<"$answer" >/dev/null; then
         control=$(ctl) || return 1
-        lanesame "$lanes" "$control" && return 1
+        lanesame "$lanes" "$control" && [ "$(nowof "$control")" = "$(nowof "${NOWCTL:-$ctl}")" ] && return 1
       fi
     fi
   fi

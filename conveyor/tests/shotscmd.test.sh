@@ -178,6 +178,15 @@ t_shotscmdmockupsafe() {
     || fail "the Board's page tab did not run its scripts as before: $tabs"
   jq -se '[.[] | select(.method == "Runtime.evaluate") | .params.expression] | all(contains("while (true && window.DASH"))' "$d/cdp.log" >/dev/null \
     || fail "Board snapshot did not wait for its data"
+  # A live WebSocket delays the picture until the shots server refuses the feed.
+  node -e 'const log = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(JSON.parse);
+    const scripts = log.filter(m => m.method === "Page.addScriptToEvaluateOnNewDocument");
+    require("node:assert").strictEqual(scripts.length, 3);
+    for (const m of scripts) {
+      const window = { WebSocket };
+      require("node:vm").runInNewContext(m.params.source, { window });
+      require("node:assert").strictEqual(window.WebSocket, undefined);
+    }' "$d/cdp.log" || fail "a Board picture could still open the live feed"
   ! grep -qF -e 'file://' -e "$d/mock.html" "$d/cdp.log" || fail "the mockup's file reached the browser: $(grep -F -e 'file://' -e "$d/mock.html" "$d/cdp.log")"
   body='<html><head></head><body><h1>Plan</h1></body></html>'
   if shotsnojsdom; then

@@ -13,11 +13,12 @@ const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "guard.sh")
 export const researchLane = (settings) =>
   settings !== "--readonly" && JSON.parse(readFileSync(settings, "utf8")).conveyorLane === "research"
 
-export function laneTool(settings, tool, names, child) {
-  if (!researchLane(settings)) return null
-  if (typeof tool !== "string" || !Object.hasOwn(names, tool) || (child && names[tool] === "AskUserQuestion"))
+// Unmapped tools (including MCP) pass in Research. Only the parent can ask the owner.
+export function laneTool(settings, tool, childQuestion) {
+  if (!researchLane(settings)) return false
+  if (typeof tool !== "string" || !tool.trim() || childQuestion)
     throw new Error(`conveyor: the research lane does not allow the tool ${tool}`)
-  return [names[tool], (input) => input]
+  return true
 }
 
 // A path made absolute from the worktree, as a Claude hook reads it.

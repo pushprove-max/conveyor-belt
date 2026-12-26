@@ -46,7 +46,9 @@
   only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
-  ready issue of `now` before the queue order, with no lane or same-file check. A main-red fix goes first only if
+  ready issue of `now` before the queue order, with no lane or same-file check. If you press **Start now** during
+  a pick, the loop checks the new list in the same turn. Changes to `now` and the lanes share a limit of three
+  retries per turn. A main-red fix goes first only if
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
   including cards outside `now`. If no free lane can take a waiting card and no card can start, the loop skips
   the pick. When all slots are full, the `now` card takes a slot beyond the cap, and the

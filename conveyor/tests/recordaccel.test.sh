@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 60
+# The machine and loop load the Bash builtins. Only matching cards share the loop server.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh" # serveeng(), nojobs()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/shaccel.sh"
+# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+# loop: only run owns the child and decides whether a failed turn reaches a pick.
+t_recordrestart() {
+  setup '[]'
+  serveeng "$SRC" 'nojobs
+    unset CONVEYOR_STDB_DIRECT
+    # A card must not see the socket inherited from the loop before exec.
+    export CONVEYOR_STDB_SOCK=$STUB/old/sock
+    checksession() {
+      ! printenv CONVEYOR_STDB_SOCK && [[ " ${tmpbinds[*]} " != *" $recorddir/sock "* ]]
+    }
+    cardload() {
+      [ "$1" = other ] && [ -z "${CONVEYOR_STDB_SOCK:-}${recorddir:-}" ]
+    }
+    startpicked() {
+      if [ "$1" = other ]; then
+        [ -z "${CONVEYOR_STDB_SOCK:-}${recorddir:-}" ] || exit 8
+        return
+      fi
+      [ "$CONVEYOR_STDB_SOCK" = "$(<"$STUB/server")/sock" ] && [ -z "${recorddir:-}" ] || exit 7
+      # Project checks and test selectors must not inherit the loop socket.
+      ! printenv CONVEYOR_STDB_SOCK || exit 16
+      if [ "$1" = gone ]; then
+        stdb ask card c7 | jq -es "map(.issue) == [7]" || exit 11
+        return
+      fi
+      # Stop the server after the append but before the writer returns. A live builtin must do the write.
+      written() {
+        if [[ $* == *" append cards"* ]]; then
+          p_alive "$recordpid" "$recordborn" && kill -KILL "$recordpid" || exit 5
+          echo written >> "$STUB/writes"
+        fi
+      }
+      if [ "$(type -t stdb_rpc)" = builtin ]; then
+        stdb_rpc() { builtin stdb_rpc "$@" && written "$@"; }
+      else
+        shaccel_host && exit 12
+        python3() { command python3 "$@" && written "$@"; }
+      fi
+      record c7 7 picked ok
+    }
+    pushstart() {
+      [ "$(printenv CONVEYOR_STDB_SOCK)" = "$recorddir/sock" ] && [ -S "$CONVEYOR_STDB_SOCK" ] || exit 3
+      echo "$recorddir" > "$STUB/server"
+      # Even a session launched with a live socket must get neither its path nor its mount.
+      apitries "$STUB/work" build "$STUB/out" checksession || exit 4
+      wakeloop() { :; }
+      ( CARDNEW=other cardrun other 7 )
+      [ "$(<"$CARDS/other.exit")" = 0 ] || exit 14
+      ( CARDNEW= cardrun c7 7 )
+      [ "$(<"$CARDS/c7.exit")" = 0 ] && [ "$(<"$STUB/writes")" = written ] || exit 9
+      wait "$recordpid" 2>/dev/null
+      ( CARDNEW= cardrun gone 7 )
+      [ "$(<"$CARDS/gone.exit")" = 0 ] || exit 15
+    }
+    turnended() { jq -es "map(.issue) == [7]" <<< "$TURNOPEN" || exit 6; exit 0; }
+    run 1' > "$STUB/run.out" 2>&1 && grep -q "restarting the record server" "$STUB/run.out" \
+    || fail "the loop lost the open card after its server died: $(tail "$STUB/run.out")"
+  [ ! -e "$(<"$STUB/server")" ] || fail "the loop left its restarted server socket behind"
+}
+
+# loop: only run can switch the whole turn to direct reads when the server fails to start.
+t_recordnostart() {
+  setup '[{"number":7,"title":"build"}]'
+  serveeng "$SRC" 'nojobs
+    unset CONVEYOR_SH_ACCEL_SO BASH_ENV
+    # Direct fallback must not restore the socket inherited across exec.
+    export CONVEYOR_STDB_SOCK=$STUB/old/sock
+    export CONVEYOR_SH_ACCEL_CACHED_ONLY=1 XDG_CACHE_HOME=$STUB/empty
+    if [ "$(type -t jq)" = builtin ]; then enable -d jq; fi
+    recordlaunch() { return 1; }
+    pushstart() {
+      [ -z "${CONVEYOR_STDB_SOCK:-}" ] && [ "$(type -t jq)" = file ] || exit 3
+      record c7 7 picked ok || exit 4
+    }
+    turnended() { jq -es "map(.issue) == [7]" <<< "$TURNOPEN" || exit 5; exit 0; }
+    run 1' > "$STUB/run.out" 2>&1 && grep -q "runs Python directly" "$STUB/run.out" \
+    || fail "run failed to use external jq and direct reads: $(tail "$STUB/run.out")"
+}
+
+# Startup must replace stale builds only when the owner allows compilation.
+t_machineaccel() {
+  shaccel_host || return 0
+  setup '[]'
+  serveeng "$SRC" '
+    . "$SRC/lib/machine.sh"
+    unset CONVEYOR_SH_ACCEL_SO BASH_ENV
+    unset CONVEYOR_SH_ACCEL_CACHED_ONLY
+    export XDG_CACHE_HOME=$STUB/cache
+    if [ "$(type -t jq)" = builtin ]; then enable -d jq; fi
+    subreaper() { return 0; }
+    MACH=$STUB/machine
+    machinegone() {
+      [[ $CONVEYOR_SH_ACCEL_SO == "$STUB/cache/conveyor/"builtins-*.so ]] && [ -f "$CONVEYOR_SH_ACCEL_SO" ] || exit 2
+      [ "$(type -t jq)" = builtin ] && [ "$(type -t stdb_rpc)" = builtin ] && jq -en "true" || exit 3
+      exit 0
+    }
+    ( machineloop ) || exit 4
+    export CONVEYOR_SH_ACCEL_CACHED_ONLY=1
+    ( machineloop ) || exit 5
+    . "$HERE/tools/sh-accel/load.sh" --cached-only
+    # An inherited path with the right Bash version but the wrong hash must not win on restart.
+    old=$CONVEYOR_SH_ACCEL_SO
+    export CONVEYOR_SH_ACCEL_SO=${old%-*}-old.so
+    ln "$old" "$CONVEYOR_SH_ACCEL_SO" && unlink "$old" || exit 6
+    . "$BASH_ENV"
+    ( runaccel && [ "${CONVEYOR_SH_ACCEL_CACHED_ONLY:-}" = 1 ] && [ ! -e "$old" ] &&
+      [ -z "${CONVEYOR_SH_ACCEL_SO:-}" ] && ! type -t stdb_rpc ) || exit 8
+    unset CONVEYOR_SH_ACCEL_CACHED_ONLY
+    machinegone() {
+      [ "$CONVEYOR_SH_ACCEL_SO" = "$old" ] && [ -f "$old" ] && [ "$(type -t stdb_rpc)" = builtin ] || exit 7
+      exit 0
+    }
+    machineloop' || fail "machine did not build and reload jq and stdb_rpc"
+}
+
+# An engine test must exercise the worktree's Python even when its card uses the loop server.
+t_cardtestsocket() {
+  setup '[]'
+  fx_wt : probe.sh '! printenv CONVEYOR_STDB_SOCK'
+  fx_in 'export CONVEYOR_STDB_SOCK=$STUB/loop
+    testonce "$FXWT" "bash probe.sh" && [ "$CONVEYOR_STDB_SOCK" = "$STUB/loop" ]'
+  [ "$RC" = 0 ] || fail "testonce leaked the loop socket or removed it from the card: $(cat "$T/$CASE/run.out" "$FXWT.test")"
+}
+
+# A restart must finish an accepted append exactly once, even when TERM arrives before its reply.
+t_recorddrain() {
+  shaccel_host || return 0
+  setup '[]'
+  serveeng "$SRC" '
+    unset CONVEYOR_STDB_DIRECT
+    runaccel
+    recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 1
+    export CONVEYOR_STDB_SOCK=$recorddir/sock
+    mkfifo "$STUB/accepted" || exit 2
+    recordlaunch() {
+      PYTHONPATH="$HERE" exec python3 -S -c "
+import sys, threading
+from pylib import daemon
+request = daemon.request
+def pause(c):
+    with open(sys.argv[3], \"w\") as f:
+        print(\"accepted\", file=f)
+    threading.main_thread().join()
+    request(c)
+daemon.request = pause
+# Keep the short loop timeout without sending USR1 when the handshake FIFO changes.
+daemon.serve(sys.argv[1], int(sys.argv[2]), [daemon.__file__])
+" "$CONVEYOR_STDB_SOCK" "$1" "$STUB/accepted"
+    }
+    trap recordend EXIT
+    recordstart || exit 3
+    row=$(line c7 7 picked ok) || exit 5
+    ( unset recorddir; stdb append cards <<< "$row" ) &
+    writer=$!
+    read -rt 10 ready <> "$STUB/accepted" && [ "$ready" = accepted ] || exit 4
+    recordend
+    wait "$writer" || exit 6
+    stdb ask card c7 | jq -es "map(.issue) == [7]"' \
+    || fail "the loop stopped during a card append and lost the reply or repeated the write (exit $?)"
+}

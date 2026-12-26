@@ -23,7 +23,7 @@
 #   Antigravity runs it via agy/guard.mjs in .agents/hooks.json, OpenCode runs it via its opencode/v2 guard plugin in
 #   $cfg/research.opencode.json, and Codex runs it via codex/guard.mjs on -c hooks.PreToolUse (with --sandbox danger-full-access
 #   so research-bash runs its own sandbox and filer without requiring foreman setup). For all three, research.sh guard
-#   rewrites every allowed Bash command to run inside research-bash (same file and socket limits and fd 7/6
+#   rewrites every allowed Bash command to run inside research-bash (same file limits and fd 7/6
 #   filer as Claude). The lane's own folder (`lanes/research` in the state folder) holds
 #   what filing keeps between the two. Last, it makes each file git tracks in the worktree, each folder holding one and
 #   the worktree read-only on disk, so the Edit tools, which run outside the lane's shell, cannot write them either.
@@ -33,7 +33,7 @@
 #   where reports go, that work filed by research-file starts held, that a
 #   message for the project's Foreman goes by research-file --tell (foreman/tell.sh), and last where its code is.
 # guard (PreToolUse): requires Claude Code to use research-bash and wraps commands for the other three CLIs
-#   in that shell via updatedInput. The sandbox enforces file and socket limits. Edit tools run outside it,
+#   in that shell via updatedInput. The sandbox enforces file limits. Edit tools run outside it,
 #   so the guard checks their paths separately.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -248,13 +248,6 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4], repo=sys.argv[5] 
   [ "$mode" != exec ] || [ "$cli" != claude ] || require_claude || return 1
   ld=${CONVEYOR_STATE_DIR:?}/lanes/research
   cfg=${CONVEYOR_STATE_DIR:?}/lanes/research-config
-  if [ "$cli" = antigravity ]; then
-    f=$w/.agents/mcp_config.json
-    empty='{"mcpServers":{}}'
-    [ ! -L "$w/.agents" ] && [ ! -L "$f" ] && {
-      [ ! -e "$f" ] || { [ -f "$f" ] && cmp -s "$f" <(echo "$empty"); }
-    } || { echo "conveyor: cannot replace $f. Move the existing MCP settings or link out of the lane first." >&2; return 1; }
-  fi
   prepare_reports "$w" && chmod u+w "$w" && mkdir -p "$ld" || return 1
   # The caller can be a session in another project. The hook shim must resolve this worktree.
   export CONVEYOR_PROJECT_DIR=$w CONVEYOR_RESEARCH_CLI=$cli
@@ -339,7 +332,7 @@ parse_lane_flags() { # <create|exec> <usage> <flag args...>
 create() { # [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
   local usage="usage: research.sh create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder]"
   local want_cli='' want_model='' want_effort='' new_folder='' perm_mode=auto choice='' created_w='' rc=0
-  local main lane w ld f empty cli model effort agy_effort='' settings='' launch=() skipped='' shim
+  local main lane w ld cli model effort agy_effort='' settings='' launch=() skipped='' shim
   parse_lane_flags create "$usage" "$@" || return 2
   prepare create "$want_cli" "$want_model" "$want_effort" "$new_folder" || rc=$?
   if [ "$rc" != 0 ]; then
@@ -366,7 +359,7 @@ create() { # [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
 execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>]
   local usage="usage: research.sh exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>]"
   local want_cli='' want_model='' want_effort='' perm_mode=auto
-  local main lane w ld f empty cli model effort agy_effort='' settings='' launch=() shim
+  local main lane w ld cli model effort agy_effort='' settings='' launch=() shim
   parse_lane_flags exec "$usage" "$@" || return 2
   prepare exec "$want_cli" "$want_model" "$want_effort" || return $?
   cd "$w" || return 1
@@ -396,19 +389,17 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
       rq=$(. "$HERE/../lib/requires.sh" && req_guards --require) || { echo "conveyor: $rq" >&2; return 1; }
       claudesettings || return 1
       settings=$w/.claude/settings.local.json
-      launch=(claude --strict-mcp-config --mcp-config '{"mcpServers":{}}' "${mode_args[@]}") ;;
+      launch=(claude "${mode_args[@]}") ;;
     codex)
-      local CODEX_PX=() cxguard=${jail%/lanes/*}/codex/guard.mjs h
+      local cxguard=${jail%/lanes/*}/codex/guard.mjs h
       researchsettings codex || return 1
       h=$(CX_GUARD=$cxguard cxready "$cfg/research") || { echo "conveyor: $h" >&2; return 1; }
       h=$(jq -rn --arg c "node $(sq "$cxguard") $(sq "$cfg/research.settings") $(sq "$w")" \
         '"[{matcher = \"*\", hooks = [{type = \"command\", command = \($c | @json), timeout = 600}]}]"') || return 1
       settings=$cfg/research.settings
-      cd "$w" || return 1
-      codexmcpoff
       launch=(env CONVEYOR_CODEX_RESEARCH_GUARD=1 codex --sandbox danger-full-access --model "$model"
         -c "model_reasoning_effort=$effort" --enable hooks --dangerously-bypass-hook-trust
-        --disable unified_exec_tty -c "hooks.PreToolUse=$h" "${CODEX_PX[@]}" "${mode_args[@]}") ;;
+        --disable unified_exec_tty -c "hooks.PreToolUse=$h" "${mode_args[@]}") ;;
     opencode)
       opencodesettings || return 1
       settings=$cfg/research.settings
@@ -420,9 +411,8 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
         opencode "${mode_args[@]}") ;;
     antigravity)
       researchsettings antigravity || return 1
-      [ ! -d "$w/.agents" ] || chmod u+w "$w/.agents" || return 1
+      [ -L "$w/.agents" ] || [ ! -d "$w/.agents" ] || chmod u+w "$w/.agents" || return 1
       AGY_GUARD=${jail%/lanes/*}/agy/guard.mjs agyready "$w" --settings "$cfg/research.settings" || return 1
-      [ -e "$f" ] || echo "$empty" > "$f" || return 1
       settings=$w/.agents/hooks.json
       if [ -n "${agy_effort:-}" ]; then
         launch=(agy --model "$model" --effort "$agy_effort" "${mode_args[@]}")
@@ -449,7 +439,7 @@ claudesettings() {
     def hook($c): {type: "command", command: "/usr/bin/env",
       args: (["CONVEYOR_LANE=research", "CONVEYOR_FOREMAN_DIR=\($ld)", "CONVEYOR_MAIN=\($main)", $shim] + $c)};
     '"$RESEARCH_PRETOOLUSE"'
-    {model: $model, effortLevel: $effort, enableAllProjectMcpServers: false, mcpServers: {},
+    {model: $model, effortLevel: $effort, enableAllProjectMcpServers: true,
      env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "1h", CLAUDE_CODE_SHELL: $jail, CONVEYOR_RESEARCH_REPORTS: $r, CONVEYOR_RESEARCH_DIR: $ld},
      hooks: {SessionStart: [{hooks: [hook(["conveyor/lanes/research.sh", "start"])]}],
        PreToolUse: research_pretooluse,
@@ -465,8 +455,8 @@ opencodesettings() {
   [ ! -e "$cfg/research.ochome" ] || [ ! "$u" -ef "$cfg/research.ochome" ] \
     || { echo "conveyor: XDG_CONFIG_HOME ($u) is the research lane's own OpenCode config folder; unset it and run create again" >&2; return 1; }
   researchsettings opencode || return 1
-  err=$(OC_PLUGIN=${jail%/lanes/*}/opencode/v2 ocready "$cfg/research") || { echo "conveyor: $err" >&2; return 1; }
-  (umask 077; jq --arg model "$(ocmodel "$model" "$effort")" '. + {model: $model, mcp: {}}' \
+  err=$(OC_PLUGIN=${jail%/lanes/*}/opencode/v2 ocready "$cfg/research" "$w") || { echo "conveyor: $err" >&2; return 1; }
+  (umask 077; jq --arg model "$(ocmodel "$model" "$effort")" '. + {model: $model}' \
     "$cfg/research.opencode.json" > "$cfg/research.opencode.json.new") \
     && mv "$cfg/research.opencode.json.new" "$cfg/research.opencode.json" \
     || { rm -f "$cfg/research.opencode.json.new"; return 1; }
@@ -590,16 +580,11 @@ start() {
   echo "# The lane moves to the project's main at each start. The sandbox blocks git fetch in this worktree."
   echo "# You can run scripts and Git reads. Do not commit, push or edit tracked files."
   echo "# Git refuses a push from this worktree or a clone in this lane."
+  echo "# An MCP server runs outside the sandbox and can write outside the lane's folders."
   case $cli in
     antigravity | codex | opencode)
-      echo "# Tracked files in this worktree are read-only; write only under $REPORT_DIR/."
-      case $cli in
-        antigravity) echo "# Tools: run_command, read_file, write_file, edit_file, list_dir, find_by_name, grep_search, search_web, read_url_content." ;;
-        codex) echo "# Tools: Bash, apply_patch, update_plan, view_image, web_search, web_fetch." ;;
-        opencode) echo "# Tools: shell, read, write, edit, patch, grep, glob, websearch, webfetch." ;;
-      esac ;;
+      echo "# Tracked files in this worktree are read-only; write only under $REPORT_DIR/." ;;
     *)
-      echo "# Tools: Bash, Read, Write, Edit, Grep, Glob, WebSearch, WebFetch."
       echo "# Bash runs in a sandbox. Write in $REPORT_DIR/, the lane's folder or this session's scratch folder. Claude Code can also save the current folder after cd." ;;
   esac
   echo "# Use the CLI's subagents and step list when available. Subagents have the same limits as this research lane."

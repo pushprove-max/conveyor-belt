@@ -530,7 +530,7 @@
     const b = button('Stop the run', '', 'stop-run', `Stop the run ${id}`, () => send(key, ['stop', id], (t) => t.replace(/^conveyor: /, ''),
       () => { readHist(true); const o = B.runs.get(`${B.repo}|${id}`); if (o) o.stamp = null; }, null, null, `Stopping run ${id}. Finished results are kept.`));
     b.disabled = out;
-    return b;
+    return window.DASH_APP.update.adminOnly(b);
   }
   // Archive (Restore, for runs archived) and Delete of the runs given: `bench swe runs archive | restore | delete
   // <id>...`, one request for them all. Delete takes a second click (ctx.twice) whose words name the runs and say how
@@ -551,6 +551,8 @@
     const arch = button(word, 'btn-quiet btn-sm', `${verb}-runs`, `${word} ${names}`, () => changeRuns(verb, ids));
     const del = button('Delete', 'btn-quiet btn-sm', 'delete-runs', `Delete ${names}`, () => {});
     B.ctx.twice(del, 'final', `Click again: delete ${names}${shared ? ` (${plural(shared, 'result')} another run shows ${shared === 1 ? 'stays' : 'stay'}; the rest goes)` : ''}`, () => changeRuns('delete', ids));
+    window.DASH_APP.update.adminOnly(arch);
+    window.DASH_APP.update.adminOnly(del);
     if (!going.length) return [arch, del];
     arch.disabled = true; del.disabled = true;
     return [arch, del, h('span', 'bench-note', `${going.map((r) => r.id).join(' and ')} ${going.length === 1 ? 'has' : 'have'} not ended: stop ${going.length === 1 ? 'it' : 'them'} first to archive or delete.`)];

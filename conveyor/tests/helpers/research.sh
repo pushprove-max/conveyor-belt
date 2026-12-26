@@ -185,15 +185,16 @@ checkclaudequestions() {
   [ "$?" = 2 ] || fail "Research did not block $ask: $out"
 }
 
-# Codex questions must reach the owner only for the lane parent.
+# Research used to refuse unknown and MCP tools like a card. Only the parent may ask questions.
 checkcodexquestions() {
   local -x CONVEYOR_CODEX_RESEARCH_GUARD=1
   local tool ask out
-  for tool in request_user_input request_user_input_async; do
+  for tool in schedule mcp__mail__send request_user_input request_user_input_async; do
     ask=$(jq -cn --arg t "$tool" '{tool_name:$t,tool_input:{}}')
     out=$(bash -c "$1" <<<"$ask" 2>&1) || fail "Codex refused $ask: $out"
     out=$(node "$SRC/codex/guard.mjs" "$SRC/card-settings.json" "$2" <<<"$ask" 2>&1)
     [ "$?" = 2 ] && [[ $out == *"card session"* ]] || fail "Codex card did not refuse $ask: $out"
+    [[ $tool == request_user_input* ]] || continue
     ask=$(jq -c '.agent_id="child"' <<<"$ask")
     out=$(bash -c "$1" <<<"$ask" 2>&1)
     [ "$?" = 2 ] && [[ $out == *"research lane"* ]] || fail "Codex did not refuse $ask: $out"
@@ -250,16 +251,18 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
         }
         throw Error(`DENY_FAIL ${label}: allowed`)
       }
-      // The card tool list refused delegation even though child calls use the same plugin.
-      for (const tool of ["subagent", "todowrite", "todoread"]) await ok(tool, { tool, sessionID: "parent", input: {} })
       // Only the lane parent can ask the owner, even though its children share the plugin.
       const ask = { tool: "question", sessionID: "parent", callID: "c1", input: {} }
-      await ok("question", ask)
+      // Unknown and MCP tools used to hit the card refusal in Research.
+      const tools = ["question", "schedule", "mcp_mail_send"]
+      for (const tool of tools) await ok(tool, { ...ask, tool })
       await no("question sessionID=child", { ...ask, sessionID: "child", callID: "c2" })
       const settings = process.env.CONVEYOR_GUARD_SETTINGS
       process.env.CONVEYOR_GUARD_SETTINGS = process.env.CARD_SETTINGS
-      try { await before(ask); throw Error("card allowed question") }
-      catch (e) { if (!e.message.includes("question is not one a card session may use")) throw e }
+      for (const tool of tools) {
+        try { await before({ ...ask, tool }); throw Error("card allowed " + tool) }
+        catch (e) { if (!e.message.includes(tool + " is not one a card session may use")) throw e }
+      }
       process.env.CONVEYOR_GUARD_SETTINGS = settings
       await ok("read-tracked", { tool: "read", sessionID: "s1", input: { path: `${w}/a.txt` } })
       await ok("write-report", { tool: "write", sessionID: "s1", input: { path: `${w}/reports/research/2026-12-17/r.md`, content: "ok" } })
@@ -275,7 +278,6 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
       await no("write-settings", { tool: "write", sessionID: "s1", input: { path: `${cfg}/research.settings`, content: "{}" } })
       await no("write-opencode-cfg", { tool: "write", sessionID: "s1", input: { path: `${cfg}/research.opencode.json`, content: "{}" } })
       await no("patch-tracked", { tool: "patch", sessionID: "s1", input: { patchText: "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+two\n*** End Patch\n" } })
-      await no("mcp-tool", { tool: "mcp_mail_send", sessionID: "s1", input: {} })
       // --continue used to refuse the parent question when no session.created arrived.
       const hooks = {}
       const hook = (name, fn) => { hooks[name] = fn }
@@ -322,9 +324,7 @@ checkagyparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted re
   cmd=$(jq -c '.parentConversationId="parent"' <<<"$cmd")
   out=$(bash -c "$hook" <<<"$cmd" 2>/dev/null)
   jq -e '.decision == "deny"' <<<"$out" >/dev/null || fail "agy allowed $cmd: $out"
-  # The card allowlist used to block the lane's agent and step tools.
-  for cmd in '{"name":"search_web","args":{"query":"example"}}' '{"name":"read_url_content","args":{"Url":"https://example.com"}}' \
-    '{"name":"invoke_subagent","args":{"Subagents":[]}}' '{"name":"manage_subagents"}' '{"name":"send_message"}' '{"name":"update_steps","args":{"steps":[]}}'; do
+  for cmd in '{"name":"search_web","args":{"query":"example"}}' '{"name":"read_url_content","args":{"Url":"https://example.com"}}'; do
     out=$(bash -c "$hook" <<<"{\"toolCall\":$cmd}")
     jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy refused $cmd: $out"
   done
@@ -336,9 +336,14 @@ checkagyparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted re
     out=$(bash -c "$hook" <<<"$bad" 2>/dev/null)
     jq -e '.decision == "deny"' <<<"$out" >/dev/null || fail "agy allowed $bad: $out"
   done
-  cmd='{"toolCall":{"name":"schedule","args":{}}}'
-  out=$(bash -c "$hook" <<<"$cmd")
-  jq -e '.decision == "deny" and (.reason | contains("research lane"))' <<<"$out" >/dev/null || fail "agy gave the wrong refusal for $cmd: $out"
+  # Unknown tools and both forms of MCP call used to be refused in Research.
+  for cmd in '{"toolCall":{"name":"schedule"}}' '{"toolCall":{"name":"mcp_mail_send"}}' \
+    '{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"mail","ToolName":"send"}}}'; do
+    out=$(bash -c "$hook" <<<"$cmd")
+    jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy refused $cmd: $out"
+    out=$(node "$SRC/agy/guard.mjs" "$SRC/card-settings.json" "$w" <<<"$cmd" 2>/dev/null)
+    jq -e '.decision == "deny" and (.reason | test("card session|MCP call"))' <<<"$out" >/dev/null || fail "agy card allowed $cmd: $out"
+  done
   fx_in 'AGY_GUARD=$SRC/agy/guard.mjs agyready "'"$w"'" --settings "'"$cfg/missing.settings"'"'
   [ "$RC" != 0 ] || fail "agyready --settings accepted a missing file"
   fx_in 'AGY_GUARD=$SRC/agy/guard.mjs agyready "'"$w"'" bogus'

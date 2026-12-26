@@ -194,11 +194,13 @@
   // Action a's name, then its file when it has one: a suite plan or pattern scan has none (file null).
   const actSaid = (a) => `${ACTS[a.action] || a.action}${typeof a.file === 'string' && a.file ? `, ${a.file}` : ''}`;
   // Code audits have a dedicated stop action. Plans and scans take stop as their first argument.
-  function stop(a) {
+  function stopButton(a, label) {
     const audit = ['ssot-audit', 'fallback-audit', 'guard-audit'].includes(a.action);
     const action = ['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction';
-    send(audit ? `${a.action}-stop` : action, audit ? [a.id] : ['stop', a.id],
-      (t) => `Stop sent: ${actSaid(a)}. ${t}`, () => S.stopping.add(a.id));
+    const b = button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', label, () =>
+      send(audit ? `${a.action}-stop` : action, audit ? [a.id] : ['stop', a.id],
+        (t) => `Stop sent: ${actSaid(a)}. ${t}`, () => S.stopping.add(a.id)));
+    return audit || action !== 'testaction' ? window.DASH_APP.update.adminOnly(b) : b;
   }
   const verdictChip = (v) => S.ctx.chip(v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');
   // How an action ended: its state and time, when, its CLI, model and effort (a run has none), and its verdict (unless
@@ -264,7 +266,7 @@
     if (a.state === 'refused') head.append(h('span', 'tests-refused', `Not started: ${a.reason}`));
     if (a.state === 'sending' || a.state === 'refused') { el.append(head); return el; }
     const text = S.texts.get(a.id) || '', btns = h('div', 'tests-box-btns'), parts = [head];
-    if (!readOnly && (live(a) || asked(a)) && ID.test(a.id)) btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', `Stop: ${name}, ${a.file}`, () => stop(a)));
+    if (!readOnly && (live(a) || asked(a)) && ID.test(a.id)) btns.append(stopButton(a, `Stop: ${name}, ${a.file}`));
     head.append(...actNow(a, false));
     if (queued(a) || asked(a)) {
       el.append(head, btns);
@@ -564,7 +566,7 @@
       WAIT, SENDING, actions, mmss, limitOf, used, tmodel, hollowOf, hollowSaid, verdictOf, causeSaid, failsOf,
       fixable, partsOf, kindSaid, casesSaid, runBy, draw, inForce, tests } = shared);
     return { MUT_WHY, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, mutAsk, progress, mutNow, actBtn, send, CAME, merge,
-      copy, actArgs, start, actSaid, stop, verdictChip, result, running, queued, live, queuedSaid, actNow, reasonOf, box,
+      copy, actArgs, start, actSaid, stopButton, verdictChip, result, running, queued, live, queuedSaid, actNow, reasonOf, box,
       rowAction, draftIssue, draftFix, drafted, caseHit, shows, neverWhy, draftHollow, draftWaits, draftRun,
       draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete, noIssue, askIssue, redraft };
   });

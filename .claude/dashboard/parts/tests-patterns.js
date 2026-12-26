@@ -217,6 +217,7 @@
         (no, lost, came) => { back(came ? 'started' : 'refused', came ? CAME : no); if (came) wait(); return ''; }, true);
     });
     b.disabled = !can;
+    window.DASH_APP.update.adminOnly(b);
     row.append(b, h('span', 'board-from', can ? 'A session reads the commits, finds the bugs that come back and proposes cards to stop them. It changes nothing.'
       : `${NO_SEAT} Or pick a CLI, a model and an effort for this scan.`));
     if (!s) return [row];
@@ -518,6 +519,7 @@
     const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary', 'pattern-file', `File the ${sel.length} cards selected`,
       () => fileCards(l, pk, sel, 'pattern-scan-file'));
     file.disabled = !sel.length;
+    window.DASH_APP.update.adminOnly(file);
     // The clusters' File prevention card files only cards of the tiers' patterns (shown), as File selected cards does.
     d.append(file, ...triage(l, shown, pk, repo));
     return d;

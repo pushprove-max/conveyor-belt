@@ -166,7 +166,9 @@ class PlanRoutes(PlanLimits):
         body = {'repo': 'sample', 'rev': 3, 'name': "Queue ' $(filters)"}
         self.assertEqual(dh.post(path, dict(body, description='x' * ds.PLAN_BODY), self.adm).status, 413)
         for name, status in [('a\u2028b', 400), ('a' * 81, 400), (None, 400)]:
-            self.assertEqual(dh.post(path, dict(body, name=name), self.adm).status, status)
+            r = dh.post(path, dict(body, name=name), self.adm)
+            self.assertEqual((r.status, r.headers.get_content_type()), (status, 'text/plain'))
+            self.assertIn('name', r.text)
         self.assert_nothing_ran('bad_name_runs_nothing')
         self.assertEqual(dh.post(path, body, self.adm).status, 200)
         self.end_runner()

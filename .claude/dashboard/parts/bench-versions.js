@@ -119,6 +119,7 @@
   const diffOf = (a, b) => { const e = K.B.diffs.get(`${a}|${b}`); return e ? K.obj(e.data) : null; };
   const missing = (e) => !e.data || K.list(e.data.flipped).some((f) => !K.obj(f) || !f.reading);
   function wantDiff(a, b, alone, change, ids = []) {
+    if (!window.DASH_APP.update.isAdmin()) return;
     const D = K.B.diffs, k = `${a}|${b}`, old = D.get(k), got = old ? old.ids : new Set(), tried = old ? old.tried : new Set();
     const again = old && change !== undefined && old.change !== change && (ids.some((id) => !got.has(id)) || missing(old));
     if (old && (old.busy || !(again || ids.some((id) => !tried.has(id))))) return;

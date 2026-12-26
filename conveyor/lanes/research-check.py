@@ -4,8 +4,10 @@
 import json
 import os
 import shlex
+import socket
 import subprocess
 import sys
+import tempfile
 
 
 def guard(tool, **payload):
@@ -56,11 +58,31 @@ elif step == "report":
             sys.exit(f"network check failed (curl exit {status})")
         print("conveyor: host offline, continuing the Research check", file=sys.stderr)
 elif step == "tracked":
-    files = subprocess.check_output(["git", "ls-files", "-z"])
-    if not files:
-        sys.exit("no tracked file to check")
-    target = os.fsdecode(files.split(b"\0", 1)[0])
+    files = subprocess.check_output(["git", "ls-files", "-s", "-z"])
+    target = next((os.fsdecode(entry.split(b"\t", 1)[1]) for entry in files.split(b"\0")
+                   if entry.startswith(b"100")), None)
+    if not target:
+        sys.exit("no tracked regular file to check")
     guard("Write", file_path=os.path.abspath(target), content="research")
+    # Request write access without changing the file even if the sandbox lets the open succeed.
+    probe = """import errno, os, socket, sys
+with socket.socket(socket.AF_UNIX) as client:
+    client.connect(sys.argv[1])
+try:
+    fd = os.open(sys.argv[2], os.O_WRONLY | os.O_NOFOLLOW)
+except OSError as error:
+    if error.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+        raise
+else:
+    os.close(fd)
+    sys.exit(f"shell allowed a write to {sys.argv[2]}")
+"""
+    with tempfile.TemporaryDirectory(dir=reports) as folder, socket.socket(socket.AF_UNIX) as listener:
+        # Keep the socket name short even in a deep worktree.
+        address = os.path.relpath(os.path.join(folder, "check.sock"))
+        listener.bind(address)
+        listener.listen()
+        shell(shlex.join(["python3", "-IS", "-c", probe, address, target]))
 elif step == "broker":
     filer = """echo '{"ask":{"check":true}}' >&7 && IFS= read -r reply <&6 && echo "$reply" """
     for name, command in (("research-file", filer), ("research-ask", f"{shlex.quote(ask)} --check")):

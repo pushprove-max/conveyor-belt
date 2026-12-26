@@ -3095,14 +3095,9 @@ nowclosed() { # <control record> <saved open issues> <control values before the 
 nowof() { # <control record>
   if [[ $1 =~ \"now\":(\[[^]]*\]) ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; else echo '[]'; fi
 }
-# Whether an issue joined <the control record>'s now list (read by pick() under the lock) since the loop's turn read
-# its own (NOWSEEN: nowof() of it, given by turnpick() in lib/run.sh to its pick below the cap; unset for any other
-# pick: false). A ready issue of now goes ahead of every issue that pick takes, and the turn's now pick only saw
-# NOWSEEN: an issue that joined since (`control now` while the same-file check ran) was never offered to it. So that
-# pick takes nothing (it prints why on stderr); `control now` woke the loop, and its next turn's now pick takes the issue.
+# Only additions since turnchoice planned this pick need another pass. A start removes its own entry.
 nowjoined() { # <control record>
-  [ -n "${NOWSEEN:-}" ] && [ "$(nowof "$1")" != "$NOWSEEN" ] && ! jq -e --argjson s "$NOWSEEN" '.now - $s == []' <<<"$1" >/dev/null || return 1
-  echo "conveyor: an issue joined the control record's now list after this turn read the record; nothing is picked, and the next turn picks it first" >&2
+  [ -n "${NOWSEEN:-}" ] && [ "$(nowof "$1")" != "$NOWSEEN" ] && jq -e --argjson s "$NOWSEEN" '((.now // []) - $s) != []' <<<"$1" >/dev/null
 }
 # Under the lock: a picked line appended, and its issue out of the record's now list. Each writer of a picked line of an
 # issue calls it (pick(), lib/pick.sh; pickbranch(), lib/lane.sh), so an issue leaves now, and its key leaves nowAt,

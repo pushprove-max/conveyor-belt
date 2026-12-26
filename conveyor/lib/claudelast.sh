@@ -272,7 +272,8 @@ fixcanresume() { # <worktree> [<seat: fix (the default) or testFix>]
   { read -r model; read -r s; read -r agent; } <<<"$r"
   [ -n "$(fixresume "$1" "$model" "$s" "$agent")" ]
 }
-# Whether the session <worktree>.claudelast names still holds <card prompt> whole: its record says it never compacted
+# A Done-when repair needs only the last turn of the session fixresume selected. Other deltas require
+# that the session still holds <card prompt> whole: its record says it never compacted
 # (compacted false) and it was told that card prompt as it is now (told), each with its attempts section taken out
 # (attemptsout(), lib/attempts.sh), as a fix prompt replaces that section and the delta carries it as it is now. A fix
 # that resumes it (fixresume()) is then told only its delta (session1()'s dw); one whose
@@ -280,6 +281,7 @@ fixcanresume() { # <worktree> [<seat: fix (the default) or testFix>]
 # card's issue that changed, redbrief(), or rules from newer code, switchcode(), lib/card.sh), an empty card prompt,
 # or a missing or bad record gets the whole prompt.
 fixwarm() { # <worktree> <card prompt>
+  [ "${REPLYFIX:-}" != 1 ] || return 0
   local t c
   t=$(jq -rse 'if length == 1 and (.[0] | type == "object" and .compacted == false and (.told | type == "string")) then .[0].told else error("no") end' "$1.claudelast" 2>/dev/null) || return 1
   local prefix=${SYSRULES:+$SYSRULES$'\n\n'}
@@ -531,7 +533,8 @@ agypurge() { # <worktree>
 # reads it), never from its arguments, where another local user could read a key; a relative {file:<path>} in them is
 # made absolute from the folder of its file, as OpenCode resolves it, its {env:<name>} parts read first as OpenCode
 # reads them (one that is absolute after that is left for OpenCode to read); the file is written readable by its owner alone.
-ocready() { # <worktree>
+# Research also carries MCP servers, without loading other user or project plugins.
+ocready() { # <config prefix> [research worktree]
   local v p=$OC_PLUGIN u=${XDG_CONFIG_HOME:-$HOME/.config} fs=() f j
   # The text of JSON with comments, as plain JSON: // (to a CR or an LF, as OpenCode ends it) and /* */ comments outside
   # strings, and a comma before } or ], dropped.
@@ -551,7 +554,11 @@ ocready() { # <worktree>
       (.p | gsub("\\{env:(?<v>[^}]*)\\}"; $ENV[.v] // "")) as $e | if $e == "" or ($e | test("^[/~]")) then "{file:\(.p)}" else "{file:\($d)/\($e)}" end) else . end);
     reduce inputs as $l ({}; .[input_filename] += $l + "\n") as $t
     | reduce ($t | keys_unsorted[]) as $f ({}; ($t[$f] | try (jsonc | fromjson) catch null) as $j
-      | if ($j | type) == "object" then . * ($j | {provider, providers} | with_entries(select(.value != null)) | rel($f | sub("/[^/]*$"; "")))
+      | if ($j | type) == "object" then
+          ($f | sub("/[^/]*$"; "")) as $dir
+          | . * ($j | (if $dir == $user then {provider, providers} | with_entries(select(.value != null)) else {} end)
+              + (if $lane != "" and has("mcp") then {mcp} else {} end) | rel($dir))
+        elif $lane != "" then "cannot read MCP servers from \($f): expected a JSON object with optional comments\n" | halt_error(1)
         elif ($t[$f] | test("\"providers?\"")) then "the OpenCode user config \($f) names a provider and is not JSON (with comments) that holds one object: an OpenCode session reads no user config, so the engine carries its providers into the card'"'"'s config, and cannot read them; correct \($f)\n" | halt_error(1)
         else . end)
     | {"$schema": "https://opencode.ai/config.json", plugin: [$p], autoupdate: false, permission: {skill: "deny"}} + .'
@@ -563,8 +570,12 @@ ocready() { # <worktree>
     || { echo "screen.mjs, which the OpenCode guard plugin $p imports, is missing beside it: an OpenCode session would run without the command guards, so it does not start"; return 1; }
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
   for f in "$u/opencode/config.json" "$u/opencode/opencode.json" "$u/opencode/opencode.jsonc"; do [ ! -f "$f" ] || fs+=("$f"); done # OpenCode's order: a later one wins
+  if [ -n "${2:-}" ]; then
+    for f in "$2"/{,.opencode/}opencode.{json,jsonc}; do [ ! -f "$f" ] || fs+=("$f"); done
+  fi
   rm -f "$1.opencode.json"
-  j=$( (umask 077; jq -nR --arg p "file://$p" "$jc" "${fs[@]}" < /dev/null > "$1.opencode.json") 2>&1 ) \
+  j=$( (umask 077; jq -nR --arg p "file://$p" --arg user "$u/opencode" --arg lane "${2:-}" \
+    "$jc" "${fs[@]}" < /dev/null > "$1.opencode.json") 2>&1 ) \
     || { rm -f "$1.opencode.json"; echo "${j:-the OpenCode config file $1.opencode.json could not be written}"; return 1; }
   rm -rf "$1.ochome" && mkdir "$1.ochome" || { echo "the OpenCode config folder $1.ochome could not be made"; return 1; }
   for f in "$u"/* "$u"/.[!.]* "$u"/..?*; do

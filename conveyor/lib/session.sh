@@ -662,6 +662,8 @@ apirun() {
 # changed tests), else the builder's, at the effort of that seat, each fix round too (session1()). It does not start when its card or its issue is at a dollar limit: it prints why and fails (usdstop(), lib/records.sh). The decision file ASKFILE is removed before the session, and after it unless ASKOK is set: only the card's own build session asks the owner (askowner(), lib/decision.sh).
 session() { # <worktree> <prompt> [step: build (when none is given), fix or rebase] [seat: builder (the default), fix or testFix] [delta: the prompt of a try that resumes a warm session that did not compact and holds <card prompt> (session1())] [card prompt: the part of <prompt> the delta leaves out]
   local p=$2; newtexts p; usdstop "$1" || return 1; rm -f "$1/$ASKFILE"
+  local -x CONVEYOR_DW_ACTIVE
+  CONVEYOR_DW_ACTIVE=$(dwstopactive "${3:-build}" "${4:-builder}") || { echo "session: could not read the active Done-when items"; return 1; }
   local k; k=$(assumedshown "$1") || k='' # the card's kept Assumed: lines, which this reply's replace (assumedkeep()): shown to a fresh session and a warm one's delta alike
   [ -z "$k" ] || { p+=$k; [ $# -lt 5 ] || [ -z "$5" ] || set -- "${@:1:4}" "$5$k" "${@:6}"; }
   treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.outerr.first" "$1.outerr.first-"* "$1.out.unpriced" "$1.out.codex" "$1.out.prompt"; ! declare -F lintbaseprep >/dev/null || lintbaseprep "$1"; local sa; sa=$(jq -r '.agent // ""' <<<"${ASKSEAT:-$(seat "${4:-builder}" 2>/dev/null)}" 2>/dev/null) || sa=''; [[ $sa =~ ^(codex|opencode|antigravity)$ ]] || claudedyn # claude --help read here, in the step's shell, once for each try's builder() (apitries() runs each try in a subshell of its own; lib/control.sh); not for a seat on another CLI (sa, as session1() reads it), whose try on Claude after a `control model` in a wait reads it in its own builder() (claudeargs())
@@ -705,6 +707,7 @@ BUILDNOTOOLS=Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteT
 CLAUDENOTOOLS=Task,Bash,TaskOutput,TaskStop,KillShell,Edit,MultiEdit,Write,Read,Glob,Grep,LS,NotebookRead,WebFetch,WebSearch,TodoWrite,ExitPlanMode,EnterPlanMode,AskUserQuestion,Skill,SlashCommand,ToolSearch,LSP,EnterWorktree,ExitWorktree,TaskCreate,TaskGet,TaskList,TaskUpdate,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool,WaitForMcpServers,EndConversation,DesignSync,ReportFindings,PowerShell,Config,$BUILDNOTOOLS
 sq() { local q="'"; printf "'%s'" "${1//$q/$q\\$q$q}"; } # <word>: it single-quoted for a shell
 . "$HERE/lib/buildersandbox.sh" || exit 1
+. "$HERE/lib/dwstop.sh" || exit 1
 . "$HERE/lib/ocexec.sh" || exit 1
 builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: claude, opencode, codex or antigravity> [Claude or OpenCode session id, Codex thread or agy conversation to resume]
   local h stop a=() j=(--json)

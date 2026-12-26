@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
 import { JSDOM } from 'jsdom';
-import { read, settle, pageVisibility } from './dashboard-view.helpers.mjs';
+import { read, settle, pageVisibility, mockFeed } from './dashboard-view.helpers.mjs';
 
 const input = createInterface({ input: process.stdin });
 const replies = input[Symbol.asyncIterator]();
@@ -17,9 +17,7 @@ try {
   const doc = w.document, $ = s => doc.querySelector(s);
   let feed, pending;
   const posts = [];
-  w.EventSource = class extends w.EventTarget {
-    constructor(url) { super(); this.url = url; feed = this; }
-  };
+  mockFeed(w, (s) => { feed = s; });
   w.fetch = (url, options) => {
     const body = options && JSON.parse(options.body);
     if (body) posts.push([url, body.action, body.args]);
@@ -29,10 +27,10 @@ try {
   for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
   await pending;
   await settle();
-  const frames = (await request(feed.url)).trim().split('\n\n');
+  const url = new URL(feed.url);
+  const frames = await request(url.pathname + url.search);
   function deliver(frame) {
-    const [event, data] = frame.split('\n');
-    feed.dispatchEvent(new w.MessageEvent(event.slice(7), { data: data.slice(6) }));
+    feed.dispatchEvent(new w.MessageEvent('message', { data: frame }));
   }
   deliver(frames.shift());
   $('#dock-details').click();

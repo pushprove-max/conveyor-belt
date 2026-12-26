@@ -350,7 +350,7 @@
       // A review of a draft that is not the committed plan would describe a plan the apply does not apply.
       const why = S.ctx.text.fill(h('span', 'rules-what tests-reset-why'), off, null, new Set(), 'reset');
       why.id = 'reset-review-why';
-      go.disabled = true; go.title = why.textContent; go.setAttribute('aria-describedby', why.id);
+      go.disabled = true; go.title ||= why.textContent; go.setAttribute('aria-describedby', why.id);
       sum.append(why);
     }
     return sum;

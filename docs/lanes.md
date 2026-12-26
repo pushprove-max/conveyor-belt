@@ -86,7 +86,7 @@ The old worktree stays at its earlier commit. If the host file has no record for
 keep the new launch command. `exec` still looks in the original folder.
 You can still read earlier reports and their index in `reports/`. The lane leaves them in place.
 
-The shell blocks connections to Unix sockets except for the macOS name service.
+The shell can connect to Unix sockets. A program behind a socket can write outside the lane's folders.
 You can search the web and read pages with the CLI's tools or run `curl` and `gh api` in the shell.
 Run `git clone` in the lane's folder, `reports/research/` or a private `TMPDIR`.
 In Claude Code, Bash and the Edit tools can write in the session's scratch folder.
@@ -111,23 +111,25 @@ takes the effort, refuses extra flags, and runs in read-only mode. You can run s
 Each gets its own answer. Antigravity starts in a separate folder with only the read-only hook.
 Its prompt gives the full path to the lane.
 
-- `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration and runs shell commands
+The Research lane keeps your MCP servers and the project's MCP servers enabled. An MCP server runs outside
+the sandbox and can write outside the lane's folders. The guard lets tools it does not recognise run.
+
+- `claude` is the default if you omit `cli`. It runs shell commands
   directly through `research-bash`. The printed command updates the shell path before Claude starts. If you start
   Claude directly, the start hook saves the new path for the next session. If Bash asks you to restart, exit
   Claude and run your saved command again.
   If Claude Code is not installed, `create` skips without making the worktree and
   `exec --cli claude` refuses to start. Install Claude Code or pass `--cli codex`, `opencode`, or `antigravity` with
   `--model` (or set `lanes.research.cli`).
-- `codex` turns off MCP servers from the user and worktree settings and passes Conveyor's Codex guard hook on the
+- `codex` passes Conveyor's Codex guard hook on the
   command line, so guard enforcement does not depend on `foreman setup`. The guard wraps each shell command in
   `research-bash` (keeping tracked files read-only and letting `research-file` reach GitHub and the Foreman through the
   filer outside the sandbox) and checks file patches.
-- `opencode` uses a separate configuration folder outside the writable lane directory, an empty MCP list and Conveyor's
+- `opencode` uses a separate configuration folder outside the writable lane directory and Conveyor's
   guard plugin with the research-lane guard and filing checks. The guard wraps each shell command in `research-bash`. It
-  skips project settings. Give the model as `opencode:<provider>/<model>` and the variant as `effort`.
-- `antigravity` starts `agy` with an empty workspace MCP list. Its workspace hook runs the research-lane guard and
-  filing checks (wrapping each shell command in `research-bash`) while refusing MCP calls, including calls to servers
-  that agy loads from your global settings.
+  skips other project settings. Give the model as `opencode:<provider>/<model>` and the variant as `effort`.
+- `antigravity` starts `agy`. Its workspace hook runs the research-lane guard and filing checks and wraps each
+  shell command in `research-bash`.
 
 In either lane, give each issue a `Benefit:` or `Guards:` line. Under `## Done when`, list results you can verify,
 one per bullet. Add `## Cause` for a fix. If you include `## What to build`, add `## Design`. Conveyor checks these

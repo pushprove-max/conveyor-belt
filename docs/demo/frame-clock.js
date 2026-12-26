@@ -15,12 +15,16 @@ export function installClock(start) {
   window.performance.now = () => now - start;
   window.requestAnimationFrame = (fn) => { id += 1; queue.push([id, fn]); return id; };
   window.cancelAnimationFrame = (n) => { queue = queue.filter(([k]) => k !== n); };
-  // The feed: each EventSource the page opens, so a step gives the page its snapshot before the frame is drawn.
-  const feeds = [];
-  if (typeof window.EventSource === 'function') {
-    const Source = window.EventSource;
-    window.EventSource = class extends Source { constructor(...a) { super(...a); feeds.push(this); } };
-  }
+  // Give only Board feed sockets the frame's snapshot before drawing.
+  const feeds = new Set();
+  window.WebSocket = class extends window.WebSocket {
+    constructor(...args) {
+      super(...args);
+      if (new URL(this.url).pathname !== '/ws/feed') return;
+      feeds.add(this);
+      this.addEventListener('close', () => feeds.delete(this));
+    }
+  };
   // One frame: the clock moves on to at (ms, the frame's own time, so no rounding adds up), the page is given the
   // snapshot (a JSON text, or null for none), the CSS motion is set to the new time, then each frame callback asked for
   // since the last step runs once.
@@ -28,7 +32,9 @@ export function installClock(start) {
     step(at, snapshot) {
       const was = now;
       now = at;
-      if (snapshot !== null) for (const es of feeds) if (es.readyState !== 2) es.dispatchEvent(new window.MessageEvent('snapshot', { data: snapshot }));
+      if (snapshot !== null) for (const socket of feeds) {
+        socket.dispatchEvent(new window.MessageEvent('message', { data: `["snapshot",${snapshot}]` }));
+      }
       if (typeof document.getAnimations === 'function') {
         for (const a of document.getAnimations()) {
           if (!seen.has(a)) { seen.set(a, was); a.pause(); }

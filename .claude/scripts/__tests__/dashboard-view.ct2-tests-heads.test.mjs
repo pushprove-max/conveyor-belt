@@ -51,6 +51,7 @@ test('Commit patterns: a scan started in another project keeps the first project
   m.repos = ['sample', 'widgetshop']; m.projects.push({ ...m.projects[0], repo: 'widgetshop' });
   t.repos = ['sample', 'widgetshop']; t.others = { widgetshop: { ...JSON.parse(JSON.stringify(t)), repo: 'widgetshop' } };
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  await settle();
   const box = () => tp(w).querySelector('.tests-patterns-live');
   const start = async (repo) => {
     tp(w).querySelector('[data-act="pattern-run"]').click();
@@ -72,6 +73,7 @@ test('Commit patterns: a scan answered while another project shows keeps its Sta
   m.repos = ['sample', 'widgetshop']; m.projects.push({ ...m.projects[0], repo: 'widgetshop' });
   t.repos = ['sample', 'widgetshop']; t.others = { widgetshop: { ...JSON.parse(JSON.stringify(t)), repo: 'widgetshop' } };
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  await settle();
   let answer;
   w.replies = { control: new Promise((yes) => { answer = yes; }) };
   tp(w).querySelector('[data-act="pattern-run"]').click();

@@ -728,7 +728,7 @@ class BoardServer(unittest.TestCase):
         self.assertTrue(index_scripts, 'index.html must list at least one script')
         self.assertEqual(index_scripts[-1], 'boot.js')
         expected_init = index_scripts[:-1]
-        self.assertEqual(expected_init[:2], ['focus.js', 'app.js'])
+        self.assertEqual(expected_init[:3], ['focus.js', 'refusals.js', 'app.js'])
 
         root = dh.get('/', self.jar, headers=accept)
         idx = dh.get('/index.html', self.jar, headers=accept)

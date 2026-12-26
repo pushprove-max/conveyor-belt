@@ -91,8 +91,8 @@ PYMOD='import sys
 if sys.path[:1] == [""]: del sys.path[0]
 import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)'
 # The daemon's answer (stdb_rpc -m <module> <sock> <folder> [args], pylib/daemon.py) for stdb(), pyview(), ctlrun()
-# (lib/control.sh), claimpy() (lib/claim.sh) and snappy() (commands/snapshot.sh). Where no daemon listens on <sock> (it
-# was killed and left its socket, or the file is gone), stdb_rpc returns 69 having sent nothing and read no stdin, and
+# (lib/control.sh), claimpy() (lib/claim.sh) and snappy() (commands/snapshot.sh). If no daemon listens on <sock> or
+# its user cannot be verified as ours, stdb_rpc returns 69 having sent nothing and read no stdin, and
 # the caller's own command (its <n> words: a python3 of its own) runs on <folder> and the args, as with no socket named
 # (views' runs on the args alone: pylib.views run on its own takes no folder). So the call still answers while
 # CONVEYOR_STDB_SOCK names a socket no daemon listens on. With no command (<n> 0) the 69 is the caller's.
@@ -153,7 +153,7 @@ stdb() {
   # with SIGPIPE ignored, so printf then says "write error: Broken pipe", and the loop's log fills with it: say nothing.
   printf '%s' "${ASKED_V[$q]}" 2>/dev/null
 }
-# The loop bounds each question and restarts on transport failure. Cards use their own code.
+# Only the loop bounds each question and restarts the server. Matching cards use stdbrpc with direct fallback.
 recordask() {
   local rc m run=(python3 -S -c "$PYMOD" pylib.recordserver)
   if [ "$1" != owed ] && m=$(checkedunknown "$STATE.checked"); then set -- "$@" "--unknown=$m"; fi

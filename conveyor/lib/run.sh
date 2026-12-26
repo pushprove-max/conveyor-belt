@@ -140,8 +140,11 @@ revive() { # <the loop's own cards, one a line>
 # closing line ended (cardgone()). LOOPCARD marks it as the loop's: a step whose seat's CLI stays gone waits for the
 # loop to start it again (seatwait(), cliwake()). CONVEYOR_CARDRUN marks what it starts, for retry and shut (leftin()). Its end wakes the loop (wakeloop(), lib/control.sh): a loop that adopted the card (run()) has no job of it to wait on, and with no wake its slot stayed taken until the turn's timer ended. CARDNEW, when set: the commit whose copy it loads before card() (cardon(), copyon(), cardload(): lib/install.sh).
 cardrun() { # <card> <issue> <picks the loop has left: below 0 for no limit, which marks the card LOOPFIX (redhere(): only that loop is sure to start the main-red fix card)>
-  # A card can load another commit and outlive the loop's server.
-  unset recorddir CONVEYOR_STDB_SOCK
+  # Only the loop signals a failed turn. A matching card can use stdbrpc's fallback if it outlives the server.
+  unset recorddir
+  # Card functions pass the socket to stdb_rpc by argument. Keep it out of project commands.
+  if [ -n "${CARDNEW:-}" ]; then unset CONVEYOR_STDB_SOCK
+  else export -n CONVEYOR_STDB_SOCK; fi
   # shellcheck disable=SC2034 # LOOPCARD is read by seatwait() in lib/control.sh, LOOPFIX by redhere() in lib/mainred.sh
   ( LOOPCARD=1; [ "${3:--1}" -ge 0 ] || LOOPFIX=1; export CONVEYOR_CARDRUN=$1; [ -z "${CARDNEW:-}" ] || cardload "$CARDNEW" "$1" || { echo "conveyor: card $1: its copy of commit $CARDNEW did not load; the card ends before its first step" >&2; exit 1; }; startpicked "$1" "$2" "${issuequeue:+$issues}" ); echo $? > "$CARDS/$1.exit"; wakeloop
 }
@@ -680,7 +683,10 @@ turneligible() {
   # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()), nor in a running loop before GitHub's limit for the account resets (ghwait(), lib/ghlimit.sh): the issues are not asked for then, as a refused ask would end a `run` before the reset.
   # A paused belt (`control pause`) asks as a running one, for the issues, the seats and a machine slot, while a red release lifts the pause for its fix cards and no other hold stands (pauselift(), lib/relfix.sh; pick(), lib/pickserver.sh).
   local ask=$now; [ "$now" != paused ] || ask=$(DAYSPENT=${dayspend:-} state "$(pauselift "${ctl:-}")" "$pct") || ask=$now
-  asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${ctl:-}" "$building" "$cap" "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
+  # At capacity a new now entry may be the only reason to ask. Keep ctl for the guard comparison.
+  local latest
+  if [ "$building" -ge "$cap" ] && [ "$cap" -gt 0 ]; then latest=$(ctl) || return 1; fi
+  asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${latest:-}" "$building" "$cap" "${t:-}"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
     if apifresh || ! healsonce; then waits=1
     elif [ "$ask" = running ] && ghwait >/dev/null; then waits=1 ghblocked=1
     elif [ "$ask" != running ]; then asking=1
@@ -765,9 +771,6 @@ turnpick() {
   [ "$asking" = 1 ] || return 1
   TURNOWN=${runcards-$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)}
   [ "$left" != 0 ] || mode=retried
-  if [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ]; then
-    NOWSEEN=$(nowof "${NOWCTL:-$ctl}") || return 1
-  fi
   turnchoice "$mode" "$pct" "${running:-}" || return 1
   case $picked in
     stale) return 2 ;;
@@ -874,7 +877,7 @@ runlock() {
   self=$(p_started $$); sayself "$RAN" "$([ -n "$OWN" ] || echo "$HERE")"; exec {sl}>&-
 }
 runaccel() {
-  [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --cached-only
+  [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --startup
 }
 run() { # [max-cards] [serve]
   # Otherwise cardrun and recordfallback can unset our local and expose the socket inherited across exec.

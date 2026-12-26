@@ -15,8 +15,12 @@ const PAGE = 'https://studio.example.com/login?next=%2F%3Fproject%3Dacme%252Fapp
 const replies = [];
 const answer = (...list) => replies.splice(0, replies.length, ...list);
 const w = new JSDOM(read('login.html'), { url: PAGE, runScripts: 'outside-only' }).window;
-w.fetch = (url, opt) => (opt ? Promise.resolve((({ status, text }) => ({ status, text: () => Promise.resolve(text) }))(replies.shift())) : Promise.resolve({ ok: false, status: 401 }));
-w.DASH_FOCUS = { focusInto() {}, focusQuiet() {} };
+w.fetch = async (url, opt) => {
+  if (!opt) return { ok: false, status: 401 };
+  const { status, text, headers } = replies.shift();
+  return new Response(text, { status, headers });
+};
+for (const script of w.document.querySelectorAll('script[src]:not([src="login.js"])')) w.eval(read(script.getAttribute('src')));
 // jsdom's location.assign cannot be replaced and does not navigate, so login.js runs with a window whose location
 // is a stand-in at the same address that records where the page goes.
 const went = [], at = new URL(PAGE);
@@ -24,6 +28,39 @@ const location = { origin: at.origin, hostname: at.hostname, search: at.search, 
 w.loginWindow = new Proxy(w, { get: (t, k) => (k === 'location' ? location : Reflect.get(t, k)) });
 w.eval(`(function (window) {\n${read('login.js')}\n}(loginWindow));`);
 const byId = (id) => w.document.getElementById(id);
+
+const forbidden = { status: 403, text: '<html>Forbidden</html>', headers: { 'Content-Type': 'text/html;charset=utf-8' } };
+
+test('login hides the origin guard HTML and shows a plain device name refusal', async () => {
+  answer(forbidden, { status: 400, text: 'Check the device name.' });
+  byId('login-user').value = 'ana';
+  for (const message of ['The server refused the request (HTTP 403).', 'Check the device name.']) {
+    byId('login-secret').value = 'example password';
+    byId('login-password').dispatchEvent(new w.Event('submit', { cancelable: true }));
+    await settle();
+    assert.equal(byId('login-error').textContent, message);
+  }
+});
+
+test('password setup hides the origin guard HTML and shows a plain refusal', async () => {
+  const server = read('../scripts/dashboard_server_base.py');
+  const page = /SETUP_PAGE = b'''([\s\S]*?)'''/.exec(server)[1];
+  const dom = new JSDOM(page, { url: 'https://studio/setup', runScripts: 'outside-only' }).window;
+  try {
+    const replies = [forbidden, { status: 400, text: 'Check the password.' }];
+    dom.fetch = async () => {
+      const reply = replies.shift();
+      return new Response(reply.text, reply);
+    };
+    for (const script of dom.document.scripts) dom.eval(script.src ? read(script.getAttribute('src').slice(1)) : script.textContent);
+    for (const message of ['The server refused the request (HTTP 403).', 'Check the password.']) {
+      await dom.f.onsubmit(new dom.Event('submit'));
+      assert.equal(dom.m.textContent, message);
+    }
+  } finally {
+    dom.close();
+  }
+});
 
 // Bug it catches: signing in always opened the Board's start, so a signed-out Board link (a release's notes, with its
 // project, version and anchor) lost the address it was opened at. An address off this server is never followed.

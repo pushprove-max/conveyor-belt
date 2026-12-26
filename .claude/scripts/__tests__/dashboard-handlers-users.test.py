@@ -75,7 +75,8 @@ class Users(unittest.TestCase):
     def test_login_page_loads_the_focus_helpers_with_no_login(self):
         # Bug: login.html loads focus.js (the Board's focus helpers) before login.js; behind the login, the login
         # page's script stops at its first focus call. The login page's files load with no login; the Board does not.
-        self.assertEqual([self.status(None, p) for p in ('/focus.js', '/login.js', '/index.html')], [200, 200, 302])
+        paths = ('/focus.js', '/refusals.js', '/login.js', '/index.html')
+        self.assertEqual([self.status(None, p) for p in paths], [200, 200, 200, 302])
 
     def test_signed_out_address_goes_with_the_login(self):
         # Bug: a signed-out Board link (a release's notes: /?project=…&version=…) was sent to a bare /login, so signing
@@ -241,6 +242,34 @@ class Users(unittest.TestCase):
         dh.write(L, dh.dec('d-ana', dh.ASKED, 'Question for d-ana?'))
         self.assertEqual(dh.post('/answer', dh.ans('d-ana', 'go'), ana).status, 200, 'answer_records_the_user')
         self.assertEqual(dh.last_row(RULINGS)['user'], 'ana', 'answer_records_the_user')
+
+    def test_refusals_show_reasons_instead_of_html_without_changing_origin_or_login_denials(self):
+        body = dh.ans('d-bad', 'two\nlines')
+        for path, sent, status, reason in (
+                ('/login', {'user': 'ana', 'password': 'example', 'trust': True, 'label': 'office\u00a0phone'}, 400, 'device name'),
+                ('/answer', body, 400, 'one line'),
+                ('/answer', '{', 400, 'JSON'),
+                ('/answer', 'x' * (ds.MAX_ANSWER_BODY + 1), 413, 'too large'),
+                ('/control', {}, 400, 'action'),
+                ('/api/plans/missing', {}, 404, 'find'),
+                ('/unknown', {}, 403, 'POST')):
+            r = dh.post(path, sent, self.adm)
+            self.assertEqual((r.status, r.headers.get_content_type()), (status, 'text/plain'), (path, r))
+            self.assertIn(reason, r.text)
+            self.assertNotIn('<', r.text)
+        foreign = dh.post('/answer', body, self.adm, origin='https://other.example.com')
+        self.assertEqual((foreign.status, foreign.headers.get_content_type()), (403, 'text/html'))
+        self.assertIn('Forbidden', foreign.text)
+        signed_out = dh.post('/answer', body)
+        self.assertEqual((signed_out.status, signed_out.text), (401, 'log in to answer'))
+
+    def test_wrong_content_type_from_the_board_does_not_get_the_foreign_origin_html(self):
+        r = dh.post('/answer', {}, self.adm, ctype='text/plain')
+        self.assertEqual((r.status, r.headers.get_content_type()), (403, 'text/plain'))
+        self.assertIn('application/json', r.text)
+        for jar, origin in ((self.adm, 'https://other.example.com'), (None, dh.U)):
+            r = dh.post('/answer', {}, jar, origin=origin, ctype='text/plain')
+            self.assertEqual((r.status, r.headers.get_content_type()), (403, 'text/html'))
 
     def test_pasted_answer_saves_spaces_and_keeps_joined_emoji_without_allowing_controls(self):
         dh.write(L, dh.dec('d-paste', dh.ASKED, 'Proceed?'))

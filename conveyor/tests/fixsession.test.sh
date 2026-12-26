@@ -275,6 +275,36 @@ t_failedtrailer() {
   [ ! -e "$FXWT.trailers" ] || fail "failed build left a trailer file"
   [ "$RC" = 1 ] && [ -s "$STUB/sessions" ] || fail "expected the builder to run and fail: $(cat "$T/$CASE/run.out" "$FXWT.err" 2>&1)"
 }
+fsdw() { # <what the resumed CLI does> <D2 answer>
+  setup '[]'
+  jq -c '.fixSession = "fresh" | .fix = {cli: "claude", model: "claude-sonnet-5-5", effort: "high"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" \
+    || fail "the control record could not be set"
+  printf '%s\n' "$1" > "$STUB/build"
+  jq -cn --arg d "$2" '{type:"result",is_error:false,result:("## Done when\nD1 met: page.md\nD2 " + $d),usage:{input_tokens:10,output_tokens:5}}' > "$STUB/claude-usage"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "${FSWARM//@SEAT@/fix}"'
+    began() { :; }; record() { :; }; ownerwait() { :; }
+    block() { echo "$4"; }
+    echo new > "$w/page.md"
+    echo "{\"type\":\"result\",\"result\":\"## Done when\\nD1 met: page.md\"}" > "$w.out"
+    dwchecked c7 7 "$w" "{\"body\":\"## Done when\\n- Page\\n- Link\"}" "the card prompt" fix "{}" fix "the card prompt with findings"'
+  grep -q -- '--resume s-warm' "$STUB/sessions" || fail "Done-when repair missed the fix session (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# A cold repair or a repeated brief loses the benefit of the last turn when prompt history is unknown.
+t_fixsessiondw() {
+  fsdw : 'not met: missing link'
+  [ "$RC" = 1 ] && [ "$(wc -l < "$STUB/sessions")" = 1 ] && grep -qF 'failed again after its one fix session: D2 was reported not met: missing link' "$T/$CASE/run.out" \
+    || fail "a still-unmet item did not block after one repair: $(cat "$T/$CASE/run.out")"
+  grep -qF 'D2: no' "$STUB/brief" && ! grep -Eq 'D1|the card prompt|the reply the check read' "$STUB/brief" \
+    || fail "the resumed repair did not get only the failure: $(cat "$STUB/brief")"
+}
+# A lost thread must get a fresh try with the original task and reply, not just the missing item.
+t_fixsessiondwlost() {
+  fsdw 'case " $* " in *" --resume "*) echo "{\"type\":\"result\",\"is_error\":true,\"num_turns\":0,\"result\":\"No conversation found with session ID: s-warm\"}"; exit 1 ;; esac' 'met: page.md:1'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -qF 'the card prompt with findings' "$STUB/brief" \
+    && grep -qF 'D1 met: page.md' "$STUB/brief" && grep -qF 'D2: no' "$STUB/brief" \
+    || fail "lost Done-when resume did not recover with the full prompt: $(cat "$T/$CASE/run.out" "$STUB/brief")"
+}
 # Bug it catches: the commit trailer fix (trailergate(), lib/cardtrail.sh) started a cold session with the whole
 # prompt, where the other gate fixes resume the warm build session (WARMRESUME) and tell it the fix's sections alone.
 t_fixsessiontrailer() {

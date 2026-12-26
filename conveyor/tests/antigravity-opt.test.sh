@@ -323,7 +323,7 @@ EOF
 # on continuationActive false or missing, and lets it end ({}) with no lint run on continuationActive true, on an input
 # it does not know, or once the lint passes.
 t_agystop() {
-  local cmd out i
+  local cmd out i stop
   gatesetup '[]'
   fx_wt 'echo BAD >> a.txt' a.txt good
   # stub: agyready() needs agy on PATH, and a real one would call Google's API
@@ -336,6 +336,12 @@ t_agystop() {
   # entry in any other shape is one agy cannot run, so the case reads the handler only where agy reads it.
   cmd=$(jq -r '.["conveyor-card-guard"].Stop | if length == 1 and (.[0] | keys) == ["command", "timeout", "type"] and .[0].type == "command" then .[0].command else empty end' "$FXWT/.agents/hooks.json")
   [ "$cmd" = "bash '$SRC/agy/stop.sh' '$FXWT'" ] || fail "agyready <worktree> (a builder) wrote no Stop handler of agy/stop.sh directly under Stop, as agy reads one: $(cat "$FXWT/.agents/hooks.json")"
+  # A previous turn's D1 must not hide an omission in the final agy transcript step.
+  stop=$(jq -cn --arg d "$FXWT" --arg p "$STUB/transcript.jsonl" '{conversationId:"s1",cwd:$d,transcriptPath:$p,terminationReason:"NO_TOOL_CALL",continuationActive:false}')
+  jq -cn '("## Done when\nD1 met: a.txt", "No lines") | {type:"PLANNER_RESPONSE",content:.}' > "$STUB/transcript.jsonl"
+  out=$(cd "$FXWT" && CONVEYOR_DW_ACTIVE='[1]' bash -c "$cmd" <<<"$stop")
+  jq -e '.decision == "continue" and (.reason | contains("D1") and contains("a.txt:2"))' <<<"$out" >/dev/null \
+    || fail "the Stop hook $cmd on $stop lost the missing D1 or the lint finding: $out"
   for i in '{"continuationActive":false}' '{}'; do
     out=$(cd "$FXWT" && bash -c "$cmd" <<<"$i" 2>/dev/null)
     [ "$(jq -r '.decision' <<<"$out")" = continue ] && grep -qF 'a.txt:2: E1 a bad word' <<<"$(jq -r '.reason' <<<"$out")" \
@@ -349,6 +355,12 @@ t_agystop() {
   printf 'good\nfine\n' > "$FXWT/a.txt" && git -C "$FXWT" add a.txt || fail "the fixed change"
   out=$(cd "$FXWT" && bash -c "$cmd" <<<'{"continuationActive":false}' 2>/dev/null)
   [ "$out" = '{}' ] && [ -s "$STUB/lint-args" ] || fail "the Stop hook $cmd on input {continuationActive: false}, the lint passing, did not run it and let the session end: $out"
+  jq -cn '{type:"PLANNER_RESPONSE",content:"## Done when\nD1 not met: no log"}' >> "$STUB/transcript.jsonl"
+  out=$(cd "$FXWT" && CONVEYOR_DW_ACTIVE='[1]' bash -c "$cmd" <<<"$stop" 2>&1)
+  [ "$out" = '{}' ] || fail "the Stop hook $cmd on $stop did not accept D1 not met: $out"
+  i='{"transcriptPath":"","continuationActive":false}'
+  out=$(cd "$FXWT" && CONVEYOR_DW_ACTIVE='[1]' bash -c "$cmd" <<<"$i" 2>&1)
+  [[ $out == *'could not check Done-when lines'* ]] || fail "the Stop hook $cmd on $i silently skipped the check: $out"
 }
 
 # Bug: agyjudge() gave agy no --json-schema and read only the result's response, so an agy judge answered in free text

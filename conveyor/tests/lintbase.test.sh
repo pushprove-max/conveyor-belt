@@ -191,6 +191,27 @@ EOF
     || fail "Codex Stop ran lint with the rule off: $(cat "$T/$CASE/run.out" "$STUB/stops") $(lintargs)"
 }
 
+# Bug: Stop let a missing active line through without lint, or demanded a withdrawn line or a met verdict.
+t_dwstop() {
+  cxsetup
+  fx_wt 'echo changed >> a.txt' a.txt good
+  export -f cxhooks
+  cat > "$STUB/cx-cmd" <<'EOF'
+cmd=$(cxhooks "$(grep '^hooks.Stop=' "$STUB/cx-args")" | jq -er '.[0].hooks[0].command') || exit 1
+for reply in 'D3 met without a colon' 'D3 not met: no log'; do
+  bash -c "$cmd" <<<"{\"last_assistant_message\":\"## Done when\\nD1 met: a.txt\\n$reply\"}" 2>> "$STUB/findings"
+  echo "$?" >> "$STUB/stops"
+done
+echo '{"type":"thread.started","thread_id":"th-3"}'
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":1}}'
+EOF
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'issue="{\"body\":\"## Done when\\n- Edit a.txt\\n- Mutation score 90%\\n- Log errors\"}"
+    cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/stops")" = $'2\n0' ] && grep -qF '(D3)' "$STUB/findings" \
+    || fail "Stop on malformed D3 then D3 not met, D2 withdrawn: $(cat "$T/$CASE/run.out" "$STUB/stops" "$STUB/findings")"
+}
+
 # Bug it catches (D6, #3977): a card whose base commit changed kept the old base's lint.base, two cards on the same base
 # re-ran the base linter, non-complexity commands ran during base prep, or a failing base command wrote a partial cache.
 t_lintbasecache() {

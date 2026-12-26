@@ -49,8 +49,8 @@ t_researcholdreports() {
   grep -qxF '*' "$w/reports/research/.gitignore" && [ ! -e "$w/reports/research/INDEX.md" ] ||
     fail "old index copied or new ignore file missing"
   out=$(jq -cn --arg d "$w/reports" '{cwd:$d,source:"compact"}' | bash "$SRC/lanes/research.sh" start)
-  [[ $out == *"reports/research/INDEX.md"*"reports/INDEX.md"* && $out == *"Tools: Bash"* ]] ||
-    fail "old lane start omits an index or tools: $out"
+  [[ $out == *"reports/research/INDEX.md"*"reports/INDEX.md"* && $out == *"An MCP server runs outside the sandbox"* ]] ||
+    fail "old lane start omits an index or MCP warning: $out"
 }
 
 savedreports() {

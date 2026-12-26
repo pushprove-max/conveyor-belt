@@ -513,7 +513,7 @@ class Delivery(Interactive):
                     "reports/research/<today, YYYY-MM-DD>/<name>.md",
                     "reports/research/INDEX.md",
                     "Subagents have the same limits as this research lane.",
-                    {"antigravity": "run_command", "codex": "apply_patch", "opencode": "webfetch"}[cli],
+                    "An MCP server runs outside the sandbox",
                     "research-file",
                     "research-file --tell",
                     "Benefit:",

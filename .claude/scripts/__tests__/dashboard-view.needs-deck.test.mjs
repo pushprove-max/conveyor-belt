@@ -5,6 +5,22 @@ import { live, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
+test('A refused retry shows the reason without exposing the origin guard’s HTML page', async () => {
+  const d = full(), card = d.panels.needs.data.cards.blocked[0];
+  card.triage = { recommended: { action: 'retry', label: 'Retry', args: [card.issue] } };
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  const retry = $(w, '[data-group="blocked"] .rec-btn');
+  for (const [status, type, text, shown] of [
+    [400, 'text/plain', 'Check the action and its arguments.', 'Check the action and its arguments.'],
+    [403, 'text/html', '<h1>Forbidden</h1>', 'The server refused the request (HTTP 403).'],
+  ]) {
+    w.reply = new Response(text, { status, headers: { 'Content-Type': `${type}; charset=utf-8` } });
+    retry.click();
+    await settle();
+    assert.equal(retry.closest('.triage').querySelector('.answer-note').textContent, `Not done: ${shown}`);
+  }
+});
+
 test('Triage sends the clicked action for its own card and question, then marks only that row handled', async () => {
   const d = full(), { cards, decisions } = d.panels.needs.data;
   const bump = 'Bump to $30 & retry kept · ~$2 to land';

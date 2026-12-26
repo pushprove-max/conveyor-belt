@@ -5,8 +5,8 @@
 //   stdb_rpc [-m <module>] <sock> <folder> [<arg>...]  asks the daemon on the Unix socket <sock> (its module <module>,
 //                                     else state), with no fork: it sends <module> (with -m alone), <folder>, each
 //                                     <arg> and this shell's stdin, writes what the daemon sends to stdout and stderr,
-//                                     and returns the daemon's exit code. Where no daemon listens on <sock> (no file,
-//                                     or a socket file left by one killed) it sends nothing, reads no stdin, says
+//                                     and returns the daemon's exit code. If no daemon listens on <sock> or its user
+//                                     cannot be verified as ours, it sends nothing, reads no stdin, says
 //                                     nothing and returns 69, so the caller can run the module itself (stdbrpc() in
 //                                     lib/records.sh).
 //   jq [<options>] <filter> [<file>...]  runs jq in-process, through the libjq.so.1 that the system jq uses, opened with
@@ -186,8 +186,7 @@ static int take(struct inframe *f, const unsigned char *p, size_t n) {
 }
 
 // A connected socket to <path> (non-blocking with <nonblock>), or -1 after it has said why on stderr after <who>.
-// With <gone>, a path where no one listens (no file, or a socket file left by a daemon killed) gives -2, with nothing
-// on stderr.
+// With <gone>, no listener or a peer we cannot verify as our own user gives -2 with nothing on stderr.
 static int rpc_connect(const char *who, const char *path, int nonblock, int gone) {
   struct sockaddr_un a;
   memset(&a, 0, sizeof a);
@@ -206,6 +205,15 @@ static int rpc_connect(const char *who, const char *path, int nonblock, int gone
     if (!nobody) fprintf(stderr, "%s: could not connect to %s: %s\n", who, path, strerror(errno));
     close(s);
     return nobody ? -2 : -1;
+  }
+  // A card can outlive the loop. Another user could have recreated its socket path.
+  if (gone) {
+    struct ucred cred;
+    socklen_t len = sizeof cred;
+    if (getsockopt(s, SOL_SOCKET, SO_PEERCRED, &cred, &len) < 0 || len != sizeof cred || cred.uid != geteuid()) {
+      close(s);
+      return -2;
+    }
   }
   if (nonblock && fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK) < 0) {
     fprintf(stderr, "%s: fcntl: %s\n", who, strerror(errno));
@@ -294,7 +302,7 @@ nomem:
 
 static char *const stdb_rpc_doc[] = {
   "Ask the daemon on the Unix socket SOCK (its module MODULE, with -m), sending MODULE (with -m), FOLDER, each ARG and",
-  "stdin, and return its exit code; 69, with nothing sent, where no daemon listens on SOCK.",
+  "stdin, and return its exit code; 69, with nothing sent, if no listener or its UID cannot be verified as ours.",
   (char *)NULL
 };
 

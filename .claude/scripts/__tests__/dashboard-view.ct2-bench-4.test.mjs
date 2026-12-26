@@ -36,6 +36,17 @@ async function opened(set, p) {
   return w;
 }
 
+test('Benchmarks: members cannot start a run but can copy its command, and admins can start it', async () => {
+  const w = await opened(BH.study(), 'plan');
+  for (const role of ['member', 'admin']) {
+    w.DASH_APP.update.setMe({ role });
+    const start = act(bp(w), 'start');
+    assert.equal(start.disabled, role === 'member');
+    assert.equal(start.title, role === 'member' ? 'Only an admin can do this' : '');
+    assert.equal(act(bp(w), 'copy-cmd').disabled, false);
+  }
+});
+
 // ---- Compare ----
 // Bug it guards: Compare read only the runs ticked and showed a table of totals with no answer. It takes any two arms or
 // versions, says which is better against the noise of the tasks both graded, puts every task in one of four boxes,

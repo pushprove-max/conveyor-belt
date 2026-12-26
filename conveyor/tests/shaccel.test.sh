@@ -12,6 +12,33 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/shaccel.sh"
 
+# A replacement listener owned by another uid must get no request, and fallback must still have stdin.
+t_shaccelpeer() {
+  shaccel_host || return 0
+  local d=$T/$CASE
+  mkdir -p "$d" || fail "cannot make the socket folder"
+  # Give only the client a different effective uid, without changing accounts on the host.
+  gcc -shared -fPIC -Wl,--wrap=geteuid -o "$d/client.so" "$SRC/tools/sh-accel/conveyor_builtins.c" -x c - <<'C' || fail "cannot build the test client"
+#include <unistd.h>
+uid_t __real_geteuid(void);
+uid_t __wrap_geteuid(void) { return __real_geteuid() + 1; }
+C
+  ( cd "$d" && shaccel_env python3 -I -c '
+import socket, subprocess, sys
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind("sock")
+    server.listen()
+    subprocess.run([sys.argv[1], "-c", """
+        enable -f ./client.so stdb_rpc || exit 1
+        stdb_rpc sock folder arg
+        [ "$?" = 69 ] && read -r line && [ "$line" = left ]
+    """], input=b"left\n", timeout=5, check=True)
+    server.settimeout(5)
+    with server.accept()[0] as peer:
+        assert peer.recv(1) == b""
+' "$BASH" ) || fail "stdb_rpc sent data, consumed stdin or did not return 69 for a different peer uid"
+}
+
 # Bugs caught: the loader fails or loads on a host it cannot load on (not Linux, no gcc, a compile that fails), so a
 # test run there stops; it compiles to a file whose name does not carry the arch, the bash version and the C file's
 # hash, so a changed C file or another bash loads a stale build; it compiles again on each load, the cost it is there

@@ -314,6 +314,14 @@
       makePipEl: (pip) => makePipEl(ctx.app(), pip),
       pulseBlock: () => pulseBlock(ctx),
       isAdmin: () => ctx.R.isAdmin(ctx.me),
+      adminOnly(button) {
+        if (!ctx.R.isAdmin(ctx.me)) {
+          button.disabled = true;
+          button.title = 'Only an admin can do this';
+          button.setAttribute('aria-description', button.title);
+        }
+        return button;
+      },
       setMe: (me) => {
         ctx.me = me && typeof me === 'object' ? me : null;
         ctx.redraw();

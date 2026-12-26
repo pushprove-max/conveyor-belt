@@ -1279,7 +1279,8 @@ or `<main checkout>-research-2` and so on when that path exists), and register i
 builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
 changes the worktree or settings. Run it again to update the settings and keep the worktree. If that worktree is on
 a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the branch. Use the command it
-prints for [MCP isolation on each CLI](../docs/lanes.md). For Claude, `.claude/settings.local.json` sets the model,
+prints to [start the lane](../docs/lanes.md). MCP servers run outside the sandbox.
+For Claude, `.claude/settings.local.json` sets the model,
 effort, 1-hour prompt cache, shell and hooks. `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]`
 prepares those settings, hooks and environment and runs the selected CLI directly when the worktree exists. It checks
 `--model` (or `lanes.research.model` when omitted) for well-formed shape and keeps
@@ -1322,7 +1323,8 @@ while the sandbox blocks writes outside the writable folders. The guard blocks E
 folders and on tracked files, and the worktree is never the main checkout. Reports go to the untracked
 `reports/research/<date>/`, each with a line in `reports/research/INDEX.md`.
 
-The sandboxed shell can reach the network. It blocks connections to Unix sockets except for the macOS name service.
+The sandboxed shell can reach the network and connect to Unix sockets.
+A program behind a socket can write outside the lane's folders.
 Git refuses a push from the Research worktree or a clone in the lane. This setting prevents mistakes.
 It does not stop a command that changes the setting or uses the GitHub API through `gh`.
 
@@ -2861,19 +2863,21 @@ Claude Code caps the value at the model's window. A Claude review, a judge and t
 their environment. A Codex session compacts at 240000 tokens (see the Codex builder).
 
 `card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh`. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
-the worktree. It runs nothing else: when `lint.cmd` holds any line other than the one the engine writes, the hook
-names that line and runs no lint. When the lint fails the check (exit 1), the hook exits 2 with the command's
-output, and the session goes on to fix the findings. The hook exits 0, and the session ends, when its input has
-`stop_hook_active: true` (it kept the session going once already), when there is no `lint.cmd`, when the command
-passes, and when the command ends in an execution error or does not end in time. The review gate's lint check then
-runs as its own rules say.
+the worktree. When `lint.cmd` holds any line other than the one the engine writes, the hook names that line and
+runs no lint. The hook also checks the final reply for a `D<n> met:` or `D<n> not met:` line for each active
+Done-when item. It checks the reply even when there is no `lint.cmd`, lint passes, or the command fails to run
+or times out. If lines are missing or lint finds a problem (exit 1), the hook exits 2 and gives the session
+both sets of findings in one turn. With `stop_hook_active: true`, the hook exits 0 without repeating the checks.
+The review gate runs its own checks.
 
 Codex runs the same script through `-c hooks.Stop` on both new and resumed card sessions. It gives the session
-one chance to fix the findings before it ends. With **Lint check** off, the brief has no `lint.cmd` and the hook
-runs no lint. OpenCode runs only the PreToolUse hooks.
+one chance to fix lint findings and add missing Done-when lines. With **Lint check** off, the brief has no
+`lint.cmd` and the hook still checks the reply. OpenCode runs only the PreToolUse hooks.
 
 An `agy` build, fix or rebase session runs the same hook through `agy/stop.sh`, the `Stop` hook in the worktree's
-`.agents/hooks.json`. It gives `continuationActive` to `lintstop.sh` as `stop_hook_active`. When `lintstop.sh` exits
+`.agents/hooks.json`. The hook reads the final reply from `transcriptPath`. If the transcript has no complete
+reply, the hook reports that it could not check the lines. It gives `continuationActive` to `lintstop.sh`
+as `stop_hook_active`. When `lintstop.sh` exits
 2, it prints `{"decision": "continue", "reason": <the findings>}` and the session goes on. Otherwise it prints `{}`
 and the session ends. An `agy` review, judge call, test action or ask has no `Stop` hook.
 
@@ -4422,9 +4426,12 @@ lanes, today's spend, pushes and holds, urgent issues, main repairs and dependen
 loop restarts on new code, it starts a new server too. If the server cannot start, the loop reports the
 fault and runs Python directly. If a turn gets no answer, the loop restarts the server once.
 
-The machine and each loop load the Bash builtins from `tools/sh-accel/load.sh` if a build is in the cache.
-Without a build they use the external `jq`. Each card runs Python from its own copy of Conveyor.
-It can finish its work when the loop restarts. Conveyor does not pass the loop's socket to sessions.
+On Linux, the machine and each loop use `gcc` to build and cache the Bash builtins at first start.
+Set `CONVEYOR_SH_ACCEL_CACHED_ONLY=1` in the environment to use only a cached build.
+Without the builtins or `libjq.so.1`, Conveyor runs the external `jq`.
+Cards on the loop's commit can use its server. If the server stops or another user owns the socket,
+the card runs Python directly. Cards on another commit run their own Python code.
+Conveyor does not pass the loop's socket to sessions or test commands.
 The server checks the file before each answer. It decodes new lines after an append and reads the lines
 again after a rewrite. A missing file counts as empty. For any other read error or a line it cannot decode,
 the call fails and names the file.

@@ -178,7 +178,7 @@
     K.B.ctx.twice(b, 'spend', `Click again to start (${K.usd(usd)})`, () => K.send('start', args, (t) => t.replace(/^conveyor: /, ''),
       () => { K.readHist(true); if (K.B.page === 'plan') K.go('run'); }));
     b.disabled = Boolean(startWhy(arms)) || K.B.busy;
-    return b;
+    return window.DASH_APP.update.adminOnly(b);
   }
   // Check the arms first: the arms it sends for are kept (plan.check, out until the build machine answers) for the Arm
   // check report; a refused check keeps none (its refusal shows under the buttons).
@@ -191,7 +191,7 @@
         () => { c.out = false; K.B.checks = true; K.readHist(true); }, () => { if (p.check === c) p.check = null; });
     });
     b.disabled = Boolean(checkWhy(arms)) || K.B.busy;
-    return b;
+    return window.DASH_APP.update.adminOnly(b);
   }
   // The Arm check report (the mockup's), for the arms of the last check sent: while it runs (its answer is out, no read
   // of the arms answered since, or one of them is being checked), then which are ready and which are not. None before a

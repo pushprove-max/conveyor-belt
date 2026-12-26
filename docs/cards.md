@@ -548,10 +548,14 @@ call in other cases: a second `node` call in the same command, or a quoted `"nod
 No Claude session of a card uses Claude Code's auto memory. A card does not read notes that an earlier card kept, and
 it keeps no notes for a later card.
 
+When the Stop hook receives the final reply, it asks once for any missing lines in `## Done when`. It lists only
+items that still need a reply. Both `met` and `not met` count for this check.
+
 When the issue has a `## Done when` section, Conveyor checks the build or fix session's reply before the review. The
 reply needs a `D<n> met:` or `D<n> not met:` line for each item. It must also name each TODO or [VERIFY] marker that
-the change adds, on a line with its file. A `D<n> not met:` line fails the check. One fix session gets the failed items and the first
-4000 characters of the reply that the check read. Its reply must end with a line for every item. If the check fails
+the change adds, on a line with its file. A `D<n> not met:` line fails the check. Conveyor resumes the session that
+wrote the reply and asks it to fix only the failures. If it cannot resume that session, a new session gets the
+brief, the failures and the first 4000 characters of the reply. The corrected reply must end with a line for every item. If the check fails
 again, Conveyor blocks the card before review. An older issue may have no such section and a line `Done when: <text>`
 instead, with its text up to the next empty line or heading. Conveyor then cuts that text at each `; ` and checks
 each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
@@ -967,8 +971,8 @@ The gate runs the pack's lint commands on the staged change. The brief of the bu
 `# Lint` section. It lists any file size limits and tells the session to run `conveyor.sh lint` before it finishes.
 When a Claude or Codex card session or an `agy` build, fix or rebase session tries to end, a `Stop` hook runs
 that same lint command. If the check fails, the session gets the findings and can fix them once. The hook runs
-only the engine's own `conveyor.sh lint`. When the command passes, cannot run, or the brief has no `# Lint` section,
-the session ends. The gate then runs as usual.
+only the engine's own `conveyor.sh lint`. The hook can ask for missing Done-when lines in the same turn, even
+when the brief has no `# Lint` section. The gate then runs as usual.
 
 - A pass lets the card go on. So does a command whose tool is missing: the card's lint line says
   `skipped: missing <tool>` for it.

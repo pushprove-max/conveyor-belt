@@ -154,7 +154,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         # A pattern scan value refused: its flag and what it takes (pattern_scan_why(), the patterns part's).
         why = None if machine or not (isinstance(body, dict) and isinstance(body.get('args'), list) and all(isinstance(x, str) for x in body['args'])) \
             else _patterns.pattern_scan_why(body.get('action'), body['args'])
-        return self.reply(400, why) if why else self.send_error(400)
+        return self.reply(400, why or 'Check the action and its arguments.')
 
     @staticmethod
     def _admin_required(action, args, user):
@@ -331,6 +331,8 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
+        if path == '/ws/feed':
+            return self.events(websocket=True)
         if path in ('/events', '/history', '/work', '/tuning', '/perf', '/older', '/donewhen', '/shot',
                     '/excerpts', '/reviews', '/diff', '/debug', '/bench', '/part'):
             return getattr(self, path[1:])()
@@ -387,7 +389,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         except ValueError:
             body = None
         if not isinstance(body, dict):
-            self.send_error(400)
+            self.reply(400, 'The request must contain a JSON object.')
             return None
         return body
 
@@ -832,8 +834,8 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         headers = {'Cache-Control': 'no-store', 'X-Answered-At': str(math.ceil(time.time()))}
         Handler.send_json(self, 200, body, headers, kept=lambda _b: events.part(repo, tab, True))
 
-    def events(self):
-        """GET /events[?repo=<project>]: data.js's changes as server-sent events, one panel each; the snapshot and each
+    def events(self, websocket=False):
+        """GET /ws/feed or /events[?repo=<project>]: data.js's changes, one panel each; the snapshot and each
         panel event hold the parts of the project the page shows (repo), else of the one the Board steers."""
         feed = _feed.FEED[0]
         if not self.authed():
@@ -843,22 +845,17 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         if not feed.follow():
             return self.reply(503, 'too many pages are following the dashboard')
         try:
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
-            self.send_header('X-Accel-Buffering', 'no')
-            self.send_header('Connection', 'close')  # a stream with no Content-Length ends with its connection
-            self.end_headers()
-
-            self._stream_events(feed)
+            if _feed.open_stream(self, websocket):
+                self._stream_events(feed, websocket)
         except (OSError, ssl.SSLError, ValueError):
             return  # the page went away
         finally:
             feed.unfollow()
             self.close_connection = True
 
-    def _stream_events(self, feed):
+    def _stream_events(self, feed, websocket):
         def send(kind, key=None, repo=None):
-            self.wfile.write(events.event(kind, key, repo))  # encoded once a version for every follower
+            self.wfile.write(events.event(kind, key, repo, websocket))  # encoded once a version for every follower
             self.wfile.flush()
 
         # The project the page shows (?repo=): its snapshot and panel events hold that project's parts; another shape, the steered one's.
@@ -868,7 +865,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         version, data, texts, events, read = feed.wait(None, 0)
         parts = None  # what this page has (each panel's text, the feed's): nothing until its snapshot
         checked = time.monotonic()
-        while True:
+        while not websocket or _feed.socket_open(self):
             if data is not None and parts is None:
                 send('snapshot', shown)
                 parts = read  # the snapshot's panels, newer than texts for a panel held
@@ -880,7 +877,8 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
                     return  # logged out, or the device revoked: the stream ends with the login
                 checked = time.monotonic()
             if v == version or data is None:
-                self.wfile.write(b': ping\n\n')
+                # An unsolicited Pong keeps the one-way feed alive without requesting a reply.
+                self.wfile.write(b'\x8a\x00' if websocket else b': ping\n\n')
                 self.wfile.flush()
                 continue
             version = v
@@ -939,7 +937,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         except ValueError:
             return self.send_error(400)
         if not answer_ok(body):
-            return self.send_error(400)
+            return self.reply(400, 'Check the decision and project. Enter an answer of 1 to 500 characters on one line.')
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
             return self.reply(401, 'log in to answer')
         return self._record_answer(user, body)

@@ -35,7 +35,7 @@ researchexec_yolo() { # <cli> <jq assertion>
 # Verify `lane research exec --cli <cli> --mode yolo` across all four CLIs using the prepared worktree.
 researchexec_check_yolo() {
   tune '.lanes.research = {cli:"claude", model:"m", effort:"high"}'
-  researchexec_yolo claude '.args == ["--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--permission-mode", "bypassPermissions"]'
+  researchexec_yolo claude '.args == ["--permission-mode", "bypassPermissions"]'
   tune '.lanes.research = {cli:"codex", model:"x", effort:"high"}'
   researchexec_yolo codex '(.args | index("--dangerously-bypass-approvals-and-sandbox") != null)
      and (.args | index("--sandbox") != null and index("danger-full-access") != null)
@@ -108,18 +108,18 @@ t_researchexec() {
   done
   rec=$STUB/exec-claude.json
   jq -e --arg w "$(cd "$w" && pwd -P)" \
-    '.cwd == $w and .args == ["--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--permission-mode", "auto"]' "$rec" >/dev/null \
+    '.cwd == $w and .args == ["--permission-mode", "auto"]' "$rec" >/dev/null \
     || fail "claude exec wrong cwd or argv: $(cat "$rec")"
   researchexec_oldclaude "$w"
   jq -e --arg j "$engine/lanes/research-bash" --arg r "$w/reports/research" --arg ld "$ld" \
-    '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}
+    '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers and (has("mcpServers") | not)
      and .env.CLAUDE_CODE_SHELL == $j and .env.CONVEYOR_RESEARCH_REPORTS == $r and .env.CONVEYOR_RESEARCH_DIR == $ld
      and (.hooks.SessionStart | length == 1) and (.hooks.PreToolUse | length == 2)
      and (.hooks.PostToolUse | length == 1) and (.hooks.PostToolUseFailure | length == 1)' \
     "$w/.claude/settings.local.json" >/dev/null || fail "claude settings missing guard hooks/env"
   [ ! -w "$w/a.txt" ] || fail "claude exec left tracked file writable"
 
-  # 2. Codex: guard hook passed directly via -c hooks.PreToolUse, research env set, home/project MCP disabled.
+  # 2. Codex: guard hook passed directly via -c hooks.PreToolUse, research env set, home/project MCP enabled.
   printf '%s\n' '[mcp_servers.mail]' 'command="mail"' > "$CODEX_HOME/config.toml"
   chmod u+w "$w" && mkdir -p "$w/.codex"
   printf '%s\n' '[mcp_servers.drive]' 'command="drive"' > "$w/.codex/config.toml"
@@ -134,10 +134,9 @@ t_researchexec() {
      and (.args | index("--dangerously-bypass-hook-trust") != null)
      and (.args | index("--disable") != null and index("unified_exec_tty") != null)
      and (.args | any(startswith("hooks.PreToolUse=")))
-     and (.args | any(. == "mcp_servers.mail.enabled=false"))
-     and (.args | any(. == "mcp_servers.drive.enabled=false"))
+     and (.args | all(startswith("mcp_servers.") | not))
      and (.args | any(. == "approvals_reviewer=\"auto_review\""))' "$rec" >/dev/null \
-    || fail "codex exec missing guard hook, env, or MCP disable: $(cat "$rec")"
+    || fail "codex exec wrong guard, env or MCP settings: $(cat "$rec")"
   jq -e '.hooks.PreToolUse | length == 2' "$cfg/research.settings" >/dev/null \
     || fail "codex exec did not write research.settings PreToolUse hooks"
   [ ! -w "$w/a.txt" ] || fail "codex exec left tracked file writable"
@@ -162,11 +161,11 @@ t_researchexec() {
      and .env.CONVEYOR_RESEARCH_REPORTS == ($w + "/reports/research")
      and .env.CONVEYOR_RESEARCH_DIR == $ld' "$rec" >/dev/null \
     || fail "opencode exec missing isolation/guard env: $(cat "$rec")"
-  jq -e --arg p "file://$engine/opencode/v2" '.mcp == {} and .plugin == [$p] and .permission == {skill: "deny"}' \
+  jq -e --arg p "file://$engine/opencode/v2" '.plugin == [$p] and .permission == {skill: "deny"}' \
     "$cfg/research.opencode.json" >/dev/null || fail "opencode exec config missing v2 guard plugin"
   [ ! -w "$w/a.txt" ] || fail "opencode exec left tracked file writable"
 
-  # 4. Antigravity: empty workspace MCP config, guard hook wired to $cfg/research.settings, exec'd with model/effort.
+  # 4. Antigravity: guard hook wired to $cfg/research.settings, exec'd with model/effort.
   tune '.lanes.research = {cli:"antigravity", model:"gem-1", effort:"high"}'
   loop lane research exec --cli antigravity > "$STUB/exec-agy.out" 2>&1 \
     || fail "antigravity exec failed: $(cat "$STUB/exec-agy.out")"
@@ -175,7 +174,7 @@ t_researchexec() {
   jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--model", "gem-1", "--effort", "high", "--mode", "auto"]' "$rec" >/dev/null \
     || fail "antigravity exec wrong cwd or argv: $(cat "$rec")"
   researchexec_check_yolo
-  jq -e '.mcpServers == {}' "$w/.agents/mcp_config.json" >/dev/null || fail "antigravity exec missing empty mcp_config.json"
+  [ ! -e "$w/.agents/mcp_config.json" ] || fail "antigravity exec wrote MCP settings"
   hook=$(jq -er '.[].PreToolUse[] | select(.matcher == "*") | .hooks[].command' "$w/.agents/hooks.json") \
     || fail "antigravity exec missing hooks.json"
   [[ $hook == *"agy/guard.mjs"* && $hook == *"research.settings"* ]] || fail "antigravity hook missing guard/settings: $hook"
@@ -260,7 +259,7 @@ t_researchexecoverride() {
     | .models = (.models // {})'
   out=$(loop lane research create 2>&1) || fail "claude create failed: $out"
 
-  # 1. Codex override from a Claude pack: execs Codex with guards, env, MCP disabled, and lanes.research.effort kept.
+  # 1. Codex override from a Claude pack: execs Codex with guards, env, MCP enabled, and lanes.research.effort kept.
   printf '%s\n' '[mcp_servers.mail]' 'command="mail"' > "$CODEX_HOME/config.toml"
   chmod u+w "$w" && mkdir -p "$w/.codex"
   printf '%s\n' '[mcp_servers.drive]' 'command="drive"' > "$w/.codex/config.toml"
@@ -276,10 +275,9 @@ t_researchexecoverride() {
      and (.args | index("--dangerously-bypass-hook-trust") != null)
      and (.args | index("--disable") != null and index("unified_exec_tty") != null)
      and (.args | any(startswith("hooks.PreToolUse=")))
-     and (.args | any(. == "mcp_servers.mail.enabled=false"))
-     and (.args | any(. == "mcp_servers.drive.enabled=false"))
+     and (.args | all(startswith("mcp_servers.") | not))
      and (.args | any(. == "approvals_reviewer=\"auto_review\""))' "$rec" >/dev/null \
-    || fail "codex override exec wrong argv, env, or MCP disable: $(cat "$rec")"
+    || fail "codex override exec wrong argv, env, or MCP settings: $(cat "$rec")"
   jq -e '.hooks.PreToolUse | length == 2' "$cfg/research.settings" >/dev/null \
     || fail "codex override exec did not write research.settings PreToolUse hooks"
   [ ! -w "$w/a.txt" ] || fail "codex override exec left tracked file writable"
@@ -354,7 +352,7 @@ t_researchclaudeabsent() {
     || fail "standalone claude create failed: $(cat "$STUB/rc-create.out")"
   (cd "$w" && unset CLAUDE_PLUGIN_ROOT && loop lane research exec --cli claude) > "$STUB/rc-exec.out" 2>&1 \
     || fail "standalone claude exec failed: $(cat "$STUB/rc-exec.out")"
-  jq -e '.args == ["--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--permission-mode", "auto"]' "$STUB/exec-claude.json" >/dev/null \
+  jq -e '.args == ["--permission-mode", "auto"]' "$STUB/exec-claude.json" >/dev/null \
     || fail "standalone claude exec args mismatch: $(cat "$STUB/exec-claude.json")"
 }
 

@@ -5,6 +5,9 @@ what landed, the Declined findings and why, what each card cost, and the loop's 
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
+When the Board refuses a change, it shows the reason in plain text. If you need to sign in again, the Board
+asks you to log in.
+
 ## Pulse
 
 Pulse shows the belt in a narrow pane you can put beside your CLI.
@@ -950,6 +953,9 @@ When you turn on **Browser notifications**, the Board asks your browser for perm
 browser blocks notifications or does not support them, Preferences shows a note and the Board still shows alerts inside
 the page. Click a notification to focus the Board window and open the matching **Needs you** filter, **Live Floor ›
 Release**, **Live Floor › Push & Checks**, or **Terminal**.
+
+The Board and Pulse (`/units`) use a WebSocket for live changes. You can keep several tabs open without making a click
+wait for a free HTTP connection.
 
 The status mark in the head tells you how new the data is:
 
@@ -3783,6 +3789,9 @@ issue number, as a link, and the issue title.
   runs then.
 
 ## Tests page
+
+On **Tests**, **Benchmarks** and **Cost**, a button that needs an admin is off for other users.
+Point to it to see “Only an admin can do this”. You can still estimate the cost of a judge replay.
 
 When `test.command` in `.conveyor/project.json` is empty, the Tests tab shows **no tests yet**.
 Conveyor records the Test step as skipped and gives the reason. It runs no push check or release suite.
