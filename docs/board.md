@@ -2355,6 +2355,8 @@ choose **Add an existing project** in the **Add a project** wizard ([Add a proje
 
 ## Rules
 
+When the Board refreshes, the first rule in view stays in place even if a rule above it takes more or less space.
+
 Until you set up the project, the Rules tab opens on its **Onboarding & Setup** view
 ([Set up a new repository](#set-up-a-new-repository)).
 

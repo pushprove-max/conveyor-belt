@@ -706,6 +706,12 @@
   // panel, collapsed or not, puts back its label and takes its mark off once its arming ends. Its mark holds no reload
   // while the panel is collapsed (busy() in app-feed.js skips [data-collapsed="true"]).
   function draw(only, views = true) {
+    // Saves and their replies draw outside the feed's scroll hold.
+    const scroll = window.DASH_APP.holdScroll();
+    drawPanels(only, views);
+    window.DASH_APP.putScroll(scroll);
+  }
+  function drawPanels(only, views) {
     // Show at every project: a panel shows the project choice (its own ctx says so; S.ctx may be the setup's), and no
     // draw (a reply that came back, the suite machine's check) puts a project over it. The setup is drawn all the same.
     const folded = (id, el) => { S.shown.delete(id); el.querySelectorAll('[data-armed]').forEach((b) => { if (!b.matches('.rules-note [data-act="undo"]')) delete b.dataset.armed; }); return false; };

@@ -227,6 +227,12 @@ test('Card Spine picker: 200 files at a time with Show more, and the total over 
   assert.match(row(w).querySelector('.rules-spine-more').textContent, /^Showing 200 of 450 test files/);
   act(row(w), 'spine-more').click();
   assert.equal(boxes(w).length, 400);
+  // A refresh used to append all but one of the boxes that Show more drew without keys.
+  const changed = data([], files), shownBoxes = boxes(w);
+  changed.panels.rules.data.control.guard = 80;
+  next(w, changed);
+  assert.equal(boxes(w).length, 400);
+  assert.ok(boxes(w).every((b, i) => b === shownBoxes[i]), 'refresh replaced the refilled boxes');
   act(row(w), 'spine-more').click();
   assert.equal(boxes(w).length, 450);
   assert.equal(act(row(w), 'spine-more'), null, 'no Show more once every file shows');
