@@ -4005,7 +4005,8 @@ The note changes nothing: you decide. A card with no `RULE` line, a `RULE` of fe
 cards that you checked and that show in a tier, with your edits (`conveyor.sh pattern-scan file`). The Board sends
 up to 15 cards per request, in wave order. It waits for each request to finish before it sends the next.
 If you switch projects, the Board continues filing in the original project. If a request fails, the Board stops
-and shows the earlier results with the reason. Cards already filed stay filed. A card that is filed shows "Filed as" and
+and shows the earlier results with the reason. If the Board gets no answer, check which cards were filed
+before you try again. Cards already filed stay filed. A card that is filed shows "Filed as" and
 its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
 cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss**, **File N selected

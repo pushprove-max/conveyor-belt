@@ -209,9 +209,22 @@ test('Commit patterns: filing 22 cards lost the first-wave prerequisite of the s
   ]);
 });
 
+const filingCards = (length) => Array.from({ length }, (_, i) => ({ n: i + 1, title: 'Check', body: 'Add a check.', pattern: 'p1', wave: 1 }));
+
+test('Commit patterns: a second request timeout hid 15 confirmed filings out of 22 selected cards', async () => {
+  const { w, answer, requests } = await startFiling(filingCards(22));
+  const filed = Array.from({ length: 15 }, (_, i) => `Card ${i + 1}: #${101 + i}`);
+  w.replies.control = new Promise(() => {});
+  answer(reply(filed.join('\n')));
+  await settle();
+  assert.equal(requests().length, 2);
+  advance(w, 110000);
+  await settle();
+  assert.ok(said(w).startsWith(`Filed: ${filed.join(' ')} Request 2: No answer from the Board. The change may not have been made.`), said(w));
+});
+
 test('Commit patterns: a later refusal hid the cards already filed', async () => {
-  const cards = Array.from({ length: 31 }, (_, i) => ({ n: i + 1, title: 'Check', body: 'Add a check.', pattern: 'p1', wave: 1 }));
-  const { w, answer, requests } = await startFiling(cards);
+  const { w, answer, requests } = await startFiling(filingCards(31));
   w.replies.control = { ...reply('card 16 refused; nothing filed'), ok: false, status: 409 };
   answer(reply('Card 15: #115'));
   await settle();

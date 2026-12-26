@@ -21,7 +21,7 @@
 (function () {
   'use strict';
   let S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
-    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto, NAME, CAME;
+    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto, NAME;
   const TARGET = '10';  // the target's minutes until one is typed: suiteaudit.py's default (--target)
   const MINUTES = /^[1-9][0-9]{0,3}$/, MINUTES_MAX = 1440;  // a target, as dashboard_server.py's suite_plan_ok and lib/suiteplan.sh take it
   const FILE_MAX = 4 * 8192;  // the most a filing's texts may be, as dashboard_server.py's SUITE_FILE_BODY
@@ -229,8 +229,8 @@
       send(action, args, filed, (t) => {
         replies.push(t.replace(/\n/g, ' '));
         if (i + 1 < waves.length) file(i + 1);
-      }, (why, lost, came) => {
-        if (i) return `${filed()} Request ${i + 1}: ${came ? CAME : `Not done: ${why}`}`;
+      }, () => {
+        if (i) return { prefix: `${filed()} Request ${i + 1}: ` };
       }, true, repo);
     }
     file(0);
@@ -515,7 +515,7 @@
 
   window.DASH_APP.part('tests-suite', function (shared) {
     ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
-      clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto, CAME } = shared);
+      clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
     return { suitePart, editor, fileCards, filedOf, headChips, folded };

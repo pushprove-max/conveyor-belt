@@ -158,7 +158,8 @@
 
   const actBtn = (text, act, label, fn) => button(text, 'btn-quiet tests-act', act, label, fn);
   // One action sent: POST control {action, args, repo}; then(text, at) on a yes, no(refusal, lost) on a no, and the
-  // answer or the refusal said. lost: no answer came back (the fetch failed, or the connection dropped while the answer
+  // answer or the refusal said. Return {prefix} from no to put earlier results before any failure, even a deadline.
+  // lost: no answer came back (the fetch failed, or the connection dropped while the answer
   // was read), so the action may have been done; a string no gives back is said in place of the refusal. came: lost,
   // and a 200 came before the text broke off, so the build machine did the action; only its text (each file's answer
   // of a list) is not known. then and no run only while the project sent for is shown, unless any: callbacks that keep
@@ -178,7 +179,8 @@
       const told = !ok && no && mine ? no(S.ctx.refusal(text), lost, came) : null;
       if (S.busy) return;  // The next wave already drew its progress.
       draw();
-      say(error || (ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`), where);
+      const message = error || (ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`);
+      say(told?.prefix ? told.prefix + message : message, where);
     });
   }
   // The Rules tab's Skip GitHub issues for: Tests page actions (#1330, the control record's rules.testissues): with
