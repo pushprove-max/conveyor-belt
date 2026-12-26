@@ -1256,6 +1256,10 @@ For a question or decision, **Run** sends your text as the answer. Choose **Cust
 Keep your answer on one line. The Board accepts joined emoji and treats tabs and nonbreaking spaces as ordinary spaces.
 For a question, you can type the option number. If you reload the page, the Board shows your unfinished decision answer.
 
+When you record a decision with `decision.sh add`, use 1 to 500 printable characters on one line for the default
+answer and each option. If an answer breaks a limit, the command names the limit and leaves the decision out of the ledger.
+If a Claude picker recommends an answer that breaks a limit, the Board shows `none` as the default. You can type your answer.
+
 **Safe Recommended batch bar**
 
 The green bar counts safe actions across all tabs for the projects in **Show**. Conveyor skips items with a guardrail.

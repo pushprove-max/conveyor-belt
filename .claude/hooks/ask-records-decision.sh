@@ -3,7 +3,7 @@
 # PreToolUse hook on AskUserQuestion, in the owner's session (the main checkout) only: every question put to the owner
 # becomes a row in the Board's decisions ledger (decision.sh), the source of the Board's Needs-you card.
 #
-# Row: id = the header slug plus today's date (lib/decision-id.jq), proposed default = the option marked
+# Row: id = the header slug plus today's date (lib/decision-id.jq), proposed default = the valid option marked
 # "(Recommended)" without the marker, else "none"; options = the labels without the marker when there are 2 to 4 valid
 # ones (the card's buttons). --terminal adds a random suffix so a header can be reused today. It stops on a repeat
 # or a failed add and returns the new row on success. Claude shows every picker. A question that repeats one
@@ -26,12 +26,15 @@ export CONVEYOR_MAIN
 LOG=$(rulings_log) && LOG="$(dirname "$LOG")/ask-records-decision.log" || LOG=/dev/null
 
 DECIDE="${BASH_SOURCE[0]%/*}/../scripts/decision.sh"
-ROWS=$(jq -c -L "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib" --arg day "$(date +%Y-%m-%d)" 'include "decision-id"; .tool_input.questions[]? | [
+ROWS=$(jq -c -L "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib" --arg day "$(date +%Y-%m-%d)" '
+  include "decision-id";
+  def valid: length >= 1 and length <= 500 and test("\\A(?:[^\\p{C}\\p{Z}]| )+\\z");
+  .tool_input.questions[]? | [.options[]?.label // ""] as $labels | [
   decision_id($day),
   (.question // ""),
-  ([.options[]?.label // ""] | recommended),
-  ([.options[]?.label // ""] | unmarked
-    | if length >= 2 and length <= 4 and all(.[]; length >= 1 and length <= 500 and test("^(?:[^\\p{C}\\p{Z}]| )+$")) then . else null end)]' <<<"$INPUT" 2>/dev/null)
+  ($labels | recommended | if valid then . else "none" end),
+  ($labels | unmarked
+    | if length >= 2 and length <= 4 and all(.[]; valid) then . else null end)]' <<<"$INPUT" 2>/dev/null)
 
 # note <decision.sh's refusal>: logged beside the decision log; the picker still goes out.
 note() {
