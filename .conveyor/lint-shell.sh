@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The pack's shellcheck lint command: `bash .conveyor/lint-shell.sh <file>...` runs shellcheck on the files, a warning
-# or error (-S warning) printed as `<file>:<line>:<column>: <level>: <text> [SC<n>]` (-f gcc). A file with no #! line
+# The pack's shellcheck lint command: `bash .conveyor/lint-shell.sh <file>...` runs shellcheck on the files, an error
+# (-S error) printed as `<file>:<line>:<column>: <level>: <text> [SC<n>]` (-f gcc). A file with no #! line
 # is read as bash (-s bash), as the engine's sourced files are. Its exit is the lint command's (docs/configuration.md,
 # Lint): 0 no finding, 1 findings, 127 with `lint: missing shellcheck` when shellcheck is not installed, and 2 or more
 # when shellcheck could not check the files (its own exit 2 to 4, or another end).
+# Warnings are left out: shellcheck reads each file alone, so a name that another sourced file reads looks unused.
 if ! command -v shellcheck > /dev/null; then echo "lint: missing shellcheck"; exit 127; fi
 bang=() nobang=()
 for f in "$@"; do if [ "$(head -c 2 -- "$f" 2>/dev/null)" = '#!' ]; then bang+=("$f"); else nobang+=("$f"); fi; done
@@ -35,7 +36,7 @@ batch() {
   shift
   for ((i=0; i<${#files[@]}; i+=16)); do
     if (( ${#pids[@]} - next >= jobs )); then drain; fi
-    shellcheck "$@" -S warning -f gcc -- "${files[@]:i:16}" > "$tmp/${#pids[@]}" 2>&1 &
+    shellcheck "$@" -S error -f gcc -- "${files[@]:i:16}" > "$tmp/${#pids[@]}" 2>&1 &
     pids+=("$!")
   done
 }

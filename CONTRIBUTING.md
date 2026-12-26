@@ -29,7 +29,7 @@ as the commit's author. To sign off commits you made already, run `git rebase --
   without it.
 - The smallest change that fully solves the issue; no feature flags, no compatibility code for old data.
 - shellcheck is the linter of the shell files: the pack's `lint` field runs `.conveyor/lint-shell.sh` on each changed
-  `.sh` file, and a warning is a finding. A file with no `#!` line is read as bash.
+  `.sh` file, and only an error is a finding, not a warning. A file with no `#!` line is read as bash.
 - `.conveyor/lint-funcs.sh` is the function-length linter of the shell files: a shell function can have at most 100
   lines. A shell, Python, JavaScript or TypeScript file can have at most 1000 lines (the pack's size entry; the files
   under `.claude/dashboard/vendor` and `conveyor/vendor` are not counted). A change that puts a file over this limit splits the file: it
