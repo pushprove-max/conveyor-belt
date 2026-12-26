@@ -53,18 +53,20 @@ t_strictguard() {
   grep -qxF '[1,4,5,6,14]' "$T/$CASE/run.out" || fail "wrong guard citations rejected: $(cat "$T/$CASE/run.out")"
 }
 
-# A decline from an unrelated area used to silence this reviewer too.
+# Same-area declines on unstaged files and long reasons displaced the card brief.
 t_strictscope() {
-  local is
+  local is reason
+  printf -v reason '%0200d' 1
   is=$(issue 8 2026-01-01 P1 area:engine)
   judging "[$is]"
-  fx_in 'declined c7 7 judge samepath "a.txt:1 count" fixed &&
+  fx_in 'declined c7 7 judge "'"$reason"'extra" "a.txt:1 count" fixed &&
     declined c7 7 judge samearea "lib/b.sh:2 retry" "claim wrong" &&
     declined c7 7 judge unrelated "ui/a.txt:1 draw" "cannot happen"'
   [ "$RC" = 0 ] || fail "could not record declines: $(cat "$T/$CASE/run.out")"
   echo 'VERDICT: GO' > "$STUB/review.1"
   JUDGEISSUE=$is JUDGEWRAP='issue=$JUDGEISSUE AREAPATHS="{\"paths\":{\"lib/\":\"area:engine\"},\"other\":\"area:ui\"}"' judgeone 8 -
-  grep -qF -- '- samepath (' "$STUB/asked" && grep -qF -- '- samearea (' "$STUB/asked" && ! grep -qF -- '- unrelated (' "$STUB/asked" \
+  [[ $(<"$STUB/asked") == *"body of 8"*"# Do not raise these"*"- $reason (the finding: a.txt:1 count)"* ]] \
+    && ! grep -Eq -- '- (samearea|unrelated) ' "$STUB/asked" \
     || fail "wrong declines in review: $(grep 'the finding:' "$STUB/asked")"
 }
 

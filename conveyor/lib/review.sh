@@ -73,7 +73,7 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW] [confirm miss
   # A review of a change (its instructions begin with REVIEW, or REVIEWOFF, or FIXREVIEW for the review of a fix
   # alone) is told what not to raise, and gets the security check when its staged change touches a trust boundary
   # (trustreview(), lib/trust.sh); the check of an ALREADY-DONE claim (CONFIRM) lists what the issue still lacks, and is not.
-  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* && $ins != "$POSTGOFIXREVIEW"* ]] || { trustreview ins "$1"; ins+=$(donotraise "$1" "${issue:-null}"); }
+  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* && $ins != "$POSTGOFIXREVIEW"* ]] || { trustreview ins "$1"; br+=$(donotraise "$1" "${rereview_card:-}"); }
   if [ "$agent" = claude ]; then t=$(apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort")
   elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then t=$(apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort")
   else
@@ -189,7 +189,11 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
 rulesfirst() { # <worktree> <instructions> <brief>
   local h=$'# Rules\n\n' m=$'\n\nConveyor card '"${1##*/}. "
   if [[ $3 == "$h"*"$m"* ]]; then
-    printf '%s\n\n%s%s%s' "${3%%"$m"*}" "$2" "$m" "${3#*"$m"}"
+    local prefix=${3%%"$m"*} instructions=$2
+    if [[ -n ${SPINE:-} && $prefix == *"$SPINE" ]]; then
+      instructions=${instructions/"$SPINE"/"$SPINEBRIEF"}
+    fi
+    printf '%s\n\n%s%s%s' "$prefix" "$instructions" "$m" "${3#*"$m"}"
   else
     printf '%s\n\n%s' "$2" "$3"
   fi

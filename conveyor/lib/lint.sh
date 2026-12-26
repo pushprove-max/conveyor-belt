@@ -777,8 +777,8 @@ lintbrief() { # [<worktree>]
   lintrule || return 0; packget lint l || return 1; [ -n "$l" ] || return 0
   [ -z "$f" ] || { mkdir -p "${f%/*}" && lintcmdline > "$f"; } || return 1
   printf '# Lint\n%s\n' "The pack's lint commands, each on the files its pathspecs match. Before you finish, run \`$c\` in this worktree and fix each finding it lists on the lines your change made. Never change lint policy (the pack's \`lint\` field, a linter's config or a suppression) unless the issue asks for it."
-  jq -r '.commands // [] | to_entries[] | "- lint command \(.key + 1): \(.value | if .size then "no file over \(.size.file) lines unless the exempt file `\(.size.exempt)` names it"
-    else "`\(.run)`" end), on \(.value.files | map("`\(.)`") | join(", "))"' <<<"$l"
+  jq -r '.commands // [] | to_entries[] | select(.value.size)
+    | "- lint command \(.key + 1): no file over \(.value.size.file) lines unless the exempt file `\(.value.size.exempt)` names it, on \(.value.files | map("`\(.)`") | join(", "))"' <<<"$l"
 }
 lintcmdline() { local s; s=$(cd "${CODE:-$HERE}" && pwd -P) && printf 'bash %s/conveyor.sh lint\n' "$s"; } # the one line of lint.cmd that the Stop hook of CODE accepts (lintbrief(), lintstop.sh)
 # The lint pass that stands (issue 1148: a card re-fitted onto main four times ran its lint each time, 2 to 3 minutes,

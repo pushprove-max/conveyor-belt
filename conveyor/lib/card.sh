@@ -560,6 +560,7 @@ cardbuild() {
     fi
     [ "$mode" != stale ] || more=$'\n\n# The kept patch of blocked card '"$from"$' cannot be read\nBuild the issue\'s change on main as it is now. The patch is the file '"$fromk/$from.patch"$': git cannot parse it, so it was not applied; read what you can of it there for what was already worked out. The card was blocked: '"${was:0:600}"
     keptrep; [ -z "$rep" ] || more+=$'\n\n'"$(again "$rep")"
+    more+=$'\n\n# Asking the owner during the build\n''With `buildPrompt` `full` or `lean`, a build session in Claude Code, Codex, OpenCode or Antigravity may ask the owner only a product or design choice the issue and rules leave unsettled: write `.conveyor/decision.json`, `{"question": "...", "options": ["...", "..."]}` (2 to 4), and end its turn to resume. End your pick with ` (Recommended)` (after any starting `WONT-FIX: ` or `FILE: `), and end the question with `Why: <reason>` (no confidence number). On a tie, mark none and say so in `Why:`; auto leaves it to the owner. Start a question with `ONE-WAY: ` if a wrong answer cannot be undone (saved file format, public name, removed data, sent message); still mark your pick and add `Why:`, though auto leaves it to the owner. Auto also leaves a question with a reserved word, profile item or different latest ruling to the owner. Start an option that ends the card unchanged with `WONT-FIX: ` (on that answer, change nothing), and one that files follow-ups with `FILE: ` (after `WONT-FIX: ` when both); `filings` holds `{"<option number>": [{"title": "...", "body": "..."}]}`, 1 to 5 (title <=120, body <=6,000 chars), filed on that answer.'
     [ -z "${adfix:-}" ] || more+=$'\n\n'"$ADFIX"$'\n'"$adfix"
     ! t=$(bugfirst "$issue") || more+=$'\n\n'"$t" # a bug card reproduces first (bugproof.sh bugfirst())
     [ -z "$sf" ] || { t=$(speedbrief "$c" "$wt" "$sf" "$issue") && more+=$'\n\n'"$t"; } \
@@ -653,7 +654,10 @@ freshreview() {
     ins=$FIXREVIEW${ins#"$REVIEWHEAD"}
   fi
   [ "$rr" != fix ] || pinh=$(inheritance "$wt.review")
-  warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more; { [ -z "$refix$rr" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr" "${vis:-}")"; } \
+  local rereview_card=''
+  warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more
+  [ -z "$refix$rr" ] || rereview_card=$c
+  { [ -z "$rereview_card" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr" "${vis:-}")"; } \
     && { [ ! -s "$wt.tfixseen" ] || { t=$(<"$wt.tfixseen") && more+=$'\n\n'$t && { [ "$rr" != fix ] || rseen+=$'\n\n'$t; }; }; } \
     && { [ ! -s "$wt.fitseen" ] || { t=$(<"$wt.fitseen") && more+=$'\n\n'$t && rseen+=$'\n\n'$t; }; } \
     && t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active" "" "$rseen" "${vmode:-normal}"); rc=$?

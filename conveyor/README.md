@@ -2736,7 +2736,7 @@ worktree must match the index with no file that git does not track or ignore; el
 put back. After them, also after a time-out, the index tree must be the kept one and the worktree must match it again;
 else the index is read back from the kept tree, the tracked files are written from it and each file that git does not
 track or ignore is deleted. Both are execution errors. The build and fix brief gets a `# Lint` section (`lintbrief`)
-that names the commands and the engine's own `conveyor.sh lint`. With that section, the engine writes the lint
+that lists any file size limits and tells the session to run `conveyor.sh lint`. With that section, the engine writes the lint
 command line of the engine code that runs the card's hooks (a card's copy of an older commit too) to
 `<worktree>.briefs/lint.cmd`. When the card takes newer engine code before a later step, the engine writes that line
 again for the new code. The file is removed when the brief has no `# Lint` section,
@@ -4136,9 +4136,10 @@ short sentences with one idea in each, active voice, the same word for the same 
 rule keeps the form of each line, `[P1] file:line what. Proof: ...` for a finding, and the names of files, commands,
 settings and functions. The prompt does not name `rules/ste80.md`, and a review with no shell gets no copy of it.
 
-Every review of a change is told what not to raise, under "Do not raise these" after its instructions: the project's
+Every review of a change is told what not to raise, under "Do not raise these" after the card brief: the project's
 stated limits (the section of the checkout's `README.md` headed `## Accepted limits`, its first 4000 characters) and
-the last 20 declined findings in the card's area or on files the card changes. Each comes with its reason.
+the last 20 declined findings on staged files. Each comes with the first 200 characters of its reason.
+When a review lists findings declined on this card separately, Conveyor leaves them out of this list.
 Conveyor leaves out findings the owner has asked to build. Only a line
 whose `kind` is `claim wrong`, `cannot happen` or `fixed` is on this list. A line of another kind, or with no kind, is
 not, and a finding raised again from it is judged again. When the change gives a concrete wrong output that a line

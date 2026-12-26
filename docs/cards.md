@@ -953,7 +953,7 @@ through a lint gate before each review, and through the landing gate (below) bef
 after a fix of lint findings at the landing gate, the review of the change that fix left has no lint gate before it,
 because the landing gate checks that change. When another session changes it again, the next review has its lint gate.
 The gate runs the pack's lint commands on the staged change. The brief of the build and fix sessions has a
-`# Lint` section. It names the commands and tells the session to run `conveyor.sh lint` before it finishes.
+`# Lint` section. It lists any file size limits and tells the session to run `conveyor.sh lint` before it finishes.
 When a Claude or Codex card session or an `agy` build, fix or rebase session tries to end, a `Stop` hook runs
 that same lint command. If the check fails, the session gets the findings and can fix them once. The hook runs
 only the engine's own `conveyor.sh lint`. When the command passes, cannot run, or the brief has no `# Lint` section,
@@ -1684,7 +1684,7 @@ finding when the test also breaks one of the fast test rules (see Build).
 
 A project lists what it knowingly lives with under the heading `## Accepted limits` in its own `README.md`. Every
 card's reviewer reads that section and does not raise what it lists. The reviewer also gets up to 20 recent declines
-in the card's area or on files the card changes. When a card's change gives a concrete wrong
+on the card's staged files. When a card's change gives a concrete wrong
 output that a listed limit or a declined finding would hide, the reviewer still reports it as a finding that
 starts with its level and `LIMIT CONFLICT:`, and the judge rules on it as on any finding.
 
