@@ -30,8 +30,9 @@ t_planumbrella() {
   touch "$STUB/list-filed"
   landed 100102 >> "$ST/cards.jsonl"
   landed 100103 >> "$ST/cards.jsonl"
-  fx_in 'umbrellas "$(asked)"'
-  [ "$(cat "$STUB/closed")" = 100101 ] || fail "umbrella stayed open: $(cat "$T/$CASE/run.out")"
+  # The first read starts the whole-feature review. Only a later read can close the parent.
+  fx_in 'asked && wait "$wrpid" && asked'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed")" = 100101 ] || fail "umbrella stayed open: $(cat "$T/$CASE/run.out")"
 }
 
 # The shared build and review prompt lost the plan. A fenced example must not block an older issue.
