@@ -3044,7 +3044,7 @@ nowrefuse() { # <control record> <issue | card id>
 # it. Then the line names the labels the owner set to never build that it has (rules.never), the rule followups when
 # it is off for a review follow-up, else what its `Depends on:` lines name, read as the pick reads them (DEPS,
 # lib/prompts.sh): the open issues of this repository (#N), each issue of another repository (owner/repo#N) not closed
-# (its far state in the record testpick() read, as the pick skips a closed one) and the card ids; else that it
+# (its far state in the record testpick() read), outstanding card ids and split parts that hold it; else that it
 # waits on its parent issue's lines. A card has no `control force`, so what it waits on always keeps it out. With
 # <control record>, the record control() read. Fails, with a line on stderr, when a record cannot be read.
 nowcardwhy() { # <card id> <open issues json> <control record>
@@ -3061,16 +3061,18 @@ nowcardwhy() { # <card id> <open issues json> <control record>
   [ -n "$i" ] || { echo "is no card with no GitHub issue that waits to be picked"; return 0; }
   d=$(mktemp -d) || return 1
   jq -c --argjson i "$i" '{cards: (.[$i] |= del(.held))}' <<<"$rec" > "$d/cards.json" \
-    && rows=$(TACARDS=$d/cards.json PICKPARENTS=$d/pickparents TCPROBE=1 TCKEEP=1 LOCKHELD='' testpick "$2" 2>/dev/null)
+    && rows=$(TACARDS=$d/cards.json PICKPARENTS=$d/pickparents TCPROBE=1 TCKEEP=1 LOCKHELD='' testpick "$2" '' "$i" 2>/dev/null)
   rm -rf "$d"
-  # testpick()'s reading (TCKEEP): its key, the order and the record, then a line "<index> <place> <kind>" for each ready card.
+  # With an entry index, testpick gives its readiness and waits after the TCKEEP key, order and record.
+  rows=$(sed -n 4p <<<"$rows")
   [ -n "$rows" ] || { echo "conveyor: control now: cannot read the queue, so whether $1 is ready is not known; nothing changed" >&2; return 1; }
-  ! awk -v i="$i" 'NR > 3 && $1 == i { f = 1 } END { exit !f }' <<<"$rows" || return 0
-  jq -r --argjson i "$i" --argjson c "$3" --arg fu "$FOLLOWUP" --argjson open "$(jq -c 'map(.number)' <<<"$2")" "$DEPS"'.[$i] | (.labels // []) as $l | ($c.rules.never // []) as $nv
+  jq -r --argjson c "$3" --arg fu "$FOLLOWUP" --argjson open "$(jq -c 'map(.number)' <<<"$2")" "$DEPS"'select(.ready | not) | .deps as $deps | .parts as $parts | .entry | (.labels // []) as $l | ($c.rules.never // []) as $nv
     | if any($l[]; IN($nv[])) then "has a label you set to never build (\([$l[] | select(IN($nv[]))] | join(", ")))"
       elif $c.rules.followups == false and ($l | index($fu)) != null then "is a review follow-up, and the rule followups is off"
-      else [(needs[] | select(IN($open[])) | "#\(.)"), (farneeds[] as $x | select(.far[$x].open != false) | $x), carddeps[]] | unique
-        | if . != [] then "waits on what its `Depends on:` lines name (\(join(", "))) until each lands or closes" else "waits on an open issue its parent issue'"'"'s `Depends on:` lines name, or on a line of its own that is not a list of #N or one card id" end end' <<<"$(sed -n 3p <<<"$rows")"
+      else ([(needs[] | select(IN($open[])) | "#\(.)"), (farneeds[] as $x | select(.far[$x].open != false) | $x), $deps[]] | unique) as $wait
+        | [(if $wait != [] then "waits on what its `Depends on:` lines name (\($wait | join(", "))) until each lands or closes" else empty end),
+           (if $parts != [] then "waits until the split parts of #\(.parent) that are on the belt or ready have landed (\($parts | join(", ")))" else empty end)]
+        | if . != [] then join(" and ") else "waits on an open issue its parent issue'"'"'s `Depends on:` lines name, or on a line of its own that is not a list of #N or one card id" end end' <<<"$rows"
 }
 # Whether the loop's turn picks from the now list (turnask() and turnpick(), lib/run.sh): the record lists an issue
 # or a card id there, the cap is above 0, and a slot under the cap is free or fewer than NOWMAX of the loop's own cards in progress

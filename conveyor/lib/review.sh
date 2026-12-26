@@ -398,7 +398,8 @@ HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wro
 - harm: data is lost or written wrong (card records, issues, kept work); wrong code lands or pushes, or a check
   passes that should fail; the belt or a card gets stuck and nothing recovers it without a person; a stop that
   nobody is told of; private text is published; a security hole; a second copy of an existing helper, parser,
-  formatter, style or fact (never cleanup).
+  formatter, style or fact (never cleanup). An accepted violation of `## Out of scope` or change to a promised
+  contract is always harm, never cleanup or self-heals.
 - self-heals: the failure heals itself (a card waits longer, a step runs again, a slot is briefly over its cap);
   wrong or missing text that the next poll or turn corrects; extra work or cost, with no wrong result.
 - cleanup: its fix changes no behaviour: an unused variable, a redundant check, a misleading name, a stale comment

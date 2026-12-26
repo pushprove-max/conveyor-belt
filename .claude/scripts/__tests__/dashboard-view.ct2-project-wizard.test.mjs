@@ -3,7 +3,7 @@
 // its entry buttons in the project picker (parts/ct-shell.js) and Rules (panels/machine.js), and
 // shared tracker form reuse (parts/rules-tracker.js).
 import assert from 'node:assert/strict';
-import { cases, full, deliver, next, settle, advance, act, panel } from './dashboard-view.helpers.mjs';
+import { cases, css, full, deliver, next, settle, advance, act, panel } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -76,6 +76,12 @@ async function bootWizard(opts = {}) {
     role,
     handlers: {
       'GET /api/projects/logins': () => jsonRes(200, { logins: [] }),
+      'POST /api/projects/folders': (_, { path = '/repos' }) => jsonRes(200, {
+        path, parent: path === '/repos' ? '/' : '/repos', git: path !== '/repos',
+        folders: path === '/repos' ? ['a', 'b', 'demo', 'new-draft', '.private'].map(name => ({
+          name, git: true, hidden: name.startsWith('.'),
+        })) : [],
+      }),
       'POST /api/projects/inspect': () => jsonRes(200, sampleInspect()),
       ...handlers,
     },
@@ -85,12 +91,44 @@ async function bootWizard(opts = {}) {
   return { w, calls };
 }
 
-async function toTrackerStep(w, target = '/repos/demo') {
+async function chooseRepo(w, name) {
+  act(wiz(w), 'pw-target-browse').click();
+  await settle();
+  const dialog = w.document.querySelector('.pw-folders');
+  if (!act(dialog, 'pw-use').disabled) {
+    act(dialog, 'pw-up').click();
+    await settle();
+  }
+  assert.ok(act(dialog, 'pw-use').disabled, 'non-repository must not be selectable');
+  const row = [...dialog.querySelectorAll('.pw-folder-row')].find(el => el.firstChild.textContent === name);
+  assert.match(row.textContent, /git repository/);
+  row.click();
+  await settle();
+  act(dialog, 'pw-use').click();
+  assert.equal(act(wiz(w), 'pw-target').textContent, '/repos/' + name);
+}
+
+async function chooseClone(w, name) {
+  act(wiz(w), 'pw-mode-url').click();
+  const browse = act(wiz(w), 'pw-target-dir-browse');
+  assert.ok(browse.disabled);
+  assert.match(wiz(w).textContent, /Enter the repository address first/);
+  const address = act(wiz(w), 'pw-target');
+  address.value = 'https://example.com/team/' + name + '.git';
+  address.dispatchEvent(new w.Event('input'));
+  browse.click();
+  await settle();
+  const dialog = w.document.querySelector('.pw-folders');
+  dialog.querySelector('.pw-folder-row').click();
+  await settle();
+  act(dialog, 'pw-use').click();
+  assert.equal(act(wiz(w), 'pw-target-dir').textContent, '/repos/a/' + name);
+}
+
+async function toTrackerStep(w) {
   act(wiz(w), 'pw-next').click();
   await settle();
-  const inp = act(wiz(w), 'pw-target');
-  inp.value = target;
-  inp.dispatchEvent(new w.Event('input'));
+  await chooseRepo(w, 'demo');
   act(wiz(w), 'pw-next').click();
   await settle(); await settle();
 }
@@ -139,6 +177,116 @@ test('D2: non-admin sees no Add project button and wizard address says an admin 
   assert.match(wiz(w).textContent, /admin is needed/i);
   assert.equal(wiz(w).querySelector('[data-act="pw-next"]'), null, 'non-admin must not see wizard controls');
   assert.equal(calls.filter((c) => c.url.startsWith('/api/projects/')).length, 0, 'non-admin must make no project API calls');
+});
+
+test('Clearing the address must not lose the chosen clone parent on validation redraw or draft reload', async () => {
+  const { w } = await bootWizard();
+  act(wiz(w), 'pw-next').click();
+  await chooseClone(w, 'demo');
+  function address(page, value) {
+    const input = act(wiz(page), 'pw-target');
+    input.value = value;
+    input.dispatchEvent(new page.Event('input'));
+  }
+  address(w, '');
+  act(wiz(w), 'pw-next').click();
+  assert.ok(wiz(w).querySelector('.pw-field-err'));
+  const key = 'conveyor-project-wizard-draft';
+  const draft = w.sessionStorage.getItem(key);
+  address(w, 'https://example.com/team/other.git');
+  assert.equal(act(wiz(w), 'pw-target-dir').textContent, '/repos/a/other');
+
+  const { w: restored } = await bootWizard({ sessionData: { [key]: draft } });
+  assert.ok(act(wiz(restored), 'pw-target-dir-browse').disabled);
+  address(restored, 'https://example.com/team/new.git');
+  assert.equal(act(wiz(restored), 'pw-target-dir').textContent, '/repos/a/new');
+});
+
+test('Browse sends the selected clone destination with the repository name and no .git suffix', async () => {
+  const { w, calls } = await bootWizard({ handlers: {
+    'POST /api/projects/start': () => jsonRes(202, { id: 'clone', state: 'running' }),
+    'GET /api/projects/job': () => jsonRes(200, { id: 'clone', state: 'done', steps: [] }),
+  } });
+  const click = key => act(wiz(w), key).click();
+  click('pw-next');
+  await chooseClone(w, 'demo');
+  click('pw-next');
+  await settle();
+  click('tracker-pick-local');
+  click('pw-next');
+  const owner = act(wiz(w), 'pw-q-owner');
+  owner.value = 'team';
+  owner.dispatchEvent(new w.Event('input'));
+  click('pw-next');
+  click('pw-start');
+  await settle();
+  const { body } = calls.find(c => c.url === '/api/projects/start');
+  assert.equal(body.target, 'https://example.com/team/demo.git');
+  assert.equal(body.answers.targetDir, '/repos/a/demo');
+});
+
+test('Browse failure shows the reason and retry without committing a path or accepting a late reply', async () => {
+  let retry;
+  const { w } = await bootWizard({ handlers: {
+    'POST /api/projects/folders': (_, { path }) => {
+      if (!path || path === '/repos') return jsonRes(200, {
+        path: '/repos', parent: '/', git: false, folders: [{ name: '.private', git: true, hidden: true }],
+      });
+      if (!retry) {
+        retry = true;
+        return jsonRes(403, { error: 'Cannot read .private' });
+      }
+      return new Promise(resolve => { retry = resolve; });
+    },
+  } });
+  act(wiz(w), 'pw-next').click();
+  const browse = act(wiz(w), 'pw-target-browse');
+  browse.click();
+  await settle();
+  const dialog = w.document.querySelector('.pw-folders');
+  assert.equal(dialog.querySelector('.pw-folder-row'), null);
+  assert.match(act(dialog, 'pw-hidden').textContent, /Show hidden folders \(1\)/);
+  act(dialog, 'pw-hidden').click();
+  dialog.querySelector('.pw-folder-row').click();
+  await settle();
+  assert.match(dialog.textContent, /Cannot read .private/);
+  assert.ok(act(dialog, 'pw-use').disabled);
+  assert.equal(act(dialog, 'pw-retry-folders').textContent, 'Try again');
+  act(dialog, 'pw-retry-folders').click();
+  assert.match(dialog.textContent, /Loading folders/);
+  act(dialog, 'pw-up').click();
+  await settle();
+  retry(jsonRes(200, { path: '/repos/.private', parent: '/repos', git: true, folders: [] }));
+  await settle();
+  assert.equal(dialog.querySelector('code').textContent, '/repos');
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(w.document.activeElement, browse);
+  assert.equal(act(wiz(w), 'pw-target').textContent, 'No folder chosen');
+});
+
+test('the wizard address box does not use the 14ch row width as its height', async () => {
+  const { w } = await bootWizard();
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  act(wiz(w), 'pw-mode-url').click();
+  const style = w.document.createElement('style');
+  style.textContent = css;
+  w.document.head.append(style);
+  const folder = wiz(w).querySelector('.tracker-field > input.field.tracker-input[data-act="pw-target"]');
+  const box = w.getComputedStyle(folder);
+  assert.equal(box.flexBasis, 'auto');
+  assert.equal(box.flexGrow, '0');
+
+  const row = w.document.createElement('div');
+  row.className = 'answer';
+  const input = w.document.createElement('input');
+  input.className = 'field';
+  row.append(input);
+  w.document.body.append(row);
+  // jsdom resolves ch to pixels using the input's font.
+  const basis = w.getComputedStyle(input).flexBasis;
+  input.style.flexBasis = '14ch';
+  assert.equal(basis, w.getComputedStyle(input).flexBasis);
 });
 
 // Bug caught: provider picker leaking another tracker's fields or missing Local's no-account message.
@@ -245,9 +393,7 @@ test('D6 & D7: Next enforces required fields inline, and Back plus step-list lin
   assert.ok(wiz(w).querySelector('.pw-field-err'), 'missing required target must show inline error');
 
   // Fill target -> inspect -> Issue tracker
-  const tInp = act(wiz(w), 'pw-target');
-  tInp.value = '/repos/demo';
-  tInp.dispatchEvent(new w.Event('input'));
+  await chooseRepo(w, 'demo');
   act(wiz(w), 'pw-next').click();
   await settle(); await settle();
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Issue tracker');
@@ -283,7 +429,7 @@ test('D6 & D7: Next enforces required fields inline, and Back plus step-list lin
   act(wiz(w), 'pw-step-1').click();
   await settle();
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository');
-  assert.equal(act(wiz(w), 'pw-target').value, '/repos/demo');
+  assert.equal(act(wiz(w), 'pw-target').textContent, '/repos/demo');
 });
 
 test('a failed login read can be retried without restarting the wizard', async () => {
@@ -557,15 +703,12 @@ test('E1/E5/E8/E9: no next-update line, step list blocks uninspected target, und
 
   // Switch to URL mode, enter a clone folder, then switch back to folder mode.
   act(wiz(w), 'pw-next').click(); await settle();
-  act(wiz(w), 'pw-mode-url').click(); await settle();
-  const dirInp = act(wiz(w), 'pw-target-dir');
-  dirInp.value = '/srv/stale-clone'; dirInp.dispatchEvent(new w.Event('input'));
+  await chooseClone(w, 'stale-clone');
   act(wiz(w), 'pw-mode-folder').click(); await settle();
   assert.equal(wiz(w).querySelector('[data-act="pw-target-dir"]'), null);
 
   // Inspect /repos/a and walk to Review.
-  const tInp = act(wiz(w), 'pw-target');
-  tInp.value = '/repos/a'; tInp.dispatchEvent(new w.Event('input'));
+  await chooseRepo(w, 'a');
   act(wiz(w), 'pw-next').click(); await settle(); await settle();
   assert.equal(act(wiz(w), 'tracker-repo').value, 'acme/demo');
   act(wiz(w), 'pw-next').click(); await settle();
@@ -576,8 +719,7 @@ test('E1/E5/E8/E9: no next-update line, step list blocks uninspected target, und
 
   // Go back to Repository, change target to /repos/b, verify Review step cannot be jumped to without re-inspect.
   act(wiz(w), 'pw-step-1').click(); await settle();
-  const tInp2 = act(wiz(w), 'pw-target');
-  tInp2.value = '/repos/b'; tInp2.dispatchEvent(new w.Event('input'));
+  await chooseRepo(w, 'b');
   assert.equal(act(wiz(w), 'pw-step-4').disabled, true, 'forward step link must disable after target change');
   act(wiz(w), 'pw-step-4').click(); await settle();
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository');
@@ -587,13 +729,13 @@ test('E1/E5/E8/E9: no next-update line, step list blocks uninspected target, und
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Issue tracker');
   assert.equal(act(wiz(w), 'tracker-repo').value, '', 'undetected tracker must clear previous repository');
 
-  // Switch to Local, answer required field, verify Review and start payload omit hidden /srv/stale-clone.
+  // Switch to Local, answer required field, verify Review and start payload omit the hidden clone path.
   act(wiz(w), 'tracker-pick-local').click(); await settle();
   act(wiz(w), 'pw-next').click(); await settle();
   const owner2 = act(wiz(w), 'pw-q-owner');
   owner2.value = 'team-b'; owner2.dispatchEvent(new w.Event('input'));
   act(wiz(w), 'pw-next').click(); await settle();
-  assert.doesNotMatch(wiz(w).textContent, /\/srv\/stale-clone/);
+  assert.doesNotMatch(wiz(w).textContent, /stale-clone/);
   act(wiz(w), 'pw-start').click(); await settle(); await settle();
   const startCall = calls.find((c) => c.url === '/api/projects/start');
   assert.ok(startCall, 'start request should have been sent');
@@ -668,7 +810,7 @@ test('E2/E3/E6/E7: Add project resets ended job, snapshot keeps focus/fold, 504 
 });
 
 // Bug caught: Back to a done job and Forward to a new project URL called clearState() in syncJobFromUrl, deleting the typed folder and its saved draft.
-test('F1: Back to a done job and Forward keeps the new project typed folder and saved draft', async () => {
+test('F1: Back to a done job and Forward keeps the new project chosen folder and saved draft', async () => {
   const draftKey = 'conveyor-project-wizard-draft';
   const { w } = await bootWizard({
     query: '?tab=rules&view=add-project&job=job-600',
@@ -684,16 +826,14 @@ test('F1: Back to a done job and Forward keeps the new project typed folder and 
   });
   assert.match(wiz(w).textContent, /Project added/);
 
-  // Click Add project, advance to Repository, and type a new folder.
+  // Click Add project, advance to Repository, and choose a new folder.
   $(w, '#pill-scope').click(); await settle();
   act($(w, '#scope-pop'), 'add-project').click();
   await settle();
   assert.equal(new URL(w.location.href).searchParams.get('job'), null);
   act(wiz(w), 'pw-next').click();
   await settle();
-  const inp = act(wiz(w), 'pw-target');
-  inp.value = '/repos/new-draft';
-  inp.dispatchEvent(new w.Event('input'));
+  await chooseRepo(w, 'new-draft');
   assert.equal(JSON.parse(w.sessionStorage.getItem(draftKey)).target, '/repos/new-draft');
 
   // Press Back to the done job, let it load as done, then press Forward to the new project.
@@ -706,10 +846,10 @@ test('F1: Back to a done job and Forward keeps the new project typed folder and 
   await settle(); await settle();
   assert.equal(new URL(w.location.href).searchParams.get('job'), null, 'Forward must stay on the no-job URL');
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository', 'Forward must return to the Repository step');
-  assert.equal(act(wiz(w), 'pw-target').value, '/repos/new-draft', 'Forward must keep the typed folder');
+  assert.equal(act(wiz(w), 'pw-target').textContent, '/repos/new-draft', 'Forward must keep the chosen folder');
   const saved = JSON.parse(w.sessionStorage.getItem(draftKey) || 'null');
   assert.ok(saved, 'Forward must not delete the saved draft');
-  assert.equal(saved.target, '/repos/new-draft', 'saved draft must keep the typed folder');
+  assert.equal(saved.target, '/repos/new-draft', 'saved draft must keep the chosen folder');
 });
 
 function fullWithProject(name) {

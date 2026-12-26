@@ -126,6 +126,42 @@ t_refitclash() {
     || fail "#7 did not land its fitted change: $(sed -n 20p "$R/a.txt"); $(st '"\(.issue) \(.step) \(.result)"' | tr '\n' ,)"
 }
 
+# Bug: a GO waited for an away NO-GO before it could run its tests. A stale GO must not win,
+# and order must not block an unlisted GO just because the away NO-GO is listed.
+t_claimgo() {
+  ckpt after_build
+  local other=$T/$CASE/cards/c8-8
+  git -C "$R" worktree add -q --detach "$other" main || fail "peer worktree"
+  echo peer >> "$other/a.txt"; git -C "$other" add a.txt
+  echo main >> "$R/a.txt"; git -C "$R" commit -qam "main conflicts with both changes"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'cd "$R" || exit 3
+    c=c7 n=7 wt=$FXWT issue="{}" sprompt="" br="" parsecheck="" tmain="" away=""
+    peer=$CARDS/c8-8
+    record c8-8 8 picked ok "{}" && locked claim c8-8 "$peer" $$ && locked giveway c8-8 "$peer" || exit 4
+    reviewpatch() { record "$1" "$2" review "$3" "{\"patch\":\"$(cardpatch "$4")\"}"; }
+    waits8() { locked claim c7 "$wt" $$ | jq -e ".on == \"c8-8\""; }
+    reviewpatch c8-8 8 GO "$peer" && reviewpatch c7 7 GO "$wt" && waits8 || exit 5
+    reviewpatch c8-8 8 NO-GO "$peer" || exit 6
+    echo fix >> "$wt/a.txt"; git -C "$wt" add a.txt
+    waits8 || exit 7
+    reviewpatch c7 7 GO "$wt" || exit 8
+    ordered() { jq --argjson o "$1" ".order = \$o" "$ST/control.json" > "$STUB/c" && mv "$STUB/c" "$ST/control.json"; }
+    ordered "[8,7]" && waits8 || exit 10
+    ordered "[8]" && w=$(locked claim c7 "$wt" $$) && [ -z "$w" ] && jq -e ".held" "$wt.claim" || exit 13
+    ordered "[7,8]" && w=$(locked claim c7 "$wt" $$) && [ -z "$w" ] || exit 11
+    # Main drops the conflict before the Test step. Observe the test dispatch while c7 holds the files.
+    git revert --no-edit HEAD || exit 12
+    mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }
+    checks() { :; }; cardcheck() { :; }; mainredhold() { return 9; }
+    tests() { jq -e ".held" "$1.claim" && grep -qx fix "$1/a.txt" && echo dispatched; }
+    slowtests() { :; }; zerobounce() { return 1; }
+    cardtest
+    locked claim c8-8 "$peer" $$ | jq -e ".on == \"c7\""'
+  [ "$RC" = 0 ] && [ "$(grep -cx dispatched "$T/$CASE/run.out")" = 1 ] \
+    || fail "wrong GO order, Test dispatch or returning claim (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (self-heals): a card not ready (the main-red fix card) whose files a card away to be fitted (#7) and a
 # card away red, waiting for main (#8), both hold waited on #8 too: claim() held every claim away, not only those not
 # red. Each card changes line 1 of a.txt, so no two apply together, and main then changes it too, so #9's change no

@@ -836,8 +836,7 @@ privmask() {
 # the landing pull request's state (prsync(), lib/push.sh, which `conveyor.sh github` loads).
 github() {
   local d=$1 i o=
-  # An answer the same as the kept one is not written again: its time is an input of the kept snapshot (snapinputs,
-  # commands/snapshot.sh). Bug: an idle belt with no open issue wrote [] at each poll, and each made a build due.
+  # Keep the time of an unchanged answer. snapissues() compares it with the time of the loop's issue list.
   { o=$(<"$d/issues"); } 2>/dev/null
   if i=$(openissues "$FIELDS" 2>/dev/null); then { [ -f "$d/issues" ] && [ "$o" = "$i" ]; } || { printf '%s\n' "$i" > "$d/issues.new" && mv -f "$d/issues.new" "$d/issues"; }
     flakyreopened "$d/issues" || : # a flaky issue open again: its kept closing time goes (lib/flaky.sh)

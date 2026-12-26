@@ -922,6 +922,7 @@ landconflict() {
   # The one rebuild: a card that got a GO (no last NO-GO), whose reviewed change does not apply to main as it is now.
   # The follow-ups of the judge's outside findings are filed when it comes back to land.
   if [ -z "$rebased" ] && [ -z "${last:-}" ] && [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]]; then
+    fixroom || { reviewblock "$t"; return; }
     left=''; dec=''; fileup=''
     # Save the test commit before cardready() replaces the ready file after a documentation clash.
     docs=$(cardpatch "$wt" ':(exclude)*.md'); docsonly "$wt.patch" "$docs" || docs=''; docpass=''
@@ -953,6 +954,7 @@ landconflict() {
   # filed, after a GO too. Once a card, and never on a card that is itself the port of an earlier card's conflict: a
   # conflict after the port blocks for the owner.
   if [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]] && [[ $was != "rebase onto main conflicts: "* ]] && [ -s "$wt.patch" ]; then
+    fixroom || { reviewblock "$t"; return; }
     ported=1; caught=1; pass=0; rounds=0; rm -rf "$wt.rounds"; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; kp=$wt.patch; prv=$PORTREVIEW; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     finend=$ended
     left=''; dec=''; fileup=''

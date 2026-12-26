@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Part of dashboard_server.py: read-only file route (GET /api/terms/<id>/file?path=<abs>) serving files
+# Part of dashboard_server.py: read-only file route (GET /api/terms/<id>/file?path=<path>) serving files
 # from a terminal session's machine (local or over isolated SSH) in a new browser tab (#3865).
 import base64
 import binascii
@@ -54,6 +54,12 @@ def os_err(e):
     if e.errno in (errno.EACCES, errno.EPERM, errno.EISDIR, errno.ELOOP):
         err(403, 'File is not readable.')
     err(500, 'Could not access file.')
+if p.startswith('~/'):
+    p = os.path.expanduser(p)
+elif not os.path.isabs(p):
+    p = os.path.join(sys.argv[3], p)
+if not os.path.isabs(p):
+    err(500, 'Could not find the terminal folder.')
 real = os.path.realpath(p)
 try:
     st = os.stat(real)
@@ -109,7 +115,7 @@ def term_is_file_path(path):
 
 
 def _term_file_parse_path(query):
-    """Strict allowlist parser for GET /api/terms/<id>/file?path=<abs>."""
+    """Strict allowlist parser for GET /api/terms/<id>/file?path=<path>."""
     if not query:
         return None
     try:
@@ -119,7 +125,7 @@ def _term_file_parse_path(query):
     if set(q) != {'path'} or len(q['path']) != 1:
         return None
     raw = q['path'][0]
-    if not raw or not raw.startswith('/') or _base.CONTROL_CHAR.search(raw):
+    if not raw or _base.CONTROL_CHAR.search(raw):
         return None
     return raw
 
@@ -167,6 +173,13 @@ def _term_file_read_bytes(raw_path, max_bytes=None):
     return real, data
 
 
+def _term_file_tmux_args(sid, path):
+    args = ['has-session', '-t', f'={sid}']
+    if not path.startswith(('/', '~/')):
+        args.extend([';', 'display-message', '-p', '-t', f'={sid}:', '#{pane_current_path}'])
+    return args
+
+
 def _term_file_remote_script(raw_sid, raw_path, max_bytes, cached_sock):
     py_cmd = f'exec python3 -c {shlex.quote(_TERM_FILE_REMOTE_PY)} {shlex.quote(raw_path)} {int(max_bytes)}'
     if cached_sock is not None:
@@ -175,8 +188,8 @@ def _term_file_remote_script(raw_sid, raw_path, max_bytes, cached_sock):
         sock_part = _term_host._TERM_REMOTE_SOCK_PROBE_SCRIPT
     return (
         f'{sock_part} && {_term_host._TERM_REMOTE_TMUX_RESOLVE} '
-        f'&& "$t" -N -S "$s" has-session -t {shlex.quote("=" + raw_sid)} '
-        f'&& {py_cmd}'
+        f'&& cwd=$("$t" -N -S "$s" {shlex.join(_term_file_tmux_args(raw_sid, raw_path))}) '
+        f'&& {py_cmd} "$cwd"'
     )
 
 
@@ -254,9 +267,16 @@ def _term_file_content_type(real_path, data):
     return ('text/plain; charset=utf-8', False)
 
 
-def _term_file_check_local_session(session_id):
-    chk = _term.term_tmux_run('has-session', '-t', f'={session_id}')
+def _term_file_local_path(session_id, path):
+    chk = _term.term_tmux_run(*_term_file_tmux_args(session_id, path))
     _term._term_check_tmux_rc(chk, session_id, 'could not access terminal session')
+    if path.startswith('~/'):
+        path = os.path.expanduser(path)
+    elif not os.path.isabs(path):
+        path = os.path.join(chk.stdout.removesuffix('\n'), path)
+    if not os.path.isabs(path):
+        raise _term_grants._term_refuse('Could not find the terminal folder.', 500, 'file-error')
+    return path
 
 
 def _term_file_reply_err(handler, user, status, reason, msg, grant_user=None, session_id=None):
@@ -266,7 +286,7 @@ def _term_file_reply_err(handler, user, status, reason, msg, grant_user=None, se
 
 
 def term_file_get(handler, path):
-    """GET /api/terms/<id>/file?path=<abs>: serve a regular readable file from the session's machine."""
+    """GET /api/terms/<id>/file?path=<path>: serve a regular readable file from the session's machine."""
     session_id = _term._term_subpath_session_id(path, '/file')
     store = _auth.read_store()
     user = handler.authed(store)
@@ -294,14 +314,13 @@ def term_file_get(handler, path):
                                     grant_user=grant['user'])
     raw_path = _term_file_parse_path(urllib.parse.urlsplit(handler.path).query)
     if raw_path is None:
-        return _term_file_reply_err(handler, user, 400, 'bad-body', 'path must be an absolute path',
+        return _term_file_reply_err(handler, user, 400, 'bad-body', 'invalid terminal file path',
                                     grant_user=grant['user'], session_id=session_id)
     try:
         if _term_host.term_is_remote_session_id(session_id):
             real_path, data = _term_file_read_remote(session_id, raw_path)
         else:
-            _term_file_check_local_session(session_id)
-            real_path, data = _term_file_read_bytes(raw_path)
+            real_path, data = _term_file_read_bytes(_term_file_local_path(session_id, raw_path))
         ctype, sandbox_csp = _term_file_content_type(real_path, data)
     except _auth.Refused as e:
         return _term_file_reply_err(handler, user, e.code, _term._term_refusal_reason(e), str(e),

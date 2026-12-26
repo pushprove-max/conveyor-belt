@@ -268,7 +268,7 @@ class Idle(unittest.TestCase):
                                  ({"loop": False, "state": "paused by daily limit", "time": "2026-12-03T04:59:00Z", "dayEnds": "2026-12-03T05:00:00Z"}, ["no loop is running"]),
                                  # Bug it catches (self-heals h47e5baf3995c): projects pinned to an older engine write
                                  # no dayEnds, so requiring dayEnds dropped their daily-limit warning on fresh snapshots
-                                 # (within 6 * $poll = 360 s of NOW, covering snapshot.sh's 300 s SNAPIDLE keep).
+                                 # (within 6 * $poll = 360 s of NOW).
                                  ({"loop": False, "state": "paused by daily limit", "time": "2026-12-03T09:55:00Z"}, [paused]),
                                  ({"loop": False, "state": "paused by all-projects daily limit", "time": "2026-12-03T09:55:00Z"}, [paused]),
                                  # Bug it catches (review E1): a kept no-dayEnds snapshot from the evening before (or

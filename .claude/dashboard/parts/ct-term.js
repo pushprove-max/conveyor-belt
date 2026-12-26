@@ -81,7 +81,11 @@
     let filePath;
     try { filePath = decodeURIComponent(parsed.pathname); } catch { return null; }
     if (!filePath.startsWith('/') || hasControlChar(filePath)) return null;
-    return `/api/terms/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(filePath)}`;
+    return terminalFileUrl(sessionId, filePath);
+  }
+
+  function terminalFileUrl(sessionId, filePath) {
+    return sessionId && `/api/terms/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(filePath)}`;
   }
 
   function safeLinkUrl(raw, state) {
@@ -95,12 +99,12 @@
     return parsed.href;
   }
 
-  function openSafeLink(state, ev, rawUri) {
+  function openSafeLink(state, ev, rawUri, filePath) {
     if (state.disposed || ev?.button > 0 || ev?.shiftKey) return;
     // Ignore xterm's own activation after dragging back onto a link.
     if (ev?.type === 'mouseup' && !ev.sourceCapabilities?.firesTouchEvents) return;
     if (state.term && typeof state.term.hasSelection === 'function' && state.term.hasSelection()) return;
-    const safeHref = safeLinkUrl(rawUri, state);
+    const safeHref = filePath ? terminalFileUrl(state.sessionId, filePath) : safeLinkUrl(rawUri, state);
     if (!safeHref) return;
     state.win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
   }
@@ -182,7 +186,6 @@
   function dispatchOneChunk(state) {
     const entry = state.queue.shift();
     if (!entry) return false;
-    TERM_OSC52.scanOsc52Chunk(state, entry.chunk);
     // Browsers throttle write callbacks in hidden tabs; omit the callback while hidden so draining never stalls.
     if (state.hiddenPaused) {
       state.inWrite = true;
@@ -435,6 +438,8 @@
 
   function wireTerminal(state, term) {
     trackKeyboardModes(state, term);
+    const osc52 = TERM_OSC52.installOsc52(term, state.win);
+    if (osc52) state.disposables.push(osc52);
     installCustomKeys(state, term);
     if (typeof term.paste === 'function') {
       const origPaste = term.paste;
@@ -665,9 +670,9 @@
     try {
       term.open(el);
       wireTerminal(state, term);
-      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter);
       state.touchSelect = mountTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
+      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter);
       if (opts?.webgl !== false) loadWebglAddon(state, term, runtime.WebglAddon);
       state.term = term;
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });
@@ -855,7 +860,6 @@
     state.progressListeners.clear();
     state.programStatusListeners.clear();
     state.blurListeners.clear();
-    TERM_OSC52.resetOsc52(state.osc52);
     cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon, state.progressAddon, state.programStatusAddon);
   }
 
@@ -885,7 +889,6 @@
       kittyStack: [], modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0, startCell: null },
       touchSelect: null,
-      osc52: TERM_OSC52.createOsc52State(),
       queue: [], disposables: [], domListeners: [],
       inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(), blurListeners: new Set(),
     };

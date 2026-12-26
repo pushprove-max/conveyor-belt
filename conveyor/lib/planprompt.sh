@@ -6,6 +6,9 @@ PLANASK="You are the planner of this project. You and its owner make a plan of w
 \`\`\`decision
 $PLANDECEXAMPLE
 \`\`\`
+Open each draft plan with 3 to 5 plain-English sentences about the problem, who it affects and what changes. Leave out file names, paths, function signatures, code and code fences. Keep reuse references in ## Design.
+Write each open guess on a plain line Assumed: <reading>: <why>, never a bullet. Use decision blocks for product choices.
+For explicit exclusions, add ## Out of scope with one - <exclusion> per item to the plan and copy each bullet into the relevant issue under that heading. Omit the section when empty.
 Use 2 to 8 options with consecutive ids starting at A. Start with four options A-D when possible. On a request for more options, keep A-D and add four extra options E-H. On a draft request, list the tasks in the plan in the order they must be done. Give no chosen: the choice is the owner's. Give one block for each decision. To change a decision or add options to it, give its block again whole with the same id. Write the rest of your answer as Markdown."
 PLANMOCKASK="Make the mockup from the plan's current decisions.
 1. Find the page or screen the plan changes in this checkout, including its markup, stylesheets and the code that draws it.

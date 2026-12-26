@@ -96,7 +96,14 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     writeText(text) { clipboardWrites.push(text); return Promise.resolve(); },
     readText() { clipboardReads += 1; return Promise.resolve('SECRET'); },
   };
-  Object.defineProperty(window.navigator, 'clipboard', { configurable: true, get: () => clipboardImpl });
+  let clipboardAccesses = 0;
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    get() {
+      clipboardAccesses += 1;
+      return clipboardImpl;
+    },
+  });
   window.open = (url, target, features) => {
     openCalls.push({ url, target, features });
     return null;
@@ -145,6 +152,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.userInputListeners = new Set();
       this.titleListeners = new Set();
       this.csiHandlers = [];
+      this.oscHandlers = new Map();
       this.dataSubDisposed = false;
       this.titleSubDisposed = false;
       this.addons = [];
@@ -181,6 +189,10 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
         },
       };
       this.parser = {
+        registerOscHandler: (ident, cb) => {
+          this.oscHandlers.set(ident, cb);
+          return { dispose: () => this.oscHandlers.delete(ident) };
+        },
         registerCsiHandler: (id, cb) => {
           const entry = { id, cb, disposed: false };
           this.csiHandlers.push(entry);
@@ -201,6 +213,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
         this.emitData(d);
       };
       this.emitTitle = (t) => { for (const cb of this.titleListeners) cb(t); };
+      this.triggerOsc = (ident, data) => this.oscHandlers.get(ident)?.(data);
       this.triggerCsi = (prefix, final, params) => {
         for (const h of this.csiHandlers) {
           if (!h.disposed && h.id.prefix === prefix && h.id.final === final) h.cb(params);
@@ -356,6 +369,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks, unicode11s, searches, programStatuses,
     focusCalls, openCalls, clipboardWrites, timers, fireTimers, makeAdapter, setVisibility,
     getClipboardReads: () => clipboardReads,
+    getClipboardAccesses: () => clipboardAccesses,
     setClipboard: (next) => { clipboardImpl = next; },
     cleanup: () => window.close(),
   };
@@ -568,6 +582,116 @@ test('terminal link clicks survive motion and output, while tmux receives drags 
     mouse('mouseup', 204, 5, true);
     assert.deepEqual(opened, []);
     assert.deepEqual(inputs, []);
+  } finally {
+    adapter.dispose();
+    env.cleanup();
+  }
+});
+
+test('tmux cut OSC 8 links in older messages open beyond the first letter without absorbing nearby text', async () => {
+  const env = makeRealXtermEnv();
+  const { window, doc, host } = env;
+  let term;
+  class SpyTerminal extends window.Terminal {
+    constructor(opts) { super(opts); term = this; }
+  }
+  const adapter = window.CT_TERM.createTermAdapter({ win: window, doc, Terminal: SpyTerminal, sessionId: 'ct-abc123' });
+  try {
+    const opened = [];
+    window.open = url => opened.push(url);
+    await adapter.mount(host, { cols: 80, rows: 24 });
+    const { mouse } = setMouseMetrics(term);
+    const write = data => new Promise(resolve => adapter.write(data, resolve));
+    const cut = (name, style = '4;34') =>
+      `${ESC}[${style}m${ESC}]8;;file:///reports/${name}.md\x07r${ESC}]8;;\x07eports/${name}.md${ESC}[0m`;
+    const a = '/api/terms/ct-abc123/file?path=%2Freports%2Fa.md';
+    const b = '/api/terms/ct-abc123/file?path=%2Freports%2Fb.md';
+    const click = (col, row = 0) => {
+      mouse('mousedown', col * 8 + 4, row * 16 + 5);
+      mouse('mouseup', col * 8 + 4, row * 16 + 5);
+      return opened.splice(0);
+    };
+    const wrapped = `${ESC}[3;78H${cut('a')}`;
+    await write(`${cut('a')}, ${cut('b')} normal\r\n${cut('a', '34')}${wrapped}`);
+    mouse('mousemove', 44);
+    const { range } = term._core._linkifier.value._currentLink.link;
+    assert.deepEqual([range.start.x, range.end.x], [1, 12]);
+    for (const col of [0, 5, 11]) assert.deepEqual(click(col), [a]);
+    assert.deepEqual(click(12), []);
+    assert.deepEqual(click(13), []);
+    assert.deepEqual(click(20), [b]);
+    assert.deepEqual(click(28), []);
+    assert.deepEqual(click(5, 1), []);
+    assert.deepEqual(click(5, 3), [a]);
+    mouse('mousedown', 636, 37);
+    await write(wrapped);
+    mouse('mousemove', 4, 53);
+    mouse('mouseup', 4, 53);
+    assert.deepEqual(opened.splice(0), [a]);
+
+    // An explicit line break at the right edge also continues the link, until the style changes.
+    await write(`${ESC}[5;69H${cut('a')}\r\n${ESC}[4;34mmore${ESC}[44mstop${ESC}[0m`);
+    assert.deepEqual(click(3, 5), [a]);
+    assert.deepEqual(click(4, 5), []);
+
+    // Plain paths were inert without OSC 8, and must not take over URLs or non-files.
+    const route = path => [`/api/terms/ct-abc123/file?path=${encodeURIComponent(path)}`];
+    await write(`${ESC}[7;1Hreports/a.md /x/a.ts:12-20 (./b/c.html).\r\nand/or 12/26 https://example.com/reports/a.md`);
+    assert.deepEqual(opened, []);
+    assert.deepEqual(click(5, 6), route('reports/a.md'));
+    assert.deepEqual(click(25, 6), route('/x/a.ts'));
+    assert.deepEqual(click(30, 6), route('./b/c.html'));
+    assert.deepEqual(click(38, 6), []);
+    assert.deepEqual(click(2, 7), []);
+    assert.deepEqual(click(9, 7), []);
+    assert.deepEqual(click(40, 7), ['https://example.com/reports/a.md']);
+    await write(`${ESC}[9;78H../notes/a.md#L12 ~/x/y.js:12`);
+    assert.deepEqual(click(78, 8), route('../notes/a.md'));
+    assert.deepEqual(click(13, 9), route('../notes/a.md'));
+    assert.deepEqual(click(25, 9), route('~/x/y.js'));
+
+    // Interior punctuation used to turn a path or a URL tail into a different file.
+    const address = 'https://github.com/o/r/blob/main/app/(shop)/cart/page.tsx';
+    await write(`${ESC}[11;1Happ/[slug]/page.tsx [slug]/a,b;c.ts\r\n${address}`);
+    assert.deepEqual(click(15, 10), route('app/[slug]/page.tsx'));
+    assert.deepEqual(click(32, 10), route('[slug]/a,b;c.ts'));
+    assert.ok(click(address.length - 2, 11).every(url => url === address));
+
+    // A compiler column or grep text after the line number used to hide the path.
+    await write('\r\nsrc/a.ts:12:5 src/a.ts:12:import x');
+    assert.deepEqual(click(4, 12), route('src/a.ts'));
+    assert.deepEqual(click(18, 12), route('src/a.ts'));
+
+    // A wrapper can span words or several files. Each click must send just its own path.
+    const lines = [
+      '(see reports/a.md)', '(reports/a.md, reports/b.md)', 'Read(reports/a.md)',
+      '[plan](reports/a.md)', 'src/a.ts(12,5)', '"reports/a.md."', '|reports/a.md|',
+      'a/b.md,c/d.md', 'one,two/a.test.ts',
+    ];
+    await write(`\r\n${lines.join('\r\n')}`);
+    for (const [i, line] of lines.entries()) {
+      for (const path of ['reports/a.md', 'reports/b.md', 'src/a.ts', 'a/b.md', 'c/d.md', 'one,two/a.test.ts']) {
+        if (line.includes(path)) assert.deepEqual(click(line.indexOf(path) + 2, 13 + i), route(path), line);
+      }
+    }
+
+    // A dotted route component truncated the path, and a Markdown label became part of it.
+    await write(`\r\napp/[...slug]/page.tsx pages/[...slug].tsx [src/app](src/app/page.tsx)`);
+    assert.deepEqual(click(8, 22), route('app/[...slug]/page.tsx'));
+    assert.deepEqual(click(32, 22), route('pages/[...slug].tsx'));
+    assert.deepEqual(click(62, 22), route('src/app/page.tsx'));
+
+    // Trailing punctuation hid both bare files and files with line numbers.
+    await write('\r\nReading reports/a.md... src/a.ts:12... app/[...slug,rest]/page.tsx');
+    assert.deepEqual(click(12, 23), route('reports/a.md'));
+    assert.deepEqual(click(34, 23), route('src/a.ts'));
+    assert.deepEqual(click(50, 23), route('app/[...slug,rest]/page.tsx'));
+
+    // Quotes inside JSON and possessives hid links. An apostrophe inside a name must survive.
+    await write(`${ESC}[1;1H${ESC}[2K{"path":"reports/a.md","line":3} reports/a.md's reports/it's.md`);
+    assert.deepEqual(click(12), route('reports/a.md'));
+    assert.deepEqual(click(39), route('reports/a.md'));
+    assert.deepEqual(click(54), route("reports/it's.md"));
   } finally {
     adapter.dispose();
     env.cleanup();
@@ -1246,60 +1370,48 @@ test('OSC 52 allows wrapped base64 and empty clears while rejecting read queries
     const adapter = env.makeAdapter();
     await adapter.mount(env.host);
     const term = env.terms[0];
-    term.syncWrite = true;
     const inputs = [];
     const replies = [];
     adapter.onUserInput((d) => inputs.push(d));
     adapter.onTermReply((d) => replies.push(d));
     const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 
-    // Valid BEL, wrapped base64, empty clear, ST with empty selection (tmux set-buffer -w), pc selection,
-    // and UTF-8 containing 0x9c/0x9d bytes.
+    const send = (data) => assert.equal(term.triggerOsc(52, data), true);
+    const accesses = env.getClipboardAccesses();
+    send('c;?');
+    send(';?');
+    assert.equal(env.getClipboardAccesses(), accesses, 'queries must not access navigator.clipboard');
+
     const utf8Text = 'café “quote”';
     const wrapped = b64('hello wrapped world').match(/.{1,8}/g).join('\r\n');
-    adapter.write(`${ESC}]52;c;${b64('hello')}\x07`);
-    adapter.write(`${ESC}]52;c;${wrapped}\x07`);
-    adapter.write(`${ESC}]52;c;\x07`);
-    adapter.write(`${ESC}]52;;${b64('from-tmux')}${ESC}\\`);
-    adapter.write(`${ESC}]52;pc;${b64('both')}\x07`);
-    adapter.write(`prefix “x” ${ESC}]52;c;${b64(utf8Text)}\x07 suffix`);
-
-    // Split across separate write() calls (including ESC/] and ESC/\ boundaries) and across 16 KiB chunks.
     const big = 'A'.repeat(env.CT.MAX_OSC52_BYTES);
-    adapter.write(ESC);
-    adapter.write(`]52;c;${b64('split-start')}${ESC}`);
-    adapter.write('\\');
-    adapter.write(`${ESC}]52;c;${b64(big)}\x07`);
+    send('c;' + b64('hello'));
+    send('c;' + wrapped);
+    send('c;');
+    send(';' + b64('from-tmux'));
+    send('pc;' + b64('both'));
+    send('c;' + b64(utf8Text));
+    send('c;' + b64(big));
 
-    // Ignored: '?' read queries, non-c selections, invalid base64/UTF-8, oversized, and CAN-aborted.
-    const overBig = 'B'.repeat(env.CT.MAX_OSC52_BYTES + 1);
-    const badUtf8 = Buffer.from([0xff, 0xfe]).toString('base64');
-    adapter.write(`${ESC}]52;c;?\x07`);
-    adapter.write(`${ESC}]52;;?${ESC}\\`);
-    adapter.write(`${ESC}]52;p;${b64('primary')}\x07`);
-    adapter.write(`${ESC}]52;s;${b64('select')}\x07`);
-    adapter.write(`${ESC}]52;0;${b64('cut0')}\x07`);
-    adapter.write(`${ESC}]52;c;not!base64\x07`);
-    adapter.write(`${ESC}]52;c;abc\x07`);
-    adapter.write(`${ESC}]52;c;${badUtf8}\x07`);
-    adapter.write(`${ESC}]52;c;${b64(overBig)}\x07`);
-    adapter.write(`${ESC}]52;c;${b64('aborted')}\x18${ESC}]52;c;${b64('after-abort')}\x07`);
+    for (const sel of ['p', 's', '0', 'c8', 'cx']) send(sel + ';' + b64('invalid selection'));
+    send('c');
+    send('c;not!base64');
+    send('c;abc');
+    send('c;' + Buffer.from([0xff, 0xfe]).toString('base64'));
+    send('c;' + b64(big + 'B'));
 
-    assert.deepEqual(
-      env.clipboardWrites,
-      ['hello', 'hello wrapped world', '', 'from-tmux', 'both', utf8Text, 'split-start', big, 'after-abort'],
-    );
+    assert.deepEqual(env.clipboardWrites, ['hello', 'hello wrapped world', '', 'from-tmux', 'both', utf8Text, big]);
     assert.equal(env.getClipboardReads(), 0, 'OSC 52 query must never read navigator.clipboard');
     assert.deepEqual(inputs, [], 'OSC 52 must never emit user input');
     assert.deepEqual(replies, [], 'OSC 52 query must never reply to the PTY');
 
-    // Missing or rejecting clipboard must not throw or stall terminal writes.
     env.setClipboard(undefined);
-    assert.equal(adapter.write(`${ESC}]52;c;${b64('no-clip')}\x07`), true);
+    send('c;' + b64('no-clip'));
     env.setClipboard({ writeText: () => Promise.reject(new Error('denied')) });
-    assert.equal(adapter.write(`${ESC}]52;c;${b64('denied')}\x07`), true);
+    send('c;' + b64('denied'));
     await new Promise((r) => setImmediate(r));
     adapter.dispose();
+    assert.equal(term.triggerOsc(52, 'c;'), undefined, 'disposed terminal must release its OSC handler');
   } finally {
     env.cleanup();
   }

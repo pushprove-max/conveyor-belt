@@ -68,11 +68,56 @@ buildersandbox() { # <worktree> [debug]
     indexdir=$(git rev-parse --absolute-git-dir) || return 1
     [[ $indexdir == "$main/.git/worktrees/"* ]] || { echo "conveyor: unexpected Git directory $indexdir" >&2; return 1; }
   fi
+  local st='' hostdir='' shotslock='' path tree writable
+  local params=() readonly_binds=() rules='' lockrule=''
+  for tree in ST HOSTDIR DATADIR; do
+    case $tree in
+      ST) path=${ST:-} ;;
+      HOSTDIR) path=${HOST:+${HOST%/*}} ;;
+      DATADIR) path=${VERSIONS:+${VERSIONS%/*}} ;;
+    esac
+    [ -n "$path" ] || continue
+    while [[ $path == */ && $path != / ]]; do path=${path%/}; done
+    [ ! -L "$path" ] && f=$(p_realpath "$path") && [ "$f" != / ] && { [ -d "$f" ] || p_absent "$f"; } || {
+      echo "conveyor: cannot isolate $path" >&2; return 1; }
+    for writable in "$wt" "$wt.briefs" "$shotsdir" "$temp" "${files[@]}" "$objects" "$indexdir"; do
+      # An installed checkout can live below the data folder. MAIN governs its Git writes.
+      if [[ $tree == DATADIR && $main == "$f/"* && $writable == "$main/"* ]]; then continue; fi
+      [[ $f/ != "$writable/"* && $writable/ != "$f/"* ]] || {
+        echo "conveyor: cannot isolate $path from writable path $writable" >&2; return 1; }
+    done
+    case $tree in
+      ST)
+        st=$f
+        [[ $st != "$main"/* ]] || continue
+        [ -d "$st" ] || { echo "conveyor: cannot isolate missing state folder $path" >&2; return 1; } ;;
+      HOSTDIR)
+        hostdir=$f shotslock=$f/machine/shots.lock
+        [ ! -L "$hostdir/machine" ] && [ ! -L "$shotslock" ] && { [ ! -e "$shotslock" ] || [ -f "$shotslock" ]; } || {
+          echo "conveyor: unsafe shots lock $path/machine/shots.lock" >&2; return 1; }
+        params+=(-D "SHOTSLOCK=$shotslock")
+        rules+=' (deny file-write* (require-all (subpath (param "HOSTDIR")) (require-not (literal (param "SHOTSLOCK")))))'
+        lockrule=' (allow file-write* (literal (param "SHOTSLOCK")))' ;;
+      DATADIR)
+        [[ $f != "$main"/* && $f != "$root"/* && $f != "${st:-/}"/* && $f != "${hostdir:-/}"/* && $f != "$hostdir" && $f != "$st" ]] || continue ;;
+    esac
+    params+=(-D "$tree=$f")
+    if [[ $tree == DATADIR && $main == "$f/"* ]]; then
+      rules+=' (deny file-write* (require-all (subpath (param "DATADIR")) (require-not (subpath (param "MAIN")))))'
+    elif [ "$tree" != HOSTDIR ]; then
+      rules+=" (deny file-write* (subpath (param \"$tree\")))"
+    fi
+    if [[ $tree == HOSTDIR || -d $f ]]; then readonly_binds+=(--ro-bind "$f" "$f"); fi
+  done
+  if [ -n "$shotslock" ]; then
+    [[ $shotslock != "$dir"/* && $shotslock != "${st:-/}"/* ]] && mkdir -p "$hostdir/machine" && : >> "$shotslock" || {
+      echo "conveyor: cannot prepare shots lock $shotslock" >&2; return 1; }
+  fi
   mkdir -p "$shotsdir" || return 1
   if p_darwin; then
     KEEP+=(sandbox-exec -D "MAIN=$main" -D "OBJECTS=$objects" -D "INDEXDIR=$indexdir" -D "TEMP=$temp"
       -D "LEDGER=$dir" -D "ROOT=$root" -D "WT=$wt" -D "BRIEFS=$wt.briefs" -D "SHOTS=$shotsdir"
-      -D "TRAILERS=${files[0]}" -D "FAIL=${files[1]}" -D "REFUSED=${files[2]}" -D "SHOTSCOUNT=${files[3]}" -p
+      -D "TRAILERS=${files[0]}" -D "FAIL=${files[1]}" -D "REFUSED=${files[2]}" -D "SHOTSCOUNT=${files[3]}" "${params[@]}" -p
       '(version 1) (allow default)
        (deny file-write* (subpath (param "LEDGER")))
        (deny file-write* (require-all (subpath (param "MAIN"))
@@ -81,10 +126,10 @@ buildersandbox() { # <worktree> [debug]
          (require-not (subpath (param "WT"))) (require-not (subpath (param "BRIEFS")))
          (require-not (subpath (param "SHOTS"))) (require-not (subpath (param "TEMP")))
          (require-not (literal (param "TRAILERS"))) (require-not (literal (param "FAIL")))
-         (require-not (literal (param "REFUSED"))) (require-not (literal (param "SHOTSCOUNT")))))')
+         (require-not (literal (param "REFUSED"))) (require-not (literal (param "SHOTSCOUNT")))))'"$rules$lockrule")
   else
     # A private /proc hides the parent's writable mounts.
-    KEEP+=(bwrap --bind / / --dev /dev --unshare-pid --proc /proc "${tmpbinds[@]}" --ro-bind "$main" "$main")
+    KEEP+=(bwrap --bind / / --dev /dev --unshare-pid --proc /proc "${tmpbinds[@]}" --ro-bind "$main" "$main" "${readonly_binds[@]}")
     for f in "$objects" "$indexdir"; do
       [ "$f" = "$wt" ] || KEEP+=(--bind "$f" "$f")
     done
@@ -96,6 +141,7 @@ buildersandbox() { # <worktree> [debug]
       KEEP+=(--bind "$f" "$f")
     done
     [ "$temp" = "$wt" ] || KEEP+=(--bind "$temp" "$temp")
+    [ -z "$shotslock" ] || KEEP+=(--bind "$shotslock" "$shotslock")
     KEEP+=(--new-session --die-with-parent --)
   fi
 }

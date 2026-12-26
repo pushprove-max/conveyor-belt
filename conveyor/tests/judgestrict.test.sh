@@ -164,6 +164,23 @@ t_rulingtreenearby() {
     || fail "earliest exact ruling at f.txt:2 from review 1 was not preserved when review 2 ruled f.txt:2 again: $(cat "$T/$CASE/earliest")"
 }
 
+# A reviewer could miss excluded internal work or the judge could downgrade it to cleanup.
+t_reviewscope() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  fx_in 'names && printf "%s" "$REVIEW" > "$T/$CASE/reviewer" && judgeprompt "[]" > "$T/$CASE/judge"'
+  [ "$RC" = 0 ] || fail "could not build scope prompts: $(cat "$T/$CASE/run.out")"
+  local review judge
+  review=$(<"$T/$CASE/reviewer")
+  judge=$(tr '\n' ' ' < "$T/$CASE/judge" | tr -s ' ')
+  [[ $review == *'If the issue has `## Out of scope`, report each implemented exclusion as [P1]. Quote the bullet and offending diff line (At <file:line>: `...`)'* ]] \
+    || fail "review omitted the conditional P1 exclusion check or its proof"
+  [[ $review == *'Flag clearly unrequested behaviour or material external contract changes where the diff contradicts the issue. Exempt necessary tests, helpers and sibling fixes.'* ]] \
+    || fail "review missed scope changes or flagged necessary support work"
+  [[ $judge == *'An accepted violation of `## Out of scope` or change to a promised contract is always harm, never cleanup or self-heals.'* ]] \
+    || fail "judge could downgrade an exclusion or contract violation"
+}
+
 # Bug it catches (#3659): judgeprompt() and HARMRULE omitted SSOT duplication from harm, kept REUSECHECK at P2, and
 # told judges to decline repeated findings made untrue by a fix with `other` (refused at P1 by JUDGELIMITS).
 t_reuseprompt() {

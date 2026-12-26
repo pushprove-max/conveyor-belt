@@ -2085,7 +2085,8 @@ gets pipeline review only when `pipelineFiles` covers its path.
 
 A full run, of the whole selection, is allowed in three cases only:
 
-1. a card's first test run: no test line of the card before it. A retried card's first run is one when main moved
+1. a card's first test run. An earlier step does not count if the project checks stopped it or it selected no
+   test file. A retried card's first run is one when main moved
    since its kept list was made; on the same main, it keeps its passes.
 2. a merge in doubt: a file the merge onto main changed does not parse, or the session that brought the change onto
    main edited it outside the conflicts (or, for a rebuild or a port, beyond what main changed).
@@ -4042,7 +4043,8 @@ on from main as it is then. A ready card lands first: a card whose review gave a
 not wait for a card it overlaps that is still in its tests or its fix, even one picked before it. When both are
 ready, the card that became ready first lands first. The card that was passed is then put on main with the landed
 change, as below: it is reviewed again only when a session had to fit it, and its tests run again only when its change
-is not the one that passed. A card in `order` still goes before a card that is not in it. Its change is put on main with a plain apply, or, where that fails, with a three-way
+is not the one that passed. While a card in `order` holds the files, a card outside the list waits for it.
+Its change is put on main with a plain apply, or, where that fails, with a three-way
 merge: when either leaves no conflict it goes on to its tests and lands with no rebuild session and no second review
 (the merged change's own added and removed lines are what was reviewed and tested; only the lines around them moved).
 A merge counts only when it leaves those same lines: a change main holds already merges to nothing and does not.
@@ -4086,7 +4088,12 @@ A card is ready once its review gave a GO and its own product checks and changed
 keeps the card's place in line. At landing, Conveyor tries the fast resolver once for a Markdown conflict.
 If it cannot resolve the conflict, a second conflict occurs or a code file conflicts, Conveyor starts the rebuild.
 A card that waits on another card's files runs no lint, checks or tests while it waits. If it needs a pass, it runs its Test
-step once, at its turn, on main after that card landed. When a card starts its
+step once, at its turn, on main as it is then. A card with a GO on its current change can take the turn of a
+card that gave way and has no GO on its current change. This applies even if only the card that gave way is in
+`order`. If both issues are in the list, the earlier one goes first. A card that gave way to wait for a red main
+keeps its place.
+
+When a card starts its
 Test step (`orderfix()`, `lib/claim.sh`), the order of the cards that wait on its files is fixed: the claim of each one
 names the card it lands after (`after`), and it waits on that card while that card has a live claim and has not given
 way, whatever card goes first by the rules below. A ready card is the one exception (a ready card lands first): a
@@ -4118,7 +4125,8 @@ on main, as main red, and the main-red fix card fixes it.
 A card whose issue is in the control record's `order` list does not wait for a card that is not in the list: it claims
 the files and goes on to land while that card holds them. The card it went past waits for it at its own next claim
 (before it lands), and is brought onto main and reviewed again if main moved under it, even
-when its change still applies there. Two ordered cards never go past each other. Among waiting cards with no holder, an ordered card goes first, the earlier in
+when its change still applies there. An ordered card waits for another ordered card that still holds the files.
+Among waiting cards with no holder, an ordered card goes first, the earlier in
 `order` first; otherwise the older pick goes first, except that a card whose change applies to main goes before an older
 waiting card whose change does not and that is not earlier in `order`. When the changes of two waiting cards both no
 longer apply to main, the older pick goes first, and the other card waits for it.
@@ -4146,8 +4154,11 @@ and confirmed by a second click (`conveyor.sh declined dismiss
 [--by <who>] <id>...`), take lines off the panel: each keeps who dismissed it and when (`dismissed`) and stays in the
 list, so the reviewer is still told not to raise it when its kind allows that (below).
 
-Thirteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
+Fourteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 
+- If a card implements an item under `## Out of scope`, the reviewer reports a P1 and quotes the bullet and the diff line.
+  Reviewers also flag clearly unrequested behaviour or material changes to an external contract when the diff contradicts
+  the issue. Necessary tests, helpers and sibling fixes are exempt.
 - Each test the change adds names the bug it would catch.
 - A test that only finds text in a source file, where the behaviour could be run, is a finding. One whose one-line
   comment says no behaviour can be run, such as a stylesheet rule in a test with no layout, is not.
@@ -4267,11 +4278,13 @@ When only `loop.json` changed, the Board shows the building count of the snapsho
 When no loop runs, the Board counts no card building. The snapshot's `health.loop` tells you if the loop runs at the
 time it is printed: it is true while the process that `loop.json` names runs. So a loop that starts or stops shows in
 /pulse and on the Board before the next snapshot is made. `health.commit` then names the commit that loop runs on. When a
-record line, the control record, a card's live record, the list of issues, the pack, the test map or the release run's
-record changes, one process makes a new snapshot in the background and puts it in place whole. It also does
-this when the snapshot is more than 30 seconds old. But while no card runs, GitHub gives the same answers and, when
-the host file sets the all-projects daily limit, no project's spend today changes, it does not make a new snapshot
-for up to 5 minutes after the last one: it dates the last one again, and `snapshotAt` and
+record line, the control record, a card's answer, the pack, the test map or the release run's record changes,
+one process makes a new snapshot in the background and puts it in place whole. After each build, even one that
+fails, it waits three times the build time, at least 5 seconds and at most 5 minutes. One more build covers
+changes that came in during the build and the wait. A live record or a new issue read time alone does not start
+another build. When the snapshot is over 30 seconds old, Conveyor checks the issue lists and other card files.
+While no card runs and nothing changes, it can keep the snapshot for up to 15 minutes after the last build.
+It dates the last one again, and `snapshotAt` and
 `snapshotAge` then count from that time. A reader does
 not wait for it, and it does not get a part of a snapshot. `conveyor.sh snapshot --fresh` makes a new snapshot now,
 prints it and keeps it. When a snapshot is already being made, it waits until that one is done. Then the calls that

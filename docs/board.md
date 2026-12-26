@@ -226,9 +226,14 @@ shows the host name, **remote** or **local**.
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
+- Click a file path such as `reports/a.md` to open the file in a new tab. A relative path starts in the
+  current folder of the session's tmux pane. `~/` starts in your home folder on the session's machine.
+  The path must have a slash and a file extension, with no spaces. The Board ignores a line number
+  such as `:12`, `:12-20` or `#L12` at the end.
 - A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Both OSC 8 and plain-text
   `file://` links open the file from that session's machine in a new tab through the Board when the host is empty,
-  `localhost`, or the session's host name. Click anywhere on the link, even after you scroll. If the pointer stays
+  `localhost`, or the session's host name. Click any letter of a link, even in older messages
+  you scroll back to. If the pointer stays
   on the link until you release the button, the link opens. You can move between rows of a wrapped link even
   while the program redraws it. Drag off the link to select text in tmux. To select
   text in the browser, hold `Shift` on Linux or Windows, or `Option` on macOS. The terminal ignores links with
@@ -1007,10 +1012,11 @@ Then the row goes away.
 
 The same row shows **Old** when the snapshot is more than a minute old and its next read is late. The live feed reads
 a project that does not change less often while no card is in progress. Each read that finds no change dates the snapshot again. The row shows **Old** only when no read comes
-in that time and the time that one snapshot build takes on that machine. That time is 1.5 times the p95 of the last
-50 recorded snapshot builds, and at least 30 seconds. Run `conveyor.sh snapshot --times` to see one summary row for
-each stage of the kept builds. Until 5 builds have ended, it is 30 seconds. When the
-live feed does not run, the Board has no time for the next read. Then the row shows **Old** only after the build time.
+in that time plus an allowance for two builds and the wait between them. The Board uses the p95 of the last
+50 recorded snapshot builds for each build. It allows three times that for the wait, up to 5 minutes.
+The total allowance is at least 30 seconds. Until 5 builds have ended, it is 30 seconds.
+Run `conveyor.sh snapshot --times` to see one summary row for each stage of the kept builds.
+Without a live feed, the Board uses only the allowance and the one-minute minimum.
 
 A refresh changes the data in place and never moves the page.
 While you scroll the page, new data waits until you stop, and then the Board shows it. A click, or a key press that does not scroll the page, shows it at once.
@@ -1526,6 +1532,15 @@ another saved decision's file name in any letter case.
 If the Board cannot read a decision, it tells you how many it left out. It also disables **Send choices** and notes the unreadable decisions beside the button.
 
 To start the first draft, click **Draft plan →** on the last decision. You can also open **3. Draft & review** and click **Draft plan & issues**.
+
+The planner opens the draft with 3 to 5 sentences in plain English. They explain the problem, who it affects
+and what changes. Look in `## Design` for file paths and code. Each open guess has its own line,
+`Assumed: <reading>: <why>`. Product choices stay in decisions.
+
+Use `## Out of scope` only when you want to rule something out. Give each exclusion one bullet.
+Copy it word for word under the same heading in the issue so the reviewer can check it.
+Filing checks the bullets and ignores the opening paragraph and plain `Assumed:` lines.
+
 To replace a draft, click **Re-draft plan & issues** if it is out of date or **Re-draft** if it is current.
 The banner above the draft counts accepted findings that no saved draft includes yet.
 Click **Re-draft plan** to include all of them, even those from earlier reviews.
@@ -1810,7 +1825,8 @@ The Board records each successful action in the ruling log.
     port with the kept patch". Conveyor cannot use the kept work. Fix runs `conveyor.sh retry <issue> --fresh`: a
     new card builds the issue from nothing.
 
-  A landing conflict ("rebase onto main conflicts") has no Fix button. **Retry** already brings the kept patch onto
+  A landing conflict ("rebase onto main conflicts") has no Fix button. If the card has reached its review limit,
+  raise **Most reviews per card** (`reviewsmax`) on the Rules tab first. **Retry** brings the kept patch onto
   main. If the issue's section of what customers or staff will see changed since the review, and the kept patch no
   longer applies to main, Retry builds the issue from nothing. If the kept patch applies, Retry builds on it and
   reviews it again. A push that fails a check needs a fix on main first. When the fix card for it has landed, the card tells you to use **Push now**. A card that waits for your yes to a visible change has
@@ -1822,7 +1838,9 @@ The Board records each successful action in the ruling log.
   - A review that says main does not do what the issue asks, after the card made no change (also after its second
     session, told the reviewer's findings): "Retry: a new session
     gets the reviewer's finding and builds the issue."
-  - A landing conflict: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
+  - A card that needs another review at its limit, even after a landing conflict: "On the Rules tab, raise
+    Most reviews per card (reviewsmax). Then press Retry."
+  - A landing conflict with a review left: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
     of what customers or staff will see changed since the review, and the kept change no longer applies to main, the
     new card builds the issue from nothing." You
     do not have to wait for the conflict to go.
@@ -2161,11 +2179,17 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    new issues and clears any releases from an earlier setup. If the project is already on the Board, the wizard
    stops at **Check**.
 2. **Repository**:
-   - For **Add an existing project**, choose **Folder on build machine** or **Address to clone** (with a target folder
-     on the build machine). **Next** inspects the repository in a private temporary copy, reads setup questions, the
+   - Click **Browse…** to see folders on the build machine. Open a folder by its name. Use **Up one folder**
+     to go back up or **Show hidden folders** to see names that start with a dot. Check the path at the bottom
+     and click **Use this folder**.
+   - For **Add an existing project**, choose **Folder on build machine** and open a Git repository.
+     Or choose **Address to clone**, enter the address and browse to the folder that will hold the clone.
+     Conveyor adds the repository name to that path.
+     **Next** inspects the repository in a private temporary copy, reads setup questions, the
      detected tracker, the commit SHA, and each runnable command in `.conveyor/project.json` at that commit without
      running any command, checks for uncommitted changes, and removes the temporary copy. Changes nothing.
-   - For **Create a new project**, enter the project name and folder on the build machine.
+   - For **Create a new project**, enter the project name. To change where Conveyor creates the project,
+     click **Browse…**. Conveyor adds the project name to the folder you choose.
      **Empty project** is selected by default. It starts with a short README. Conveyor adds tests with the first
      code it builds. To copy files without their history, choose **Copy another repository** and enter its address.
      **Next** inspects that repository for setup questions. Choose where the new repository will live:

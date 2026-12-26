@@ -20,7 +20,7 @@
 # waits while another card holds one of its files, older or younger, or while a card that goes before it waits for one
 # of them. A card whose issue is in the control record's order list (an ordered card) does not wait for a holder that
 # is not ordered: it claims the files and goes on, and that card waits for it at its own next claim (before it
-# lands); two ordered cards never go past each other. A ready card lands first (the owner, 2026-11-18): a card whose
+# lands); an ordered card waits for an ordered holder. A ready card lands first (the owner, 2026-11-18): a card whose
 # tests passed on the change it holds on main (readysince(), its change fitting main as it is now: ready()) does not
 # wait for a holder of the same rank in order whose tests have not passed, or passed later: it claims the files and
 # goes on, and that card waits for it at its own next claim, then is fitted onto main with its change (settle()),
@@ -36,7 +36,7 @@
 # the lock. A waiting card holds nothing, so two cards never wait on
 # each other. A card that gave way (giveway(): away) holds nothing and waits for no card until it claims the files
 # again: a card that is ready (ready()) goes past it, and one that is not waits for it as for a holder until it is
-# back at its claim (back), unless it gave way to wait for main to change (red). Back there and waiting, it waits too
+# back at its claim (back), except for a red main or the GO rule in jq/claim.jq. Back there and waiting, it waits too
 # for the cards it gave way to (for) that are ready and have not yet claimed the files, and stays away. Its claims keep its count of give-ways (gave). The card that
 # claims the files of one that gave way is named on it (to: its issue; toCard: its card id, as a card with no issue has
 # issue 0), for the Board and its live record (watch()).
@@ -48,6 +48,7 @@
 # make it wait on that card, its claim keeps naming the card it lands after. It never waits on a card whose after leads
 # back to it (leads()), or the two would wait on each other.
 claim() { # <card> <worktree> <the card's pid>; under the lock
+  local patch='' p
   local mine others raw o c w ord cl away af for='[]' apart='[]' notready=0 unready='' t ms=null rdy='' kh kn mr r s
   cl=$(claimread "$2.claim") || return 1; ord=$(ctl 2>/dev/null) || ord='{"order": []}' # the control record whole: the jq below reads its order (#595)
   # From one jq (#595): its change's files, its claim's give-way (away; none when it did not give way), what the new claim keeps of it (kh held, kn not; record() in pylib/claim/state.py) and af.
@@ -69,27 +70,34 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
       || for=$(for o in $(jq -r '.for[]' <<<"$away"); do [ ! -d "$CARDS/$o" ] || ! ready "$CARDS/$o" || printf '%s\n' "$o"; done | jq -Rsc 'split("\n") | map(select(. != ""))')
     apart=$(together "$2.cpatch.new" "$others" "$(cardpatch "$2" ':(exclude)*.md')") || return 1
     ready "$2" || notready=1
-    # One jq (#595) for the three steps, its first line: the cards whose change applies with this one left out; then,
-    # when this card is not ready and a card away (not back, nor red: waiting for main, which the main-red fix card
-    # changes) shares its files, each such card held, the others away left out; else every card away left out. Then each card left that shares its files, "<held>\x1f<card>\x1f<its ready read, rs()>".
+    # Leave out changes that apply together and away cards that are back or waiting for main (red).
+    # Treat the other away cards as holders until jq/claim.jq checks their reviews and order.
     # Ready, it does not wait behind a waiting card that shares its files and is not ready (it may wait on a card away):
     # unready, one a line. When the tests of each passed (rdy: "<card>\t<since>" lines, readysince()), for which goes first.
     # It makes readysince()'s read of each <worktree>.ready too (readyrows(), #595): its 2nd line this card's, then each.
     # A waiting card whose change no longer fits main has no since, as this card reads its own (ms): read one way, two
     # waiting cards never each go before the other (#2947: both off main, each waited on the other for good).
     { IFS= read -r others && IFS= read -r mr && while IFS=$'\x1f' read -r t o r; do
+        if [ "$t" = away ]; then
+          if [ -z "$patch" ]; then
+            p=$(cardpatch "$2") || return 1
+            patch=$1$'\t'$p$'\n'
+          fi
+          p=$(cardpatch "$CARDS/$o") || return 1
+          patch+=$o$'\t'$p$'\n'
+          t=true
+        fi
         s=$(readysince "$CARDS/$o" "$r") || s=''
         if [ "$t" != true ] && [ -d "$CARDS/$o" ] && { [ $notready = 0 ] || [ -n "$s" ]; } && ! ready "$CARDS/$o"; then
           s=''; [ $notready = 1 ] || unready+=$o$'\n'
         fi
         [ -z "$s" ] || rdy+=$o$'\t'$s$'\n'
-      done; } < <(jq -rc --argjson a "$apart" --argjson n "$notready" --rawfile rd <(readyrows "$2") '
+      done; } < <(jq -rc --argjson a "$apart" --rawfile rd <(readyrows "$2") '
       ($rd | split("\n") | map(select(. != "") | index("\t") as $i | {key: .[:$i], value: .[$i + 1:]}) | from_entries) as $rd
       | def rs($c): [$rd[$c] // "" | try fromjson catch null | objects | select(.tested == true and (.since | type) == "number") | "\(.patch | strings // "")\t\(.since)"] | first // "";
       map(select(.card | IN($a[]) | not))
-      | if $n == 1 and any(.[]; .away == true and .back != true and .red != true and .shared != []) then map(if .away != true then . elif .back != true and .red != true then .held = true else empty end)
-        else map(select(.away != true)) end
-      | ., rs(""), (.[] | select(.shared != []) | "\(.held == true)\u001f\(.card)\u001f\(rs(.card))")' <<<"$others")
+      | map(if .away != true then . elif .back != true and .red != true then .held = true else empty end)
+      | ., rs(""), (.[] | select(.shared != []) | "\(if .away == true then "away" else .held == true end)\u001f\(.card)\u001f\(rs(.card))")' <<<"$others")
     [ -n "$others" ] || return 1
     # When its own tests passed (ms, readysince(); null when they have not or its change no longer fits main).
     [ $notready = 1 ] || ms=$(readysince "$2" "$mr") || ms=null
@@ -97,23 +105,7 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   # The card records read first: a read that fails stops the claim, never reads as no card picked (none to wait on).
   t=$(stdb ask lines cards) || return 1
   w=$(printf '%s\n' "$t" | jq -cn --slurpfile o <(printf '%s' "$others") --arg me "$1" --argjson ord "$ord" --argjson for "$for" --arg un "$unready" --argjson ms "$ms" --arg rdy "$rdy" --arg af "$af" --slurpfile raw <(printf '%s' "$raw") --argjson ap "$apart" \
-      '$o[0] as $o | $raw[0] as $raw | ($un | split("\n") | map(select(. != ""))) as $un
-      | ($rdy | split("\n") | map(select(. != "") | split("\t") | {(.[0]): (.[1] | tonumber)}) | add // {}) as $rdy
-      | $ord.order as $ord | [inputs] as $all | [$all[] | select(.step == "picked")] as $p | ($p | map(.card)) as $order | ($ord | length) as $n
-      | [$all[] | select(.step | IN("landed", "closed", "blocked")) | .card] as $ended
-      | def at($c): $order | index($c) // -1;
-        def rank($c): ($p | map(select(.card == $c)) | first | .issue) as $i | ($ord | index($i)) // $n;
-        def rs($c): if $c == $me then $ms else $rdy[$c] end;
-        def key($c): [rank($c), (rs($c) == null), (rs($c) // 0), at($c)];
-      rank($me) as $r
-      # A holder it goes past as a ready card (fit): of its rank, its tests not passed, or passed after its own.
-      | def fit($c): $ms != null and rank($c) == $r and key($c) > key($me);
-        def leads($c; $k): ([$raw[] | select(.card == $c) | .after | strings] | first) as $a | $a != null and $k < 100 and ($a == $me or leads($a; $k + 1));
-      ([$raw[] | select($af != "" and .card == $af and (.away != true or .back == true) and at(.card) >= 0 and (.card | IN($ended[]) | not) and (.card | IN($ap[]) | not) and (fit(.card) | not) and .shared != [])] | first) as $aw
-      | [$o[] | select(at(.card) >= 0 and (.card | IN($ended[]) | not) and (leads(.card; 0) | not) and .shared != [])] as $s
-      | ([$s[] | select(if .held == true then ($r == $n or rank(.card) < $n) and (fit(.card) | not) else key(.card) < key($me) and (rank(.card) < $r or (.card | IN($un[]) | not)) or (.card | IN($for[])) and rank(.card) <= $r end)]
-        | min_by(key(.card))) as $w
-      | if $aw then {on: $aw.card, paths: $aw.shared, after: $aw.card} elif $w then {on: $w.card, paths: $w.shared} + (if $w.card == $af then {after: $af} else {} end) else {past: [$s[] | select(.held == true and (fit(.card) | not)) | .card], fit: [$s[] | select(.held == true and fit(.card)) | .card]} end') || return 1
+      --arg patch "$patch" --argjson notready "$notready" -f "$CODE/jq/claim.jq") || return 1
   # w is {"on":…} (the card it waits on) or {"past":[…],"fit":[…]} (the cards it went past, as an ordered card and as
   # a ready one), as jq -c prints them. One an ordered card went past is reviewed again (was, settle()); one only ready
   # cards went past is marked fit, and is not.

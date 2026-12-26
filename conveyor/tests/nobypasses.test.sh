@@ -75,6 +75,40 @@ t_rebuildguidance() {
   done
 }
 
+# Code and Markdown conflicts spent a session with no review left or lost the reason and body needed on retry.
+t_conflictreviewlimit() {
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.review.maxReviews = 3 | .review.extraReview = false'
+  # shellcheck disable=SC2016 # expanded in conflicted
+  conflicted 7 '
+    land1 || exit 3
+    t=$(printf "%s\nsecond conflict" "$t")
+    reviewcount=3 pass=3 go=end from=""
+    changed=$(jq -c ".body = \"## What customers or staff will see\\nA new page.\"" <<<"$issue")
+    locked() { :; }
+    caphold() { echo "$res reserved $4"; exit 0; }
+    block() {
+      echo "$res $(keptway "$changed" "$wt.body") $4"
+      if [ -f "$wt.body" ]; then mv "$wt.body" "$wt.$res.body"; fi
+    }
+    (landconflict)
+    (last=1 res=NO-GO; landconflict)
+    git -C "$wt" restore --staged --worktree a.txt || exit 3
+    echo card >> "$wt/b.txt"
+    echo card > "$wt/README.md"
+    echo main > README.md; git add README.md && git commit -qm docs || exit 3
+    land1; t=${t/a.txt/README.md}
+    (landconflict)'
+  local verdict
+  for verdict in GO NO-GO; do
+    grep -q "^$verdict build rebase onto main conflicts: .*a.txt.*after 3 reviews.*reviewsmax" "$T/$CASE/run.out" ||
+      fail "landing conflict after $verdict lost its retry state: $(cat "$T/$CASE/run.out")"
+  done
+  [ "$(grep -cx "second conflict" "$T/$CASE/run.out")" = 2 ] || fail "lost the rest of the conflict output"
+  grep -q "^GO build rebase onto main conflicts: .*README.md.*after 3 reviews.*reviewsmax" "$T/$CASE/run.out" ||
+    fail "Markdown conflict did not stop before rebase with retry state: $(cat "$T/$CASE/run.out")"
+}
+
 # A Markdown resolution needs review even when the rest of the patch is unchanged and the merge is not in doubt.
 t_reviewmarkdown() {
   setup "[$(issue 7 2026-01-01)]"

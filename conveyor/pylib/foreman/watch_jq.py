@@ -216,8 +216,8 @@ PROBLEMS_BODY = r'''
     # The daily limit (health.state, statenow()) pauses picks whether a loop runs or not: a loop started now picks no card.
     # Only before health's dayEnds (the build host's next local midnight, healthrun.py, as the limit's day ends there,
     # not at the Foreman's midnight) says so: a kept snapshot of the day before still holds yesterday's pause. A record
-    # with no dayEnds (an older engine's) says so only while its health time is within 6 * $poll of $now (covering
-    # snapshot.sh's 300 s SNAPIDLE keep), so a kept snapshot from the evening before does not carry its pause past midnight.
+    # with no dayEnds (an older engine's) says so only while its health time is within 6 * $poll of $now,
+    # so a kept snapshot from the evening before does not carry its pause past midnight.
     (select(.loop | not) | ["noloop", "no loop", "", "no loop is running"
       + (if (.state | type) == "string" and (.state | startswith("paused by daily limit") or startswith("paused by all-projects daily limit"))
             and (if has("dayEnds") then $now < ((.dayEnds | strings | fromdate?) // 0)

@@ -75,51 +75,8 @@ t_snaptestskip() {
   [ "$got" = null ] || fail "with a control record cut short ({\"mode\": ), the snapshot's testSkip is $got"
 }
 
-# Bug (#359): `foreman status` failed with "FileNotFoundError: .../T/tmp.XXXXXXXXXX/cardruns.jq" while the loop worked.
-# The cause: the Foreman's ask stops a snapshot past its wait with `timeout`, which sends TERM to the snapshot's whole
-# process group. When it comes as the snapshot's shell starts cardruns.py, the shell takes it only once the fork is
-# made, and the new cardruns.py never gets it. With no TERM trap of its own, the shell then runs its EXIT trap at once
-# and removes the scratch folder under cardruns.py, which fails on its first file, as reported. Here two snapshots run
-# at once, each a job of its own process group (set -m), as the ask's `timeout` makes one; the first to reach the
-# build's pause point cardruns (CONVEYOR_SNAP_HOOK, snaphook(), lib/views.sh), just before the card runs are read,
-# sends that TERM to its own group from the hook, which ignores it, as a step started after the TERM was sent: it never
-# gets it. The hook stands for that step for 1 s and notes whether the snapshot's scratch folder (in its own TMPDIR)
-# was still there all that time (snapboth, helpers/snapboth.sh). Bug it catches: a stopped
-# snapshot that removes its folder while the step it runs still reads it, or a stop that ends the snapshot made
-# beside it.
+# A stopped snapshot must leave the other build alone (helpers/snapboth.sh).
 t_snapstop() { snapboth snapstopcase; }
-snapstopcase() {
-  local i stopped='' made='' hook=$T/$CASE/hook
-  setup "[]"
-  mkdir -p "$T/$CASE/tmp1" "$T/$CASE/tmp2" || fail "the scratch folders could not be made"
-  # The first hook at cardruns (the mkdir of stop) stops its group; each later one, and each other point, does nothing.
-  # shellcheck disable=SC2016 # the hook's own variables
-  local held='a=$(ls -A "$TMPDIR"); kill -TERM 0; sleep 1; b=$(ls -A "$TMPDIR")' # sleep: the hook is the step that runs on for 1 s after the stop
-  # shellcheck disable=SC2016 # the hook's own variables
-  printf '#!/usr/bin/env bash\n[ "$1" = cardruns ] && mkdir %q 2> /dev/null || exit 0\ntrap "" TERM\n%s\n[ "$a" = "$b" ] && echo 0 > %q || echo "1 (${a:-nothing}, then ${b:-nothing})" > %q\n' \
-    "$T/$CASE/stop" "$held" "$T/$CASE/stop.rc" "$T/$CASE/stop.rc" > "$hook" && chmod +x "$hook" || fail "the hook could not be written"
-  for i in 1 2; do
-    ( set -m; CONVEYOR_SNAP_HOOK=$hook TMPDIR=$T/$CASE/tmp$i snapfresh > "$T/$CASE/out$i" 2>&1 & wait $!; echo $? > "$T/$CASE/rc$i" ) &
-  done 2>/dev/null
-  wait
-  # wait: the stopped snapshot's shell outlives its group's TERM (it ends once the hook it runs ends) and no process of
-  # the case is its parent, so the case polls for its end: the hook's note and both scratch folders empty.
-  wait_until "[ -e '$T/$CASE/stop.rc' ] && [ -z \"\$(ls -A '$T/$CASE/tmp1')\" ] && [ -z \"\$(ls -A '$T/$CASE/tmp2')\" ]" \
-    || fail "the stopped snapshot did not end, or left its scratch folder: $(ls -AR "$T/$CASE/tmp1" "$T/$CASE/tmp2")"
-  # Bug (self-heals list): the Python build, stopped by TERM, ended with no cleanup run and left its own link to the
-  # kept copy of the card records (cards.jsonl.copy.r<pid>, made before cardruns) in the state folder until the next
-  # copy's records.dropended() found its process gone. Both
-  # builds have ended here (the case waited for the one made, and the stopped one emptied its scratch folder).
-  [ -z "$(find "$ST" -maxdepth 1 -name 'cards.jsonl.copy.r*')" ] \
-    || fail "a snapshot left its link to the kept copy of the card records in the state folder: $(find "$ST" -maxdepth 1 -name 'cards.jsonl.copy.r*')"
-  for i in 1 2; do
-    if [ "$(cat "$T/$CASE/rc$i")" = 143 ]; then stopped+="$i"
-    elif [ "$(cat "$T/$CASE/rc$i")" = 0 ] && jq -e '.belt | arrays' "$T/$CASE/out$i" >/dev/null 2>&1; then made+="$i"; fi
-  done
-  [ ${#stopped} = 1 ] && [ ${#made} = 1 ] \
-    || fail "not one snapshot stopped and one made (exits $(cat "$T/$CASE/rc1") and $(cat "$T/$CASE/rc2")): $(cat "$T/$CASE/out1" "$T/$CASE/out2")"
-  [ "$(cat "$T/$CASE/stop.rc")" = 0 ] || fail "the stopped snapshot changed its scratch folder while its step ran: $(cat "$T/$CASE/stop.rc")"
-}
 
 # Bug (#281): while a bug card's new tests ran on main's code without its fix (bugproof.sh bugproof(), its live record
 # $CARDS/mainrun/<card>.unfixed.live), the card's records ended with its build line, so the snapshot named the review
@@ -278,25 +235,43 @@ t_snapkeptfollowup() {
     || fail "followup of the cards the kept snapshot adds to its belt: the follow-up card, #1 (follow-up label), #2 (plain): $s"
 }
 
-# snapage <seconds>: the kept snapshot and its build's start dated that many seconds back, and every file of the state,
-# cards and .conveyor folders that the setup and the build wrote (each an input, snapinputs) dated in 2000, so a change
-# the case makes next is the one input newer than the kept snapshot. KEPT.gh, its GitHub sum, stays as its build dated
-# it, so the writer may still keep it as current (snapsame).
-snapage() {
-  local t; printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - $1))
-  find "$ST" "$T/$CASE/cards" "$R/.conveyor" -maxdepth 1 ! -name 'snapshot.json*' -exec touch -t 200001010000 {} + \
-    && touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot or its inputs could not be dated"
+# Bug caught: live writes and readAt before queueYes forced a rebuild even on an idle belt.
+t_snapnoise() {
+  local g=$T/$CASE/feed k cards=$T/$CASE/cards
+  local -x TZ
+  TZ=$(hourmid)
+  writersetup
+  k=$ST/snapshot.json
+  mkdir -p "$g" "$cards/mainrun" && loop github "$g" || fail "no feed"
+  issue 1 2026-11-01 P2 | jq -c '[. + {readAt:"2030-01-01T00:00:00Z",queueYes:true}]' | tee "$g/issues" > "$ST/issues.json"
+  CONVEYOR_GITHUB=$g loop snapshot --fresh > /dev/null || fail "no snapshot"
+  writerkept 600
+  touch -r "$k" "$k.gh" || fail "the idle heartbeat could not be aged past five minutes"
+  touch "$cards/a.live" "$cards/mainrun/b.live" || fail "no live records"
+  sed 's/2030-/2031-/' "$g/issues" > "$ST/issues.json" && cat "$ST/issues.json" > "$g/issues" || fail "no poll"
+  [ "$(CONVEYOR_GITHUB=$g writerend)" = true ] || fail "live records or readAt forced a build"
+  writerkept 120
+  echo '[]' > "$ST/issues.json"
+  [ "$(CONVEYOR_GITHUB=$g writerend)" = false ] || fail "the writer missed a changed loop issue list"
+  # A fresh reader must build during rest and sweep only dead writers' scratch files.
+  echo $((EPOCHSECONDS + 290)) > "$k.rest"
+  touch "$k.records.99999999" "$k.runs.99999999" "$k.records.$$"
+  CONVEYOR_GITHUB=$g loop snapshot --fresh > /dev/null || fail "fresh failed during rest"
+  [ ! -e "$k.records.99999999" ] && [ ! -e "$k.runs.99999999" ] && [ -e "$k.records.$$" ] || fail "wrong scratch files after fresh"
 }
-# snapwrote <what changed>: a plain read of the kept snapshot must start the writer, and the writer must build. The
-# build's pause hook at its copy signals the event `built`; the build lock is then taken, so no writer outlives the case.
-# The real reader and its writer, not a call of snapinputs or snapsame: only they show that the change is seen.
-snapwrote() {
-  local h=$T/$CASE/hook evp lk
-  ev_pipe built && printf '#!/bin/sh\n[ "$1" = copied ] || exit 0\necho built > %q\n' "$evp" > "$h" && chmod +x "$h" || fail "the hook could not be written"
-  CONVEYOR_SNAP_HOOK=$h loop snapshot > /dev/null || fail "the read after $1 exited non-zero"
-  ev_wait built 30 || fail "the kept snapshot was not built again after $1"
-  exec {lk}>>"$ST/snapshot.json.lock" && flock -w 120 "$lk"; exec {lk}>&-
+
+# Bug caught: a slow build ran straight into the next one, holding the lock and never ending.
+t_snaprest() {
+  local got
+  writersetup
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  snapage 10
+  touch "$T/$CASE/cards/first.answered" || fail "no answer"
+  got=$(writerclockrun)
+  [ "$got" = $'build 1000\nwake 1096\nbuild 1096\n1192\n2420' ] || fail "wrong builds or deadlines after an answer: $got"
 }
+# A single read during rest lost the answer until the next poll.
+t_snapwait() { snapboth writerwaitcase; }
 
 # Bug it catches: the writer saw no edit in place of the pack (its test.map turned off, say), of the map file the
 # project keeps itself (test.map names it, here in .conveyor as .conveyor/engine-areas.json is), of the map Conveyor
@@ -330,7 +305,7 @@ t_snapkeptgh() {
   setup '[]'
   g=$ST/snapgh; mkdir -p "$g" || fail "SNAPGH could not be made"
   r=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' $(($(date +%s) - 60)))
-  issue 1 2026-11-01 P2 | jq -c --arg r "$r" '[. + {readAt: $r}]' > "$g/issues" || fail "the issues could not be written"
+  issue 1 2026-11-01 P2 | jq -c --arg r "$r" '[. + {readAt: $r}]' | tee "$ST/issues.json" > "$g/issues" || fail "the issues could not be written"
   printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) + 3600)); touch -t "$t" "$g/at" || fail "SNAPGH/at could not be dated"
   loop snapshot --fresh > /dev/null || fail "no snapshot"
   printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 40))
@@ -340,7 +315,7 @@ t_snapkeptgh() {
   snapage 35; touch -t "$t" "$ST/cards.jsonl" || fail "the records could not be dated"
   r=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' $(($(date +%s) - 1)))
   jq -c --arg r "$r" 'map(.readAt = $r)' "$g/issues" > "$g/issues.new" && mv "$g/issues.new" "$g/issues" || fail "the issues could not be read again"
-  snapwrote "the issues were read in a later second than the records' last change"
+  snapwrote "the feed read past the records' last change while the loop's copy stayed old"
 }
 
 # Bug it catches: a land-branch card of a branch that names no issue, picked and blocked after the kept snapshot's

@@ -37,6 +37,7 @@
   let ps = null;
   let login = null;
   let pc = null;
+  let folders = null;
   let pf = null;
   let pr = null;
   let rootEl = null;
@@ -154,7 +155,7 @@
   }
 
   const W = {
-    step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', mode: 'folder',
+    step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', cloneBase: '', mode: 'folder',
     createName: '', createFolder: '', createFolderTouched: false, folderBase: '',
     starterChoice: '', templateUrl: '', homeChoice: 'github', homeUrl: '', repoPublic: false,
     trackerHomeSynced: null, lastAutoRepo: '',
@@ -310,9 +311,9 @@
 
   function checkTargetFields() {
     const target = W.target.trim();
-    if (!target) { W.fieldErrors.set('target', 'Enter a folder path or repository address.'); return false; }
+    if (!target) { W.fieldErrors.set('target', W.mode === 'url' ? 'Enter a repository address.' : 'Choose a folder.'); return false; }
     if (ps.usesTargetDir(W) && !W.targetDir.trim()) {
-      W.fieldErrors.set('targetDir', 'Enter the folder on the build machine where the repository will be cloned.');
+      W.fieldErrors.set('targetDir', 'Choose where to clone the repository on the build machine.');
       return false;
     }
     return true;
@@ -442,8 +443,8 @@
     draftPos = null;
     stopPolling(); ps.clearDraft();
     Object.assign(W, {
-      step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', mode: 'folder',
-      createName: '', createFolder: '', createFolderTouched: false,
+      step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', cloneBase: '', mode: 'folder',
+      createName: '', createFolder: '', createFolderTouched: false, folderBase: '', optionsLoaded: false,
       starterChoice: W.starters.length ? W.starters[0] : '', templateUrl: '',
       homeChoice: 'github', homeUrl: '', repoPublic: false, trackerHomeSynced: null, lastAutoRepo: '',
       inspecting: false, inspectResult: null, inspectedTarget: '', commandsApproved: false,
@@ -626,38 +627,7 @@
   }
 
   function bodyRepo() {
-    if (W.flow === 'create') return pc.bodyCreateRepo(() => rootEl);
-    const seg = hEl('div', 'tracker-seg');
-    seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Repository source');
-    [['folder', 'Folder on build machine'], ['url', 'Address to clone']].forEach(([val, label]) => {
-      const b = mkBtn(label, 'btn-quiet tracker-seg-btn', `pw-mode-${val}`, label, () => {
-        if (W.inspecting) return;
-        W.mode = val; W.fieldErrors.delete('targetDir'); ps.saveDraft(W, ensureTracker()); render();
-      }, W.inspecting);
-      b.setAttribute('aria-pressed', String(W.mode === val));
-      seg.append(b);
-    });
-    const grid = hEl('div', 'tracker-form-grid');
-    const isUrl = ps.usesTargetDir(W);
-    grid.append(textField(W.mode === 'url' ? 'Repository address (https or ssh)' : 'Folder path on build machine',
-      W.target, W.mode === 'url' ? 'https://github.com/owner/repo.git' : '/path/to/repo', 'pw-target', 'target',
-      (v) => {
-        W.target = v; W.fieldErrors.delete('target');
-        if (v.trim() !== W.inspectedTarget) W.maxStep = Math.min(W.maxStep, 1);
-        syncStepNav();
-        ps.saveDraft(W, ensureTracker());
-      }, 'text', W.inspecting));
-    if (isUrl) {
-      grid.append(textField('Folder to clone into on build machine', W.targetDir, '/path/to/clone', 'pw-target-dir', 'targetDir',
-        (v) => { W.targetDir = v; W.fieldErrors.delete('targetDir'); ps.saveDraft(W, ensureTracker()); }, 'text', W.inspecting));
-    }
-    const out = [hEl('h3', 'board-head', 'Repository'), fillText(hEl('p', 'board-from'), `Choose a folder on \`${hostName()}\` or a repository address to clone onto it.`), seg, grid];
-    if (W.inspectResult && W.inspectResult.hasUncommittedChanges) {
-      const warn = hEl('div', 'tracker-banner tracker-banner-warn', 'Warning: this folder has changes that are not committed.');
-      warn.setAttribute('role', 'status'); out.push(warn);
-    }
-    if (W.inspecting) out.push(hEl('p', 'tracker-hint', 'Inspecting repository and reading setup questions…'));
-    return out;
+    return W.flow === 'create' ? pc.bodyCreateRepo() : folders.bodyRepo();
   }
 
   function ghTrackerAuthBlock(tf, st) {
@@ -754,7 +724,7 @@
     if (W.flow === 'create') {
       mainGrid.append(textField('Project name', W.createName, 'my-project', 'pw-name', 'name', (v) => {
         W.createName = v;
-        if (!W.createFolderTouched) W.createFolder = ps.proposeCreateFolder(v, W.folderBase);
+        W.createFolder = ps.proposeCreateFolder(v, W.folderBase);
         if (W.createFolder.trim()) W.fieldErrors.delete('createFolder');
         pc.syncCreateTracker();
         W.fieldErrors.delete('name');
@@ -911,7 +881,7 @@
     foot.append(hEl('span', 'onboard-count', `Step ${W.step + 1} of ${STEPS.length}`));
     if (W.step >= 5) return foot;
     foot.append(mkBtn('Back', 'btn-quiet', 'pw-back', 'Previous step', onBack, W.step === 0 || W.inspecting || W.starting));
-    if (W.flow === 'create' && W.step >= 3 && !W.createOptions) return foot;
+    if (W.flow === 'create' && W.starterChoice === 'empty' && W.step >= 3 && !W.createOptions) return foot;
     if (W.step === 4) foot.append(mkBtn(W.starting ? 'Starting…' : 'Set up project', 'btn-primary', 'pw-start', 'Start adding this project', runStart, W.starting));
     else foot.append(mkBtn(W.inspecting ? 'Checking…' : 'Next', 'btn-primary', 'pw-next', 'Next step', onNext, W.inspecting));
     return foot;
@@ -945,7 +915,7 @@
     lastFinishCanOpen = finishCanOpenNow();
     const body = hEl('div', 'onboard-body');
     const builders = [bodyStart, bodyRepo, bodyTracker, bodyProject, bodyReview, bodySetup];
-    if (W.flow === 'create' && (W.step === 3 || W.step === 4) && !W.optionsLoaded) {
+    if (W.flow === 'create' && W.starterChoice === 'empty' && (W.step === 3 || W.step === 4) && !W.optionsLoaded) {
       const msg = W.optionsError || 'Loading project options…';
       body.append(hEl('p', 'tracker-banner tracker-banner-warn', W.createOptions ? msg + ' Showing the draft questions.' : msg));
     }
@@ -979,8 +949,11 @@
     sh = shared;
     ps = window.DASH_APP.use('project-wizard-state');
     login = window.DASH_APP.use('project-wizard-login').create({ W, ps, apiCall, render, fillText, hEl, mkBtn, currentName });
+    folders = window.DASH_APP.use('project-wizard-folders').create({
+      W, ps, hEl, mkBtn, textField, errLine, fillText, chipEl, apiCall, hostName, ensureTracker, syncStepNav, render,
+    });
     pc = window.DASH_APP.use('project-wizard-create').create({
-      W, ps, hEl, mkBtn, textField, errLine, fillText, trackerForm,
+      W, ps, hEl, mkBtn, textField, errLine, fillText, trackerForm, folders,
       apiCall, isAdmin, isWizardView, ensureTracker, invalidateTest, hostName,
       syncStepNav, render, lastCtxOf: () => lastCtx,
     });

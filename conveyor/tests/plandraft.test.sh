@@ -10,6 +10,27 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
 
+# Filing could count a guess as work or let an issue drop an explicit exclusion.
+t_planscope() {
+  local dir=$T/$CASE prompt scope=$'## Out of scope\n- Email a receipt.'
+  setup '[]'
+  pf_vars
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  fx_in '. "$HERE/lib/planrun.sh" && printf "%s" "$PLANASK" > "$T/$CASE/ask" && plandraftmsg > "$T/$CASE/draft"'
+  [ "$RC" = 0 ] || fail "could not build draft instructions: $(cat "$dir/run.out")"
+  for prompt in "$dir/ask" "$dir/draft"; do
+    [[ $(<"$prompt") == *'3 to 5 plain-English sentences about the problem, who it affects and what changes'*'Leave out file names, paths, function signatures, code and code fences'* ]] ||
+      fail "$prompt omitted the plain opening"
+    [[ $(<"$prompt") == *'Assumed: <reading>: <why>'*'never a bullet'*'decision'*'blocks for product choices'*'## Out of scope'*'- <exclusion>'*'Omit the section when empty'* ]] ||
+      fail "$prompt lost plain guesses, product decisions or optional exclusions"
+  done
+  printf '%s\n' 'A batch can disappear. Owners lose their work. Save the batch.' \
+    'Assumed: one batch per plan: the brief names one.' '## Work' '- Store the plan batch.' "$scope" > "$dir/plan.md"
+  loop planissues "$dir/plan.md" --check Store "$PFB2"$'\n\n'"$scope" || fail "filing counted prose or a guess as work"
+  ! loop planissues "$dir/plan.md" --check Store "$PFB2" > "$dir/out" 2>&1 &&
+    grep -qF 'plan line 6: Email a receipt.' "$dir/out" || fail "missing exclusion went unnamed: $(cat "$dir/out")"
+}
+
 # Old filing failures lost the whole answer. Replay only that turn, without spending again or replacing later work.
 pl_failed_draft() {
   reason='the draft fails a check of its filing: missing plan item'

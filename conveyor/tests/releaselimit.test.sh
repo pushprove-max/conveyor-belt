@@ -138,8 +138,10 @@ t_rellimitred() {
   fx_in 'cd "$R" && mainred c1 "a.test: one" a.test '"$s"
   got=$(rlpick) || exit 1; [ "${got%% *}" = 0 ] && [ "$(st "select(.card == \"${got#* }\") | .title")" = "Main is red: a.test: one" ] \
     || fail "with release-prep 1.1.0 running, the main-red fix card was not picked: $(cat "$T/$CASE/run.out")"
-  got=$(rlpick) || exit 1; [ -z "$got" ] && grep -q 'the release limit is on: release-prep 1.1.0 is under way' "$T/$CASE/run.out" \
-    || fail "with release-prep 1.1.0 running, the pick took '$got', or the log did not say why: $(cat "$T/$CASE/run.out")"
+  grep -q 'the release limit is on: release-prep 1.1.0 is under way' "$T/$CASE/run.out" \
+    || fail "the first pick did not log why the limit came on: $(cat "$T/$CASE/run.out")"
+  got=$(rlpick) || exit 1; [ -z "$got" ] \
+    || fail "with release-prep 1.1.0 running, the next pick took '$got': $(cat "$T/$CASE/run.out")"
   got=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ -z "$got" ] \
     || fail "with release-prep 1.1.0 running, the dry pick failed or printed '$got', not nothing"
   rlrun '.state = "passed" | .ended = "2026-11-19T11:00:00Z" | .coverage = "running" | .pid = '"$FAKE"

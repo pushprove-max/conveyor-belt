@@ -15,8 +15,11 @@ fixroom() {
   [ -z "${reviewcount:-}" ] || reviewroom "$c"
 }
 
-reviewblock() { # <step>
-  block "$c" "$n" "$wt" "$1: the change needs another review after $reviewcount reviews. Raise reviewsmax with conveyor.sh control rules reviewsmax=<n> and retry"
+reviewblock() { # <step or landing conflict>
+  # block stores only the first line as the reason. Retry needs the conflict prefix and the reviewed body.
+  local first=${1%%$'\n'*}
+  [[ $first != "rebase onto main conflicts: "* ]] || keepbody "$wt" "$issue"
+  block "$c" "$n" "$wt" "$first: the change needs another review after $reviewcount reviews. Raise reviewsmax with conveyor.sh control rules reviewsmax=<n> and retry${1#"$first"}"
 }
 
 filingreview() { # <review file> <verdict> <earlier review>

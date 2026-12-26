@@ -52,10 +52,10 @@ class StatusBehind(unittest.TestCase):
         data["tests"] = {"noTestsYet": True}
         self.assertIn("no tests yet", belt_line(json.dumps(data)))
 
-    # Bug it catches (#2985): a build of p95 102 s (limit SNAPOLD + 1.5 x 102 s) called behind at its limit, while the
+    # Bug it catches (#2985): a build of p95 102 s called behind during the capped cooldown and next build, while the
     # Health panel shows no Old there, or not called behind just past it (a ">=" in place of ">", or a limit too long).
     def test_measured_build_time_moves_the_limit(self):
-        lim = facts.snapold() + 1.5 * 102
+        lim = facts.snapold() + 2 * 102 + 300
         self.assertEqual(belt_line(snap(lim, 102)), LIVE)
         self.assertEqual(belt_line(snap(lim + 0.001, 102)), BEHIND)
 
@@ -75,10 +75,10 @@ class StatusBehind(unittest.TestCase):
                 self.assertEqual(belt_line(snap(age, 102), kept), BEHIND)
 
     # Bug it catches: a SNAPOLD that does not read crashing the status, or saying nothing; or the limit then ignoring
-    # the measured build time (a minute, though a build takes 1.5 x 102 s), as the Health panel did on the Board's poll
+    # the measured build time and rest, as the Health panel did on the Board's poll
     # with no snapshotEvery.
     def test_snapold_that_does_not_read_is_said(self):
-        for age, line in ((1.5 * 102, LIVE), (1.5 * 102 + 0.001, BEHIND)):
+        for age, line in ((504, LIVE), (504.001, BEHIND)):
             with self.subTest(age=age), mock.patch.object(watch_conveyor, "snapold", side_effect=ValueError("snapshot.sh:34: SNAPOLD=x")), \
                     contextlib.redirect_stdout(io.StringIO()) as o:
                 watch_conveyor.status_belt("acme", snap(age, 102), NOW, 0)
@@ -245,7 +245,7 @@ class OldAfterTwin(unittest.TestCase):
     # Bug it catches: old_after() and the Health panel's oldMs() giving two limits. A run of the page's own file under
     # node, as the JS function cannot be called from Python.
     def test_same_values_as_the_health_panel(self):
-        cases = [[60, 168], [30, 102], [300, 4], [30, None], [None, 168], [0, 168], [10, None], ["300", 168], [60, -5]]
+        cases = [[30, 24], [60, 168], [30, 102], [300, 4], [30, None], [None, 168], [0, 168], [10, None], ["300", 168], [60, -5]]
         js = ("const fs=require('fs');let m;new Function('window',fs.readFileSync(process.argv[1],'utf8'))"
               "({DASH_APP:{part:(n,f)=>{m=f({});}}});"
               "console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([e,p])=>m.oldMs(e,p)/1000)))")

@@ -75,6 +75,33 @@ t_h63nowparent() {
   [[ $out == *"waits on an open issue its parent"* ]] || fail "control now $id refused for the wrong reason: $out"
   [ "$(cat "$ST/pickparents")" = '{}' ] || fail "control now $id changed the last pick's parent lines"
 }
+h63followup() {
+  setup "[$(issue 7 2026-01-01)]"
+  mkdir -p "$ST/testactions"
+  jq -cn --arg id "$id" --arg dep "$dep" '{cards: [{id: $id, parent: 7, label: "Review follow-up of #7",
+    title: "f", body: "Depends on: \($dep)", labels: []}]}' > "$ST/testactions/cards.json" || fail "the follow-up record"
+  fx_in 'append "$(line '"$dep"' 0 picked ok "{}")"'
+}
+# A named card still on the belt must keep the Depends on refusal.
+t_h63nowdep() {
+  local id=c20261201T000001-t-0 dep=c20261201T000002-t-0 out
+  h63followup
+  out=$(loop control now "$id" 2>&1) && fail "control now accepted $id waiting on $dep"
+  [[ $out == *"waits on what its \`Depends on:\` lines name ($dep) until each lands or closes; nothing changed"* ]] || fail "wrong dependency refusal: $out"
+}
+# The refusal missed the split part and kept naming the dependency after it landed.
+t_h63nowsplit() {
+  local id=c20261201T000001-t-0 dep=c20261201T000002-t-0 part=c20261201T000003-t-0 out h why
+  h63followup
+  why="waits until the split parts of #7 that are on the belt or ready have landed ($part)"
+  fx_in 'append "$(line '"$part"' 0 picked ok "{\"noIssue\":\"Split part of #7\"}")"'
+  out=$(loop control now "$id" 2>&1) && fail "control now accepted $id waiting on both cards"
+  [[ $out == *"($dep) until each lands or closes"*"$why"* ]] || fail "missing one of the two waits: $out"
+  h=$(git -C "$R" rev-parse HEAD) || fail "main head"
+  fx_in 'append "$(line '"$dep"' 0 landed ok "{\"sha\":\"'"$h"'\"}")"'
+  out=$(loop control now "$id" 2>&1) && fail "control now accepted $id waiting on $part"
+  [[ $out == *"$why"* && $out != *"$dep"* ]] || fail "wrong split part refusal: $out"
+}
 # Bug it catches: pickfar() read the far issues of an entry's own body alone, so a review follow-up whose closed parent
 # #7 depends on other/repo#600 let the idle turn skip the pick, and #600's closing waited up to PICKFULL seconds; then
 # every closed parent counted as waiting, so a follow-up whose closed parent names only #5 made each idle turn pick

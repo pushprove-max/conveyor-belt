@@ -113,6 +113,7 @@ t_h5writerlog() {
   CONVEYOR_ZYGOTE='' loop snapshot --fresh > /dev/null 2>&1 || fail "the first snapshot failed"
   printf '#!/bin/sh\n[ "$1" = copied ] || exit 0\necho > "%s/at"\n' "$f" > "$f/hook" \
     && chmod +x "$f/hook" && mkfifo "$f/at" && touch "$ST/control.json" || fail "the fixture could not be made"
+  rm "$ST/snapshot.json.rest" || fail "the first build's rest could not be cleared"
   # The build in the writer's own process (CONVEYOR_STDB_DIRECT, ZYG_LOOP ''), so the hook runs there.
   ZYG_LOOP='' CONVEYOR_STDB_DIRECT=1 CONVEYOR_SNAP_HOOK=$f/hook loop snapshot > /dev/null || fail "the reader of the kept snapshot failed"
   # A writer that never builds leaves the FIFO unopened: the time limit ends the wait, and the case fails below.

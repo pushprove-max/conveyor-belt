@@ -1073,7 +1073,11 @@ one that passed its tests, the push checks also run on its new change before the
 card is not ready, and at its turn the landing gate runs them again and blocks it if they fail again.
 
 A card that waits for another card's files runs no lint, checks or tests while it waits. When its turn comes, it
-runs its Test step once if it still needs a pass. When a card starts its Test step, the order of the cards that wait on its files is
+runs its Test step once if it still needs a pass. A card with a GO on its current change can go past a card that
+gave up its turn and has no GO on its current change. If both issues are in the `order` list, the earlier one
+goes first. A card that gave up its turn to wait for a red main keeps its place.
+
+When a card starts its Test step, the order of the cards that wait on its files is
 fixed. The claim of each of those cards names the card that it lands after. A ready card is the exception: a waiting
 card whose tests passed before the tests of that card gets no place in the order. It lands first, as the ready rule
 says. A card whose tests pass after it got its place lands first too.
@@ -1152,6 +1156,14 @@ The rule Lint check is on by default. `conveyor.sh control rules lint=off` turns
 card, the brief has no `# Lint` section, and a change of lint policy does not stop for your yes.
 
 ## Review and the judge
+
+A draft plan opens with 3 to 5 sentences in plain English about the problem, who it affects and what changes.
+Each open guess appears on a separate `Assumed: <reading>: <why>` line.
+
+To rule out a change, list it as a bullet under `## Out of scope` in the issue. Omit the section if none apply.
+If the card makes that change, the reviewer reports a P1 and quotes the bullet and the line that made the change.
+The reviewer also flags unrequested behaviour and changes to an external contract when the diff contradicts the issue.
+The judge treats an accepted exclusion violation or change to a promised contract as harm.
 
 A second model reviews each card, by default at most three times. To allow one extra review for a privacy hit or a P0 or P1 finding,
 set `review.extraReview` to `true` in `.conveyor/project.json`. These fixes share that one review.
@@ -1362,7 +1374,9 @@ reviews. A rebase, a port, a test fix and a lint fix all use the same limit. If 
 and none remains, Conveyor blocks the card. It checks the limit before it starts a build on a kept patch
 or a fix that needs a new review. This includes lint fixes at both gates, fixes for failed project checks,
 persisted contracts and merge errors that prevent a file from parsing. It also includes fixes for hidden
-tests, missing or failed first tests and test failures after a `NO-GO`. You can raise `reviewsmax` and retry the card.
+tests, missing or failed first tests and test failures after a `NO-GO`. At a landing conflict, Conveyor checks
+the limit before it ports or rebuilds the change, even if only Markdown files conflict.
+You can raise `reviewsmax` and retry the card.
 
 In a repository that is public on GitHub, a privacy hit in the card's own change never lands. In a private one, the
 privacy check does not stop the card, and such a finding lands as any other. In a public repository, if a finding of the last review is such a hit, the card gets
@@ -2101,7 +2115,8 @@ landed. When its change applies there, its review and its passes stand, even whe
 same test files. Two changes that
 each passed alone can fail together. That failure shows on main, as main red, and the main-red fix card fixes it.
 If the resolver cannot merge the changes, a code file conflicts or the card hits a second conflict, Conveyor
-starts a rebuild session. A card in the `order` list still goes before the cards that are not in it. So the Board shows a ready card as
+starts a rebuild session. While a card in the `order` list holds the files, a card outside the list waits for it.
+So the Board shows a ready card as
 "waiting on card" only when the other card became ready first or is in the `order` list. When a card starts its Test
 step, the cards that wait on its files and are not ready get their places in turn, and each waits on the card before
 it. A ready card gets no place when it has the same place in the `order` list as that card (or neither is in it). A

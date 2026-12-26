@@ -67,6 +67,20 @@ t_rerunrefused() {
     || fail "health does not list the refused run for the Foreman: $(loop health | jq -c .refused)"
 }
 
+# An empty selection must not cause a refusal on the first real run or hide a lost list after it.
+t_rerunempty() {
+  local wt=$T/$CASE/cards/c7
+  rk_wt 'echo new > unlinked.txt'
+  rk_step && jq -e '.list.files == 0' "$wt.testrec" >/dev/null || fail "expected no linked file"
+  rk_once 'record c7 7 test fail "$(cat "$CONVEYOR_CARDS/c7.testrec")"' || fail "could not record empty step"
+  rerunedit 'echo fix >> a.test' && rk_step && [ "$(ran 1)" = "one two" ] || fail "a.test did not run alone"
+  rk_once 'record c7 7 test pass "$(cat "$CONVEYOR_CARDS/c7.testrec")"' || fail "could not record pass"
+  jq -e '.refused == null' "$wt.testrec" >/dev/null || fail "empty step caused a refusal: $(cat "$wt.testrec")"
+  [ "$(loop health | jq -c .refused)" = '[]' ] || fail "first real run woke the Foreman"
+  rm "$wt.rerun" && rk_step && jq -e '.refused == "refused full run: no list of what the last run passed"' "$wt.testrec" >/dev/null \
+    || fail "lost list after a real run was not refused"
+}
+
 # The landing's move of card c7's change onto main as it is now: settle() (lib/claim.sh) at its landing step, as card()
 # calls it, with no card. Main has changed a.txt as the change does, so the change's three-way merge onto main
 # conflicts there, and session() (a stand-in: no model) makes <edit> as the session that brings the change onto main.
