@@ -380,9 +380,8 @@ class BoardServer(unittest.TestCase):
                 r = dh.ctl(act('pattern-scan', k, v), self.jar)
                 self.assertEqual((r.status, r.text.startswith(k + ' '), rule in r.text, v in r.text, calls()), (400, True, True, False, ''),
                                  f'POST /control pattern-scan {k} {v!r} answered {r!r}')
-        # Bug it catches (self-heals h502a4c24eec1): --why refusal omitted the printable-character rule (said_ok()'s
-        # isprintable()), so a one-line reason containing a zero-width joiner was refused without naming the rule.
-        for why in ('two\nlines', 'ok \U0001f469\u200d\U0001f4bb'):
+        # Bug it catches: --why refused a control character without naming the printable-character rule.
+        for why in ('two\nlines', 'bad\x07reason'):
             with self.subTest(why=why):
                 fresh_control()
                 r = dh.ctl(act('pattern-scan-dismiss', '0123456789ab', 'p1', '--why', why), self.jar)

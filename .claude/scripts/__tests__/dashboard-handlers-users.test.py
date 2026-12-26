@@ -242,6 +242,21 @@ class Users(unittest.TestCase):
         self.assertEqual(dh.post('/answer', dh.ans('d-ana', 'go'), ana).status, 200, 'answer_records_the_user')
         self.assertEqual(dh.last_row(RULINGS)['user'], 'ana', 'answer_records_the_user')
 
+    def test_pasted_answer_saves_spaces_and_keeps_joined_emoji_without_allowing_controls(self):
+        dh.write(L, dh.dec('d-paste', dh.ASKED, 'Proceed?'))
+        for char in ('\x00', '\r', '\n', '\u2028', '\u2029'):
+            line = 'one' + char + 'two'
+            self.assertEqual(dh.post('/answer', dh.ans('d-paste', line), self.adm).status, 400, repr(line))
+            self.assertFalse(ds.control_ok(act('test-issue', 'a.py', line, 'body')), repr(line))
+        pasted = 'go\u00a0now\t👩‍💻'
+        # A batch must pass normalized titles and bodies to the host for every file.
+        issues = act('test-issue', 'a.py', pasted, 'first\n' + pasted, 'b.py', 'a\tb', 'c\u2003d')
+        self.assertTrue(ds.control_ok(issues))
+        self.assertEqual(issues['args'], ['a.py', 'go now 👩‍💻', 'first\ngo now 👩‍💻', 'b.py', 'a b', 'c d'])
+        self.assertFalse(ds.control_ok(act('comment-retry', '12', 'bad\x07body')))
+        self.assertEqual(dh.post('/answer', dh.ans('d-paste', pasted), self.adm).status, 200)
+        self.assertEqual(dh.last_row(L)['answer'], 'go now 👩‍💻')
+
     def test_admins(self):
         ana = self.member('ana', PW3, 'ana-phone')
         ana2 = dh.login(password=PW3, user='ana')[1]

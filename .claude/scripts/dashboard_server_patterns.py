@@ -199,10 +199,10 @@ def ps_fault(a, v):
         _, pair_id = CODE_AUDITS[a.partition('-')[0]]
         if not (len(v) == 3 and pair_id.fullmatch(v[0]) and v[1] == '--why'):
             return ''
-        return None if _base.said_ok(v[2]) else f'--why takes one line of 1 to {_base.MAX_SAID} printable characters, with no space at its start or end; nothing changed'
+        return None if _base.said_ok(v, 2) else f'--why takes one line of 1 to {_base.MAX_SAID} printable characters, with no space at its start or end; nothing changed'
     if not (len(v) == 4 and _base.RUN_ID.fullmatch(v[0]) and PS_PATTERN.fullmatch(v[1]) and v[2] == '--why'):
         return ''
-    return None if _base.said_ok(v[3]) else f'--why takes one line of 1 to {_base.MAX_SAID} printable characters, with no space at its start or end; nothing changed'
+    return None if _base.said_ok(v, 3) else f'--why takes one line of 1 to {_base.MAX_SAID} printable characters, with no space at its start or end; nothing changed'
 
 
 def pattern_scan_why(a, v):
@@ -216,7 +216,7 @@ def pattern_scan_ok(a, v):
     """Check a pattern scan, Diff Scan or code audit request."""
     if a in ('release-scan-dismiss', 'release-scan-keep'):  # <pattern id> <file> <line>, then --why <reason> of 200 characters at most for a dismiss, then --sha <the scan's commit> --base <its tag>
         return (len(v) == (9 if a == 'release-scan-dismiss' else 7) and PS_PATTERN.fullmatch(v[0]) is not None and _control.TEST_FILE.fullmatch(v[1]) is not None
-                and _base.ISSUE.fullmatch(v[2]) is not None and (len(v) == 7 or (v[3] == '--why' and _base.said_ok(v[4]) and len(v[4]) <= 200))
+                and _base.ISSUE.fullmatch(v[2]) is not None and (len(v) == 7 or (v[3] == '--why' and _base.said_ok(v, 4, 200)))
                 and v[-4] == '--sha' and RS_SHA.fullmatch(v[-3]) is not None and v[-2] == '--base' and RS_TAG.fullmatch(v[-1]) is not None)
     if a == 'release-scan-file':  # each <pattern id>:<file>:<line> (RSWARN, commands/release-scan.sh); TEST_FILE has no colon
         return 1 <= len(v) <= (RS_FILE_MAX or len(v)) and all(len(w) == 3 and PS_PATTERN.fullmatch(w[0]) is not None and _control.TEST_FILE.fullmatch(w[1]) is not None
@@ -226,7 +226,7 @@ def pattern_scan_ok(a, v):
             return _base.RUN_ID.fullmatch(v[1]) is not None
         return ps_fault(a, v) is None
     if a == 'pattern-scan-file' or is_audit_file_action(a):
-        return len(v) >= 1 and _base.RUN_ID.fullmatch(v[0]) is not None and _base.suite_file_rest_ok(v[1:], ssot=is_audit_file_action(a))
+        return len(v) >= 1 and _base.RUN_ID.fullmatch(v[0]) is not None and _base.suite_file_rest_ok(v, start=1, ssot=is_audit_file_action(a))
     if is_audit_stop_action(a):
         return len(v) == 1 and _base.RUN_ID.fullmatch(v[0]) is not None
     if is_audit_action(a) and a.endswith('-restore'):

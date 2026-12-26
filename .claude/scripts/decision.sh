@@ -30,8 +30,7 @@
 # the ledger's lock, so a duplicate id or a double answer cannot race in.
 # --options: the 2 to 4 answers the card offers as buttons, each one
 # the server's /answer would accept; a row without
-# them shows its default alone. "Printable" is Python's str.isprintable(), the
-# server's test: no \p{C} or \p{Z} character but the ASCII space;
+# them shows its default alone. Options exclude \p{C} and \p{Z} except ASCII space.
 # ask-records-decision.sh holds the same pattern.
 #
 # A question the owner still has open, or answered in the last 24 hours, is not added
