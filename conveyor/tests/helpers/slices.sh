@@ -12,7 +12,7 @@ big() { # <number> [<label>...]
     milestone: null, createdAt: "2026-11-01", labels: ($ARGS.positional | map({name: .})), authorAssociation: "OWNER"}' --args "$@"
 }
 # A valid split: slice 1 covers D1 and D2, slice 2 covers D3 and depends on slice 1.
-SPLIT2='{"verdict":"split","why":"two parts","slices":[{"title":"part one","doneWhen":["one done"],"covers":[1,2]},{"title":"part two","doneWhen":["two done"],"covers":[3],"dependsOn":[1]}]}'
+SPLIT2='{"verdict":"split","why":"two parts","slices":[{"title":"part one","files":["src/app.sh"],"doneWhen":["one done"],"covers":[1,2]},{"title":"part two","files":["src/test.sh"],"doneWhen":["two done"],"covers":[3],"dependsOn":[1]}]}'
 # The case's main with src/app.sh, the rule set to <rule>, the stub judge answering <answer>.
 slices() { # <rule> <answer> <issues json>
   setup "$3"; tune '.split.doneWhen = 3'

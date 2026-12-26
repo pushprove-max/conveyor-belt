@@ -13,7 +13,8 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # items numbered D1, D2 and so on, and the files it names as they are on main (the first SPLIT_FILE characters of each,
 # SPLIT_FILES files at most). The judge answers keep, or split into 2 to 6 slices (SPLITASK), told to keep each to the pack's split.partFiles files (no file count is checked). An answer is used only
 # when it holds to the rules (SPLITREAD): each slice has a title, Done-when items of its own and the parent's items it
-# covers; every item of the parent is covered by exactly one slice; a slice depends only on slices before it. An answer
+# covers; every item of the parent is covered by exactly one slice; a slice depends only on slices before it.
+# A one-item slice shares no planned file with a dependency. Only the judge's answer needs file lists. An answer
 # that breaks the rules (or holds no JSON object) is sent back once with the reason and its text (splitask()); a second
 # invalid answer, a keep or a call that fails keeps the issue whole, and the line says why.
 # A slice over split.doneWhen also gets one retry. A valid second split stands with the excess in its reason.
@@ -91,6 +92,10 @@ The rules of a split:
   covers (D1, D2 and so on, as they are numbered below).
 - Each Done-when item of the issue (except Conveyor-owned full-suite items) is covered by exactly one slice.
 '"$SPLITASKDONE"'
+- List every file each slice will change by its exact path from the repository root, without a leading ./.
+- Merge a small dependent slice into the slice it needs. This includes a single file, 150 changed lines or fewer,
+  or one or two tightly coupled Done-when items. Never give a slice with one item a file its dependency changes.
+- Return keep when all slices would have to run in sequence on the same files.
 - A slice that changes the same code as an earlier slice depends on it: give the numbers of the earlier slices it
   depends on (1 is the first slice).
 - When the issue gives an order for its work, the slices follow that order (slice 1 does the first step): the
@@ -108,13 +113,16 @@ Keep the issue whole when its parts cannot each work on their own, or when a spl
 smaller. When you are not sure, keep it.
 Answer with exactly one JSON object and nothing else, one of:
 {"verdict": "keep", "why": "<one line>"}
-{"verdict": "split", "why": "<one line>", "slices": [{"title": "<title>", "doneWhen": ["<item>"], "covers": [<item number of the issue>], "dependsOn": [<number of an earlier slice>]}]}'
+{"verdict": "split", "why": "<one line>", "slices": [{"title": "<title>", "files": ["<path>"], "doneWhen": ["<item>"], "covers": [<item number of the issue>], "dependsOn": [<number of an earlier slice>]}]}'
+SPLITTYPES="$DWFULLSUITE"'def nums: type == "array" and all(.[]; type == "number" and . == floor);
+  def strs: type == "array" and length > 0 and all(.[]; type == "string" and test("\\S"));'
 # The judge's answer (its input, raw) against the rules of a split, for an issue of $n Done-when items: {verdict, why}
 # with slices for a split; {verdict: "invalid", why, answer} for an answer that breaks them; nothing when no JSON
 # object can be read from it. Its first `{` to its last `}` is the object (a fence or a line around it is dropped).
-SPLITREAD="$DWFULLSUITE"'def nums: type == "array" and all(.[]; type == "number" and . == floor);
+SPLITREAD="$SPLITTYPES"'
+  def active: map(gsub("\\s+"; " ") | select(fullsuiteitem($ARGS.named.fullcmds // []) | not));
   def ds($x): $x | map("D\(.)") | join(", ");
-  ($ARGS.named.owned // []) as $owned | ($ARGS.named.fullcmds // []) as $fullcmds
+  ($ARGS.named.owned // []) as $owned
   | . as $raw | (index("{")) as $s | (rindex("}")) as $e | select($s != null and $e != null and $s < $e) | .[$s:$e + 1] | fromjson? | objects
   | (.why | if type == "string" then .[0:300] else "" end) as $why
   | (if .verdict == "keep" then null
@@ -122,20 +130,26 @@ SPLITREAD="$DWFULLSUITE"'def nums: type == "array" and all(.[]; type == "number"
      elif (.slices | type) != "array" then "a split with no list of slices"
      elif (.slices | length) < 2 or (.slices | length) > 6 then "\(.slices | length) slices, not 2 to 6"
      elif any(.slices[]; (.title | type) != "string" or (.title | test("\\S") | not)) then "a slice has no title"
-     elif any(.slices[]; .doneWhen | type != "array" or length == 0 or any(.[]; type != "string" or (test("\\S") | not))) then "a slice has no Done-when items of its own"
+     elif any(.slices[]; .doneWhen | strs | not) then "a slice has no Done-when items of its own"
      elif any(.slices[]; (.covers | nums | not) or (.covers | length) == 0) then "a slice covers none of the Done-when items of the issue"
      elif any(.slices | to_entries[]; .key as $k | .value.dependsOn // [] | (nums | not) or any(.[]; . < 1 or . > $k)) then "a slice depends on a slice that is not before it"
      elif ([.slices[].covers[]] - [range(1; $n + 1)]) != [] then "a slice covers \(ds([.slices[].covers[]] - [range(1; $n + 1)] | unique)), which the issue does not have"
-     elif any(.slices[]; (.doneWhen | map(gsub("\\s+"; " ") | select(fullsuiteitem($fullcmds) | not))) == []) then "a slice has no Done-when items of its own after dropping Conveyor-owned full-suite checks"
+     elif any(.slices[]; (.doneWhen | active) == []) then "a slice has no Done-when items of its own after dropping Conveyor-owned full-suite checks"
      elif any(.slices[]; (.covers | unique | map(select(IN($owned[]) | not))) == []) then "a slice covers only Conveyor-owned full-suite items"
      else [.slices[].covers[] | select(IN($owned[]) | not)] as $c | (([range(1; $n + 1)] - $owned) - $c) as $miss
        | ($c | group_by(.) | map(select(length > 1) | .[0])) as $twice
        | if $miss != [] then "no slice covers \(ds($miss))"
-         elif $twice != [] then "more than one slice covers \(ds($twice))" else null end end) as $bad
+         elif $twice != [] then "more than one slice covers \(ds($twice))"
+         elif any(.slices[]; .files | (strs | not) or any(.[]; any(split("/")[]; IN("", ".", ".."))))
+         then "each slice must list the files it changes by path from the repository root"
+         else .slices as $parts | first($parts | to_entries[] | select((.value.doneWhen | active | length) == 1)
+           | .key as $i | .value as $part | $part.dependsOn[]? as $dep
+           | $parts[$dep - 1].files[] as $file | select($part.files | index($file))
+           | "slice \($i + 1) has one Done-when item and changes \($file) with slice \($dep). Merge them or keep the issue whole.") // null end end) as $bad
   | if $bad != null then {verdict: "invalid", why: $bad, answer: $raw[0:2000]}
     elif .verdict == "keep" then {verdict: "keep", why: $why}
     else {verdict: "split", why: $why, slices: [.slices[] | {title: (.title | gsub("\\s+"; " ") | .[0:200]),
-      doneWhen: (.doneWhen | map(gsub("\\s+"; " ") | select(fullsuiteitem($fullcmds) | not))),
+      doneWhen: (.doneWhen | active),
       covers: (.covers | unique | map(select(IN($owned[]) | not))), dependsOn: (.dependsOn // [] | unique)}]}
     | ([.slices | to_entries[] | select((.value.doneWhen | length) > $limit)
        | "slice \(.key + 1) (\(.value.title)) has \(.value.doneWhen | length) Done-when items, the limit is \($limit)"] | join("; ")) as $over
@@ -657,8 +671,7 @@ Answer with exactly one JSON object and nothing else, one of:
 {"verdict": "keep", "why": "<one line>"}
 {"verdict": "split", "why": "<one line>", "core": ["<file>"], "slices": [{"title": "<title>", "doneWhen": ["<item>"], "files": ["<file>"], "dependsOn": [<number of an earlier slice>]}]}'
 # The judge's answer (its input, raw) against those rules, $files the change's files: as SPLITREAD reads one.
-GROWREAD="$DWFULLSUITE"'def nums: type == "array" and all(.[]; type == "number" and . == floor);
-  def strs: type == "array" and length > 0 and all(.[]; type == "string" and test("\\S"));
+GROWREAD="$SPLITTYPES"'
   def twice: group_by(.) | map(select(length > 1) | .[0]);
   ($ARGS.named.fullcmds // []) as $fullcmds
   | . as $raw | (index("{")) as $s | (rindex("}")) as $e | select($s != null and $e != null and $s < $e) | .[$s:$e + 1] | fromjson? | objects

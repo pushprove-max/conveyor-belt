@@ -178,8 +178,11 @@ If Conveyor cannot find a light model, set the seat with the command above.
   MCP tool. When serena is not on PATH, the session starts without it, and the loop's log says `Serena rule on, but
   serena is not installed`.
 - `split`: the rule Split large issues, `off`, `shadow` or `on`. It is on by default (`conveyor.sh control rules split=<off|shadow|on>`).
-  Before a card builds, code measures its issue against the pack's `split` limits; an issue that reaches
-  one goes to the judge, which answers keep or 2 to 6 slices. If the answer breaks a rule or holds no JSON object,
+  Before a card builds, Conveyor checks the `split` limits in `.conveyor/project.json`. By default, the judge
+  sees an issue when it reaches 6 Done-when items, 8 files, 4 areas or 3,000 characters.
+  The judge keeps the issue whole if all slices would have to change the same files in turn. It combines
+  small slices with the slices they depend on. Conveyor rejects a split if a slice with one Done-when item
+  lists a file that a slice it depends on will also change. If the answer breaks a rule or holds no JSON object,
   Conveyor asks the judge one more time with the reason and the first answer. The judge is told to keep each slice to at most `split.partFiles` files; Conveyor does not count them in the answer. The judge also gets your decisions on the issue, as a build gets them, and your comments on the issue. It is told to put the slices in the order that the issue gives: the numbered steps of your newest decision (by its time), or else the `Depends on` lines between its items. The slice of each later step waits for the slice of the step before it. Shadow records the verdict on the card's
   `split` line, and the card builds the issue whole. On files the slices as follow-ups (`Follow-up of #N`) and as
   sub-issues of the issue, and holds the issue as their umbrella; Conveyor closes it when all its slices are closed. Off checks no issue.

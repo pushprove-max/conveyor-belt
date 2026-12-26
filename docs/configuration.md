@@ -1260,7 +1260,8 @@ First, code measures the issue: its Done-when items, the file paths and the area
 It counts the items of the Done when section (a section headed Acceptance criteria or Definition of done counts the
 same). When the issue has no such section, or the section has no items, it counts the items of an inline `Done when:`
 line instead, split at `; `. The limits are
-`split.doneWhen`, `split.files`, `split.areas` and `split.chars` in `.conveyor/project.json`. When the issue is under
+`split.doneWhen`, `split.files`, `split.areas` and `split.chars` in `.conveyor/project.json`. The defaults are
+6 Done-when items, 8 files, 4 areas and 3,000 characters. When the issue is under
 all of them, Conveyor keeps it whole and asks no model, except for the check of an issue with two or more blocked cards.
 `conveyor.sh split-limits` prints the four limits in force, and `conveyor.sh split-limits files=5` or `files=default`
 sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
@@ -1269,6 +1270,10 @@ When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules ta
 and the files that it names, as they are on main. The judge is told to keep each slice to at most `split.partFiles`
 files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. Conveyor does not count the files of an
 answer. A split part that grows past that limit goes to the judge again before its review (see the grown change below).
+
+The judge keeps the issue whole if all slices would have to wait their turn to change the same files.
+It combines a small slice with the slice it needs if the small slice changes only one file, changes 150 lines
+or fewer, or has one or two closely related Done-when items.
 
 If a replacement exceeds that file limit, Conveyor asks the judge for separate cards. The first moves all callers
 to the new code. Only the new code runs from then on. A later card waits for the first and removes the old code
@@ -1291,6 +1296,8 @@ The judge answers keep, or split into 2 to 6 slices:
 - Each active Done-when item of the issue (other than Conveyor-owned full-suite commands) is in exactly one slice.
 - Each slice is a complete change that works alone, never half a feature.
 - A slice that changes the same code as an earlier slice gets a `Depends on:` line for that slice.
+- Each slice lists the files it will change. If only one Done-when item remains in a slice, Conveyor rejects
+  the split if that slice shares a file with any slice it depends on.
 
 When the answer breaks one of these rules, or holds no JSON object, Conveyor asks the judge one more time. The second
 prompt keeps the first prompt and adds the reason and the first answer. Conveyor checks the second answer with the same

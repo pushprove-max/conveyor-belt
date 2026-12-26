@@ -11,7 +11,7 @@
 
 # A valid split of the edited body's four items: slice 1 covers D1 and D2, slice 2 covers D3 and D4. Without the fix
 # each case below gives the judge those four items and files these two slices.
-SPLIT4='{"verdict":"split","why":"two parts","slices":[{"title":"part one","doneWhen":["one done"],"covers":[1,2]},{"title":"part two","doneWhen":["two done"],"covers":[3,4],"dependsOn":[1]}]}'
+SPLIT4='{"verdict":"split","why":"two parts","slices":[{"title":"part one","files":["src/app.sh"],"doneWhen":["one done"],"covers":[1,2]},{"title":"part two","files":["src/test.sh"],"doneWhen":["two done"],"covers":[3,4],"dependsOn":[1]}]}'
 
 # Issue 7, the rule On, the judge splitting it (SPLIT4). The owner released #7 with one Done-when item (its released
 # entry has that body's sum); GitHub now shows four, an edit made after the release. <mode>: kept, the released body

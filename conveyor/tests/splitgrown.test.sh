@@ -3,6 +3,16 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 
+# A modest issue that reached all three old limits should build without a judge call.
+t_splitmodest() {
+  slices on '{"verdict":"keep"}' "[$(big 7 area:a area:b area:c | jq -c '.body = "aa.sh bb.sh cc.sh dd.sh ee.sh ff.sh\n" + .body + "\n- fourth\n- fifth"')]"
+  tune 'del(.split)'
+  fx_in 'splitcheck c1-7 7'
+  [ "$RC" = 0 ] && [ "$(judged)" = 0 ] &&
+    st 'select(.step == "split")' | jq -e '.split.verdict == "under" and (.split.size | [.doneWhen,.files,.areas] == [5,7,3])' >/dev/null ||
+    fail "splitcheck did not keep a modest issue under the default limits: $(st 'select(.step == "split")')"
+}
+
 # A slice over the limit used to go straight to filing. Check which answer reached both filed parts.
 splitoversize() {
   local first second

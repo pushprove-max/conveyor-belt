@@ -453,7 +453,7 @@ t_splitownerorder() {
 t_splitfullsuite() {
   local body ans
   body=$'Change src/a.sh and src/b.sh.\n\n## Done when\n- First behavior works\n- Second behavior works\n- Third behavior works\n- `scripts/ci/local-checks.sh --full` passes'
-  ans='{"verdict":"split","why":"two parts","slices":[{"title":"part one","doneWhen":["First behavior works"],"covers":[1]},{"title":"part two","doneWhen":["Second behavior works","Third behavior works","`scripts/ci/local-checks.sh --full` passes","`scripts/verify-all.sh` passes"],"covers":[2,3,4],"dependsOn":[1]}]}'
+  ans='{"verdict":"split","why":"two parts","slices":[{"title":"part one","files":["src/a.sh"],"doneWhen":["First behavior works"],"covers":[1]},{"title":"part two","files":["src/b.sh"],"doneWhen":["Second behavior works","Third behavior works","`scripts/ci/local-checks.sh --full` passes","`scripts/verify-all.sh` passes"],"covers":[2,3,4],"dependsOn":[1]}]}'
   slices on "$ans" "[$(big 7 | jq -c --arg b "$body" '.body = $b')]"
   tune '.test.full = "bash scripts/verify-all.sh"'
   fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
@@ -470,7 +470,7 @@ t_splitfullsuite() {
     || fail "umbrella comment did not note D4 as Conveyor-owned: $(cat "$STUB/comments")"
   # Standalone full-suite slice in SPLITREAD and full-suite-only slice in GROWREAD must be rejected as invalid;
   # mixed full-suite item in GROWREAD must be stripped while real items stay.
-  printf '%s\n' '{"verdict":"split","why":"bad","slices":[{"title":"work","doneWhen":["First","Second","Third"],"covers":[1,2,3]},{"title":"cert","doneWhen":["scripts/ci/local-checks.sh --full passes"],"covers":[4],"dependsOn":[1]}]}' > "$STUB/solo"
+  printf '%s\n' '{"verdict":"split","why":"bad","slices":[{"title":"work","files":["src/a.sh"],"doneWhen":["First","Second","Third"],"covers":[1,2,3]},{"title":"cert","files":["src/b.sh"],"doneWhen":["scripts/ci/local-checks.sh --full passes"],"covers":[4],"dependsOn":[1]}]}' > "$STUB/solo"
   printf '%s\n' '{"verdict":"split","why":"bad","core":["a.sh"],"slices":[{"title":"cert","doneWhen":["scripts/verify-all.sh passes"],"files":["b.sh"]}]}' > "$STUB/growbad"
   printf '%s\n' '{"verdict":"split","why":"ok","core":["a.sh"],"slices":[{"title":"part","doneWhen":["b works","`scripts/verify-all.sh` passes"],"files":["b.sh"]}]}' > "$STUB/growmix"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
@@ -507,6 +507,19 @@ t_splitretryok() {
   st 'select(.step == "split")' | jq -e --arg w "$why" --arg a "$bad" \
     '.result == "split" and .split.verdict == "split" and .split.first == {why: $w, answer: $a}' >/dev/null \
     || fail "split line missing valid verdict or first field: $(st 'select(.step == "split")')"
+}
+
+# A suite check used to mask a one-item slice that waits to edit the same file.
+t_splitsamefile() {
+  local bad
+  bad=$(jq -c '.slices[1].files += .slices[0].files | .slices[1].doneWhen += ["`scripts/ci/local-checks.sh --full` passes"]' <<<"$SPLIT2")
+  splitseq on "$bad" "$bad"
+  fx_in 'splitcheck c1-7 7'
+  [ "$RC" = 0 ] && [ "$(judged)" = 2 ] && [ ! -s "$STUB/filed" ] &&
+    [[ $(<"$STUB/p1") == *"single file, 150 changed lines or fewer"*"Return keep"*"same files"* ]] &&
+    st 'select(.step == "split")' | jq -e '.result == "kept" and .split.verdict == "invalid" and
+      .split.first.why == .split.why and (.split.why | contains("one Done-when item and changes src/app.sh with slice 1"))' >/dev/null ||
+    fail "splitcheck did not warn, retry once and keep the shared file together: $(st 'select(.step == "split")')"
 }
 
 # Bug caught: a non-JSON answer in shadow mode was not retried once, and a long first answer was not cut at 6,000 chars
