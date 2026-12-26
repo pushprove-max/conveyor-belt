@@ -10,6 +10,79 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lint.sh"
 
+# A no-op review or landing repeated the gate. A fix repeated unchanged blobs, but a change
+# to the command's inputs must still invalidate every blob, even when the staged text stays put.
+t_lintfilepass() {
+  lintsetup
+  lintcmds '[{"files":["*.c"],"triggers":["config"],"run":"$L {files}"},{"files":["*.c"],"run":"$L"}]'
+  lintwt a.c one b.c two config old
+  # shellcheck disable=SC2034 # read in fx_in
+  FXWT=$W
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'gate() {
+      git -C "$FXWT" add -A && lintgate c7 7 "$FXWT" "{}" prompt br "$@" || exit 1
+    }
+    echo card >> "$FXWT/a.c"
+    echo card >> "$FXWT/b.c"
+    gate
+    gate
+    gate land
+    echo fix >> "$FXWT/b.c"
+    gate
+    echo page > "$FXWT/page"
+    gate
+    echo upstream > "$FXWT/a.c"
+    git -C "$FXWT" commit -qm main --only -- a.c || exit 2
+    printf "one\ncard\n" > "$FXWT/a.c"
+    gate land
+    echo new >> "$FXWT/config"
+    gate
+    jq ".lint.policy = [\"config\"]" "$FXWT/.conveyor/project.json" > "$STUB/pack" &&
+      cat "$STUB/pack" > "$FXWT/.conveyor/project.json" || exit 3
+    gate'
+  local both='run a.c b.c|run'
+  [ "$RC" = 0 ] && [ "$(lintargs)" = "$both|run b.c|run|run|$both|$both|$both" ] &&
+    [ "$(st 'select(.step == "lint") | .lint.gate' | paste -sd' ' -)" = 'review review review land review review' ] \
+    || fail "gate reuse, single-file fix, page, main, trigger and lint field: $(lintargs); $(cat "$T/$CASE/run.out")"
+}
+
+# Main taking one checked file out of the diff must invalidate the other file's pass too.
+t_lintfileupstream() {
+  lintsetup
+  lintcmds '[{"files":["*.c"],"run":"$L {files}"}]'
+  lintwt a.c one b.c two
+  # shellcheck disable=SC2034 # read in fx_in
+  FXWT=$W
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'echo card >> "$FXWT/a.c"
+    echo card >> "$FXWT/b.c"
+    git -C "$FXWT" add -A && lintgate c7 7 "$FXWT" "{}" prompt br &&
+      git -C "$FXWT" commit -qm upstream --only -- a.c &&
+      lintgate c7 7 "$FXWT" "{}" prompt br land'
+  [ "$RC" = 0 ] && [ "$(lintargs)" = 'run a.c b.c|run b.c' ] \
+    || fail "main landed a.c without invalidating b.c: $(lintargs); $(cat "$T/$CASE/run.out")"
+}
+
+# A finding on the edited file discarded the other file's pass before the lint fix ran.
+t_lintfilefix() {
+  lintsetup
+  lintcmds '[{"files":["*.c"],"run":"$L {files}"}]'
+  lintwt a.c one b.c two
+  # shellcheck disable=SC2034 # read in fx_in
+  FXWT=$W
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'session() { echo fixed > "$FXWT/b.c"; echo "{}"; }
+    checkedgate() { return 0; }
+    echo card >> "$FXWT/a.c"
+    echo card >> "$FXWT/b.c"
+    git -C "$FXWT" add -A && lintgate c7 7 "$FXWT" "{}" prompt br || exit 1
+    echo BAD >> "$FXWT/b.c"
+    git -C "$FXWT" add b.c || exit 1
+    lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"'
+  grep -qx rc=2 "$T/$CASE/run.out" && [ "$(lintargs)" = 'run a.c b.c|run b.c|run b.c' ] \
+    || fail "the finding or fix repeated a.c or missed b.c: $(lintargs); $(cat "$T/$CASE/run.out")"
+}
+
 # An unrelated Python landing used to rerun the shell card. Only the inactive ratcheted command can be ignored.
 t_lintkeptinactive() {
   lintsetup

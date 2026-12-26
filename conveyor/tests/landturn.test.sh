@@ -7,6 +7,8 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
+
 # Card B (c7, fx_wt) makes BCHANGE (else: adds line 7 to a.txt) on main at X; card A (c8) makes ACHANGE (else: adds
 # b.txt) on X. The pack's lint command is the stub linter $STUB/lint on *.txt, its product check $STUB/check and its
 # project's checks (test.checkCommand) $STUB/cc: each notes its run in $STUB/ran as "<lint|check|cc> <fitted|old>"
@@ -27,14 +29,8 @@ passland() { # <linter> <check> <ready> <before> <after>
     printf '%s\n' 'echo "'"$n"' $([ -e b.txt ] && echo fitted || echo old)" >> "$STUB/ran"' "$body" > "$STUB/$n" || fail "the stub $n"
   done
   printf '%s\n' "$3" > "$STUB/ready"
-  # cardland()'s variables, as card() sets them (lib/card.sh); its waits, the reading and the room under the cap are
-  # stand-ins. A lands just before B takes the lock.
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'cd "$R" || exit 9
-    redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
-    releasewait() { [ "$c" = c7 ] && [ ! -e "$STUB/a-landed" ] || return 0; : > "$STUB/a-landed"
-      ( c=c8 n=8 wt=${FXWT%/*}/c8 cmsg=$'"'"'title 8 (#8)\n\nCloses #8'"'"'; cardland; echo "c8 $go" ); }
-    go="" br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" parsecheck="" fileup="" cwaived="" me=$BASHPID
+  landturn_in '
     echo "{\"pid\":$me,\"paths\":[\"a.txt\"]}" > "$FXWT.claim" && echo "{\"issue\": 7, \"msg\": \"title 7 (#7)\", \"extra\": {}}" > "$FXWT.ready" || exit 3
     [ "$(cat "$STUB/ready")" = untested ] || { tested "$FXWT" && readyput "$FXWT" "$(cat "$STUB/ready")"; } || exit 3
     '"${POSTSETUP:-$skip}"'
@@ -584,16 +580,12 @@ t_landpasspushgate() {
     '  if grep -qx ONE "$STUB/hook-a.txt" && grep -qx FOUR "$STUB/hook-a.txt"; then echo "FAILED merge-gate" >&2; exit 1; fi' \
     'done; exit 0' > "$h" && chmod +x "$h" || fail "the pre-push hook"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'cd "$R" || exit 9
-    redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
+  landturn_in '
     poststart() { :; }
     lintgate() { :; }; contractgate() { :; }; checks() { :; }; treecheck() { :; }; parses() { flock -n "$STATE" true && echo unlocked > "$STUB/unlocked"; return 0; }
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; mutstep() { return 0; }
     orderfix() { :; }; testrulespass() { :; }; stepwait() { :; }; slowtests() { :; }; tests() { :; }
     block() { printf "%s" "$4" > "$T/$CASE/block"; go=end; }
-    releasewait() { [ "$c" = c7 ] && [ ! -e "$STUB/a-landed" ] || return 0; : > "$STUB/a-landed"
-      ( c=c8 n=8 wt=${FXWT%/*}/c8 cmsg=$'"'"'title 8 (#8)\n\nCloses #8'"'"'; cardland; echo "c8 $go" ); }
-    go="" br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" parsecheck="" fileup="" cwaived="" me=$BASHPID
     tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" tmain="" away="" docpass="" mk=""
     echo "{\"pid\":$me,\"paths\":[\"a.txt\"]}" > "$FXWT.claim" && echo "{}" > "$FXWT.ready" || exit 3
     c=c7 n=7 wt=$FXWT cmsg=$'"'"'title 7 (#7)\n\nCloses #7'"'"'; cardlanding; echo "c7 $go"'

@@ -307,7 +307,7 @@ growparts() { # <card> <parent issue> <part issue json> <slices json>
     || { echo "the labels of split part $1 could not be read"; return 1; }
   for ((i = 0; i < k; i++)); do
     body=$(jq -rn --arg mockup "$mockup" --argjson i "$i" --argjson k "$k" --arg c "$1" --argjson n "$2" --argjson sl "$4" --argjson ids "$(jq -cn '$ARGS.positional' --args "${ids[@]}")" \
-      '$sl[$i] as $s | "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c), a split part of #\($n), moved this part out of its change, which grew past the pack'"'"'s split.partFiles files, under the rule Split large issues: card \($c) lands without it.\n\n"
+      '$sl[$i] as $s | "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c), a split part of #\($n), moved this part out of its change, which grew past the pack'"'"'s split.partFiles files, under the rule Split grown changes: card \($c) lands without it.\n\n"
         + (if $mockup == "" then "" else $mockup + "\n\n" end)
         + "## The files of that change this slice builds again\n" + ($s.files | map("- " + .) | join("\n"))
         + "\n\nDepends on: \($c)" + ($s.dependsOn | map("\nDepends on: \($ids[. - 1])") | join(""))

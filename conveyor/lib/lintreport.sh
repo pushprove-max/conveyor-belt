@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh lint`'s report (lintreport), the base complexity list builder (lintbaseprep), and the findings of the
 # card's lint gate that it fails (lintfound, lintfoundread). Sourced, never run: by lib/lint.sh, whose functions these
-# call (lintcheck, lintindex, linthunkmap, lintfield, lintbasewt, lintbasegone, lintcall, lintfindings, lintresult, lintrule).
+# call (lintcheck, lintindex, linthunkmap, lintfield, lintbasewt, lintbasegone, lintscope, lintslotpool, lintinvoke, lintfindings, lintresult, lintrule).
 
 # The findings lintgate's last run reported on <worktree>'s change, for `conveyor.sh lint` in its sessions
 # (lintfoundread, lintreport): without them, that run, with no base run, lets a session end (lintstop.sh) with a
@@ -49,110 +49,114 @@ lintpolicychanged() { # <worktree> <index> <base> <scratch file>
   [ -s "$4" ]
 }
 
-# Runs every command in <entries> (JSON lines {n, c}) on <base> in a temporary base worktree, appending each complexity
-# finding in lintfound()'s form (at being base's line number) to <output file>. Returns 0 only when every command ends
-# in pass, findings or no files; removes the base worktree before returning.
-lintbasebuild() { # <worktree> <base> <key> <entries file> <output file>
-  local wt=$1 base=$2 key=$3 entries=$4 out=$5
-  local bw=$CARDS/mainrun/$key.lintbase tmp ok=1 e n run cx rc r why
-  local -a fs bf
-  tmp=$(mktemp -d) || return 1
-  : > "$out" || { rm -rf "$tmp"; return 1; }
+# Use the detached index to scope each command just as lintcheck does. Keep the command numbers
+# that replace all their findings, even when no matching file survives.
+lintbasebuild() { # <worktree> <base> <key> <scratch dir> [prior commit]
+  local wt=$1 base=$2 key=$3 t=$4 old=$5
+  local bw=$CARDS/mainrun/$key.lintbase ok=1 e n run cx rc r why ix c
+  local LINT_F LINT_GO LINT_FULL full=1
+  [ -z "$old" ] || full=''
+  : > "$t/new" && : > "$t/full" || return 1
   if ! lintbasewt "$wt" "$base" "$bw"; then
     echo "conveyor lint: the base worktree for $base could not be made" >&2
-    rm -rf "$tmp"; return 1
+    return 1
   fi
-  if ! git -C "$bw" ls-files -z > "$tmp/bpaths"; then
+  if ! ix=$(git -C "$bw" rev-parse --git-path index) || ! git -C "$bw" ls-files -z > "$t/bpaths"; then
     echo "conveyor lint: the files of base commit $base could not be listed" >&2
     ok=''
   fi
   while [ -n "$ok" ] && IFS= read -r e; do
-    [ -n "$e" ] || continue
     n=$(jq -r '.n' <<<"$e")
-    run=$(jq -r '.c.run' <<<"$e")
-    cx=$(jq -c '.c.complexity' <<<"$e")
-    mapfile -d '' -t fs < <(jq -j '.c.files[] + "\u0000"' <<<"$e")
-    [ ${#fs[@]} != 0 ] || continue
-    if ! git -C "$bw" ls-files -z -- "${fs[@]}" > "$tmp/m"; then
+    c=$(jq -c '.c' <<<"$e")
+    run=$(jq -r '.run' <<<"$c")
+    cx=$(jq -c '.complexity' <<<"$c")
+    if ! lintscope "$bw" "$ix" "${old:-$base}" "$c" "$full" "$t/scope"; then
       echo "conveyor lint: the files of lint command $n on base commit $base could not be listed" >&2
       ok=''; break
     fi
-    [ -s "$tmp/m" ] || continue
-    bf=(); [[ $run != *'{files}'* ]] || mapfile -d '' -t bf < "$tmp/m"
-    rc=0; lintcall "$bw" '' "$run" "$tmp/bout" "${bf[@]}" 9>&- || rc=$?
-    lintfindings "$tmp/bout" "$tmp/bpaths" > "$tmp/bfound" || : > "$tmp/bfound"
-    IFS=$'\t' read -r r why < <(lintresult "$rc" "$tmp/bout" "$(wc -l < "$tmp/bfound" | tr -d ' ')" "$LINT_OVER")
+    if [ -n "$LINT_FULL" ] && [ -n "$old" ]; then
+      echo "$n" >> "$t/full" || { ok=''; break; }
+    fi
+    [ -n "$LINT_GO" ] || continue
+    rc=0; lintinvoke "$bw" '' "$run" "$t/bout" "${LINT_F[@]}" 9>&- || rc=$?
+    lintfindings "$t/bout" "$t/bpaths" > "$t/bfound" || { ok=''; break; }
+    IFS=$'\t' read -r r why < <(lintresult "$rc" "$t/bout" "$(wc -l < "$t/bfound" | tr -d ' ')" "$LINT_OVER")
     case $r in
       pass|findings)
-        jq -c --argjson n "$n" --argjson cx "$cx" 'select(.code | IN($cx[])) | {n: $n, file, code, text, at: .line}' "$tmp/bfound" >> "$out" \
+        jq -c --argjson n "$n" --argjson cx "$cx" 'select(.code | IN($cx[])) | {n: $n, file, code, text, at: .line}' "$t/bfound" >> "$t/new" \
           || { echo "conveyor lint: the findings of lint command $n on base commit $base could not be written" >&2; ok=''; break; } ;;
       *)
         echo "conveyor lint: lint command $n on base commit $base ended in $r: $why" >&2
         ok=''; break ;;
     esac
-  done < "$entries"
+  done < "$t/entries" || ok=''
   lintbasegone "$wt" "$bw"
-  rm -rf "$tmp"
-  [ -n "$ok" ]
+  [ -n "$ok" ] || return 1
+  if [ -z "$old" ]; then
+    jq -sc 'sort_by(.n, .file)[]' "$t/new" > "$t/list"
+    return
+  fi
+  jq -c --slurpfile full "$t/full" --slurpfile new "$t/new" --rawfile paths "$t/changed" '
+    ($paths | split("\u0000") | INDEX(.)) as $changed |
+    (map(select((.n | IN($full[]) | not) and ($changed[.file] == null))) + $new) | sort_by(.n, .file)[]' "$t/old" > "$t/list"
 }
 
-# Removes stale base lists from <dir>, keeping lock, <keep>, and any list for <lhash> whose commit is a live
-# worktree's HEAD. Runs under the lintbase lock. Does nothing if the worktrees cannot be listed.
+# Only prune published lists, never another builder's scratch directory or lock.
 lintbaseprune() { # <worktree> <dir> <keep key> <lhash>
   local wt=$1 dir=$2 keep=$3 lhash=$4 raw heads e name
-  raw=$(git -C "$wt" worktree list --porcelain 2>/dev/null) || return 0
-  heads=$(sed -n 's/^HEAD //p' <<<"$raw")
-  [ -n "$heads" ] || return 0
-  for e in "$dir"/*; do
-    [ -e "$e" ] || [ -L "$e" ] || continue
+  local -a lists=("$dir"/*-*)
+  raw=$(git -C "$wt" worktree list --porcelain) || return 1
+  heads=$'\n'$raw$'\n'
+  [[ $heads == *$'\nHEAD '* ]] || return 0
+  for e in "${lists[@]}"; do
     name=${e##*/}
-    case $name in
-      lock|"$keep") continue ;;
-    esac
-    if [[ $name == *-"$lhash" ]] && grep -qxF "${name%-"$lhash"}" <<<"$heads"; then
+    [[ $name =~ ^[0-9a-f]+-[0-9a-f]+$ && $name != "$keep" && ! -e $e.lock ]] || continue
+    if [[ $name == *-"$lhash" && $heads == *$'\nHEAD '"${name%-*}"$'\n'* ]]; then
       continue
     fi
-    rm -f "$e"
+    rm -f "$e" || return 1
   done
 }
 
-# Compare each pathspec group separately so a source exclusion cannot mask a trigger or policy change.
-lintbaseclean() { # <worktree> <prior> <base> <pathspec array>
-  local -a paths
-  mapfile -d '' -t paths < <(jq -j '.[] + "\u0000"' <<<"$4") && wait $! || return 1
-  [ ${#paths[@]} = 0 ] || git -C "$1" diff --quiet --no-renames "$2" "$3" -- "${paths[@]}"
-}
-
-# Under the writer lock, select the newest compatible list. A failed comparison leaves the command in the build.
-lintbaselist() { # <worktree> <base> <key> <scratch dir> <lint field>
-  local wt=$1 base=$2 key=$3 t=$4 l=$5 file prior='' old policy e fs tr
-  for file in "$CARDS/lintbase/"*-"${key#*-}"; do
-    [[ -f $file && ! -L $file && ( -z $prior || $file -nt $prior ) ]] || continue
-    prior=$file
+# Select the newest compatible list. Set prior for a clean link, old for a partial build, neither
+# for a cold build. Compare each group separately so exclusions cannot mask a trigger or policy.
+lintbaselist() { # <worktree> <base> <key> <lint field>
+  local file from='' count rev
+  local -a groups changed
+  # Try the union without exclusions first. For other Git magic or exclusion-only groups,
+  # go straight to the exact comparisons.
+  mapfile -d '' -t groups < <(jq -j '
+    [.commands // [] | to_entries[] | select(.value.size == null and .value.ratchet != false and
+      ((.value.complexity // []) | length) > 0) | {n: (.key + 1), c: .value}] as $entries |
+    ($entries | map(tojson) | join("\n")) + "\u0000",
+    ([.policy // [], ($entries[] | .c.files, .c.triggers // [])] as $sets |
+    ($sets | map(select(length > 0) | map(select(startswith(":(exclude)") | not)))) as $positive |
+    (if all($positive[]; length > 0 and all(.[]; startswith(":") | not))
+      then ($positive | add // []) else [] end, $sets[]) |
+    (length | tostring) + "\u0000", (.[] + "\u0000"))' <<<"$4") && wait $! || return 1
+  cxs=${groups[0]}
+  [ -n "$cxs" ] || return 1
+  for file in "$CARDS/lintbase/"*-"${3#*-}"; do
+    [[ -f $file && ! -L $file && ( -z $from || $file -nt $from ) ]] || continue
+    from=$file
   done
-  old=${prior##*/} old=${old%-*}
-  if [[ ! $old =~ ^[0-9a-f]+$ || ${#old} -ne ${#base} ]] ||
-    ! policy=$(jq -c '.policy // []' <<<"$l") || ! lintbaseclean "$wt" "$old" "$base" "$policy" ||
-    ! lintfoundread "$wt" base "$prior" > "$t/old"; then
-    [ ! -s "$t/old" ] || cat "$t/old" >&2
-    lintbasebuild "$wt" "$base" "$key" "$t/entries" "$t/list"
-    return
-  fi
-  : > "$t/dirty" || return 1
-  while IFS= read -r e; do
-    if fs=$(jq -c '.c.files' <<<"$e") && lintbaseclean "$wt" "$old" "$base" "$fs" &&
-      tr=$(jq -c '.c.triggers // []' <<<"$e") && lintbaseclean "$wt" "$old" "$base" "$tr"; then
-      continue
+  rev=${from##*/} rev=${rev%-*}
+  [[ $rev =~ ^[0-9a-f]+$ && ${#rev} -eq ${#2} ]] || return 0
+  local i=1 group=0
+  while ((i < ${#groups[@]})); do
+    count=${groups[i]}
+    if ((count)); then
+      mapfile -d '' -t changed < <(git -C "$1" diff --name-only --no-renames -z "$rev" "$2" -- "${groups[@]:i+1:count}") && wait $! || return 1
+      if ((group == 0)); then
+        ((${#changed[@]})) || break
+      elif ((${#changed[@]})); then
+        ((group == 1)) || old=$rev
+        return 0
+      fi
     fi
-    printf '%s\n' "$e" >> "$t/dirty" || return 1
-  done < "$t/entries" || return 1
-  if [ ! -s "$t/dirty" ]; then
-    cp "$prior" "$t/list"
-    return
-  fi
-  lintbasebuild "$wt" "$base" "$key" "$t/dirty" "$t/new" || return 1
-  jq -c --slurpfile dirty "$t/dirty" --slurpfile new "$t/new" '
-    ($dirty | map(.n)) as $ns | (map(select(.n | IN($ns[]) | not)) + $new) | sort_by(.n)[]' "$t/old" > "$t/list"
+    i=$((i + count + 1)) group=$((group + 1))
+  done
+  prior=$from
 }
 
 # Opening the immutable list pins it through a concurrent prune. A lost open races back through the locked recheck.
@@ -166,8 +170,8 @@ lintbasecopy() { # <cache> <brief file> <key>
 
 # Writes main's complexity findings at <worktree>'s HEAD to <worktree>.briefs/lint.base in lintfound()'s form and
 # <base>-<lint field hash> to <worktree>.briefs/lint.base.hash, cached per (base commit, lint field hash) under
-# $CARDS/lintbase/. One lock ($CARDS/lintbase/lock) guards builds, writes, and pruning of stale lists
-# (lintbaseprune). Only commands with a complexity list, ratchet on, and no size entry run. On any error or skipped
+# $CARDS/lintbase/. Hits need no lock. Misses reserve a slot if needed before locking the key for publication.
+# Only commands with a complexity list, ratchet on, and no size entry run. On any error or skipped
 # command, writes no cache entry and removes lint.base and lint.base.hash so conveyor.sh lint lets the gate decide.
 # Never writes to stdout (session() callers capture stdout as JSON).
 lintbaseprep() { # <worktree>
@@ -175,24 +179,47 @@ lintbaseprep() { # <worktree>
   lintrule || { rm -f "$f" "$f.hash"; return 0; }
   packget lint l || { rm -f "$f" "$f.hash"; return 0; }
   [ -n "$l" ] || { rm -f "$f" "$f.hash"; return 0; }
-  cxs=$(jq -c '.commands // [] | to_entries[] | select(.value.size == null and .value.ratchet != false and ((.value.complexity // []) | length) > 0) | {n: (.key + 1), c: .value}' <<<"$l" 2>/dev/null)
-  [ -n "$cxs" ] || { rm -f "$f" "$f.hash"; return 0; }
   base=$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null) || { rm -f "$f" "$f.hash"; return 0; }
   lhash=$(git -C "$wt" hash-object --stdin <<<"$l" 2>/dev/null) || { rm -f "$f" "$f.hash"; return 0; }
-  dir=$CARDS/lintbase key=$base-$lhash cache=$dir/$key lock=$dir/lock
-  mkdir -p "$wt.briefs" "$dir" 2>/dev/null || { rm -f "$f" "$f.hash"; return 0; }
+  dir=$CARDS/lintbase key=$base-$lhash cache=$dir/$key lock=$cache.lock
+  [[ -d $wt.briefs && -d $dir ]] || mkdir -p "$wt.briefs" "$dir" || { rm -f "$f" "$f.hash"; return 0; }
   lintbasecopy "$cache" "$f" "$key" && return 0
   (
-    exec 9>"$lock" && flock 9 || exit 1
-    if [ ! -f "$cache" ]; then
+    local prior='' old=''
+    lintbaselist "$wt" "$base" "$key" "$l" || exit 1
+    if [ -n "$prior" ]; then
+      # A hardlink publishes the complete list or loses to an existing publisher.
+      if ! ln "$prior" "$cache" && [ ! -f "$cache" ]; then
+        tmp=$(mktemp "$dir/.copy.XXXXXXXX") || exit 1
+        trap 'rm -f "$tmp"' EXIT
+        cp "$prior" "$tmp" && mv -f "$tmp" "$cache" || exit 1
+      fi
+    else
       tmp=$(mktemp -d "$dir/.build.XXXXXXXX") || exit 1
       trap 'rm -rf "$tmp"' EXIT
       printf '%s\n' "$cxs" > "$tmp/entries" || exit 1
-      lintbaselist "$wt" "$base" "$key" "$tmp" "$l" || exit 1
+      if [ -n "$old" ]; then
+        lintfoundread "$wt" base "$dir/$old-$lhash" > "$tmp/old" || { cat "$tmp/old" >&2; exit 1; }
+        git -C "$wt" diff --name-only --no-renames -z "$old" "$base" -- > "$tmp/changed" || exit 1
+      fi
+      lintslotpool "$tmp/slot" || { cat "$tmp/slot" >&2; exit 1; }
+      # Wait for either resource without holding the other. Recheck publication after each wait.
+      while :; do
+        lintbasecopy "$cache" "$f" "$key" && exit 0
+        [ -n "$SLOT_HOME" ] || slot_try || slot_wait || continue
+        exec 9>>"$lock" || exit 1
+        flock -n 9 && p_fdis 9 "$lock" && break
+        [ -n "$SLOT_HOME" ] || slot_free
+        flock 9 || exit 1
+        exec 9>&-
+      done
+      trap 'rm -f "$lock"; rm -rf "$tmp"' EXIT
+      lintbasecopy "$cache" "$f" "$key" && exit 0
+      lintbasebuild "$wt" "$base" "$key" "$tmp" "$old" || exit 1
       mv -f "$tmp/list" "$cache" || exit 1
-      lintbaseprune "$wt" "$dir" "$key" "$lhash"
     fi
     lintbasecopy "$cache" "$f" "$key" || exit 1
+    lintbaseprune "$wt" "$dir" "$key" "$lhash"
   ) || rm -f "$f" "$f.hash"
   return 0
 }

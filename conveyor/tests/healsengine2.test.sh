@@ -12,7 +12,7 @@
 # Bug it catches: a main-red fix card (c7) that went on because another open card (cother) held the case it fails on
 # main (redelse(), from the real cardfailed()) landed though cother was shut after its waits (`reading fresh`, just
 # before land()), main unchanged: no card was left to fix the case. cother is shut there by the real shut(), under
-# the records' lock; the real land() must refuse c7 (REDGONE), main must not move, and c7 must lose its ready mark and
+# the records' lock; the real land() must refuse c7 (REDGONE), main must not move, and c7 must lose only its pass and
 # go round to run its tests again (go=again). The run's own steps around the verdicts are stubbed, as in
 # t_mainredfailclaim (mainredhold.test.sh).
 t_h2redshut() {
@@ -25,6 +25,7 @@ t_h2redshut() {
     depsmissing() { :; }; voidrun() { return 1; }; testfails() { echo "{}"; }; failline() { echo "{}"; }; testrulespass() { :; }
     verdicts() { echo "{\"mainRun\":{\"sha\":\"s\"},\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"main\"}]}"; }
     cardfailed; [ -n "$redt" ] || echo "fixture: cardfailed() did not go on by redelse()"
+    tested "$wt" || exit 1
     reading() { { locked shut cother "[]" && ! redopen cother; } > /dev/null 2>&1 || echo "fixture: cother could not be shut" > "$T/$CASE/shut"; }
     last=1 isfu="" merged="" earlier="" res=NO-GO
     printf "%s\n" "[P2] a.txt:7 wrong value" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$wt.review"
@@ -35,8 +36,8 @@ t_h2redshut() {
   ! grep -q '^fixture:' "$T/$CASE/run.out" || fail "the fixture did not set up a pass by redelse(): $(cat "$T/$CASE/run.out")"
   [ ! -e "$T/$CASE/shut" ] || fail "the fixture's shut of cother at reading fresh did not close it: $(cat "$T/$CASE/run.out")"
   [ "$(git -C "$R" rev-parse HEAD)" = "$(cat "$T/$CASE/before")" ] || fail "the fix card landed after the card that held its case was shut: $(cat "$T/$CASE/run.out")"
-  grep -qx 'go=again' "$T/$CASE/run.out" && [ ! -e "$FXWT.ready" ] \
-    || fail "the fix card did not drop its ready mark and go round to test again: $(cat "$T/$CASE/run.out")"
+  grep -qx 'go=again' "$T/$CASE/run.out" && jq -e '.msg and .extra and (has("tested") | not)' "$FXWT.ready" >/dev/null \
+    || fail "the fix card did not clear only its pass and go round to test again: $(cat "$T/$CASE/run.out")"
   # Bug it catches (self-heals h843e91e32c66): landrefused() had no case for REDGONE, so no land refused line was recorded.
   jq -se 'any(.card == "c7" and .step == "land" and .result == "refused" and .reason == "redgone" and (.sec | type == "number" and . >= 0))' "$ST/cards.jsonl" >/dev/null \
     || fail "the REDGONE landing refusal left no land refused line with reason redgone: $(st 'select(.card == "c7")')"

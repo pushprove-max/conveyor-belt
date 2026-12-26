@@ -9,6 +9,22 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/privvis.sh" # privheld()
 
+# The jq redirect used a different PID from mv, leaving the old time and a file per ask.
+t_privsave() {
+  local f D=$T/$CASE
+  setup '[]'; f=$ST/privacy-visibility.json
+  # Cleanup used to mark a linked state folder clean without visiting it.
+  mv "$ST" "$D/state" && ln -s "$D/state" "$ST" || fail "could not link state folder"
+  touch "$f.1" "$f.9226" "$f.3.keep" || fail "could not seed visibility leftovers"
+  echo PUBLIC > "$STUB/visibility"
+  CONVEYOR_NOW=1700000000 la_eng privmode fresh >/dev/null || fail "visibility read failed"
+  jq -e '.visibility == "public" and (.at | fromdate) == 1700000000' "$f" >/dev/null || fail "visibility time was not saved"
+  [ -f "$f.3.keep" ] && [ "$(find "$D/state" -maxdepth 1 -name 'privacy-visibility.json.*' ! -name '*.lock' ! -name '*.keep' -print)" = "" ] \
+    || fail "visibility cleanup missed temporary files or removed a nonnumeric sibling"
+  touch "$f.2" && CONVEYOR_NOW=1700000001 la_eng privmode fresh >/dev/null || fail "second visibility read failed"
+  [ -f "$f.2" ] && jq -e '(.at | fromdate) == 1700000001' "$f" >/dev/null || fail "second save repeated cleanup or lost the new time"
+}
+
 # Bug it catches: privmode() waited for its lock with no limit, so callers stood in a line behind a gh ask that hangs
 # until its timeout, and the third of three waited out two of them before its own (the Board's request ran out first).
 # A holds the lock in a gh ask that waits on the case (go); B, with PRIVVIS_WAIT of 1, must give up the wait, ask

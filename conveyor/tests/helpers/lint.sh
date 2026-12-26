@@ -7,6 +7,9 @@
 # .lintwords file (its config) `W1 <the word>`.
 lintsetup() {
   setup '[]'
+  lintstub
+}
+lintstub() {
   printf '%s\n' '{ printf run; [ $# = 0 ] || printf " %s" "$@"; echo; } >> "$STUB/lint-args"' \
     'if [ $# = 0 ]; then mapfile -t a < <(git ls-files); set -- "${a[@]}"; fi' 'r=0; w=$(cat .lintwords 2>/dev/null)' \
     'for f; do [ -f "$f" ] || continue; c=$(($(wc -l < "$f"))); d=$(grep -c @def "$f"); n=0; while IFS= read -r l; do n=$((n + 1))' \

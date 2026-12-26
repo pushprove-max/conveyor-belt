@@ -22,6 +22,7 @@ t_lintstartprereview() {
       echo "{\"n\": 1, \"run\": \"true\", \"result\": \"findings\", \"sec\": 0, \"triggered\": false, \"reported\": [{\"file\": \"a\", \"line\": 1, \"text\": \"W1\"}]}" > "$4"; return 1; }
     session() { echo fixed; }; checkedgate() { return 0; }
     lintgate c7 7 "$FXWT" "{}" prompt br; echo "pass1 rc=$?"
+    echo fix > "$FXWT/later"; git -C "$FXWT" add later || exit 1
     lfix="" lrelint=1; lintgate c7 7 "$FXWT" "{}" prompt br; echo "pass2 rc=$? runs=$LR"
     echo "refused=[$(jq -c "select(.step == \"start\")" "$ST/cards.jsonl" | reccheck)]"'
   local got

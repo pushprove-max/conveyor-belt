@@ -249,7 +249,7 @@ def _seat_ok(a, v):
         return n <= 1 + KINDS_MAX and all(KIND.fullmatch(x) for x in v[1:])
     if a == 'judge' and v[:1] == ['rare']:  # the levels at which it may decline a finding as a rare case, whole; none clears them
         return v[1:] == ['none'] or (2 <= n <= 5 and all(x in ('P0', 'P1', 'P2', 'P3') for x in v[1:]))
-    if a in ('model', 'reviewer', 'judge', 'tests'):  # tests: the Tests seat of the Tests page's actions
+    if a in ('model', 'reviewer', 'judge', 'tests', 'relnotes'):
         return v == ['default'] or (n in (2, 3) and v[0] in _base.SEAT_CLIS and _base.MODEL.fullmatch(v[1]) is not None and (n == 2 or v[2] in _base.EFFORTS))
     if a == 'card':  # one issue's own seat: [<cli>] <model> [<effort>] or clear; or Pick for me
         if n < 2 or not ISSUE.fullmatch(v[0]):

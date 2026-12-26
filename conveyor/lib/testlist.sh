@@ -437,12 +437,15 @@ prekeep() { # <worktree>
           ($reads | split("\n")[] | split("\t") | select(any(.[2:][]; IN($p[]))) | .[1]) end' <<<"$paths") || return 1
       touched+=$'\n'$(printf '%s\n' "$paths" | sed 'p;s/^/main:/' | linksto "$1" all | cut -d'#' -f1) || return 1
       if [ -n "${PREPASS[4]}" ] && [ -s "$1.deps/.stored" ]; then
+        local TC_BATCH
+        TC_BATCH=$(mktemp) || return 1
         while IFS=$'\t' read -r file name; do
-          [[ $name == "$(tc_key "$file")"-* && $name != */* ]] || { echo "invalid manifest name for $file" >&2; return 1; }
+          [[ $name == "$(tc_key "$file")"-* && $name != */* ]] || { rm -f "$TC_BATCH"; echo "invalid manifest name for $file" >&2; return 1; }
           if ! reads=$(tc_lines "$ST/testcache/v1/$name") || ! tc_clean "$paths" <<<"$reads"; then
             touched+=$'\n'$file
           fi
         done < "$1.deps/.stored"
+        rm -f "$TC_BATCH"
       fi
     fi
   fi

@@ -8,6 +8,7 @@
 # shellcheck disable=SC2154,SC2034
 . "$HERE/lib/contract.sh" && . "$HERE/lib/cardtrail.sh" && . "$HERE/lib/hidden.sh" || exit 1
 . "$HERE/lib/relnotes.sh" || exit 1
+. "$HERE/lib/claimflag.sh" || exit 1
 # The gates after a review that lets the card land: the owner's yes, the trailers, the rollout actions and the commit
 # message, then its ready file. go: '' (on to land) or next (a trailer session changed the change: review it again).
 cardready() {
@@ -102,13 +103,6 @@ cardready() {
     '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)}' > "$wt.ready"
   go=''
 }
-# Reads $wt.claim safely (claimread(), lib/claim.sh) for boolean field $2. Returns 0 when true, 1 when missing/false,
-# and 2 after blocking the card when the claim is unsafe or corrupt.
-claimflag() { # <step> <field>
-  local cl
-  cl=$(claimread "$wt.claim") || { block "$c" "$n" "$wt" "$1: the engine could not read the claim on the files of the card"; return 2; }
-  [ -n "$cl" ] && jq -e --arg f "$2" '.[$f] == true' <<<"$cl" >/dev/null 2>&1
-}
 # The checks, tests and landing of a card ready to land, run again until it lands or goes back. go: next (the next
 # pass of the review loop), landed or out (its landing did not land: landconflict()). Its own steps say
 # again (this loop again) or '' (on).
@@ -117,7 +111,7 @@ cardlanding() {
   # Back from the landing rebuild with the same change outside documentation (docs) as on the test commit (docpass): it
   # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again; a rebuild
   # in doubt (docsdoubt()) does not: tested() writes no pass on it.
-  [ -z "$docpass" ] || { [ "$docs" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || tested "$wt" "$docpass"; docpass=''; }
+  [ -z "$docpass" ] || { [ "$docs" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || marktested "$c" "$n" "$wt" "$docpass" || return; docpass=''; }
   away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''
   if [ -z "$away" ]; then
@@ -127,7 +121,6 @@ cardlanding() {
   fi
   merged=''
   while :; do
-    redt='' redout='' mainreason='' # Only this run's failures can go on the landed line.
     if [ -n "$trc" ]; then
       # A product check failed on its change on main as it is now, in the pass that runs again there what failed in a
       # red run (cardtest(): tmain): that is the run's result. No run of its own tests is on this pass (own: testlist.sh carriedrec(), slowrec()).
@@ -136,6 +129,8 @@ cardlanding() {
       go=end; cardtest; sx=$?
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
     fi
+    # A reused pass still needs its landed reason and landone's check for an open repair card.
+    if [ "$rc" != 0 ] || [ -n "$own" ] || [ -n "$tskip" ]; then redt='' redout='' mainreason=''; fi
     # Its run did not run (no test.fileCommand), or was stopped, as it would have run more than the tests of its
     # change (tests(): <worktree>.stop): no run on main and no fix session, as a session cannot change the pack.
     # The card is blocked with that reason, which names the setting that fixes it.
@@ -144,6 +139,7 @@ cardlanding() {
     if [ $rc != 0 ]; then
       go=end; cardfailed; sx=$?
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
+      [ -n "$tskip" ] || marktested "$c" "$n" "$wt" || return
     fi
     # The test run lets it land, including a reviewed change with only main's failures. On every such path
     # the hidden test files of its issue run here, even under solo because the builder cannot run them.
@@ -238,10 +234,8 @@ cardtest() {
   # cards that wait on its files is fixed now (orderfix(), lib/claim.sh): each lands after the card its claim names.
   hiddenbegin "$c" "$n" "$issue" # whether a split part is the last part as its step starts (lib/hidden.sh)
   locked orderfix "$c" || echo "conveyor: card $c: the engine could not fix the order of the cards that wait on its files: they wait by the claim rules alone"
-  # The project's checks first (donewhen.sh treecheck(): kept for the tree the last session's check ran on, so not run again
-  # there). When they fail, the step ends before any test file runs, its line holding one failure that names
-  # the check and its output. That is not its tests failing: no test-fix round (tfix) is used and the card
-  # is not blocked for it; one fix session is told the output (after the card prompt and its shots line, mockupshots(), lib/mockup.sh, as cardfix() puts it), and dwwhy.sh checkedgate() runs the checks again on its change.
+  # A failed project check gets one fix before any test file runs, without using a test-fix round.
+  # Check the repaired tree here so the next review cannot start with a known failure.
   # The line is marked checks: no test ran, so the card's first run of its tests is still its first (testlist.sh testedbefore()).
   # <worktree>.test, which the session's rules name as the last Test step's result (TESTSTEP, lib/buildprompt.sh), holds
   # this failure, not an earlier run's output and logs (norun(), lib/testrun.sh).
@@ -258,6 +252,9 @@ cardtest() {
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
     redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$t" fix builder "$t" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c '. + {reason: "the project'"'"'s checks failed (test.checkCommand)"}' <<<"$t")" || return
+    out=$(treecheck "$wt"); sx=$?
+    [ "$sx" != 2 ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
+    [ "$sx" = 0 ] || { block "$c" "$n" "$wt" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return; }
     go=next; return
   fi
   # The rule Skip the Test step on (testskip(), lib/testrun.sh): no test of the card runs, and
@@ -273,7 +270,7 @@ cardtest() {
   # file (testrulespass(), after the test line is recorded).
   testedhere "$wt" || own=1
   [ -z "$own" ] || { ran=1; tests "$wt"; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; }
-  [ $rc != 0 ] || [ -z "$own" ] || { zerobounce || return 0; tested "$wt"; } # a change of code with no linked test goes back once (lib/zerotests.sh)
+  [ $rc != 0 ] || [ -z "$own" ] || { zerobounce || return 0; marktested "$c" "$n" "$wt" || return; } # a change of code with no linked test goes back once (lib/zerotests.sh)
   sec=$((SECONDS - sec)); stepwait end # its own run's wait for a slot too, which norun() clears from TEST_WAIT
   # The owner's skip-tests ended its run (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed(). A run that passed: the rule Mutation checks at Test step checks the card's changed test files (mutstep(), lib/mutate.sh), and a file under its minimum fails the step.
   [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1; [ $rc != 0 ] || { mutstep "$wt"; rc=$?; [ $rc != 2 ]; } || { block "$c" "$n" "$wt" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return; }
@@ -421,7 +418,8 @@ passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun
 # of a failed Test step (cardfailed()): the same verdicts, fix session and limit of fix rounds (tfix), and this runs again
 # after the fix. It runs once a card (pretested): never for a card that starts from a kept review (cardreview()'s land,
 # or a port's one review: fin), nor while main is red (redmain()), with no test.fileCommand in the pack or when the
-# project's checks fail (treecheck(): the Test step gives them their own fix): such a card goes to its review with no test line. A card that carries an earlier card's review only for its findings
+# project's checks have a saved failure for this commit and tree. A cache miss lets the tests run.
+# A card that carries an earlier card's review only for its findings
 # (resumeplan()) runs it: a block in it is never taken up at the tests with that review (issues.sh testkept()). A run
 # again after main moved (cardfailed(): again) runs the checks before a review (prereview()) on the fitted tree first; onto a main that is red now it runs no test: the card goes to its review, as
 # does a card whose main went red while it waited for its test slot (pretestok(), asked once tests() holds the slot).
@@ -439,10 +437,10 @@ pretest() {
     # A fit onto main that moved (cardfailed(): settle()) may merge files that no longer parse: they are checked
     # before the tests run there, as cardtest() checks them; the fix session after a fail is a fix round with no review.
     mergeparse; sx=$?; [ -z "${parsecheck:-}" ] || { [ "$go" != next ] || { pretested=''; pass=$((pass - 1)); }; return $sx; }
-    # The project's checks (donewhen.sh treecheck()) that fail, or cannot run, are not the tests failing: the Test step
-    # stops on them before any test runs and gives them to their own fix (cardtest()). A test.fileCommand may run them
-    # too, so no test runs here: on to the review, with no test line.
-    treecheck "$wt" > /dev/null || { tmain=''; go=''; return 0; }
+    # Leave a known failure to the Test step and its check fix. A miss costs no command.
+    out=$(treecheck "$wt" cached); sx=$?
+    [ "$sx" != 2 ] || { block "$c" "$n" "$wt" "the engine could not read the project's checks: $out"; return; }
+    [ "$sx" = 0 ] || { tmain=''; go=''; return 0; }
     began "$c" "$n" test '{"before":"review"}' # its start line marked too: the Board draws the run before the reviews, not as the Test step (track.jq)
     sec=$SECONDS; stepwait start; own=1; ran=1; repaired=''; TEST_REFUSED=''; rm -f "$wt.stop"; red=''
     tests "$wt" '' pretest; rc=$?; sec=$((SECONDS - sec)); stepwait end
@@ -539,7 +537,7 @@ cardvoid() {
 }
 
 # A test run that failed (rc). go: again (the test step again: no result, a wait for main or the machine, or main
-# moved), next (a fix round, one of TESTFIXES, or a fit onto main that went back) or landed; '' when the repair lane passed it,
+# moved, or a small test fix after GO), next (a fix or fit that needs review) or landed; '' when the repair lane passed it,
 # or when main or slow cases alone failed and the card can go to review or land. A main-red fix card whose failures
 # all fail on main, but are its own to fix (redelse() 2), does not wait for
 # main: its own entry holds main red for them (mainred.sh redlisted()), and the loop starts no fix card for an entry
@@ -609,7 +607,7 @@ cardfailed() {
   # Fit only once per fix round, even if a conflict sends the card back to review on a busy main.
   # caught is cleared, as after a wait on a red main above: a change that no longer applies on main is brought there
   # by a session, not put back on its old commit (settle()), where what failed would only run again as it did.
-  if [ "$route" = moved ] || { [ "$route" = fix ] && [ -z "$tmain" ] && testcardfailure "$t" && testmainmoved "$wt"; }; then
+  if [ "$route" = moved ] || { [ "$route" = fix ] && [ -z "${tmain:-}" ] && testcardfailure "$t" && testmainmoved "$wt"; }; then
     local fitrc
     tmain=1
     if [ "$route" = moved ]; then
@@ -628,14 +626,14 @@ cardfailed() {
     tmain=''
     [ "$route" = fix ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again $(if [ "$route" = repeat ]; then testrepeatwhy "${tfix:-}"; else printf 'after their %s fix rounds' "$tfix"; fi) (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
     readyrm "$wt"
-    tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; tfixbefore "$wt" "${out:-}" || : # tfixbefore(): the tree before the first of the test-fix rounds in a row, and what failed, for the review after them (lib/failat.sh): with no base it gets no section
+    tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; tfixbefore "$wt" "${out:-}" || { block "$c" "$n" "$wt" "fix: could not save the tree before the test fix"; return; }
     # On the testFix seat (seat(): the builder's unless the control record sets testFix), at the effort of that seat, as every fix session of the card. Its prompt and its warm delta have the shots line (sh: mockupshots(), lib/mockup.sh) after the card prompt, as cardfix() puts it. Its prompt holds the earlier entries of the attempts record; this failure's entry is written after it, as the prompt gives its output (testattempt(), lib/attempts.sh). The failure after the last fix round (block, above) has its entry too, before the block's. t: the run's verdicts (above), for the prompt's notes (failnotes(), lib/failat.sh); td: the prompt without the card prompt, which session1() tells a warm session it resumes that did not compact and holds the card prompt.
     # bugdecided(): the owner's answer kept since the block of the card whose work this one took up unlocks the proved test files it names (lib/bugproof.sh).
     local tp td sh; redbrief "$c" "$n" "$br"; bugdecided "$wt" "$n" "${from:-}" "$issue"; sh=$(mockupshots "$wt"); tp=$(testfixprompt "$sprompt${sh:+$'\n\n'$sh}" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=$(testfixprompt "$sh" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=${td#"${td%%[!$'\n']*}"}; testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$tp" fix testFix "$td" "$sprompt") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
     fixed=$((fixed + 1)); t=$(mutsession "$c" "$n" "$wt" "$tp" fix testFix "$t") || { block "$c" "$n" "$wt" "fix: $t"; return; } # mutsession(): the rule Mutation checks at build or both (lib/mutate.sh)
     checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
-    tfixseen "$wt" || :; go=next; return # the section of what failed and what the rounds changed since that tree (tfixseen()), for the review after them (cardreview()): with none, that review has no section
+    tfixroute; return
   fi
   go=''
 }
@@ -768,7 +766,10 @@ cardland() {
     t=$(locked land "${t5[@]}"); rc=$?
     if [ "$rc" = 0 ]; then
       landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
-      cardrelnotes "$c" "$n" "$issue" || :
+      local notesctl
+      if notesctl=$(ctl) && jq -e '.rules.relnotes' <<<"$notesctl" >/dev/null; then
+        cardrelnotes "$c" "$n" "$issue" "$notesctl" || :
+      fi
       go=landed
       return
     fi
@@ -790,7 +791,7 @@ cardland() {
     if [ "$t" = "$REDGONE" ]; then
       echo "conveyor: card $c: $t: its tests run again"
       left=''; dec=''; fileup=''
-      redt='' redout=''; rm -f "$wt.ready"; caphold "$c" "$n" "$wt" land; go=again; return
+      redt='' redout=''; untested "$wt"; caphold "$c" "$n" "$wt" land; go=again; return
     fi
     # Refused by the persisted-contract check on the commit it would land on (landone(), lib/claim.sh: its reason starts
     # "contract: "): it goes back to its landing gate, where contractgate() gives the

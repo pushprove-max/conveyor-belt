@@ -246,7 +246,7 @@ fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit>
 # when the review is due, 1 when not. A pack or a diff it cannot read makes the review due, saying so.
 FITGUARDS='["/conveyor/guards/", "/.claude/hooks/", "/hooks/", "/conveyor/card-settings.json", "/conveyor/guard-*.sh", "/conveyor/opencode/screen.mjs"]'
 FITLINES=10
-fithigh() { # <worktree> <files that conflict, one a line> <the merge with its markers, a tree>
+fithigh() { # <worktree> <files that conflict, one a line> <tree with markers> <resolved tree>
   local pipe tp f x d n='' why=()
   if packget pipelineFiles pipe review.trustPaths tp; then
     while IFS= read -r f; do
@@ -260,14 +260,20 @@ fithigh() { # <worktree> <files that conflict, one a line> <the merge with its m
       || x="the pack's review.trustPaths could not be read"
     [ -z "$x" ] || mapfile -t -O "${#why[@]}" why <<<"$x"
   else why+=("the pack's pipelineFiles and review.trustPaths could not be read"); fi
-  d=$(git -C "$1" write-tree 2>/dev/null) && d=$(git -C "$1" diff --no-color --no-ext-diff --no-textconv --text --no-renames -U0 "$3" "$d" 2>/dev/null) \
+  d=$(git -C "$1" diff --no-color --no-ext-diff --no-textconv --text --no-renames -U0 "$3" "$4" 2>/dev/null) \
     && n=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.fastfit changed <<<"$d") && [[ $n =~ ^[0-9]+$ ]] \
     || { d=''; why+=("its changed conflict lines could not be counted"); }
   [ -z "$n" ] || [ "$n" -le "$FITLINES" ] || why+=("the judge's answer changed $n lines of the conflicts, more than $FITLINES")
   [ ${#why[@]} -gt 0 ] || return 1
-  printf '## The fast resolver'"'"'s merge\nMain moved after this change was made, and its merge onto main left conflicts. One judge call wrote the text that replaced them, with no session and no review. Review that merge first: it must keep both main'"'"'s change and the card'"'"'s, and lose or add nothing else. It gets this review because:\n'
+  printf '## The fast resolver'"'"'s merge\nMain moved after this change was made, and its merge onto main left conflicts. One judge call wrote the text that replaced them, with no session and no review. Check the merge: it must keep both main'"'"'s change and the card'"'"'s, and lose or add nothing else. It gets this review because:\n'
   printf -- '- %s\n' "${why[@]}"
   [ -z "$d" ] || printf '\nThe merge, from the conflicts with their markers to the text that replaced them:\n```diff\n%s\n```\n' "$d"
+}
+# A parse or lint fix can change the tree after the judge wrote the conflict diff.
+postgofix() { # <worktree> <review tree>
+  [ -n "$2" ] || return 1
+  { [ -s "$1.fitseen" ] && [ "$2" = "${fitafter:-}" ]; } ||
+    { [ -s "$1.tfixseen" ] && [ "$2" = "$(<"$1.tfixafter")" ]; }
 }
 # The files git named in <why> (land()'s "rebase onto main conflicts: ..." text), one a line, each once (conflictof(),
 # docsdoubt() in lib/cardland.sh).
@@ -526,7 +532,10 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       # (cardreview(), lib/card.sh). It goes before the lint stop below: that review's pass meets cardready()'s lint
       # gate before it lands, so a yes to the policy diff never lands a merge that review has not read (bug: a stop
       # here first kept no section, and the yes landed the kept patch on the review from before the merge).
-      if t=$(fithigh "$3" "$cf" "$mt"); then
+      local resolved
+      resolved=$(git -C "$3" write-tree) || { block "$1" "$2" "$3" "$5: could not save the merged tree for review"; return 1; }
+      if t=$(fithigh "$3" "$cf" "$mt" "$resolved"); then
+        fitafter=$resolved
         printf '%s\n' "$t" > "$3.fitseen" || { block "$1" "$2" "$3" "$5: the engine could not write the section of the review of the fast resolver's merge, so nothing landed"; return 1; }
         echo "conveyor: card $1: the fast resolver's merge goes to one review of its merged conflicts before it lands: $(sed -n '/^$/q; s/^- //p' "$3.fitseen" | paste -sd ';')"
         parsecheck=1; rm -f "$3.base"; return 2
@@ -601,7 +610,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # its test pass stand (tested()), so only its landing gate and its product checks run before it lands. It claims again, as one that kept its claim.
     # A merge in doubt (the session edited outside the conflicts, a second *.md file too: indoubt()) keeps no pass, and
     # tested() writes none on it, so cardtest() runs its tests whole (tests()).
-    if [ -n "$docs" ] && [ "$(cardpatch "$3" ':(exclude)*.md')" = "$docs" ]; then [ -z "$dp" ] || tested "$3" "$dp"; continue; fi
+    if [ -n "$docs" ] && [ "$(cardpatch "$3" ':(exclude)*.md')" = "$docs" ]; then [ -z "$dp" ] || marktested "$1" "$2" "$3" "$dp" || return 1; continue; fi
     moved=2
     [ -z "$away" ] || return 2
   done
@@ -611,7 +620,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
 # message and commit trailers written (<worktree>.ready: {issue, msg, extra, tested, tree and head: the tree and commit
 # the pass covers, passedOn: the original test commit after a documentation fit, since: when marked ready}).
 # claim() reads it for the ready rule (readysince()).
-# Its own checks and tests passed on what the card's worktree holds now: it is ready (<worktree>.ready, when it has one),
+# Record the pass on the current worktree in the required <worktree>.ready file,
 # with what that run passed (units and cases, testlist.sh passlist(); none when it left no list),
 # and the files it kept with their run's commit (kept), for the test line of a later reuse of that pass (testcache.sh reusedrec()).
 # Also a card whose change a session changed in documentation (*.md) alone, its change outside it the one whose tests
@@ -630,18 +639,18 @@ cardpatch() { local p r; p=$(git -C "$1" diff --cached --binary --no-renames -U0
 heldtree() { local t; t=$(git -C "$1" write-tree 2>/dev/null) && [ -n "$t" ] || return 0; git -C "$1" update-ref "refs/conveyor/reviewed/$t" "$t" 2>/dev/null; printf '%s\n' "$t"; } # <worktree>
 # A documentation fit updates head and tree together for testedhere(), but keeps the original test commit.
 passedcommit() { jq -er 'if has("passedOn") then .passedOn else .head end | strings | select(length > 0)' "$1.ready" || { echo "cannot read the commit the tests passed on" >&2; return 1; }; }
-tested() { [ ! -e "$1.whole" ] && [ -e "$1.ready" ] || return 0; readyput "$1" 'del(.units, .cases, .kept, .passedOn) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $s != "" then {passedOn: $s} else {} end + if $u then $u | {units, cases, kept} else {} end' \
+marktested() { # <card> <issue> <worktree> [test commit]
+  tested "$3" "${4:-}" || { block "$1" "$2" "$3" "cannot save the test pass in $3.ready"; return 1; }
+}
+tested() { [ ! -e "$1.whole" ] || return 0; readyput "$1" 'del(.units, .cases, .kept, .passedOn) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $s != "" then {passedOn: $s} else {} end + if $u then $u | {units, cases, kept} else {} end' \
   --arg s "${2:-}" \
-  --arg t "$(git -C "$1" write-tree)" --arg h "$(git -C "$1" rev-parse HEAD)" --arg p "$(cardpatch "$1")" --argjson u "$(jq -ce objects "$1.passed" 2>/dev/null || echo null)" || rm -f "$1.ready"; } # <worktree>
+  --arg t "$(git -C "$1" write-tree)" --arg h "$(git -C "$1" rev-parse HEAD)" --arg p "$(cardpatch "$1")" --argjson u "$(jq -ce objects "$1.passed" 2>/dev/null || echo null)"; } # <worktree>
 # <worktree>.ready rewritten by <jq filter> (with its jq args), under <worktree>.ready.lock, which readyrm() takes too;
-# nothing when it has none, 1 when it could not be written.
+# returns 1 when the file is missing or could not be written.
 readyput() { # <worktree> <jq filter> [jq args...]
   local lock r=0 tmp=$1.ready.new.$BASHPID # read here: $BASHPID in jq's redirect would be jq's own pid, not mv's name
-  [ -e "$1.ready" ] || return 0
   { exec {lock}>>"$1.ready.lock"; } 2>/dev/null && flock "$lock" || return 1
-  if [ -e "$1.ready" ]; then
-    jq -c "${@:3}" "$2" "$1.ready" > "$tmp" && mv -f "$tmp" "$1.ready" || { rm -f "$tmp"; r=1; }
-  fi
+  jq -ce "${@:3}" "$2" "$1.ready" > "$tmp" && mv -f "$tmp" "$1.ready" || { rm -f "$tmp"; r=1; }
   exec {lock}>&-; return $r
 }
 # <worktree>.ready removed under <worktree>.ready.lock: a readyput() that read the file before an unlocked removal
@@ -653,6 +662,7 @@ readyrm() { # <worktree>
 }
 # A retry in the same review needs the message and trailers so tested() can mark the next pass.
 untested() { # <worktree>
+  [ -e "$1.ready" ] || return 0
   readyput "$1" 'del(.tested)' || {
     echo "conveyor: cannot clear the test pass in $1.ready; removing the file" >&2
     readyrm "$1"
@@ -693,11 +703,12 @@ fitpassed() { # <worktree> <issue json> <issue number>
     [[ -n $path && $path != .conveyor/* && $cc != *"$path"* ]] || return 1
   done
 }
-# The passes a card keeps after a fix or a move of main (testkeep(), lib/testrun.sh). With the pack's
+# The passes a card keeps at dispatch (testdispatch(), lib/testrun.sh). With the pack's
 # test.cache "manifest" and test.fileCommand set and
 # the tracer there, each file the list keeps whole as passed (a `pass` line) is checked under test.fileCommand's key,
 # as cardstore() (lib/fullcache.sh) keeps it: a kept pass whose read manifest still gives its digest in the worktree
-# (tc_check()) gets an `off` line, so the file does not run even if selected (filecmd()). A miss loses its
+# (tc_check()) gets an `off` line, so the file does not run even if selected (filecmd()). With no change to the
+# card or main, a pass without a manifest stands (cardstore skips partial and pooled runs). Any other miss loses its
 # `pass` and `ok` lines, so it runs whole (runfiles()), and its entry in <worktree>.keptat goes, as in rerunsince().
 # Left as the list has it: a file with no `pass` line, one of the pack's noCache (tc_nocache()), one a `fail` line names
 # and one an `off` line keeps off whole already (cacheoff(), flakyoff()). Prints the why line of each such file that
@@ -712,27 +723,33 @@ fitpassed() { # <worktree> <issue json> <issue number>
 # another card's version of the test that read a merged file dropped this card's pass, which did not. Each is read
 # through tc_lines(): one it refuses drops the pass.
 sharedtests() { # <worktree> [<merged files, one a line>]
-  local f k c h mode fc TC_CMD keep=() clean=() drop=() ms=(); local -A skip=() own=()
-  grep -qE $'^(changed|main)\t' "$1.rerun" 2>/dev/null || return 0
+  local f k c h mode fc changed='' TC_CMD TC_BATCH keep=() clean=() drop=() ms=(); local -A skip=() own=()
+  grep -q $'^pass\t' "$1.rerun" 2>/dev/null || return 0
+  grep -qE $'^(changed|main)\t' "$1.rerun" && changed=1
+  [ -n "${manifest:-}$changed" ] || return 0
   packget test.cache mode test.fileCommand fc 2>/dev/null && [ "$mode" = manifest ] && [ -n "$fc" ] && cachedeps > /dev/null 2>&1 || return 0
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check()
   TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc") || return 0
   while IFS= read -r f; do [ -z "$f" ] || skip[$f]=1; done < <(tc_nocache)
   while IFS=$'\t' read -r k f c; do { [ "$k" = fail ] || { [ "$k" = off ] && [ -z "$c" ]; }; } && [ -n "$f" ] && skip[$f]=1; done < "$1.rerun"
   while IFS=$'\t' read -r f k; do [ -z "$f" ] || own[$f]=$k; done 2>/dev/null < "$1.deps/.stored"
+  TC_BATCH=$(mktemp) || return 1
   while IFS= read -r f; do
     [ -n "$f" ] && [ -z "${skip[$f]:-}" ] || continue
     if tc_check "$1" "$f" 2>/dev/null; then keep+=("$f")
-    elif [ -n "${2:-}" ] && k=$(tc_key "$f") && compgen -G "${ST:?}/testcache/v1/$k-*" > /dev/null; then
+    elif ! k=$(tc_key "$f"); then drop+=("$f")
+    elif compgen -G "${ST:?}/testcache/v1/$k-*" > /dev/null; then
+      [ -n "${2:-}" ] || { drop+=("$f"); continue; }
       # clean: no manifest read (the run's own, else each kept) reads a merged file (F, M) or lists its folder (D).
       if [ -n "${own[$f]:-}" ]; then ms=("$ST/testcache/v1/${own[$f]}"); [[ ${own[$f]} == "$k"-* && ${own[$f]} != */* ]] || ms=(-)
       else ms=("$ST/testcache/v1/$k"-*); fi
       if c=$(for h in "${ms[@]}"; do tc_lines "$h" || exit 1; done 2>/dev/null) \
         && tc_clean "$2" <<<"$c"; then
         clean+=("$f"); else drop+=("$f"); fi
-    else drop+=("$f")
+    elif [ -n "$changed" ]; then drop+=("$f")
     fi
   done < <(awk -F'\t' '$1 == "pass" { print $2 }' "$1.rerun" | sort -u)
+  rm -f "$TC_BATCH"
   [ ${#keep[@]} -gt 0 ] || [ ${#clean[@]} -gt 0 ] || [ ${#drop[@]} -gt 0 ] || return 0
   { D=$(printf '%s\n' "${drop[@]}") awk -F'\t' 'BEGIN { n = split(ENVIRON["D"], a, "\n"); for (i = 1; i <= n; i++) d[a[i]] = 1 }
       !(($1 == "pass" || $1 == "ok") && ($2 in d))' "$1.rerun"; for f in "${keep[@]}" "${clean[@]}"; do printf 'off\t%s\n' "$f"; done; } > "$1.rerun.new" \
@@ -935,7 +952,7 @@ landone() { # <the arguments of land()>
     + if $w == "" then {} else {contractWaived: $w, reason: ([.reason | strings | select(. != "")] + [$t + $w] | join("; "))} end' <<<"$x") \
     || { echo "cannot read the card's landed line"; return 1; }
   [ -z "$cw" ] || wv=$sha
-  contractrange . "$base" "$sha" "$wv" || { readyrm "$3"; echo "$CONTRACTNO$1's change on the commit it would land on, or could not run; nothing was landed: ${CONTRACT_OUT:0:600}"; return 1; }
+  contractrange . "$base" "$sha" "$wv" || { untested "$3"; echo "$CONTRACTNO$1's change on the commit it would land on, or could not run; nothing was landed: ${CONTRACT_OUT:0:600}"; return 1; }
   p=false; ! product "$sha" || p=true
   x=$(jq -c --arg s "$sha" --argjson p "$p" '. + {sha: $s, product: $p}' <<<"$x")
   x=$(hiddenlanded "$1" "$base" "$sha" <<<"$x") # landedDiffers: the change that lands is not the one its hidden tests ran on (lib/hidden.sh)

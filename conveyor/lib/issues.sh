@@ -108,6 +108,8 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # (#585). The card's process is the pid (with its start time) of its last worktree line (cardsending(), lib/partwait.sh).
   ends=$(cardsending <<<"$l" | while IFS=$'\t' read -r _ p; do printf ' %s' "$p"; done) || return 1
   [ -z "$ends" ] || { echo "conveyor: $what has a blocked card whose process is still ending (pid$ends); nothing changed: retry once it has ended" >&2; return 1; }
+  # The retry command can follow an edit that the loop's own read has not seen yet.
+  [ -z "${RETRYBY:-}" ] || [ "$k" != '.issue == $n' ] || issuesdrop "[$n]" retry || return 1
   [ -z "${2:-}" ] || d=$ST/kept-dropped/$(date -u +%Y%m%dT%H%M%SZ)-$n
   # A shut self-heals batch card or docs sweep card takes its entries back, or is refused if another card has one (healstake()).
   if [ "$k" = '.issue == $n' ]; then healstake "" "$1"; else healstake "$1" 0 && branchback "$1" "$l" "$d" "$g"; fi || return 1
@@ -953,8 +955,8 @@ farstates() { # <open issues json>
 # Publish the control values last. A turn reads them first, so it never treats a request
 # made during or after the GitHub read as one the saved list could have answered.
 asked() {
-  local i seen closedparents='' mode=${now:-running}
-  seen=$(ctl | jq -ce --argjson began "${EPOCHREALTIME//[!0-9]/}" '{held,startSeen,released,order,nowAsked,forced,$began}') && i=$(queueissues "$seen") || return 1
+  local i seen closedparents='' mode=${now:-running} began=${EPOCHREALTIME//[!0-9]/}
+  seen=$(ctl | jq -ce --argjson began "$began" '{held,startSeen,released,order,nowAsked,forced,$began}') && i=$(queueissues "$seen") || return 1
   if [ -n "${ONLYNAMED:-}" ]; then
     local parts
     parts=$(onlyparts "$ONLYNAMED") &&
@@ -977,14 +979,6 @@ asked() {
     fi
     [ -z "$closedparents" ] || i=$(issueswithout "[${closedparents#,}]" <<<"$i") || return 1
   fi
-  ( flock 6 && printf '%s\n' "$i" > "$ISSUES.new" && touch -r "$ISSUES.seen.new" "$ISSUES.new" &&
-    mv -f "$ISSUES.new" "$ISSUES" && mv -f "$ISSUES.seen.new" "$ISSUES.seen" ) 6>>"$ISSUES.lock" || return 1
-  printf '%s\n' "$i"
+  issuesave "$began"
 }
-issueswithout() { jq -c --argjson s "$1" 'map(select(.number | IN($s[]) | not))'; } # <closed issue numbers>
-issuesdrop() ( # <closed issue numbers>
-  flock 6 || return 1
-  [ -s "$ISSUES" ] || return 0
-  issueswithout "$1" < "$ISSUES" > "$ISSUES.new" &&
-    touch -r "$ISSUES" "$ISSUES.new" && mv -f "$ISSUES.new" "$ISSUES"
-) 6>>"$ISSUES.lock"
+. "${BASH_SOURCE[0]%/*}/issuesave.sh" || return 1

@@ -12,6 +12,29 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
+# A snapshot between a Foreman retry and the next read mistook missing #7 below #9 for closed and erased its hold.
+t_snapretryheld() {
+  local f=$T/$CASE/feed out
+  setup "[$(issue 7 2026-01-01),$(issue 9 2026-01-02 | jq -c '.body += "\n\nDepends on: #7"')]"
+  mkdir -p "$f" && loop github "$f" && loop control hold 7 >/dev/null || fail "could not prepare the feed and hold #7"
+  touch -t 202001010000 "$f/issues" "$ST/control.json" || fail "could not date the feed and hold before the read"
+  fx_in 'asked >/dev/null && record c7 7 picked ok && record c7 7 blocked blocked'
+  [ "$RC" = 0 ] || fail "could not save the list and block #7: $(cat "$T/$CASE/run.out")"
+  CONVEYOR_RETRYBY=foreman loop retry 7 || fail "the Foreman could not retry #7"
+  jq -e 'map(.number) == [9]' "$ST/issues.json" >/dev/null || fail "#7 did not leave the pick queue"
+  # Reading the bare queue also made #9 look ready to samples and self-update during a GitHub wait.
+  fx_in 'sample 0 4 running && stdb ask samples'
+  jq -se 'last.queued == 0' "$T/$CASE/run.out" >/dev/null || fail "sample counted #9 ready while #7 was open"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in '. "$HERE/lib/selfupdateapply.sh" || exit 2
+    ghwait() { return 0; }
+    selfupdate_project_ready'
+  [ "$RC" = 0 ] || fail "self-update lost the dependency on #7: $(cat "$T/$CASE/run.out")"
+  out=$(CONVEYOR_GITHUB=$f loop snapshot --fresh) || fail "snapshot failed during retry"
+  jq -e 'any(.open.held[]; .issue == 7)' <<<"$out" >/dev/null &&
+    jq -e '.held | index(7) != null' "$ST/control.json" >/dev/null || fail "the snapshot lost the hold on #7"
+}
+
 # A past paid call after the brief must not replace the fix card's state between snapshot builds.
 t_snappastcall() {
   local c=c20261117T100000-r-0 now

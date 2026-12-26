@@ -24,13 +24,12 @@ checks() { # <worktree> [<base> <head> for checks after landing]
   done
   return $rc
 }
-# The project's checks (the pack's test.checkCommand: a lint, shellcheck and the like), run in the worktree after each
-# build, fix and rebase session (checked()) and at the start of a card's Test step (card()). Their result is kept for
+# The project's checks (test.checkCommand) run at the Test step. Keep the result for
 # the tree they ran on, in <worktree>.checks/<key>.out and .rc, the key being HEAD and the tree of the worktree's
 # tracked and untracked files (git add -A in a copy of its index, so the card's own index is not touched).
 # Exit 0 on success, 1 with the command and output on failure,
 # 2 when the engine cannot run or keep the checks. Keep up to 20000 characters per attempt.
-treecheck() { # <worktree> [post: report a stopped command separately]
+treecheck() { # <worktree> [cached: lookup only | post: report a stopped command]
   local cc k h t r out d=$1.checks priority=() lf first='' why='' line failures='' mixed=''
   packget test.checkCommand cc 2>/dev/null || { out=$(packok 2>&1 >/dev/null); echo "the project pack's test.checkCommand could not be read${out:+: $out}"; return 2; }
   [ -n "$cc" ] || return 0
@@ -38,6 +37,7 @@ treecheck() { # <worktree> [post: report a stopped command separately]
   t=$(treeof "$1") || { echo "the worktree's tree could not be read for the checks"; return 2; }
   k=$d/$h-$t
   if [ -s "$k.rc" ] && [ -f "$k.out" ]; then r=$(<"$k.rc")
+  elif [ "${2:-}" = cached ]; then return 0
   else
     p_nice priority
     declare -F loadfactor >/dev/null || . "${BASH_SOURCE[0]%/*}/loadfactor.sh" || return 2
@@ -58,7 +58,7 @@ treecheck() { # <worktree> [post: report a stopped command separately]
     out=$first${out:0:20000}
     if [ "${2:-}" = post ] && [ "$r" -ge 126 ]; then echo "test.checkCommand stopped (exit $r): $out"; return 2; fi
     [ $r = 0 ] || r=1
-    # A review fix can change the tree before Test. Keep each recovery once, on the cache miss.
+    # Keep each recovery once, on the cache miss.
     mkdir -p "$d" && printf '%s\n' "$out" > "$k.out" &&
       { [ "$r" != 0 ] || [ -z "$why" ] || printf '%s\n' "$why" >> "$d/retries"; } &&
       echo $r > "$k.rc" || { echo "the result of the checks could not be kept in $d"; return 2; }
@@ -564,9 +564,8 @@ ownerwait() { # <card> <issue> <worktree> <step>
 # lines: doneLines). A session that changed nothing and asks the owner a question or waits for the owner's decision
 # (ownerwait()) blocks the card with it and holds its issue, before the check; so does each fix session below that does so. A failed check is not a block: one fix session is told the failed items, as a NO-GO's findings
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
-# The reply that check read is saved (dwsave()) with the tree the last passing check read, once the checks below pass: a narrow gate fix (checkedgate(), lib/dwwhy.sh) checks it again. Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
-# (treecheck()), before any review or test: a failure goes to one fix session told their
-# output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh), and a failed item blocks the card. Fails when the card blocked. When it holds, the card's keep-warm ping starts (warmon(), lib/claudelast.sh): it keeps the session warm through the checks after it, to the next session, which ends it (began()).
+# After any docs fix, checkedrest() saves the reply for a narrow gate fix (checkedgate(), lib/dwwhy.sh)
+# and starts the keep-warm ping (warmon(), lib/claudelast.sh).
 checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
   local dwr
   dwchecked "$@" || return 1; dwr=$(lastreply "$3.out" whole) # the reply that check read, saved by checkedrest() for a gate fix's check (checkedgate(), lib/dwwhy.sh)
@@ -609,10 +608,11 @@ dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <s
 # The findings of a review at each level, as its record line holds them: counted over the whole review, of which
 # the line keeps only the first 1500 characters. Count accepted P3s listed by minor() even on a GO.
 # Only a review without a GO counts unmarked lines as P1 as in followups().
+COUNTSJQ='def counts($v):
+    [.[] | select(length > 0) | (capture("\\[(?<p>P[0-3])\\]").p // ("P1" | select($v != "GO")))] as $p
+    | {P0: 0, P1: 0, P2: 0, P3: 0} | with_entries(.key as $k | .value = ($p | map(select(. == $k)) | length));'
 counts() { # <review file>
-  sed -E 's/^MINOR:[[:space:]]*//' "$1" | grep -Ev "$NOTFINDING" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk '!seen[$0]++' | jq -cRn --arg v "$(verdict "$1")" '
-    [inputs | select(length > 0) | (capture("\\[(?<p>P[0-3])\\]").p // ("P1" | select($v != "GO")))] as $p
-    | {P0: 0, P1: 0, P2: 0, P3: 0} | with_entries(.key as $k | .value = ($p | map(select(. == $k)) | length))'
+  sed -E 's/^MINOR:[[:space:]]*//' "$1" | grep -Ev "$NOTFINDING" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk '!seen[$0]++' | jq -cRn --arg v "$(verdict "$1")" "$COUNTSJQ"'[inputs] | counts($v)'
 }
 # A finding that comes back after its fix. Each fix round after a NO-GO keeps, in the folder <worktree>.rounds, the
 # findings it was told to fix (findings.jsonl, rounded()) and the diff it made (<round>.diff); a card that blocks
@@ -624,26 +624,28 @@ counts() { # <review file>
 # and then its id, as REREVIEW asks): an [E1] later in its text or proof is a quote, not its id, so a new finding that
 # quotes [E1] is no repeat of E1. A `LIMIT CONFLICT:` finding (donotraise()) is read without the listed line it quotes
 # (LIMITCUT): that line is the same in each conflict with it, so two conflicts differ by input and output.
-findings() { # <review file>: one JSON line per finding, {line, level, at, named, words, key}
-  grep -Ev "$NOTFINDING" "$1" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | jq -cR "$LIMITCUT$IDMARK"'. as $f
+FINDINGJQ='def finding: . as $f
     | limitcut
     | ([scan("[A-Za-z0-9_./-]+:[0-9]+")] | first // "") as $w
     | (gsub("\\[P[0-3]\\]|\\[E[0-9]+\\]"; "") | if $w == "" then . else index($w) as $i | .[:$i] + .[$i + ($w | length):] end
          | split("Proof:")[0] | ascii_downcase | [scan("[a-z0-9]+")] | .[:6] | join(" ")) as $k
-    | {line: $f, level: (capture("\\[(?<p>P[0-3])\\]").p // "P1"), at: $w, named: idmark, words: $k, key: ($w + " " + $k)}'
+    | {line: $f, level: (capture("\\[(?<p>P[0-3])\\]").p // "P1"), at: $w, named: idmark, words: $k, key: ($w + " " + $k)};'
+findings() { # <review file>: one JSON line per finding, {line, level, at, named, words, key}
+  grep -Ev "$NOTFINDING" "$1" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | jq -cR "$LIMITCUT$IDMARK$FINDINGJQ"'finding'
 }
 # The findings of the review beside the worktree, each with its id (findings() lines with id and seen). A finding
 # keeps the id of an earlier one (seen true) when its id mark names a recorded id, or when its key is the moved key
 # (mkey, rounded()) of the latest record of that id: its location where the diff of that fix round put it. One whose
 # location needs review has no moved key, so only its id joins it. Each other finding is new, numbered on from the
 # highest id recorded on the card.
-numbered() { # <worktree>
-  findings "$1.review" | jq -sc --slurpfile h <(cat "$1.rounds/findings.jsonl" 2>/dev/null) '
+NUMBEREDJQ='def numbered($h):
     [$h | group_by(.id)[] | last] as $l | ([$h[].id | ltrimstr("E") | tonumber] | max // 0) as $n
     | reduce .[] as $f ({n: $n, out: []};
         (if $f.named != null and any($h[]; .id == $f.named) then $f.named else [$l[] | select(.mkey == $f.key) | .id] | first end) as $id
         | if $id != null then .out += [$f + {id: $id, seen: true}] else .n += 1 | .out += [$f + {id: "E\(.n)", seen: false}] end)
-    | .out[]'
+    | .out[];'
+numbered() { # <worktree>
+  findings "$1.review" | jq -sc --slurpfile h <(cat "$1.rounds/findings.jsonl" 2>/dev/null) "$NUMBEREDJQ"'numbered($h)'
 }
 # Where a diff puts line <n> of the file <p> (a path, or its end after a /, as a finding names it): "<path>:<line>",
 # the same file:line when the diff does not change that file or the lines above it, the new path when it renames the
@@ -798,12 +800,53 @@ sameclass() { # <worktree> <round>
 # The review beside the worktree's answers on the findings fix rounds were told, for its record line, one JSON array:
 # {id, answer: its finding again (numbered()), or "holds" for its `EARLIER: E<n> holds` line, first: the round, location
 # and line (with its proof) the finding was first recorded with}. Lines are cut at 500 characters.
-answers() { # <worktree>
-  [ -s "$1.rounds/findings.jsonl" ] || { echo '[]'; return 0; }
-  { numbered "$1" | jq -c 'select(.seen) | {id, answer: .line}'
-    grep -E '^EARLIER: E[0-9]+ holds[[:space:]]*$' "$1.review" | jq -cR '{id: capture("(?<e>E[0-9]+)").e, answer: "holds"}'; } \
-    | jq -sc --slurpfile h "$1.rounds/findings.jsonl" 'map(. as $a | ([$h[] | select(.id == $a.id and (.tracked | not))] | first) as $o
-        | select($o != null) | {id, answer: .answer[:500], first: ($o | {round, at, line: .line[:500]})})'
+# The optional jq filter sees the same review lines and their answers ($an) in one read.
+answers() { # <worktree> [<filter> <jq arguments...>]
+  local file=$1.review history=$1.rounds/findings.jsonl filter=${2-'$an'}
+  [ -e "$history" ] || history=/dev/null
+  if [ "$#" -gt 1 ]; then shift 2; else shift; fi
+  jq -Rnec --slurpfile history "$history" --arg nf "$NOTFINDING" "$@" \
+    "$LIMITCUT$IDMARK$TRIMJQ$FINDINGJQ$NUMBEREDJQ"'
+  def answers($h):
+  . as $lines | ([map(select(test($nf) | not)) | trimmed | map(finding) | numbered($h)
+    | select(.seen) | {id, answer: .line}] +
+    [$lines[] | select(test("^EARLIER: E[0-9]+ holds[[:space:]]*$")) | {id: capture("(?<e>E[0-9]+)").e, answer: "holds"}])
+  | map(. as $a | ([$h[] | select(.id == $a.id and (.tracked | not))] | first) as $o
+        | select($o != null) | {id, answer: .answer[:500], first: ($o | {round, at, line: .line[:500]})});
+  [inputs] | (if $history == [] then [] else answers($history) end) as $an | '"$filter" "$file"
+}
+# cardreview's line. Only a quoted proof or a citation needs a tree read.
+reviewbook() { # <worktree> <fix tree> <verdict> <scope> <port> <jq arguments for the rest of the line...>
+  local wt=$1 fixtree=$2 res=$3 scope=$4 fin=$5 real result
+  local raw=$res
+  shift 5
+  [ "$res" != none ] || raw=$(verdict "$wt.review")
+  [ -z "$fin" ] || scope=port
+  real=$(cd "$wt" && pwd -P) || return 1
+  result=$(answers "$wt" "$WTLESS$COUNTSJQ$HOLDSJQ$ROLLOUTJQ$CITESJQ$PROOFJQ"'
+    (map(sub("^MINOR:[[:space:]]*"; "") | select(test($nf) | not)) | trimmed | counts($raw)) as $k
+    | holds($hold) as $h | (map(select(test($rollout))) | rollouts("ROLLOUT: ")) as $ro
+    | ($res == "GO" and $rr != "reused" and $rr != "port") as $gosession
+    | (if $res == "GO" and ($k | add == 0) and (any(.[]; test("^(OUTSIDE|SELFHEALS|DECLINED):")) | not)
+       then [] else citations end) as $cites
+    | proofs as $quotes | {match:0, differs:0, none:($quotes | map(select(. == null)) | length)} as $pl
+    | ($quotes | map(select(. != null))) as $checks
+    | (map(select(test($omit) | not)) | join("\n")) as $r
+    | ($t + {reason:$r,visible:$v,counts:$k,proofLines:$pl,patch:$p,main:$m,seen:$s}
+      + (if $ct == "" then {} else {tree: $ct} end)
+      + (if $res == "NO-GO" or ($r | test("(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ")) then {tail: $r} else {} end)
+      + (if $sv == [] then {} else {survived: $sv} end) + (if $sc then {sameClass: true} else {} end)
+      + (if $an == [] then {} else {answers: $an} end) + (if $h == [] then {} else {doneWhenHolds: $h} end)
+      + (if $ro != [] or $gosession then {rollout: $ro} else {} end)
+      + (if $cites == [] then {} else {excerpts: []} end)
+      + (if $tr then {trust: true} else {} end)
+      + (if $rr == "port" then {portDiff: true} else {scope: (if $rr == "" then "whole" else $rr end)} end))
+    | if $checks == [] and $cites == [] then . else [., $checks, $cites] end' \
+    --arg res "$res" --arg raw "$raw" "$@" --arg rr "$scope" \
+    --arg omit "$UNRECORDED" --arg hold "$DWHOLD" --arg rollout "^ROLLOUT: $ROLLOUT" \
+    --arg wt "$wt/" --arg real "$real/" --arg was '' --arg wreal '' --argjson n "$EXCERPTCITES") || return 1
+  if [[ $result == "["* ]]; then reviewread "$wt" "$fixtree" 0 record <<<"$result"
+  else printf '%s\n' "$result"; fi
 }
 # What the fix session after a review that repeats a finding is told, after the review: each finding that came back,
 # the finding as the earlier review gave it (its proof with it) and the diff of the fix round after that review, each
@@ -871,14 +914,16 @@ fixvisible() { # <review file> <its answer> <the last review's answer> <the last
 # (followups.sh), only a decline whose kind is `claim wrong`, `cannot happen` or `fixed` is listed: REREVIEW lets the
 # reviewer raise a listed one again only with a new reason, so a `rare case`, `not this change` or `other` decline, or
 # one with no kind, listed here stayed hidden for the rest of the card although the judge would judge it again.
-rereview() { # <card> <worktree> <round> [fix] [last visible answer]
+rereview() { # <card> <worktree> <round or empty for a post-GO diff> [fix] [last visible answer]
   local dec ro pv t=$REREVIEWALL
-  [ "${4:-}" != fix ] || t=$REREVIEWFIX
-  printf '%s\n%s\n\n## The findings the fix was told to fix\n' "$REREVIEW" "$t"
-  jq -rs --argjson r "$3" 'map(select(.round == $r and (.tracked | not)))[] | "\(.id) \(.line)"
-    + if .location == "needs review" then "\n  Its location needs review: the fix removed or replaced the lines it named. Find where the defect is now, if it is anywhere."
-      elif .moved != null and .moved != .at then "\n  The fix moved its location to \(.moved)." else "" end' "$2.rounds/findings.jsonl"
-  printf '\n## The diff of the fix\nThe file %s\n' "$2.rounds/$3.diff"
+  if [ -n "$3" ]; then
+    [ "${4:-}" != fix ] || t=$REREVIEWFIX
+    printf '%s\n%s\n\n## The findings the fix was told to fix\n' "$REREVIEW" "$t"
+    jq -rs --argjson r "$3" 'map(select(.round == $r and (.tracked | not)))[] | "\(.id) \(.line)"
+      + if .location == "needs review" then "\n  Its location needs review: the fix removed or replaced the lines it named. Find where the defect is now, if it is anywhere."
+        elif .moved != null and .moved != .at then "\n  The fix moved its location to \(.moved)." else "" end' "$2.rounds/findings.jsonl"
+    printf '\n## The diff of the fix\nThe file %s\n' "$2.rounds/$3.diff"
+  fi
   dec=$(stdb ask lines declined 2>/dev/null | jq -rR --arg c "$1" 'fromjson? | objects | select(.card == $c and (.kind | IN("claim wrong", "cannot happen", "fixed"))) | "- \(.finding) (declined: \(.why))"' 2>/dev/null | awk '!seen[$0]++')
   printf '\n## The findings declined on this card\n%s\n' "${dec:-None.}"
   # A review of the fix alone is told the rollout actions in force, read as cardready() (lib/cardland.sh) reads them:

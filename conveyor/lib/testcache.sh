@@ -195,16 +195,35 @@ cachedeps() {
   fi
   printf '%s\n' "$so"
 }
+# setup_q_eval_link also uses these groups to warn about tracked lockfiles.
+NODE_LOCKFILES=(package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lock bun.lockb)
+PYTHON_LOCKFILES=(poetry.lock uv.lock Pipfile.lock)
+RUBY_LOCKFILES=(Gemfile.lock)
+PHP_LOCKFILES=(composer.lock)
+RUST_LOCKFILES=(Cargo.lock)
+POD_LOCKFILES=(Podfile.lock)
+
+# Only links to the matching main folder qualify. The tracer maps its absolute path back to the link.
+tc_links() { # <worktree>
+  local links paths p target
+  packget linkFromMain links && paths=$(jq -r '.[] | if test("[\\t\\n]") then error("invalid linkFromMain path") else . end' <<<"$links") || return 1
+  while IFS= read -r p; do
+    [ -n "$p" ] && [ -L "$1/$p" ] && [ -d "$MAIN/$p" ] && [ "$1/$p" -ef "$MAIN/$p" ] || continue
+    target=$(p_realpath "$MAIN/$p") || return 1
+    [[ $target != / && $target != *[$'\t\n']* && /$p/ != */../* && /$p/ != */./* && /$p/ != *//* ]] || {
+      echo "tc: invalid linkFromMain path $p ($target)" >&2; return 1; }
+    printf '%s\t%s\n' "$target" "$p"
+  done <<<"$paths"
+}
 # The content-addressed test cache (#2052): each pass of a test file whose run the tracer watched, one file a pass in
 # $ST/testcache/v1/, named <key>-<digest> or <key>-<card HEAD>-<digest> (tc_key(), tc_digest()), that holds
-# the run's read manifest (cachedeps(): its F, M, D and X lines). tc_check() keeps a test off when one of its kept
+# the run's read manifest (cachedeps(), with fingerprints on outside reads). tc_check() keeps a test off when one of its kept
 # manifests, hashed again in the worktree, gives the digest it is kept under: each file it read, each path it found
-# missing and each folder it listed is as it was at that pass. Only a pass whose manifest has no X line (a read outside
-# the repository: the run is not hermetic) is kept (tc_store()). The TC_KEEP passes used last are kept (tc_prune()). The
+# missing and each folder it listed is as it was at that pass. The TC_KEEP passes used last are kept (tc_prune()). The
 # digest holds the test's command (TC_CMD, set by the caller), the values of the environment names in TC_ENV and the
 # version of each tool in TC_TOOLS (installed apart from bash and the system, so an update of one changes no other
 # input: each tool .conveyor/test-machine.sh installs on its own, as the tracer does not record its paths). The manifest is hashed after the run, so a test that changes a file of the repository that it read is not one to keep.
-TC_SCHEMA=2 TC_KEEP=5000 TC_CANDIDATES=8 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
+TC_SCHEMA=4 TC_KEEP=5000 TC_CANDIDATES=8 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
 # No file in the change was read or checked for existence, and no parent folder was listed.
 tc_clean() { # <changed paths, one per line>, tc_lines on stdin
   awk 'FILENAME == ARGV[1] { if ($0 != "") { m[$0] = 1
@@ -219,19 +238,10 @@ tc_complete() {
   fi
   [ -f "$1" ] && [ -r "$1" ] || { echo "tc: the manifest $1 cannot be read" >&2; return 1; }
 }
-# The lines of a read manifest, sorted, each once. Exit 1, the line named on stderr, at a line that is not `X <path>`
-# or `F|M|D <path>` (a relative path with no empty, `.` or `..` part and no tab; `D .` is the root), or for a manifest
-# that cannot be read or holds no line (the tracer did not run: the test would be kept on its own file alone).
-tc_lines() { # <manifest>
-  local l
+# Check outside inputs here so a merge cannot reuse a stale pass through tc_clean after a digest miss.
+tc_lines() { # <manifest> [store: bind the raw trace]
   tc_complete "$1" || return 1
-  l=$(awk -v m="$1" 'function ok(p, n, i, s) { if (p == "" || p ~ /\t/) return 0
-      n = split(p, s, "/"); for (i = 1; i <= n; i++) if (s[i] == "" || s[i] == "." || s[i] == "..") return 0; return 1 }
-    /^X ./ { print; next }
-    /^[FMD] / { p = substr($0, 3); if (ok(p) || (p == "." && /^D/)) { print; next } }
-    { printf "tc: the manifest %s, line %d, is not a read manifest line: %s\n", m, NR, $0 > "/dev/stderr"; exit 1 }' "$1") || return 1
-  [ -n "$l" ] || { echo "tc: the manifest $1 holds no line: the tracer did not run" >&2; return 1; }
-  LC_ALL=C sort -u <<<"$l"
+  python3 -IS "${CODE:-$HERE}/pylib/testdeps.py" "$1" "${2:-check}" "${TC_BATCH:-}"
 }
 # sharedtests also reads manifests by filename alone. Exclude earlier tracer generations here.
 tc_key() { local s; s=$(printf '%s\t%s' "$TC_SCHEMA" "$1" | p_sha256) && [ -n "$s" ] && printf '%s\n' "${s:0:16}"; } # <test file>
@@ -260,14 +270,12 @@ tc_inputs() {
 }
 # Hash those inputs with the current test file and each manifest line in order: an F or M path with its hash (cachesums() of the path alone: its mode and
 # blob, its link, folder, or `-` for missing), a D folder with the hash of its listing (each name in it, with a / after
-# a folder, the hidden ones too; untracked files count, as a glob sees them). An X line rules out the pass.
-tc_digest() { # <worktree> <test file> <manifest>
-  local l d e p ls n=0 rc=0 inputs=${TC_CMD-}
-  l=$(tc_lines "$3") || return 1
-  [[ $'\n'$l != *$'\nX '* ]] || return 1
+# a folder, the hidden ones too; untracked files count, as a glob sees them). Outside lines already carry their hash.
+tc_digest() { # <worktree> <test file> <checked lines>
+  local d e p ls n=0 rc=0 inputs=${TC_CMD-}
   [ -n "$inputs" ] || inputs=$(tc_inputs '') || return 1
   d=$(mktemp -d) || return 1
-  { printf '%s\n' "$2"; sed -n 's/^[FM] //p' <<<"$l"; } | LC_ALL=C sort -u | cachesums "$1" > "$d/sums" || rc=1
+  { printf '%s\n' "$2"; sed -n 's/^[FM] //p' <<<"$3"; } | LC_ALL=C sort -u | cachesums "$1" > "$d/sums" || rc=1
   : > "$d/dirs"
   while IFS= read -r p; do
     [ $rc = 0 ] || break
@@ -279,7 +287,7 @@ tc_digest() { # <worktree> <test file> <manifest>
     elif [ -e "$1/$p" ] || [ -L "$1/$p" ]; then echo 'not a folder' > "$d/l$n"
     else echo missing > "$d/l$n"; fi
     printf '%s\t%s\n' "$p" "$d/l$n" >> "$d/dirs"
-  done < <(sed -n 's/^D //p' <<<"$l")
+  done < <(sed -n 's/^D //p' <<<"$3")
   [ $rc = 0 ] && { [ ! -s "$d/dirs" ] || cut -f2 "$d/dirs" | git -C "$1" hash-object --no-filters --stdin-paths | paste <(cut -f1 "$d/dirs") - > "$d/dsums"; } \
     && : >> "$d/dsums" && {
       printf '%s\n' "$inputs"
@@ -287,14 +295,14 @@ tc_digest() { # <worktree> <test file> <manifest>
         FILENAME == G { i = index($0, "\t"); g[substr($0, 1, i - 1)] = substr($0, i + 1); next }
         !p++ { print "test\t" t "\t" h[t] }
         { k = substr($0, 1, 1); q = substr($0, 3); print k "\t" q "\t" (k == "D" ? g[q] : h[q]) }' \
-        S="$d/sums" G="$d/dsums" "$d/sums" "$d/dsums" - <<<"$l"
+        S="$d/sums" G="$d/dsums" "$d/sums" "$d/dsums" - <<<"$3"
     } > "$d/input" && p_sha256 < "$d/input" || rc=1
   rm -rf "$d"; return $rc
 }
 # Check up to TC_CANDIDATES passes used last. Exit 0 on a matching digest (touch the file so the LRU keeps it),
 # else 1. With no tracer (cachedeps(): macOS, no gcc) each check misses, the reason on stderr: no pass is kept then.
 tc_check() { # <worktree> <test file> [card: require and print the passing commit]
-  local f k h n=0 TC_CMD=${TC_CMD-} source
+  local f k h l n=0 TC_CMD=${TC_CMD-} source
   cachedeps > /dev/null || return 1
   k=$(tc_key "$2") || return 1
   while IFS= read -r f; do
@@ -304,7 +312,7 @@ tc_check() { # <worktree> <test file> [card: require and print the passing commi
       source=${BASH_REMATCH[1]}
     fi
     [ -n "$TC_CMD" ] || TC_CMD=$(tc_inputs '') || return 1
-    [ -f "$f" ] && h=$(tc_digest "$1" "$2" "$f") && [ "$h" = "${f##*-}" ] || continue
+    [ -f "$f" ] && l=$(tc_lines "$f") && h=$(tc_digest "$1" "$2" "$l") && [ "$h" = "${f##*-}" ] || continue
     touch "$f" 2>/dev/null
     [ "${3:-}" != card ] || printf '%s\n' "$source"
     return 0
@@ -318,23 +326,47 @@ tc_check() { # <worktree> <test file> [card: require and print the passing commi
 # (including TC_SOURCE for a card), empty when it kept none.
 # shellcheck disable=SC2034 # TC_STORED is read by fullstore() (lib/fullcache.sh)
 tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
-  local dir=${ST:?}/testcache/v1 l h k first
+  local dir=${ST:?}/testcache/v1 l h k link p prefix found tmp files name
   TC_STORED=''
   [ "$4" = 0 ] || return 0
   cachedeps > /dev/null || return 0
-  l=$(tc_lines "$3") || return 1
-  if [[ $'\n'$l == *$'\nX '* ]]; then
-    # tc_lines sorts for the digest. Report the first outside read in the run's order.
-    first=$(grep -m1 '^X ' "$3") || return 1
-    printf 'conveyor: the test cache did not keep %s. It read or looked for %s\n' "$2" "${first#X }" | tee -a "$1.test" >&2
-    return
+  if ! l=$(TC_BATCH='' tc_lines "$3" store 2>&1); then
+    printf 'conveyor: the test cache did not keep %s. %s\n' "$2" "$l" | tee -a "$1.test" >&2
+    return 1
   fi
-  h=$(tc_digest "$1" "$2" "$3") && k=$(tc_key "$2") && mkdir -p "$dir" || return 1
+  # A workspace can have its own package files and share the root lockfile.
+  while IFS=$'\t' read -r _ link; do
+    [[ -n $link && $'\n'$l$'\n' == *$'\nF '"$link"$'\n'* ]] || continue
+    case ${link##*/} in
+      node_modules) files=(package.json "${NODE_LOCKFILES[@]}");;
+      .venv|venv) files=("${PYTHON_LOCKFILES[@]}");;
+      vendor) files=("${RUBY_LOCKFILES[@]}" "${PHP_LOCKFILES[@]}");;
+      .bundle) files=("${RUBY_LOCKFILES[@]}");;
+      target) files=("${RUST_LOCKFILES[@]}");;
+      Pods) files=("${POD_LOCKFILES[@]}");;
+      *) files=();;
+    esac
+    prefix=${link%"${link##*/}"} found=''
+    while :; do
+      for name in "${files[@]}"; do
+        p=$prefix$name
+        if [ -f "$1/$p" ] && [ ! -L "$1/$p" ]; then l+=$'\nF '"$p"; found=1
+        elif [ -e "$1/$p" ] || [ -L "$1/$p" ]; then echo "tc: $p is not a regular package file" >&2; return 1
+        else l+=$'\nM '"$p"; fi
+      done
+      [ -n "$prefix" ] || break
+      prefix=${prefix%/}; prefix=${prefix%"${prefix##*/}"}
+    done
+    [ -n "$found" ] || { echo "tc: no lockfile or package manifest for $link, not keeping $2" >&2; return 0; }
+  done <<<"${CONVEYOR_DEPS_LINKS:-}"
+  l=$(LC_ALL=C sort -u <<<"$l") || return 1
+  h=$(tc_digest "$1" "$2" "$l") && k=$(tc_key "$2") && mkdir -p "$dir" || return 1
   if [ -n "${TC_SOURCE:-}" ]; then
     [[ $TC_SOURCE =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]] || return 1
     k+=-$TC_SOURCE
   fi
-  printf '%s\n' "$l" > "$dir/.$k-$h.$$" && mv -f "$dir/.$k-$h.$$" "$dir/$k-$h" || { rm -f "$dir/.$k-$h.$$"; return 1; }
+  tmp=$(mktemp "$dir/.$k.XXXXXXXX") || return 1
+  printf '%s\n' "$l" > "$tmp" && mv -f "$tmp" "$dir/$k-$h" || { rm -f "$tmp"; return 1; }
   TC_STORED=$k-$h; [ "${TC_NOPRUNE:-}" = 1 ] || tc_prune "$dir"
 }
 # Of the passes in the folder, the TC_KEEP stored or hit last (the file's time) stay; the others are removed. Hidden

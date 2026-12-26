@@ -136,6 +136,31 @@ t_spinecore() {
   grep -qF -- "$m (none), whether" "$d/none.rules" || fail "with no areas the card rules name a core glob: $(grep -o 'first 10 lines ([^)]*)' "$d/none.rules")"
 }
 
+# Off must skip the lock and scan for both prompts, even when the issue names a file.
+t_willcheckrule() {
+  local iss
+  setup '[]'
+  iss=$(issue 11 2026-01-01 | jq -c '.body = "Update lib/a.sh\n\n## Done when\n- Keeps state"')
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  ISS=$iss fx_in 'd=$T/$CASE
+    CARDCTL=$(ctl | jq -c "del(.rules.willcheck)") || exit 10
+    willcheck c1 "$ISS" > "$d/legacy" && grep -qxF "# What the review will check" "$d/legacy" || exit 11
+    locked control rules willcheck=on >/dev/null || exit 12
+    unset CARDCTL
+    willcheck c1 "$ISS" > "$d/on" && cmp "$d/legacy" "$d/on" || exit 13
+    locked control rules willcheck=off >/dev/null || exit 14
+    CARDCTL=$(ctl) || exit 15
+    locked control rules willcheck=on >/dev/null || exit 16
+    flock() { exit 17; }
+    for ids in "" "{\"line\":\"fix this\"}"; do
+      section=$(willcheck c1 "$ISS" "$ids" times) || exit 18
+      willsplit section times
+      [ -z "$section" ] && [ "$times" = "{}" ] && [ "$(willtimed "$times" "{}")" = "{}" ] || exit 19
+    done
+    willcheck c1 "$ISS" > "$d/off" && [ ! -s "$d/off" ]'
+  [ "$RC" = 0 ] || fail "willcheck changed the default prompt or scanned while off (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (#3662): willcheck() omitted REUSECHECK for behaviour Done-when items, appended it when no behaviour
 # item existed, duplicated it for multiple behaviour items, or bypassed REVIEWT/reviewrule() by copying REUSECHECK text.
 t_willcheckreuse() {
@@ -315,6 +340,46 @@ EOF
   [ "$RC" = 0 ] || fail "willcheck read archives for an issue naming no file (exit $RC): $(cat "$d/run.out")"
   grep -qxF -- '- lib/z.sh:3 `keep()` drops empty output.' "$d/nofile.wc" \
     || fail "willcheck dropped \$own when the issue named no file: $(cat "$d/nofile.wc")"
+}
+
+# A scan of unrelated reviews makes both calls slow. The full-scan golden stops before the long last finding.
+t_willcheckindex() {
+  local d own pass
+  setup '[]'
+  d=$T/$CASE
+  mkdir -p "$ST/archive" "$ST/testactions" || fail "cannot prepare review history"
+  jq -cn '
+    def review($c; $t; $f): {step:"review",card:$c,time:$t,judge:{accepted:[{finding:$f}]}};
+    (range(3000) | review("other\(.)"; "2026-06-25T00:00:00Z"; "[P2] lib/other.sh:8 unrelated review.")),
+    review("c2"; "2026-05-01T00:00:00Z"; "[P2] lib/b.sh:1 old round."),
+    review("c0"; "2026-06-21T00:00:00Z"; "[P2] lib/a.sh:1 " + ("z" * 140)),
+    review("c1"; "2026-06-22T00:00:00Z"; "[P2] lib/a.sh:2 loses input."),
+    review("c2"; "2026-06-23T00:00:00Z"; "[P2] lib/a.sh:3 loses input.")' \
+    | gzip -c > "$ST/archive/cards-2026-06.jsonl.gz" || fail "cannot prepare archived reviews"
+  jq -n '{watermarkSha:null,lastScanId:null,lastScanAt:null,patterns:[
+    {id:"p1",status:"proposed",severity:"P2",target:"lib/a.sh",area:null,summary:"Check empty input."}]}' \
+    > "$ST/testactions/patterns.json" || fail "cannot prepare active pattern"
+  own=$(jq -cn 'range(1;15) | {line:("[P1] lib/z.sh:\(.) " + ("x" * 140))}') || fail "cannot build fix lines"
+  {
+    echo '# What the review will check'
+    echo 'This review, active patterns, then accepted findings (30d; unfold: conveyor.sh history reviews|excerpts <card>):'
+    jq -r '.line | sub("^\\[P1\\]"; "-")' <<<"$own"
+    echo '- Pattern [p1]: Check empty input.'
+    echo '- lib/a.sh:3 loses input. ×2 (c2 r2)'
+  } > "$d/legacy"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  FIXOWN=$own fx_in 'd=$T/$CASE; export CONVEYOR_NOW=1782777600
+    for pass in cold warm; do
+      start=${EPOCHREALTIME//[!0-9]/}
+      willcheck c99 "{\"title\":\"lib/a.sh\",\"body\":\"\"}" "$FIXOWN" > "$d/$pass" || exit 11
+      elapsed=$((${EPOCHREALTIME//[!0-9]/} - start))
+      echo "$pass $elapsed us"
+      [ "$elapsed" -lt 1000000 ] || exit 12
+    done'
+  [ "$RC" = 0 ] || fail "indexed willcheck failed or took a second: $(cat "$d/run.out")"
+  for pass in cold warm; do
+    cmp -s "$d/legacy" "$d/$pass" || fail "$pass output differs from full scan: $(diff -u "$d/legacy" "$d/$pass")"
+  done
 }
 
 # Bug it catches (#3974): running the full text analysis (healskeys) on findings for files the card does not name, or

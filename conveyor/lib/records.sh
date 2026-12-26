@@ -98,7 +98,8 @@ import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=T
 # CONVEYOR_STDB_SOCK names a socket no daemon listens on. With no command (<n> 0) the 69 is the caller's.
 stdbrpc() { # <module> <sock> <n> <the caller's command: n words> <folder> [args]
   local n=$3 rc
-  stdb_rpc -m "$1" "$2" "${@:4+n}"; rc=$?
+  if type -t stdb_rpc >/dev/null; then stdb_rpc -m "$1" "$2" "${@:4+n}"; rc=$?
+  else rc=69; fi
   [ "$rc" = 69 ] && [ "$n" -gt 0 ] || return "$rc"
   if [ "$1" = views ]; then "${@:4:n}" "${@:5+n}"; else "${@:4:n}" "${@:4+n}"; fi
 }
@@ -152,21 +153,20 @@ stdb() {
   # with SIGPIPE ignored, so printf then says "write error: Broken pipe", and the loop's log fills with it: say nothing.
   printf '%s' "${ASKED_V[$q]}" 2>/dev/null
 }
-# Socket questions never retry against the files. Outside the loop use the same reader in this process's code.
+# The loop bounds each question and restarts on transport failure. Cards use their own code.
 recordask() {
-  local rc m
+  local rc m run=(python3 -S -c "$PYMOD" pylib.recordserver)
   if [ "$1" != owed ] && m=$(checkedunknown "$STATE.checked"); then set -- "$@" "--unknown=$m"; fi
-  if [ -n "${recorddir:-}" ]; then
+  if [ -n "${recorddir:-}" ] && [ -n "${CONVEYOR_STDB_SOCK:-}" ]; then
     PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.daemon --ask "$CONVEYOR_STDB_SOCK" "${STATE%/*}" "$@" && return 0
     rc=$?
     [ "$rc" != 69 ] || : > "$recorddir/failed"
-  elif [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ]; then
-    stdbrpc records "$CONVEYOR_STDB_SOCK" 0 "${STATE%/*}" "$@" && return 0
-    rc=$?
   else
     [ -d "${CODE:-}" ] || CODE=$HERE
-    PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.recordserver "${STATE%/*}" "$@"
-    return
+    [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc records "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
+    PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" && return 0
+    rc=$?
+    [ "${run[0]}" = stdbrpc ] || return "$rc"
   fi
   echo "conveyor: record server $CONVEYOR_STDB_SOCK failed to answer $1 (exit $rc)" >&2
   return "$rc"
@@ -254,9 +254,9 @@ pickended() { if pickhist_live; then stdb ask pickhist ended; else endedrecs; fi
 # a gzip member appended to it. archrecs prints them, oldest month first and each file's members in order; allrecs
 # prints them and then the live records (recs). Only the all-time totals (the snapshot's cost, tokens, metrics and
 # history: archrows(), lib/snapshot.sh) and the review lines of `conveyor.sh pitfalls` (pitfallgroups(),
-# lib/pitfalls.sh) read allrecs, never a step under the card records' lock; the section of past review findings
-# (willcheck(), lib/willcheck.sh) and a card's excerpts and steps (exdetail(), lib/donewhen.sh) read the months they
-# need alone (archsince()): every other reader reads the live records alone. Given a file of the archive files' keys
+# lib/pitfalls.sh) read allrecs, never a step under the card records' lock. cardarch() in lib/dwopen.sh reads the
+# months a card needs with archsince(). willcheck() reads past findings with stdb findings, which indexes new
+# archive members in state.db. Given a file of the archive files' keys
 # (p_filekey) as the snapshot's copy took them, under the lock an archive run writes them under (snapcopy(),
 # lib/snapshot.sh), it prints those files to those sizes only (a member appended since holds lines the copy holds),
 # or whole one of another inode than its key's (written whole since, a set-aside record put back in it: qarchput()).
@@ -272,8 +272,7 @@ archrecs() { # [<the archive files' keys>]
 allrecs() { archrecs && recs; }
 # The archive's lines of <kind> (cards: the card records', or retried) in its files of month <YYYY-MM> and later,
 # oldest month first. A card's lines go to the month of its last line, so a line of that month or later is in one of
-# them: a reader of the last days (willcheck(), lib/willcheck.sh) reads no older file, skips the read when the issue
-# names no file, and keeps only review lines before jq parses them.
+# them. The review index (pylib/reviewindex.py) uses the same month boundary.
 archsince() { # <cards|retried> <YYYY-MM>
   local f m
   for f in "$ARCHIVE/$1"-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do
@@ -943,7 +942,7 @@ sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stan
   local load mem disk queued='' issues line='' w='' ovl room k full
   # Count the same saved queue as the pick. Without a recent list the count is unknown.
   exec 6>>"$SAMPLES.lock" && flock -n 6 || return 0
-  p_newer "$ISSUES" "$SAMPLE" && issues=$(<"$ISSUES") && line=$(upnext "$issues" '' all 2>/dev/null) \
+  p_newer "$ISSUES" "$SAMPLE" && issues=$(issuesopen) && line=$(upnext "$issues" '' all 2>/dev/null) \
     && queued=$(jq -e 'map(select((.hold | not) and .rule == null and (.waits == [] or .forced) and (.before | not))) | length' <<<"$line" 2>/dev/null) || { queued=''; line=''; }
   if [ -n "$line" ] && { [ "$3" = running ] || [ "$3" = "paused by guard" ]; }; then
     ovl=$(for k in "${!OVL_SEEN[@]}"; do [[ ! $k =~ ^[0-9]+$ ]] || echo "$k"; done | jq -cs .) || ovl='[]'

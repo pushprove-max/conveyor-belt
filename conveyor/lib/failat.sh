@@ -175,18 +175,52 @@ tfixbefore() { # <worktree> <testfails() json, or empty>
   failcaselines "$2" | while IFS= read -r l; do printf '%s\n' "${l//"$1/"/}"; done \
     | sed -E 's/[[:space:]]*\([0-9]+(\.[0-9]+)?[[:space:]]*m?s\)$//; /(^|: )$/d' >> "$1.tfixcases" || :
 }
-tfixseen() { # <worktree>
+tfixclear() {
+  rm -f "$1.tfixbase" "$1.tfixafter" "$1.tfixcases" "$1.tfixpart" "$1.tfixseen"
+}
+# Only regular text edits qualify. Count both sides and reject binary files, deletions and mode changes.
+tfixsmall() { # <worktree> <before> <after> <failures> <test files ...>
+  local dir=$1 base=$2 after=$3 failures=$4 pipe f p stats edits cases old new
+  shift 4
+  stats=$(git -C "$dir" diff --no-renames --no-ext-diff --no-textconv --numstat --summary "$base" "$after") &&
+    awk -F '\t' '/^ create mode 100(644|755) / {next}
+      $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ {exit 1}
+      {n += $1 + $2} END {if (!n || n > 100) exit 1}' <<<"$stats" || return 1
+  packget pipelineFiles pipe || return 1
+  for f; do
+    p=$(onpipeline "$f" <<<"$pipe") && [ -z "$p" ] || return 1
+    old=$(git --literal-pathspecs -C "$dir" ls-tree "$base" -- "$f") || return 1
+    [ -z "$old" ] || old=$(git -C "$dir" show "$base:$f") || return 1
+    new=$(git -C "$dir" show "$after:$f") || return 1
+    edits=$(printf '%s\0%s' "$old" "$new" | jq -Rsc --arg f "$f" "$TESTEDIT_TABLE$TESTEDIT_JQ") &&
+      jq -e '.read and .removedAsserts == 0 and .skipsAdded == 0 and .casesDeleted == 0' <<<"$edits" >/dev/null || return 1
+    # Equal assertion counts can hide a replacement in a passing sibling case.
+    if cases=$(owncases "$dir" "$f" "$base" "$after"); then
+      jq -e --arg file "$f" --arg cases "$cases" '
+        ($cases | split("\n")) - [.files[] | select(.file == $file) | .cases[].name] == []' <<<"$failures" >/dev/null || return 1
+    elif [ -n "$old" ]; then
+      # Without case boundaries, even a replacement with the same assertion count needs review.
+      stats=$(git --literal-pathspecs -C "$dir" diff --no-ext-diff --no-textconv --numstat "$base" "$after" -- "$f") &&
+        [ "$(cut -f2 <<<"$stats")" = 0 ] || return 1
+    fi
+  done
+}
+tfixseen() { # <worktree>: 0 review, 1 error, 2 retry tests on the existing GO
   local b t st d tf=() of=()
-  rm -f "$1.tfixseen"; [ -s "$1.tfixbase" ] || return 0
+  rm -f "$1.tfixseen" && [ -s "$1.tfixbase" ] || return 1
   b=$(<"$1.tfixbase") && cardgit "$1" add -A && t=$(cardgit "$1" write-tree) && printf '%s\n' "$t" > "$1.tfixafter" || return 1
   [ "$b" != "$t" ] || return 0
   st=$(git -C "$1" diff --no-color --no-ext-diff --no-renames --stat=10000 --stat-graph-width=40 "$b" "$t") \
-    && mapfile -d '' tf < <(git -C "$1" diff -z --name-only --no-renames "$b" "$t" | testpaths -z) \
-    && mapfile -d '' of < <(git -C "$1" diff -z --name-only --no-renames "$b" "$t" | testpaths -vz) \
+    && mapfile -d '' tf < <(set -o pipefail; git -C "$1" diff -z --name-only --no-renames "$b" "$t" | testpaths -z) && wait $! \
+    && mapfile -d '' of < <(set -o pipefail; git -C "$1" diff -z --name-only --no-renames "$b" "$t" | testpaths -vz) && wait $! \
     && [ $((${#tf[@]} + ${#of[@]})) -gt 0 ] || return 1
+  if [ "${res:-}" = GO ] && [ -z "${last:-}${tbefore:-}" ] && [ ${#of[@]} = 0 ] && tfixsmall "$1" "$b" "$t" "${out:-null}" "${tf[@]}"; then
+    tfixclear "$1" || return 1
+    return 2
+  fi
   d=$({ [ ${#tf[@]} = 0 ] || git --literal-pathspecs -C "$1" diff --no-color --no-ext-diff --no-renames "$b" "$t" -- "${tf[@]}"; } \
     && { [ ${#of[@]} = 0 ] || git --literal-pathspecs -C "$1" diff --no-color --no-ext-diff --no-renames "$b" "$t" -- "${of[@]}"; }) || return 1
-  [ ${#d} -le "$TFIXDIFFMAX" ] || d="${d:0:TFIXDIFFMAX}"$'\n'"… (cut at $TFIXDIFFMAX characters: the staged change holds the rest)"
+  [ ${#d} -le "$TFIXDIFFMAX" ] || d="${d:0:TFIXDIFFMAX}"$'\n'"… (cut at $TFIXDIFFMAX characters. Read the full fix with git diff $b $t.)"
   { printf '%s\n' '# This review follows a test fix' \
       "The card's changed tests failed, and a test-fix session changed the card before this review. Check that the fix mends the cause: an assertion it weakened or took out, a case it skipped or deleted, or a change that only hides the failure where it shows, is a finding." \
       '## The cases that failed before the test fix'

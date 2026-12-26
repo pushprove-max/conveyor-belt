@@ -274,7 +274,6 @@ def _get_meta(db, source):
             (source,),
         ).fetchone()
     except sqlite3.OperationalError:
-        create_schema(db)
         return None
 
 
@@ -306,7 +305,7 @@ def rebuild(db, folder, source, reason=None, log=True):
         print(f"state.py: rebuilt the {source} pick index in state.db from {path} ({lines} lines; {detail})", file=sys.stderr)
 
 
-def ensure(db, folder, source):
+def ensure(db, folder, source, *, check=False):
     if source not in SOURCES:
         raise ValueError(f"unknown pick history source: {source}")
     meta = _get_meta(db, source)
@@ -316,12 +315,17 @@ def ensure(db, folder, source):
         try:
             row = db.execute("SELECT 1 FROM pickhist WHERE source = ? LIMIT 1", (source,)).fetchone()
         except sqlite3.OperationalError:
-            create_schema(db)
+            if check:
+                return False
             rebuild(db, folder, source, reason="index table was missing", log=True)
             return
+        if check:
+            return row is not None or meta[4] == 0
         if row is None and meta[4] > 0:
             rebuild(db, folder, source, reason="index rows were missing", log=True)
         return
+    if check:
+        return False
     rebuild(db, folder, source, log=True)
 
 
@@ -383,9 +387,8 @@ def _row_items(source, row):
     return items
 
 
-def query_lines(db, folder, source):
+def query_lines(db, source):
     """Projected pick history lines for source in original sequence order."""
-    ensure(db, folder, source)
     q = db.execute(
         "SELECT issue, card, first_n, step, result, time, picked_time, entry, main_red, extra "
         "FROM pickhist WHERE source = ?",
@@ -398,8 +401,7 @@ def query_lines(db, folder, source):
     return [line for _, line in items]
 
 
-def has_card(db, folder, source, card):
-    ensure(db, folder, source)
+def has_card(db, source, card):
     found = db.execute(
         "SELECT 1 FROM pickhist WHERE source = ? AND card = ? LIMIT 1",
         (source, card),
@@ -407,8 +409,7 @@ def has_card(db, folder, source, card):
     return ["true" if found else "false"]
 
 
-def card_sum(db, folder, source, card):
-    ensure(db, folder, source)
+def card_sum(db, source, card):
     rows = db.execute(
         "SELECT issue, card, first_n, last_n, step, result, time, picked_time, entry "
         "FROM pickhist WHERE source = ? AND card = ? ORDER BY issue",
@@ -456,7 +457,7 @@ def cmd(folder, argv, tables_mod, read_stdin):
         print("state.py: pickindex append takes one source (retried or ended)", file=sys.stderr)
         return 2
     sources = list(SOURCES) if target == "all" else [target]
-    db = tables_mod.opened(folder, [])
+    db = tables_mod.opened(folder, [], write=True)
     try:
         if mode == "append":
             _cmd_append(db, folder, sources[0], read_stdin())

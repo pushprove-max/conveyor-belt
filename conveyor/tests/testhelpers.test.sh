@@ -58,7 +58,7 @@ t_boardpoolnottest() {
     > "$STUB/mainrun-cmd" || fail "the run on main"
   mkdir -p "$R/.claude/scripts/__tests__"
   fx_wt "echo two >> $p && echo two >> a.txt && echo two >> $b" $p 'process.stdin.resume();' $b 'one'
-  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"
+  fx_in 'CARDCTL="{\"rules\":{\"bugproof\":true}}" bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"
     listcmd "$FXWT"; printf "%s\n" "$TEST_FILES" > "$T/$CASE/files"'
   grep -qxF "$b" "$STUB/mainran" 2>/dev/null && ! grep -qxF "$p" "$STUB/mainran" \
     || fail "the check of a change to $p, a.txt and $b did not run $b alone on main's code (exit $RC): $(cat "$STUB/mainran" "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1)"

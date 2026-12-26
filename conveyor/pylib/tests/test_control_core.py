@@ -724,17 +724,28 @@ class RuleBoundaries(Base):
         for k in flags:
             self.assert_stored_bad_values(k, (("on", "field rules"), (1, "field rules"), (None, "field rules")))
 
+    def test_grown_independent_of_split(self):
+        """An older record with split on must not enable the staged check or accept invalid modes."""
+        self.put({"rules": {"split": "on"}})
+        self.assertEqual(self.read_current()["rules"]["grown"], "off")
+        for mode in ("shadow", "on", "off"):
+            r = self.rec("rules", f"grown={mode}", keys=["prefix=area:"])
+            self.assertEqual((r["rules"]["grown"], r["rules"]["split"]), (mode, "on"))
+        self.assert_rule_bad_values("grown", ("maybe", ""))
+        self.assert_stored_bad_values("grown", (("maybe", "field rules"), (True, "field rules")))
+
     def test_lint_visible_push_and_split_boundaries(self):
-        """Bug caught: lint, visible, push or split lost its default (true, false, false, on), overrode a saved
+        """Bug caught: willcheck, lint, visible, push or split lost its default, overrode a saved
         non-default value, polluted rules.never, accepted invalid values (such as visible=shadow or split=maybe) or
         invalid stored values, or changed the record on refusal."""
-        bad = (("lint", ("maybe", "shadow", "")), ("visible", ("maybe", "shadow", "")),
+        bad = (("willcheck", ("maybe", "true", "")), ("lint", ("maybe", "shadow", "")), ("visible", ("maybe", "shadow", "")),
                ("push", ("maybe", "yes", "")), ("split", ("maybe", "all", "On", "")))
         r = self.read_current()
         self.assertEqual([r["rules"][k] for k in ("lint", "visible", "push", "split")], [True, False, False, "on"])
         for k, vals in bad:
             self.assert_rule_bad_values(k, vals)
-        toggles = (("lint=off", "lint", False), ("lint=on", "lint", True), ("visible=on", "visible", True),
+        toggles = (("willcheck=off", "willcheck", False), ("willcheck=on", "willcheck", True),
+                   ("lint=off", "lint", False), ("lint=on", "lint", True), ("visible=on", "visible", True),
                    ("visible=off", "visible", False), ("push=on", "push", True), ("push=off", "push", False),
                    ("split=off", "split", "off"), ("split=shadow", "split", "shadow"), ("split=on", "split", "on"))
         for arg, k, want in toggles:
@@ -745,7 +756,8 @@ class RuleBoundaries(Base):
         self.put({"rules": {"lint": False, "visible": True, "push": True, "split": "shadow"}})
         r = self.read_current()
         self.assertEqual([r["rules"][k] for k in ("lint", "visible", "push", "split")], [False, True, True, "shadow"])
-        for k in ("lint", "visible", "push"):
+        self.assertIs(r["rules"]["willcheck"], True)
+        for k in ("willcheck", "lint", "visible", "push"):
             self.assert_stored_bad_values(k, (("yes", "field rules"), ("on", "field rules"), (1, "field rules"), (None, "field rules")))
         self.assert_stored_bad_values("split", (("maybe", "field rules"), (True, "field rules"), (None, "field rules")))
 
@@ -860,6 +872,7 @@ nowrefuse() { echo '[6,7]'; }; relsums() { echo '{"5":"'"$(printf 'a%.0s' {1..64
 # Each line of the actions file is run, and prints the line, its exit, then its stdout, control.json and the log of
 # dropped holds, each as a JSON text.
 HARNESS = ENGINE + r'''
+CODE=$S
 while IFS= read -r l; do
   # A line's leading NAME=value words are its environment; the rest, shell-quoted, control()'s arguments.
   ( export CONVEYOR_NOW=1767225600; eval "set -- $l"; while [[ ${1:-} =~ ^[A-Z_]+= ]]; do export "$1"; shift; done
@@ -879,43 +892,59 @@ ctllocked control pause
 
 
 def sha(rc, out, ctl, holds):
-    """The first 16 hex digits of the sha256 of [exit, stdout, control.json, the log of dropped holds or null] as
-    compact JSON: the form the values the bash control() gave are kept in."""
+    """Hash the exit, stdout, filtered control record and log of dropped holds as compact JSON."""
     return hashlib.sha256(json.dumps([rc, out, ctl, holds], separators=(",", ":")).encode("utf-8")).hexdigest()[:16]
 
 
 class Parity(Base):
     def run_actions(self, actions):
-        """control() of each line of actions: [(line, exit, the sha() of its exit, stdout, control.json and the log of
-        dropped holds)]. One bash for all the lines: control() is lib/control.sh's own, which only a bash runs."""
+        """Run control() in Bash. An extra default must leave every action's hash unchanged."""
+        with open(DEFAULTS, encoding="utf-8") as f:
+            config = core.load(f.read())
+        defaults = config["rules"]
+        defaults["parityExtra"] = True
+        os.mkdir(os.path.join(self.dir, "lib"))
+        os.symlink(os.path.join(CONVEYOR, "pylib"), os.path.join(self.dir, "pylib"))
+        with open(os.path.join(self.dir, "lib", "control-defaults.json"), "w", encoding="utf-8") as f:
+            f.write(core.dump(config))
         with open(os.path.join(self.dir, "actions"), "w", encoding="utf-8") as f:
             f.write("\n".join(x for x, _ in actions) + "\n")
         p = subprocess.run(["bash", "-c", HARNESS, "harness", CONVEYOR, self.dir], env=self.bashenv(), capture_output=True, text=True, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
+        written = set()
         got = []
         for x in p.stdout.splitlines():
             line, rc, out, ctl, holds = x.split("\t")
-            got.append((line, rc, sha(rc, json.loads(out), json.loads(ctl), json.loads(holds))))
+            raw = json.loads(ctl)
+            record = core.load(raw)
+            self.assertEqual(raw, core.dump(record) + "\n", line)
+            rules = record["rules"]
+            self.assertEqual(defaults.keys() - rules.keys(), set(), line)
+            if rc == "0" and line.startswith("rules "):
+                for arg in line.split()[1:]:
+                    written.add("never" if arg.startswith("area:") else arg.partition("=")[0])
+            for key in defaults.keys() - written:
+                if core.dump(rules[key]) == core.dump(defaults[key]):
+                    del rules[key]
+            got.append((line, rc, sha(rc, json.loads(out), core.dump(record), json.loads(holds))))
         return got
 
     def test_each_core_action_is_byte_for_byte_the_jq(self):
         """Bug caught: pylib.control's hold, release, now, order, unpin, cap, guard, mode or rules change, or its
-        refusal, differs from what lib/control.sh's control() gave with its own jq (the values below are its own,
-        each the sha() of the action's exit, the one line it prints, control.json's bytes and the log of dropped
-        holds), each action on the record the actions before it left."""
+        refusal, differs from the pinned sequence. Each action starts with the record the last one left."""
         self.put(RECORD)
-        actions = [("hold 8 4 5", "af9cf7018d94aa17"), ("release 5 3", "5b29d8c79bc94215"),
-                   ("CONVEYOR_RELEASEBY=retry release 4", "5daa6c509ed2eff6"), ("CONVEYOR_UNLABELED=1 release 9", "7e98377e6f5085ae"),
-                   ("now 7", "806a8fbf451209ff"), ("order 9 c20260101T000000-p-9 9", "3c95c524031bb701"),
-                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "1e6e9f94e2c43c31"), ("unpin 4 8", "c22db6e22bf42516"),
-                   ("cap 2 keep", "3d4ec4587202c321"), ("cap 2", "7ee2a360b65c4f4d"), ("cap off", "cd5e42ab04ec4415"),
-                   ("guard 40", "d7db7b332e4fadc6"), ("guard off", "a40f5081c47daaf5"), ("pause", "c408963a5c97823c"),
-                   ("stop", "beee79706c9a8ee1"), ("resume", "58884839522050a2"),
-                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "11973f80faebf1bb"),
-                   ("rules pick=on teststeponly=on", "6af874891b040a51"), ("rules teststeponly=on testskip=on", "4f651648b76ab44e"),
-                   ("rules teststep=solo", "4f651648b76ab44e"), ("rules teststeponly=off", "60f056b289373e4b"),
-                   ("CTLSYNC=1 hold 6", "a54219dd690980c3"), ("order --was '[\"1\"]' 4", "352fdee6c40a4bbf"), ("cap 0", "352fdee6c40a4bbf"),
-                   ("hold 0", "352fdee6c40a4bbf"), ("rules P4=on", "352fdee6c40a4bbf"), ("order x", "352fdee6c40a4bbf")]
+        actions = [("hold 8 4 5", "22963b717c2fada2"), ("release 5 3", "2f8c6da8e890d5f0"),
+                   ("CONVEYOR_RELEASEBY=retry release 4", "efd9883b993ce9a7"), ("CONVEYOR_UNLABELED=1 release 9", "ec8f9eddea45a0fd"),
+                   ("now 7", "2d686f00ecc1594a"), ("order 9 c20260101T000000-p-9 9", "5adf34354eba1fe2"),
+                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "a805f26d48e06fc7"), ("unpin 4 8", "eb33d3fe2f4ba25d"),
+                   ("cap 2 keep", "62adc2c33ad65d83"), ("cap 2", "ba6ae2a382338e25"), ("cap off", "1add887c242c3c60"),
+                   ("guard 40", "8f18d0f86798e200"), ("guard off", "b552a8bbf2df1c98"), ("pause", "5e58cedca7d21e46"),
+                   ("stop", "4236f1587803e34b"), ("resume", "16d1c8367dc7cfc6"),
+                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "6b0b8f2577ac2065"),
+                   ("rules pick=on teststeponly=on", "26b57d344e3b88a6"), ("rules teststeponly=on testskip=on", "aacd237f53f51fcd"),
+                   ("rules teststep=solo", "aacd237f53f51fcd"), ("rules teststeponly=off", "cbc43fd8707c8dfd"),
+                   ("CTLSYNC=1 hold 6", "05f4aade0e48e96a"), ("order --was '[\"1\"]' 4", "25545aae08c678da"), ("cap 0", "25545aae08c678da"),
+                   ("hold 0", "25545aae08c678da"), ("rules P4=on", "25545aae08c678da"), ("order x", "25545aae08c678da")]
         # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
                    "cap 0", "hold 0", "rules P4=on", "order x"}
@@ -929,12 +958,11 @@ class Parity(Base):
         """Bug caught: pylib.control refused, or wrote back otherwise than jq, a record of numbers with a fraction
         (a guard of 50.0 that `control preset` saves), an exponent or -0, or held, ordered, released or counted
         such a number otherwise than lib/control.sh's control() did with its own jq (5.0 and 5 are one issue;
-        nowAsked 2.0 + 1 is 3). The values are its own, each the sha() of the action's exit, stdout, control.json
-        and the log of dropped holds."""
+        nowAsked 2.0 + 1 is 3)."""
         self.put('{"guard": 50.0, "cap": 6.0, "held": [5.0, 3], "order": [5.0], "nowAsked": 2.0, "startSeen": [-0],'
                  ' "newer": {"n": [5e1, 100e-2, 0.1]}}')
-        actions = [("pause", "6f07bcf71a4476e7"), ("hold 5 4", "cddcce99f5491ece"), ("order --was '[\"5.0\"]' 5 9", "38eba6be649a6661"),
-                   ("release 5", "4aa7ed9b41c7e032"), ("now 7", "ad9c75d942151df2")]
+        actions = [("pause", "e4dabd7ece43649c"), ("hold 5 4", "2ab4c460ee2a5a95"), ("order --was '[\"5.0\"]' 5 9", "2992e54cce9ca611"),
+                   ("release 5", "6d3676511de029ed"), ("now 7", "c20448e74536ac44")]
         self.assertEqual(self.run_actions(actions), [(x, "0", h) for x, h in actions])
         self.assertIn(b'"cap":6.0,"guard":50.0,"guard5h":null,"held":[3,4],"order":[5,9],"now":[7]', self.file())
 

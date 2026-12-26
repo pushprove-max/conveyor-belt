@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # This project's checks (the pack's test.checkCommand, .conveyor/project.json): static checks that run no test file.
-# The loop runs them after each session and at the start of each Test step. `bash .conveyor/checks.sh` runs them by
+# The loop runs them at the start of the Test step. `bash .conveyor/checks.sh` runs them by
 # hand in the checkout. The change is what git shows against HEAD: the tracked files it changes and the new files git
 # does not ignore. Each check prints what it finds; the script exits 1 when one fails.
 # - conveyor/unit/unit.sh: the unit cases of the changed engine files (none when the change touches none).

@@ -59,7 +59,7 @@ trusted() { # <worktree>
 }
 # Puts SECURITYCHECK after the checks list of the review instructions in the variable named, when they hold that list
 # and the staged change of <worktree> touches a trust boundary (trusted()). When it adds it, it writes the file
-# <worktree>.trust, which review() removes before each review: the card's review line (cardreview(), lib/card.sh) and
+# <worktree>.trust, which review() keeps across a targeted confirmation. The card's review line (cardreview(), lib/card.sh) and
 # the line of a review `control stop` ended (stopped(), lib/session.sh) read it for "trust": true.
 trustreview() { # <the name of a variable that holds review instructions> <worktree>
   local -n tv_=$1; local x=$'\n'"$SECURITYCHECK$TRUSTAT"

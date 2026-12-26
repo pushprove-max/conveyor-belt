@@ -16,6 +16,27 @@ rhblocked() { # <card> <time> <reason> [<extra>]
     result: \"blocked\", sha: \"\", reason: \$r, repo: \"main\"} + ${4:-{\}}"
 }
 
+# A retry during a read made #7 look closed. The pick lost its hold, started dependent #8 and let a run end early.
+t_retryopen() {
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02 | jq -c '.body += "\n\nDepends on: #7"')]"
+  loop control hold 7 >/dev/null || fail "hold 7 was refused"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'asked > "$STUB/old" && record c7 7 picked ok && record c7 7 blocked blocked || exit 1
+    issueafter=${EPOCHREALTIME//[!0-9]/} waits="" running=0 serve="" prober=""
+    declare -A mine=()
+    ( queueissues() {
+        CONVEYOR_RETRYBY=foreman bash "$HERE/conveyor.sh" retry 7 >&2 &&
+          issuesaved && jq -e "any(.[]; .number == 7)" <<<"$issues" >/dev/null && cat "$STUB/old"
+      }
+      asked >/dev/null ) || exit 2
+    issuesaved && ! runends || exit 3
+    result=$(locked pick "" "" "$issues") && [ -z "$result" ] || exit 4
+    ctl | jq -e ".held | index(7) != null" || exit 5
+    waits=""
+    asked >/dev/null && issuesaved && runends'
+  [ "$RC" = 0 ] || fail "retry lost the hold or dependency, or run ended on the wrong read (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Self-heals entries hace9997fce65 and hccdfa6769594. Bug it catches: the Board's Approve of a card waiting for the
 # owner's yes ran `retry` as the owner's own (retriedBy owner), which resets the review-retry count, so review-retry gave
 # the issue back a second time. Here review-retry gave #7 back once; the approval's retry (CONVEYOR_RETRYYES, as the

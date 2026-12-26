@@ -289,7 +289,7 @@ hooksmissing() { # <folder>
     | while IFS= read -r p; do [ -f "$1/$p" ] || echo "$p"; done
 }
 # For a pack that follows the plugin's main or its releases (docs/setup.md, Following releases or main, or pinning a commit), what keeps the project up
-# to date on this machine, with nobody asked: run by the loop once every UPKEEPGAP seconds, beside its cards and never one
+# to date on this machine, with nobody asked: run by the loop once a minute, beside its cards and never one
 # of them, and by shim.sh (`conveyor.sh take`): first, on a machine that has taken no commit yet, then beside a hook
 # once a minute at most. Once the plugin's pushed main (mainof), or its newest release (releaseof), is a commit this
 # project has not taken, that commit is installed (install()), its own pack check is run on the project's

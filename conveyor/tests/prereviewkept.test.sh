@@ -34,7 +34,22 @@ t_prereviewlintparse() {
     || fail "a lint fix after the merge's parse check left a file that does not parse for the review: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
 
-# A fix between the session check and the next test used to lose the first tree's recovery.
+# A cold check used to run before review. Only an exact cached failure should stop the changed tests.
+t_pretestcheckcache() {
+  ckpt after_build
+  tune --arg c 'echo run >> "$STUB/runs"; exit 1' '.test.checkCommand = $c' || fail "set check"
+  fx_in 'real=$(declare -f treecheck); '"$PRETEST"'eval "$real"
+    tests() { echo tests >> "$o"; }
+    pretest; [ ! -e "$STUB/runs" ] || exit 1
+    treecheck "$wt"; [ $? = 1 ] || exit 2
+    pretested=""; pretest; [ "$(cat "$o")" = tests ] || exit 3
+    touch "$wt/changed"; pretested=""; pretest'
+  allset
+  [ "$RC" = 0 ] && [ "$(wc -l < "$T/$CASE/order")" -eq 2 ] && [ "$(cat "$STUB/runs")" = run ] ||
+    fail "pretest ran checks or skipped tests on the wrong tree: $(cat "$T/$CASE/run.out")"
+}
+
+# A fix between checks used to lose the first tree's recovery.
 t_checkretrytree() {
   ckpt after_build
   tune --arg c 'echo run >> "$STUB/runs"
@@ -42,14 +57,15 @@ t_checkretrytree() {
     fail "could not set the project check"
   # PRETEST stubs the checks and the lock that appends the record. Keep both real.
   fx_in 'real=$(declare -f treecheck locked); '"$PRETEST"'eval "$real"
-    docschecked() { :; }; warmon() { :; }; tests() { :; }
-    checkedrest "$c" "$n" "$wt" "$issue" "$sprompt" "{}" || exit 1
+    tests() { :; }
+    treecheck "$wt" || exit 1
     FIX="touch changed"; session "$wt" "$sprompt" fix
+    treecheck "$wt" || exit 2
     pretest'
   allset
   [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/runs")" -eq 3 ] &&
     jq -es 'any(.step == "test" and .result == "pass" and .reason == "The checks ran again: FAIL x: TimeoutExpired")' "$ST/cards.jsonl" >/dev/null ||
-    fail "the new tree lost the session check's retry: $(tail -1 "$ST/cards.jsonl"; tail "$T/$CASE/run.out")"
+    fail "the new tree lost the first check's retry: $(tail -1 "$ST/cards.jsonl"; tail "$T/$CASE/run.out")"
 }
 
 # Run both selections. A list alone cannot show that the runner skipped a file or asked for a slot.

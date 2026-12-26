@@ -328,7 +328,7 @@ testside() { # <worktree> <path> <tests>
 # #include or #import, which C and Objective-C files load a file with.
 TESTSIDENOTE='^\s*(#(?!\s*(include|import)\b)|//|/\*|\*|<!--|--|;)'
 bugproof() { # <card> <worktree> <issue json>
-  local mwt=$CARDS/mainrun/$1.unfixed fs=() tf=() ta=() ins=() iks=() nf=() f k out rc fx held='' sha='' why nr='' sh='' stop='' cn pg='' nw=''
+  local red='' control why
   rm -f "$2.unfixed"; BUGWHY=$UNFIXED; buglock "$2"; bugkeep "$2"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || return 0
@@ -344,7 +344,30 @@ bugproof() { # <card> <worktree> <issue json>
   # Its change that is only the links the engine staged (mainred.sh linksonly()) is no change, as above: card() drops it.
   # A fix for a push or post-landing check needs the usual bug proof. Its test cases alone could pass
   # on main and close it (redproof() exit 3) while the check still fails.
-  ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c and .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 || { ! linksonly "$1" "$2" || return 0; redproof "$1" "$2"; return; }
+  if [ -e "$MAINRED" ]; then
+    red=$(jq -er --arg c "$1" '[.reds[]? | select(.card == $c)] |
+      if any(.[]; .push == null and .post == null) then "cases" elif length > 0 then "check" else "" end' "$MAINRED") ||
+      { echo "Could not read the main-red record $MAINRED." > "$2.unfixed"; return 2; }
+  fi
+  if [ "$red" = cases ]; then
+    ! linksonly "$1" "$2" || return 0
+    redproof "$1" "$2"
+    return
+  fi
+  if [ -z "$red" ]; then
+    control=${CARDCTL:-$(ctl)} && control=$(jq -er '.rules.bugproof == true | tostring' <<<"$control") ||
+      { echo "Could not read the bugproof rule from the card's control record." > "$2.unfixed"; return 2; }
+    if [ "$control" = false ]; then
+      why="the rule Prove a bug card's tests is off"
+      echo "${why^}, so the check did not run. Judge whether each new test would fail without the fix." > "$2.unfixed"
+      record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$why" '{reason: $r}')"
+      return 0
+    fi
+  fi
+  bugtests "$@"
+}
+bugtests() { # <card> <worktree> <issue json>
+  local mwt=$CARDS/mainrun/$1.unfixed fs=() tf=() ta=() ins=() iks=() nf=() f k out rc fx held='' sha='' why nr='' sh='' stop='' cn pg='' nw=''
   # A change with no product code (productchange() prints no path: test files, test helpers beside them, and the pack
   # with them, as a noCache mark for a test file) has no fix to take out: its tests would run on the same code and pass,
   # so it is not run. The review is told, and judges the tests. Bug: a self-heals batch card of test-file fixes and a

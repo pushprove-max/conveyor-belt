@@ -85,7 +85,7 @@ from .jq import Fails
 ACTIONS = {"pause": core.mode, "resume": core.mode, "stop": core.mode, "cap": core.cap, "guard": core.guard,
            "guard-5h": core.guard,
            "hold": core.hold, "release": core.release, "now": core.release, "order": core.order, "unpin": core.order,
-           "rules": rules.rules, "model": seats.seat, "reviewer": seats.seat, "judge": seats.seat, "tests": seats.seat,
+           "rules": rules.rules, "model": seats.seat, "reviewer": seats.seat, "judge": seats.seat, "tests": seats.seat, "relnotes": seats.seat,
            "fix": seats.seat, "test-fix": seats.seat, "card": seats.card, "heals": seats.heals, "account": routes.account,
            "review-account": routes.account}
 PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")

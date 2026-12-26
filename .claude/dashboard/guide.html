@@ -832,7 +832,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
     <p>Large work fits better as a parent issue with smaller parts than as one huge card. Conveyor supports two ways to break up big issues:</p>
     <ul>
       <li>Attach existing smaller issues as GitHub sub-issues of a parent issue, or create held parts in order with <code>Depends on:</code> links between them. Conveyor never builds the parent issue and closes it automatically once all parts land or close.</li>
-      <li>Keep <strong>Split large issues</strong> On (the default on the Rules tab under <strong>Queue &amp; intake</strong>). When an issue crosses a limit (Done-when items, Files named, Areas named or Characters, all set on the Rules tab), the judge keeps it whole or cuts it into 2 to 6 slices. Conveyor holds the original issue as an umbrella and closes it once every slice lands. If a card's diff grows too wide during build, the judge can also keep the core change and split the rest into follow-up slices.</li>
+      <li>Keep <strong>Split large issues</strong> On (the default on the Rules tab under <strong>Queue &amp; intake</strong>). When an issue crosses a limit (Done-when items, Files named, Areas named or Characters, all set on the Rules tab), the judge keeps it whole or cuts it into 2 to 6 slices. Conveyor holds the original issue as an umbrella and closes it once every slice lands. To let the judge move files from a large change into follow-ups before review, turn on <strong>Split grown changes</strong>. It is off by default.</li>
     </ul>
 
     <p>To attach existing issues as sub-issues of a parent issue, run:</p>
@@ -1138,7 +1138,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
         <tbody>
           <tr>
             <td><strong>Queue &amp; intake</strong></td>
-            <td><strong>Issue filtering</strong>: <strong>Build issues</strong> (P0 to P3 and Follow-ups), <strong>Never build</strong> area labels, <strong>Wait for the issues it depends on</strong> and <strong>Follow-up depth</strong> (1 to 5, default 3). <strong>Where new issues start</strong>: <strong>Your new issues start in</strong>, <strong>Collaborators' issues start in</strong>, <strong>Outside issues</strong> (always Held) and <strong>Flaky-test issues start held</strong>. <strong>Large issue splitting</strong>: <strong>Split large issues</strong> (Off, Shadow or On, plus its four limits).</td>
+            <td><strong>Issue filtering</strong>: <strong>Build issues</strong> (P0 to P3 and Follow-ups), <strong>Never build</strong> area labels, <strong>Wait for the issues it depends on</strong> and <strong>Follow-up depth</strong> (1 to 5, default 3). <strong>Where new issues start</strong>: <strong>Your new issues start in</strong>, <strong>Collaborators' issues start in</strong>, <strong>Outside issues</strong> (always Held) and <strong>Flaky-test issues start held</strong>. <strong>Large issue splitting</strong>: <strong>Split large issues</strong> (Off, Shadow or On, plus its four limits) and <strong>Split grown changes</strong> (Off, Shadow or On).</td>
           </tr>
           <tr>
             <td><strong>Models &amp; AI</strong></td>
@@ -1150,7 +1150,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><strong>Testing &amp; checks</strong></td>
-            <td><strong>Card checks</strong>: <strong>Lint check</strong> and the test step switches. <strong>Mutation testing</strong>: <strong>Mutation checks</strong>. <strong>Release test suite</strong>: <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>), <strong>Test files at once</strong> (default 2: the parallel release limit, and the test-slot limit for <strong>Run full test suite</strong> and <strong>Push landed</strong> even when Release suite mode is One by one) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>) and <strong>Nightly whole-suite test</strong> (Off by default: On runs your main test command on main beside the cards; release preparation and <strong>Run full test suite</strong> run every test either way).</td>
+            <td><strong>Card checks</strong>: <strong>Lint check</strong>, <strong>Prove a bug card's tests</strong> and the test step switches. <strong>Mutation testing</strong>: <strong>Mutation checks</strong>. <strong>Release test suite</strong>: <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>), <strong>Test files at once</strong> (default 2: the parallel release limit, and the test-slot limit for <strong>Run full test suite</strong> and <strong>Push landed</strong> even when Release suite mode is One by one) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>) and <strong>Nightly whole-suite test</strong> (Off by default: On runs your main test command on main beside the cards; release preparation and <strong>Run full test suite</strong> run every test either way).</td>
           </tr>
           <tr>
             <td><strong>Landing &amp; push</strong></td>
@@ -1454,11 +1454,11 @@ conveyor.sh foreman --cli antigravity</code></pre>
       <li>Up to 5 linked test files from <code>test.command</code> (when <code>test.changed</code> is set), recently failed files, and the test map (or matching names when the map has no entry). A test file past the limit of 5 also runs if its last recorded pass read a file this card changed.</li>
     </ol>
 
-    <p>When <code>test.fileCommand</code> is set, main is green, and <code>test.checkCommand</code> passes, Conveyor runs the card's changed tests once before its first review. If that run passes and the review returns <code>GO</code> without further edits, the Test step reuses that pass and lands without running tests a second time. When tests fail, Conveyor re-runs the failed cases once before spending a fix session. A card gets up to 3 test-fix rounds before blocking.</p>
+    <p>When <code>test.fileCommand</code> is set and main is green, Conveyor runs the card's changed tests once before its first review. It skips that run if it has a saved failure of <code>test.checkCommand</code> for this commit and tree. If the tests pass and the review returns <code>GO</code> without further edits, the Test step checks <code>test.checkCommand</code> and can reuse the test results. When tests fail, Conveyor re-runs the failed cases once before spending a fix session. A card gets up to 3 test-fix rounds before blocking.</p>
 
-    <p>For a bug card that edits product code and tests, Conveyor proves the fix by running the new or changed tests against main's code without the fix. A test must fail there (and match the <code>Bug error:</code> line if the issue has one), or the card returns to Build.</p>
+    <p>With <strong>Prove a bug card's tests</strong> on, Conveyor proves the fix by running the new or changed tests against main's code without the fix. A test must fail there (and match the <code>Bug error:</code> line if the issue has one), or the card returns to Build.</p>
 
-    <p>Four switches in <strong>Testing &amp; checks</strong> on the Rules tab tune test speed and strictness:</p>
+    <p>Five switches in <strong>Testing &amp; checks</strong> on the Rules tab tune test speed and strictness:</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -1469,6 +1469,11 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
         </thead>
         <tbody>
+          <tr>
+            <td><strong>Prove a bug card's tests</strong></td>
+            <td>Off</td>
+            <td>The builder still writes or finds a failing test. Off, the review judges whether each new test would fail without the fix. On, Conveyor runs the check before review. Main-red fixes keep their checks.</td>
+          </tr>
           <tr>
             <td><strong>Stop a card's tests at the first failure</strong></td>
             <td>On</td>

@@ -178,21 +178,10 @@ revive() { # <the loop's own cards, one a line>
 # closing line ended (cardgone()). LOOPCARD marks it as the loop's: a step whose seat's CLI stays gone waits for the
 # loop to start it again (seatwait(), cliwake()). CONVEYOR_CARDRUN marks what it starts, for retry and shut (leftin()). Its end wakes the loop (wakeloop(), lib/control.sh): a loop that adopted the card (run()) has no job of it to wait on, and with no wake its slot stayed taken until the turn's timer ended. CARDNEW, when set: the commit whose copy it loads before card() (cardon(), copyon(), cardload(): lib/install.sh).
 cardrun() { # <card> <issue> <picks the loop has left: below 0 for no limit, which marks the card LOOPFIX (redhere(): only that loop is sure to start the main-red fix card)>
-  # The card can outlive this loop's socket across an engine restart.
+  # A card can load another commit and outlive the loop's server.
   unset recorddir CONVEYOR_STDB_SOCK
   # shellcheck disable=SC2034 # LOOPCARD is read by seatwait() in lib/control.sh, LOOPFIX by redhere() in lib/mainred.sh
   ( LOOPCARD=1; [ "${3:--1}" -ge 0 ] || LOOPFIX=1; export CONVEYOR_CARDRUN=$1; [ -z "${CARDNEW:-}" ] || cardload "$CARDNEW" "$1" || { echo "conveyor: card $1: its copy of commit $CARDNEW did not load; the card ends before its first step" >&2; exit 1; }; startpicked "$1" "$2" "${issuequeue:+$issues}" ); echo $? > "$CARDS/$1.exit"; wakeloop
-}
-# The Conveyor commit a card of the loop runs now: the one its last switch to new code named on its start line
-# (began(), lib/card.sh), else the one it started on (took, or ranon: run()).
-cardcode() { # <card> <the commit it started on>
-  local t
-  t=$(stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(select(.card == $c and .step == "start" and .engine)) | last | .engine // empty' 2>/dev/null) \
-    && [ -n "$t" ] && echo "$t" || echo "$2"
-}
-# A card's last step: its last record line's (the step a start line opens).
-cardstep() { # <card>
-  stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(select(.card == $c)) | last | if .step == "start" then .of else .step end | strings' 2>/dev/null
 }
 # Why a card of the loop ended with no closing line, for its blocked line and its error output: its last step
 # (cardstep()), its last action in that step (<worktree>.live, when it is of that step) and its exit status or the
@@ -697,19 +686,24 @@ turnupkeep() {
 }
 issuesaved() {
   local data
+  # The queue and the open issues waiting for a post-retry read belong to one answer.
+  flock -s 6 || return 1
+  if [ -s "$ISSUES.retry" ]; then
+    [ -z "${issueafter:-}" ] || waits=1
+  fi
   # A list saved before the first background read proves no control request predates it.
   issueseen='{}'
   if [ ! -e "$ISSUES" ]; then issuewhy="Waiting for the first list of open issues."
   elif [ -e "$ISSUES.seen" ] && ! issueseen=$(jq -cse 'select(length == 1) | .[0] | objects' "$ISSUES.seen"); then
     issuewhy="Conveyor cannot read the control values saved with the open issues. Waiting for the first readable list."
-  elif ! data=$(jq -cse 'select(length == 1) | .[0] | arrays' "$ISSUES"); then
+  elif ! data=$(issueslist); then
     issuewhy="Conveyor cannot read the saved list of open issues. Waiting for the first readable list."
   else
     issues=$data issuequeue=1
     return 0
   fi
   return 1
-}
+} 6>>"$ISSUES.lock"
 turnask() {
   # Upkeep starts when none runs, no restart is due (new), and UPKEEPGAP
   # seconds have gone since the last start (ktried); the turn never waits for it. A `run` (not a serve) that may end at
@@ -903,7 +897,13 @@ runpause() {
   # The timer is cleared once it is waited for: a wake then kills no other process given its pid.
   turnwait "${RUNWAIT[@]}"; kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; timer=''
 }
+runaccel() {
+  [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --cached-only
+}
 run() { # [max-cards] [serve]
+  # Otherwise cardrun and recordfallback can unset our local and expose the socket inherited across exec.
+  unset CONVEYOR_STDB_SOCK
+  runaccel
   local inhibitor='' inhibitfailed=''
   local loopid=$BASHPID reader='' issuewhy='' issuequeue='' issueready='' issueseen reportonly='' issueafter=''
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer worker='' pushwoke='' tried='' batchheld='' ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
@@ -929,13 +929,11 @@ run() { # [max-cards] [serve]
   codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
   locked nightlyask || : # one Needs you note when the nightly run is off in a record from before the rule (lib/control.sh)
   runtraps
-  local CONVEYOR_STDB_SOCK CONVEYOR_STDB_DIRECT=1 recordtried='' turnfails=0
+  local CONVEYOR_STDB_SOCK recordtried='' turnfails=0
   recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 1
   local ovlfile=$recorddir/overlap
-  CONVEYOR_STDB_SOCK=$recorddir/sock
-  # Only loop questions use this socket. Writes and other commands keep their own clients.
-  export -n CONVEYOR_STDB_SOCK CONVEYOR_STDB_DIRECT
-  recordstart || recordretry
+  export CONVEYOR_STDB_SOCK=$recorddir/sock
+  recordstart || recordfallback
   speedretry
   [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; for p in judgelines.jq ranlines.jq linkslive.jq mutants.jq misses.jq; do jqran p "$p" || exit 1; done # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
   if [ -n "$ONLY" ] && [ -z "$serve" ]; then

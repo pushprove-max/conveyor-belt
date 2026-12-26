@@ -1,4 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
+# The Conveyor commit a card of the loop runs now: the one its last switch to new code named on its start line
+# (began(), lib/card.sh), else the one it started on (took, or ranon: run()).
+cardcode() { # <card> <the commit it started on>
+  local t
+  t=$(stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(select(.card == $c and .step == "start" and .engine)) | last | .engine // empty' 2>/dev/null) \
+    && [ -n "$t" ] && echo "$t" || echo "$2"
+}
+# A card's last step: its last record line's (the step a start line opens).
+cardstep() { # <card>
+  stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(select(.card == $c)) | last | if .step == "start" then .of else .step end | strings' 2>/dev/null
+}
+
 # The loop owns this private socket. Keep the pid and folder until the EXIT trap, after run's locals go away.
 recordlaunch() {
   PYTHONPATH="$HERE" exec python3 -S -c "$PYMOD" pylib.daemon --loop "$CONVEYOR_STDB_SOCK" "$1"
@@ -17,9 +29,14 @@ recordstart() {
 }
 recordstop() {
   [ -n "${recordpid:-}" ] || return 0
-  if p_alive "$recordpid" "$recordborn"; then kill -KILL "$recordpid" 2>/dev/null; fi
+  if p_alive "$recordpid" "$recordborn"; then kill -"${1:-TERM}" "$recordpid" 2>/dev/null; fi
   wait "$recordpid" 2>/dev/null
   recordpid=''
+}
+recordfallback() {
+  recordstop KILL
+  unset CONVEYOR_STDB_SOCK
+  echo "conveyor: the record server is unavailable. The loop runs Python directly." >&2
 }
 recordend() {
   [ "${recordowner:-}" = "$BASHPID" ] && [ -n "${recorddir:-}" ] || return 0
@@ -96,8 +113,8 @@ recordretry() {
   [ -z "$recordtried" ] || { echo "conveyor: the record server failed after restart. No card picked." >&2; exit 1; }
   recordtried=1
   echo "conveyor: restarting the record server" >&2
-  recordstop
-  recordstart || exit 1
+  recordstop KILL
+  recordstart || recordfallback
   rm -f "$recorddir/failed" || exit 1
 }
 # recordretry handles an unresponsive server with one immediate restart. Other failures share a limit of 5

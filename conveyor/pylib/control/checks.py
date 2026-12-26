@@ -110,6 +110,7 @@ def tests(f):
         ("startHeld", startheld),
         ("rules", lambda c: rulesok(c["rules"]) is None),
         ("tests", lambda c: c.get("tests") is None or c["tests"].get("cli") is not None),
+        ("relnotes", lambda c: c.get("relnotes") is None or c["relnotes"].get("cli") is not None),
         ("cards", lambda c: all(test(ISSUEKEY, k) and len(x) > 0 for k, x in c["cards"].items())),
         ("released", lambda c: all(test(ISSUEKEY, k) and (isinstance(x, str) or test("^[0-9a-f]{64}$", x["sum"])) for k, x in c["released"].items())),
         ("suiteAtOnce", lambda c: within(c["suiteAtOnce"], 1, step=True)),
@@ -125,9 +126,9 @@ NEEDED = ("mode", "held", "now", "order", "start", "startCollaborator", "startSe
           "judgeAlways", "judgeRare", "depGuard", "forced", "released", "suiteAtOnce", "suiteMode", "suiteMachine",
           "fixSession")
 # The rules ctlcheck() needs, each of its type (a field of Rules, which may leave one out).
-RULES = ("never", "P0", "P1", "P2", "P3", "followups", "push", "visible", "lint", "failfast", "teststeponly", "testskip",
+RULES = ("never", "P0", "P1", "P2", "P3", "followups", "push", "visible", "lint", "willcheck", "bugproof", "failfast", "teststeponly", "testskip",
          "pushbatch", "flakyheld", "overlap", "docsweeps", "harmbatch", "healbatch", "nightly", "testissues", "foremanissues", "followupissues", "releaseissues",
-         "splitissues", "split", "pick", "pushbatchtests", "teststep", "p2followups", "mutwhen", "serena")
+         "relnotes", "splitissues", "split", "grown", "pick", "pushbatchtests", "teststep", "p2followups", "mutwhen", "serena")
 
 
 def unwhole(c, f):

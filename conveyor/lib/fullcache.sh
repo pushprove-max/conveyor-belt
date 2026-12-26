@@ -7,8 +7,8 @@
 # is set (suitereuse()), and its exit. With test.cache "manifest" (where fullrun() reuses no earlier run, so no such
 # list is set), each test file of the commit (testpaths()) that tc_check() keeps as passed is not run: its line `-- ok <file> (cached)` is printed and goes
 # to the run's log (fullkept()), so the suite's record (suitekeep()) counts it as passed. Never kept off: a file of the
-# pack's test.files with noCache true, and a file whose manifest has an X line (a read outside the repository:
-# tc_store() keeps no such pass). The files that run, run under the read-manifest tracer (cachedeps()), each in a process
+# pack's test.files with noCache true, and a file whose reads could not be verified. The files that run,
+# run under the read-manifest tracer (cachedeps()), each in a process
 # of its own with a manifest of its own, so their passes are kept for the next run (fullstore()):
 # - test.fullPerFile true: test.full runs, given the files kept off in the file CONVEYOR_SUITE_CACHED names, the tracer
 #   library in CONVEYOR_DEPS_LIB and the folder of the manifests in CONVEYOR_DEPS_DIR, one a file, named by the file's
@@ -35,17 +35,21 @@ fullcached() { # <worktree> <commit>
   elif [ "$per" != true ] && [ -z "$fc" ]; then why='the pack sets neither test.fullPerFile nor test.fileCommand, so no file can run under the tracer alone'; fi
   rm -f "$wt.cachewhy"
   [ -z "$why" ] || { echo "conveyor: full-test: the test cache is not used: $why; every file runs"; tests "$wt" test.full; return; }
-  local TC_CMD
+  local -x CONVEYOR_DEPS_LINKS
+  CONVEYOR_DEPS_LINKS=$(tc_links "$wt") || return 1
+  local TC_CMD TC_BATCH
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check() and tc_store()
   TC_CMD=$(if [ "$per" = true ]; then fullcmdkey "$wt" "test.full: $full"; else fullcmdkey "$wt" "test.fileCommand: $fc" noreport; fi) \
     || { echo "conveyor: full-test: cannot read the test cache inputs, every file runs"; tests "$wt" test.full; return; }
   while IFS= read -r nc; do [ -z "$nc" ] || off[$nc]=1; done < <(tc_nocache)
   mapfile -t all < <(git -C "$wt" -c core.quotePath=false ls-files | testpaths | grep .)
+  TC_BATCH=$(mktemp) || return 1
   for f in "${all[@]}"; do
     if [ -n "${off[$f]:-}" ] || ! tc_check "$wt" "$f" 2>/dev/null; then run+=("$f")
     elif [ $((RANDOM % 100)) -lt "$p" ]; then spot+=("$f"); run+=("$f")
     else hit+=("$f"); fi
   done
+  rm -f "$TC_BATCH"
   [ ${#spot[@]} = 0 ] || echo "conveyor: full-test: spot-checks ${#spot[@]} file(s) the test cache keeps as passed (testCacheSpotCheck $p%): ${spot[*]}"
   rm -rf "$wt.deps" && mkdir -p "$wt.deps" && { [ ${#hit[@]} = 0 ] || printf '%s\n' "${hit[@]}"; } > "$wt.cached" || { tests "$wt" test.full; return; }
   if [ "$per" = true ]; then
@@ -108,19 +112,18 @@ fullresults() { # <worktree>
 }
 fullresult() { fullresults "$1" | grep -xF -- "$2"$'\tok' > /dev/null; } # <worktree> <file>: 0 when the run passed it
 # Each file the run in <worktree> passed whose manifest is in <worktree>.deps, but those named, kept (tc_store()); a
-# manifest tc_store() refuses keeps nothing, the reason on the run's output. The X lines of the run's own log folder,
+# manifest tc_store() refuses keeps nothing, the reason on the run's output. The reads of the run's own log folder,
 # <worktree>.testlog (CONVEYOR_TEST_LOG, made empty for each run: the runner reads back what it wrote there, such as
 # .conveyor/test-changed.sh's kept selection), and of a path in it, go first: they are not an input of the test. So do
-# the X lines of the worktree's own Git folders (#3157, the owner's answer): its Git folder (a linked worktree's
+# the reads of the worktree's own Git folders (#3157, the owner's answer): its Git folder (a linked worktree's
 # <common>/worktrees/<name>) and the common Git folder that git reads for it (its config and refs), but not the
 # common folder's worktrees/, which holds the other worktrees' folders. Both are git's absolute paths (rev-parse); when
-# git gives none, no line goes. So do, by the owner's choice, the X lines of the machine's host file
+# git gives none, no line goes. So do, by the owner's choice, the reads of the machine's host file
 # (${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json: the test runner reads where and how a file runs from it, not
 # its result) and of a sh-accel builtins library in its cache folder (conveyor/builtins-*.so under
 # ${XDG_CACHE_HOME:-$HOME/.cache}, tools/sh-accel/load.sh: a build of the repository's own source, named by its hash).
 # The card runner reads its own .rerun to select cases (cardstore excludes partial runs).
-# An X line of any other path (a PATH lookup that finds nothing, a home file, a path that only starts with one of
-# these folders' names) still keeps the pass out. Sets FS_STORED: "<file>\t<the name
+# All other outside reads stay in the manifest. Sets FS_STORED: "<file>\t<the name
 # tc_store() kept its pass under>", a line for each pass kept. The cache is pruned (tc_prune()) once, after the last
 # file, when any pass was kept, not after each one.
 fullstore() { # <worktree> <card's case list or empty> [<file never kept>...]
@@ -135,8 +138,8 @@ fullstore() { # <worktree> <card's case list or empty> [<file never kept>...]
     [ "$r" = ok ] && [ -e "$m" ] && [ -z "${no[$f]:-}" ] && tc_complete "$m" || continue
     L=$2 P=$1.testlog G=$g C=$c H=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json B=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins- awk 'function at(d) { return d != "" && (p == d || substr(p, 1, length(d) + 1) == d "/") }
       function so(b, n) { n = substr(p, length(b) + 1); return substr(p, 1, length(b)) == b && n ~ /^[^\/]+\.so$/ }
-      { p = substr($0, 3) }
-      substr($0, 1, 2) == "X " && (at(ENVIRON["P"]) || at(ENVIRON["G"]) || at(ENVIRON["C"]) && !at(ENVIRON["C"] "/worktrees") \
+      { p = substr($0, 3); sub(/\t.*/, "", p) }
+      /^[fmd] / && (at(ENVIRON["P"]) || at(ENVIRON["G"]) || at(ENVIRON["C"]) && !at(ENVIRON["C"] "/worktrees") \
         || p == ENVIRON["H"] || so(ENVIRON["B"]) || (p != "" && p == ENVIRON["L"])) { next }
       { print }' "$m" > "$m.own" \
       && mv -f "$m.own" "$m" || { rm -f "$m.own"; echo "conveyor: the pass of $f is not kept in the test cache"; continue; }
@@ -157,7 +160,7 @@ cardtrace() { # <worktree>
 # Only after the slot wait and runfiles: a dependency may have changed since selection.
 # Replace cacheoff's miss reason with the source of each verified whole pass.
 cardkeep() { # <worktree> <prior failures and partial runs>
-  local fc TC_CMD skip f h hits='' log
+  local fc TC_CMD TC_BATCH skip f h hits='' log
   packget test.fileCommand fc || return 1
   [ -n "$fc" ] && [ "$cmd" = "$(filecmd "$fc${REPORT_ARGS:+ $REPORT_ARGS}" files "$TEST_FAST")" ] || return 0
   skip=$(tc_nocache && git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- &&
@@ -167,11 +170,13 @@ cardkeep() { # <worktree> <prior failures and partial runs>
     skip+=$'\n'$(awk -F'\t' '$1 ~ /^(pass|fail|ok|off)$/ {print $2}' "$1.rerun") || return 1
   fi
   TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc") || return 1
+  TC_BATCH=$(mktemp) || return 1
   while IFS= read -r f; do
     [[ -n $f && $'\n'$skip$'\n' != *$'\n'"$f"$'\n'* ]] || continue
     h=$(tc_check "$1" "$f" card) || continue
     hits+=$f$'\t'$h$'\n'
   done <<<"$TEST_FILES"
+  rm -f "$TC_BATCH"
   [ -n "$hits" ] || return 0
   log=$(awk -F'\t' 'FILENAME == ARGV[1] { kept[$1] = 1; print "TESTRUN why\t" $1 "\tkept from the run at " $2; next }
     !($2 in kept)' <(printf '%s' "$hits") - <<<"$cw") || return 1

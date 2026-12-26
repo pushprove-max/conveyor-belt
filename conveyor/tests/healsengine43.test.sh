@@ -157,6 +157,8 @@ t_h43lightunresolved() {
 t_h43unknownmodel() {
   local doc
   setup '[]'
+  # turnopen checks the records before warning. fx_in skips run's record creation.
+  : >> "$ST/cards.jsonl" || fail "could not create the card records"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'jq -c ".model = null | .reviewer = {cli:\"codex\",model:\"gpt-6.1-sol\",effort:\"medium\"} | .judge = {cli:\"claude\",model:\"claude-opus-5-6\",effort:\"medium\"}" <<<"$CTL0" > "$CONTROL"
     def_b=$(seat builder)

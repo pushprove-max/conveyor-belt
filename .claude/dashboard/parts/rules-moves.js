@@ -71,9 +71,9 @@
   // A change in words, for the head.
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   // The words of each action's change (words), from its args a.
-  const seatWords = (a, action) => `${action === 'model' ? 'builder' : 'reviewer'} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
+  const seatWords = (a, action) => `${action === 'model' ? 'builder' : action === 'relnotes' ? 'Release notes' : action} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'card account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', overlap: 'Check for overlapping work', docsweeps: 'Auto-file docs sweeps',nightly: 'Nightly whole-suite test', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit', reviewsmax: 'Most reviews per card', reviewsmin: 'Least reviews per card', minorstop: 'Minor findings end the reviews', quiet: 'Quiet hours (UTC)' };
+  const RULE_WORDS = { relnotes: 'Release notes', followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', grown: 'Split grown changes', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', overlap: 'Check for overlapping work', docsweeps: 'Auto-file docs sweeps',nightly: 'Nightly whole-suite test', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit', reviewsmax: 'Most reviews per card', reviewsmin: 'Least reviews per card', minorstop: 'Minor findings end the reviews', quiet: 'Quiet hours (UTC)' };
   // The five switches of Skip GitHub issues for (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
@@ -107,6 +107,7 @@
     'suite-machine': (a) => `release suite on ${a[0] === 'ssh' ? `${a[1]} over ssh` : a[0] === 'devbox' ? 'a Namespace Devbox' : 'this machine'}`,
     model: seatWords,
     reviewer: seatWords,
+    relnotes: seatWords,
     judge: (a) => {
       if (a[0] === 'on' || a[0] === 'off') return `judge ${a[0]}`;
       if (a[0] === 'always') return a.length > 1 ? `judge always accepts ${a.slice(1).join(', ')}` : 'judge always accepts no kind';
@@ -212,6 +213,7 @@
     },
     model: seatGuess,
     reviewer: seatGuess,
+    relnotes: seatGuess,
     heals: (r, action, a) => healsGuess(r, a),
     account: (r, action, a) => { r.account = a[0] || null; return [r, 'account']; },
     'review-account': (r, action, a) => { r.reviewAccount = a[0] || null; return [r, 'review-account']; },
@@ -228,7 +230,7 @@
     r.rules = r.rules && typeof r.rules === 'object' ? r.rules : {};
     a.forEach((x) => {
       const [key, o] = String(x).split('=');
-      if (key === 'split' || key === 'pick') { r.rules[key] = o; return; } // Split large issues and Auto-pick models by card group keep their word
+      if (['split', 'grown', 'pick'].includes(key)) { r.rules[key] = o; return; }
       if (['healsdays', 'batchsize', 'followupdepth', 'reviewsmax', 'reviewsmin'].includes(key)) { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen; Batch card size; the follow-up depth cap; the most and least reviews per card
       if (key === 'cardusd' || key === 'issueusd' || key === 'dayusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
       if (key === 'pushbatchwhen') { r.rules[key] = /^\d+$/.test(o) ? Number(o) : o; return; } // a number of landings, or a UTC time HH:MM
@@ -240,7 +242,7 @@
       const never = list(r.rules.never).filter((y) => y !== key);
       r.rules.never = o === 'off' ? never.concat([key]) : never;
     });
-    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : k === 'mutwhen' || k === 'mutmin' ? 'mutation' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'batchsize', 'followupdepth', 'overlap', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'cardusd', 'issueusd', 'dayusd', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop', 'quiet'].includes(k) ? k : 'build'];
+    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : k === 'mutwhen' || k === 'mutmin' ? 'mutation' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'willcheck', 'bugproof', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'grown', 'pick', 'healsdays', 'batchsize', 'followupdepth', 'overlap', 'relnotes', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'cardusd', 'issueusd', 'dayusd', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop', 'quiet'].includes(k) ? k : 'build'];
   }
   // A setting as the record would hold it once the host takes it, and the row it is in; null for an action that is
   // not one setting (release, order, unpin...): those show when the host answers.
@@ -384,13 +386,14 @@
   const R = (...ks) => ks.map((k) => `rules.${k}`);
   const ROWKEYS = {
     build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], quiet: R('quiet'), guard: ['guard'], guard5h: ['guard5h'],
-    atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], 'fix-session': ['fixSession'], suite: ['suiteMachine'], failfast: R('failfast'), teststep: R('teststep'),
+    atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], 'fix-session': ['fixSession'], suite: ['suiteMachine'], bugproof: R('bugproof'), failfast: R('failfast'), teststep: R('teststep'),
     teststeponly: R('teststeponly'), testskip: R('testskip'), mutation: R('mutwhen', 'mutmin'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
+    relnotes: ['relnotes', 'rules.relnotes'],
     'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
-    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), batchsize: R('batchsize'), followupdepth: R('followupdepth'), overlap: R('overlap'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), healbatch: R('healbatch'), nightly: R('nightly'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
+    split: R('split'), grown: R('grown'), pick: R('pick'), healsdays: R('healsdays'), batchsize: R('batchsize'), followupdepth: R('followupdepth'), overlap: R('overlap'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), healbatch: R('healbatch'), nightly: R('nightly'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
     push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
-    pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), visible: R('visible'),
+    pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), willcheck: R('willcheck'), visible: R('visible'),
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
     releaseissues: R('releaseissues'), splitissues: R('splitissues'), flakyheld: R('flakyheld'),
   };
@@ -673,7 +676,7 @@
     ({ AREA, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS } = shared);
     // The change's words name each row by its one name (ROWCOPY, panels/rules.js).
-    ['batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
+    ['willcheck', 'bugproof', 'batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, row, wouldSkip, skipWords, fieldLabel, areaWould,
       held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS, text, suiteDefault };

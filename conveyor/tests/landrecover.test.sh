@@ -4,8 +4,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# A machine hold lost the ready file. The next pass went unrecorded and a move of main ran the tests a third time.
-t_landrecover() {
+landrecoverrun() { # <failure and recovery steps>
   ckpt ready_to_land
   local base
   base=$(git -C "$R" rev-parse HEAD)
@@ -17,10 +16,32 @@ t_landrecover() {
     tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" tmain="" docpass="" mk="" runs=0
     lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }
     slowtests() { :; }; testrulespass() { :; }; zerobounce() { return 0; }
+    voidrun() { return 1; }; testfails() { echo "{}"; }; failline() { echo "{}"; }; passrec() { echo "{}"; }
+    '"$1"'
+    releasewait() {
+      testedhere "$wt" || exit 14
+      [ "$runs" = 2 ] || return 0
+      [ ! -e .conveyor/moved ] || return 0
+      # A ready card passes us after Test. Its pack change forces another check of the same pass.
+      echo moved > .conveyor/moved && git add -f .conveyor/moved && git commit -qm moved || exit 13
+      echo "{\"pid\":$me,\"paths\":[\"a.txt\"],\"passed\":true,\"fit\":true}" > "$wt.claim"
+    }
+    cardlanding
+    echo "$go $runs"'
+  [ "$RC" = 0 ] && grep -qx "landed 2" "$T/$CASE/run.out" \
+    && [ "$(st 'select(.card == "c7" and .step == "test" and .reused) | .reused')" = true ] \
+    && [ "$(git -C "$R" show main:.conveyor/moved)" = moved ] && [ "$(git -C "$R" show main:a.txt | tail -1)" = two ] \
+    && [ "$(st 'select(.card == "c7" and .step == "landed") | .passedOn')" = "$base" ] \
+    || fail "recovery exposed or lost the pass, or repeated the run after main moved (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A machine hold lost the ready file. The next pass went unrecorded and a move of main ran the tests a third time.
+t_landrecover() {
+  # shellcheck disable=SC2016 # expanded in fx_in
+  landrecoverrun '
     tests() { runs=$((runs + 1)); [ "$runs" -le 2 ] || exit 10; }
     # The mutation step can fail after tested() has already published a pass.
     mutstep() { [ "$runs" != 1 ]; }
-    voidrun() { return 1; }; testfails() { echo "{}"; }; failline() { echo "{}"; }; passrec() { echo "{}"; }
     verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"machine\"}]}"; }
     repairlane() { readysince "$wt" >/dev/null || exit 11; return 2; }
     holdwaited() {
@@ -29,17 +50,37 @@ t_landrecover() {
         [ ! -e "$wt.whole" ] && [ "$(jq -c "{issue,msg,extra}" "$wt.ready")" = "$envelope" ]
       ) & wait "$!" || exit 12
       echo held
+    }'
+  grep -qx held "$T/$CASE/run.out" || fail "the card never waited for the repair lane"
+}
+
+# A contract retry erased the review. Neither repairlane nor mainfailure marked its recovered pass.
+t_landrecovermain() {
+  # shellcheck disable=SC2016 # expanded in fx_in
+  landrecoverrun '
+    tests() {
+      runs=$((runs + 1))
+      [ "$runs" -le 2 ] && ! testedhere "$wt" && [ "$(jq -c "{issue,msg,extra}" "$wt.ready")" = "$envelope" ] || exit 10
+      return 1
     }
-    releasewait() {
-      [ ! -e moved ] || return 0
-      echo moved > moved && git add moved && git commit -qm moved || exit 13
+    verdicts() {
+      local verdict=machine
+      [ "$runs" = 1 ] || verdict=main
+      echo "{\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"$verdict\"}]}"
     }
-    cardlanding
-    echo "$go $runs"'
-  [ "$RC" = 0 ] && grep -qx held "$T/$CASE/run.out" && grep -qx "landed 2" "$T/$CASE/run.out" \
-    && [ "$(git -C "$R" show main:moved)" = moved ] && [ "$(git -C "$R" show main:a.txt | tail -1)" = two ] \
-    && [ "$(st 'select(.card == "c7" and .step == "landed") | .passedOn')" = "$base" ] \
-    || fail "recovery exposed or lost the pass, or repeated the run after main moved (exit $RC): $(cat "$T/$CASE/run.out")"
+    repairlane() { REPAIRED="passed controls"; }
+    res=GO
+    contractrange() { CONTRACT_OUT="BLOCKED: retry"; [ "$runs" = 2 ]; }'
+  grep -q "fails on main too" <<<"$(st 'select(.step == "test") | .reason')" || fail "mainfailure did not accept the second run"
+  grep -Fq "a.test: one (fails on main too)" <<<"$(st 'select(.step == "landed") | .reason')" || fail "reusing the recovered pass lost the landed reason"
+}
+
+# Losing the review record must not report a saved pass.
+t_landmissingready() {
+  ckpt ready_to_land
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'readyrm "$FXWT" && ! tested "$FXWT"'
+  [ "$RC" = 0 ] || fail "tested accepted a missing ready file"
 }
 
 # A moved-main retry needs its ready file until a failed product check sends it back for a fix and a new review.

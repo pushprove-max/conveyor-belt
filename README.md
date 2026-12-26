@@ -436,7 +436,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 
 - **Two-tier Card Spine.** List a small, fast set of core test files in `test.cardSpine` and in `pipelineFiles`. Each card runs them and its own test files. Put each other bug test in the Release-Tier file of its behaviour, which every release runs. The nightly whole-suite test (`rules.nightly`) stays off unless you turn it on ([The recommended two-tier setup](docs/configuration.md#the-recommended-two-tier-setup)).
 - **Test map.** Setup detects test files and inline tests and maps them to source files. Cards run only matching tests and reuse passing pre-review runs.
-- **Bug reproduction check.** Bug cards run new tests on main without the fix first to prove they fail.
+- **Prove a bug card's tests.** By default, the review judges whether new tests would fail without the fix. Turn this rule on to run them on main first.
 - **Flaky test tracking.** Conveyor files flaky-test issues and skips known flakes on cards while full suites still run them.
 - **Main regressions and machine faults.** Main failures open a fix card for regressions, or pause picks and wake the Foreman for machine faults.
 - **Reruns and test fixes.** Failed tests rerun once before fixing, and a card retried after a test failure resumes at Test when its kept work still applies to main.

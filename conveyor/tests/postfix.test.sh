@@ -22,12 +22,9 @@ t_postbuild() {
 
 # The ordinary bug proof must not return the cases-only "already done" result.
 t_postproof() {
-  local got
   redsetup $'one\nc.test'
   postentry
-  got=$(redcheck changed)
-  [[ $got == exit\ [01]* && $got != *"closes as already done"* ]] ||
-    fail "passing cases replaced the bug proof for a post-landing fix: $got"
+  redcheckproof
 }
 
 # A worker that records a failure just before redclosed takes the lock must keep the fix open.

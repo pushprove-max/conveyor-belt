@@ -122,7 +122,9 @@
   not read, the card goes back to the queue with no block. The card's log names the new dependencies, and the issue
   waits on them like any other.
 - `conveyor.sh retry <issue>` gives a blocked card back: the loop picks its issue again and starts from the card's kept
-  work. An issue closed while its card was blocked is picked again on its own once it is opened again. A card that
+  work. Conveyor wakes the reader unless the issue stays held. The issue stays open and waits for the new text.
+  Other ready issues can start while the reader gets the new text. If someone closes the issue while its card is blocked, Conveyor picks it
+  again when it reopens. A card that
   stopped for your yes to a visible change is the exception: if the issue's `## What customers or staff will see`
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
   A card that landed and then blocked only because Conveyor could not read the list of held issues that your FILE
@@ -329,6 +331,9 @@
   then starts none of the cards it chose in the old order. A pick that reads the new order chooses again, so the turn
   can still start a card in the new order before it ends. The next turn starts at once, in the new order. With
   no wake, a turn fills every free slot.
+  `control rules bugproof=on` turns on **Prove a bug card's tests**. Conveyor runs the new tests on main's code
+  without the fix before review. `control rules bugproof=off` restores the default. The review then judges whether
+  the tests would fail. Main-red cards keep their checks with either setting.
   `control rules` takes three review rules. Each one you set wins over the pack's value: the pack's
   `review.maxReviews`, `review.minReviews` or `review.minorStop`. When neither sets it, the default holds.
   - `reviewsmax=<1-50>`: the most reviews a card gets. The default is 3.
@@ -579,8 +584,8 @@ Tests:
   pack's `lint` field changed). Other
   findings on lines the change did not touch are only counted. It exits 2 when a command ends in an execution error and
   no finding made it exit 1.
-- `precheck [<issue> <reply file>]` runs, in the worktree it is called in, what the engine checks after a build or fix
-  session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
+- `precheck [<issue> <reply file>]` runs the pack's `test.checkCommand` in the current worktree. It checks
+  the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
   `## Done when` section. When that reply ends with a `DONE-OUTSIDE` line, it lists each path the line names that is not
   under `conveyor/state/` (a file name with no folder too) and is not an issue comment's link. When the line has an
@@ -1614,7 +1619,8 @@ Reading the belt:
   with its pid, its age, its processor time and the `kill` command that stops it.
 - `status [--json]` prints one view of the project from local state without a Foreman session, model calls, GitHub calls, or a background snapshot build. It shows the loop state (`running`, `paused`, `paused by guard`, `paused by daily limit`, `stopped`, and `pauseUntil` when set), machine pause state, engine version and commit, cap usage (`N/M`), cached weekly and five-hour usage guard percentages, queue counts (`ready`, `waiting`, `held`, noting when open issues are unknown), unpushed landed commits, active belt cards (issue or card ID, step, elapsed time, model, and title), and the Needs you count with one-line reasons. Add `--json` to print a stable JSON object for scripts.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
-  After a card lands a commit, Conveyor asks the model to compare the commit with the issue and write release notes.
+  When a card lands a commit, Conveyor asks the model to compare it with the issue and write release notes.
+  It skips split slices and review follow-ups. Use `conveyor.sh control rules relnotes=off` to stop these calls.
   If the notes fail the style check, Conveyor asks for one rewrite. The commit stays on main if the notes fail.
   A landed card's `releaseNotes` field is `null` if the card has no notes. When `status` is `ok`, `built` lists
   what the card built and `decisions` lists other changes. When `status` is `failed`, `reason` tells you why.

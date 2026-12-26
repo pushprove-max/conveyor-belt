@@ -2235,15 +2235,16 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 
 1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on, Check for overlapping work,
    Follow-up depth, Your new issues start in, Collaborators' issues start in, Outside issues, Flaky-test issues start
-   held, and Split large issues and its limits.
+   held, Split large issues and its limits, and Split grown changes.
 2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Build prompt, Reviewer,
    Judge, Findings the Judge always accepts, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
 3. **Belt & lanes**: Cards at once, Lanes and Quiet hours (UTC).
-4. **Testing & checks**: Lint check, Run the Test step, Skip Test step at 1 card at once, Card Spine, Run tests in the Test
-   step only, Stop a card's tests at the first failure, Mutation checks, Release suite mode, Test files at once,
-   Release suite runs on and Nightly whole-suite test.
+4. **Testing & checks**: Lint check, What the review will check, Prove a bug card's tests, Run the Test step,
+   Skip Test step at 1 card at once,
+   Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure, Mutation checks,
+   Release suite mode, Test files at once, Release suite runs on and Nightly whole-suite test.
 5. **Landing & push**: Approve visible changes, Auto-push landed cards, Send landed cards to, Merge pull request, Test before a push
    and Batch pushes after combined tests.
 6. **Spend & limits**: Pause at the weekly or 5-hour Claude limit and set the dollar limits.
@@ -2481,7 +2482,7 @@ for the capability comparison table.
    - **Where new issues start**: **Your new issues start in** (Queue or Held), **Collaborators' issues start in** (Queue
      or Held: `conveyor.sh control start collaborator queue|held`), **Outside issues** (always Held: its one choice
      does nothing) and **Flaky-test issues start held** (On or Off).
-   - **Large issue splitting**: **Split large issues** and its limits.
+   - **Large issue splitting**: **Split large issues** and its limits, then **Split grown changes**.
 2. **Models & AI**
    - **Reviews**: the review rules of `conveyor.sh control rules` ([Commands](commands.md)). A rule that you have not
      set shows the pack's value, or the default, with a line that says which.
@@ -2500,7 +2501,7 @@ for the capability comparison table.
        cards that ended their reviews for it: **Clean review**, **Minor findings**, **Limit of <n> reached** (n is
        the most reviews in force), **Repeat finding**, and **Conflict or test fix** (a rebase, a test fix, a lint fix
        or a landing ended them).
-   - **Card seats**: the rows **Builder**, **Build prompt**, **Fix session**, **Reviewer** and **Judge**, in that
+   - **Card seats**: the rows **Builder**, **Build prompt**, **Fix session**, **Reviewer**, **Judge** and **Release notes**, in that
      order. The two rules of the Builder's session are directly under the Builder's row:
      - **Build prompt** (`control build-prompt`): **Full** gives each builder all card rules. **Lean** gives each
        builder the short rules. Only Claude Code also gets a short system prompt and just the tools Bash, Read,
@@ -2510,7 +2511,7 @@ for the capability comparison table.
      - **Fix session** (`control fix-session`): **Resume** or **Fresh**. A review fix or a test fix resumes the
        card's build session, or starts a new session with the same prompt.
 
-     **Builder**, **Reviewer** and **Judge** are each a CLI installed on the loop's machine, then a
+     **Builder**, **Reviewer**, **Judge** and **Release notes** are each a CLI installed on the loop's machine, then a
      model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
      (`agy`). For opencode, the effort menu of each seat, the Builder too (and a preset's Fix seat and Test fix seat),
      lists minimal, low, medium, high, xhigh and max after **Default effort**. When the seat in force uses its
@@ -2531,6 +2532,12 @@ for the capability comparison table.
      change that is not saved, the row shows the model in force: the label **In force**, then the measures **CLI**,
      **Model** and **Effort**. A model that the CLI does not list has "(not listed)" after it, and then the line also
      shows when the seat has no change.
+
+     **Release notes** is **On** by default. Conveyor writes notes when a card lands. It skips split parts and review follow-ups.
+     Select **Off** to stop these calls for this project. The Board saves the switch (`rules.relnotes`) at once.
+     To set the `relnotes` seat, pick a CLI, model and effort, then press **Save**.
+     To use a light model again, pick **Default** in the CLI menu and press **Save**.
+     With **Default**, the Board leaves effort unset. Conveyor uses no effort for Antigravity and **low** for other CLIs.
    - **Automatic model routing**: **Auto-pick models by card group**.
    - **Accounts & code search**: **Card account** and **Review account** pick the accounts ([Accounts](#accounts)).
      **Serena (code search in card sessions)** has one checkbox for each kind of card session: Build, Fix, Test fix,
@@ -2586,7 +2593,11 @@ for the capability comparison table.
      ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the
      test limits.
 4. **Testing & checks**
-   - **Card checks**: **Lint check** runs lint before each review and at landing. **Stop a card's tests at the first
+   - **Card checks**: **Lint check** runs lint before each review and at landing.
+     **What the review will check** is On by default. Turn it Off to skip the scan of past findings
+     and leave this section out of build and review fix prompts. **Prove a bug card's tests** is Off
+     by default. The review judges whether the new tests would fail without the fix. Turn it On to run the tests
+     on main's code before review. **Stop a card's tests at the first
      failure** is On by default. On, a card's test step ends at its first failed case, and the step names the test
      files that did not run. Off, the step runs every case that it selects. A release runs every case with either
      setting. A main-red fix card does not stop at its first failure, but it keeps off flaky cases and files that
@@ -2878,6 +2889,9 @@ issue that reaches one limit goes to the Judge. With the rule Off, the limits ha
 you set with the command, and that the row does not list, shows as one more choice. Click a number to set the limit in
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
 does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
+
+**Split grown changes** is off by default. It controls the [check before review](configuration.md#a-change-that-grows-while-it-is-built).
+Shadow records the Judge's answer. On lets Conveyor move files into follow-ups.
 
 **Auto-pick models by card group** has two settings, Off and On. Off is the default. With On, Conveyor records
 each card's group, its builder and the Judge's choice of seats. The card uses those seats for the build and review.

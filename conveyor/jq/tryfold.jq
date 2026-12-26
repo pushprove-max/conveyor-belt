@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The defs the two folds of a step's tries share (TRYFOLD, lib/session.sh): APIFOLD (lib/session.sh) and BOTHTRIES
-# (lib/review.sh) put them before their own program.
+# (lib/reviewretry.sh) put them before their own program.
 # add2 adds two objects' numbers. ranon: the models a try said ran it (stats.byModel, else stats.models).
 # split: a try's own word on them ({byModel, models}). also($p): $p as an entry of alsoUsed ({model, usage, stats}).
 # fold($p): this try's usage with that of $p, the two asked of one model, added. What must stay true: each try's tokens

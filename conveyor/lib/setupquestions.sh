@@ -90,9 +90,10 @@ setup_q_tp_list() { # <tp json>
     + (if .from == "default" then "" elif .from == "names" then ", by the names of tracked files" else ", from \(.from)" end) + ")") | join(", ")' <<<"$1"
 }
 
-LOCKFILES=(package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lockb poetry.lock uv.lock Pipfile.lock Gemfile.lock Cargo.lock composer.lock Podfile.lock)
 setup_q_eval_link() {
   local lks
+  local LOCKFILES=("${NODE_LOCKFILES[@]}" "${PYTHON_LOCKFILES[@]}" "${RUBY_LOCKFILES[@]}"
+    "${PHP_LOCKFILES[@]}" "${RUST_LOCKFILES[@]}" "${POD_LOCKFILES[@]}")
   _sq_show=0
   if [ -z "${_sq_lf_done:-}" ]; then
     _sq_lf_done=1

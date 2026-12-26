@@ -12,9 +12,9 @@ TESTSKIPBAD = ("testskip=on with teststeponly=on is refused: with no Test step, 
 SOLOBAD = ("teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests. "
            "Turn one of the two back")
 # The rules that are on or off; an area rule (the pack's area prefix and a name) is on or off too.
-ONOFF = ("P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|overlap|docsweeps|harmbatch|healbatch|nightly"
-         "|testissues|foremanissues|followupissues|releaseissues|splitissues|minorstop")
-FORMS = (rf"({ONOFF})=(on|off)", "split=(off|shadow|on)", "pick=(off|on)",
+ONOFF = ("P[0-3]|followups|push|visible|lint|willcheck|bugproof|failfast|teststeponly|testskip|pushbatch|flakyheld|overlap|docsweeps|harmbatch|healbatch|nightly"
+         "|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|minorstop")
+FORMS = (rf"({ONOFF})=(on|off)", "(split|grown)=(off|shadow|on)", "pick=(off|on)",
          "healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)", "batchsize=([1-9]|1[0-9]|20)", "followupdepth=[1-5]",
          "blockrun=(0|[1-9][0-9]?|100)", "(cardusd|issueusd|dayusd)=([1-9][0-9]{0,4}|100000|off)",
          "pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])", "pushbatchtests=(linked|all)",
@@ -22,7 +22,7 @@ FORMS = (rf"({ONOFF})=(on|off)", "split=(off|shadow|on)", "pick=(off|on)",
          "(reviewsmax|reviewsmin)=([1-9]|[1-4][0-9]|50)")
 NUMBERS = ("healsdays", "batchsize", "followupdepth", "blockrun", "pushbatchwhen", "mutmin", "reviewsmax", "reviewsmin")
 USD = ("cardusd", "issueusd", "dayusd")
-WORDS = ("split", "pick", "pushbatchtests", "teststep", "mutwhen", "p2followups")
+WORDS = ("split", "grown", "pick", "pushbatchtests", "teststep", "mutwhen", "p2followups")
 TESTRULES = ("teststep", "teststeponly", "testskip")
 
 

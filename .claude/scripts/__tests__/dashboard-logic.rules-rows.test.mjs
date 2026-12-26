@@ -29,6 +29,8 @@ test('effortDefault: the seeded effort only for a CLI the host runs at it', () =
   const seed = { effortFrom: 'seed', effort: 'medium' };
   assert.equal(api.effortDefault(seed, 'builder', 'opencode'), 'Default effort');
   assert.equal(api.effortDefault(seed, 'reviewer', 'antigravity'), 'Default effort');
+  assert.equal(api.effortDefault(seed, 'relnotes', 'antigravity'), 'Default effort', 'Release notes must not promise low on Antigravity');
+  assert.equal(api.effortDefault({ effortFrom: 'control', effort: 'high' }, 'relnotes', 'claude'), 'Default effort (low)', 'a saved override must not hide the default');
   assert.equal(api.effortDefault(seed, 'builder', 'codex'), 'Default effort (medium)');
   assert.equal(api.effortDefault(seed, 'reviewer', 'opencode'), 'Default effort (medium)', 'an OpenCode reviewer takes the seeded effort');
   assert.equal(api.effortDefault(seed, 'heals-check-first', 'opencode'), 'Default effort', 'a Self-heals step on opencode has no seeded effort');

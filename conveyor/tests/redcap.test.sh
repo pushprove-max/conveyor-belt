@@ -201,10 +201,10 @@ answer "{\"type\":\"result\",\"is_error\":false,\"result\":\"## Done when\\nD1 m
 # not end the wait), and the loop's pick turn at the cap (turnpick(), with run()'s variables as t_locklimit sets
 # them; cardrun() only says) starts the fix card of 2222. The wait is the real mainwait(), run in the background until
 # its live record is written: a hand-written record would not show that mainwait() marks the wait that redfix() reads.
-# It also catches a pick's plan beyond the cap (REDONLY set, REDFILES empty) that asked for no commit, so redpick(),
-# which only the commit runs, never started the fix card.
+# The picker reads the cap from control and checks the loop's live waits again at pick time.
 t_redfixwaiting() {
   setup "[$(issue 7 2026-01-01)]"
+  loop control cap 1 >/dev/null || fail "cap 1 was refused"
   local s; s=$(git -C "$R" rev-parse HEAD)
   mkdir -p "$T/$CASE/cards/cfix"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: "cfix"},
@@ -214,10 +214,10 @@ t_redfixwaiting() {
     cardrun() { echo "started: issue $2"; }
     asking=1 urgent="" building=1 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=()
-    echo "building: $(redfix cfix)"; mainwait "$CARDS/cfix" '"$s"' "b.test: two" & p=$!
+    echo "building: $(redfix cfix)"; mainwait "$CARDS/cfix" '"$s"' "b.test: two" & p=$!; mine[$p]="cfix 0"
     wait_until "[ -s \"\$CARDS/cfix.live\" ]" || echo "mainwait wrote no live record"
-    red=$(redfix cfix); echo "waiting: $red"; kill "$p"
-    turnpick; wait'
+    red=$(redfix cfix); echo "waiting: $red"
+    turnpick; kill "$p"; wait'
   [ "$(cat "$T/$CASE/run.out")" = $'building: \nwaiting: 2222222222222222222222222222222222222222\nstarted: issue 0' ] \
     || fail "redfix cfix, with fix card cfix building and then waiting for main on b.test: two (entry 2222, no card; older entry 0000 no card), then the pick turn: not nothing, then 2222, then a start: $(cat "$T/$CASE/run.out")"
   [ "$(st 'select(.step == "picked") | .mainRed' | tr '\n' ' ')" = "1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 " ] \
@@ -305,6 +305,7 @@ t_redidqueued() {
 # released fix had no mark, so redtests() offered no slot beyond the cap and the belt stayed full.
 t_redtestsfull() {
   setup "[$(issue 7 2026-01-01)]"
+  loop control cap 2 >/dev/null || fail "cap 2 was refused"
   local s; s=$(git -C "$R" rev-parse HEAD)
   mkdir -p "$T/$CASE/cards"; echo '{"reds": []}' > "$ST/mainred.json"
   fx_in 'cd "$R" || exit 8
@@ -478,6 +479,21 @@ t_redcapta() {
     || fail "non-repair Tests page card c7 skipped the cap wait while c9 held the slot: $(cat "$T/$CASE/run.out")"
   grep -qx 'rep-hold: no capheld=no' "$T/$CASE/run.out" \
     || fail "Foreman Tests page repair card c7 was held by caphold() while c9 held the slot: $(cat "$T/$CASE/run.out")"
+}
+
+# A different BASHPID at the jq redirect lost both writes even though caphold returned success.
+t_capwaitsave() {
+  ckpt ready_to_land
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'LOOPCARD=1
+    waitfile=$CARDS/c7.waits.cap
+    wakeloop() {
+      jq -e ".name == \"cap\" and .sec == 0 and (.since | type == \"number\")" "$waitfile" || exit 2
+      rm -f "$FXWT.capheld"
+    }
+    caphold c7 7 "$FXWT" land
+    jq -e ".name == \"cap\" and (.sec | type == \"number\") and .sec >= 0 and (has(\"since\") | not)" "$waitfile"'
+  [ "$RC" = 0 ] || fail "cap wait was not saved on open and close: $(cat "$T/$CASE/run.out")"
 }
 
 # Self-heals entry h030d77a10099. Bug it catches: when an active card waits for a queued dependency (urgent) and a

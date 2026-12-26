@@ -10,9 +10,14 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
 
+proofsetup() {
+  setup '[]'
+  echo '{"rules":{"bugproof":true}}' > "$ST/control.json"
+}
+
 # Count the two proof invocations and any pretest invocation. Stop at pretest's pass record, before the model call.
 proofreview() { # <change between proof and review> <expected invocations> [extra proof command] [existing]
-  setup '[]'
+  proofsetup
   tune '.test.fileCommand = "bash \"$CONVEYOR_TEST_FILE\"" | .test.files["b.test.sh"].noCache = true'
   local script='echo "$CONVEYOR_TEST_FILE" >> "$STUB/invocations"
 grep -qx fixed a.txt || exit 1'
@@ -66,6 +71,7 @@ t_bugproofmixed() {
   proofreview ':' 3 '[[ $PWD != */mainrun/* || $CONVEYOR_TEST_FILE != b.test.sh ]]'
 }
 
+# With bugproof off, main-red must still run the named cases with and without the change.
 # A passing file hid a renamed red case behind the same reason as a run with no file result.
 t_bugproofrename() {
   local got w=$T/$CASE/cards/cfix
@@ -89,6 +95,7 @@ indented() { cat "$@" 2>&1 | sed 's/^/  /'; } # <file>...
 # card goes on to its review.
 t_bugproofnoproduct() {
   setup "[$(issue 7 2026-01-01 bug P1)]"; echo "$GO" > "$STUB/review.1"; echo 'bash a.test.sh' > "$STUB/mainrun-cmd"
+  loop control rules bugproof=on >/dev/null || fail "could not turn bugproof on"
   echo 'echo true > a.test.sh' > "$STUB/build"
   # loop: the step after the build and the review after it are card()'s own order, which no direct call of bugproof() shows
   loop run >/dev/null || fail "run exited non-zero: $(indented "$STUB/run.out")"
@@ -102,7 +109,7 @@ t_bugproofnoproduct() {
 # and a noCache mark in the pack was run on main's code, as the helper and the pack were taken for product code, and
 # blocked; and a change to the pack alone, whose issue names a.test.sh as its proof, must still run a.test.sh there.
 t_bugproofhelper() {
-  setup '[]'
+  proofsetup
   jq -cn '{number: 7, body: "body\n\n## Done when\na.test.sh fails on main and passes with the fix."}' > "$T/$CASE/issue.json" || fail "the issue"
   printf '%s\n' 'while IFS=$'"'\\t'"' read -r k f; do [ "$k" = fail ] || continue; echo "$f" >> "$STUB/mainran"; bash "$f" || exit 1; done < "${CONVEYOR_TEST_RERUN:-/dev/null}"' \
     > "$STUB/mainrun-cmd" || fail "the run on main" # stub: each file of the run's list, as test.fileCommand runs it, noted
@@ -122,7 +129,7 @@ t_bugproofhelper() {
 # Bug it catches: a comment that names a test helper (b.sh's `# a.helpers ...`) was read as product code that uses
 # it, so a change of a.test.sh and its helper a.helpers.sh was run on main's code. It is skipped as test-only.
 t_bugproofhelpernote() {
-  setup '[]'
+  proofsetup
   fx_wt 'echo "ok() { :; }" > a.helpers.sh && echo ". ./a.helpers.sh; ok; true" > a.test.sh' \
     a.helpers.sh 'ok() { true; }' a.test.sh '. ./a.helpers.sh; ok' b.sh '# a.helpers holds the cases of a.test.sh'
   fx_in 'bugproof c7 "$FXWT" "{\"number\": 7, \"body\": \"body\"}"'
@@ -133,7 +140,7 @@ t_bugproofhelpernote() {
 # Bug it catches: a test helper the change deletes (a.helpers.sh, once a.test.sh sources a.load.sh itself) was not on
 # disk, so it was read as product code and the change was run on main's code. It is skipped as test-only.
 t_bugproofhelpergone() {
-  setup '[]'
+  proofsetup
   fx_wt 'git rm -q a.helpers.sh && echo ". ./a.load.sh; ok" > a.test.sh' \
     a.load.sh 'ok() { true; }' a.helpers.sh '. ./a.load.sh' a.test.sh '. ./a.helpers.sh; ok'
   fx_in 'bugproof c7 "$FXWT" "{\"number\": 7, \"body\": \"body\"}"'
@@ -141,12 +148,43 @@ t_bugproofhelpergone() {
     || fail "a change of a.test.sh that deletes its helper a.helpers.sh was not skipped as having no product code (exit $RC): $(st 'select(.step == "bugproof") | tojson') $(indented "$T/$CASE/run.out")"
 }
 
+passingbug() {
+  setup "[$(issue 7 2026-01-01 bug P1)]"
+  echo "$GO" > "$STUB/review.1"
+  mainnoted
+  echo 'echo two >> a.txt; echo true > a.test.sh' > "$STUB/build"
+}
+
+# A later change to On must not send a card with no test back to Build or drop the review instruction.
+t_bugproofnotestoff() {
+  proofsetup
+  issue 7 2026-01-01 bug P1 > "$T/$CASE/issue.json"
+  fx_wt 'echo two >> a.txt' b.txt one
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'CARDCTL="{\"rules\":{\"bugproof\":false}}"
+    issue=$(cat "$T/$CASE/issue.json")
+    bugfirst "$issue" && bugproof c7 "$FXWT" "$issue" && reviewseen "$FXWT" "$BUGREVIEW"'
+  [ "$RC" = 0 ] && grep -qF "write or find a failing case" "$T/$CASE/run.out" \
+    && grep -qF "the check did not run. Judge whether each new test would fail without the fix" "$T/$CASE/run.out" \
+    || fail "missing test with proof off at card start (exit $RC): $(indented "$T/$CASE/run.out" "$FXWT.unfixed")"
+}
+
+# A missing rule must not send a passing test back to Build or run it on main.
+t_bugproofoff() {
+  passingbug
+  # loop: only the build-to-review transition shows a second build or a missing review.
+  loop run >/dev/null || fail "run exited non-zero: $(indented "$STUB/run.out")"
+  [ ! -e "$STUB/mainran" ] && [ "$(st 'select(.step | IN("build", "bugproof", "review")) | .step' | tr '\n' ' ')" = 'build bugproof review ' ] \
+    && [[ $(st 'select(.step == "bugproof") | [.result, .reason] | join(" | ")') == "skipped | the rule Prove a bug card's tests is off" ]] \
+    || fail "expected one build, no run on main and a skipped proof before review: $(st '[.step,.result,.reason] | tojson')"
+}
+
 # Bug it catches: the skip of a change with no product code taken for any change with a test file in it. Beside
 # a.test.sh (it passes on main's code) the build changes a.txt, a product file: the check runs as before, so the second
 # build's line has the reason "the new tests pass without the fix, so they do not prove it" and the card blocks.
 t_bugproofproduct() {
-  setup "[$(issue 7 2026-01-01 bug P1)]"; echo "$GO" > "$STUB/review.1"; echo 'bash a.test.sh' > "$STUB/mainrun-cmd"
-  echo 'echo two >> a.txt; echo true > a.test.sh' > "$STUB/build"
+  passingbug
+  loop control rules bugproof=on >/dev/null || fail "could not turn bugproof on"
   # loop: the second build session and the block after it are card()'s own order, which no direct call of bugproof() shows
   loop run >/dev/null || fail "run exited non-zero: $(indented "$STUB/run.out")"
   [ "$(st 'select(.step == "build") | .reason' | sed -n 2p)" = 'the new tests pass without the fix, so they do not prove it' ] \
@@ -160,13 +198,14 @@ t_bugproofproduct() {
 # fewer) and passes with the fix. With stdin from /dev/null the read ends at once and the check holds the test as its
 # proof (exit 0); with stdin left open the file waits until its `# timeout: 20` line stops it, which proves nothing.
 t_bugproofstdin() {
-  setup '[]'; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
+  proofsetup; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
   jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
-  local n=$(($(wc -l < "$R/a.txt") + 1)) t0=$SECONDS
-  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 20' 'cat > /dev/null' '[ \"\$(wc -l < a.txt)\" -ge $n ]' > a.test.sh" b.txt one
+  local n=$(($(wc -l < "$R/a.txt") + 1))
+  # Check EOF in each timed run. Setup and both runs together can take longer than one file's limit.
+  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 20' 'cat > /dev/null && echo eof >> \"\$STUB/reads\"' '[ \"\$(wc -l < a.txt)\" -ge $n ]' > a.test.sh" b.txt one
   fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
-  [ "$RC" = 0 ] && [ $((SECONDS - t0)) -lt 20 ] && grep -qF 'at least one fails without the fix, as it should' "$FXWT.unfixed" \
-    || fail "a.test.sh, which reads its stdin to the end, was not held as proof before its 20 s limit (exit $RC, $((SECONDS - t0)) s): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/reads")" = $'eof\neof' ] && grep -qF 'at least one fails without the fix, as it should' "$FXWT.unfixed" \
+    || fail "a.test.sh did not reach EOF on both runs and prove the fix (exit $RC): $(indented "$STUB/reads" "$FXWT.unfixed" "$T/$CASE/run.out")"
 }
 
 # Bug it catches (#3150): a test file that ran past its time limit on main's code was taken as a failing test, so a file
@@ -175,7 +214,7 @@ t_bugproofstdin() {
 # before a 10 s stop could), and the card gets the reason of a run with no failing test (UNFIXED, exit 1), not a proof
 # (exit 0) and not a block for a run with no result (exit 2).
 t_bugprooflate() {
-  setup '[]'; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
+  proofsetup; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
   jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
   # Start the clock in the file so proof worktree setup cannot use up the ten seconds.
   fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'echo \$EPOCHSECONDS > \"\$STUB/start\"' 'sleep 60' > a.test.sh" b.txt one # sleep: the file must outrun its limit
@@ -192,7 +231,7 @@ t_bugprooflate() {
 # does). The check runs once more and blocks on b.test.sh's missing result (exit 2), not sends the card back as a run
 # with no failing test (exit 1).
 t_bugprooflatenoresult() {
-  setup '[]'; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
+  proofsetup; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
   jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
   fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'sleep 60' > a.test.sh; printf '%s\n' 'printf \"TESTRUN host\tb.test.sh\tno room\n\" >> \"\$CONVEYOR_TEST_LOG/test-file.log\"' 'exit 1' > b.test.sh" b.txt one # sleep: a.test.sh must outrun its limit, which only time passing does
   fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
@@ -205,7 +244,7 @@ t_bugprooflatenoresult() {
 # the card (exit 2). a.test.sh and c.test.sh each sleep past their `# timeout: 2` line: the card gets the reason of a run
 # with no failing test (exit 1).
 t_bugprooflatetwo() {
-  setup '[]'; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
+  proofsetup; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
   jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
   fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'sleep 60' > a.test.sh; cp a.test.sh c.test.sh" b.txt one # sleep: the files must outrun their limit, which only time passing does
   fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
@@ -215,7 +254,7 @@ t_bugprooflatetwo() {
 
 # An unmapped page and shell comment have no fix to take out. Missing tests must not block them.
 t_bugproofnotes() {
-  setup '[]'
+  proofsetup
   fx_wt 'echo notes > README.md; echo "# note" >> check.sh' check.sh true
   fx_in 'bugproof c7 "$FXWT" "$(issue 7 2026-01-01)"'
   [ "$RC" = 0 ] && [ "$(st 'select(.step == "bugproof") | .result')" = skipped ] \
@@ -226,7 +265,7 @@ t_bugproofnotes() {
 # were right and the session had added no test. Its change is a.txt alone: the reason says the change adds no test and
 # names no tests.patterns.
 t_bugproofnotestnone() {
-  setup '[]'
+  proofsetup
   fx_wt 'echo two >> a.txt' b.txt one
   fx_in 'bugproof c7 "$FXWT" "{\"number\": 7, \"body\": \"body\"}"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
   [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'no test file found in the change: the change adds or changes no test' ] \
@@ -236,7 +275,7 @@ t_bugproofnotestnone() {
 # Bug it catches (#3198): a change to the suite's runner in a test folder, which the patterns match but which is no
 # test file (test.wholeCommands), was named as a file the patterns miss, and the owner was told to set tests.patterns.
 t_bugproofnotestrunner() {
-  setup '[]'; tune '.tests.patterns = ["*.test.sh", "tests/*.sh"] | .test.wholeCommands = ["tests/all.sh"]'
+  proofsetup; tune '.tests.patterns = ["*.test.sh", "tests/*.sh"] | .test.wholeCommands = ["tests/all.sh"]'
   mkdir -p "$R/tests" || fail "main's tests folder"
   fx_wt 'echo two >> a.txt; echo "# all" >> tests/all.sh' b.txt one tests/all.sh 'echo all'
   fx_in 'bugproof c7 "$FXWT" "{\"number\": 7, \"body\": \"body\"}"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
@@ -248,7 +287,7 @@ t_bugproofnotestrunner() {
 # that did not name that file. The pack's patterns are *.test.sh alone and the change adds tests/check.py: the reason
 # names tests/check.py and tells the owner to set tests.patterns.
 t_bugproofnotestmiss() {
-  setup '[]'; tune '.tests.patterns = ["*.test.sh"]'
+  proofsetup; tune '.tests.patterns = ["*.test.sh"]'
   fx_wt 'echo two >> a.txt; mkdir -p tests; echo "assert True" > tests/check.py' b.txt one
   fx_in 'bugproof c7 "$FXWT" "{\"number\": 7, \"body\": \"body\"}"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
   [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'no test file found in the change (patterns: *.test.sh): the change has tests/check.py, which the patterns miss; set tests.patterns in .conveyor/project.json' ] \
@@ -263,7 +302,7 @@ mainnoted() { echo 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/mainran"; bash "$CONVEY
 # and touches a.test.sh, which passes on main; the issue's `## What fails` names w.test.sh, which fails on main and
 # passes with the fix: the check holds (exit 0) with w.test.sh as its proof.
 t_bugprooffailsnamed() {
-  setup '[]'; mainnoted
+  proofsetup; mainnoted
   jq -cn '{number: 7, title: "s.sh is old", body: "body\n\n## What fails\n`w.test.sh` fails on main.\n\n## Done when\ns.sh is new."}' > "$T/$CASE/issue.json" || fail "the issue"
   fx_wt 'echo new > s.sh; echo "# more" >> a.test.sh' s.sh old a.test.sh true w.test.sh '! grep -q old s.sh'
   fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
@@ -276,7 +315,7 @@ t_bugprooffailsnamed() {
 # proof. The same change, its issue naming w.test.sh only under `## Cause`: w.test.sh does not run, and the card is
 # blocked as before, as its own a.test.sh passes on main (exit 1, UNFIXED).
 t_bugproofnofailsnamed() {
-  setup '[]'; mainnoted
+  proofsetup; mainnoted
   jq -cn '{number: 7, title: "s.sh is old", body: "body\n\n## Cause\nw.test.sh reads s.sh.\n\n## Done when\ns.sh is new."}' > "$T/$CASE/issue.json" || fail "the issue"
   fx_wt 'echo new > s.sh; echo "# more" >> a.test.sh' s.sh old a.test.sh true w.test.sh '! grep -q old s.sh'
   fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'

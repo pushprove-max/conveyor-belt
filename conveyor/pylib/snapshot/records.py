@@ -60,24 +60,14 @@ def waited(path, limit, shared=False):
 def ask(folder, qs):
     """The state database's answers to the questions qs ([(question, args)]) in one transaction, each a list of
     lines, as `stdb ask` gives them."""
-    need = set()
-    for q, a in qs:
-        need |= ({a[0]} if q in ("lines", "since", "issue", "tail") else {"pushes": {"cards", "retried"}, "samples": {"samples"},
-                                                          "limit": {"limit"}, "declined": {"declined"}}.get(q, {"cards"}))
     with tables.turn(folder):
-        db = tables.opened(folder, sorted(t for t in need if t in tables.TABLES))
-        try:
-            return [state.since(db, folder, a) if q == "since" else state.answer(db, q, a) for q, a in qs]
-        finally:
-            db.commit()
-            if os.environ.get("CONVEYOR_STDB_MEM") != "1":
-                db.close()
+        return state.answers(folder, [(None, q, a) for q, a in qs])
 
 
 def append(folder, t, line):
     """stdb append <t>: the line added to the table's file, and the table brought up to date with it."""
     with tables.turn(folder):
-        db = tables.opened(folder, [t])
+        db = tables.opened(folder, [t], write=True)
         try:
             with open(os.path.join(folder, tables.TABLES[t]), "ab") as fh:
                 fh.write((line + "\n").encode("utf-8"))
@@ -413,7 +403,7 @@ def qended(a, rs):
     folder = os.path.dirname(a)
     try:
         with tables.turn(folder):
-            db = tables.opened(folder, [])
+            db = tables.opened(folder, [], write=True)
             try:
                 pickhist.rebuild(db, folder, "ended", log=False)
                 db.commit()

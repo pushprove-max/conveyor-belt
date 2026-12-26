@@ -82,6 +82,6 @@
 Your own test runs, in a build or fix session:
 - Chosen engine cases: `timeout 240 bash conveyor/conveyor.test.sh <case> [<case> ...]` (the case is the name after
   `t_`); a Board test by its own file under `.claude/scripts/__tests__/` (`bash`, `node --test` or `python3` on it).
-- The project's checks: `bash .conveyor/checks.sh` (the loop runs them after each session too). Do not run the whole
+- The project's checks: `bash .conveyor/checks.sh` (the loop runs them at the Test step too). Do not run the whole
   `conveyor/conveyor.test.sh`: the Test step
   runs the card's own test files and the Card Spine before the card lands, unless the rule Skip the Test step is on.

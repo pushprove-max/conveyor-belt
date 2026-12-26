@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The section `# What the review will check` (willcheck()), which only the build session and the fix session of review
-# findings read: card() adds it to their own prompts as each starts (lib/card.sh: the build's after its brief, the
+# findings read when rules.willcheck is on: card() adds it as each starts (lib/card.sh: the build's after its brief, the
 # fix's after its card prompt, before its findings), never to the card's prompt (sprompt), which the review, the judge
 # and every other session read.
 # - each item of the issue's Done when (SPLITSIZE's doneWhen, lib/slices.sh: the issue or the card's split slice is the
@@ -19,11 +19,10 @@
 #   or two: that path itself, and, when main ($MAIN) tracks no file of that path, the one file main tracks whose path
 #   ends with a / and it (lib/a.sh names conveyor/lib/a.sh when main has no lib/a.sh and one such file); a finding is
 #   listed only when its path is a named file. When the issue names no file, no record or archive is read. Otherwise,
-#   they are read from the card records, the retried records (recs(), olds(), lib/records.sh, through the state store)
-#   and the archive's files of the window's months (archsince()), under a shared lock on $STATE.checked.lock, the one
+#   the state store indexes the live and retried records and the archive's files of the window's months
+#   (pylib/reviewindex.py), under a shared lock on $STATE.checked.lock, the one
 #   the archive run (archwrite(), lib/archive.sh) and a retry (moveout(), lib/issues.sh) move lines under, so a move
-#   never falls between two of the reads; only review lines are kept before jq parses them, and the lock is freed
-#   before the records are filtered. Each finding's path is read first in shown($names), and the rest of the text
+#   never falls between two of the reads. After the lock is freed, shown($names) checks each candidate's path and the text
 #   analysis runs only when the path is a named file. Given times, willcheck() prints first a line of JSON with
 #   the seconds it waited for that lock (willcheckLockSec) and the seconds of the reads and the filter after it
 #   (willcheckSec), each one only when 1 s or more, which willsplit() takes off and willtimed() puts on the build or
@@ -49,8 +48,6 @@
 . "${BASH_SOURCE[0]%/*}/healslist.sh" || return 1 # HEALSKEYS (exk, key, rno, healskeys), finding normalization
 WILLCHECK_DAYS=30 WILLCHECK_TOP=5 WILLCHECK_MAX=2400
 WILLCHECK_HEAD='# What the review will check'
-# Each kind and the start of the REVIEWT bullet that is its rule (a leading `<label>:` of the bullet is not repeated).
-WILLCHECK_RULES='{"test": "every test the change adds", "docs": "tests and words:", "behaviour": "behaviour:"}'
 # The patterns store ($TESTACTS/$PSSTORE, psstore(), lib/patternscan.sh), read whole (jq -s) with $names: the
 # lines of up to WILLCHECK_PATTERNS_TOP active patterns (status proposed or filed) whose target is a named file, or whose
 # area is a named path or a folder of one, most severe first, each cut at 180 characters. It reads only one object
@@ -118,7 +115,17 @@ reviewrule() { # <start>
     on && /^  [^ ]/ { r = r " " substr($0, 3); next } on { exit } END { if (r == "") exit 1; print r }' <<<"${REVIEWT//'<spine>'/"${SPINE:+ $SPINEBRIEF}"}"
 }
 willcheck() { # <card> <issue json> [<numbered() lines of the review a fix session fixes>] [times]
-  local x r k s own rules='{}' l now m names files t0 t1 t2 out pf pats
+  local cc=${CARDCTL:-} enabled
+  [ -n "$cc" ] || cc=$(ctl) || return 1
+  enabled=$(jq -r '.rules.willcheck != false' <<<"$cc") || return 1
+  if [ "$enabled" = false ]; then
+    [ "${4:-}" != times ] || echo '{}'
+    return 0
+  fi
+  local x r k s own l now first last unknown names files t0 t1 t2 out pf pats
+  # Each kind and the start of the REVIEWT bullet that is its rule (a leading `<label>:` of the bullet is not repeated).
+  local -A WILLCHECK_RULES=([test]="every test the change adds" [docs]="tests and words:" [behaviour]="behaviour:")
+  local -a rules=()
   x=$(jq -c --arg area "${AREA:-}" "$SPLITSIZE"' | .doneWhen' <<<"$2") || return 1
   names=$(jq -c '[.title, .body | strings | scan("[A-Za-z0-9_./-]+") | sub("\\.+$"; "") | ltrimstr("./") | select(. != "")] | unique' <<<"$2") || return 1
   files=$(git -C "$MAIN" ls-files) || { echo "willcheck: the files main tracks could not be listed" >&2; return 1; }
@@ -134,45 +141,41 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
     pats=$(jq -sc --argjson names "$names" "$WILLCHECK_PATTERNS" "$pf" 2>&1) \
       || { echo "willcheck: the patterns store $pf could not be read: $(sed 's/^jq: error (at [^)]*): //' <<<"${pats%%$'\n'*}")" >&2; return 1; }
   fi
-  for k in $(jq -r 'keys_unsorted[]' <<<"$WILLCHECK_RULES"); do
-    s=$(jq -r --arg k "$k" '.[$k]' <<<"$WILLCHECK_RULES") && r=$(reviewrule "$s") \
+  for k in "${!WILLCHECK_RULES[@]}"; do
+    s=${WILLCHECK_RULES[$k]}
+    r=$(reviewrule "$s") \
       || { echo "willcheck: the review prompt has no bullet that starts with \"$s\"" >&2; return 1; }
-    rules=$(jq -c --arg k "$k" --arg r "$r" '. + {($k): $r}' <<<"$rules")
+    rules+=(--arg "$k" "$r")
   done
   [ -n "${REUSECHECK:-}" ] && r=$(reviewrule "$REUSECHECK") \
     || { echo "willcheck: the review prompt has no reuse bullet" >&2; return 1; }
-  rules=$(jq -c --arg r "$r" '. + {reuse: $r}' <<<"$rules")
-  now=${CONVEYOR_NOW:-$(date +%s)}; m=$(jq -rn --argjson t "$now" --argjson d "$WILLCHECK_DAYS" '$t - $d * 86400 | strftime("%Y-%m")') || return 1
+  rules+=(--arg reuse "$r")
+  now=${CONVEYOR_NOW:-$(date +%s)}
+  s=$(jq -rn --argjson t "$now" --argjson d "$WILLCHECK_DAYS" '[$t - $d * 86400, $t] | map(todate) | @tsv') || return 1
+  read -r first last <<<"$s"
   # The lock is held only for the reads: its subshell ends, and frees it, before the filter below runs. Its first line
   # is the clock as the lock was taken, so the wait for the lock (t0 to t1) and the scan (t1 to t2) are timed apart.
   t0=${EPOCHREALTIME//[!0-9]/}
   if [ "$names" = '[]' ]; then
     t1=$t0 l=''
   else
-    l=$( ( set -o pipefail; flock -s 5 || exit 1; echo "${EPOCHREALTIME//[!0-9]/}"
-      { archsince cards "$m" && echo && archsince retried "$m" && echo && olds && echo && recs; } \
-        | { LC_ALL=C grep -E '"step"[[:space:]]*:[[:space:]]*"review"' || [ $? = 1 ]; } ) 5>>"$STATE.checked.lock" 2>/dev/null) \
+    l=$( ( flock -s 5 || exit 1; echo "${EPOCHREALTIME//[!0-9]/}"
+      unknown=$(checkedunknown "$STATE.checked") || unknown=''
+      stdb findings "$first" "$last" "$names" "$unknown" ) 5>>"$STATE.checked.lock") \
       || { echo "willcheck: the card records could not be read" >&2; return 1; }
     t1=${l%%$'\n'*}; [[ $l == *$'\n'* ]] && l=${l#*$'\n'} || l=''
     [[ $t1 =~ ^[0-9]+$ ]] || { echo "willcheck: the card records' read gave no lock clock" >&2; return 1; }
   fi
-  out=$(jq -rRn --argjson dw "$x" --argjson names "$names" --argjson own "$own" --argjson pats "$pats" --argjson rules "$rules" --arg c "${CARDS:-}" --arg head "$WILLCHECK_HEAD" \
+  out=$(jq -rRn --argjson dw "$x" --argjson names "$names" --argjson own "$own" --argjson pats "$pats" "${rules[@]}" --arg c "${CARDS:-}" --arg head "$WILLCHECK_HEAD" \
     --argjson now "$now" --argjson days "$WILLCHECK_DAYS" --argjson top "$WILLCHECK_TOP" --argjson max "$WILLCHECK_MAX" \
     "$AREAJQ$LIMITCUT$HEALSKEYS$WILLCHECK_FOLD"'
     def kind: if test("\\btests?\\b"; "i") then "test" elif test("\\b(docs?|readme|comments?)\\b|docs/"; "i") then "docs" else "behaviour" end;
     def uniq: reduce .[] as $f ([]; if any(.[]; . == $f) then . else . + [$f] end);
-    [inputs | fromjson? | objects | select(.step == "review" and (.card | type) == "string")]
-    | group_by(.card)
-    | map(select(any(.[]; inwin)) | sort_by(.time // "") | to_entries | map(.value + {round: (.key + 1)}))
-    | add // []
-    | [.[]
+    $ARGS.named as $rules
+    | [inputs | select(length > 0) | fromjson
       | select(inwin)
       | .time as $time | .card as $card | .round as $round
-      | ((.judge | objects) // {}) as $j
-      | (if ($j.accepted | type) == "array" then [$j.accepted[] | objects | .finding | strings]
-         elif (.reused | type) == "string" then []
-         else [$j.declined | arrays[] | objects | .finding | strings] as $no
-           | [(.tail // .reason) | strings | splits("\n") | select(test("^\\s*\\[P[0-9]+\\]")) | select(. as $f | any($no[]; . == $f) | not)] end)[]
+      | .finding
       | {time: $time, card: $card, round: $round, f: (try shown($names) catch null)} | select(.f != null)]
     | [$own[] | try shown catch null | objects] as $o
     | ($o | map(.line) | uniq) as $ol

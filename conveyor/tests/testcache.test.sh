@@ -11,6 +11,97 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 
+# System reads used to discard a passing card file. Only two Test steps show whether dispatch skips it.
+t_tcsystem() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.cardSpine = ["system.test.sh"] | .test.fileCommand = "bash"'
+  fx_wt 'echo edit >> a.txt' system.test.sh 'set -e
+    cat /etc/localtime >/dev/null
+    if [ -e /etc/gitconfig ]; then cat /etc/gitconfig >/dev/null; fi
+    ls /sys/devices/system/node >/dev/null
+    echo ran >> "$STUB/starts"'
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB BASH_ENV
+    tests "$FXWT" || exit 10
+    key=$(awk "/^system.test.sh/ {print \$2}" "$FXWT.deps/.stored")
+    m=$ST/testcache/v1/$key
+    grep -q "^f /etc/localtime" "$m" && grep -q "^[fm] /etc/gitconfig" "$m" &&
+      grep -q "^d /sys/devices/system/node" "$m" || { cat "$m"; exit 11; }
+    # Require a fresh lookup, without the previous selection.
+    rm -f "$FXWT.rerun"
+    tests "$FXWT" && grep -q "kept from the run at" "$FXWT.testlog/cache"'
+  [ "$RC" = 0 ] && [ "$(< "$STUB/starts")" = ran ] ||
+    fail "system reads lost the pass or ran twice ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test" "$FXWT.testlog/cache" "$STUB/starts")"
+}
+
+# A pass must expire for each kind of outside read, even when the checkout never changes.
+t_tcoutside() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  setup '[]'
+  fx_wt ':' a.test.sh 'cat "$ext/input" && ! test -e "$ext/missing" && ls "$ext/list"'
+  # /tmp and the tracer's TMPDIR are exempt. Keep the private fixture outside both.
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'export ext
+    ext=$(mktemp -d /var/tmp/conveyor.XXXXXXXX) || exit 10
+    trap "rm -rf -- \"$ext\"" EXIT
+    mkdir "$ext/list" && echo one > "$ext/input" || exit 11
+    so=$(cachedeps) || exit 12
+    TC_CMD=run
+    CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$STUB/reads LD_PRELOAD=$so bash "$FXWT/a.test.sh" || exit 13
+    tc_store "$FXWT" a.test.sh "$STUB/reads" 0 && tc_check "$FXWT" a.test.sh || exit 14
+    echo two > "$ext/input" && ! tc_check "$FXWT" a.test.sh || exit 15
+    echo one > "$ext/input" && touch "$ext/missing" && ! tc_check "$FXWT" a.test.sh || exit 16
+    rm "$ext/missing" && tc_check "$FXWT" a.test.sh || exit 17
+    touch "$ext/list/new" && ! tc_check "$FXWT" a.test.sh || exit 18
+    rm "$ext/input" && ! tc_store "$FXWT" a.test.sh "$STUB/reads" 0 &&
+      grep -F "$ext/input" "$FXWT.test" | grep "No such file" >/dev/null'
+  [ "$RC" = 0 ] || fail "outside input stayed cached or disappeared without a reason ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Resolved Node reads used to lose the pass, or miss a lockfile change under /tmp.
+t_tclinked() {
+  [[ $OSTYPE == linux* ]] && command -v gcc > /dev/null || return 0 # cachedeps needs Linux and gcc
+  setup '[]'
+  # shellcheck disable=SC2016 # fileeach supplies the test path
+  tune --arg cmd 'node "$CONVEYOR_TEST_FILE"' '.linkFromMain = ["node_modules","web/node_modules"]
+    | .test.cache = "manifest" | .test.fileCommand = $cmd | .tests.patterns = ["*.test.mjs"]
+    | .test.cardSpine = ["linked.test.mjs"]'
+  mkdir -p "$R/web/node_modules" "$R/node_modules" || fail "dependency folders"
+  echo data > "$R/web/node_modules/input"
+  fx_wt 'echo changed >> a.txt' package-lock.json '{}' web/package.json '{}' linked.test.mjs \
+    'import {readFileSync, realpathSync} from "node:fs";
+     readFileSync(realpathSync("web/node_modules/input"));'
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
+    deps "$FXWT" && tests "$FXWT" || exit 10
+    read -r f key < "$FXWT.deps/.stored" && [ "$f" = linked.test.mjs ] || exit 11
+    m=$ST/testcache/v1/$key
+    grep -qxF "F web/node_modules" "$m" && grep -qxF "F web/package.json" "$m" || exit 12
+    packget test.fileCommand fc && TC_CMD=$(fullcmdkey "$FXWT" "test.fileCommand: $fc") || exit 13
+    tc_check "$FXWT" "$f" card || exit 14
+    echo "{\"lockfileVersion\":3}" > "$FXWT/package-lock.json" && ! tc_check "$FXWT" "$f" card'
+  [ "$RC" = 0 ] || fail "linked Node pass missing or stale ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test")"
+}
+
+# A Node manifest cannot cover a second link to Python packages or mask a change to uv.lock.
+t_tclinkmixed() {
+  setup '[]'
+  tune '.linkFromMain = ["node_modules",".venv"]'
+  mkdir -p "$R/node_modules" "$R/.venv" || fail "dependency folders"
+  fx_wt ':' a.test.sh true package.json '{}'
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }
+    deps "$FXWT" && CONVEYOR_DEPS_LINKS=$(tc_links "$FXWT") || exit 10
+    TC_CMD=$(fullcmdkey "$FXWT" run) || exit 11
+    printf "%s\n" "F node_modules" "F .venv" > "$STUB/manifest"
+    tc_store "$FXWT" a.test.sh "$STUB/manifest" 0 && [ -z "$TC_STORED" ] || exit 12
+    echo one > "$FXWT/uv.lock"
+    tc_store "$FXWT" a.test.sh "$STUB/manifest" 0 && tc_check "$FXWT" a.test.sh || exit 13
+    echo two > "$FXWT/uv.lock" && ! tc_check "$FXWT" a.test.sh'
+  [ "$RC" = 0 ] || fail "mixed link pass missing or stale ($RC): $(cat "$T/$CASE/run.out")"
+}
+
 # A child must record inherited reads again. Even a valid prefix cannot earn a pass after a lost line.
 t_tctracefailure() {
   [[ $OSTYPE == linux* ]] && command -v gcc > /dev/null || return 0 # cachedeps needs Linux and gcc
@@ -58,10 +149,10 @@ else:
         [ -z "$err" ] || { echo "$mode: $err"; exit 11; }
       if [ "$mode" = ok ]; then
         [ "$(grep -cx "F dep" "$m")" = 2 ] && grep -qx "M child" "$m" && grep -qx "M after" "$m" || { cat "$m"; exit 12; }
-        tc_lines "$m" >/dev/null || exit 12
+        tc_lines "$m" store >/dev/null || exit 12
         # A sandbox exec loses the mapping. Check before namespace setup, even on hosts that forbid it.
         if command -v bwrap >/dev/null; then
-          CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bwrap --version && ! tc_lines "$m" || exit 15
+          CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bwrap --version && ! tc_lines "$m" store || exit 15
         fi
       else
         grep -qx "F dep" "$m" && ! tc_store "$FXWT" a.test.sh "$m" 0 && [ -z "$TC_STORED" ] || { echo "$mode"; exit 13; }
@@ -70,7 +161,7 @@ else:
     done
     # Filtering the run logs must not turn a failed trace into a clean manifest.
     fullstore "$FXWT" ""
-    [ -z "$FS_STORED" ] && ! tc_lines "$FXWT.deps/short.test.sh" || exit 14'
+    [ -z "$FS_STORED" ] && ! tc_lines "$FXWT.deps/short.test.sh" store || exit 14'
   [ "$RC" = 0 ] || fail "lost child reads, duplicate records or accepted incomplete trace ($RC): $(cat "$T/$CASE/run.out")"
 }
 

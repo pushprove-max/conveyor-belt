@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Bind outside tracer lines at store and check the saved observations on reuse."""
+
+import hashlib
+import os
+import stat
+import sys
+
+
+def version(kind: bytes, path: bytes, info: os.stat_result) -> bytes:
+    if kind == b"f" and path.startswith((b"/sys/", b"/run/")):
+        return str(info.st_mode).encode()
+    sec, ns = divmod(info.st_ctime_ns, 1_000_000_000)
+    return f"{info.st_mode}:{info.st_dev}:{info.st_ino}:{info.st_size}:{sec}:{ns}".encode()
+
+
+def fingerprint(kind: bytes, path: bytes, observed: bytes) -> bytes:
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        if kind == b"m":
+            return b"-"
+        raise
+    if kind == b"m":
+        raise ValueError("the missing path now exists")
+    mode = info.st_mode
+    if observed and observed != version(kind, path, info):
+        raise ValueError("the input changed after the test read it")
+    if kind == b"d":
+        if not stat.S_ISDIR(mode):
+            raise ValueError("expected a folder")
+        return hashlib.sha256(b"".join(name + b"\0" for name in sorted(os.listdir(path)))).hexdigest().encode()
+    return file_digest(path, mode)
+
+
+def file_digest(path: bytes, mode: int) -> bytes:
+    digest = hashlib.sha256(str(mode).encode() + b"\0")
+    if not path.startswith((b"/sys/", b"/run/")):
+        if stat.S_ISLNK(mode):
+            digest.update(os.readlink(path))
+        elif stat.S_ISREG(mode):
+            with open(path, "rb") as stream:
+                for block in iter(lambda: stream.read(131072), b""):
+                    digest.update(block)
+        else:
+            raise ValueError("expected a regular file or link")
+    return digest.hexdigest().encode()
+
+
+def parse(manifest: str, store: bool) -> tuple[set[bytes], dict[bytes, tuple[int, bytes]]]:
+    lines: set[bytes] = set()
+    outside: dict[bytes, tuple[int, bytes]] = {}
+    with open(manifest, "rb") as source:
+        for number, row in enumerate(source, 1):
+            line = row.removesuffix(b"\n")
+            key, sep, expected = line.partition(b"\t")
+            kind, space, path = key.partition(b" ")
+            absolute = kind in (b"f", b"m", b"d")
+            parts = path[1:] if absolute else path
+            root = (kind, path) in ((b"D", b"."), (b"d", b"/"))
+            if kind == b"X":
+                raise ValueError(f"line {number}, {os.fsdecode(path)}: the path contains a newline")
+            if (not space or b"\0" in path or (absolute and not path.startswith(b"/"))
+                    or (not absolute and kind not in (b"F", b"M", b"D"))
+                    or (not root and any(p in (b"", b".", b"..") for p in parts.split(b"/")))
+                    or bool(sep) != (absolute and (not store or kind != b"m"))
+                    or (sep and (not expected or b"\t" in expected))):
+                raise ValueError(f"line {number}, {os.fsdecode(line)}: invalid read manifest line")
+            if absolute:
+                if key in outside and expected != outside[key][1]:
+                    raise ValueError(f"line {number}, {os.fsdecode(path)}: conflicting observations")
+                outside.setdefault(key, (number, expected))
+            else:
+                lines.add(key)
+
+    if not lines and not outside:
+        raise ValueError("the manifest holds no line: the tracer did not run")
+    return lines, outside
+
+
+def checked(manifest: str, store: bool, batch: str) -> list[bytes]:
+    lines, outside = parse(manifest, store)
+    seen: dict[bytes, bytes] = {}
+    if batch and outside:
+        with open(batch, "rb") as saved:
+            for row in saved:
+                key, value = row.rstrip(b"\n").split(b"\t")
+                seen[key] = value
+    for key, (number, expected) in outside.items():
+        try:
+            if key not in seen:
+                seen[key] = fingerprint(key[:1], key[2:], expected if store else b"")
+                if batch:
+                    with open(batch, "ab") as saved:
+                        saved.write(key + b"\t" + seen[key] + b"\n")
+            if store and expected and expected != version(key[:1], key[2:], os.lstat(key[2:])):
+                raise ValueError("the input changed while computing the digest")
+            if not store and expected != seen[key]:
+                raise ValueError("the input changed since the pass was kept")
+        except (OSError, ValueError) as error:
+            raise ValueError(f"line {number}, {os.fsdecode(key[2:])}: {error}") from error
+        lines.add(key + b"\t" + seen[key])
+    return sorted(lines)
+
+
+if __name__ == "__main__":
+    try:
+        result = checked(sys.argv[1], sys.argv[2] == "store", sys.argv[3])
+    except (OSError, ValueError) as exc:
+        sys.exit(f"{sys.argv[1]}, {exc}")
+    sys.stdout.buffer.write(b"\n".join(result) + b"\n")

@@ -1,7 +1,7 @@
 {
   "conveyorPreset": 1,
   "presets": [
-    {"id": "factory-default", "name": "Factory default", "from": null, "version": 2,
+    {"id": "factory-default", "name": "Factory default", "from": null, "version": 3,
       "what": "The rules that Conveyor recommends for a new project.",
       "set": {"cap": 8, "guard": null, "judgeOn": true, "depGuard": true, "pushCheck": true, "landAs": "pr", "prMerge": "release", "suiteAtOnce": 8, "suiteMode": "parallel",
         "start": "held", "startCollaborator": "queue", "judgeRare": [], "judgeAlways": [], "fixSession": "fresh", "suiteMachine": {"kind": "local"}, "laneLend": false,
@@ -11,7 +11,7 @@
           ["red", "hand", "followup", "issue"], ["followup", "issue", "heal"]],
         "rules": {"P0": true, "P1": true, "P2": true, "P3": true, "followups": true, "push": true, "visible": false, "split": "on", "pick": "off", "lint": true,
           "testissues": false, "foremanissues": true, "followupissues": false, "releaseissues": false, "splitissues": false, "healsdays": 90,
-          "followupdepth": 3, "blockrun": 3, "cardusd": 20, "issueusd": 50, "dayusd": 0, "failfast": false, "teststeponly": false, "testskip": false, "teststep": "on",
+          "followupdepth": 3, "blockrun": 3, "cardusd": 20, "issueusd": 50, "dayusd": 0, "bugproof": false, "failfast": false, "teststeponly": false, "testskip": false, "teststep": "on",
           "pushbatch": false, "pushbatchwhen": 2, "pushbatchtests": "linked", "flakyheld": false, "docsweeps": false, "harmbatch": false, "healbatch": false,
           "mutwhen": "off", "mutmin": 70, "serena": [], "never": [], "reviewsmin": 3, "reviewsmax": 4}}}
   ],

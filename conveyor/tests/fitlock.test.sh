@@ -140,6 +140,7 @@ declock() { # <answer> <new text> <how: fix or testfix> [<after>] [<body>]
     issue=$(jq -c ".[0]" "$STUB/issues.json")
     git -C "$R" worktree add -q --detach "$wt" && resumeplan && [ "$from" = c7 ] || { echo "c8 did not take up the kept patch of c7: $err"; exit 3; }
     printf "grep -qx two a.txt\n" > "$wt/t.test.sh"; printf "grep -qx two a.txt\n" > "$wt/o.test.sh"; git -C "$wt" add -A || exit 4
+    CARDCTL="{\"rules\":{\"bugproof\":true}}"
     bugproofed c8 "$wt" "$issue" || { echo "the proof of c8 did not hold: $(cat "$wt.unfixed")"; exit 5; }
     redbrief() { :; }; lintgate() { return 0; }; began() { :; }
     reviewed() { cp "$T/$CASE/said" "$1.review" && echo "{\"model\":\"m\",\"effort\":\"medium\",\"usage\":{\"input\":7,\"output\":1},\"sec\":9}"; }

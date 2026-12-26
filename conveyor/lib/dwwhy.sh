@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# The block reason of a Done-when check that could not run, its check again after a fix (dwagain()), and the evidence a review fix that changed nothing keeps (dwhold(), dwheld()), the checks after a fix (checkedrest(); checkedgate(), a gate fix's, on the reply dwsave() kept), and each fix round's diff that again() (lib/donewhen.sh) shows once (againdiff()). Sourced by lib/donewhen.sh: dwchecked() (and dwagain()) sends donewhen()'s
+# The block reason of a Done-when check that could not run, its check again after a fix (dwagain()), the evidence
+# a review fix that changed nothing keeps (dwhold(), dwheld()), the reply checkedrest() saves for checkedgate(),
+# and each fix round's diff that again() (lib/donewhen.sh) shows once (againdiff()).
+# Sourced by lib/donewhen.sh: dwchecked() (and dwagain()) sends donewhen()'s
 # stderr to a new file beside the worktree (mktemp: made only where no file is, under a name no session knows), never
 # to <worktree>.dwerr itself: a session can leave that path as a symlink to a file outside the worktree, and a write
 # through it would overwrite that file. It removes the new file and any <worktree>.dwerr once the check ran, and blocks
@@ -22,10 +25,10 @@ dwkeep() { # <worktree> <file>
   dwwhy "$2"
   [ -z "$2" ] || mv -fT -- "$2" "$1.dwerr" 2>/dev/null || rm -f -- "$2"
 }
-# The fix line of a DOCSFIX or CHECKFIX session of checked() (lib/donewhen.sh), with <reason> on <the session's
+# The fix line of a docs fix (docschecked()) or a narrow gate fix (checkedgate()), with <reason> on <the session's
 # fields>. Such a session leaves its edits unstaged and replaces <worktree>.out with a reply that holds no D<n> line.
-# When it changed the worktree's tree (treeof()) from <tree before>, the one the last Done-when check read (checked()
-# takes it after dwchecked() and again before the CHECKFIX session, after any DOCSFIX check), donewhen() runs again on that tree, staged, with <reply>, the reply that check read
+# When a docs fix changes the tree (treeof()) from <tree before>, the one the last Done-when check read,
+# donewhen() runs again on that tree, staged, with <reply>, the reply that check read
 # (kept then, before any such session replaced it), and the line carries its result as dwchecked() puts it (doneWhen,
 # doneWhenItems, doneLines): dwopen() (lib/dwopen.sh) and reviewseen() (<worktree>.donewhen, lib/card.sh) then read
 # the tree the card goes on with. With the same tree, no check runs and the line is as before; with <tree before>
@@ -68,25 +71,13 @@ dwheld() { # <worktree> <held> <tree now> <issue json>
     || { [ -z "$f" ] || rm -f -- "$f"; echo "conveyor: the Done-when evidence of $1 could not be kept: the fix's own stays" >&2; }
   return 0
 }
-# The rest of checked() (lib/donewhen.sh) after its Done-when check, which read <reply> on the tree there now: the docs
-# lines (docschecked()), then the project's checks (treecheck()), a failure going to one CHECKFIX session (after the card
-# prompt and its shots line, mockupshots(), lib/mockup.sh, as cardtest() puts it, lib/cardland.sh) whose change has
-# the Done-when check run again with <reply> (dwagain()); a second failure blocks the card. Fails when the card blocked.
-# When they pass, <reply> is saved (dwsave()) with the tree there now, the one the last Done-when check passed on, for
-# a later gate fix (checkedgate()).
+# Save the reply against the tree left by any docs fix, for a later gate fix (checkedgate()).
 checkedrest() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <reply>
-  local out t r dwt
+  local dwt
   dwt=$(treeof "$3"); docschecked "$1" "$2" "$3" "$5" "$4" "$dwt" "$6" || return 1
-  out=$(treecheck "$3"); r=$?
-  [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
-  [ $r != 0 ] || { dwsave "$3" "$4" "$6"; warmon "$1" "$2" "$3"; return 0; }
-  began "$1" "$2" fix; dwt=$(treeof "$3") # the tree the last Done-when check read: the first one's, or a DOCSFIX's dwagain()
-  t=$(mockupshots "$3"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$3" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
-  dwagain "$1" "$2" "$3" "$4" "$dwt" "$6" "$t" "the project's checks failed (test.checkCommand)" || return 1
-  ownerwait "$1" "$2" "$3" fix || return 1
-  out=$(treecheck "$3"); r=$?
-  [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
-  [ $r = 0 ] || { block "$1" "$2" "$3" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return 1; }; dwsave "$3" "$4" "$6"; warmon "$1" "$2" "$3"
+  dwsave "$3" "$4" "$6"
+  warmon "$1" "$2" "$3"
+  return 0
 }
 # <worktree>.dwreply: the reply the last Done-when check of checked() read once it passed, its first line the cksum of
 # <issue json> and the tree that check read (treeof()). A new file (mktemp), renamed over the path, so a symlink a

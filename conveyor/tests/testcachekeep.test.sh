@@ -4,6 +4,61 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A writer after the traced file exits must not give its pass to the new contents at store or lookup.
+t_tclatewrite() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.cardSpine = ["early.test.sh"] | .test.fileCommand = "bash"'
+  fx_wt 'echo edit >> a.txt' early.test.sh 'cat "$input"'
+  # Keep cleanup outside the engine so a child exiting cannot remove the input before cardstore.
+  local input
+  input=$(mktemp /var/tmp/conveyor.XXXXXXXX) || fail "cannot create outside input"
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in "export input=$(printf %q "$input")"'
+    unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB BASH_ENV
+    echo first > "$input" || exit 11
+    eval "original_$(declare -f cardstore)"
+    cardstore() {
+      if [ "$(< "$input")" = first ]; then echo second > "$input" || exit 12; fi
+      original_cardstore "$@"
+    }
+    tests "$FXWT" && [ ! -s "$FXWT.deps/.stored" ] &&
+      grep -F "$input: the input changed after the test read it" "$FXWT.test" || exit 13
+    rm -f "$FXWT.rerun"
+    tests "$FXWT" && [ -s "$FXWT.deps/.stored" ] || exit 14
+    echo third > "$input"
+    ! tc_check "$FXWT" early.test.sh 2>"$STUB/miss" &&
+      grep -F "$input: the input changed since the pass was kept" "$STUB/miss"'
+  rm -f -- "$input" || fail "cannot remove outside input"
+  [ "$RC" = 0 ] || fail "wrong pass or change reason ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test")"
+}
+
+# A same-card pass could skip a changed input during the slot wait, or go unchecked without a changed row.
+# An unchanged retry must also keep a pass whose manifest is gone.
+t_tckeepfix() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.cardSpine = ["hit.test.sh","race.test.sh","gone.test.sh"] | .test.fileCommand = "bash"'
+  fx_wt 'echo edit >> a.txt' hit.test.sh 'echo hit >> "$STUB/starts"' \
+    race.test.sh 'cat dep >> "$STUB/starts"' dep first gone.test.sh 'echo gone >> "$STUB/starts"'
+  # Only consecutive runs exercise the saved list and the manifests together.
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB BASH_ENV
+    tests "$FXWT" && test -s "$FXWT.deps/.stored" || exit 10
+    gone=$(tc_key gone.test.sh) || exit 13
+    echo fix >> "$FXWT/a.txt" && git -C "$FXWT" add a.txt || exit 11
+    : > "$STUB/starts"
+    slot_served() { echo "$value" > "$FXWT/dep"; }
+    for value in second third; do
+      if [ "$value" = third ]; then rm "${ST:?}/testcache/v1/$gone"-* || exit 14; fi
+      tests "$FXWT" && testrec "$FXWT" 0 0 >> "$STUB/records" || exit 12
+    done'
+  [ "$RC" = 0 ] && [ "$(paste -sd, "$STUB/starts")" = second,third ] &&
+    jq -se 'length == 2 and all(.[]; .ran == ["race.test.sh"] and
+      any(.why["hit.test.sh"][]; contains("inputs match a saved pass")))' "$STUB/records" >/dev/null ||
+    fail "wrong same-card starts or reuse ($RC): $(cat "$T/$CASE/run.out" "$STUB/starts" "$STUB/records" "$FXWT.test" 2>&1)"
+}
+
 # A new card used to start every Spine file. A lookup before the slot wait would skip race.test.sh too.
 t_tckeep() {
   local next=$T/$CASE/cards/c8 sha f
@@ -19,7 +74,7 @@ t_tckeep() {
     '[ -z "${CONVEYOR_DEPS_OUT:-}" ] || { echo "F $CONVEYOR_TEST_FILE"
       case $CONVEYOR_TEST_FILE in
         race.test.sh) echo "F dep" ;;
-        out.test.sh) echo "X /outside/input" ;;
+        out.test.sh) echo "X /outside/line\nbreak" ;;
       esac
     } > "$CONVEYOR_DEPS_OUT"' > "$STUB/test-cmd"
   # shellcheck disable=SC2016 # expanded in fx_in
@@ -33,7 +88,7 @@ t_tckeep() {
   for f in hit race fail part no bad own new; do
     grep -qF "$f.test.sh"$'\t' "$FXWT.deps/.stored" || fail "missing source pass for $f: $(cat "$T/$CASE/run.out")"
   done
-  ! grep -qF out.test.sh "$FXWT.deps/.stored" || fail "outside read earned a pass"
+  ! grep -qF out.test.sh "$FXWT.deps/.stored" || fail "newline in a path earned a pass"
   tune '.test.files["no.test.sh"].noCache = true'
   echo unrelated >> "$R/a.txt" && git -C "$R" commit -qm "unrelated main change" -- a.txt &&
     git -C "$R" worktree add -q --detach "$next" &&

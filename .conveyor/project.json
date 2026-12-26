@@ -262,8 +262,9 @@
     "*.test.tsx": ".conveyor/rules/test-hygiene.md"
   },
   "split": {
-    "doneWhen": 4,
-    "files": 6,
+    "doneWhen": 6,
+    "files": 8,
+    "areas": 4,
     "chars": 3000
   },
   "privacy": {

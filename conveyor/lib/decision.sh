@@ -279,7 +279,7 @@ buildsession() { # <card> <issue> <worktree> <prompt> [<plan: 0 or 1>]
   askall "$1" "$2" "$3" "$t"
 }
 # askowner() for each request a build session of <card> left in <worktree>, until the resumed session ends with none.
-# <fields> are those of every session of the step not yet on a line, folded (BOTHTRIES, lib/review.sh): askowner()
+# <fields> are those of every session of the step not yet on a line, folded (BOTHTRIES, lib/reviewretry.sh): askowner()
 # gives them to the dollar limits before the answer's session starts, and charges them to the blocked line when it
 # fails. Prints the step's fields; fails with the reason the card is blocked with.
 askall() { # <card> <issue> <worktree> <fields>
@@ -295,7 +295,7 @@ askall() { # <card> <issue> <worktree> <fields>
 # the snapshot's asks; it is removed after the start line and on each failure after the answer. The asking session is
 # not on a line yet, so the dollar limits read it as one more build line (SPENTMORE, spent(), lib/records.sh) before
 # the resumed session starts. Prints the resumed session's fields, the asking session's
-# folded in as its first try (BOTHTRIES, lib/review.sh), so the build line prices both. Before the resume, the answer
+# folded in as its first try (BOTHTRIES, lib/reviewretry.sh), so the build line prices both. Before the resume, the answer
 # (who chose which option, a won't-fix one too) is kept for the card's review and fix sessions (answerkeep()), after
 # its filing (askfiling()): a filing that fails keeps no answer, so a retry asks again. Fails, with
 # the reason the card is blocked with, the file removed and the asking session's fields in <worktree>.spent

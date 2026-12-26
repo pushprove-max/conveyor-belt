@@ -548,7 +548,7 @@ limitreset() { # <words>
   [ -n "${m[1]}" ] || [ "$t" -gt "$(date +%s)" ] || t=$((t + 86400))
   echo "$t"
 }
-TRYFOLD=$(<"$CODE/jq/tryfold.jq") # the jq defs the two folds of a step's tries share: APIFOLD, below, and BOTHTRIES (lib/review.sh, sourced after this file)
+TRYFOLD=$(<"$CODE/jq/tryfold.jq") # the jq defs the two folds of a step's tries share: APIFOLD, below, and BOTHTRIES (lib/reviewretry.sh, sourced after this file)
 # A step's fields with those of the tries the API refused before it ($p) folded in. As with a review's two attempts
 # (BOTHTRIES): when a refused try's usage is unknown or only part of it, or it ran on another model, unread says so,
 # so the step is priced as an estimate, never as exact; the usage counted is kept (one try's alone when the other's is unknown, with its split; a try's on another model in alsoUsed, with its split: TRYFOLD). An OpenCode cost (usage.cost) is the sum when both report one, else left out. A resumed try (session1()) leaves it resumed, or resumedEmpty; a fix try that resumed the last session, or lost that resume, leaves it resumedFix or resumeLost, whatever the try after it does (it may start fresh, or resume the session a fresh try left: claudelast(), fixresume()).
@@ -612,7 +612,7 @@ apirun() {
   [ "$1" != codexreview ] || codex=true
   apihold "$wt" "$st" "$o"
   while :; do
-    rm -f "$wt.spent" "$wt.treecpu"; t=$("$@"); rc=$?; [ ! -s "$wt.treecpu" ] || tc=$(<"$wt.treecpu"); rm -f "$wt.treecpu" # tc: the newest treeCpuAt a try's watch read (<worktree>.treecpu, session1()), as watch() removes its live record when the try ends; the record of the wait below keeps it, so health reads a card whose session the API refused as "busy", not "none", while that use is within its limit
+    rm -f "$wt.spent" "$wt.treecpu"; t=$(unset CONVEYOR_STDB_SOCK; "$@"); rc=$?; [ ! -s "$wt.treecpu" ] || tc=$(<"$wt.treecpu"); rm -f "$wt.treecpu" # tc: the newest treeCpuAt a try's watch read (<worktree>.treecpu, session1()), as watch() removes its live record when the try ends; the record of the wait below keeps it, so health reads a card whose session the API refused as "busy", not "none", while that use is within its limit
     [ "$1" != session1 ] || { codex=false; [ ! -e "$wt.out.codex" ] || codex=true; }; oc=false; [ "$1" != opencodereview ] && ! jq -e '.model // "" | startswith("opencode:")' "$wt.spent" >/dev/null 2>&1 || oc=true # oc: this try ran on OpenCode (its own spent record's model, before the fold below), so its words stay out of the reason
     # What the tries the API refused before this one used is on the step's line too, or on the blocked one's spent.
     if [ "$used" != null ]; then
@@ -691,7 +691,8 @@ newtexts() { # <the name of a variable that holds a prompt>
 # card's briefs folder, and nowhere
 # else (in a benchmark's task container it has no Codex sandbox, the container being the sandbox: codexsb()); its one
 # PreToolUse hook, on every tool, is the guard hook (cxready()), which runs the same settings file's hooks before each
-# call. Hooks are on, and run without Codex's trust prompt, which a headless session cannot answer; Codex's web search,
+# call. Its Stop hook runs lintstop.sh once per turn unless it already blocked the stop. Hooks run without
+# Codex's trust prompt, which a headless session cannot answer; Codex's web search,
 # a tool no hook is given, is off. Its commands get no terminal (unified_exec_tty off), so their input is closed:
 # write_stdin, which types into a command already running and is given no hook, can only wait for output, and Codex
 # refuses keys sent with it (a Codex without the feature fails to start). It runs on no Claude account.
@@ -706,7 +707,7 @@ sq() { local q="'"; printf "'%s'" "${1//$q/$q\\$q$q}"; } # <word>: it single-quo
 . "$HERE/lib/buildersandbox.sh" || exit 1
 . "$HERE/lib/ocexec.sh" || exit 1
 builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: claude, opencode, codex or antigravity> [Claude or OpenCode session id, Codex thread or agy conversation to resume]
-  local h a=() j=(--json)
+  local h stop a=() j=(--json)
   cd "$1" && mkdir -p "$1.briefs" || exit 1; ! h=$(sgbindir) || export PATH="$h:$PATH" # PATH: the plugin's bin/ when ast-grep is installed (bin/ast-grep runs: sgbindir(), lib/agy.sh), for each CLI, so the session runs `ast-grep` by name: a card session loads no plugin, so its CLI puts no bin/ there
   export CONVEYOR_CARD=${1##*/} CONVEYOR_BRIEFS=$1.briefs CONVEYOR_TESTSTEPONLY=0 CONVEYOR_PLAN_REQUIRED=0 CONVEYOR_DEADLINE=$(($(date +%s) + BUILD_TIMEOUT)); ! teststeponly || CONVEYOR_TESTSTEPONLY=1; [ "${PLANREQ:-}" != 1 ] || CONVEYOR_PLAN_REQUIRED=1 # PLAN_REQUIRED: 1 only in a build session that buildsession() (lib/decision.sh) runs with PLANREQ 1 (planneed(), lib/modelpick.sh), its resumes too, for the hook conveyor/guards/plan-before-edit.sh; 0 in every other session, whatever the loop inherited; no tool list changes with it, so the prompt cache stays whole. DEADLINE: when the session's timeout below ends, for the command guard's wr_deadline(), which refuses a command timeout that reaches it. BRIEFS: kept long outputs (tools/outbrief.sh), gone with the card. TESTSTEPONLY: the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), 1 on, 0 off whatever the loop inherited, for the card's command guard (conveyor/guards/bash-guardrails.sh), which refuses the session's test commands while it is on.
   buildersandbox "$1" || exit 1
@@ -715,6 +716,8 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       # The hook's command, each word single-quoted for the shell Codex runs it with, as a TOML string (JSON's escapes are TOML's).
       h=$(jq -rn --arg c "node $(sq "$CX_GUARD") $(sq "$1.settings") $(sq "$1")" \
         '"[{matcher = \"*\", hooks = [{type = \"command\", command = \($c | @json), timeout = 600}]}]"') || exit 1
+      stop=$(jq -rn --arg c "bash $(sq "$CODE/lintstop.sh")" \
+        '"[{hooks = [{type = \"command\", command = \($c | @json), timeout = 180}]}]"') || exit 1
       # A pool that cannot be made is left out: a test run then says why it takes no slot.
       ! slot_pool >/dev/null 2>&1 || a=(--add-dir "$SLOT_DIR")
       a+=(--add-dir "$1.shots.d")
@@ -725,7 +728,7 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       [ -z "${7:-}" ] || { a+=(resume "$7" --json); j=(); } # the thread it resumes (session1()): `codex exec <sandbox, folder, write folders> resume <thread_id> --json <the rest> -`, as exec takes those three before its resume command
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec "${j[@]}" "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
         -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \
-        --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
+        --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" -c "hooks.Stop=$stop" - <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
     opencode) ocexec "$1" "$BUILD_TIMEOUT" "$3" "$4" "${7:-}" <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2${SERENA_SAY-}" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
     *) { if [ -n "${CLROUTE:-}" ]; then proxyenv "$CLROUTE"; else proxyenv; fi; } && acctrun "$5" || exit 1; claudeargs "$1.settings"; [ -z "${7:-}" ] || a=(--resume "$7"); [ -z "${USDLEFT:-}" ] || [ "$CLAUDE_MB" != 1 ] || a+=(--max-budget-usd "$USDLEFT"); [ -z "${BUILDLEAN:-}" ] || a+=(--tools "$LEANTOOLS" --system-prompt "$LEANSYS") # the session it resumes (session1()); CLAUDE_ARGS: claudeargs(), lib/control.sh; the cap, above; BUILDLEAN: session1()

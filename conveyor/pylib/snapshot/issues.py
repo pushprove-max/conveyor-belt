@@ -7,13 +7,14 @@ import os
 import subprocess
 import time
 
+from .. import locks
 from ..control import core
 from ..tracker import get_tracker
 from ..tracker.base import TrackerError
 from . import benefit
 from .cards import needs
 from .facts import PackError, readjson, readtext
-from .jqv import loads, todate, unique
+from .jqv import loads, todate, unique, unique_by
 
 FIELDS = "number,title,body,labels,milestone,createdAt,authorAssociation,stateReason"
 OPENQ = """query($owner: String!, $repo: String!, $endCursor: String) {
@@ -102,7 +103,13 @@ def snapissues(f):
     except OSError:
         newer = False
     if newer:
-        return readjson(own)
+        # Like issueslist(), keep pending retries open so adoption cannot remove their holds.
+        with locks.held(own + ".lock", shared=True):
+            queue = readjson(own)
+            pending = docs(core.readfile(own + ".retry").decode())
+            if queue is None:
+                return None
+            return queue + unique_by([p["issue"] for p in pending if p["issue"] is not None], lambda i: i["number"])
     try:
         return openissues(f, FIELDS)
     except GhFailed:

@@ -31,7 +31,7 @@ t_h22stored() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cachedeps() { echo "$STUB/tracer.so"; }; wt=$FXWT
     mkdir -p "$wt.deps" "$wt.testlog" && printf "%s\n" "== a.test.sh" "-- ok a.test.sh" > "$wt.testlog/a.log" \
-      && printf "F a.test.sh\nX %s.rerun\n" "$wt" > "$wt.deps/a.test.sh" && printf "pass\ta.test.sh\n" > "$wt.rerun" || exit 8
+      && printf "F a.test.sh\nf %s.rerun\n" "$wt" > "$wt.deps/a.test.sh" && printf "pass\ta.test.sh\n" > "$wt.rerun" || exit 8
     cardstore "$wt" 1; echo "stored $(cat "$wt.deps/.stored")"; ls "$ST/testcache/v1"'
   local n; n=$(sed -n 's/^stored a\.test\.sh\t//p' "$T/$CASE/run.out")
   [ -n "$n" ] && grep -qxF -- "$n" "$T/$CASE/run.out" \
@@ -87,13 +87,13 @@ t_h22sharedown() {
 # Bug it catches (#3157): an engine case file runs git in the card's linked worktree, and git reads the worktree's
 # Git folder (<common>/worktrees/<name>) and the common Git folder (config, refs), both outside the checkout:
 # cardstore() kept the X lines and tc_store() refused every such pass. The owner's answer: those two folders are
-# ignored; any other outside read still refuses. The tracer is a stand-in, as the tracer leaves out each read under
-# /tmp, where the fixture is; each manifest holds the X lines the tracer writes for a checkout outside it, the paths
+# ignored; any other outside read stays bound. The tracer is a stand-in, as the tracer leaves out each read under
+# /tmp, where the fixture is; each manifest holds the lines the tracer writes for a checkout outside it, the paths
 # git's own for the fixture's linked worktree. a.test.sh read only the two folders, and a sh-accel builtins library
 # in the machine's cache folder (also ignored: the real tracer records none under /tmp, so t_h22realfile cannot show
 # it): kept. Each of b, c and d read one more path that is not the card's own: another worktree's folder under
 # worktrees/, a PATH lookup in the home folder that found nothing, a path that only starts with the common folder's
-# name. Each is refused.
+# name. Each must stay in the saved manifest.
 t_h22owngit() {
   setup '[]'
   tune '.test.cache = "manifest" | .test.fileCommand = "true"'
@@ -103,20 +103,23 @@ t_h22owngit() {
     { read -r g; read -r c; } < <(git -C "$wt" rev-parse --path-format=absolute --git-dir --git-common-dir)
     [[ $g == "$c"/worktrees/* ]] && mkdir -p "$wt.deps" "$wt.testlog" || exit 8
     for t in a b c d; do printf "%s\n" "== $t.test.sh" "-- ok $t.test.sh" >> "$wt.testlog/run.log"
-      printf "%s\n" "F $t.test.sh" "X $g/HEAD" "X $g/commondir" "X $c/config" "X $c/packed-refs" "X $c/refs/heads/HEAD" > "$wt.deps/$t.test.sh"; done
-    printf "X %s\n" "${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins-x86_64-bash5.1-0123456789abcdef.so" >> "$wt.deps/a.test.sh"
-    printf "X %s\n" "$c/worktrees/c8/HEAD" >> "$wt.deps/b.test.sh"; printf "X %s\n" "$HOME/.local/bin/git" >> "$wt.deps/c.test.sh"
-    printf "X %s\n" "${c}x/config" >> "$wt.deps/d.test.sh"; printf "pass\t%s.test.sh\n" a b c d > "$wt.rerun" || exit 8
-    cardstore "$wt" 1; echo "stored $(cut -f1 "$wt.deps/.stored" | paste -sd, -)"'
-  grep -qx 'stored a.test.sh' "$T/$CASE/run.out" \
-    || fail "the pass that read only the worktree's own Git folders was not kept, or a pass that read another outside path was (wanted a.test.sh alone): $(cat "$T/$CASE/run.out")"
+      printf "%s\n" "F $t.test.sh" "f $g/HEAD" "f $g/commondir" "f $c/config" "m $c/packed-refs" "m $c/refs/heads/HEAD" > "$wt.deps/$t.test.sh"; done
+    printf "f %s\n" "${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins-x86_64-bash5.1-0123456789abcdef.so" >> "$wt.deps/a.test.sh"
+    printf "m %s\n" "$c/worktrees/c8/HEAD" >> "$wt.deps/b.test.sh"; printf "m %s\n" "$HOME/.local/bin/git" >> "$wt.deps/c.test.sh"
+    printf "m %s\n" "${c}x/config" >> "$wt.deps/d.test.sh"; printf "pass\t%s.test.sh\n" a b c d > "$wt.rerun" || exit 8
+    cardstore "$wt" 1
+    while read -r f key; do
+      echo "$f $(grep -c "^[fmd] " "$ST/testcache/v1/$key")"
+    done < "$wt.deps/.stored"'
+  [ "$(grep "^[abcd]\.test.sh " "$T/$CASE/run.out" | sort)" = "$(printf "%s.test.sh %s\n" a 0 b 1 c 1 d 1)" ] \
+    || fail "wrong outside reads after filtering the worktree Git folders: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches (#3157), through the real caller: a card's run (tests()) gives each engine case file to
 # .conveyor/test-file.sh in the card's linked worktree; ga runs git there as conveyor/tests/lib.sh does at its start, gb
-# runs git in another card's worktree too. Only ga's pass is kept (cardstore(), <worktree>.deps/.stored). The real
+# runs git in another card's worktree too. Only gb's pass depends on that other folder. The real
 # tracer leaves out each read under /tmp, where the fixture is, so a git on the run's PATH stands in for it: each git
-# run writes to the run's manifest the case file and, as X lines, the Git folders git names for it (rev-parse). With
+# run writes to the run's manifest the case file and, as d lines, the Git folders git names for it (rev-parse). With
 # no run of the case file there is no manifest, and nothing is kept.
 t_h22gitrun() {
   local b=$T/$CASE/gbin f
@@ -126,7 +129,11 @@ t_h22gitrun() {
     || fail "the one-file runner could not be copied into main"
   # stub: the tracer stand-in named above; it runs the real git after it writes its lines
   printf '%s\n' '#!/usr/bin/env bash' 'd=.; [ "${1:-}" != -C ] || d=$2; f=${CONVEYOR_DEPS_OUT##*/}' \
-    "[ -z \"\${CONVEYOR_DEPS_OUT:-}\" ] || { echo \"F \${f//://}\"; $(type -P git) -C \"\$d\" rev-parse --path-format=absolute --git-dir --git-common-dir | sed 's/^/X /'; } >> \"\$CONVEYOR_DEPS_OUT\"" \
+    "[ -z \"\${CONVEYOR_DEPS_OUT:-}\" ] || { echo \"F \${f//://}\"; $(type -P git) -C \"\$d\" rev-parse --path-format=absolute --git-dir --git-common-dir |" \
+    "PYTHONPATH='$SRC/pylib' python3 -c 'import os, sys, testdeps
+for line in sys.stdin.buffer:
+    p = line.rstrip(b\"\\n\")
+    sys.stdout.buffer.write(b\"d \" + p + b\"\\t\" + testdeps.version(b\"d\", p, os.lstat(p)) + b\"\\n\")'; } >> \"\$CONVEYOR_DEPS_OUT\"" \
     "exec $(type -P git) \"\$@\"" > "$b/git" && chmod +x "$b/git" || fail "the tracer stand-in could not be made"
   for f in ga gb; do
     printf '%s\n' '#!/usr/bin/env bash' 'git -C "$(cd "$(dirname "$0")/../.." && pwd -P)" rev-parse -q --verify HEAD > /dev/null || exit 1' > "$R/conveyor/tests/$f.test.sh"
@@ -140,11 +147,12 @@ t_h22gitrun() {
   # write the fixture's lines to that run's manifest.
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
-    cachedeps() { echo "$STUB/tracer.so"; }; PATH='"$b"':$PATH; tests "$FXWT"; echo "rc $?"; echo "stored $(cut -f1 "$FXWT.deps/.stored" | paste -sd, -)"'
+    cachedeps() { echo "$STUB/tracer.so"; }; PATH='"$b"':$PATH; tests "$FXWT"; echo "rc $?"
+    while read -r f key; do echo "$f $(grep -c "^d " "$ST/testcache/v1/$key")"; done < "$FXWT.deps/.stored"'
   # The fixture run's output is indented: its own `== <file>` and `-- ok <file>` lines would be read by the run of
   # this file as files it ran.
-  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'stored conveyor/tests/ga.test.sh' "$T/$CASE/run.out" \
-    || fail "the card's run did not keep the pass of the case file that ran git in its own worktree alone: $(cat "$T/$CASE/run.out" "$FXWT.test" 2>&1 | sed 's/^/  | /')"
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'conveyor/tests/ga.test.sh 0' "$T/$CASE/run.out" && grep -qx 'conveyor/tests/gb.test.sh 1' "$T/$CASE/run.out" \
+    || fail "the card did not bind only the other worktree: $(cat "$T/$CASE/run.out" "$FXWT.test" 2>&1 | sed 's/^/  | /')"
 }
 
 # Bug it catches: a real engine case file, run by a card's run (tests()) under the real read-manifest tracer in the
@@ -152,13 +160,13 @@ t_h22gitrun() {
 # the run's git config), jq's ~/.jq, the machine's host file, and each PATH folder outside /usr where a program was
 # looked for and missed. And (the release suite of 1.43.0, whose runner had no XDG_DATA_HOME) the cases' engine
 # looked for the machine's versions folder (VERSIONS, lib/paths.sh) under the XDG_DATA_HOME the traced run is given
-# (fileeach()), as lib.sh let it through to the cases: its cd read the home, which is not there. Each is an X line,
-# so no pass of it was kept. The real tracer records no read under /tmp,
+# (fileeach()), as lib.sh let it through to the cases: its cd read the home, which is not there. These reads used to
+# prevent reuse. The real tracer records no read under /tmp,
 # where the fixture is: the machine's home here, and a PATH folder first on PATH, are paths outside /tmp that do not
 # exist, so each lookup in them is recorded. The engine is a copy (a link would be read through to this checkout), with
 # one real case file, cardorigin.test.sh: its lib.sh runs git and jq. Node probes CPU and memory limits before
-# the Board file runs. A direct lookup of a CPU limit must still refuse the pass and log the first lookup, not
-# the first path in sorted order. Only a run through the file runner exercises the tracer in both runtimes.
+# the Board file runs. A direct lookup must still be recorded. A newline must refuse the pass and name the path.
+# Only a run through the file runner exercises the tracer in both runtimes.
 t_h22realfile() {
   [[ $OSTYPE == linux* ]] && command -v gcc > /dev/null || return 0 # the real tracer is Linux's, built with gcc (cachedeps())
   local f fs=() board=.claude/scripts/__tests__/dashboard-logic.app-tabs.test.mjs
@@ -178,7 +186,7 @@ t_h22realfile() {
   # The fixture's main ignores conveyor/ (its state folder): the engine's files are added with -f, as the engine's are tracked.
   git -C "$R" add -f .conveyor "${fs[@]}" || fail "main's engine could not be added"
   fx_wt 'echo "# a change of the card" >> conveyor/tests/cardorigin.test.sh' outside.test.mjs \
-    'import { existsSync } from "node:fs"; existsSync("/sys/fs/cgroup/cpu.max"); existsSync("/nonexistent-conveyor-input");'
+    'import { existsSync } from "node:fs"; existsSync("/sys/fs/cgroup/cpu.max"); existsSync("/nonexistent-conveyor\ninput");'
   # The machine as the run finds it: no Git setting of this runner's (lib.sh), the home and a PATH folder outside
   # /tmp, no XDG_DATA_HOME (so the traced run's is under that home), and its own tracer build. The tracer env of the run that runs this file goes first, and the state daemon of
   # this case's slot Zygote (zyg_stdb()): with the sh-accel builtins unset, the inner engine has no stdb_rpc to ask it.
@@ -200,14 +208,15 @@ t_h22realfile() {
     echo "deps rc $?"'
   grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'stored conveyor/tests/cardorigin.test.sh' "$T/$CASE/run.out" \
     && grep -qxF "stored $board" "$T/$CASE/run.out" && ! grep -qF 'outside.test.mjs' "$FXWT.deps/.stored" \
-    && grep -qxF 'conveyor: the test cache did not keep outside.test.mjs. It read or looked for /sys/fs/cgroup/cpu.max' "$FXWT.test" \
+    && cut -f1 "$T/$CASE/deps.seen/outside.test.mjs" | grep '^[fm] /sys/fs/cgroup/cpu.max$' >/dev/null \
+    && grep -F 'the test cache did not keep outside.test.mjs.' "$FXWT.test" | grep -F '/nonexistent-conveyor\ninput: the path contains a newline' >/dev/null \
     || fail "$(h22why "$T/$CASE")
-the card must keep the engine and Board passes and log the outside read: $(cat "$T/$CASE/run.out" 2>&1; tail -20 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
+the card must keep the engine and Board passes and log the newline: $(cat "$T/$CASE/run.out" 2>&1; head -40 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
 }
 # Why t_h22realfile's run (<case folder>) kept no pass, on one line: the release keeps only a case's FAIL line, cut to
 # 200 characters (testfails(), lib/testrun.sh), so this goes first on it: the run's rc, cachedeps() asked again, and
 # what the saved manifests show: that no traced run reached cardstore() (cardtrace() or cachedeps() failed), that no
-# manifest was written, or their X lines. The copy is taken before fullstore() drops the X lines it ignores (such as
+# manifest was written, or the outside reads and newline paths. The copy is taken before fullstore() drops reads (such as
 # the host file's), so those show here too. Join the lines after the cachedeps: marker with the retry's rc first.
 # The cause comes last on a compiler's line, after its paths (the file it names and the
 # place at the line's start), so each path is cut to its file name, and the place and the `cachedeps: ` of each line
@@ -226,7 +235,7 @@ h22why() { # <case folder>
     [[ -f $f && $f != *.status && $f != *.failed ]] && m+=("$f")
   done
   if [ "${#m[@]}" -eq 0 ]; then echo "$s no manifest was written"; return 0; fi
-  echo "$s ${#m[@]} manifest(s), X: $(grep -h '^X ' "${m[@]}" | sort -u | head -40 | cut -c3- | paste -sd' ' -)"
+  echo "$s ${#m[@]} manifest(s), paths: $(grep -h '^[fmdX] ' "${m[@]}" | cut -f1 | cut -c3- | LC_ALL=C sort -u | head -40 | paste -sd' ' -)"
 }
 # A tracer status file hid a missing manifest and doubled the count when the manifest existed.
 t_h22whystatus() {
@@ -235,9 +244,9 @@ t_h22whystatus() {
     && printf 0 > "$d/a.test.sh.status" || fail "could not write the trace status"
   w=$(h22why "$T/$CASE")
   [[ $w == *'no manifest was written' ]] || fail "status counted as a manifest: $w"
-  printf 'X /outside\n' > "$d/a.test.sh" || fail "could not write the manifest"
+  printf '%s\n' 'F local' 'f /file' 'm /missing' 'd /dir' 'X /new\nline' > "$d/a.test.sh" || fail "could not write the manifest"
   w=$(h22why "$T/$CASE")
-  [[ $w == *'1 manifest(s), X: /outside' ]] || fail "wrong manifest count or outside read: $w"
+  [[ $w == *'1 manifest(s), paths: /dir /file /missing /new\nline' ]] || fail "wrong manifest count or outside read: $w"
 }
 # Bug it catches: h22why() kept only the first line of a multiline gcc error from cachedeps() (the release share full
 # while GCC writes the tracer) and took the tracer's `rc 1` for the card run's rc, so the FAIL line, cut to 200

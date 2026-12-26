@@ -5,7 +5,7 @@
 // Rules (the owner chose mockup B, indexed settings, #861): under the head, a search box and an index of seven groups (SETS) as pills, the group picked under them, each in parts (cards) under a heading
 // of their own; with search text, every rule that matches, by group (index()). One row a rule, each with what it does and its control; a choice of two or more is one segmented control (seg). The
 // rows, each in the group and part SETS gives it: the Reviews part's Most and Least reviews per card, Minor findings end the reviews, Why the last 50 cards stopped reviewing; the Card seats part's Builder, then Build prompt (Full or Lean) and Fix session (Resume or Fresh) (parts/rules-suite.js), then Reviewer (Builder and Reviewer: CLI, model and effort), Judge (on or off, CLI, model and effort), Findings the Judge always accepts (the finding kinds the
-// judge always accepts, with the kinds the review prompt names to pick from), Card account, Review account, Serena (the card sessions that start with Serena, a checkbox a role, with what the build machine
+// judge always accepts, with the kinds the review prompt names to pick from), Release notes, Card account, Review account, Serena (the card sessions that start with Serena, a checkbox a role, with what the build machine
 // found: parts/rules-suite.js), the Self-heals part's five rows (the model and effort of each step of Check which are fixed and Fix comments: parts/rules-moves.js). Cards at once, Pause at the weekly Claude limit (Off, 90%, 95%, 98%, beside the weekly limit's use), Test files at once (a stepper for the record's suiteAtOnce, 1 to
 // 999; a note when it is above the machine's test slots, which it runs at; "needs a newer Conveyor" for a record without it), Release suite mode (the record's suiteMode: One by one or In parallel,
 // what a release takes when its press names no mode; "needs a newer Conveyor" for a record without it), Release suite runs on (the record's suiteMachine: This machine, a Namespace Devbox or a Linux
@@ -15,7 +15,8 @@
 // machine's reserveCores, the cores it keeps and the test slots left, or why the machine cannot keep cores; with "Test limits are on the Tests page.", #520), Build issues (P0, P1, P2, P3,
 // Follow-ups), Never build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your new issues start in and Collaborators' issues start in (Queue
 // or Held), Outside issues (Held), Wait for the issues it depends on (On or Off; drawn disabled, "needs a newer engine", for a project whose control record has no depGuard), Split large issues (Off,
-// Shadow or On; disabled the same way for a record with no rules.split; under it, a row for each of its four limits in force, for a snapshot with packSplit), Auto-pick models by card group (Off or
+// Shadow or On; disabled the same way for a record with no rules.split; under it, a row for each of its four limits in force, for a snapshot with packSplit),
+// Split grown changes (Off, Shadow or On), Auto-pick models by card group (Off or
 // On; disabled the same way for a record with no rules.pick; and each seat's models, each with a checkbox and its lowest and highest effort, and Save, for a snapshot with packPick),
 // Self-heals expiry (days), Auto-file docs sweeps (On or Off), Card, Issue and Project daily dollar limit (Off, dollars or Other; no row for a record without the limit). Auto-push landed cards (On or Off;
 // disabled the same way for a record with no rules.push), Send landed cards to (Main or Pull request, the record's landAs or else the pack's; disabled the same way for a record with no landAs), Merge
@@ -28,7 +29,7 @@
 // and queued issues (panels/board.js), not here.
 // A switch's words under its name say what it does, whichever choice is set; what Off means shows beside it only
 // while Off is set. Push landed and Run full test suite are actions, not rules: they are in Push and tests, on the Overview tab.
-// No issue is listed among the rules. A change is saved at once (a Builder, Reviewer or Judge CLI, model and effort
+// No issue is listed among the rules. A change is saved at once (a seat's CLI, model and effort
 // when its Save is pressed: modelCtl); the head says so and shows the last change made here for this project, with
 // Undo, which sends the setting's value from before it. A setting changed here shows its
 // new value while it is out, and the record the host answers with until a snapshot begun at or after the answer that
@@ -94,7 +95,9 @@
     ['push-retry', 'Retry a failed push', 'If a push fails and a retry is safe, the Foreman retries once per commit.'],
   ];
   // The name and what it does of each rule the Rules tab and the Presets editor both show in full, by its row's data-rule: the one source of both.
-  const ROWCOPY = { 'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from the pick ranges. A seat set on a single card always wins.'], reviewsmax: ['Most reviews per card', 'A card gets at most this many reviews: a choice, or any whole number from 1 to 50 in Custom. Default 3.'], reviewsmin: ['Least reviews per card', 'A card with findings gets at least this many reviews: until then, minor findings do not end the reviews, and the card fixes them and is reviewed again. A clean review always ends the reviews. Default 1.'], minorstop: ['Minor findings end the reviews', 'On: once the card has had Least reviews per card, a review that finds only P2 or P3 problems ends the reviews. The card lands, and each finding becomes a follow-up card. Off: the card fixes them in the same card and is reviewed again, up to the most reviews.'], reviewstops: ['Why the last 50 cards stopped reviewing', "Which rule ended the reviews of each of the last 50 cards, from this project's review records."],
+  const ROWCOPY = { willcheck: ['What the review will check', 'Conveyor scans past findings for the build and review fixes.'],
+    bugproof: ["Prove a bug card's tests", "a bug card's new tests run on main's code without the fix, and must fail there; off, the review judges them"],
+    'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from the pick ranges. A seat set on a single card always wins.'], reviewsmax: ['Most reviews per card', 'A card gets at most this many reviews: a choice, or any whole number from 1 to 50 in Custom. Default 3.'], reviewsmin: ['Least reviews per card', 'A card with findings gets at least this many reviews: until then, minor findings do not end the reviews, and the card fixes them and is reviewed again. A clean review always ends the reviews. Default 1.'], minorstop: ['Minor findings end the reviews', 'On: once the card has had Least reviews per card, a review that finds only P2 or P3 problems ends the reviews. The card lands, and each finding becomes a follow-up card. Off: the card fixes them in the same card and is reviewed again, up to the most reviews.'], reviewstops: ['Why the last 50 cards stopped reviewing', "Which rule ended the reviews of each of the last 50 cards, from this project's review records."],
     batchsize: ['Batch card size', 'The most entries one batch card or docs sweep card holds.'],
     // What each batch rule does says the Batch card size in force, n (batchSize).
     harmbatch: ['Auto-file harm batches', (n) => `The loop files a harm batch card of up to ${n} parked harm entries for each area of the Self-heals list with no open harm batch card.`],
@@ -102,7 +105,8 @@
     'fix-session': ['Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt."],
     cap: ['Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count'],
     push: ['Auto-push landed cards', 'Conveyor pushes each card when it lands, or the cards together after their combined test run when Batch pushes after combined tests is On'],
-    split: ['Split large issues', 'the Judge reads a large issue before its build and says whether to build it as 2 or 3 follow-ups'] };
+    split: ['Split large issues', 'the Judge reads a large issue before its build and says whether to build it as 2 or 3 follow-ups'],
+    grown: ['Split grown changes', 'before review, the Judge checks whether to move files from a large change into follow-ups'] };
   // Batch card size in force, of the record's rules r: rules.batchsize, a whole number from 1 to 20, else 10, as
   // healsbatchmax() (lib/heals.sh) reads it.
   const batchSize = (r) => { const n = r && typeof r === 'object' ? r.batchsize : null; return Number.isInteger(n) && n >= 1 && n <= 20 ? n : 10; };
@@ -115,11 +119,11 @@
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [
     ['queue', 'Queue & intake', 'Choose which issues enter the belt and where they start.', [['filter', 'Issue filtering', 'build', 'never', 'dep-guard', 'overlap', 'followupdepth'],
-      ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']]],
-    ['models', 'Models & AI', 'Three roles work on each card: Builder, Reviewer and Judge.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops'], ['seats', 'Card seats', 'builder', 'build-prompt', 'fix-session', 'reviewer', 'judge', 'judge-always'],
+      ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'grown']]],
+    ['models', 'Models & AI', 'Choose who builds, reviews, judges and writes release notes.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops'], ['seats', 'Card seats', 'builder', 'build-prompt', 'fix-session', 'reviewer', 'judge', 'judge-always', 'relnotes'],
       ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'lanes', 'quiet'], ['host', 'Host resources', 'cores']]],
-    ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
+    ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'bugproof', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
       ['mutation', 'Mutation testing', 'mutation'], ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
       ['prepush', 'Pre-push verification', 'push-check', 'pushbatch']]],
@@ -138,7 +142,7 @@
   const LAST_KEY = 'conveyor-board-rules-last';  // the last change made here, in this browser
   const DRAFT_KEY = 'conveyor-board-rules-drafts';  // the roles picked here and not yet saved, by project, in this browser
   const ROLES = ['builder', 'reviewer', 'judge'];
-  const DRAFT_KEYS = ROLES.concat(HEALS_KEYS);
+  const DRAFT_KEYS = ROLES.concat(HEALS_KEYS, 'relnotes');
   const OTHER = '*other';  // the model list's Other…: a name it does not list, typed in (no model starts with *: MODEL)
   // The part, and the ids of the panels drawn from it (PANELS): Rules is the part's own id.
   const PART = 'rules';
@@ -238,7 +242,7 @@
   // The one quiet-hours window check for both undoOf (WORD_BACK.quiet) and the row's Save validation (rules-rows.js).
   const quietOk = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(v) && v.slice(0, 5) !== v.slice(6);
   const WORD_BACK = {
-    split: word(['off', 'shadow', 'on']), pick: word(['off', 'on']), mutwhen: word(['off', 'test', 'build', 'both']), pushbatchtests: word(['linked', 'all']),
+    split: word(['off', 'shadow', 'on']), grown: word(['off', 'shadow', 'on']), pick: word(['off', 'on']), mutwhen: word(['off', 'test', 'build', 'both']), pushbatchtests: word(['linked', 'all']),
     mutmin: (v) => (num(v) === null ? null : String(v)),
     pushbatchwhen: (v) => (Number.isInteger(v) ? String(v) : typeof v === 'string' && /^\d\d:\d\d$/.test(v) ? v : null),
     quiet: (v) => (v === null || v === undefined ? 'off' : quietOk(v) ? v : null),
@@ -265,7 +269,7 @@
     if (action === 'judge' && (a[0] === 'on' || a[0] === 'off')) return ['judge', [c.judgeOn === true ? 'on' : 'off']];
     if (action === 'judge' && a[0] === 'always') return ['judge', ['always'].concat(list(c.judgeAlways).filter((k) => typeof k === 'string'))];
     if (action === 'judge' && a[0] === 'rare') return ['judge', rareArgs(rareLevels(c))];
-    if (action === 'model' || action === 'reviewer' || action === 'judge') {
+    if (action === 'model' || action === 'reviewer' || action === 'judge' || action === 'relnotes') {
       const s = c[action] && typeof c[action] === 'object' ? c[action] : null;
       if (!s) return [action, ['default']];
       return typeof s.cli === 'string' && typeof s.model === 'string' ? [action, [s.cli, s.model].concat(typeof s.effort === 'string' && s.effort ? [s.effort] : [])] : null;
@@ -529,7 +533,7 @@
   // has one (its undo puts back the value it replaced; one setting's undo is itself the next last change, with its own).
   function head() {
     const p = S.ctx.h('div', 'rules-top');
-    p.append(S.ctx.h('span', null, 'The Board saves a rule when you change it. It saves the Builder, Reviewer, Judge and Self-heals models when you press Save.'), lastLine());
+    p.append(S.ctx.h('span', null, 'The Board saves a rule when you change it. Press Save to keep a change to a model or its effort.'), lastLine());
     return p;
   }
   // The line Last change here (head(), and the Presets panel's above its list), its Undo the control act. The Undo of
@@ -598,7 +602,7 @@
   // A lanes step goes without its `from <lanes>` (lanesFrom, parts/rules-lanes.js): made again now, over the lanes it
   // already saved, that guard would fail and the engine would refuse every Undo of it.
   const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
-    'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits', 'pick-models']);
+    'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits', 'pick-models', 'relnotes']);
   const unguarded = (action, as) => (action === 'lanes' && as.indexOf('from') > 0 ? as.slice(0, as.indexOf('from')) : as);
   const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], unguarded(s[0], list(s[1]).map(String))]);
   // Last change here of project repo loses its Undo when it is still the change of time at, whose Undo the engine refused

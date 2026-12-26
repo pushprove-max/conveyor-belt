@@ -227,7 +227,7 @@ export NOMARK='(.step | IN("deps", "start", "filed", "pushed", "issue", "land", 
 # the fix (bugproof.sh bugproof(), in the same folder).
 # A bug card's build, for a case of a bug card that goes on to review (one whose issue has the label `bug`): it fixes
 # a.txt (one line more) and writes a.test.sh, which holds that a.txt has at least the lines it has with the fix, so the
-# test fails on main's code without the fix, wherever main is (bugproof.sh bugproof()). Without it the card is sent back to build
+# test fails on main's code without the fix, wherever main is (bugproof.sh bugproof()). With the rule on, without this test the card is sent back to build
 # and blocked, never reviewed.
 provenbug() { echo 'echo two >> a.txt; echo "[ \$(wc -l < a.txt) -ge $(wc -l < a.txt) ]" > a.test.sh' > "$STUB/build"; echo 'bash a.test.sh' > "$STUB/mainrun-cmd"; }
 # One poll (--once) of the Foreman's Conveyor watcher on the snapshot in <T>/<case>/snap, <n> minutes after the first;

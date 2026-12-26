@@ -469,7 +469,7 @@ t_splitunknownplan() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/resumed")" = c0-7 ] || fail "expected c0-7, not c8: $(cat "$T/$CASE/run.out" "$STUB/resumed")"
 }
 
-# A rewrite can replace a skipped line. A lost socket must fail instead of serving a local copy.
+# A rewrite can replace a skipped line. Only a failure before dispatch permits a direct read.
 t_recturncards() {
   setup '[]'
   qrec 6 ',"zzzNew":1' > "$ST/cards.jsonl"
@@ -478,10 +478,13 @@ t_recturncards() {
     qrec 6 > "$STATE"
     stdbkeeps && turncards | jq -e -s "map(.issue) == [6]" || exit 3
     unset TURNOPEN CONVEYOR_STDB_DIRECT
-    CONVEYOR_STDB_SOCK=$T/$CASE/missing
+    cd "$T/$CASE" || exit 6
+    CONVEYOR_STDB_SOCK=./missing
+    turncards | jq -es "map(.issue) == [6]" || exit 5
+    stdb_rpc() { return 1; }
     if turncards 2>"$T/$CASE/err"; then exit 4; fi
     grep -q "failed to answer turncards" "$T/$CASE/err"'
-  [ "$RC" = 0 ] || fail "turncards lost the checked line after a rewrite or read past a failed socket (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] || fail "turncards missed a rewrite or mishandled a socket failure (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug (#2062): with no $STATE.checked file (a fresh state folder: no check has run yet), skipunknown() opened the file

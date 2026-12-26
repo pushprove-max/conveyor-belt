@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Unit tests for the state.db pick history index (pylib/pickhist.py)."""
+"""Unit tests for state.db history indexes."""
+# unit: conveyor/pylib/reviewindex.py
 # unit: conveyor/pylib/pickhist.py
 # unit: conveyor/pylib/state.py
 # unit: conveyor/pylib/tables.py
 # unit: conveyor/pylib/daemon.py
 import contextlib
+import gzip
 import importlib
 import io
 import json
@@ -62,9 +64,118 @@ class PickHistTest(unittest.TestCase):
         os.makedirs(os.path.join(self.folder, "archive"), exist_ok=True)
         self.retried = os.path.join(self.folder, "retried.jsonl")
         self.ended = os.path.join(self.folder, "archive", "ended.jsonl")
+        # Otherwise a later call can collect an earlier connection and capture its warning on stderr.
+        connect = tables.connect
+
+        def tracked(folder):
+            db = connect(folder)
+            self.addCleanup(db.close)
+            return db
+
+        patch = mock.patch.object(tables, "connect", tracked)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def db(self):
         return sqlite3.connect(os.path.join(self.folder, "state.db"))
+
+    def no_wait(self):
+        connect = tables.connect
+
+        def immediate(folder):
+            db = connect(folder)
+            db.execute("PRAGMA busy_timeout=0")
+            return db
+
+        return mock.patch.object(tables, "connect", immediate)
+
+    def test_review_round_survives_retry_archive_and_same_second_append(self):
+        query = ["findings", "2026-01-01T00:00:00Z", "2026-01-31T00:00:00Z", '["a.sh"]', ""]
+        first = jline(step="review", reason="[P2] other.sh:1 unrelated.").encode()
+        last = jline(step="review", reason="[P2] a.sh:2 second.").encode()
+
+        def rounds():
+            rc, out, err = run_state(self.folder, query)
+            self.assertEqual((rc, err), (0, ""))
+            return [json.loads(row)["round"] for row in out.splitlines()]
+
+        for data in (first, last):
+            self.assertEqual(run_state(self.folder, ["append", "cards"], data), (0, "", ""))
+        with contextlib.closing(self.db()) as db:
+            self.assertEqual(db.execute("SELECT path FROM review_findings ORDER BY n").fetchall(),
+                             [("other.sh",), ("a.sh",)])
+        self.assertEqual(rounds(), [2])
+        self.assertEqual(run_state(self.folder, ["rewrite", "cards"], last), (0, "", ""))
+        self.assertEqual(run_state(self.folder, ["append", "retried"], first), (0, "", ""))
+        self.assertEqual(rounds(), [2])
+        path = os.path.join(self.folder, "archive", "retried-2026-01.jsonl.gz")
+        with gzip.open(path, "wb") as stream:
+            stream.write(first)
+        self.assertEqual(run_state(self.folder, ["rewrite", "retried"]), (0, "", ""))
+        self.assertEqual(rounds(), [2])
+        with mock.patch.object(gzip, "GzipFile", side_effect=AssertionError("reread unchanged archive")):
+            self.assertEqual(rounds(), [2])
+        with gzip.open(path, "ab") as stream:
+            stream.write(first)
+        self.assertEqual(rounds(), [3])
+        with open(path, "wb") as stream:
+            stream.write(b"bad member")
+        rc, out, err = run_state(self.folder, query)
+        self.assertEqual((rc, out), (1, ""))
+        self.assertIn("gzip", err)
+        os.unlink(path)
+        self.assertEqual(rounds(), [1])
+
+    def test_empty_review_index_backfills_and_rechecks_unknown_positions(self):
+        # A newer engine's line must count again once a rewrite replaces it with a known review.
+        query = ["findings", "2026-01-01T00:00:00Z", "2026-01-31T00:00:00Z", '["a.sh"]', "1"]
+        other = jline(step="review", futureField=True)
+        hit = jline(step="review", reason="[P2] ./a.sh:9 missing check.")
+        with open(os.path.join(self.folder, "cards.jsonl"), "w", encoding="utf-8") as stream:
+            stream.write(other + hit)
+        rc, out, err = run_state(self.folder, query)
+        self.assertEqual((rc, err, json.loads(out)["round"]), (0, "", 1))
+        self.assertEqual(run_state(self.folder, ["rewrite", "cards"], (jline(step="review") + hit).encode()),
+                         (0, "", ""))
+        with contextlib.closing(self.db()) as db:
+            db.execute("DELETE FROM review_findings")
+            db.commit()
+        rc, out, err = run_state(self.folder, query)
+        self.assertEqual((rc, err, json.loads(out)["round"]), (0, "", 2))
+
+    def test_current_readers_do_not_wait_for_writer(self):
+        line = jline()
+        with mock.patch.dict(os.environ, {"CONVEYOR_STDB_MEM": ""}), self.no_wait():
+            self.assertEqual(run_state(self.folder, ["append", "retried"], line.encode())[0], 0)
+            with contextlib.closing(self.db()) as writer:
+                writer.execute("DELETE FROM retried")
+                since = state.since
+
+                def read_again(db, folder, args):
+                    self.assertTrue(db.in_transaction)
+                    self.assertEqual(run_state(folder, ["ask", "lines", "retried"]), (0, line, ""))
+                    return since(db, folder, args)
+
+                with mock.patch.object(state, "since", read_again):
+                    rc, out, err = run_state(self.folder, ["ask", "hascard", "retried", "c1", "--", "since", "retried", "0", "-"])
+                self.assertEqual((rc, err), (0, ""))
+                self.assertEqual(out.splitlines()[::2], ["true", line.strip()])
+
+    def test_rewrite_during_since_cannot_mix_two_snapshots(self):
+        old, new = jline(), jline(card="c2")
+        since = state.since
+
+        def rewrite(db, folder, args):
+            read.side_effect = since
+            self.assertEqual(run_state(folder, ["rewrite", "retried"], new.encode()), (0, "", ""))
+            return since(db, folder, args)
+
+        with mock.patch.dict(os.environ, {"CONVEYOR_STDB_MEM": ""}), self.no_wait():
+            self.assertEqual(run_state(self.folder, ["append", "retried"], old.encode())[0], 0)
+            with mock.patch.object(state, "since", side_effect=rewrite) as read:
+                rc, out, err = run_state(self.folder, ["ask", "lines", "retried", "--", "since", "retried", "0", "-"])
+            self.assertEqual((rc, err), (0, ""))
+            self.assertEqual(out.splitlines()[::2], [new.strip(), new.strip()])
 
     def test_upgrade_from_v3_and_one_row_per_issue_card(self):
         # Bug caught: upgrading a v3 state.db missed pickhist/pickmeta, or multiple lines per card created duplicate rows.

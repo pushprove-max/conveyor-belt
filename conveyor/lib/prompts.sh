@@ -540,9 +540,10 @@ NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|NOTE
 # (prefix ROLLOUT) or a card's `Rollout:` commit trailers (prefix Rollout, donewhen.sh trailerbrief()), each of the shape above.
 # They are steps in order: each is kept once, where it is first named, and never sorted (ROLLOUTONCE).
 ROLLOUTONCE='reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)'
+ROLLOUTJQ='def rollouts($k): [.[] | ltrimstr($k) | split(" | ") | map(gsub("^[[:space:]]+|[[:space:]]+$"; ""))
+    | {action: .[0], fails: .[1], place: .[2]}] | '"$ROLLOUTONCE"';'
 rollouts() { # <file> <prefix>
-  { grep -E "^$2: $ROLLOUT" "$1" 2>/dev/null || :; } | jq -cRn --arg k "$2: " '[inputs | ltrimstr($k) | split(" | ") | map(gsub("^[[:space:]]+|[[:space:]]+$"; ""))
-    | {action: .[0], fails: .[1], place: .[2]}] | '"$ROLLOUTONCE"
+  { grep -E "^$2: $ROLLOUT" "$1" 2>/dev/null || :; } | jq -cRn --arg k "$2: " "$ROLLOUTJQ"'[inputs] | rollouts($k)'
 }
 # A `DECLINED:` line is a finding the judge declined (judged()), with the judge's reason: it holds no verdict, causes
 # no fix round and is never filed. A `MINOR:` line is an accepted P3 finding while the control record's rule P3 is
@@ -592,11 +593,11 @@ DOCSFIX='# Docs lines that name a changed name
 This change removes, renames or adds a name, and these docs lines name the old name, or no page names the new one.
 For each line, change the page so it is true again, or end your reply with one line `Docs kept: <page>:<line> <why>`
 (`Docs kept: <name> <why>` for a name no page names) when the page is right as it is.'
-# The project's checks (donewhen.sh treecheck(), checked() and the Test step): what the one fix session after they fail is told,
+# The project's checks (donewhen.sh treecheck(), the Test step): what the one fix session after they fail is told,
 # after the brief; their output follows it.
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/card.sh
 CHECKFIX='# The project'"'"'s checks failed: fix what they name and nothing else
-These checks run after each session and before any review or test. Their output names each file and line. Fix each
+These checks run at the Test step before any test file. Their output names each file and line. Fix each
 one in the code: do not turn a check off. The checks run again on your change.'
 # The heading of the `Assumed:` lines of the card's sessions' replies (<worktree>.assumed: assumedkeep(),
 # lib/donewhen.sh, with those of the blocked card whose kept patch it carries, resumeplan(), lib/card.sh), as
@@ -715,7 +716,7 @@ BUGFIRST='# This is a bug
 Before editing, check any proposed cause against the code, write or find a failing case, and run it. Reply with `Cause: <file>:<line> <what is wrong>`. Fix the verified cause, not the symptom.' BUGFIRSTSTEP='# This is a bug
 Before editing, check any proposed cause against the code and write or find a failing case. Do not run it: the Test step runs it. Reply with `Cause: <file>:<line> <what is wrong>`. Fix the verified cause, not the symptom.' CAUSEREVIEW='# The cause the build named
 The build session named the bug'"'"'s cause on these lines. Check that it is the real cause, not the place the failure shows, and that the change fixes it:' BUGREVIEW='# The bug-card check
-This issue is a bug: after the build, the test cases the change adds or changes were run on main'"'"'s code without the
+When this check runs after the build, it runs the test cases the change adds or changes on main'"'"'s code without the
 fix (its test files alone, and the inline tests of its product files without the rest of their change, in a
 worktree of main). At least one must fail there. A change to test files alone, or to test files and pages that no test reads, is not
 run, as it has no fix to take out, nor is one whose product files change only comments. A change that selects no test of its own (comments only) is proved by the test

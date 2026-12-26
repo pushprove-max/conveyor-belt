@@ -140,6 +140,7 @@ ncf_run() {
     cardland() { echo landed > "$T/$CASE/landed"; go=end; return 0; }
     session() { printf "%s" "$2" > "$T/$CASE/prompt"; echo "{}"; }
     block() { printf "%s" "$4" > "$T/$CASE/block"; [ ! -f "$3.rerun" ] || cp "$3.rerun" "$T/$CASE/kept.rerun"; go=end; }
+    echo "{}" > "$wt.ready"
     go=end; cardlanding; echo "go=$go tfix=$tfix voids=$voids"'
 }
 

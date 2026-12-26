@@ -23,7 +23,8 @@ for (const l of readFileSync(0, "utf8").split("\n").filter(Boolean)) {
 
 # A stub `agy` on PATH ($STUB): `agy models` lists two models, as agy does (a slug, then its name); `agy conversations
 # clean <id>` (tidy() after a card lands, agypurge() in lib/claudelast.sh) does nothing, so it does not write over the
-# session's files that the cases read; any other call
+# session's files that the cases read. Release notes calls (--sandbox in draft or rewrite) return a fixed result
+# without recording the call or running $STUB/agy-cmd. Any other call
 # keeps its arguments, one a line (agy-args), its folder (agy-dir) and what it was given on stdin (agy-in), then runs
 # $STUB/agy-cmd, its output kept in agy-out too.
 agysetup() { # <issues json>
@@ -36,6 +37,11 @@ agystub() {
 set -o pipefail
 [ "$1" != models ] || { printf '%s\n' 'gem-1                Gem 1' 'gem-2-high           Gem 2 (High)'; exit 0; }
 [ "$1" != conversations ] || exit 0
+# Release notes after landing must not replay the build or replace its recorded arguments.
+if [[ " $* " == *' --sandbox '* && ( ${PWD##*/} == draft || ${PWD##*/} == rewrite ) ]]; then
+  echo '{"event":"result","result":{"status":"SUCCESS","response":"{\"built\":[\"Added a second line to a.txt.\"],\"decisions\":[]}","usage":{"input_tokens":1,"output_tokens":1}}}'
+  exit 0
+fi
 printf '%s\n' "$@" > "$STUB/agy-args"; pwd > "$STUB/agy-dir"; cat > "$STUB/agy-in"
 . "$STUB/agy-cmd" | tee "$STUB/agy-out"
 EOF

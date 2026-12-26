@@ -43,7 +43,7 @@ pickrequest() { # <open issues> <mode> <control> [issue view]
     | if $saved == "/dev/null" then .
       elif ($open | length) == 1 and ($open[0] | type) == "array" then
         INDEX($open[0][]; .number) as $current
-        | .eligible = [.issues[] | $current[.number | tostring] as $x | select($x != null and $x.labels == .labels) | .number]
+        | .eligible = [.issues[] | $current[.number | tostring] as $x | select($x != null and $x.labels == .labels and $x.body == .body) | .number]
       else error("Conveyor cannot read the saved list of open issues.") end
     | if $limit != null then .ctl.cap = ([.ctl.cap // $cap0, $limit] | min) else . end' <<<"$1"
 }

@@ -27,7 +27,7 @@ check 1 c1 2 'timeout 600 bash .conveyor/test-file.sh conveyor/tests/control.tes
 check 1 c1 2 'node --max-old-space-size=4096 --test tests/one.test.mjs' 'a named node test file is still a test run'
 # The retired selection script's hand-over, which main's pack still names: no pack line of this one names it, and it
 # ran a file or the whole suite past the rule; with --checks it runs the project's checks alone (.conveyor/checks.sh,
-# which the loop runs after each session too): no test file, though the changed engine files' unit cases among them.
+# which the loop runs at the Test step too): no test file, though the changed engine files' unit cases among them.
 check 1 c1 2 'bash .conveyor/test-changed.sh --file conveyor/tests/control.test.sh' 'a file through the hand-over is still a test run'
 check 1 c1 2 'cd conveyor && bash ../.conveyor/test-changed.sh' 'the hand-over with no argument runs the whole suite'
 check 1 c1 0 'bash .conveyor/test-changed.sh --checks' 'the hand-over with --checks runs the checks, no test file'

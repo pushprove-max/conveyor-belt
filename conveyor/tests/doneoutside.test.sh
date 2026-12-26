@@ -28,6 +28,24 @@ dosetup() { # <issue> [<before>] [<line>]
   fx_in "${2:-}${2:+; }nochange $DOC $n \"\$CARDS/$DOC\" brief; echo \"nochange: \$?\""
 }
 
+# A targeted retry lost the only evidence of the filing and asked about a staged change instead.
+t_doneoutsideconfirm() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  dosetup 7 'issue="{\"body\":\"Done when: File the issue\"}"
+    codexreview() {
+      if [ -e "$1.firsttry" ]; then
+        printf "%s\n" "$2" > "$STUB/confirmation"
+        printf "DONE-WHEN: D1 holds\nVERDICT: GO\n"
+      else
+        echo "VERDICT: GO"
+      fi > "$1.review"
+      echo "{}"
+    }'
+  grep -qxF 'D1: File the issue' "$STUB/confirmation" && grep -qxF '## Issue #8' "$STUB/confirmation" \
+    && grep -qxF 'DONE-OUTSIDE: filed #8' "$STUB/confirmation" && [ "$(cat "$STUB/closed")" = 7 ] \
+    || fail "missing targeted issue evidence or close after confirmation: $(st 'select(.step == "blocked") | .reason') $(cat "$T/$CASE/run.out" "$STUB/confirmation")"
+}
+
 # D1 of #3043. Bug it catches: doneoutside() ran `gh issue close 0` for a card with no issue, GitHub refused it, and
 # the finished card was blocked naming issue #0. It closes with its closed line, and no close is asked.
 t_doneoutsidezero() {

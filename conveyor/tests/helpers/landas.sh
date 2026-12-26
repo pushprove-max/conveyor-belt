@@ -1,5 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers from landas.test.sh that other case files use too: each file that uses one sources this file.
+# Landing fixtures shared by engine tests.
+
+landturn_in() { # <commands for B>
+  # These fixtures test the landing order and have no release notes model.
+  loop control rules relnotes=off >/dev/null || fail "could not turn notes off"
+  # cardland()'s variables, as card() sets them (lib/card.sh); its waits, the reading and the room under the cap are
+  # stand-ins. A lands just before B takes the lock.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
+    releasewait() { [ "$c" = c7 ] && [ ! -e "$STUB/a-landed" ] || return 0; : > "$STUB/a-landed"
+      ( c=c8 n=8 issue=$(jq -c ".[1]" "$STUB/issues.json") wt=${FXWT%/*}/c8 cmsg=$'"'"'title 8 (#8)\n\nCloses #8'"'"'; cardland; echo "c8 $go" ); }
+    go="" br="" sprompt="" issue=$(jq -c ".[0]" "$STUB/issues.json") last="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" parsecheck="" fileup="" cwaived="" me=$BASHPID
+    '"$1"
+}
 
 # One engine function, in the loop's shell (conveyor.sh's own engine files, then the ones commands/run.sh loads).
 la_eng() { la_rec la_loop "$@"; } # <command...>

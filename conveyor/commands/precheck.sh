@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh precheck [<issue> <reply file>]`: what the engine checks after a build or fix session, run in the card's
+# `conveyor.sh precheck [<issue> <reply file>]`: checks in the card's
 # worktree (CALLED) before the session ends, so a failure is mended in the session and not in a fix session of its own:
 # the project's checks (test.checkCommand, run as treecheck() runs it, but its result is not kept: a session may write
-# only in its worktree and the temporary folders, and the engine runs them again after the session), the commit trailers
+# only in its worktree and the temporary folders, and the engine runs them again at Test), the commit trailers
 # the pack requires of the files the change adds (owing()), and, given the issue number and a file with the reply so far
 # (a relative path is read from the folder it was called in), the form of its `## Done when` section and the markers it
 # must name (dwform()), what its DONE-OUTSIDE line names that the review cannot read (outsidebad()), and the docs lines the change leaves untrue that the reply does not keep (docdrift()). It prints each failure and exits 1; with none it prints `precheck: passed` and exits 0. It stages

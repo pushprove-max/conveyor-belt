@@ -45,6 +45,15 @@ t_undokeptlock() {
     || fail "the Undo or the save that came to the lock while the Undo held it failed, or the save's 60 was not kept: $(cat "$T/$CASE/undo.out" "$T/$CASE/save.out" 2>&1); healsdays $(rul healsdays)"
 }
 
+# A checked Board Undo must reset the notes seat without turning notes back on.
+t_undokeptrelnotes() {
+  setup '[]'
+  loop control rules relnotes=off >/dev/null && loop control relnotes claude sample low >/dev/null &&
+    CONVEYOR_UNDOES='[["relnotes",["claude","sample","low"]]]' loop control relnotes default >/dev/null &&
+    jq -e 'has("relnotes") and .relnotes == null and .rules.relnotes == false' "$ST/control.json" >/dev/null ||
+    fail "Undo refused the saved release notes seat or changed the rule"
+}
+
 # The engine refused the Board's checked Undo of the 5-hour guard even with no intervening save.
 t_undokeptguard5h() {
   setup '[]'

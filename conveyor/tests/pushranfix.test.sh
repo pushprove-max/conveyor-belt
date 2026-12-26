@@ -19,7 +19,8 @@ t_runpushedfailed() {
   setup '[]'
   fx_in 'ctl() { echo "{}"; }
     unset CONVEYOR_STDB_DIRECT
-    CONVEYOR_STDB_SOCK=$T/$CASE/missing
+    CONVEYOR_STDB_SOCK=$T/$CASE/failed
+    stdb_rpc() { return 1; }
     if runpushed; then exit 1; fi'
   [ "$RC" = 0 ] && grep -q "failed to answer owed" "$T/$CASE/run.out" \
     || fail "the finite run did not report a failed push query: $(cat "$T/$CASE/run.out")"
