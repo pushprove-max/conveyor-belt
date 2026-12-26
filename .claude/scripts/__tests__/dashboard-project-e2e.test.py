@@ -16,6 +16,7 @@ pc_seed_github_repo) and the tracker host (projectadd.sh's pa_write_azdo_server)
 - The machine-only flow makes zero calls to the stand-in GitHub host.
 """
 import contextlib
+import fcntl
 import http.client
 import json
 import os
@@ -180,6 +181,9 @@ elif [ "$subcmd" = clone ]; then
     "$REAL_GIT" -C "$dst" remote set-url origin "$url" || exit $?
     exit 0
   fi
+fi
+if [[ -x "$ST_DIR/git" && ( $subcmd == ls-remote || $subcmd == push ) ]]; then
+  exec "$ST_DIR/git" "$@"
 fi
 exec "$GH_GIT" "$@"
 ''')
@@ -504,19 +508,19 @@ class ProjectWizardE2ETests(unittest.TestCase):
         return status, json.loads(raw.decode('utf-8')) if raw else None
 
     def _wait_job_done(self, job_id, secret=None):
-        # Poll the real GET /api/projects/job endpoint until the detached worker finishes.
-        deadline = time.monotonic() + 90.0
-        last = None
-        while time.monotonic() < deadline:
+        def read_job():
             status, body = self._get_json(f'/api/projects/job?id={urllib.parse.quote(job_id)}')
             self.assertEqual(status, 200, f'job status HTTP {status}: {body}')
             if secret:
                 self.assertNotIn(secret, json.dumps(body))
-            last = body
-            if body.get('state') in ('done', 'failed'):
-                return body
-            time.sleep(0.2)
-        self.fail(f'project job {job_id} did not finish in 90s; last={last}')
+            return body
+
+        if secret:
+            read_job()  # Check for leaks while the job runs, too.
+        # As in pa_wait_terminal, the worker holds this lock from acknowledgement through the final write.
+        with open(os.path.join(self.cfg, 'conveyor', 'machine', 'project-add.lock'), 'rb') as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+        return read_job()
 
     def _reset_host_records(self):
         # Keep each flow isolated so doctor and dashboard.sh only snapshot seed + this flow's project.
