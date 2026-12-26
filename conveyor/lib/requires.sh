@@ -51,7 +51,7 @@ req_need_node() {
       c=$(seat "$t" 2>/dev/null) || continue
       case $(jq -r '.agent // empty' <<<"$c" 2>/dev/null) in codex|antigravity) return 0 ;; esac
     done
-    for t in reviewer judge; do
+    for t in reviewer judge relnotes; do
       c=$(seat "$t" 2>/dev/null) || continue
       [ "$(jq -r '.agent // empty' <<<"$c" 2>/dev/null)" = antigravity ] && return 0
     done
@@ -65,7 +65,8 @@ req_need_node() {
       (.model.cli? == "codex" or .model.cli? == "antigravity"
         or .fix.cli? == "codex" or .fix.cli? == "antigravity"
         or .testFix.cli? == "codex" or .testFix.cli? == "antigravity"
-        or .reviewer.cli? == "antigravity" or .judge.cli? == "antigravity" or .tests.cli? == "antigravity")
+        or .reviewer.cli? == "antigravity" or .judge.cli? == "antigravity" or .tests.cli? == "antigravity"
+        or (.rules.relnotes != false and .relnotes.cli? == "antigravity"))
     ' "$cf" >/dev/null 2>&1 && return 0
   fi
   [ -n "$p" ] && [ -r "$p" ] && jq -e '(.lanes.research.cli? == "codex" or .lanes.research.cli? == "antigravity")' "$p" >/dev/null 2>&1 && return 0

@@ -1,5 +1,7 @@
 {
   "defaults": {
+    "relnotes": {"cli": "claude", "model": "claude-haiku-5-5", "effort": "low"},
+    "relnotesCodex": "gpt-6-luna",
     "heals": {
       "check.first": "claude-haiku-5-5",
       "check.second": "claude-sonnet-5-6",
@@ -34,6 +36,7 @@
     "foremanissues": true,
     "followupissues": true,
     "releaseissues": true,
+    "relnotes": true,
     "splitissues": true,
     "healsdays": 30,
     "batchsize": 10,
@@ -80,6 +83,7 @@
   "testFix": null,
   "cards": {},
   "tests": null,
+  "relnotes": null,
   "judgeOn": true,
   "judgeAlways": [],
   "judgeRare": [],

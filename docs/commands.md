@@ -1619,7 +1619,8 @@ Reading the belt:
   with its pid, its age, its processor time and the `kill` command that stops it.
 - `status [--json]` prints one view of the project from local state without a Foreman session, model calls, GitHub calls, or a background snapshot build. It shows the loop state (`running`, `paused`, `paused by guard`, `paused by daily limit`, `stopped`, and `pauseUntil` when set), machine pause state, engine version and commit, cap usage (`N/M`), cached weekly and five-hour usage guard percentages, queue counts (`ready`, `waiting`, `held`, noting when open issues are unknown), unpushed landed commits, active belt cards (issue or card ID, step, elapsed time, model, and title), and the Needs you count with one-line reasons. Add `--json` to print a stable JSON object for scripts.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
-  After a card lands a commit, Conveyor asks the model to compare the commit with the issue and write release notes.
+  When a card lands a commit, Conveyor asks the model to compare it with the issue and write release notes.
+  It skips split slices and review follow-ups. Use `conveyor.sh control rules relnotes=off` to stop these calls.
   If the notes fail the style check, Conveyor asks for one rewrite. The commit stays on main if the notes fail.
   A landed card's `releaseNotes` field is `null` if the card has no notes. When `status` is `ok`, `built` lists
   what the card built and `decisions` lists other changes. When `status` is `failed`, `reason` tells you why.

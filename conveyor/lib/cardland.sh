@@ -8,6 +8,7 @@
 # shellcheck disable=SC2154,SC2034
 . "$HERE/lib/contract.sh" && . "$HERE/lib/cardtrail.sh" && . "$HERE/lib/hidden.sh" || exit 1
 . "$HERE/lib/relnotes.sh" || exit 1
+. "$HERE/lib/claimflag.sh" || exit 1
 # The gates after a review that lets the card land: the owner's yes, the trailers, the rollout actions and the commit
 # message, then its ready file. go: '' (on to land) or next (a trailer session changed the change: review it again).
 cardready() {
@@ -101,13 +102,6 @@ cardready() {
   rm -f "$wt.ready"; jq -cn --argjson i "$n" --arg m "$cmsg" --argjson y "${yesfrom:-null}" --argjson w "$((waitsec + mainsec))" --argjson ro "$ro" \
     '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)}' > "$wt.ready"
   go=''
-}
-# Reads $wt.claim safely (claimread(), lib/claim.sh) for boolean field $2. Returns 0 when true, 1 when missing/false,
-# and 2 after blocking the card when the claim is unsafe or corrupt.
-claimflag() { # <step> <field>
-  local cl
-  cl=$(claimread "$wt.claim") || { block "$c" "$n" "$wt" "$1: the engine could not read the claim on the files of the card"; return 2; }
-  [ -n "$cl" ] && jq -e --arg f "$2" '.[$f] == true' <<<"$cl" >/dev/null 2>&1
 }
 # The checks, tests and landing of a card ready to land, run again until it lands or goes back. go: next (the next
 # pass of the review loop), landed or out (its landing did not land: landconflict()). Its own steps say
@@ -772,7 +766,10 @@ cardland() {
     t=$(locked land "${t5[@]}"); rc=$?
     if [ "$rc" = 0 ]; then
       landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
-      cardrelnotes "$c" "$n" "$issue" || :
+      local notesctl
+      if notesctl=$(ctl) && jq -e '.rules.relnotes' <<<"$notesctl" >/dev/null; then
+        cardrelnotes "$c" "$n" "$issue" "$notesctl" || :
+      fi
       go=landed
       return
     fi

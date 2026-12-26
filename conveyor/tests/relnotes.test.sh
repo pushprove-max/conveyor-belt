@@ -7,14 +7,19 @@
 
 notesland() {
   ckpt ready_to_land
+  case $1 in
+    off) loop control rules relnotes=off >/dev/null || fail "could not turn notes off" ;;
+    rewrite) loop control relnotes claude claude-sonnet-5-6 high >/dev/null || fail "could not set notes seat" ;;
+  esac
   NOTES_MODE=$1 fx_in '
     releasewait() { :; }
     privmode() { echo public; }
     askmodel() {
-      echo call >> "$STUB/ncalls"
+      echo "$ASKSEAT $3" >> "$STUB/ncalls"
+      [ "$ASKSEAT" = relnotes ] || return 3
       [ "$NOTES_MODE" != rewrite ] || { [ ! -d "$CARDS/c7.code" ] && [ -f "$AGY_GUARD" ]; } || return 3
       [[ $5 == *"body of 7"* && $5 == *"+two"* && $5 == *"numstat"* && $5 == *"$RELRULES"* && -n $6 ]] || return 3
-      echo haiku > "$1/model"
+      jq -er .model <<<"$(seat "$ASKSEAT" "$4")" > "$1/model" || return 3
       echo "{\"result\":\"ok\",\"modelUsage\":{\"claude-haiku-fixture\":{}},\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":5}}" > "$1/raw"
       [ "$NOTES_MODE" != slow ] || return 124
       local text="The first line stays."
@@ -33,6 +38,12 @@ notesland() {
     if [ "$NOTES_MODE" = privacy ]; then privmask() { return 1; }; fi
     cardland
     [ "$go" = landed ]'
+  if [ "$1" = off ]; then
+    [ "$RC" = 0 ] && [ ! -e "$STUB/ncalls" ] && jq -es '
+      any(.step == "landed") and all(.step != "relnotes")' "$ST/cards.jsonl" >/dev/null ||
+      fail "disabled notes called the model, wrote a line or stopped landing"
+    return
+  fi
   [ "$RC" = 0 ] && jq -es --arg sha "$(git -C "$R" rev-parse HEAD)" '
     map(select(.step | IN("landed","relnotes","blocked"))) |
     map(.step) == ["landed","relnotes"] and all(.[]; .sha == $sha)' "$ST/cards.jsonl" >/dev/null \
@@ -42,8 +53,9 @@ notesland() {
 # A file name in a decision must cause one rewrite. Both calls cost tokens and the snapshot must use the corrected draft.
 t_relnotesrewrite() {
   notesland rewrite
-  [ "$(wc -l < "$STUB/ncalls")" -eq 2 ] && jq -es '
+  [ "$(cat "$STUB/ncalls")" = $'relnotes high\nrelnotes high' ] && jq -es '
     map(select(.step == "relnotes"))[0] | .result == "ok" and .tokens.claude == 30 and .usage.input == 20
+    and .model == "claude-sonnet-5-6" and .effort == "high"
     and .releaseNotes == {built:["Adds a second line."],decisions:[{kind:"Default",text:"The first line stays."}]}
   ' "$ST/cards.jsonl" >/dev/null || fail "rewrite lost the notes or usage: $(st 'select(.step=="relnotes")')"
   loop snapshot --fresh > "$STUB/notes-snap" && jq -e --slurpfile lines "$ST/cards.jsonl" '
@@ -79,17 +91,90 @@ notesfailed() {
   ' "$ST/cards.jsonl" >/dev/null || fail "$1 retried too often, exposed notes or lost the reason: $(st 'select(.step=="relnotes")')"
 }
 t_relnotesstyle() { notesfailed style 2 "style check"; }
-t_relnotestimeout() { notesfailed slow 1 "timed out"; }
+t_relnotestimeout() {
+  notesfailed slow 1 "timed out"
+  jq -es 'any(.step == "relnotes" and .model == "claude-haiku-5-5" and .effort == "low")' "$ST/cards.jsonl" >/dev/null ||
+    fail "default notes ran on the builder instead of the light seat"
+}
 t_relnotesprivacy() { notesfailed privacy 2 "privacy"; }
 
 # A missing landed record must never send the current tip to the model.
 t_relnotesnosha() {
   setup '[]'
   fx_in 'askmodel() { touch "$STUB/asked"; return 1; }
-    cardrelnotes c7 7 "{\"title\":\"Change\",\"body\":\"Text\"}"'
+    cardrelnotes c7 7 "{\"title\":\"Change\",\"body\":\"Text\"}" "$(ctl)"'
   [ "$RC" = 0 ] && [ ! -e "$STUB/asked" ] && jq -es '
     length == 1 and (.[0] | .step == "relnotes" and .result == "failed" and .reason == "the landed commit could not be read")
   ' "$ST/cards.jsonl" >/dev/null || fail "missing commit used HEAD or lost the reason: $(cat "$T/$CASE/run.out")"
+}
+
+t_relnotesoff() { notesland off; }
+
+# A single-CLI project must not ask an absent Claude or reuse the heavy builder.
+t_relnoteslight() {
+  setup '[]'
+  fx_in 'control=$(ctl) || exit 3
+    modelcatalog() { printf -v "$1" "%s" "$catalog"; }
+    catalog="{\"codex\":[]}"
+    seat relnotes "$control" || exit 3
+    catalog="{\"codex\":[\"gpt-heavy\",\"gpt-mini\"]}"
+    seat relnotes "$control" || exit 4
+    catalog="{\"opencode\":[\"opencode:small/large\",\"opencode:vendor/flash\"]}"
+    seat relnotes "$control" || exit 5
+    catalog="{\"codex\":[\"gpt-heavy\"]}"
+    if seat relnotes "$control" 2>"$STUB/error"; then exit 6; fi
+    grep -q "control relnotes" "$STUB/error"'
+  [ "$RC" = 0 ] && jq -es '
+    . == [{agent:"codex",model:"gpt-6-luna",effort:"low"},
+          {agent:"codex",model:"gpt-mini",effort:"low"},
+          {agent:"opencode",model:"opencode:vendor/flash",effort:"low"}]' "$T/$CASE/run.out" >/dev/null ||
+    fail "notes did not select an installed light model: $(cat "$T/$CASE/run.out")"
+}
+
+# A notes-only model needs the same guard and price checks as other seats.
+t_relnoteschecks() {
+  . "$SRC/tests/helpers/agy.sh"
+  agysetup '[]'
+  loop control relnotes antigravity gem-1 >/dev/null || fail "could not set notes seat"
+  fx_in '. "$CODE/lib/requires.sh" || exit 3
+    req_need_node || exit 4
+    (unset -f seat; req_need_node) || exit 5
+    # The last price check covers models in use, even when also offered in the catalogue.
+    NOPRICE_CMD="jq .models > \"$STUB/priced\" && echo []"
+    noprice || exit 6
+    jq -e "index(\"gem-1\") != null" "$STUB/priced"'
+  [ "$RC" = 0 ] || fail "missing node or price check for notes ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Invalid settings must leave the project seat alone. Reset must not change the rule.
+t_relnotescontrol() {
+  setup '[]'
+  local args argv
+  loop control rules relnotes=on >/dev/null && loop control relnotes claude sample >/dev/null ||
+    fail "notes rule or seat without effort refused"
+  for args in 'rules relnotes=maybe' 'relnotes bogus sample' 'relnotes claude' 'relnotes claude -bad' 'relnotes claude sample bogus' 'relnotes default extra'; do
+    read -ra argv <<<"$args"
+    if loop control "${argv[@]}" >/dev/null 2>&1; then fail "accepted control $args"; fi
+  done
+  jq -e '.relnotes == {cli:"claude",model:"sample",effort:null}' "$ST/control.json" >/dev/null &&
+    loop control relnotes default >/dev/null && jq -e '.relnotes == null and .rules.relnotes' "$ST/control.json" >/dev/null ||
+    fail "invalid input changed the seat or reset lost the rule"
+}
+
+# Picked origins survive label changes. Older cards can have only the label or depth.
+t_relnotesskip() {
+  setup '[]'
+  fx_in 'askmodel() { touch "$STUB/asked"; return 1; }
+    control=$(ctl) || exit 3
+    for origin in split-slice review-followup; do
+      record "c$origin" 0 picked ok "{\"origin\":\"$origin\"}" &&
+        cardrelnotes "c$origin" 0 "{\"title\":\"Part\",\"body\":\"\"}" "$control" || exit 3
+    done
+    record c7 7 landed ok "{\"sha\":\"$(git -C "$MAIN" rev-parse HEAD)\"}" &&
+      cardrelnotes c7 7 "{\"title\":\"Fix\",\"body\":\"\",\"labels\":[{\"name\":\"$FOLLOWUP\"}]}" "$control" &&
+      cardrelnotes c7 7 "{\"title\":\"Fix\",\"body\":\"Follow-up depth: 2\"}" "$control"'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/asked" ] && jq -es 'all(.step != "relnotes")' "$ST/cards.jsonl" >/dev/null ||
+    fail "slice or follow-up produced notes: $(cat "$T/$CASE/run.out")"
 }
 
 # A failed sync normally exits record() and blocks the card. A notes error must let the caller finish landing.

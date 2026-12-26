@@ -75,6 +75,14 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 `conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat (below, Test actions), and
 `conveyor.sh control tests default` clears it.
 
+Conveyor writes release notes when a card lands. It skips split slices and review follow-ups.
+Use `conveyor.sh control rules relnotes=off` to stop these calls for the project and
+`conveyor.sh control rules relnotes=on` to start them again.
+`conveyor.sh control relnotes <cli> <model> [effort]` sets the seat.
+`conveyor.sh control relnotes default` selects a light model. Conveyor checks the builder's CLI first.
+On Claude it uses Haiku at low effort. If Codex lists no models, Conveyor asks for GPT-6 Luna.
+If Conveyor cannot find a light model, set the seat with the command above.
+
 `conveyor.sh control rules <rule>=<on|off>...` sets what the loop builds:
 
 - `P0`, `P1`, `P2`, `P3`: issues of that priority. An issue with no priority counts as P3. `P3` also decides what

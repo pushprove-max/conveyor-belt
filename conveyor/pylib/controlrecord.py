@@ -46,6 +46,7 @@ class Rules(Shape):
     foremanissues: bool = ABSENT
     followupissues: bool = ABSENT
     releaseissues: bool = ABSENT
+    relnotes: bool = ABSENT
     splitissues: bool = ABSENT
     split: Literal["off", "shadow", "on"] = ABSENT
     pick: Literal["off", "on"] = ABSENT
@@ -173,6 +174,7 @@ class ControlRecord(Shape):
     fix: SeatRecord | None = ABSENT
     testFix: SeatRecord | None = ABSENT
     tests: SeatRecord | None = ABSENT
+    relnotes: SeatRecord | None = ABSENT
     cards: dict[str, CardSeats] = ABSENT
     judgeOn: bool = ABSENT
     judgeAlways: list[str] = ABSENT
