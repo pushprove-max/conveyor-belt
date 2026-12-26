@@ -247,8 +247,7 @@ const PANELS = [
     },
     gone: ['queue:20', 'held:23', 'part:#21'], came: ['queue:30', 'part:#30'] },
   // #1937, the Rules tab's three panels (panels/rules.js, put in place by parts/rules-place.js).
-  // Presets: a card a preset, by its id; its title is what it does. Its pick button comes anew with the focus it had
-  // (dashboard-view.ct2-rules-inplace.test.mjs), as a control kept would act on the draw it was made in.
+  // Presets: a card a preset, by its id; its title is what it does.
   { id: 'rules-presets', opts: { tab: 'rules' },
     base: (d) => { d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [PRESET('solo', 'One card at a time.'), PRESET('night', 'At night.')], skipped: [], here: null }; },
     rows: (body) => byKey(body.querySelectorAll('.pre-card'), (n) => `preset:${n.dataset.preset}`),
@@ -791,6 +790,47 @@ for (const [said, start, opts] of innerRounds) {
     assert.deepEqual(w.scrolls, [], `${said}: the Board does not scroll the page`);
   });
 }
+
+test('Rules refresh keeps controls, avoids stale clicks and scrolls only by the growth above the first visible row', async () => {
+  const w = v2({ query: '?tab=rules&group=spend' }), d = w.document, data = full();
+  deliver(w, data);
+  const controls = (part) => Array.from(d.querySelectorAll(`${part} :is(button,input,select,textarea,a[href],summary)`));
+  const parts = ['.rules-subnav-views', '.rules-summary', '.rules-index', '#panel-rules .rules-row'];
+  const before = parts.map(controls);
+  const check = (except) => parts.forEach((part, i) => {
+    const kept = (node) => !except || !except.contains(node);
+    const now = controls(part).filter(kept), was = before[i].filter(kept);
+    assert.ok(was.length, part);
+    assert.equal(now.length, was.length, part);
+    was.forEach((node, j) => assert.ok(now[j] === node, `${part} replaced ${node.dataset.act || node.outerHTML.slice(0, 100)}`));
+  });
+  const guard = d.querySelector('[data-act="guard-90"]'), calls = [];
+  assert.equal(guard.getAttribute('aria-pressed'), 'true');
+  w.scrollY = 600;
+  w.scrollTo = (x, y) => { calls.push([x, y]); w.scrollY = y; };
+  d.querySelector('.topbar').getBoundingClientRect = () => ({ bottom: 60 });
+  guard.closest('.rules-row').getBoundingClientRect = () => ({ top: -80, bottom: 40 });
+  d.querySelector('.rules-row[data-rule="guard5h"]').getBoundingClientRect = () => {
+    const top = 640 - w.scrollY + (guard.getAttribute('aria-pressed') === 'true' ? 0 : 37);
+    return { top, bottom: top + 90 };
+  };
+  const live = clone(data);
+  live.panels.rules.data.building = 1;
+  next(w, live);
+  check();
+  assert.deepEqual(calls, []);
+  const changed = clone(live);
+  changed.panels.rules.data.control.guard = 80;
+  next(w, changed);
+  check(guard.closest('.rules-row'));
+  assert.equal(guard.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(calls, [[0, 637]]);
+  guard.click();
+  // The local save redraw shrinks the row above before a feed refresh can hold our place.
+  assert.deepEqual(calls, [[0, 637], [0, 600]]);
+  await settle();
+  assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'guard', args: ['90'], repo: 'sample' }]);
+});
 
 // Bug it catches: put() in parts/rules-place.js read n.outerHTML === f.outerHTML before checking control eligibility,
 // serializing excluded nested Rules containers that hold controls even though the fast path always rejects them.

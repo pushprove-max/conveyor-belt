@@ -3760,6 +3760,31 @@ limit: its `status` in `patterns.json` is `dismissed`, and `dismissReason` is th
 it or set it back to `proposed`, and `pattern-scan file` does not file its card. The command refuses (exit 2), and sets nothing, when the reason is empty or has more than one
 line, or when the scan has no such pattern. When the store cannot be written, it stops (exit 1).
 
+**Self-heals code audits.** **SSOT Drift**, **Silent Fallbacks** and **Guard Conflicts** each check one pinned
+commit. Conveyor saves findings, draft cards and skips after each wave. Stopping a later wave keeps that work.
+All three scanners use the `SKIP` ledger described below. Each compares the current evidence fingerprint
+with the saved one before it sends a pair to the judge.
+
+- `conveyor.sh testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>]` finds code that hides
+  failures or missing values. Use `conveyor.sh testaction fallback-audit stop <id>` to stop the run.
+- `conveyor.sh testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>]` finds guards that block
+  features or contradict other guards. Use `conveyor.sh testaction guard-audit stop <id>` to stop the run.
+- `conveyor.sh fallback-audit file <id>` and `conveyor.sh guard-audit file <id>` take the same options as
+  `ssot-audit file` below. Use `--cards` to select cards and `--batch` to group them by area.
+  If a fix relaxes a hook, sandbox, CSP, CORS or authentication rule or adds an exception, Conveyor sets
+  `forceHeld` for that finding. It holds the whole selection for owner review and refuses `--queue`.
+- `conveyor.sh fallback-audit dismiss <pair id> --why <reason>` and `conveyor.sh guard-audit dismiss <pair id> --why <reason>`
+  record a one-line reason. Use `conveyor.sh fallback-audit restore <pair id>` or
+  `conveyor.sh guard-audit restore <pair id>` to reopen the finding.
+
+After a fix lands, check it on the default branch. A later audit that omits a finding leaves its status alone.
+
+- `conveyor.sh fallback-audit verify [<pair id>]` looks for any fallback in the original symbol.
+  A match gives `Still present`. A clean scan gives `Verified`. A missing file or symbol gives `Could not verify`.
+- `conveyor.sh guard-audit verify [<pair id>]` checks the saved inputs (the witness) against the pinned scan.
+  It replays those inputs and checks current values. The guard must accept both sets for `Verified`.
+  A rejection gives `Still present`. A missing or changed guard kind or an unusable witness gives `Could not verify`.
+
 `conveyor.sh testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` queues one bounded read-only SSOT
 audit on the Tests seat (or `--model`). The background runner writes its PID to `<id>.json` before running
 `tools/ssotaudit.py`, so the pre-scanner never holds the queue lock. It passes already handled pair ids (`Dismissed`,
@@ -3790,7 +3815,9 @@ findings: `Diverged` -> `P1`, `Bypass` -> `P2`, `Exact copy` -> `P3`), records t
 `conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
 `Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id>` returns a `Dismissed` finding to
 `Open`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed
-finding on the default branch as `Verified`, `Still present` or `Could not verify`. Without a pair id, it also retries
+finding on the default branch. A match gives `Still present`. For `Verified`, the detector must check both original
+symbols in their files and find no match. A missing symbol or incomplete check gives `Could not verify`.
+Without a pair id, it also retries
 `Still present` and `Could not verify` findings. A `Verified` pair returns to `Open` if an audit finds it again
 on a descendant of the commit that passed verification.
 

@@ -564,14 +564,27 @@
   // shorter than the height it was cut to has less to scroll until arrange() cuts it again, so the browser cuts the
   // scroll short (got): cut keeps it, and putCut() puts it back after arrange(), unless the reader scrolled it since.
   const shownPanels = () => Array.from(app.grid.children).filter((el) => !el.hidden && !el.hasAttribute('data-ct-off') && panels.has(el.dataset.panel)).map((el) => panels.get(el.dataset.panel));
+  function ruleInView() {
+    const head = doc.querySelector('.topbar').getBoundingClientRect().bottom;
+    for (const row of doc.querySelectorAll('.rules-row')) {
+      const { top, bottom } = row.getBoundingClientRect();
+      if (bottom > head && top < window.innerHeight) return { row, top };
+    }
+    return null;
+  }
   const holdScroll = () => {
     const x = window.scrollX || 0, y = window.scrollY || 0;
     const win = (y > 0 || x > 0) && typeof window.scrollTo === 'function' ? { x, y } : null;
     const deck = doc.querySelector('.needs-deck-canvas');
-    return { win, deck: deck && deck.scrollTop > 0 ? { el: deck, y: deck.scrollTop } : null };
+    const rule = win && app.tab === 'rules' && ruleInView();
+    return { win, rule, deck: deck && deck.scrollTop > 0 ? { el: deck, y: deck.scrollTop } : null };
   };
   function putScroll(s) {
     if (s.deck && s.deck.el.isConnected && s.deck.el.scrollTop !== s.deck.y) s.deck.el.scrollTop = s.deck.y;
+    if (s.rule && s.rule.row.isConnected) {
+      const { top, bottom } = s.rule.row.getBoundingClientRect();
+      if (bottom > top) s.win.y = window.scrollY + (top - s.rule.top);
+    }
     if (s.win && ((window.scrollX || 0) !== s.win.x || (window.scrollY || 0) !== s.win.y)) {
       window.scrollTo(s.win.x, s.win.y);
     }

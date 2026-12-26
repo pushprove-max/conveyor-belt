@@ -12,6 +12,42 @@
 
 # The case's own decision ledger (decision.sh's test seam).
 nhdec() { CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_MAIN=$R bash "$SRC/../.claude/scripts/decision.sh" "$@"; }
+
+# Bug caught: add recorded buttons the Board could never accept, or counted bytes instead of characters.
+t_decisiondefaults() {
+  setup '[]'
+  local limit msg
+  printf -v limit '%0499dé' 0
+  msg=$(nhdec add lines 'Lines?' $'a\nb' test 2>&1) && fail "accepted a two-line default"
+  [[ $msg == *"default answer"*"one line"* ]] || fail "missing line limit: $msg"
+  msg=$(nhdec add long 'Long?' "$limit!" test --options '["a","b"]' 2>&1) && fail "options hid a long default"
+  [[ $msg == *"default answer"*"500 characters"* ]] || fail "missing length limit: $msg"
+  msg=$(nhdec add empty 'Empty?' '' test 2>&1) && fail "accepted an empty default"
+  [[ $msg == *"at least 1 character"* ]] || fail "missing minimum length: $msg"
+  msg=$(nhdec add control 'Control?' $'a\ab' test 2>&1) && fail "accepted a control character"
+  [[ $msg == *printable* ]] || fail "missing printable limit: $msg"
+  msg=$(nhdec add option 'Option?' yes test --options '["a\nb","yes"]' 2>&1) && fail "accepted a two-line option"
+  [[ $msg == *option*"one line"* ]] || fail "missing option line limit: $msg"
+  nhdec add valid 'Valid?' "$limit" test >/dev/null || fail "refused a 500-character default"
+  jq -es --arg d "$limit" 'length == 1 and .[0].proposedDefault == $d and (.[0] | has("options") | not)' \
+    "$T/$CASE/ledger.jsonl" >/dev/null || fail "ledger did not keep just the valid default"
+}
+
+# An unusable picker label must not lose the question or discard a different, valid recommendation.
+t_pickerdefaults() {
+  setup '[]'
+  CLAUDE_PROJECT_DIR=$R CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman \
+    bash "$SRC/../.claude/hooks/ask-records-decision.sh" <<'JSON' || fail "picker hook failed"
+{"tool_input":{"questions":[
+  {"header":"Pair","question":"Who should work on this?","options":[{"label":"👩‍💻 Pair on it (Recommended)"},{"label":"Wait"}]},
+  {"header":"Publish","question":"Publish today?","options":[{"label":"Yes (Recommended)"},{"label":"Later\n"}]}
+]}}
+JSON
+  jq -es 'map([.question, .proposedDefault, has("options")]) ==
+    [["Who should work on this?", "none", false], ["Publish today?", "Yes", false]]' \
+    "$T/$CASE/ledger.jsonl" >/dev/null || fail "picker lost a question or recorded an unusable button"
+}
+
 # A line of <card> of issue 7 at step <step>, as JSON, with the fields of <extra> (a jq object) added.
 nhline() { # <card> <step> [<extra>]
   jq -cn --arg c "$1" --arg s "$2" "{card: \$c, issue: 7, step: \$s, time: \"2026-11-01T00:01:00Z\", tokens: {claude: 0, codex: 0},

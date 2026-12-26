@@ -38,7 +38,7 @@ const yes = (overwrite) => { throw new Answer(overwrite ? { decision: "auto_appr
 
 // agy's tools (its hooks page names them and their arguments) by Claude's name for them, each with the input a Claude
 // hook reads: the file tools agy has now (read_file, write_file, edit_file) and the older names it had for them.
-// laneTool adds subagent, message and step-list tools only in a research lane.
+// laneTool adds questions, subagent, message and step-list tools only in a research lane.
 // Each mapping here gets at, which makes a path absolute for the hook or keeps it as given (for lead()).
 const TOOLS = {
   run_command: ["Bash", (a) => ({ command: a.CommandLine })],
@@ -270,9 +270,11 @@ export const decide = (settings, dir, read) => { try {
     no(`conveyor: ${why}`)
   }
   const map = TOOLS[tool] ?? laneTool(settings, tool, {
+    ask_question: "AskUserQuestion",
     invoke_subagent: "Agent", manage_subagents: "Agent", send_message: "SendMessage",
     wait: "TaskOutput", update_steps: "TodoWrite",
-  })
+  }, call.parentConversationId || [call.rootConversationId, process.env.ANTIGRAVITY_ROOT_CONVERSATION_ID]
+    .some((root) => root && root !== call.conversationId))
   if (!map) no(`conveyor: the tool ${tool} is not one a card session may use (it may use ${Object.keys(TOOLS).join(", ")}): refused`)
   // A command run in another folder (its Cwd) is screened from that folder, as Claude Code's cwd.
   const cwd = abs(dir, tool === "run_command" && typeof args.Cwd === "string" && args.Cwd !== "" ? args.Cwd : dir)

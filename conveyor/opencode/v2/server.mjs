@@ -14,7 +14,7 @@ import { abs, laneTool, patchcalls, screen, unguarded } from "../screen.mjs"
 
 // OpenCode 2.x's tools by Claude's name for them, each with the input a Claude hook reads (a path made absolute from
 // the worktree). patch (2.x's apply_patch, the same patch text) is screened file by file below (patchcalls,
-// ../screen.mjs). laneTool adds subagent, todowrite and todoread only in a research lane.
+// ../screen.mjs). laneTool adds question, subagent, todowrite and todoread only in a research lane.
 const TOOLS = {
   shell: ["Bash", (a) => ({ command: a.command, timeout: a.timeout, run_in_background: a.background === true })],
   edit: ["Edit", (a, d) => ({ file_path: abs(d, a.path), old_string: a.oldString, new_string: a.newString, replace_all: a.replaceAll === true })],
@@ -28,7 +28,7 @@ const TOOLS = {
 
 // The hook of one call: OpenCode 2.x gives {tool, sessionID, input, ...} and runs the call with the input left in it.
 // The worktree is the one the engine names (CONVEYOR_PROJECT_DIR or CLAUDE_PROJECT_DIR), else OpenCode's folder.
-function before(call) {
+function before(call, topLevel) {
   const dir = process.env.CONVEYOR_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || process.cwd()
   const tool = call && call.tool
   const settings = process.env.CONVEYOR_GUARD_SETTINGS
@@ -41,8 +41,8 @@ function before(call) {
     return
   }
   const map = TOOLS[tool] ?? laneTool(settings, tool, {
-    subagent: "Agent", todowrite: "TodoWrite", todoread: "TodoRead",
-  })
+    question: "AskUserQuestion", subagent: "Agent", todowrite: "TodoWrite", todoread: "TodoRead",
+  }, !topLevel.has(call.sessionID))
   if (!map) throw new Error(`conveyor: the tool ${tool} is not one a card session may use (it may use ${Object.keys(TOOLS).join(", ")}, patch): refused`)
   // A command run in another folder (shell's workdir) is screened from that folder, as Claude Code's cwd.
   const cwd = map[0] === "Bash" && typeof input.workdir === "string" && input.workdir !== "" ? abs(dir, input.workdir) : dir
@@ -57,4 +57,28 @@ function before(call) {
 }
 
 // One default export, {id, setup}: the shape OpenCode 2.x's loader takes as a server plugin.
-export default { id: "conveyor-guard", setup: async (ctx) => { await ctx.tool.hook("execute.before", before) } }
+export default { id: "conveyor-guard", setup }
+
+async function setup(ctx) {
+  // execute.before carries only the session ID. Only a known top-level session may ask.
+  const topLevel = new Set()
+  const id = ctx.session?.id ?? ctx.sessionID ?? ctx.session_id
+  if (id && !(ctx.session?.parentID ?? ctx.parentID ?? ctx.info?.parentID)) topLevel.add(id)
+  if (process.env.CONVEYOR_RESEARCH_CLI === "opencode") {
+    listen(ctx, topLevel).catch(error => {
+      if (!ctx.signal?.aborted) console.error("conveyor-guard", error)
+    })
+  }
+  await ctx.tool.hook("execute.before", call => before(call, topLevel))
+}
+
+async function listen(ctx, topLevel) {
+  for await (const event of ctx.event.subscribe({ signal: ctx.signal })) {
+    const props = event.properties ?? event.data ?? event
+    const info = props.info ?? props
+    const id = props.sessionID ?? info.id
+    if (!id) continue
+    if (event.type === "session.deleted") topLevel.delete(id)
+    if (event.type === "session.created" && !(props.parentID ?? info.parentID)) topLevel.add(id)
+  }
+}

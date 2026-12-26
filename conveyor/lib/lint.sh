@@ -818,18 +818,16 @@ LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands 
 # The review gate (card(), at the top of each pass of its review loop, with the change staged), with the rule Lint
 # check on: the pack's lint commands on the card's staged change, from the commit its worktree is on (lintrun), and
 # its lint line (lintline). An execution error blocks the card, with no fix session. Findings of the change's go to
-# one fix session, told them (the first 50, and how many), its reply checked as a gate fix's is (dwwhy.sh checkedgate()). The change
-# is staged again and the gate runs again: an execution error or a finding left then blocks the card, and nothing
-# lands. 0: the card goes on, its change as it was; 1: the card ended (blocked); 2: the fix session changed it, so
+# a fix session with the first 50 and the total count. A second session runs only if all remaining findings are new
+# by command, file and text. Each reply goes through checkedgate(). 0: the card goes on unchanged.
+# 1: the card ended (blocked); 2: the fix session changed it, so
 # the review of this pass reads it anew: no kept review or test pass stands for it. A change that is still the one the
 # landing gate's fix left (lfix, below) is not run here: the landing gate decides on it, before any test.
 # The landing gate (card(), with <land> set: after the parse check and before the product checks, each time they
 # run): the same run, lint line, execution-error block and rule, from the commit the card's worktree is on, which a
-# merge onto main moved. Findings of the change's (a merge onto main can bring them) go to one fix session, told them
-# as above, with no run after it: 2, and card() takes the card round to a review, a last review, and back to this gate.
-# There a finding blocks the card while its change is the one that fix left (lfix, card()'s local: its cardpatch()),
-# nothing landing; a change that another session changed since gets one new fix session. At either gate, a finding of
-# `heals fix`'s landing (LANDHEALSFIX) blocks the card with no fix session.
+# merge onto main moved. After each fix, return 2 for a review before the next landing check. Keep the finding
+# keys and session count with the patch that fix left (lfix). A different session's change gets a fresh check.
+# At either gate, a finding of a heals fix landing (LANDHEALSFIX) blocks the card with no fix session.
 # A pass of either gate stands at both gates while lintstands() holds (the change unchanged since, on a
 # main that changed none of the card's files that a lint command reads, nor any trigger or size exempt file, as
 # lintstands() above details; a file of the card's that no command reads may change): no command runs and no lint line is written, the last lint line the result.
@@ -853,41 +851,58 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   # Each run gets its start line (lib/records.sh). The review gate's before any review stands (lrelint, card()'s local,
   # not yet set), right after the build or after a fix round (a test fix of pretest()'s too), is marked before "review": the Board keeps a card
   # with no review on the step it reached, not at its landing (bug: with no start line, it read "between steps").
-  betweenstart "$c" "$n" lint "$([ -n "$land${lrelint:-}" ] || echo pre)"
-  lintrun "$wt" "$base" "$c" "$o" gate; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"
-  lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || { rm -f "$o"; block "$c" "$n" "$wt" "lint: the engine could not write its findings to $wt.briefs/lint.found, so nothing landed"; return 1; }
-  [ $rc != 2 ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: an execution error, so nothing landed: $LINT_WHY"; return 1; }
-  [ $rc = 1 ] || { rm -f "$o"; lintpassed "$wt" "$base" "$l"; return 0; }
-  k=$(jq -s '[.[].reported[]] | length' "$o")
-  t=$(jq -rs '[.[] | . as $c | .reported[] | "lint command \($c.n) (\($c.run)): \(.file):\(.line)\(if .column then ":\(.column)" else "" end): \(.text)"] | .[:50][]' "$o")
-  # `heals fix`'s landing (LANDHEALSFIX, landbranch(), lib/lane.sh) lands with no review only the text its proof and
-  # judge passed: a fix session would change that text after them, so a finding blocks it.
-  [ -z "${LANDHEALSFIX:-}" ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: $k findings in the change that heals fix proved, which no fix session may change; nothing landed"$'\n'"$t"; return 1; }
-  if [ -n "$land" ]; then
-    [ -z "$p" ] || [ "$p" != "$lfix" ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: $k findings left after its fix session; nothing landed"$'\n'"$t"; return 1; }
-    rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing
-  else locked giveway "$c" "$wt" fix; fi
-  began "$c" "$n" fix
-  # A proved test file that holds a finding leaves the bug-card lock, as for an accepted review finding at it
-  # (bugunlock(), lib/bugproof.sh): else the fix session cannot change it. Proved test files the lint fix did not
-  # edit are re-locked before checkedgate() (bugrelock()), and edited ones are re-proved before review or landing.
-  [ ! -f "$wt/$BUGLOCK" ] || git -C "$wt" ls-files --error-unmatch -- "$BUGLOCK" >/dev/null 2>&1 || bl=$(<"$wt/$BUGLOCK")
-  bugunlock "$wt" "$(jq -c '.reported[]? | {at: "\(.file):\(.line)"}' "$o" 2>/dev/null)"
-  redbrief "$c" "$n" "$6"; t=${LINTFIX//'<n>'/$k}$'\n'$t; t=$(WARMRESUME=1 session "$wt" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { rm -f "$o"; block "$c" "$n" "$wt" "fix: $t"; return 1; }
-  [ -z "$bl" ] || bugrelock "$wt" "$bl"
-  # lfix is the lint fix's own change, kept before donewhen.sh checked() can run a Done-when or project-check fix session: a
-  # change one of those makes is another session's, and gets a new fix at the next landing gate.
-  [ -z "$land" ] || { git -C "$wt" add -A 2>/dev/null; lfix=$(cardpatch "$wt") || lfix=''; }
-  checkedgate "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "lint: $k finding(s) of the change${land:+ on main as it is now}" '. + {reason: $r}' <<<"$t")" || { rm -f "$o"; return 1; }
-  git -C "$wt" add -A 2>/dev/null
-  [ -z "$land" ] || { rm -f "$o"; return 2; }
-  betweenstart "$c" "$n" lint "$([ -n "${lrelint:-}" ] || echo pre)"; lintrun "$wt" "$base" "$c" "$o" gate; rc=$?; lintline "$c" "$n" "$o" $rc review # the run after the fix round: its start line, marked as above
-  lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || rc=2 LINT_WHY="the engine could not write its findings to $wt.briefs/lint.found"
-  t=$(jq -rs '[.[] | . as $c | .reported[] | "lint command \($c.n): \(.file):\(.line): \(.text)"] | .[:50][]' "$o" 2>/dev/null); k=$(jq -s '[.[].reported[]] | length' "$o" 2>/dev/null)
-  rm -f "$o"
-  [ $rc != 2 ] || { block "$c" "$n" "$wt" "lint: an execution error after its fix session, so nothing landed: $LINT_WHY"; return 1; }
-  [ $rc != 1 ] || { block "$c" "$n" "$wt" "lint: $k findings left after its fix session; nothing landed"$'\n'"$t"; return 1; }
-  lintpassed "$wt" "$base" "$l"; return 2
+  local keys='{}' sessions=0 after=''
+  if [ -n "$land" ] && [ -n "$p" ] && [ "$p" = "$lfix" ]; then
+    keys=$lfixkeys sessions=$lfixsessions
+  fi
+  while :; do
+    case $sessions in
+      1) after=" after 1 fix session" ;;
+      2) after=" after 2 fix sessions" ;;
+    esac
+    betweenstart "$c" "$n" lint "$([ -n "$land${lrelint:-}" ] || echo pre)"
+    lintrun "$wt" "$base" "$c" "$o" gate; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"
+    lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || { rm -f "$o"; block "$c" "$n" "$wt" "lint: the engine could not write its findings to $wt.briefs/lint.found, so nothing landed"; return 1; }
+    [ $rc != 2 ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: an execution error$after, so nothing landed: $LINT_WHY"; return 1; }
+    if [ $rc = 0 ]; then
+      rm -f "$o"; lintpassed "$wt" "$base" "$l"
+      [ -n "$land" ] || [ "$sessions" = 0 ] || return 2
+      return 0
+    fi
+    k=$(jq -s '[.[].reported[]] | length' "$o")
+    t=$(jq -rs '[.[] | . as $c | .reported[] | "lint command \($c.n) (\($c.run)): \(.file):\(.line)\(if .column then ":\(.column)" else "" end): \(.text)"] | .[:50][]' "$o")
+    # `heals fix`'s landing (LANDHEALSFIX, landbranch(), lib/lane.sh) lands with no review only the text its proof and
+    # judge passed: a fix session would change that text after them, so a finding blocks it.
+    [ -z "${LANDHEALSFIX:-}" ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: $k findings in the change that heals fix proved, which no fix session may change; nothing landed"$'\n'"$t"; return 1; }
+    if [ "$sessions" -lt 2 ]; then
+      keys=$(jq -cr --slurpfile runs "$o" '
+        . as $old | INDEX($runs[] | .n as $n | .reported[] | [$n, .file, .text]; tojson)
+        | if any(keys[]; $old[.]) then "repeat" else . end' <<<"$keys") ||
+        { rm -f "$o"; block "$c" "$n" "$wt" "lint: could not compare findings, so nothing landed"; return 1; }
+    fi
+    if [ "$sessions" = 2 ] || [ "$keys" = repeat ]; then
+      rm -f "$o"; block "$c" "$n" "$wt" "lint: $k findings left$after; nothing landed"$'\n'"$t"; return 1
+    fi
+    sessions=$((sessions + 1))
+    if [ -n "$land" ]; then
+      rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing
+    else locked giveway "$c" "$wt" fix; fi
+    began "$c" "$n" fix
+    # A proved test file that holds a finding leaves the bug-card lock, as for an accepted review finding at it
+    # (bugunlock(), lib/bugproof.sh): else the fix session cannot change it. Proved test files the lint fix did not
+    # edit are re-locked before checkedgate() (bugrelock()), and edited ones are re-proved before review or landing.
+    bl=''
+    [ ! -f "$wt/$BUGLOCK" ] || git -C "$wt" ls-files --error-unmatch -- "$BUGLOCK" >/dev/null 2>&1 || bl=$(<"$wt/$BUGLOCK")
+    bugunlock "$wt" "$(jq -c '.reported[]? | {at: "\(.file):\(.line)"}' "$o" 2>/dev/null)"
+    redbrief "$c" "$n" "$6"; t=${LINTFIX//'<n>'/$k}$'\n'$t; t=$(WARMRESUME=1 session "$wt" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { rm -f "$o"; block "$c" "$n" "$wt" "fix: $t"; return 1; }
+    [ -z "$bl" ] || bugrelock "$wt" "$bl"
+    # lfix is the lint fix's own change, kept before donewhen.sh checked() can run a Done-when or project-check fix session: a
+    # change one of those makes is another session's, and gets a new fix at the next landing gate.
+    [ -z "$land" ] || { git -C "$wt" add -A 2>/dev/null; lfixkeys=$keys lfixsessions=$sessions; lfix=$(cardpatch "$wt") || lfix=''; }
+    checkedgate "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "lint: $k finding(s) of the change${land:+ on main as it is now}" '. + {reason: $r}' <<<"$t")" || { rm -f "$o"; return 1; }
+    git -C "$wt" add -A 2>/dev/null
+    [ -z "$land" ] || { rm -f "$o"; return 2; }
+  done
 }
 
 # The probe of one lint command <command json>, as doctor and setup run it, its result on one line: a command with

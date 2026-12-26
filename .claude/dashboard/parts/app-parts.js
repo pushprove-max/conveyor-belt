@@ -279,8 +279,8 @@
   // arming of ctx.twice, and its label put back when the arming ends, a Stop's disabled state, a button its answer
   // hides), as a kept field does on the Rules page (parts/rules-place.js keep).
   // A handler that asks whether a node is its own (===) reads its node as e.currentTarget: f is not o.
-  const AS = ['value', 'checked', 'selectedIndex', 'indeterminate', 'disabled', 'hidden', 'textContent', 'title', 'dataset', 'classList', 'selectionStart', 'selectionEnd'];
-  const BY = ['closest', 'focus', 'blur', 'getAttribute', 'setAttribute', 'removeAttribute', 'hasAttribute', 'toggleAttribute', 'setSelectionRange', 'replaceChildren'];
+  const AS = ['value', 'checked', 'selectedIndex', 'indeterminate', 'disabled', 'hidden', 'textContent', 'title', 'dataset', 'classList', 'selectionStart', 'selectionEnd', 'files'];
+  const BY = ['closest', 'focus', 'blur', 'getAttribute', 'setAttribute', 'removeAttribute', 'hasAttribute', 'toggleAttribute', 'setSelectionRange', 'replaceChildren', 'append', 'querySelector', 'click'];
   const ONS = ['onclick', 'onchange', 'oninput', 'onkeydown'];
   function carry(o, f) {
     (heard.get(o) || []).forEach(([t, fn, p]) => unlisten.call(o, t, fn, p));

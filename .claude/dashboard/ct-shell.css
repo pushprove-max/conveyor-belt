@@ -119,6 +119,8 @@ html[data-motion="off"] .spinner { animation: none; }
 .sub-tab.active { color: var(--text); background: var(--surface); border-color: var(--border); box-shadow: var(--shadow); }
 .sub-count { font-family: var(--mono); font-size: var(--fs-xs); font-weight: 700; padding: 0 5px; border-radius: 999px; background: var(--surface-2);
   border: 1px solid var(--border); color: var(--muted); }
+/* app-feed.js holds the first visible rule through a refresh. */
+.ct[data-ct-dest="rules"] { overflow-anchor: none; }
 /* Rules' views are the ribbon's tabs here: parts/rules-studio.js's own buttons are hidden (its search and tiles stay). */
 .ct .rules-subnav-views { display: none; }
 /* Benchmarks' views too: panels/bench.js's own row of page buttons is hidden. */

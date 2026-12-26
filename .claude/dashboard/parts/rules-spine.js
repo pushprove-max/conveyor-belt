@@ -102,10 +102,7 @@
     find.type = 'search'; find.value = FIND.get(repo) || ''; find.placeholder = 'Find a test file';
     find.dataset.act = 'spine-find'; find.setAttribute('aria-label', 'Find a test file');
     const tot = h('p', 'rules-spine-total');
-    // The box and the list on the page: a Rules redraw while a box or the search has the focus keeps the box and the
-    // list it drew before (graft, parts/rules-place.js) and puts this draw's count (more) in it, so the search, Show
-    // more and the boxes fill the list on the page, not this draw's copy.
-    const shownBox = () => more.parentNode || box, shownList = () => shownBox().querySelector(':scope > .rules-spine-files') || ul;
+    const shownBox = () => find.closest('.rules-spine') || box, shownList = () => shownBox().querySelector(':scope > .rules-spine-files') || ul;
     const ok = button('Save', 'btn-primary', 'spine-save', `Save the ${NAME}`, () => save(repo, spine, view()));
     const cancel = button('Cancel', 'btn-quiet', 'spine-cancel', `Cancel the change of the ${NAME}`, () => close(repo)); cancel.disabled = out;
     const totals = () => {

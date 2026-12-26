@@ -1118,6 +1118,31 @@ question). To take out a reporter that setup added, remove its setting from `tes
 which also removes the file from the commit. Run setup with `--test-progress no` after that, or setup adds the reporter
 again.
 
+## Self-heals audit limits
+
+Use **SSOT Drift** to compare copies with their source, **Silent Fallbacks** to find hidden failures
+and **Guard Conflicts** to find guards that block features or contradict other guards.
+Each audit runs up to three waves by default. Each wave sends the judge up to 40 groups and 128 KiB of evidence.
+The waves share one time limit. Set `tunables.testActionTimeout` in the project pack to change it
+for all test actions. The default is 900 seconds.
+
+For **SSOT Drift** only, set these environment variables on the process that runs the audit.
+
+| Variable | Limit | Range | Default |
+|---|---|---|---|
+| `SSOT_MAX_BATCHES` | Waves per run | 1 to 100 | 3 |
+| `SSOT_MAX_GROUPS` | Groups per wave | 1 to 40 | 40 |
+| `SSOT_MAX_BYTES` | Bytes per wave | 256 to 131072 | 131072 |
+
+When you file an SSOT batch, `SSOT_BATCH_BODY_MAX` sets the body size at which Conveyor starts a new card.
+The default is 60000 bytes. Conveyor keeps each finding whole.
+
+Conveyor saves each wave's findings, cards and skips before it starts the next wave.
+The `SKIP` ledger excludes a pair until its evidence fingerprint changes.
+If coverage falls short, check which groups remain before you change the limits.
+After a fix lands, `verify` checks the original symbols or guard inputs on the default branch.
+If a limit prevents that check, Conveyor reports `Could not verify`.
+
 ## Self-heals expiry
 
 The rule `healsdays` sets how many days an entry of the Self-heals list can go unfixed and unseen

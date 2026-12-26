@@ -24,7 +24,6 @@
   // Matches vendored addon-web-links.js default regex with file: added so plain-text file:// URLs
   // (including inside Markdown parentheses) route through openSafeLink().
   const LINK_URL_REGEX = /(https?|HTTPS?|file|FILE):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/;
-  const DRAG_THRESHOLD_PX = 4;
   const TOUCH_SCROLL_MAX_STEPS = 10;
   const MAX_KITTY_STACK = 16;
   const PREFS_STORE_KEY = 'conveyor-terminal-prefs-1';
@@ -97,7 +96,9 @@
   }
 
   function openSafeLink(state, ev, rawUri) {
-    if (state.disposed || state.linkDragged) return;
+    if (state.disposed || ev?.button > 0 || ev?.shiftKey) return;
+    // Ignore xterm's own activation after dragging back onto a link.
+    if (ev?.type === 'mouseup' && !ev.sourceCapabilities?.firesTouchEvents) return;
     if (state.term && typeof state.term.hasSelection === 'function' && state.term.hasSelection()) return;
     const safeHref = safeLinkUrl(rawUri, state);
     if (!safeHref) return;
@@ -326,28 +327,6 @@
     state.domListeners.push({ target, type, fn, opts });
   }
 
-  function installLinkDragGuard(state, term, el) {
-    const target = (term && term.element) || el;
-    const onDown = (ev) => {
-      if (ev && typeof ev.button === 'number' && ev.button !== 0) {
-        state.linkDragged = true;
-        state.linkDragStart = null;
-        return;
-      }
-      state.linkDragged = false;
-      state.linkDragStart = ev ? { x: ev.clientX || 0, y: ev.clientY || 0 } : null;
-    };
-    const onMove = (ev) => {
-      const start = state.linkDragStart;
-      if (!start || state.linkDragged || !ev) return;
-      const dx = (ev.clientX || 0) - start.x;
-      const dy = (ev.clientY || 0) - start.y;
-      if (Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) state.linkDragged = true;
-    };
-    trackDomListener(state, target, 'mousedown', onDown, true);
-    trackDomListener(state, target, 'mousemove', onMove, true);
-  }
-
   function readCellSize(term) {
     const core = term && term._core;
     const dims = core && core._renderService && core._renderService.dimensions;
@@ -487,6 +466,7 @@
     const base = allowed && typeof allowed === 'object' ? Object.assign({}, allowed) : {};
     base.cursorBlink = typeof base.cursorBlink === 'boolean' ? base.cursorBlink : true;
     base.scrollback = SCROLLBACK_LINES;
+    base.macOptionClickForcesSelection = true;
     base.cols = dims.cols;
     base.rows = dims.rows;
     if (useLigatures && typeof base.allowProposedApi !== 'boolean') {
@@ -552,8 +532,6 @@
     state.progressAddon = null;
     state.programStatusAddon = null;
     state.container = null;
-    state.linkDragStart = null;
-    state.linkDragged = false;
     state.kittyStack.length = 0;
     state.modifyOtherKeys = 0;
     state.pendingUserInput = false;
@@ -687,7 +665,7 @@
     try {
       term.open(el);
       wireTerminal(state, term);
-      installLinkDragGuard(state, term, el);
+      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter);
       state.touchSelect = mountTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
       if (opts?.webgl !== false) loadWebglAddon(state, term, runtime.WebglAddon);
@@ -904,7 +882,6 @@
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false, inputMode: '',
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
-      linkDragStart: null, linkDragged: false,
       kittyStack: [], modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0, startCell: null },
       touchSelect: null,

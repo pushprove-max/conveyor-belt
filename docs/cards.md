@@ -975,10 +975,12 @@ the session ends. The gate then runs as usual.
 - A command that main added with its script after the card's worktree was made, and that has files to check, is
   skipped while the card's tree does not have the script. It runs at the landing gate, on the card's change on main as it is now
   ([Lint](configuration.md#lint)).
-- A finding on the card's change goes to one fix session. The session gets the first 50 findings and their count.
-  Then the gate runs again. A finding that is still there blocks the card with the reason
-  `lint: <n> findings left after its fix session; nothing landed`. The fix uses no review: the review of the same pass
-  reads the fixed change. When the card is split for its size, the gate runs again after the split's fix session.
+- A fix session gets the first 50 findings on the change and the total count. Then the gate runs again.
+  If any finding remains from the first check, Conveyor blocks the card, even if new findings appear too.
+  A finding is the same if the lint command, file and message match. The line number can change.
+  If all findings are new, a second session fixes them. Any finding after that blocks the card.
+  The block reason gives the number of fix sessions. The review of the same pass reads the fixed change.
+  When the card is split for its size, the gate runs again after the split's fix session.
   A review that stood for the change, and a kept patch that you approved, do not stand after
   the fix: a new review session reads the change.
 - Any other end of a command is an execution error. The card blocks with `lint: an execution error, so nothing
@@ -1007,14 +1009,14 @@ When a fix changes one file, a command with `{files}` checks only the new or cha
 on this card. It checks its full list again if a trigger changes, the pack's `lint` field changes or main
 changes a file it checked. Commands that check the whole project still run when their files or triggers call for it.
 
-- A finding goes to one fix session before any test runs. Its step is `Fix <n>: lint findings`. If the fix needs
-  a new review and the card has reached `reviewsmax`, Conveyor blocks the card. Otherwise this review is its last.
+- Each lint fix runs before the tests. Its step is `Fix <n>: lint findings`. If the fix needs
+  a new review and the card has reached `reviewsmax`, Conveyor blocks the card. Otherwise Conveyor reviews the fix.
   A `NO-GO` lands with follow-ups. A P0 or P1 in it gets no fix round, and
   becomes a follow-up ([When the fix loop ends](#when-the-fix-loop-ends)). The gate before that review does not
   run again on the fixed change.
-- At the next landing gate, a finding that is still there blocks the card with the reason
-  `lint: <n> findings left after its fix session; nothing landed`. If a different session (a test fix, for example)
-  changed the code after the lint fix, a finding gets one new fix session.
+- The next landing check uses the same rule as the check before review. Only new findings can get a second
+  fix session. Any finding after the second fix blocks the card. If another session changes the code,
+  for example to fix a test, the landing check starts again on that change.
 
 To require a review before a local deploy, set `guards.contract` in `.conveyor/project.json`.
 Set `deployScript` to the script name. Set `paths` to a list of up to 50 Git pathspecs.
@@ -1619,14 +1621,21 @@ card: it only shows the number of open entries in each area. A docs sweep card h
 label. If you shut a docs sweep card before it lands, its entries go back to the docs list, as a batch card's do.
 When a docs sweep card lands, its entries leave the docs list as a batch card's do.
 
-The **SSOT Drift** section on the Board's Self-heals tab runs a bounded, read-only audit
-(`conveyor.sh testaction ssot-audit`, [Commands](commands.md)) against a pinned commit SHA, even when the project has
-0 active self-heals entries. Type an optional repository path in the area field beside **Run SSOT audit** to limit the
-scan to one area, or leave it blank to scan the whole repository. Click **Run SSOT audit** twice to start a scan. The
-pre-scanner checks tracked source files first, drops candidate groups whose pairs are already dismissed, filed, landed,
-or verified before batching, and skips the model call when 0 open candidates remain. When open candidates do not fit in
-one dossier, the audit splits them into sequential bounded waves under one run and merges their findings and cards once
-all waves finish. Every kept finding passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when
+You can look for problems before a card review adds them to Self-heals. Three read-only audits check tracked
+files at one commit, even when the list is empty. **SSOT Drift** compares copies with their source.
+**Silent Fallbacks** finds code that hides a failure or a missing value. **Guard Conflicts** finds guards
+that block a feature or contradict another guard. Review the evidence before you file a card.
+Conveyor holds changes that relax a security guard or add an exception for the owner to review.
+
+Conveyor saves findings, draft cards and skips after each wave. It leaves dismissed, filed and landed pairs
+out of the next review. A `SKIP` also keeps a pair out while its evidence fingerprint matches.
+If no candidates remain, Conveyor makes no model call. A verified pair can reopen if the problem returns.
+After a card lands, run the audit's [`verify` command](commands.md). It checks the original symbols or
+replays the inputs that exposed a guard conflict. If it cannot check the evidence, it reports `Could not verify`.
+
+For **SSOT Drift**, enter a repository path beside **Run SSOT audit** to limit the scan to one area.
+Leave it blank to scan the whole repository. Click **Run SSOT audit** twice or run `conveyor.sh testaction ssot-audit`.
+Every kept finding passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when
 checks. The **Canonical** quote must include at least one line from a location listed for the candidate.
 The **Copy** quote must also include a line from one of those locations or name a candidate symbol in the code.
 While an audit runs, **Stop audit** (two-click confirm) stops it, step cards and a progress bar show its

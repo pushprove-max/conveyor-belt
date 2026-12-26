@@ -745,16 +745,13 @@ Tests:
   Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
-  `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs the SSOT drift pre-scanner off the
-  queue lock, drops candidate groups whose pairs are already dismissed, filed or landed before batching, and
-  judges the rest in waves. Set `SSOT_MAX_BATCHES` to change the default of three waves per run.
-  The judge can mark a pair as intentional with `SKIP`. Conveyor skips that pair until its evidence changes.
-  At 0 open candidates
-  it finishes with no model call. A `Verified` pair returns to `Open` if an audit finds it again on a descendant
+- `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs **SSOT Drift** outside the queue lock.
+  The scanner excludes dismissed, filed and landed pairs. Set `SSOT_MAX_BATCHES` to change the default of three waves.
+  A `Verified` pair returns to `Open` if an audit finds it again on a descendant
   of the commit that passed verification.
   Accepted findings pass pinned-commit quote, non-overlap, production-file, `## Done
   when` and privacy checks, merge with sequential card numbers across waves, and stay under
-  `testactions/ssot/findings.json`. Conveyor saves each completed wave, including its skips.
+  `testactions/ssot/findings.json`.
   Truncated, stopped or failed runs hold the watermark. Unreviewed findings never go into card build prompts.
   `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
@@ -763,17 +760,18 @@ Tests:
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit`,
   `fallback-audit` or `guard-audit` before `stop`.
-- `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>]` checks a pinned commit for
-  guard conflicts. The judge checks the project rules and quotes both sides of each conflict.
+- `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs **Guard Conflicts** at a pinned commit.
+  The judge checks the project rules and quotes both sides of each conflict.
   Use `testaction guard-audit stop <id>` to stop it.
 - `guard-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
   files the selected cards. If a fix relaxes a hook, sandbox, CSP, CORS or authentication rule or adds an
   exception to one, Conveyor holds the selection for owner review and refuses `--queue`.
 - `guard-audit dismiss <pair id> --why <reason>` dismisses a finding. `guard-audit restore <pair id>` opens it again.
-- `guard-audit verify [<pair id>]` checks landed fixes on the default branch. The guard must accept the
-  original inputs and the current ones. A missing guard or a finding without saved inputs gives `Could not verify`.
-- `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>]` checks a pinned commit for code
-  that hides a failure or uses a default in silence. The judge gets up to three waves of 40 groups and 128 KiB
+- `guard-audit verify [<pair id>]` checks the saved inputs (the witness) against the pinned commit.
+  The guard on the default branch must accept both saved and current inputs for `Verified`.
+  A rejection gives `Still present`. A missing guard or a missing or mismatched witness gives `Could not verify`.
+- `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs **Silent Fallbacks** at a pinned commit.
+  It finds code that hides a failure or uses a default in silence. The judge gets up to three waves of 40 groups and 128 KiB
   each. It quotes the site and, when needed, the caller. An unchanged skip costs no further judge call.
   Each run checks up to four open candidates per file and 24 per detector. If the run reaches a limit and
   leaves candidates out, run the audit again after you handle the findings.
@@ -813,6 +811,10 @@ Tests:
   and find no match. If a symbol moves, the area disappears or a scan limit prevents the check, the finding shows
   `Could not verify` and the reason. Without a pair id, the command checks `Landed` findings and retries those marked
   `Still present` or `Could not verify`. Omitted findings are never closed automatically.
+
+  All three audits save findings, cards and skips after each wave, even if a later wave fails.
+  For `SKIP: <pairId> | <reason>`, Conveyor records the reason and evidence fingerprint in `skippedLedger`.
+  The scanner excludes the pair while the fingerprint matches. When no candidates remain, Conveyor skips the model call.
 - `suite-plan apply <id> <setting>...` sets each setting you name to the value of its `TOGGLE` line in a suite plan
   that ended done. The settings are `testTmpfs`, `test.cache`, `test.shellAccel`, `test.poolCommand` and
   `suiteAtOnce` (`conveyor/README.md`, Test actions).

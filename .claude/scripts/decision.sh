@@ -28,9 +28,9 @@
 # the page never adds, reopens or applies one, and answers only through
 # dashboard_server.py's /answer, which runs `answer --asked-at`. Every read-validate-append holds
 # the ledger's lock, so a duplicate id or a double answer cannot race in.
-# --options: the 2 to 4 answers the card offers as buttons, each one
-# the server's /answer would accept; a row without
-# them shows its default alone. Options exclude \p{C} and \p{Z} except ASCII space.
+# --options: the 2 to 4 answers the card offers as buttons. Without them it shows
+# the default alone. Each option and the default must pass the server's /answer
+# check. Options exclude \p{C} and \p{Z} except ASCII space.
 # ask-records-decision.sh holds the same pattern.
 #
 # A question the owner still has open, or answered in the last 24 hours, is not added
@@ -202,12 +202,20 @@ case "${1:-}" in
         *) usage ;;
       esac
     done
-    [ -z "$opts" ] || {
-      jq -e 'type == "array" and length >= 2 and length <= 4
-          and all(.[]; type == "string" and length >= 1 and length <= 500 and test("^(?:[^\\p{C}\\p{Z}]| )+$"))' \
-        <<<"$opts" >/dev/null 2>&1 || die "--options takes a JSON array of 2 to 4 answers, each 1 to 500 printable characters"
-      opts=$(jq -c . <<<"$opts")
-    }
+    opts=$(jq -cn --arg d "$dflt" --arg opts "$opts" '
+      def refuse($why): "decision: \($why)\n" | halt_error(1);
+      def answer($field):
+        if type != "string" or length == 0 then refuse("\($field) needs at least 1 character of text")
+        elif length > 500 then refuse("\($field) cannot exceed 500 characters")
+        elif test("[\r\n\u0085\u2028\u2029]") then refuse("\($field) must fit on one line")
+        elif (test("\\A(?:[^\\p{C}\\p{Z}]| )+\\z") | not) then refuse("\($field) needs printable characters only")
+        else . end;
+      ($d | answer("default answer")) |
+      if $opts == "" then null
+      else (try ($opts | fromjson) catch null) |
+        if type == "array" and length >= 2 and length <= 4 then map(answer("each option"))
+        else refuse("--options takes a JSON array of 2 to 4 answers") end
+      end') || exit 1
     [ -n "$id" ] || die "an id is required"
     # Decision 44: an id that names a live unit (a worktree on <owner>/<unit>) records it, the longest match
     # winning: [plan-|review-stop-]<unit> then end or -<letter>.
@@ -225,7 +233,7 @@ case "${1:-}" in
     lock -x
     cur=$(fold) || exit 1
     [ -n "$reask" ] || gate "$cur" "$id" "$q"
-    append "$(jq -cn --arg id "$id" --arg q "$q" --arg d "$dflt" --arg s "$src${reask:+; re-ask: $reask}" --arg at "$(now)" --argjson o "${opts:-null}" --arg u "$unit" \
+    append "$(jq -cn --arg id "$id" --arg q "$q" --arg d "$dflt" --arg s "$src${reask:+; re-ask: $reask}" --arg at "$(now)" --argjson o "$opts" --arg u "$unit" \
       '{id: $id, askedAt: $at, question: $q, proposedDefault: $d, source: $s, answeredAt: null, answer: null}
        + (if $o == null then {} else {options: $o} end) + (if $u == "" then {} else {unit: $u} end)')" ;;
   answer)

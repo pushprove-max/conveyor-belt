@@ -23,7 +23,7 @@ const no = (why) => { writeSync(2, String(why).trim() + "\n"); process.exit(2) }
 // as Bash (exec_command, its tool_input the command). apply_patch, its file tool, is screened file by file below.
 // Codex runs no hook for write_stdin (keys sent to a command already running), so this file never sees it: session.sh
 // runs commands without a terminal (--disable unified_exec_tty), their input closed, so Codex refuses any keys sent to
-// one and the tool can only wait for output. laneTool adds subagent tools only in a research lane.
+// one and the tool can only wait for output. laneTool adds questions and subagent tools only in a research lane.
 // serenaread handles Serena's search tools separately.
 const TOOLS = {
   Bash: ["Bash", (a) => ({ command: a.command, description: a.description, timeout: a.timeout })],
@@ -88,11 +88,12 @@ try {
   // A Serena search call has Claude's name for it already (mcp__serena__<tool>), and its input as Codex gives it.
   const map = TOOLS[tool] ?? (typeof tool === "string" && tool.startsWith("mcp__") && serenaread().includes(tool) ? [tool, (a) => a] : null)
     ?? laneTool(settings, tool, {
+      request_user_input: "AskUserQuestion", request_user_input_async: "AskUserQuestion",
       web_search: "WebSearch", web_fetch: "WebFetch",
       spawn_agent: "Agent", send_input: "SendMessage", resume_agent: "Agent", wait: "TaskOutput", close_agent: "TaskStop",
       collaborationspawn_agent: "Agent", collaborationwait_agent: "TaskOutput", collaborationsend_message: "SendMessage",
       collaborationfollowup_task: "Agent", collaborationlist_agents: "TaskList", collaborationinterrupt_agent: "TaskStop",
-    })
+    }, call.agent_id || call.parent_session_id || call.source === "subagent")
   if (!map) no(`conveyor: the tool ${tool} is not one a card session may use (it may use ${[...Object.keys(TOOLS), "apply_patch"].join(", ")}, and of MCP tools only Serena's search tools): refused`)
   const input = map[1](args, cwd)
   // An update_plan or view_image call no hook and no deny rule of the settings can touch is allowed with no spawn of guard.sh.

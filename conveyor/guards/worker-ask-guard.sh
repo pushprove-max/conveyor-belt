@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# PreToolUse hook on AskUserQuestion: only the owner's session (the main checkout, where the Foreman runs) may ask the
-# owner. A card, worker or reviewer session runs in a linked worktree: its picker draws in that session alone, never
-# reaches the owner, and the session waits on nobody. Questions to the owner go through the main checkout, where
-# ruling-log.sh logs each answer with an id.
+# The owner sees the picker in the main checkout and in a lane's own terminal.
 set -uo pipefail
 
 INPUT=$(cat)
@@ -13,6 +10,15 @@ ROOT=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplev
 # Outside any git checkout there is no card or worker to stop.
 git -C "${ROOT:-.}" rev-parse --git-dir >/dev/null 2>&1 || exit 0
 owner_session "${ROOT:-.}" && exit 0
+. "${BASH_SOURCE[0]%/*}/../foreman/lanefast.sh" || exit 2
+if [[ ${CONVEYOR_LANE:-} == research || ${CONVEYOR_LANE:-} == fast ||
+      ${CONVEYOR_RESEARCH_REPORTS:-} == "$ROOT/"* ]] ||
+    lanefastmain "$ROOT" >/dev/null; then
+  jq -e 'type == "object" and (.agent_id // "") == "" and (.parent_session_id // "") == ""
+    and .source != "subagent"' <<<"$INPUT" >/dev/null && exit 0
+  echo "BLOCKED: Only the lane session can ask the owner a question. Return the question to that session." >&2
+  exit 2
+fi
 
 # The ways a card asks, as conveyor/rules/card-core.md words them. The decision file (ASKFILE in conveyor/lib/paths.sh)
 # reaches the owner only from a session the engine starts with ASKOK (a build session, lib/decision.sh); session()

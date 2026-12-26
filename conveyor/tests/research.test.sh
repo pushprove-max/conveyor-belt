@@ -177,7 +177,7 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
     .env.CONVEYOR_GUARD_SETTINGS == ($cfg + "/research.settings") and .env.CONVEYOR_PROJECT_DIR == $w
     and .env.CONVEYOR_RESEARCH_CLI == "opencode" and .env.CONVEYOR_RESEARCH_REPORTS == ($w + "/reports/research")
     and .env.CONVEYOR_RESEARCH_DIR == $ld' >/dev/null || fail "opencode launch missing guard env: $out"
-  out=$(REPORT_CMD=$REPORT_COMMAND CONVEYOR_GUARD_SETTINGS=$cfg/research.settings CONVEYOR_PROJECT_DIR=$w \
+  out=$(REPORT_CMD=$REPORT_COMMAND CARD_SETTINGS=$SRC/card-settings.json CONVEYOR_GUARD_SETTINGS=$cfg/research.settings CONVEYOR_PROJECT_DIR=$w \
     CONVEYOR_RESEARCH_CLI=opencode CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
     node --input-type=module -e '
       import { pathToFileURL } from "node:url"
@@ -185,7 +185,12 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
       const [srv, w, cfg, jail, rfq] = process.argv.slice(1)
       const mod = (await import(pathToFileURL(srv).href)).default
       let before
-      await mod.setup({ tool: { hook: (_n, fn) => { before = fn } } })
+      async function* subscribe() {
+        yield { type: "session.created", properties: { info: { id: "parent" } } }
+        yield { type: "session.created", properties: { info: { id: "child", parentID: "parent" } } }
+      }
+      await mod.setup({ tool: { hook: (_n, fn) => { before = fn } }, event: { subscribe } })
+      await new Promise(resolve => setImmediate(resolve))
       const ok = async (label, call) => { try { await before(call) } catch (e) { console.error(`ALLOW_FAIL ${label}: ${e.message}`); process.exit(1) } }
       const okWrap = async (label, cmd) => {
         const call = { tool: "shell", sessionID: "s1", input: { command: cmd } }
@@ -204,6 +209,15 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
       }
       // The card tool list refused delegation even though child calls use the same plugin.
       for (const tool of ["subagent", "todowrite", "todoread"]) await ok(tool, { tool, sessionID: "parent", input: {} })
+      // Only the lane parent can ask the owner, even though its children share the plugin.
+      const ask = { tool: "question", sessionID: "parent", callID: "c1", input: {} }
+      await ok("question", ask)
+      await no("question sessionID=child", { ...ask, sessionID: "child", callID: "c2" })
+      const settings = process.env.CONVEYOR_GUARD_SETTINGS
+      process.env.CONVEYOR_GUARD_SETTINGS = process.env.CARD_SETTINGS
+      try { await before(ask); throw Error("card allowed question") }
+      catch (e) { if (!e.message.includes("question is not one a card session may use")) throw e }
+      process.env.CONVEYOR_GUARD_SETTINGS = settings
       await ok("read-tracked", { tool: "read", sessionID: "s1", input: { path: `${w}/a.txt` } })
       await ok("write-report", { tool: "write", sessionID: "s1", input: { path: `${w}/reports/research/2026-12-17/r.md`, content: "ok" } })
       await ok("patch-report", { tool: "patch", sessionID: "s1", input: { patchText: "*** Begin Patch\n*** Add File: reports/research/2026-12-17/p.md\n+ok\n*** End Patch\n" } })
@@ -243,6 +257,7 @@ checkcodexparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted 
   hook=$(python3 -I -c 'import json, sys, tomllib
 cfg = json.load(sys.stdin)["args"][12]
 print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"])' < "$STUB/exec-codex.json") || fail "could not parse codex hook from launch: $out"
+  checkcodexquestions "$hook" "$w"
   # Codex prefixes agent calls with the collaboration namespace in its live hook payload.
   for cmd in '{"tool_name":"web_search","tool_input":{"query":"example"}}' '{"tool_name":"web_fetch","tool_input":{"url":"https://example.com"}}' \
     '{"tool_name":"spawn_agent"}' '{"tool_name":"collaborationspawn_agent"}' '{"tool_name":"collaborationwait_agent"}' '{"tool_name":"update_plan","tool_input":{"plan":[]}}'; do
@@ -359,6 +374,7 @@ READS
     || fail "claude settings lost CLAUDE_CODE_SHELL"
   REPORT_COMMAND=${report}claude.md
   RESEARCH_COMMANDS[7]=$REPORT_COMMAND
+  checkclaudequestions "$w"
   checkclaudeweb "$ver" "$w" "${RESEARCH_COMMANDS[@]}"
   checkreport claude
   out=$(CLAUDE_CODE_SHELL=/bin/bash CONVEYOR_RESEARCH_CLI='' bash "$ver/conveyor/lanes/research.sh" guard \
