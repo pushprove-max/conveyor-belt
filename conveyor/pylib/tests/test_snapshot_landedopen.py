@@ -52,7 +52,7 @@ def pushed(n, issue, **x):
     """Card row of issue n, landed and pushed, whose issue line has result issue, with x.after as Snap.afterof() works it out."""
     r = row(n, log=[{"step": "pushed", "result": "ok", "time": "2026-12-01T00:00:00Z"}, {"step": "issue", "result": issue}], **x)
     me = object.__new__(snapdefs.Snap)  # the inputs afterof() reads alone, with no records to build the rest from
-    me.h, me.un, me.ctl, me.i = {"time": "2026-12-01T01:00:00Z", "unpushed": []}, [], {}, {"wait": 600}
+    me.h, me.un, me.ctl, me.i = {"time": "2026-12-01T01:00:00Z", "unpushed": []}, set(), {}, {"wait": 600}
     r["x"]["after"] = me.afterof(r)
     return r
 

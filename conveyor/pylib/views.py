@@ -34,7 +34,7 @@ import sys
 import time
 
 from . import rowsview, schema
-from .cardruns import Memo, epoch
+from .cardruns import MISS, Memo, epoch, record_objects
 from .jsontype import ABSENT
 
 SPEND = ("seats", "build", "review", "fix", "rebase", "whole")
@@ -202,6 +202,18 @@ class Line(dict):
         self.rec = rec
 
 
+def loads(s):
+    """Read jq numbers literally, decoding each copied record once across validation, folds and snapshot parts."""
+    cache = record_objects.get()
+    copied = cache is not None and isinstance(s, str) and s in cache
+    if copied and cache[s] is not MISS:
+        return cache[s]
+    value = json.loads(s, parse_float=Num, parse_int=integer, parse_constant=nonumber)
+    if copied:
+        cache[s] = value
+    return value
+
+
 def records(data, first=1, required=()):
     """Each card line of data (bytes) as a Line of its CardRecord: the record for what a view decides, the Line for
     what a view writes of the line whole or folds as jq does (rows)."""
@@ -210,7 +222,7 @@ def records(data, first=1, required=()):
         if not s.strip():
             continue
         try:
-            o = json.loads(s, parse_float=Num, parse_int=integer, parse_constant=nonumber)
+            o = loads(s)
             rec = schema.load(o)
             for k in required:
                 if k not in o:

@@ -131,7 +131,7 @@ def cost(s):
     i, st, wk = s.i, steps(s), week(s)
     ok = i["priced"]
     td = [x for x in st if day(x.get("time")) == i["day"]]
-    ks = [c.get("card") for c in wk]
+    ks = {c.get("card") for c in wk}
     ws = [x for c in s.all0 if c.get("card") in ks for x in each(c.get("runSteps"))]
     fr = [v for v in (g(c, "metrics", "firstReview") for c in wk) if isinstance(v, str)]
     ds = daysteps()

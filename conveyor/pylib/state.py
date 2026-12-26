@@ -80,7 +80,7 @@ import types
 from datetime import datetime
 
 try:
-    from . import pickhist, tables
+    from . import cardruns, pickhist, tables
 except ImportError:
     if __package__:
         raise
@@ -88,7 +88,7 @@ except ImportError:
     # relative imports (here and in schema() and the daemon's start) are the package's.
     sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
     __package__ = "pylib"
-    from . import pickhist, tables
+    from . import cardruns, pickhist, tables
 TABLES, MEMS, connect, opened = tables.TABLES, tables.MEMS, tables.connect, tables.opened
 sync, mark, ondisk, syncfile = tables.sync, tables.mark, tables.ondisk, tables.syncfile
 QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "declined": 3, "tail": 2, "card": 1, "retriedcard": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
@@ -270,12 +270,12 @@ def keep(folder, t, over, n):
     return 0 if lines is None else rewrite(folder, t, "".join(l + "\n" for l in lines).encode("utf-8"))
 
 
-def objects(rows, raw=False):
+def objects(rows, raw=False, decode=json.loads):
     """The lines that are JSON objects, as objects (or, raw, as (line, object): the line keeps its numbers as written,
     31.70 say, as jq prints them)."""
     for (line,) in rows:
         try:
-            o = json.loads(line)
+            o = decode(line)
         except ValueError:
             continue
         if isinstance(o, dict):
@@ -370,7 +370,7 @@ def answer(db, q, a):
     if q == "pushes":
         out = []
         for t in ("cards", "retried"):
-            for o in objects(db.execute(f"SELECT line FROM {t} WHERE step IN ('push', 'pushed') ORDER BY n")):
+            for o in objects(db.execute(f"SELECT line FROM {t} WHERE step IN ('push', 'pushed') ORDER BY n"), decode=cardruns.record):
                 p = {"step": o.get("step"), "time": o.get("time"), "sec": o.get("sec")}
                 if isinstance(o.get("head"), str) and o["head"] != "":
                     p["head"] = o["head"]
@@ -378,7 +378,7 @@ def answer(db, q, a):
         return out
     if q == "yes":
         out = []
-        for o in objects(db.execute("SELECT line FROM cards WHERE step = 'blocked' ORDER BY n")):
+        for o in objects(db.execute("SELECT line FROM cards WHERE step = 'blocked' ORDER BY n"), decode=cardruns.record):
             r, k = o.get("reason"), o.get("kept") or ""
             if isinstance(r, str) and r.startswith(a[0]) and k != "":
                 out.append(f"{o.get('card')}\t{a[1]}/{k}")

@@ -3,6 +3,7 @@
 the steps priced exactly, the figure the daily limits count. Run by conveyor/unit/unit.sh when a module named below
 changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_todayexact.py."""
 # unit: conveyor/pylib/snapshot/snapcost.py
+# unit: conveyor/pylib/snapshot/snapdefs.py
 # unit: conveyor/pylib/views.py
 import importlib
 import json
@@ -20,6 +21,32 @@ views = importlib.import_module("pylib.views")
 
 
 class TodayExact(unittest.TestCase):
+    def test_card_indexes_preserve_issue_and_landed_cost_without_pairwise_scans(self):
+        defs = importlib.import_module("pylib.snapshot.snapdefs")
+        cost = importlib.import_module("pylib.snapshot.snapcost")
+        comparisons = []
+
+        class Id(str):
+            __hash__ = str.__hash__
+
+            def __eq__(self, other):
+                comparisons.append(other)
+                return super().__eq__(other)
+
+        at = "2026-11-10T12:00:00Z"
+        cards = [snapfix.card(Id(str(n)), n, "landed", at, at, sha=str(n), x={"from": str(n - 1)},
+                              runSteps=[{"time": at, "usd": n}]) for n in range(1, 41)]
+        cards.append(snapfix.card(Id("open"), 0, "build", at, None, runSteps=[{"time": at, "usd": 999}]))
+        inputs = snapfix.inputs(cards, [])
+        inputs["hs"]["unpushed"] = [{"sha": "4"}]
+        with snapfix.awayzone():
+            s = defs.Snap(inputs)
+            self.assertEqual(cost.cost(s)["perLanded"], 20.5)
+        self.assertEqual(list(s.rowof), [str(n) for n in range(1, 40)])
+        self.assertEqual([c["issue"] for c in s.c if not c["x"]["shut"]], [4, 5, 11, 0])
+        self.assertEqual([c["issue"] for c in s.c if c["x"]["after"] == "push"], [4])
+        self.assertLess(len(comparisons), 10 * len(cards))
+
     def test_today_exact_leaves_out_the_estimated_steps(self):
         """Bug caught: the Board's All projects bar, after a Save of a new limit, compared today's figure with the
         estimated steps in it against the new pause mark, while the engine counts the exact steps alone (dayspent(),

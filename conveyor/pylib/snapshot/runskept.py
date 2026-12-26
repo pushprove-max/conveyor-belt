@@ -8,7 +8,7 @@ card's count of samples, and of full samples, and the wait causes they name for 
 to its pick), now (only when a card of the issue is open, or blocked and not retried: opened()), every and yes. So the
 cards of an issue are measured only when their lines, or what they read of those, changed since the last build; the
 rest are taken from the summary. Each line holds a group hash, the printed metrics.cards row, the sums, pricing,
-issue key and card id. The database binds the code, pricing inputs, lineage and sample prefix to the checksums of the groups.
+issue key and card id. The database binds the code, pricing inputs, lineage and sample hours to the checksums of the groups.
 For issue zero the issue key includes the card id, prior blocks and next pick. Shared names join all issues.
 
 Readers of an ended card:
@@ -51,9 +51,13 @@ def issuekey_str(v):
     return f"{k}:{val}"
 
 
-def _smpsha(smp):
-    """Digest of a samples prefix so incremental builds can check whether smp is append-only."""
-    return hashlib.sha256(json.dumps(smp, separators=(",", ":"), sort_keys=True).encode("utf-8", "surrogateescape")).hexdigest()
+def _sample_hours(smp):
+    """Keep order and duplicates within each UTC hour, including both partial ends of a sliding window."""
+    hours = {}
+    for sample in smp:
+        hours.setdefault(sample["time"][:13], []).append(sample)
+    return {hour: hashlib.sha256(json.dumps(rows, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+            for hour, rows in hours.items()}
 
 
 @functools.cache
@@ -66,16 +70,22 @@ def code():
     return h.hexdigest()
 
 
-def slot(c, sm):
-    """What metrics.cardm() reads of the samples sm for the card c: None when it reads none; else its counts of the
-    samples and of the full ones from its issue's creation to its pick, and the wait causes its issue's samples name
-    in that time."""
+def _window(c):
     log = g(c, "x", "log") or []
     p = log[0] if log else {}
     cr = fromdate_or(p.get("created")) if isinstance(p, dict) else None
     pk = fromdate(c.get("startedAt"))
-    if cr is None or cr > pk:
+    return (cr, pk) if cr is not None and cr <= pk else None
+
+
+def slot(c, sm):
+    """What metrics.cardm() reads of the samples sm for the card c: None when it reads none; else its counts of the
+    samples and of the full ones from its issue's creation to its pick, and the wait causes its issue's samples name
+    in that time."""
+    window = _window(c)
+    if window is None:
         return None
+    cr, pk = window
     return [metrics.pos(sm.st, pk + 0.5) - metrics.pos(sm.st, cr - 0.5), metrics.pos(sm.sf, pk + 0.5) - metrics.pos(sm.sf, cr - 0.5),
             [[w["t"], w["why"]] for w in sm.sw.get(tostring(c.get("issue")), []) if cr <= w["t"] <= pk]]
 
@@ -223,7 +233,7 @@ def _delta_touched(link, start, end):
         if not ln:
             continue
         try:
-            o = json.loads(ln)
+            o = loads(ln)
         except ValueError:
             return None
         if not isinstance(o, dict):
@@ -255,27 +265,28 @@ def _issue_groups(cs, inputs):
     return None if any(len(v) > 1 for v in names.values()) else groups
 
 
-def _card_dirty(c, t_cards, live_all, min_new_t):
+def _card_dirty(c, t_cards, live_all, hours):
     """Whether a single card requires re-hashing its issue group."""
     cid = c.get("card")
     if (isinstance(cid, str) and (cid in t_cards or cid in live_all)) or opened(c):
         return True
     if any(isinstance(s, dict) and (s.get("estimate") is not None or bool(s.get("unread"))) for s in (c.get("steps") or ())):
         return True
-    if min_new_t is None:
+    if not hours or (window := _window(c)) is None:
         return False
-    pk = fromdate_or(c.get("startedAt"))
-    return pk is None or pk >= min_new_t
+    cr, pk = window
+    i = bisect.bisect_left(hours, cr // 3600)
+    return i < len(hours) and hours[i] <= pk // 3600
 
 
-def _dirty_issues(cs, groups, by_issue, t_cards, t_issues, live_all, min_new_t):
+def _dirty_issues(cs, groups, by_issue, t_cards, t_issues, live_all, hours):
     """Issue keys whose card runs must be hashed/computed again."""
     dirty = groups.keys() & t_issues
     for ik, ix in groups.items():
         kept_grp = by_issue.get(ik)
         if (kept_grp is None or len(kept_grp) != len(ix)
                 or [tostring(cs[i].get("card")) for i in ix] != [r[1] for r in kept_grp]
-                or any(_card_dirty(cs[i], t_cards, live_all, min_new_t) for i in ix)):
+                or any(_card_dirty(cs[i], t_cards, live_all, hours) for i in ix)):
             dirty.add(ik)
     return dirty
 
@@ -329,30 +340,36 @@ def restore(c, run, raw, sums, fresh):
     return row
 
 
-def _can_incremental(meta, lineage, link, env, smp):
+def _run_meta(lineage, env, smp, live_ids):
+    if lineage is None or env is None:
+        return None
+    return {"g": lineage[0], "b": lineage[1], "env": env, "smpHours": _sample_hours(smp), "live": sorted(live_ids)}
+
+
+def _can_incremental(meta, lineage, link, env):
     return (link is not None and env is not None and meta["g"] == lineage[0]
             and 0 <= meta["b"] <= lineage[1] and meta["env"] == env
-            and len(smp) >= meta["smp"] and _smpsha(smp[:meta["smp"]]) == meta["smpSha"])
+            and isinstance(meta.get("smpHours"), dict))
 
 
 def cardruns(f, cs, now, smp, every, yes, lineage=None, link=None, env="", live_ids=(), cache=None):
-    """Reuse unchanged runs. With matching lineage and append-only samples, skip hashing clean groups too."""
+    """Reuse unchanged runs. With matching lineage, skip hashing groups outside changed sample hours."""
     cache = cache or Cache(f, [every, yes])
     by_issue, meta = cache.groups, cache.meta
-    new_meta = ({"g": lineage[0], "b": lineage[1], "env": env, "smp": len(smp), "smpSha": _smpsha(smp), "live": sorted(live_ids)}
-                if lineage is not None and env is not None else None)
+    new_meta = _run_meta(lineage, env, smp, live_ids)
     inputs = metrics.run_inputs(cs)
     groups = _issue_groups(cs, inputs)
     touched = None
     if groups is None:
         groups = {"all": list(range(len(cs)))}
-    elif meta is not None and lineage is not None and _can_incremental(meta, lineage, link, env, smp):
+    elif meta is not None and lineage is not None and _can_incremental(meta, lineage, link, env):
         touched = _delta_touched(link, meta["b"], lineage[1])
-    if touched is None or meta is None:
+    if touched is None or meta is None or new_meta is None:
         dirty = groups.keys()
     else:
-        new_ts = [t for x in smp[meta["smp"]:] if (t := fromdate_or(x.get("time"))) is not None]
-        dirty = _dirty_issues(cs, groups, by_issue, *touched, set(live_ids) | set(meta["live"]), min(new_ts, default=None))
+        old, new = meta["smpHours"], new_meta["smpHours"]
+        hours = sorted(fromdate(h + ":00:00Z") // 3600 for h in old.keys() | new.keys() if old.get(h) != new.get(h))
+        dirty = _dirty_issues(cs, groups, by_issue, *touched, set(live_ids) | set(meta["live"]), hours)
     sm = metrics.Samples(smp, every) if dirty else None
     of, byk = grouped(cs, cache.key, now, sm, groups, dirty)
     was = {rows[0][0]: rows for rows in by_issue.values()}

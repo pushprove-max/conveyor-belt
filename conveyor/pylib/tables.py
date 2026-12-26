@@ -23,7 +23,7 @@ import os
 import sqlite3
 import sys
 
-from . import pickhist, reviewindex
+from . import cardruns, pickhist, reviewindex
 
 TABLES = {"cards": "cards.jsonl", "retried": "retried.jsonl", "declined": "declined.jsonl",
           "samples": "samples.jsonl", "limit": "limit.jsonl", "guardlog": "guard-transitions.jsonl"}
@@ -138,10 +138,10 @@ def connect(folder):
     return db
 
 
-def row(line):
+def row(line, decode=json.loads):
     """The columns of one line: each null when the line is not an object or the field is not of its type."""
     try:
-        o = json.loads(line)
+        o = decode(line)
     except ValueError:
         o = None
     if not isinstance(o, dict):
@@ -157,8 +157,9 @@ def insert(db, t, data):
     """The whole lines of data (bytes ending at a newline) as rows of t; of cards, each card's latest in cardlast too
     (by its triggers)."""
     if data:
+        decode = cardruns.record if t in ("cards", "retried") else json.loads
         db.executemany(f'INSERT INTO "{t}" (card, issue, step, time, line) VALUES (?, ?, ?, ?, ?)',
-                       (row(l) for l in data.decode("utf-8", "replace").split("\n")[:-1]))
+                       (row(l, decode) for l in data.decode("utf-8", "replace").split("\n")[:-1]))
 
 
 # The bytes of a file that mark the part a table was made from: its first and its last EDGE bytes. A call reads them

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import calendar
 import functools
-import json
 import math
 import re
 import time
@@ -31,11 +30,11 @@ from ..rowsview import (
     truth,
     unique,
 )
-from ..views import Num, enc, integer, jqfloat, nonumber
+from ..views import Num, enc, jqfloat, loads
 
 __all__ = ["JqError", "add", "alt", "capture", "cut", "day", "each", "enc", "endswith", "floor", "fromdate",
            "fromdate_or", "g", "group_by", "gsub", "isnum", "jadd", "jcmp", "jdiv", "jin", "jlen", "jmax", "jmin",
-           "jround", "jtype", "key", "local", "localmidnight", "ltrimstr", "max_by", "min_by", "num", "opt", "r4", "rx", "sort_by",
+           "jround", "jtype", "key", "loads", "local", "localmidnight", "ltrimstr", "max_by", "min_by", "num", "opt", "r4", "rx", "sort_by",
            "startswith", "sub", "test", "todate", "tonumber", "tostring", "truth", "unique", "unique_by", "walk"]
 
 key = functools.cmp_to_key(jcmp)
@@ -245,12 +244,6 @@ def walk(v, f):
     elif isinstance(v, dict):
         v = {k: walk(x, f) for k, x in v.items()}
     return f(v)
-
-
-def loads(s):
-    """A JSON text as jq reads it (pylib.views' numbers: a literal it passes on is written as it was read), ValueError
-    when it does not read."""
-    return json.loads(s, parse_float=Num, parse_int=integer, parse_constant=nonumber)
 
 
 def timegm(s):

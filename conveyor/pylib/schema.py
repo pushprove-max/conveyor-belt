@@ -811,12 +811,12 @@ def kind(r):
         else "bad"
 
 
-def check(lines):
+def check(lines, decode=json.loads):
     """Each line the record check refuses, as (line number from 1, field, kind)."""
     out = []
     for n, line in enumerate(lines, 1):
         try:
-            r = json.loads(line)
+            r = decode(line)
         except ValueError:
             out.append((n, "(not JSON)", "bad"))
             continue

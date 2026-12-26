@@ -6,6 +6,8 @@ are snapshot/runskept.py's cardruns()."""
 from __future__ import annotations
 
 import calendar
+import contextvars
+import json
 import re
 import time
 from typing import TYPE_CHECKING
@@ -17,6 +19,17 @@ ISO =re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 MEMO_MAX = 200_000
 MISS = object()
 MEMOS: list[Memo] = []
+record_objects: contextvars.ContextVar[dict | None] = contextvars.ContextVar("record_objects", default=None)
+
+
+def record(line):
+    """During a snapshot, share even the lines decoded while bringing the state indexes up to date."""
+    cache = record_objects.get()
+    if cache is None:
+        return json.loads(line)
+    from . import views
+    cache.setdefault(line, MISS)
+    return views.loads(line)
 
 
 class Memo(dict):

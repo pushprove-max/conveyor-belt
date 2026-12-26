@@ -188,6 +188,23 @@ class Runs(unittest.TestCase):
             parse.assert_called_once_with(printed.raw, "a kept snapshot row")
         self.assertEqual(rows[0]["metrics"]["timeline"], printed["metrics"]["timeline"])
 
+    def test_sliding_samples_expire_waits_without_hashing_unrelated_issues(self):
+        start = runskept.fromdate(self.smp[0]["time"])
+        samples = [dict(self.smp[0], time=records.todate(start + 60 * i)) for i in range(20161)]
+        last = samples[-1]["time"]
+        recent = card("new", 4, "16", "17", log=[{"step": "picked", "time": last, "created": last}])
+        recent["startedAt"] = last
+        recent["x"]["endAt"] = records.todate(start + 20161 * 60)
+        cs = [self.cs[0], self.cs[-1], recent]
+        now = start + 20161 * 60
+        for offset in (0, 1):
+            window = samples[offset:offset + 20160]
+            with mock.patch.object(runskept, "_group_hash", wraps=runskept._group_hash) as hashed:
+                got = runskept.cardruns(self.f, cs, now, window, 60, YES, lineage=("g", 0), link=self.f.state)
+            self.assertEqual(enc(list(got)), enc(list(metrics.cardruns(cs, now, window, 60, YES))))
+            if offset:
+                self.assertCountEqual([call.args[1] for call in hashed.call_args_list], [[1], [2]])
+
     def test_incremental_append_skips_encoding_unchanged_cards(self):
         """Self-heals entry h2a1ecd32a899. Bug caught: runskept.cardruns() wrote cards.jsonl.cardruns without a record
         lineage and byte offset and called grouped() to JSON-encode every priced card on every build even when only a
