@@ -4043,7 +4043,8 @@ on from main as it is then. A ready card lands first: a card whose review gave a
 not wait for a card it overlaps that is still in its tests or its fix, even one picked before it. When both are
 ready, the card that became ready first lands first. The card that was passed is then put on main with the landed
 change, as below: it is reviewed again only when a session had to fit it, and its tests run again only when its change
-is not the one that passed. A card in `order` still goes before a card that is not in it. Its change is put on main with a plain apply, or, where that fails, with a three-way
+is not the one that passed. While a card in `order` holds the files, a card outside the list waits for it.
+Its change is put on main with a plain apply, or, where that fails, with a three-way
 merge: when either leaves no conflict it goes on to its tests and lands with no rebuild session and no second review
 (the merged change's own added and removed lines are what was reviewed and tested; only the lines around them moved).
 A merge counts only when it leaves those same lines: a change main holds already merges to nothing and does not.
@@ -4087,7 +4088,12 @@ A card is ready once its review gave a GO and its own product checks and changed
 keeps the card's place in line. At landing, Conveyor tries the fast resolver once for a Markdown conflict.
 If it cannot resolve the conflict, a second conflict occurs or a code file conflicts, Conveyor starts the rebuild.
 A card that waits on another card's files runs no lint, checks or tests while it waits. If it needs a pass, it runs its Test
-step once, at its turn, on main after that card landed. When a card starts its
+step once, at its turn, on main as it is then. A card with a GO on its current change can take the turn of a
+card that gave way and has no GO on its current change. This applies even if only the card that gave way is in
+`order`. If both issues are in the list, the earlier one goes first. A card that gave way to wait for a red main
+keeps its place.
+
+When a card starts its
 Test step (`orderfix()`, `lib/claim.sh`), the order of the cards that wait on its files is fixed: the claim of each one
 names the card it lands after (`after`), and it waits on that card while that card has a live claim and has not given
 way, whatever card goes first by the rules below. A ready card is the one exception (a ready card lands first): a
@@ -4119,7 +4125,8 @@ on main, as main red, and the main-red fix card fixes it.
 A card whose issue is in the control record's `order` list does not wait for a card that is not in the list: it claims
 the files and goes on to land while that card holds them. The card it went past waits for it at its own next claim
 (before it lands), and is brought onto main and reviewed again if main moved under it, even
-when its change still applies there. Two ordered cards never go past each other. Among waiting cards with no holder, an ordered card goes first, the earlier in
+when its change still applies there. An ordered card waits for another ordered card that still holds the files.
+Among waiting cards with no holder, an ordered card goes first, the earlier in
 `order` first; otherwise the older pick goes first, except that a card whose change applies to main goes before an older
 waiting card whose change does not and that is not earlier in `order`. When the changes of two waiting cards both no
 longer apply to main, the older pick goes first, and the other card waits for it.

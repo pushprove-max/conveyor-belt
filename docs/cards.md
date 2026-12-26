@@ -1073,7 +1073,11 @@ one that passed its tests, the push checks also run on its new change before the
 card is not ready, and at its turn the landing gate runs them again and blocks it if they fail again.
 
 A card that waits for another card's files runs no lint, checks or tests while it waits. When its turn comes, it
-runs its Test step once if it still needs a pass. When a card starts its Test step, the order of the cards that wait on its files is
+runs its Test step once if it still needs a pass. A card with a GO on its current change can go past a card that
+gave up its turn and has no GO on its current change. If both issues are in the `order` list, the earlier one
+goes first. A card that gave up its turn to wait for a red main keeps its place.
+
+When a card starts its Test step, the order of the cards that wait on its files is
 fixed. The claim of each of those cards names the card that it lands after. A ready card is the exception: a waiting
 card whose tests passed before the tests of that card gets no place in the order. It lands first, as the ready rule
 says. A card whose tests pass after it got its place lands first too.
@@ -2111,7 +2115,8 @@ landed. When its change applies there, its review and its passes stand, even whe
 same test files. Two changes that
 each passed alone can fail together. That failure shows on main, as main red, and the main-red fix card fixes it.
 If the resolver cannot merge the changes, a code file conflicts or the card hits a second conflict, Conveyor
-starts a rebuild session. A card in the `order` list still goes before the cards that are not in it. So the Board shows a ready card as
+starts a rebuild session. While a card in the `order` list holds the files, a card outside the list waits for it.
+So the Board shows a ready card as
 "waiting on card" only when the other card became ready first or is in the `order` list. When a card starts its Test
 step, the cards that wait on its files and are not ready get their places in turn, and each waits on the card before
 it. A ready card gets no place when it has the same place in the `order` list as that card (or neither is in it). A
