@@ -33,6 +33,7 @@ class Rules(Shape):
     visible: bool = ABSENT
     lint: bool = ABSENT
     willcheck: bool = ABSENT
+    docsfix: bool = ABSENT
     bugproof: bool = ABSENT
     failfast: bool = ABSENT
     teststeponly: bool = ABSENT

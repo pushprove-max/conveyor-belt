@@ -700,17 +700,17 @@ class RuleBoundaries(Base):
             self.assert_stored_bad_values(k, (("on", "field rules"), (1, "field rules"), (None, "field rules")))
 
     def test_sweep_and_batch_flag_boundaries(self):
-        """Bug caught: docsweeps, harmbatch or healbatch read as true on a record saved before the rule existed,
+        """Bug caught: docsfix, docsweeps, harmbatch or healbatch read as true on a record saved before the rule existed,
         dropped the key instead of storing false when turned off, polluted rules.never, accepted values other than
         on/off or non-boolean stored values, or changed the record on refusal."""
-        flags = ("docsweeps", "harmbatch", "healbatch")
+        flags = ("docsfix", "docsweeps", "harmbatch", "healbatch")
         bad = ("maybe", "true", "shadow", "")
-        self.assertEqual([self.read_current()["rules"][k] for k in flags], [False, False, False])
+        self.assertEqual([self.read_current()["rules"][k] for k in flags], [False] * len(flags))
         for k in flags:
             self.assert_rule_bad_values(k, bad)
         self.put({"rules": {"P1": False}})
         r = self.read_current()
-        self.assertEqual([r["rules"][k] for k in (*flags, "P1")], [False, False, False, False])
+        self.assertEqual([r["rules"][k] for k in (*flags, "P1")], [False] * (len(flags) + 1))
         for k in flags:
             r = self.rec("rules", f"{k}=on", keys=["prefix=area:"])
             self.assertEqual((r["rules"][k], r["rules"]["never"]), (True, []))
@@ -720,7 +720,7 @@ class RuleBoundaries(Base):
         for k in flags:
             self.assert_rule_bad_values(k, bad)
         self.put({"rules": {k: True for k in flags}})
-        self.assertEqual([self.read_current()["rules"][k] for k in flags], [True, True, True])
+        self.assertEqual([self.read_current()["rules"][k] for k in flags], [True] * len(flags))
         for k in flags:
             self.assert_stored_bad_values(k, (("on", "field rules"), (1, "field rules"), (None, "field rules")))
 

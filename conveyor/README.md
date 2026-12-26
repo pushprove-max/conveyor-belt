@@ -117,6 +117,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   gate's lint fix left: while no other session changes it, it has no review gate, because the landing gate checks it. Off, no lint command runs in a card and the brief has no `# Lint` section.
 - `willcheck`: **What the review will check**, on by default. Run `conveyor.sh control rules willcheck=off` to skip
   the scan of past findings and omit this section from build and review fix prompts. Use `willcheck=on` to restore it.
+- `docsfix` is off by default. The reviewer sees unanswered docs matches as hints. Run
+  `conveyor.sh control rules docsfix=on` to send them to a separate fix session instead.
 - `bugproof`: **Prove a bug card's tests**, off by default. Only `true` turns it on. The card keeps the value it
   started with. Set it with `control rules bugproof=on` or `control rules bugproof=off`.
 - `failfast`: the rule Stop a card's tests at the first failure, on by default. On, a card's test step ends at its

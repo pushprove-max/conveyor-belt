@@ -522,11 +522,11 @@ t_cardrulestailfile() {
 
 # Bugs it catches (stall.test.sh's t_warmfixtidy, and the fix that made tidy() remove .times and the report files
 # again): tidy() (lib/push.sh) left a card's .claudelast or .ready files behind (two of its paths were joined into
-# one), its .times, .reported, .report and numbered .report files, or its .shots.d folder (mutclear()), so a later card of the same id read them.
+# one), its .times, .reported, .report and numbered .report files, its docs answers and hints, or its .shots.d folder (mutclear()), so a later card of the same id read them.
 t_tidyreports() {
   setup '[]'; mkdir -p "$T/$CASE/cards"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'w=$CONVEYOR_CARDS/c7; for e in claudelast claudelast.new ready ready.new ready.new.1 ready.lock times reported report report.1 report.12; do : > "$w.$e"; done
+  fx_in 'w=$CONVEYOR_CARDS/c7; for e in docskept docsadvice claudelast claudelast.new ready ready.new ready.new.1 ready.lock times reported report report.1 report.12; do : > "$w.$e"; done
     mkdir -p "$w.shots.d/shots"; : > "$w.shots.d/count"; : > "$w.shots.d/start"; : > "$w.shots.d/shots/p.png"
     tidy "$w"; ls "$CONVEYOR_CARDS"'
   [ "$RC" = 0 ] && [ -z "$(cat "$T/$CASE/run.out")" ] || fail "tidy() of c7 left files (exit $RC): $(cat "$T/$CASE/run.out")"
@@ -566,4 +566,32 @@ t_setnamedparenton() {
   fx_in 'docdrift "$FXWT"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'README.md:9: names test.rules.list.on, which this change removed' ] \
     || fail "docdrift of a change that removes test.rules.list.on did not name README.md:9 alone (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bare words, release history and test helpers used to start a builder. A later fix also lost earlier answers.
+t_docsadvisory() {
+  setup '[]'
+  mkdir -p "$R/docs/releases" "$R/conveyor/tests"
+  echo 'again() { :; }' > "$R/conveyor/tests/helper.sh"
+  git -C "$R" add -f conveyor/tests/helper.sh
+  fx_wt 'git rm -q helpers.sh sample.test.sh conveyor/tests/helper.sh' helpers.sh 'checks() { :; }' \
+    sample.test.sh 'asks() { :; }' docs/releases/old.md 'checks()' \
+    later.sh 'verdict() { :; }' README.md $'It checks names. rechecks() again() asks()\nchecks() verdict()\n`checks`\n`checks()`'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'w=$FXWT; trailerview() { :; }; testedits() { echo "[]"; }; testeditsfmt() { :; }
+    began() { :; }; ownerwait() { :; }; dwagain() { :; }
+    session() { echo "$2" >> "$w.calls"; }
+    scan() { docschecked c7 7 "$w" prompt "{}" tree reply || exit 1; }
+    scan; [ ! -e "$w.calls" ] || exit 2
+    reviewseen "$w" proof
+    lastreply() { echo "$answer"; }
+    for answer in "Docs kept: README.md:2 example" "Docs kept: README.md:3 history" "fixed"; do assumedkeep "$w" || exit 3; done
+    # An answer for checks() must not hide a later removal of verdict() on the same line.
+    git -C "$w" rm -q later.sh || exit 4
+    scan; reviewseen "$w" proof
+    CARDCTL=$(ctl | jq ".rules.docsfix = true"); scan
+    grep -Fq "$DOCSFIX" "$w.calls" && grep -q "README.md:4:" "$w.calls" && [ ! -s "$w.docsadvice" ]'
+  local hit=": names checks, which this change removed"
+  [ "$RC" = 0 ] && [ "$(grep -E "advisory|: names " "$T/$CASE/run.out")" = "$(printf '## Possible docs changes (advisory)\nREADME.md:2%s\nREADME.md:3%s\nREADME.md:4%s\n## Possible docs changes (advisory)\nREADME.md:4%s\nREADME.md:2: names verdict, which this change removed' "$hit" "$hit" "$hit" "$hit")" ] \
+    || fail "wrong docs hints, lost kept answers or wrong builder opt-in (exit $RC): $(cat "$T/$CASE/run.out")"
 }

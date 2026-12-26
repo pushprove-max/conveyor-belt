@@ -35,6 +35,7 @@
     "pick": "off",
     "lint": true,
     "willcheck": true,
+    "docsfix": false,
     "testissues": true,
     "foremanissues": true,
     "followupissues": true,

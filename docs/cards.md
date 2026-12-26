@@ -619,12 +619,17 @@ decisions`, so the build does not ask again. `conveyor.sh retry <issue | card id
 back with no answer. A main-red fix card for failed test cases alone runs its cases again on main instead.
 If the card also has a failed check after landing or a push block, it waits for your answer.
 
-Conveyor also looks for docs lines that the change makes untrue: a line of a page that the change does not change (the
-`.md` files under `docs/` and each `README.md`) that names a function, command, pack setting or rule key that the
-change removes or renames, and a command or pack setting that the change adds and that no page names. The session's precheck lists
-these. After the session, each one that the reply does not keep goes to one fix session. To keep a line as it is, end
-the reply with `Docs kept: <page>:<line> <why>` (or `Docs kept: <name> <why>` for a name that no page names). A name
-can match by chance, so these lines never block the card. When this fix session, or the fix session for the
+Conveyor checks unchanged pages for references to a function, command, pack setting or rule key that the card
+removes or renames. It checks each `README.md` and the Markdown pages under `docs/`, except `docs/releases/`.
+It skips test helpers and looks for function names in backticks or followed by `()`. It also lists each new
+command or pack setting that no page names.
+
+Precheck lists the matches. To keep a line, end the reply with `Docs kept: <page>:<line> <why>` or, for a name
+that no page names, `Docs kept: <name> <why>`. Conveyor keeps these answers through later fixes in the worktree.
+If a later fix removes another name on the same line, Conveyor lists that match too.
+By default the reviewer sees the remaining matches as hints. Run `conveyor.sh control rules docsfix=on` to send
+them to a separate fix session instead. Run `conveyor.sh control rules docsfix=off` to restore the default.
+A match alone never blocks the card. When this fix session, or the fix session for the
 project's checks (`test.checkCommand`), changes a file, Conveyor checks the `D<n>` lines of the reply again against
 the changed files. This is the reply that the last Done-when check read, not the fix session's reply. The review, the
 card's `Done when` line on the Board and the issue's close then use that new result. When that check fails an item, for

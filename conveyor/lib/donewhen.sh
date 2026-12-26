@@ -248,17 +248,23 @@ addedmarks() { # <worktree>
 # list's item (test.rules.list.on) is found in the pages by its key too (setnamed()). A removed function the index still defines, a
 # removed command another `cmd <name>` line of the index's conveyor/conveyor.sh still dispatches (one usage line of three),
 # and a removed rule key that a file of the index other than a Markdown page still names (as `rules["<key>"]`, or
-# where the rule is set), is not removed. The pages are README.md, */README.md and docs/**/*.md of the index, so a
+# where the rule is set), is not removed. Scan indexed README.md files and docs/**/*.md except docs/releases/, so a
 # file it leaves out (precheck's draft reply) is no page. Each line of a page the change does not change that names a
-# removed or renamed name (whole word) is a hit `<page>:<line>: names <name>, which this change <removed|renamed>`;
+# removed or renamed name (whole word, functions as name() or in backticks) is a hit `<page>:<line>: names <name>, which this change <removed|renamed>`;
 # an added name no page names is one hit `<name>: no page names it`. With a reply file, a hit whose `<page>:<line>`
 # (or `<name>` for an added one) a reply line `Docs kept: <that> <why>` names is answered and not printed. At most 50
 # hits print, then `and <n> more`.
 # A name match can be a false hit (a page that names an old name on purpose, a common word), so a hit never blocks:
-# precheck lists it, and checked() gives it one fix session. Fails when git cannot read the change.
-docdrift() { # <worktree> [<reply file>]
-  local r names pages=() changed p q how k n ns item hits=() kept=''
-  names=$(git -C "$1" diff --cached --no-renames --no-color -U0) || return 1
+# precheck lists it, and checked() sends it to review unless the owner enabled a fix session.
+docdrift() { # <worktree> [<reply file> [save: print only the hits this reply answers]]
+  local r names tests pages=() changed p q how k n ns item hits=() kept='' saved=''
+  local docs=(README.md '*/README.md' 'docs/*.md' ':(exclude)docs/releases/**') skip=(':(exclude)conveyor/tests/**')
+  tests=$(git -C "$1" diff --cached --no-renames --name-only -- '*.sh') || return 1
+  if [ -n "$tests" ]; then
+    tests=$(testpaths <<<"$tests") || return 1
+    while IFS= read -r p; do [ -z "$p" ] || skip+=(":(exclude,literal)$p"); done <<<"$tests"
+  fi
+  names=$(git -C "$1" diff --cached --no-renames --no-color -U0 -- "${skip[@]}") || return 1
   names=$(awk '
     /^diff --git / { f = ""; inh = 0; next }
     !inh && /^--- / { if ($0 != "--- /dev/null") f = substr($0, 7); next }
@@ -283,15 +289,18 @@ docdrift() { # <worktree> [<reply file>]
       for (n in rr) if (!(n in ra)) print "removed\tr\t" n
     }' <<<"$names" | sort -u)
   [ -n "$names" ] || return 0
-  while IFS= read -r -d '' p; do [ -f "$1/$p" ] && pages+=("$p"); done < <(git -C "$1" ls-files -cz -- README.md '*/README.md' 'docs/*.md')
-  changed=$(git -C "$1" diff --cached --no-renames --name-only -- README.md '*/README.md' 'docs/*.md') || return 1
-  [ -z "${2:-}" ] || kept=$(sed -nE 's/^[[:space:]]*(-[[:space:]]+)?`?Docs kept:`?[[:space:]]+`?([^[:space:]`]+)`?[[:space:]]+[^[:space:]].*$/\2/p' "$2")
+  while IFS= read -r -d '' p; do [ -f "$1/$p" ] && pages+=("$p"); done < <(git -C "$1" ls-files -cz -- "${docs[@]}")
+  changed=$(git -C "$1" diff --cached --no-renames --name-only -- "${docs[@]}") || return 1
+  [ ! -f "$1.docskept" ] || saved=$(cat "$1.docskept") || return 1
+  if [ -n "${2:-}" ]; then
+    kept=$(sed -nE 's/^[[:space:]]*(-[[:space:]]+)?`?Docs kept:`?[[:space:]]+`?([^[:space:]`]+)`?[[:space:]]+[^[:space:]].*$/\2/p' "$2") || return 1
+  fi
   while IFS=$'\t' read -r how k n; do
     ns=("$n")
     # A removed name the index still defines or names (git grep: 0 found, 1 none, else an error) is not removed.
     case $how:$k in
       added:*) r=1 ;;
-      *:f) git -C "$1" grep --cached -qE "^[[:space:]]*$n\(\)[[:space:]]*\{" -- '*.sh'; r=$? ;;
+      *:f) git -C "$1" grep --cached -qE "^[[:space:]]*$n\(\)[[:space:]]*\{" -- '*.sh' "${skip[@]}"; r=$? ;;
       # A setting key another property still has (the `on` of each rule, beside test.rules.on): each property with
       # that key the change takes away is removed, by its dotted name.
       *:s) git -C "$1" grep --cached -qE "^[[:space:]]*\"$n\"[[:space:]]*:[[:space:]]*\{" -- conveyor/schema/pack.schema.json; r=$?
@@ -308,13 +317,21 @@ docdrift() { # <worktree> [<reply file>]
       elif [ ${#pages[@]} != 0 ]; then
         while IFS= read -r p; do q=${p#*:}; p=${p%%:*}; ! grep -qxF -- "$p" <<<"$changed" || continue
           p=$p:${q%%:*}; hits+=("$p"$'\t'"$p: names $n, which this change $how")
-        done < <(if [ "$item" = true ]; then setnamed "$1" "$n" "${pages[@]}"; else cd "$1" && grep -HnwF -- "$n" "${pages[@]}"; fi)
+        done < <(if [ "$item" = true ]; then setnamed "$1" "$n" "${pages[@]}"
+          elif [ "$k" = f ]; then cd "$1" && grep -HnE "(^|[^[:alnum:]_])$n\(\)|\`$n\`" "${pages[@]}"
+          else cd "$1" && grep -HnwF -- "$n" "${pages[@]}"; fi)
       fi
     done
   done <<<"$names"
   n=0; r=0
   for p in "${hits[@]}"; do
-    ! grep -qxF -- "${p%%$'\t'*}" <<<"$kept" || continue
+    # A later fix or retry can remove another name on the same page line.
+    ! grep -qxF -- "${p#*$'\t'}" <<<"$saved" || continue
+    if grep -qxF -- "${p%%$'\t'*}" <<<"$kept"; then
+      [ "${3:-}" != save ] || printf '%s\n' "${p#*$'\t'}" || return 1
+      continue
+    fi
+    [ "${3:-}" != save ] || continue
     r=$((r + 1)); [ $r -gt 50 ] || { printf '%s\n' "${p#*$'\t'}"; continue; }
     n=$((n + 1))
   done
@@ -328,6 +345,16 @@ docdrift() { # <worktree> [<reply file>]
 # all: a fix that keeps no assumption leaves none for the next review. The first 10, each cut to 300 characters.
 assumedkeep() { # <worktree> [all]
   local r a; r=$(lastreply "$1.out" whole 2>/dev/null) || r=''
+  # Save answers before a Done-when or gate fix replaces this reply. Precheck drafts never reach here.
+  if [[ $r == *'Docs kept:'* ]]; then
+    # Session edits can still be unstaged. Resolve reply locations against this session's tree.
+    local i rc
+    i=$(mktemp) || return 1
+    lintindex "$1" "$i" && GIT_INDEX_FILE=$i docdrift "$1" <(printf '%s\n' "$r") save >> "$1.docskept"
+    rc=$?
+    rm -f "$i"
+    [ "$rc" = 0 ] || return 1
+  fi
   a=$(awk '/^Assumed: / { print substr($0, 1, 300) }' <<<"$r")
   [ -n "$a" ] || { [ "${2:-}" != all ] || [ -z "$r" ] || rm -f "$1.assumed"; return 0; }
   printf '%s\n' "$a" | awk '!seen[$0]++ && n++ < 10' > "$1.assumed.new" && mv -f "$1.assumed.new" "$1.assumed"
@@ -572,13 +599,19 @@ checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <ste
   checkedrest "$1" "$2" "$3" "$4" "$5" "$dwr"
 }
 # The docs part of checked(): the hits docdrift() gives the staged change (which donewhen() staged) that the last
-# session's reply does not keep go to one fix session, told the hits. A hit never blocks the card (a name match can be
+# sessions did not keep go to review or, with rules.docsfix on, one fix session. A hit never blocks the card (a name match can be
 # a false hit); the session's edit does when the Done-when check on it fails (dwagain(), lib/dwwhy.sh: a TODO it adds
 # that the reply does not name). Fails when the card blocked.
 docschecked() { # <card> <issue> <worktree> <the sessions' prompt> <issue json> <tree before> <reply> (dwagain())
-  local h t
-  h=$(docdrift "$3" <(lastreply "$3.out" whole)) || { block "$1" "$2" "$3" "the engine could not read the docs lines the change names"; return 1; }
+  local h t cc=${CARDCTL:-} fix
+  h=$(docdrift "$3") || { block "$1" "$2" "$3" "the engine could not read the docs lines the change names"; return 1; }
+  rm -f "$3.docsadvice" || return 1
   [ -n "$h" ] || return 0
+  { [ -n "$cc" ] || cc=$(ctl); } && fix=$(jq -r '.rules.docsfix' <<<"$cc") || { block "$1" "$2" "$3" "the engine could not read rules.docsfix"; return 1; }
+  if [ "$fix" != true ]; then
+    printf '%s\n' "$h" > "$3.docsadvice" || { block "$1" "$2" "$3" "the engine could not save the docs hints for review"; return 1; }
+    return 0
+  fi
   began "$1" "$2" fix
   t=$DOCSFIX$'\n'$h; t=$(WARMRESUME=1 session "$3" "$4"$'\n\n'"$t" fix builder "$t" "$4") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   dwagain "$1" "$2" "$3" "$5" "$6" "$7" "$t" "docs lines name a changed name: ${h//$'\n'/; }" || return 1

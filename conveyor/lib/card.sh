@@ -223,6 +223,7 @@ reviewseen() { # <worktree> <the proof's heading>
   fi
   [ ! -s "$1.donewhen" ] || m+=$'\n\n'"$DONEWHENREVIEW"$'\n'"$(<"$1.donewhen")"; [ ! -s "$1.briefs/cause" ] || m+=$'\n\n'"$CAUSEREVIEW"$'\n'"$(<"$1.briefs/cause")"
   [ ! -s "$1.assumed" ] || m+=$'\n\n'"$ASSUMEDREVIEW"$'\n'"$(<"$1.assumed")"
+  [ ! -s "$1.docsadvice" ] || m+=$'\n\n## Possible docs changes (advisory)\nCheck each match in context. A name match alone is no finding.\n'"$(<"$1.docsadvice")"
   [ -z "$r" ] || m+=$'\n\n'"$r"
   [ ! -s "$1.unfixed" ] || m+=$'\n\n'"$2"$'\n'"$(<"$1.unfixed")"
   [ -z "$te" ] || m+=$'\n\n'"$te"
@@ -827,7 +828,7 @@ cardfix() {
 # issue's section of what customers or staff will see changed since its review (keptway() build, below): that card is built from nothing.
 # It reads card()'s n, br, wt, issue, heldto and inh, and sets its from, fromk, was, mode (land, review,
 # session, port, merge, stale, or none: built from nothing), note, fin, finend, pro, rounds and tland (a Test-step block's kept patch), and the files
-# beside the worktree that come with the kept patch (review, rerun, keptat, linted for an owner's yes, trailers, covered, stabilised, assumed, bugproved, outside, effects, rounds). It fails, with the
+# beside the worktree that come with the kept patch (review, rerun, keptat, linted for an owner's yes, trailers, covered, stabilised, assumed, docskept, docsadvice, bugproved, outside, effects, rounds). It fails, with the
 # reason in err, when the card must block: a kept patch it could not take out again, or retried lines it could not read (cardtree() has checked the new worktree holds no staged change).
 resumeplan() {
   local prev d t rev='' kw='' crev='[]' yk='' m3='' tried='' mg='' kv # m3: the kept patch was merged three ways onto main (keptmerge()); tried: that merge was tried for a card that would go on to a session; mg: merged for a card that would land with no review or whose loop had finished, kv: its kept review's verdict; yk: the kept patch that no longer applies is one yeskept() holds for; rev: the kept review prior() found; kw: keptway()'s answer for a kept patch; crev: the review lines of the kept-patch chain this card carries (pro and rounds are read from them)
@@ -857,9 +858,9 @@ resumeplan() {
         mode=stale; note="the kept patch of card $from cannot be read: built from nothing"
       fi
       [ -z "$fin" ] || finend=$(keptend "$n" "$from") # why the kept loop ended, for the filed line of a port's or a merge's one review (keptend(), lib/claim.sh)
-      # Its commit trailers, the COVERED-BY lines of its replies (speedproof.sh hollowproof()), their STABILISED lines (speedproof.sh stabilised()) and their `Assumed: ` lines (assumedkeep(), lib/donewhen.sh) come with its patch (a card that
+      # Its commit trailers, the COVERED-BY lines of its replies (speedproof.sh hollowproof()), their STABILISED lines (speedproof.sh stabilised()) their docs answers and hints, and their `Assumed: ` lines (assumedkeep(), lib/donewhen.sh) come with its patch (a card that
       # lands from it has no session to write them again, its deleted hollow cases are checked again on them, a fix whose reply names no cause keeps them, and the review of the kept patch is shown the guesses it is built on); so do, whatever the patch, the findings its judge found outside its change and the kinds it gave the findings (judged()), which this card files when it lands. So does the record of its proved test files (bugcase.sh bugkeep()): a session of this card that changes one has it proved again before the review (bugreproof()).
-      [ "$mode" = stale ] || for t in trailers covered stabilised assumed bugproved; do cp "$fromk/$from.$t" "$wt.$t" 2>/dev/null || cp "$CARDS/$from.$t" "$wt.$t" 2>/dev/null; done; for t in outside effects; do cp "$fromk/$from.$t" "$wt.$t" 2>/dev/null || cp "$CARDS/$from.$t" "$wt.$t" 2>/dev/null || :; done
+      [ "$mode" = stale ] || for t in trailers covered stabilised assumed docskept docsadvice bugproved; do cp "$fromk/$from.$t" "$wt.$t" 2>/dev/null || cp "$CARDS/$from.$t" "$wt.$t" 2>/dev/null; done; for t in outside effects; do cp "$fromk/$from.$t" "$wt.$t" 2>/dev/null || cp "$CARDS/$from.$t" "$wt.$t" 2>/dev/null || :; done
     fi
   fi
   # A kept patch lands unreviewed only on the issue its review read (keptway(): the body its card kept when it stopped for the yes, on a landing conflict, or in its Test step). A body changed
@@ -870,7 +871,7 @@ resumeplan() {
     case $mode:$kw in
       land:review) mode=session; note="resumed from the kept patch of card $from: the issue changed since its review: one session, then review"; [ -z "$m3" ] || note="merged the kept patch of card $from onto main: one session, then review" ;;
       *:build) git -C "$wt" reset -q --hard 2>/dev/null || { err="worktree: the kept patch of card $from could not be taken out of the worktree"; return 1; }
-        rm -f "$wt.rerun" "$wt.keptat" "$wt.trailers" "$wt.covered" "$wt.stabilised" "$wt.assumed" "$wt.bugproved"; mode='' fin='' was=''; note="the issue's section of what customers or staff will see changed since the review of the kept patch of card $from: built from nothing" ;;
+        rm -f "$wt.rerun" "$wt.keptat" "$wt.trailers" "$wt.covered" "$wt.stabilised" "$wt.assumed" "$wt.docskept" "$wt.docsadvice" "$wt.bugproved"; mode='' fin='' was=''; note="the issue's section of what customers or staff will see changed since the review of the kept patch of card $from: built from nothing" ;;
     esac
   fi
   # The owner's yes with a condition: the kept review was written before that line was, so nothing has held the change
