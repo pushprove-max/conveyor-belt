@@ -33,6 +33,32 @@ t_tclatewrite() {
   [ "$RC" = 0 ] || fail "wrong pass or change reason ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test")"
 }
 
+# A same-card pass could skip a changed input during the slot wait, or go unchecked without a changed row.
+# An unchanged retry must also keep a pass whose manifest is gone.
+t_tckeepfix() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.cardSpine = ["hit.test.sh","race.test.sh","gone.test.sh"] | .test.fileCommand = "bash"'
+  fx_wt 'echo edit >> a.txt' hit.test.sh 'echo hit >> "$STUB/starts"' \
+    race.test.sh 'cat dep >> "$STUB/starts"' dep first gone.test.sh 'echo gone >> "$STUB/starts"'
+  # Only consecutive runs exercise the saved list and the manifests together.
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB BASH_ENV
+    tests "$FXWT" && test -s "$FXWT.deps/.stored" || exit 10
+    gone=$(tc_key gone.test.sh) || exit 13
+    echo fix >> "$FXWT/a.txt" && git -C "$FXWT" add a.txt || exit 11
+    : > "$STUB/starts"
+    slot_served() { echo "$value" > "$FXWT/dep"; }
+    for value in second third; do
+      if [ "$value" = third ]; then rm "${ST:?}/testcache/v1/$gone"-* || exit 14; fi
+      tests "$FXWT" && testrec "$FXWT" 0 0 >> "$STUB/records" || exit 12
+    done'
+  [ "$RC" = 0 ] && [ "$(paste -sd, "$STUB/starts")" = second,third ] &&
+    jq -se 'length == 2 and all(.[]; .ran == ["race.test.sh"] and
+      any(.why["hit.test.sh"][]; contains("inputs match a saved pass")))' "$STUB/records" >/dev/null ||
+    fail "wrong same-card starts or reuse ($RC): $(cat "$T/$CASE/run.out" "$STUB/starts" "$STUB/records" "$FXWT.test" 2>&1)"
+}
+
 # A new card used to start every Spine file. A lookup before the slot wait would skip race.test.sh too.
 t_tckeep() {
   local next=$T/$CASE/cards/c8 sha f

@@ -292,7 +292,9 @@ testrec() { # <worktree> <exit> <seconds>
 # (testlist.sh passlist()). A card's run is told to keep the cases the flaky-test record keeps off card runs as passed (flakyoff()),
 # and its run again is told the same. Any run but the full
 # test suite and a run alone is told to keep off the files that passed before with the same inputs (testcache.sh cacheoff()), its
-# log saying so; each run's files that passed whole go to that cache (testcache.sh cachekeep()). With test.cache "manifest", a card checks newly selected files at dispatch (cardkeep), traces runs (cardtrace), and saves whole passes (cardstore). After a fix or a move of main, sharedtests checks earlier passes of this card.
+# log saying so; each run's files that passed whole go to that cache (testcache.sh cachekeep()). With test.cache
+# "manifest", a card checks earlier passes of this card (sharedtests) and newly selected files (cardkeep) at dispatch,
+# traces runs (cardtrace), and saves whole passes (cardstore).
 # With alone, the command is told what to run by <worktree>.rerun as the caller wrote it (fulltest()'s run of one
 # failed case alone: every other file listed as passed).
 # A full run (the owner, 2026-11-14; README.md, When a full test run is allowed): a card's run whose list cannot be
@@ -480,14 +482,18 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
     # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
     [ -n "${2:-}" ] || flakyoff "$1"
     if [ "${3:-}" = pretest ] && [ -n "${BUGPASS[0]:-}" ]; then proofkeep "$1" || return 1; fi
-    # It keeps off the files that passed before with the same inputs (testcache.sh cacheoff()), its log saying so (cw): not the full
-    # test suite, which runs whole. After a fix or a move of main, sharedtests() checks saved passes too (claim.sh).
     [ "$r" != 2 ] || manifest=''
-    [ "${2:-}" = test.full ] || cw=$(cacheoff "$1"; [ -n "${2:-}" ] || sharedtests "$1" "${RERUN_FF:-}")
+    [ "${2:-}" = test.full ] || cw=$(cacheoff "$1")
     return 0
 }
 # Final selection after the slot wait. TEST_DEPS holds the tracer path only for a traced card run.
 testdispatch() {
+  # Check earlier passes after the wait, before runfiles narrows the list and cardtrace clears the last manifests.
+  if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then
+    local shared
+    shared=$(sharedtests "$1" "${RERUN_FF:-}") || return 1
+    [ -z "$shared" ] || cw+=${cw:+$'\n'}$shared
+  fi
   runfiles "$1"
   if [ -z "${2:-}" ] && TEST_DEPS=$(cardtrace "$1"); then
     TEST_LINKS=$(tc_links "$1") || return 1

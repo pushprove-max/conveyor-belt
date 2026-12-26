@@ -1021,7 +1021,9 @@ cannot verify the pass, the file runs.
 
 Conveyor uses no other card's pass for a test file the card adds or changes, a failed test that must run
 again, a selection of cases or a `noCache` file. If the merge is in doubt, Conveyor runs the whole list.
-After a fix or a move of main, Conveyor also checks the card's own whole passes, even with `test.changed` set.
+After a fix or a move of main, Conveyor checks the card's own whole passes once it has a test slot,
+even with `test.changed` set. A file runs again if a recorded input changed during the wait.
+If the card and main stayed the same, a pass with no saved manifest still counts.
 With `test.poolCommand` set, the files run on its workers
 and Conveyor keeps no pass of them.
 

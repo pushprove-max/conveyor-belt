@@ -703,11 +703,12 @@ fitpassed() { # <worktree> <issue json> <issue number>
     [[ -n $path && $path != .conveyor/* && $cc != *"$path"* ]] || return 1
   done
 }
-# The passes a card keeps after a fix or a move of main (testkeep(), lib/testrun.sh). With the pack's
+# The passes a card keeps at dispatch (testdispatch(), lib/testrun.sh). With the pack's
 # test.cache "manifest" and test.fileCommand set and
 # the tracer there, each file the list keeps whole as passed (a `pass` line) is checked under test.fileCommand's key,
 # as cardstore() (lib/fullcache.sh) keeps it: a kept pass whose read manifest still gives its digest in the worktree
-# (tc_check()) gets an `off` line, so the file does not run even if selected (filecmd()). A miss loses its
+# (tc_check()) gets an `off` line, so the file does not run even if selected (filecmd()). With no change to the
+# card or main, a pass without a manifest stands (cardstore skips partial and pooled runs). Any other miss loses its
 # `pass` and `ok` lines, so it runs whole (runfiles()), and its entry in <worktree>.keptat goes, as in rerunsince().
 # Left as the list has it: a file with no `pass` line, one of the pack's noCache (tc_nocache()), one a `fail` line names
 # and one an `off` line keeps off whole already (cacheoff(), flakyoff()). Prints the why line of each such file that
@@ -722,8 +723,10 @@ fitpassed() { # <worktree> <issue json> <issue number>
 # another card's version of the test that read a merged file dropped this card's pass, which did not. Each is read
 # through tc_lines(): one it refuses drops the pass.
 sharedtests() { # <worktree> [<merged files, one a line>]
-  local f k c h mode fc TC_CMD TC_BATCH keep=() clean=() drop=() ms=(); local -A skip=() own=()
-  grep -qE $'^(changed|main)\t' "$1.rerun" 2>/dev/null || return 0
+  local f k c h mode fc changed='' TC_CMD TC_BATCH keep=() clean=() drop=() ms=(); local -A skip=() own=()
+  grep -q $'^pass\t' "$1.rerun" 2>/dev/null || return 0
+  grep -qE $'^(changed|main)\t' "$1.rerun" && changed=1
+  [ -n "${manifest:-}$changed" ] || return 0
   packget test.cache mode test.fileCommand fc 2>/dev/null && [ "$mode" = manifest ] && [ -n "$fc" ] && cachedeps > /dev/null 2>&1 || return 0
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check()
   TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc") || return 0
@@ -734,14 +737,16 @@ sharedtests() { # <worktree> [<merged files, one a line>]
   while IFS= read -r f; do
     [ -n "$f" ] && [ -z "${skip[$f]:-}" ] || continue
     if tc_check "$1" "$f" 2>/dev/null; then keep+=("$f")
-    elif [ -n "${2:-}" ] && k=$(tc_key "$f") && compgen -G "${ST:?}/testcache/v1/$k-*" > /dev/null; then
+    elif ! k=$(tc_key "$f"); then drop+=("$f")
+    elif compgen -G "${ST:?}/testcache/v1/$k-*" > /dev/null; then
+      [ -n "${2:-}" ] || { drop+=("$f"); continue; }
       # clean: no manifest read (the run's own, else each kept) reads a merged file (F, M) or lists its folder (D).
       if [ -n "${own[$f]:-}" ]; then ms=("$ST/testcache/v1/${own[$f]}"); [[ ${own[$f]} == "$k"-* && ${own[$f]} != */* ]] || ms=(-)
       else ms=("$ST/testcache/v1/$k"-*); fi
       if c=$(for h in "${ms[@]}"; do tc_lines "$h" || exit 1; done 2>/dev/null) \
         && tc_clean "$2" <<<"$c"; then
         clean+=("$f"); else drop+=("$f"); fi
-    else drop+=("$f")
+    elif [ -n "$changed" ]; then drop+=("$f")
     fi
   done < <(awk -F'\t' '$1 == "pass" { print $2 }' "$1.rerun" | sort -u)
   rm -f "$TC_BATCH"
