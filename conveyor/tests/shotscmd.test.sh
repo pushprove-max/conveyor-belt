@@ -190,6 +190,57 @@ t_shotscmdmockupsafe() {
     || fail "the mockup's origin did not serve the mockup alone under its CSP: $(grep -F fetched "$d/cdp.log")"
 }
 
+# Bug it catches: a busy browser or full slot pool spent a run, and two callers could claim the last start.
+t_shotscmdquota() {
+  setup '[]'
+  local d=$T/$CASE
+  (
+    . "$SRC/commands/shots.sh" || exit 1
+    export CALLED=$R HOST=$d/host SHOTS_WAIT=0
+    mkdir -p "$d/machine" && : > "$d/data.js" && : > "$d/page.html" || exit 1
+    shotsbin() { echo stub; }
+    shotstrusted() { return 1; }
+    SLOT_HOME=''
+    slot_pool() { return 0; }
+    slot_take() { return 1; }
+    shotsbrowse() {
+      local width
+      cat "$R.shots.d/count" >> "$d/starts"
+      echo mockup > "$2.views"
+      for width in $SHOTS_WIDTHS; do
+        echo mockup > "$2/mockup-$width.png"
+        echo page > "$2/page-$width.png"
+      done
+    }
+    attempt() {
+      local status=0
+      shots "$d/page.html" "$d/page.html" > "$d/out" 2>&1 || status=$?
+      [ "$status" = "$1" ] || { echo "expected shots exit $1, got $status: $(cat "$d/out")"; exit 1; }
+    }
+    exec {busy}>>"$d/machine/shots.lock" && flock "$busy" || exit 1
+    for i in 1 2 3; do attempt 3; done
+    [ ! -s "$R.shots.d/count" ] || exit 2
+    exec {busy}>&-
+    attempt 1
+    grep -q 'no test slot' "$d/out" && [ ! -s "$R.shots.d/count" ] || exit 3
+    export SLOT_HOME=1 # The caller already holds a slot.
+    attempt 0
+    attempt 0
+    # Let a second caller use the last run between the first caller's check and its browser lock.
+    flock() {
+      if [ "$1" = -w ]; then
+        ( unset -f flock; attempt 0 ) || exit 4
+      fi
+      command flock "$@"
+    }
+    attempt 5
+    unset -f flock
+    exec {busy}>>"$d/machine/shots.lock" && flock -n "$busy" || exit 5
+    attempt 5
+    [ "$(cat "$d/starts")" = $'1\n2\n3' ] && [ "$(cat "$R.shots.d/count")" = 3 ] && [ -s "$R.shots.d/shots/page-1280.png" ]
+  ) || fail "shots charged a wait, lost the last pictures or admitted a fourth start (exit $?)"
+}
+
 # Bug it catches: a generated page from outside the card's checkout, given as both the mockup and the page with no
 # --data (the finding's proof), was opened from disk (file://) with its scripts on. Every tab must be the mockup's:
 # over 127.0.0.1 under the CSP, scripts off and other hosts blocked before it loads, with no script run in it. The

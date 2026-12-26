@@ -286,6 +286,22 @@ shotsend() { # <pg> <w> <tmp>
   [ -z "$2" ] || kill -KILL -- -"$2" 2>/dev/null
   [ -z "$3" ] || rm -rf "$3"
 }
+# Check before waiting and again at start. The subshell releases the count lock on every return.
+shotscount() ( # <dir> <check|start>
+  local dir=$1 cfd n=0
+  { mkdir -p "$dir" && exec {cfd}>>"$dir/count" && flock "$cfd"; } 2>/dev/null || { echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
+  # An empty file (including one just created) means no runs.
+  [ ! -s "$dir/count" ] || { n=$(head -n 1 "$dir/count") && [[ $n =~ ^[0-9]{1,6}$ ]]; } \
+    || { echo "shots: $dir/count, line 1, is '${n:0:40}', not a count of runs; no pictures taken" >&2; return 5; }
+  [ "$n" -lt "$SHOTS_MAX" ] || { echo "shots: this card has run shots $n times, the most a card may; no pictures taken" >&2; return 5; }
+  [ "$2" != check ] || return 0
+  # Clear in place only for an admitted run. The folder may be a bind mount inside buildersandbox().
+  if [ -d "$dir/shots" ]; then
+    find "$dir/shots" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null \
+      || { echo "shots: $dir/shots cannot be cleared; no pictures taken" >&2; return 1; }
+  fi
+  echo $((10#$n + 1)) > "$dir/count" || { echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
+)
 # Run the browser step inside a scratch folder that shots()'s trap removes if killed.
 shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
   local lfd=$1 bin=$2 tmp=$3 m=$4 p=$5 data=$6 run=$7 dir=$8 out=$3/new prof=$3/profile sm='' rc f n wd names=()
@@ -300,7 +316,8 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
   # The browser step and its time limit's watcher, each a process group of its own (set -m), so the watcher ends the
   # step's whole group, and the watcher, holding neither the lock nor the slot, goes with its own.
   set -m
-  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$prof" "$m" "$p" "$data" "$run" ) & pg=$!
+  ( { [ -z "$sm" ] || slot_mine; } && shotscount "$dir" start &&
+    shotsbrowse "$bin" "$out" "$prof" "$m" "$p" "$data" "$run" ) & pg=$!
   ( exec {lfd}>&- </dev/null >/dev/null 2>&1; [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-; [ -z "${SLOT_CAPFD:-}" ] || exec {SLOT_CAPFD}>&-
     sleep "$SHOTS_LIMIT"; : > "$out.late"; kill -TERM -- -"$pg"; sleep 5; kill -KILL -- -"$pg" ) & w=$!
   set +m
@@ -312,6 +329,7 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
   rm -rf "$prof"; exec {lfd}>&-
   [ -z "$sm" ] || slot_free
   if [ -e "$out.late" ]; then echo "shots: the browser passed $SHOTS_LIMIT s; no pictures taken" >&2; return 4; fi
+  [ "$rc" != 5 ] || return 5
   # The mockup's views, as the browser step named them in <out>.views: mockup first, then mockup-<n>, one a line. Any
   # other line, or no file, is a failed step.
   [ "$rc" != 0 ] || { mapfile -t names < "$out.views"; } 2>/dev/null || rc=1
@@ -332,7 +350,7 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
 # The run: see the head of this file. Exit 0 with the paths printed (the mockup's, those of each other view of it in
 # order, then the page's), else 1 to 6, each with a line that says no pictures were taken.
 shots() { # <mockup> <page[?address]> [--data <snapshot>]
-  local m p data wt dir bin n f lk lfd='' cfd='' rc pg='' w='' tmp='' nb why run=''
+  local m p data wt dir bin f lk lfd='' rc pg='' w='' tmp='' nb why run=''
   [[ $# == 2 || ( $# == 4 && $3 == --data ) ]] || { shotsusage; return 2; }
   m=$1 p=$2 data=${4-}
   # conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
@@ -359,26 +377,12 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   wt=$(git -C "$CALLED" rev-parse --show-toplevel 2>/dev/null) && [ -n "$wt" ] || { echo "shots: $CALLED is in no worktree; no pictures taken" >&2; return 2; }
   ! shotstrusted "${p%%[?#]*}" "$wt" || run=1
   bin=$(shotsbin) || { echo "shots: no browser on this host" >&2; return 6; }
-  # The card's run count, read and raised under an flock on the count file itself, so two runs of one card at once
-  # never both read the same count and both run. An empty file (none, or made by this open) is none; any other line
-  # than a whole number is refused, so a count never resets.
   dir=$wt.shots.d
-  { mkdir -p "$dir" && exec {cfd}>>"$dir/count" && flock "$cfd"; } 2>/dev/null || { echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
-  n=0; [ ! -s "$dir/count" ] || { n=$(head -n 1 "$dir/count" 2>/dev/null); [[ $n =~ ^[0-9]{1,6}$ ]]; } \
-    || { exec {cfd}>&-; echo "shots: $dir/count, line 1, is '${n:0:40}', not a count of runs; no pictures taken" >&2; return 5; }
-  [ "$n" -lt "$SHOTS_MAX" ] || { exec {cfd}>&-; echo "shots: this card has run shots $n times, the most a card may; no pictures taken" >&2; return 5; }
-  echo $((n + 1)) > "$dir/count" || { exec {cfd}>&-; echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
-  exec {cfd}>&-
+  shotscount "$dir" check || return $?
   lk=${HOST%/*}/machine/shots.lock
   { mkdir -p "${lk%/*}" && exec {lfd}>>"$lk"; } 2>/dev/null || { echo "shots: the lock $lk cannot be opened; no pictures taken" >&2; return 1; }
   if ! flock -w "$SHOTS_WAIT" "$lfd"; then
     exec {lfd}>&-; echo "shots: another card holds the browser; no pictures taken" >&2; return 3
-  fi
-  # The last run's pictures go once the lock is held, so a run that waits changes nothing of a run that holds it.
-  # Clear contents in place rather than removing $dir/shots itself, which may be a bind mount inside buildersandbox().
-  if [ -d "$dir/shots" ]; then
-    find "$dir/shots" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null \
-      || { exec {lfd}>&-; echo "shots: $dir/shots cannot be cleared; no pictures taken" >&2; return 1; }
   fi
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-shots.XXXXXX") \
     || { exec {lfd}>&-; echo "shots: a temporary folder cannot be made; no pictures taken" >&2; return 1; }

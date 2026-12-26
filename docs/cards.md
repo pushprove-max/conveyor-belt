@@ -402,8 +402,9 @@ ends.
 A card can take pictures of its mockup and of the page it changes with `conveyor.sh shots <mockup> <page>`
 ([Commands](commands.md)). The pictures go to `<worktree>.shots.d/shots/`, beside the worktree, so the change never holds
 them, and they go when the card ends. This is the only browser a card may start: no test starts a browser. The
-machine runs one such browser at a time, and each card runs `shots` at most 3 times in each round: the build, then each fix round. When `shots` takes no pictures,
-the card goes on without them.
+machine runs one such browser at a time. Each card can start the browser 3 times during the build and 3 times in
+each fix round. If the wait for the browser or a test slot expires, the card keeps that run. When `shots` takes
+no pictures, the card goes on without them.
 
 When a card has a mockup, its build and fix briefs ask for pictures from
 [`review.screenshots.command`](configuration.md) and a list of differences under `Look:`.
