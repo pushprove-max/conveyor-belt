@@ -62,6 +62,15 @@
     </div>
 
     <nav class="tab-strip" id="tab-strip" aria-label="Open terminals">
+      <template id="phone-tabs">
+        <button type="button" id="term-prev" aria-label="Previous terminal">‹</button>
+        <button type="button" id="term-switch" aria-controls="srail" aria-haspopup="dialog">
+          <span class="dot"></span>
+          <span class="term-lines"><b></b><small></small></span>
+          <span class="term-wait"></span><span class="term-place"></span>
+        </button>
+        <button type="button" id="term-next" aria-label="Next terminal">›</button>
+      </template>
       <div class="tab-list" id="tab-list" role="tablist" aria-label="Open terminal tabs"></div>
       <button type="button" class="gtab-plus" id="btn-new" title="New terminal" aria-label="New terminal">+</button>
     </nav>
@@ -96,6 +105,7 @@
 
   <div class="tbody">
     <aside class="srail" id="srail" aria-label="Managed terminal sessions">
+      <div class="srail-title"><strong></strong><button type="button" id="rail-close" aria-label="Close">×</button></div>
       <div class="srail-list" id="srail-list"></div>
       <div class="srail-foot">
         <button type="button" class="quick-btn" id="btn-rail-new"><span>+ New terminal</span><span>⌘</span></button>

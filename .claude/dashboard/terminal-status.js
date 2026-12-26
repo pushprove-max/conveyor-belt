@@ -38,6 +38,87 @@
     if (state) el.append(' · ', state);
   }
 
+  function renderSwitcher({ els, state, actions }, sessionMarker) {
+    const { tabList } = els;
+    let button = tabList.querySelector('#term-switch');
+    if (!button) {
+      tabList.removeAttribute('role');
+      tabList.replaceChildren(document.getElementById('phone-tabs').content.cloneNode(true));
+      button = tabList.querySelector('#term-switch');
+      button.addEventListener('click', actions.toggleRail);
+      for (const [arrow, step] of [[tabList.firstElementChild, -1], [tabList.lastElementChild, 1]]) {
+        arrow.addEventListener('click', () => actions.activateSession(window.DASH_TERM_STATE.adjacentSession(state, step).id));
+      }
+    }
+    const { sessions, activeId, tabs } = state;
+    const index = sessions.findIndex(s => s.id === activeId);
+    const session = sessions[index];
+    const waiting = window.CT_TERM_STATUS.countWaitingSessions(sessions.filter(s => s !== session), tabs);
+    const place = session ? `${index + 1}/${sessions.length}` : '';
+    const chip = button.querySelector('.term-wait');
+    chip.hidden = !waiting;
+    chip.textContent = waiting ? `${waiting} waiting` : '';
+    button.querySelector('.term-place').textContent = place ? place + ' ▾' : '';
+    tabList.firstElementChild.disabled = tabList.lastElementChild.disabled = sessions.length < 2;
+    button.setAttribute('aria-expanded', String(state.railSheetOpen));
+    const title = button.querySelector('b');
+    const sub = button.querySelector('small');
+    const dot = button.querySelector('.dot');
+    if (!session) {
+      title.textContent = sessions.length ? 'Select a terminal' : 'No open terminals';
+      sub.textContent = '';
+      dot.hidden = true;
+      button.removeAttribute('title');
+      button.classList.remove('is-waiting');
+      button.setAttribute('aria-label', `${title.textContent}, ${waiting} waiting`);
+      return;
+    }
+    const marker = sessionMarker(session, tabs.get(activeId), button);
+    dot.replaceWith(marker.dot);
+    title.textContent = session.repo || session.label || session.id;
+    sub.textContent = window.DASH_TERM_STATE.phoneSessionLabel(session) + ' · ' + (marker.word === 'Waiting for input' ? 'Waiting' : marker.word);
+    button.setAttribute('aria-label', `${session.label || session.id}, ${marker.word}, ${place}, ${waiting} waiting`);
+  }
+
+  // Socket events also render the chrome. Keep the sheet's buttons mounted across those updates.
+  function refreshPhoneRows(ctx, refreshMarker) {
+    const { state, els } = ctx;
+    const phone = state.phoneLayout;
+    const key = phone && JSON.stringify([state.unlocked, state.activeId, state.foremen,
+      state.sessions.map(({ id, repo, kind, cli, host, label }) => [id, repo, kind, cli, host, label])]);
+    const unchanged = phone && key === ctx.phoneRowsKey;
+    ctx.phoneRowsKey = key;
+    if (!unchanged) return false;
+    const sessions = new Map(state.sessions.map(s => [s.id, s]));
+    for (const row of els.srailList.querySelectorAll('.sitem')) {
+      const session = sessions.get(row.dataset.sessionId);
+      row.classList.toggle('sitem-dead', Boolean(session.dead));
+      refreshMarker(row, session, state.tabs.get(session.id));
+    }
+    return true;
+  }
+
+  function phoneRow(sel, close, session, marker, active) {
+    const lines = document.createElement('span');
+    lines.className = 'term-lines';
+    const title = document.createElement('b');
+    title.textContent = window.DASH_TERM_STATE.phoneSessionLabel(session);
+    const sub = document.createElement('small');
+    sub.className = 'sitem-sub';
+    sub.textContent = marker.word;
+    lines.append(title, sub);
+    sel.append(marker.dot, lines);
+    if (active) {
+      const open = document.createElement('span');
+      open.className = 'term-open';
+      open.textContent = 'Open';
+      sel.append(open);
+    }
+    close.textContent = 'End';
+    close.title = 'End ' + (session.label || session.id);
+    close.setAttribute('aria-label', close.title);
+  }
+
   const baseTitle = document.title;
 
   const rules = window.CT_NOTIFY_RULES;
@@ -212,5 +293,5 @@
     return { loadTerms, invalidate, lock, syncPolling };
   }
 
-  window.DASH_TERM_STATUS = Object.freeze({ marker, subtitle, initAlerts, syncActivity, watchTerms });
+  window.DASH_TERM_STATUS = Object.freeze({ marker, subtitle, renderSwitcher, refreshPhoneRows, phoneRow, initAlerts, syncActivity, watchTerms });
 })();

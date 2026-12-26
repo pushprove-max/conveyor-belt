@@ -37,7 +37,7 @@ function loadModals() {
 }
 
 function loadState() {
-  const window = {};
+  const window = { DASH_TERM_CHROME: loadChrome() };
   new Function('window', STATE_SRC)(window);
   return window.DASH_TERM_STATE;
 }
@@ -690,6 +690,19 @@ test('setEntryStatus applies STATUS_RESETS for every status, keeps reconnectAtte
   assert.throws(() => setEntryStatus(makeDirty(), 'bogus'), /Unknown terminal status/);
   assert.throws(() => setEntryStatus(makeDirty(), 'toString'), /Unknown terminal status/);
   assert.throws(() => setEntryStatus(makeDirty(), '__proto__'), /Unknown terminal status/);
+});
+
+test('phone labels distinguish lanes and remote shells, and arrows start at either end before a pick', () => {
+  const { phoneSessionLabel, adjacentSession } = loadState();
+  assert.equal(phoneSessionLabel({ kind: 'lane-fast', cli: 'codex' }), 'Fast lane · codex');
+  assert.equal(phoneSessionLabel({ kind: 'lane-research', cli: 'claude' }), 'Research · claude');
+  // Whitespace must not hide the remote tag or pad the host on the phone.
+  assert.equal(phoneSessionLabel({ kind: 'shell-host', host: ' build ' }), 'Shell · build');
+  assert.equal(phoneSessionLabel({ kind: 'shell-host', host: ' ' }), 'Shell · remote');
+  assert.equal(phoneSessionLabel({ kind: 'shell-local' }), 'Shell · local');
+  const sessions = [{ id: 'a' }, { id: 'b' }];
+  assert.equal(adjacentSession({ sessions }, 1).id, 'a');
+  assert.equal(adjacentSession({ sessions }, -1).id, 'b');
 });
 
 // Bug it catches: active tab switches skipped touch/History/notice cleanup (as removeSession did), cleared notices on null->tab,

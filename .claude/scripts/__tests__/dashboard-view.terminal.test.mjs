@@ -2789,11 +2789,17 @@ test('window focus and visibilitychange refresh loadTerms and applyCapability di
     assert.equal(doc.querySelectorAll('#pane-host .pane').length, 0);
     assert.deepEqual([...doc.querySelectorAll('#tab-list .gtab')].map((b) => b.dataset.sessionId), ['s-keep']);
 
-    // Visible visibilitychange refreshes /api/terms as well.
+    // The browser tab returns while Overview still hides the frame. Refresh must keep desktop controls.
+    w.innerWidth = 0;
+    w.innerHeight = 0;
+    sessions.push({ id: 's-new', kind: 'shell-local', repo: 'api', label: 'new shell' });
     Object.defineProperty(doc, 'hidden', { configurable: true, get: () => false });
     doc.dispatchEvent(new w.Event('visibilitychange'));
     await settle();
     assert.equal(termsCalls, beforeHidden + 2);
+    assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 2);
+    assert.equal(doc.querySelector('.srail-head span:last-child').textContent, 'local');
+    assert.equal(doc.querySelector('[data-session-id="s-new"] .sitem-close').textContent, '×');
   } finally {
     page.close();
   }
@@ -4243,7 +4249,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     adapters[0].selectedText = 'stale text';
     copyBtn.click();
     await settle();
-    doc.querySelector('#tab-list .gtab[data-session-id="s-m2"] .gtab-sel').click();
+    doc.getElementById('term-next').click();
     await settle();
     await settle();
     sockets[1].open();
@@ -4356,7 +4362,7 @@ test('phone viewport defaults inputMode to none, skips touch-bar focus while Key
     // Switching tabs resets Keyboard toggle and leaves the previous tab at inputMode='none'.
     kbdBtn.click();
     assert.equal(adapters[0].inputMode, 'text');
-    doc.querySelector('#tab-list .gtab[data-session-id="s-k2"] .gtab-sel').click();
+    doc.getElementById('term-next').click();
     await settle();
     await settle();
     sockets[1].open();
@@ -4445,7 +4451,7 @@ test('phone viewport resets keyboardOpen on active textarea blur, ignores inacti
     assert.equal(adapters[0].blurListeners, 1);
 
     // Mount a second session tab so s-k1 becomes inactive.
-    doc.querySelector('#tab-list .gtab[data-session-id="s-k2"] .gtab-sel').click();
+    doc.getElementById('term-next').click();
     await settle();
     await settle();
     sockets[1].open();
@@ -4589,8 +4595,8 @@ test('phone viewport gates focusEntry while keyboardOpen is false and falls back
     assert.equal(adapters[0].inputMode, 'none');
     assert.equal(adapters[0].focusCalls, 0);
 
-    // Tab click connects s-k2 without focusing term.textarea.
-    doc.querySelector('#tab-list .gtab[data-session-id="s-k2"] .gtab-sel').click();
+    // Next connects s-k2 without focusing term.textarea.
+    doc.getElementById('term-next').click();
     await settle();
     await settle();
     sockets[1].open();
@@ -6368,7 +6374,7 @@ test('ending the active session disarms Ctrl on the touch bar for the next tab',
     resolveKill();
     await settle();
     await settle();
-    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-k1"]').classList.contains('active'));
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-k1"].active'));
     assert.equal(ctrlBtn.disabled, false);
     assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(ctrlBtn.classList.contains('on'), false);

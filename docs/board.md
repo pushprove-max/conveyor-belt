@@ -166,7 +166,8 @@ For a project with only a remote build-host target, **+ New terminal** hides **L
 without a remote build-host target, **Build-host shell (SSH)** stays hidden. Active build-host shell sessions show the
 build host's name in place of `LOCAL` in the status bar and pane header, and in place of `local` in the left rail
 header. If a build-host shell session has no host name, those labels show `REMOTE` and `remote`. When a project has both
-local and remote sessions, the rail header shows each label separated by a comma.
+local and remote sessions, the rail header shows each label separated by a comma. On a phone, each shell row
+shows the host name, **remote** or **local**.
 
 - **Find** opens a live search bar over the active terminal (`@xterm/addon-search`). With focus in the terminal pane,
   press `Ctrl+Shift+F` (or `Cmd+F` on macOS) to open it. Plain `Ctrl+F` passes through to the program inside the
@@ -292,15 +293,19 @@ local and remote sessions, the rail header shows each label separated by a comma
   `/terminal` shrink to fit above the on-screen keyboard. Select **Keyboard** again to close it. Opening
   **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. Closing the system
   keyboard also turns **Keyboard** off so other buttons do not reopen it. On phones (700 pixels wide or
-  less), the terminal also uses smaller text. At 420 pixels wide or less, the top bar wraps the tab strip onto a second
-  row. When embedded in the Board, the terminal bars are more compact.
+  less), the terminal also uses smaller text. When embedded in the Board, the terminal bars are more compact.
+- At 700 pixels wide or less, a switcher below the toolbar takes the place of the tabs. It shows the open project,
+  the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
+  terminals need input. Tap **‹** or **›** to move between terminals, or **+** to start one.
+  Tap the switcher or **◧** to see the terminals by project. The list opens from the bottom. Tap a row to switch
+  without opening the keyboard. Tap **×** or outside the list, or press Escape, to close it.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
   Orca or SSH to share the same live session while `/terminal` stays open. If clipboard write is unavailable, the
   notice bar displays the command. Select **Dismiss notice** (**×**) on the notice bar to clear a notice, such as a
   clipboard error or a failed action. Terminal status, Foreman list and build host errors stay visible.
-- Each terminal tab and rail row has a **×** button that opens **Disconnect** and **End session** for that single
+- Select **×** on a tab or rail row, or **End** in the phone list, to see **Disconnect** and **End session** for that
   session. **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session**
   stops the process and deletes the tmux session.
 - If a connection drops, `/terminal` retries automatically with increasing delays before showing the **Disconnected**
