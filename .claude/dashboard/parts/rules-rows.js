@@ -487,6 +487,13 @@
     el.append(row('dep-guard', 'Wait for the issues it depends on', 'an issue waits while one it depends on is open',
       seg('Wait for the issues it depends on', gOn, gOff), knows ? offLine(guardOn, 'Conveyor can build a waiting issue all the same') : newer(knows)));
 
+    const name = 'Check for overlapping work', known = typeof r.overlap === 'boolean';
+    const on = choice('On', 'overlap-on', `${name}: on`, r.overlap === true, () => { if (!r.overlap) send('rules', ['overlap=on'], null, ['rules', ['overlap=off']]); });
+    const off = choice('Off', 'overlap-off', `${name}: off`, r.overlap === false, () => { if (r.overlap) send('rules', ['overlap=off'], null, ['rules', ['overlap=on']]); });
+    on.disabled = off.disabled = !known;
+    el.append(row('overlap', name, 'Before a pick, ask a model whether cards change the same files or the work is already done.',
+      seg(name, on, off), newer(known)));
+
     // Auto-push landed cards: On pushes each card once it lands; Off (the default, control-defaults.json) lands only, and what landed waits for
     // Push landed on the Board.
     const pushOn = r.push !== false, pushKnown = typeof r.push === 'boolean', pushName = ROWCOPY.push[0];

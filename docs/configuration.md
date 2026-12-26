@@ -2287,6 +2287,11 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
   (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
   it, as does `conveyor.sh control rules flakyheld=on|off`,
+- `rules.overlap` (**Check for overlapping work** in **Rules**, under **Queue & intake**) is off by default.
+  A control record without this setting also reads as off. Set it with `conveyor.sh control rules overlap=on|off`.
+  When it is on, a model checks before a pick whether cards change the same files or another card already
+  did the work. When it is off, Conveyor skips that call. Existing dependencies still apply, and Conveyor
+  still checks how the changes fit when the card lands.
 - `rules.docsweeps`: whether the loop files docs sweep cards. It is off at first, and a control record with no
   `rules.docsweeps` reads as off. When it is on, the loop files docs sweep cards of at most `rules.batchsize` entries each for each area of the docs list that
   has entries and no open docs sweep card, at most one sweep for each area in 24 hours. When it is off, only

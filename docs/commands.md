@@ -90,7 +90,8 @@
 - The dependency guard is on by default. It keeps a waiting issue from being picked, whatever you do to it.
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
-- Before it picks issues, the loop asks the builder's CLI whether an issue and a card on the belt change
+- `conveyor.sh control rules overlap=on|off` sets the same-file check. It is off by default.
+  With it on, before a pick the loop asks the builder's CLI whether an issue and a card on the belt change
   the same part of the same file. Claude Code chooses the model for `haiku`. The check records the model ID
   from the answer for pricing. Other CLIs use the builder's model. For Antigravity, the check uses the low
   effort variant if Antigravity lists it. When all slots are full, the loop checks the next opening in advance.

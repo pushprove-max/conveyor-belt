@@ -147,7 +147,8 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   its files (including open replacements recovered from older handoffs) until each lands or closes. A `Depends on:` line
   that is not one card id and not a list of issues in the form #N (`Depends on: repo #12oops`) holds the card until you
   correct it. The card is not shown as ready, and its rule names the line.
-- **Work that another card covers**. The same-file check looks for cards on the belt and cards that landed a commit.
+- **Work that another card covers**. With `rules.overlap` on (off by default), the same-file check looks for
+  cards on the belt and cards that landed a commit.
   A queued issue or card cannot cover other work. A split part and its parent cannot cover each other,
   even if the check names the parent by its title. A sibling part can cover another part only if it is
   on the belt or has landed a commit.

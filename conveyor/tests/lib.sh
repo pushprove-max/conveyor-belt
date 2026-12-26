@@ -167,7 +167,7 @@ nocmd() { # <command> <folder for the link folders>: a case hides one CLI so (in
 }
 ! command -v agy > /dev/null || nocmd agy "$T/noagy" || { echo "the machine's agy could not be left out of the cases' PATH" >&2; exit 1; }
 # The same-file check before a pick (overlap(), lib/pick.sh) is never a model call here: it fails, so each issue is
-# picked as it is. A case of that check sets its own (deps.test.sh).
+# picked as it is. The fixture enables the check so cases can supply their own answers (ovlcards.test.sh).
 export CONVEYOR_OVERLAP_CMD=false
 # So is the judge of the rule Split large issues (splitcheck(), lib/slices.sh): a case of that rule sets its own
 # (slices.test.sh).
@@ -347,7 +347,7 @@ tuned() { # <jq filter> <command...>
 # issues is off (its default is on): a card's lines are those of today's cards; its cases (slices.test.sh) turn it on.
 seed() {
   mkdir -p "$ST"
-  echo '{"mode":"run","cap":5,"guard":null,"held":[],"order":[],"rules":{"P0":true,"P1":true,"P2":true,"followups":true,"push":true,"visible":true,"split":"off","never":[]},"model":{"cli":"claude","model":"m","effort":"medium"},"reviewer":{"cli":"codex","model":"x","effort":"medium"},"judge":null,"judgeOn":false,"start":"queue","startHeld":[],"startSeen":[]}' \
+  echo '{"mode":"run","cap":5,"guard":null,"held":[],"order":[],"rules":{"P0":true,"P1":true,"P2":true,"followups":true,"push":true,"visible":true,"split":"off","overlap":true,"never":[]},"model":{"cli":"claude","model":"m","effort":"medium"},"reviewer":{"cli":"codex","model":"x","effort":"medium"},"judge":null,"judgeOn":false,"start":"queue","startHeld":[],"startSeen":[]}' \
     > "$ST/control.json"
   # The sort of the work filed before the self-heals list, logged as run: a loop picks nothing before one is
   # (healsonce(), lib/heals.sh); and the pass that fills heal, marked as run (healsrejudge()), so it takes no stub judge answer. Their cases remove them.

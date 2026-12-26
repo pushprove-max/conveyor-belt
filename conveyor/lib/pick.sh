@@ -676,11 +676,24 @@ ovlbatch() {
   OVL=$1 OVLREL=- OVLN='' OVLCARDS='' OVLQ=''
   : "$back" "$keep" "$retryids" # pickbacks sets back and retryids. Only pick needs retryids for the start.
   : "$OVLCARDS" "$OVLQ" # Shell outputs read by tcready() in testaction.sh and turnpick() in run.sh.
-  [ "$(pauselift "$3")" = "$3" ] || MAINRED='' # a pause a red release lifts starts no main-red fix card, as in pick() (pickstate(), lib/relfix.sh): no lane is kept for one
   [ -n "$1" ] || return 0
-  all=$(turncards history) || return 1
-  OVLAHEAD='no comparison needed'
+  # Both the early worker and the pick pass here. Only the pick cleans up old waits.
+  local enabled
+  enabled=$(jq -r '.rules.overlap' <<<"$3") || return 1
+  OVLAHEAD=''
   [ -n "${preview:-}" ] || ovlended "$1" || return 1
+  if [ "$enabled" != true ] && { [ -n "${preview:-}" ] || [ ! -e "$OVLWAITS" ]; }; then return 0; fi
+  all=$(turncards history) || return 1
+  active=$(jq -cs '[group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not))
+    | first(.[] | select(.step == "picked")) | {card, issue, title: (.title // ""), entry: (.entry // null)}]' <<<"$all") || return 0
+  if [ -n "${preview:-}" ]; then
+    OVL_COVER=$(ovlread) || return 1
+  else
+    ovlrefresh "$all" "$active" || { echo "conveyor: could not read the covering cards" >&2; OVLN=0; return 0; }
+  fi
+  [ "$enabled" = true ] || return 0
+  OVLAHEAD='no comparison needed'
+  [ "$(pauselift "$3")" = "$3" ] || MAINRED='' # a pause a red release lifts starts no main-red fix card, as in pick() (pickstate(), lib/relfix.sh): no lane is kept for one
   # The record with the hold after an edit applied (edited()), as the pick applies it from the same issues before it
   # takes one (rehold()): else the check judges an issue the pick then holds, and the pick takes the next one unjudged.
   # When it cannot be applied, the pick's own rehold() fails too, and nothing is picked.
@@ -691,17 +704,10 @@ ovlbatch() {
   # (pick(): RELSEEN).
   r=$(rellimit "$1") || return 1
   OVLREL=$r
-  active=$(jq -cs '[group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not))
-    | first(.[] | select(.step == "picked")) | {card, issue, title: (.title // ""), entry: (.entry // null)}]' <<<"$all") || return 0
   belt=$(jq -c 'map(.issue | select(. != 0)) | unique' <<<"$active") || return 0
   # The cards with no GitHub issue on the belt (a split part, a review follow-up), by card id, with their picked line's title and entry.
   bc=$(jq -c 'map(select(.issue == 0) | del(.issue))' <<<"$active") || return 0
   bk="$belt $(jq -c 'map(.card)' <<<"$bc")" # the belt an item is judged against (OVL_SEEN)
-  if [ -n "${preview:-}" ]; then
-    OVL_COVER=$(ovlread) || return 1
-  else
-    ovlrefresh "$all" "$active" || { echo "conveyor: could not read the covering cards" >&2; OVLN=0; return 0; }
-  fi
   if [ -s "$TACARDS" ]; then
     [ -n "$pickentries" ] || pickentries "$OVL" || return 1
     [ -n "$2" ] || pickbacks || return 1

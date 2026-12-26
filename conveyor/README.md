@@ -424,6 +424,12 @@ free again. The turn counts the pick as failed, and the next turn picks again. T
 `conveyor: the snapshot's adopt ran out of time`. The picked line of a card that a pick started has `lockSec`, the
 seconds that the pick held the lock. The pick writes that line last, just before it frees the lock.
 
+The same-file check is off by default. Set **Check for overlapping work** in **Rules** under
+**Queue & intake**, or run `conveyor.sh control rules overlap=on|off`. With `rules.overlap` on,
+a model checks before a pick whether cards change the same files or another card already did the work.
+With it off, the loop skips the model call and writes no new line to `overlap.jsonl`.
+Cards still wait for their dependencies. The landing check (`fit`) still runs.
+
 The same-file check also covers cards with no GitHub issue. It reads the ready cards
 of the card queue that the free slots can start, beside the cards on the belt, with or without a queued issue. Such a
 card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, or a
