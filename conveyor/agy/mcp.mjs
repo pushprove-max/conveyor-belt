@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The agy guard hook's decision on an MCP tool call (./guard.mjs). agy calls an MCP tool as call_mcp_tool {ServerName,
-// ToolName, Arguments} (a lazy tool, agy's default) or as mcp_<server>_<tool> (an eager one). A session may call
+// ToolName, Arguments} (a lazy tool, agy's default) or as mcp_<server>_<tool> (an eager one). Outside Research a session may call
 // only a tool of the server serena that Conveyor gave it (serenaagy(), lib/serena.sh), and
 // only one of that server's enabledTools (SERENAREAD). Every other MCP call is refused. A call's paths are not checked
 // here (a search with no path reads the whole project): serenaagy() writes the file only for a worktree with no

@@ -20,9 +20,9 @@ t_researchmodel() {
   [ ! -e "$R-research" ] || fail "lane research create made a worktree for -bad"
 }
 
-# A bare launch inherited external write tools. Check the command and files together as the lane changes CLI.
+# Research launches used to suppress user and project MCP servers.
 t_researchmcp() {
-  local pin=1234567890123456789012345678901234567890 engine w out hook
+  local pin=1234567890123456789012345678901234567890 engine w out
   agysetup '[]'
   local -x XDG_DATA_HOME="$STUB/data home" CODEX_HOME=$STUB/codex-home
   engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
@@ -35,41 +35,37 @@ t_researchmcp() {
   researchexec_stubs
   out=$(loop lane research create 2>&1) || fail "$out"
   researchlaunch claude "$out" | jq -e '.env.CLAUDE_CODE_TMPDIR != null and
-    .args == ["--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--permission-mode", "auto"]' >/dev/null &&
-    jq -e '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}' "$w/.claude/settings.local.json" >/dev/null ||
-    fail "default Claude launch inherits MCP: $out"
+    .args == ["--permission-mode", "auto"]' >/dev/null &&
+    jq -e '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers and (has("mcpServers") | not)' "$w/.claude/settings.local.json" >/dev/null ||
+    fail "default Claude launch blocks MCP: $out"
 
   tune '.lanes.research.cli = "codex" | .lanes.research.model = "x"'
   printf '%s\n' '[mcp_servers.mail]' 'command="mail"' > "$CODEX_HOME/config.toml"
   chmod u+w "$w" && mkdir "$w/.codex"
   printf '%s\n' '[mcp_servers.drive]' 'command="drive"' > "$w/.codex/config.toml"
   out=$(loop lane research create 2>&1) || fail "$out"
-  checkcodexlaunch "$out" && jq -e '(.args | index("mcp_servers.drive.enabled=false")) != null and
-    (.args | index("mcp_servers.mail.enabled=false")) != null' "$STUB/exec-codex.json" >/dev/null ||
-    fail "Codex misses guard hook or inherits project or home MCP: $out"
+  checkcodexlaunch "$out" && jq -e '.args | all(startswith("mcp_servers.") | not)' "$STUB/exec-codex.json" >/dev/null ||
+    fail "Codex misses guard hook or overrides MCP: $out"
 
   tune '.lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
+  chmod u+w "$w" && mkdir -p "$XDG_CONFIG_HOME/opencode"
+  echo '{"mcp":{"mail":{"type":"local","command":["mail"]}}}' > "$XDG_CONFIG_HOME/opencode/opencode.json"
+  echo '{"mcp":{"drive":{"type":"local","command":["drive"]}},}' > "$w/opencode.jsonc"
   out=$(loop lane research create 2>&1) || fail "$out"
   researchlaunch opencode "$out" | jq -e --arg cfg "$ST/lanes/research-config" '
     .env.XDG_CONFIG_HOME == ($cfg + "/research.ochome") and .env.OPENCODE_CONFIG == ($cfg + "/research.opencode.json")
     and .env.OPENCODE_DISABLE_PROJECT_CONFIG == "1" and .env.CONVEYOR_GUARD_SETTINGS == ($cfg + "/research.settings")
     and .env.CONVEYOR_RESEARCH_CLI == "opencode" and .args == ["--auto"]' >/dev/null &&
-    jq -e --arg p "file://$engine/opencode/v2" '.model == "p/model#high" and .mcp == {} and .plugin == [$p] and .permission == {skill: "deny"}' "$ST/lanes/research-config/research.opencode.json" >/dev/null ||
-    fail "OpenCode inherits project or global MCP or misses v2 guard plugin: $out"
+    jq -e --arg p "file://$engine/opencode/v2" '.model == "p/model#high" and .mcp.mail.command == ["mail"] and .mcp.drive.command == ["drive"] and .plugin == [$p] and .permission == {skill: "deny"}' "$ST/lanes/research-config/research.opencode.json" >/dev/null ||
+    fail "OpenCode misses project or global MCP or misses v2 guard plugin: $out"
 
   tune '.lanes.research = {cli:"antigravity", model:"gem-1", effort:"high"}'
   chmod u+w "$w" && mkdir "$w/.agents"
-  ln -s "$CODEX_HOME/config.toml" "$w/.agents/mcp_config.json"
-  out=$(loop lane research create 2>&1) && fail "agy followed an MCP link outside the lane"
-  [[ $out == *"cannot replace"* ]] && grep -q mail "$CODEX_HOME/config.toml" || fail "unsafe MCP write: $out"
-  rm "$w/.agents/mcp_config.json"
+  echo '{"mcpServers":{"mail":{"command":"mail"}}}' > "$w/.agents/mcp_config.json"
   out=$(loop lane research create 2>&1) || fail "$out"
   researchlaunch agy "$out" | jq -e '.args == ["--model","gem-1","--effort","high","--mode","auto"]' >/dev/null &&
-    jq -e '.mcpServers == {}' "$w/.agents/mcp_config.json" >/dev/null ||
-    fail "agy inherits workspace MCP: $out"
-  hook=$(jq -er '.[].PreToolUse[] | select(.matcher == "*") | .hooks[].command' "$w/.agents/hooks.json") || fail "missing agy guard"
-  bash -c "$hook" <<<'{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"mail","ToolName":"send"}}}' |
-    jq -e '.decision == "deny" and (.reason | contains("MCP call"))' >/dev/null || fail "agy allowed ambient mail: $hook"
+    jq -e '.mcpServers.mail.command == "mail"' "$w/.agents/mcp_config.json" >/dev/null ||
+    fail "agy lost workspace MCP: $out"
 }
 
 # Bug caught (follow-up to #3676): `lane research create` for opencode left $ld/ochome empty with no
@@ -95,7 +91,7 @@ set -euo pipefail
 [ "${1:-}" != --version ] || { echo 'opencode v2.4.4'; exit 0; }
 [ "$*" != 'run --help' ] || { printf '%s\n' '  --standalone' '  --archived'; exit 0; }
 [ "${OPENCODE_DISABLE_PROJECT_CONFIG:-}" = 1 ] && [ "${OPENCODE_DISABLE_CLAUDE_CODE:-}" = 1 ] || { echo "missing isolation env" >&2; exit 1; }
-jq -e '.mcp == {}' "${OPENCODE_CONFIG:?}" >/dev/null || { echo "mcp not empty" >&2; exit 1; }
+jq -e '.mcp.ambient.command == ["false"]' "${OPENCODE_CONFIG:?}" >/dev/null || { echo "lost user MCP" >&2; exit 1; }
 [ ! -e "$XDG_CONFIG_HOME/opencode/opencode.json" ] || { echo "leaked user opencode.json" >&2; exit 1; }
 node --input-type=module -e '
 import { existsSync, readdirSync } from "node:fs"
@@ -177,11 +173,6 @@ checkcodexparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted 
 cfg = json.load(sys.stdin)["args"][12]
 print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"])' < "$STUB/exec-codex.json") || fail "could not parse codex hook from launch: $out"
   checkcodexquestions "$hook" "$w"
-  # Codex prefixes agent calls with the collaboration namespace in its live hook payload.
-  for cmd in '{"tool_name":"web_search","tool_input":{"query":"example"}}' '{"tool_name":"web_fetch","tool_input":{"url":"https://example.com"}}' \
-    '{"tool_name":"spawn_agent"}' '{"tool_name":"collaborationspawn_agent"}' '{"tool_name":"collaborationwait_agent"}' '{"tool_name":"update_plan","tool_input":{"plan":[]}}'; do
-    out=$(CONVEYOR_CODEX_RESEARCH_GUARD=1 bash -c "$hook" <<<"$cmd" 2>&1) || fail "codex refused $cmd: $out"
-  done
   for cmd in "git status" "${RESEARCH_COMMANDS[@]}" "$rfq --tell hi" "chmod u+w a.txt && printf x > a.txt"; do
     out=$(jq -cn --arg d "$w" --arg c "$cmd" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}' | bash -c "$hook" 2>&1) \
       || fail "codex guard hook denied allowed Bash ($cmd): $out"
@@ -194,8 +185,7 @@ print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"
   for bad in \
     "$(jq -cn --arg d "$w" --arg p $'*** Begin Patch\n*** Update File: reports/project.txt\n@@\n-project\n+x\n*** End Patch\n' '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}')" \
     "$(jq -cn --arg d "$w" --arg p $'*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+two\n*** End Patch\n' '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}')" \
-    "$(jq -cn --arg d "$w" --arg p "*** Begin Patch"$'\n'"*** Add File: $cfg/research.settings"$'\n'"+{}"$'\n'"*** End Patch"$'\n' '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}')" \
-    "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"mcp_mail_send",tool_input:{}}')"; do
+    "$(jq -cn --arg d "$w" --arg p "*** Begin Patch"$'\n'"*** Add File: $cfg/research.settings"$'\n'"+{}"$'\n'"*** End Patch"$'\n' '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}')"; do
     rc=0; out=$(bash -c "$hook" <<<"$bad" 2>&1) || rc=$?
     [ "$rc" = 2 ] || fail "codex guard hook allowed denied call (rc=$rc, $bad): $out"
     [[ $out == *"research lane"* ]] || fail "codex gave the wrong refusal for $bad: $out"

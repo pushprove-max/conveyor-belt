@@ -1279,7 +1279,8 @@ or `<main checkout>-research-2` and so on when that path exists), and register i
 builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
 changes the worktree or settings. Run it again to update the settings and keep the worktree. If that worktree is on
 a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the branch. Use the command it
-prints for [MCP isolation on each CLI](../docs/lanes.md). For Claude, `.claude/settings.local.json` sets the model,
+prints to [start the lane](../docs/lanes.md). MCP servers run outside the sandbox.
+For Claude, `.claude/settings.local.json` sets the model,
 effort, 1-hour prompt cache, shell and hooks. `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]`
 prepares those settings, hooks and environment and runs the selected CLI directly when the worktree exists. It checks
 `--model` (or `lanes.research.model` when omitted) for well-formed shape and keeps

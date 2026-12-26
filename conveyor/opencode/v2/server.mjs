@@ -14,7 +14,7 @@ import { abs, laneTool, patchcalls, screen, unguarded } from "../screen.mjs"
 
 // OpenCode 2.x's tools by Claude's name for them, each with the input a Claude hook reads (a path made absolute from
 // the worktree). patch (2.x's apply_patch, the same patch text) is screened file by file below (patchcalls,
-// ../screen.mjs). laneTool adds question, subagent, todowrite and todoread only in a research lane.
+// ../screen.mjs).
 const TOOLS = {
   shell: ["Bash", (a) => ({ command: a.command, timeout: a.timeout, run_in_background: a.background === true })],
   edit: ["Edit", (a, d) => ({ file_path: abs(d, a.path), old_string: a.oldString, new_string: a.newString, replace_all: a.replaceAll === true })],
@@ -40,9 +40,8 @@ function before(call, topLevel) {
       if (screen(settings, dir, dir, call.sessionID, t, i)) throw new Error(`conveyor: a guard rewrote the ${t} of ${i.file_path} in this patch call, and only a command's rewrite can be applied here: refused`)
     return
   }
-  const map = TOOLS[tool] ?? laneTool(settings, tool, {
-    question: "AskUserQuestion", subagent: "Agent", todowrite: "TodoWrite", todoread: "TodoRead",
-  }, !topLevel.has(call.sessionID))
+  const map = Object.hasOwn(TOOLS, tool) && TOOLS[tool]
+  if (!map && laneTool(settings, tool, tool === "question" && !topLevel.has(call.sessionID))) return
   if (!map) throw new Error(`conveyor: the tool ${tool} is not one a card session may use (it may use ${Object.keys(TOOLS).join(", ")}, patch): refused`)
   // A command run in another folder (shell's workdir) is screened from that folder, as Claude Code's cwd.
   const cwd = map[0] === "Bash" && typeof input.workdir === "string" && input.workdir !== "" ? abs(dir, input.workdir) : dir
