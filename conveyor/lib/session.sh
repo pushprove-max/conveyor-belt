@@ -548,7 +548,7 @@ limitreset() { # <words>
   [ -n "${m[1]}" ] || [ "$t" -gt "$(date +%s)" ] || t=$((t + 86400))
   echo "$t"
 }
-TRYFOLD=$(<"$CODE/jq/tryfold.jq") # the jq defs the two folds of a step's tries share: APIFOLD, below, and BOTHTRIES (lib/review.sh, sourced after this file)
+TRYFOLD=$(<"$CODE/jq/tryfold.jq") # the jq defs the two folds of a step's tries share: APIFOLD, below, and BOTHTRIES (lib/reviewretry.sh, sourced after this file)
 # A step's fields with those of the tries the API refused before it ($p) folded in. As with a review's two attempts
 # (BOTHTRIES): when a refused try's usage is unknown or only part of it, or it ran on another model, unread says so,
 # so the step is priced as an estimate, never as exact; the usage counted is kept (one try's alone when the other's is unknown, with its split; a try's on another model in alsoUsed, with its split: TRYFOLD). An OpenCode cost (usage.cost) is the sum when both report one, else left out. A resumed try (session1()) leaves it resumed, or resumedEmpty; a fix try that resumed the last session, or lost that resume, leaves it resumedFix or resumeLost, whatever the try after it does (it may start fresh, or resume the session a fresh try left: claudelast(), fixresume()).

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Benchmark phase 0, gate 2: replays one recorded review through reviewed() (lib/review.sh) of one engine version, with
+# Benchmark phase 0, gate 2: replays one recorded review through reviewed() (lib/reviewretry.sh) of one engine version, with
 # a throwaway state, and keeps what that replay's reviewer read as a snap (promptcheck.sh) to compare with the
 # recorded one. Run it once for each engine version, then `promptcheck.sh compare <recorded snap> <out>/snap`.
 # Every reviewer runs in the worktree, and a Claude or OpenCode review's prompt names the worktree's path and the

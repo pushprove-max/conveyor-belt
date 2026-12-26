@@ -508,7 +508,7 @@ queuedfarkeep() {
 # The reasons blockedSpend sorts a blocked card by (blockcat(), jq/metrics.jq), each from where the engine writes it:
 # the stopped and stuck reasons of stuckwhy() (lib/stuck.sh) less the step before them and, of the stuck one, the
 # seconds that the pack sets. One that cannot be made is left out, never matched as "". The two asks askowner()
-# (lib/decision.sh) refuses and the stall that session1() (lib/session.sh), reviewed() and the judge (lib/review.sh)
+# (lib/decision.sh) refuses and the stall that session1() (lib/session.sh), reviewed() (lib/reviewretry.sh) and the judge (lib/review.sh)
 # end a step with are their texts there, as no variable holds them (failclass(), lib/push.sh, reads the stall so too).
 # The one source of them: snapfacts() gives them to the Python snapshot as its bwhy fact (pylib/snapshot/facts.py).
 blockwhy() {

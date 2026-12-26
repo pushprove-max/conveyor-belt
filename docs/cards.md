@@ -548,7 +548,10 @@ They report any item they cannot confirm as a finding. Items keep their original
 or owns it outside the sandbox.
 A `GO` requires all confirmations, even if the judge declines every finding or Conveyor sets aside all P3 findings.
 With a confirmation missing, accepted findings get a fix round even at P2 or P3. If a `GO` lacks a
-confirmation, Conveyor tries once more. If the review still gives a `GO` with a missing confirmation and an
+confirmation, Conveyor tries once more without waiting. If the reviewer gave a `GO` with no findings
+and supplied the required `USER-VISIBLE` answer, Conveyor keeps the first answers and asks the reviewer
+to check only the missing items. Reviews of unchanged worktrees need no `USER-VISIBLE` answer.
+If the review still gives a `GO` with a missing confirmation and an
 `OUTSIDE` finding, Conveyor sends the finding and the missing item to the fix session, even with P3 off.
 The usual round limit applies. Without such a finding, the missing confirmation blocks the card.
 The same confirmations must be present for a saved `GO` to stand.

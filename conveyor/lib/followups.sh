@@ -745,7 +745,7 @@ nochange() { # <card> <issue> <worktree> <brief>
   else
     ev+=$'\n\n# The session changed nothing and ended its reply with this line\n'"$said"
   fi
-  t=$(reviewed "$wt" "$4$ev" "$ins" "$active") \
+  t=$(reviewed "$wt" "$4$ev" "$ins" "$active" "" "$ev") \
     || { ncblock "$c" "$n" "$wt" "review of the session's ${said%%:*} line: $t" "$kept"; return; }
   res=$(verdict "$wt.review")
   # The review line carries its bookSec (bookstamp(), lib/records.sh), as reviewlines() (lib/card.sh) writes it for a change's review.

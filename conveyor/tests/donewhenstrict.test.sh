@@ -264,8 +264,7 @@ BAD'
 
 # Contract matrix: a GO could omit D3 or count withdrawn D2 in its place, even on a kept review;
 # retry instructions also omitted the missing D<n> holds line and attempt 2 masked it as no clear verdict.
-t_dwreviewholds() {
-  ckpt after_build
+dwreviewholds_confirm() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in "$PREREVIEW"'issue="{\"body\":\"## Done when\\n- Link the page\\n- Mutation score 90%\\n- Check the link\"}"
     REVIEW_PAUSE=17 vmode="" mode=land
@@ -273,10 +272,16 @@ t_dwreviewholds() {
     review() {
       echo try >> "$o"
       printf "%s\n" "$3" > "$wt.ins.$(grep -cx try "$o")"
-      printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nDONE-WHEN: D%s holds\nVERDICT: GO\n" "$last" > "$1.review"
+      if [ "$2" != brief ]; then
+        # A cold retry repeated the brief and lost D1 and the visibility answer when only D3 came back.
+        [[ $2 == "D3: Check the link" && $3 != *"full instructions"* ]] || { echo "cold retry: $2 $3"; return 1; }
+        printf "%b\n" "$reply" > "$1.review"
+      else
+        printf "The page is linked.\nUSER-VISIBLE: no\nDONE-WHEN: D1 holds\nDONE-WHEN: D2 holds\nVERDICT: GO\n" > "$1.review"
+      fi
       echo "{}"
     }
-    last=2
+    reply="VERDICT: GO"
     why=$(reviewed "$wt" brief "" "[1,3]") && exit 1
     ! grep -qF "The first attempt returned GO" "$wt.ins.1" || { echo "attempt 1 ins unexpected: $(cat "$wt.ins.1")"; exit 5; }
     grep -qF "The first attempt returned GO without these required lines: DONE-WHEN: D3 holds." "$wt.ins.2" \
@@ -285,12 +290,59 @@ t_dwreviewholds() {
       && [[ $why != *"the review ended without one clear verdict"* ]] || { echo "$why"; exit 4; }
     cardreview
     [ "$go" = end ] || exit 2
-    last=3
-    reviewed "$wt" brief "" "[1,3]" || exit 3
+    # A disputed D3 must not turn the first GO prose into a second finding.
+    reply="[P2] page.md:1 D3 link is broken\nVERDICT: NO-GO"
+    reviewed "$wt" brief "full instructions" "[1,3]" || exit 8
+    [ "$(reviewverdict "$wt.review" "[1,3]")" = NO-GO ] &&
+      counts "$wt.review" | jq -e ".P2 == 1 and add == 1" || exit 9
+    reply="DONE-WHEN: D3 holds\nVERDICT: GO"
+    reviewed "$wt" brief "full instructions" "[1,3]" || exit 3
+    [ "$(visible "$wt.review")" = no ] && [ "$(grep -c "^VERDICT:" "$wt.review")" = 1 ] || exit 7
     cardreview
-    [ -z "$go" ] && [ "$res" = GO ]'
-  [ "$RC" = 0 ] && [ "$(paste -sd "|" "$T/$CASE/order")" = "try|try|block: review 0: the GO is missing DONE-WHEN: D3 holds|try" ] \
-    || fail "expected two tries naming missing D3 on retry and in both reasons, a kept review block, then GO with D1 and D3 (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+    [ -z "$go" ] && [ "$res" = GO ] || exit 10
+    # With visibility missing too, a holds-only prompt left cardreview no usable answer.
+    review() {
+      if [ ! -e "$wt.firsttry" ]; then
+        echo "VERDICT: GO"
+      elif [[ $2 == brief && $3 == "full instructions"* ]]; then
+        printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nVERDICT: GO\n"
+      fi > "$1.review"
+      echo "{}"
+    }
+    rm -f "$wt.firsttry"
+    reviewed "$wt" brief "full instructions" "[1]" && [ "$(visible "$wt.review")" = no ]'
+  [ "$RC" = 0 ] && [ "$(paste -sd "|" "$T/$CASE/order")" = "try|try|block: review 0: the GO is missing DONE-WHEN: D3 holds|try|try|try|try" ] \
+    || fail "expected missing D3 to block, disputed D3 to give one P2, then GO with D1 and D3 (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+# A confirmation lost the builder's proof and cleared the first review's trust marker.
+t_dwconfirmtrust() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$PREREVIEW"'issue="{\"body\":\"## Done when\\n- Check the command\"}"
+    printf "subprocess.run(cmd)\n" > "$wt/run.py"
+    git -C "$wt" add run.py || exit 1
+    rv=$REVIEW active="[1]" vmode="" pretold="" fixtree="" more=$(printf "\n\nD1 met: run.py:1")
+    warmon() { :; }; warmoff() { :; }
+    seat() { echo "{\"model\":\"claude-test\",\"effort\":\"low\",\"agent\":\"claude\"}"; }
+    seatwait() { :; }
+    claudereview() {
+      if [[ $3 == *"$SECURITYCHECK"* ]]; then
+        printf "USER-VISIBLE: no\nVERDICT: GO\n"
+      elif [[ $2 == "D1: Check the command$more" ]]; then
+        printf "DONE-WHEN: D1 holds\nVERDICT: GO\n"
+      else
+        echo "unexpected brief: $2"
+      fi > "$1.review"
+      echo "{}"
+    }
+    freshreview
+    [ "$tb" = true ] && [ "$(reviewverdict "$wt.review" "$active")" = GO ]'
+  [ "$RC" = 0 ] || fail "confirmation lost trust or proof: $(cat "$T/$CASE/run.out" "$FXWT.review")"
+}
+
+t_dwreviewholds() {
+  ckpt after_build
+  dwreviewholds_confirm
   dwreviewholds_retry
   dwreviewholds_wrap
 

@@ -288,7 +288,7 @@ with every part it asks for. The check runs again on your change.'
 # minimum, or a check that could not run (why goes to stderr, the log), does not fail the step. A build's resume may
 # ask the owner a decision (ASKOK; askall(), lib/decision.sh, as buildsession() does), given every session of the step
 # folded, so the dollar limits read them all before the answer's session starts. Prints the session's
-# fields, each resumed session's folded in (BOTHTRIES, lib/review.sh) so the line prices all of them, and, once a file
+# fields, each resumed session's folded in (BOTHTRIES, lib/reviewretry.sh) so the line prices all of them, and, once a file
 # was checked or the session resumed, mutation (the last check's MUTLINE, as a test line has it) and mutationResumes
 # (how many times it was resumed). Fails, printing why, when a resumed session or a decision it asked failed: the
 # fields of the step's sessions are folded into <worktree>.spent (askspent(), lib/decision.sh), so the blocked line
