@@ -63,6 +63,25 @@ t_lintfileupstream() {
     || fail "main landed a.c without invalidating b.c: $(lintargs); $(cat "$T/$CASE/run.out")"
 }
 
+# Both lint gates spent a fix session after the last review on a kept patch.
+t_lintfixlimit() {
+  lintsetup
+  lintcmds '[{"files":["*.c"],"run":"$L {files}"}]'
+  lintwt a.c one
+  # shellcheck disable=SC2016 # expanded in fx_in
+  FXWT=$W fx_in 'reviewcount=3
+    session() { touch "$STUB/fix"; return 1; }
+    block() { echo "blocked $4"; }
+    echo BAD >> "$FXWT/a.c"
+    git -C "$FXWT" add a.c || exit 2
+    mode=review
+    lintgate c7 7 "$FXWT" "{}" prompt br
+    [ $? = 1 ] || exit 2
+    lintgate c7 7 "$FXWT" "{}" prompt br land'
+  [ "$RC" = 1 ] && [ ! -e "$STUB/fix" ] && [ "$(grep -c '^blocked .*reviewsmax' "$T/$CASE/run.out")" = 2 ] ||
+    fail "lint fix ran without a review left: $(tail "$T/$CASE/run.out")"
+}
+
 # A finding on the edited file discarded the other file's pass before the lint fix ran.
 t_lintfilefix() {
   lintsetup

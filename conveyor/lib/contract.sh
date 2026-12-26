@@ -206,6 +206,7 @@ contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>
   esac
   b=$(grep -m 1 'BLOCKED:' <<<"$out")
   ! grep -qxF -e "$b" <<<"${cfix:-}" || { block "$c" "$n" "$wt" "contract: the persisted-contract check still refuses the change after its fix session; nothing landed: $b"$'\n'"${out:0:2000}"; return 1; }
+  fixroom || { reviewblock "persisted-contract fix"; return 1; }
   readyrm "$wt"; locked giveway "$c" "$wt" fixing
   began "$c" "$n" fix
   redbrief "$c" "$n" "$6"; t=$CONTRACTFIX$'\n'${out:0:2000}; t=$(WARMRESUME=1 session "$wt" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { block "$c" "$n" "$wt" "fix: $t"; return 1; }

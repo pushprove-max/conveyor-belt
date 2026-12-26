@@ -1359,7 +1359,10 @@ A P0 or P1 also gets no extra fix session when the last fix before that review w
 gate or at the landing gate. The card lands, and the finding becomes a follow-up. A fix of review findings or of failed
 tests after the lint fix restores that extra fix session only if the card has not already spent it. A fix of lint findings does not reset the count of
 reviews. A rebase, a port, a test fix and a lint fix all use the same limit. If the change needs another review
-and none remains, Conveyor blocks the card. You can raise `reviewsmax` and retry the card.
+and none remains, Conveyor blocks the card. It checks the limit before it starts a build on a kept patch
+or a fix that needs a new review. This includes lint fixes at both gates, fixes for failed project checks,
+persisted contracts and merge errors that prevent a file from parsing. It also includes fixes for hidden
+tests, missing or failed first tests and test failures after a `NO-GO`. You can raise `reviewsmax` and retry the card.
 
 In a repository that is public on GitHub, a privacy hit in the card's own change never lands. In a private one, the
 privacy check does not stop the card, and such a finding lands as any other. In a public repository, if a finding of the last review is such a hit, the card gets

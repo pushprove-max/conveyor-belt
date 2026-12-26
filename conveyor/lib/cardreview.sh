@@ -10,6 +10,15 @@ reviewroom() { # <card>
   (( reviewcount < mx + ${finalreview:-0} ))
 }
 
+# Before the first review there is no count yet and pass may not be set.
+fixroom() {
+  [ -z "${reviewcount:-}" ] || reviewroom "$c"
+}
+
+reviewblock() { # <step>
+  block "$c" "$n" "$wt" "$1: the change needs another review after $reviewcount reviews. Raise reviewsmax with conveyor.sh control rules reviewsmax=<n> and retry"
+}
+
 filingreview() { # <review file> <verdict> <earlier review>
   if [ -z "$3" ]; then
     cat "$1"

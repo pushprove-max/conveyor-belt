@@ -1,4 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
+tfixroute() {
+  tfixseen "$wt" && { go=next; return; }
+  [ $? = 2 ] || { block "$c" "$n" "$wt" "fix: could not compare the test fix with its starting tree"; return; }
+  # Keep the GO. The fix gave up the claim and removed the ready file.
+  bugreproof "$c" "$n" "$wt" "$issue" test || return
+  cardready; sx=$?; [ -z "$go" ] || return $sx
+  go=end; away=''; claimflag test away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
+  go=again
+}
+
 # For a void run caused by a file's filter running no case (nocasewhy(), lib/zerotests.sh: <worktree>.noresult with no
 # <worktree>.zerocase), records what the run passed (rerunlist()) so its changed/main lines do not force passed files
 # to run again, keeps off lines (flaky and cache-off), and replaces every ok, fail and pass line of each file nocases()
