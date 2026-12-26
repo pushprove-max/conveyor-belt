@@ -2085,7 +2085,8 @@ gets pipeline review only when `pipelineFiles` covers its path.
 
 A full run, of the whole selection, is allowed in three cases only:
 
-1. a card's first test run: no test line of the card before it. A retried card's first run is one when main moved
+1. a card's first test run. An earlier step does not count if the project checks stopped it or it selected no
+   test file. A retried card's first run is one when main moved
    since its kept list was made; on the same main, it keeps its passes.
 2. a merge in doubt: a file the merge onto main changed does not parse, or the session that brought the change onto
    main edited it outside the conflicts (or, for a rebuild or a port, beyond what main changed).
