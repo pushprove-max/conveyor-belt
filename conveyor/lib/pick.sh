@@ -586,7 +586,7 @@ drypick() { # <open issues file> <state folder>
   STATE=$2/${STATE##*/} upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
 }
 
-# Recount between starts. After a wake a newly named issue missing from this read needs a fresh turn.
+# Recount between starts. A missing now issue can wait for the next list while other cards start.
 turnpicks() {
   local -I building
   local r s k f inuse woke='' NOWCTL='' OVLN='' OVLCARDS='' pickretries=0
@@ -602,7 +602,6 @@ turnpicks() {
     [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || woke=1
     # A waiting entry already offered on a retry must not cost another retry on each later pick.
     if [ -n "$woke" ] || [ "$pickretries" -gt 0 ]; then NOWCTL=$f; fi
-    [ -z "$NOWCTL" ] || ! jq -e --argjson n "$(nowof "$NOWCTL")" '[.[]?.number] as $h | any($n[] | numbers; IN($h[]) | not)' <<<"${issues:-[]}" > /dev/null 2>&1 || { TURNEND=wake; break; }
     turnpicked; r=$?; case $r in 0) [ "$s" = 2 ] || s=0 ;; 2) s=2 ;; esac
   done
   case $r in 1) TURNEND=${woke:+wake}; TURNEND=${TURNEND:-${TURNWHY:-none}} ;; 2) TURNEND=stale ;; esac; return "$s"
@@ -667,7 +666,7 @@ turnpicked() {
   [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"
   turndue
   [ -n "$due" ] || return 2
-  # A wake since the issue read stops the retry just as it stops the next pick in turnpicks.
+  # A wake since the issue read stops this retry.
   [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { TURNWHY=wake; return 1; }
   pickentries='' pickfarrows=''
   turnpick

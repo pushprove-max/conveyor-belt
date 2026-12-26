@@ -150,6 +150,27 @@ t_pickturnlatecap() {
     || fail "expected only #7 through #9 beyond the cap: $(cat "$T/$CASE/run.out")"
 }
 
+# A wake for #10 missing from this read used to leave the second slot empty.
+t_pickturnmissingnow() {
+  latepick 'locked control cap 2 >/dev/null || exit 8
+    cap=2 ctl=$(ctl) runcards="" nudged=0 ISSUESWOKE=0
+    full=$issues issues=$(jq -c "map(select(.number != 10))" <<<"$issues")
+    cardsbusy() {
+      building=$started inuse=$started
+      if [ "$started" = 1 ]; then
+        locked control now 10 >/dev/null || exit 8
+        nudged=1
+      fi
+    }
+    turnsay() { :; }
+    turnpicks; wait
+    echo "turn starts $started"
+    issues=$full ctl=$(ctl)
+    turnpick; wait'
+  grep -qx 'turn starts 2' "$T/$CASE/run.out" && [ "$(st 'select(.step == "picked") | .issue')" = $'7\n8\n10' ] \
+    || fail "expected #7 and #8 in one turn, then #10 ahead of #9 on the next list: $(cat "$T/$CASE/run.out")"
+}
+
 # A waiting entry must not take another retry for each queue card.
 t_pickturnlatewait() {
   latepick 'locked control cap 2 >/dev/null || exit 8
