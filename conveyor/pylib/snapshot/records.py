@@ -9,7 +9,7 @@ samples and the declined list, read in one transaction under the lock on <state>
 snapcopy() reads them. The main-red record's push entries are read with it, under that record's lock (redheld(),
 lib/views.sh). The kept copy is the shell's, in its names and formats: cards.jsonl.copy, .copy.at (`<end> <mark>
 <lineage> <bytes>`) and .copy.counts (`<count> TAB <card>`), so a bash build and a Python build can follow each
-other. It is always written anew to a file beside it and renamed into place, never added to in place, and this build
+other. An append replaces the file only when another reader holds a link. This build
 reads it through its own link, cards.jsonl.copy.r<pid> (link()), which assemble.build() removes when the build ends."""
 import contextlib
 import fcntl
@@ -680,20 +680,23 @@ def readcopy(path):
 
 
 def _writecopy(kp, frm, new, e, m, g, b):
-    """Write kp, kp.counts and kp.at atomically for a full (frm == 0) or incremental (frm > 0) update."""
+    """Invalidate .at before changing any bytes. A reader's link pins the old inode."""
     for x in (kp + ".at", kp + ".new"):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(x)
+    direct = frm > 0 and os.stat(kp, follow_symlinks=False).st_nlink == 1 and not os.path.islink(kp)
     if frm == 0:
         counts = ""
         with open(kp + ".new", "wb"):
             pass
     else:
         counts = readtext(kp + ".counts") or ""
-        shutil.copyfile(kp, kp + ".new")
-    with open(kp + ".new", "ab") as o:
+        if not direct:
+            shutil.copyfile(kp, kp + ".new")
+    with open(kp if direct else kp + ".new", "ab") as o:
         o.write("".join(x + "\n" for x in new).encode("utf-8"))
-    os.replace(kp + ".new", kp)
+    if not direct:
+        os.replace(kp + ".new", kp)
     with open(kp + ".counts.new", "w", encoding="utf-8") as o:
         o.write(recount(counts, new))
     os.replace(kp + ".counts.new", kp + ".counts")
@@ -720,8 +723,7 @@ def _cachedlines(akp, r, kp, frm, n, g, old_b, old_ino, b, new):
 
 def keepcopy(f, since):
     """snapcopy()'s kept copy brought up to date with the database's `since` answer (its first line `<from> <end> <mark>
-    <bytes>`, then the lines), under the records' checked lock (the caller's): written anew beside it and renamed into
-    place, never added to in place, as a build still running reads it through its link. Then this build's link to it.
+    <bytes>`, then the lines), under the records' checked lock (the caller's). Append only without reader links.
     The lines of the link and (lineage, bytes); ValueError when the answer does not read."""
     kp, r = f.state + ".copy", link(f)
     akp = os.path.abspath(kp)

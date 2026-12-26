@@ -20,7 +20,8 @@ acts = importlib.import_module("pylib.snapshot.acts")
 procs = importlib.import_module("pylib.snapshot.procs")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 
-FNS = [("testlogs", "lib/session.sh"), ("testfails", "lib/testrun.sh"), ("failout", "lib/failat.sh"), ("tapjq", "lib/failat.sh"),
+FNS = [("testlogs", "lib/session.sh"), ("testfilelog", "lib/testrun.sh"), ("testfails", "lib/testrun.sh"),
+       ("failout", "lib/failat.sh"), ("tapjq", "lib/failat.sh"),
        ("partjq", "lib/failat.sh"), ("ownfails", "lib/skiptests.sh"), ("ownfailed", "lib/skiptests.sh"), ("skiprun", "lib/skiptests.sh")]
 # The state database (stdb ask card <card>) and the records (recs) as the fixture's lines; the pack's test.command.
 STUBS = f""". {CONVEYOR}/lib/portable.sh || exit 1

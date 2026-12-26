@@ -524,7 +524,7 @@ card's test runs. The same run moves each line of `turns.jsonl` and `overlap.jso
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
-The snapshot keeps a summary of the archived cards in `cards.jsonl.archive` beside `cards.jsonl`.
+The snapshot keeps a summary for each month of archived cards beside `cards.jsonl`.
 If a whole review arrives after a card went to the archive, the snapshot reads that card's lines from the summary.
 
 The record check (`conveyor/pylib/schema.py`) reads each new line of the card records before a reader uses it. A line
@@ -765,7 +765,10 @@ When the judge fails, the review stays as the reviewer wrote it, and its finding
 reason. A sort that cannot read the open issues logs nothing, so the loop tries again.
 An entry of the self-heals list that no batch card holds, and that nobody saw again, leaves the list after the days of the Rules setting `healsdays`
 (`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire, and a parked `cleanup` entry (a follow-up kept on the list for a harm batch card) does not either. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
-The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
+The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`.
+The hourly archive run moves entries dropped more than 90 days ago to the archive. Entries from a sort and those
+that identify a batch or let a retry take them back stay in the file. A finding that returns to the list takes its
+entry back while it is in that file. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at most once a minute, in its self-heals upkeep job.
 The loop checks landings together. It waits six hours after a successful check and one hour after a failed call.
 It skips the docs list, `harm` entries and entries that a batch card holds. For other open entries that name a file
@@ -4139,8 +4142,9 @@ settings and functions. The prompt does not name `rules/ste80.md`, and a review 
 
 Every review of a change is told what not to raise, under "Do not raise these" after the card brief: the project's
 stated limits (the section of the checkout's `README.md` headed `## Accepted limits`, its first 4000 characters) and
-the last 20 declined findings on staged files. Each comes with the first 200 characters of its reason.
-When a review lists findings declined on this card separately, Conveyor leaves them out of this list.
+up to 20 declined findings on staged files. Conveyor looks for matches in the last 2,000 lines of the declined list.
+Each match comes with the first 200 characters of its reason. When a review lists findings declined on this card
+separately, Conveyor leaves them out of this list.
 Conveyor leaves out findings the owner has asked to build. Only a line
 whose `kind` is `claim wrong`, `cannot happen` or `fixed` is on this list. A line of another kind, or with no kind, is
 not, and a finding raised again from it is judged again. When the change gives a concrete wrong output that a line
@@ -4220,8 +4224,9 @@ Health panel and `conveyor.sh foreman status` then say "the snapshot could not b
 the live feed stops a snapshot at its time limit, it removes the files of that snapshot, and the error is
 `timed out after <n> s`. The next snapshot that is made has no `snapshotFailed`.
 
-Every snapshot also writes those lists whole to `history.json` in the state folder, and `conveyor.sh history` prints
-that file. The snapshot's `historySum` is a checksum of that file without the wait and run times of the Metrics cards and without its day. The wait and run times
+The snapshot keeps those lists in `history.json` and the older declined findings in a separate file beside it.
+`conveyor.sh history` prints the lists together. The snapshot's `historySum` is a checksum of the lists without
+the wait and run times of the Metrics cards, the origin totals or the day. The wait and run times
 grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page
 server for it (`GET /history`) at most once a minute while one of them is shown and not collapsed, and show the older
 entries from it beside the live ones. The page server reads the history from the host again only when the ledger

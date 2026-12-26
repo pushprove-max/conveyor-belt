@@ -68,6 +68,20 @@ class Base(unittest.TestCase):
 
 
 class ChangeOnly(Base):
+    def test_shared_folder_listed_once_and_fixed_names_need_no_scan(self):
+        poll = watch.Poll()
+        poll.add(self.cards, 'cards', lambda n: n.endswith('.live'))
+        poll.add(lambda: self.cards + '/.', 'answered', lambda n: n.endswith('.answered'))
+        poll.add(self.state, 'state', watch.STATE_FILES)
+        for folder, name in [(self.cards, 'a.live'), (self.cards, 'b.answered'), (self.state, 'cards.jsonl')]:
+            with open(os.path.join(folder, name), 'w'):
+                pass
+        with mock.patch.object(os, 'listdir', wraps=os.listdir) as listing:
+            self.assertCountEqual(poll.read(), [('cards', 'a.live'), ('answered', 'b.answered'), ('state', 'cards.jsonl')])
+            listing.assert_called_once_with(self.cards)
+        os.unlink(os.path.join(self.state, 'cards.jsonl'))
+        self.assertEqual(poll.read(), [('state', 'cards.jsonl')])
+
     # Bug it catches: the host sent the whole snapshot (16 MB on a long history) at every refresh, though only its
     # snapshotAt and snapshotAge were new; and a hash that took those in, or that dropped a real change, fails here.
     def test_a_snapshot_new_only_in_its_date_and_age_sends_no_snapshot_line_and_a_changed_card_does(self):

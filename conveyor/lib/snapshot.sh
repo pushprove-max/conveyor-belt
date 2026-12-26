@@ -297,9 +297,9 @@
 # The lists that grow with every card that lands are cut to their newest SNAPKEEP, so a snapshot read every second
 # stays bounded for those lists (README.md describes the cuts): landed, metrics.cards, cost.cards,
 # cost.unpriced (newest step first; steps of one time in their order) and declinedRest (pushedCards is cut to PUSHKEEP,
-# except cards pushed into the open landing pull request, which stay past the cut until that PR merges or closes). Each list whole is in HISTORY, written by every snapshot as it
-# ends; `conveyor.sh history` prints it, and the Board reads it when a panel that shows them opens. historySum: the
-#   cksum of that history as written (null when the history could not be written), less every waitMaxSec and runSec in
+# except cards pushed into the open landing pull request, which stay past the cut until that PR merges or closes).
+# HISTORY names the separate declinedRest file. `conveyor.sh history` prints the joined lists for the Board. historySum:
+#   cksum of the joined history (null when the history could not be written), less every waitMaxSec and runSec in
 #   metrics.cards (thisRun's too), which grow with the clock while a card is blocked or open, less metrics.origins,
 #   which moves with the clock too, and less day, which the Board compares on its own; the Board reads the history again
 #   only when it or the day changed.
@@ -547,5 +547,8 @@ snapfacts() {
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).
 history() {
   [ -s "$HISTORY" ] || bash "$HERE/conveyor.sh" snapshot --fresh >/dev/null || return 1
-  jq -ce 'objects' "$HISTORY" || { echo "conveyor: $HISTORY does not read" >&2; return 1; }
+  local version
+  { flock -s 7 && version=$(jq -er '.declinedRest' "$HISTORY") && [[ $version =~ ^[0-9a-f]{64}$ ]] &&
+    jq -ce --slurpfile rest "$HISTORY.declined-$version" 'objects | .declinedRest = ($rest | select(length == 1) | .[0] | arrays)' "$HISTORY"
+  } 7>>"$HISTORY.lock" || { echo "conveyor: $HISTORY or its declined list does not read" >&2; return 1; }
 }

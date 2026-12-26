@@ -934,9 +934,14 @@ Declined findings:
   finding with another kind, the line takes the new kind and reason.
 - `declined build <id>` files one as an issue.
 - `declined dismiss [--by <who>] <id>...` hides lines from the Board's panel. The reviewer is still told not to raise
-  them when their kind allows that and they match a file staged for the card.
+  them when their kind allows that and they match a file staged for the card. Conveyor checks the last 2,000 lines
+  and shows the reviewer up to 20 matches. The hourly archive run moves dismissed and built findings to the archive
+  when the finding is more than 30 days old.
 
 The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-self-heals)):
+
+Conveyor archives dropped findings after 90 days. It keeps entries from the first sort and entries that
+identify a batch or let a card take its findings back on a retry.
 
 - `heals batch <area | ->` files cards with the area's open entries of the self-heals list as their scope. `-` takes
   the entries with no area. A card holds at most `rules.batchsize` entries (10 at first). The `cleanup` entries go in cards of their own.

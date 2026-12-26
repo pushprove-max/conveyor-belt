@@ -62,10 +62,13 @@ def markdead(a):
             if x.get("state") == "running" and x.get("pid") in dead and isnum(x.get("pid")) else x for x in a]
 
 
-def values(text, whole=True):
+def values(text, whole=True, *, out=None):
     """Each JSON value of text in turn, as jq reads a file; Bad when one does not read. Not whole: the values before
-    the first that does not read, as `jq -c . <file>` prints them before it stops."""
-    out, i = [], 0
+    the first that does not read, as `jq -c . <file>` prints them before it stops. With out, its caller can use
+    that prefix even when a whole read raises Bad."""
+    if out is None:
+        out = []
+    i = 0
     while True:
         while i < len(text) and text[i] in " \t\n\r":
             i += 1

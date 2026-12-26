@@ -654,13 +654,31 @@ guardsaid() { # <worktree>
     && mv -f "$1.judge.said.new" "$1.judge.said"
 }
 # Each finding of the judge's decisions (<the decisions file>, judged()) marked heals is written to the list of its kind
-# (healsadd(), lib/followups.sh), with the heal the judge named for it, as a finding of <card> and <issue> in the area of the file it names, else <area>. One whose entry cannot be written loses
+# (healsentry(), lib/followups.sh), with the heal the judge named for it, as a finding of <card> and <issue> in the area of the file it names, else <area>. One whose entry cannot be written loses
 # its mark and its kind, so it stays a finding with no kind (fixed or filed as harm is) and is not lost. Each one written is noted with the tree this review read (healstree(), lib/donewhen.sh). Fails only when a file cannot be written.
 healsput() { # <card> <issue> <area> <the decisions file> <worktree>
-  local n e why f h keep=() # heal is the last field: read drops an empty one, so before the finding it would take its place
-  while IFS=$'\t' read -r n e why f h; do
-    if healsadd "$1" "$2" "$3" "$why" "$f" review "$e" "$h" >/dev/null; then healstree "$5" "$f" || return 1; else keep+=("$n"); echo "conveyor: card $1: a $e finding could not be written to its list, so it stays a finding: ${f:0:200}" >&2; fi
-  done < <(jq -r '.d[] | select(.heals) | [.n, .effect, .reason, .finding, (.heal | strings // "")] | map(tostring | gsub("[[:space:]]+"; " ")) | join("\t")' "$4")
+  local n e why f h keep=() list lines entry entries ids findings
+  lines=$(jq -r '.d[] | select(.heals) | [.n, .effect, .reason, .finding, (.heal | strings // "")] | map(tostring | gsub("[[:space:]]+"; " ")) | join("\t")' "$4") || return 1
+  [ -n "$lines" ] || return 0
+  for list in "$SELFHEALS" "$DOCSDRIFT"; do
+    entries=() ids=() findings=()
+    while IFS=$'\t' read -r n e why f h; do
+      [ "$(healsfile "$e")" = "$list" ] || continue
+      if entry=$(healsentry "$1" "$2" "$3" "$why" "$f" review "$e" "$h"); then
+        entries+=("$entry") ids+=("$n") findings+=("$f")
+      else
+        keep+=("$n")
+        echo "conveyor: card $1: a $e finding could not be written to its list, so it stays a finding: ${f:0:200}" >&2
+      fi
+    done <<<"$lines"
+    [ "${#entries[@]}" -gt 0 ] || continue
+    if healswrite "$list" "$1" "$2" "${entries[@]}" >/dev/null; then
+      for f in "${findings[@]}"; do healstree "$5" "$f" || return 1; done
+    else
+      keep+=("${ids[@]}")
+      echo "conveyor: card $1: findings ${ids[*]} could not be written to $list, so they stay findings" >&2
+    fi
+  done
   [ ${#keep[@]} = 0 ] || { jq -c '($ARGS.positional | map(tonumber)) as $k | .d |= map(if .n | IN($k[]) then del(.heals, .effect) else . end) | '"$HEALSEVERY" "$4" --args "${keep[@]}" > "$4.new" && mv -f "$4.new" "$4"; }
 }
 # Each finding of the judge's decisions (<the decisions file>) that goes to no list but is accepted, or found outside the

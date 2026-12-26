@@ -308,7 +308,8 @@ HEALSSORT=${STATE%/*}/healssort.jsonl
 MOVED=${STATE%/*}/moved.json
 # The whole of the lists the snapshot cuts to their newest SNAPKEEP (lib/snapshot.sh), as the last snapshot left them:
 # {landed, metrics: {cards, origins}, cost: {cards, unpriced}, declinedRest, pushedCards}, with metrics.origins the card
-# origins of the 24 hours and the 7 days ({h24, d7}: byOrigin of the snapshot's rates). `conveyor.sh history` prints it.
+# origins of the 24 hours and the 7 days ({h24, d7}: byOrigin of the snapshot's rates). `conveyor.sh history` reads
+# declinedRest from HISTORY.declined-<version> under HISTORY.lock and prints the joined lists.
 # shellcheck disable=SC2034 # read by lib/snapshot.sh, which conveyor.sh sources beside this file
 HISTORY=${STATE%/*}/history.json
 # In addition to the two required fields below, a row can have account, resetsAt, fiveHourPct and fiveHourResetsAt.

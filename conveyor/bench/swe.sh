@@ -275,7 +275,7 @@ swe_noise() { jq -rn --argjson n "$1" "$SWE_NOISED"'noised($n) as $d | if $d >= 
 # again: lib/review.sh) and, while the control record has the judge on, a judge session for each review; another arm's
 # own sessions), its minutes (swe.json's for its kind at first) and
 # session, the dollars one session costs at list prices: the mean
-# of this project's own priced card sessions (the snapshot's $STATE.cardruns, each step with dollars above 0;
+# of this project's own priced card sessions (the snapshot's $STATE.cardruns.db, each step with dollars above 0;
 # a test run costs none), those priced at the arm's model when it is given one; null when there is none to take the mean of.
 # An arm whose model priced none of those sessions takes, as an estimate (estimate: true), the mean of the sessions whose
 # token usage reads priced at its model's list rate (dashboard_limit.py work, the pack's prices over its table, as
@@ -283,7 +283,7 @@ swe_noise() { jq -rn --argjson n "$1" "$SWE_NOISED"'noised($n) as $d | if $d >= 
 swe_pertask() { # <arm> <conveyor | agent> <the arm's sessions> [<the arm's model>]
   local w=$((3 * MAX_REVIEWS + 3)) pr e=null pp o PACK=${PACK-}; ! judgeon > /dev/null || w=$((4 * MAX_REVIEWS + 4))
   [ "$2" = conveyor ] || w=$3
-  pr=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.runskept "$STATE.cardruns") || pr='[]'
+  pr=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.runskept "$STATE.cardruns.db") || pr='[]'
   if [ -n "${4:-}" ] && jq -e --arg pm "$4" '. != [] and all(.[]; .pricedAs != $pm)' <<<"$pr" > /dev/null 2>&1; then
     swe_root; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
     e=$(jq -c --arg pm "$4" --argjson p "$pp" '{prices: $p, live: null, steps: map({step, model: $pm, usage, unread, time})}' <<<"$pr" \

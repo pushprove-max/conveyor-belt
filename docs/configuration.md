@@ -1116,7 +1116,8 @@ before it leaves the list. An entry of effect harm does not expire. A parked `cl
 the list for a harm batch card) does not expire either. The number is from 1 to 3650, and 30 at first. `conveyor.sh control rules healsdays=<days>` sets any number in that range. The row **Self-heals expiry** on the Rules tab sets 7, 14, 30, 60 or 90 days, and also shows the number in force when it is another.
 
 An entry that a batch card holds does not expire. Any other entry that nobody has seen again for that many days moves to a record
-of expired entries, with the date and the reason `expired`. A finding that the judge sorts to the list again later takes its entry back from the record. A finding seen again
+of expired entries, with the date and the reason `expired`. A finding that the judge sorts to the list again takes
+its entry back until [the archive run](commands.md) moves it. A finding seen again
 while its entry is on the list is of the card that saw it: the next batch card of its area waits until that card lands or
 closes. An entry that a shut batch card gave back counts its days from that day. An entry with no date of its own is dated
 when Conveyor first checks the list, so it stays for the whole number of days. Conveyor checks the list at each turn of its loop.

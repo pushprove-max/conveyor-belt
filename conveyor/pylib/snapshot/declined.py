@@ -5,6 +5,8 @@ and the archive's, as JUDGEDLINE keeps them (rowsio.judgedline()). The comments 
 
 declined() gives {shown, rest}: {"shown": [], "rest": []} when the shell's jq stops on a value it cannot read;
 reviewerrates() gives None then."""
+import hashlib
+
 from .acts import Bad, interp, values
 from .jqv import (
     JqError,
@@ -60,11 +62,25 @@ def seen(x):
     return [one(y) for d in each(g(x, "judge", "declined"), True) for y in [g(d, "finding")] if isinstance(y, str)]
 
 
-def declined(f, dl, rec, old, arch):
+def partition(out, now):
+    shown, rest = [], []
+    for x in sort_by(out, lambda x: x.get("time"))[::-1]:
+        if x.get("dismissed") is None and x.get("built") is None and fromdate_or(x.get("time"), 0) >= now - 7 * 86400:
+            shown.append(x)
+        else:
+            rest.append(x)
+    return {"shown": shown, "rest": rest}
+
+
+def declined(f, dl, rec, old, arch, *, parsed=None):
     """{shown, rest}: the declined list's lines (dl, the text of each) newest first, a judge's with the review it was
-    declined in (round, findings, review: that review's time)."""
+    declined in (round, findings, review: that review's time). With parsed, keep the valid prefix for reviewer
+    rates even on a bad line, and version the input with the annotations that can arrive after the finding."""
     try:
-        xs = values("\n".join(dl))
+        text = "\n".join(dl)
+        xs = values(text, out=parsed)
+        version = hashlib.sha256(text.encode())
+        numbered_reviews = {}
         judged = [*arch, *old, *rec]
         rv = reviews(judged)
         mr = {_key(x.get("card")): f"Main is red ({x['mainRed'][:12]})" for x in judged
@@ -80,19 +96,24 @@ def declined(f, dl, rec, old, arch):
                 if not isinstance(x.get("card"), str):
                     raise JqError("cannot index object with " + interp(x.get("card")))
                 r = next((r for r in rv.get(x["card"], []) if fd in r[2]), None)
-                n = None if r is None else numbered(r[1])
+                if r is not None and id(r[1]) not in numbered_reviews:
+                    n = numbered(r[1])
+                    numbered_reviews[id(r[1])] = n
+                    version.update(enc(n).encode())
+                n = None if r is None else numbered_reviews[id(r[1])]
                 # review: the time of that review's record, which each of its kept excerpts carries (GET /excerpts):
                 # the Board's "Reviewed lines" fold shows that review's lines of the finding's place.
                 rt = None if r is None else g(r[1], "time")
                 x = {**x, "round": None if n is None or r is None else r[0] + 1, "findings": n,
                      "review": rt if isinstance(rt, str) and rt else None}
+            version.update(enc([x.get("name"), x.get("round"), x.get("review")]).encode())
             out.append(x)
-        out = sort_by(out, lambda x: x.get("time"))[::-1]
-        now = f.clock()
-
-        def shown(x):
-            return x.get("dismissed") is None and x.get("built") is None and fromdate_or(x.get("time"), 0) >= now - 7 * 86400
-        return {"shown": [x for x in out if shown(x)], "rest": [x for x in out if not shown(x)]}
+        result = partition(out, f.clock())
+        if parsed is not None:
+            # With identical rows, only the seven-day cutoff can change membership.
+            version.update(str(len(result["rest"])).encode())
+            return {**result, "version": version.hexdigest()}
+        return result
     except (Bad, JqError):
         return NONE
 
@@ -111,12 +132,14 @@ def kinds(dl):
     return out
 
 
-def reviewerrates(f, dl, lines):
+def reviewerrates(f, dl, lines, *, parsed=None):
     """reviewerrates(): by reviewer model and effort, the judge's rulings of its reviews of the last 30 days, most
     reviews first; dl the declined list's text lines, lines the review lines (live, then retried). None where the
     shell's jq stops."""
     try:
-        kd = kinds([x for x in values("\n".join(dl), whole=False) if isinstance(x, dict)])
+        if parsed is None:
+            parsed = values("\n".join(dl), whole=False)
+        kd = kinds([x for x in parsed if isinstance(x, dict)])
         now = f.clock()
         rows = []
         for x in lines:

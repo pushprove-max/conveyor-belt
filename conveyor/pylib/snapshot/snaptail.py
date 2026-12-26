@@ -5,11 +5,11 @@ declinedRest, reviewerRates, selfheals, prices, standing, pushCheck, lintCommand
 testActions, tests and testMap (tests.py; tests.settings.survey, tests.suitePlan and tests.suiteNow: suite.py), bench
 (bench.py), and cost.unpriced's order, then HISTORY with historySum, metrics.steps, landedUsd and landedEstimate, and
 the cuts of landed, branches (lanekeys()) and pushedCards. The comments there say what each part means."""
-import contextlib
+import glob
+import hashlib
 import os
 import re
 import sys
-import tempfile
 
 from .. import locks, views
 from . import metrics, procs
@@ -269,44 +269,61 @@ def _nowait(v):
     return v
 
 
-def history(f, r, err):
-    """HISTORY written (the lists whole, the card origins and the snapshot's day, which the Board's --history checks
-    before it lays landed into a record of that day), by a file of its own beside it and one rename; its historySum
-    (the cksum of it, less what grows with the clock and the day), None when it cannot be written."""
+def _history_cards(cards):
+    """Reuse each printed card's text ranges for the clock-free checksum."""
+    if cards is None:
+        return "null", "null"
+    printed, stable = [], []
+    for c in each(cards, True):
+        raw = enc(c)
+        printed.append(raw)
+        if isinstance(c, views.PrintedRow) and c.history is not None:
+            spans = iter(c.history)
+            stable.append("".join(raw[a:b] for a, b in zip(spans, spans)))
+        elif isinstance(c, dict) and "metrics" in c:
+            stable.append(enc({**c, "metrics": _nowait(c["metrics"])}))
+        elif c is not None and not isinstance(c, dict):
+            raise JqError("a card of metrics.cards is no object")
+        else:
+            stable.append(raw)
+    return "[" + ",".join(printed) + "]", "[" + ",".join(stable) + "]"
+
+
+def history(f, r, err, version=None):
+    """Publish the short history and its declined component together. Keep the Board's clock-free cksum."""
     p = f.path("HISTORY")
     try:
-        h = {"day": r.get("day"), "landed": r.get("landed"),
-             "metrics": {"cards": g(r, "metrics", "cards"), "origins": {"h24": g(r, "metrics", "rates", "h24", "byOrigin"),
-                                                                       "d7": g(r, "metrics", "rates", "d7", "byOrigin")},
-                         "blockedSpend": g(r, "metrics", "blockedSpend"), "splitOutcome": g(r, "metrics", "splitOutcome")},
-             "cost": {"cards": g(r, "cost", "cards"), "unpriced": g(r, "cost", "unpriced")}, "declinedRest": r.get("declinedRest"),
-             "pushedCards": r.get("pushedCards")}
-        s = {**h, "metrics": dict(h["metrics"])}
-        rows = []
-        for c in each(s["metrics"]["cards"], True):
-            if isinstance(c, views.PrintedRow) and c.history is not None:
-                spans = iter(c.history)
-                c = views.PrintedRow("".join(c.raw[a:b] for a, b in zip(spans, spans)), {})
-            elif isinstance(c, dict) and "metrics" in c:
-                c = {**c, "metrics": _nowait(c["metrics"])}
-            elif c is not None and not isinstance(c, dict):
-                raise JqError("a card of metrics.cards is no object")
-            rows.append(c)
-        if s["metrics"]["cards"] is not None:
-            s["metrics"]["cards"] = rows
-        del s["metrics"]["origins"], s["day"]
-        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(p) + ".", dir=os.path.dirname(p))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(enc(h) + "\n")
-            os.replace(tmp, p)
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            raise
-        return cksum((enc(s) + "\n").encode("utf-8")).replace(" ", "-")
-    except (OSError, JqError):
-        print(f"conveyor: cannot write {p}; the history the Board reads is the last one written", file=err)
+        live, fixed = _history_cards(g(r, "metrics", "cards"))
+        origins = {k: g(r, "metrics", "rates", k, "byOrigin") for k in ("h24", "d7")}
+        start = '"landed":' + enc(r.get("landed")) + ',"metrics":{"cards":'
+        middle = (',"blockedSpend":' + enc(g(r, "metrics", "blockedSpend")) +
+                  ',"splitOutcome":' + enc(g(r, "metrics", "splitOutcome")) +
+                  '},"cost":' + enc({k: g(r, "cost", k) for k in ("cards", "unpriced")}) + ',"declinedRest":')
+        end = ',"pushedCards":' + enc(r.get("pushedCards")) + '}\n'
+        rest = r.get("declinedRest")
+        data = None
+        if version is None:
+            data = enc(rest)
+            version = hashlib.sha256(data.encode()).hexdigest()
+        path = p + ".declined-" + version
+        text = '{"day":' + enc(r.get("day")) + ',' + start + live + ',"origins":' + enc(origins) + middle + enc(version) + end
+        with locks.held(p + ".lock"):
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as src:
+                    data = src.read()
+            else:
+                if data is None:
+                    data = enc(rest)
+                if not writeatomic(path, data, mode=0o600):
+                    raise OSError(path)
+            if not writeatomic(p, text, mode=0o600):
+                raise OSError(p)
+            for old in glob.glob(glob.escape(p) + ".declined-" + "[0-9a-f]" * 64):
+                if old != path:
+                    os.unlink(old)
+        return cksum(("{" + start + fixed + middle + data + end).encode()).replace(" ", "-")
+    except (OSError, JqError) as exc:
+        print(f"conveyor: cannot write {p}: {exc}", file=err)
         return None
 
 
@@ -411,10 +428,11 @@ def tail(f, r, k, saw, pr, archjudged, err=sys.stderr, tp=None, sp=None):
     o = cols(r)
     mv = None if o is None else moved(f, o, saw)
     jrec, jold = judgedline(k.cards), judgedline(k.retried)
-    dec = declined(f, k.declined, jrec, jold, archjudged)
-    rr = reviewerrates(f, k.declined, jrec + jold)
+    parsed = []
+    dec = declined(f, k.declined, jrec, jold, archjudged, parsed=parsed)
+    rr = reviewerrates(f, k.declined, jrec + jold, parsed=parsed)
     r = full(f, r, dec, rr, healssnap(f, k.cards, k.ended, r), pr, mv, tp, sp)
     r["reviewStops"] = reviewstops([*archjudged, *jold, *jrec])
     with procs.stage("history"):
-        hs = history(f, r, err)
+        hs = history(f, r, err, dec.get("version"))
     return cuts(f, r, hs, lanekeys(f))

@@ -8,6 +8,16 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
+# An old match outside the last 2,000 rows used to require reading every declined finding.
+t_declinedtail() {
+  setup '[]'
+  fx_wt 'echo changed >> a.txt' a.txt first
+  jq -cn 'range(2001) | {finding:"a.txt:1 line \(.)",why:"reason-\(.)",kind:(if . == 0 or . == 1 then "fixed" else "other" end)}' > "$ST/declined.jsonl"
+  fx_in "donotraise $(printf %q "$FXWT") '{}'"
+  [ "$RC" = 0 ] && grep -q reason-1 "$T/$CASE/run.out" && ! grep -q reason-0 "$T/$CASE/run.out" \
+    || fail "review did not use the last 2,000 declined rows: $(cat "$T/$CASE/run.out")"
+}
+
 # A page of the repository says <text> (lines joined, spaces folded). A case that has just run the behaviour a page describes
 # calls this with what the run showed, so the page and the run cannot disagree. Each case file that calls it defines its own,
 # named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing,

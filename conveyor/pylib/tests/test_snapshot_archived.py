@@ -69,7 +69,8 @@ class Archived(unittest.TestCase):
         return rowsio.archrows(self.f, [rowsio.archstat(self.path)], self.c, live, rows)[0]
 
     def rebuilt(self):
-        legacy = [self.f.state + suffix for suffix in (".archrows", ".archpushes", ".archjudged")]
+        # A monthly rebuild must retire the full archive summary too.
+        legacy = [self.f.state + suffix for suffix in (".archive", ".archrows", ".archpushes", ".archjudged")]
         for path in legacy:
             asm.write(path, "old")
         with mock.patch.object(os, "replace", wraps=os.replace) as replace, \
@@ -79,7 +80,7 @@ class Archived(unittest.TestCase):
         replace.assert_called_once()
         src, dest = replace.call_args.args
         self.assertNotEqual(src, dest)
-        self.assertEqual(dest, "cards.jsonl.archive")
+        self.assertEqual(dest, "cards.jsonl.archive." + os.path.basename(self.path))
         self.assertFalse(any(map(os.path.exists, legacy)))
 
     def test_archive_change(self):
@@ -88,6 +89,17 @@ class Archived(unittest.TestCase):
         t = os.stat(self.path).st_mtime_ns + 2_000_000_000
         os.utime(self.path, ns=(t, t))
         self.rebuilt()
+
+    def test_month_append_reuses_older_fold_and_joins_split_card(self):
+        self.summary()
+        name = "cards-2026-12.jsonl.gz"
+        extra = [line(A, 1, "review", "00:08:00", stop="go")]
+        self.gz(name, extra)
+        paths = [self.path, os.path.join(self.arch, name)]
+        with mock.patch.object(rowsio, "archived", wraps=rowsio.archived) as read:
+            got = rowsio.archrows(self.f, list(map(rowsio.archstat, paths)), self.c, [], [])
+        read.assert_called_once_with([rowsio.archstat(paths[1])], [])
+        self.assertEqual(got, (rowsio.rows(ARCHIVE + extra, self.c), [], rowsio.judgedline(ARCHIVE + extra)))
 
     def test_constant_change(self):
         """Reusing rows made with the old review limit leaves stale results."""

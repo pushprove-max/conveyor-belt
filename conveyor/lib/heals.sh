@@ -847,7 +847,7 @@ healsexpiry() {
 # capheals() writes after it: switchcode() (lib/card.sh) never moves a `land-branch` card to the loop's commit; nor while
 # an open card picked in the last hour names no process yet, or the records (read anew, not as the turn kept them, and
 # before the processes) or processes cannot be read. After the mark, each upkeep job runs it with none of these waits
-# and says nothing when it finds none: a card on older code (a `land-branch` card whose pick the turn could not yet see)
+# only when the list changed: a card on older code (a `land-branch` card whose pick the turn could not yet see)
 # can still write such an entry. An older mark (not HEALSPARKEDAS) is no mark. turnupkeep() (lib/run.sh) calls it
 # first. It says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
 healsparked() { # <old cards>
@@ -861,11 +861,17 @@ healsparked() { # <old cards>
   while IFS=$'\t' read -r p t; do [ -z "$p" ] || { [ "$p" != starting ] && ! p_alive "$p" "$t"; } || return 0; done <<<"$o"; }
   ( flock -n 9 || exit 0
     # FUCAP at any cap (fucapwhy): one written under another rule Follow-up depth names that cap (fudepthcap(), lib/paths.sh).
+    if [ "$m" = "$HEALSPARKEDAS" ]; then
+      [ -s "$f" ] || exit 0
+      key=$(p_filekey "$f") || exit 1
+      [ ! -f "$HEALSPARKED.key" ] || [ "$key" != "$(<"$HEALSPARKED.key")" ] || exit 0
+    fi
     q=$HEALSHARMJQ'def open: type == "object" and .batched == null; def parked: open and .effect == "self-heals" and (.why == $fulow or (.why | fucapwhy)) and (cleanfinding | not); def cleaned: open and cleanparked;'
     harmargs ha; n=0 c=0; [ ! -s "$f" ] || read -r n c < <(exec 9>&-; jq -rn "${ha[@]}" "$q"'[inputs] | "\(map(select(parked)) | length) \(map(select(cleaned)) | length)"' "$f") || exit 1; [[ $n =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]] || exit 1 # the count's jq closes the lock's fd 9 first: read does not wait for it to end, and on a loaded machine it held the lock past this block, so the turn's healsexpire() (flock -n) found the list locked and expired nothing
     [ "$n$c" = 00 ] || { jq -c "${ha[@]}" "$q"'if parked then .effect = "harm" elif cleaned then .effect = "cleanup" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
       || { rm -f "$f.new"; exit 1; }
     [ "$c" = 0 ] || echo "conveyor: marked $c parked findings marked [cleanup] on the self-heals list as cleanup" >&2
+    [ ! -s "$f" ] || p_filekey "$f" > "$HEALSPARKED.key" || exit 1
     if [ "$m" = "$HEALSPARKEDAS" ] && [ "$n" = 0 ]; then exit 0; fi
     echo "$HEALSPARKEDAS" > "$HEALSPARKED" || exit 1
     echo "conveyor: marked $n parked findings on the self-heals list as harm" >&2 ) 9>>"$f.lock" \
