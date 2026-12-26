@@ -7,6 +7,108 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A building file queued first must give back the next slot to a landing file, and both must yield to a push.
+# Hold each waiter at its first blocking wait so the lower rank gets a chance to steal the free slot first.
+slot_order() {
+  local SLOT_DIR=$T/$CASE/pool-$1 SLOT_N=1 SLOT_HOME='' SLOT_CAP='' SLOT_STOP='' CONVEYOR_TEST_LANDING=''
+  local held role pid order='' expected=$1
+  local -A workers=()
+  mkdir -p "$SLOT_DIR" && exec {held}>"$SLOT_DIR/1" && flock "$held" || fail "cannot hold the pool"
+  for role in build land ${2:-}; do
+    ev_open "$role" || fail "cannot open $role barrier"
+    (
+      exec {held}>&-
+      # Block before flock, after the real slot_try found a full pool.
+      eval "$(declare -f slot_wait | sed '1s/slot_wait/real_wait/')"
+      slot_wait() {
+        ev_signal queued && ev_wait "$role" 10 || exit 1
+        real_wait "$@"
+      }
+      case $role in
+        push) slot_first ;;
+        land) CONVEYOR_TEST_LANDING=1 slot_take ;;
+        build) slot_take ;;
+      esac || exit 1
+      echo "$role" >> "$SLOT_DIR/order"
+      slot_free
+      ev_signal queued
+    ) &
+    workers[$role]=$!
+    ev_wait queued 10 || fail "$role did not wait for a slot"
+  done
+  if [ "$expected" = build ]; then
+    pid=${workers[land]}
+    slot_held "$SLOT_DIR/first/land/$pid" || fail "landing worker has no live claim"
+    kill -KILL "$pid" || fail "cannot kill the landing worker"
+    wait "$pid" 2>/dev/null || [ "$?" = 137 ] || fail "landing worker did not die by signal"
+    unset 'workers[land]'
+  fi
+  exec {held}>&-
+  local round
+  for round in 1 2 3; do
+    for role in build land push; do
+      [ -n "${workers[$role]:-}" ] || continue
+      ev_signal "$role" && ev_wait queued 10 || fail "$role did not take or yield the slot"
+      [ -s "$SLOT_DIR/order" ] || continue
+      order=$(paste -sd, "$SLOT_DIR/order")
+      [[ ,$expected, == ,"$order",* ]] || fail "slot order $order, expected $expected"
+      [ "${order##*,}" != "$role" ] || { wait "${workers[$role]}" || fail "$role failed"; unset 'workers[$role]'; }
+    done
+  done
+  [ "$order" = "$expected" ] || fail "slot order $order, expected $expected"
+}
+t_slotlanding() {
+  slot_order land,build
+  slot_order push,land,build push
+}
+
+# A killed landing worker must not reserve a slot forever.
+t_slotlanddead() {
+  slot_order build
+}
+
+slot_steps() {
+  ckpt ready_to_land
+  tune '.lint = {commands: [{files: ["*"], run: "true"}]}'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '
+    export CONVEYOR_TEST_POOL=1:$STUB/pool
+    cardtree() { go=""; }; splitcheck() { return 0; }; modelpick() { :; }
+    cardsubject() { echo subject; }
+    '"$1"'
+    listcmd() { LISTCMD="printenv CONVEYOR_TEST_LANDING > $STUB/rank" LISTNONE=""; }
+    eval "$(declare -f slot_try | sed "1s/slot_try/real_try/")"
+    slot_try() {
+      if slot_held "$SLOT_DIR/first/land/$BASHPID"; then echo "${FUNCNAME[1]}" >> "$STUB/claims"; fi
+      real_try
+    }
+    card c7 7'
+  [ "$RC" = 0 ] && grep -qx lintcall "$STUB/claims" && grep -qx testslot "$STUB/claims" && grep -qx 1 "$STUB/rank" \
+    || fail "missing landing claims: $(cat "$STUB/claims" "$T/$CASE/run.out" "$FXWT.test" 2>&1)"
+}
+
+# The card's landing lint and Test step must each hold a claim when they ask for a slot.
+t_slotlandsteps() {
+  slot_steps '
+    cardopen() { issue="{}" sprompt=prompt go=""; }; cardbuild() { go=""; }
+    cardreview() { go=""; }; cardfix() { go=""; }; cardready() { go=""; }
+    cardlanding() { away=""; cardtest; go=end; }
+    testskip() { return 1; }; mainredhold() { return 9; }'
+}
+
+# A kept merge lost priority both in cardbuild's proof run and at the review lint gate.
+t_slotlandmerge() {
+  # shellcheck disable=SC2016 # expanded in fx_in
+  slot_steps '
+    cardopen() {
+      issue="{\"labels\":[{\"name\":\"$TYPE\"}]}" sprompt=prompt mode=merge rland=owner-land go=""
+    }
+    speedfile() { echo a.txt; }
+    fixproof() { tests "$2"; }
+    growcheck() { return 0; }; reusable() { return 1; }
+    prereview() { go=end; }'
+}
+
 # A runner already at 10 would hide a missing or misplaced nice. Use real priorities when starting at 0.
 priority_setup() {
   setup '[]'

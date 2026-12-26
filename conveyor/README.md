@@ -1399,10 +1399,17 @@ run's line in `fulltest.jsonl` has the sum as `yieldSec`, and the Tests page sho
 A card with no slot waits before its tests start, and the Board says "waiting for a test slot (n of N in use)". The
 wait does not count against its test timeout. Builds and reviews take no slot.
 
-Pushes go first. The push step (a landed card's push, and Push landed's) runs `git push`, and so the project's
-pre-push hook, holding a test slot, on the slot's core, as a test unit runs. A push still waits while every slot is held, but it takes the next free slot before any test unit that
-waits (`slot_first`): a unit that takes a slot while a push waits gives it back. The push's time limit starts when it
-has its slot.
+When all test slots are in use, no running test stops. The next free slot goes to the first group that has work
+waiting, in this order.
+
+1. A push. Both a landed card's push and Push landed run `git push` and the project's pre-push hook on the slot's
+   core. The push's time limit starts when it has its slot.
+2. A landing card's lint and tests, including each test file. This includes cards that land kept work without a
+   build (`owner-land`, `review-land` and `land-branch`) and every other card during its landing step.
+3. All other work.
+
+Two landing cards share slots as other cards do. This order leaves the slot count, the share limit for each run,
+the cores kept free and the slots for a whole-suite release run unchanged.
 
 ## Why the machine is busy
 

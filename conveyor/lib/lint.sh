@@ -196,7 +196,11 @@ lintcall() { # <worktree> <index> <run> <output file> [<file>...]
   local rc=0
   LINT_OVER='' LINT_SEC=0
   lintslotpool "$4" || return 126
-  [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
+  if [ -z "$SLOT_HOME" ]; then
+    slot_claim 2> "$4" || return 126
+    until slot_try || slot_wait; do :; done
+    slot_unclaim
+  fi
   lintinvoke "$@" || rc=$?
   [ -n "$SLOT_HOME" ] || slot_free
   return "$rc"

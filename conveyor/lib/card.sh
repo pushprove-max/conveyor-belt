@@ -346,6 +346,8 @@ card() { # <card> <issue> [<branch> <tip>]
   [ -n "$br" ] || [ "$n" = 0 ] || modelpick "$c" "$n"
   local slicej=''
   go=end; cardopen; sx=$?; [ "$go" != end ] || return $sx
+  local -x CONVEYOR_TEST_LANDING
+  slot_cardrank "$br" "$mode" "$rland"
   go=end; cardbuild; sx=$?; [ "$go" != end ] || return $sx
   msg=$(cardsubject "$c" "$issue" "$br") || { block "$c" "$n" "$wt" "the engine could not make the card's commit message, or its privacy check could not be made, so nothing landed"; return; }
   prv=$PORTREVIEW; [ "$mode" != merge ] || prv=$MERGEREVIEW; kp=$fromk/$from.patch # a merge's one review is not told that a session ported the patch (MERGEREVIEW, lib/landprompts.sh); a port after it (landconflict()) sets PORTREVIEW
@@ -356,8 +358,10 @@ card() { # <card> <issue> [<branch> <tip>]
   # A GO card whose landing conflicts goes round once more: rebase, review. A finished loop whose landing still conflicts is ported once, as `retry` would port it.
   # Whatever the review, the changed tests pass here before anything is filed or landed.
   while pass=$((${pass:-0} + 1)); do
+    slot_cardrank "$br" "$mode" "$rland"
     go=end; cardreview; sx=$?; case $go in end) return $sx ;; next) continue ;; esac
     go=end; cardfix; sx=$?; case $go in end) return $sx ;; next) continue ;; esac
+    CONVEYOR_TEST_LANDING=1
     go=end; cardready; sx=$?; case $go in end) return $sx ;; next) continue ;; esac
     go=end; cardlanding; sx=$?; case $go in end) return $sx ;; next) continue ;; landed) break ;; esac
     go=end; landconflict; sx=$?; [ "$go" != end ] || return $sx

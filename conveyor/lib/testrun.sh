@@ -369,7 +369,9 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # check that is not a card's Test step's (MUT_RUN, lib/mutate.sh mutone()) makes none. Once it holds its slot, its
   # ask says so (slot_served): the Board's full run, which gives way to an ask not served, starts its files again.
   [ -n "${MUT_RUN:-}" ] || slot_ask || :
-  ws=$SECONDS wa=$EPOCHSECONDS; [ -n "$SLOT_HOME" ] || testslot "$1"; ws=$((SECONDS - ws)); TEST_SLOTS=$((${TEST_SLOTS:-0} + ws)); [ "$ws" = 0 ] || TEST_SLOTSAT+="$wa:$EPOCHSECONDS "; slot_served # ws, TEST_SLOTS: the wait in testslot() alone, not the list before it; TEST_SLOTSAT: when
+  ws=$SECONDS wa=$EPOCHSECONDS
+  [ -n "$SLOT_HOME" ] || testslot "$1" || { slot_unask; return 1; }
+  ws=$((SECONDS - ws)); TEST_SLOTS=$((${TEST_SLOTS:-0} + ws)); [ "$ws" = 0 ] || TEST_SLOTSAT+="$wa:$EPOCHSECONDS "; slot_served # ws, TEST_SLOTS: the wait in testslot() alone, not the list before it; TEST_SLOTSAT: when
   # A pretest checks main again once it holds the slot. A nested test run chooses its own mode.
   if [ "${3:-}" = pretest ] && ! pretestok; then [ -z "$mw" ] || printf '%s\n' "$mw" > "$1.whole"
     [ -n "$SLOT_HOME" ] || slot_free; slot_unask; return 1; fi
@@ -508,10 +510,12 @@ testdispatch() {
 # testslot(): the wait for a test slot, the live record saying so (waitFor: slot: rates(), jq/metrics.jq, leaves it out).
 testslot() { # <worktree>
     at=$(date -u +%FT%TZ)
+    slot_claim 2>> "$1.test" || return 1
     until slot_try || slot_wait; do
       jq -cn --arg at "$at" --arg a "$(slot_waiting)" '{step: "test", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null,
         action: $a, waitFor: "slot"}' > "$1.live.tmp" 2>/dev/null && mv -f "$1.live.tmp" "$1.live"
     done
+    slot_unclaim
 }
 # testagain(): the run again of a first run that failed, unless it failed a file of the card's change (flaky.sh stagedfails(), #2906): that run's failure and list stand, for the fix round.
 testagain() { # <worktree>
