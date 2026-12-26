@@ -7,7 +7,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # nightly whole test (needsmain(), below); and the auto pass that answers them while auto is on
 # (needsauto(), at the end), with the standing review-retry (needsretry()) and, when the host file names a webhook,
 # one notice for each card that waits for the owner (needsnotify(), below). The loop runs them as one job (needsjob()).
-# needsask() looks at the card records and the ledger once. The loop (`serve`) calls it every UPKEEPGAP seconds, a job beside
+# needsask() looks at the card records and the ledger once. The loop (`serve`) calls it once a minute, a job beside
 # the cards. A `run` calls only askcards(), for its own cards (runasks(), below).
 #   - Each card blocked with a kept patch (an issue's card, not one stopped for the owner's yes: yescards(), below) that
 #     has no decision yet gets one, id `blocked-<card>`, once: its recommended option is NEEDSASK_RETRY, the others NEEDSASK_FRESH and
