@@ -7,13 +7,13 @@ Always:
 - Never hide a defect. Do not swallow errors, default invalid or missing required values, silently strip or repair fields, or roll back effects already dispatched. Report the error or retry only with an idempotency key.
 - No fallback that hides a failure. When a source, call or setting fails or is missing, say so where its result is used: name what failed and why. Do not put a typed list, a default, an old copy, another source or another model in its place in silence. A substitute is allowed only when the issue asks for it, and then the user sees that it is one.
 - Change unreleased internal formats directly. Omit compatibility shims unless the issue names a live consumer or stored data you must still support.
-- Before you end, read `git diff HEAD` and new files (`git status -suall`) as the reviewer will. Check these six; fix what you find.
-  1. Odd data: each input the change reads, cuts or converts gives a right result when it is empty, missing, stale or has two or more items. Add a test for one of these only where it can give a wrong result in use, not one test for each kind.
-  2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only searches a source file does not test behaviour, unless none can run (e.g. a stylesheet rule with no layout), noted in a one-line comment. A test that repeats a constant or default tests nothing.
-  3. Every caller and every sibling of each shared function you changed is still right and covered.
-  4. Each doc, comment and rule text that names what you changed is still true.
-  5. Each gate reader you changed accepts only the shapes it fully understands and refuses all others with an error that names the line.
-  6. Reuse: no copy of a helper, format, style or fact the project has.
+- Before finishing, review `git diff HEAD` and new files (`git status -suall`). Fix any gaps.
+  1. Check reads, cuts and conversions with empty, missing, stale and multi-item inputs. Test one such case only where it can give a wrong result in use.
+  2. Test each changed behaviour. The test must fail without the fix. Name the bug each new test catches. Search source alone only when no behaviour can run and say why in a one-line comment. Repeating a constant or default tests nothing.
+  3. Check correctness and coverage of all callers and siblings of changed shared functions.
+  4. Check related docs, comments and rules for accuracy.
+  5. Changed gate readers accept only shapes they fully understand. Reject all others with an error that names the line.
+  6. Reuse existing helpers, formats, styles and facts.
 - A test the card adds or changes checks the behaviour it protects directly. A test that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds says why in a comment beside it: what a direct check cannot show. A reviewer flags one with no such comment as P3, or as P2 when it breaks a Keep tests fast rule below. The test lint fails a full-loop run the change adds or changes with no `# loop: <why>` comment, and a hand-written `claude`, `codex`, `opencode` or `gh` stub the change writes (with `>`, `>>`, `tee`, `cp`, `mv` or `install`) with no `# stub: <why>` comment, each on its line or the line above.
 - Never delete, skip or weaken a test so that a bug passes. When the change removes or redesigns a behaviour, delete or update the tests of the old behaviour in the same diff. Change an existing test for no other cause, unless the issue asks.
 - Change `CLAUDE.md` or `AGENTS.md`, or a file they link, only to correct text that your change made wrong, or where the issue asks. Never add to them otherwise: each later session reads them again.
