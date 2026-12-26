@@ -63,22 +63,38 @@ async function setup(ctx) {
   // execute.before carries only the session ID. Only a known top-level session may ask.
   const topLevel = new Set()
   const id = ctx.session?.id ?? ctx.sessionID ?? ctx.session_id
-  if (id && !(ctx.session?.parentID ?? ctx.parentID ?? ctx.info?.parentID)) topLevel.add(id)
+  const parent = ctx.session?.parentID ?? ctx.parentID ?? ctx.info?.parentID
+  if (id && !parent) topLevel.add(id)
   if (process.env.CONVEYOR_RESEARCH_CLI === "opencode") {
-    listen(ctx, topLevel).catch(error => {
+    // With --continue only the first non-child prompt may identify the resumed session.
+    let resumeChildren = !id && !parent ? new Set() : null
+    function identify(id, parentID, created) {
+      if (typeof id !== "string" || !id) return
+      if (parentID) {
+        resumeChildren?.add(id)
+        topLevel.delete(id)
+      } else if (created || resumeChildren?.has(id) === false) {
+        resumeChildren = null
+        topLevel.add(id)
+      }
+    }
+    listen(ctx, topLevel, identify).catch(error => {
       if (!ctx.signal?.aborted) console.error("conveyor-guard", error)
+    })
+    if (resumeChildren) await ctx.session?.hook?.("prompt", async payload => {
+      identify(payload.sessionID, payload.parentID ?? payload.info?.parentID, false)
     })
   }
   await ctx.tool.hook("execute.before", call => before(call, topLevel))
 }
 
-async function listen(ctx, topLevel) {
+async function listen(ctx, topLevel, identify) {
   for await (const event of ctx.event.subscribe({ signal: ctx.signal })) {
     const props = event.properties ?? event.data ?? event
     const info = props.info ?? props
     const id = props.sessionID ?? info.id
     if (!id) continue
     if (event.type === "session.deleted") topLevel.delete(id)
-    if (event.type === "session.created" && !(props.parentID ?? info.parentID)) topLevel.add(id)
+    if (event.type === "session.created") identify(id, props.parentID ?? info.parentID, true)
   }
 }

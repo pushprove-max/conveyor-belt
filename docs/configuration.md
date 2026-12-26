@@ -1642,9 +1642,9 @@ When the checks fail at the start of a Test step, no test file runs. The test li
 The card goes to one fix session with the output. Conveyor checks the fix and blocks the card if the checks
 fail again. This does not use one of the card's 3 test-fix rounds.
 
-Conveyor keeps the result for each commit and tree. When a card fits onto a newer main and keeps its test
-pass for the same change, the Test step can reuse the checks. It runs them again if main changed a file
-under `.conveyor/` or a file the command names.
+When the same change fits cleanly onto a newer main, Conveyor can reuse a passing check even if the
+card's tests have yet to pass. It runs the checks again if the command changes or main changes a file
+under `.conveyor/`, a path in `test.triggers` or a file the command names.
 Your test command can read the original result in its test log folder. The exit is in
 `checks/<commit>-<tree>.rc` and the output is in `checks/<commit>-<tree>.out`.
 

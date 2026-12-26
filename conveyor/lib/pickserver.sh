@@ -128,10 +128,6 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
     [ "$k" != stale ] || { echo stale; return 0; }
     c=$(ctl) || return 1
   fi
-  if [ -n "${LANESEEN:-}" ] && ! lanesame "$LANESEEN" "$c"; then
-    echo "conveyor: the lanes changed after the same-file check; nothing is picked, and the next turn checks again" >&2
-    echo wait; return 0
-  fi
   local original=$c
   PICKMODE=$(jq -r '.mode // "run"' <<<"$c") || return 1
   pickstate "${2:-}" "${1:-}"
@@ -156,6 +152,9 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
         del(.pdeps,.punread) + ($by[.id] | {pdeps,punread} | with_entries(select(.value != null))))') || return 1
   fi
   pickquery "$issues" "${1:-}" "$c" || return 1
+  if [ -n "${LANESEEN:-}" ] && ! jq -e '.ready[0].now' <<<"$answer" >/dev/null && ! lanesame "$LANESEEN" "$c"; then
+    echo recheck; return 0
+  fi
   : "$SERVER_US" "$PICKMODE" # Used by lockstamp and room under the lock.
   if ! jq -e '.ready[0]' <<<"$answer" >/dev/null; then
     [ -z "$RUNNING" ] || slotturn "$RUNNING"
@@ -164,7 +163,7 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
   else
     result=$(DAYSPENT='' picklocked pickstart "${2:-}" "${4:-}") || return 1
     [ -z "$result" ] || printf '%s\n' "$result"
-    [ "$result" != stale ] && [ "$result" != wait ] || return 0
+    case $result in stale | wait | recheck) return 0 ;; esac
     if [ "${TURNBUILDING:-0}" -ge "${cap:-$CAP0}" ] && jq -e '.ready[0].id | type == "number"' <<<"$answer" >/dev/null; then return 0; fi
   fi
   [ -n "${1:-}" ] || [ ! -s "$TACARDS" ] || picklocked tcback "$keep" "$pickentries" >/dev/null || {
@@ -176,7 +175,13 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
 pickstart() { # The server chose one card. A changed input defers the start to a fresh question.
   local current keys choice n kind again card f l lock rec i old LANEOF='' BEYOND=''
   check && current=$(ctl) && keys=$(pickstamp) || return 1
-  [ "$current" = "$original" ] && [ "$keys" = "$stamp" ] || { echo wait; return 0; }
+  [ "$keys" = "$stamp" ] || { echo wait; return 0; }
+  if [ "$current" != "$original" ]; then
+    jq -e --argjson old "$original" 'def rest: del(.lanes,.laneLend,.cap); rest == ($old | rest)' <<<"$current" >/dev/null ||
+      { echo wait; return 0; }
+    # A now entry takes no lane. Ask again outside the lock for any other choice.
+    jq -e '.ready[0].now' <<<"$answer" >/dev/null || { echo recheck; return 0; }
+  fi
   [ -z "$2" ] || [ "$current" = "$2" ] || [ "$(acctkey "$current")" = "$(acctkey "$2")" ] || { echo wait; return 0; }
   [ "$(state "$c" "$1")" = running ] && [ -z "$(blocknow "$c")" ] && ! nowjoined "$current" || { echo wait; return 0; }
   local skipOverlap

@@ -226,7 +226,8 @@ shows the host name, **remote** or **local**.
 - A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Both OSC 8 and plain-text
   `file://` links open the file from that session's machine in a new tab through the Board when the host is empty,
   `localhost`, or the session's host name. Click anywhere on the link, even after you scroll. If the pointer stays
-  on the link until you release the button, the link opens. Drag off the link to select text in tmux. To select
+  on the link until you release the button, the link opens. You can move between rows of a wrapped link even
+  while the program redraws it. Drag off the link to select text in tmux. To select
   text in the browser, hold `Shift` on Linux or Windows, or `Option` on macOS. The terminal ignores links with
   `javascript:`, `data:` or other schemes.
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding

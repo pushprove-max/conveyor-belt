@@ -92,6 +92,9 @@
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
 - `conveyor.sh control rules overlap=on|off` sets the same-file check. It is off by default.
+  With the check off, the pick uses the latest lanes and cap. With it on, if a lane edit changes
+  which cards can start, the loop checks again up to three times in the same turn.
+  A ready issue or card in `now` does not wait for this check.
   With it on, before a pick the loop asks the builder's CLI whether an issue and a card on the belt change
   the same part of the same file. Claude Code chooses the model for `haiku`. The check records the model ID
   from the answer for pricing. Other CLIs use the builder's model. For Antigravity, the check uses the low

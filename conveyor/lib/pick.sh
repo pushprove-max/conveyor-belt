@@ -606,6 +606,33 @@ turnpicks() {
   done
   case $r in 1) TURNEND=${woke:+wake}; TURNEND=${TURNEND:-${TURNWHY:-none}} ;; 2) TURNEND=stale ;; esac; return "$s"
 }
+# A lane edit invalidates the batch, but the guard reading and the list seen by nowjoined stay fixed.
+turnchoice() { # <mode> <guard percent> <running count>
+  local plan=${NOWCTL:-${ctl:-}} retries=0
+  while :; do
+    if [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ]; then
+      [ -n "$pickentries" ] || pickentries "$issues" || { echo "conveyor: could not read queued cards for the pick" >&2; return 1; }
+      turnmark overlap
+      overlap "$issues" "$1" "$plan" "$((cap - building))" || return 1
+      turnmark picks
+      issues=$OVL RELSEEN=$OVLREL JUDGED=$OVLQ
+      [ "${OVLN:-1}" -gt 0 ] || { TURNWHY=judged; return 1; }
+    fi
+    picked=$(DAYSPENT=${dayspend:-} PICKEMPTY=1 fresh pick "$1" "$2" "${issues:-}" "${ctl:-null}") || {
+      [ "$3" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || { pushjoin finish; askend; turnlog; exit 1; }
+      return 1
+    }
+    [ "$picked" = recheck ] || return 0
+    if [ "$retries" = 3 ]; then
+      echo "conveyor: the lanes changed after the same-file check. Nothing is picked. The next turn checks again." >&2
+      picked='wait'
+      return 0
+    fi
+    plan=$(ctl) || return 1
+    retries=$((retries + 1))
+  done
+}
+
 turnpicked() {
   local r control=${NOWCTL:-$ctl} lanes answer SERVER_US pickentries='' pickfarrows='' OVLCARDS=''
   local back='[]' retryids='' keep=null
@@ -619,7 +646,10 @@ turnpicked() {
           { echo "conveyor: could not prepare queued cards for the lane check" >&2; return 1; }
       fi
       TURNOWN=${runcards?} TURNOFF=${landingcards:-} pickquery "$issues" '' "$control" || return 1
-      if jq -e '(.ready == []) and any(.waiting[]; .reason == "no free lane")' <<<"$answer" >/dev/null; then return 1; fi
+      if jq -e '(.ready == []) and any(.waiting[]; .reason == "no free lane")' <<<"$answer" >/dev/null; then
+        control=$(ctl) || return 1
+        lanesame "$lanes" "$control" && return 1
+      fi
     fi
   fi
   turnpick; r=$?
@@ -691,6 +721,7 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   local held pickentries=${pickentries:-} pickfarrows=${pickfarrows:-}
   while :; do
     held=''
+    if [[ -v LANESEEN ]]; then LANESEEN=''; fi
     ovlbatch "$@" || return 1
     [ -n "$held" ] || return 0
     pickentries='' pickfarrows=''
@@ -710,6 +741,9 @@ ovlbatch() {
   # Both the early worker and the pick pass here. Only the pick cleans up old waits.
   local enabled
   enabled=$(jq -r '.rules.overlap' <<<"$3") || return 1
+  if [[ -v LANESEEN && $enabled = true ]]; then
+    LANESEEN=$(lanekey "$3") || return 1
+  fi
   OVLAHEAD=''
   [ -n "${preview:-}" ] || ovlended "$1" || return 1
   if [ "$enabled" != true ] && { [ -n "${preview:-}" ] || [ ! -e "$OVLWAITS" ]; }; then return 0; fi

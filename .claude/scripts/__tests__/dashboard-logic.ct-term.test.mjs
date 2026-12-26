@@ -556,9 +556,17 @@ test('terminal link clicks survive motion and output, while tmux receives drags 
     mouse('mousedown', 636);
     mouse('mousemove', 6, 20);
     mouse('mouseup', 6, 20);
+    assert.deepEqual(opened.splice(0), [next, next]);
+    // A redraw before crossing the wrap used to send a drag instead of opening the link.
+    mouse('mousedown', 636);
+    await write(repaint);
+    mouse('mousemove', 6, 20);
+    mouse('mouseup', 6, 20);
+    assert.deepEqual(inputs, []);
+    assert.deepEqual(opened.splice(0), [next]);
     mouse('mousedown', 204, 5, true);
     mouse('mouseup', 204, 5, true);
-    assert.deepEqual(opened, [next, next]);
+    assert.deepEqual(opened, []);
     assert.deepEqual(inputs, []);
   } finally {
     adapter.dispose();

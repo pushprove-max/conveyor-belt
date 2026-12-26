@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A lint script for Python durability and path traps that ruff does not see: `python3 .conveyor/lint-py-traps.py
+"""A lint script for Python traps that ruff does not see: `python3 .conveyor/lint-py-traps.py
 <file>...` prints each line that has one in the lint form (as the engine reads a lint command's findings),
 `<file>:<line>: <rule>: <why>`:
+- decision-io: even test files in the pick package must take their data from the record server.
 - raw-fsync: `os.fsync` (or `fsync` taken with `from os import fsync`) in a function that does not ask for
   F_FULLFSYNC. On macOS os.fsync leaves the data in the drive's own cache, which a power cut loses. Call flushed() of
   conveyor/pylib/tables.py, which uses F_FULLFSYNC where fcntl has it. flushed() itself is the one place that may call
   os.fsync with no other why. A test file (test_*.py, *_test.py, *.test.py, or one under a tests/ or __tests__/
-  folder) is not read.
+  folder) is exempt from this check.
 - realpath-contain: an `os.path.realpath(...)` result that reaches, in the same function, a containment check:
   `startswith` (as its receiver or argument), `os.path.commonpath`, or a comparison with `..` or `os.pardir`, as an
   operand or inside one such as a set (as a relpath of the result is checked; a relpath of it is checked by each of
@@ -14,8 +15,8 @@
   or under a dirfd, and check the opened file. A realpath of a path made from `__file__` alone (`__file__` and
   strings through os.path's abspath, dirname, join, normpath or realpath, each name bound only by its import and to
   one function, in a file that never binds `__file__` itself) is not one; any other value in it (a parameter, an
-  os.environ read) is, and test files are not read.
-A line opts out with a `# lint-traps: <why>` comment on it or on the line above (a string that holds it is not one);
+  os.environ read) is, and test files are exempt from this check.
+A line opts out of the last two checks with a `# lint-traps: <why>` comment on it or on the line above;
 the why is required. Exit 1 with a finding, 0
 with none, 2 when a file cannot be read or parsed, or is not a .py file."""
 import ast
@@ -36,10 +37,17 @@ PATHFUNCS = ("realpath", "commonpath")
 # The os.path functions a path made from __file__ alone may pass through (fileonly()).
 FILEFUNCS = ("abspath", "dirname", "join", "normpath", "realpath")
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+BLOCKED = {"subprocess", "socket", "socketserver", "ssl", "http", "urllib", "urllib3", "requests", "httpx",
+           "aiohttp", "websockets", "websocket", "ftplib", "smtplib", "poplib", "imaplib", "telnetlib",
+           "nntplib", "xmlrpc", "asyncio", "sqlite3"}
+OS_IO = {"system", "popen", "open", "fdopen"}
+RECORD_MODULES = {"records", "state", "tables"}
+RECORD_IO = {"readtext", "readjson", "lastline", "jsonlines", "writeatomic", "opened", "connect"}
+FILE_IO = {"open", "read_text", "read_bytes", "write_text", "write_bytes"} | RECORD_IO
 
 
 def istest(path):
-    """Whether path is a test file, which is not read."""
+    """Whether path is a test file."""
     parts = path.replace("\\", "/").split("/")
     name = parts[-1]
     return (name.startswith("test_") or name.endswith(("_test.py", ".test.py"))
@@ -67,13 +75,62 @@ def names(tree):
     return mods, funcs
 
 
+def decision(path):
+    return os.path.relpath(path).startswith("conveyor/pylib/snapshot/upnext/")
+
+
+def blocked_imports(node):
+    from_import = isinstance(node, ast.ImportFrom)
+    for a in node.names:
+        module = (node.module or "") if from_import else a.name
+        leaf = module.rsplit(".", 1)[-1]
+        if module.split(".")[0] in BLOCKED or leaf in RECORD_MODULES:
+            yield module
+        elif (a.name in RECORD_MODULES or a.name.rsplit(".", 1)[-1] == "snapshot"
+              or (from_import and leaf in {"", "snapshot"} and a.name in {"lines", "healthlines", "control", "*"})):
+            yield a.name
+        elif module == "os" and (a.name in OS_IO or a.name == "*"):
+            yield "os." + a.name
+        elif module in {"io", "builtins", "gzip", "bz2", "lzma"} and a.name == "open":
+            yield module + ".open"
+
+
+def decision_io(tree, mods):
+    # A record path can be supplied at run time. Check the operation, not the filename.
+    readers = RECORD_IO | {a.asname for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                           for a in n.names if a.name in RECORD_IO and a.asname}
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            for name in blocked_imports(n):
+                yield n.lineno, name
+        elif isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id in mods:
+            if n.attr in OS_IO:
+                yield n.lineno, n.attr
+        elif isinstance(n, ast.Name) and n.id == "open" and isinstance(n.ctx, ast.Load):
+            yield n.lineno, "open"
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in readers:
+            yield n.func.lineno, n.func.id
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in FILE_IO:
+            yield n.func.lineno, n.func.attr
+
+
 def findings(path, text):
     """The (line, rule, why) findings of the Python source text of path; SyntaxError when it cannot be parsed."""
     tree = ast.parse(text, filename=path)
+    mods, funcs = names(tree)
+    out = []
+    if decision(path):
+        out = [(line, "decision-io", f"Pick decisions cannot use {name}. Get the data from the record server.")
+               for line, name in decision_io(tree, mods)]
+    if not istest(path):
+        out.extend(traps(path, text, tree, mods, funcs))
+    return sorted(set(out))
+
+
+def traps(path, text, tree, mods, funcs):
     # The lines whose comment (a COMMENT token, never a string) holds the opt-out.
     marked = {t.start[0] for t in tokenize.generate_tokens(io.StringIO(text).readline)
               if t.type == tokenize.COMMENT and OPTOUT.search(t.string)}
-    mods, funcs = names(tree)
     rel = os.path.normpath(os.path.relpath(path)).replace("\\", "/")
     out = []
 
@@ -103,7 +160,7 @@ def findings(path, text):
     which = pathnames(tree, mods)
     for scope in [tree, *(n for n in ast.walk(tree) if isinstance(n, SCOPES))]:
         out.extend((line, "realpath-contain", RWHY) for line in contained(scope, which) if not optout(line))
-    return sorted(set(out))
+    return out
 
 
 def pathnames(tree, mods):
@@ -264,7 +321,7 @@ def main(argv):
             print(f"lint-py-traps: {f} is not a .py file", file=sys.stderr)
             rc = 2
             continue
-        if istest(f):
+        if istest(f) and not decision(f):
             continue
         try:
             with open(f, encoding="utf-8") as h:

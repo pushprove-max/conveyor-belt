@@ -50,8 +50,12 @@ as the commit's author. To sign off commits you made already, run `git rebase --
   `.conveyor/lint-py-traps.py` checks non-test Python files for `raw-fsync` (`os.fsync` in a function that does not
   ask for `F_FULLFSYNC`: call `flushed()` in `conveyor/pylib/tables.py` instead) and `realpath-contain` (an
   `os.path.realpath` result used in a containment check, except a path made from `__file__` alone). A line opts out
-  with a `# lint-traps: <why>` comment on that line or the line above, with a reason required. A change to `ruff.toml`
-  or `.conveyor/lint-py-traps.py` is lint policy.
+  with a `# lint-traps: <why>` comment on that line or the line above, with a reason required.
+  In `conveyor/pylib/snapshot/upnext/`, `decision-io` also checks test files and has no opt-out. Get the data from
+  the record server. Do not open files, import network modules or use `subprocess`, `os.system` or `os.popen` there.
+  Import the parts you need from `snapshot`. Leave `lines`, `healthlines`, `control` and the modules `records`,
+  `state` and `tables` to the record server.
+  A change to `ruff.toml` or `.conveyor/lint-py-traps.py` is lint policy.
 - ESLint is the linter of the Board's JavaScript: the pack's `lint` field runs `.conveyor/lint-js.sh` on each changed
   `.js` file under `.claude/dashboard` (not the files under `.claude/dashboard/vendor`), read only, and a warning is a
   finding too. Its config, `eslint.config.js`, keeps ESLint's recommended rules, adds the complexity rules
