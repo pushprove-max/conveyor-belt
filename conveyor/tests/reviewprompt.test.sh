@@ -563,6 +563,7 @@ EOF
     printf -v prefix "# Rules\n\n%s\n\n" "$rules"
     rule="project rule"
     printf -v agents "# AGENTS.md\n%s" "$rule"
+    JUDGEDIFFLINES=1 # Keep the diff on disk so Claude also gets a path to check.
     for c in c7 c8; do
       echo "$rule" > "$CARDS/$c/AGENTS.md" && git -C "$CARDS/$c" add AGENTS.md || exit 1
     done
