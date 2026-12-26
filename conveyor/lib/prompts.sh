@@ -540,9 +540,10 @@ NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|NOTE
 # (prefix ROLLOUT) or a card's `Rollout:` commit trailers (prefix Rollout, donewhen.sh trailerbrief()), each of the shape above.
 # They are steps in order: each is kept once, where it is first named, and never sorted (ROLLOUTONCE).
 ROLLOUTONCE='reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)'
+ROLLOUTJQ='def rollouts($k): [.[] | ltrimstr($k) | split(" | ") | map(gsub("^[[:space:]]+|[[:space:]]+$"; ""))
+    | {action: .[0], fails: .[1], place: .[2]}] | '"$ROLLOUTONCE"';'
 rollouts() { # <file> <prefix>
-  { grep -E "^$2: $ROLLOUT" "$1" 2>/dev/null || :; } | jq -cRn --arg k "$2: " '[inputs | ltrimstr($k) | split(" | ") | map(gsub("^[[:space:]]+|[[:space:]]+$"; ""))
-    | {action: .[0], fails: .[1], place: .[2]}] | '"$ROLLOUTONCE"
+  { grep -E "^$2: $ROLLOUT" "$1" 2>/dev/null || :; } | jq -cRn --arg k "$2: " "$ROLLOUTJQ"'[inputs] | rollouts($k)'
 }
 # A `DECLINED:` line is a finding the judge declined (judged()), with the judge's reason: it holds no verdict, causes
 # no fix round and is never filed. A `MINOR:` line is an accepted P3 finding while the control record's rule P3 is

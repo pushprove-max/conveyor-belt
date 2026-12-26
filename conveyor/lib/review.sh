@@ -57,8 +57,9 @@ reviewactive() { # <issue json>
   dwgoneargs "$1" || return 1
   jq -ce "${DWGONE[@]}" "$DWITEMS"'(.body // "") as $b | dwtexts | [range(1; length + 1)] - dwgone($b) - dwaccepted($b) - dwfullsuite' <<<"$1"
 }
+HOLDSJQ='def holds($re): [.[] | select(test($re)) | capture("DONE-WHEN: D(?<n>[1-9][0-9]*) holds").n | tonumber] | unique;'
 reviewholds() { # <review file>
-  jq -Rnc --arg re "$DWHOLD" '[inputs | select(test($re)) | capture("DONE-WHEN: D(?<n>[1-9][0-9]*) holds").n | tonumber] | unique' "$1"
+  jq -Rnc --arg re "$DWHOLD" "$HOLDSJQ"'[inputs] | holds($re)' "$1"
 }
 reviewmissing() { # <review file> <active Done-when numbers> [before the judge turns NO-GO into GO]
   [ "$2" != '[]' ] && { [ -n "${3:-}" ] || [ "$(verdict "$1")" = GO ]; } || return 0
