@@ -693,7 +693,9 @@ class Plans:
             return None
         body = plan_review_body(act, body)
         if not plan_body_ok(act, body):
-            return self.send_error(400)
+            if act in ('rename', 'copy'):
+                return self.reply(400, 'Check the plan and description. Enter a name of 1 to 80 characters on one line.')
+            return self.reply(400, f'Check the project, revision and fields for the plan action {act}.')
         return self.plan_write(act, plan, body, user, m.group(2) if delete else None)
 
     def plan_write(self, act, plan, body, user, shot):

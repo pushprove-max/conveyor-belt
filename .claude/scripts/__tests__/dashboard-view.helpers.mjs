@@ -382,7 +382,7 @@ export function bootFiles(w, failing = []) {
   }
 }
 
-// Page file `page` in page `w` (focus.js, app.js and head.js ran): its body and root class, then each of its own script tags in
+// Page file `page` in page `w` (shared scripts ran): its body and root class, then each of its own script tags in
 // its order, boot.js as bootFiles() runs it (its files, then the start).
 function loadPage(w, page, failing) {
   const src = read(page);
@@ -390,7 +390,7 @@ function loadPage(w, page, failing) {
   w.document.body.innerHTML = /<body>([\s\S]*)<\/body>/.exec(src)[1].replace(/<script\b[\s\S]*?<\/script>/g, '');
   for (const f of scriptSrcs(src)) {
     if (f === 'boot.js') bootFiles(w, failing);
-    else if (f !== 'focus.js' && f !== 'app.js' && f !== 'head.js') w.eval(read(f));
+    else if (!['focus.js', 'refusals.js', 'app.js', 'head.js'].includes(f)) w.eval(read(f));
   }
   return w;
 }
@@ -620,6 +620,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
     };
   }
   w.eval(read('focus.js'));  // index.html loads it first: app.js and the parts call its helpers
+  w.eval(read('refusals.js'));
   w.eval(read('app.js'));
   w.eval(read('head.js'));
   if (loader && page) return loadPage(w, page, failing);

@@ -5,6 +5,9 @@ what landed, the Declined findings and why, what each card cost, and the loop's 
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
+When the Board refuses a change, it shows the reason in plain text. If you need to sign in again, the Board
+asks you to log in.
+
 ## Pulse
 
 Pulse shows the belt in a narrow pane you can put beside your CLI.

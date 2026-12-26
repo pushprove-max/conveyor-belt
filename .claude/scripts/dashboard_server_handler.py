@@ -154,7 +154,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         # A pattern scan value refused: its flag and what it takes (pattern_scan_why(), the patterns part's).
         why = None if machine or not (isinstance(body, dict) and isinstance(body.get('args'), list) and all(isinstance(x, str) for x in body['args'])) \
             else _patterns.pattern_scan_why(body.get('action'), body['args'])
-        return self.reply(400, why) if why else self.send_error(400)
+        return self.reply(400, why or 'Check the action and its arguments.')
 
     @staticmethod
     def _admin_required(action, args, user):
@@ -387,7 +387,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         except ValueError:
             body = None
         if not isinstance(body, dict):
-            self.send_error(400)
+            self.reply(400, 'The request must contain a JSON object.')
             return None
         return body
 
@@ -939,7 +939,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         except ValueError:
             return self.send_error(400)
         if not answer_ok(body):
-            return self.send_error(400)
+            return self.reply(400, 'Check the decision and project. Enter an answer of 1 to 500 characters on one line.')
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
             return self.reply(401, 'log in to answer')
         return self._record_answer(user, body)

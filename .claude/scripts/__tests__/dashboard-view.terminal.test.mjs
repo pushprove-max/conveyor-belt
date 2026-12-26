@@ -1655,6 +1655,12 @@ test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, disables
     await settle();
     assert.match(errEl.textContent, /admin access is required/i);
 
+    // After the origin is removed, Python's 403 page leaked into the policy dialog.
+    nextResp = () => new Response('<h1>Forbidden</h1>', { status: 403, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    submitBtn.click();
+    await settle();
+    assert.equal(errEl.textContent, 'The server refused the request (HTTP 403).');
+
     // Escape clears the authenticator code, unsaved origin, and error message.
     doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     assert.equal(doc.getElementById('modal-policy').hidden, true);
@@ -1680,7 +1686,7 @@ test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, disables
     await settle();
     await settle();
 
-    assert.deepEqual(posted[3], { mode: 'admin-mfa', origin: 'https://board.example.com:8443', code: '654321' });
+    assert.deepEqual(posted[4], { mode: 'admin-mfa', origin: 'https://board.example.com:8443', code: '654321' });
     assert.equal(doc.getElementById('modal-policy').hidden, true);
     assert.equal(codeEl.value, '');
     assert.equal(originEl.value, '');

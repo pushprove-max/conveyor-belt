@@ -495,7 +495,7 @@ def fresh():
     write(os.path.join(OUT, 'index.html'), 'page\n')
     write(os.path.join(T, 'outside'), 'secret\n')
     # The login page's files; ct-shell.css is there too, so its 302 with no login is the guard's, not a missing file's.
-    for f in ('login.html', 'login.js', 'focus.js', 'login.css', 'ct-shell.css', 'icon.svg'):
+    for f in ('login.html', 'login.js', 'focus.js', 'refusals.js', 'login.css', 'ct-shell.css', 'icon.svg'):
         shutil.copy(os.path.join(VIEW, f), OUT)
 
 

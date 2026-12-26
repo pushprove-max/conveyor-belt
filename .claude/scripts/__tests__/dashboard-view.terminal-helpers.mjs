@@ -211,7 +211,9 @@ export async function bootTerminalPage({
   w.WebSocket = makeFakeWsClass(sockets);
   w.CT_TERM = termAdapter || makeFakeTermAdapter(adapters);
   if (typeof setup === 'function') setup(w);
-  w.eval(read('focus.js'));
+  for (const script of w.document.querySelectorAll('script[src="/focus.js"], script[src="/refusals.js"]')) {
+    w.eval(read(script.getAttribute('src').slice(1)));
+  }
   const origQuiet = w.DASH_FOCUS.focusQuiet;
   w.DASH_FOCUS = Object.freeze({
     ...w.DASH_FOCUS,
