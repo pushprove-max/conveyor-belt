@@ -375,6 +375,11 @@ If a pass fails, the worker logs the step that failed and tries again after one 
 if it cannot read the card records. If the worker exits unexpectedly, the loop starts it again at the next
 turn. Cards in flight keep running.
 
+The loop checks for a card to start as soon as it gets a new issue list or another project
+gives back a machine slot. It also checks when a timed pause ends for a project or the machine,
+a limit resets or a new local day starts. It checks the card records, control record, host file and issue list
+once a second in case it missed a signal.
+
 Every 30 seconds the loop checks for stuck cards and cards whose process is gone.
 The loop can start another card while it checks. It runs Self-heals and the other
 side jobs once a minute and the archive once an hour. If a check comes due while

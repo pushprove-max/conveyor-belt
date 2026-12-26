@@ -467,9 +467,9 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     stdb ask lines cards >/dev/null 2>&1 || :
     w=$(locked claim "$1" "$3" "$me") || { rm -f "$3.idle"; block "$1" "$2" "$3" "$5: the engine could not write the claim on the files of the card"; return 1; }
     # While it only sleeps out a wait on a card, <worktree>.idle stands: the machine's count (room()) leaves the card
-    # out then, as idle() (lib/run.sh) counts it; the card cap counts it. It goes before any work of the card, and so
+    # out then, as idle() (lib/runwake.sh) counts it; the card cap counts it. It goes before any work of the card, and so
     # does the <worktree>.nocap mark of the land step: its lint, checks and tests run before the landing, so the loop
-    # counts the card against the cap then (capmark(), lib/run.sh).
+    # counts the card against the cap then (capmark(), lib/runwake.sh).
     if [ -n "$w" ]; then
       # Each wait begins with its start line, one after a session of this call too (a card that kept its claim through
       # the session that brought it onto main): `health` counts a wait whose start line is the card's last.

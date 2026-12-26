@@ -355,13 +355,10 @@ seed() {
   # (healsonce(), lib/heals.sh); and the pass that fills heal, marked as run (healsrejudge()), so it takes no stub judge answer. Their cases remove them.
   echo '{"time":"2026-01-01T00:00:00Z","ended":"2026-01-01T00:00:00Z","judge":null,"items":[]}' > "$ST/healssort.jsonl"; echo 1 > "$ST/selfheals.healed"
 }
-# The loop's turns, for a check that something did not happen: a case waits for turns the loop takes, not for seconds
-# in which a busy machine's loop may have taken none. watchturns (after setup, before the loop starts) has every loop
-# started from here on note the wait that ends each of its turns in $TURNS, a line holding its main checkout: the
-# engine's own sleep is this function, which knows the wait by its caller (runpause(), lib/run.sh).
-# turns <n> [<main>] (default: $R) returns once that loop has begun <n>
-# more of those waits; the turn between two of them ran whole after the call, so two are one whole turn at least.
-# atturn <commands>: a loop's next such wait runs them (bash) before it is noted, so `turns 1` after it returns once
+# watchturns (after setup, before the loop starts) notes each one-second tick of runpause() in $TURNS
+# with a line holding the main checkout. One wait can have several ticks. Set poll and idle to 1 to count turns.
+# turns <n> [<main>] (default: $R) returns once that loop has begun <n> more ticks.
+# atturn <commands>: a loop's next tick runs them (bash) before it is noted, so `turns 1` after it returns once
 # they ran. They run between two turns, never in one: a file one part of a turn read and a later part reads again
 # reads the same to both. A wait ended before they ran or were cleared runs them again: they must do no harm twice.
 # The machine's Conveyor (machineloop) notes the wait that ends each of its turns as a line `machine`: turns <n> machine.

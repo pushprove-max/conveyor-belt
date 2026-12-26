@@ -106,6 +106,7 @@ t_guardhistory() {
      builder: [{roles:["builder"]}, $both, ["first",40]],
      busy: [{}, [reading("first"; 95; 60), (range(450) | reading("second"; 10; 30))], ["first",95]],
      expired: [{}, [reading("second"; 99; 86400) + {resetsAt:($t - 3600 | todate)}, $both[0]], ["first",40]],
+     freshExpired: [{}, [reading("second"; 99; 30) + {resetsAt:($t | todate)}, $both[0]], ["first",40]],
      replaced: [{}, [$both[], reading("second"; 55; 10)], ["second",55]]}' > "$STUB/history"
   fx_in '
     c=$(ctl) && modelcatalog catalog || exit 1

@@ -768,7 +768,7 @@ cardland() {
       parsecheck=1; go=end; mergeparse "$t" "$((rc - 2))"; return
     fi
     # Not landed (main moved, a release run, a conflict): it lands no more now, so the loop counts it against
-    # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
+    # the cap again (capmark(), lib/runwake.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it
     # waits for room under the cap among them (caphold()), so a landing that failed never puts more cards to work than the cap. A refusal goes on its land refused line (landrefused(), lib/claim.sh).
     rm -f "$wt.nocap"; landrefused "$t" "$lst" "${t5[@]}"

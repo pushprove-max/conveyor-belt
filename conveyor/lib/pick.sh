@@ -80,9 +80,15 @@ mhost() {
 }
 # <running> <wants> [<last>]: this loop's slot file, written under the machine lock; last is kept unless given.
 slotput() {
-  local l=${3:-}; [ -n "$l" ] || l=$(jq -r '.last // 0' "$MSLOT" 2>/dev/null) || l=0
-  jq -cn --argjson p "$$" --arg t "$(p_started $$)" --argjson r "$1" --argjson w "$2" --argjson l "${l:-0}" --arg u "$STATE.run" \
-    '{pid: $p, started: $t, running: $r, wants: $w, last: $l, run: $u}' > "$MSLOT.new" && mv -f "$MSLOT.new" "$MSLOT"
+  local l=0 released=false
+  if [ -s "$MSLOT" ]; then
+    read -r l released < <(jq -r --argjson r "$1" --argjson w "$2" '
+      [.last // 0, (.running > $r or (.wants == true and ($w | not)))] | @tsv' "$MSLOT") || return 1
+  fi
+  jq -cn --argjson p "$$" --arg t "$(p_started $$)" --argjson r "$1" --argjson w "$2" --argjson l "${3:-$l}" --arg u "$STATE.run" \
+    '{pid: $p, started: $t, running: $r, wants: $w, last: $l, run: $u}' > "$MSLOT.new" && mv -f "$MSLOT.new" "$MSLOT" || return 1
+  # Publish after the count, under the same lock. Unchanged counts must not wake each other.
+  [ "$released" != true ] || touch "$MACH/released"
 }
 mlocked() { mkdir -p "$MACH/slots" && ( flock -w 30 4 || exit 1; "$@" ) 4>>"$MACH/lock"; }
 # The loop's turn: its cards running now, and no card waiting for a slot when it does not ask for one (asking empty).
