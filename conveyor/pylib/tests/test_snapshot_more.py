@@ -17,7 +17,7 @@ the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot
 # unit: conveyor/pylib/snapshot/snapopen.py
 # unit: conveyor/pylib/snapshot/timerates.py
 # unit: conveyor/pylib/snapshot/healthrun.py
-# unit: conveyor/pylib/snapshot/upnext.py
+# unit: conveyor/pylib/snapshot/upnext/__init__.py
 # unit: conveyor/pylib/snapshot/cards.py
 # unit: conveyor/pylib/snapshot/release.py
 # unit: conveyor/pylib/snapshot/stuck.py

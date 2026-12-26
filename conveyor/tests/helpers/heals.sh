@@ -6,6 +6,14 @@ hguard() {
 }
 # Case helpers from heals.test.sh that other case files use too: each file that uses one sources this file.
 
+kturn() { fx_in 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
+    # With no saved issues, turnask calls turnsay before we can wait for upkeep.
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said= runcards= bhold=
+    turnask; result=$?
+    wait "$keeper" && exit "$result"'
+  [ "$RC" = 0 ] || fail "upkeep turn failed (rc $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # An open issue <n> of area:engine with <title> and <body>, as gh lists it.
 hissue() { # <n> <title> <body> [<label>...]
   jq -cn --argjson n "$1" --arg t "$2" --arg b "$3" '{number: $n, title: $t, body: $b, state: "OPEN", milestone: null, createdAt: "2026-01-01",

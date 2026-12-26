@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the checks with no model call before a review is spent (cardreview(), lib/card.sh, and prereview(),
-# lib/cardland.sh): a pending parse check of a merge onto main (mergeparse()), the commit trailers
+# lib/cardland.sh): a pending parse check of a merge onto main (mergeparse()), lint policy, the commit trailers
 # (trailergate(), lib/cardtrail.sh) and the persisted-contract check (contractgate(), lib/contract.sh). A fix session
 # here is a fix round with no review; cardready() still checks the trailers of the change that lands. Also the review
 # gate's lint fix after a split's fix (lintfixed).
@@ -11,6 +11,164 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
+
+# An unrequested policy edit used to spend a review before the builder could undo it.
+# Leaving it in place gets one fix only and still requires the owner's yes.
+t_prereviewpolicy() {
+  ckpt after_build
+  tune '.lint = {commands: [{files: ["*.txt"], run: "true"}], policy: ["a.txt"]}'
+  fx_in "$PREREVIEW"'issue=$(jq -c ".[0]" "$STUB/issues.json")
+    visgate() { :; }
+    cardreview; echo "$go $pass" >> "$o"
+    pass=1; prereview; [ -z "$go" ] || exit 3
+    go=end; cardready'
+  allset
+  [ "$(head -2 "$T/$CASE/order")" = $'session: # Lint policy change\nnext 0' ] &&
+    grep -q "^block: .*it changes lint policy: a.txt" "$T/$CASE/order" ||
+    fail "policy fix did not precede review or replaced approval: $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
+# Stray lines must not spend a session. A dropped duplicate still matters for a
+# required token, even when its first line satisfied owing(). Markdown must not hide either token.
+t_prereviewdrops() {
+  ckpt after_build
+  tune '.commit.trailers = [{when: "^c.txt$", token: "Checked-by", ask: "Say who checked it."}]'
+  echo c > "$FXWT/c.txt" && git -C "$FXWT" add c.txt || fail "stage c.txt"
+  printf 'stray\nChecked-by: test\nNote: %0300d\n- **Note:** stray\n' 1 > "$FXWT.trailers"
+  fx_in "$PREREVIEW"'prereview; [ -z "$go$tsess" ] || exit 3
+    printf "Rollout: %0291d\nchecked-by:missing space\n" 1 >> "$wt.trailers"
+    printf "%s\n" "- Rollout: migrate" "**Checked-by:** test" "* **Rollout**: deploy" >> "$wt.trailers"
+    trailergate; echo "$go" >> "$o"
+    printf "%s\n" "$tdrop" >> "$o"'
+  allset
+  [ "$RC" = 0 ] && grep -q "ignored dropped commit trailer" "$T/$CASE/run.out" &&
+    grep -q "^session: # A commit trailer is dropped" "$T/$CASE/order" &&
+    grep -q "^block: .*still dropped" "$T/$CASE/order" &&
+    [ "$(tail -6 "$T/$CASE/order")" = "$(printf 'end\nRollout: %0291d\nchecked-by:missing space\n- Rollout: migrate\n**Checked-by:** test\n* **Rollout**: deploy' 1)" ] ||
+    fail "wrong dropped lines stopped the card: $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
+# Empty paths must skip the checker, even when the hook is installed.
+t_contractempty() {
+  ckpt after_build
+  tune '.guards.contract = {paths: [], deployScript: "deploy", contentPattern: "writer"}'
+  fx_in "$PREREVIEW"'contracthook() { echo called >> "$o"; return 1; }
+    prereview; [ -z "$go" ]'
+  [ "$RC" = 0 ] && [ ! -e "$T/$CASE/order" ] || fail "empty contract invoked hook or blocked: $(cat "$T/$CASE/run.out")"
+}
+
+# The landing test repeated the prereview walk. Reuse only a clean pass and
+# invalidate it for a changed tree, push history or checker.
+t_contractpass() {
+  ckpt after_build
+  tune '.guards.contract = {paths: ["a.txt"], deployScript: "deploy", contentPattern: "writer"}'
+  cat > "$T/$CASE/checker" <<EOF
+if [ "\$1" = --base-only ]; then git rev-parse HEAD; exit; fi
+echo walk >> "$T/$CASE/order"
+EOF
+  fx_in "$PREREVIEW"'contracthook() { echo "$T/$CASE/checker"; }
+    began() { :; }; pushgate() { echo test >> "$o"; return 1; }
+    prereview; [ -z "$go" ] || exit 3
+    cardtest
+    echo changed >> "$wt/a.txt"; git -C "$wt" add a.txt || exit 4
+    cardtest
+    git -C "$R" commit -qm advance --allow-empty || exit 5
+    cardtest
+    echo "echo BLOCKED: writer; exit 2" >> "$T/$CASE/checker"
+    contractwaived() { echo waived; }
+    cardtest; cardtest'
+  allset
+  [ "$(paste -sd "|" "$T/$CASE/order")" = "walk|test|walk|test|walk|test|walk|test|walk|test" ] ||
+    fail "wrong contract walks across prereview and cardtest: $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
+# shellcheck disable=SC2016 # expanded in fx_in
+CEILING=$PREREVIEW'vmode="" rv=$REVIEW pretold="" fixtree="" rounds=2 earlier="" rebased="" tfix="" lfix="" privfix="" p1fix=""
+    pretest() { :; }; prereview() { go=""; }; began() { :; }
+    reviewed() {
+      echo review >> "$o"
+      printf "%s\n" "[P1] a.txt:1 drops the change" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"
+      echo "{}"
+    }
+    judgeon() { return 1; }
+    cardreview
+    [ -z "$go" ] || exit 2
+    afterreview || exit 3
+'
+# A rebase, test fix or landing lint fix used to start a review even after the last allowed round.
+t_reviewceiling() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in "$CEILING"'
+    [ "$after:$stop" = last:max-reviews ] || { echo "default P1 added a review: $after $stop"; exit 1; }
+    for path in rebased tfix lfix; do
+      ( rounds=0 pass=1
+        printf -v "$path" 1
+        cardreview
+        [ "$go" = end ] || { echo "$path started another review"; exit 1; }
+      ) || exit 1
+    done'
+  [ "$RC" = 0 ] && [ "$(grep -c ^review "$T/$CASE/order")" = 1 ] && [ "$(grep -c "^block: .*reviewsmax" "$T/$CASE/order")" = 3 ] \
+    || fail "review limit after rebase, test fix or lint fix: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+}
+
+# The ceiling blocked the opted-in P1 review, or let a later test fix spend a fifth review.
+t_finalreview() {
+  ckpt after_build
+  tune '.review.extraReview = true'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in "$CEILING"'
+    [ "$after" = fix ] || exit 4
+    p1fix=1 pass=2
+    cardreview
+    [ -z "$go" ] && afterreview && [ "$after" = last ] || exit 5
+    tfix=1 pass=3
+    cardreview
+    [ "$go" = end ]'
+  [ "$RC" = 0 ] && [ "$(grep -cx review "$T/$CASE/order")" = 2 ] && grep -q "^block: .*after 4 reviews" "$T/$CASE/order" \
+    || fail "wrong P1 review allowance (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
+# A retry lost both the reviews before a port and the review of the port itself.
+t_portreviewlimit() {
+  resumesetup 7
+  portkept 7 c1-7 'review 2: the change needs another review after 3 reviews' 'echo changed > a.txt' '' "$(
+    kline c1-7 7 review NO-GO
+    kline c1-7 7 review GO
+    kline c1-7 7 rebase ok '{"port":true}'
+    kline c1-7 7 review NO-GO '{"portDiff":true}'
+  )"
+  loop retry 7 >/dev/null || fail "retry of the port failed"
+  # shellcheck disable=SC2016 # expanded after resumeplan in the retry worktree
+  resumed 7 'FXWT=$wt
+    '"$PREREVIEW"'c=c9
+    cardreview'
+  grep -q "^block: .*after 3 reviews" "$T/$CASE/order" || fail "retry reset the review count: $RESUMED $(cat "$T/$CASE/run.out")"
+}
+
+# The queue switch used to decide whether the same P3 review reached the fixer.
+t_p3minor() { p3review on off; }
+t_p3repair() { p3review off on; }
+p3review() {
+  ckpt after_build
+  loop control rules "P3=$1" "p3fix=$2" minorstop=off >/dev/null || fail "could not set P3=$1 p3fix=$2"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in "$PREREVIEW fixes=$2
+  "'vmode="" rv=$REVIEW pretold="" fixtree="" rounds=0 earlier="" rebased="" tfix="" lfix="" privfix="" p1fix=""
+    pretest() { :; }; prereview() { go=""; }; began() { :; }
+    reviewed() { printf "%s\n" "[P3] a.txt:1 typo" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }
+    judgeon() { return 1; }
+    cardreview
+    [ -z "$go" ] || exit 2
+    afterreview
+    if [ "$fixes" = off ]; then
+      [ "$res $after" = "GO go" ] && grep -Fxq "MINOR: [P3] a.txt:1 typo" "$wt.review"
+    else
+      [ "$res $after" = "NO-GO fix" ]
+    fi || { echo "$res $after: $(cat "$wt.review")"; exit 3; }'
+  [ "$RC" = 0 ] || fail "p3fix=$2 gave the wrong review outcome (exit $RC): $(cat "$T/$CASE/run.out")"
+}
 
 # Bug it catches (issue 2938): a fast resolver's merge (fastfit()) or a landing conflict set parsecheck and went back
 # to cardreview(), where only pretest() ran mergeparse(), and pretest() returns first once the tests before a review

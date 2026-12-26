@@ -758,7 +758,7 @@ filecmd() { # <the pack's test.fileCommand> [files [fast [the pack's test.poolCo
       '  [ "$k" = fail ] && [ -n "$f" ] || continue; [ ${#fs[@]} = 0 ] || ! grep -qxF -- "$f" <<<"$(printf "%s\n" "${fs[@]}")" || continue; fs+=("$f")' \
       'done < "${CONVEYOR_TEST_RERUN:-/dev/null}"'
   fi
-  printf '%s\n' "$(declare -f fileeach fe_finish fe_traceenv fe_tracepath fe_begin fe_shown fe_end fe_waited fe_clock fe_grow fe_pool fe_kept loadfactor p_load p_darwin closefds)" "${p}fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
+  printf '%s\n' "$(declare -f fileeach fe_finish fe_traceenv fe_tracepath fe_begin fe_shown fe_end fe_waited fe_clock fe_grow fe_pool fe_kept loadfactor p_load p_darwin slot_grouplive closefds)" "${p}fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
 }
 # The awk program that prints a test file's own time limit: the number of its `# timeout: <seconds>` line in the
 # comments the file starts with (as the engine's runner reads it for its cases), words after the number (a note) left
@@ -895,7 +895,9 @@ testonce() { # <worktree> <cmd>
     CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_LIVE=$(loadlive) CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" "${priority[@]}" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
   pid=$!; testclock $pid "$1.turnwait" "$lim" & clock=$!
   watch $pid "$1.test" "$1.live" test; rc=$?
-  kill $clock 2>/dev/null; wait $clock 2>/dev/null; rm -f "$1.turnwait" "$1.gitconfig" # the run's git config (testgit()), with its run ended, whatever its exit
+  kill $clock 2>/dev/null; wait $clock 2>/dev/null; rm -f "$1.turnwait"
+  # A traced run needs the config until cardstore or fullcached has bound its contents.
+  [ -n "${TEST_DEPS:-}" ] || [ "${TC_FULL_GIT:-}" = "$1.gitconfig" ] || rm -f "$1.gitconfig"
   reported "$1" "$t0"
   # timeout made the command a process group of its own ($pid): a process left of it that closed the slot's
   # descriptor still keeps the slot (slot_left).

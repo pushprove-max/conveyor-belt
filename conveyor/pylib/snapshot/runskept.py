@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's per-card figures (metrics.cardruns()), made again only for the issues whose cards changed, from a
-summary kept beside the card records (<state>.cardruns): each build
+summary kept beside the card records (<state>.cardruns.db): each build
 measured every card of the history again, and grew with the card count.
 
 What metrics.runs() makes of a card reads only the cards of its issue, and of the rest only: the samples (slot(): each
@@ -8,7 +8,7 @@ card's count of samples, and of full samples, and the wait causes they name for 
 to its pick), now (only when a card of the issue is open, or blocked and not retried: opened()), every and yes. So the
 cards of an issue are measured only when their lines, or what they read of those, changed since the last build; the
 rest are taken from the summary. Each line holds a group hash, the printed metrics.cards row, the sums, pricing,
-issue key and card id. The header binds the code, pricing inputs, lineage, sample prefix, size, mtime and body sum.
+issue key and card id. The database binds the code, pricing inputs, lineage and sample prefix to the checksums of the groups.
 For issue zero the issue key includes the card id, prior blocks and next pick. Shared names join all issues.
 
 Readers of an ended card:
@@ -23,18 +23,19 @@ Readers of an ended card:
   cuts reads step, time, writes and judgeWrites from the source steps. The benchmark reads positive step prices,
   model, time, unread and usage. PrintedRow parses its text on an unlisted lookup."""
 import bisect
+import contextlib
 import functools
 import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
 
 from .. import views
 from ..cardruns import isnum
 from . import metrics, snapcost, snapdefs, timerates
-from .facts import writeatomic
 from .jqv import each, enc, fromdate, fromdate_or, g, loads, sort_by, tostring
 from .jqv import key as jqkey
 
@@ -110,27 +111,34 @@ def grouped(cs, key, now, sm, groups, dirty):
 def readkept(path, expected=None):
     from .linesum import sha
 
-    with open(path, "rb") as fh:
-        head = fh.readline()
-        check, header = head.rstrip(b"\n").split(b" ", 1)
-        if check != sha(header).encode():
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        db.execute("BEGIN")
+        record = db.execute("SELECT header, digest FROM summary").fetchone()
+        if record is None:
+            raise ValueError("missing card summary header")
+        header, digest = record
+        if sha(header.encode()) != digest:
             raise ValueError("bad card summary header")
-        key, generation, offset, size, stamp, checksum, meta = header.decode().split(" ", 6)
+        key, meta, checks = json.loads(header)
         if expected is not None and key != expected:
             return None, []
-        stat = os.fstat(fh.fileno())
-        body = fh.read()
-    if (stat.st_size != int(size) + len(head) or stat.st_mtime_ns != int(stamp)) and sha(body) != checksum:
-        raise ValueError("bad card summary checksum")
-    info = dict(json.loads(meta), g=generation, b=int(offset)) if meta != "null" else None
-    return info, (line.split("\t") for line in body.decode().split("\n")[:-1])
+        rows = []
+        for issue, body in db.execute("SELECT issue, body FROM runs"):
+            if checks.pop(issue, None) != sha(body):
+                raise ValueError("bad card summary checksum")
+            rows.extend(line.split("\t") for line in body.decode().split("\n")[:-1])
+        if checks:
+            raise ValueError("missing card summary group")
+        return meta, rows
 
 
 class Cache:
     def __init__(self, f, pricing):
         from .linesum import sha
 
-        self.path = f.state + ".cardruns"
+        self.path = f.state + ".cardruns.db"
         self.key = sha(enc([code(), pricing, os.environ.get("TZ"), list(time.tzname), time.timezone]).encode())
         self.groups = {}
         self.prices = {}
@@ -145,7 +153,7 @@ class Cache:
             self.meta = meta
         except FileNotFoundError:
             pass
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, sqlite3.Error) as exc:
             print(f"conveyor: cannot read {self.path}: {exc}", file=sys.stderr)
             self.groups.clear()
             self.prices.clear()
@@ -171,17 +179,31 @@ class Cache:
         self.current.append(saved)
         return usage
 
-    def keep(self, rows, meta):
+    def keep(self, groups, changed, meta):
         from .linesum import sha
 
-        body = "".join("\t".join(row) + "\n" for row in rows)
-        data = body.encode()
-        stamp = time.time_ns()
-        lineage = f"{meta['g']} {meta['b']}" if meta else "- 0"
-        rest = {k: v for k, v in meta.items() if k not in ("g", "b")} if meta else None
-        header = f"{self.key} {lineage} {len(data)} {stamp} {sha(data)} {enc(rest)}"
-        if not writeatomic(self.path, f"{sha(header.encode())} {header}\n{body}", mode=0o600, mtime_ns=stamp):
-            print(f"conveyor: cannot write {self.path}", file=sys.stderr)
+        try:
+            os.close(os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600))
+            with contextlib.closing(sqlite3.connect(self.path)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("CREATE TABLE IF NOT EXISTS runs(issue TEXT PRIMARY KEY, groupkey TEXT, body BLOB, digest TEXT)")
+                db.execute("CREATE TABLE IF NOT EXISTS summary(header TEXT, digest TEXT)")
+                stored = {issue: (key, digest) for issue, key, digest in db.execute("SELECT issue, groupkey, digest FROM runs")}
+                # Another snapshot may have committed while this one measured the changed groups.
+                for issue in groups.keys() - changed.keys():
+                    if issue not in stored or stored[issue][0] != self.groups[issue][0][0]:
+                        return
+                db.executemany("DELETE FROM runs WHERE issue=?", [(k,) for k in stored.keys() - groups.keys()])
+                checks = {k: stored[k][1] for k in groups.keys() - changed.keys()}
+                for issue, rows in changed.items():
+                    body = "".join("\t".join(row) + "\n" for row in rows).encode()
+                    checks[issue] = sha(body)
+                    db.execute("INSERT OR REPLACE INTO runs VALUES(?,?,?,?)", (issue, rows[0][0], body, checks[issue]))
+                header = json.dumps([self.key, meta, checks], separators=(",", ":"))
+                db.execute("DELETE FROM summary")
+                db.execute("INSERT INTO summary VALUES(?,?)", (header, sha(header.encode())))
+        except (OSError, sqlite3.Error) as exc:
+            print(f"conveyor: cannot write {self.path}: {exc}", file=sys.stderr)
 
 
 def _delta_touched(link, start, end):
@@ -302,7 +324,7 @@ def restore(c, run, raw, sums, fresh):
         row["x"] = {**c["x"], "tokens": sums["tokens"]}
     row.rates = sums.get("rates")
     row.printed = views.PrintedRow(raw, snapcost.metricrow(row))
-    row.printed.history = None if fresh else sums.get("history")
+    row.printed.history = sums.get("history")
     row.printed.steps = c.get("steps") or []
     return row
 
@@ -340,17 +362,18 @@ def cardruns(f, cs, now, smp, every, yes, lineage=None, link=None, env="", live_
         for i, (c, w1, w2) in zip(todo, metrics.runs([cs[i] for i in todo], now, smp, every, yes, inputs)):
             made[i] = (of[i], tostring(c.get("card")), *summary(c, w1, w2, now))
     runs = metrics.runsof(cs)
-    out, waits, rows = {}, {}, []
+    out, waits, changed = {}, {}, {}
     for issue, ix in groups.items():
         for j, i in enumerate(ix):
             group, cid, raw, sums, text = made[i] if i in made else by_issue[issue][j]
             c = cs[i]
             out[i] = restore(c, runs.get(c.get("card")) or [c], raw, sums, i in made)
             waits[i] = sums["waits"]
-            price = cache.current[i] if len(cache.current) == len(cs) else ""
-            rows.append((group, raw, text, price, issue, enc(cid)))
-    if made or groups.keys() != by_issue.keys() or meta != new_meta:
-        cache.keep(rows, new_meta)
+            if i in made:
+                price = cache.current[i] if len(cache.current) == len(cs) else ""
+                changed.setdefault(issue, []).append((group, raw, text, price, issue, enc(cid)))
+    if changed or groups.keys() != by_issue.keys() or meta != new_meta:
+        cache.keep(groups, changed, new_meta)
     return [out[i] for i in range(len(cs))], [w for n in (0, 1) for i in range(len(cs)) for w in waits[i][n]]
 
 
@@ -360,5 +383,5 @@ if __name__ == "__main__":
         _, rows = readkept(sys.argv[1])
         print(enc([s for _, _, _, price, _, _ in rows if price for s in loads(price[64:])[1]
                    if isnum(s["usd"]) and s["usd"] > 0]))
-    except (OSError, ValueError, KeyError, IndexError) as exc:
+    except (OSError, ValueError, KeyError, IndexError, sqlite3.Error) as exc:
         sys.exit(f"conveyor: cannot read benchmark session prices: {exc}")

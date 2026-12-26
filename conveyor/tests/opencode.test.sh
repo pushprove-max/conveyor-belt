@@ -565,7 +565,7 @@ t_ocfixresume() {
     r ok "$ok"; r old "${ok/\"end\":$now/\"end\":$((now - 300))}"; r big "${ok/60000/130000}"; r noagent "${ok/\"agent\":\"opencode\",/}"
     r claude "${ok/\"opencode\"/\"claude\"}"; r badid "${ok/ses_1/ses 1}"; r two "$ok$ok"; r empty ""; r model "$ok" opencode:p/n
     r claudeold "{\"id\":\"b1-2\",\"end\":$now,\"ctx\":60000,\"model\":\"m\",\"account\":\"\",\"step\":\"build\"}" m claude
-    r codex "${ok/\"opencode\"/\"codex\"}" opencode:p/m codex
+    CODEX_RESUME_AGE=$(jq -r '.properties.tunables.properties.codexResumeAge.default' "$SRC/schema/pack.schema.json") r codex "${ok/\"opencode\"/\"codex\"}" opencode:p/m codex
     rm -f "$w.claudelast"; r missing ""
     printf '%s\n' "$ok" > "$w.claudelast"; echo '{"type":"step_finish","part":{"tokens":{"input":1,"output":1,"cache":{"read":0,"write":0}}}}' > "$w.out"
     claudelast "$w" opencode opencode:p/m "" fix; ocidkeep "$w"; [ ! -e "$w.claudelast" ] && [ ! -e "$w.ocids" ] && echo noid=gone

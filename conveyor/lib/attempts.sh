@@ -7,8 +7,8 @@
 # (cardfix(), lib/card.sh: kind fix), each failed Test step (cardfailed(), lib/cardland.sh: kind testfix) and a block
 # (block(), lib/push.sh: kind block); `retry --fresh` adds a line naming the folder its kept work went to (retry(),
 # lib/issues.sh: kind fresh). Lines are never edited; the files go when a card of the key lands (landgone(): after
-# its follow-ups are filed, when it files them). Read by attempts() (fixprompt(), testfixprompt(), lib/card.sh;
-# carried(), lib/issues.sh, the brief of a card with no GitHub issue too) and fuattempts() (a follow-up's body, followups(), lib/followups.sh).
+# its follow-ups are filed, when it files them). Read by attempts() (fixprompt(), lib/card.sh, testfixprompt(), lib/cardtestfix.sh;
+# cardopen(), lib/card.sh, the build brief of a card with no GitHub issue too) and fuattempts() (a follow-up's body, followups(), lib/followups.sh).
 
 # The fields of a line, each cut to its limit: card, round, kind, approach (the session's reply: the fixer's FIXBACK
 # note, 600 characters), outcome (the review's verdict, the test result or the block reason, 400), findings (5 at most,
@@ -105,7 +105,7 @@ attempts() { # <key>
         | ($v.b[0:([$c - ($v.d | length), 0] | max)] + $v.d)[0:$c] as $t | .o[$s[$i].key | tostring] = $t | .b -= ($t | length))).o as $o
     | $top + ([range(0; $l | length) | $o[tostring]] | join("\n")) + "\n" + $e' <<<"$r" 2>/dev/null
 }
-# <prompt> with the section attempts() printed when it was made (in the brief: carried()) taken out, and that of <key>
+# <prompt> with the section attempts() printed when it was made (in the brief: cardopen()) taken out, and that of <key>
 # now after it. A section with no ATTEND line after its heading (cut short) is kept.
 attemptsin() { # <prompt> <key>
   local a; a=$(attempts "$2")

@@ -32,6 +32,34 @@ function snap(onboarded) {
 }
 // The Rules panel's rows (shown() throws when the page hides the panel).
 const drawnRows = (w) => Array.from(shown(w, 'rules').querySelectorAll('.rules-row'));
+
+test('v2 Rules: switching P3 review fixes leaves P3 queue picks alone', async () => {
+  const w = rulesPage({ query: '?tab=rules&group=models' });
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['p3fix'] });
+  deliver(w, d);
+  async function switchFix(current, target) {
+    const reviews = shown(w, 'rules').querySelector('[data-set="models"] [data-group="reviews"]');
+    assert.equal(act(reviews, `p3fix-${current}`).getAttribute('aria-pressed'), 'true');
+    const posts = await sent(w, () => act(reviews, `p3fix-${target}`).click());
+    assert.deepEqual(posts.map((p) => [p.action, ...p.args]), [['rules', `p3fix=${target}`]]);
+  }
+  await switchFix('off', 'on');
+  const updated = clone(d);
+  updated.panels.rules.data.control.rules.p3fix = true;
+  next(w, updated);
+  await switchFix('on', 'off');
+});
+
+// Idle checks must be selectable while card checks are off, without changing the card rule.
+test('v2 Rules: the idle mutation switch sends its own rule', async () => {
+  const w = rulesPage();
+  deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ['mutidle'] }));
+  const panel = shown(w, 'rules');
+  assert.equal(act(panel, 'mutidle-off').getAttribute('aria-pressed'), 'true');
+  const posts = await sent(w, () => act(panel, 'mutidle-on').click());
+  assert.deepEqual(posts.map((p) => [p.action, ...p.args]), [['rules', 'mutidle=on']]);
+});
+
 // Every rule the box asks, step by step: each step's rows, then Next (its defaults sent and answered); the last
 // step's rows are left shown, Finish not pressed.
 async function walk(w) {
@@ -58,7 +86,7 @@ test('v2 Setup: a record with every rule is asked each row the Rules panel draws
   assert.ok(steps(w).length <= 7, `at most 7 steps: ${steps(w)}`);
   const all = await walk(w);
   assert.deepEqual([...all].sort(), drawn.filter((k) => !skipped.includes(k)).sort(), `the box asks each Rules row except ${skipped.join(', ')}`);
-  assert.ok(['reviewsmax', 'reviewsmin', 'minorstop'].every((k) => all.includes(k)), `the box asks the three review rules: ${all}`);
+  assert.ok(['reviewsmax', 'reviewsmin', 'minorstop', 'p3fix'].every((k) => all.includes(k)), `the box asks the review rules: ${all}`);
   // Finish: the last step's defaults, then onboarded.
   const fin = (await sent(w, () => act(box(w), 'onboard-next').click())).at(-1);
   assert.equal(fin.action, 'onboarded');

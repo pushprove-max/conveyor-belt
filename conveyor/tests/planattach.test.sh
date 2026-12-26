@@ -30,11 +30,12 @@ t_planumbrella() {
   touch "$STUB/list-filed"
   landed 100102 >> "$ST/cards.jsonl"
   landed 100103 >> "$ST/cards.jsonl"
-  fx_in 'umbrellas "$(asked)"'
-  [ "$(cat "$STUB/closed")" = 100101 ] || fail "umbrella stayed open: $(cat "$T/$CASE/run.out")"
+  # The first read starts the whole-feature review. Only a later read can close the parent.
+  fx_in 'asked && wait "$wrpid" && asked'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed")" = 100101 ] || fail "umbrella stayed open: $(cat "$T/$CASE/run.out")"
 }
 
-# The shared build and review prompt lost the plan. A fenced example must not block an older issue.
+# Review needs the plan and blocked findings, but not earlier attempts or builder instructions.
 t_planattach() {
   local h body
   h=$(p_sha256 <<<"approved")
@@ -42,13 +43,25 @@ t_planattach() {
   setup "$(issue 7 2026-01-01 | jq -cs --arg b "$body" '.[0].body += ("\n" + $b)')"
   mkdir -p "$ST/plans-filed"
   echo wrong > "$ST/plans-filed/000000000000.md"
-  # shellcheck disable=SC2016 # Read the shared prompt at the handoff to cardbuild.
+  # shellcheck disable=SC2016 # Read both prompts at the handoff to cardbuild.
   fx_in 'cd "$R" || exit 1
-    cardbuild() { echo "$sprompt" > "$wt.prompt"; }
+    attempts() { echo "Previous build attempt"; }
+    healsbrief() { echo "Open healing finding"; }
+    lintbrief() { echo "# Lint"; }
+    cardbuild() {
+      if [ "$c" = c2 ]; then
+        decidedpart() { printf "\nOwner chose the plan"; }
+        redbrief "$c" "$n" "$br"
+      fi
+      echo "$sprompt" > "$wt.prompt"
+      echo "$rprompt" > "$wt.reviewprompt"
+    }
     block() { echo "$4" > "$3.reason"; }
     card c1 7
     h=$(p_sha256 <<<"approved")
     echo approved > "$FILEDPLANS/${h:0:12}.md"
+    testskipon() { return 0; }
+    printf "%s\n" "[P1] page.sh:1 Broken link" "VERDICT: NO-GO" > "$CARDS/c2.review"
     card c2 7
     cmp "$CARDS/c2.plan.md" - <<<"approved" || exit 2
     tidy "$CARDS/c2"
@@ -59,6 +72,19 @@ t_planattach() {
   local w=$T/$CASE/cards
   [ -s "$w/c1.prompt" ] && ! grep -qF '.plan.md' "$w/c1.prompt" || fail "legacy card blocked or given a plan: $(cat "$w/c1.reason")"
   grep -Fxq "Plan (the approved spec): $w/c2.plan.md" "$w/c2.prompt" || fail "plan missing from the brief"
+  local build review part
+  build=$(<"$w/c2.prompt")
+  review=$(<"$w/c2.reviewprompt")
+  [[ $review == "# Rules"* && ${review%%Conveyor card c2.*} == "${build%%Conveyor card c2.*}" ]] || fail "different rules prefixes"
+  # The shared rules mention the Precheck and Lint headings even when the sections are absent.
+  build=${build#*Conveyor card c2. }
+  review=${review#*Conveyor card c2. }
+  for part in "Plan (the approved spec): $w/c2.plan.md" "# Issue #7" "Owner chose the plan" "[P1] page.sh:1 Broken link" "Open healing finding" "the rule Skip the Test step is on"; do
+    [[ $build == *"$part"* && $review == *"$part"* ]] || fail "prompt lost $part"
+  done
+  for part in "Make the change this issue asks" "Run only the tests your change touches" "Never wait on one command" "Previous build attempt" "# Commit trailers" "# Precheck" "# Lint"; do
+    [[ $build == *"$part"* && $review != *"$part"* ]] || fail "builder-only text in wrong prompt: $part"
+  done
   [ ! -e "$w/c2.plan.md" ] || fail "tidy left the plan behind"
   grep -Fxq "brief: plan ${h:0:12} changed" "$w/c4.reason" && [ ! -e "$w/c4.prompt" ] || fail "build started after a failed copy"
   grep -Fxq "brief: plan ${h:0:12} changed" "$w/c3.reason" && [ ! -e "$w/c3.prompt" ] || fail "changed plan reached the build"

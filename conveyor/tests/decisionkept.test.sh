@@ -563,7 +563,11 @@ t_answerkeepbrief() {
   fx_in 'testcardissue "'"$DKC"'" > "'"$d"'/issue" && brief "'"$DKC"'" "$(cat "'"$d"'/issue")" header > "'"$d"'/prompt"'
   [ "$RC" = 0 ] || fail "the brief of $DKC could not be made: $(cat "$d/run.out")"
   dkanswer 2; [ "$(tail -n 1 "$d/run.out")" = 'ask: 0' ] || fail "askowner() of $DKC answered 2 did not go on: $(cat "$d/run.out")"
-  fx_in 'issue=$(cat "'"$d"'/issue") sprompt=$(cat "'"$d"'/prompt") wt="'"$DKW"'"; redbrief "'"$DKC"'" 0 "" 2> /dev/null; printf "%s\n" "$sprompt"'
+  fx_in 'issue=$(cat "'"$d"'/issue") sprompt=$(cat "'"$d"'/prompt") wt="'"$DKW"'"
+    rprompt=$sprompt
+    redbrief "'"$DKC"'" 0 "" 2> /dev/null
+    [ "$rprompt" = "$sprompt" ] || exit 1
+    printf "%s\n" "$sprompt"'
   out=$(cat "$d/run.out")
   [ "$RC" = 0 ] && [[ $out == "Conveyor card $DKC. header"*"Fix the long line."*"> The owner chose option 2: Keep it in a.txt"*"# Card record"* ]] \
     || fail "the prompt of $DKC after redbrief() does not hold the answer kept on its entry, in its issue part: $out"

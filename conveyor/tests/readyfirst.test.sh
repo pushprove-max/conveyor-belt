@@ -59,6 +59,11 @@ t_readyclaim() {
   set7 '"held":false'; echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false}" > "$CARDS/c8-8.claim"
   w=$(cl 7) && [ "$(jq -r .on <<<"$w")" = c8-8 ] || fail "#7, ready after #8, did not wait on it: $w"
   w=$(cl 8) && [ -z "$w" ] || fail "#8, ready first, waited on #7: $w"
+  # A README clash must not demote tested #8 behind an untested holder.
+  echo card > "$CARDS/c8-8/README.md"; git -C "$CARDS/c8-8" add README.md
+  echo main > "$R/README.md"; git -C "$R" add README.md; git -C "$R" commit -qm "main adds README"
+  rm -f "$CARDS/c7-7.ready"; set7 '"held":true'; pass 8 200
+  w=$(cl 8) && [ -z "$w" ] && jq -e '.fit' "$CARDS/c7-7.claim" >/dev/null || fail "README demoted #8: $w"
   # Bug (#2947): #7 tested first, #8 tested later, both waiting; then a card lands on line 1 of a.txt, so neither
   # change fits main. Each read itself as untested (its change off main) and the other as tested, and each waited on
   # the other for good. Both read each other's place the same way now: #7, the older pick, claims, and #8 waits on it.
@@ -67,6 +72,11 @@ t_readyclaim() {
   w=$(cl 8) && [ "$(jq -r .on <<<"$w")" = c7-7 ] || fail "#8, its change off main, did not wait on the older #7: $w"
   w=$(cl 7) && [ -z "$w" ] && [ "$(jq -c .held "$CARDS/c7-7.claim")" = true ] || fail "#7, its change off main, waited on #8, which waits on #7: $w"
   w=$(cl 8) && [ "$(jq -r .on <<<"$w")" = c7-7 ] || fail "#8 did not wait on #7, which holds a.txt: $w"
+  # Main still conflicts with #8. A peer editing line 20 must not block it even while away.
+  seq 20 | sed '20s/20/seven/' > "$CARDS/c7-7/a.txt"; git -C "$CARDS/c7-7" add a.txt
+  git -C "$CARDS/c7-7" diff --cached --binary > "$CARDS/c7-7.cpatch"
+  set7 '"held":false,"away":true'
+  w=$(cl 8) && [ -z "$w" ] && jq -e '.held' "$CARDS/c8-8.claim" >/dev/null || fail "#8 waited on a distant edit: $w"
 }
 
 # One card, #7 (GO), changes line 20 of a.txt; s.test.sh, a file of main, is its test file (the links). Its first test

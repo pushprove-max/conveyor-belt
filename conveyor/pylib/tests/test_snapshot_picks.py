@@ -2,7 +2,7 @@
 """The Board and the record question must agree on the same turn."""
 # unit: conveyor/pylib/snapshot/assemble.py
 # unit: conveyor/pylib/snapshot/snapbelt.py
-# unit: conveyor/pylib/snapshot/upnext.py
+# unit: conveyor/pylib/snapshot/upnext/__init__.py
 # unit: conveyor/pylib/recordserver.py
 import contextlib
 import importlib

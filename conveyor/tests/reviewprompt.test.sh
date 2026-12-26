@@ -378,7 +378,7 @@ t_proofdeclined() {
 # and cardfix(), which writes the line), with no card run; the judge declines the three findings, so the review is a GO
 # and no fix session runs, and a declined finding's proof line still counts (t_proofdeclined).
 t_prooflines() {
-  judging "[$(issue 7 2026-01-01)]"
+  judgeall "[$(issue 7 2026-01-01)]"
   printf '%s\n' '[P1] a.txt:1 wrong word. Proof: p. At a.txt:1: `one`' '[P1] a.txt:1 other. Proof: p. At a.txt:1: `two`' '[P1] a.txt:1 third. Proof: p' \
     'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
   printf 'F%s DECLINE: claim wrong: the word is correct\n' 1 2 3 > "$STUB/judge.1"

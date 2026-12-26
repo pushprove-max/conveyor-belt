@@ -5,6 +5,25 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
+
+# With approval off, a wording difference stopped a GO before it could land and report the difference.
+t_visiblediffersoff() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded by landturn_in
+  landturn_in 'c=c7 n=7 wt=$FXWT cmsg=title vrule=off heldto=1 nyes=0 vl=null ph="" pf="" res=GO vis="differs: other wording"
+    productpaths() { cat >/dev/null; }
+    releasewait() { :; }; claimflag() { return 1; }
+    locked() { [ "$1" = land ] && echo landed >> "$STUB/order"; }
+    gh_write() { echo "$*" >> "$STUB/order"; }
+    landfile() { :; }
+    visgate || exit 2
+    cardland
+    [ "$go" = landed ]'
+  [ "$RC" = 0 ] && [ "$(head -1 "$STUB/order")" = landed ] &&
+    grep -q "^issue comment 7 --body .*other wording" "$STUB/order" ||
+    fail "the GO did not land and report the difference: $(cat "$T/$CASE/run.out" "$STUB/order" 2>&1)"
+}
 
 # Empty prefixes must catch code in any folder without requiring approval for tests or documents.
 t_emptyproductpaths() {
@@ -168,6 +187,7 @@ t_fixreviewdiffers() {
       c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold=""
       pass=1 rounds=0 rv="$REVIEW"$'\''\n\n'\''"$HELD" prv="" refix="" fixtree="" vmode="$vm" vrule=on heldto=""
       [ "$vm" != held ] || heldto=1
+      vrule=${5:-on}
       issue=$(jq -c ".[0]" "$STUB/issues.json")
       redbrief() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { return 1; }
       productpaths() { cat >/dev/null; }; block() { blk=$4; }
@@ -212,6 +232,9 @@ t_fixreviewdiffers() {
     [ "$(grep -c "^USER-VISIBLE:" "$FXWT.review")" = 1 ] && grep -qxF "USER-VISIBLE: yes: caption" "$FXWT.review" || { echo "case5b review: $(cat "$FXWT.review")"; exit 24; }
     out=$(run_case "yes: Pay button" "EARLIER: E1 holds"$'\''\n'\''"VERDICT: GO" any "") || exit 5
     grep -qF "res=none vis= gate=pass: inh= blk=review 2 ended without one clear verdict: it does not hold exactly one USER-VISIBLE line" <<<"$out" || { echo "case5c: $out"; exit 21; }
+    # Omitting the optional line on a fix must not erase the yes for the whole change.
+    out=$(run_case "yes: Pay button" "EARLIER: E1 holds"$'\''\n'\''"VERDICT: GO" any "" off) || exit 5
+    grep -qF "res=GO vis=yes: Pay button " <<<"$out" && grep -qxF "USER-VISIBLE: yes: Pay button" "$FXWT.review" || { echo "case5d: $out"; exit 25; }
     # 6. Direct 4-arg rereview() reads the previous differs line from the review file.
     printf "%s\n" "USER-VISIBLE: differs: file effect" "VERDICT: NO-GO" > "$FXWT.review"
     out=$(rereview c7 "$FXWT" 1 fix) || exit 22

@@ -8,37 +8,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
-
-# Card B (c7, fx_wt) makes BCHANGE (else: adds line 7 to a.txt) on main at X; card A (c8) makes ACHANGE (else: adds
-# b.txt) on X. The pack's lint command is the stub linter $STUB/lint on *.txt, its product check $STUB/check and its
-# project's checks (test.checkCommand) $STUB/cc: each notes its run in $STUB/ran as "<lint|check|cc> <fitted|old>"
-# (fitted: A's b.txt is in the tree), then runs its body: <linter>, <check>, CC (else exit 0). B's claim is held by
-# this shell. A lands at B's release check. PASSMAIN holds extra files and content on X.
-passland() { # <linter> <check> <ready> <before> <after>
-  local skip='poststart() { :; }'
-  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02),$(issue 9 2026-01-03)]"
-  tune --arg l "bash $STUB/lint {files}" --arg k "$STUB/check" --arg cc "bash $STUB/cc" \
-    '.lint = {commands: [{files: ["*.txt"], run: $l}]} | .checks = [$k] | .test.checkCommand = $cc'
-  [ -z "${POSTSETUP:-}" ] || git -C "$R" add -f .conveyor/project.json || fail "could not stage the pack for the lint baseline"
-  fx_wt "${BCHANGE:-echo seven >> a.txt}" a.txt $'one\ntwo\nthree\nfour\nfive\nsix' ${PASSMAIN[@]+"${PASSMAIN[@]}"}
-  git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" main && (cd "$T/$CASE/cards/c8" && eval "${ACHANGE:-echo eight > b.txt}") \
-    && git -C "$T/$CASE/cards/c8" add -A || fail "A's change could not be staged"
-  local n body; for n in lint check cc; do
-    case $n in lint) body=$1 ;; check) body=$2 ;; cc) body=${CC:-exit 0} ;; esac
-    # shellcheck disable=SC2016 # expanded by the stub, which runs with the case's STUB
-    printf '%s\n' 'echo "'"$n"' $([ -e b.txt ] && echo fitted || echo old)" >> "$STUB/ran"' "$body" > "$STUB/$n" || fail "the stub $n"
-  done
-  printf '%s\n' "$3" > "$STUB/ready"
-  # shellcheck disable=SC2016 # expanded in fx_in's shell
-  landturn_in '
-    echo "{\"pid\":$me,\"paths\":[\"a.txt\"]}" > "$FXWT.claim" && echo "{\"issue\": 7, \"msg\": \"title 7 (#7)\", \"extra\": {}}" > "$FXWT.ready" || exit 3
-    [ "$(cat "$STUB/ready")" = untested ] || { tested "$FXWT" && readyput "$FXWT" "$(cat "$STUB/ready")"; } || exit 3
-    '"${POSTSETUP:-$skip}"'
-    '"$4"'
-    c=c7 n=7 wt=$FXWT cmsg=$'"'"'title 7 (#7)\n\nCloses #7'"'"'; '"${BSTEP:-cardland}"'; echo "c7 $go: $t"
-    '"$5"
-  [ "$RC" = 0 ] || fail "the landings could not run (exit $RC): $(cat "$T/$CASE/run.out")"
-}
+passland() { landpass_fixture "$@" "${POSTSETUP:-}" "${BSTEP:-cardland}" "${PASSMAIN[@]}"; }
 # The worker signals its exit after the last look at main. The other cases measure only pre-landing calls.
 postland() { # <check command body> <before> <after>
   # shellcheck disable=SC2016 # expanded in fx_in

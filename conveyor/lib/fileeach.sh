@@ -166,9 +166,9 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
       te=${EPOCHREALTIME/,/.}
       times >> "$tf" || exit 1
       [ -z "$c" ] || kill "$c" 2>/dev/null; [ ! -e "$wf" ] || rm -f "$wf"
-      if pgrep -g "$p" > /dev/null 2>&1; then
+      if slot_grouplive "$p"; then
         ( closefds ${SLOT_FD:+"$SLOT_FD"} ${SLOT_CAPFD:+"$SLOT_CAPFD"}
-          while pgrep -g "$p" > /dev/null 2>&1; do sleep 0.5; done ) < /dev/null > /dev/null 2>&1 &
+          while slot_grouplive "$p"; do sleep 0.5; done ) < /dev/null > /dev/null 2>&1 &
       fi
       # Its end line, logged here at once: the run reads its exit only once it is free (fe_reap). Ended with the run
       # from now on, it exits with its own exit, so the output and the log both have the end line.

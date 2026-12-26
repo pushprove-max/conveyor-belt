@@ -27,11 +27,13 @@ class Rules(Shape):
     P1: bool = ABSENT
     P2: bool = ABSENT
     P3: bool = ABSENT
+    p3fix: bool = ABSENT
     followups: bool = ABSENT
     push: bool = ABSENT
     visible: bool = ABSENT
     lint: bool = ABSENT
     willcheck: bool = ABSENT
+    docsfix: bool = ABSENT
     bugproof: bool = ABSENT
     failfast: bool = ABSENT
     teststeponly: bool = ABSENT
@@ -63,6 +65,7 @@ class Rules(Shape):
     pushbatchtests: Literal["linked", "all"] = ABSENT
     teststep: Literal["on", "solo"] = ABSENT
     p2followups: Literal["queue", "hold", "batch"] = ABSENT
+    mutidle: bool = ABSENT
     mutwhen: Literal["off", "test", "build", "both"] = ABSENT
     mutmin: float = ABSENT
     reviewsmax: float | None = ABSENT
@@ -179,6 +182,7 @@ class ControlRecord(Shape):
     relnotes: SeatRecord | None = ABSENT
     cards: dict[str, CardSeats] = ABSENT
     judgeOn: bool = ABSENT
+    judgeSkipP01: bool = ABSENT
     judgeAlways: list[str] = ABSENT
     judgeRare: list[Literal["P0", "P1", "P2", "P3"]] = ABSENT
     account: str | None = ABSENT

@@ -58,6 +58,20 @@ refuses 'npm install -g typescript && npm install left-pad' left-pad
 refuses 'ssh devhost "npm install ./local-pkg left-pad"' left-pad
 refuses 'pip install --upgrade pip flask' flask
 refuses 'uv pip install -e . flask' flask
+# Pip option values were mistaken for packages. Only the value is exempt.
+for opt in '-c constraints.txt' '-i https://example.com' '--index-url https://example.com' \
+  '--extra-index-url https://example.com' '-t ./dest' '--target dest'; do
+  check "pip install $opt -r requirements.txt" rc=0 "$(run "pip install $opt -r requirements.txt")"
+done
+refuses 'pip install -c constraints.txt flask' flask
+# Cards have no checkout picker or evidence file.
+CONVEYOR_CARD=c1 refuses 'pip install flask' flask
+check 'card pip install flask gives a usable next step' 'Please continue without installing it and name the package in your reply.' "$(tail -1 "$T/output")"
+# Interpreter prose is data even if another line runs a process.
+cmd=$'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run(["true"])\nprint("Run pip install foo")\nPY'
+check "$cmd" rc=0 "$(run "$cmd")"
+cmd=$'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run(["npm", "install", "left-pad"])\nPY'
+check "$cmd" rc=2 "$(run "$cmd")"
 refuses 'bun add left-pad' left-pad
 refuses 'pnpm install --filter web left-pad' left-pad
 # A value before install hid the command. After install only the separate value can be skipped.
@@ -214,8 +228,118 @@ check "npm install left-pad after && passes no bypass" rc=2 \
 check "npm install left-pad with quotes in command words is refused" rc=2 \
   "$(run "n'p'm \"i\" left-pad")"
 # Bug (#4047): npm ci into a symlinked node_modules after cd must still be refused.
-mkdir -p "$T/linked" "$T/real_nm"
+mkdir -p "$T/linked/sub" "$T/real_nm"
 ln -s "$T/real_nm" "$T/linked/node_modules"
+# A split process call hid both new packages and replacement of shared modules.
+for args in '"install", "left-pad"' '"ci"'; do
+  cmd="python3 - <<'PY'
+import subprocess
+subprocess.run(
+    [\"npm\",
+     $args],
+)
+PY"
+  check "$cmd in linked" rc=2 "$(run "$cmd" "$T/linked")"
+done
+# Triple quotes hid installs and replacement of linked modules from the call check.
+for action in 'install left-pad' ci; do
+  cmd="python3 - <<'PY'
+import subprocess
+subprocess.run(\"\"\"
+npm $action
+\"\"\", shell=True)
+PY"
+  check "$cmd in linked" rc=2 "$(run "$cmd" "$T/linked")"
+done
+# Adjacent string literals hid the install on the second line of os.system.
+cmd="python3 - <<'PY'
+import os
+os.system(
+    \"cd web && \"
+    \"npm install left-pad\")
+PY"
+check "$cmd" rc=2 "$(run "$cmd")"
+mkdir -p "$T/local/node_modules"
+# Spaces inserted at f-string boundaries hid unknown folders and split -r paths.
+for shell in "cd $T/{name} && npm ci" "npm --prefix $T/{name} ci" 'pip install -r {root}/requirements.txt'; do
+  cmd="python3 - <<'PY'
+import subprocess
+subprocess.run(f\"$shell\", shell=True)
+PY"
+  expected=rc=2
+  [[ $shell != pip* ]] || expected=rc=0
+  check "$cmd" "$expected" "$(run "$cmd" "$T/local")"
+done
+# Folding shell newlines into spaces made npm test a package and hid the second cd.
+cmd="python3 - <<'PY'
+import os
+os.system(\"\"\"
+npm install
+npm test
+\"\"\")
+PY"
+check "$cmd with local modules" rc=0 "$(run "$cmd" "$T/local")"
+cmd="python3 - <<'PY'
+import os
+os.system(\"\"\"
+cd $T/sub
+cd $T/linked
+npm ci
+\"\"\")
+PY"
+check "$cmd" rc=2 "$(run "$cmd")"
+# Multiline templates hid both new packages and replacement of linked modules.
+for action in 'install left-pad' ci; do
+  cmd="node - <<'JS'
+require(\"child_process\").execSync(\`
+npm $action
+\`)
+JS"
+  check "$cmd in linked" rc=2 "$(run "$cmd" "$T/linked")"
+done
+# A concatenation left the install on a line without the process call.
+cmd="node - <<'JS'
+require(\"child_process\").execSync(\"cd web && \" +
+  \"npm install left-pad\")
+JS"
+check "$cmd" rc=2 "$(run "$cmd")"
+# A variable between literals left the install or ci outside the call.
+for tail in $'+\n  " && npm install left-pad"' $'\n  + " && npm ci"'; do
+  cmd="node - <<'JS'
+require(\"child_process\").execSync(\"cd \" + dir $tail)
+JS"
+  check "$cmd" rc=2 "$(run "$cmd" "$T/local")"
+done
+# Other interpreters also lost the install inside a multiline string.
+for interp in ruby perl php; do
+  start=""
+  [ "$interp" != php ] || start='<?php'
+  cmd="$interp <<'END'
+$start
+system(\"
+npm install left-pad
+\");
+END"
+  check "$cmd" rc=2 "$(run "$cmd")"
+done
+# A literal cd variable was mistaken for a new dependency.
+cmd='D=packages/a; cd "$D" && npm install'
+check "$cmd" rc=0 "$(run "$cmd")"
+# An unknown folder needs a usable prefix, not approval for a nonexistent package.
+cmd='cd "$D" && npm install'
+check "$cmd" rc=2 "$(CONVEYOR_CARD=c1 run "$cmd")"
+check "$cmd explains the folder check" 0 "$(grep -qF 'npm --prefix' "$T/output"; echo $?)"
+cmd="cd \"\$D\" && npm --prefix $T/packages/a install foo"
+check "$cmd" rc=0 "$(run "$cmd")"
+# A declared package must not authorize writes through a shared link or in another prefix.
+check 'npm --prefix packages/a install foo' rc=0 "$(run 'npm --prefix packages/a install foo')"
+refuses 'npm install --prefix packages/a existing' existing
+# A bare install in a child with no manifest writes to its parent's node_modules.
+for cmd in 'D=linked; cd "$D" && npm install' 'cd linked/sub && npm install' 'cd linked && npm install existing' \
+  'npm install --prefix linked' 'CONVEYOR_DEP_APPROVED=1 npm --prefix linked install existing'; do
+  check "$cmd" rc=2 "$(run "$cmd")"
+  check "$cmd protects shared modules" 0 "$(grep -qF 'shared node_modules' "$T/output"; echo $?)"
+done
 check "cd into folder with symlinked node_modules and npm ci is refused" rc=2 \
   "$(run 'cd linked && npm ci')"
 check "npm --omit dev ci still protects linked/node_modules" rc=2 \

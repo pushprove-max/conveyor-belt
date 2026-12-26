@@ -441,7 +441,7 @@ prekeep() { # <worktree>
         TC_BATCH=$(mktemp) || return 1
         while IFS=$'\t' read -r file name; do
           [[ $name == "$(tc_key "$file")"-* && $name != */* ]] || { rm -f "$TC_BATCH"; echo "invalid manifest name for $file" >&2; return 1; }
-          if ! reads=$(tc_lines "$ST/testcache/v1/$name") || ! tc_clean "$paths" <<<"$reads"; then
+          if ! reads=$(tc_lines "$ST/testcache/v1/$name" check "$1") || ! tc_clean "$paths" <<<"$reads"; then
             touched+=$'\n'$file
           fi
         done < "$1.deps/.stored"

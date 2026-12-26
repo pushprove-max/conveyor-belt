@@ -23,27 +23,15 @@ files=$(git ls-files -- 'conveyor/*.sh' ':(exclude)conveyor/*.test.sh' ':(exclud
 # cap <n>: the first <n> lines of stdin, then `and <k> more` for the rest.
 cap() { awk -v m="$1" 'NR <= m; END { if (NR > m) print "and " NR - m " more" }'; }
 word() { echo "(^|[^A-Za-z0-9_])($1)([^A-Za-z0-9_]|\$)"; }
-defs='' calls=''
-while read -r f; do
-  [ -f "$f" ] || continue
-  o=$(awk "$FUNCS" "$f") && ! grep -qx U <<<"$o" || { echo "where: $f cannot be read as functions; skipped" >&2; continue; }
-  # The FUNCS lines in file order: an S line is one line of the file, a K line as many as its body joins with \001.
-  r=$(awk -F'\t' -v w="$name" -v f="$f" -v re="$(word "$name")" '
-    $1 == "S" { ln++; next }
-    $1 == "K" { n = $2; k = split(substr($0, length(n) + 4), l, "\001")
-      if (n == w) print "def " f ":" (ln + 1)
-      else {
-        sub(/^(function[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\)/, "", l[1])
-        for (i = 1; i <= k; i++) if (l[i] !~ /^[ \t]*#/ && l[i] ~ re) { print "caller " f ":" (ln + i) " " n; break }
-      }
-      ln += k }' <<<"$o")
-  defs+=$(grep '^def ' <<<"$r")$'\n'
-  calls+=$(grep '^caller ' <<<"$r")$'\n'
+shells=()
+while IFS= read -r f; do
+  [ ! -f "$f" ] || shells+=("$f")
 done < <(LC_ALL=C sort -u <<<"$files")
-defs=$(grep . <<<"$defs")
+matches=$(awk -v lookup=1 -v target="$name" -v re="$(word "$name")" "$FUNCS" "${shells[@]}" </dev/null) || exit 2
+defs=$(grep '^def ' <<<"$matches")
 [ -n "$defs" ] || { echo "no function $name"; exit 1; }
 echo "$defs"
-calls=$(grep . <<<"$calls" | cap 25)
+calls=$(grep '^caller ' <<<"$matches" | cap 25)
 [ -z "$calls" ] || echo "$calls"
 # The tests: of each test file of the checkout, those that name the function or a caller listed above.
 w=$(sed -n 's/^caller [^ ]* //p' <<<"$calls" | LC_ALL=C sort -u | paste -sd '|' -)

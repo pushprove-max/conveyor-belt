@@ -8,13 +8,38 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# Old closed findings must leave the live lists without losing open, sort or batch entries.
+t_archfindings() {
+  setup '[]'
+  jq -cn '({id:"drop"}, {id:"sort",from:"sort"}, {id:"batch",batch:7}, {id:"retry",freed:[8]})
+    | .dropped = {time:"2000-01-01T00:00:00Z",why:"fixed",batch:.batch,filed:7}' > "$ST/healsdropped.jsonl"
+  jq -cn '({id:"built",built:9}, {id:"hidden",dismissed:{by:"owner"}}, {id:"open"})
+    | .time = "2000-01-01T00:00:00Z"' > "$ST/declined.jsonl"
+  fx_in 'archiverun; stdb ask lines declined'
+  [ "$RC" = 0 ] && [ "$(jq -sr 'map(.id) | join(" ")' "$ST/healsdropped.jsonl")" = "sort batch retry" ] &&
+    [ "$(gzip -dc "$ST/archive/healsdropped-2000-01.jsonl.gz" | jq -r .id)" = drop ] &&
+    [ "$(gzip -dc "$ST/archive/declined-2000-01.jsonl.gz" | jq -sr 'map(.id) | join(" ")')" = "built hidden" ] &&
+    [ "$(jq -sr 'map(.id) | join(" ")' "$ST/declined.jsonl")" = open ] && grep -q '"open"' "$T/$CASE/run.out" \
+    || fail "archive run left wrong findings in live lists or archive: $(cat "$T/$CASE/run.out")"
+}
+
+# Archive cleanup used to unlink the snapshot's cardruns database along with the old flat file.
+t_archkeepsruns() {
+  setup '[]'
+  archcards >/dev/null || fail "the records were not written"
+  loop snapshot --fresh >/dev/null && [ -s "$ST/cards.jsonl.cardruns.db" ] || fail "snapshot did not keep card runs"
+  fx_in 'archiverun'
+  [ "$RC" = 0 ] && ! grep -qF '"card":"c2-2"' "$ST/cards.jsonl" && [ -s "$ST/cards.jsonl.cardruns.db" ] \
+    || fail "archive did not move the card and keep the runs database: $(cat "$T/$CASE/run.out")"
+}
+
 # The records of this file's cases: c2-2 landed, pushed and checked 100 days ago (the run moves it), and c3-3 picked
 # now (the run keeps it). Prints the month of c2-2's lines.
 archcards() {
   local t
   t=$(jq -rn 'now - 100 * 86400 | todate') && jq -cn --arg t "$t" --arg now "$(jq -rn 'now | todate')" '
     {issue: 2, time: $t, tokens: {claude: 0, codex: 0}, sha: "", reason: "", result: "ok"} as $b
-    | ($b + {card: "c2-2", step: "picked"}), ($b + {card: "c2-2", step: "landed", sha: "abc1234"}),
+    | ($b + {card: "c2-2", step: "picked"}), ($b + {card: "c2-2", step: "landed", sha: "abc1234", product: true}),
       ($b + {card: "c2-2", step: "pushed"}), ($b + {card: "c2-2", step: "issue"}),
       ($b + {card: "c3-3", issue: 3, time: $now, step: "picked"})' >> "$ST/cards.jsonl" && echo "${t:0:7}"
 }

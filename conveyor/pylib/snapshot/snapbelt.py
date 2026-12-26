@@ -3,7 +3,6 @@
 LANEUNSERVED in lib/cardlanes.sh)."""
 import re
 
-from .. import recordserver
 from . import cards, upnext
 from .jqv import (
     alt,
@@ -237,7 +236,7 @@ def boardpicks(s, cs, preview):
         run = next((r for r in i["su"] if r.get("kind") == "release"), None)
         pause = upnext.pickpause(s.ctl, i["rw"], run, lambda: s.h["time"][11:16])
     repairs = i["repairs"]
-    priority = recordserver.priorities(i["pickRecords"], i["ended"], i["history"], i["old"], i["iss"],
+    priority = upnext.priorities(i["pickRecords"], i["ended"], i["history"], i["old"], i["iss"],
                                        s.h.get("only"), i["live"], own, i["reds"], repairs, i["tt"]["queued"] or [], s.h["nowMax"],
                                        offcap, others)
     return upnext.pickorder(i["ua"], cs or [], repairs, s.ctl, i["fu"], i["rw"], i["cap0"], i["lmax"],

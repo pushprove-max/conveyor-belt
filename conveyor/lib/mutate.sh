@@ -18,12 +18,18 @@
 # (the run with no mutant: pass, fail or null before it), next (the index of the next mutant to run), mutants (each
 # {source, line, kind, before, after}), tried, killed, survived (each mutant that survived, as mutants has it),
 # noresult, notMutated (the sources of a kind the rules do not read), blobs (the test file's and its sources' blobs at
-# sha: the queue checks the file again when one of them changes on main), end}.
+# sha: the queue checks the file again when one of them changes on main), automatic (needs rules.mutidle), end}.
 . "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # diffhunks() and HUNKSJQ, for mutgate() and mutsample()
 MUTMAX=20
+MUTSH='\.(sh|bash)$'
+MUTJS='\.(js|mjs|cjs|jsx|ts|tsx|mts|cts)$'
 mutkind() { # <path>: sh or js; 1 for a kind the rules do not read
-  case $1 in *.sh | *.bash) echo sh ;; *.js | *.mjs | *.cjs | *.jsx | *.ts | *.tsx | *.mts | *.cts) echo js ;; *) return 1 ;; esac
+  if [[ $1 =~ $MUTSH ]]; then echo sh
+  elif [[ $1 =~ $MUTJS ]]; then echo js
+  else return 1; fi
 }
+MUTNAMES='def istest: split("/")[-1] | test("\\.(test|spec)\\.");
+  def stem: split("/")[-1] | sub("\\.(test|spec)\\..*$"; "");'
 # The source files <test file> covers, in <worktree>, one a line: each tracked file it imports (JavaScript or
 # TypeScript: from, import or require of a path that starts with ./ or ../, with or without its extension or
 # /index) or sources (shell: `. <path>` or `source <path>`; a path that starts with a variable or a $( ) is read from
@@ -36,7 +42,7 @@ mutsources() { # <worktree> <test file>
     ($ls | split("\n") | map(select(. != ""))) as $all | ($all | map({key: ., value: true}) | from_entries) as $has
     | def norm: split("/") | reduce .[] as $p ([]; if $p == "" or $p == "." then . elif $p == ".." then .[:-1] else . + [$p] end) | join("/");
       def rel($p): ($t | split("/") | .[:-1] | join("/")) as $d | (if $d == "" then $p else $d + "/" + $p end) | norm;
-      def istest: split("/")[-1] | test("\\.(test|spec)\\.");
+      '"$MUTNAMES"'
     [ if $k == "js" then
         $src | scan("(?:\\bfrom\\s*|\\brequire\\s*\\(\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)[\"\\x27\\x60](\\.{1,2}/[^\"\\x27\\x60]+)[\"\\x27\\x60]")[0] | rel(.) as $b
         | first(($b, $b + (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"), $b + "/index" + (".js", ".mjs", ".ts", ".tsx", ".jsx")) | select($has[.]))
@@ -46,7 +52,7 @@ mutsources() { # <worktree> <test file>
             | first((rel($r), ($r | norm)) | select($has[.])) // ([$all[] | select(endswith("/" + $r))] | if length == 1 then .[0] else empty end)
           else first((rel(.), norm) | select($has[.])) end
       else empty end ] | map(select(istest | not)) | unique
-    | if . != [] then . else ($t | split("/")[-1] | sub("\\.(test|spec)\\..*$"; "")) as $s | [$all[] | select((istest | not) and (split("/")[-1] | startswith($s + ".")))] end
+    | if . != [] then . else ($t | stem) as $s | [$all[] | select((istest | not) and (split("/")[-1] | startswith($s + ".")))] end
     | .[]'
 }
 # The check's mutants, as its record keeps them: those of each source <worktree> has (jq/mutants.jq), up to MUTMAX
@@ -342,7 +348,7 @@ mutate() { # <test file> | ask <test file>...
 }
 # The check of <file>, under the lock: the newest one of it that has not ended (stopped, or running when the engine
 # running it was ended) resumes; else a new one, on main's <commit>. Prints its id and the state it is left in.
-mutrun() { # <file> <main's commit>
+mutrun() { # <file> <main's commit> [automatic: true or false]
   local f=$1 sha=$2 r id wt out src=() seed i m n why pid=$BASHPID rc=0
   r=$(mutrecs | jq -c --arg f "$f" 'map(select(.file == $f and (.state == "stopped" or .state == "running"))) | max_by(.at) // empty')
   if [ -n "$r" ]; then
@@ -353,8 +359,9 @@ mutrun() { # <file> <main's commit>
       seed: null, state: "running", base: null, next: 0, mutants: [], tried: 0, killed: 0, survived: [], noresult: 0, notMutated: [], blobs: {}, end: null}')
   fi
   wt=$CARDS/mutate/$id
-  mutunask "$f"
-  r=$(jq -c --argjson p "$pid" '.state = "running" | .pid = $p | .runs = ((.runs // 0) + 1) | del(.reason)' <<<"$r")
+  # An ask that arrived after automatic selection still needs a manual check.
+  if [ "${3:-false}" = false ]; then mutunask "$f"; fi
+  r=$(jq -c --argjson p "$pid" --argjson auto "${3:-false}" '.automatic = $auto | .state = "running" | .pid = $p | .runs = ((.runs // 0) + 1) | del(.reason)' <<<"$r")
   taput "$MUTS/$id.json" "$r" || { echo "conveyor: the record of the mutation check could not be written; nothing checked" >&2; return 1; }
   if out=$({ tadrop "$wt"; rm -rf "$wt".*; mkdir -p "${wt%/*}" && git -C "$MAIN" worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null); then
     if [ "$(jq -r .seed <<<"$r")" = null ]; then
@@ -407,17 +414,20 @@ mutrun() { # <file> <main's commit>
 # ago, a file never checked before any.
 NEVER_RUNS=20
 mutqueue() { # <main's commit>
-  local tp
-  tp=$(testspart "$(jq -rn 'now - 6 * 86400 | strftime("%Y-%m-%d")')" 2>/dev/null) && [ -n "$tp" ] || tp=null
-  mutorder "$(mutrecs)" "$tp" "$(testacts)" < <(git -C "$MAIN" -c core.quotePath=false ls-tree -r "$1")
+  local tp ta
+  tp=$(testspart "$(jq -rn 'now - 6 * 86400 | strftime("%Y-%m-%d")')") || return 1
+  ta=$(tarecords '' 'map(select(.action == "judge") | {action, file, hollow})') || return 1
+  (set -o pipefail; git -C "$MAIN" -c core.quotePath=false ls-tree -r "$1" | mutorder "$(mutrecs)" "$tp" "$ta")
 }
-mutorder() { # <the checks' records> <the snapshot's tests part, or null> <the test actions' records>; main's tree (ls-tree -r) on stdin
-  jq -rRn --slurpfile recs <(printf '%s' "$1") --slurpfile tp <(printf '%s' "$2") --slurpfile ta <(printf '%s' "$3") --argjson nr "$NEVER_RUNS" '
+mutorder() { # <checks> <tests part> <judge findings>; main's tree (ls-tree -r) on stdin
+  jq -rRn --slurpfile recs <(printf '%s' "$1") --slurpfile tp <(printf '%s' "$2") --slurpfile ta <(printf '%s' "$3") --argjson nr "$NEVER_RUNS" --arg kind "$MUTSH|$MUTJS" "$MUTNAMES"'
     $recs[0] as $recs | $tp[0] as $tp | $ta[0] as $ta | ([inputs | capture("^\\S+ blob (?<b>\\S+)\t(?<p>.*)$")] | map({key: .p, value: .b}) | from_entries) as $b
     | ($recs | map(select(.state == "done" or .state == "failed")) | group_by(.file) | map(max_by(.at) | {key: .file, value: .}) | from_entries) as $last
     | ([($tp.files // [])[] | objects | select(((.runsOnRecord // 0) >= $nr and .caught == 0) or ((.hollow // []) | length) > 0) | .file]
        + [$ta[] | objects | select(.action == "judge" and ((.hollow // []) | length) > 0) | .file]) as $flag
-    | [$b | keys[] | select(split("/")[-1] | test("\\.(test|spec)\\.")) | . as $f | $last[$f] as $r
+    # Unsupported tests can only reach sources by basename. Index every dotted prefix of a supported source.
+    | INDEX($b | keys[] | select((istest | not) and test($kind)) | split("/")[-1] | split(".") | .[:range(1;length)] | join("."); .) as $sources
+    | [$b | keys[] | select(istest and (test($kind) or $sources[stem] != null)) | . as $f | $last[$f] as $r
        | select($r == null or any(($r.blobs // {}) | to_entries[]; .value != $b[.key]))
        | {file: $f, at: ($r.at // ""), flag: IN($flag[]; $f)}]
     | sort_by([(if .flag then 0 else 1 end), .at, .file]) | .[].file'
@@ -448,23 +458,44 @@ mutunask() { # <test file>: off the asked list
 }
 # The loop's idle job (`serve`, once a minute; never a card's): when no mutant may start (mutheld()) or a check runs,
 # nothing. Else, while no mutant is held back: a check that stopped resumes, or the first file asked for (mutask()),
-# or the first file of the queue, is checked, until a check stops or the queue is empty. A queue found empty is not looked at again until main moves
+# or, with mutidle on, the first automatic candidate. Only automatic checks need the rule to resume.
+# A queue found empty is not looked at again until main moves
 # ($MUTS/idle holds the commit it was empty on).
 mutnext() {
-  local f sha
+  local f sha enabled resume auto built='' queue=() next=0 ordered
+  local -A checked=()
   mutheld > /dev/null && return 0
   mkdir -p "$MUTS" && { exec {MUTLOCK}>>"$MUTS/lock"; } 2>/dev/null || return 1
   flock -n "$MUTLOCK" || { exec {MUTLOCK}>&-; return 0; }
   while ! mutheld > /dev/null && sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null); do
-    f=$(mutrecs | jq -r 'map(select(.state == "stopped" or .state == "running")) | min_by(.at) | .file // empty')
+    enabled=$(ctl | jq -r '.rules.mutidle == true') || break
+    resume=$(mutrecs | jq -c --argjson enabled "$enabled" 'map(select((.state == "stopped" or .state == "running") and ($enabled or .automatic != true))) | min_by(.at) // empty') || break
+    f='' auto=false
+    if [ -n "$resume" ]; then
+      f=$(jq -r .file <<<"$resume")
+      auto=$(jq -r '.automatic == true' <<<"$resume")
+      if [ "$auto" = true ] && [ -f "$MUTS/asked" ] && grep -Fxq -- "$f" "$MUTS/asked"; then auto=false; fi
+    fi
     # An asked file that is no longer a test file of main leaves the list unchecked.
     while [ -z "$f" ] && IFS= read -r f 2>/dev/null < "$MUTS/asked" &&[ -n "$f" ]; do mutfile "$f" "$sha" || { mutunask "$f"; f=''; }; done
     if [ -z "$f" ]; then
-      [ "$(cat "$MUTS/idle" 2>/dev/null)" != "$sha" ] || break
-      f=$(mutqueue "$sha" | head -n 1)
+      [ "$enabled" = true ] || break
+      if [ "$built" != "$sha" ]; then
+        [ "$(cat "$MUTS/idle" 2>/dev/null)" != "$sha" ] || break
+        ordered=$(mutqueue "$sha") || { echo "conveyor: could not build the mutation queue for $sha" >&2; break; }
+        mapfile -t queue <<<"$ordered"
+        built=$sha next=0 checked=()
+      fi
+      auto=true
+      while [ "$next" -lt "${#queue[@]}" ]; do
+        f=${queue[next++]}
+        [ -n "$f" ] && [ -z "${checked[$f]:-}" ] && break
+        f=''
+      done
       [ -n "$f" ] || { echo "$sha" > "$MUTS/idle"; break; }
     fi
-    mutrun "$f" "$sha" || break
+    mutrun "$f" "$sha" "$auto" || break
+    if [ "$built" = "$sha" ] && [ "$auto" = false ]; then checked[$f]=1; fi
   done
   exec {MUTLOCK}>&-
 }

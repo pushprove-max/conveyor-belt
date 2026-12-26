@@ -95,21 +95,30 @@ Read the code a finding names, as it stands in this worktree (main), when you ne
 # entry in one jq pass (#3164: a read for each batch card took minutes of the turn's healsexpire step). Fails when the
 # records cannot be read.
 healsbatchcards() { # <batched>...
-  local r
+  local r mapping=$TACARDS
   [ $# != 0 ] || return 0
+  [ -e "$mapping" ] || mapping=/dev/null
   r=$(endedrecs && stdb ask lines cards) || return 1
   jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" \
-    --slurpfile ta <(jq -c '[.cards | arrays | .[] | objects | select((.id | strings) and (.card | strings)) | {key: .id, value: .card}] | from_entries' "$TACARDS" 2>/dev/null || echo '{}') \
+    --slurpfile mapping "$mapping" \
     'def done: .step == "pushed" or '"$TADONE"';
-    reduce (inputs | fromjson? | objects | select(.card | strings)) as $l ({i: {}, e: {}, c: {}, p: {}};
+    ([$mapping[].cards | arrays | .[] | objects | select((.id | strings) and (.card | strings)) | {key: .id, value: .card}] | from_entries) as $ta
+    | reduce (inputs | fromjson? | objects | select(.card | strings)) as $l ({i: {}, e: {}, c: {}, p: {}};
       (if $l.issue | type == "number" then ($l.issue | tostring) as $n | .i[$n] = $l.card
         | if $l.step | IN("landed", "pushed", "closed", "blocked") then .e[$n] = $l else . end else . end)
       | if $l.step | IN("landed", "pushed", "closed", "blocked") then .c[$l.card] = $l else . end
       | if $l.step == "picked" and ($l.entry | type == "string") then .p[$l.entry] = $l.card else . end) as $x
     | $ARGS.positional[] as $b
     | if $b | test("^[0-9]+$") then ($b | tonumber | tostring) as $n | $x.e[$n] | select(. != null and .card == $x.i[$n])
-      else (($x.p[$b] | select(. != "")) // $ta[0][$b] // "") as $c | select($c != "") | $x.c[$c] | select(. != null) end
+      else (($x.p[$b] | select(. != "")) // $ta[$b] // "") as $c | select($c != "") | $x.c[$c] | select(. != null) end
     | select(done) | "\($b)\t\(.card)"' --args "$@" <<<"$r"
+}
+# Keep the keys from before the read so a concurrent append always wakes the next scan.
+healsscanfiles() {
+  local path
+  for path in "$STATE" "${READ_ENDED:-$ENDED}" "$TACARDS"; do
+    [ ! -e "$path" ] || p_filekey "$path" || return 1
+  done
 }
 # At each turn (healsexpiry(), lib/heals.sh): the entries of <list> (the self-heals list or the docs list) that a batch
 # card or docs sweep card holds (batched) leave it for the dropped record, with dropped {time, why: fixed, filed: that
@@ -118,10 +127,12 @@ healsbatchcards() { # <batched>...
 # under it); a turn that finds a lock held changes nothing and tries at the next. Fails when the list or the records
 # cannot be read, or the list cannot be written.
 healsbatchgone() { # <list>
-  local f=$1
+  local f=$1 key list
   [ -s "$f" ] || return 0
   ( flock -n 9 || exit 0
     [ "$f" = "$SELFHEALS" ] || { exec 7>>"$SELFHEALS.lock" && flock -n 7; } || exit 0
+    key=$(healsscanfiles) && list=$(p_filekey "$f") || exit 1
+    [ ! -f "$f.batchscan" ] || [ "$(<"$f.batchscan")" != "$key $list" ] || exit 0
     bs=$(jq -rs '[.[] | objects | .batched | select(. != null) | tostring | select(. != "")] | unique[]' "$f") || exit 1
     [ -n "$bs" ] || exit 0
     mapfile -t bs <<<"$bs"
@@ -130,7 +141,8 @@ healsbatchgone() { # <list>
       [ -n "$b" ] && [ -n "$c" ] || continue
       ids=$(jq -cs --arg b "$b" '[.[] | objects | select(.batched != null and (.batched | tostring) == $b) | .id]' "$f") \
         && healsgone "$ids" fixed "$c" "$b" "$f" || exit 1
-    done <<<"$ends" ) 9>>"$f.lock"
+    done <<<"$ends"
+    list=$(p_filekey "$f") && printf '%s %s\n' "$key" "$list" > "$f.batchscan" ) 9>>"$f.lock"
 }
 
 # The pass after landings that closes the open self-heals entries main now fixes (healsfixed()).
@@ -138,8 +150,12 @@ healsbatchgone() { # <list>
 HEALSFIXEDCALLS=3
 # The pid of the pass the loop started (healsfixedturn()), or none.
 HEALSFIXER=''
-# Whether the pass may run: no pass failed in the last hour (HEALSFIXEDTRY, lib/paths.sh, kept across a restart).
-healsfixeddue() { [ ! -e "$HEALSFIXEDTRY" ] || ! p_newer "$HEALSFIXEDTRY" 3600; }
+# Wait six hours after a clean pass and one hour after a failure, across loop restarts.
+HEALSFIXEDINTERVAL=21600
+healsfixeddue() {
+  { [ ! -e "$HEALSFIXEDTRY" ] || ! p_newer "$HEALSFIXEDTRY" 3600; } &&
+    { [ ! -e "$HEALSFIXEDMARK.scan" ] || ! p_newer "$HEALSFIXEDMARK.scan" "$HEALSFIXEDINTERVAL"; }
+}
 # The Self-heals upkeep job's call (turnupkeep(), lib/run.sh), beside healsrejudgeturn(): the pass, when it may run and none the job started still
 # runs, in the background: the judge's call takes minutes, and the loop's turn never waits in it.
 healsfixedturn() {
@@ -164,7 +180,7 @@ healsfixed() {
   healsfixeddue || { exec {fd}>&-; return 0; }
   w=$(mktemp -d) || { exec {fd}>&-; : > "$HEALSFIXEDTRY"; return 1; }
   healsfixedrun "$w" || rc=1
-  git -C "$MAIN" worktree remove --force "$w/wt" >/dev/null 2>&1
+  if [ -d "$w/wt" ]; then git -C "$MAIN" worktree remove --force "$w/wt" >/dev/null 2>&1; fi
   rm -r -f -- "$w"
   [ $rc != 0 ] || { exec {fd}>&-; return 0; }
   : > "$HEALSFIXEDTRY"; exec {fd}>&-
@@ -174,7 +190,24 @@ healsfixed() {
 HEALSCARDRE='[0-9A-Za-z_.-]{1,80}'
 # The steps of healsfixed() in its folder <w>; fails when one fails.
 healsfixedrun() { # <w>
-  local w=$1 mark s fl sub l
+  local w=$1 key cursor scan=$HEALSFIXEDMARK.scan list=''
+  key=$(healsscanfiles) || return 1
+  [ ! -e "$SELFHEALS" ] || list=$(p_filekey "$SELFHEALS") || return 1
+  if [ -f "$scan" ] && [ -f "$HEALSFIXEDMARK" ]; then
+    cursor=$(p_filekey "$HEALSFIXEDMARK") || return 1
+    [ "$(<"$scan")" != "$key $list $cursor" ] || return 0
+  fi
+  healsfixedscan "$w" || return 1
+  # A capped pass owes another page even if no files change. Only start its cooldown.
+  if [ -f "$w/pick" ] && jq -e '.stop' "$w/pick" >/dev/null; then
+    : > "$scan"
+  else
+    if [ -f "$w/listkey" ]; then list=$(<"$w/listkey"); fi
+    cursor=$(p_filekey "$HEALSFIXEDMARK") && printf '%s %s %s\n' "$key" "$list" "$cursor" > "$scan"
+  fi
+}
+healsfixedscan() { # <w>
+  local w=$1 mark s fl sub l rev
   mark=$(head -n 1 "$HEALSFIXEDMARK" 2>/dev/null) || mark=''
   turncards history | jq -Rc --arg cre "$HEALSCARDRE" 'fromjson? | objects | select(.step == "landed" and .result == "ok" and (.card | strings | test("^" + $cre + "$"))
     and (.sha | strings | test("^[0-9a-f]{4,64}$")) and (.time | type) == "string") | {card, sha, time}' | jq -sc 'sort_by(.time, .card)' > "$w/landed" || return 1
@@ -193,8 +226,8 @@ healsfixedrun() { # <w>
   tail -n +2 "$HEALSFIXEDMARK" | jq -Rsc --arg f "$HEALSFIXEDMARK" 'split("\n") | to_entries | map(.value as $v | select($v != "")
     | if $v | test("^[^[:space:]]+ h[0-9A-Za-z-]{1,40}$") then $v | split(" ") | {card: .[0], id: .[1]} elif $v | test("^h[0-9A-Za-z-]{1,40}$") then empty
       else error("conveyor: line \(.key + 2) of \($f) is not <card> <id>: \($v)") end)' > "$w/done" || return 1
-  healsfixedpick "$w" "$mark" || return 1
-  if [ "$(jq '.ask | length' "$w/pick")" != 0 ]; then healsfixedask "$w" || return 1; fi
+  rev=$(git -C "$MAIN" rev-parse HEAD) && healsfixedpick "$w" "$mark" "$rev" || return 1
+  if [ "$(jq '.ask | length' "$w/pick")" != 0 ]; then healsfixedask "$w" "$rev" || return 1; fi
   jq -r --arg m "$mark" '(.last // $m), (.done[] | "\(.card) \(.id)")' "$w/pick" > "$w/mark" && mv -f "$w/mark" "$HEALSFIXEDMARK"
 }
 # jq, after HEALSONE (lib/paths.sh) and AREAJQ (lib/areas.sh), with $qre from pylib/healaudit.py (QUOTE_RE): of a
@@ -202,14 +235,18 @@ healsfixedrun() { # <w>
 # `At <file>:<line>: `<text>``, its text up to the last backtick, as [{file, text}] ([] for none), and the files it
 # names: the file it names first (fileof(), as a batch reads it, so `R1 [P2] `a.sh:1`:` names a.sh) and each file of an
 # `At <file>:<line>:` part.
-HEALSFIXEDJQ='def fixquotes: [match($qre) | {file: (.captures[0].string | ltrimstr("./")), text: (.captures[1].string | one)} | select(.text != "")];
-  def fixfiles: [fileof(null; ""), (scan("At ([A-Za-z0-9_./-]+):[0-9]{1,9}:") | .[0] | ltrimstr("./"))] | map(strings) | unique;'
+# An explicit proof can also name a root file with no extension, such as Makefile.
+HEALSFIXEDJQ='def fixpath: if (ltrimstr("./") | test("^[^/]+$") and . != "." and . != "..") then ltrimstr("./")
+    else repopath($cards) | select(startswith("/") | not) end;
+  def fixquotes: [match($qre) | {file: (.captures[0].string | fixpath), text: (.captures[1].string | one)} | select(.text != "")];
+  def fixfiles: [fileof(null; $cards), (scan("At ([A-Za-z0-9_./-]+):[0-9]{1,9}:") | .[0] | fixpath)] | map(strings) | unique;'
 # The entries healsfixed() asks the judge about, in <w>/pick: {ask: [{id, finding, cards: [{card, subject, sha}]}], last:
 # the `<time> <card>...` of the last landed line of <w>/lands whose entries are all in ask (each card of that second the
 # mark <mark> or this pass finished), or null, part: null or the [{card, id}] this pass asked of the landed line after
 # last (below), done: the [{card, id}] the mark keeps, those of <w>/done whose card this pass did not finish and part}. An entry is an open one of the self-heals list (no batch card holds it;
 # effect other than harm) that names a file a landed card changed. It is not asked when the line its proof quotes is still in that
-# file in main's checkout (a line that holds the text, white space made one space), and is asked when it quotes none.
+# file in main's checkout (a line that holds the text, white space made one space), when it quotes none, or when
+# the judge already said OPEN for that entry and that version of the quoted file.
 # It is asked with each card of <w>/lands (in time order, those past the limit too: main as the judge reads it holds
 # each of them) that changed a file it names, and the judge names the one that fixed it: neither the card that removed
 # the quoted line nor the last card that changed the file is sure to be that card, and when a change made outside
@@ -219,18 +256,22 @@ HEALSFIXEDJQ='def fixquotes: [match($qre) | {file: (.captures[0].string | ltrims
 # the mark's file (<w>/done, [{card, id}]) names what earlier passes asked of each card, which a pass does not ask
 # again of that card alone (a line of another card, one whose record came later, asks it again with that card), and
 # the mark keeps its time, so the next pass asks the rest.
-healsfixedpick() { # <w> <mark>
-  local w=$1 m=$2 p qre
+healsfixedpick() { # <w> <mark> <commit>
+  local w=$1 m=$2 rev=$3 p qre blob
+  if [ -e "$HEALSFIXEDMARK.open" ]; then
+    cat "$HEALSFIXEDMARK.open" > "$w/open" || return 1
+  else echo '{}' > "$w/open"; fi
   if [ -e "$SELFHEALS" ]; then
     qre=$(PYTHONPATH=$CODE python3 -S -m pylib.healaudit --quote-re) || return 1
-    jq -c --arg qre "$qre" --slurpfile l "$w/lands" "$HEALSONE$AREAJQ$HEALSFIXEDJQ"'([$l[].files[]] | unique) as $all | select(type == "object" and .batched == null and .effect != "harm" and (.id | type) == "string")
-      | ((.finding | strings) // "") as $t | {id, finding: ($t | one), quotes: ($t | fixquotes), files: ($t | fixfiles)} | select(any(.files[]; IN($all[])))' "$SELFHEALS" > "$w/entries" || return 1
+    jq -c --arg qre "$qre" --arg cards "$CARDS" --slurpfile l "$w/lands" "$HEALSONE$AREAJQ$HEALSFIXEDJQ"'([$l[].files[]] | unique) as $all | select(type == "object" and .batched == null and .effect != "harm" and (.id | type) == "string")
+      | ((.finding | strings) // "") as $t | {id, finding: ($t | one), quote: ($t | fixquotes[]), files: ($t | fixfiles)} | select(any(.files[]; IN($all[])))' "$SELFHEALS" > "$w/entries" || return 1
   else : > "$w/entries"; fi
   while IFS= read -r p; do
-    { git -C "$MAIN" cat-file blob "HEAD:$p" 2>/dev/null || :; } | jq -Rsc --arg p "$p" "$HEALSONE"'{($p): (split("\n") | map(one))}' || return 1
-  done < <(jq -r '.quotes[].file' "$w/entries" | sort -u) | jq -sc 'add // {}' > "$w/texts" || return 1
-  jq -cn --slurpfile e "$w/entries" --slurpfile l "$w/lands" --slurpfile x "$w/texts" --slurpfile was "$w/done" --arg m "$m" --argjson cap $((HEALSREJUDGEMAX * HEALSFIXEDCALLS)) '$x[0] as $x | $was[0] as $was
-    | [$e[] | select((.quotes | length) == 0 or any(.quotes[]; . as $q | any(($x[$q.file] // [])[]; contains($q.text)) | not))] as $need
+    blob=$(git -C "$MAIN" ls-tree "$rev" -- "$p" | awk '$2 == "blob" {print $3}') || return 1
+    { [ -z "$blob" ] || git -C "$MAIN" cat-file blob "$blob"; } | jq -Rsc --arg p "$p" --arg blob "$blob" "$HEALSONE"'{($p): {blob: $blob, lines: (split("\n") | map(one))}}' || return 1
+  done < <(jq -r '.quote.file' "$w/entries" | sort -u) | jq -sc 'add // {}' > "$w/texts" || return 1
+  jq -cn --slurpfile open "$w/open" --slurpfile e "$w/entries" --slurpfile l "$w/lands" --slurpfile x "$w/texts" --slurpfile was "$w/done" --arg m "$m" --argjson cap $((HEALSREJUDGEMAX * HEALSFIXEDCALLS)) '$x[0] as $x | $was[0] as $was
+    | [$e[] | .quote as $q | .blob = $x[$q.file].blob | select($open[0][.id] != .blob and (any($x[$q.file].lines[]; contains($q.text)) | not))] as $need
     | reduce $l[] as $d ({ask: [], last: null, part: null, stop: false, took: [], lt: ($m | split(" ") | .[0]), lc: ($m | split(" ") | .[1:])}; if .stop then . else (.ask | map(.id)) as $have
       | [$need[] | select(any(.files[]; IN($d.files[])) and (IN(.id; $have[]) | not) and (IN({card: $d.card, id}; $was[]) | not))] as $n
       | if (.ask | length) + ($n | length) <= $cap then .ask += $n | .took += [$d.card]
@@ -238,8 +279,8 @@ healsfixedpick() { # <w> <mark>
         elif (.ask | length) > 0 then .stop = true
         else .ask = $n[0:$cap] | .part = ($n[0:$cap] | map({card: $d.card, id})) | .stop = true end end)
     | .done = [(.took as $t | $was[] | select(IN(.card; $t[]) | not)), (.part // [])[]]
-    | .ask |= map(. as $a | {id, finding, cards: [$l[] | select(any(.files[]; IN($a.files[]))) | {card, subject, sha}]})
-    | del(.stop, .took, .lt, .lc)' > "$w/pick" || return 1
+    | .ask |= map(. as $a | {id, finding, blob, cards: [$l[] | select(any(.files[]; IN($a.files[]))) | {card, subject, sha}]})
+    | del(.took, .lt, .lc)' > "$w/pick" || return 1
   [ "$(jq '.part == null' "$w/pick")" = true ] || echo "conveyor: a landed card names more self-heals entries than a pass asks about; the next pass asks the rest" >&2
 }
 # The judge calls of healsfixed() (judgecall(), lib/review.sh, as healsrejudge() calls it, in a worktree of main at
@@ -249,14 +290,13 @@ healsfixedpick() { # <w> <mark>
 # with <card> one of the cards it was asked with, leaves the list (healsgone() <ids> fixed <card>, under the list's
 # lock, only when still open and not harm); OPEN, FIXED with no card or another card, no line, two lines or any other line
 # leaves it open. A failed call stops the calls, closes those of the calls before it, and fails.
-healsfixedask() { # <w>
+healsfixedask() { # <w> <commit>
   local w=$1 n i rc=0 x k s ACCT RACCT
   n=$(jq '.ask | length' "$w/pick") || return 1
   mapfile -t x < <(SEATCARD='' cardaccts "$(ctl 2>/dev/null)")
   # shellcheck disable=SC2034 # ACCT and RACCT are read by judgecall() in lib/review.sh: the accounts a card started now would use
   ACCT=${x[0]-} RACCT=${x[1]-}
-  : > "$w/fixed"
-  git -C "$MAIN" worktree add -q --detach "$w/wt" >/dev/null 2>&1 || return 1
+  git -C "$MAIN" worktree add -q --detach "$w/wt" "$2" >/dev/null 2>&1 || return 1
   for ((i = 0; rc == 0 && i < n; i += HEALSREJUDGEMAX)); do
     rm -f "$w/wt.judge"
     # Written again for each call, in a folder that ignores itself: each try of judgecall() cleans the worktree (git
@@ -271,9 +311,17 @@ healsfixedask() { # <w>
     CALLSTEP=sort CALLACT='the judge says which self-heals entries main now fixes' judgecall "$w/wt" "$(healsfixedprompt)" "# The entries"$'\n'"$(<"$w/asked")" >/dev/null || { rc=1; break; }
     jq -cRn --slurpfile a "$w/pick" --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" --arg cre "$HEALSCARDRE" '$a[0].ask[$i:$i + $m] as $b
       | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*.]+$"; "") | capture("^(?<id>h[0-9A-Za-z-]{1,40}):?[[:space:]]+(?:(?<v>FIXED)[[:space:]]+(?<c>" + $cre + ")|(?<o>OPEN))$")]
-      | group_by(.id) | map(select(length == 1) | .[0] | select(.v == "FIXED")) as $f
-      | $b[] | . as $e | ($f[] | select(.id == $e.id) | .c) as $c | select(any($e.cards[]; .card == $c)) | {id, card: $c}' "$w/wt.judge" >> "$w/fixed" 2>/dev/null || { rc=1; break; }
+      | group_by(.id) | map(select(length == 1) | .[0]) as $f
+      | $b[] | . as $e | ($f[] | select(.id == $e.id)) as $r
+      | if $r.o == "OPEN" then {id, blob} else select(any(.cards[]; .card == $r.c)) | {id, card: $r.c} end' "$w/wt.judge" >> "$w/answers" || { rc=1; break; }
   done
+  if [ -s "$w/answers" ]; then
+    jq -c 'select(.card)' "$w/answers" > "$w/fixed" || return 1
+    jq -sc --slurpfile old "$w/open" --slurpfile live "$SELFHEALS" '
+      (reduce .[] as $a ($old[0]; .[$a.id] = $a.blob)) as $memo
+      | reduce ($live[] | objects | .id | strings) as $id ({}; if $memo[$id] != null then .[$id] = $memo[$id] else . end)' "$w/answers" > "$HEALSFIXEDMARK.open.new" &&
+      mv -f "$HEALSFIXEDMARK.open.new" "$HEALSFIXEDMARK.open" || rc=1
+  fi
   [ -s "$w/fixed" ] || return $rc
   ( flock -w 30 9 || exit 1
     k=$(wc -l < "$SELFHEALS") || exit 1
@@ -284,6 +332,7 @@ healsfixedask() { # <w>
         <(exec 9>&-; jq -sc . "$w/fixed")) || exit 1
       healsgone "$ids" fixed "$x" || exit 1
     done < <(exec 9>&-; jq -rs 'map(.card) | unique[]' "$w/fixed")
+    p_filekey "$SELFHEALS" > "$w/listkey" || exit 1
     echo "conveyor: closed $((k - $(wc -l < "$SELFHEALS"))) entries of the self-heals list that main now fixes" >&2 ) 9>>"$SELFHEALS.lock" || rc=1
   return $rc
 }

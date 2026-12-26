@@ -66,7 +66,7 @@ session file, and nor does a Codex run that fails before it starts a session, su
 `<card>.review-2.events` and so on. The reason on the card's line ends with the name of the events file: "its events
 are kept in <name>". A review stopped before it wrote any events or errors keeps nothing, and its reason names no file.
 
-`conveyor.sh control judge on|off`, `conveyor.sh control judge always [<kind>...]`,
+`conveyor.sh control judge on|off`, `conveyor.sh control judge skip-p01 on|off`, `conveyor.sh control judge always [<kind>...]`,
 `conveyor.sh control judge rare <level>...|none`,
 `conveyor.sh control judge light <model> [effort]|default` and
 `conveyor.sh control judge <cli> <model> [effort]` set the review's judge (below, The judge): each project's record holds
@@ -87,8 +87,18 @@ If Conveyor cannot find a light model, set the seat with the command above.
 
 `conveyor.sh control rules <rule>=<on|off>...` sets what the loop builds:
 
-- `P0`, `P1`, `P2`, `P3`: issues of that priority. An issue with no priority counts as P3. `P3` also decides what
-  happens to an accepted P3 review finding (below, The judge).
+- `P0`, `P1`, `P2`, `P3`: issues of that priority. An issue with no priority counts as P3.
+- `p3fix` (**Fix P3 review findings** under **Rules** → **Models & AI** → **Reviews**):
+  `rules.p3fix` defaults to off, including on older records without it, regardless of the queue rule `P3`.
+  When on, Conveyor handles accepted P3 review findings like P2 findings. When off, it lists them
+  as `MINOR:` unless the review skips the judge for P0 or P1 (below, The judge).
+- In each project, set **Least reviews per card** and **Most reviews per card** under **Reviews** or run
+  `conveyor.sh control rules reviewsmin=2 reviewsmax=4`. Each rule overrides its pack setting,
+  `review.minReviews` (default 1) or `review.maxReviews` (default 3). Both take whole numbers from 1 to 50.
+  Keep the minimum at or below the maximum. A clean review can end before the minimum.
+  Every review counts toward `reviewsmax`, even after a rebase, port, test fix or lint fix.
+  Only `review.extraReview=true` in `.conveyor/project.json` allows one more review for a final P0, P1
+  or privacy fix. It defaults to `false`.
 - `followups`: follow-up issues.
 - `<areaPrefix><name>`: an area label; off means issues with that label are never built.
 - `push`: whether a card that lands is pushed (Push on landing). On, the loop pushes each landing.
@@ -101,8 +111,10 @@ If Conveyor cannot find a light model, set the seat with the command above.
   slices), and an issue whose `## What customers or staff will see` section names a change is
   not picked without one. Off, the build can start without that line. The reviewer still checks any change the
   section names and any condition on a `Visible change approved:` line. An unmet condition is a finding.
-  If the change to product code differs from what the issue specifies, the card stops for the owner.
-  A follow-up still carries the parent issue's approval in its build brief. Every review gives a USER-VISIBLE line.
+  With approval off, Conveyor posts any difference the reviewer reports on the issue when the card lands.
+  A follow-up still carries the parent issue's approval in its build brief. If the reviewer omits `USER-VISIBLE`
+  with approval off and no section or condition to check, Conveyor records `unknown` and keeps the verdict.
+  Otherwise the reviewer has one more try to supply the line before the card blocks.
   A card that stops for this yes, or for the yes to a lint policy change, is also an open decision, `yes-<card>`,
   once. Its recommended option is "Approve and retry": the loop does what the Board's Approve does. A card with no
   GitHub issue gets `conveyor.sh cardyes <card> "Visible change approved: ..."`, then `retry <card>`. A card of a
@@ -116,6 +128,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   gate's lint fix left: while no other session changes it, it has no review gate, because the landing gate checks it. Off, no lint command runs in a card and the brief has no `# Lint` section.
 - `willcheck`: **What the review will check**, on by default. Run `conveyor.sh control rules willcheck=off` to skip
   the scan of past findings and omit this section from build and review fix prompts. Use `willcheck=on` to restore it.
+- `docsfix` is off by default. The reviewer sees unanswered docs matches as hints. Run
+  `conveyor.sh control rules docsfix=on` to send them to a separate fix session instead.
 - `bugproof`: **Prove a bug card's tests**, off by default. Only `true` turns it on. The card keeps the value it
   started with. Set it with `control rules bugproof=on` or `control rules bugproof=off`.
 - `failfast`: the rule Stop a card's tests at the first failure, on by default. On, a card's test step ends at its
@@ -125,8 +139,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   stop then, and its own file runs to its end. The run again after such a stop runs the failed
   file, so the cases after the failed one run too; its cases that passed run again too, unless the test command
   leaves out the cases that its `CONVEYOR_TEST_RERUN` list names as passed. Off, the step runs every case that it
-  selects. A release's suite runs every case with either setting. A main-red fix card's test step does not stop at
-  its first failure either way, but it still keeps off the flaky cases and the files with a cached pass.
+  selects. A release's suite runs every case with either setting. Conveyor turns off early stopping while main is
+  red and for main-red fix cards. It still skips flaky cases and files with a cached pass.
 - `teststeponly`: the rule Only the Test step runs tests, off by default. On, the card rules of each session leave out
   each paragraph that starts with the line `Your own test runs, in a build or fix session:`. In their place, the rules
   say that the Test step runs the tests and that a session reads the last Test step's result. The card's command
@@ -231,6 +245,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   Start and end must differ. Overnight wrap windows such as `22:00-06:00` are supported. While UTC time is inside the
   window (from start up to end, excluding end), Conveyor starts no new cards and reports
   `paused by quiet hours (until <HH:MM> UTC)`. Running cards finish, and picks resume when the window ends.
+- `mutidle`: `conveyor.sh control rules mutidle=on` lets the loop choose test files for mutation checks while idle.
+  `mutidle=off` is the default. Checks you ask for still run.
 - `mutwhen` and `mutmin`: the rule Mutation checks, `off`, `test`, `build` or `both`, and its minimum score, a whole
   number from 1 to 100 (`conveyor.sh control rules mutwhen=<off|test|build|both>` and `mutmin=<1-100>`;
   [Mutation checks](#mutation-checks)).
@@ -241,7 +257,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   rebase session gets the smaller of the dollars left under the active limits as its `--max-budget-usd`. With less
   than $1 left under any active limit, the session does not start and the card is blocked.
 
-Every rule is on by default, except `push` and `visible`, which are off, `pick` and `grown`, which are `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
+Every rule is on by default, except `mutidle`, `p3fix`, `push` and `visible`, which are off, `pick` and `grown`, which are `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
@@ -361,8 +377,9 @@ turn. Cards in flight keep running.
 
 Every 30 seconds the loop checks for stuck cards and cards whose process is gone.
 The loop can start another card while it checks. It runs Self-heals and the other
-side jobs once a minute and the archive once an hour. If a job still runs when
-its next check is due, the loop starts no second copy.
+side jobs once a minute and the archive once an hour. If a check comes due while
+the loop picks cards, the next turn starts without a wait. If the job still
+runs, the loop can wait and starts no second copy.
 
 Each turn calls these functions in this order:
 
@@ -517,7 +534,7 @@ card's test runs. The same run moves each line of `turns.jsonl` and `overlap.jso
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
-The snapshot keeps a summary of the archived cards in `cards.jsonl.archive` beside `cards.jsonl`.
+The snapshot keeps a summary for each month of archived cards beside `cards.jsonl`.
 If a whole review arrives after a card went to the archive, the snapshot reads that card's lines from the summary.
 
 The record check (`conveyor/pylib/schema.py`) reads each new line of the card records before a reader uses it. A line
@@ -605,8 +622,14 @@ them while the staged change, the base and the tree before the fix stay the same
 The judge is set in each project's control record, by `conveyor.sh control judge ...` or in the Judge row of the
 Board's Rules tab, never in the pack: a pack (`.conveyor/project.json`) that still holds a `judge` object fails its
 check, with a line naming these commands. `conveyor.sh control judge on` switches it on and
-`conveyor.sh control judge off` off, from the next review; it is on in a new project (docs/configuration.md, The control record). On, a judge reads each review
-that holds findings before the card acts on it, and marks each finding accepted, declined or outside with a one-line
+`conveyor.sh control judge off` off, from the next review. It is on in a new project (docs/configuration.md, The control record).
+By default, a single P0 or P1 finding skips the judge for the whole review. Conveyor keeps all findings for the fix
+or, after the last review, for follow-ups. The review line has `judgeSkipped: "P0/P1"` and the card has no Judge
+step for that review. Select **Judge P0/P1** or run
+`conveyor.sh control judge skip-p01 off` to judge these reviews too. **Skip P0/P1** or
+`conveyor.sh control judge skip-p01 on` restores the default.
+
+The judge still reads reviews with only P2, P3 or untagged findings. It marks each finding accepted, declined or outside with a one-line
 reason. It declines a finding only when its proof cannot happen with what the project really
 runs, its claim is wrong, its defect is already fixed on main, or, at a level that `control judge rare` names (below), it is a rare case. A real defect in code that the card neither changed nor broke is never
 declined for that. If it proves that an active Done-when item fails, the judge accepts it and names the item.
@@ -647,12 +670,14 @@ For a finding outside the diff, the judge names the changed line or the item. A 
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed
 on main, and the reason says which, and why. "Rare case" is no reason to decline, except at a level that `control judge rare` names (below). A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real defect at its level: "only a test gap" and "hypothetical" are no reason to decline it. A change that writes its own copy of a helper, parser, formatter or fact the project already has is a P1 `harm` finding for the judge, as for the reviewer. A style-only copy is a P2 `harm` finding. Each names the canonical file and line and proves it serves the same contract. A thin wrapper that delegates to the canonical implementation is valid. The judge starts the reason of each decline with its kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case` (where the setting allows it), `not this change` or `other`. When a fix makes an accepted finding untrue, the judge declines it with `claim wrong` and states what the fix changed. A finding that repeats an earlier declined one is declined as a repeat, with the earlier kind, when the earlier decline's kind is `claim wrong`, `cannot happen` or `fixed`, or the defect is fixed on main. A repeat is the same claim about the same code with only a value in its proof different (a width, a count, a name, a time). The judge is also given the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of those, or of a decline of the kind `not this change`, gets its earlier ruling again, and its reason starts with the earlier kind and names the earlier finding by `file:line`. A repeat of a finding declined with another kind, or with no kind, is judged again as a new finding, and so is a finding on lines that a fix round of the card changed after that ruling. A P3 finding (a real but minor defect, such as a
 misleading name or message, a small inconsistency or dead code the change left) is not declined because it causes no
-wrong result. A real outside finding is filed at any level, also when its proof needs an uncommon input or timing. An accepted P3 is handled by the control record's rule `P3` (the Rules
-tab): on, it is a finding as a P2 is, so it goes to its list when the judge gives it a kind that is not `harm` (below)
+wrong result. A real outside finding is filed at any level, also when its proof needs an uncommon input or timing.
+The rule `P3` controls queue picks. With `conveyor.sh control rules p3fix=on`, Conveyor treats an accepted P3 as
+a P2. It goes to its list when the judge gives it a kind that is not `harm` (below)
 and otherwise makes a NO-GO as a P2 does (a review whose findings are all P2 or P3 ends the loop with no fix round,
 unless the card is at the follow-up depth cap and the review is not its last, the review comes before review `reviewsmin`,
 or the rule `minorstop` is off: `new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
-an issue with none counts as P3). Off, it becomes a
+an issue with none counts as P3). A review that skips the judge for P0 or P1 keeps its P3 findings too.
+Otherwise, with `p3fix=off` (the default), a P3 becomes a
 `MINOR:` line of the review: listed and counted on the card's review line, with no fix round and no follow-up, and a
 review left with no other finding is a GO. This holds with the judge off too, where every finding is accepted. A
 line the reviewer itself starts with `MINOR:` is a finding. A declined finding causes no fix round and no
@@ -674,12 +699,13 @@ such a decline starts with "rare case". At each other level, "rare case" is no r
 `conveyor.sh control judge rare none` clears the levels. The default is none: the judge declines no finding as a rare
 case. A word that is not a level is refused, and the setting does not change.
 
-`conveyor.sh control judge light [<cli>] <model> [effort]` sets a light judge: a second model that judges a review in place of
-the judge (the project's judge, a picked judge or a judge set with `control card`) when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
-other review goes to the judge. Every project can use any model of any installed CLI (name its CLI if it is not in the
+`conveyor.sh control judge light [<cli>] <model> [effort]` sets a light judge. **Skip P0/P1** applies to both judges.
+For reviews that need a judge, the light judge takes the place of the main judge (the project's judge, a picked judge
+or a judge set with `control card`) if there is no P0 finding and the change touches no file of the pack's `pipelineFiles`.
+Every project can use any model of any installed CLI (name its CLI if it is not in the
 catalogue and does not start with `claude-`, `gpt-`, `opencode:` or `gemini-`), and the effort must be one that the model takes (an Antigravity model takes the efforts that `agy models` lists for it); else the
 command refuses it and the setting does not change. With no effort, it runs at
-medium (or Antigravity's own default for an Antigravity model). `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review.
+medium (or Antigravity's own default for an Antigravity model). `conveyor.sh control judge light default` takes it off. By default there is no light judge.
 
 The judge also gives each finding that it accepts or marks outside a kind, from what its failure does, never from
 how likely it is. `harm`: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail,
@@ -749,12 +775,19 @@ When the judge fails, the review stays as the reviewer wrote it, and its finding
 reason. A sort that cannot read the open issues logs nothing, so the loop tries again.
 An entry of the self-heals list that no batch card holds, and that nobody saw again, leaves the list after the days of the Rules setting `healsdays`
 (`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire, and a parked `cleanup` entry (a follow-up kept on the list for a harm batch card) does not either. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
-The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
+The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`.
+The hourly archive run moves entries dropped more than 90 days ago to the archive. Entries from a sort and those
+that identify a batch or let a retry take them back stay in the file. A finding that returns to the list takes its
+entry back while it is in that file. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at most once a minute, in its self-heals upkeep job.
-After a landing, the loop leaves `harm` entries open. It checks each other open entry whose
-finding names a file that the card changed: the entry stays when main still has the line its Proof quotes, and else the judge says whether one of the candidate landed cards asked about fixed
-the problem. An entry moves to `healsdropped.jsonl` with the reason `fixed` and the id of the credited landed card only when the judge credits one of those candidate cards; if the judge answers `OPEN` (including when main no longer has the problem but none of the asked cards can be credited), names no card or another card, or gives any other answer, the entry stays open. An entry that a batch card holds is not checked,
-and the docs list is not checked. A failed judge call stops the check for an hour.
+The loop checks landings together. It waits six hours after a successful check and one hour after a failed call.
+It skips the docs list, `harm` entries and entries that a batch card holds. For other open entries that name a file
+a landed card changed, the loop asks the judge only if the proof quotes a line that main no longer has.
+After an `OPEN` answer, the loop waits for the quoted file to change before it asks again.
+You can run `heals check` at any time, including for entries with no quote.
+
+The judge must name one of the cards it was asked about as the card that fixed the problem. Only then does the
+entry move to `healsdropped.jsonl` with the reason `fixed` and that card's id. Otherwise the entry stays open.
 
 `conveyor.sh control judge <cli> <model> [effort]` names the judge (a CLI installed on the host, the reviewer's too,
 and any model, listed by that CLI or not: docs/configuration.md, Models); a judge set to the reviewer's CLI is used, of the same
@@ -775,8 +808,8 @@ before this field has none. A running step's live record names it as `seatCli`. 
 card's track that ran a model its `model`, `effort`, `usd` and that `cli` (null with none on its line), the step that runs
 now its live record's. The judge line's result is `ok`, or `failed` with `reason`, the text of why. The card's track draws the
 judge's bar to end at `judgedAt`, not at the line's `time`. A sum of `usage` by step holds the judge's tokens under step `judge`, and a sum by model holds them under the judge's model.
-The review's own line keeps the `judge` field as before. A review with no finding, and a review that reuses the last one,
-leave no `judge` line.
+The review's own line keeps the `judge` field as before. A review leaves no `judge` line if it has no findings,
+reuses the last review or skips the judge because of a P0 or P1 finding.
 An issue can have its own judge, builder and reviewer (`conveyor.sh control card`: docs/configuration.md, Settings
 for one card); its card uses them in place of the project's.
 
@@ -1569,7 +1602,8 @@ failures straight to the fix session. With no `card` verdict, what failed runs a
 The same fix limit and repeat-failure block apply.
 After the fix, the tests run again
 before the review. When the change goes onto main as it is now, the checks before a review run again on the new tree:
-the parse check of merged files, the commit trailers and the persisted-contract check. When one of them fails, a fix
+the parse check of merged files, lint policy, commit trailers and the persisted-contract check. The card gets
+only one fix session for lint policy, even if main moves again. When a check fails, a fix
 session starts and no review runs on that pass, or the card blocks when the check cannot run or its fix attempt was
 already spent. When main is red after a wait, the tests do not run again, and the
 review starts. This is also
@@ -1774,8 +1808,11 @@ failure gets a verdict:
   The landed record and the pull request list each case, for example
   `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
   Main's fix card still gets the `main` cases. A release still needs every test to pass.
-  With a P0 or P1 left, the card gives way and waits for main to change. It also waits
-  if only main's cases failed but the run timed out or left files untested. Conveyor then fits the change
+  If changed tests stop early and all the failures also occur on main, the card goes to review
+  without another test run when main is red. After GO, if only main's cases failed and early stopping
+  left files untested, Conveyor retries once with early stopping off.
+  With a P0 or P1 left, a timeout or a run that still has untested files, the card gives way and waits for main
+  to change. Conveyor then fits the change
   onto main and tests it again.
   A main-red fix card and a Foreman Tests page repair must pass the cases they repair.
   A main-red fix card can still land when each case it fails is held by another open entry of the main-red record,
@@ -2621,9 +2658,15 @@ findings and the owner's answers. It gives the judge's reasons only for findings
 A session that resumes gets the same details.
 
 Before the review gate, `cardreview()` runs the parse check of a merge onto main when one is due, also on a pass with
-a kept review. Before a review session, it runs the other checks that need no model (`prereview()`): the trailer gate
-and the persisted-contract check. Each fix session there is a fix round with no review. `cardready()` and the landing
-gate run the trailer gate and the contract check again on the change that lands.
+a kept review. Before a review session, `prereview()` checks lint policy, commit trailers and the persisted contract.
+With the rule Lint check on, a policy edit that the issue did not request and the owner has not approved gets one
+fix session. The builder can undo the edit or explain why the issue requires it. Each fix session here is a fix
+round with no review. `cardready()` still checks policy approval and commit trailers before the card lands.
+
+With no paths in `guards.contract`, Conveyor skips the persisted-contract check on the staged change.
+Otherwise, `cardtest()` can reuse a clean pass from `prereview()` while HEAD, the staged tree, the checker,
+the contract settings and the push bases stay the same. A refusal or a waiver never counts as a clean pass.
+Under the landing lock, `landone()` always checks the commits that will land without using the saved pass.
 
 The review gate (`lintgate`) is at the top of each pass of the review loop, in `cardreview()`: after the change is
 staged, before the choice between a kept review and a review session. With the rule Lint check on, the gate first
@@ -2658,11 +2701,13 @@ makes the command check its full list again. Commands without `{files}` still ru
 
 At the landing gate, the card's findings go to one fix session, its reply checked as any fix's
 reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
-`Fix <n>: lint findings`. The card then goes round to a review, which is a last review, as after a test fix. When
+`Fix <n>: lint findings`. If a review remains, the card goes to a last review, as after a test fix. When
 `lintgate` returns 2, at the review gate or the landing gate, `card()` sets its local `lintfixed`. A review fix or a
 test fix clears it. While it is set, `afterreview()` takes no `p1`: a P0 or P1 of a last review gets no fix round and is
-filed as a follow-up. The lint fix resets no limit: `max-reviews` and `repeat` (`loopstop()`) count the same pass and
-rounds, so after a loop that ended at `repeat` or `max-reviews` the review after a landing lint fix is the last one. The
+filed as a follow-up. The rule `reviewsmax` limits all reviews of the card, including reviews after a rebase,
+port, test fix or lint fix. If the change needs another review at the limit, the card blocks.
+Set `review.extraReview` to `true` in `.conveyor/project.json` to allow one more review only for a final
+privacy, P0 or P1 fix. The
 review gate of that pass does not run on the change the fix left (`lfix`, its `cardpatch`): the landing gate decides
 on it. At the next landing gate, a finding on that same change blocks the card with `lint: <n> findings left after its
 fix session; nothing landed`. A change that a later session changed (a test fix, a check fix) gets one new fix session.
@@ -2707,7 +2752,7 @@ worktree must match the index with no file that git does not track or ignore; el
 put back. After them, also after a time-out, the index tree must be the kept one and the worktree must match it again;
 else the index is read back from the kept tree, the tracked files are written from it and each file that git does not
 track or ignore is deleted. Both are execution errors. The build and fix brief gets a `# Lint` section (`lintbrief`)
-that names the commands and the engine's own `conveyor.sh lint`. With that section, the engine writes the lint
+that lists any file size limits and tells the session to run `conveyor.sh lint`. With that section, the engine writes the lint
 command line of the engine code that runs the card's hooks (a card's copy of an older commit too) to
 `<worktree>.briefs/lint.cmd`. When the card takes newer engine code before a later step, the engine writes that line
 again for the new code. The file is removed when the brief has no `# Lint` section,
@@ -2759,14 +2804,16 @@ string `tool_name`, an object `tool_input`, a string `command` and `file_path` (
 
 `dependency-addition-guard.sh` refuses a package new to the project until the owner approves it.
 Global tools and their updates, paths in the checkout, packages in the project manifest and updates to
-`pip` itself pass without approval. The same rule applies over SSH. In a card session, only the
+`pip` itself pass without approval. The guard blocks a local `npm install` if `node_modules` links to a
+shared copy, even for a package in the manifest. The same rule applies over SSH. In a card session, only the
 owner's Yes to a picker headed `Dep <package>` in the main checkout approves it. The `CONVEYOR_DEP_APPROVED`
 setting (in the `env` of `.claude/settings.local.json`) and the `CONVEYOR_DEP_APPROVED=1` command prefix work only
 outside a card session (when `CONVEYOR_CARD` is not set), and the refusal in a card session does not name them.
 The guard checks the program and its arguments. A search for `"pip install x"` passes. A here-document that
 writes a note also passes. The guard checks commands in substitutions and input that a shell or an interpreter
 runs. This includes commands sent through `eval` or `ssh`, piped to a shell or written to a script and run in
-the same call. A loop, an `if` or `case` branch or a group of commands can send that input through `cat`
+the same call. The guard checks each command in a multiline string passed to a process call such as
+`os.system` or `execSync`. A loop, an `if` or `case` branch or a group of commands can send that input through `cat`
 or straight to the shell. The guard also checks installs run through Docker, Podman, Poetry or `flock`.
 
 `machine-service-guard.sh` lets you write a note with `systemctl --user restart conveyor-machine.service`
@@ -3913,16 +3960,21 @@ card. The check then stops. It resumes later from its next mutant, on the same c
 the same mutants.
 
 `conveyor.sh serve` keeps an idle queue of test files to check, and looks at it once a minute when no mutant is held
-back. A check that stopped resumes first. Then come the files asked for with `conveyor.sh mutate ask <test file>...`
+back. A check that stopped resumes first. An automatic check waits for `mutidle=on` unless you ask for that file.
+If you do, the check becomes manual and can resume even with `mutidle=off`.
+Then come the files asked for with `conveyor.sh mutate ask <test file>...`
 (the Board's Mutation check), the newest ask first: an ask starts no check, and a path that is not a test file of main
-is refused (exit 2), with nothing asked. A file leaves that list when its check starts. Then the queue goes in this
+is refused (exit 2), with nothing asked. A file leaves that list when its check starts. With `mutidle=on`, the loop
+then chooses more files from main. It skips tests outside shell, JavaScript and TypeScript unless a source
+in one of those languages has a matching name (for example, `calc.test.py` and `calc.js`). The automatic queue uses this
 order: the files the Tests page flags (Never
 caught anything, or hollow cases), then the files checked longest ago. A file never checked comes before a checked
 one. A file leaves the queue when it is checked, and comes back when the test file or one of its sources changes on
 main. When the queue has nothing left, the loop does nothing more until main moves.
 
 Each check keeps its record in `testactions/mutations/<id>.json` of the state folder: `id`, `action` (mutate),
-`file`, `project`, `at` (its start), `sha` (the commit of main it checks), `seed`, `state` (running, stopped, done or
+`file`, `project`, `automatic` (true for a check the loop chose), `at` (its start), `sha` (the commit of main it checks),
+`seed`, `state` (running, stopped, done or
 failed), `reason` (why it stopped or failed), `base` (the run with no mutant: pass or fail; null before it), `next`
 (the next mutant to run), `mutants` (each `{source, line, kind, before, after}`), `tried`, `killed`, `survived` (each
 mutant that survived, as `{source, line, kind, before, after}`), `noresult`, `notMutated` (the sources of a kind the
@@ -3938,7 +3990,8 @@ claims the files its change names, documentation files (`README.md` and any othe
 file never makes one card wait for another, whatever their edits to it. Two cards that share a file overlap only when
 their changes do not apply together: a card whose change merges three-way (`git apply --3way`), with no conflict left,
 onto main with the other card's change already merged there does not wait on it, so changes to different parts of one
-file land in turn without waiting, each on main as the one before left it. Two cards that change the same lines
+file land in turn without waiting, each on main as the one before left it. If either change conflicts with main
+on its own, Conveyor checks the pair on the commit the waiting card started from. Two cards that change the same lines
 of a file still wait, one behind the other. A card waits while a card it overlaps holds one of those files, then goes
 on from main as it is then. A ready card lands first: a card whose review gave a GO and whose tests passed on main does
 not wait for a card it overlaps that is still in its tests or its fix, even one picked before it. When both are
@@ -3955,12 +4008,14 @@ test file conflict, and the second card goes to the conflict path below.
 When the merge leaves a conflict and the judge is on in the control record, the fast resolver tries first: one judge
 call (the judge seat, no tools) gets only the conflicts, each with its base and a few lines around it, and answers with
 the merged text of each. It counts when no conflict marker is left, only lines inside the conflicts changed and a change
-is left. The merged files are checked to parse and the card's tests run on them before it lands, with no fitting
-session and no second review. One exception: a merged file that is in the pack's `pipelineFiles`, matches
+is left. Conveyor checks that the merged files parse. If only Markdown files conflicted and the rest of the
+change stayed the same, a test pass stands even through another review. Otherwise the card runs its tests
+before it lands. The merge needs another review if a merged file is in the pack's `pipelineFiles`, matches
 `review.trustPaths` or is a guard hook or its settings (`conveyor/guards/`, `.claude/hooks/`, `hooks/`, `conveyor/card-settings.json`,
-`conveyor/guard-*.sh`, `conveyor/opencode/screen.mjs`), or an answer that changes more than 10 lines of the conflicts.
+`conveyor/guard-*.sh`, `conveyor/opencode/screen.mjs`), or if the answer changes more than 10 lines of the conflicts.
 Then the card goes back for one more review before it lands, and that review and its judge see the merged conflicts as
-a diff. A stop for the owner's yes to a lint policy change comes after that review. Of the tests that passed before, only the tests of the merged files run again: a test
+a diff. A stop for the owner's yes to a lint policy change comes after that review. When tests run again, only
+the tests of the merged files lose their pass. A test
 that reads only files that main changed with no conflict keeps its pass. When the merge is in doubt, or a fix session
 then changes a file that the fast resolver did not merge, the tests run as before. When the answer does not count, or the call fails, the session below fits the card, as before.
 Only when the merge leaves a conflict that the fast resolver does not fit (an earlier landing changed the same lines,
@@ -3982,8 +4037,10 @@ card to one fix session, given each such file and its error, and nothing lands; 
 blocks.
 
 Every card lands alone: one card at a time lands, with its own commit on main and its own landed line.
-A card is ready once its review gave a GO and its own product checks and changed tests passed. A card that waits on
-another card's files runs no lint, checks or tests while it waits. If it needs a pass, it runs its Test
+A card is ready once its review gave a GO and its own product checks and changed tests passed. A Markdown conflict
+keeps the card's place in line. At landing, Conveyor tries the fast resolver once for a Markdown conflict.
+If it cannot resolve the conflict, a second conflict occurs or a code file conflicts, Conveyor starts the rebuild.
+A card that waits on another card's files runs no lint, checks or tests while it waits. If it needs a pass, it runs its Test
 step once, at its turn, on main after that card landed. When a card starts its
 Test step (`orderfix()`, `lib/claim.sh`), the order of the cards that wait on its files is fixed: the claim of each one
 names the card it lands after (`after`), and it waits on that card while that card has a live claim and has not given
@@ -3999,8 +4056,9 @@ fixed or tested again first gives way for that time: it holds nothing, the cards
 meanwhile, and it claims again once it is ready (its review and tests passed and its change applies to main), after
 the cards that were waiting for its files when it gave way. On the belt, the Board shows it as "Waiting behind #N", N
 being the card that took its turn, or that card's name when it has no issue; hover over it to see if the card fits its
-change onto main or fixes its failed tests while it waits. Its live record names that card too (gaveWay). A card that has given way 3 times keeps its next turn,
-but not while it waits for main to change when main is red.
+change onto main or fixes its failed tests while it waits. Its live record names that card too (gaveWay).
+After 3 turns with another card waiting or taking the turn, a card keeps its next turn. It always releases its
+files while it waits for main or the machine. Those waits do not count toward the limit.
 
 When main moves, Conveyor fits and lands a passed change under one claim lock. The same added and removed
 lines keep their passes for lint, product checks, `test.checkCommand` and tests. A clean three-way merge must
@@ -4096,9 +4154,11 @@ short sentences with one idea in each, active voice, the same word for the same 
 rule keeps the form of each line, `[P1] file:line what. Proof: ...` for a finding, and the names of files, commands,
 settings and functions. The prompt does not name `rules/ste80.md`, and a review with no shell gets no copy of it.
 
-Every review of a change is told what not to raise, under "Do not raise these" after its instructions: the project's
+Every review of a change is told what not to raise, under "Do not raise these" after the card brief: the project's
 stated limits (the section of the checkout's `README.md` headed `## Accepted limits`, its first 4000 characters) and
-the last 20 declined findings in the card's area or on files the card changes. Each comes with its reason.
+up to 20 declined findings on staged files. Conveyor looks for matches in the last 2,000 lines of the declined list.
+Each match comes with the first 200 characters of its reason. When a review lists findings declined on this card
+separately, Conveyor leaves them out of this list.
 Conveyor leaves out findings the owner has asked to build. Only a line
 whose `kind` is `claim wrong`, `cannot happen` or `fixed` is on this list. A line of another kind, or with no kind, is
 not, and a finding raised again from it is judged again. When the change gives a concrete wrong output that a line
@@ -4178,8 +4238,9 @@ Health panel and `conveyor.sh foreman status` then say "the snapshot could not b
 the live feed stops a snapshot at its time limit, it removes the files of that snapshot, and the error is
 `timed out after <n> s`. The next snapshot that is made has no `snapshotFailed`.
 
-Every snapshot also writes those lists whole to `history.json` in the state folder, and `conveyor.sh history` prints
-that file. The snapshot's `historySum` is a checksum of that file without the wait and run times of the Metrics cards and without its day. The wait and run times
+The snapshot keeps those lists in `history.json` and the older declined findings in a separate file beside it.
+`conveyor.sh history` prints the lists together. The snapshot's `historySum` is a checksum of the lists without
+the wait and run times of the Metrics cards, the origin totals or the day. The wait and run times
 grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page
 server for it (`GET /history`) at most once a minute while one of them is shown and not collapsed, and show the older
 entries from it beside the live ones. The page server reads the history from the host again only when the ledger

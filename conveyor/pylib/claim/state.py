@@ -181,6 +181,9 @@ def claim(cards, card, wt, pid, paths, wait, kh, kn, away, apart):
             continue
         if isinstance(c.get("paths"), list) and shares(c["paths"], paths):
             c["to"], c["toCard"] = int(n), card
+            # A peer arrived after an uncontested give-way.
+            if not c.get("for") and not c.get("red"):
+                c["gave"] = c.get("gave", 0) + 1
             put(p, c)
 
 
@@ -202,7 +205,9 @@ def giveway(cards, card, wt, kind, cap):
     f = [o["card"] for o in claims(cards, card)
          if o.get("held") is not True and o.get("away") is not True and isinstance(mine, list) and shares(o["paths"], mine)]
     kept = {"started": c["started"]} if "started" in c else {}
-    put(p, {"pid": c.get("pid"), **kept, "paths": mine, "held": False, "away": True, "gave": g + 1, "for": f, "to": None,
+    if f and not s:
+        g += 1
+    put(p, {"pid": c.get("pid"), **kept, "paths": mine, "held": False, "away": True, "gave": g, "for": f, "to": None,
             "fixing": kind == "fixing", "fix": kind == "fix", "red": kind == "red"})
     return True
 

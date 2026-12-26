@@ -391,7 +391,11 @@ t_lintsizeexempt() {
   lintsizegate
   [ "$RC" = 1 ] && [ "$REP" = 'big.c:4: size 5 lines, limit 3' ] && [ "$(jq -r '"\(.files) \(.triggered)"' "$T/$CASE/res")" = '3 false' ] \
     || fail "the file no longer exempt is not the one finding, of every *.c file, untriggered (exit $RC): $REP $(cat "$T/$CASE/out" "$T/$CASE/res")"
+  # Raw commands and their pathspecs bloated the brief.
+  tune '.lint.commands += [{files: ["*.raw"], run: "echo raw-command"}]'
   lintin 'CARDCTL={} lintbrief'
+  [ "$RC" = 0 ] && grep -qF 'conveyor.sh lint`' "$T/$CASE/out" && ! grep -Eq 'raw-command|\*\.raw' "$T/$CASE/out" \
+    || fail "the lint brief lost the wrapper or dumped a raw command: $(cat "$T/$CASE/out")"
   grep -qxF -e '- lint command 1: no file over 3 lines unless the exempt file `.size-exempt` names it, on `*.c`' "$T/$CASE/out" \
     || fail "the brief does not name the size entry: $(cat "$T/$CASE/out")"
 }

@@ -48,7 +48,8 @@
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` before the queue order, with no lane or same-file check. A main-red fix goes first only if
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
-  including cards outside `now`. When all slots are full, the `now` card takes a slot beyond the cap, and the
+  including cards outside `now`. If no free lane can take a waiting card and no card can start, the loop skips
+  the pick. When all slots are full, the `now` card takes a slot beyond the cap, and the
   Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
   most 3 of their cards run beyond the cap. An issue leaves `now` when the loop picks a card for it. The loop also
   removes it if an open issue list read after the latest `control now` omits it but includes a higher issue number.
@@ -360,8 +361,9 @@
   loop reports `paused by quiet hours (until <HH:MM> UTC)`, while running cards finish. Picks resume when UTC time
   leaves the window.
 
-  With the three defaults, a card gets 3 reviews at most. Extra reviews can still follow a fix of a privacy hit, of a
-  P0 or P1 on a last review, or of lint findings at the landing gate. The first review whose findings are all new and
+  With the three defaults, a card gets 3 reviews at most. A rebase, port, test fix or lint fix does not raise the limit.
+  Set `review.extraReview` to `true` in `.conveyor/project.json` to allow one extra review for a final fix of a
+  privacy hit or a P0 or P1 finding. The first review whose findings are all new and
   all P2 or P3 ends the reviews. When no other stop applies (such as `reviewsmax`), a review with a `harm` P2 still
   gets one fix round per card while the build session is warm
   ([When the fix loop ends](cards.md#when-the-fix-loop-ends)).
@@ -591,13 +593,14 @@ Tests:
   under `conveyor/state/` (a file name with no folder too) and is not an issue comment's link. When the line has an
   evidence part (`; evidence:`), the precheck reads only the paths, issues and comments after it. It reports when the line
   names no path in `conveyor/state/` (a state file, or the state folder itself), no issue as `#<number>` and no issue comment: the review of the line can read only those. It also lists the lines of the pages that the change does not change (the `.md` files under
-  `docs/` and each `README.md`) that name a function, command, pack setting or rule key that the change removes or renames, as
+  `docs/` and each `README.md`, except pages under `docs/releases/`) that name a function, command, pack setting or rule key that the change removes or renames, as
   `<page>:<line>: names <name>, which this change removed`. When another pack setting has the same key as the removed
   one (the `on` of each test rule), the name is the full name of the removed setting, such as `test.rules.on`. For a field of a list
   item, such as the `on` of each rule (`test.rules.list.on`), it also lists the lines that name the field as code
   (`on` in backticks, or `"on"`) in a section that names its parent setting (`test.rules`). It lists a command or pack setting that the change adds
   and that no page names as `<name>: no page names it`. A reply line `Docs kept: <page>:<line> <why>` (or
-  `Docs kept: <name> <why>`) keeps that hit off the list. It prints each failure and exits 1; with none it prints `precheck: passed`. It exits 2
+  `Docs kept: <name> <why>`) keeps that hit off the list. Later fixes in the same worktree keep the answers from
+  earlier sessions. Precheck prints each failure and exits 1. With none it prints `precheck: passed`. It exits 2
   when a check cannot run. A session runs it before it ends, so a failure is mended in that session.
 - `size --list` prints the files that have more lines than the limit of a size entry in the pack's lint commands
   ([The size entry](configuration.md#the-size-entry)). It prints one path a line, from the top of the worktree it is
@@ -899,7 +902,7 @@ Tests:
   when there is no map, when the map was made with another test command, when the commit of the map is not in the
   history, or when the language of your project changed ([The test map](configuration.md#the-test-map)).
 - `mutate <test file>` runs a mutation check of one test file now: it changes a line of the code the file tests, up
-  to 20 times, and records which changes the file caught. `serve` runs these checks by itself when no card is in
+  to 20 times, and records which changes the file caught. With `rules.mutidle` on, `serve` runs checks automatically when no card is in
   its build or test step and no test of another project runs on the machine (`conveyor/README.md`, Mutation checks).
   `mutate ask <test file>...` puts files at the front of that queue and starts no check (the Board's Mutation check).
 - `test-settings` saves a test setting in the pack: a "slow on purpose" mark,
@@ -933,9 +936,14 @@ Declined findings:
   finding with another kind, the line takes the new kind and reason.
 - `declined build <id>` files one as an issue.
 - `declined dismiss [--by <who>] <id>...` hides lines from the Board's panel. The reviewer is still told not to raise
-  them when their kind allows that and they match the card's area or a file it changes.
+  them when their kind allows that and they match a file staged for the card. Conveyor checks the last 2,000 lines
+  and shows the reviewer up to 20 matches. The hourly archive run moves dismissed and built findings to the archive
+  when the finding is more than 30 days old.
 
 The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-self-heals)):
+
+Conveyor archives dropped findings after 90 days. It keeps entries from the first sort and entries that
+identify a batch or let a card take its findings back on a retry.
 
 - `heals batch <area | ->` files cards with the area's open entries of the self-heals list as their scope. `-` takes
   the entries with no area. A card holds at most `rules.batchsize` entries (10 at first). The `cleanup` entries go in cards of their own.

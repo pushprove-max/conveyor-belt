@@ -14,8 +14,9 @@
 # one), reasons: why each file is on it (listreasons())}. A list of none runs nothing (LISTNONE set; the list, {mode: "changed", files: 0, by, why}, says so). With no
 # test.fileCommand set, Conveyor's own runner runs each file (testlist.sh ownrunner()); when it has none for one of them, nothing
 # runs, <worktree>.stop says why (NORUNNER) and it fails. TEST_GIVEN is how many files it got (watch() stops a run that
-# reports more: tests()). <report args> (reportask() files) go after the command, before each file's path. TEST_FAST is
-# `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
+# reports more: tests()). <report args> (reportask() files) go after the command, before each file's path.
+# TEST_FAST is `fast` when the command stops at its first failure (failfast()), else empty.
+# A red main, its repair card and a retry after a main-only failure need a complete run.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin()
   local s fs=() by fc pc rn='' SELOFF='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READOUT=() READCAP='' READWHOLE='' READLINKS=0 READFROM='' KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY='' COVWHY=''
@@ -112,7 +113,7 @@ listcmd() { # <worktree> [report args]
   [ ${#fs[@]} != 0 ] || { LISTNONE=1; return 0; }
   packget test.fileCommand fc test.poolCommand pc || return 1
   [ -n "$fc" ] || fc=$(ownrunner "$1" "${fs[@]}") || { narrowstop "$fc" > "$1.stop"; return 1; }
-  TEST_FAST=; ! failfast || jq -e --arg c "${1##*/}" 'any(.reds[]?; .card == $c)' "$MAINRED" > /dev/null 2>&1 || TEST_FAST=fast
+  TEST_FAST=; ! failfast || [ "${nofast:-}" = "$1" ] || redmain || jq -e --arg c "${1##*/}" 'any(.reds[]?; .card == $c)' "$MAINRED" > /dev/null 2>&1 || TEST_FAST=fast
   # shellcheck disable=SC2034 # LISTCMD, TEST_FILES and TEST_GIVEN are read by tests() in lib/testrun.sh
   { LISTCMD=$(filecmd "$fc${2:+ $2}" files "$TEST_FAST" "$pc"); TEST_FILES=$(printf '%s\n' "${fs[@]}"); TEST_GIVEN=${#fs[@]}; }
 }

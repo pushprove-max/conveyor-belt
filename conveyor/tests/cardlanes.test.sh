@@ -46,7 +46,7 @@ t_laneskinds() {
 }
 
 # Bug: a free lane took a card its kinds do not name, or one of a later kind in its order while one of its first was
-# queued. lanejq calls assignments() in conveyor/pylib/snapshot/upnext.py with the held lanes and queued kinds.
+# queued. lanejq calls assignments() in conveyor/pylib/snapshot/upnext/ with the held lanes and queued kinds.
 t_laneassignments() {
   eval "$(grep '^LANE' "$SRC/lib/control.sh")"; export CAP0=6; . "$SRC/lib/cardlanes.sh" # CAP0: the seed's cap, read by lanejq()
   local r rec

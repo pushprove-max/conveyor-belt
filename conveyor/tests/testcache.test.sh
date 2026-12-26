@@ -59,6 +59,27 @@ t_tcoutside() {
   [ "$RC" = 0 ] || fail "outside input stayed cached or disappeared without a reason ($RC): $(cat "$T/$CASE/run.out")"
 }
 
+# A missing newline path must earn a pass distinct from a literal backslash-n and expire when created.
+# A read through a newline link must also expire when only its target changes.
+t_tcnewline() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  setup '[]'
+  fx_wt ':' a.test.sh 'test ! -e "$name" && cat "$name.link"'
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'so=$(cachedeps) || exit 10
+    cd "$FXWT" || exit 11
+    TC_CMD=run
+    export name="$(printf "line\nbreak")"
+    touch "line\nbreak" || exit 12
+    echo before > dep && ln -s dep "$name.link" || exit 15
+    CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$STUB/reads LD_PRELOAD=$so bash a.test.sh || exit 13
+    tc_store "$FXWT" a.test.sh "$STUB/reads" 0 && tc_check "$FXWT" a.test.sh || exit 14
+    echo after > dep && ! tc_check "$FXWT" a.test.sh || exit 16
+    echo before > dep && tc_check "$FXWT" a.test.sh || exit 17
+    touch "$name" && ! tc_check "$FXWT" a.test.sh'
+  [ "$RC" = 0 ] || fail "newline path or link target was cached incorrectly ($RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Resolved Node reads used to lose the pass, or miss a lockfile change under /tmp.
 t_tclinked() {
   [[ $OSTYPE == linux* ]] && command -v gcc > /dev/null || return 0 # cachedeps needs Linux and gcc
@@ -156,6 +177,7 @@ else:
         fi
       else
         grep -qx "F dep" "$m" && ! tc_store "$FXWT" a.test.sh "$m" 0 && [ -z "$TC_STORED" ] || { echo "$mode"; exit 13; }
+        grep -F "$m:" "$FXWT.test" | grep -E "python3.*(open manifest|incomplete append)" >/dev/null || exit 16
         echo "-- ok $mode.test.sh" >> "$FXWT.test"
       fi
     done

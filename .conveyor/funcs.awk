@@ -16,13 +16,39 @@ function heredoc(x) {
   if (x !~ /^[ \t]*#/ && match(x, /<<-?[ \t]*[\047"\\]?[A-Za-z_0-9.][A-Za-z_0-9.-]*/)) { x = substr(x, RSTART, RLENGTH); hdt = (x ~ /^<<-/); sub(/^<<-?[ \t]*[\047"\\]?/, "", x); hd = x }
 }
 function start() { return match($0, /^(function[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\)[ \t]*[{(]/) }
+# where.sh holds matches until the whole file has parsed.
+function emit(name, body, i, k, l) {
+  if (!lookup) { print "K\t" name "\t" body; return }
+  if (name == target) { hits = hits "def " file ":" first "\n"; return }
+  k = split(body, l, "\001")
+  sub(/^(function[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\)/, "", l[1])
+  for (i = 1; i <= k; i++) if (l[i] !~ /^[ \t]*#/ && l[i] ~ re) {
+    hits = hits "caller " file ":" (first + i - 1) " " name "\n"
+    break
+  }
+}
 function fin(i, k, l) {
-  print "K\t" c "\t" cb; k = split(t, l, "\001"); for (i = 2; i <= k; i++) print "S\t" l[i]; c = ""; cb = ""
+  emit(c, cb)
+  if (!lookup) { k = split(t, l, "\001"); for (i = 2; i <= k; i++) print "S\t" l[i] }
+  c = ""; cb = ""
+}
+function finish() {
+  if (u || (c != "" && cb == "")) {
+    if (lookup) print "where: " file " cannot be read as functions; skipped" > "/dev/stderr"
+    else print "U"
+    return
+  }
+  if (c != "") fin()
+  if (lookup) printf "%s", hits
+}
+FNR == 1 {
+  if (NR > 1) finish()
+  file = FILENAME; hits = c = cb = hd = ""; u = 0; delete seen
 }
 c != "" {
   if (hd != "") { b = b "\001" $0; t = t "\001" $0; x = $0; if (hdt) sub(/^\t+/, "", x); if (x == hd) hd = ""; next }
-  if (substr($0, 1, 1) == e) { print "K\t" c "\t" b "\001" $0; c = ""; cb = ""; next }
-  if (start()) { if (cb == "") { print "U"; u = 1; exit } fin() }
+  if (substr($0, 1, 1) == e) { emit(c, b "\001" $0); c = ""; cb = ""; next }
+  if (start()) { if (cb == "") { u = 1; nextfile } fin() }
   else {
     b = b "\001" $0
     if (e == "}" && $0 ~ /^[ \t]+[^ \t#]/ && $0 ~ /[;&] *}([ \t]*[0-9]*>+[ \t]*[^ \t;&|]+)*[ \t]*(#.*)?$/) { cb = b; t = "" } else t = t "\001" $0
@@ -32,10 +58,10 @@ c != "" {
 start() {
   x = substr($0, 1, RLENGTH); e = substr(x, RLENGTH) == "{" ? "}" : ")"; r = substr($0, RLENGTH + 1)
   n = x; sub(/^function[ \t]+/, "", n); sub(/[ \t]*\(.*/, "", n)
-  if (n in seen) { print "U"; u = 1; exit }
-  seen[n] = 1
-  if (r !~ /^[ \t]*(#.*)?$/ && r ~ (e == "}" ? "[;&] *}([ \t]*[0-9]*>+[ \t]*[^ \t;&|]+)*[ \t]*(#.*)?$" : "\\)([ \t]*[0-9]*>+[ \t]*[^ \t;&|]+)*[ \t]*(#.*)?$")) { print "K\t" n "\t" $0; next }
+  if (n in seen) { u = 1; nextfile }
+  seen[n] = 1; first = FNR
+  if (r !~ /^[ \t]*(#.*)?$/ && r ~ (e == "}" ? "[;&] *}([ \t]*[0-9]*>+[ \t]*[^ \t;&|]+)*[ \t]*(#.*)?$" : "\\)([ \t]*[0-9]*>+[ \t]*[^ \t;&|]+)*[ \t]*(#.*)?$")) { emit(n, $0); next }
   c = n; b = $0; cb = ""; t = ""; heredoc(); next
 }
-{ print "S\t" $0 }
-END { if (!u && c != "") { if (cb == "") print "U"; else fin() } }
+!lookup { print "S\t" $0 }
+END { finish() }

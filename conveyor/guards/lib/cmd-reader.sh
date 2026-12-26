@@ -23,6 +23,15 @@
 . "${BASH_SOURCE[0]%/*}/strip-quoted.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cmd-reader-analyze.sh" || return 1
 
+# Process calls in a non-shell interpreter's code record.
+cmd_invoke_re() {
+  CMD_INVOKE_RE='(^|[^[:alnum:]_])(system|exec(File)?(Sync)?|spawn(Sync)?|Popen|run|call|check_call|check_output|popen|shell_exec)[[:blank:]]*[(]'
+  case $1 in
+    perl|ruby) CMD_INVOKE_RE+='|(^|[^[:alnum:]_])(system|exec|spawn|popen)[[:blank:]]+|`' ;;
+    php) CMD_INVOKE_RE+='|`' ;;
+  esac
+}
+
 _CMD_READER_PL='
 use bytes;
 binmode STDIN; binmode STDOUT;

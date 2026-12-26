@@ -42,6 +42,7 @@
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project', reviewstops: 'a row that sets nothing: why the last 50 cards stopped reviewing',
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
+    'rules.docsfix': 'no row sets it: conveyor.sh control rules docsfix=on sends unanswered docs matches to a separate fix session',
     'rules.p2followups':'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
     defaults: 'Conveyor reads the model defaults from control-defaults.json outside the control record',
@@ -52,13 +53,14 @@
     'heals-fix-second': 'each Self-heals step starts on its default model',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
+  const DEFAULT_OFF = new Set(['push', 'visible', 'flakyheld', 'overlap', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'mutidle', 'p3fix']);
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
   // The record c has key k of control-defaults.json (rules.<key>: a key of its rules).
   const hasKey = (c, k) => (k.startsWith('rules.') ? own(c.rules, k.slice(6)) : own(c, k));
   // A rule the project's engine has: one whose switch is drawn disabled for an older engine (rules()) is not asked.
   function onbHas(k, c) {
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
-    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'overlap' || k === 'docsweeps' || k === 'harmbatch' || k === 'healbatch' || k === 'nightly') return typeof r[k] === 'boolean';
+    if (DEFAULT_OFF.has(k)) return typeof r[k] === 'boolean';
     if (k === 'split' || k === 'grown') return ['off', 'shadow', 'on'].includes(r[k]);
     if (k === 'dep-guard') return typeof c.depGuard === 'boolean';
     if (k === 'push-check') return typeof S.d.pushCheck === 'boolean';
@@ -115,7 +117,7 @@
       for (let i = 0; i < n.length; i += 10) steps.push(['rules', n.slice(i, i + 10).map((a) => `${a}=on`)]);
       return ['none', steps, at({}, { never: [] })];
     }
-    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'overlap' || k === 'docsweeps' || k === 'harmbatch' || k === 'healbatch' || k === 'nightly') return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
+    if (DEFAULT_OFF.has(k)) return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
     // Split large issues: on, as control-defaults.json has it.
     if (k === 'split') return ['On', [['rules', ['split=on']]], at({}, { split: 'on' })];
     if (k === 'grown') return ['Off', [['rules', ['grown=off']]], at({}, { grown: 'off' })];
@@ -145,7 +147,7 @@
     if (k === 'builder') return [role('builder'), [['model', ['default']]], at({ model: null })];
     if (k === 'reviewer') return [role('reviewer'), [['reviewer', ['default']]], at({ reviewer: null })];
     // The judge's default is on, on its default model, and always accepting no kind.
-    if (k === 'judge') return [`On, ${role('judge')}`, [['judge', ['on']], ['judge', ['default']], ['judge', ['always']]], at({ judgeOn: true, judge: null, judgeAlways: [] })];
+    if (k === 'judge') return [`On, ${role('judge')}, skip P0/P1`, [['judge', ['on']], ['judge', ['default']], ['judge', ['skip-p01', 'on']], ['judge', ['always']]], at({ judgeOn: true, judge: null, judgeSkipP01: true, judgeAlways: [] })];
     if (k === 'account') return ['the build machine\'s own login', [['account', []]], at({ account: null })];
     if (k === 'review-account') return ['the Account', [['review-account', []]], at({ reviewAccount: null })];
     if (k === 'cap') return [(S.d.control || {}).cap == null && num(S.d.cap) !== null ? String(S.d.cap) : String(CAP0), [['cap', ['off']]], at({ cap: null })];
@@ -220,7 +222,7 @@
     if (PACK_ROWS.includes(k)) return [[k, [src[ROWKEYS[k][0]] ?? 'default']]];
     if (k === 'judge') {
       if (typeof src.judgeOn !== 'boolean') return null;
-      return [['judge', [src.judgeOn ? 'on' : 'off']], seat('judge'), undoOf(src, 'judge', ['rare']), undoOf(src, 'judge', ['always'])];
+      return [['judge', [src.judgeOn ? 'on' : 'off']], seat('judge'), undoOf(src, 'judge', ['skip-p01']), undoOf(src, 'judge', ['rare']), undoOf(src, 'judge', ['always'])];
     }
     if (k === 'never') {
       const to = list(src.rules.never).filter((a) => typeof a === 'string'), now = list(c.rules && c.rules.never);

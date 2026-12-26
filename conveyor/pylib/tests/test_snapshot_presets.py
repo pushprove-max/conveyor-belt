@@ -68,7 +68,7 @@ def want(d):
     return {"file": os.path.join(d, "cfg", "conveyor", "presets.json"), "unread": None, "presets": built + yours,
             "skipped": [{"id": "mine", "key": "nosuchrule", "why": "this version of Conveyor has no such rule"},
                         {"id": "broken", "key": None, "why": "not a whole preset: it needs an id, a name, a version and a set"}],
-            "here": {"id": "factory-default", "version": 1, "at": "2026-11-09T10:00:00Z", "name": "Factory default", "now": 3,
+            "here": {"id": "factory-default", "version": 1, "at": "2026-11-09T10:00:00Z", "name": "Factory default", "now": 4,
                      "changed": ["cap"], "note": None}}
 
 

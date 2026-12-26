@@ -41,11 +41,11 @@ contracthook() {
 # lines the push's check will read as waived (conveyor_waived()): the check is given them, so it skips a writer only
 # they change, and still refuses one another commit of the range changes. Bug: a waived card ran no check, so its
 # change landed on an unpushed, unwaived writer it gave a reader, and the push refused that writer.
-contractrange() { # <dir> <base> <tip> [<waived>, one a line]
+contractrange() { # <dir> <base> <tip> [<waived>, one a line] [<checker>]
   local h rc b ps p ms bs rv wv=()
   CONTRACT_OUT=''
   mapfile -t wv < <(grep . <<<"${4-}")
-  h=$(contracthook) || return 0
+  h=${5:-}; [ -n "$h" ] || h=$(contracthook) || return 0
   [ -f "$h" ] || { CONTRACT_OUT="main's pre-push hook runs the persisted-contract check, and $h is missing"; return 1; }
   # The commits the push reads as reviewed: each landed line of the card records that is reviewed.
   rv=$(contractlanded "$STATE")
@@ -106,14 +106,35 @@ contractlanded() { # <records file>
   jq -nrR "$CONTRACTREVIEWED"'[inputs | fromjson? | objects] as $l | reviewedlanded($l) | .sha | strings' "$1" 2>/dev/null
 }
 
+# Hash the inputs to the push bases, without walking the commits again. Only the staged
+# check uses this key. landone calls contractrange directly on the actual landing.
+contractkey() (
+  set -o pipefail
+  cd "$1" || exit 1
+  {
+    git hash-object "$2" &&
+    git reflog show --format='%H %gs' "refs/heads/$BRANCH" -- &&
+    git for-each-ref --format='%(refname) %(objectname)' "refs/heads/$BRANCH" refs/remotes/origin/main &&
+    jq -nrR "$CONTRACTREVIEWED"'[inputs | fromjson? | objects] as $l | (reviewedlanded($l) | .sha), "waived", (waivedlanded($l) | .sha)' "$STATE"
+  } | git hash-object --stdin
+)
+
 # The check on <worktree>'s staged change (HEAD to a commit of its index), in the worktree, as contractrange().
 contractrun() { # <worktree>
-  local base head
+  local base head tree h key paths config
   CONTRACT_OUT=''
-  contracthook > /dev/null || return 0
-  base=$(git -C "$1" rev-parse -q --verify HEAD) && head=$(cd "$1" && git commit-tree "$(git write-tree)" -p "$base" -m "conveyor contract check" 2>&1) \
+  packget guards.contract.paths paths guards.contract config || { CONTRACT_OUT="cannot read guards.contract"; return 1; }
+  [ -n "$paths" ] && [ "$paths" != '[]' ] || return 0
+  h=$(contracthook) || return 0
+  base=$(git -C "$1" rev-parse -q --verify HEAD) && tree=$(git -C "$1" write-tree) && key=$(contractkey "$1" "$h") \
+    || { CONTRACT_OUT="cannot read HEAD, the staged tree, checker $h or push bases"; return 1; }
+  key="$base $tree $h $key $config"
+  [ "$key" != "${contractpass:-}" ] || return 0
+  contractpass=''
+  head=$(git -C "$1" commit-tree "$tree" -p "$base" -m "conveyor contract check" 2>&1) \
     || { CONTRACT_OUT="the engine could not make the card's change a commit: ${head:-}"; return 1; }
-  contractrange "$1" "$base" "$head"
+  contractrange "$1" "$base" "$head" "" "$h" || return $?
+  contractpass=$key
 }
 
 # CONTRACTWAIVE: the start of the owner's decision that lets a card's change land though the persisted-contract check

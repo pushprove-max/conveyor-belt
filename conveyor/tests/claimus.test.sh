@@ -38,6 +38,22 @@ t_claimus() {
     and .[2].us > .[1].us' > /dev/null || fail "settle() wrote c8's live record with no us of its wait on c7: $(cat "$T/$CASE/run.out")"
 }
 
+# Uncontested turns used to exhaust the cap. Count a later taker once, even on a repeated claim.
+t_claimemptyturn() {
+  setup '[]'
+  fx_wt 'echo card > a.txt' a.txt old
+  local other=$T/$CASE/cards/c8-8
+  git -C "$R" worktree add -q --detach "$other" main || fail "peer worktree"
+  echo peer > "$other/a.txt"; git -C "$other" add a.txt
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'cd "$R" || exit 3
+    locked claim c7 "$FXWT" $$ && locked giveway c7 "$FXWT" || exit 4
+    jq -e ".away and .gave == 0" "$FXWT.claim" || exit 5
+    locked claim c8-8 "$CARDS/c8-8" $$ && locked claim c8-8 "$CARDS/c8-8" $$ || exit 6
+    jq -e ".to == 8 and .gave == 1" "$FXWT.claim"'
+  [ "$RC" = 0 ] || fail "wrong count before or after a peer took the turn ($RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (#3203): claim() runs each lap of a wait under the global lock, and with any other live claim it fitted
 # both changes in private indexes (together(), ready()) and read each ready file (readyrows(), readysince()), though
 # a claim that shares no file of this change never counts in its wait. c7 holds b.txt, c8 changes a.txt alone: c8's

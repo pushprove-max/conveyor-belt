@@ -67,7 +67,7 @@ t_relfixfull() {
 }
 
 # Bugs it catches: once the owner stopped the wait of red release-prep 1.1.0 (waitStopped), each look of the loop (every
-# IDLE seconds) still asked GitHub for the fix issues though no listed fix could land: #20 landed, or #20 closed (as a
+# UPKEEPGAP seconds) still asked GitHub for the fix issues though no listed fix could land: #20 landed, or #20 closed (as a
 # deleted fix issue is kept) with no card on the belt. And a look that skipped a closed #20 whose card was still on the
 # belt, so the Board never showed it land. The gh stub refuses every read (its rate limit): a look that asks nothing
 # ends 0 with no line that the fixes could not be read; a look that reads fails and says so.

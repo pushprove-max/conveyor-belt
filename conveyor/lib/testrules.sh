@@ -82,7 +82,7 @@ testrulesmatches() { # <now> <settings: testrulesettings()>
 # The state of the issue last filed for each file is asked of GitHub (only when something matches and the switch is
 # on): state and closedAt; one not read, or closed with no closedAt, counts as open.
 testrulespass() { # [preview]
-  local s t m log st='{}' n x r lock='' fs out e
+  local s t m log st='{}' n r lock='' fs out e
   s=$(testrulesettings) && packget test.files fs || { echo "conveyor: test rules: the pack could not be read; nothing filed" >&2; return 1; }
   if [ "${1:-}" != preview ]; then
     { exec {lock}>>"$TESTRULESLOG.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: test rules: the log could not be locked; nothing filed" >&2; return 1; }
@@ -92,10 +92,8 @@ testrulespass() { # [preview]
   log=$(jq -cRn '[inputs | fromjson? | objects]' "$TESTRULESLOG" 2>/dev/null) || log='[]'
   # With the switch off every match stops at it: no state is asked.
   if [ "$m" != '[]' ] && jq -e '.on' <<<"$s" > /dev/null; then
-    while IFS= read -r n; do
-      x=$(gh_run --timeout 20 issue view "$n" --json state,closedAt 2>/dev/null | jq -c '{state: (.state // ""), closedAt: (.closedAt // "")}' 2>/dev/null) || x=''
-      st=$(jq -c --arg n "$n" --argjson x "${x:-null}" '.[$n] = ($x // {state: "", closedAt: ""})' <<<"$st")
-    done < <(jq -r '[.[] | select(.event == "filed" and (.file | type) == "string" and (.issue | type) == "number")] | group_by(.file) | .[] | last.issue' <<<"$log")
+    n=$(jq -r '[.[] | select(.event == "filed" and (.file | type) == "string" and (.issue | type) == "number")] | group_by(.file) | .[] | last.issue' <<<"$log")
+    st=$(issuesread 'state closedAt' 20 "$n")
   fi
   r=$(jq -c --argjson s "$s" --slurpfile m <(printf '%s' "$m") --slurpfile log <(printf '%s' "$log") --slurpfile st <(printf '%s' "$st") --arg t "$t" --argjson cpu "$TESTRULES_CPU" --slurpfile fs <(printf '%s' "$fs") -n '
     $m[0] as $m | $log[0] as $log | $st[0] as $st | $fs[0] as $fs | def closed: .state == "CLOSED" and ((.closedAt | fromdate?) // null) != null;

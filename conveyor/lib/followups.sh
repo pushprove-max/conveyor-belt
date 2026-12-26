@@ -493,23 +493,21 @@ healways() { jq -ce '[.properties.decisions.items.anyOf[].properties.heal.enum /
 # entry's id. Its area is that of the file the finding names, else <area> (areapick(), lib/areas.sh). <heal> (healways()) is kept as heal on an entry of effect self-heals only:
 # one not of healways(), or with another effect, is dropped and the entry written without it. A sighting with a kind sets the heal it gives, or takes it off, on an entry no batch card holds (HEALSSAME again).
 # Callers: judged() (lib/review.sh, from: review, by healsput()), followups() (a finding left at a first card's last review) and healssort() (lib/heals.sh, from: sort).
-healsadd() { # <card> <issue> <area | ""> <why> <finding> <review | sort> [<kind> [<heal>]]
-  local l id e=${7:-self-heals} h=${8:-} f b
+healsentry() { # <card> <issue> <area | ""> <why> <finding> <review | sort> [<kind> [<heal>]]
+  local l id e=${7:-self-heals} h=${8:-} f
   [[ $# -le 8 && $2 =~ ^[0-9]+$ && $1 == *[![:space:]]* && $4 == *[![:space:]]* && $5 == *[![:space:]]* && $6 =~ ^(review|sort)$ ]] \
     && jq -e --arg e "$e" 'index($e) != null or $e == "harm"' <<<"$LISTKINDS" >/dev/null || return 2
   [ -z "$h" ] || { [ "$e" = self-heals ] && healways | jq -e --arg h "$h" 'index($h) != null' >/dev/null; } || h=''; f=$(healsfile "$e")
   l=$(jq -cn --arg c "$1" --argjson n "$2" --arg a "$(areapick "$5" "$3")" --arg why "$4" --arg f "$5" --arg from "$6" --arg repo "$REPO" --arg e "$e" --arg h "$h" \
     "$HEALSONE"'
     {card: $c, issue: $n, repo: $repo, area: (if $a == "" then null else $a end), finding: ($f | one), why: ($why | one), effect: $e, from: $from} + (if $h == "" then {} else {heal: $h} end)') \
-    && id=$([ "$f" = "$DOCSDRIFT" ] && echo d || echo h)$(jq -j '.card, "\n", .finding' <<<"$l" | git hash-object --stdin | cut -c1-12) && [ ${#id} = 13 ] && b=$(healsids "$1" "$2") || return 1
-  ( flock 9 || exit 1
-    t=$(clock) || exit 1
-    rid=$(healsagain "$f" "$id" "$l" "$t" 1 "$b"); case $? in
-      0) ;;
-      3) rid=$id; jq -c --arg id "$id" --arg t "$t" '{id: $id, time: $t} + .' <<<"$l" >> "$f" || exit 1 ;;
-      *) exit 1 ;;
-    esac
-    printf '%s\n' "$rid" ) 9>>"$f.lock" || return 1
+    && id=$([ "$f" = "$DOCSDRIFT" ] && echo d || echo h)$(jq -j '.card, "\n", .finding' <<<"$l" | git hash-object --stdin | cut -c1-12) && [ ${#id} = 13 ] || return 1
+  jq -c --arg id "$id" '{id: $id, l: .}' <<<"$l"
+}
+healsadd() {
+  local entry
+  entry=$(healsentry "$@") || return $?
+  healswrite "$(healsfile "${7:-self-heals}")" "$1" "$2" "$entry"
 }
 . "$HERE/lib/healslist.sh" || exit 1 # how a sighting finds its entry (HEALSSAME, healsagain(), healsseen()); after HEALSONE, which it reads as it is sourced
 # The ids the batch card <card> of <issue> may be known by on the self-heals list (batched: its issue number, or for a
@@ -607,26 +605,26 @@ declineddismiss() { # [--by <who>] <id>...
       || { rm -f "$DECLINED.new"; echo "conveyor: the declined list could not be written; nothing dismissed" >&2; exit 1; }
     echo "conveyor: dismissed $# line(s) of the declined list" ) 9>>"$DECLINED.lock"
 }
-# What a review of a change is told not to raise, after its instructions: the project's stated limits (the section of
+# What a review of a change is told not to raise, after the card brief: the project's stated limits (the section of
 # the checkout's README.md headed `## Accepted limits`, to the next heading of level one or two; its first 4000
-# characters) and the last 20 declines in the card area or staged paths still unbuilt, each with its reason. Only a line
+# characters) and up to 20 unbuilt matches in the last 2,000 declines on staged paths, with up to 200 characters of
+# each reason. Only a line
 # whose kind (declined(), the kind the judge wrote, JUDGE in review.sh) is `claim wrong`, `cannot happen` or `fixed` is
 # listed: a line of another kind or with no kind (every decline from before kinds were kept, and one by the code or
 # the owner) is not, so a finding raised again is judged again. A concrete wrong output of the change that one of these
 # lines would hide is still written, as a finding `[P<n>] LIMIT CONFLICT: <line> | <input> -> <output>` the judge rules
 # on (judged(), review.sh), keyed on its own input and output, not the listed line (findings(), donewhen.sh).
 # Nothing when the project has neither.
-donotraise() { # <worktree> <card issue json>
+donotraise() { # <worktree> <card already covered by rereview, or empty>
   local lim dec
   lim=$(awk '/^##? / { on = ($0 ~ /^## +Accepted limits[[:space:]]*$/); next } on' "$MAIN/README.md" 2>/dev/null | sed '/[^[:space:]]/,$!d' | head -c 4000)
-  dec=$(stdb ask lines declined 2>/dev/null | jq -rn --argjson m "$(areamap)" --arg c "${CARDS:-}" --arg p "$AREA" --argjson issue "$2" \
+  dec=$(stdb ask tail declined 2000 | jq -rn --argjson m "$(areamap)" --arg c "${CARDS:-}" --arg skip "$2" \
     --rawfile paths <(git -C "$1" diff --cached --no-renames --name-only -z) "$AREAJQ"'
     ($paths | split("\u0000")) as $files
-    | [$issue.labels[]?.name | strings | select(startswith($p))] as $areas
-    | inputs | objects | select(.built == null and (.kind | IN("claim wrong", "cannot happen", "fixed")))
+    | inputs | objects | select(.card != $skip and .built == null and (.kind | IN("claim wrong", "cannot happen", "fixed")))
     | (.finding | strings | fileof($m; $c)) as $file
-    | select(($file | IN($files[])) or ((.area // ($file | areaof($m))) | IN($areas[])))
-    | "- \(.why) (the finding: \(.finding[0:300]))"' 2>/dev/null | tail -n 20)
+    | select($file | IN($files[]))
+    | "- \(.why[0:200]) (the finding: \(.finding[0:300]))"' 2>/dev/null | tail -n 20)
   [ -n "$lim$dec" ] || return 0
   printf '\n\n# Do not raise these\nA problem named here is no finding and is not written on any line of the review, except as the next sentence says.'
   printf '\nA problem named here is still reported when this change gives a concrete wrong output because of it, as a finding of its level written `[P0|P1|P2|P3] LIMIT CONFLICT: <the listed line> | <the input> -> <the wrong output>`.'

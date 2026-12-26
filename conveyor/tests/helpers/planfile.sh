@@ -143,13 +143,14 @@ pf_round() {
     fail "the artifacts' manifest could not be read: $m $err"
   fi
   rm -f "$T/$CASE/pf-round.err"
+  local tmp=$d/reviews/1/round.json.$BASHPID
   mkdir -p "$d/reviews/1" && chmod 700 "$d/reviews" "$d/reviews/1" \
     && jq -cn --slurpfile p "$d/plan.json" --arg m "$m" --argjson f "$1" \
       '{round: 1, key: {commitSha: "x", planRev: $p[0].planRev, artifactManifestSha: $m}, state: "done", pid: null, pstart: null, stale: false, staleWhy: null,
         reason: null, seats: [{seat: 1, role: "reviewer", status: "ok"}], consensus: {of: 1, ok: 1, failed: 0}, findings: $f}' \
-      > "$d/reviews/1/round.json.$BASHPID" && chmod 600 "$d/reviews/1/round.json.$BASHPID" \
-    && mv -f "$d/reviews/1/round.json.$BASHPID" "$d/reviews/1/round.json" \
-    || { rm -f "$d/reviews/1/round.json.$BASHPID"; fail "the round could not be written"; }
+      > "$tmp" && chmod 600 "$tmp" \
+    && mv -f "$tmp" "$d/reviews/1/round.json" \
+    || { rm -f "$tmp"; fail "the round could not be written"; }
 }
 # <why>: the case fails when anything was written to GitHub (an issue filed, a part attached) or a filing was kept.
 pf_nowrite() {

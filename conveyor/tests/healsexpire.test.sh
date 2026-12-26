@@ -20,6 +20,16 @@ hrun() { fx_in "export CONVEYOR_NOW=$HNOW; $1"; }
 # The ids of a list file, one line, in file order.
 hids() { jq -rs 'map(objects | .id) | join(" ")' "$1" 2>/dev/null; }
 
+# A migration mark used to leave the regex scan running even when the list stayed unchanged.
+t_healsparkedkey() {
+  judging '[]'
+  hline h-old F-old > "$ST/selfheals.jsonl"
+  hrun 'jq() { if [[ $* == *"map(select(parked))"* ]]; then echo scan >> "$SELFHEALS.scans"; fi; command jq "$@"; }
+    healsparked 0 && healsparked 0 && command jq -cn --arg w "$FULOW" "{effect:\"self-heals\",why:\$w,finding:\"[P2] late\"}" >> "$SELFHEALS" && healsparked 0'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$ST/selfheals.jsonl.scans")" -eq 2 ] && jq -se 'last.effect == "harm"' "$ST/selfheals.jsonl" >/dev/null \
+    || fail "parked migration rescanned unchanged data or missed an append: $(cat "$T/$CASE/run.out")"
+}
+
 # The Done-when case: 31 days old with no sighting leaves; seen again 10 days ago stays (although it is 40 days old); no
 # date stays and is dated now, so it leaves only 30 days after this run; one a batch card holds stays however old, and
 # so does one of effect harm; one with no effect field is self-heals and leaves.

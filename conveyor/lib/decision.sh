@@ -373,7 +373,7 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
 # The answer to the question of <card> of <issue>, as <decision> (the question, and who chose which option), kept for
 # the card's later sessions by the writer of its kind: a GitHub issue card's in the kept decisions of its issue
 # (issuedecide(), under the records' lock), which askedbrief() puts in card()'s prompt; a main-red fix card's on its
-# entry of MAINRED (reddecide(), lib/redfix.sh), which redbrief() (lib/card.sh) reads before each session; any other
+# entry of MAINRED (reddecide(), lib/redfix.sh), which redbrief() (lib/cardred.sh) reads before each session; any other
 # card's with no GitHub issue on its entry of TACARDS (tcanswer(), lib/testcardact.sh, as decide writes one), which the
 # entry's next card is built from (testcardissue()). Bug: the answer went only to the resumed build session, so a fix
 # round could follow a finding that asks for the option the answer did not pick. askowner() runs it only once the
@@ -390,9 +390,9 @@ issuedecidenow() { # <issue> <decision>
   local at
   at=$(clock) && issuedecide "$1" "$at" "$2" && printf '%s\n' "$at"
 }
-# card()'s prompt (sprompt) with the decisions kept for its GitHub issue (decidedpart()) as they are now, after the
+# card()'s prompts with the decisions kept for its GitHub issue (decidedpart()) as they are now, after the
 # issue's body (ISSUEHEAD, lib/session.sh), in place of those it holds (card()'s asksaid: those it was made with), so a
-# decision askowner() kept reaches each later session, review and fix. redbrief() (lib/card.sh) calls it before each of
+# decision askowner() kept reaches each later session, review and fix. redbrief() (lib/cardred.sh) calls it before each of
 # them. sprompt stays as it is when the decisions did not change; when they do not read, it stays so too, with a line
 # on stderr. With made (card(), just after it made sprompt), it only sets asksaid to the decisions kept now.
 askedbrief() { # [made]
@@ -401,7 +401,9 @@ askedbrief() { # [made]
   [ -n "${issue:-}" ] && [ -n "${sprompt:-}" ] && [ -v asksaid ] || return 0 # a caller with no card() prompt
   d=$(decidedpart "$issue") || { echo "conveyor: the decisions kept for the issue of this card could not be read, so its prompt keeps those it holds" >&2; return 0; }
   [ "$d" != "$asksaid" ] && h=$(jq -j "$ISSUEHEAD"' + "."' <<<"$issue") && h=${h%.} && [[ $sprompt == *"$h$asksaid"* ]] || return 0
-  sprompt=${sprompt/"$h$asksaid"/"$h$d"}; asksaid=$d
+  sprompt=${sprompt/"$h$asksaid"/"$h$d"}
+  rprompt=${rprompt/"$h$asksaid"/"$h$d"}
+  asksaid=$d
 }
 # At the review step of <card> whose staged change is no change (nochange(), lib/followups.sh): when the card's last
 # session line (build, fix or rebase) is a build line with an answer to its decision (the owner's, auto decide's or a

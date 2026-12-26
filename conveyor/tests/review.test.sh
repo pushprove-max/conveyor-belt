@@ -8,6 +8,16 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
+# An old match outside the last 2,000 rows used to require reading every declined finding.
+t_declinedtail() {
+  setup '[]'
+  fx_wt 'echo changed >> a.txt' a.txt first
+  jq -cn 'range(2001) | {finding:"a.txt:1 line \(.)",why:"reason-\(.)",kind:(if . == 0 or . == 1 then "fixed" else "other" end)}' > "$ST/declined.jsonl"
+  fx_in "donotraise $(printf %q "$FXWT") '{}'"
+  [ "$RC" = 0 ] && grep -q reason-1 "$T/$CASE/run.out" && ! grep -q reason-0 "$T/$CASE/run.out" \
+    || fail "review did not use the last 2,000 declined rows: $(cat "$T/$CASE/run.out")"
+}
+
 # A page of the repository says <text> (lines joined, spaces folded). A case that has just run the behaviour a page describes
 # calls this with what the run showed, so the page and the run cannot disagree. Each case file that calls it defines its own,
 # named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing,
@@ -229,8 +239,13 @@ t_chain() {
   # #7's review is the same P2 and P3 each time: back after its one fix round, it is the last review (card.sh), filed
   # as a third NO-GO is, in two reviews. The follow-ups need only be picked: their builds fail terminally with tokens
   # (no API retry, no-start, auto-return or review), and rules.testskip skips the Test step.
-  ctlset '.rules.testskip = true'
+  ctlset '.rules.testskip = true | .rules.p3fix = true'
   tune '.tunables.poll = 1'; watchturns; mkfifo "$STUB/f8" "$STUB/turned" || fail "the case's FIFOs could not be made"
+  # Two loop turns under load can outlast gh's 60 s. The case deadline bounds the FIFO wait.
+  timeout() {
+    if [[ ${*:2:3} == 'gh issue create' ]]; then "${@:2}"; else command timeout "$@"; fi
+  }
+  export -f timeout
   # shellcheck disable=SC2016 # expanded where the loop's turn hook runs
   # A signal opens its FIFO read-write, so it never waits for a reader; each waiter opens its FIFO before it looks for
   # the signal's mark, so a signal given before it reads stays in the FIFO, and one given before it opened is the mark.
@@ -257,7 +272,7 @@ EOF
   at() { grep -nx "$1" <<<"$steps" | cut -d: -f1; }
   [ "$(st 'select(.step == "filed") | [.issue, .followups] | tojson' | tr '\n' ' ')" = '[7,[100101,100102]] ' ] \
     && [ "$(st 'select(.step == "picked" and .issue > 100000) | .issue' | sort | tr '\n' ' ')" = '100101 100102 ' ] \
-    || fail "the follow-ups were not picked in the run that filed them: $(tr '\n' ',' <<<"$steps")"
+    || fail "the follow-ups were not picked in the run that filed them: $(tr '\n' ',' <<<"$steps") $(st 'select(.issue == 7 and .step == "blocked") | .reason, .tail? // empty')"
   [ "$(at '7 landed')" -lt "$(at '8 blocked')" ] && [ "$(at '8 blocked')" -lt "$(at '7 filed')" ] \
     || fail "the test made no pick while #7's follow-ups were being filed after its landing: $(tr '\n' ',' <<<"$steps")"
   [ "$(at '7 filed')" -lt "$(at '100101 picked')" ] || fail "follow-up #100101 was picked before its parent filed it: $(tr '\n' ',' <<<"$steps")"
@@ -302,6 +317,7 @@ t_filefail() {
 # (privfixrun); a missing or unopenable socket terms file in host.json disables privown()'s built-in hit (#1502).
 t_privmask() {
   benchwt "$HX"
+  tune '.review.extraReview = true'
   [ ! -e "$STUB/visibility" ] || fail "the case's repository is not the gh stub's default, private"
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$T/$CASE/sock" || fail "no socket made"
   # shellcheck disable=SC2016 # expanded inside Zygote-backed fx_in
@@ -317,6 +333,8 @@ t_privmask() {
     [ "$AFTER" = "$(jq -cn --arg p "[P0] a.txt:3 flags $HX/bench" "{res: \"NO-GO\", after: \"fix\", last: \"\", stop: \"\", hard: \"\", last0: \"\", isfu: \"\", priv: \$p, why: \"\"}")" ] \
       || rev_die "the privacy finding on the card'\''s own line on its last review did not go to a fix round: $AFTER"
     grep -qxF "E1 [P0] a.txt:3 flags $HX/bench" "$T/$CASE/fix" || rev_die "the fix round is not told the privacy finding: $(cat "$T/$CASE/fix")"
+    rev_after "$i7" "pass=4 privfix=1"
+    [ "$(jq -r .after <<<"$AFTER")" = priv ] || rev_die "a second privacy fix ran above reviewsmax: $AFTER"
     # 2. Public follow-up masks home path, escaped home path, and private key header (privmask).
     printf "%s\n" "[P2] b.txt:3 reads $HX/notes, and ${HX//\//\\/} and $KX too" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$STUB/r.review"
     out=$(followups c1-7 "$i7" "$STUB/r.review") && [ "$out" = "[100101]" ] || rev_die "the follow-up was not filed: $out"
@@ -343,6 +361,7 @@ t_privmask() {
 t_privshut() {
   local HY=/hom"e"/y # a home path, put together as HX is
   benchwt "$HY"; echo PUBLIC > "$STUB/visibility" # c7's picked line is the checkpoint's
+  tune '.review.maxReviews = 5 | .review.extraReview = true'
   export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   # shellcheck disable=SC2016 # expanded inside Zygote-backed fx_in
   HY=$HY ISSUE=$(issue 7 2026-01-01) rev_in '
@@ -368,12 +387,11 @@ t_privshut() {
       done )'
   [ "$(cat "$T/$CASE/after1" 2>/dev/null)" = $'3 fix [next] 1\n4 fix [next] 2\n5 last [] 2' ] && [ ! -e "$T/$CASE/blocked1" ] \
     || fail "a privacy hit (review: [P2] a.txt:3 flags \$HY/bench) that a second fix session takes out did not get two fix sessions and then land: $(cat "$T/$CASE/after1" "$T/$CASE/blocked1" 2>&1)"
-  # Bug (#1436): the guide said a card has at most three reviews, but a fourth review follows the privacy fix round.
-  pagesays_review docs/cards.md 'at most three times. One more review follows each fix of a privacy hit on the last review' "review 4 and 5 came after the privacy fixes: $(cat "$T/$CASE/after1")"
+  pagesays_review docs/cards.md 'one extra review for a privacy hit or a P0 or P1 finding' "the privacy fix got review 6 above the limit of 5"
   [ "$(cat "$T/$CASE/after2" 2>/dev/null)" = $'3 fix [next] 1\n4 fix [next] 2\n5 fix [next] 3\n6 priv [end] 3' ] \
     || fail "a privacy hit that no fix session takes out (review: [P2] a.txt:3 flags \$HY/bench; review 6 adds [P1] c.txt:9) did not get exactly 3 fix sessions and then shut the card: $(cat "$T/$CASE/after2" 2>&1)"
   [ "$(st 'select(.card == "c7") | .step' | tail -n 1)" = closed ] && [ "$(st 'select(.card == "c7" and .step == "closed") | .reason')" = 'shut by the engine' ] \
-    && grep -qF "after its 3 fix rounds: review 6 still holds it, so the card is shut with its work kept" <<<"$(st 'select(.card == "c7" and .step == "blocked") | .reason')" \
+    && grep -qF "is still there: review 6 still holds it, so the card is shut with its work kept" <<<"$(st 'select(.card == "c7" and .step == "blocked") | .reason')" \
     && grep -qF bench "$ST/kept/c7/c7.patch" || fail "the card (review 6: [P2] a.txt:3 flags \$HY/bench) did not end shut by the engine with its patch kept: $(st 'select(.card == "c7")') $(ls "$ST/kept/c7" 2>&1)"
   [ "$(jq -c 'select(.card == "c7") | [.issue, .effect, .finding, (.why | startswith("a possible false hit of the privacy check"))]' "$ST/selfheals.jsonl" 2>&1)" = "[7,\"self-heals\",\"[P2] a.txt:3 flags $HY/bench\",true]" ] \
     || fail "the hit (review 6: [P2] a.txt:3 flags \$HY/bench) is not on the self-heals list as a possible false hit: $(cat "$ST/selfheals.jsonl" 2>&1)"
@@ -385,10 +403,11 @@ t_privshut() {
 # Fix-discipline and depth-cap afterreview() checks on one Zygote-backed fx_in:
 # - p1lastnew: new P1 on last review gets 1 fix round; after p1fix=1, P1 or P2 alone lands (#1670).
 # - lastp0: P0 on last review gets 1 fix round (#2902); after p1fix=1, lands and files P0/P2 without declined P1 (#1670).
-# - privfixthenp1: P1 after a privacy fix round still gets its own fix round (#1436, docs/cards.md).
+# - privfixthenp1: a P1 cannot add another review after a privacy fix used the extra review.
 # - deep: depth-3 follow-up repeat lands and parks finding as harm on selfheals.jsonl, never declined.jsonl (#1670).
 t_fixdiscipline() {
   ckpt after_build
+  tune '.review.extraReview = true'
   local i7 deepi
   i7=$(issue 7 2026-01-01)
   deepi=$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 3"')
@@ -420,7 +439,7 @@ t_fixdiscipline() {
     # 3. privfixthenp1
     printf "%s\n" "[P1] a.txt:3 drops what the issue asks" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$FXWT.review"
     rev_after "$I7" "pass=4 privfix=1"
-    [ "$(jq -c "[.after, .stop, .last]" <<<"$AFTER")" = "[\"fix\",\"\",\"\"]" ] || rev_die "a P1 on review 4, after a privacy fix round, did not go to its own fix round: $AFTER"
+    [ "$(jq -c "[.after, .stop, .last]" <<<"$AFTER")" = "[\"last\",\"max-reviews\",\"1\"]" ] || rev_die "a P1 added a fifth review after a privacy fix: $AFTER"
     printf "%s\n" "$AFTER" > "$T/$CASE/pp1.4"
     # 4. deep (depth-3 follow-up repeat -> selfheals.jsonl as harm, not declined.jsonl)
     # The second review names a.txt:12, where the one appended line moves a.txt:11 (donewhen.sh rounded()), so it is the
@@ -434,7 +453,7 @@ t_fixdiscipline() {
       || rev_die "a depth-3 card'\''s last review did not land with its findings listed, not filed: $AFTER"
     [ "$(jq -c "[.issue, .finding, .effect, .why]" "$ST/selfheals.jsonl")" = "[7,\"[P2] a.txt:12 wrong word\",\"harm\",\"its issue is a follow-up at the depth cap of 3, so no deeper follow-up is filed\"]" ] \
       && [ ! -e "$ST/declined.jsonl" ] || rev_die "the depth-3 card'\''s leftover finding is not on the self-heals list once, with why, and off the declined list: $(cat "$ST/selfheals.jsonl" "$ST/declined.jsonl" 2>&1)"'
-  pagesays_review docs/cards.md 'One more review follows each fix of a privacy hit on the last review, and one more follows the fix of a P0 or P1 on a last review' "review 4 held a P1 after the privacy fix and got a fix round: $(cat "$T/$CASE/pp1.4")"
+  pagesays_review docs/cards.md 'These fixes share that one review.' "a P1 after the privacy fix ended the loop: $(cat "$T/$CASE/pp1.4")"
 }
 
 # Bug: card() ignores capheals()'s failure after the landing: the depth-capped card ends landed and clean, and its review

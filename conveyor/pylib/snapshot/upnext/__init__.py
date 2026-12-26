@@ -5,10 +5,10 @@ reach and cyclesof, lib/prompts.sh) and who opened an issue (OPENEDBY, lib/paths
 import re
 import time
 
-from ..fences import Unparsed, unfenced
-from . import cards as queue
-from .benefitwait import benefitwait
-from .cards import (
+from ...fences import Unparsed, unfenced
+from .. import cards as queue
+from ..benefitwait import benefitwait
+from ..cards import (
     SLICE,
     badrule,
     carddeps,
@@ -20,7 +20,49 @@ from .cards import (
     unrecorded,
     ups,
 )
-from .jqv import capture, isnum, jcmp, sort_by, unique
+from ..jqv import capture, isnum, jcmp, sort_by, unique
+
+END = {"landed", "closed", "blocked"}
+
+
+def urgent(cards, live, only):
+    picked = {c for c, rows in cards.items() if any(r.get("step") == "picked" for r in rows)}
+    issues = set()
+    for c in picked.intersection(live):
+        dep = (live[c].get("waits") or {}).get("on")
+        if not dep or dep in picked or any(r.get("step") in END for r in cards[c]):
+            continue
+        match = re.search(r"-([0-9]+)$", dep)
+        if match and (only is None or int(match[1]) in only):
+            issues.add(int(match[1]))
+    return sorted(issues)
+
+
+def redfix(cards, ended, reds, live, own):
+    mine = set(own).intersection(r.get("card") for r in reds)
+    waits = [live.get(c, {}).get("mainWait") for c in mine]
+    if None in waits:
+        return
+    cases = {case for w in waits for case in w.get("cases") or []}
+    for red in reds:
+        c = red.get("card")
+        if c not in cards and c not in ended and (not mine or any(x["case"] in cases for x in red.get("cases") or [])):
+            return red["sha"]
+
+
+def taken(cards, own):
+    return {r["lane"] for c in own for r in cards.get(c, ()) if r.get("step") == "picked" and r.get("lane") is not None}
+
+
+def priorities(cards, ended, history, old, issues, only, live, own, reds, queued, entries, maximum, offcap, others):
+    numbers = urgent(cards, live, only)
+    if numbers:
+        numbers = expanded(numbers, issues, history, old, landed(history))
+    repair = redfix(cards, ended, [r for r in reds if r.get("card") in cards] + queued, live, own)
+    return {"held": taken(cards, own), "urgent": numbers, "repair": repair, "only": only,
+            "building": len(set(own).union(others).difference(offcap)),
+            "redcards": redtests(entries, reds, own, live) if only is None and not repair else [],
+            "nowroom": now_room(cards, own, maximum)}
 
 
 def waitsof(x, fc, opn, done, now):
@@ -230,7 +272,7 @@ class Ctx:
 
 def entry(x, k, o):
     """An open issue with later, p, rank, again, waits, before and stuck."""
-    from .healthrun import before
+    from ..healthrun import before
     ls = [y.get("name") for y in x.get("labels") or []]
     ctl = o["ctl"]
     rules = ctl.get("rules") if isinstance(ctl.get("rules"), dict) else {}
@@ -302,7 +344,7 @@ def upnext(issues, cards, retried, o):
 
 def expanded(numbers, issues, lines, retried=(), done=()):
     """Follow filed chains and umbrellas. A grown slice joins an issue pick only after its parent lands."""
-    from .rellimit import grow
+    from ..rellimit import grow
     grown = [{"issue": x["issue"], "followups": x["grown"]["filed"]} for rows in (lines, retried) for x in rows
              if x.get("issue") in done and (x.get("grown") or {}).get("filed")]
     return grow({"issues": numbers, "cards": []}, lines + grown, issues, [], None)["issues"]
@@ -370,8 +412,8 @@ def red_reason(only, retried, paused, full, repairing):
 
 
 def pickpause(ctl, release, run, clock):
-    from .healthin import quietend
-    from .rellimit import pauselift
+    from ..healthin import quietend
+    from ..rellimit import pauselift
     if ctl.get("mode") == "stop":
         return "stopped"
     if ctl.get("mode") == "pause" and (not release or not pauselift(ctl, run)):
@@ -559,7 +601,7 @@ def card_rows(lines):
 
 def pickanswer(lines, old, o, reds, priority):
     """Record question. The caller supplies the issue read, pack, control and live inputs from this turn."""
-    from .growwaits import replaced
+    from ..growwaits import replaced
     iss, ctl, entries, only = o["issues"], o["ctl"], o["entries"], o.get("only")
     issues = upnext(iss, lines, old, {**o, "retryRank": o["mode"], "mode": "", "all": "all"})
     if "eligible" in o:

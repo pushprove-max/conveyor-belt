@@ -42,7 +42,7 @@ failout() { # <test output file> <testfails() json> <testfails()'s read of the l
           else add($l) end) | .by) as $by
       | $o | .files |= map(if .cases == [] and $by[.file] then . + {output: ($by[.file] | join("\n") | .[-1500:])} else . end) end'
 }
-# The notes a test fix is told on its failed run (testfixprompt(), lib/card.sh), as the end of the output may no longer
+# The notes a test fix is told on its failed run (testfixprompt(), lib/cardtestfix.sh), as the end of the output may no longer
 # hold them (files that ran later push it out): the path of the whole output first, then what testfails() read of each
 # failure (each case's expected and actual values; each failed file that names no case, its first `FAIL: ` line and
 # the end of its own output, failout()), each card, main or slow verdict (verdicts(), lib/mainred.sh) and the

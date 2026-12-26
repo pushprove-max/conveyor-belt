@@ -44,6 +44,15 @@ Some pack settings that this site names:
   asks the reviewer to trace untrusted input to where it is used, to check who may act, to find a check that fails
   open and to find a secret in code, a log or a fixture. Each such finding needs a concrete attack path, else it is an
   `UNPROVEN:` line ([conveyor/README.md](../conveyor/README.md)).
+- `review.minReviews` and `review.maxReviews` set the project defaults for **Least reviews per card** (1)
+  and **Most reviews per card** (3). On the Board, open **Rules** → **Models & AI** → **Reviews**.
+  You can also run `conveyor.sh control rules reviewsmin=2 reviewsmax=4` in the project. These rules
+  override the pack. Use whole numbers from 1 to 50, with the minimum at or below the maximum.
+  The minimum sets when new minor findings can end the reviews. A clean review always ends them.
+  Every review counts toward the maximum, including reviews after a rebase, port, test fix or lint fix.
+  If the card needs another review at the limit, it blocks.
+- `review.extraReview` defaults to `false`. Set it to `true` to allow one review above the maximum
+  for a final P0, P1 or privacy fix.
 - `review.wording`: a file with the wording of `/conveyor-belt:review` in place of `conveyor/rules/review.md`.
 - `review.screenshots`: the folder where your project's own run writes screenshots. The Board shows them beside the
   approval of a visible change ([Board](board.md#needs-you)). To capture pages of an app, set
@@ -173,8 +182,9 @@ Some pack settings that this site names:
   commit's files from that copy: its Python, jq, JSON, schema and tools files, its core card rules and its guard hooks.
   A later commit of the checkout does not change them, even when it moves or removes one. When the card takes a newer
   commit of the checkout, a copy of that commit replaces the old copy. The copy goes when the card ends. Cards that
-  load the same commit share one copy of its engine files without their tests, in `codecache/<commit>` under
-  `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/projects/` outside the checkout. A loop start keeps the copies of the
+  load the same commit share its engine files and companion scripts in `codecache/<commit>.bundle` under
+  `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/projects/` outside the checkout. This copy excludes the engine tests.
+  A loop start keeps the copies of the
   20 newest commits there and removes the rest. It also removes any old `codecache` folder left in `conveyor/state/`
   once no card is live and no lock is held. When a card reads these
   copies at that time, when a running card started to load its code less than 10 minutes before, or when a card was
@@ -268,6 +278,8 @@ Some pack settings that this site names:
   themselves. When the free space cannot be read, the loop picks as usual. Set it to 0 to turn the floor off.
 - `tunables.sessionTestSlots`: the most test slots that a test run in a card's build, fix or rebase session holds at
   one time. The default is 2. The loop's own test step keeps its full share.
+- `tunables.codexResumeAge`: the most seconds between the end of a Codex session and a fix that continues its
+  thread. The default is 1,800. The minimum is 1.
 - `tunables.fixWarmPing`: the seconds without an answer from the model after which Conveyor sends the card's last Claude session one
   short request from the end of the card's build, through the checks before its review, and while its review runs, so
   that the fix can continue that session from the prompt cache. The default is 240. Conveyor sends two at most after
@@ -637,9 +649,11 @@ ends the card's test run. No other test file starts, and Conveyor stops the file
 test line and the Board name the files that did not run. When the step runs the failed test file again, the cases
 after the failed one run too. The cases of that file that passed run again too, unless the test command can leave
 out one case of a file. When the rule is off, the card runs every case that it selects. A release's suite runs every
-case with either setting. A main-red fix card's test run does not stop at the first failure with either setting. It
-runs every case that it selects, but like any card's run it keeps off the flaky cases and the files that passed
-before with the same inputs. The Rules tab's row in
+case with either setting. When main is red, Conveyor keeps running the selected tests after a failure.
+It does the same for a main-red fix card. If a run stops early and all the failures also occur on main,
+the next step depends on when the tests ran. Before review, if main is red, the card goes to review
+without another test run. After GO, Conveyor retries once with the rule off so the remaining files can run.
+It still skips flaky cases and files that passed with the same inputs. The Rules tab's row in
 Capacity sets the rule, as do `conveyor.sh control rules failfast=off` and `failfast=on`.
 
 The rule **Only the Test step runs tests** is off in a new project. When it is on, the card rules that a build, fix
@@ -687,6 +701,11 @@ lands. The card's test line has the result `skipped`, and its reason is `the rul
 Cards at once is 1: the card's own tests did not run`. The run before a push has no pass to reuse, so it runs each
 linked test file. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
 `teststep=on`.
+
+**Automatic idle mutation checks** is off by default. Run `conveyor.sh control rules mutidle=on` to let Conveyor
+choose test files on main while the machine is idle. `conveyor.sh control rules mutidle=off` stops automatic
+selection and leaves automatic checks that stopped on hold. Checks you ask for with `conveyor.sh mutate ask`
+still run and resume. This rule is independent of the checks on a card.
 
 The rule **Mutation checks** is off in a new project. `conveyor.sh control rules mutwhen=<off|test|build|both>` sets
 it. A mutation check looks at each test file that the card adds or changes. It makes small changes (mutants) to the
@@ -980,7 +999,7 @@ These test files always run:
 
 - a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);
 - a file that starts Bubblewrap (`bwrap`). Conveyor cannot check that the trace includes every read inside the sandbox.
-- a file that reads a path with a newline, or an input that Conveyor cannot read again or that changes
+- a file that reads an input that Conveyor cannot read again or that changes
   between the test's read and the cache check. The run log names the test file, the path and the reason.
 - each file of a run of failed cases alone.
 
@@ -1106,7 +1125,8 @@ before it leaves the list. An entry of effect harm does not expire. A parked `cl
 the list for a harm batch card) does not expire either. The number is from 1 to 3650, and 30 at first. `conveyor.sh control rules healsdays=<days>` sets any number in that range. The row **Self-heals expiry** on the Rules tab sets 7, 14, 30, 60 or 90 days, and also shows the number in force when it is another.
 
 An entry that a batch card holds does not expire. Any other entry that nobody has seen again for that many days moves to a record
-of expired entries, with the date and the reason `expired`. A finding that the judge sorts to the list again later takes its entry back from the record. A finding seen again
+of expired entries, with the date and the reason `expired`. A finding that the judge sorts to the list again takes
+its entry back until [the archive run](commands.md) moves it. A finding seen again
 while its entry is on the list is of the card that saw it: the next batch card of its area waits until that card lands or
 closes. An entry that a shut batch card gave back counts its days from that day. An entry with no date of its own is dated
 when Conveyor first checks the list, so it stays for the whole number of days. Conveyor checks the list at each turn of its loop.
@@ -2302,15 +2322,25 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - the builder, reviewer and judge, each a CLI, a model and an effort, and the ones an issue has of its own ([Settings
   for one card](#settings-for-one-card)),
 - the rules: P0 to P3, follow-ups, push, visible changes, split large issues and the dependency guard,
+- **Fix P3 review findings** (`rules.p3fix`) under **Models & AI** → **Reviews**. It starts off,
+  including in older projects with no saved value, even when `P3` is on for queue picks.
+  With `p3fix=off`, Conveyor lists P3 findings as `MINOR:` without a fix or follow-up. A review with
+  only these findings gets a GO. Run `conveyor.sh control rules p3fix=on` to handle them like P2 findings.
+- whether to skip the judge for a whole review with a P0 or P1 finding. With **Skip P0/P1** on the Rules tab's
+  Judge row (the default), Conveyor keeps all findings for the fix or for follow-ups after the last review.
+  This includes P3 findings even with `p3fix=off`.
+  Select **Judge P0/P1** or run `conveyor.sh control judge skip-p01 off` to have the judge check these reviews too.
+  `conveyor.sh control judge skip-p01 on` restores the default. P2, P3 and untagged findings alone do not skip the judge,
 - the levels at which the judge can decline a finding as a rare case (`conveyor.sh control judge rare <level>...`,
   P2 or P3, or May decline as a rare case on the Rules tab). P0 and P1 stay off even if selected. A rare case is a finding whose proof needs an input, timing or setup that the project runs only
   rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the
   levels. The default is none: the judge declines no finding as a rare case,
-- the light judge (`conveyor.sh control judge light [<cli>] <model> [effort]`): a model that judges a review in place of the
-  judge (the project's judge, a picked judge or a judge set with `control card`) when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any other
-  review goes to the judge. The model can be any model of any installed CLI (name its CLI if it is not in the
+- the light judge (`conveyor.sh control judge light [<cli>] <model> [effort]`). **Skip P0/P1** applies to both judges.
+  For reviews that need a judge, the light judge takes the place of the main judge (the project's judge, a picked judge
+  or a judge set with `control card`) if there is no P0 finding and the change touches no file of the pack's `pipelineFiles`.
+  The model can be any model of any installed CLI (name its CLI if it is not in the
   catalogue and does not start with `claude-`, `gpt-`, `opencode:` or `gemini-`).
-  `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review,
+  `conveyor.sh control judge light default` takes it off. By default there is no light judge,
 - where new issues start: yours (`start`) and a collaborator's (`startCollaborator`; [Who opened an
   issue](#who-opened-an-issue)),
 - Land as: `main` or `pr` (`conveyor.sh control land-as main|pr`, or Land as on the Rules tab; [Land
@@ -2319,7 +2349,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   Rules tab; [Merge PR](#merge-pr)),
 - the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`,
 - `fixSession`: where a review fix or a test fix runs. With `resume`, the default, the fix resumes the card's build
-  session while its prompt cache is warm. With `fresh`, each such fix starts a new session with the same prompt, as
+  session within the time limit for its CLI. With `fresh`, each such fix starts a new session with the same prompt, as
   it does when no session can be resumed. The fixes of the checks that run before a card lands (docs, lint, project
   checks and the others) and the Mutation checks resume the build session with either value. With `fresh`, the one
   fix round of a review's `harm` P2 findings does not run, as when the session goes cold: Conveyor files those
@@ -2677,6 +2707,12 @@ label for a yes there. One of these releases the issue:
 
 A `Visible change approved:` line does not release the issue.
 
+Set **Approve visible changes** (`rules.visible`) on the Board. With it off, the reviewer still reports an unmet
+approval condition as a finding. A difference in wording alone does not stop the card. Conveyor posts the
+difference on the issue when the card lands. If the reviewer has no section or condition to check and omits
+`USER-VISIBLE`, Conveyor keeps the verdict and records `unknown`. With approval on, or with a section or
+condition to check, the reviewer gets one more try to give the required line before Conveyor blocks the card.
+
 ### Rules presets
 
 A Rules preset is a named set of rule values. You apply it to a project in one step, and Undo puts back each rule that
@@ -2695,14 +2731,14 @@ shows that id with the note "no longer a built-in preset", and so does the Prese
 presets stay as they are, also a preset that you copied from one of them. A new preset of yours never gets one of
 these ids. No built-in preset sets a model.
 
-Factory default (version 3) holds the rules that Conveyor recommends for a new project. It sets Cards at once (`cap`) to `8`.
+Factory default (version 4) holds the rules that Conveyor recommends for a new project. It sets Cards at once (`cap`) to `8`.
 It sets 8 lanes: lanes 1 and 2 take `release`, `issue`, `followup`, `test`; lanes 3 and 4 take `release`, `issue`,
 `followup`, `heal`, `test`; lanes 5 and 6 take `release`, `followup`, `heal`, `test`, `issue`; lane 7 takes `red`,
 `hand`, `followup`, `issue`; lane 8 takes `followup`, `issue`, `heal`. Lanes do not lend themselves. The weekly pause is
 off. Test files at once is 8, in parallel, on this machine (`suiteMachine` `local`). New issues start held, and a
 collaborator's new issues start in the queue. Test before a push, push, the judge and the dependency guard are on. It clears both judge lists: the levels the
 judge can decline as rare (`judgeRare`) and the kinds it always accepts (`judgeAlways`). Land
-as is `pr` and Merge PR is `release`. Fix session is `fresh`. The rules: P0 to P3 and follow-ups on, visible changes
+as is `pr` and Merge PR is `release`. Fix session is `resume`. The rules: P0 to P3 and follow-ups on, visible changes
 off, Split large issues on, Pick settings off, lint on, Prove a bug card's tests off, Test step on, Stop a card's tests at the first failure off, Only the Test step runs
 tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, linked tests). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
@@ -2712,7 +2748,7 @@ reviews are 3 to 4. Factory default sets no seat, model, CLI or account. A rule 
 keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you confirm its values in the Board's Setup with
 **Factory defaults** picked on Step 0 (clicking **Keep this value** on a row saves that rule's preset value at once,
 and clicking **Next** or **Finish** saves the remaining rules of that step), or `/conveyor-belt:setup` writes the
-project's first control record. A project that applied version 1 or 2 keeps its values and shows "version 3 is ready".
+project's first control record. A project that applied version 1, 2 or 3 keeps its values and shows "version 4 is ready".
 
 A preset can set Cards at once, the weekly pause, Test files at once, the release suite mode, the test rules, Test
 before a push, the combined test run, the builder, reviewer, judge and Tests seats, the judge's settings, the

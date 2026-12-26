@@ -175,7 +175,7 @@ Instead: pass the changed file paths (bash conveyor/privacy/check.sh <file>...),
 }
 WR_CWD=$(echo "$INPUT" | jq -r '.cwd // empty'); [ -d "$WR_CWD" ] || WR_CWD=$PWD
 priv_check_guard
-if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "$GUARD_ROOT/.conveyor/project.json" 2>/dev/null); then
+if [ -n "$WR_PACK" ]; then
   mapfile -t WR_WHOLE < <(jq -r '.test.wholeCommands // [] | .[] | strings' <<<"$WR_PACK" 2>/dev/null)
   WR_CHANGED=$(jq -r '.test.changed // "" | strings' <<<"$WR_PACK" 2>/dev/null)
   WR_ROOT=$GUARD_ROOT
@@ -295,7 +295,6 @@ Instead: run it once, and after it name the cases or test files you changed sinc
   # redirection) is left as it is: its output goes to its own file, and the budget's trap must see its jobs. A call
   # that runs only the pack's own test command (WR_PACKRUN) is wrapped but not timed, as before.
   WR_RUN=$CMD
-  WR_BG=$(strip_quoted "$CMD" | sed -E 's/&&|[0-9]*>&|&>|<&|\|&//g')
   if [ "$WR_PLAIN" = 1 ] && [[ $WR_BG != *'&'* ]] && [ -x "$WR_TB" ]; then
     WR_RUN="__cv_test() {"$'\n'"$CMD"$'\n'"}"$'\n'"if __cv_t=\$(mktemp \"\${TMPDIR:-/tmp}/testrun.XXXXXX\"); then"$'\n'
     WR_RUN+="( __cv_test ) > \"\$__cv_t\" 2>&1; __cv_r=\$?"$'\n'
@@ -303,9 +302,7 @@ Instead: run it once, and after it name the cases or test files you changed sinc
     WR_RUN+="else __cv_test; fi"
   fi
   # Brief only the final output. The subshell's EXIT trap preserves cd unless the command replaces it.
-  WR_OB=$(cd "${BASH_SOURCE[0]%/*}/../../tools" 2>/dev/null && pwd -P)/outbrief.sh
-  if [ "$WR_RUN" = "$CMD" ] && [ "$WR_TESTS" = 0 ] && [[ $WR_BG != *'&'* ]] && [ -x "$WR_OB" ] \
-    && ! [[ $WR_BG =~ (^|[^[:alnum:]_])CONVEYOR_WHOLE=1([^[:alnum:]_]|$) ]]; then
+  if [ "$WR_RUN" = "$CMD" ] && { [ "$WR_BRIEF" = required ] || [ "$WR_TESTS$WR_BRIEF" = 01 ]; }; then
     WR_RUN="__cv_out() {"$'\n'"$CMD"$'\n'"}"$'\n'"if __cv_o=\$(mktemp \"\${TMPDIR:-/tmp}/outbrief.XXXXXX\"); then"$'\n'
     WR_RUN+="( trap 'pwd -P > \"\$__cv_o.cwd\"' EXIT; __cv_out ) > \"\$__cv_o\" 2>&1; __cv_r=\$?"$'\n'
     WR_RUN+="cd \"\$(cat \"\$__cv_o.cwd\" 2>/dev/null || pwd)\" 2>/dev/null; rm -f \"\$__cv_o.cwd\"; $(shq "$WR_OB") \"\$__cv_o\" \"\$__cv_r\""$'\n'

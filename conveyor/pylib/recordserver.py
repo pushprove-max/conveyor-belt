@@ -2,11 +2,11 @@
 """Card histories and the loop's questions about the current records."""
 import json
 import os
-import re
 import sys
 from types import SimpleNamespace
 
 from . import pickhist, schema, tables, views
+from .snapshot.upnext import END, priorities, redfix, urgent
 
 SOURCES = {"cards": tables.TABLES["cards"], **pickhist.SOURCES}
 
@@ -40,9 +40,6 @@ def read(folder, cache, source):
         return {}, []
     except (OSError, views.Refused) as e:
         raise views.Refused(f"{path}: {e}") from e
-
-
-END = {"landed", "closed", "blocked"}
 
 
 def filingopen(rows):
@@ -86,31 +83,6 @@ def processes(cards, question):
                                any(r.get("step") == "split" and (r.get("split") or {}).get("filed") is not None
                                    for r in rows)])
             print("\t".join(map(tsv, fields)))
-
-
-def urgent(cards, live, only):
-    picked = {c for c, rows in cards.items() if any(r.get("step") == "picked" for r in rows)}
-    issues = set()
-    for c in picked.intersection(live):
-        dep = (live[c].get("waits") or {}).get("on")
-        if not dep or dep in picked or any(r.get("step") in END for r in cards[c]):
-            continue
-        match = re.search(r"-([0-9]+)$", dep)
-        if match and (only is None or int(match[1]) in only):
-            issues.add(int(match[1]))
-    return sorted(issues)
-
-
-def redfix(cards, ended, reds, live, own):
-    mine = set(own).intersection(r.get("card") for r in reds)
-    waits = [live.get(c, {}).get("mainWait") for c in mine]
-    if None in waits:
-        return
-    cases = {case for w in waits for case in w.get("cases") or []}
-    for red in reds:
-        c = red.get("card")
-        if c not in cards and c not in ended and (not mine or any(x["case"] in cases for x in red.get("cases") or [])):
-            return red["sha"]
 
 
 def ovlended(cards, retried, entries, issues):
@@ -159,22 +131,6 @@ def current(folder, cache, unknown):
         for r in lines:
             cards.setdefault(r["card"], []).append(r)
     return cards, lines
-
-
-def taken(cards, own):
-    return {r["lane"] for c in own for r in cards.get(c, ()) if r.get("step") == "picked" and r.get("lane") is not None}
-
-
-def priorities(cards, ended, history, old, issues, only, live, own, reds, queued, entries, maximum, offcap, others):
-    from .snapshot.upnext import expanded, landed, now_room, redtests
-    numbers = urgent(cards, live, only)
-    if numbers:
-        numbers = expanded(numbers, issues, history, old, landed(history))
-    repair = redfix(cards, ended, [r for r in reds if r.get("card") in cards] + queued, live, own)
-    return {"held": taken(cards, own), "urgent": numbers, "repair": repair, "only": only,
-            "building": len(set(own).union(others).difference(offcap)),
-            "redcards": redtests(entries, reds, own, live) if only is None and not repair else [],
-            "nowroom": now_room(cards, own, maximum)}
 
 
 def nextcards(folder, cache, cards, lines, request):

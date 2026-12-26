@@ -8,6 +8,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
@@ -30,8 +31,8 @@ AGYSET='{"artifactReviewPolicy":"always-proceed","notifications":false,"showTips
 # allow is refused; a command can undo the hooks file. The stub runs the hook as agy does: the command the hooks file
 # names, through a shell, each call on stdin as agy gives it ({toolCall: {name, args}}).
 t_agybuild() {
-  command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
   agysetup "[$(issue 7 2026-01-01 | jq -c '.body = "body of 7\n\n## Done when\n- a.txt has a second line"')]"
+  guardnode
   printf '%s\n' 'DONE-WHEN: D1 holds' "$GO" > "$STUB/review.1"
   tune '.tunables.buildTimeout = 900'
   out=$(loop control model antigravity gem-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'antigravity takes no effort turbo (it takes low, medium, high, xhigh, max)' <<<"$out" \
@@ -214,8 +215,9 @@ t_agystartcheck() {
 # not on the review's line. judging() and judgeone() (judge.test.sh) run review() and judged() as a card does.
 t_agyreview() {
   local out wt g a p
-  command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
-  judging "[$(issue 7 2026-01-01)]"; agystub; wt=$T/$CASE/cards/c7
+  judgeall "[$(issue 7 2026-01-01)]"
+  guardnode
+  agystub; wt=$T/$CASE/cards/c7
   echo 'agents rule seven' > "$R/AGENTS.md"; git -C "$R" add AGENTS.md; git -C "$R" commit -qm agents
   : # antigravity models come from catalogue
   out=$(loop control card 7 reviewer gem-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'antigravity takes no effort turbo (it takes low, medium, high, xhigh, max)' <<<"$out" \

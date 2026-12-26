@@ -248,17 +248,23 @@ addedmarks() { # <worktree>
 # list's item (test.rules.list.on) is found in the pages by its key too (setnamed()). A removed function the index still defines, a
 # removed command another `cmd <name>` line of the index's conveyor/conveyor.sh still dispatches (one usage line of three),
 # and a removed rule key that a file of the index other than a Markdown page still names (as `rules["<key>"]`, or
-# where the rule is set), is not removed. The pages are README.md, */README.md and docs/**/*.md of the index, so a
+# where the rule is set), is not removed. Scan indexed README.md files and docs/**/*.md except docs/releases/, so a
 # file it leaves out (precheck's draft reply) is no page. Each line of a page the change does not change that names a
-# removed or renamed name (whole word) is a hit `<page>:<line>: names <name>, which this change <removed|renamed>`;
+# removed or renamed name (whole word, functions as name() or in backticks) is a hit `<page>:<line>: names <name>, which this change <removed|renamed>`;
 # an added name no page names is one hit `<name>: no page names it`. With a reply file, a hit whose `<page>:<line>`
 # (or `<name>` for an added one) a reply line `Docs kept: <that> <why>` names is answered and not printed. At most 50
 # hits print, then `and <n> more`.
 # A name match can be a false hit (a page that names an old name on purpose, a common word), so a hit never blocks:
-# precheck lists it, and checked() gives it one fix session. Fails when git cannot read the change.
-docdrift() { # <worktree> [<reply file>]
-  local r names pages=() changed p q how k n ns item hits=() kept=''
-  names=$(git -C "$1" diff --cached --no-renames --no-color -U0) || return 1
+# precheck lists it, and checked() sends it to review unless the owner enabled a fix session.
+docdrift() { # <worktree> [<reply file> [save: print only the hits this reply answers]]
+  local r names tests pages=() changed p q how k n ns item hits=() kept='' saved=''
+  local docs=(README.md '*/README.md' 'docs/*.md' ':(exclude)docs/releases/**') skip=(':(exclude)conveyor/tests/**')
+  tests=$(git -C "$1" diff --cached --no-renames --name-only -- '*.sh') || return 1
+  if [ -n "$tests" ]; then
+    tests=$(testpaths <<<"$tests") || return 1
+    while IFS= read -r p; do [ -z "$p" ] || skip+=(":(exclude,literal)$p"); done <<<"$tests"
+  fi
+  names=$(git -C "$1" diff --cached --no-renames --no-color -U0 -- "${skip[@]}") || return 1
   names=$(awk '
     /^diff --git / { f = ""; inh = 0; next }
     !inh && /^--- / { if ($0 != "--- /dev/null") f = substr($0, 7); next }
@@ -283,15 +289,18 @@ docdrift() { # <worktree> [<reply file>]
       for (n in rr) if (!(n in ra)) print "removed\tr\t" n
     }' <<<"$names" | sort -u)
   [ -n "$names" ] || return 0
-  while IFS= read -r -d '' p; do [ -f "$1/$p" ] && pages+=("$p"); done < <(git -C "$1" ls-files -cz -- README.md '*/README.md' 'docs/*.md')
-  changed=$(git -C "$1" diff --cached --no-renames --name-only -- README.md '*/README.md' 'docs/*.md') || return 1
-  [ -z "${2:-}" ] || kept=$(sed -nE 's/^[[:space:]]*(-[[:space:]]+)?`?Docs kept:`?[[:space:]]+`?([^[:space:]`]+)`?[[:space:]]+[^[:space:]].*$/\2/p' "$2")
+  while IFS= read -r -d '' p; do [ -f "$1/$p" ] && pages+=("$p"); done < <(git -C "$1" ls-files -cz -- "${docs[@]}")
+  changed=$(git -C "$1" diff --cached --no-renames --name-only -- "${docs[@]}") || return 1
+  [ ! -f "$1.docskept" ] || saved=$(cat "$1.docskept") || return 1
+  if [ -n "${2:-}" ]; then
+    kept=$(sed -nE 's/^[[:space:]]*(-[[:space:]]+)?`?Docs kept:`?[[:space:]]+`?([^[:space:]`]+)`?[[:space:]]+[^[:space:]].*$/\2/p' "$2") || return 1
+  fi
   while IFS=$'\t' read -r how k n; do
     ns=("$n")
     # A removed name the index still defines or names (git grep: 0 found, 1 none, else an error) is not removed.
     case $how:$k in
       added:*) r=1 ;;
-      *:f) git -C "$1" grep --cached -qE "^[[:space:]]*$n\(\)[[:space:]]*\{" -- '*.sh'; r=$? ;;
+      *:f) git -C "$1" grep --cached -qE "^[[:space:]]*$n\(\)[[:space:]]*\{" -- '*.sh' "${skip[@]}"; r=$? ;;
       # A setting key another property still has (the `on` of each rule, beside test.rules.on): each property with
       # that key the change takes away is removed, by its dotted name.
       *:s) git -C "$1" grep --cached -qE "^[[:space:]]*\"$n\"[[:space:]]*:[[:space:]]*\{" -- conveyor/schema/pack.schema.json; r=$?
@@ -308,13 +317,21 @@ docdrift() { # <worktree> [<reply file>]
       elif [ ${#pages[@]} != 0 ]; then
         while IFS= read -r p; do q=${p#*:}; p=${p%%:*}; ! grep -qxF -- "$p" <<<"$changed" || continue
           p=$p:${q%%:*}; hits+=("$p"$'\t'"$p: names $n, which this change $how")
-        done < <(if [ "$item" = true ]; then setnamed "$1" "$n" "${pages[@]}"; else cd "$1" && grep -HnwF -- "$n" "${pages[@]}"; fi)
+        done < <(if [ "$item" = true ]; then setnamed "$1" "$n" "${pages[@]}"
+          elif [ "$k" = f ]; then cd "$1" && grep -HnE "(^|[^[:alnum:]_])$n\(\)|\`$n\`" "${pages[@]}"
+          else cd "$1" && grep -HnwF -- "$n" "${pages[@]}"; fi)
       fi
     done
   done <<<"$names"
   n=0; r=0
   for p in "${hits[@]}"; do
-    ! grep -qxF -- "${p%%$'\t'*}" <<<"$kept" || continue
+    # A later fix or retry can remove another name on the same page line.
+    ! grep -qxF -- "${p#*$'\t'}" <<<"$saved" || continue
+    if grep -qxF -- "${p%%$'\t'*}" <<<"$kept"; then
+      [ "${3:-}" != save ] || printf '%s\n' "${p#*$'\t'}" || return 1
+      continue
+    fi
+    [ "${3:-}" != save ] || continue
     r=$((r + 1)); [ $r -gt 50 ] || { printf '%s\n' "${p#*$'\t'}"; continue; }
     n=$((n + 1))
   done
@@ -328,6 +345,16 @@ docdrift() { # <worktree> [<reply file>]
 # all: a fix that keeps no assumption leaves none for the next review. The first 10, each cut to 300 characters.
 assumedkeep() { # <worktree> [all]
   local r a; r=$(lastreply "$1.out" whole 2>/dev/null) || r=''
+  # Save answers before a Done-when or gate fix replaces this reply. Precheck drafts never reach here.
+  if [[ $r == *'Docs kept:'* ]]; then
+    # Session edits can still be unstaged. Resolve reply locations against this session's tree.
+    local i rc
+    i=$(mktemp) || return 1
+    lintindex "$1" "$i" && GIT_INDEX_FILE=$i docdrift "$1" <(printf '%s\n' "$r") save >> "$1.docskept"
+    rc=$?
+    rm -f "$i"
+    [ "$rc" = 0 ] || return 1
+  fi
   a=$(awk '/^Assumed: / { print substr($0, 1, 300) }' <<<"$r")
   [ -n "$a" ] || { [ "${2:-}" != all ] || [ -z "$r" ] || rm -f "$1.assumed"; return 0; }
   printf '%s\n' "$a" | awk '!seen[$0]++ && n++ < 10' > "$1.assumed.new" && mv -f "$1.assumed.new" "$1.assumed"
@@ -529,7 +556,7 @@ treeof() { # <worktree>
 # agent_message or the text an OpenCode step wrote (its text parts, in order, one a line, as lastreply() reads it: a
 # step can write its reply in more than one part). Fails when the session made a change, its tree before is not known,
 # or the reply ends with neither.
-asks() { # <worktree>
+asks() { # <worktree> [only an explicit final line after a resume]
   local q r
   treesame "$1" || return 1
   r=$(lastreply "$1.out" whole | sed '/^## Done when[[:space:]]*$/,$d')
@@ -537,12 +564,13 @@ asks() { # <worktree>
   if [[ $q =~ ^[[:space:]]*NEEDS-OWNER:[[:space:]]*([^[:space:]].*[^[:space:]]|[^[:space:]])[[:space:]]*$ ]]; then
     q="NEEDS-OWNER: ${BASH_REMATCH[1]}"; printf '%s\n' "${q:0:1000}"; return 0
   fi
+  [ -z "${2:-}" ] || return 1
   q=$(awk 'NF == 0 { b = 1; next } { $1 = $1; p = (b || p == "") ? $0 : p " " $0; b = 0 } END { print p }' <<<"$r")
   [[ $q =~ \?[\"\'\)\*_\`]*$ ]] || return 1
   printf '%s\n' "${q:0:1000}"
 }
-# A session that changed nothing and waits for the owner (asks()) goes to the owner: no fix session, check or review
-# answers it (#466). The card is blocked with the decision (NEEDSOWNER, lib/records.sh) or the question as its reason,
+# Resume the first unchanged question once per card. Only an explicit decision request after that blocks,
+# with the decision (NEEDSOWNER, lib/records.sh) as its reason,
 # posted on its issue, and once the blocked line is written its issue is held as `control hold` holds it, noted as the
 # question's hold when no one held it before (askhold(), lib/control.sh). No retry (a Foreman's either) builds it again
 # before the owner answers in the issue (ownerdecided(), commands/retry.sh); a retry after that answer releases a
@@ -550,46 +578,71 @@ asks() { # <worktree>
 # of issue 0 (a split part, a Foreman order) is blocked the same way and holds nothing; a main-red fix card (its entry in
 # the main-red record, with failed test cases alone) is not blocked here: with no change, it runs main's failing cases again
 # (nochange(), lib/followups.sh), which no answer replaces. Fails when the card blocked.
-ownerwait() { # <card> <issue> <worktree> <step>
-  local t x
+ownerwait() { # <card> <issue> <worktree> <step> <prompt> <issue json> [saved reply for a narrow fix]
+  local t x ask='' delta before
   [ "$2" = 0 ] && jq -e --arg c "$1" 'any(.reds[]?; .card == $c and .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 && return 0
-  t=$(asks "$3") || return 0
-  if [[ $t == 'NEEDS-OWNER: '* ]]; then t="$4: $NEEDSOWNER${t#NEEDS-OWNER: }"; else t="$4: $ASKSOWNER$t"; fi
+  t=$(asks "$3" "${ownertried:-}") || return 0
+  if [ -z "${ownertried:-}" ]; then
+    ownertried=1
+    delta='Release is approval for the work in the issue. Choose a sensible reading, record it on an Assumed: line and finish the work. Only if no reading is safe, end with NEEDS-OWNER: and the decision.'
+    if [ "$4" = build ]; then
+      ask=1
+      delta+=" For a genuine one-way choice, use $ASKFILE as the build rules describe."
+    fi
+    [ $# -lt 7 ] || before=$(treeof "$3")
+    began "$1" "$2" "$4"
+    x=$(WARMRESUME=1 ASKOK=$ask session "$3" "${ownerprompt:-$5}"$'\n\n'"$delta" "$4" "${ownerseat:-builder}" "$delta" "$5") &&
+      { [ -z "$ask" ] || x=$(askall "$1" "$2" "$3" "$x"); } || { block "$1" "$2" "$3" "$4: $x"; return 1; }
+    if [ $# -lt 7 ]; then
+      dwchecked "$1" "$2" "$3" "$6" "$5" "$4" "$x"
+      return
+    fi
+    dwagain "$1" "$2" "$3" "$6" "$before" "$7" "$x" "resumed after an owner question" || return 1
+    t=$(asks "$3" explicit) || return 0
+  fi
+  t="$4: $NEEDSOWNER${t#NEEDS-OWNER: }"
   block "$1" "$2" "$3" "$t" post || return 1
   [ "$2" != 0 ] || return 1
   x=$(locked askhold "$1" "$2" 2>&1 >/dev/null) || echo "conveyor: card $1 waits for the owner, and #$2 could not be held: ${x:0:300}. Hold it with \`conveyor.sh control hold $2\`" >&2
   return 1
 }
 # A build, fix or rebase session's line, with the Done-when check of its reply on it (doneWhen, and the reply's D<n>
-# lines: doneLines). A session that changed nothing and asks the owner a question or waits for the owner's decision
-# (ownerwait()) blocks the card with it and holds its issue, before the check; so does each fix session below that does so. A failed check is not a block: one fix session is told the failed items, as a NO-GO's findings
+# lines: doneLines). An unchanged question gets one resume (ownerwait()). A failed check is not a block:
+# one fix session is told the failed items, as a NO-GO's findings
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
 # After any docs fix, checkedrest() saves the reply for a narrow gate fix (checkedgate(), lib/dwwhy.sh)
 # and starts the keep-warm ping (warmon(), lib/claudelast.sh).
-checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
+checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields> [seat] [full prompt]
   local dwr
   dwchecked "$@" || return 1; dwr=$(lastreply "$3.out" whole) # the reply that check read, saved by checkedrest() for a gate fix's check (checkedgate(), lib/dwwhy.sh)
   checkedrest "$1" "$2" "$3" "$4" "$5" "$dwr"
 }
 # The docs part of checked(): the hits docdrift() gives the staged change (which donewhen() staged) that the last
-# session's reply does not keep go to one fix session, told the hits. A hit never blocks the card (a name match can be
+# sessions did not keep go to review or, with rules.docsfix on, one fix session. A hit never blocks the card (a name match can be
 # a false hit); the session's edit does when the Done-when check on it fails (dwagain(), lib/dwwhy.sh: a TODO it adds
 # that the reply does not name). Fails when the card blocked.
 docschecked() { # <card> <issue> <worktree> <the sessions' prompt> <issue json> <tree before> <reply> (dwagain())
-  local h t
-  h=$(docdrift "$3" <(lastreply "$3.out" whole)) || { block "$1" "$2" "$3" "the engine could not read the docs lines the change names"; return 1; }
+  local h t cc=${CARDCTL:-} fix
+  h=$(docdrift "$3") || { block "$1" "$2" "$3" "the engine could not read the docs lines the change names"; return 1; }
+  rm -f "$3.docsadvice" || return 1
   [ -n "$h" ] || return 0
+  { [ -n "$cc" ] || cc=$(ctl); } && fix=$(jq -r '.rules.docsfix' <<<"$cc") || { block "$1" "$2" "$3" "the engine could not read rules.docsfix"; return 1; }
+  if [ "$fix" != true ]; then
+    printf '%s\n' "$h" > "$3.docsadvice" || { block "$1" "$2" "$3" "the engine could not save the docs hints for review"; return 1; }
+    return 0
+  fi
   began "$1" "$2" fix
   t=$DOCSFIX$'\n'$h; t=$(WARMRESUME=1 session "$3" "$4"$'\n\n'"$t" fix builder "$t" "$4") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   dwagain "$1" "$2" "$3" "$5" "$6" "$7" "$t" "docs lines name a changed name: ${h//$'\n'/; }" || return 1
-  ownerwait "$1" "$2" "$3" fix
+  ownerwait "$1" "$2" "$3" fix "$4" "$5" "$7"
 }
 dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>: the Done-when part of checked()
-  local k t f r e
+  local k t f r e tried=${ownertried:-} ownerseat=${8:-builder} ownerprompt=${9:-$5}
   e=$(mktemp "$3.dwerr.XXXXXX") && k=$(donewhen "$3" "$4" 2> "$e") || { block "$1" "$2" "$3" "$(dwkeep "$3" "$e")"; return 1; }; rm -f -- "$e" "$3.dwerr"
   record "$1" "$2" "$6" ok "$(dwfields "$1" "$3" "$6" "$k" 'if $k == null then . else . + {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end' <<<"$7")"
-  # A session that changed nothing and waits for the owner goes to the owner (ownerwait()).
-  ownerwait "$1" "$2" "$3" "$6" || return 1
+  # A resume checked its own reply. Never start a fix from the superseded check.
+  ownerwait "$1" "$2" "$3" "$6" "$5" "$4" || return 1
+  [ "$tried" = "${ownertried:-}" ] || return 0
   [ -n "$k" ] && [ "$(jq '.failed | length' <<<"$k")" != 0 ] || return 0
   f=$(jq -r '.failed | join("; ")' <<<"$k")
   # The fix session is a new one: it gets the reply the check read (read here, before the session's output replaces
@@ -600,7 +653,10 @@ dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <s
   e=$(mktemp "$3.dwerr.XXXXXX") && k=$(donewhen "$3" "$4" 2> "$e") || { block "$1" "$2" "$3" "$(dwkeep "$3" "$e")"; return 1; }; rm -f -- "$e" "$3.dwerr"
   record "$1" "$2" fix ok "$(dwfields "$1" "$3" fix "$k" '. + {reason: $r} + (if $k == null then {} else {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end)' \
     --arg r "the Done-when check failed: $f" <<<"$t")"
-  ownerwait "$1" "$2" "$3" fix || return 1
+  ownerseat=builder
+  ownerprompt=$5
+  ownerwait "$1" "$2" "$3" fix "$5" "$4" || return 1
+  [ "$tried" = "${ownertried:-}" ] || return 0
   [ -z "$k" ] || [ "$(jq '.failed | length' <<<"$k")" = 0 ] \
     || { block "$1" "$2" "$3" "the Done-when check failed again after its one fix session: $(jq -r '.failed | join("; ")' <<<"$k")"; return 1; }
 }
@@ -873,11 +929,11 @@ fixonly() { # <worktree> <round>
   f=$(awk '{n += $1 + $2} END {print n + 0}' <<<"$f"); a=$(awk '{n += $1 + $2} END {print n + 0}' <<<"$a")
   [ "$a" -gt 0 ] && [ $((f * 100)) -le $((a * w)) ]
 }
-# A review of the fix alone (fixonly()) reads the fix, not the whole change: its USER-VISIBLE no (or matches) leaves
+# A review of the fix alone (fixonly()) reads the fix, not the whole change: its USER-VISIBLE no, matches or unknown leaves
 # the last review's yes standing: a review of the fix alone cannot see the rest of the change, so its no must not take
 # the place of a yes the whole change was given. When the last review answered differs, the review of the fix alone is
 # shown that text and asked to answer USER-VISIBLE for the whole staged change (rereview(), REREVIEWDIFFERS), so its
-# valid answer stands; a missing, duplicate or malformed answer leaves the last differs standing.
+# valid answer stands. reviewed() retries an invalid required line once before blocking.
 # The review file takes that answer in place of its own, as a reused or kept review, a resume and the approval gate
 # read it from there. So does the last review's INHERITED answer (inheritance(), lib/prompts.sh), given as the fourth
 # argument: a review that says no is not asked for one, and the gate reads it beside the yes (visgate(), lib/card.sh).
@@ -891,7 +947,7 @@ fixvisible() { # <review file> <its answer> <the last review's answer> <the last
     [ -z "$2" ] || { printf '%s\n' "$2"; return 0; }
     v=$3
   elif [[ $3 == 'yes: '* ]]; then
-    if [[ $2 =~ ^(no|matches)$ ]]; then v=$3
+    if [[ $2 =~ ^(no|matches|unknown)$ ]]; then v=$3
     elif [[ ! $2 =~ ^yes:\  ]] || [ "$(inheritance "$1")" != part ] || [ "$4" = part ]; then printf '%s\n' "$2"; return 0
     fi
   else

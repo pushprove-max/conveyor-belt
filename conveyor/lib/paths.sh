@@ -142,7 +142,7 @@ CARDSNAME=$ST/cards-folder
 # A worktree of the main checkout gone (a session's read-only copy, the mutation check's copy): made writable again,
 # then removed, its folder too, and git's entry pruned, git run from MAIN. Here, as every command loads this file: the
 # Test actions (lib/testaction.sh) and the card's end (mutclear(), lib/push.sh) both call it.
-tadrop() { chmod -R u+w "$1" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1" 2>/dev/null; rm -rf "$1"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
+tadrop() { [ ! -d "$1" ] || chmod -R u+w "$1" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1" 2>/dev/null; rm -rf "$1"; [ "${2:-}" = defer ] || git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree> [defer prune]
 # The decision file a build session writes in its worktree to ask the owner (rules/card-core.md, lib/decision.sh). It is
 # never part of a change: session() and block() (lib/push.sh) remove it.
 # shellcheck disable=SC2034 # read by lib/decision.sh, lib/push.sh and lib/session.sh
@@ -308,7 +308,8 @@ HEALSSORT=${STATE%/*}/healssort.jsonl
 MOVED=${STATE%/*}/moved.json
 # The whole of the lists the snapshot cuts to their newest SNAPKEEP (lib/snapshot.sh), as the last snapshot left them:
 # {landed, metrics: {cards, origins}, cost: {cards, unpriced}, declinedRest, pushedCards}, with metrics.origins the card
-# origins of the 24 hours and the 7 days ({h24, d7}: byOrigin of the snapshot's rates). `conveyor.sh history` prints it.
+# origins of the 24 hours and the 7 days ({h24, d7}: byOrigin of the snapshot's rates). `conveyor.sh history` reads
+# declinedRest from HISTORY.declined-<version> under HISTORY.lock and prints the joined lists.
 # shellcheck disable=SC2034 # read by lib/snapshot.sh, which conveyor.sh sources beside this file
 HISTORY=${STATE%/*}/history.json
 # In addition to the two required fields below, a row can have account, resetsAt, fiveHourPct and fiveHourResetsAt.
@@ -867,7 +868,7 @@ PRIVFIXES=3   # the fix rounds a privacy hit in a card's own change gets before 
 # The start of the reason of the block that shuts such a card (privshut(), lib/cardland.sh): needsask() (lib/needsask.sh),
 # a job beside the card that can read the block before the shut, puts no such card to the owner.
 # shellcheck disable=SC2034 # read by lib/cardland.sh and lib/needsask.sh, which conveyor.sh sources beside this file
-PRIVSHUT="a privacy hit in the card's own change is still there after its $PRIVFIXES fix rounds"
+PRIVSHUT="a privacy hit in the card's own change is still there"
 # The reason of the closed line of a card the engine shut (privshut(): shut() with engine, lib/issues.sh): read as
 # OWNSHUT is (its issue still open, nothing landed), but it names no owner.
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/views.sh, lib/snapshot.sh, lib/slices.sh, lib/testaction.sh and commands/shut.sh

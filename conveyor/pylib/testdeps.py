@@ -3,6 +3,7 @@
 
 import hashlib
 import os
+import re
 import stat
 import sys
 
@@ -58,15 +59,17 @@ def parse(manifest: str, store: bool) -> tuple[set[bytes], dict[bytes, tuple[int
             absolute = kind in (b"f", b"m", b"d")
             parts = path[1:] if absolute else path
             root = (kind, path) in ((b"D", b"."), (b"d", b"/"))
-            if kind == b"X":
-                raise ValueError(f"line {number}, {os.fsdecode(path)}: the path contains a newline")
+            generated = not store and key == b"g gitconfig"
+            escaped = b"\\" in path
+            bound = absolute or escaped or generated
             if (not space or b"\0" in path or (absolute and not path.startswith(b"/"))
-                    or (not absolute and kind not in (b"F", b"M", b"D"))
+                    or (escaped and not re.fullmatch(rb"(?:[^\\]|\\[\\n])+", path))
+                    or (not absolute and not generated and kind not in (b"F", b"M", b"D"))
                     or (not root and any(p in (b"", b".", b"..") for p in parts.split(b"/")))
-                    or bool(sep) != (absolute and (not store or kind != b"m"))
+                    or bool(sep) != (absolute and kind != b"m" if store else bound)
                     or (sep and (not expected or b"\t" in expected))):
                 raise ValueError(f"line {number}, {os.fsdecode(line)}: invalid read manifest line")
-            if absolute:
+            if bound:
                 if key in outside and expected != outside[key][1]:
                     raise ValueError(f"line {number}, {os.fsdecode(path)}: conflicting observations")
                 outside.setdefault(key, (number, expected))
@@ -78,7 +81,23 @@ def parse(manifest: str, store: bool) -> tuple[set[bytes], dict[bytes, tuple[int
     return lines, outside
 
 
-def checked(manifest: str, store: bool, batch: str) -> list[bytes]:
+def resolve(key: bytes, root: bytes, config: bytes) -> tuple[bytes, bytes]:
+    if key == b"g gitconfig":
+        if not config:
+            raise ValueError("the run no longer uses a generated Git config")
+        return key, config
+    path = re.sub(rb"\\([\\n])", lambda m: b"\n" if m[1] == b"n" else b"\\", key[2:])
+    # The shell hashes ordinary checkout paths one per line. Bind escaped ones here.
+    if key[:1].isupper():
+        if not root:
+            raise ValueError("missing worktree")
+        path = os.path.join(root, path)
+    if key.startswith(b"f ") and path == config:
+        return b"g gitconfig", path
+    return key, path
+
+
+def checked(manifest: str, store: bool, batch: str, root: bytes, config: bytes) -> list[bytes]:
     lines, outside = parse(manifest, store)
     seen: dict[bytes, bytes] = {}
     if batch and outside:
@@ -88,12 +107,14 @@ def checked(manifest: str, store: bool, batch: str) -> list[bytes]:
                 seen[key] = value
     for key, (number, expected) in outside.items():
         try:
+            key, path = resolve(key, root, config)
+            kind = key[:1].lower()
             if key not in seen:
-                seen[key] = fingerprint(key[:1], key[2:], expected if store else b"")
+                seen[key] = fingerprint(kind, path, expected if store else b"")
                 if batch:
                     with open(batch, "ab") as saved:
                         saved.write(key + b"\t" + seen[key] + b"\n")
-            if store and expected and expected != version(key[:1], key[2:], os.lstat(key[2:])):
+            if store and expected and expected != version(kind, path, os.lstat(path)):
                 raise ValueError("the input changed while computing the digest")
             if not store and expected != seen[key]:
                 raise ValueError("the input changed since the pass was kept")
@@ -105,7 +126,7 @@ def checked(manifest: str, store: bool, batch: str) -> list[bytes]:
 
 if __name__ == "__main__":
     try:
-        result = checked(sys.argv[1], sys.argv[2] == "store", sys.argv[3])
+        result = checked(sys.argv[1], sys.argv[2] == "store", sys.argv[3], os.fsencode(sys.argv[4]), os.fsencode(sys.argv[5]))
     except (OSError, ValueError) as exc:
         sys.exit(f"{sys.argv[1]}, {exc}")
     sys.stdout.buffer.write(b"\n".join(result) + b"\n")

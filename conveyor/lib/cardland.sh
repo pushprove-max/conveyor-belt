@@ -28,28 +28,7 @@ cardready() {
   # that were yeses to a visible change then (visiblelines): those after it are yeses to the policy alone, so the visible-change gate counts only those still there word for word (vl, vy: vislines(), lib/lint.sh), with Lint check off too.
   yesfrom='' ph='' pf='' vy=''; pb=$(lintkept); { vl=$(vislines "$pb" "$issue") && vy=$(jq -r 'if . == null then "" else length end' <<<"$vl"); } \
     || { block "$c" "$n" "$wt" "lint: the body $pb, kept for the owner's yes, has a policyyes, visibleyes, visiblelines or visible field that the engine cannot read, so nothing landed"; return; }
-  if lintrule; then
-    local lb # the policy files the caller of `land-branch --lint-policy yes` approved (lintcalled()'s land)
-    # The places of the diff are widened at least as far as in the hash the owner approved (lintpolicy()): all after
-    # its hash, as a path in its widths can hold a space.
-    ph=''; [ -z "$pb" ] || ph=$(jq -r '.policy // "" | index(" ") as $i | if $i then .[$i + 1:] else "" end' "$pb" 2>/dev/null) || ph=''
-    { packget lint pl && pf=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl" "$ph"); } || { block "$c" "$n" "$wt" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return; }
-    ph=${pf%%$'\n'*}; pf=$(tail -n +2 <<<"$pf")
-    [ -z "$pf" ] || [ -z "$pb" ] || ! lintyes "$issue" "$pb" "$ph" || { echo "conveyor: card $c: its lint policy change is the one $OWNER approved"; pf=''; }
-    # A policy file the card's issue names (lintcalled()) needs no yes, in every round: pf keeps only the others, so a
-    # stop names only those. The kept hash (ph) is still the whole diff's, so a yes to that stop covers it as before.
-    # So too a policy file the caller of `land-branch --lint-policy yes` approved (lintcalled()'s land).
-    t=''; lb=''; [ -z "$pf" ] || { t=$(lintcalled "$issue" "$pf" "$c") && pf=$(jq -r '.other | join(", ")' <<<"$t") && lb=$(jq -r '.land | join(", ")' <<<"$t") && t=$(jq -r '.called | join(", ")' <<<"$t"); } \
-      || { block "$c" "$n" "$wt" "lint: the engine could not read which lint policy files the card's issue calls for, so nothing landed"; return; }
-    [ -z "$t" ] || echo "conveyor: card $c: lint policy: called for by the issue: $t"
-    [ -z "$lb" ] || echo "conveyor: card $c: lint policy: approved at land-branch: $lb"
-    # A new stop keeps the widths this diff needs on this main, never the old approval's: a width kept from it (one
-    # number for every file, from before each file had its own) hashed the lines next to an edit, and a later main
-    # edit of one of them asked for the yes again. So too when the yes covers the diff: ph is what a stop for a visible
-    # change saves (visgate()) and what a fast merge widens from (settle(), lib/claim.sh).
-    [ -z "$ph" ] || [ -z "$pb" ] || { ph=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl") && ph=${ph%%$'\n'*} && [ -n "$ph" ]; } \
-      || { block "$c" "$n" "$wt" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return; }
-  fi
+  if lintrule; then policycheck "$c" "$wt" "$issue" "$pb" err || { block "$c" "$n" "$wt" "$err"; return; }; fi
   # The visible-change gate after the review (visgate()): a stop blocks the card, its reason in err.
   visgate || { block "$c" "$n" "$wt" "$err" post; return; }
   [ -z "$pf" ] || { lintstopbody "$issue" "$ph" "$vl" > "$wt.body"; block "$c" "$n" "$wt" "${LINTYES}it changes lint policy: $pf" post; return; }
@@ -108,10 +87,7 @@ cardready() {
 # again (this loop again) or '' (on).
 cardlanding() {
   local testline mainreason
-  # Back from the landing rebuild with the same change outside documentation (docs) as on the test commit (docpass): it
-  # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again; a rebuild
-  # in doubt (docsdoubt()) does not: tested() writes no pass on it.
-  [ -z "$docpass" ] || { [ "$docs" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || marktested "$c" "$n" "$wt" "$docpass" || return; docpass=''; }
+  [ -z "$docpass" ] || restorepass "$c" "$n" "$wt" || return
   away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''
   if [ -z "$away" ]; then
@@ -205,10 +181,24 @@ mergeparse() {
 }
 # Just before each review session (cardreview(), lib/card.sh, beside pretest(), after the review gate's fixes), the checks with no model call, each with its own fix
 # session: one found after the review voids that review and its judge. A pending parse check (mergeparse()): cardreview() runs it before the review gate, and sets
-# it pending again when that gate's lint fix changed the change, so it runs here on what the fix left; the trailer gate (trailergate pre) and the persisted-contract check (contractgate()). cardready()
+# it pending again when that gate's lint fix changed the change, so it runs here on what the fix left. Then check lint policy,
+# the trailers (trailergate pre) and the persisted contract (contractgate()). cardready()
 # and cardtest() still run them on the change that lands. go: '' (on to the review), next (a fix round with no review, so pass is not counted) or end.
 prereview() {
   go=end; mergeparse; sx=$?; [ -z "${parsecheck:-}" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
+  if [ -z "${policyfixed:-}" ] && lintrule; then
+    go=end; policycheck "$c" "$wt" "$issue" "$(lintkept)" err || { block "$c" "$n" "$wt" "$err"; return; }
+    if [ -n "$pf" ]; then
+      policyfixed=1
+      began "$c" "$n" fix
+      redbrief "$c" "$n" "$br"
+      t=$'# Lint policy change\nUndo this lint policy edit, or explain why the issue requires it. Change nothing else. Files: '"$pf"
+      t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$t" fix builder "$t" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
+      checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "lint policy: $pf" '. + {reason: $r}' <<<"$t")" || return
+      cardgit "$wt" add -A || { block "$c" "$n" "$wt" "lint: could not stage the lint policy fix"; return; }
+      pass=$((pass - 1)); docpass=''; go=next; return
+    fi
+  fi
   go=end; trailergate pre; sx=$?; [ -z "$go" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
   go=end; contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 0) go='' ;; 2) pass=$((pass - 1)); docpass=''; go=next ;; esac
 }
@@ -276,12 +266,6 @@ cardtest() {
   [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1; [ $rc != 0 ] || { mutstep "$wt"; rc=$?; [ $rc != 2 ]; } || { block "$c" "$n" "$wt" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return; }
   go=''
 }
-# card()'s wait for the machine hold or the repair lane (mainred.sh holdwait()), its seconds added to card()'s mainsec, as
-# mainwaited() (card.sh) adds a wait for main: the landed line's waitSec counts it, so the drift watch does not count it as work.
-# The same seconds are noted as the card's wait machine (waitnote(), lib/records.sh; the worktree is $CARDS/<card>).
-holdwaited() { # <worktree> [lane]
-  local hw=$SECONDS; holdwait "$@"; mainsec=$((mainsec + SECONDS - hw))
-  [ $((SECONDS - hw)) = 0 ] || waitnote "${1##*/}" machine "$((SECONDS - hw))" || :; }
 # Main is red at its commit as the card's test step starts (mainred.sh redhere()). A qualifying review lets it
 # run and judge its failures. Otherwise, as after a failed run whose failures are all main's
 # (cardfailed()), the card waits, holding no files, until main changes (redholdwait(); its seconds go to mainsec and are
@@ -313,14 +297,6 @@ mainreviewed() {
   [ -z "${tbefore:-}" ] || return 1
   [ "${res:-}" = GO ] || { [ "${res:-}" = NO-GO ] && [ -n "${last:-}" ] && [ -s "$wt.review" ] &&
     counts "$wt.review" | jq -e '.P0 == 0 and .P1 == 0' > /dev/null; }
-}
-# A failure on main cannot account for files or cases the card never finished.
-redcomplete() {
-  jq -e '[.files[]? | select(any(.cases[]; .timedOut)) | .file] as $named
-    | (.notRun // []) == [] and (.waiting // []) == [] and
-      ((.ownLimit // []) - $named == []) and
-      (.timeout == null or (.timeout.file != null and
-        ([.timeout.file, .stopped[]?] - (.ownLimit // []) == [])))' <<<"$1" > /dev/null
 }
 # A main-red fix card (issue 0, including a hand landing) must pass its own cases, even a slow one. Each remaining main failure must be
 # a case another entry of the main-red record holds, and none a case of its own entry: those cases are other entries',
@@ -359,7 +335,7 @@ redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
 }
 # A complete run can go to review. Landing still needs a qualifying review.
 maincanpass() {
-  { [ "${tbefore:-}" = review ] || mainreviewed; } && redcomplete "$out"
+  { [ "${tbefore:-}" = review ] || mainreviewed; } && redcomplete "$out" "$@"
 }
 # Only repair cards need another open entry to hold their remaining failures at landing.
 mainfailure() {
@@ -377,6 +353,10 @@ mainfailure() {
     echo "conveyor: card $c: this repair must pass its cases and finish its run. $(case $route in fix) echo 'Its failure goes to a fix round' ;; moved) echo 'Main moved, so what failed runs again on main as it is now' ;; repeat) echo 'Its failure repeats one from before a fix round, so it is blocked' ;; *) echo 'Its fix rounds are used up, so it is blocked' ;; esac)"
     return 0
   elif ! maincanpass; then
+    if [ -z "${nofast:-}" ] && maincanpass retry &&
+      jq -e '.verdicts | length > 0 and all(.[]; .verdict == "main")' <<<"$t" >/dev/null; then
+      nofast=$wt; go=again; return 0
+    fi
     echo "conveyor: card $c: every case it still fails fails on main too: it waits for main to change"
     # A card at the give-way limit gives its files way too (giveway() red): the main-red fix card may need them.
     untested "$wt"; locked giveway "$c" "$wt" red; began "$c" "$n" test
@@ -473,52 +453,11 @@ pretest() {
 # pretest()'s check once tests() holds the test slot: it fails, and sets pretest()'s red, when main is red
 # now, as main can go red while the card waits for a slot, after pretest() asked before the wait.
 pretestok() { ! redmain || { red=1; return 1; }; }
-# Whether main is red at its commit now, whichever card asks: the main-red record (mainred.sh) holds an entry for main's
-# commit, with a case, whose fix card is not landed or closed (redopen()). redhere() answers only for a card that waits
-# on main: not a main-red fix card, and for a run limited by --only or a loop with a limit on its picks (no LOOPFIX) only
-# while the fix card runs.
-redmain() {
-  local now out
-  [ -s "$MAINRED" ] && now=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || return 1
-  out=$(jq -r --arg s "$now" '[.reds[]? | select(.sha == $s)] | first // empty | (.card // ""), (.cases[].case)' "$MAINRED" 2>/dev/null) || return 1
-  [ "$(wc -l <<<"$out")" -gt 1 ] && redopen "$(head -n 1 <<<"$out")" < /dev/null
-}
 # A test line's fields (on jq's input) marked before: "review" while pretest() runs (tbefore), else as they are.
 beforemark() { jq -c --arg b "${tbefore:-}" 'if $b == "" then . else . + {before: $b} end'; }
 # The step a fit onto main in a failed run (cardfailed(): settle()) waits to begin: test while pretest() runs (tbefore),
 # as the card has had no review yet and its start lines must not show it landing; else land.
 tstep() { if [ -n "${tbefore:-}" ]; then echo test; else echo land; fi; }
-# For a void run caused by a file's filter running no case (nocasewhy(), lib/zerotests.sh: <worktree>.noresult with no
-# <worktree>.zerocase), records what the run passed (rerunlist()) so its changed/main lines do not force passed files
-# to run again, keeps off lines (flaky and cache-off), and replaces every ok, fail and pass line of each file nocases()
-# names with cases with a bare fail line (`fail<TAB><file>`) so the next try runs that file whole even when only its
-# fail line puts it on the list (failsleft(), lib/testlist.sh).
-# Rewrites <worktree>.rerun before logging so a failed write does not claim the file runs whole.
-dropfilter() { # <card> <worktree> <exit>
-  local z ch b t off='' f tmp
-  [ "$3" -le 128 ] && [ -s "$2.noresult" ] && [ -s "$2.rerun" ] || return 0
-  z=$(nocases "$2" | grep $'\t') || return 0
-  ch=$(sed -n '1s/^change\t//p' "$2.rerun")
-  b=$(sed -n 's/^base\t//p' "$2.rerun")
-  t=$(sed -n 's/^tree\t//p' "$2.rerun")
-  if [ -n "$ch" ] && [ -n "$b" ] && [ -n "$t" ] && f=$(testfails "$2.test" 0) && f=$(nopass "$2" "$f"); then
-    off=$(grep $'^off\t' "$2.rerun" 2>/dev/null || :)
-    if ! { rerunlist "$2" "$ch" "$f" "$b" "$t" && { [ -z "$off" ] || printf '%s\n' "$off" >> "$2.rerun"; }; }; then
-      echo "conveyor: card $1: could not update $2.rerun to drop empty filters" >&2
-      return 0
-    fi
-  fi
-  tmp=$2.rerun.new
-  if { awk -F'\t' 'FILENAME == ARGV[1] { if ($1 != "") f[$1] = 1; next }
-      ($1 == "ok" || $1 == "fail" || $1 == "pass") && ($2 in f) { next } 1' \
-      <(printf '%s\n' "$z") "$2.rerun"
-    awk -F'\t' '$1 != "" && !s[$1]++ { print "fail\t" $1 }' <<<"$z"; } > "$tmp" && mv -f "$tmp" "$2.rerun"; then
-    jq -Rr --arg card "$1" "$CASENAME$FILTERWHY"'split("\t") | "conveyor: card \($card): \(filterwhy), so \(.[0]) runs whole"' <<<"$z"
-  else
-    rm -f "$tmp"
-    echo "conveyor: card $1: could not update $2.rerun to drop empty filters" >&2
-  fi
-}
 # A run with no result proves nothing. Retry it without a fix or a run on main. The third in a row blocks
 # the card. A host wait does not count, but when no file can give back room the owner must free space.
 cardvoid() {
@@ -536,6 +475,15 @@ cardvoid() {
   go=again
 }
 
+tfixroute() {
+  tfixseen "$wt" && { go=next; return; }
+  [ $? = 2 ] || { block "$c" "$n" "$wt" "fix: could not compare the test fix with its starting tree"; return; }
+  # Keep the GO. The fix gave up the claim and removed the ready file.
+  bugreproof "$c" "$n" "$wt" "$issue" test || return
+  cardready; sx=$?; [ -z "$go" ] || return $sx
+  go=end; away=''; claimflag test away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
+  go=again
+}
 # A test run that failed (rc). go: again (the test step again: no result, a wait for main or the machine, or main
 # moved, or a small test fix after GO), next (a fix or fit that needs review) or landed; '' when the repair lane passed it,
 # or when main or slow cases alone failed and the card can go to review or land. A main-red fix card whose failures
@@ -589,11 +537,17 @@ cardfailed() {
     else
       if [ $lane = 2 ]; then echo "conveyor: card $c: a case it still fails is the machine's: it waits for the repair lane, which another card holds"
       else echo "conveyor: card $c: a case it still fails is the machine's, not main's, and the repair lane did not pass it ($REPAIRED): it waits until the machine passes its controls again"; fi
-      untested "$wt"; locked giveway "$c" "$wt"; began "$c" "$n" test
+      untested "$wt"
+      if ! locked giveway "$c" "$wt" red; then
+        claimflag test held; rc=$?; [ $rc != 2 ] || return
+        [ $rc != 0 ] || { block "$c" "$n" "$wt" "test: could not release the file claim before the machine wait"; return; }
+      fi
+      began "$c" "$n" test
       holdwaited "$wt" "$([ $lane != 2 ] || echo lane)"; held=1
     fi
   elif [ "$route" = main ]; then
     mainfailure || return
+    [ "${go:-}" != again ] || return 0
   fi
   if [ -n "$held" ]; then
     away=''; caught=''
@@ -632,7 +586,7 @@ cardfailed() {
     local tp td sh; redbrief "$c" "$n" "$br"; bugdecided "$wt" "$n" "${from:-}" "$issue"; sh=$(mockupshots "$wt"); tp=$(testfixprompt "$sprompt${sh:+$'\n\n'$sh}" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=$(testfixprompt "$sh" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=${td#"${td%%[!$'\n']*}"}; testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$tp" fix testFix "$td" "$sprompt") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
     fixed=$((fixed + 1)); t=$(mutsession "$c" "$n" "$wt" "$tp" fix testFix "$t") || { block "$c" "$n" "$wt" "fix: $t"; return; } # mutsession(): the rule Mutation checks at build or both (lib/mutate.sh)
-    checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
+    checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" testFix "$tp" || return
     tfixroute; return
   fi
   go=''
@@ -712,6 +666,24 @@ capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the
   done
   for c in "${held[@]}"; do [ "$n" -lt "$2" ] || break; rm -f "$CARDS/$c.capheld" "$CARDS/$c.idle"; n=$((n + 1)); done
 }
+# A landing conflict gets one fit before the rebuild. Keep the refusal in t for landconflict().
+landfit() {
+  fitclash=1
+  caphold "$c" "$n" "$wt" land
+  settle "$c" "$n" "$wt" "$sprompt" land "$issue" conflict
+  case $? in
+    0) go=again ;;
+    1) return 1 ;;
+    2)
+      # A full review replaces the file. Keep the last findings for filing even after a GO.
+      if [ -n "$last" ] && [ "$res" = NO-GO ]; then
+        earlier=$(<"$wt.review") || { block "$c" "$n" "$wt" "could not read the last review after the merge"; return; }
+        earlyend=$ended
+      fi
+      readyrm "$wt"; locked giveway "$c" "$wt"; go=next ;;
+    3) go=out ;;
+  esac
+}
 # The land step, its tests passed: lands, then files the follow-ups of a last review (landfile()), run again while a release run,
 # an ordered or ready card or main moving holds it. go: landed, again (cardlanding() again), next or out.
 cardland() {
@@ -764,15 +736,7 @@ cardland() {
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()).
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
     t=$(locked land "${t5[@]}"); rc=$?
-    if [ "$rc" = 0 ]; then
-      landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
-      local notesctl
-      if notesctl=$(ctl) && jq -e '.rules.relnotes' <<<"$notesctl" >/dev/null; then
-        cardrelnotes "$c" "$n" "$issue" "$notesctl" || :
-      fi
-      go=landed
-      return
-    fi
+    [ "$rc" != 0 ] || { landfinish; return; }
     if [ $rc = 3 ] || [ $rc = 4 ]; then
       # The review after a parse fix may have no follow-ups to file.
       left=''; dec=''; fileup=''
@@ -801,6 +765,10 @@ cardland() {
       cb=$(grep -m 1 'BLOCKED:' <<<"$t") || cb='the check could not run'
       ! grep -qxF -e "$cb" <<<"$cland" || { go=out; return; }
       cland+=$cb$'\n'
+    elif [[ $t == "rebase onto main conflicts: "* && -z ${fitclash:-} && -z ${rebased:-} && -z ${ported:-} ]]; then
+      left=''; dec=''; fileup=''
+      landfit
+      return
     else
       [ "$t" = "$PASSED" ] || [ "$t" = "$STALE" ] || [ "$t" = "$RELHELD" ] || { go=out; return; }
     fi
@@ -810,6 +778,17 @@ cardland() {
     [ "$t" != "$STALE" ] && [[ $t != "contract: "* ]] || { caphold "$c" "$n" "$wt" land; go=again; return; }
     capdue=1
   done
+}
+landfinish() {
+  if [[ $n != 0 && ${vis:-} == 'differs: '* && $vrule == off ]]; then
+    gh_write issue comment "$n" --body "Card $c landed. The visible change differs from the issue. ${vis#differs: }" >/dev/null || echo "conveyor: card $c landed but could not post the visible difference on #$n" >&2
+  fi
+  landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
+  local notesctl
+  if notesctl=$(ctl) && jq -e '.rules.relnotes' <<<"$notesctl" >/dev/null; then
+    cardrelnotes "$c" "$n" "$issue" "$notesctl" || :
+  fi
+  go=landed
 }
 # Once cardland()'s card has landed: the follow-ups of its last review (fileup) are filed (followups()) and its filed
 # line written after its landed line; or its P2 and P3 findings at the depth cap go on the self-heals list, each P0 or
@@ -966,7 +945,7 @@ landconflict() {
       git -C "$wt" reset -q --hard "$old" 2>/dev/null && git -C "$wt" clean -fdq 2>/dev/null && git -C "$wt" apply --index "$wt.patch" 2>/dev/null \
         || t="${t%%$'\n'*} [the engine could not put the reviewed change back in the worktree. The kept patch is what the failed port left]$([[ $t != *$'\n'* ]] || printf '\n%s' "${t#*$'\n'}")"
       block "$c" "$n" "$wt" "rebase: $t"; return; }
-    # Its rebase line has port: a retry counts only the reviews after it (resumeplan(), lib/card.sh), as pass and rounds start again here.
+    # Mark the port so a retry restarts fix history here. The total review count carries over.
     checked "$c" "$n" "$wt" "$issue" "$sprompt" rebase "$(jq -c --arg r "$why" '. + {reason:$r, port:true}' <<<"$t")" || return
     parsecheck=1; go=next; return
   fi
@@ -979,7 +958,7 @@ landconflict() {
   [[ $t != "rebase onto main conflicts: "* ]] || keepbody "$wt" "$issue"
   block "$c" "$n" "$wt" "$t"; return
 }
-# A card whose last review still holds a privacy hit in its own change after its PRIVFIXES fix rounds for it
+# A card whose last review still holds a privacy hit in its own change with no round left
 # (afterreview(), lib/card.sh: after priv; issue 1670): nothing of it lands, and nothing waits for the owner. The hit
 # goes on the self-heals list (healsadd(), lib/followups.sh) as a possible false hit of the privacy check; then the card
 # is blocked, its work kept (block(), lib/push.sh), with a reason that starts with PRIVSHUT, which needsask() (lib/needsask.sh),
@@ -988,7 +967,7 @@ landconflict() {
 # engine, lib/issues.sh: ENGSHUT), so `retry` can take it again. A hit that cannot be written to the list leaves the card
 # blocked for the owner, saying so.
 privshut() { # <card> <issue number> <worktree> <issue json> <the hit> <the review's number>
-  local area t="review $6 still holds a privacy hit in the card's own change after $PRIVFIXES fix rounds"
+  local area t="review $6 still holds a privacy hit in the card's own change with no fix round left"
   area=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$4" 2>/dev/null) || area=''
   healsadd "$1" "$2" "$area" "a possible false hit of the privacy check: $t" "$5" review >/dev/null \
     || { block "$1" "$2" "$3" "$t, and the hit could not be written to the self-heals list: ${5:0:300}"; return; }

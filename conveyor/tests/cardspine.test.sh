@@ -26,6 +26,29 @@ spinelistrun() { # [env assignments]
     jq -c '.reasons // {}' \"$FXWT.testlist\" > \"$T/$CASE/reasons\" 2>/dev/null; exit \$rc"
 }
 
+# A main-only failure left the second Spine file unrun and parked the GO card.
+t_spinemainretry() {
+  spinefx '["s1.test.sh","s2.test.sh"]'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'cd "$R" || exit 3
+    wt=$FXWT c=c7 n=7 br="" res=GO go=end rc=1 own="" sec=1 tmain="" repaired=""
+    listcmd "$wt" && [ "$TEST_FAST" = fast ] || exit 4
+    depsblame() { :; }; voidrun() { return 1; }; record() { :; }; failline() { echo "{}"; }; testrulespass() { :; }
+    testfails() { echo "{\"notRun\":[\"s2.test.sh\"]}"; }
+    verdicts() { echo "{\"verdicts\":[{\"case\":\"s1.test.sh: one\",\"verdict\":\"main\"}]}"; }
+    mainwaited() { exit 5; }
+    # Changed tests before review stalled too, even though a complete run could go to review.
+    for tbefore in "" review; do
+      go=end nofast=""
+      cardfailed; [ "$go" = again ] || exit 6
+      listcmd "$wt" && [ -z "$TEST_FAST" ] && grep -qx s2.test.sh <<<"$TEST_FILES" || exit 7
+    done
+    nofast=""
+    jq -cn --arg s "$(git rev-parse HEAD)" "{reds:[{sha:\$s,cases:[{case:\"s1.test.sh: one\"}]}]}" > "$MAINRED"
+    listcmd "$wt" && [ -z "$TEST_FAST" ]'
+  [ "$RC" = 0 ] || fail "main failure stalled or left failfast on ($RC): $(tail "$T/$CASE/run.out")"
+}
+
 # Bug it catches: with a Spine set, the link of a.txt still added a.test.sh (a Release-Tier file), or the Spine files
 # were not listed, or listed twice; each Spine file says why it is on the list.
 t_cardspinelist() {
@@ -279,7 +302,7 @@ t_cardspinerelease() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = a.test.sh ] || fail "release-prep's draft did not run its linked file alone: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }
 # Bug it catches: with a Spine set, a main-red fix card still staged its entry's links in .conveyor/test-links.json
-# (card.sh redbrief(), mainred.sh testlinks()), a file no card's list reads then. With the Spine off the same entry
+# (cardred.sh redbrief(), mainred.sh testlinks()), a file no card's list reads then. With the Spine off the same entry
 # stages them: that run shows the fixture's links would land, so the first run proves the Spine kept them off.
 # Bug it catches too: with a Spine the fix card's issue (redfix.sh redissue()) still said the card links the failed
 # file to the landing's files, a link the card then never staged; with the Spine off it says so.

@@ -423,19 +423,30 @@ class Poll:
 
     def look(self):
         now = {}
+        listings = {}
         for at, kind, names in self.dirs:
             path = at() if callable(at) else at
-            try:
-                listed = os.listdir(path) if path else []
-            except OSError:
-                listed = []
-            for name in listed:
-                if names(name):
+            if not path:
+                continue
+            if names is None:
+                path, name = os.path.split(path)
+                listed = (name,)
+            elif callable(names):
+                folder = os.path.realpath(path)
+                if folder not in listings:
                     try:
-                        st = os.stat(os.path.join(path, name))
+                        listings[folder] = os.listdir(path)
                     except OSError:
-                        continue
-                    now[(kind, name)] = (st.st_ino, st.st_size, st.st_mtime_ns)
+                        listings[folder] = []
+                listed = filter(names, listings[folder])
+            else:
+                listed = names
+            for name in listed:
+                try:
+                    st = os.stat(os.path.join(path, name))
+                except OSError:
+                    continue
+                now[(kind, name)] = (st.st_ino, st.st_size, st.st_mtime_ns)
         return now
 
     def read(self):
@@ -458,7 +469,6 @@ def started(pid):
 class Stream:
     def __init__(self, state, cards, main, host=None):
         self.state, self.cards, self.main, self.host = state, cards, main, host  # host: the host file (lib/paths.sh HOST)
-        self.own_map = (None, None)  # the map the project keeps itself, as the kept build read it (own_map_folder)
         self.github = tempfile.mkdtemp(prefix='conveyor-watch-')
         self.env = dict(os.environ, CONVEYOR_MAIN=main, CONVEYOR_CARDS=cards, CONVEYOR_GITHUB=self.github)
         self.cond = threading.Condition()
@@ -839,26 +849,22 @@ class Stream:
                 self.sent_live = cards
             Out.send('live', cards=cards)
 
-    def own_map_folder(self):
-        """The folder of the map file the project keeps itself, as the kept build read it (commands/snapshot.sh KEPTMAP,
-        snapshot.json.map: its first line the path), with its name in own_map; None with none. Read at each look of the poll:
-        a build that reads another map writes its path there."""
+    def own_map_path(self):
+        """Each build writes the path of the project's own map to the first line of KEPTMAP."""
         try:
             with open(os.path.join(self.state, 'snapshot.json.map'), encoding='utf-8') as f:
-                path = f.readline().rstrip('\n')
+                return f.readline().rstrip('\n')
         except (OSError, ValueError):
-            path = ''
-        self.own_map = os.path.split(path) if path else (None, None)
-        return self.own_map[0]
+            return ''
 
     # ---- the stream ----
     def run(self):
         files = Poll()
         os.makedirs(self.cards, exist_ok=True)
-        files.add(self.state, 'state', lambda n: n in STATE_FILES)
+        files.add(self.state, 'state', STATE_FILES)
         files.add(self.cards, 'cards', lambda n: n.endswith('.live'))
         files.add(os.path.join(self.cards, 'mainrun'), 'proof', lambda n: n.endswith(PROOF_LIVE))
-        files.add(os.path.join(self.main, '.conveyor'), 'map', lambda n: n in MAP_FILES)
+        files.add(os.path.join(self.main, '.conveyor'), 'map', MAP_FILES)
         # The other inputs of the kept snapshot (commands/snapshot.sh snapinputs), each a change that asks for one (as a
         # record): a reader's print alone does not see them. Bug: they showed only at the next refresh (IDLE_REFRESH on
         # an idle belt). The test actions' records (TESTACTS, lib/testaction.sh: a suite plan's progress), but for
@@ -868,11 +874,11 @@ class Stream:
         files.add(os.path.join(self.state, 'testactions'), 'tests', lambda n: not n.startswith('neverloads'))
         if self.host:
             hostdir, hostname = os.path.split(self.host)
-            files.add(hostdir, 'host', lambda n: n == hostname)
+            files.add(hostdir, 'host', (hostname,))
         files.add(self.cards, 'answered', lambda n: n.endswith('.answered'))
-        files.add(os.path.join(self.main, '.conveyor'), 'pack', lambda n: n == 'project.json')
-        files.add(os.path.join(self.cards, 'release'), 'release', lambda n: n == 'run.json')
-        files.add(self.own_map_folder, 'ownmap', lambda n: n == self.own_map[1])
+        files.add(os.path.join(self.main, '.conveyor'), 'pack', ('project.json',))
+        files.add(os.path.join(self.cards, 'release'), 'release', ('run.json',))
+        files.add(self.own_map_path, 'ownmap', None)
         files.read()  # what is there now is no change
         proofs = {n for k, n in files.seen if k == 'proof'}  # the proof runs' live records there now
         threading.Thread(target=self.snapshots, daemon=True).start()

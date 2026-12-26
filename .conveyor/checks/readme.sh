@@ -79,15 +79,32 @@ gif=$(grep -oE '<img [^>]*src="docs/belt-3d.gif"[^>]*>' "$R")
 [ -n "$gif" ] || fail "the README does not show docs/belt-3d.gif"
 grep -qE 'alt="[^"]{20,}"' <<<"$gif" || fail "docs/belt-3d.gif has no alt text that says what it shows"
 # Each file the README links or shows is in the repo. Bug: a link or picture to a file that was moved or never added.
+listed=$(git -C "$SRC" -c core.quotePath=false ls-files -co --exclude-standard) || fail "git could not list the checkout"
+declare -A paths=()
+while IFS= read -r path; do
+  while [[ -n $path && -z ${paths[$path]:-} ]]; do
+    paths[$path]=1
+    [[ $path == */* ]] || break
+    path=${path%/*}
+  done
+done <<<"$listed"
 while read -r f; do
-  [ -e "$SRC/$f" ] && [ -n "$(git -C "$SRC" ls-files -co --exclude-standard -- "$f")" ] || fail "the README links $f, which the repo does not have"
+  path=${f#./}
+  [ -e "$SRC/$f" ] && [[ -n ${paths[${path%/}]:-} ]] || fail "the README links $f, which the repo does not have"
 done < <(grep -oE '(src|href)="[^"]+"|\]\([^)]+\)' "$R" | sed -E 's/^(src|href)="//; s/"$//; s/^\]\(//; s/\)$//; s/#.*//' \
   | grep -vE '^(https?:|mailto:|$)' | sort -u)
 # Every command conveyor.sh takes (a line of its command table, `cmd <command> ...`) is named on a page. Bug: a
 # command added to the engine and never documented.
 cmds=$(sed -nE 's/^cmd ([a-z][a-z-]*) .*/\1/p' "$SRC/conveyor/conveyor.sh"); [ -n "$cmds" ] || fail "conveyor.sh's command table was not read"
+page_commands() {
+  perl -ne 'print "$1\n" while /`(?:conveyor\.sh )?([a-z][a-z-]*)(?=[ `])/g' "$@" | sort -u
+}
+# A longer command must not cover its prefix. Two examples on one line must both count.
+[ "$(page_commands <<<'`run-all` and `conveyor.sh test files`, then `open.')" = $'run-all\ntest' ] ||
+  fail "the command scan missed a name or accepted a partial name"
+documented=$(page_commands "${PAGES[@]}") || fail "the pages could not be read"
 while read -r c; do
-  grep -qE "\`(conveyor\.sh )?${c}[ \`]" "${PAGES[@]}" || fail "no page names the command conveyor.sh $c"
+  [[ $'\n'$documented$'\n' == *$'\n'"$c"$'\n'* ]] || fail "no page names the command conveyor.sh $c"
 done <<<"$cmds"
 # Bug (#630): the user's steps on the front page asked for a clone, a host file and a terms file written by hand, and
 # a foreground run with CONVEYOR_MAIN, which setup does or the docs hold. Install, Optional Claude Code plugin, and

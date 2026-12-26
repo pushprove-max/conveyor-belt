@@ -10,6 +10,15 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # qrec()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapwriter.sh" # daymid()
 
+# Only the history command joins the component the snapshot writes for the Board.
+t_snaphistoryrest() {
+  setup '[]'
+  echo '{"card":"c1","id":"hidden","time":"2000-01-01T00:00:00Z","finding":"old"}' > "$ST/declined.jsonl"
+  loop history > "$T/$CASE/history" && jq -e '.declinedRest | type == "string"' "$ST/history.json" >/dev/null &&
+    jq -e '[.declinedRest[].id] == ["hidden"]' "$T/$CASE/history" >/dev/null \
+    || fail "history did not return the snapshot's full declined list"
+}
+
 # Bug it catches (review E1, and E2 of its follow-up): after the snapshot's copy, the archive run moved landed card
 # c0-6's lines into this month's archive file, and `conveyor.sh check` wrote that file whole (a new inode) with c0-6's
 # set-aside record put back among them (qarchput(), lib/qsplit.sh). The snapshot read the new file whole, so c0-6 came

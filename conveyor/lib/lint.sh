@@ -619,6 +619,31 @@ lintline() { # <card> <issue> <output file> <lintrun's exit> <review|land>
 # The rule Lint check (rules.lint of the control record the card started on, CARDCTL, else the one in force): on unless it is false.
 lintrule() { [ "$(jq -r '.rules.lint' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" != false ]; }
 
+# Set card()'s ph and pf to the policy hash and the files still needing approval.
+policycheck() { # <card> <worktree> <issue json> <kept body> <error variable>
+  local c=$1 wt=$2 issue=$3 pb=$4 t pl
+  local lb # the policy files the caller of `land-branch --lint-policy yes` approved (lintcalled()'s land)
+  # The places of the diff are widened at least as far as in the hash the owner approved (lintpolicy()): all after
+  # its hash, as a path in its widths can hold a space.
+  ph=''; [ -z "$pb" ] || ph=$(jq -r '.policy // "" | index(" ") as $i | if $i then .[$i + 1:] else "" end' "$pb" 2>/dev/null) || ph=''
+  { packget lint pl && pf=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl" "$ph"); } || { printf -v "$5" '%s' "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return 1; }
+  ph=${pf%%$'\n'*}; pf=$(tail -n +2 <<<"$pf")
+  [ -z "$pf" ] || [ -z "$pb" ] || ! lintyes "$issue" "$pb" "$ph" || { echo "conveyor: card $c: its lint policy change is the one $OWNER approved"; pf=''; }
+  # A policy file the card's issue names (lintcalled()) needs no yes, in every round: pf keeps only the others, so a
+  # stop names only those. The kept hash (ph) is still the whole diff's, so a yes to that stop covers it as before.
+  # So too a policy file the caller of `land-branch --lint-policy yes` approved (lintcalled()'s land).
+  t=''; lb=''; [ -z "$pf" ] || { t=$(lintcalled "$issue" "$pf" "$c") && pf=$(jq -r '.other | join(", ")' <<<"$t") && lb=$(jq -r '.land | join(", ")' <<<"$t") && t=$(jq -r '.called | join(", ")' <<<"$t"); } \
+    || { printf -v "$5" '%s' "lint: the engine could not read which lint policy files the card's issue calls for, so nothing landed"; return 1; }
+  [ -z "$t" ] || echo "conveyor: card $c: lint policy: called for by the issue: $t"
+  [ -z "$lb" ] || echo "conveyor: card $c: lint policy: approved at land-branch: $lb"
+  # A new stop keeps the widths this diff needs on this main, never the old approval's: a width kept from it (one
+  # number for every file, from before each file had its own) hashed the lines next to an edit, and a later main
+  # edit of one of them asked for the yes again. So too when the yes covers the diff: ph is what a stop for a visible
+  # change saves (visgate()) and what a fast merge widens from (settle(), lib/claim.sh).
+  [ -z "$ph" ] || [ -z "$pb" ] || { ph=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl") && ph=${ph%%$'\n'*} && [ -n "$ph" ]; } \
+    || { printf -v "$5" '%s' "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return 1; }
+}
+
 # The lint policy that <worktree>'s staged change changes from <base>: the hash of that policy diff (each file's as
 # lintpolicyhunks writes it, so a kept patch on a newer main mostly hashes the same) and the width of each file's
 # places, by its path, `<hash> {"<path>": <width>, ...}` (one-line JSON), then its paths, one a line: each
@@ -752,8 +777,8 @@ lintbrief() { # [<worktree>]
   lintrule || return 0; packget lint l || return 1; [ -n "$l" ] || return 0
   [ -z "$f" ] || { mkdir -p "${f%/*}" && lintcmdline > "$f"; } || return 1
   printf '# Lint\n%s\n' "The pack's lint commands, each on the files its pathspecs match. Before you finish, run \`$c\` in this worktree and fix each finding it lists on the lines your change made. Never change lint policy (the pack's \`lint\` field, a linter's config or a suppression) unless the issue asks for it."
-  jq -r '.commands // [] | to_entries[] | "- lint command \(.key + 1): \(.value | if .size then "no file over \(.size.file) lines unless the exempt file `\(.size.exempt)` names it"
-    else "`\(.run)`" end), on \(.value.files | map("`\(.)`") | join(", "))"' <<<"$l"
+  jq -r '.commands // [] | to_entries[] | select(.value.size)
+    | "- lint command \(.key + 1): no file over \(.value.size.file) lines unless the exempt file `\(.value.size.exempt)` names it, on \(.value.files | map("`\(.)`") | join(", "))"' <<<"$l"
 }
 lintcmdline() { local s; s=$(cd "${CODE:-$HERE}" && pwd -P) && printf 'bash %s/conveyor.sh lint\n' "$s"; } # the one line of lint.cmd that the Stop hook of CODE accepts (lintbrief(), lintstop.sh)
 # The lint pass that stands (issue 1148: a card re-fitted onto main four times ran its lint each time, 2 to 3 minutes,

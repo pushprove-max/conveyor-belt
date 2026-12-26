@@ -13,6 +13,7 @@
 # conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1
 . "$HERE/lib/prompts.sh" || exit 1
+. "$HERE/lib/issues.sh" || exit 1 # testpaths() for docdrift()
 . "$HERE/lib/lint.sh" || exit 1
 . "$HERE/lib/donewhen.sh" || exit 1
 . "$HERE/lib/decision.sh" || exit 1 # decidedpart(), the decisions dwform() reads

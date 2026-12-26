@@ -313,6 +313,10 @@ class Same(unittest.TestCase):
         with open(self.hist, encoding="utf-8") as f:
             py = f.read()
         h = jqv.loads(py)
+        with open(self.hist + ".declined-" + h["declinedRest"], encoding="utf-8") as f:
+            rest = f.read()
+        py = py.replace(json.dumps(h["declinedRest"]), rest)
+        h = jqv.loads(py)
         # Each list of the history has an entry, so no part of the file is compared empty.
         for k, v in (("landed", h["landed"]), ("metrics.cards", h["metrics"]["cards"]), ("metrics.origins.h24", h["metrics"]["origins"]["h24"]),
                      ("metrics.origins.d7", h["metrics"]["origins"]["d7"]), ("metrics.blockedSpend", h["metrics"]["blockedSpend"]),

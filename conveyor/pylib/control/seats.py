@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The control record's seat actions in Python (part 2 of the port of lib/control.sh's control()): model, reviewer,
-judge and tests (the project's seats, and the judge's on, always, rare and light), card (one issue's own seats,
+judge and tests (the project's seats, and the judge's on, skip-p01, always, rare and light), card (one issue's own seats,
 checked as seatok() checks them, as are the light judge and heals) and heals (the Self-heals steps' models). Each
 changes the record as control() does, or is Refused with 2 and changes nothing.
 
@@ -167,14 +167,15 @@ def judgelight(c, args, o):
 
 
 def judgeway(c, args, o):
-    """judge on|off, judge always [<kind>...], judge rare <P0-P3>...|none and judge light (judgelight()); False for
+    """judge [skip-p01] on|off, judge always [<kind>...], judge rare <P0-P3>...|none and judge light (judgelight()); False for
     any other judge action."""
     if args[0] == "light":
         judgelight(c, args, o)
-    elif args[0] in ("on", "off"):
-        if len(args) != 1:
+    elif args[0] in ("on", "off", "skip-p01"):
+        skip = args[0] == "skip-p01"
+        if len(args) != (2 if skip else 1) or args[-1] not in ("on", "off"):
             bad("judge", args)
-        c["judgeOn"] = args[0] == "on"
+        c["judgeSkipP01" if skip else "judgeOn"] = args[-1] == "on"
     elif args[0] == "always":
         if not all(KIND.fullmatch(x) for x in args[1:]):
             bad("judge", args)

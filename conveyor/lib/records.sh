@@ -921,7 +921,7 @@ yesforms() { # <owner>
 NOCHANGE='the session made no change, so there is nothing to review.' NCRED=' Its cases on main as it is now: ' NCREPLY=' Its last reply: '
 nckept() { printf " Its session's output and errors are kept in kept/%s/." "$1"; } # <card>
 # The reasons a card is blocked with, after "<step>: ", when its session changed nothing and waits for the owner
-# (asks() and ownerwait(), lib/donewhen.sh): ASKSOWNER with the question its reply ends with, NEEDSOWNER with the
+# (asks() and ownerwait(), lib/donewhen.sh): ASKSOWNER for older cards that ended in a question, NEEDSOWNER with the
 # decision its `NEEDS-OWNER: <the decision>` line names. Neither card is given back by the engine (testpick()).
 # shellcheck disable=SC2034 # read in lib/donewhen.sh, lib/push.sh and lib/testaction.sh
 ASKSOWNER='the session changed nothing and asks the owner: ' NEEDSOWNER="the session changed nothing and waits for the owner's decision: "

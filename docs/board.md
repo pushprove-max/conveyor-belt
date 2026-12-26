@@ -1312,6 +1312,7 @@ Click **Open →** to read **2. Decisions** for free. **1. Brief** keeps your se
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
 On a plan card, click **Rename** to change the title or description. Enter 1 to 80 characters on one line for the title.
+You can change the title and keep a long description, even one with 6,000 characters.
 Click **Save changes** or **Cancel**. In an open plan, click **More**, then **Rename** and **Save name**.
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
@@ -2526,7 +2527,10 @@ for the capability comparison table.
      match. Click × to clear the filter and browse the list without changing the saved model. Click a model, or press Enter for the first one, to pick it. To set a model that the list does not have,
      type its full name and press **Save**: the field then shows "(not listed)" under it. A Fix seat and a Test fix
      seat of a preset work the same way. On a phone, the field and its list take the full width of the row. The
-     Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn P2 or P3 on
+     Judge is also On or Off. With **Skip P0/P1** (the default), one P0 or P1 finding skips the Judge for the whole
+     review. Conveyor keeps all findings for the fix or for follow-ups after the last review. Select **Judge P0/P1**
+     to have the Judge check these reviews too.
+     **May decline as a rare case** has one switch for each level, P0 to P3. Turn P2 or P3 on
      to let the Judge decline a finding at that level as a rare case. P0 and P1 have no effect. **Findings the Judge always accepts** lists the
      finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
      change that is not saved, the row shows the model in force: the label **In force**, then the measures **CLI**,
@@ -2647,6 +2651,8 @@ for the capability comparison table.
      own minimum when it is another. A click sends `conveyor.sh control rules mutwhen=<off|test|build|both>` or
      `conveyor.sh control rules mutmin=<1-100>`, and Undo puts the last setting back. A project whose Conveyor does
      not have the rule shows no row.
+     **Automatic idle mutation checks** lets Conveyor choose files on main when the machine is idle. It is off by
+     default. Checks you ask for on the Tests page still run.
    - **Release test suite**: **Test files at once** is the most test files a parallel release suite runs together. The
      default is 2, and the next parallel run reads it. A **Run full test suite** or **Push landed** run holds at most
      this many test slots, its test files and their test cases together. If the number is above the machine's test
@@ -2839,7 +2845,8 @@ tells you why it did nothing.
 will see stops until its issue has a `Visible change approved:` line, or a parent issue that it inherits the yes from
 (follow-ups and split slices) has one and the review says that the change is part of the change approved there. A card with no GitHub issue stops until its card has that line, or until it inherits a parent's yes as above. Approve in
 Needs you adds the line to the issue, or, when there is no issue, to the card. Off, the reviewer still checks
-the visible change the issue describes and any conditions on your approval. A difference stops the card for your yes.
+the visible change the issue describes and any conditions on your approval. An unmet condition is a finding.
+Conveyor posts any difference the reviewer reports on the issue when the card lands.
 
 **Send landed cards to** is **Main** or **Pull request**. Until you set it, it shows the pack's `push.landAs`. Main pushes the
 landed cards to the default branch. Pull request pushes them to the branch `conveyor/landing`, and one pull request
@@ -4281,9 +4288,10 @@ of your browser, on the clock that is set in **Time** in Preferences when you cl
 
 Mutation check puts the file at the front of the idle queue (`conveyor.sh mutate ask`). It does not start a check.
 `conveyor.sh serve` runs the checks of the queue one at a time, and only while no card needs a test slot. When a card
-asks for a test slot, the check pauses, and it goes on from its next mutant later. After the files you asked for, the
-queue holds the files that the page flags (Never caught anything, or Hollow), then the files checked longest ago
-(`conveyor/README.md`, Mutation checks).
+asks for a test slot, the check pauses, and it goes on from its next mutant later. By default, Conveyor checks only
+the files you ask for. Turn on **Automatic idle mutation checks** in Rules to check more files after those.
+Conveyor checks the files that the page flags (Never caught anything, or Hollow) first, then the files checked
+longest ago (`conveyor/README.md`, Mutation checks).
 
 An open row also shows its newest action, in a box under its buttons. When Judge ends, its result moves to the Judge tab. When you click Judge, Run or Explain the
 slowdown, the box shows at once, with a bar and "Starting", until the build machine answers. When the build machine

@@ -21,6 +21,18 @@ t_h12widestdout() {
   fx_in 'TEST_GIVEN=1; true & watch $! "$T/$CASE/out" "$FXWT.live" test; :'
   [ "$(cat "$FXWT.wide" 2>/dev/null)" = 5 ] || fail "a run given 1 file that printed 5 file results to stdout was not found wide: $(cat "$FXWT.wide" "$T/$CASE/run.out" 2>&1)"
 }
+# A missing mutation tree used to trigger recursive chmod and a second prune on every cleanup.
+t_tidyprune() {
+  setup '[]'; fx_wt : b.txt one
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'git() { [[ $* != *"worktree prune" ]] || echo prune; command git "$@"; }
+    chmod() { [[ $* != *".mut" ]] || echo chmod; command chmod "$@"; }
+    tidy "$FXWT"
+    mkdir -p "$FXWT.mut" && tidy "$FXWT"'
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.mut" ] && [ "$(<"$T/$CASE/run.out")" = $'prune\nchmod\nprune' ] ||
+    fail "wrong mutation cleanup: $(cat "$T/$CASE/run.out")"
+}
+
 
 # Bug it catches (#3165): a self-test of a test runner prints the runner's report lines for its fixture files, which
 # are no test files of the worktree (one in a temp folder, one by a bare name of no file, b.txt a file of no test, and

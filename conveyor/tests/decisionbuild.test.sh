@@ -24,6 +24,62 @@ t_decisioncodex() { decisionresume codex th-7 resume; }
 t_decisionopencode() { decisionresume opencode ses_7 --session; }
 t_decisionagy() { decisionresume antigravity cv-7 --conversation; }
 
+# A question used to hold the issue immediately. A second question mark must never hold it.
+t_ownerresume() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'wt=$FXWT
+    issue=$(jq -c ".[0]" "$STUB/issues.json")
+    began() { :; }; record() { :; }; checkedrest() { :; }
+    block() { echo "$4" >> "$wt.blocks"; }
+    reply() { jq -cn --arg r "$1" "{type: \"result\", result: \$r}" > "$wt.out"; }
+    session() {
+      # A builder retry loses the fix seat and a cold start loses the findings.
+      if [ "$3" = fix ]; then
+        [ "$WARMRESUME" = 1 ] && [ "$4" = "$role" ] && [[ $2 == "prompt with findings"* ]] && [ "$6" = prompt ] || return 1
+      fi
+      echo "$WARMRESUME $ASKOK $5" >> "$wt.calls"
+      reply "$answer"
+      echo "{}"
+    }
+    treeof "$wt" > "$wt.before" || exit 1
+    answer="Still unsure?"
+    reply "Which page?"
+    checked c7 7 "$wt" "$issue" prompt build "{}" && checked c7 7 "$wt" "$issue" prompt fix "{}" || exit 2
+    [ ! -e "$wt.blocks" ] && [ "$(wc -l < "$wt.calls")" -eq 1 ] || exit 3
+    for role in fix testFix; do
+      ownertried=""
+      reply "Which wording?"
+      checked c7 7 "$wt" "$issue" prompt fix "{}" "$role" "prompt with findings" || exit 5
+    done
+    [ "$(wc -l < "$wt.calls")" -eq 3 ] || exit 6
+    ownertried=""
+    answer="NEEDS-OWNER: Choose the page"
+    reply "NEEDS-OWNER: first request"
+    checked c7 7 "$wt" "$issue" prompt build "{}" && exit 4
+    [ "$(grep -c "^1 1 .*Assumed:.*$ASKFILE" "$wt.calls")" = 2 ] &&
+      grep -Fx "build: ${NEEDSOWNER}Choose the page" "$wt.blocks" && ctl | jq -e ".held | index(7) != null"'
+  [ "$RC" = 0 ] || fail "wrong resume count or hold (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.calls" "$FXWT.blocks" 2>&1)"
+}
+
+# Joining a paragraph that starts with NEEDS-OWNER used to turn a trailing question into a decision request.
+t_ownergate() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'wt=$FXWT
+    began() { :; }; record() { :; }; checkedrest() { :; }
+    block() { echo "$4"; exit 2; }
+    session() {
+      [ "$WARMRESUME" = 1 ] && [ "$3" = fix ] && [ -z "$ASKOK" ] || return 1
+      jq -cn "{type: \"result\", result: \"NEEDS-OWNER: previous request\\nAlready resolved?\"}" > "$1.out"
+      echo "{}"
+    }
+    treeof "$wt" > "$wt.before" && dwsave "$wt" "{}" "Original evidence" || exit 1
+    jq -cn "{type: \"result\", result: \"Which wording?\"}" > "$wt.out"
+    checkedgate c7 7 "$wt" "{}" prompt fix "{}" && grep -q "Already resolved" "$wt.out"'
+  [ "$RC" = 0 ] || fail "the narrow fix blocked on a paragraph: $(cat "$T/$CASE/run.out")"
+}
+
 # Both builds checked stale issue-zero text. A forged choice in the question or option also withdrew D3.
 t_dwbuildanswer() {
   setup '[]'

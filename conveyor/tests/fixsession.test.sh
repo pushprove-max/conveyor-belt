@@ -11,6 +11,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 
 # A sleeping host used to cost the session its whole stall allowance. Only watch can show which tick kills the child.
 t_watchsuspend() {
@@ -57,6 +58,40 @@ t_fixsuspend() {
   ) || fail "cache expiry across suspend"
 }
 
+# Claude's cache expiry used to discard Codex threads during a long review.
+t_fixthreadage() {
+  setup '[]'
+  fx_in '
+    unset EPOCHSECONDS
+    w=$T/$CASE/w
+    for agent in claude codex; do
+      jq -cn --arg a "$agent" "{agent: \$a, id: \"thread-1\", model: \"m\", account: \"\", end: 1000, ctx: 119999}" > "$w.claudelast"
+      for EPOCHSECONDS in 1280 1281 2800 2801; do
+        echo "$agent $EPOCHSECONDS:$(fixresume "$w" m "" "$agent")"
+      done
+    done
+    EPOCHSECONDS=1281
+    for field in ".ctx = 120000" ".compacted = true"; do
+      jq "$field" "$w.claudelast" > "$w.new" && mv "$w.new" "$w.claudelast"
+      [ -z "$(fixresume "$w" m "" codex)" ] || exit 5
+      jq ".ctx = 1" "$w.claudelast" > "$w.new" && mv "$w.new" "$w.claudelast"
+    done'
+  [ "$RC" = 0 ] && [ "$(grep ':thread-1$' "$T/$CASE/run.out")" = 'claude 1280:thread-1
+codex 1280:thread-1
+codex 1281:thread-1
+codex 2800:thread-1' ] || fail "wrong thread age, context or compaction decision ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A project can shorten the Codex limit without changing Claude's.
+t_fixthreadtuned() {
+  setup '[]'
+  tune '.tunables.codexResumeAge = 60'
+  fx_in 'w=$T/$CASE/w
+    echo "{\"agent\":\"codex\",\"id\":\"th-1\",\"model\":\"m\",\"account\":\"\",\"end\":$((EPOCHSECONDS - 61)),\"ctx\":1}" > "$w.claudelast"
+    [ -z "$(fixresume "$w" m "" codex)" ]'
+  [ "$RC" = 0 ] || fail "Codex resumed past the pack limit"
+}
+
 # A warm Claude session s-warm on record for the worktree $w (<worktree>.claudelast as claudelast() writes it: the
 # seat's model and account folder, ended now, a small context, and the tools cltools() gives a session now), so
 # fixresume() names it, for fx_in, @SEAT@ replaced by the seat. FSWARM: card c7's worktree with it, which sets w.
@@ -89,6 +124,74 @@ fsround() { # <before: commands and ;, or none>
   [ "$RC" = 0 ] || fail "the fix round '$1' exited $RC (7: the warm record is not one fixresume() resumes): $(cat "$T/$CASE/run.out")"
   jq -c 'select(.card == "c7" and .step == "fix")' "$ST/cards.jsonl" > "$T/$CASE/line"
   [ "$(wc -l < "$T/$CASE/line")" = 1 ] || fail "the fix round '$1' did not write one fix line: $(cat "$T/$CASE/line" "$T/$CASE/run.out")"
+}
+
+# A stalled fix lost the thread after an answer. Mark the first try at watch's boundary without a real stall.
+t_fixstallresume() {
+  setup '[]'
+  tune '.tunables.reviewPause = 0'
+  printf '%s\n' 'echo fixed >> a.txt' 'echo "{\"type\":\"assistant\",\"session_id\":\"s-fix\",\"message\":{\"model\":\"m\"}}"' > "$STUB/build"
+  fswarm 'watch() {
+    WAITLOST="" WAITSAID=""
+    wait "$1"
+    if [ -e "$w.stalled" ]; then rm -f "$w.stalled"; else echo now > "$w.stalled"; fi
+  };' fix fix
+  [[ $(sed -n 2p "$STUB/sessions") == *"--resume s-fix"* ]] && grep -q "^Your session was cut off" "$STUB/brief" &&
+    grep -q "the fix brief" "$STUB/brief" && jq -e '.resumed == 1 and .stalls == 1 and .resumedFix' "$T/$CASE/fix" >/dev/null ||
+    fail "stalled fix did not continue its own session with the brief: $(cat "$STUB/sessions" "$T/$CASE/fix")"
+}
+
+# A refusal before any model answer must not send warm P2 findings straight to filing.
+t_fixapiwarm() {
+  setup '[]'
+  tune '.tunables.apiPause = 0'
+  jq -cn '{type:"assistant",session_id:"s-warm",message:{model:"<synthetic>",usage:{input_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0}}},
+    {type:"result",subtype:"success",is_error:true,num_turns:1,result:"You\u0027ve hit your weekly limit"}' > "$STUB/refused"
+  echo 'if [ "$(wc -l < "$STUB/sessions")" -eq 1 ]; then cat "$STUB/refused"; exit 1; fi' > "$STUB/first"
+  fsround ': > "$w.p2warm"; cat "$STUB/first" >> "$STUB/build";'
+  [[ $(sed -n 2p "$STUB/sessions") == *"--resume s-warm"* ]] && grep -q "the fix brief" "$STUB/brief" &&
+    jq -e '.resumedFix and (.resumed == null)' "$T/$CASE/line" >/dev/null ||
+    fail "refusal before an answer lost the warm P2 fix: $(cat "$STUB/sessions" "$T/$CASE/line")"
+}
+
+# A second 429 before another answer used to send the third fix try cold after the first retry resumed.
+t_fixapitwice() {
+  cxwarm 'API_PAUSE=0
+    fixrun() { session "$@"; }
+    cat > "$STUB/cx-resume" <<\EOF
+try=$(wc -l < "$STUB/cx-calls")
+if (( try <= 3 )); then
+  echo "{\"type\":\"thread.started\",\"thread_id\":\"th-1\"}"
+  if (( try == 2 )); then
+    echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"started\"}}"
+  else
+    cp "$STUB/cx-brief" "$STUB/retry"
+  fi
+  echo "{\"type\":\"turn.failed\",\"error\":{\"message\":\"last status: 429 Too Many Requests\"}}"
+  exit 1
+fi
+EOF'
+  grep -q "^Your session was cut off" "$STUB/retry" && [ "$(grep -c ' resume th-1 ' "$STUB/cx-calls")" = 3 ] &&
+    jq -e '.resumedFix' "$T/$CASE/fix" >/dev/null ||
+    fail "Codex lost the warm fix after two refusals: $(cat "$STUB/cx-calls" "$T/$CASE/fix")"
+}
+
+# A refused fix needs the retry brief even when the last session is still warm. Check the stored fix line too.
+t_fixapiresume() {
+  setup '[]'
+  tune '.tunables.apiPause = 0'
+  jq -cn '{type:"assistant",session_id:"s-warm",message:{model:"m"}}, {type:"result",subtype:"success",is_error:true,num_turns:1,result:"You\u0027ve hit your weekly limit"}' > "$STUB/refused"
+  echo 'case $(wc -l < "$STUB/sessions") in
+    1) cat "$STUB/refused"; exit 1 ;;
+    2) cat "$marker" > "$STUB/stop-marker"; cp "$STUB/brief" "$STUB/retry"; echo "{\"type\":\"result\",\"is_error\":true,\"num_turns\":0,\"result\":\"No conversation found with session ID: s-warm\"}"; exit 1 ;;
+  esac' > "$STUB/first"
+  fsround 'export marker="$w.out.resumed"; cat "$STUB/first" >> "$STUB/build";'
+  # Before the retry answers, stopuse must exclude the build's transcript.
+  [ "$(cat "$STUB/stop-marker")" = warm ] || fail "a stopped fix retry would count the build again"
+  [[ $(sed -n 2p "$STUB/sessions") == *"--resume s-warm"* ]] && grep -q "^Your session was cut off" "$STUB/retry" &&
+    [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(sed -n 3p "$STUB/sessions") != *--resume* ]] &&
+    jq -e '.resumed == 1 and .resumeLost' "$T/$CASE/line" >/dev/null ||
+    fail "refused fix did not resume with the retry brief: $(cat "$STUB/sessions" "$T/$CASE/line")"
 }
 
 # Bug it catches: with `control fix-session fresh`, a review fix still resumed the card's warm build session, or its

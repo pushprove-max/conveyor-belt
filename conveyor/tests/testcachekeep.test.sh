@@ -59,6 +59,28 @@ t_tckeepfix() {
     fail "wrong same-card starts or reuse ($RC): $(cat "$T/$CASE/run.out" "$STUB/starts" "$STUB/records" "$FXWT.test" 2>&1)"
 }
 
+# The temporary Git config used to disappear before store. Only two card runs exercise its lifetime and reuse.
+t_tcgitconfig() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.cardSpine = ["git.test.sh"] | .test.fileCommand = "bash"'
+  fx_wt 'echo edit >> a.txt' git.test.sh 'git config --get test.input >> "$STUB/starts"'
+  # The tracer ignores /tmp. Put the config files outside it, with two card names for the same checkout.
+  local dir
+  dir=$(mktemp -d /var/tmp/conveyor.XXXXXXXX) || fail "cannot create Git config folder"
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in "dir=${dir@Q}"'
+    unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB BASH_ENV
+    export GIT_CONFIG_GLOBAL=$dir/global
+    ln -s "$FXWT" "$dir/c7" && ln -s "$FXWT" "$dir/c8" && git config --global test.input one || exit 10
+    tests "$dir/c7" && [ ! -e "$dir/c7.gitconfig" ] && [ -s "$dir/c7.deps/.stored" ] || exit 11
+    tests "$dir/c8" && grep -q "kept from the run at" "$dir/c8.testlog/cache" || exit 12
+    git config --global test.input two && rm -f "$dir/c8.rerun" && tests "$dir/c8"'
+  rm -rf -- "$dir"
+  [ "$RC" = 0 ] && [ "$(paste -sd, "$STUB/starts")" = one,two ] ||
+    fail "lost the Git pass across cards or kept it after a global edit ($RC): $(cat "$T/$CASE/run.out")"
+}
+
 # A new card used to start every Spine file. A lookup before the slot wait would skip race.test.sh too.
 t_tckeep() {
   local next=$T/$CASE/cards/c8 sha f
@@ -74,7 +96,7 @@ t_tckeep() {
     '[ -z "${CONVEYOR_DEPS_OUT:-}" ] || { echo "F $CONVEYOR_TEST_FILE"
       case $CONVEYOR_TEST_FILE in
         race.test.sh) echo "F dep" ;;
-        out.test.sh) echo "X /outside/line\nbreak" ;;
+        out.test.sh) echo "m /outside/bad\qescape" ;;
       esac
     } > "$CONVEYOR_DEPS_OUT"' > "$STUB/test-cmd"
   # shellcheck disable=SC2016 # expanded in fx_in
@@ -88,7 +110,7 @@ t_tckeep() {
   for f in hit race fail part no bad own new; do
     grep -qF "$f.test.sh"$'\t' "$FXWT.deps/.stored" || fail "missing source pass for $f: $(cat "$T/$CASE/run.out")"
   done
-  ! grep -qF out.test.sh "$FXWT.deps/.stored" || fail "newline in a path earned a pass"
+  ! grep -qF out.test.sh "$FXWT.deps/.stored" || fail "invalid path escape earned a pass"
   tune '.test.files["no.test.sh"].noCache = true'
   echo unrelated >> "$R/a.txt" && git -C "$R" commit -qm "unrelated main change" -- a.txt &&
     git -C "$R" worktree add -q --detach "$next" &&

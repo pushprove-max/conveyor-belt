@@ -135,11 +135,35 @@ archlog() { # <file> <archive prefix> <line label>
   rm -rf "$d"; return 0
 }
 archturns() { archlog "$TURNLOG" turns turn; }
+# These lists can be rewritten, unlike the append-only turn log. Hold their writers' lock through the move.
+archfindings() { # <scratch> <declined | healsdropped>
+  local d=$1/$2 name=$2 file=$HEALSDROPPED days=90 f moved='' time
+  time='select(.from != "sort" and (.dropped.batch | not) and .batched == null and (.freed // [] | length) == 0) | .dropped.time'
+  if [ "$name" = declined ]; then
+    file=$DECLINED days=30
+    time='select(.dismissed != null or .built != null) | .time'
+  fi
+  [ -s "$file" ] || return 0
+  mkdir "$d" && jq -n --argjson days "$days" 'now - $days * 86400' > "$d/cut" || return 1
+  if [ "$name" = declined ]; then stdb ask lines declined > "$d/read"; else cat "$file" > "$d/read"; fi || return 1
+  archsplit "$d/read" "$d/cut" "$d/rows" '. as $line | fromjson |
+    ((objects | '"$time"' | strings | fromdateiso8601? | select(. < $m[0]) | todate | .[:7]) // "-") + "\t" + $line' || return 1
+  for f in "$d"/rows/[0-9]*; do
+    [ -f "$f" ] || continue
+    archappend "$ARCHIVE/$name-${f##*/}.jsonl.gz" gzip -c < "$f" || return 1
+    moved=1
+  done
+  [ -n "$moved" ] || return 0
+  if [ "$name" = declined ]; then stdb rewrite declined < "$d/rows/-"
+  else cat "$d/rows/-" > "$file.new" && mv -f "$file.new" "$file"; fi
+}
 archiverun() {
   local d k size ino off sum left b='' ask shut
   archturns
   archlog "$OVLLOG" overlap "overlap outcome"
   mkdir -p "$ARCHIVE" && d=$(mktemp -d) || return 0
+  ( flock 7 && archfindings "$d" healsdropped ) 7>>"$SELFHEALS.lock" || echo "conveyor: could not archive $HEALSDROPPED" >&2
+  ( flock 7 && archfindings "$d" declined ) 7>>"$DECLINED.lock" || echo "conveyor: could not archive $DECLINED" >&2
   # The records' whole lines as they are now, read outside the lock: what the run moves is chosen from them. The landed
   # commits origin's default branch does not hold, as the last fetch of it (prfetch(), lib/push.sh) has it; every
   # landed commit when no fetch is kept. Subshells reset the loop's caught URG trap before these pipelines run (see pushunpushed(), lib/push.sh).
@@ -186,7 +210,8 @@ archwrite() { # <scratch folder> <inode read> <bytes read> <cksum of the last 4 
     stdb rewrite retried < "$d/r/-" && stdb rewrite cards < "$d/c/-" || exit 1
     # The summaries kept of the records are made anew from them by their next reader, and the links of snapshots
     # that ended are removed (the copy of one still running is its own).
-    rm -f -- "$STATE".{rows,cardruns,priced,health,tests,driftlines,driftin,drift,judged}* "$RETRIED".{rows,health,tests,judged}* \
+    # Only remove the old flat cardruns file. The database checks lineage and may have active readers.
+    rm -f -- "$STATE.cardruns" "$STATE".{rows,priced,health,tests,driftlines,driftin,drift,judged}* "$RETRIED".{rows,health,tests,judged}* \
       "$STATE.copy" "$STATE.copy".{at,counts,checked} "$STATE.rest"
     for f in "$STATE.copy".r*; do
       m=${f##*.r}; m=${m%.kept}; [[ $m =~ ^[0-9]+$ ]] && ! kill -0 "$m" 2>/dev/null && rm -f -- "$f"

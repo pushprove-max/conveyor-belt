@@ -76,25 +76,33 @@ HEALSMANY="$HEALSKEYS$HEALSBACK"'def kept: {e: ., k: (if type == "object" then .
   | (if $rid == null then . else .fw = true | .f |= map(if (if $all then same and tier($x) else .e.id == $rid end) then .e | again | kept else . end) end)
   | (if $drid == null then . elif $all then .dw = true | .d |= map(if same(true) and tier($x) then .e |= (.seen = $t | .sightings = (.sightings // 0) + 1) else . end)
     else .fw = true | .dw = true | .f += [.d[] | .e | select(type == "object" and .id == $drid) | healskeep | again | kept] | .d |= map(select(.e | type != "object" or .id != $drid)) end)
-  | .rids += [$rid // $drid // ""])
+  | if $add and $rid == null and $drid == null then
+      .fw = true | .f += [({id: $id, time: $t} + $l) | kept] | .rids += [$id]
+    else .rids += [$rid // $drid // ""] end)
   | .f |= map(.e) | .d |= map(.e)'
 # The sightings <sightings> (JSON [{id, l}], HEALSMANY) at time <time> of findings of entries of <list>, with the caller
 # holding the list's lock: one read of the list and of HEALSDROPPED for all of them, and one write of each that changed,
 # so the time under the lock does not grow with the sightings times the list's size (issue 3234). A list that is missing
 # has no entries. Prints the id each sighting names, one a line, an empty line for one that names none. Fails when a
 # file cannot be read (a line that is no JSON too) or written.
-healsmany() { # <list> <time> <restore: 1 | 0> <sightings: JSON>
+healsmany() { # <list> <time> <restore: 1 | 0 | add (list new entries too)> <sightings: JSON>
   local f=$1 o=$1.many fl=/dev/null dl=/dev/null sd=false r w=()
   [ ! -e "$f" ] || fl=$f
   [ "$f" != "$SELFHEALS" ] || { sd=true; [ ! -e "$HEALSDROPPED" ] || dl=$HEALSDROPPED; }
   jq -cn --slurpfile f "$fl" --slurpfile d "$dl" --arg t "$2" --argjson all "$([ "$3" = 0 ] && echo true || echo false)" --argjson sd "$sd" \
-    'input as $ls | {f: $f, d: $d, fw: false, dw: false, rids: []} | '"$HEALSMANY" <<<"$4" > "$o" && r=$(jq -r '.fw, .dw, .rids[], "."' "$o") && mapfile -t w <<<"$r" \
+    --argjson add "$([ "$3" = add ] && echo true || echo false)" 'input as $ls | {f: $f, d: $d, fw: false, dw: false, rids: []} | '"$HEALSMANY" <<<"$4" > "$o" && r=$(jq -r '.fw, .dw, .rids[], "."' "$o") && mapfile -t w <<<"$r" \
     && [ "${#w[@]}" -ge 3 ] && unset 'w[-1]' || { rm -f "$o"; return 1; } # the "." keeps the empty lines of the last rids
   if [ "${w[0]}" = true ]; then jq -c '.f[]' "$o" > "$f.new" || { rm -f "$o" "$f.new"; return 1; }; fi
   if [ "${w[1]}" = true ]; then jq -c '.d[]' "$o" > "$HEALSDROPPED.new" || { rm -f "$o" "$f.new" "$HEALSDROPPED.new"; return 1; }; fi
   rm -f "$o"
   { [ "${w[0]}" != true ] || mv -f "$f.new" "$f"; } && { [ "${w[1]}" != true ] || mv -f "$HEALSDROPPED.new" "$HEALSDROPPED"; } || { rm -f "$f.new" "$HEALSDROPPED.new"; return 1; }
   [ "${#w[@]}" = 2 ] || printf '%s\n' "${w[@]:2}"
+}
+# One lock and one list read for all the entries a review sends to this list.
+healswrite() { # <list> <card> <issue> <entry>...
+  local b ls t
+  b=$(healsids "$2" "$3") && ls=$(printf '%s\n' "${@:4}" | jq -cs --argjson b "$b" 'map(.b = $b)') || return 1
+  ( flock 9 && t=$(clock) && healsmany "$1" "$t" add "$ls" ) 9>>"$1.lock"
 }
 # A sighting at time <time> of the finding of an entry of <list>, with the caller holding the list's lock (healsmany()).
 # It names the entries of the nearest tier (HEALSMANY) that has one, in the list and in HEALSDROPPED. A listing (<restore> 1) names

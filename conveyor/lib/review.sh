@@ -73,7 +73,7 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW] [confirm miss
   # A review of a change (its instructions begin with REVIEW, or REVIEWOFF, or FIXREVIEW for the review of a fix
   # alone) is told what not to raise, and gets the security check when its staged change touches a trust boundary
   # (trustreview(), lib/trust.sh); the check of an ALREADY-DONE claim (CONFIRM) lists what the issue still lacks, and is not.
-  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* && $ins != "$POSTGOFIXREVIEW"* ]] || { trustreview ins "$1"; ins+=$(donotraise "$1" "${issue:-null}"); }
+  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* && $ins != "$POSTGOFIXREVIEW"* ]] || { trustreview ins "$1"; br+=$(donotraise "$1" "${rereview_card:-}"); }
   if [ "$agent" = claude ]; then t=$(apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort")
   elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then t=$(apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort")
   else
@@ -189,7 +189,11 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
 rulesfirst() { # <worktree> <instructions> <brief>
   local h=$'# Rules\n\n' m=$'\n\nConveyor card '"${1##*/}. "
   if [[ $3 == "$h"*"$m"* ]]; then
-    printf '%s\n\n%s%s%s' "${3%%"$m"*}" "$2" "$m" "${3#*"$m"}"
+    local prefix=${3%%"$m"*} instructions=$2
+    if [[ -n ${SPINE:-} && $prefix == *"$SPINE" ]]; then
+      instructions=${instructions/"$SPINE"/"$SPINEBRIEF"}
+    fi
+    printf '%s\n\n%s%s%s' "$prefix" "$instructions" "$m" "${3#*"$m"}"
   else
     printf '%s\n\n%s' "$2" "$3"
   fi
@@ -338,7 +342,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   echo "$s"; return "${no:-1}"
 }
 
-# The judge. With the control record's judge on (`control judge on`; judgeon()), a judge reads each review of a card's change that holds findings, before
+# The judge. With the judge on, judgeon() skips P0/P1 reviews by default. A judge reads the other reviews with findings before
 # the card acts on it: the findings, the card's staged change, the issue (the brief) and the findings already
 # declined on this issue's cards (the declined list, DECLINED, holds them); the review after a fix round also gets the findings
 # that round was told to fix, each with the judge's earlier reason when the judge gave a readable line for it (fixedbefore()). It marks each finding accepted, declined or
@@ -650,13 +654,31 @@ guardsaid() { # <worktree>
     && mv -f "$1.judge.said.new" "$1.judge.said"
 }
 # Each finding of the judge's decisions (<the decisions file>, judged()) marked heals is written to the list of its kind
-# (healsadd(), lib/followups.sh), with the heal the judge named for it, as a finding of <card> and <issue> in the area of the file it names, else <area>. One whose entry cannot be written loses
+# (healsentry(), lib/followups.sh), with the heal the judge named for it, as a finding of <card> and <issue> in the area of the file it names, else <area>. One whose entry cannot be written loses
 # its mark and its kind, so it stays a finding with no kind (fixed or filed as harm is) and is not lost. Each one written is noted with the tree this review read (healstree(), lib/donewhen.sh). Fails only when a file cannot be written.
 healsput() { # <card> <issue> <area> <the decisions file> <worktree>
-  local n e why f h keep=() # heal is the last field: read drops an empty one, so before the finding it would take its place
-  while IFS=$'\t' read -r n e why f h; do
-    if healsadd "$1" "$2" "$3" "$why" "$f" review "$e" "$h" >/dev/null; then healstree "$5" "$f" || return 1; else keep+=("$n"); echo "conveyor: card $1: a $e finding could not be written to its list, so it stays a finding: ${f:0:200}" >&2; fi
-  done < <(jq -r '.d[] | select(.heals) | [.n, .effect, .reason, .finding, (.heal | strings // "")] | map(tostring | gsub("[[:space:]]+"; " ")) | join("\t")' "$4")
+  local n e why f h keep=() list lines entry entries ids findings
+  lines=$(jq -r '.d[] | select(.heals) | [.n, .effect, .reason, .finding, (.heal | strings // "")] | map(tostring | gsub("[[:space:]]+"; " ")) | join("\t")' "$4") || return 1
+  [ -n "$lines" ] || return 0
+  for list in "$SELFHEALS" "$DOCSDRIFT"; do
+    entries=() ids=() findings=()
+    while IFS=$'\t' read -r n e why f h; do
+      [ "$(healsfile "$e")" = "$list" ] || continue
+      if entry=$(healsentry "$1" "$2" "$3" "$why" "$f" review "$e" "$h"); then
+        entries+=("$entry") ids+=("$n") findings+=("$f")
+      else
+        keep+=("$n")
+        echo "conveyor: card $1: a $e finding could not be written to its list, so it stays a finding: ${f:0:200}" >&2
+      fi
+    done <<<"$lines"
+    [ "${#entries[@]}" -gt 0 ] || continue
+    if healswrite "$list" "$1" "$2" "${entries[@]}" >/dev/null; then
+      for f in "${findings[@]}"; do healstree "$5" "$f" || return 1; done
+    else
+      keep+=("${ids[@]}")
+      echo "conveyor: card $1: findings ${ids[*]} could not be written to $list, so they stay findings" >&2
+    fi
+  done
   [ ${#keep[@]} = 0 ] || { jq -c '($ARGS.positional | map(tonumber)) as $k | .d |= map(if .n | IN($k[]) then del(.heals, .effect) else . end) | '"$HEALSEVERY" "$4" --args "${keep[@]}" > "$4.new" && mv -f "$4.new" "$4"; }
 }
 # Each finding of the judge's decisions (<the decisions file>) that goes to no list but is accepted, or found outside the
@@ -822,7 +844,7 @@ judgecommit() { # <card> <issue> <worktree> <fields json>
       out=$(jq -ce --argjson j "$j" '.judge = ((.judge | {before, read, judgedAt, back} | del(.[] | nulls)) + $j)' <<<"$out" 2>/dev/null) || out=$4
     else
       if ! cmp -s "$wt.judge.said.pre" "$wt.judge.said"; then
-        [ ! -f "$wt.review.pre" ] || ! judgerewrite "$wt" "$wt.review.pre" "$wt.judge.said" || minor "$wt"
+        [ ! -f "$wt.review.pre" ] || ! judgerewrite "$wt" "$wt.review.pre" "$wt.judge.said" || minor "$wt" "$out"
         j=$(judgeinfo "$(jq -c '.judge | del(.accepted, .declined, .outside, .selfheals, .failed, .decided, .raw)' <<<"$out")" "$wt.judge.said" "$wt.judge.raw") \
           && out=$(jq -ce --argjson j "$j" '.judge = $j' <<<"$out" 2>/dev/null) || out=$4
       fi
@@ -837,8 +859,12 @@ judgecommit() { # <card> <issue> <worktree> <fields json>
 # judge seat (judgeseat()). With JUDGEHOLD=1, side effects wait in <worktree>.judge.hold for judgecommit().
 judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the ruling trees> [<active Done-when numbers>]]]]
   local wt=$3 ja before outside readat j why f back fu area r1 light stood='' je='' jr rare
-  ja=$(judgeon) && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
-    || { if [ -n "${JUDGEHOLD:-}" ]; then jq -cn --arg w "${REVIEWWHOLE:-}" '{stood: true, whole: $w}' > "$wt.judge.hold"; else healsstood "$1" "$2" "$wt"; fi; printf '%s\n' "$5"; return 0; }
+  ja=$(judgeon "$wt.review") && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
+    || {
+      if [ -n "${JUDGEHOLD:-}" ]; then jq -cn --arg w "${REVIEWWHOLE:-}" '{stood: true, whole: $w}' > "$wt.judge.hold"; else healsstood "$1" "$2" "$wt"; fi
+      if [ "$ja" = false ]; then jq -c '.judgeSkipped = "P0/P1"' <<<"$5"; else printf '%s\n' "$5"; fi
+      return
+    }
   # fu: the card is a review follow-up (its issue's "Follow-up depth: N", N 1 or more); area: its issue's area label,
   # which its self-heals list entries keep; r1: this is a later review of the card, not its first (an earlier review line of the card with a verdict). With unreadable records, keep the first review protections.
   fu=$(jq -r '[.body // "" | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0 | if . > 0 then "1" else "" end' <<<"${6:-null}" 2>/dev/null) || fu=''
@@ -927,18 +953,18 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   jq -ce --slurpfile j <(printf '%s' "${j:-null}") --arg b "$back" --arg d "$before" --arg rd "$readat" --arg je "$je" '. + {judge: ($j[0] | '"$JUDGEREFUSED"' | if . == null then . else . + {before: ($d | split("\n") | map(select(startswith("- ")))), read: $rd} + (if $je == "" then {} else {judgedAt: $je} end) end
     | if $b == "" or . == null then . else . + {back: ($b | split("\n") | map(select(startswith("- "))))} end)}' <<<"$5" 2>/dev/null || printf '%s\n' "$5"
 }
-# The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the
-# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, is under its reviewsmin reviews, has minorstop off or has a harm P2 while its build session is warm and has not had that warm round yet (afterreview()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
+# The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule p3fix.
+# On, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, is under its reviewsmin reviews, has minorstop off or has a harm P2 while its build session is warm and has not had that warm round yet (afterreview()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
 # after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()). Off, each except a finding kept for a missing hold becomes a line
 # `MINOR: <finding>` of the review: listed on the card's review line and counted there (donewhen.sh counts()), but no finding
 # (NOTFINDING): no fix round and no follow-up, and a review left with no finding is a GO. A finding's level is the
 # first [P<n>] it names, as donewhen.sh counts() reads it. A review with no verdict is left as it is.
-minor() { # <worktree> [review fields [P3 rule]]
-  [ "${3-$(ctl 2>/dev/null | jq -r '.rules.P3' 2>/dev/null)}" = false ] && [ "$(verdict "$1.review")" != none ] || return 0
-  # Keep P3 findings sent to the fixer for a missing hold.
+minor() { # <worktree> [review fields [p3fix]]
+  [ "${3-${reviewp3-$(ctl | jq -r '.rules.p3fix')}}" = false ] && [ "$(verdict "$1.review")" != none ] || return 0
+  # A skipped review keeps every finding. Also keep P3s sent to the fixer for a missing hold.
   jq -rRn --arg nf "$NOTFINDING" --argjson fields "${2:-null}" '
     [$fields.judge.accepted[]? | select(.round1 and .effect == "harm") | .finding] as $keep
-    | def p3: (test($nf) | not) and (capture("\\[(?<p>P[0-3])\\]").p // "P1") == "P3" and (gsub("^[[:space:]]+|[[:space:]]+$"; "") | IN($keep[]) | not);
+    | def p3: ($fields.judgeSkipped | not) and (test($nf) | not) and (capture("\\[(?<p>P[0-3])\\]").p // "P1") == "P3" and (gsub("^[[:space:]]+|[[:space:]]+$"; "") | IN($keep[]) | not);
     [inputs] as $l | ($l | any(p3) and all(p3 or test($nf))) as $go
     | $l[] | if p3 then "MINOR: " + sub("^[[:space:]]+"; "") elif $go and startswith("VERDICT:") then "VERDICT: GO" else . end' "$1.review" > "$1.review.new" \
     && mv -f "$1.review.new" "$1.review" || { rm -f "$1.review.new"; echo "conveyor: the P3 findings of $1 could not be listed as minor; they count as findings" >&2; }

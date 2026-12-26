@@ -11,9 +11,31 @@ cardstep() { # <card>
   stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(select(.card == $c)) | last | if .step == "start" then .of else .step end | strings' 2>/dev/null
 }
 
+# The jobs a `serve` starts beside the cards once a minute, in run()'s own variables: the whole test on main, the idle
+# mutation checks and the test-speed survey.
+turnside() {
+  # The whole test on main (maintest()), looked at once a minute: a job beside the cards, never counted as one, and
+  # given no run lock (fd 8), so a loop that ends while it runs leaves the checkout free for the next loop.
+  if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - mtried)) -ge "$UPKEEPGAP" ] && { [ -z "$tester" ] || ! p_jobruns "$tester"; }; then
+    mtried=$SECONDS; ( maintest ) 8>&- < /dev/null & tester=$!
+  fi
+  # The idle mutation checks (mutnext(), lib/mutate.sh), looked at once a minute: a job beside the cards, never
+  # counted as one, and given no run lock. No card's step runs one.
+  if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - utried)) -ge "$UPKEEPGAP" ] && { [ -z "$muter" ] || ! p_jobruns "$muter"; }; then
+    utried=$SECONDS; ( mutnext ) 8>&- < /dev/null & muter=$!
+  fi
+  # The weekly or monthly test-speed survey's issue (survey(), lib/survey.sh, by the pack's test.survey), looked at
+  # once a minute, along with the list of models with no price.
+  if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - stried)) -ge "$UPKEEPGAP" ] && ! p_jobruns "$surveyor"; then
+    stried=$SECONDS; ( survey; noprice || : ) 8>&- </dev/null & surveyor=$!
+  fi
+}
+
 # The loop owns this private socket. Keep the pid and folder until the EXIT trap, after run's locals go away.
 recordlaunch() {
-  PYTHONPATH="$HERE" exec python3 -S -c "$PYMOD" pylib.daemon --loop "$CONVEYOR_STDB_SOCK" "$1"
+  # Only the loop installs the record and control signal handlers.
+  [ "$1" != "${loopid:-}" ] || set -- "$1" "$STATE" "$CONTROL"
+  PYTHONPATH="$HERE" exec python3 -S -c "$PYMOD" pylib.daemon --loop "$CONVEYOR_STDB_SOCK" "$@"
 }
 recordstart() {
   local fd ready
@@ -103,10 +125,20 @@ archivejob() {
 
 # A long idle or poll setting must not postpone a clock. A job still running
 # past its deadline gets no second copy.
-jobtimer() {
-  local at clocknow=$SECONDS
-  for at in "$@"; do
-    if (( at > clocknow && at - clocknow < t )); then t=$((at - clocknow)); fi
+jobtimer() { # <turn start> <deadline and job pid> ...
+  local start=$1 at pid clocknow=$SECONDS
+  shift
+  while (( $# )); do
+    at=$1 pid=$2
+    shift 2
+    # The turn already considered earlier clocks, including jobs with no work.
+    (( at > start && at - clocknow < t )) || continue
+    if (( at <= clocknow )); then
+      p_jobruns "$pid" && continue
+      t=0
+      break
+    fi
+    t=$((at - clocknow))
   done
 }
 recordretry() {
@@ -118,7 +150,7 @@ recordretry() {
   rm -f "$recorddir/failed" || exit 1
 }
 # recordretry handles an unresponsive server with one immediate restart. Other failures share a limit of 5
-# across open, ended and count. run resets the count when all three steps succeed.
+# across event picks, open, ended and count. A successful dispatch or turn count resets it.
 turnretry() { # <part>
   if [ -e "$recorddir/failed" ]; then recordretry; return; fi
   turnfails=$((turnfails + 1))

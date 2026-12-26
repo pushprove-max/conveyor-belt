@@ -114,7 +114,7 @@ checkedgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> 
   r=$(dwsaved "$3" "$4") && r=${r#*$'\n'} && k=$(DWDROPPED=$drop donewhen "$3" "$4" "$r" 2>/dev/null) \
     && { [ -z "$k" ] || [ "$(jq '(.failed | length) + (.notes // [] | length)' <<<"$k" 2>/dev/null)" = 0 ]; } || { checked "$@"; return; }
   dwagain "$1" "$2" "$3" "$4" "$(treeof "$3")" "$r" "$7" "$(jq -r '.reason // ""' <<<"$7")" "$k" || return 1
-  ownerwait "$1" "$2" "$3" "$6" || return 1
+  ownerwait "$1" "$2" "$3" "$6" "$5" "$4" "$r" || return 1
   checkedrest "$1" "$2" "$3" "$4" "$5" "$r"
 }
 # The jq def of a reply's D<n> line, which DONEWHEN (lib/donewhen.sh) reads the reply's items with: {n (a number, so

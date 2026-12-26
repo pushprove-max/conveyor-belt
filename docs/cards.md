@@ -235,7 +235,7 @@ rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
 
 The card prompt starts with the card rules under `# Rules`: the core rules, then the pack's `.conveyor/card-rules.md`,
 then each area rule file that the issue's paths match. The line `Conveyor card <card id>. <header>` comes after the
-rules, then the issue and the rest of the brief. Each review gets this prompt. Builds, fixes and rebuilds get it
+rules, then the issue and the rest of the brief. Builds, fixes and rebuilds get this prompt
 unless you choose the lean build start (below). The rules come first because the
 Claude and OpenAI prompt caches match a prompt from its start. So cards with the full build start share the same
 prompt start up to the first area rule file when they have the same setting of the rule Only the Test step runs tests.
@@ -247,9 +247,13 @@ still writes them. A fix that continues its session from the cache gets only its
 card prompt again. A review on any CLI gets its own instructions after the rules and before the line `Conveyor card`,
 so reviews of cards with the same rules also share the same prompt start up to the end of the rules.
 
+The reviewer and judge get the same rules, issue and findings from blocked cards. Their prompts leave out earlier
+build attempts and the instructions to make the change, run tests, write commit trailers, run Precheck and run Lint.
+They see the trailers the builder wrote and whether the rule Skip the Test step is on.
+
 When the issue has a `## Chain` section, the brief has a `# Chain tests` section after the card record, with the text
 of `conveyor/rules/chain.md`: each Chain bullet is one test case that calls the real command or route. The review
-reads the same brief, so a Chain case that writes its own data is a finding. A review follow-up of such an issue gets
+gets this section too, so a Chain case that writes its own data is a finding. A review follow-up of such an issue gets
 the section too, and so does a follow-up of that follow-up. A `## Chain` heading inside a fenced block or an HTML
 block such as `<pre>` does not count. When GitHub's limit stops the read of the issue that a follow-up follows, the
 card goes back to the queue. When `gh` cannot read that issue for another cause, the card blocks.
@@ -422,11 +426,11 @@ skip it.` The line then says that the page's pictures are taken
 with the Needs you list closed, and that `?dock=open` added to the page pictures the list. A card with no mockup does not get the line.
 On a card with a mockup, the reviewer checks the pictures against it for missing sections, broken controls and layout errors.
 
-A Claude, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
-(`claude --resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
+A Claude, Codex, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
+(`claude --resume`, `codex exec resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
 then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a
 session that stops before it names its id, or before its first answer, starts again as a new session with the whole
-brief. When OpenCode or `agy` cannot find the session, the build runs one more time as a new session, and its line also shows
+brief. When Codex, OpenCode or `agy` cannot find the session, the build runs one more time as a new session, and its line also shows
 `resumeLost: true`. A build step resumes once at most for these causes. When the
 build still fails, the blocked line names the cause in its `class`: `stall`, `api error` or `timeout`.
 
@@ -466,6 +470,13 @@ at git in that checkout.
 
 Some guards of Conveyor do not start on a call that they cannot refuse, for example `git-safety.sh` on a command with
 no `git`. Each guard of `.conveyor/hooks.json` always runs.
+
+After `cd` into a subfolder, a search can omit the path. A card can also use `rg` across its checkout
+when Conveyor shortens the output. For full output or recursive `grep`, name the folders to search.
+
+A card can install packages listed in the project's manifest and use `pip install -e .` for a local project.
+If `node_modules` links to a shared copy, the guard blocks local `npm install`. If a package needs approval,
+continue without installing it and name it in the card reply.
 
 To require a named profile for AWS CLI commands, set `guards.awsProfileFence` to `true` in
 `.conveyor/project.json`. For example, use `aws --profile dev sts get-caller-identity` or set
@@ -555,7 +566,7 @@ confirmation, Conveyor tries once more without waiting. If the reviewer gave a `
 and supplied the required `USER-VISIBLE` answer, Conveyor keeps the first answers and asks the reviewer
 to check only the missing items. Reviews of unchanged worktrees need no `USER-VISIBLE` answer.
 If the review still gives a `GO` with a missing confirmation and an
-`OUTSIDE` finding, Conveyor sends the finding and the missing item to the fix session, even with P3 off.
+`OUTSIDE` finding, Conveyor sends the finding and the missing item to the fix session, even with `p3fix` off.
 The usual round limit applies. Without such a finding, the missing confirmation blocks the card.
 The same confirmations must be present for a saved `GO` to stand.
 
@@ -600,10 +611,11 @@ The release of an issue is your approval of all that it asks. The rules of a car
 does not ask you to approve the work of its own issue.
 
 When a session needs your decision, it changes nothing and writes one line `NEEDS-OWNER: <the decision>` just before
-the `## Done when` section of its reply. Conveyor blocks the card with the reason "<step>: the session changed nothing
-and waits for the owner's decision: <the decision>". A session that changes nothing and ends its reply with a question
-blocks the card in the same way, with the reason "<step>: the session changed nothing and asks the owner: <the
-question>". Neither card gets a fix session or a review. Conveyor posts the reason on the issue and holds the issue,
+the `## Done when` section of its reply. The first time a session changes nothing and gives that line or ends with
+a question, Conveyor resumes it. It asks the session to choose a reading of the issue and record it on an
+`Assumed:` line. A build can ask for a decision in `.conveyor/decision.json`. Conveyor tries this once per card.
+After that, only a session that changes nothing and gives the `NEEDS-OWNER:` line stops the card for your
+decision. Conveyor posts the reason on the issue and holds the issue,
 as `conveyor.sh control hold` does, so no retry builds it again. Answer in the issue, then click **Retry** on the card
 in **Needs you** on the Board: this gives the card back and releases the issue. When the card is no longer in Needs
 you, release the issue in **Held**. If the issue was not held before the card blocked, a retry by the Foreman or by
@@ -619,12 +631,17 @@ decisions`, so the build does not ask again. `conveyor.sh retry <issue | card id
 back with no answer. A main-red fix card for failed test cases alone runs its cases again on main instead.
 If the card also has a failed check after landing or a push block, it waits for your answer.
 
-Conveyor also looks for docs lines that the change makes untrue: a line of a page that the change does not change (the
-`.md` files under `docs/` and each `README.md`) that names a function, command, pack setting or rule key that the
-change removes or renames, and a command or pack setting that the change adds and that no page names. The session's precheck lists
-these. After the session, each one that the reply does not keep goes to one fix session. To keep a line as it is, end
-the reply with `Docs kept: <page>:<line> <why>` (or `Docs kept: <name> <why>` for a name that no page names). A name
-can match by chance, so these lines never block the card. When this fix session, or the fix session for the
+Conveyor checks unchanged pages for references to a function, command, pack setting or rule key that the card
+removes or renames. It checks each `README.md` and the Markdown pages under `docs/`, except `docs/releases/`.
+It skips test helpers and looks for function names in backticks or followed by `()`. It also lists each new
+command or pack setting that no page names.
+
+Precheck lists the matches. To keep a line, end the reply with `Docs kept: <page>:<line> <why>` or, for a name
+that no page names, `Docs kept: <name> <why>`. Conveyor keeps these answers through later fixes in the worktree.
+If a later fix removes another name on the same line, Conveyor lists that match too.
+By default the reviewer sees the remaining matches as hints. Run `conveyor.sh control rules docsfix=on` to send
+them to a separate fix session instead. Run `conveyor.sh control rules docsfix=off` to restore the default.
+A match alone never blocks the card. When this fix session, or the fix session for the
 project's checks (`test.checkCommand`), changes a file, Conveyor checks the `D<n>` lines of the reply again against
 the changed files. This is the reply that the last Done-when check read, not the fix session's reply. The review, the
 card's `Done when` line on the Board and the issue's close then use that new result. When that check fails an item, for
@@ -947,7 +964,7 @@ through a lint gate before each review, and through the landing gate (below) bef
 after a fix of lint findings at the landing gate, the review of the change that fix left has no lint gate before it,
 because the landing gate checks that change. When another session changes it again, the next review has its lint gate.
 The gate runs the pack's lint commands on the staged change. The brief of the build and fix sessions has a
-`# Lint` section. It names the commands and tells the session to run `conveyor.sh lint` before it finishes.
+`# Lint` section. It lists any file size limits and tells the session to run `conveyor.sh lint` before it finishes.
 When a Claude or Codex card session or an `agy` build, fix or rebase session tries to end, a `Stop` hook runs
 that same lint command. If the check fails, the session gets the findings and can fix them once. The hook runs
 only the engine's own `conveyor.sh lint`. When the command passes, cannot run, or the brief has no `# Lint` section,
@@ -990,8 +1007,9 @@ When a fix changes one file, a command with `{files}` checks only the new or cha
 on this card. It checks its full list again if a trigger changes, the pack's `lint` field changes or main
 changes a file it checked. Commands that check the whole project still run when their files or triggers call for it.
 
-- A finding goes to one fix session before any test runs. Its step is `Fix <n>: lint findings`. Then the card goes to
-  a review, and that review is its last review: a `NO-GO` lands with follow-ups. A P0 or P1 in it gets no fix round, and
+- A finding goes to one fix session before any test runs. Its step is `Fix <n>: lint findings`. If the fix needs
+  a new review and the card has reached `reviewsmax`, Conveyor blocks the card. Otherwise this review is its last.
+  A `NO-GO` lands with follow-ups. A P0 or P1 in it gets no fix round, and
   becomes a follow-up ([When the fix loop ends](#when-the-fix-loop-ends)). The gate before that review does not
   run again on the fixed change.
 - At the next landing gate, a finding that is still there blocks the card with the reason
@@ -1005,8 +1023,10 @@ of a runtime file marks the change as risky. For each matching source file that 
 test that names the writer and a changed reader. Without `guards.contract`, Conveyor skips the local
 deploy gate and reports no configured paths for the contract check.
 
-After the lint commands, the landing gate runs the persisted-contract check when the project's pre-push hook runs it
-(the hook names `--contract-range`). The check is the copy in the Conveyor install that the project uses: the
+If `guards.contract.paths` lists any paths and the project's pre-push hook names `--contract-range`, Conveyor
+runs the persisted-contract check before review. The Test step reuses a pass while the change, the checker and
+the push bases stay the same. Conveyor checks the commit again when it lands.
+The check is the copy in the Conveyor install that the project uses: the
 commit the pack pins, or the newest commit taken on this machine. So a change that the pre-push hook would refuse does
 not land. A refusal goes to a fix session with the check's message. The card's fix line keeps the reason `contract:
 <the check's BLOCKED line>`, which names the writer and the test the check wants for it. Then the card goes to a review again. The check
@@ -1063,7 +1083,8 @@ changed a trigger of a command that ran, the line says `tools ran as installed`:
 host, not as the change would install them.
 
 A change of lint policy needs your yes. Lint policy is each file that the pack's `lint.policy` matches, and the pack's
-`lint` field ([Lint](configuration.md#lint)). When a review lets such a card land, the card stops with the reason
+`lint` field ([Lint](configuration.md#lint)). Before review, the builder gets one session to undo an edit that
+needs your yes or explain why the issue needs it. If the edit stays and a review lets the card land, the card stops with the reason
 `lint policy: needs <owner>'s yes: it changes lint policy: <files>`, and the reason goes on the issue. If the card
 also stops for a visible change, it stops only once. That reason then names the policy files too, and one yes
 covers both. A change that only removes lines from a policy file that the `files` of a `ratchet: false` command
@@ -1111,7 +1132,8 @@ this form. All other words in the line are notes, and they change nothing. Even 
 off, the reviewer checks the kept patch against any approval conditions before it lands, with no build.
 With no conditions, your yes lets the kept patch land with no build and no review.
 
-When a kept patch that you approved no longer applies to main, one session brings it onto main. Then one review reads
+When a kept patch that you approved no longer applies to main, one session brings it onto main. If no review remains,
+Conveyor blocks the card. If a review remains, one review reads
 that port alone, the tests run, and the card lands. The card goes through the full review loop instead when the issue
 text outside its section of what customers or staff will see has changed since the review of the kept patch, or when
 your yes gives a condition. When that section has changed, the kept patch goes, and the card builds from nothing. The
@@ -1124,9 +1146,8 @@ card, the brief has no `# Lint` section, and a change of lint policy does not st
 
 ## Review and the judge
 
-A second model reviews each card, by default at most three times. One more review follows each fix of a privacy hit on
-the last review, and one more follows the fix of a P0 or P1 on a last review or of lint findings at the landing gate
-([When the fix loop ends](#when-the-fix-loop-ends)).
+A second model reviews each card, by default at most three times. To allow one extra review for a privacy hit or a P0 or P1 finding,
+set `review.extraReview` to `true` in `.conveyor/project.json`. These fixes share that one review.
 The rule `reviewsmax` sets that most, and the rules `reviewsmin` and `minorstop` set when minor findings end the reviews.
 `conveyor.sh control rules` sets them. Where a rule is not set, the pack's `review.maxReviews`, `review.minReviews` or
 `review.minorStop` holds ([Commands](commands.md#issues)). Each finding has a level:
@@ -1135,8 +1156,9 @@ The rule `reviewsmax` sets that most, and the rules `reviewsmin` and `minorstop`
 - P1: the change does not do what the issue asks, breaks behaviour the project uses today, or copies an existing helper,
   parser, formatter or fact in place of using it.
 - P2: a real defect with a limited effect.
-- P3: a real but minor defect with no wrong result that users or the next card meet. While the rule `P3` is on, an
-  accepted P3 is handled as a P2 is: fixed and filed, or put on its list when its kind is not `harm` (below). Off, the card only lists it.
+- P3: a real but minor defect with no wrong result that users or the next card meet. By default the card lists
+  an accepted P3 as `MINOR:`. With `p3fix` on or when the review skips the judge for P0 or P1, Conveyor
+  handles it as a P2.
 
 The `review.proof` of the pack (the project's settings, `.conveyor/project.json`) sets the proof that a finding
 needs. `any`, the default, takes any proof that can be reproduced. `real` asks for a proof with what the project really
@@ -1193,12 +1215,13 @@ A Claude fix session for review findings or for failed tests continues the card'
 (`fixSession` in [the control record](configuration.md)), such a fix never continues a session, at any effort: it
 starts a new session with the whole brief. Conveyor skips Claude keep-warm requests for cards that start
 with Fix session at `fresh`. If you switch to `fresh` during a card, Conveyor stops sending new requests.
-An OpenCode fix session continues the card's last
-OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
-CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
+Claude, OpenCode and Antigravity fixes can continue a session that ended up to 280 seconds ago.
+A Codex fix can continue a thread that ended up to 1,800 seconds ago by default. Set the limit in the pack's
+`tunables.codexResumeAge`. The session must have run on the same CLI, model and account as the fix and had a context
+under 120,000 tokens. If the session compacted its context, the fix starts fresh. A higher effort alone does not start a new session.
 A continued fix for review findings gets only its own part of the prompt: **What the review will check** (when on), the
-earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does, when the last
-session compacted its context at any time, when the card's brief changed since that session got it (new rules, or a new
+earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does,
+when the card's brief changed since that session got it (new rules, or a new
 issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same
 brief as a new session. Its line in the card's steps shows `resumedFix: true`. The line of each fix for review
 findings or failed tests shows `fixSession`: `resume`, `fresh`, or `lost` when no session was there to continue.
@@ -1212,9 +1235,13 @@ fix instructions. A Claude fix continues the last session only when the fix has 
 tools, Serena and route as that session had. A continued Claude fix that gets only its own part of the prompt does
 not get the Serena line again. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
-session, with the whole brief, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
-session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
-keeps `resumedFix: true` or `resumeLost: true`.
+session, with the whole brief, and its line shows `resumeLost: true`.
+
+If the API refuses a warm fix before the model answers, Conveyor tries the same session again while it is still warm.
+If a fix stops making progress or the API refuses it after an answer, Conveyor can continue that fix once, even after the
+cache expires. The output must name the session and show that the model answered. Conveyor tells the model that
+the session stopped and sends the whole brief again. The fix line shows `resumed: 1`. With Fix session at `fresh`, a review
+or test fix starts over with the whole brief. A fix that requires a warm session skips a cold retry.
 
 The line of a Claude or Codex session in the card's steps can show `diag`. It holds counts and names from the
 session's output, which Conveyor removes later. It holds no text of a prompt, a command or a tool result.
@@ -1274,10 +1301,9 @@ After a `NO-GO`, a fix session fixes the findings, and the card goes to its next
 fixes review findings or failed tests, runs at the effort of its seat. The loop ends at the first of these:
 
 - `go`: a review says `GO`.
-- `max-reviews`: the card has had as many reviews as `reviewsmax` says (the rule, else the pack's `review.maxReviews`), three by default. One more review follows each fix of a privacy hit on the last review, and one more the fix of a P0 or P1 on a last review or of lint findings at the landing gate (below). A card that starts from the kept patch of a blocked card also counts
+- `max-reviews`: the card has had as many reviews as `reviewsmax` says (the rule, else the pack's `review.maxReviews`), three by default. A card that starts from the kept patch of a blocked card also counts
   the reviews of that card and of the cards whose kept patch it took. It does not count the reviews of other cards of
-  the same issue. After an automatic port of one of those cards, it counts only the reviews after the review of the
-  port.
+  the same issue. Reviews before a port and the review of the port itself count. Reusing a review costs no round.
 - `rebased`: the one review after a conflict with main at landing.
 - `test-fix`: the review after a fix of failed tests, when the fix needs one.
 - `lint-fix`: the one review after the fix of lint findings at the landing gate.
@@ -1318,21 +1344,20 @@ level from P0 to P3, becomes a follow-up card, unless a follow-up card, a pipeli
 sends it to the self-heals list (below). A finding of
 another kind goes to its list (Harm or self-heals, below). A finding that the judge declined is not filed.
 
-If the last review is a `NO-GO` that holds a `harm` P0 or P1 finding, the card first gets one fix session, once,
+If a review remains and the last review is a `NO-GO` that holds a `harm` P0 or P1 finding, the card first gets one fix session, once,
 and one more review of that fix alone. If that review still holds a P0 or P1, the card lands and the finding becomes a
 follow-up. A finding with no kind counts as `harm`, and a finding with no level counts as P1.
 
 A P0 or P1 also gets no extra fix session when the last fix before that review was a fix of lint findings, at the review
 gate or at the landing gate. The card lands, and the finding becomes a follow-up. A fix of review findings or of failed
 tests after the lint fix restores that extra fix session only if the card has not already spent it. A fix of lint findings does not reset the count of
-reviews. If the loop ended at `repeat` or `max-reviews` and the landing gate then finds a lint finding, the card gets
-one fix session and one review, and that review is the last one. After a stop at `max-reviews`, the card has the
-maximum number of reviews plus 1.
+reviews. A rebase, a port, a test fix and a lint fix all use the same limit. If the change needs another review
+and none remains, Conveyor blocks the card. You can raise `reviewsmax` and retry the card.
 
 In a repository that is public on GitHub, a privacy hit in the card's own change never lands. In a private one, the
 privacy check does not stop the card, and such a finding lands as any other. In a public repository, if a finding of the last review is such a hit, the card gets
-another fix session and one more review. This repeats until a last review holds no such hit, and then the card lands
-as above. If the hit is still there after 3 of these fix sessions, the card does not land and does not go to Needs
+another fix session if a review remains. If no review remains or the hit is still there after 3 of these fix sessions,
+the card does not land and does not go to Needs
 you: the engine shuts it with its work kept, and the hit goes on the self-heals list as a possible false hit of the privacy
 check. `conveyor.sh retry <issue>` takes the card again. The review that ends the loop and the `filed` step
 record the reason as `stop`, with `pass` (the reviews of this card) and `rounds` (the reviews of earlier cards). On the
@@ -1347,8 +1372,11 @@ it is not in the comment. The
 comment ends with **Next:**, what `conveyor.sh retry <issue>` does for this card, and a small line with the card ID
 and, when the work is kept, the path of the kept patch and the commit it was built on.
 
-The judge, when it is on (`conveyor.sh control judge on`), reads each review and declines a finding that does not earn
-its place. A declined finding causes no fix and no follow-up (`conveyor/README.md`, The judge). After a fix round,
+By default, if a review has a P0 or P1 finding, Conveyor skips the judge and keeps all findings for the fix or,
+after the last review, for follow-ups. Run `conveyor.sh control judge skip-p01 off` to include these reviews.
+
+When the judge is on (`conveyor.sh control judge on`), it can decline a finding that does not earn its place.
+A declined finding causes no fix and no follow-up (`conveyor/README.md`, The judge). After a fix round,
 the judge also gets the findings that the round was told to fix. Each one comes with the reason that the judge gave
 when it accepted it, when the judge gave a reason that can be read for that finding; else it comes with no reason.
 
@@ -1369,7 +1397,8 @@ next card from it. `conveyor.sh retry <issue> --fresh` takes the blocked card.
 
 The judge's cost is a step of its own. Each review that the judge reads leaves a `judge` step in the card's steps, right
 before the review, with the judge's model, effort, seconds and usage. A judge that fails leaves it with the result
-`failed` and the reason. A review with no finding, and a review that reuses the last one, leave none.
+`failed` and the reason. A review leaves no `judge` step if it has no findings, reuses the last review or
+skips the judge because of a P0 or P1 finding.
 
 A fix session gets each finding with its `E<n>` ID. When the review finds a finding again after a fix round for it, its
 earlier fix did not hold. The session is then told one more rule: do not make the same guess narrower. It must record the fact where it is
@@ -1467,8 +1496,9 @@ whatever kind the judge gives it.
   The review shows each listed finding as a `SELFHEALS:` line with its kind and the judge's reason.
 - On a card that is not a follow-up, an accepted finding in the card's own change that is `self-heals`, `cleanup`,
   `already guarded` or `docs drift` gets one fix round first. At the card's first review, such a finding makes the
-  review give NO-GO and the fix round gets it, also when it is P2 or P3 and `new-p2` would end the loop. The review's record marks the finding with `round1: true` on its line of the
-  judge's `accepted` list.
+  review give NO-GO even when `new-p2` would end the loop. For P3 this applies only with `p3fix` on.
+  With `p3fix` off, Conveyor lists that P3 as `MINOR:` and skips its fix. The review's record marks a finding
+  sent for this first fix with `round1: true` on its line of the judge's `accepted` list.
 - At a later review, when each accepted finding is P2 or P3 and its kind is
   `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
   finding goes to its list. When a P0 or P1, a `harm` finding, or a finding with no kind, is beside
@@ -1642,8 +1672,9 @@ Board and the Foreman's status say when the sort ran.
 A change can need a step when you deploy it: a migration before the deploy, a new environment value or a flag. The
 reviewer writes this step as a `ROLLOUT:` line: the action, what fails without it, and its file and line. The builder
 writes one as a `Rollout:` line of the card's commit trailers. Conveyor does not keep a trailer line that is too long,
-that comes after the tenth line, or that does not have the form `<Token>: <text>`. When the card has such a line, it gets
-one fix session that must write the line again. If the line is still there after that session, the card stops before it
+that comes after the tenth valid line, or that does not have the form `<Token>: <text>`. If Conveyor drops a
+`Rollout:` line or a line whose token the pack lists in `commit.trailers`, the card gets a fix session to write
+the line again. Conveyor logs other stray lines and ignores them. If the fix still leaves a required line out, the card stops before it
 lands, and the reason shows the first 80 characters of each such line. Conveyor checks the trailers before each review
 session too, so that fix comes before a review reads the change. If a later fix makes a new trailer line necessary,
 the card gets one more session, before its next review or before it lands. A trailer line that is missing after that
@@ -1663,7 +1694,7 @@ finding when the test also breaks one of the fast test rules (see Build).
 
 A project lists what it knowingly lives with under the heading `## Accepted limits` in its own `README.md`. Every
 card's reviewer reads that section and does not raise what it lists. The reviewer also gets up to 20 recent declines
-in the card's area or on files the card changes. When a card's change gives a concrete wrong
+on the card's staged files. When a card's change gives a concrete wrong
 output that a listed limit or a declined finding would hide, the reviewer still reports it as a finding that
 starts with its level and `LIMIT CONFLICT:`, and the judge rules on it as on any finding.
 
@@ -1941,8 +1972,9 @@ to its file goes through a symbolic link. The tests need no change for this.
 The test fix session gets the failing cases first, each with its file and the place where it failed. Then it gets the
 path of the whole test output, and the parts of each failure that the end of the output can lose: the expected and
 actual values of a case, and the end of the output of a failed file that names no case. It also gets which cases fail on
-main too, and the files that did not run. This part is at most 6,000 characters. Then it gets the last 200 lines of the
-raw output. A fix session that continues the card's last session gets the same text without the card's prompt, if
+main too, and the files that did not run. This part is at most 6,000 characters. Then it gets up to 40 lines from the
+end of the raw output, at most 4,000 bytes. If Conveyor could not identify a failure, it sends up to 200 lines,
+at most 20,000 bytes. A fix session that continues the card's last session gets the same text without the card's prompt, if
 that session still holds the card's prompt in full. If that session was compacted, or it got a different card prompt,
 the fix session gets the card's prompt again too.
 
@@ -2019,7 +2051,10 @@ A file limit counts only when the runner reports a result or a timeout for every
 An unnamed stop, a Test step timeout
 or a file left untested prevents this landing.
 The same applies if the last allowed review leaves no P0 or P1. The card skips the wait and a second review.
-If only main's cases failed but the run timed out or left files untested, the card waits for main to change.
+If changed tests stop early and all the failures also occur on main, the card goes to review
+without another test run when main is red. After GO, if only main's cases failed and early stopping
+left files untested, Conveyor retries once with early stopping off. If the run times out or still leaves files untested,
+the card waits for main to change.
 The landed record and the pull request name each case, for example
 `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
 Main's fix card must pass the cases it repairs. If the change also breaks a case, the card goes to a fix round
@@ -2027,8 +2062,9 @@ for its own failure. A release still needs every test to pass.
 
 Every card lands alone, with its own commit on main ([One card at a time](#one-card-at-a-time)). Cards that share a
 file land in turn. A card whose change still applies
-to a main that moved keeps its review and its passes, with no second run. A change reworked to fit is reviewed and
-tested again (`conveyor/README.md`, Same-file cards).
+to a main that moved keeps its review and its passes, with no second run. If only Markdown files conflict at
+landing, Conveyor tries the fast resolver once. Even if the merge needs another review, the test pass stands
+when the change outside Markdown stays the same (`conveyor/README.md`, Same-file cards).
 
 A ready card lands first. A card is ready when its review gave a GO and its tests passed. It does not wait for a card
 that changes the same files and is still in its tests or its fix, even when that card was picked first. When two cards
@@ -2036,8 +2072,8 @@ are ready, the card that became ready first lands first. The other card is then 
 landed. When its change applies there, its review and its passes stand, even when the landed change uses the
 same test files. Two changes that
 each passed alone can fail together. That failure shows on main, as main red, and the main-red fix card fixes it.
-When its change clashes, one session fits it onto main, and it is reviewed and tested again before it
-lands. A card in the `order` list still goes before the cards that are not in it. So the Board shows a ready card as
+If the resolver cannot merge the changes, a code file conflicts or the card hits a second conflict, Conveyor
+starts a rebuild session. A card in the `order` list still goes before the cards that are not in it. So the Board shows a ready card as
 "waiting on card" only when the other card became ready first or is in the `order` list. When a card starts its Test
 step, the cards that wait on its files and are not ready get their places in turn, and each waits on the card before
 it. A ready card gets no place when it has the same place in the `order` list as that card (or neither is in it). A

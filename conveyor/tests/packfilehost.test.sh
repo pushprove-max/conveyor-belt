@@ -4,6 +4,62 @@
 # Engine cases (#3187): the one-file runner, .conveyor/test-file.sh (test.fileCommand: testrun.sh tests()), when the
 # host's temp space keeps a file from starting, or makes it wait: the lines it logs for the engine's voidrun() and
 # hostwaited(), which keep such a run from being read as a failed test or counted toward the card's block.
+# The standalone command used to fork pgrep after each file. It must carry and call the slot helper.
+t_filegroupcheck() {
+  local d=$T/$CASE
+  setup '[]'
+  fx_in "slot_grouplive() { echo \"\$1\" >> '$d/groups'; return 1; }
+    export CONVEYOR_TEST_LOG='$d' CONVEYOR_TEST_RERUN='$d/red'
+    printf 'fail\ta.test.sh\n' > '$d/red'
+    cmd=\$(filecmd true) && bash -c \"\$cmd\""
+  [ "$RC" = 0 ] && grep -Eq '^[1-9][0-9]+$' "$d/groups" ||
+    fail "standalone file command missed the group probe: $(cat "$d/run.out")"
+}
+
+# df alone overstates free space. A partial block uses a whole KB of the live user quota.
+t_packsharequota() {
+  (
+    . "$SRC/../.conveyor/test-share.sh"
+    df() { printf 'header\nstub 9000 0 9000 0%% /stub\n'; }
+    # Supply Linux if_dqblk without consulting the host, including on macOS.
+    perl() {
+      # syscall passes a pointer for a nonnumeric UID. Check its flags before comparison coerces it.
+      command perl -MB -e 'BEGIN { *CORE::GLOBAL::syscall = sub {
+        return -1 unless (B::svref_2object(\$_[3])->FLAGS & B::SVf_IOK) && $_[3] == $<;
+        $_[4] = pack "Q8L", 4096, 0, 1025, 0, 0, 0, 0, 0, 1;
+        return 0;
+      } }' "$@"
+    }
+    [ "$(OSTYPE=linux share_free "$T/$CASE")" = 4094 ]
+  ) || fail "4096 KB less 1025 bytes must leave 4094 KB, despite df reporting 9000 KB"
+}
+
+# Two checkout walks or two probes of the same live share hold up the next runner.
+t_packsharescan() {
+  local d=$T/$CASE
+  (
+    cd "$d" && mkdir checkout tmp shares && cd checkout || exit 1
+    . "$SRC/../.conveyor/test-share.sh"
+    . "$SRC/lib/slots.sh"
+    exec 9>"$d/shares/r.live" && flock 9 && printf '1024\t/stub\t/other/f\n' >&9 || exit 1
+    touch "$d/shares/r.stale"
+    flock() { if [ "$1" = -n ]; then echo probe >> "$SHARE_DIR/probes"; fi; command flock "$@"; }
+    share_free() { echo 3072; }
+    find() { echo "${CONVEYOR_DEPS_OUT-unset}" >> "$d/scans"; command find "$@"; }
+    writefiles() {
+      touch -t 200001010000 "$TMPDIR.pid" &&
+        dd if=/dev/zero of=large bs=1024 count=1024 2>/dev/null
+    }
+    # A command-local assignment would expose the outer runner's trace when share_run unsets it.
+    export CONVEYOR_DEPS_OUT=$d/trace
+    SHARE_DIR=$d/shares SPACE=/stub SHARE=1 RESERVEKB=1024 LIMKB=1024 SHARE_TIMES='' \
+      share_run check "$d/tmp/f" writefiles > "$d/out"
+    [ "$?" = 1 ] && [ "$(cat "$d/scans")" = unset ] && [ "$(cat "$d/shares/probes")" = $'probe\nprobe' ] &&
+      [ -f "$d/shares/r.live" ] && [ ! -e "$d/shares/r.stale" ] &&
+      grep -qF "$PWD/large:" "$d/out" && grep -qF "KB in $PWD, outside its temp folder" "$d/out"
+  ) || fail "wrong scan count, reservations or quota failures: $(cat "$d/scans" "$d/shares/probes" "$d/out")"
+}
+
 # Doubling TSV escapes in the Node pattern matches the printed escapes and skips the failed case.
 t_packnodeescape() {
   setup '[]'
@@ -124,7 +180,7 @@ hostrun() { # <host json> <path> [shares folder]
 # room in the temp space; hostwaited() never saw the wait, and cardfailed() counted a run whose file waited and then
 # did not start toward the card's block, which a wait for room must not. Here df shows no room until the run's log
 # (CONVEYOR_TEST_LOG) has that wait line, so the file starts only once it is logged; testTmpWaitSec 10 is far past the
-# wait's first check, which logs it, and without it the file waits the 10 s and does not start. python3 fails, so no
+# wait's first check, which logs it, and without it the file waits the 10 s and does not start. Perl fails, so no
 # quota of the host is read (share_quota).
 t_hostwaitlog() {
   local b=$T/$CASE/bin

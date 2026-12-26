@@ -27,6 +27,22 @@ promptcount() { # <file> <count> <literal blocks...>
   done
 }
 
+# A card review repeated the Spine, but a standalone review needs the whole rule.
+t_promptspine() {
+  setup '[]'
+  tune '.pipelineFiles = ["engine/*.sh"] | .test.cardSpine = ["s1.test.sh"]'
+  fx_in "$(declare -f promptcount)"'
+    dir=$T/$CASE
+    rules=$(cardrules "{}") && brief=$(cardprompt c7 header "$rules" body) || exit 1
+    rulesfirst "$CARDS/c7" "$REVIEW" "$brief" > "$dir/card"
+    rulesfirst "$CARDS/c7" "$REVIEW" body > "$dir/standalone"
+    [[ $(<"$dir/card") == "# Rules"*"$rules"*"$SPINEBRIEF"*"Conveyor card c7."* ]] || exit 1
+    promptcount "$dir/card" 1 "$SPINE" "$SPINEBRIEF"
+    promptcount "$dir/standalone" 1 "$SPINE"
+    promptcount "$dir/standalone" 0 "$SPINEBRIEF"'
+  [ "$RC" = 0 ] || fail "wrong Spine in review prompt: $(cat "$T/$CASE/run.out")"
+}
+
 # Catch rule growth, duplicate instructions and rules sent to the wrong role.
 t_promptbudget() {
   ckpt after_nogo
@@ -54,11 +70,16 @@ t_promptbudget() {
     # Capture the instructions cardreview sends after a one-line fix to a two-line change.
     c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=2 rounds=0 rv=$REVIEWT prv=""
     fixtree=$(git -C "$wt" write-tree) && told 1 "echo three >> a.txt" && refix=1 || exit 1
+    # A re-review repeated its own declines under conflicting instructions.
+    declined c7 7 judge own "a.txt:1 prior" fixed && declined c6 6 judge other "a.txt:2 earlier" fixed || exit 1
+    apitries() { rulesfirst "$5" "$7" "$6" > "$T/$CASE/assembled"; echo "{}"; }
     reviewed() {
       printf "%s" "$3" > "$T/$CASE/fix-review" || return 1
+      review "$1" "$2" "$3" >/dev/null || return 1
       printf "%s\n" "EARLIER: E1 holds" "USER-VISIBLE: no" "VERDICT: GO" > "$1.review" && echo "{}"
     }
     cardreview || exit 1
+    promptcount "$dir/assembled" 1 "a.txt:1 prior" "a.txt:2 earlier" "(declined: own)"
 
     promptcount "$dir/build-false" 2 "$TESTRUNS"
     promptcount "$dir/build-false" 1 "Run the pack checks."
@@ -75,6 +96,9 @@ t_promptbudget() {
 
   # Reviewed word and UTF-8 byte limits: measured sizes plus 10%, rounded up to a multiple of 512.
   promptbytes "$core" 13312
+  # Decision instructions leaked from the shared card into fixes, reviews and judges.
+  promptcount "$dir/build-false" 0 ".conveyor/decision.json"
+  promptcount "$dir/fix" 0 ".conveyor/decision.json"
   # Bug it catches (#3662): card-lean.md exceeded its 2,500-byte ceiling or leanprompt() omitted the SSOT reuse rule.
   promptbytes "$SRC/rules/card-lean.md" 2500
   promptcount "$dir/lean" 1 "find and use the project's existing helper, parser, formatter, style, or fact; read each fact from its one source"
@@ -103,6 +127,30 @@ t_promptbudget() {
   done
   promptcount "$dir/judge" 1 'F<n> ACCEPT:' 'F<n> DECLINE:'
   promptcount "$dir/judge" 0 "$reply" '## Done when' 'D<n> met:' '# Rules' '# Reviewer findings'
+}
+
+checktesttail() { # <failures> <lines> <bytes>
+  local wt=$T/$CASE/log prompt want
+  # Short lines can exceed the line budget without reaching the byte limit.
+  want=$(awk -v n="$2" 'BEGIN { for (i=1; i<=n; i++) print i }')
+  printf 'older\n%s\n' "$want" > "$wt.test" || return 1
+  prompt=$(testfixprompt brief "$wt" 1 "$1") || return 1
+  [[ $prompt == *"$wt.test"* && ${prompt#*The end of the test output:$'\n'} == "$want" ]] || return 1
+  # The byte cut falls inside the older line. Keep only the complete diagnostic after it.
+  printf -v want '%0*d' "$(($3 - 2))" 1
+  printf 'old\n%s\n' "$want" > "$wt.test" || return 1
+  prompt=$(testfixprompt "" "$wt" 1 "$1") || return 1
+  [[ $prompt == *"$wt.test"* && ${prompt#*The end of the test output:$'\n'} == "$want" ]]
+}
+t_testfixtail() {
+  setup '[]'
+  # A command without a runner log must keep the longer tail even when listed as failed.
+  fx_in "$(declare -f checktesttail)
+    checktesttail '{\"files\":[{\"file\":\"a.test\",\"cases\":[{\"name\":\"sum\",\"line\":\"FAIL [sum]\"}]}]}' 40 4000 &&
+    checktesttail '{\"files\":[{\"file\":\"a\",\"cases\":[]},{\"file\":\"b\",\"cases\":[],\"output\":\"compile error\"}]}' 40 4000 &&
+    checktesttail '{\"files\":[{\"file\":\"npm test\",\"cases\":[]}]}' 200 20000 &&
+    checktesttail '{\"files\":[]}' 200 20000"
+  [ "$RC" = 0 ] || fail "test fix lost the log path or kept the wrong raw lines"
 }
 
 # A fix must not see excluded reasons, stale locks or unstaged changes, even on a warm resume.
@@ -171,7 +219,8 @@ t_promptcond() {
 
     depsback() { return 0; }; planneed() { echo 0; }; mockupshots() { :; }; willcheck() { :; }; surveytimes() { :; }
     mutsession() { echo "$7"; }; causekept() { :; }; checked() { return 1; }
-    buildsession() { printf "%s" "$4" > "$bcap"; echo "{}"; }
+    sprompt=$(cardprompt c7 header rules "Build it.")
+    buildsession() { printf "%s" "$4" > "$bcap"; leanprompt "$4" c7 > "$bcap.lean"; echo "{}"; }
     capbuild() { CARDCTL="{\"rules\":{\"teststeponly\":$1}}" issue=$2 bcap=$3 cardbuild; }
     capbuild false "$(<"$dir/nonbug")" "$dir/cb-nonbug"
     capbuild false "$(<"$dir/bug")" "$dir/cb-bug-false"
@@ -193,6 +242,10 @@ t_promptcond() {
   promptbytes "$dir/bug-first-step" 244
 
   promptcount "$dir/rev-none" 1 "Build it."
+  # Moving decisions out of shared rules must keep the filing instructions in both build modes.
+  for f in "$dir/cb-nonbug" "$dir/cb-nonbug.lean"; do
+    promptcount "$f" 1 '.conveyor/decision.json' '`filings`' 'ONE-WAY: ' 'with `WONT-FIX: ` (on' 'with `FILE: ` (after'
+  done
   promptcount "$dir/rev-none" 0 "# The card's Assumed lines" "contradict assumed facts"
   promptcount "$dir/rev-assumed" 1 "# The card's Assumed lines" "against the issue" \
     "code or tests that contradict assumed facts" 'An `Assumed:` line the issue does not support is a finding.' \

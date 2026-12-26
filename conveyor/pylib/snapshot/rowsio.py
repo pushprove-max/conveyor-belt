@@ -205,15 +205,44 @@ def archfold(lines, c):
 
 
 def archsummary(f, archat, c, live, whole):
+    """Reuse each month's fold. Cards spanning months need their original lines in archive order."""
+    from . import linesum
+
+    code = linesum._code(sys.modules[__name__], rowsview, views, schema).hexdigest()
+    version = [rowskey(f, c), runskept.code(), code]
+    rows, pushes, judged, selected = {}, [], [], {}
+    months, repeated = [], set()
+    for entry in archat:
+        arch, ps, js, raw = _month(f, entry, c, live, whole, version)
+        ids = {r["card"] for r in arch}
+        repeated.update(ids.intersection(rows))
+        months.append((entry, ids))
+        rows.update((r["card"], r) for r in arch)
+        pushes.extend(ps)
+        judged.extend(js)
+        for card, data in raw.items():
+            selected.setdefault(card, bytearray()).extend(data)
+    repeated -= whole
+    if repeated:
+        parts = []
+        for entry, ids in months:
+            if ids & repeated:
+                parts.extend(_month(f, entry, c, live, ids & repeated, version)[3].values())
+        for row in rowsview.rows(views.records(b"".join(parts)), c):
+            rows[row["card"]] = row
+    return rowsview.sort_by(list(rows.values()), lambda r: r["card"]), pushes, judged, selected
+
+
+def _month(f, entry, c, live, whole, version):
     """Read the index and the selected ranges from one open file, even if another build replaces it."""
     from . import linesum  # linesum imports the live row reader.
 
-    path = f.state + ".archive"
+    archat = [entry]
+    path = f.state + ".archive." + os.path.basename(entry[0])
     # A replacement needs movedout() with this copy's live lines. Never share that result.
     key = None
     if archat == [archstat(p) for p, *_ in archat]:
-        code = linesum._code(sys.modules[__name__], rowsview, views, schema).hexdigest()
-        key = linesum.sha(enc([archat, rowskey(f, c), runskept.code(), code]).encode())
+        key = linesum.sha(enc([entry, version]).encode())
         try:
             with open(path, "rb") as src:
                 if src.readline().strip() == key.encode():
@@ -247,7 +276,7 @@ def archsummary(f, archat, c, live, whole):
         header = f"{key}\n{linesum.sha(meta)}\n".encode()
         with nofollow.directory(os.path.dirname(os.path.abspath(path))) as directory:
             nofollow.replace_atomic(directory, os.path.basename(path), b"".join([header, meta, *groups.values()]), sync=flushed)
-        for suffix in (".archrows", ".archpushes", ".archjudged"):
+        for suffix in (".archive", ".archrows", ".archpushes", ".archjudged"):
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(f.state + suffix)
     return arch, pushes, judged, {card: groups[card] for card in whole.intersection(groups)}

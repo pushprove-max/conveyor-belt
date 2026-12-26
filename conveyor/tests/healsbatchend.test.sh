@@ -54,6 +54,41 @@ t_healsfixedseen() {
   [ "$rc" = 2 ] || fail "heals check keep h-1 kept the entry on the mark made before the review listed it again (exit $rc): $out"
 }
 
+bmap() { jq -cn --arg c "$1" '{cards:[{id:"e1",card:$c}]}' > "$ST/testactions/cards.json"; }
+bscanstart() {
+  setup '[]'
+  mkdir -p "$ST/testactions"
+  bline h-a '"e1"' > "$ST/selfheals.jsonl"
+}
+# A failed mapping read must not count as a clean batch scan.
+t_healsbatchbadmap() {
+  bscanstart
+  brec c1-2 0 landed >> "$ST/cards.jsonl"
+  echo '{' > "$ST/testactions/cards.json"
+  fx_in 'healsbatchgone "$SELFHEALS"'
+  [ "$RC" = 1 ] && [ ! -e "$ST/selfheals.jsonl.batchscan" ] || fail "unreadable mapping counted as clean"
+  bmap c1-2
+  fx_in 'healsbatchgone "$SELFHEALS"'
+  [ "$RC" = 0 ] && [ "$(jq -r .dropped.filed "$ST/healsdropped.jsonl")" = c1-2 ] || fail "corrected mapping not read"
+}
+
+# Unchanged turns must skip both histories, but a same-size edit of the batch mapping must wake the scan.
+t_healsbatchscan() {
+  bscanstart
+  mkdir -p "$ST/archive"
+  bmap c1-1
+  touch -t 200001010000 "$ST/testactions/cards.json"
+  brec c1-2 0 landed > "$ST/archive/ended.jsonl"
+  fx_in 'healsbatchgone "$SELFHEALS" && [ -s "$SELFHEALS" ] || exit 1
+    endedrecs() { return 1; }
+    stdb() { return 1; }
+    healsbatchgone "$SELFHEALS"'
+  [ "$RC" = 0 ] || fail "unchanged batch scanned history: $(cat "$T/$CASE/run.out")"
+  bmap c1-2
+  fx_in 'healsbatchgone "$SELFHEALS"'
+  [ "$RC" = 0 ] && [ "$(jq -r .dropped.filed "$ST/healsdropped.jsonl")" = c1-2 ] || fail "new mapping missed ended card c1-2: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (#3164): healsbatchgone() read the card records and the ended list again for each batch card the
 # list holds (a healsbatchcard() call for each, and cardall() for a Tests page entry), so with hundreds of batch cards the
 # turn's healsexpire step took minutes on a loaded machine. 200 batch cards: 100 with an issue (20 of them archived to

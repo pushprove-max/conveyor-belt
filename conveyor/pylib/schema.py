@@ -575,6 +575,7 @@ class CardRecord(Shape):
     engine: AStr = ABSENT
     stalls: ANum = ABSENT
     judge: ADict = ABSENT
+    judgeSkipped: Literal["P0/P1"] = ABSENT
     patch: AStr = ABSENT
     main: AStr = ABSENT
     seen: AStr = ABSENT

@@ -6,9 +6,11 @@ the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot
 # unit: conveyor/pylib/snapshot/runskept.py
 # unit: conveyor/pylib/snapshot/linesum.py
 # unit: conveyor/pylib/snapshot/records.py
+import contextlib
 import importlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -50,7 +52,7 @@ class Runs(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
         self.f = types.SimpleNamespace(state=os.path.join(self.d.name, "cards.jsonl"))
-        self.kept = self.f.state + ".cardruns"
+        self.kept = self.f.state + ".cardruns.db"
         # a0 and a are two runs of issue 1 (a0 blocked, retried); b is blocked, waiting to now; c's queue time, 10:15
         # to its pick at 10:20, holds a full sample.
         a0 = card("a0", 1, "40", "45", retried=True, retriedAt="2026-11-17T10:50:00Z")
@@ -88,7 +90,16 @@ class Runs(unittest.TestCase):
         self.smp += [sample("10:17"), sample("11:00")]
         self.assertEqual(self.made(1794920400), ["c"], "a sample in c's queue time made other than c again")
         self.cs[1] = {**self.cs[1], "usd": 2}
+        # Replacing unchanged rows used to rewrite the entire cache on one issue change.
+        with contextlib.closing(sqlite3.connect(self.kept)) as db:
+            db.executescript("""
+                CREATE TABLE writes(issue);
+                CREATE TRIGGER inserted AFTER INSERT ON runs BEGIN INSERT INTO writes VALUES(new.issue); END;
+                CREATE TRIGGER updated AFTER UPDATE ON runs BEGIN INSERT INTO writes VALUES(new.issue); END;
+            """)
         self.assertEqual(self.made(1794920400), ["a0", "a"], "a changed card made other than its issue's cards again")
+        with contextlib.closing(sqlite3.connect(self.kept)) as db:
+            self.assertEqual(db.execute("SELECT * FROM writes").fetchall(), [(runskept.issuekey_str(1),)])
 
     def test_issue_zero_reuses_ended_cards_when_next_pick_changes(self):
         # One changed pick used to invalidate every issue-zero card. Its replacement and an earlier
@@ -129,6 +140,18 @@ class Runs(unittest.TestCase):
         a["x"].update(blockedAt=a["x"]["endAt"], endAt="2026-11-17T10:02:00Z")
         self.assertEqual(self.made(now), ["a", "b"])
 
+    def test_concurrent_build_cannot_publish_mixed_groups(self):
+        # Another snapshot updates a group the first build means to reuse before it commits.
+        now = 1794913200
+        self.runs(now)
+        pending = runskept.Cache(self.f, [60, YES])
+        self.cs[1] = {**self.cs[1], "usd": 2}
+        self.runs(now)
+        self.cs[1] = {**self.cs[1], "usd": 1}
+        runskept.cardruns(self.f, self.cs, now + 1, self.smp, 60, YES, cache=pending)
+        self.cs[1] = {**self.cs[1], "usd": 2}
+        self.assertEqual(self.made(now), [], "stale build overwrote the other snapshot's groups")
+
     def test_name_in_two_issues(self):
         # A card name in two issues: every card is made again, as one issue (runs are found by name).
         self.runs(1794913200)
@@ -143,19 +166,19 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.runs(1794913200), ([], []), "a build with no cards gave cards or waits")
 
     def test_summary_not_its_body(self):
-        # A summary whose body is not the one its first line names (its checksum) is not used.
+        # A summary with a missing group must fail its header check.
         self.runs(1794913200)
-        with open(self.kept, "ab") as fh:
-            fh.write(b"x")
+        with contextlib.closing(sqlite3.connect(self.kept)) as db, db:
+            db.execute("DELETE FROM runs WHERE issue=?", (runskept.issuekey_str(1),))
         self.assertEqual(self.made(1794913200), ["a0", "a", "b", "c"], "a summary with another body was used")
 
-    def test_matching_stamp_skips_body_checksum_and_unknown_field_reads_text(self):
+    def test_no_full_body_checksum_and_unknown_field_reads_text(self):
         self.runs(1794913200)
-        with open(self.kept, "rb") as fh:
-            body = fh.read().split(b"\n", 1)[1]
+        with contextlib.closing(sqlite3.connect(self.kept)) as db:
+            size = db.execute("SELECT sum(length(body)) FROM runs").fetchone()[0]
         with mock.patch.object(linesum, "sha", wraps=linesum.sha) as digest:
             rows, _ = self.runs(1794913200)
-        self.assertNotIn(mock.call(body), digest.call_args_list)
+        self.assertLess(max(len(call.args[0]) for call in digest.call_args_list), size)
         printed = rows[0].printed
         title = printed.pop("title")
         with mock.patch.object(views, "parse", wraps=views.parse) as parse:
@@ -178,10 +201,8 @@ class Runs(unittest.TestCase):
         lin = ("g1", len(data))
         got1 = runskept.cardruns(self.f, self.cs, 1794913200, self.smp, 60, YES, lineage=lin, link=link, env="e1")
         self.assertEqual(enc(list(got1)), enc(list(metrics.cardruns(self.cs, 1794913200, self.smp, 60, YES))))
-        with open(self.kept, "rb") as fh:
-            head = fh.readline().decode("utf-8").split()
-        self.assertIn("g1", head, f"cards.jsonl.cardruns header lacks lineage: {head}")
-        self.assertIn(str(len(data)), head, f"cards.jsonl.cardruns header lacks byte offset: {head}")
+        meta, _ = runskept.readkept(self.kept)
+        self.assertEqual((meta["g"], meta["b"]), lin)
         # Append 3 lines for a new card d (issue 4); unchanged closed issues 1 and 3 must not be JSON-encoded again.
         d_card = card("d", 4, "30", "35")
         appended = [json.dumps({"card": "d", "issue": 4, "step": s, "time": f"2026-11-17T10:3{i}:00Z"}, separators=(",", ":"))
@@ -216,7 +237,7 @@ class SnapshotRows(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.st, self.args = self.asm.fixture(folder.name)
         self.path = os.path.join(self.st, "cards.jsonl")
-        self.kept = self.path + ".cardruns"
+        self.kept = self.path + ".cardruns.db"
 
     def build(self):
         with mock.patch.object(self.asm.assemble.procs, "dfk", return_value=10 * 1048576):
@@ -312,6 +333,32 @@ class SnapshotRows(unittest.TestCase):
         self.assertEqual(after["historySum"], before["historySum"])
         self.assertFalse(any(isinstance(call.args[0], views.PrintedRow) for call in strip.call_args_list))
 
+    def test_rest_reused_until_seven_day_boundary_or_edit(self):
+        # A warm build used to parse the list twice and serialize and replace the whole history twice.
+        tail = self.asm.assemble.snaptail
+        declined = importlib.import_module("pylib.snapshot.declined")
+        path = os.path.join(self.st, "declined.jsonl")
+        rows = [{"card": "old", "time": "2026-10-01T00:00:00Z"}, {"card": "recent", "time": "2026-11-03T12:00:00Z"}]
+        self.asm.write(path, "".join(json.dumps(x) + "\n" for x in rows))
+        with mock.patch.object(self.asm.assemble.Facts, "clock", return_value=self.asm.NOW) as clock:
+            first = json.loads(self.build())
+            self.assertEqual(first["declinedRest"], rows[:1])
+            with mock.patch.object(declined, "values", wraps=declined.values) as parse, \
+                    mock.patch.object(tail, "enc", wraps=tail.enc) as encode, \
+                    mock.patch.object(tail, "writeatomic", wraps=tail.writeatomic) as write:
+                warm = json.loads(self.build())
+            self.assertEqual(first["historySum"], warm["historySum"])
+            parse.assert_called_once()
+            self.assertNotIn(mock.call(rows[:1]), encode.call_args_list)
+            self.assertFalse(any(".declined-" in c.args[0] for c in write.call_args_list))
+            clock.return_value += 1
+            aged = json.loads(self.build())
+            self.assertNotEqual(first["historySum"], aged["historySum"])
+            self.assertEqual(aged["declinedRest"], rows[::-1])
+            rows[0]["finding"] = "changed"
+            self.asm.write(path, "".join(json.dumps(x) + "\n" for x in rows))
+            self.assertNotEqual(aged["historySum"], json.loads(self.build())["historySum"])
+
     def test_benchmark_reads_session_price_from_snapshot_without_old_price_file(self):
         with open(self.path, "a") as fh:
             fh.write(self.asm.line(self.asm.OPEN, 5, "build", "03:30:00", model="claude-sonnet-4-5",
@@ -343,20 +390,29 @@ class SnapshotRows(unittest.TestCase):
 
     def test_same_size_damage_rebuilds_the_printed_row(self):
         cold = self.build()
-        with open(self.kept, "r+b") as fh:
-            original = fh.read()
-            fh.seek(original.index(b'"four"'))
-            fh.write(b'"oops"')
-        stamp = os.stat(self.kept).st_mtime_ns + 1000000000
-        os.utime(self.kept, ns=(stamp, stamp))
+        with contextlib.closing(sqlite3.connect(self.kept)) as db, db:
+            issue, original = db.execute("SELECT issue, body FROM runs WHERE instr(body, ?)", (b'"four"',)).fetchone()
+            db.execute("UPDATE runs SET body=? WHERE issue=?", (original.replace(b'"four"', b'"oops"'), issue))
         repaired = self.build()
         if repaired != cold:
             self.fail(self.asm.snapshot_diff(cold, repaired))
-        with open(self.kept, "rb") as fh:
-            self.assertEqual(fh.read().split(b"\n", 1)[1], original.split(b"\n", 1)[1])
+        with contextlib.closing(sqlite3.connect(self.kept)) as db:
+            self.assertEqual(db.execute("SELECT body FROM runs WHERE issue=?", (issue,)).fetchone()[0], original)
 
 
 class KeepCopy(unittest.TestCase):
+    def test_reader_link_keeps_old_bytes_on_append(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"))
+            records.keepcopy(f, ["0 1 m 3", "{}"])
+            reader = os.path.join(d, "reader")
+            os.link(records.link(f), reader)
+            os.unlink(records.link(f))
+            lines, _ = records.keepcopy(f, ["1 2 m 3", "{}"])
+            self.assertEqual(lines, ["{}", "{}"])
+            with open(reader) as old:
+                self.assertEqual(old.read(), "{}\n")
+
     def test_keepcopy_does_not_reread_kept_copy_on_incremental_builds(self):
         """Self-heals entry hb09c7c44818b. Bug caught: keepcopy() read and decoded the whole kept copy from disk on
         every incremental build even when `since cards` returned only the newly appended line (or none)."""
@@ -377,7 +433,11 @@ class KeepCopy(unittest.TestCase):
 
             with mock.patch("builtins.open", spy_open):
                 got1, lin1 = records.keepcopy(f, [f"0 {b12} m1 {b12}", l1, l2])
+                kp = f.state + ".copy"
+                os.unlink(records.link(f))
+                inode = os.stat(kp).st_ino
                 got2, lin2 = records.keepcopy(f, [f"{b12} {b12 + b3} m2 {b3}", l3])
+                self.assertEqual(inode, os.stat(kp).st_ino, "an unlinked append copied the whole file")
                 got3, lin3 = records.keepcopy(f, [f"{b12 + b3} {b12 + b3} m2 0"])
             self.assertEqual(reads, [], f"keepcopy() read the whole copy from disk on initial/incremental builds: {reads}")
             self.assertEqual((got1, lin1[1]), ([l1, l2], b12))
@@ -430,9 +490,8 @@ class KeepCopy(unittest.TestCase):
             self.assertEqual(copy_reads, [], f"assemble.run() re-read the whole kept copy: {copy_reads}")
             self.assertNotIn(asm.LANDED, encoded, f"unchanged landed card was encoded in runskept: {encoded}")
             self.assertIn(c9, encoded, f"newly appended card was not encoded in runskept: {encoded}")
-            with open(os.path.join(st, "cards.jsonl.cardruns"), "rb") as fh:
-                head = fh.readline().decode("utf-8").split()
-            self.assertEqual(head[2:4], [lin_g, str(os.path.getsize(os.path.join(st, "cards.jsonl")))], head)
+            meta, _ = runskept.readkept(os.path.join(st, "cards.jsonl.cardruns.db"))
+            self.assertEqual((meta["g"], meta["b"]), (lin_g, os.path.getsize(os.path.join(st, "cards.jsonl"))))
             self.assertIn(c9, [c["card"] for c in json.loads(out2)["metrics"]["cards"]])
 
 

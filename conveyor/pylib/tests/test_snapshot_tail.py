@@ -98,6 +98,14 @@ ARCH = [{"card": "c9", "step": "review", "time": "2026-10-01T00:00:00Z", "model"
 
 
 class Declined(unittest.TestCase):
+    def test_late_review_changes_declined_component(self):
+        # A late review must invalidate an old finding even though the declined file did not change.
+        f = F("/x", clock=lambda: NOW + 8 * 86400)
+        base = declined.declined(f, DL, [], OLD, ARCH, parsed=[])
+        late = declined.declined(f, DL, REC, OLD, ARCH, parsed=[])
+        self.assertNotEqual(base["version"], late["version"])
+        self.assertNotEqual(base["rest"], late["rest"])
+
     def test_declined(self):
         """Bug caught: the Python snapshot has no Declined part, or reads it otherwise: a judge's line must carry the
         round and numbered findings of the review it was declined in (the archive's reviews count, a finding with no
@@ -726,7 +734,10 @@ class Cuts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as st:
             # Bug caught: HISTORY had no day, so the Board laid a next day's landings into a record of the day before.
             hs = snaptail.history(F(st), dict(FULL, day="2026-11-10"), io.StringIO())
-            self.assertEqual(json.loads(read(os.path.join(st, "history.json"))), {
+            path = os.path.join(st, "history.json")
+            joined = json.loads(read(path))
+            joined["declinedRest"] = json.loads(read(path + ".declined-" + joined["declinedRest"]))
+            self.assertEqual(joined, {
                 "day": "2026-11-10", "landed": FULL["landed"], "metrics": {"cards": m["cards"], "origins": {"h24": {"o": 1}, "d7": {"o": 2}},
                                                       "blockedSpend": m["blockedSpend"], "splitOutcome": m["splitOutcome"]},
                 "cost": FULL["cost"], "declinedRest": FULL["declinedRest"], "pushedCards": FULL["pushedCards"]})

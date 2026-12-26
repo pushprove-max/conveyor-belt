@@ -10,6 +10,42 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
 
+# Pause the first attribution until a second report contends or duplicates it. A repeat must skip discovery too.
+t_redblameonce() {
+  setup '[]'
+  mkfifo "$STUB/ready" "$STUB/resume" || fail "attribution barriers"
+  fx_in 'cd "$R" || exit 8
+    s=$(git rev-parse HEAD)
+    git() { [ "$1" != grep ] || echo grep >> "$STUB/discovery"; command git "$@"; }
+    brokeby() { echo "{\"sha\":\"$2\",\"card\":\"c0\",\"issue\":1}"; }
+    blamed() {
+      echo "$1" >> "$STUB/blame"
+      if [ "$1" = c1 ]; then
+        echo ready > "$STUB/ready"
+        read -r _ < "$STUB/resume"
+      else
+        echo duplicate > "$STUB/resume"
+      fi
+    }
+    ( mainred c1 "a.test: one" a.test "$s"; rc=$?
+      [ -s "$STUB/blame" ] || echo missing > "$STUB/ready"
+      exit "$rc" ) &
+    first=$!
+    read -r event < "$STUB/ready"
+    if [ "$event" != ready ]; then wait "$first"; exit 8; fi
+    (
+      flock() {
+        command flock -n "$@" && return 0
+        echo blocked > "$STUB/resume"
+        command flock "$@"
+      }
+      mainred c2 "a.test: one" a.test "$s"
+    ) && wait "$first" && mainred c3 "a.test: one" a.test "$s" &&
+      jq -e "[.reds[].cases[].landing.card] == [\"c0\"]" "$MAINRED"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/blame")" = c1 ] || fail "concurrent reports repeated or lost attribution: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/discovery")" = grep ] || fail "duplicate reports repeated git grep"
+}
+
 # Bug it catches: the runs of blamed() lost their worktree (not made at the commit, or made with no dependency links),
 # so no landing was named as the cause of a red main, or a worktree was left behind. `a.test: one` passes at the
 # landing's parent p, whose ok.txt is a link into deps/, a dependency folder of main's checkout alone (linkFromMain)

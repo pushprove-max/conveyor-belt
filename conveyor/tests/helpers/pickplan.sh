@@ -2,6 +2,21 @@
 # Case helpers of pickplan.test.sh: the pick plan's fixture (the cards with no GitHub issue, the plan's GitHub read,
 # the loop's pick turn) and a count of the picked lines.
 
+# <id> [<worktree fields>]...: each entry's card set to its id, with its picked line and a blocked one: a card blocked
+# on its first build, due to be given back (tcfirst(), lib/partwait.sh). An id's worktree fields (a JSON object, its
+# process: {"pid": ..., "started": ...}), when given, add its worktree line between the two.
+ppback() {
+  local c w
+  while [ $# -gt 0 ]; do
+    c=$1 w=null; shift; [[ ${1:-} != '{'* ]] || { w=$1; shift; }
+    jq -c --arg c "$c" '.cards |= map(if .id == $c then .card = $c else . end)' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" \
+      && jq -cn --arg c "$c" --argjson w "$w" '{card: $c, issue: 0, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: ""}
+        | (. + {step: "picked", reason: "", title: "card \($c)", noIssue: "Card", entry: $c}), (if $w then . + {step: "worktree", reason: ""} + $w else empty end),
+          (. + {step: "blocked", reason: "the build failed"})' >> "$ST/cards.jsonl" \
+      || fail "card $c was not blocked"
+  done
+}
+
 # The cards with no GitHub issue: each "<id> <time> [<body>]" an entry that waits to be picked.
 ppcards() {
   mkdir -p "$ST/testactions" && jq -Rcn '{cards: [inputs | split(" ") | {title: "card \(.[0])", body: (.[2:] | join(" ") | if . == "" then "Do it." else . end), time: .[1], id: .[0], card: null, label: "Card"}]}' \

@@ -85,7 +85,11 @@ t_codecache() {
     || fail "commit B2 with a test file, or the cache in the checkout, was not made"
   out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule=""; sayself "$B" "$D/conveyor" || exit 9
     git() { [ "${3:-}" != archive ] || echo "git $*" >> "$STUB/archives"; command git "$@" 8>&-; }
+    # An extra validation inside switchload used to read names three times per switch.
+    eval "$(declare -f names | sed "1s/^names /realnames /")"
+    names() { echo "${FUNCNAME[1]}" >> "$STUB/loads"; realnames; }
     for k in c-5 c-6; do ( began "$k" 5 build && echo "$k on $RAN" ); done
+    unset -f names; eval "$(declare -f realnames | sed "1s/^realnames /names /")"
     ( cardload "$B" c-7 && echo "c-7 on $RAN" ); codecache "" || echo "no name refused"' 2>&1)
   for k in c-5 c-6; do
     grep -qxF "conveyor: card $k: Conveyor took commit $B; the card goes on with the new code from its build step, and no passed step runs again" <<<"$out" \
@@ -93,10 +97,12 @@ t_codecache() {
     [ "$(st "select(.card == \"$k\" and .step == \"start\") | .engine // \"\"")" = "$B" ] || fail "$k's build start line does not name $B, the commit it took: $(st "select(.card == \"$k\")" 2>&1) $out"
   done
   grep -qxF "c-7 on $B" <<<"$out" || fail "c-7 was not loaded on $B: $out"
+  [ "$(grep -cx switchcode "$STUB/loads")" = 4 ] && ! grep -qx switchload "$STUB/loads" ||
+    fail "expected validation and live names loads per switch: $(cat "$STUB/loads")"
   [ "$(grep -c " archive .* $A " "$STUB/archives")" = 1 ] && [ "$(grep -c " archive .* $B " "$STUB/archives")" = 1 ] && [ "$(wc -l < "$STUB/archives")" = 2 ] \
     || fail "two cards that take $B from $A, and a third loaded on $B, did not archive each engine commit once: $(cat "$STUB/archives" 2>&1) $out"
-  [ "$(ls -A "$c/" | paste -sd,)" = "$(printf '%s\n' .lock .use "$A" "$B" | sort | paste -sd,)" ] || fail "the cache holds other than $A and $B: $(ls -A "$c/" | paste -sd,) $out"
-  [ -f "$c/$B/lib/card.sh" ] && [ ! -e "$c/$B/tests" ] || fail "the cache's $B is not the engine without its tests: $(ls "$c/$B" | paste -sd,)"
+  [ "$(ls -A "$c/" | paste -sd,)" = "$(printf '%s\n' .lock .use "$A.bundle" "$B.bundle" | sort | paste -sd,)" ] || fail "the cache holds other than $A and $B: $(ls -A "$c/" | paste -sd,) $out"
+  [ -f "$c/$B.bundle/conveyor/lib/card.sh" ] && [ ! -e "$c/$B.bundle/conveyor/tests" ] || fail "the cache's $B is not the engine without its tests: $(ls "$c/$B.bundle/conveyor" | paste -sd,)"
   grep -qxF "no name refused" <<<"$out" || fail "codecache made a folder for an empty commit name: $out"
 }
 
@@ -386,9 +392,8 @@ t_samecodepytests() {
   grep -qxF "not $e" "$T/$CASE/run.out" || fail "a commit that changes pylib/state.py was read as no engine code: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: codepy() dropped .claude/hooks from its ls-tree paths and regex while keeping dashboard_limit*.py,
-# decision.sh and approval.sh (and conveyor/guards/ via conveyor/). Run through cardcache(), verify a card copy still
-# gets those scripts and guards, omits other .claude/scripts files, and no longer gets .claude/hooks.
+# Bug it catches: a warm card re-archived companion scripts and compared identical function bodies.
+# The card must still get the selected scripts and guards, without other scripts or legacy hooks.
 t_cardcachecodepy() {
   local c copy out
   setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
@@ -402,7 +407,14 @@ t_cardcachecodepy() {
     && git -C "$D" add -A && git -C "$D" commit -qm C && c=$(git -C "$D" rev-parse HEAD) \
     || fail "commit C with .claude/scripts and .claude/hooks was not made"
   copy=$STUB/copy; mkdir -p "$copy"
-  out=$(serveeng "$D/conveyor" "RAN=$B; cardcache '$c' '$copy' '$STUB/load' && echo ok" 2>&1)
+  out=$(serveeng "$D/conveyor" 'RAN=$B
+    compgen() { [ "$*" != "-A function" ] || echo functions >> "$STUB/work"; builtin compgen "$@"; }
+    c=$(git -C "$D" rev-parse HEAD)
+    cardload "$c" cold && grep -qx functions "$STUB/work" || exit 9
+    : > "$STUB/work"
+    git() { case ${3:-} in archive|ls-tree) echo "$*" >> "$STUB/work" ;; esac; command git "$@" 8>&-; }
+    cardcache "$c" "$STUB/copy" "$STUB/load" && . "$STUB/load" && [ "$CODE" = "$STUB/copy/conveyor" ] && echo ok' 2>&1)
+  [ ! -s "$STUB/work" ] || fail "warm card repeated work: $(cat "$STUB/work")"
   grep -qxF ok <<<"$out" || fail "cardcache failed for $c: $out"
   for f in .claude/scripts/dashboard_limit.py .claude/scripts/dashboard_limit_usage.py .claude/scripts/decision.sh .claude/scripts/approval.sh; do
     [ -f "$copy/$f" ] || fail "cardcache copy omitted $f"

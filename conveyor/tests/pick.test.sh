@@ -210,9 +210,9 @@ t_prism() {
 # they are not picked; a record saved before P3 had a switch does not read as P3 on.
 t_p3rule() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P3) <(issue 6 2026-02-01) <(issue 7 2026-03-01 P1))"
-  jq -e '.rules | has("P3") | not' "$ST/control.json" >/dev/null || fail "the seeded record already has a P3 key"
-  [ "$(loop control | jq -c .rules.P3)" = true ] || fail "a record with no P3 key does not read as P3 on: $(loop control)"
-  [ "$(ctlrec rules P3=off | jq -c .rules.P3)" = false ] || fail "rules P3=off did not turn P3 off: $(cat "$ST/control.json")"
+  jq -e '.rules | has("P3") or has("p3fix") | not' "$ST/control.json" >/dev/null || fail "expected a record without either P3 rule"
+  loop control | jq -e '.rules | .P3 == true and .p3fix == false' >/dev/null || fail "an old record must pick P3 with fixes off"
+  ctlrec rules P3=off p3fix=on | jq -e '.rules | .P3 == false and .p3fix == true' >/dev/null || fail "cannot fix P3 with picking off"
   out=$(upqueue); [ "$out" = '[[7],[[5,"P3"],[6,"P3"]],[5,6,7]]' ] \
     || fail "P3 off: the P3 and unprioritised issues are not skipped by the rule P3: $out $(cat "$T/$CASE/err")"
 }
@@ -220,7 +220,7 @@ t_p3rule() {
 t_p3on() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P3) <(issue 6 2026-02-01))"
   [ "$(ctlrec rules P3=off | jq -c .rules.P3)" = false ] || fail "rules P3=off did not turn P3 off: $(cat "$ST/control.json")"
-  [ "$(ctlrec rules P3=on | jq -c .rules.P3)" = true ] || fail "rules P3=on did not turn P3 on: $(cat "$ST/control.json")"
+  ctlrec rules P3=on p3fix=off | jq -e '.rules | .P3 == true and .p3fix == false' >/dev/null || fail "cannot pick P3 with fixes off"
   out=$(upqueue); [ "$out" = '[[5,6],[],[5,6]]' ] \
     || fail "P3 on: the P3 and unprioritised issues are skipped, or not next: $out $(cat "$T/$CASE/err")"
 }

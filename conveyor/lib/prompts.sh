@@ -199,13 +199,13 @@ runnerfiles() {
 # API_PAUSE: a session the model API refused runs again after 1, 2, 4 and 8 times this, and the loop picks no card
 # for 5 times this after such an error (session(), apifresh()). A card blocked by a session that never began its work gets a check session at most this often (startagain()).
 # TESTACTION_TIMEOUT (testActionTimeout): a test action's session (testaction()) is ended once it has run this long. FIXWARMPING (fixWarmPing): keepwarm()'s idle seconds (lib/claudelast.sh).
-TUNABLES='poll idle stuck sessionStuck caseStuck waitLimitMin sample live closeWait pushRetry pushTimeout buildTimeout reviewTimeout testTimeout limitTtl limitOld reviewPause apiPause testActionTimeout fixWarmPing preventSleep'
+TUNABLES='poll idle stuck sessionStuck caseStuck waitLimitMin sample live closeWait pushRetry pushTimeout buildTimeout reviewTimeout testTimeout limitTtl limitOld reviewPause apiPause testActionTimeout codexResumeAge fixWarmPing preventSleep'
 tunables() {
   local t
   # shellcheck disable=SC2034 # each tunable is read by the libs that use it (FIXWARMPING: lib/claudelast.sh)
   packget tunables TUNED && t=$(jq -r --slurpfile s "$CODE/schema/pack.schema.json" --arg k "$TUNABLES" \
       '(($s[0].properties.tunables.properties | map_values(.default)) + .) as $t | $k | split(" ") | map($t[.] | tostring) | join(" ")' <<<"$TUNED") \
-    && read -r POLL IDLE STUCK SESSION_STUCK CASE_STUCK WAIT_LIMIT SAMPLE LIVE CLOSE_WAIT PUSH_RETRY PUSH_TIMEOUT BUILD_TIMEOUT REVIEW_TIMEOUT TEST_TIMEOUT LIMIT_TTL LIMIT_OLD REVIEW_PAUSE API_PAUSE TESTACTION_TIMEOUT FIXWARMPING PREVENTSLEEP <<<"$t"
+    && read -r POLL IDLE STUCK SESSION_STUCK CASE_STUCK WAIT_LIMIT SAMPLE LIVE CLOSE_WAIT PUSH_RETRY PUSH_TIMEOUT BUILD_TIMEOUT REVIEW_TIMEOUT TEST_TIMEOUT LIMIT_TTL LIMIT_OLD REVIEW_PAUSE API_PAUSE TESTACTION_TIMEOUT CODEX_RESUME_AGE FIXWARMPING PREVENTSLEEP <<<"$t"
 }
 # Does a visible change need the owner's yes? The control record's rule (rules.visible), off by default
 # (lib/control-defaults.json), and on when the record cannot be read. Off, no card or issue waits for a `Visible change approved:` line, and no brief or review
@@ -215,14 +215,18 @@ yesrule() { # [the control record, when the caller has read it]
 }
 # The fixed header of a brief; its dependencies sentence (the pack's linkFromMain) is left out when that is empty, its
 # run-the-touched-tests one with teststeponly() on, and its last lines, on a visible change's yes, with "off" (yesrule()).
-header() { # [off]
+header() { # [off|review]
   local l d='' t='the loop runs the changed tests itself
 before the card lands.'
-  packget linkFromMain l && l=$(jq -r 'join(", ")' <<<"$l") || return 1
   # The rule Skip the Test step on in the record the card started on (testskipon(), lib/spine.sh, as teststeponly()
   # reads it): the Test step runs none of the card's tests (testskip(), lib/testrun.sh); d: a test-command-only item is met (DWRULED, lib/dwopen.sh).
   ! testskipon || { t='the rule Skip the Test step is on, so
 the Test step does not run the changed tests before the card lands.'; d=$'\nA Done-when item that asks only that a test command of the pack passes is met by that rule: write `D<n> met: not run by the engine (the rule Skip the Test step is on)`. Judge an item that adds one more clause to such a command on that clause alone.'; }
+  if [ "${1:-}" = review ]; then
+    printf '%s' "${d:+$t$d}"
+    return
+  fi
+  packget linkFromMain l && l=$(jq -r 'join(", ")' <<<"$l") || return 1
   printf '%s' "Make the change this issue asks for, in this worktree, and nothing beyond it.${l:+
 Dependencies are in place: each of these is linked from the main checkout: $l.}"'
 '"$(teststeponly || printf '%s' "Run only the tests your change touches, once, $RUNLOOP; $t ")$WAITLOOP$d"'
@@ -546,7 +550,7 @@ rollouts() { # <file> <prefix>
   { grep -E "^$2: $ROLLOUT" "$1" 2>/dev/null || :; } | jq -cRn --arg k "$2: " "$ROLLOUTJQ"'[inputs] | rollouts($k)'
 }
 # A `DECLINED:` line is a finding the judge declined (judged()), with the judge's reason: it holds no verdict, causes
-# no fix round and is never filed. A `MINOR:` line is an accepted P3 finding while the control record's rule P3 is
+# no fix round and is never filed. A `MINOR:` line is an accepted P3 finding while the control record's rule p3fix is
 # off (minor()): it is listed only, holds no verdict, causes no fix round and is never filed, but it is counted
 # (donewhen.sh counts()). An `OUTSIDE:` line is a finding the judge found real but not caused by the card's change
 # (judged()): it holds no verdict and causes no fix round, and it is filed as a follow-up when the card lands

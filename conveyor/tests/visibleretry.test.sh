@@ -3,6 +3,42 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+
+# A missing visibility answer discarded a finished GO even with approval off, and never got a format retry.
+t_visibleformat() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in "$PREREVIEW"'REVIEW_PAUSE=0 rv=$REVIEW pretold="" fixtree="" rounds=0
+    pretest() { :; }; prereview() { go=""; }; began() { :; }; warmon() { :; }; warmoff() { :; }
+    judgeon() { return 1; }
+    review() {
+      echo try >> "$o"; : > "$1.events"
+      echo "$3" > "$wt.instructions"
+      echo "VERDICT: GO" > "$1.review"
+      echo "{}"
+    }
+    vrule=off heldto="" vmode=any
+    cardreview
+    [ "$res" = GO ] && jq -e ".visible == \"unknown\"" <<<"$rline" && [ "$(cat "$o")" = try ] || exit 2
+    vrule=on vmode="" pass=1 go="" res="" rv="Review the change."
+    cardreview
+    [ "$(grep -cx try "$o")" = 3 ] && grep -q USER-VISIBLE "$wt.instructions" && grep -q "^block: .*USER-VISIBLE" "$o"'
+  allset
+  [ "$RC" = 0 ] || fail "wrong visibility verdict or retry (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
+# An approved lint patch restarted a session because its kept GO omitted the optional line.
+t_visiblelintkept() {
+  setup "$(issue 7 2026-01-01 | jq -s '.[0].body = "Visible change approved: owner"')"
+  loop control rules visible=off >/dev/null || fail "could not turn off visible"
+  fx_in 'printf %s "$LINTYES"'
+  portkept 7 c1-7 "$(cat "$T/$CASE/run.out")it changes lint policy: lint.sh" 'echo check > lint.sh' 'VERDICT: GO'
+  jq '.[0] | .body = ""' "$STUB/issues.json" > "$K/c1-7.body"
+  loop retry 7 >/dev/null || fail "could not retry the approved lint patch"
+  resumed 7
+  jq -e '.rc == 0 and .mode == "land" and .staged == ["lint.sh"]' <<<"$RESUMED" >/dev/null || fail "approved GO was lost: $RESUMED"
+}
 
 # With approval off, every retry used to stop again for the same difference.
 t_visibleretry() {

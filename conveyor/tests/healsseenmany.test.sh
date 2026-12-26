@@ -8,6 +8,18 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A review used to parse the dropped record for each finding. Later sightings must see earlier additions.
+t_healsputmany() {
+  setup '[]'
+  jq -cn '{d:[range(3) | {n:.,heals:true,effect:"self-heals",reason:"why",finding: (if . == 1 then "other" else "same" end)}]}' > "$ST/decisions"
+  fx_in 'eval "real_$(declare -f healsmany)"
+    healsmany() { echo read >> "$SELFHEALS.reads"; real_healsmany "$@"; }
+    healsput c1-1 1 "" "${STATE%/*}/decisions" "$MAIN"'
+  [ "$RC" = 0 ] && [ "$(cat "$ST/selfheals.jsonl.reads")" = read ] &&
+    jq -se 'map([.finding,.sightings]) == [["same",1],["other",null]]' "$ST/selfheals.jsonl" >/dev/null \
+    || fail "healsput read more than once or lost a sighting: $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl")"
+}
+
 # healsseen() with 10 findings in one call, on a list of 500 entries and a record of expired ones, leaves both files as
 # 10 calls of one finding each do. The findings: exact, at another line, with backticks, one of an expired entry, one of
 # a live and an expired entry, one of two live entries at two lines, one twice, and one of no entry.
