@@ -79,7 +79,9 @@ t_h50picksaycounts() {
 t_h50checkbusy() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'echo "{\"id\": \"h-a\", \"file\": null, \"why\": \"w\"}" > "$HEALSCHECK1203"
+  fx_in 'declare -A took=()
+    echo "$HEALSPARKEDAS" > "$HEALSPARKED" || exit 8
+    echo "{\"id\": \"h-a\", \"file\": null, \"why\": \"w\"}" > "$HEALSCHECK1203"
     echo "{\"id\": \"h-a\", \"dropped\": {\"why\": \"dropped\", \"time\": \"2026-12-01T00:00:00Z\"}}" > "$HEALSDROPPED"
     says() { echo "$1 mark=$([ -e "$HEALSCHECK1203DONE" ] && echo y || echo n) why=$(jq -r .dropped.why "$HEALSDROPPED")"; }
     f=$T/$CASE/upkeep.fifo; mkfifo "$f" && exec 7<>"$f" || exit 8; now=paused
