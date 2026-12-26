@@ -214,7 +214,7 @@ cardsother() { # <the loop's own cards, one a line>
 # The wait that ends a turn, in run()'s own variables: until the turn's timer, one of the loop's cards (mine), the
 # machine hold's look (prober, which runends() waits for), the Self-heals upkeep job (keeper, which
 # runends() and a restart wait for) or the sort the pick waits for (sorter, healsonce()) ends, at once when one has ended already. The other jobs (take, relfixes, needsask, maintest, mutnext, idlemerge) never end it:
-# relfixes, started every IDLE seconds, ended during each turn, so a bare `wait -n` returned at once and the loop ran
+# relfixes, started every UPKEEPGAP seconds, ended during each turn, so a bare `wait -n` returned at once and the loop ran
 # turn after turn with no wait (issue 881). A job named that ended before is waited no more: bash keeps its status,
 # and a wait on it returns at once at every turn. The prober is named only while it runs, as nothing clears it.
 # An adopted card is no job of this shell's;
@@ -856,9 +856,11 @@ runpause() {
   # again before the cards are next counted. Its length is worked out here, not in the timer: one ended while it
   # still worked that out wrote an error (a broken pipe) into the loop's output, at any turn.
   turnmark wait; { [ "$running" != 0 ] || pushbusy || [ -n "$waits" ]; } && t=$POLL || t=$IDLE
-  jobtimer "$deadline" "$lostat" "$scanat" "$archiveat" "$((ktried + UPKEEPGAP))" "$((stried + UPKEEPGAP))" \
-    "$((mtried + UPKEEPGAP))" "$((utried + UPKEEPGAP))" "$((gtried + UPKEEPGAP))" \
-    "$((atried + UPKEEPGAP))" "$((rtried + UPKEEPGAP))" "$((ttook + UPKEEPGAP))"
+  jobtimer "$turnstart" "$deadline" '' "$lostat" "$reviver" "$scanat" "$scanner" "$archiveat" "$archiver" \
+    "$((ktried + UPKEEPGAP))" "$keeper" "$((stried + UPKEEPGAP))" "$surveyor" \
+    "$((mtried + UPKEEPGAP))" "$tester" "$((utried + UPKEEPGAP))" "$muter" \
+    "$((gtried + UPKEEPGAP))" "$merger" "$((atried + UPKEEPGAP))" "$asker" \
+    "$((rtried + UPKEEPGAP))" "$fixer" "$((ttook + UPKEEPGAP))" "$taker"
   deadline=$((SECONDS + t))
   sleep "$t" 8>&- & timer=$!
   # The timer is cleared once it is waited for: a wake then kills no other process given its pid.
@@ -925,7 +927,7 @@ run() { # [max-cards] [serve]
     left=-1 ONLYNAMED=$ONLY
     if ghwait >/dev/null; then onlyreport "$issues"; else reportonly=1; fi
   fi
-  local pushsince=$SECONDS triedat=0 firstturn=1 dispatch='' deadline='' recordmark=''
+  local pushsince=$SECONDS triedat=0 firstturn=1 dispatch='' deadline='' turnstart recordmark=''
   pushstart || exit 1
   runturns
   scanend
@@ -947,7 +949,7 @@ runturns() {
       # A stream of records must not postpone the next clock tick.
       if [ -z "$deadline" ] || [ "$SECONDS" -lt "$deadline" ]; then runpause; continue; fi
     fi
-    deadline=''
+    deadline='' turnstart=$SECONDS
     [ -z "$reviver" ] || kill -0 "$reviver" 2>/dev/null || reviver=''
     [ -z "$archiver" ] || kill -0 "$archiver" 2>/dev/null || archiver=''
     turnmark open; turnopen || { turnretry open; continue; }

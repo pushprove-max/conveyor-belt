@@ -368,8 +368,9 @@ turn. Cards in flight keep running.
 
 Every 30 seconds the loop checks for stuck cards and cards whose process is gone.
 The loop can start another card while it checks. It runs Self-heals and the other
-side jobs once a minute and the archive once an hour. If a job still runs when
-its next check is due, the loop starts no second copy.
+side jobs once a minute and the archive once an hour. If a check comes due while
+the loop picks cards, the next turn starts without a wait. If the job still
+runs, the loop can wait and starts no second copy.
 
 Each turn calls these functions in this order:
 

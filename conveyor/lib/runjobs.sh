@@ -125,10 +125,20 @@ archivejob() {
 
 # A long idle or poll setting must not postpone a clock. A job still running
 # past its deadline gets no second copy.
-jobtimer() {
-  local at clocknow=$SECONDS
-  for at in "$@"; do
-    if (( at > clocknow && at - clocknow < t )); then t=$((at - clocknow)); fi
+jobtimer() { # <turn start> <deadline and job pid> ...
+  local start=$1 at pid clocknow=$SECONDS
+  shift
+  while (( $# )); do
+    at=$1 pid=$2
+    shift 2
+    # The turn already considered earlier clocks, including jobs with no work.
+    (( at > start && at - clocknow < t )) || continue
+    if (( at <= clocknow )); then
+      p_jobruns "$pid" && continue
+      t=0
+      break
+    fi
+    t=$((at - clocknow))
   done
 }
 recordretry() {

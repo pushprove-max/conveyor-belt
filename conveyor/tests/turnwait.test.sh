@@ -61,7 +61,7 @@ t_sleepunavailable() {
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# Bug (issue 881): a job beside the cards (relfixes(), started every IDLE seconds) that ended during the turn ended
+# Bug (issue 881): a job beside the cards (relfixes(), started every UPKEEPGAP seconds) that ended during the turn ended
 # the turn's wait at once, so the loop ran turn after turn with no wait, and the machine cases' turn count (the
 # timer's sleep) never moved. The wait goes on to the timer past such a job, and still ends at once on a card that
 # has already ended.
@@ -189,17 +189,35 @@ t_jobclocks() {
     declare -A mine=() stuck=()
     serve=1 new= nopack= tester= muter= surveyor= scanner= reviver= archiver=
     scanat=0 lostat=0 archiveat=0 mtried=-1000 utried=-1000 stried=-1000 ktried=-1000
+    gtried=-1000 atried=-1000 rtried=-1000 ttook=-1000 keeper= merger= asker= fixer= taker=
+    running=1 POLL=7200
+    turnwait() { echo "$t" >> "$STUB/timers"; }
     maintest() { :; }; mutnext() { :; }; noprice() { :; }
     survey() { echo "$SECONDS" >> "$STUB/side"; }
     revive() { echo "$SECONDS" >> "$STUB/lost"; }
     archiverun() { echo "$SECONDS" >> "$STUB/archive"; }
     for SECONDS in 0 15 30 60 3599 3600; do
+      turnstart=$SECONDS deadline=
       cardchecks mine stuck; turnside; archivejob
-      t=7200; jobtimer "$lostat" "$archiveat" "$((stried + UPKEEPGAP))"
-      echo "$t" >> "$STUB/timers"
+      runpause
       wait; reviver= archiver=
-    done'
+    done
+    # Picks crossed both card deadlines and the loop slept another full poll.
+    mine[1]="card 1"
+    SECONDS=129 turnstart=129 deadline= lostat=130 scanat=130 POLL=30
+    cardchecks mine stuck
+    SECONDS=133
+    runpause
+    # A running side job must not force a spin, but its ended pid must not hide a due check.
+    mkfifo "$STUB/survey" || exit 1
+    read -r _ < "$STUB/survey" & surveyor=$!
+    deadline= scanat=160 lostat=160 stried=$((SECONDS - UPKEEPGAP))
+    runpause
+    echo done > "$STUB/survey"
+    wait "$surveyor" || exit 1
+    runpause'
   [ "$RC" = 0 ] && [ "$(head -2 "$STUB/timers" | xargs)" = "30 15" ] &&
+    [ "$(tail -3 "$STUB/timers" | xargs)" = "0 27 0" ] &&
     [ "$(xargs < "$STUB/lost")" = "0 30 60 3599" ] &&
     [ "$(xargs < "$STUB/side")" = "0 60 3599" ] &&
     [ "$(xargs < "$STUB/archive")" = "0 3600" ] \
