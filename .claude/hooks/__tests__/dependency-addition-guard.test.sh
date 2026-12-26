@@ -241,6 +241,87 @@ subprocess.run(
 PY"
   check "$cmd in linked" rc=2 "$(run "$cmd" "$T/linked")"
 done
+# Triple quotes hid installs and replacement of linked modules from the call check.
+for action in 'install left-pad' ci; do
+  cmd="python3 - <<'PY'
+import subprocess
+subprocess.run(\"\"\"
+npm $action
+\"\"\", shell=True)
+PY"
+  check "$cmd in linked" rc=2 "$(run "$cmd" "$T/linked")"
+done
+# Adjacent string literals hid the install on the second line of os.system.
+cmd="python3 - <<'PY'
+import os
+os.system(
+    \"cd web && \"
+    \"npm install left-pad\")
+PY"
+check "$cmd" rc=2 "$(run "$cmd")"
+mkdir -p "$T/local/node_modules"
+# Spaces inserted at f-string boundaries hid unknown folders and split -r paths.
+for shell in "cd $T/{name} && npm ci" "npm --prefix $T/{name} ci" 'pip install -r {root}/requirements.txt'; do
+  cmd="python3 - <<'PY'
+import subprocess
+subprocess.run(f\"$shell\", shell=True)
+PY"
+  expected=rc=2
+  [[ $shell != pip* ]] || expected=rc=0
+  check "$cmd" "$expected" "$(run "$cmd" "$T/local")"
+done
+# Folding shell newlines into spaces made npm test a package and hid the second cd.
+cmd="python3 - <<'PY'
+import os
+os.system(\"\"\"
+npm install
+npm test
+\"\"\")
+PY"
+check "$cmd with local modules" rc=0 "$(run "$cmd" "$T/local")"
+cmd="python3 - <<'PY'
+import os
+os.system(\"\"\"
+cd $T/sub
+cd $T/linked
+npm ci
+\"\"\")
+PY"
+check "$cmd" rc=2 "$(run "$cmd")"
+# Multiline templates hid both new packages and replacement of linked modules.
+for action in 'install left-pad' ci; do
+  cmd="node - <<'JS'
+require(\"child_process\").execSync(\`
+npm $action
+\`)
+JS"
+  check "$cmd in linked" rc=2 "$(run "$cmd" "$T/linked")"
+done
+# A concatenation left the install on a line without the process call.
+cmd="node - <<'JS'
+require(\"child_process\").execSync(\"cd web && \" +
+  \"npm install left-pad\")
+JS"
+check "$cmd" rc=2 "$(run "$cmd")"
+# A variable between literals left the install or ci outside the call.
+for tail in $'+\n  " && npm install left-pad"' $'\n  + " && npm ci"'; do
+  cmd="node - <<'JS'
+require(\"child_process\").execSync(\"cd \" + dir $tail)
+JS"
+  check "$cmd" rc=2 "$(run "$cmd" "$T/local")"
+done
+# Other interpreters also lost the install inside a multiline string.
+for interp in ruby perl php; do
+  start=""
+  [ "$interp" != php ] || start='<?php'
+  cmd="$interp <<'END'
+$start
+system(\"
+npm install left-pad
+\");
+END"
+  check "$cmd" rc=2 "$(run "$cmd")"
+done
 # A literal cd variable was mistaken for a new dependency.
 cmd='D=packages/a; cd "$D" && npm install'
 check "$cmd" rc=0 "$(run "$cmd")"

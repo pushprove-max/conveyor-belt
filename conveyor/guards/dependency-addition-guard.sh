@@ -125,7 +125,7 @@ folders() { # <dir as written> -- every folder it could name, one per line; fail
   esac
 }
 
-check_npm_dirs() { # <dirs> <action>
+check_npm_dirs() { # <dirs> <action> <prefix>
   local ci_dir
   while IFS= read -r ci_dir; do
     # Without an explicit prefix, npm walks up to the nearest project.
@@ -546,14 +546,58 @@ scan_cmd_records() { # <cmd_text> <ci_only:0|1>
         check_npm_cmd "$ci_only" "${argv[@]}"
         [ "$ci_only" = 1 ] || check_install_cmd "${argv[@]}" ;;
       code)
-        local CMD_INVOKE_RE line
+        local CMD_INVOKE_RE line code
         cmd_invoke_re "${argv[0]}"
+        # Python logical lines keep multiline strings and adjacent literals in
+        # the call, but leave a later print of install instructions separate.
+        if [[ ${argv[0]} == python* ]]; then
+          code=$(python3 -I -c '
+import sys, tokenize
+previous = None
+parts = []
+for kind, text, start, end, _ in tokenize.generate_tokens(sys.stdin.readline):
+    if kind == tokenize.NEWLINE:
+        print("".join(parts))
+        parts.clear()
+        previous = None
+    elif kind not in (tokenize.NL, tokenize.COMMENT):
+        # A keyword argument such as shell=True is not another package.
+        if kind == tokenize.OP and text == "=" and len(parts) >= 2 and parts[-2].strip() == ",":
+            parts[-2] = ";"
+        # Python 3.12+ tokenizes parts of an f-string separately.
+        gap = " " if previous and previous != start else ""
+        parts.append(gap + text.replace("\\\n", "").replace("\n", ";"))
+        previous = end
+' <<<"${argv[1]}") || exit 2
+        else
+          # Keep shell command breaks inside strings distinct from source line breaks.
+          code=$(perl -0777 -pe '
+            s/\\\n//g;
+            my $depth = 0;
+            # Keep the whole argument list together, including expressions with variables.
+            s{(?:\#|//)[^\n]*(*SKIP)(*F)|(["\x27`])(?:\\.|(?!\1)[^\\])*\1|[][()]|\n}{
+              my $part = $&;
+              if (defined $1) {
+                $part =~ tr/\n/;/;
+              } elsif ($part eq "\n") {
+                $part = " " if $depth;
+              } elsif ($part =~ /^[(\[]/) {
+                ++$depth;
+              } else {
+                --$depth if $depth;
+              }
+              $part
+            }gse;
+            s/["\x27`]\s*[+.]\s*["\x27`]//g;
+            s/([,+.])(?:\h*(?:#[^\n]*)?\n)+/$1 /g;
+            s/\n\h*([,+.])/$1/g
+          ' <<<"${argv[1]}") || exit 2
+        fi
         while IFS= read -r line; do
           [[ $line =~ $CMD_INVOKE_RE ]] || continue
           # A subprocess argv list separates command words with commas.
           check_raw_text "${line//,/ }" "$ci_only"
-        # Keep split calls and argv lists together, without folding in later prose.
-        done < <(perl -0777 -pe 's/\\\n//g; s/([(\[,])(?:\h*(?:#[^\n]*)?\n)+/$1 /g; s/\n\h*,/,/g' <<<"${argv[1]}") ;;
+        done <<<"$code" ;;
       raw)
         [ ${#argv[@]} -ge 2 ] && check_raw_text "${argv[1]}" "$ci_only" ;;
     esac
