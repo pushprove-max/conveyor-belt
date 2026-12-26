@@ -243,7 +243,7 @@
       const never = list(r.rules.never).filter((y) => y !== key);
       r.rules.never = o === 'off' ? never.concat([key]) : never;
     });
-    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : k === 'mutwhen' || k === 'mutmin' ? 'mutation' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'willcheck', 'bugproof', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'grown', 'pick', 'healsdays', 'batchsize', 'followupdepth', 'overlap', 'relnotes', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'mutidle', 'cardusd', 'issueusd', 'dayusd', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop', 'quiet'].includes(k) ? k : 'build'];
+    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : k === 'mutwhen' || k === 'mutmin' ? 'mutation' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'willcheck', 'bugproof', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'grown', 'pick', 'healsdays', 'batchsize', 'followupdepth', 'overlap', 'relnotes', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'mutidle', 'cardusd', 'issueusd', 'dayusd', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop', 'p3fix', 'quiet'].includes(k) ? k : 'build'];
   }
   // A setting as the record would hold it once the host takes it, and the row it is in; null for an action that is
   // not one setting (release, order, unpin...): those show when the host answers.
@@ -387,7 +387,7 @@
   const R = (...ks) => ks.map((k) => `rules.${k}`);
   const ROWKEYS = {
     build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], quiet: R('quiet'), guard: ['guard'], guard5h: ['guard5h'],
-    atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], 'fix-session': ['fixSession'], suite: ['suiteMachine'], bugproof: R('bugproof'), failfast: R('failfast'), teststep: R('teststep'),
+    atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], 'fix-session': ['fixSession'], suite: ['suiteMachine'], p3fix: R('p3fix'), bugproof: R('bugproof'), failfast: R('failfast'), teststep: R('teststep'),
     teststeponly: R('teststeponly'), testskip: R('testskip'), mutation: R('mutwhen', 'mutmin'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeSkipP01', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
     relnotes: ['relnotes', 'rules.relnotes'],
@@ -677,7 +677,7 @@
     ({ AREA, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS } = shared);
     // The change's words name each row by its one name (ROWCOPY, panels/rules.js).
-    ['willcheck', 'bugproof', 'batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
+    ['willcheck', 'bugproof', 'p3fix', 'batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, row, wouldSkip, skipWords, fieldLabel, areaWould,
       held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS, text, suiteDefault };

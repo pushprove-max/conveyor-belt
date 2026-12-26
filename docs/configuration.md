@@ -44,6 +44,15 @@ Some pack settings that this site names:
   asks the reviewer to trace untrusted input to where it is used, to check who may act, to find a check that fails
   open and to find a secret in code, a log or a fixture. Each such finding needs a concrete attack path, else it is an
   `UNPROVEN:` line ([conveyor/README.md](../conveyor/README.md)).
+- `review.minReviews` and `review.maxReviews` set the project defaults for **Least reviews per card** (1)
+  and **Most reviews per card** (3). On the Board, open **Rules** → **Models & AI** → **Reviews**.
+  You can also run `conveyor.sh control rules reviewsmin=2 reviewsmax=4` in the project. These rules
+  override the pack. Use whole numbers from 1 to 50, with the minimum at or below the maximum.
+  The minimum sets when new minor findings can end the reviews. A clean review always ends them.
+  Every review counts toward the maximum, including reviews after a rebase, port, test fix or lint fix.
+  If the card needs another review at the limit, it blocks.
+- `review.extraReview` defaults to `false`. Set it to `true` to allow one review above the maximum
+  for a final P0, P1 or privacy fix.
 - `review.wording`: a file with the wording of `/conveyor-belt:review` in place of `conveyor/rules/review.md`.
 - `review.screenshots`: the folder where your project's own run writes screenshots. The Board shows them beside the
   approval of a visible change ([Board](board.md#needs-you)). To capture pages of an app, set
@@ -2313,9 +2322,10 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - the builder, reviewer and judge, each a CLI, a model and an effort, and the ones an issue has of its own ([Settings
   for one card](#settings-for-one-card)),
 - the rules: P0 to P3, follow-ups, push, visible changes, split large issues and the dependency guard,
-- whether to fix P3 review findings (`conveyor.sh control rules p3fix=on`) or list them as `MINOR:`
-  (`p3fix=off`, the default, also for projects with no saved `p3fix` setting). The `P3` rule controls only
-  which issues Conveyor picks from the queue,
+- **Fix P3 review findings** (`rules.p3fix`) under **Models & AI** → **Reviews**. It starts off,
+  including in older projects with no saved value, even when `P3` is on for queue picks.
+  With `p3fix=off`, Conveyor lists P3 findings as `MINOR:` without a fix or follow-up. A review with
+  only these findings gets a GO. Run `conveyor.sh control rules p3fix=on` to handle them like P2 findings.
 - whether to skip the judge for a whole review with a P0 or P1 finding. With **Skip P0/P1** on the Rules tab's
   Judge row (the default), Conveyor keeps all findings for the fix or for follow-ups after the last review.
   This includes P3 findings even with `p3fix=off`.

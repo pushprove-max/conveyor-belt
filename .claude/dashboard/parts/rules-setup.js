@@ -42,7 +42,6 @@
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project', reviewstops: 'a row that sets nothing: why the last 50 cards stopped reviewing',
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
-    'rules.p3fix': 'no row sets it: conveyor.sh control rules p3fix=on lets P3 review findings trigger a fix round',
     'rules.docsfix': 'no row sets it: conveyor.sh control rules docsfix=on sends unanswered docs matches to a separate fix session',
     'rules.p2followups':'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
@@ -54,7 +53,7 @@
     'heals-fix-second': 'each Self-heals step starts on its default model',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
-  const DEFAULT_OFF = new Set(['push', 'visible', 'flakyheld', 'overlap', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'mutidle']);
+  const DEFAULT_OFF = new Set(['push', 'visible', 'flakyheld', 'overlap', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'mutidle', 'p3fix']);
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
   // The record c has key k of control-defaults.json (rules.<key>: a key of its rules).
   const hasKey = (c, k) => (k.startsWith('rules.') ? own(c.rules, k.slice(6)) : own(c, k));

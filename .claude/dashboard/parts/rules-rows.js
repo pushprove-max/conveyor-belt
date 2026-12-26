@@ -270,7 +270,7 @@
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     rulesBuild(el, r); rulesFollowupDepth(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesQuiet(el, r); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesNightly(el, r); rulesTestChecks(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSpine(el); rulesMutation(el, r); rulesSeats(el, d); rulesJudge(el, c, d);
     rulesAccounts(el, c); rulesSerena(el, r); rulesHealsModels(el, d, modelCtl); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
-    rulesPick(el, d, r); rulesReviews(el, r, c); rulesCores(el); rulesStanding(el); nested(el, c, r); presetMarks(el); rulesIndexed(el);
+    rulesPick(el, d, r); rulesReviews(el, r, c); rulesP3Fix(el, r); rulesCores(el); rulesStanding(el); nested(el, c, r); presetMarks(el); rulesIndexed(el);
     return el;
   }
   // The rows that act only through the rule of another row: [that row (by its rule), its rows, whether that rule is
@@ -771,6 +771,13 @@
       pickFocus(root, ...[rows[at + 1], rows[at - 1]].filter(Boolean).map((m) => `pick-remove-${k}-${m}`), `pick-add-${k}`);
     }));
     return r;
+  }
+  function rulesP3Fix(el, r) {
+    if (typeof r.p3fix !== 'boolean') return;
+    const title = ROWCOPY.p3fix[0];
+    el.append(row('p3fix', ...ROWCOPY.p3fix, seg(title,
+      choice('On', 'p3fix-on', `${title}: on`, r.p3fix, () => { if (!r.p3fix) send('rules', ['p3fix=on']); }),
+      choice('Off', 'p3fix-off', `${title}: off`, !r.p3fix, () => { if (r.p3fix) send('rules', ['p3fix=off']); }))));
   }
   function rulesCores(el) {
     const h = S.ctx.h;

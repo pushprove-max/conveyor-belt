@@ -88,8 +88,17 @@ If Conveyor cannot find a light model, set the seat with the command above.
 `conveyor.sh control rules <rule>=<on|off>...` sets what the loop builds:
 
 - `P0`, `P1`, `P2`, `P3`: issues of that priority. An issue with no priority counts as P3.
-- `p3fix`: when on, Conveyor handles accepted P3 review findings like P2 findings. When off, it lists them
+- `p3fix` (**Fix P3 review findings** under **Rules** → **Models & AI** → **Reviews**):
+  `rules.p3fix` defaults to off, including on older records without it, regardless of the queue rule `P3`.
+  When on, Conveyor handles accepted P3 review findings like P2 findings. When off, it lists them
   as `MINOR:` unless the review skips the judge for P0 or P1 (below, The judge).
+- In each project, set **Least reviews per card** and **Most reviews per card** under **Reviews** or run
+  `conveyor.sh control rules reviewsmin=2 reviewsmax=4`. Each rule overrides its pack setting,
+  `review.minReviews` (default 1) or `review.maxReviews` (default 3). Both take whole numbers from 1 to 50.
+  Keep the minimum at or below the maximum. A clean review can end before the minimum.
+  Every review counts toward `reviewsmax`, even after a rebase, port, test fix or lint fix.
+  Only `review.extraReview=true` in `.conveyor/project.json` allows one more review for a final P0, P1
+  or privacy fix. It defaults to `false`.
 - `followups`: follow-up issues.
 - `<areaPrefix><name>`: an area label; off means issues with that label are never built.
 - `push`: whether a card that lands is pushed (Push on landing). On, the loop pushes each landing.
