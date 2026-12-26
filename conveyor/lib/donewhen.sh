@@ -556,7 +556,7 @@ treeof() { # <worktree>
 # agent_message or the text an OpenCode step wrote (its text parts, in order, one a line, as lastreply() reads it: a
 # step can write its reply in more than one part). Fails when the session made a change, its tree before is not known,
 # or the reply ends with neither.
-asks() { # <worktree>
+asks() { # <worktree> [only an explicit final line after a resume]
   local q r
   treesame "$1" || return 1
   r=$(lastreply "$1.out" whole | sed '/^## Done when[[:space:]]*$/,$d')
@@ -564,12 +564,13 @@ asks() { # <worktree>
   if [[ $q =~ ^[[:space:]]*NEEDS-OWNER:[[:space:]]*([^[:space:]].*[^[:space:]]|[^[:space:]])[[:space:]]*$ ]]; then
     q="NEEDS-OWNER: ${BASH_REMATCH[1]}"; printf '%s\n' "${q:0:1000}"; return 0
   fi
+  [ -z "${2:-}" ] || return 1
   q=$(awk 'NF == 0 { b = 1; next } { $1 = $1; p = (b || p == "") ? $0 : p " " $0; b = 0 } END { print p }' <<<"$r")
   [[ $q =~ \?[\"\'\)\*_\`]*$ ]] || return 1
   printf '%s\n' "${q:0:1000}"
 }
-# A session that changed nothing and waits for the owner (asks()) goes to the owner: no fix session, check or review
-# answers it (#466). The card is blocked with the decision (NEEDSOWNER, lib/records.sh) or the question as its reason,
+# Resume the first unchanged question once per card. Only an explicit decision request after that blocks,
+# with the decision (NEEDSOWNER, lib/records.sh) as its reason,
 # posted on its issue, and once the blocked line is written its issue is held as `control hold` holds it, noted as the
 # question's hold when no one held it before (askhold(), lib/control.sh). No retry (a Foreman's either) builds it again
 # before the owner answers in the issue (ownerdecided(), commands/retry.sh); a retry after that answer releases a
@@ -577,23 +578,41 @@ asks() { # <worktree>
 # of issue 0 (a split part, a Foreman order) is blocked the same way and holds nothing; a main-red fix card (its entry in
 # the main-red record, with failed test cases alone) is not blocked here: with no change, it runs main's failing cases again
 # (nochange(), lib/followups.sh), which no answer replaces. Fails when the card blocked.
-ownerwait() { # <card> <issue> <worktree> <step>
-  local t x
+ownerwait() { # <card> <issue> <worktree> <step> <prompt> <issue json> [saved reply for a narrow fix]
+  local t x ask='' delta before
   [ "$2" = 0 ] && jq -e --arg c "$1" 'any(.reds[]?; .card == $c and .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 && return 0
-  t=$(asks "$3") || return 0
-  if [[ $t == 'NEEDS-OWNER: '* ]]; then t="$4: $NEEDSOWNER${t#NEEDS-OWNER: }"; else t="$4: $ASKSOWNER$t"; fi
+  t=$(asks "$3" "${ownertried:-}") || return 0
+  if [ -z "${ownertried:-}" ]; then
+    ownertried=1
+    delta='Release is approval for the work in the issue. Choose a sensible reading, record it on an Assumed: line and finish the work. Only if no reading is safe, end with NEEDS-OWNER: and the decision.'
+    if [ "$4" = build ]; then
+      ask=1
+      delta+=" For a genuine one-way choice, use $ASKFILE as the build rules describe."
+    fi
+    [ $# -lt 7 ] || before=$(treeof "$3")
+    began "$1" "$2" "$4"
+    x=$(WARMRESUME=1 ASKOK=$ask session "$3" "${ownerprompt:-$5}"$'\n\n'"$delta" "$4" "${ownerseat:-builder}" "$delta" "$5") &&
+      { [ -z "$ask" ] || x=$(askall "$1" "$2" "$3" "$x"); } || { block "$1" "$2" "$3" "$4: $x"; return 1; }
+    if [ $# -lt 7 ]; then
+      dwchecked "$1" "$2" "$3" "$6" "$5" "$4" "$x"
+      return
+    fi
+    dwagain "$1" "$2" "$3" "$6" "$before" "$7" "$x" "resumed after an owner question" || return 1
+    t=$(asks "$3" explicit) || return 0
+  fi
+  t="$4: $NEEDSOWNER${t#NEEDS-OWNER: }"
   block "$1" "$2" "$3" "$t" post || return 1
   [ "$2" != 0 ] || return 1
   x=$(locked askhold "$1" "$2" 2>&1 >/dev/null) || echo "conveyor: card $1 waits for the owner, and #$2 could not be held: ${x:0:300}. Hold it with \`conveyor.sh control hold $2\`" >&2
   return 1
 }
 # A build, fix or rebase session's line, with the Done-when check of its reply on it (doneWhen, and the reply's D<n>
-# lines: doneLines). A session that changed nothing and asks the owner a question or waits for the owner's decision
-# (ownerwait()) blocks the card with it and holds its issue, before the check; so does each fix session below that does so. A failed check is not a block: one fix session is told the failed items, as a NO-GO's findings
+# lines: doneLines). An unchanged question gets one resume (ownerwait()). A failed check is not a block:
+# one fix session is told the failed items, as a NO-GO's findings
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
 # After any docs fix, checkedrest() saves the reply for a narrow gate fix (checkedgate(), lib/dwwhy.sh)
 # and starts the keep-warm ping (warmon(), lib/claudelast.sh).
-checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
+checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields> [seat] [full prompt]
   local dwr
   dwchecked "$@" || return 1; dwr=$(lastreply "$3.out" whole) # the reply that check read, saved by checkedrest() for a gate fix's check (checkedgate(), lib/dwwhy.sh)
   checkedrest "$1" "$2" "$3" "$4" "$5" "$dwr"
@@ -615,14 +634,15 @@ docschecked() { # <card> <issue> <worktree> <the sessions' prompt> <issue json> 
   began "$1" "$2" fix
   t=$DOCSFIX$'\n'$h; t=$(WARMRESUME=1 session "$3" "$4"$'\n\n'"$t" fix builder "$t" "$4") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   dwagain "$1" "$2" "$3" "$5" "$6" "$7" "$t" "docs lines name a changed name: ${h//$'\n'/; }" || return 1
-  ownerwait "$1" "$2" "$3" fix
+  ownerwait "$1" "$2" "$3" fix "$4" "$5" "$7"
 }
 dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>: the Done-when part of checked()
-  local k t f r e
+  local k t f r e tried=${ownertried:-} ownerseat=${8:-builder} ownerprompt=${9:-$5}
   e=$(mktemp "$3.dwerr.XXXXXX") && k=$(donewhen "$3" "$4" 2> "$e") || { block "$1" "$2" "$3" "$(dwkeep "$3" "$e")"; return 1; }; rm -f -- "$e" "$3.dwerr"
   record "$1" "$2" "$6" ok "$(dwfields "$1" "$3" "$6" "$k" 'if $k == null then . else . + {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end' <<<"$7")"
-  # A session that changed nothing and waits for the owner goes to the owner (ownerwait()).
-  ownerwait "$1" "$2" "$3" "$6" || return 1
+  # A resume checked its own reply. Never start a fix from the superseded check.
+  ownerwait "$1" "$2" "$3" "$6" "$5" "$4" || return 1
+  [ "$tried" = "${ownertried:-}" ] || return 0
   [ -n "$k" ] && [ "$(jq '.failed | length' <<<"$k")" != 0 ] || return 0
   f=$(jq -r '.failed | join("; ")' <<<"$k")
   # The fix session is a new one: it gets the reply the check read (read here, before the session's output replaces
@@ -633,7 +653,10 @@ dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <s
   e=$(mktemp "$3.dwerr.XXXXXX") && k=$(donewhen "$3" "$4" 2> "$e") || { block "$1" "$2" "$3" "$(dwkeep "$3" "$e")"; return 1; }; rm -f -- "$e" "$3.dwerr"
   record "$1" "$2" fix ok "$(dwfields "$1" "$3" fix "$k" '. + {reason: $r} + (if $k == null then {} else {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end)' \
     --arg r "the Done-when check failed: $f" <<<"$t")"
-  ownerwait "$1" "$2" "$3" fix || return 1
+  ownerseat=builder
+  ownerprompt=$5
+  ownerwait "$1" "$2" "$3" fix "$5" "$4" || return 1
+  [ "$tried" = "${ownertried:-}" ] || return 0
   [ -z "$k" ] || [ "$(jq '.failed | length' <<<"$k")" = 0 ] \
     || { block "$1" "$2" "$3" "the Done-when check failed again after its one fix session: $(jq -r '.failed | join("; ")' <<<"$k")"; return 1; }
 }
@@ -906,11 +929,11 @@ fixonly() { # <worktree> <round>
   f=$(awk '{n += $1 + $2} END {print n + 0}' <<<"$f"); a=$(awk '{n += $1 + $2} END {print n + 0}' <<<"$a")
   [ "$a" -gt 0 ] && [ $((f * 100)) -le $((a * w)) ]
 }
-# A review of the fix alone (fixonly()) reads the fix, not the whole change: its USER-VISIBLE no (or matches) leaves
+# A review of the fix alone (fixonly()) reads the fix, not the whole change: its USER-VISIBLE no, matches or unknown leaves
 # the last review's yes standing: a review of the fix alone cannot see the rest of the change, so its no must not take
 # the place of a yes the whole change was given. When the last review answered differs, the review of the fix alone is
 # shown that text and asked to answer USER-VISIBLE for the whole staged change (rereview(), REREVIEWDIFFERS), so its
-# valid answer stands; a missing, duplicate or malformed answer leaves the last differs standing.
+# valid answer stands. reviewed() retries an invalid required line once before blocking.
 # The review file takes that answer in place of its own, as a reused or kept review, a resume and the approval gate
 # read it from there. So does the last review's INHERITED answer (inheritance(), lib/prompts.sh), given as the fourth
 # argument: a review that says no is not asked for one, and the gate reads it beside the yes (visgate(), lib/card.sh).
@@ -924,7 +947,7 @@ fixvisible() { # <review file> <its answer> <the last review's answer> <the last
     [ -z "$2" ] || { printf '%s\n' "$2"; return 0; }
     v=$3
   elif [[ $3 == 'yes: '* ]]; then
-    if [[ $2 =~ ^(no|matches)$ ]]; then v=$3
+    if [[ $2 =~ ^(no|matches|unknown)$ ]]; then v=$3
     elif [[ ! $2 =~ ^yes:\  ]] || [ "$(inheritance "$1")" != part ] || [ "$4" = part ]; then printf '%s\n' "$2"; return 0
     fi
   else

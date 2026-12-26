@@ -600,10 +600,11 @@ The release of an issue is your approval of all that it asks. The rules of a car
 does not ask you to approve the work of its own issue.
 
 When a session needs your decision, it changes nothing and writes one line `NEEDS-OWNER: <the decision>` just before
-the `## Done when` section of its reply. Conveyor blocks the card with the reason "<step>: the session changed nothing
-and waits for the owner's decision: <the decision>". A session that changes nothing and ends its reply with a question
-blocks the card in the same way, with the reason "<step>: the session changed nothing and asks the owner: <the
-question>". Neither card gets a fix session or a review. Conveyor posts the reason on the issue and holds the issue,
+the `## Done when` section of its reply. The first time a session changes nothing and gives that line or ends with
+a question, Conveyor resumes it. It asks the session to choose a reading of the issue and record it on an
+`Assumed:` line. A build can ask for a decision in `.conveyor/decision.json`. Conveyor tries this once per card.
+After that, only a session that changes nothing and gives the `NEEDS-OWNER:` line stops the card for your
+decision. Conveyor posts the reason on the issue and holds the issue,
 as `conveyor.sh control hold` does, so no retry builds it again. Answer in the issue, then click **Retry** on the card
 in **Needs you** on the Board: this gives the card back and releases the issue. When the card is no longer in Needs
 you, release the issue in **Held**. If the issue was not held before the card blocked, a retry by the Foreman or by

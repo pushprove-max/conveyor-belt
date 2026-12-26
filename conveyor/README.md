@@ -102,8 +102,10 @@ If Conveyor cannot find a light model, set the seat with the command above.
   slices), and an issue whose `## What customers or staff will see` section names a change is
   not picked without one. Off, the build can start without that line. The reviewer still checks any change the
   section names and any condition on a `Visible change approved:` line. An unmet condition is a finding.
-  If the change to product code differs from what the issue specifies, the card stops for the owner.
-  A follow-up still carries the parent issue's approval in its build brief. Every review gives a USER-VISIBLE line.
+  With approval off, Conveyor posts any difference the reviewer reports on the issue when the card lands.
+  A follow-up still carries the parent issue's approval in its build brief. If the reviewer omits `USER-VISIBLE`
+  with approval off and no section or condition to check, Conveyor records `unknown` and keeps the verdict.
+  Otherwise the reviewer has one more try to supply the line before the card blocks.
   A card that stops for this yes, or for the yes to a lint policy change, is also an open decision, `yes-<card>`,
   once. Its recommended option is "Approve and retry": the loop does what the Board's Approve does. A card with no
   GitHub issue gets `conveyor.sh cardyes <card> "Visible change approved: ..."`, then `retry <card>`. A card of a

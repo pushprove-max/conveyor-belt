@@ -351,7 +351,7 @@ card() { # <card> <issue> [<branch> <tip>]
   local c=$1 n=$2 br=${3:-} tip=${4:-} wt=$CARDS/$1 issue b t pass res vis pvis pinh unclear msg d err isfu='' dec='' why ups='' fileup='' left='' rebased='' tfix='' last rc sec out merged away
   local from='' fromk='' was='' mode='' note='' old cf='' more base inh='' ib='' rv=$REVIEW yesfrom='' extra
   local yfile='' mline='' # yfile: ybase is written beside the worktree, as .approvals; mline: the brief line of the card's mockup copy (cardmockup())
-  local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt asksaid hdr fin='' finrev earlier='' prv='' caught='' owe tdrop tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' t5=() trc ran sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false
+  local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt asksaid hdr fin='' finrev earlier='' prv='' caught='' owe tdrop tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' t5=() trc ran sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false ownertried=''
   local PREPASS=()
   local vrule=on rounds=0 rep hard refix='' waitsec=0 behind='[]' cpid ctree chead cseen own kept='' docpass='' docs parsecheck='' fitafter='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
   local sv sc scr ids fl kwp='' # kwp: the keepwarm() handle (warmon(), lib/claudelast.sh) that keeps the session a fix would resume warm from the build's end through the checks before the review (cardbuild()) and while a review pass's review and judge run (cardreview()), which warmoff() ends and records before each build, fix or rebase session (began()), an end line and card()'s return; sv, sc: a review's survived findings and whether it found more of the same kind (donewhen.sh sameclass()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
@@ -660,7 +660,7 @@ freshreview() {
   warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more; { [ -z "$refix$rr" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr" "${vis:-}")"; } \
     && { [ ! -s "$wt.tfixseen" ] || { t=$(<"$wt.tfixseen") && more+=$'\n\n'$t && { [ "$rr" != fix ] || rseen+=$'\n\n'$t; }; }; } \
     && { [ ! -s "$wt.fitseen" ] || { t=$(<"$wt.fitseen") && more+=$'\n\n'$t && rseen+=$'\n\n'$t; }; } \
-    && t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active" "" "$rseen"); rc=$?
+    && t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active" "" "$rseen" "${vmode:-normal}"); rc=$?
   local attempt ft='' jh reviewp3
   for attempt in 1 2; do
     [ $rc = 0 ] || { warmoff; rm -f "$wt.port"; block "$c" "$n" "$wt" "review $pass: $t"; return; }
@@ -675,7 +675,7 @@ freshreview() {
     if [ "$attempt" = 1 ] && [ "$active" != '[]' ] && [ ! -e "$wt.firsttry" ] && [ "$(verdict "$wt.review")" = GO ] && [ "$(reviewverdict "$wt.review" "$active")" = none ]; then
       rm -f "$wt.judge.hold" "$wt.judge.said" "$wt.judge.said.pre" "$wt.review.pre" "$wt.judge.raw"
       warmon "$c" "$n" "$wt"
-      t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active" "$t"); rc=$?
+      t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active" "$t" "" "${vmode:-normal}"); rc=$?
       continue
     fi
     t=$(judgecommit "$c" "$n" "$wt" "$t")
@@ -706,12 +706,12 @@ cardreview() {
   if [ "$mode" = land ] || { [ -n "${LANDHEALSFIX:-}" ] && printf '%s\n' 'USER-VISIBLE: no' 'VERDICT: GO' > "$wt.review"; }; then
     # Landing from the kept patch: the kept review is this change's review, and it let the card land (a GO, or a
     # last review's NO-GO), so there is no review here and no review line. A review after this is this card's first. So too `heals fix`'s branch (landbranch() heals-fix, lib/lane.sh): its proof, checks and judge stand for the review, a GO written as its review file (a write that fails leaves it reviewed).
-    res=$(reviewverdict "$wt.review" "$active"); vis=$(visible "$wt.review" any); pass=0; pretested=1 # pretested: a card that starts from a kept review runs no tests before a review (pretest())
+    res=$(reviewverdict "$wt.review" "$active"); vis=$(cardvisible "$wt.review" any); pass=0; pretested=1 # pretested: a card that starts from a kept review runs no tests before a review (pretest())
   elif [ -n "$kept" ]; then
     # landconflict() keeps the review only for a documentation clash with the same non-Markdown patch, no doubt
     # about the merge and no *.md difference from either the reviewed tree or main. With kept set, no review runs
     # or counts. A Markdown edit needs fresh review even when the test pass stands (docpass).
-    res=$(reviewverdict "$wt.review" "$active"); vis=$(visible "$wt.review" "$vmode"); pass=$((pass - 1)); kept=''
+    res=$(reviewverdict "$wt.review" "$active"); vis=$(cardvisible "$wt.review" "$vmode"); pass=$((pass - 1)); kept=''
   else
     # Same-file cards review in parallel: no claim and no wait before a review. They line up only to land (at
     # settle() below), and a card is reviewed again there only when an earlier landing changed the lines it changed,
@@ -756,7 +756,7 @@ cardreview() {
       rv=$ins freshreview; sx=$?; [ -z "$go" ] || return $sx; go=end
     fi
     scr=$refix; refix=''; tfixclear "$wt"; rm -f "$wt.fitseen" # the test fix's section (tfixseen(), lib/failat.sh) and the fast resolver's merge's (fithigh(), lib/claim.sh), in the review above, not in seen, are this review's alone, reused or not
-    pvis=${vis:-}; res=$(reviewverdict "$wt.review" "$active"); vis=$(visible "$wt.review" "$vmode"); unclear=''; [ "$rr" != fix ] || vis=$(fixvisible "$wt.review" "$vis" "$pvis" "$pinh") || { block "$c" "$n" "$wt" "review $pass: the engine could not keep the last review's USER-VISIBLE answer in the review of the fix"; return; } # fixvisible(): keep the last yes on no/matches, or the last differs on a missing or invalid answer
+    pvis=${vis:-}; res=$(reviewverdict "$wt.review" "$active"); vis=$(cardvisible "$wt.review" "$vmode"); unclear=''; [ "$rr" != fix ] || vis=$(fixvisible "$wt.review" "$vis" "$pvis" "$pinh") || { block "$c" "$n" "$wt" "review $pass: the engine could not keep the last review's USER-VISIBLE answer in the review of the fix"; return; }
     [ -n "$vis" ] || { [ "$res" = none ] || unclear=": it does not hold exactly one USER-VISIBLE line, written as asked"; res=none; }
     [ "$res" = none ] || [ ! -d "$wt.rounds" ] || { : > "$wt.rounds/answered"; [ "$rr" = reused ] || : > "$wt.rounds/told"; } # a review with a verdict answered the fix rounds before it, until the next round (donewhen.sh rounded()): told, which resumeplan() reads, not for a reused one, written before the round (bug: a retry's first review lost the round's finding ids and diff); answered, which keptrep() reads, for a reused one too, as the loop blocks on its repeats
     # A NO-GO's line names the findings that came back after a fix round told to fix them (survived: id, rounds), for the Board.
@@ -809,7 +809,7 @@ cardfix() {
     # never <worktree>.out (whose result is the failed resume's error, even when the fix itself left no reply); when it ended well
     # with no reply, fall back to <worktree>.mutreply (bugs: a failed resume left the entry with no approach, the provider's error, or the fix's reply instead of the first resume's)
     fa=''; if [ "$mt" = 0 ]; then fa=$(lastreply "$wt.out"); [ -n "$fa" ] || fa=$(cat "$wt.mutreply" 2>/dev/null); else fa=$(cat "$wt.mutreply" 2>/dev/null); fi; rm -f "$wt.mutreply"
-    fixattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$fr" "$pass" "$res" "$fa" "$ids" "$rl" || :; [ "$mt" = 0 ] || { block "$c" "$n" "$wt" "fix: $t"; return; }; t=$(willtimed "$wct" "$t"); checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
+    fixattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$fr" "$pass" "$res" "$fa" "$ids" "$rl" || :; [ "$mt" = 0 ] || { block "$c" "$n" "$wt" "fix: $t"; return; }; t=$(willtimed "$wct" "$t"); checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" fix "$fp" || return
     # This fix round's findings, with their ids, and the diff it made, for the review after it (donewhen.sh repeats(), rereview()).
     mkdir -p "$wt.rounds" && cardgit "$wt" add -A && nt=$(cardgit "$wt" write-tree) && dwheld "$wt" "$dwh" "$nt" "$issue" && git -C "$wt" diff "$old" "$nt" > "$wt.rounds/$fr.diff" \
       && rounded "$wt" "$fr" "$ids" "$rl" && refix=$fr && fixtree=$old || ! cardhung "$c" "$n" "$wt" fix || return 0
@@ -964,7 +964,7 @@ visplan() {
   fi
   return 0
 }
-# The visible-change gate after a review that would let the card land (card(); the rule is told there). A card held to
+# With approval on, the visible-change gate after a review that would let the card land (card()). A card held to
 # the approved section (heldto) goes on when the review says its change matches it, and stops when it differs or the
 # review did not say. One not held to a section stops for a visible change in product code with no yes of its own,
 # unless its reviewer says the change is part of an inherited yes (inh): then yesfrom names the issue whose yes it lands on.
@@ -974,7 +974,7 @@ visplan() {
 # on a held card's stop, and on a stop of one not held only when its section said nothing visible changes (seen=nothing): visplan() compares the next count with it, so both count the same lines. Bug: it kept the count of every approval line, a lint yes too, so a visible yes after the stop did not raise the count above it.
 visgate() {
   local said y=${vy:-$nyes} # said: the review's answer on the inherited yes (inheritance()); y: the visible-change yeses
-  if [ -n "$heldto" ] && git -C "$wt" diff --cached --no-renames --name-only | productpaths; then
+  if [ "$vrule" = on ] && [ -n "$heldto" ] && git -C "$wt" diff --cached --no-renames --name-only | productpaths; then
     case $vis in
       matches) echo "conveyor: card $c: what it shows matches the change $OWNER approved before the build" ;;
       "differs: "*) printf '%s\n' "$y" > "$wt.approvals"; visstopbody "$issue" "$ph" "${vl:-null}" > "$wt.body"; err="${YES}it differs from the change approved before the build: ${vis#differs: }${pf:+; it also changes lint policy: $pf}"; return 1 ;;

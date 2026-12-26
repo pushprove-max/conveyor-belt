@@ -2680,6 +2680,12 @@ label for a yes there. One of these releases the issue:
 
 A `Visible change approved:` line does not release the issue.
 
+Set **Approve visible changes** (`rules.visible`) on the Board. With it off, the reviewer still reports an unmet
+approval condition as a finding. A difference in wording alone does not stop the card. Conveyor posts the
+difference on the issue when the card lands. If the reviewer has no section or condition to check and omits
+`USER-VISIBLE`, Conveyor keeps the verdict and records `unknown`. With approval on, or with a section or
+condition to check, the reviewer gets one more try to give the required line before Conveyor blocks the card.
+
 ### Rules presets
 
 A Rules preset is a named set of rule values. You apply it to a project in one step, and Undo puts back each rule that

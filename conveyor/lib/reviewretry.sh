@@ -22,7 +22,23 @@ BOTHTRIES="$TRYFOLD"'
     elif ($f.spent.usage | type) == "object" then took($f.spent) | .unread //= ($f.spent.unread // "the token usage of the last attempt could not be read")
     else .unread //= ($f.spent.unread // "the token usage of the first attempt could not be read") end
   | if .alsoUsed == [] then del(.alsoUsed) else . end'
-reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [first attempt promoted to GO without holds] [confirmation evidence]
+# Only card reviews have a visibility mode. With approval off and no section to check, omission is harmless.
+cardvisible() { # <review file> <mode>
+  if [ "${vrule:-}" = off ] && [ -z "${heldto:-}" ] && [ "$(grep -c '^USER-VISIBLE:' "$1")" = 0 ]; then
+    echo unknown
+  else
+    visible "$1" "$2"
+  fi
+}
+reviewformat() { # <review file> <active items> <card mode or empty>
+  local why=''
+  [ "$(reviewverdict "$1" "$2")" != none ] || why=$(reviewproblem "$1" "$2")
+  if [ -n "$3" ] && [ -z "$(cardvisible "$1" "$3")" ]; then
+    why+="${why:+. }The review needs exactly one USER-VISIBLE line in the requested form"
+  fi
+  printf '%s' "$why"
+}
+reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [first attempt promoted to GO without holds] [confirmation evidence] [card visibility mode]
   local t u rc x s r kn n=0 ins=${3:-$REVIEW} ins2 missing='' pause=$REVIEW_PAUSE brief=$2 first holds confirm=""
   [ "${4:-[]}" = '[]' ] || ins+=$'\nFor both GO and NO-GO, write one line `DONE-WHEN: D<n> holds` for each active Done-when item you verified. Report any item that does not hold as a finding. Use these original item numbers: '"$4"
   ins2=$ins
@@ -30,7 +46,12 @@ reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [fir
   if [ -n "${5:-}" ]; then t=$5; rc=0
   else t=$(review "$1" "$2" "$ins"); rc=$?; fi
   if [ $rc = 0 ]; then
-    [ "$(reviewverdict "$1.review" "${4:-[]}")" = none ] || { printf '%s\n' "$t"; return 0; }
+    r=$(reviewformat "$1.review" "${4:-[]}" "${7:-}")
+    [ -n "$r" ] || { printf '%s\n' "$t"; return 0; }
+    if [[ $r == *USER-VISIBLE* ]]; then
+      ins2+=$'\n'"$r."
+      pause=0
+    fi
     missing=$(reviewmissing "$1.review" "${4:-[]}")
     # A direct GO has no findings (verdict). A GO after the judge or minor needs the full retry.
     local claimins=''
@@ -50,7 +71,7 @@ reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [fir
     fi
     [ -z "$missing" ] || ins2+=$'\nThe first attempt returned GO without these required lines: '"$missing"$'. Verify each missing item, then either write each exact `DONE-WHEN: D<n> holds` line with `VERDICT: GO` or report a finding with `VERDICT: NO-GO`.'
     # One that ended cleanly with no verdict keeps its events and err (reviewkeep()); what is not kept is set aside below (reviewleft()).
-    kn=$(reviewkeep "$1" ""); x=$(jq -c --arg k "$(reviewproblem "$1.review" "${4:-[]}")$kn" '{reason: $k, spent: .}' <<<"$t")
+    kn=$(reviewkeep "$1" ""); x=$(jq -c --arg k "$r$kn" '{reason: $k, spent: .}' <<<"$t")
   elif [ $rc = 2 ]; then
     x=$(jq -cn --arg r "$t" --slurpfile s "$1.spent" '{reason: $r, spent: ($s[0] | del(.step))}' 2>/dev/null) || x=$(jq -cn --arg r "$t" '{reason: $r}')
   else printf '%s\n' "$t"; return 1; fi
@@ -69,8 +90,11 @@ reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [fir
     { printf '%s\n' "$first" && cat "$1.review"; } > "$1.review.new" && mv -f "$1.review.new" "$1.review" ||
       { echo "the engine could not combine the review and its confirmations"; return 1; }
   fi
-  [ $rc != 0 ] || [ "$(reviewverdict "$1.review" "${4:-[]}")" = none ] || { jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$u"; return 0; }
-  [ $rc != 0 ] || { jq -c '{step: "review"} + .' <<<"$u" > "$1.spent"; kn=$(reviewkeep "$1" ""); u="$(reviewproblem "$1.review" "${4:-[]}")$kn"; }
+  if [ $rc = 0 ]; then
+    r=$(reviewformat "$1.review" "${4:-[]}" "${7:-}")
+    [ -n "$r" ] || { jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$u"; return 0; }
+    jq -c '{step: "review"} + .' <<<"$u" > "$1.spent"; kn=$(reviewkeep "$1" ""); u="$r$kn"
+  fi
   [ ! -e "$1.stalled" ] || n=$((n + 1))
   s=$(jq -ce objects "$1.spent" 2>/dev/null) || s='{"step":"review"}'
   jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$s" > "$1.spent"

@@ -57,12 +57,12 @@ t_postreplaced() {
     fail "newer case fixes took over an outstanding check: $out"
 }
 
-# An owner question takes precedence over running the cases again.
+# An explicit request after the resume still takes precedence over running the cases again.
 t_postowner() {
   local out
   replfix '[]' '[]'
   postentry
-  out=$(eng 'asks() { echo "Which choice?"; }; ownerwait cfix 0 "$CONVEYOR_CARDS/cfix" build' 2>&1)
+  out=$(eng 'ownertried=1; asks() { echo "NEEDS-OWNER: Which choice?"; }; ownerwait cfix 0 "$CONVEYOR_CARDS/cfix" build' 2>&1)
   [[ $(st 'select(.step == "blocked") | .reason') == *"Which choice?"* ]] ||
     fail "the post-landing fix ignored the owner question: $out"
 }

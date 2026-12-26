@@ -235,6 +235,6 @@ hiddenfailed() {
   tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; testsigkeep "$wt" "${HIDDENSIG:-null}" || :
   redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt"$'\n\n'"$says" fix testFix "$says" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
   fixed=$((fixed + 1)); t=$(mutsession "$c" "$n" "$wt" "$sprompt"$'\n\n'"$says" fix testFix "$t") || { block "$c" "$n" "$wt" "fix: $t"; return; }
-  checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
+  checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" testFix "$sprompt"$'\n\n'"$says" || return
   go=next
 }

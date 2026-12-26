@@ -632,7 +632,7 @@ cardfailed() {
     local tp td sh; redbrief "$c" "$n" "$br"; bugdecided "$wt" "$n" "${from:-}" "$issue"; sh=$(mockupshots "$wt"); tp=$(testfixprompt "$sprompt${sh:+$'\n\n'$sh}" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=$(testfixprompt "$sh" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")" "$t"); td=${td#"${td%%[!$'\n']*}"}; testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$tp" fix testFix "$td" "$sprompt") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
     fixed=$((fixed + 1)); t=$(mutsession "$c" "$n" "$wt" "$tp" fix testFix "$t") || { block "$c" "$n" "$wt" "fix: $t"; return; } # mutsession(): the rule Mutation checks at build or both (lib/mutate.sh)
-    checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
+    checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" testFix "$tp" || return
     tfixroute; return
   fi
   go=''
@@ -765,6 +765,9 @@ cardland() {
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
     t=$(locked land "${t5[@]}"); rc=$?
     if [ "$rc" = 0 ]; then
+      if [[ $n != 0 && ${vis:-} == 'differs: '* && $vrule == off ]]; then
+        gh_write issue comment "$n" --body "Card $c landed. The visible change differs from the issue. ${vis#differs: }" >/dev/null || echo "conveyor: card $c landed but could not post the visible difference on #$n" >&2
+      fi
       landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
       local notesctl
       if notesctl=$(ctl) && jq -e '.rules.relnotes' <<<"$notesctl" >/dev/null; then

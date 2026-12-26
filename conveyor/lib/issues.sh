@@ -336,12 +336,12 @@ prior() { # <issue> [cards of issue 0, one a line]
 }
 # Whether the kept patch of prior() ($1) is one card() would land with no build and no review: its card stopped for
 # the owner's yes (YES or LINTYES) after a review of that patch (the kept review is that card's own) that gave a
-# verdict and said whether the change is visible.
+# verdict and met the visibility requirement.
 yeskept() { # <prior json>
   local from was rev
   from=$(jq -r .card <<<"$1"); was=$(jq -r .reason <<<"$1"); rev=$(jq -r .review <<<"$1")
   [ -n "$from" ] && [[ $was == "$YES"* || $was == "$LINTYES"* ]] && { [ "$rev" = "$(jq -r .kept <<<"$1")/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } \
-    && [ -s "$rev" ] && [ "$(verdict "$rev")" != none ] && [ -n "$(visible "$rev" any)" ]
+    && [ -s "$rev" ] && [ "$(verdict "$rev")" != none ] && [ -n "$(cardvisible "$rev" any)" ]
 }
 # Whether the kept patch of prior() ($1) is one card() takes up at its tests, with no build and no review: its card blocked
 # in its Test step (tests failed again after their fix rounds or the same way as before an earlier one, attempts.sh testrepeatwhy(), or no result 3 times in a row) after its own review's verdict. Not one that blocked in its tests before its first review (its last test line marked before "review", cardland.sh pretest()): the review it kept is one it carried, another patch's.
