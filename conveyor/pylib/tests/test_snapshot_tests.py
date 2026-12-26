@@ -386,6 +386,42 @@ class Kept(unittest.TestCase):
         self.assertEqual(rc, 0, err.getvalue()[-2000:])
         return jqv.loads(out.getvalue())
 
+    def test_live_revisions_follow_queued_harm_and_closed_untaken_optimize(self):
+        from pylib.snapshot.panels_views import _tests_of
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(assemble.issues, "snapissues") as issues:
+            # A nonempty card log keeps its lineage across snapshots.
+            main, st = fixture(d, True)
+            write(os.path.join(st, "healsdropped.jsonl"), jl({
+                "id": "a", "dropped": {"why": "harm", "filed": 91, "time": "2026-11-09T00:00:00Z"}}))
+            write(os.path.join(st, "testactions", "filed.jsonl"), jl({
+                "event": "filed", "file": "t/a.test.sh", "issue": 92, "time": "2026-11-09T00:00:00Z"}))
+
+            def live(*numbers):
+                issues.return_value = [{"number": n, "title": "Work", "labels": []} for n in numbers]
+                snap = self.panel(main, st, d, "live")
+                write(os.path.join(st, "snapshot.json"), enc(snap))
+                return snap["partRevs"]
+
+            def states():
+                sh = self.panel(main, st, d, "heals")["selfheals"]
+                rows = _tests_of({"snap": self.panel(main, st, d, "tests")})["tests"]["files"]
+                opt = next(x for row in rows for x in row["optimize"] if x["issue"] == 92)
+                return sh["dropped"][0]["dropped"]["state"], opt["state"]
+
+            first = live(92)
+            self.assertEqual(states(), ("no record", "open"))
+            self.assertEqual(live(92, 93), first)
+            queued = live(91, 92)
+            closed = live(91)
+            with self.subTest(tab="heals"):
+                self.assertNotEqual(first["heals"], queued["heals"])
+                self.assertEqual(queued["heals"], closed["heals"])
+            with self.subTest(tab="tests"):
+                self.assertEqual(first["tests"], queued["tests"])
+                self.assertNotEqual(queued["tests"], closed["tests"])
+            self.assertEqual(states(), ("queued", "closed"))
+
     def test_runner_death_without_a_record_write_invalidates_both_running_panels(self):
         with tempfile.TemporaryDirectory() as d:
             main, st = fixture(d, True)

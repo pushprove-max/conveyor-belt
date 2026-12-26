@@ -255,6 +255,11 @@ def healsended(f, es, cards, ended, snap=None):
     or its cards of no GitHub issue), in that order; else no record. An entry with no GitHub issue has ended when its
     card in testactions/cards.json, or a card whose picked line names it as its entry (tcput() trims a picked entry out
     of the queue), has a landed or closed line; its cards are those, and its queue row is the one of its id."""
+    return harmstates(harmrecords(f, es, cards, ended), snap)
+
+
+def harmrecords(f, es, cards, ended):
+    """Keep ended states and the issue numbers or card names still to find in the live rows."""
     ids = unique([tostring(x[k]["filed"]) for x in es for k in _harms(x) if isnum(x[k].get("filed")) or isinstance(x[k].get("filed"), str)])
     if not ids:
         return {}
@@ -270,9 +275,6 @@ def healsended(f, es, cards, ended, snap=None):
               jin(o.get("step"), ("landed", "closed")) or (o.get("step") == "picked" and isinstance(o.get("entry"), str) and o["entry"] in no)))]
     over = {x["card"] for x in ls if isinstance(x.get("card"), str) and jin(x.get("step"), ("landed", "closed"))}
     landed = {x["card"] for x in ls if isinstance(x.get("card"), str) and x.get("step") == "landed"}
-    fly = _rows(snap, "inFlight") + [x for x in _rows(snap, "belt") if x.get("landed") is not True]
-    stop = _rows(snap, "needsYou", "blocked") + _rows(snap, "needsYou", "waiting")
-    wait = [x for k in ("next", "order", "holding", "skipped", "waiting") for x in _rows(snap, "queue", k)]
 
     def state(i):
         if test(i, "^[0-9]+$"):
@@ -280,15 +282,32 @@ def healsended(f, es, cards, ended, snap=None):
             mine = [x for x in ls if jcmp(x.get("issue"), n) == 0]
             if cardsended(mine):
                 return "landed" if any(x.get("step") == "landed" for x in mine) else "closed"
-            hit = [n != 0 and any(jcmp(x.get("issue"), n) == 0 for x in rs) for rs in (fly, stop, wait)]
+            return n
+        cs = ([tc[i]] if i in tc else []) + [x["card"] for x in ls if x.get("step") == "picked" and x.get("entry") == i and isinstance(x.get("card"), str)]
+        if any(c in over for c in cs):
+            return "landed" if any(c in landed for c in cs) else "closed"
+        return cs
+    return {i: state(i) for i in ids}
+
+
+def harmstates(records, snap):
+    if not records:
+        return {}
+    fly = _rows(snap, "inFlight") + [x for x in _rows(snap, "belt") if x.get("landed") is not True]
+    stop = _rows(snap, "needsYou", "blocked") + _rows(snap, "needsYou", "waiting")
+    wait = [x for k in ("next", "order", "holding", "skipped", "waiting") for x in _rows(snap, "queue", k)]
+
+    def state(i, target):
+        if isinstance(target, str):
+            return target
+        if isnum(target):
+            hit = [target != 0 and any(jcmp(x.get("issue"), target) == 0 for x in rs) for rs in (fly, stop, wait)]
         else:
-            cs = ([tc[i]] if i in tc else []) + [x["card"] for x in ls if x.get("step") == "picked" and x.get("entry") == i and isinstance(x.get("card"), str)]
-            if any(c in over for c in cs):
-                return "landed" if any(c in landed for c in cs) else "closed"
+            cs = target
             hit = [any(isinstance(x.get("card"), str) and x["card"] in cs for x in rs) for rs in (fly, stop)]
             hit.append(any(x.get("card") == i for x in _rows(snap, "queue", "cards")))
         return next((s for s, h in zip(("in flight", "blocked", "queued"), hit) if h), "no record")
-    return {i: state(i) for i in ids}
+    return {i: state(i, target) for i, target in records.items()}
 
 
 def harmends(es, en):
@@ -356,12 +375,14 @@ def _bound_dropped(xs, now, fix_id):
     return kept, total, dropped_batched
 
 
-def summary(f):
+def summary(f, cards, ended):
     es = stream(os.path.join(f.st, "selfheals.jsonl"))
     ds = stream(os.path.join(f.st, "docsdrift.jsonl"))
     xs = stream(os.path.join(f.st, "healsdropped.jsonl"))
-    batched = _bound_dropped(xs, f.clock(), None)[2]
-    return {"areas": _areas(_open(es)), "batched": {**batched, **_held(es), **_held(ds)},
+    fix = readjson(os.path.join(f.st, "healsfix.json"))
+    kept, _, batched = _bound_dropped(xs, f.clock(), g(fix, "id"))
+    return {"harms": harmrecords(f, kept + es, cards, ended),
+            "areas": _areas(_open(es)), "batched": {**batched, **_held(es), **_held(ds)},
             "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "stepModels": stepmodels(f)}
 
 

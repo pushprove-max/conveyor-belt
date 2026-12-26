@@ -521,6 +521,8 @@ show their loading state. If the data does not come, the panels show the error. 
 to try again. The **Waiting to build** tile adds the issues of all projects. It shows a dash until the Board has the
 data of each project.
 
+The Self-heals tab shows when a filed issue enters the queue. The Tests tab shows when an Optimize issue
+closes before a card takes it. Both lists update while you keep the tab open.
 If the live feed stops, the Board keeps the open Tests or Self-heals list on screen while it checks for changes.
 When you use a compact Board snapshot with `shots` or `mockup-diff.mjs`, the tool reads both lists from the
 project host before it draws the page.

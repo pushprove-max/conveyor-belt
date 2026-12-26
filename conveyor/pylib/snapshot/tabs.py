@@ -91,12 +91,15 @@ def summary(f, ctl, paths, owners, lines):
     filings = [x for x in jsonl(readtext(os.path.join(acts, "filed.jsonl"))) if x.get("event") == "filed" and tests.isnum(x.get("issue"))]
     tracked = set(paths)
     removed = set()
+    untaken = set()
     for x in filings + (tests.tacards(os.path.join(acts, "cards.json")) or []):
-        if isinstance(x.get("file"), str) and x["file"] not in tracked:
+        if isinstance(x.get("file"), str):
             o = optimize(x, [], cr, [])
-            if o["state"] == "landed" and o["fix"] in ("deleted", "merged"):
+            if o["state"] == "open" and o["issue"] is not None:
+                untaken.add(o["issue"])
+            if x["file"] not in tracked and o["state"] == "landed" and o["fix"] in ("deleted", "merged"):
                 removed.add(x["file"])
-    return {"active": len(paths), "warnings": len(warn & tracked), "removed": sorted(removed),
+    return {"untaken": sorted(untaken), "active": len(paths), "warnings": len(warn & tracked), "removed": sorted(removed),
             "suite": None if w is None else {"time": w["time"], "cpu": w["cpu"]},
             "spine": tests.spine(f.get("test.cardSpine"), su, ctl), "noTestsYet": f.get("test.command") == ""}
 
@@ -114,7 +117,7 @@ def revisions(f, k, c, day):
     hs = digest(common, states, [x.get("id") for x in running if str(x.get("action")).endswith("-audit")],
                 (c or {}).get("heals"), ((c or {}).get("rules") or {}).get("healsdays"),
                 stats([*files(f.st, "heals*json*"), *files(f.st, "selfheals.jsonl"),
-                               *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json")]))
+                               *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json"), os.path.join(acts, "cards.json")]))
     return records, common, hs, running
 
 
@@ -122,8 +125,8 @@ def live(f, k, c, day):
     records, common, hs, running = revisions(f, k, c, day)
     acts = os.path.join(f.st, "testactions")
     rounds = [{n: x.get(n) for n in ("round", "file", "state")} for x in running if x.get("action") == "debug" and x.get("round")]
-    sh = parts.keyed(f, "healSummary", hs, lambda: heals.summary(f))
     filings = stats([os.path.join(acts, n) for n in ("filed.jsonl", "cards.json")])
+    sh = parts.keyed(f, "healSummary", digest(hs, records), lambda: heals.summary(f, k.cards, k.ended))
     rev = parts.keyed(f, "testRecords", digest(records, filings, common), lambda: digest(
         list(testkeys.relevant(f, testkeys.lines(f, k, compact=True)))))
     base = digest(rev, filings, testkeys.controls(c), stats([os.path.join(f.st, n) for n in ("flaky.json", "suiteruns.jsonl")]),
@@ -143,3 +146,15 @@ def live(f, k, c, day):
     return {"testSummary": {**t, "debug": rounds, "survey": suite.surveystate(f)} if t else None, "testMap": tm, "selfheals": sh,
             "partRevs": {"tests": digest(base, key, common, extra, tm, running, testkeys.flakynow(f)),
                          "heals": digest(hs, records)}}, defs, refs
+
+
+def finish(record):
+    """Fold in the live rows once snapmain has built the queue and open issues."""
+    revs = record["partRevs"]
+    harms = record["selfheals"].pop("harms")
+    revs["heals"] = digest(revs["heals"], heals.harmstates(harms, record))
+    untaken = record["testSummary"].pop("untaken") if record["testSummary"] else []
+    issues = g(record, "open", "issues")
+    if untaken and isinstance(issues, list):
+        opened = {g(x, "issue") for x in issues}
+        revs["tests"] = digest(revs["tests"], [n for n in untaken if n not in opened])

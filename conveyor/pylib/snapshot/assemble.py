@@ -180,7 +180,9 @@ def build(f, err):
         try:
             record = snapmain.out(i)
             record["foreman"] = i["foreman"]
-            record.update(i.get("summary", {}))
+            if i.get("summary"):
+                record.update(i["summary"])
+                tabs.finish(record)
             out = snaptail.tail(f, record, k, saw, pr, aj, err, tp, sp)
             live = readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"),
                                records.ctlfacts(f))
@@ -491,7 +493,8 @@ def requested(f, err):
                 r["open"] = {"issues": [{"issue": x.get("issue")} for x in opened]}
     if panel != "tests":
         records_key, _, hs, _ = tabs.revisions(f, k, c, day)
-        r["selfheals"] = parts.keyed(f, "heals", tabs.digest(hs, records_key, snap.get("snapshotAt")),
+        rev = (snap.get("partRevs") or {}).get("heals")
+        r["selfheals"] = parts.keyed(f, "heals", tabs.digest(hs, records_key, snap.get("snapshotAt"), rev),
                                      lambda: tabs.heals.healssnap(f, k.cards, k.ended, snap))
     if panel == "full":
         del r["control"], r["modelSettings"]
