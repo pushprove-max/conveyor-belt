@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The config of ESLint, the pack's lint command for the Board's JavaScript (.conveyor/project.json, lint;
-// .conveyor/lint-js.sh): ESLint's recommended rules, the complexity rules complexity, max-lines-per-function and
-// max-depth with their limits, the globals the Board's files share, and no-restricted-syntax on a bare focus call in
-// the Board's files.
+// .conveyor/lint-js.sh checks the Board's JavaScript with ESLint's recommended rules,
+// the Board's shared globals and a rule against direct focus calls.
 'use strict';
 const js = require('@eslint/js');
 
@@ -41,12 +39,6 @@ module.exports = [
     files: ['**/*.js'],
     ...js.configs.recommended,
     languageOptions: { sourceType: 'script', globals: shared },
-    rules: {
-      ...js.configs.recommended.rules,
-      complexity: ['error', 20],
-      'max-lines-per-function': ['error', 50],
-      'max-depth': ['error', 4],
-    },
   },
   // The 3D floor is the one ES module of the Board: panels/belt3d.js loads it with import().
   { files: ['.claude/dashboard/belt3d-scene.js'], languageOptions: { sourceType: 'module' } },

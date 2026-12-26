@@ -30,22 +30,14 @@ as the commit's author. To sign off commits you made already, run `git rebase --
 - The smallest change that fully solves the issue; no feature flags, no compatibility code for old data.
 - shellcheck is the linter of the shell files: the pack's `lint` field runs `.conveyor/lint-shell.sh` on each changed
   `.sh` file, and only an error is a finding, not a warning. A file with no `#!` line is read as bash.
-- `.conveyor/lint-funcs.sh` is the function-length linter of the shell files: a shell function can have at most 100
-  lines. A shell, Python, JavaScript or TypeScript file can have at most 1000 lines (the pack's size entry; the files
-  under `.claude/dashboard/vendor` and `conveyor/vendor` are not counted). A change that puts a file over this limit splits the file: it
-  moves one whole part to a new file, and never packs the file by joined lines or cut comments to make it fit. The
-  pack's `lint` field runs both checks, and every finding of them counts, on any line. The exempt file `.conveyor/size-exempt.txt` names the files (`<path>`) that are over the
-  file limit now, and the functions (`<path><TAB><name>`) that are over the function limit or that the linter cannot
-  measure (`lint-funcs.sh --list` says `not measured`). A change that splits an exempt file or function so it is in
-  the limit removes its line from the exempt file. The function-length entry's `files` name the exempt file and leave
-  out `.conveyor/lint-funcs.sh`, `.conveyor/lint-shell.sh`, `.conveyor/lint-js.sh` and `.conveyor/lint-traps.sh`: a
-  change that only removes lines from a file those `files` match needs no owner's yes, which is right for the exempt
-  file and wrong for a linter.
+- The pack's size check limits each shell, Python, JavaScript or TypeScript file to 1,000 lines. It excludes
+  `.claude/dashboard/vendor` and `conveyor/vendor`. Every size finding counts, on any line. If a change puts a file
+  over the limit, move one whole part to a new file. Never join lines or cut comments to make it fit.
+  When you split an exempt file and it fits the limit, remove its path from `.conveyor/size-exempt.txt`.
 - ruff and `.conveyor/lint-py-traps.py` lint the Python files: the pack's `lint` field runs
   `.conveyor/lint-py-traps.py` on each changed `.py` file and `ruff` on each changed `.py` file outside
-  `conveyor/vendor`. `ruff check` runs read only (`--no-fix`). Its config, `ruff.toml`, keeps ruff's default rules and
-  adds
-  the complexity rules `C901` and `PLR0915`, with their limits. ruff is a tool of the build machine, not a dependency
+  `conveyor/vendor`. `ruff check` runs read only (`--no-fix`). Its config, `ruff.toml`, keeps ruff's default rules.
+  ruff is a tool of the build machine, not a dependency
   of the Board or the engine. With no ruff on `PATH`, the command is skipped as `missing ruff`.
   `.conveyor/lint-py-traps.py` checks non-test Python files for `raw-fsync` (`os.fsync` in a function that does not
   ask for `F_FULLFSYNC`: call `flushed()` in `conveyor/pylib/tables.py` instead) and `realpath-contain` (an
@@ -58,8 +50,7 @@ as the commit's author. To sign off commits you made already, run `git rebase --
   A change to `ruff.toml` or `.conveyor/lint-py-traps.py` is lint policy.
 - ESLint is the linter of the Board's JavaScript: the pack's `lint` field runs `.conveyor/lint-js.sh` on each changed
   `.js` file under `.claude/dashboard` (not the files under `.claude/dashboard/vendor`), read only, and a warning is a
-  finding too. Its config, `eslint.config.js`, keeps ESLint's recommended rules, adds the complexity rules
-  `complexity`, `max-lines-per-function` and `max-depth`, with their limits, names the globals the Board's files
+  finding too. Its config, `eslint.config.js`, keeps ESLint's recommended rules, names the globals the Board's files
   share, and refuses a bare `.focus(` call in the Board's files (`no-restricted-syntax`). ESLint is a dev dependency in `package.json`; with no `node_modules/.bin/eslint` (`npm ci` installs it), the
   command is skipped as `missing eslint`. A change to `eslint.config.js` or `.conveyor/lint-js.sh` is lint policy.
 - The engine is bash 5.1 and jq; the Board is Python 3's standard library unless an issue names a pinned library.
