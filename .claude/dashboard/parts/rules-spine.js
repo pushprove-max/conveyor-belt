@@ -75,10 +75,10 @@
       if (res.ok) {
         SAVED.set(repo, { repo, for: spine, at: res.at, over: v.picked });
         [DRAFT, FIND, SHOWN].forEach((m) => m.delete(repo)); OPEN.delete(repo);
-      } else REFUSED.set(repo, res.said);
+      } else REFUSED.set(repo, res.localError || `Not saved: ${res.said}`);
       draw();
     };
-    post('spine', v.args, repo).then(done, () => done({ ok: false, said: 'the host did not answer' }));
+    post('spine', v.args, repo).then(done, (e) => done({ ok: false, localError: e?.localError, said: 'the host did not answer' }));
   }
   function close(repo) { [DRAFT, FIND, SHOWN, REFUSED].forEach((m) => m.delete(repo)); OPEN.delete(repo); draw(); }
   // One file of the picker ({file, sec}, filesOf()): its box (checked, off while a save is out), its path and its time.
@@ -136,7 +136,7 @@
     if (REFUSED.has(repo)) {
       const no = h('p', 'rules-refused');
       no.setAttribute('role', 'alert');
-      no.append('Not saved: ', window.DASH_APP.text.fill(h('span'), REFUSED.get(repo), null, new Set(), 'notes'));
+      window.DASH_APP.text.fill(no, REFUSED.get(repo), null, new Set(), 'notes');
       box.append(no);
     }
     return box;

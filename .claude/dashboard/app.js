@@ -352,18 +352,25 @@
       }, (seconds + 10) * 1000);
     });
     try {
-      const answer = window.fetch(path, { ...options, signal: request.signal }).then(goLogin).then(async (r) => {
-        // Keep the deadline through the last byte of the control reply, including a stalled body.
-        if (r.body) {
-          const text = await r.text();
+      const answer = window.fetch(path, { ...options, signal: request.signal }).then(goLogin);
+      const r = await Promise.race([answer, deadline]);
+      // Keep the deadline through the last byte. A lost body cannot take back the status.
+      if (r.body) {
+        try {
+          const text = await Promise.race([r.text(), deadline]);
           r.text = async () => text;
+        } catch (error) {
+          r.text = () => Promise.reject(error);
         }
-        return r;
-      });
-      return await Promise.race([answer, deadline]);
+      }
+      return r;
     } finally {
       window.clearTimeout(timer);
     }
+  }
+  // For actions whose status is enough. Callers that need the body read r.text() directly.
+  function textOrStatus(r) {
+    return r.text().catch(() => `the build machine answered ${r.status}, but the reply text was lost`);
   }
   function stored() {
     let s;
@@ -876,5 +883,5 @@
   }
 
   window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
-    get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
+    textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

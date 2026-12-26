@@ -299,7 +299,7 @@
     olderLive = live; olderHist = hist;
     return (olderRest = window.DASH_APP.joined(live, hist, key));
   };
-  const answer = (r) => r.text().then((t) => ({ ok: r.ok, said: String(t).trim() || `the build machine answered ${r.status}` }));
+  const answer = (r) => window.DASH_APP.textOrStatus(r).then((t) => ({ ok: r.ok, said: String(t).trim() || `the build machine answered ${r.status}` }));
   const noAnswer = (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER });
   window.DASH_APP.panel({
     id: 'declined',

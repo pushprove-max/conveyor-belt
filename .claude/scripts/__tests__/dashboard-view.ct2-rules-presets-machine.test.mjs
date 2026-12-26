@@ -3,7 +3,7 @@
 // answered a Change preset for it and later snapshots come (parts/rules-presets.js heardOver()).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, full, settle, act, panel, cases, TA, T0, record, clone } from './dashboard-view.helpers.mjs';
+import { advance, deliver, next, full, settle, act, panel, cases, TA, T0, record, clone } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -191,6 +191,18 @@ function twoPresets() {
   d.panels.machine.data.projects.push({ ...clone(d.panels.machine.data.projects[0]), repo: 'widgetshop' });
   return d;
 }
+
+test('Preset export timeout reports a failed read without warning about a possible change', async () => {
+  const w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, twoPresets());
+  const presets = panel(w, 'rules-presets');
+  act(presets, 'preset-pick-solo').click();
+  w.replies = { control: new Promise(() => {}) };
+  act(presets, 'preset-export-solo').click();
+  advance(w, 110000);
+  await settle();
+  assert.equal(presets.querySelector('.rules-note').textContent, 'Cannot read the answer from the host.');
+});
 
 // Bug it catches (ha4ea5ea27946): heardOver dropped the confirmed preset when an older snapshot read before the answer
 // differed from x.over (e.g. a CLI `control cap 2` read before Change preset applied Bug bash).

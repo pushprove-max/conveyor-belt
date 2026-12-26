@@ -272,7 +272,7 @@
     S.out.add(to); window.DASH_APP.control.sending(1, to); draw();
     tell('Sending…');
     const free = (ok) => { S.out.delete(to); window.DASH_APP.control.sending(-1, to); draw(); return ok; };
-    return S.ctx.post('control', { action, args, repo: to }).then((r) => r.text().then((t) => {
+    return S.ctx.post('control', { action, args, repo: to }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
       const said = String(t).trim();
       if (!r.ok) { tell(`${notDone()}${said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`}`, again || null); return false; }
       const here = !!S.d && to === S.d.repo;  // no S.d: sent from Health before any Board panel was drawn

@@ -314,7 +314,7 @@
   function postControl(inst, action, args, repo) {
     const { S } = inst.deps;
     return S.ctx.post('control', { action, args, repo })
-      .then((res) => res.text().then((t) => {
+      .then((res) => window.DASH_APP.textOrStatus(res).then((t) => {
         const raw = String(t).trim();
         return { ok: res.ok, status: res.status, raw, text: raw || `the build machine answered ${res.status}` };
       }), (e) => ({ ok: false, status: 0, raw: '', localError: e?.localError, text: e?.localError || window.DASH_APP.NO_ANSWER }));

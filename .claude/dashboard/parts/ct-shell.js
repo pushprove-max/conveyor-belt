@@ -590,7 +590,7 @@
       if (now) app.setText(now, text);
     };
     say(`Asking ${who} to ${act} ${repo}…`);
-    app.post('control', { action: act, args: [], repo }).then((r) => r.text().then((t) => {
+    app.post('control', { action: act, args: [], repo }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
       const said = String(t).trim();
       if (r.ok) {
         let rec = null;

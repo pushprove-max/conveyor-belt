@@ -140,7 +140,7 @@
       if (typeof onDone === 'function') onDone(text, undo, ok);
     };
     const body = margs ? { action: act, args: margs } : { action: act };
-    ctx.post('machine', body).then((r) => r.text().then((t) => {
+    ctx.post('machine', body).then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
       if (!r.ok) return [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, null, null, false, undefined];
       const match = act === 'pause' ? /paused until ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)/.exec(t) : null;
       const pu = match ? match[1] : null;

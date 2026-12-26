@@ -148,7 +148,7 @@ window.DASH_APP.panel({
         const done = (ok, t, error) => { FILING.set(keyOf(c), { said: error || (ok ? `Filed: ${t}` : `Not filed: ${t}`) }); ctx.redraw(); };
         FILING.set(keyOf(c), { busy: true, said: 'Asking the build machine…' }); ctx.redraw();
         ctx.post('control', { action: 'card-issue', args: [c.card], repo: c.repo })
-          .then((r) => r.text().then((t) => done(r.ok, String(t).trim() || `the build machine answered ${r.status}`)),
+          .then((r) => window.DASH_APP.textOrStatus(r).then((t) => done(r.ok, String(t).trim() || `the build machine answered ${r.status}`)),
             (e) => done(false, window.DASH_APP.NO_ANSWER, e?.localError));
       });
       box.append(b);

@@ -508,7 +508,7 @@
     if (B.busy) { say(key, 'Wait for the answer to the last action.', 'warn'); return; }
     const repo = B.repo;
     B.busy = true; say(key, sending || 'Sending…', 'quiet', repo, { ...more, out: true });
-    B.ctx.post('control', { action: 'bench', args, repo }).then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the build machine answered ${r.status}`]),
+    B.ctx.post('control', { action: 'bench', args, repo }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => [r.ok, String(t).trim() || `the build machine answered ${r.status}`]),
       (e) => [false, 'the build machine did not answer', e?.localError]).then(([ok, text, error]) => {
       B.busy = false;
       if (ok && then && repo === B.repo) then(text);
@@ -520,7 +520,7 @@
   // shares nothing with `send`: it takes no part in B.busy (a click is never refused for it) and says nothing, as the page
   // has no button to say it by. An answer that comes after a change of project is kept in its own project's diffs.
   function ask(args) {
-    return B.ctx.post('control', { action: 'bench', args, repo: B.repo }).then((r) => r.text().then((t) => (r.ok ? String(t) : null)), () => null);
+    return B.ctx.post('control', { action: 'bench', args, repo: B.repo }).then((r) => r.text().then((t) => (r.ok ? String(t) : null))).catch(() => null);
   }
   // Stop the run: it names the run (`bench swe stop <id>`: a Stop that comes late never stops the run after it) and stays
   // off until the build machine answers, once the run and its containers ended (swe_stop). The mockup's page has the

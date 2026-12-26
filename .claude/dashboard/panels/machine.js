@@ -289,7 +289,7 @@
     const same = () => AP.draft === null || (mine !== null && AP.draft.on === mine.on && AP.draft.value === mine.value);
     if (mine) AP.draft = { ...mine };
     AP.out = true;
-    ctx.post('machine', { action: 'daylimit', usd }).then((r) => r.text().then((t) => (r.ok
+    ctx.post('machine', { action: 'daylimit', usd }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => (r.ok
       ? [`Saved: ${usd === 'off' ? 'the all-projects daily limit is off' : `the all-projects daily limit is ${ctx.money(usd)}`}. The head shows it in about a minute.`, true]
       : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, false])),
     (e) => [e?.localError || `Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, false]).then(([text, ok]) => {

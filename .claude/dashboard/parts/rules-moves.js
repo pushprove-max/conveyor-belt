@@ -272,7 +272,7 @@
   // undoes: an Undo step's change it undoes, its steps of settings (undoRun, panels/rules.js); moved: the host refused it
   // as another save changed that setting since (412).
   function post(action, args, repo, setup, undoes) {
-    return S.ctx.post('control', Object.assign({ action, args, repo }, setup ? { setup: true } : {}, undoes ? { undoes } : {})).then((r) => r.text().then((t) => {
+    return S.ctx.post('control', Object.assign({ action, args, repo }, setup ? { setup: true } : {}, undoes ? { undoes } : {})).then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
       const lined = (action === 'release' && list(args)[0] === '--plain') || (action === 'hold' && list(args)[0] === '--released');
       const whole = String(t).trim(), two = lined && r.ok ? whole.split('\n') : [];
       const [said, body] = two.length === 2 ? two : [whole, whole];

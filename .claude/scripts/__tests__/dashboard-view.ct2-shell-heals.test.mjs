@@ -4,7 +4,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { cssAt, read, full, withOpen, next, tick, cases, panel, iso, settle, deliver, advance, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
+import { cssAt, read, full, withOpen, next, tick, cases, panel, iso, settle, deliver, advance, lostBody, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
 import { v2, live, two, showAt, coreOf, key, $, V2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -636,6 +636,19 @@ test('command palette finds an open.held-only issue and reveals it behind a filt
   assert.equal($(w, '.board-inspector-pane .board-inspector').dataset.issue, '40');
   assert.equal(row().closest('details').open, true);
   assert.equal(w.document.activeElement, row());
+});
+
+test('Pause all keeps the head and toast Undo when the 200 body is lost', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview' });
+  deliver(w, two());
+  await settle();
+  w.replies = { machine: lostBody() };
+  pickCmdk(w, 'Pause all', 'Pause all projects');
+  await settle();
+  assert.match($(w, '#machine-head .machine-note').textContent, /Paused every project/);
+  assert.ok($(w, '#machine-head .machine-note button'));
+  assert.ok([...w.document.querySelectorAll('#toast-stack .toast')].some((el) =>
+    el.textContent.includes('Paused every project') && el.querySelector('button')));
 });
 
 test('Pause all projects with no answer releases the machine controls at the machine deadline', async () => {

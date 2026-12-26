@@ -200,7 +200,7 @@
   function send(ctx, repo, args, what) {
     said.set(repo, SENDING); out.set(repo, (out.get(repo) || 0) + 1); ctx.redraw();
     ctx.post('control', { action: 'release-run', args, repo })
-      .then((r) => r.text().then((t) => {
+      .then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
         const text = String(t).trim();
         said.set(repo, r.ok ? `${what} The Board shows it in about a minute.` : `Not done: ${text ? ctx.refusal(text) : `the build machine answered ${r.status}`}`);
       }))

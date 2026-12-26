@@ -107,7 +107,7 @@
     const ctx = S.ctx;
     S.busy = true; S.note = 'Sending…'; ctx.redraw();
     return ctx.post('control', { action, args, repo })
-      .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })), (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
+      .then((res) => window.DASH_APP.textOrStatus(res).then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })), (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER }))
       .then((a) => { S.note = a.ok ? a.said : a.localError || `${fail}: ${ctx.refusal(a.said)}`; S.busy = false; ctx.redraw(); });
   }
 

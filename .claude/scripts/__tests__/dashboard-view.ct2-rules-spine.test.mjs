@@ -4,7 +4,7 @@
 // remove <file>...` to POST /control, the one route that runs `conveyor.sh tests spine` (dashboard_server_spine.py).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, act, rulesP, cases, css } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, full, act, rulesP, cases, css } from './dashboard-view.helpers.mjs';
 import { v2, live } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -85,6 +85,17 @@ test('Card Spine row: the chip, the picker with the Spine checked, and Save post
     [['control', { action: 'spine', args: ['add', E2E, 'remove', MERGE], repo: 'sample' }]]);
   assert.equal(boxes(w).length, 0, 'the picker closes once saved');
   assert.match(chip(w), /2 files, 34 s$/, 'the Spine saved shows at once');
+});
+
+test('Card Spine picker keeps the draft without claiming refusal after a save timeout', async () => {
+  const w = shown(data([[MERGE, 8.4]]), new Promise(() => {}));
+  open(w);
+  toggle(w, X);
+  act(row(w), 'spine-save').click();
+  advance(w, 110000);
+  await settle();
+  assert.match(row(w).querySelector('.rules-refused').textContent, /^No answer from the Board\. The change may not have been made\./);
+  assert.ok(boxes(w).find((b) => b.value === X).checked);
 });
 
 // Bug it catches: a refused save that says nothing, drops the host's reason, or shows the Spine as changed (or drops
