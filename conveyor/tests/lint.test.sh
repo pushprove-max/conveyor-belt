@@ -576,7 +576,7 @@ t_lintstopforged() {
   FXWT=$W
   # The marks as the session can write them: the hashes are of files and git objects it can read.
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'packget lint l && h=$(git -C "$FXWT" rev-parse HEAD) && lintpassed "$FXWT" "$h" "$l" \
+  fx_in 'packget lint l && h=$(git -C "$FXWT" rev-parse HEAD) && (lintpassed "$FXWT" "$h" "$l") \
       && printf "%s\t%s\t%s\n" "$(git -C "$FXWT" write-tree)" "$h" "$(git hash-object --stdin <<<"$l")" > "$FXWT.lintstop" || exit 3
     session() { echo "fix session" >> "$STUB/did"; return 1; }
     lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"'

@@ -964,7 +964,7 @@ the session ends. The gate then runs as usual.
 The landing gate checks the card each time it is about to land: after the check that the files of a merge onto main
 still parse, and before the product checks and tests. A merge onto main can bring a finding that the gate before the
 review did not see. A pass, a missing tool and an execution error act as above.
-When the gate before the review or an earlier landing gate passed, the landing gate does not run the commands again
+After either gate passes, both gates reuse that pass
 if all of these are true:
 
 - The card's change is the same change that passed.
@@ -979,6 +979,10 @@ if all of these are true:
   command reads.
 
 The pass stays the card's lint result, and the card gets no new `lint` line.
+
+When a fix changes one file, a command with `{files}` checks only the new or changed files since it last passed
+on this card. It checks its full list again if a trigger changes, the pack's `lint` field changes or main
+changes a file it checked. Commands that check the whole project still run when their files or triggers call for it.
 
 - A finding goes to one fix session before any test runs. Its step is `Fix <n>: lint findings`. Then the card goes to
   a review, and that review is its last review: a `NO-GO` lands with follow-ups. A P0 or P1 in it gets no fix round, and

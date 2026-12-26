@@ -21,7 +21,13 @@ t_lintpretestpass() {
     cardsubject() { echo subject; }; redbrief() { :; }; emptychange() { return 1; }; growcheck() { return 0; }
     reviewseen() { echo; }; reusable() { return 1; }; prereview() { go=""; }; checkedgate() { return 0; }
     lintrun() { LINT_WHY=""; : > "$4"; return 0; }
-    pretest() { P=$((P + 1)); if [ $P = 1 ]; then go=next; else go=end; fi; return 0; }
+    pretest() {
+      P=$((P + 1))
+      if [ $P = 1 ]; then
+        echo fix > "$FXWT/later"; git -C "$FXWT" add later || exit 1
+        go=next
+      else go=end; fi
+    }
     card c7 7; echo "card rc=$? passes=$P"'
   local got
   got=$(jq -sc '[.[] | select(.card == "c7" and .step == "start" and .of == "lint") | .before // "none"]' "$ST/cards.jsonl" 2>&1)

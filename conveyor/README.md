@@ -2618,9 +2618,12 @@ and the persisted-contract check. Each fix session there is a fix round with no 
 gate run the trailer gate and the contract check again on the change that lands.
 
 The review gate (`lintgate`) is at the top of each pass of the review loop, in `cardreview()`: after the change is
-staged, before the choice between a kept review and a review session. With the rule Lint check on, it runs the ratchet on the
-staged change, from the commit the card's worktree is on, and writes the card's `lint` line. It runs even when the
-session's Stop hook passed on the same tree: the session can write any mark of that pass. A pass or a skipped command lets the card go on. An execution error blocks the card, with no fix session. The card's findings go to one
+staged, before the choice between a kept review and a review session. With the rule Lint check on, the gate first
+checks whether the engine's last pass still stands. A pass from the session's Stop hook alone does not count.
+The session can write that mark itself. If the gate needs a new run, it runs the ratchet on the staged change
+from the commit the card's worktree is on and writes the card's `lint` line.
+
+A pass or a skipped command lets the card go on. An execution error blocks the card, with no fix session. The card's findings go to one
 fix session in the same pass, its reply checked as any fix's reply is. The change is staged again and the gate runs
 again: a finding left then blocks the card, and nothing lands. After that fix, the kept review, a kept patch's review
 (a retry that lands it) and a kept test pass no longer stand: the review session of the same pass reads the fixed
@@ -2631,14 +2634,21 @@ session, before the review of that pass.
 The landing gate (`lintgate` with `land`) is in the landing loop, in `cardtest()`, each time the product checks run: after
 the parse check of a merge onto main (`parses`), before the product checks and the changed tests. It uses the same
 ratchet run, from the commit the worktree is on after the merge, the same read-only check, `lint` line,
-execution-error block and rule Lint check. After a pass at the review gate or the landing gate, a card that passed review
-unchanged, or was fitted onto a newer main, runs no command at its next landing gate while `lintstands` holds: the
-card's change and the pack's `lint` field are the same as at that pass. Main changed none of the card's files that a
+execution-error block and rule Lint check.
+
+`<worktree>.linted` keeps the last pass from either gate. While `lintstands` holds, both gates reuse that pass,
+run no command and write no new `lint` line. The card's change and the pack's `lint` field must be the same as
+at that pass. Main changed none of the card's files that a
 command's `files` match and no command's triggers or size exempt file. If the card changed a command's triggers or
 the pack's `lint` field, main must leave all files that command reads unchanged. For a command without `{files}`,
 the same rule applies if the card changed one of its files or the command sets `ratchet: false`.
-`<worktree>.linted` keeps the pass. That pass stays the card's result, with no new
-`lint` line. The card's findings go to one fix session, its reply checked as any fix's
+
+`<worktree>.lintfiles` keeps the staged blob ID of each file that passed each `{files}` command on this card.
+After a fix, either gate gives the command only new files and files whose staged blob changed. If none remain,
+the gate skips that command. A change to a trigger, the pack's `lint` field or main's copy of a checked file
+makes the command check its full list again. Commands without `{files}` still run when their files or triggers match.
+
+At the landing gate, the card's findings go to one fix session, its reply checked as any fix's
 reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
 `Fix <n>: lint findings`. The card then goes round to a review, which is a last review, as after a test fix. When
 `lintgate` returns 2, at the review gate or the landing gate, `card()` sets its local `lintfixed`. A review fix or a

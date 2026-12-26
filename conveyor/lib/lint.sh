@@ -78,12 +78,65 @@ lintunchanged() { # <worktree> <scratch directory> <base>
       | $new.commands[] as $cmd | select($old.commands | index($cmd)) | $cmd'
 }
 
+# Only a gate supplies a cache directory. Read the file once and verify that this engine wrote it
+# before using any of its rows. A session can replace files beside the worktree (see lintedown).
+lintfilesread() { # <worktree> <index> <lint field>
+  local rows i b k path sha
+  lintkey=$(git hash-object --stdin <<<"$3") || return 1
+  [ -n "${LINTFILESAS:-}" ] && [ -f "$1.lintfiles" ] && [ ! -L "$1.lintfiles" ] || return 0
+  rows=$(cat "$1.lintfiles") || return 1
+  [ "$LINTFILESAS" = "$1"$'\t'"$rows" ] || return 0
+  ! lintfield "$1" "$2" "$LINTFILETREE" || return 0
+  while IFS=$'\t' read -r i b k path sha; do
+    [ "$k" = "$lintkey" ] || return 0
+    prior[$i:$path]=$sha
+    oldbase=$b
+  done <<<"$rows"
+}
+
+# lintscope supplies its trigger pathspecs and complete list. Keep the hits in the next pass too.
+lintdelta() { # <worktree> <index> <base> <command number>
+  local path sha entry row reuse=$oldbase
+  local -a delta=() specs=("${fs[@]}")
+  [ -n "$LINT_FULL" ] || specs=("${LINT_F[@]/#/:(literal)}")
+  GIT_INDEX_FILE=$2 git -C "$1" ls-files -sz -- "${specs[@]}" > "$lintdir/index" || return 1
+  if [ -n "$reuse" ] && [ ${#tr[@]} != 0 ]; then
+    GIT_INDEX_FILE=$2 git -C "$1" diff --cached --quiet "$LINTFILETREE" -- "${tr[@]}" &&
+      git -C "$1" diff --quiet "$oldbase" "$3" -- "${tr[@]}" || reuse=''
+  fi
+  if [ -n "$reuse" ] && [ "$oldbase" != "$3" ]; then
+    # Main can take a file out of the staged diff by landing the same edit.
+    if [ -z "$LINT_FULL" ]; then
+      for path in "${!prior[@]}"; do
+        [[ $path != "$4:"* ]] || specs+=(":(literal)${path#*:}")
+      done
+    fi
+    git -C "$1" diff --quiet "$oldbase" "$3" -- "${specs[@]}" || reuse=''
+  fi
+  while IFS= read -r -d '' entry; do
+    path=${entry#*$'\t'}
+    sha=${entry#* }
+    sha=${sha%% *}
+    # Paths that cannot fit a TSV row always run.
+    if [[ $path == *$'\t'* || $path == *$'\n'* ]]; then delta+=("$path"); continue; fi
+    printf -v row '%s\t%s\t%s\t%s\t%s' "$4" "$3" "$lintkey" "$path" "$sha"
+    if [ -n "$reuse" ] && [ "${prior[$4:$path]:-}" = "$sha" ]; then
+      # A finding on a changed file leaves the other files' passes intact for the fix round.
+      printf '%s\n' "$row" >&3 || return 1
+    else
+      delta+=("$path")
+      printf '%s\n' "$row" || return 1
+    fi
+  done < "$lintdir/index" > "$lintdir/$4" 3>> "$lintdir/pass" || return 1
+  LINT_F=("${delta[@]}")
+}
+
 # The scope of one command: LINT_GO is 1 when it runs, LINT_F the files it is given (none for a command without
 # {files}), LINT_TRIG 1 when the change changed one of its triggers. <full> is 1 for a new or changed command or global setting.
 # A size entry is scoped as a command with {files} is, and its exempt file is always one of its triggers.
 # LINT_FULL marks a whole-command replacement even when the last matching file was deleted.
 # Fails when git cannot list the files.
-lintscope() { # <worktree> <index> <base> <command json> <full> <scratch file>
+lintscope() { # <worktree> <index> <base> <command json> <full> <scratch file> [gate command number]
   local -a fs tr
   LINT_FULL=$5
   LINT_F=() LINT_GO='' LINT_TRIG=''
@@ -107,6 +160,9 @@ lintscope() { # <worktree> <index> <base> <command json> <full> <scratch file>
   if [ -n "$LINT_FULL" ]; then GIT_INDEX_FILE=$2 git -C "$1" ls-files -z -- "${fs[@]}" > "$6" || return 1
   else GIT_INDEX_FILE=$2 git -C "$1" diff --cached --no-renames -z --name-only --diff-filter=d "$3" -- "${fs[@]}" > "$6" || return 1; fi
   mapfile -d '' -t LINT_F < "$6"
+  if [ -n "${7:-}" ] && [ ${#LINT_F[@]} != 0 ]; then
+    lintdelta "$1" "$2" "$3" "$7" || return 1
+  fi
   [ ${#LINT_F[@]} = 0 ] || LINT_GO=1
 }
 
@@ -273,20 +329,25 @@ lintsizelist() { # <worktree>
 # change changed one of its triggers. A size entry (lintsize) is a command whose run is LINTRUN's name for it, with ratchet false (every finding is the change's, so
 # there is no base run), and triggered false (no tool runs as installed).
 # Nothing when the pack has no lint field. Fails, saying why, when the pack or the tree cannot be read.
-lintcheck() { # <worktree> <base>
+lintcheck() { # <worktree> <base> [gate cache directory]
   local l t full unchanged c n=0 rc r why run f sz at
+  local lintdir=${3:-} lintkey oldbase=''
+  local -A prior=()
   packget lint l || { echo "conveyor lint: the pack's lint field could not be read" >&2; return 1; }
   [ -n "$l" ] || return 0
   t=$(mktemp -d) || return 1
   lintindex "$1" "$t/index" && GIT_INDEX_FILE=$t/index git -C "$1" ls-files -z > "$t/paths" \
     || { rm -rf "$t"; echo "conveyor lint: the tree of $1 could not be read" >&2; return 1; }
   unchanged=$(lintunchanged "$1" "$t" "$2") || unchanged=''
+  if [ -n "${lintdir:-}" ]; then
+    lintfilesread "$1" "$t/index" "$l" || { rm -rf "$t"; echo "conveyor lint: could not read the lint cache" >&2; return 1; }
+  fi
   while IFS= read -r c; do
     full=1
     if [[ $'\n'$unchanged$'\n' == *$'\n'"$c"$'\n'* ]]; then full=''; fi
     n=$((n + 1))
     LINT_LATE=''
-    { lintscope "$1" "$t/index" "$2" "$c" "$full" "$t/scope" && { [ -z "$LINT_GO" ] || lintlate "$1" "$t/index" "$2" "$c" "$t/scope"; }; } \
+    { lintscope "$1" "$t/index" "$2" "$c" "$full" "$t/scope" "${lintdir:+$n}" && { [ -z "$LINT_GO" ] || lintlate "$1" "$t/index" "$2" "$c" "$t/scope"; }; } \
       || { rm -rf "$t"; echo "conveyor lint: the files of lint command $n could not be listed" >&2; return 1; }
     if [ -z "$LINT_GO" ] || [ -n "$LINT_LATE" ]; then
       jq -c --argjson n $n --argjson g "$([ -n "$LINT_TRIG" ] && echo true || echo false)" --arg late "$LINT_LATE" '{n: $n, run: '"$LINTRUN"', ratchet: (.ratchet != false and .size == null),
@@ -433,10 +494,10 @@ lintsyncrm() { # <base worktree> <path>
 # with the same code and text; in a complexity finding, every number in the text counts as equal. A base run that does
 # not end in pass or findings makes the command's result an execution error. The base worktree is removed at the end.
 # Fails, saying why, when the pack, the tree or the change cannot be read.
-lintratchet() { # <worktree> <base> <card>
+lintratchet() { # <worktree> <base> <card> [gate cache directory]
   local out l c n=0 t bw=$CARDS/mainrun/$3.lint made='' bad='' run rc r why v bs
   local -a bf sp pp
-  out=$(lintcheck "$1" "$2") || return 1
+  out=$(lintcheck "$1" "$2" "${4:-}") || return 1
   [ -n "$out" ] || return 0
   packget lint l || { echo "conveyor lint: the pack's lint field could not be read" >&2; return 1; }
   t=$(mktemp -d) || return 1
@@ -495,8 +556,8 @@ lintclean() { # <worktree>
 # that held them; an empty folder git neither tracks nor ignores that was there before the commands is made again. Writes to
 # ignored paths are not checked. 0: the card goes on (each command passed, was skipped, had no files, or found nothing
 # of the change's); 1: findings of the change's (reported); 2: an execution error, LINT_WHY saying what it was.
-lintrun() { # <worktree> <base> <card> <output file>
-  local w=$1 o=$4 tree rc=0
+lintrun() { # <worktree> <base> <card> <output file> [gate]
+  local w=$1 o=$4 tree rc=0 lintdir=''
   local -a ed=()
   LINT_WHY=''; : > "$o"
   tree=$(git -C "$w" write-tree 2>/dev/null) && lintclean "$w" \
@@ -505,19 +566,39 @@ lintrun() { # <worktree> <base> <card> <output file>
   # with the folders in it, which the put-back's clean would delete.
   mapfile -d '' -t ed < <(git -C "$w" ls-files -z --others --exclude-standard --directory 2>/dev/null)
   [ ${#ed[@]} = 0 ] || mapfile -d '' -t ed < <(cd "$w" && find "${ed[@]/#/./}" -type d -print0 2>/dev/null)
-  lintratchet "$w" "$2" "$3" > "$o" 2> "$o.err" || rc=$?
+  if [ -n "${5:-}" ]; then
+    lintdir=$(mktemp -d) || { LINT_WHY="could not make the lint cache directory"; return 2; }
+  fi
+  lintratchet "$w" "$2" "$3" "$lintdir" > "$o" 2> "$o.err" || rc=$?
   if [ "$(git -C "$w" write-tree 2>/dev/null)" != "$tree" ] || ! lintclean "$w"; then
     if git -C "$w" read-tree "$tree" && { git -C "$w" update-index -q --refresh > /dev/null 2>&1; git -C "$w" checkout-index -a -f; } && git -C "$w" clean -fdq \
       && { [ ${#ed[@]} = 0 ] || (cd "$w" && mkdir -p -- "${ed[@]}"); }; then
       LINT_WHY="a lint command changed the worktree or its index; the engine put both back as they were"
     else LINT_WHY="a lint command changed the worktree or its index, and the engine could not put them back"; fi
-    rm -f "$o.err"; return 2
+    rm -f "$o.err"; [ -z "$lintdir" ] || rm -rf "$lintdir"; return 2
+  fi
+  if [ -n "$lintdir" ]; then
+    if [ "$rc" = 0 ] && ! lintfileswrite "$w" "$tree" "$o" "$lintdir"; then
+      echo "conveyor lint: could not save the file passes for $w" > "$o.err"; rc=1
+    fi
+    rm -rf "$lintdir"
   fi
   [ $rc = 0 ] || { LINT_WHY=$(head -c 600 "$o.err"); rm -f "$o.err"; return 2; }
   rm -f "$o.err"
   LINT_WHY=$(jq -rs 'map(select(.result == "error") | "lint command \(.n) (\(.run)): \(.why)") | join("; ")' "$o") || LINT_WHY='the engine could not read the lint results'
   [ -z "$LINT_WHY" ] || return 2
   ! jq -se 'any(.[]; .reported != [])' "$o" > /dev/null || return 1
+}
+# Publish only passing commands, including lists reduced to zero and findings the ratchet cleared.
+lintfileswrite() { # <worktree> <tree> <results> <directory>
+  local passed i rows
+  passed=$(jq -r 'select(.result == "pass" or .result == "no files" or (.result == "findings" and .reported == [])) | .n' "$3") || return 1
+  for i in $passed; do
+    [ ! -f "$4/$i" ] || cat "$4/$i" || return 1
+  done >> "$4/pass" || return 1
+  [ ! -d "$1.lintfiles" ] || return 1
+  rows=$(cat "$4/pass") && mv -f "$4/pass" "$1.lintfiles" || return 1
+  LINTFILESAS=$1$'\t'$rows LINTFILETREE=$2
 }
 # A gate's lint line in the card's records, for <output file> of lintrun and its exit: result pass, findings or error;
 # lint.commands each command's {n, run, result, sec, findings: the count of the change's, reported: all of them as {file, line, text}, when it has any; why: an error's}, a skipped one's result
@@ -724,7 +805,7 @@ LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands 
 # There a finding blocks the card while its change is the one that fix left (lfix, card()'s local: its cardpatch()),
 # nothing landing; a change that another session changed since gets one new fix session. At either gate, a finding of
 # `heals fix`'s landing (LANDHEALSFIX) blocks the card with no fix session.
-# A pass of either gate (issue 2568) stands at the landing gate while lintstands() holds (the change unchanged since, on a
+# A pass of either gate stands at both gates while lintstands() holds (the change unchanged since, on a
 # main that changed none of the card's files that a lint command reads, nor any trigger or size exempt file, as
 # lintstands() above details; a file of the card's that no command reads may change): no command runs and no lint line is written, the last lint line the result.
 # So too at the review gate of a card that lands from a kept patch the owner said yes to (mode land, resumeplan(),
@@ -739,13 +820,16 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   [ -n "$l" ] || return 0
   [ -z "${lfix:-}" ] || p=$(cardpatch "$wt") || p=''
   [ -n "$land" ] || [ -z "$p" ] || [ "$p" != "$lfix" ] || return 0
-  [ -z "$land" ] && [ "${mode:-}" != land ] || ! lintstands "$wt" "$l" || { echo "conveyor: card $c: main changed none of its files that lint reads, nor the lint settings, since its lint passed, so that pass stands and lint does not run again"; return 0; }
+  if { [ -n "$land" ] || [ "${mode:-}" = land ] || lintedown "$wt"; } && lintstands "$wt" "$l"; then
+    echo "conveyor: card $c: main changed none of its files that lint reads, nor the lint settings, since its lint passed, so that pass stands and lint does not run again"
+    return 0
+  fi
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && o=$(mktemp) || { block "$c" "$n" "$wt" "lint: the engine could not start the lint check, so nothing landed"; return 1; }
   # Each run gets its start line (lib/records.sh). The review gate's before any review stands (lrelint, card()'s local,
   # not yet set), right after the build or after a fix round (a test fix of pretest()'s too), is marked before "review": the Board keeps a card
   # with no review on the step it reached, not at its landing (bug: with no start line, it read "between steps").
   betweenstart "$c" "$n" lint "$([ -n "$land${lrelint:-}" ] || echo pre)"
-  lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"
+  lintrun "$wt" "$base" "$c" "$o" gate; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"
   lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || { rm -f "$o"; block "$c" "$n" "$wt" "lint: the engine could not write its findings to $wt.briefs/lint.found, so nothing landed"; return 1; }
   [ $rc != 2 ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: an execution error, so nothing landed: $LINT_WHY"; return 1; }
   [ $rc = 1 ] || { rm -f "$o"; lintpassed "$wt" "$base" "$l"; return 0; }
@@ -772,7 +856,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   checkedgate "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "lint: $k finding(s) of the change${land:+ on main as it is now}" '. + {reason: $r}' <<<"$t")" || { rm -f "$o"; return 1; }
   git -C "$wt" add -A 2>/dev/null
   [ -z "$land" ] || { rm -f "$o"; return 2; }
-  betweenstart "$c" "$n" lint "$([ -n "${lrelint:-}" ] || echo pre)"; lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc review # the run after the fix round: its start line, marked as above
+  betweenstart "$c" "$n" lint "$([ -n "${lrelint:-}" ] || echo pre)"; lintrun "$wt" "$base" "$c" "$o" gate; rc=$?; lintline "$c" "$n" "$o" $rc review # the run after the fix round: its start line, marked as above
   lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || rc=2 LINT_WHY="the engine could not write its findings to $wt.briefs/lint.found"
   t=$(jq -rs '[.[] | . as $c | .reported[] | "lint command \($c.n): \(.file):\(.line): \(.text)"] | .[:50][]' "$o" 2>/dev/null); k=$(jq -s '[.[].reported[]] | length' "$o" 2>/dev/null)
   rm -f "$o"
