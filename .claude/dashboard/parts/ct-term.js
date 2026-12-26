@@ -186,7 +186,6 @@
   function dispatchOneChunk(state) {
     const entry = state.queue.shift();
     if (!entry) return false;
-    TERM_OSC52.scanOsc52Chunk(state, entry.chunk);
     // Browsers throttle write callbacks in hidden tabs; omit the callback while hidden so draining never stalls.
     if (state.hiddenPaused) {
       state.inWrite = true;
@@ -439,6 +438,8 @@
 
   function wireTerminal(state, term) {
     trackKeyboardModes(state, term);
+    const osc52 = TERM_OSC52.installOsc52(term, state.win);
+    if (osc52) state.disposables.push(osc52);
     installCustomKeys(state, term);
     if (typeof term.paste === 'function') {
       const origPaste = term.paste;
@@ -859,7 +860,6 @@
     state.progressListeners.clear();
     state.programStatusListeners.clear();
     state.blurListeners.clear();
-    TERM_OSC52.resetOsc52(state.osc52);
     cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon, state.progressAddon, state.programStatusAddon);
   }
 
@@ -889,7 +889,6 @@
       kittyStack: [], modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0, startCell: null },
       touchSelect: null,
-      osc52: TERM_OSC52.createOsc52State(),
       queue: [], disposables: [], domListeners: [],
       inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(), blurListeners: new Set(),
     };

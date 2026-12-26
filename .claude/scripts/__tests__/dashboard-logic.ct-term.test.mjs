@@ -96,7 +96,14 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     writeText(text) { clipboardWrites.push(text); return Promise.resolve(); },
     readText() { clipboardReads += 1; return Promise.resolve('SECRET'); },
   };
-  Object.defineProperty(window.navigator, 'clipboard', { configurable: true, get: () => clipboardImpl });
+  let clipboardAccesses = 0;
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    get() {
+      clipboardAccesses += 1;
+      return clipboardImpl;
+    },
+  });
   window.open = (url, target, features) => {
     openCalls.push({ url, target, features });
     return null;
@@ -145,6 +152,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.userInputListeners = new Set();
       this.titleListeners = new Set();
       this.csiHandlers = [];
+      this.oscHandlers = new Map();
       this.dataSubDisposed = false;
       this.titleSubDisposed = false;
       this.addons = [];
@@ -181,6 +189,10 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
         },
       };
       this.parser = {
+        registerOscHandler: (ident, cb) => {
+          this.oscHandlers.set(ident, cb);
+          return { dispose: () => this.oscHandlers.delete(ident) };
+        },
         registerCsiHandler: (id, cb) => {
           const entry = { id, cb, disposed: false };
           this.csiHandlers.push(entry);
@@ -201,6 +213,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
         this.emitData(d);
       };
       this.emitTitle = (t) => { for (const cb of this.titleListeners) cb(t); };
+      this.triggerOsc = (ident, data) => this.oscHandlers.get(ident)?.(data);
       this.triggerCsi = (prefix, final, params) => {
         for (const h of this.csiHandlers) {
           if (!h.disposed && h.id.prefix === prefix && h.id.final === final) h.cb(params);
@@ -356,6 +369,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks, unicode11s, searches, programStatuses,
     focusCalls, openCalls, clipboardWrites, timers, fireTimers, makeAdapter, setVisibility,
     getClipboardReads: () => clipboardReads,
+    getClipboardAccesses: () => clipboardAccesses,
     setClipboard: (next) => { clipboardImpl = next; },
     cleanup: () => window.close(),
   };
@@ -1356,60 +1370,48 @@ test('OSC 52 allows wrapped base64 and empty clears while rejecting read queries
     const adapter = env.makeAdapter();
     await adapter.mount(env.host);
     const term = env.terms[0];
-    term.syncWrite = true;
     const inputs = [];
     const replies = [];
     adapter.onUserInput((d) => inputs.push(d));
     adapter.onTermReply((d) => replies.push(d));
     const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 
-    // Valid BEL, wrapped base64, empty clear, ST with empty selection (tmux set-buffer -w), pc selection,
-    // and UTF-8 containing 0x9c/0x9d bytes.
+    const send = (data) => assert.equal(term.triggerOsc(52, data), true);
+    const accesses = env.getClipboardAccesses();
+    send('c;?');
+    send(';?');
+    assert.equal(env.getClipboardAccesses(), accesses, 'queries must not access navigator.clipboard');
+
     const utf8Text = 'café “quote”';
     const wrapped = b64('hello wrapped world').match(/.{1,8}/g).join('\r\n');
-    adapter.write(`${ESC}]52;c;${b64('hello')}\x07`);
-    adapter.write(`${ESC}]52;c;${wrapped}\x07`);
-    adapter.write(`${ESC}]52;c;\x07`);
-    adapter.write(`${ESC}]52;;${b64('from-tmux')}${ESC}\\`);
-    adapter.write(`${ESC}]52;pc;${b64('both')}\x07`);
-    adapter.write(`prefix “x” ${ESC}]52;c;${b64(utf8Text)}\x07 suffix`);
-
-    // Split across separate write() calls (including ESC/] and ESC/\ boundaries) and across 16 KiB chunks.
     const big = 'A'.repeat(env.CT.MAX_OSC52_BYTES);
-    adapter.write(ESC);
-    adapter.write(`]52;c;${b64('split-start')}${ESC}`);
-    adapter.write('\\');
-    adapter.write(`${ESC}]52;c;${b64(big)}\x07`);
+    send('c;' + b64('hello'));
+    send('c;' + wrapped);
+    send('c;');
+    send(';' + b64('from-tmux'));
+    send('pc;' + b64('both'));
+    send('c;' + b64(utf8Text));
+    send('c;' + b64(big));
 
-    // Ignored: '?' read queries, non-c selections, invalid base64/UTF-8, oversized, and CAN-aborted.
-    const overBig = 'B'.repeat(env.CT.MAX_OSC52_BYTES + 1);
-    const badUtf8 = Buffer.from([0xff, 0xfe]).toString('base64');
-    adapter.write(`${ESC}]52;c;?\x07`);
-    adapter.write(`${ESC}]52;;?${ESC}\\`);
-    adapter.write(`${ESC}]52;p;${b64('primary')}\x07`);
-    adapter.write(`${ESC}]52;s;${b64('select')}\x07`);
-    adapter.write(`${ESC}]52;0;${b64('cut0')}\x07`);
-    adapter.write(`${ESC}]52;c;not!base64\x07`);
-    adapter.write(`${ESC}]52;c;abc\x07`);
-    adapter.write(`${ESC}]52;c;${badUtf8}\x07`);
-    adapter.write(`${ESC}]52;c;${b64(overBig)}\x07`);
-    adapter.write(`${ESC}]52;c;${b64('aborted')}\x18${ESC}]52;c;${b64('after-abort')}\x07`);
+    for (const sel of ['p', 's', '0', 'c8', 'cx']) send(sel + ';' + b64('invalid selection'));
+    send('c');
+    send('c;not!base64');
+    send('c;abc');
+    send('c;' + Buffer.from([0xff, 0xfe]).toString('base64'));
+    send('c;' + b64(big + 'B'));
 
-    assert.deepEqual(
-      env.clipboardWrites,
-      ['hello', 'hello wrapped world', '', 'from-tmux', 'both', utf8Text, 'split-start', big, 'after-abort'],
-    );
+    assert.deepEqual(env.clipboardWrites, ['hello', 'hello wrapped world', '', 'from-tmux', 'both', utf8Text, big]);
     assert.equal(env.getClipboardReads(), 0, 'OSC 52 query must never read navigator.clipboard');
     assert.deepEqual(inputs, [], 'OSC 52 must never emit user input');
     assert.deepEqual(replies, [], 'OSC 52 query must never reply to the PTY');
 
-    // Missing or rejecting clipboard must not throw or stall terminal writes.
     env.setClipboard(undefined);
-    assert.equal(adapter.write(`${ESC}]52;c;${b64('no-clip')}\x07`), true);
+    send('c;' + b64('no-clip'));
     env.setClipboard({ writeText: () => Promise.reject(new Error('denied')) });
-    assert.equal(adapter.write(`${ESC}]52;c;${b64('denied')}\x07`), true);
+    send('c;' + b64('denied'));
     await new Promise((r) => setImmediate(r));
     adapter.dispose();
+    assert.equal(term.triggerOsc(52, 'c;'), undefined, 'disposed terminal must release its OSC handler');
   } finally {
     env.cleanup();
   }
