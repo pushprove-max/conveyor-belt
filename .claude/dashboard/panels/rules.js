@@ -124,7 +124,7 @@
       ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'lanes', 'quiet'], ['host', 'Host resources', 'cores']]],
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'bugproof', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
-      ['mutation', 'Mutation testing', 'mutation'], ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
+      ['mutation', 'Mutation testing', 'mutation', 'mutidle'], ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
       ['prepush', 'Pre-push verification', 'push-check', 'pushbatch']]],
     ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage & dollar guards', 'guard', 'guard5h', 'cardusd', 'issueusd', 'dayusd']]],

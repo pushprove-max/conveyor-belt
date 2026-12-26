@@ -236,6 +236,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   Start and end must differ. Overnight wrap windows such as `22:00-06:00` are supported. While UTC time is inside the
   window (from start up to end, excluding end), Conveyor starts no new cards and reports
   `paused by quiet hours (until <HH:MM> UTC)`. Running cards finish, and picks resume when the window ends.
+- `mutidle`: `conveyor.sh control rules mutidle=on` lets the loop choose test files for mutation checks while idle.
+  `mutidle=off` is the default. Checks you ask for still run.
 - `mutwhen` and `mutmin`: the rule Mutation checks, `off`, `test`, `build` or `both`, and its minimum score, a whole
   number from 1 to 100 (`conveyor.sh control rules mutwhen=<off|test|build|both>` and `mutmin=<1-100>`;
   [Mutation checks](#mutation-checks)).
@@ -246,7 +248,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   rebase session gets the smaller of the dollars left under the active limits as its `--max-budget-usd`. With less
   than $1 left under any active limit, the session does not start and the card is blocked.
 
-Every rule is on by default, except `p3fix`, `push` and `visible`, which are off, `pick` and `grown`, which are `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
+Every rule is on by default, except `mutidle`, `p3fix`, `push` and `visible`, which are off, `pick` and `grown`, which are `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
@@ -3933,16 +3935,21 @@ card. The check then stops. It resumes later from its next mutant, on the same c
 the same mutants.
 
 `conveyor.sh serve` keeps an idle queue of test files to check, and looks at it once a minute when no mutant is held
-back. A check that stopped resumes first. Then come the files asked for with `conveyor.sh mutate ask <test file>...`
+back. A check that stopped resumes first. An automatic check waits for `mutidle=on` unless you ask for that file.
+If you do, the check becomes manual and can resume even with `mutidle=off`.
+Then come the files asked for with `conveyor.sh mutate ask <test file>...`
 (the Board's Mutation check), the newest ask first: an ask starts no check, and a path that is not a test file of main
-is refused (exit 2), with nothing asked. A file leaves that list when its check starts. Then the queue goes in this
+is refused (exit 2), with nothing asked. A file leaves that list when its check starts. With `mutidle=on`, the loop
+then chooses more files from main. It skips tests outside shell, JavaScript and TypeScript unless a source
+in one of those languages has a matching name (for example, `calc.test.py` and `calc.js`). The automatic queue uses this
 order: the files the Tests page flags (Never
 caught anything, or hollow cases), then the files checked longest ago. A file never checked comes before a checked
 one. A file leaves the queue when it is checked, and comes back when the test file or one of its sources changes on
 main. When the queue has nothing left, the loop does nothing more until main moves.
 
 Each check keeps its record in `testactions/mutations/<id>.json` of the state folder: `id`, `action` (mutate),
-`file`, `project`, `at` (its start), `sha` (the commit of main it checks), `seed`, `state` (running, stopped, done or
+`file`, `project`, `automatic` (true for a check the loop chose), `at` (its start), `sha` (the commit of main it checks),
+`seed`, `state` (running, stopped, done or
 failed), `reason` (why it stopped or failed), `base` (the run with no mutant: pass or fail; null before it), `next`
 (the next mutant to run), `mutants` (each `{source, line, kind, before, after}`), `tried`, `killed`, `survived` (each
 mutant that survived, as `{source, line, kind, before, after}`), `noresult`, `notMutated` (the sources of a kind the

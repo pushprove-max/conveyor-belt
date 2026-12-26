@@ -320,6 +320,15 @@
       `${name}: minimum score ${n}%`, min === n, () => { if (min !== n) send('rules', [`mutmin=${n}`], null, ['rules', [`mutmin=${min}`]]); })));
     el.append(row('mutation', name, "each choice adds mutation runs of a card's changed test files to those steps; each file must score at least the minimum",
       seg(name, ...whens), mins));
+    if (typeof r.mutidle !== 'boolean') return;
+    const idle = 'Automatic idle mutation checks';
+    const choices = ['On', 'Off'].map((label) => {
+      const value = label.toLowerCase(), selected = r.mutidle === (value === 'on');
+      return choice(label, `mutidle-${value}`, `${idle}: ${label}`, selected, () => {
+        if (!selected) send('rules', [`mutidle=${value}`], null, ['rules', [`mutidle=${r.mutidle ? 'on' : 'off'}`]]);
+      });
+    });
+    el.append(row('mutidle', idle, 'check test files on main when the machine is idle. Checks you ask for still run when this is off', seg(idle, ...choices)));
   }
   // Serena (Models): the record's rules.serena (`control rules serena=<role,...|off>`), the card sessions that start
   // with Serena, one checkbox a role; under them the snapshot's serena, what the build machine found. With serena not

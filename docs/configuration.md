@@ -693,6 +693,11 @@ Cards at once is 1: the card's own tests did not run`. The run before a push has
 linked test file. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
 `teststep=on`.
 
+**Automatic idle mutation checks** is off by default. Run `conveyor.sh control rules mutidle=on` to let Conveyor
+choose test files on main while the machine is idle. `conveyor.sh control rules mutidle=off` stops automatic
+selection and leaves automatic checks that stopped on hold. Checks you ask for with `conveyor.sh mutate ask`
+still run and resume. This rule is independent of the checks on a card.
+
 The rule **Mutation checks** is off in a new project. `conveyor.sh control rules mutwhen=<off|test|build|both>` sets
 it. A mutation check looks at each test file that the card adds or changes. It makes small changes (mutants) to the
 source files that the test file covers, and runs the test file on each one

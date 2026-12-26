@@ -11,6 +11,51 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
 
+# Automatic checks used to run by default, rebuild the snapshot per file and set up worktrees even
+# for unsupported tests. Keep Python tests with a matching JS source in the automatic queue.
+# An ask between files must take priority without a second run from the cache.
+t_mutidle() {
+  setup "[]"
+  mkdir -p "$R/t" "$ST/testactions"
+  touch "$R"/t/{a.test.sh,b.spec.ts,c.test.py,c.part.js,z.test.js,skip.test.py,skip.py,manual.test.py}
+  git -C "$R" add t && git -C "$R" commit -qm "idle candidates" || fail "commit"
+  echo '{"action":"judge","file":"t/z.test.js","hollow":["case"]}' > "$ST/testactions/123456789abc.json"
+  fx_in "$(cat <<'SH'
+    mutheld() { return 1; }
+    testspart() { echo build >> "$STUB/order"; echo "{}"; }
+    testacts() { echo transcripts >> "$STUB/order"; }
+    deps() {
+      echo "$f" >> "$STUB/order"
+      case $f in
+        t/z.test.js) if [ "$(jq -r .runs <<<"$r")" = 1 ]; then mutate ask t/a.test.sh; fi ;;
+        t/c.test.py) git -C "$MAIN" commit --allow-empty -qm "move main" ;;
+      esac
+    }
+    mutnext
+    mutate ask t/manual.test.py && mutnext || exit 1
+    locked control rules mutidle=on || exit 2
+    mutnext
+    stopcheck() {
+      local rec
+      rec=$MUTS/$(mutrecs | jq -er --arg f "$1" '.[] | select(.file == $f) | .id').json || exit 4
+      taput "$rec" "$(jq -c '.state = "stopped" | .end = null' "$rec")" || exit 4
+    }
+    # An ask during a stop must survive another stop after the resume consumes the ask.
+    stopcheck t/z.test.js
+    mutate ask t/z.test.js && mutnext || exit 5
+    [ ! -s "$MUTS/asked" ] || exit 6
+    stopcheck t/z.test.js
+    stopcheck t/b.spec.ts
+    locked control rules mutidle=off || exit 3
+    mutnext
+    stopcheck t/manual.test.py
+    mutnext
+SH
+)"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/order")" = "$(printf '%s\n' t/manual.test.py build t/z.test.js t/a.test.sh a.test.sh t/b.spec.ts t/c.test.py build t/z.test.js t/z.test.js t/manual.test.py)" ] \
+    || fail "idle queue order and builds: $(cat "$STUB/order" "$T/$CASE/run.out")"
+}
+
 # Bug it catches: mutsession() allows two resumes, and each empties <worktree>.out as it starts (session1()). When
 # the first resume replied and the second exited before it replied, cardfix() recorded the fix's own reply, not the
 # first resume's, so the entry the next fix prompt and a retry's brief show told an approach the round replaced.

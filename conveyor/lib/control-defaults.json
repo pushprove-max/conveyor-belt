@@ -64,6 +64,7 @@
     "healbatch": false,
     "nightly": false,
     "p2followups": "queue",
+    "mutidle": false,
     "mutwhen": "off",
     "mutmin": 70,
     "quiet": null,

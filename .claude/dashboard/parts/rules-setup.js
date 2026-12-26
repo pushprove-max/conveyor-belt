@@ -54,13 +54,14 @@
     'heals-fix-second': 'each Self-heals step starts on its default model',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
+  const DEFAULT_OFF = new Set(['push', 'visible', 'flakyheld', 'overlap', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'mutidle']);
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
   // The record c has key k of control-defaults.json (rules.<key>: a key of its rules).
   const hasKey = (c, k) => (k.startsWith('rules.') ? own(c.rules, k.slice(6)) : own(c, k));
   // A rule the project's engine has: one whose switch is drawn disabled for an older engine (rules()) is not asked.
   function onbHas(k, c) {
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
-    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'overlap' || k === 'docsweeps' || k === 'harmbatch' || k === 'healbatch' || k === 'nightly') return typeof r[k] === 'boolean';
+    if (DEFAULT_OFF.has(k)) return typeof r[k] === 'boolean';
     if (k === 'split' || k === 'grown') return ['off', 'shadow', 'on'].includes(r[k]);
     if (k === 'dep-guard') return typeof c.depGuard === 'boolean';
     if (k === 'push-check') return typeof S.d.pushCheck === 'boolean';
@@ -117,7 +118,7 @@
       for (let i = 0; i < n.length; i += 10) steps.push(['rules', n.slice(i, i + 10).map((a) => `${a}=on`)]);
       return ['none', steps, at({}, { never: [] })];
     }
-    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'overlap' || k === 'docsweeps' || k === 'harmbatch' || k === 'healbatch' || k === 'nightly') return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
+    if (DEFAULT_OFF.has(k)) return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
     // Split large issues: on, as control-defaults.json has it.
     if (k === 'split') return ['On', [['rules', ['split=on']]], at({}, { split: 'on' })];
     if (k === 'grown') return ['Off', [['rules', ['grown=off']]], at({}, { grown: 'off' })];

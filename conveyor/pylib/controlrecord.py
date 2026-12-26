@@ -65,6 +65,7 @@ class Rules(Shape):
     pushbatchtests: Literal["linked", "all"] = ABSENT
     teststep: Literal["on", "solo"] = ABSENT
     p2followups: Literal["queue", "hold", "batch"] = ABSENT
+    mutidle: bool = ABSENT
     mutwhen: Literal["off", "test", "build", "both"] = ABSENT
     mutmin: float = ABSENT
     reviewsmax: float | None = ABSENT

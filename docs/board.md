@@ -2650,6 +2650,8 @@ for the capability comparison table.
      own minimum when it is another. A click sends `conveyor.sh control rules mutwhen=<off|test|build|both>` or
      `conveyor.sh control rules mutmin=<1-100>`, and Undo puts the last setting back. A project whose Conveyor does
      not have the rule shows no row.
+     **Automatic idle mutation checks** lets Conveyor choose files on main when the machine is idle. It is off by
+     default. Checks you ask for on the Tests page still run.
    - **Release test suite**: **Test files at once** is the most test files a parallel release suite runs together. The
      default is 2, and the next parallel run reads it. A **Run full test suite** or **Push landed** run holds at most
      this many test slots, its test files and their test cases together. If the number is above the machine's test
@@ -4285,9 +4287,10 @@ of your browser, on the clock that is set in **Time** in Preferences when you cl
 
 Mutation check puts the file at the front of the idle queue (`conveyor.sh mutate ask`). It does not start a check.
 `conveyor.sh serve` runs the checks of the queue one at a time, and only while no card needs a test slot. When a card
-asks for a test slot, the check pauses, and it goes on from its next mutant later. After the files you asked for, the
-queue holds the files that the page flags (Never caught anything, or Hollow), then the files checked longest ago
-(`conveyor/README.md`, Mutation checks).
+asks for a test slot, the check pauses, and it goes on from its next mutant later. By default, Conveyor checks only
+the files you ask for. Turn on **Automatic idle mutation checks** in Rules to check more files after those.
+Conveyor checks the files that the page flags (Never caught anything, or Hollow) first, then the files checked
+longest ago (`conveyor/README.md`, Mutation checks).
 
 An open row also shows its newest action, in a box under its buttons. When Judge ends, its result moves to the Judge tab. When you click Judge, Run or Explain the
 slowdown, the box shows at once, with a bar and "Starting", until the build machine answers. When the build machine

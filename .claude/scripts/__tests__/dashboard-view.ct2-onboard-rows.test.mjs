@@ -32,6 +32,17 @@ function snap(onboarded) {
 }
 // The Rules panel's rows (shown() throws when the page hides the panel).
 const drawnRows = (w) => Array.from(shown(w, 'rules').querySelectorAll('.rules-row'));
+
+// Idle checks must be selectable while card checks are off, without changing the card rule.
+test('v2 Rules: the idle mutation switch sends its own rule', async () => {
+  const w = rulesPage();
+  deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ['mutidle'] }));
+  const panel = shown(w, 'rules');
+  assert.equal(act(panel, 'mutidle-off').getAttribute('aria-pressed'), 'true');
+  const posts = await sent(w, () => act(panel, 'mutidle-on').click());
+  assert.deepEqual(posts.map((p) => [p.action, ...p.args]), [['rules', 'mutidle=on']]);
+});
+
 // Every rule the box asks, step by step: each step's rows, then Next (its defaults sent and answered); the last
 // step's rows are left shown, Finish not pressed.
 async function walk(w) {
