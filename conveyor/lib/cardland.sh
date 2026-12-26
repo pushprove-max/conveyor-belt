@@ -231,7 +231,7 @@ cardtest() {
   # this failure, not an earlier run's output and logs (norun(), lib/testrun.sh).
   if [ -z "$parsing" ] && fitpassed "$wt" "$issue" "$n"; then t=pass
   else
-    out=$(treecheck "$wt"); t=$(testroute checks $?)
+    cardcheck "$wt"; t=$(testroute checks $?)
   fi
   [ "$t" != block ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
   if [ "$t" = checkfix ]; then
@@ -242,7 +242,7 @@ cardtest() {
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
     redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$t" fix builder "$t" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c '. + {reason: "the project'"'"'s checks failed (test.checkCommand)"}' <<<"$t")" || return
-    out=$(treecheck "$wt"); sx=$?
+    cardcheck "$wt"; sx=$?
     [ "$sx" != 2 ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
     [ "$sx" = 0 ] || { block "$c" "$n" "$wt" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return; }
     go=next; return

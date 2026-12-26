@@ -4,11 +4,11 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # Observe the project command separately from tests, with a passed patch on the old main.
-fitpass() { # <main change> <landing steps> <expected calls>
+fitpass() { # <main change> <landing steps> <expected calls> [before: checks alone passed]
   setup "[$(issue 7 2026-01-01)]"
   # shellcheck disable=SC2016 # the command runs in the card worktree
-  tune --arg cc 'echo check >> "$STUB/calls" && bash check.sh' '.test.checkCommand = $cc'
-  fx_wt 'echo card > a.txt' a.txt old check.sh true b.txt old
+  tune --arg cc 'echo check >> "$STUB/calls" && bash check.sh' '.test.checkCommand = $cc | .test.triggers = ["trigger.txt"]'
+  fx_wt 'echo card > a.txt' a.txt old check.sh 'echo checked' b.txt old trigger.txt old
   (cd "$R" && eval "$1" && git commit -qam "main moves") || fail "main did not move"
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in 'cd "$R" || exit 9
@@ -20,12 +20,48 @@ fitpass() { # <main change> <landing steps> <expected calls>
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; mutstep() { return 0; }
     parses() { echo parse >> "$STUB/calls"; }; tests() { echo tests >> "$STUB/calls"; }; slowtests() { :; }
     echo "{\"pid\":$me,\"paths\":[\"a.txt\"],\"passed\":true,\"fit\":true}" > "$wt.claim"
-    treecheck "$wt" && echo "{}" > "$wt.ready" && tested "$wt" || exit 3
+    echo "{}" > "$wt.ready" || exit 3
+    if [ "'"${4:-}"'" = before ]; then
+      ownland() { return 0; }
+      cardtest && [ "$(cat "$STUB/calls")" = check ] && [ -s "$wt.checks/pass" ] || exit 3
+      settle c7 7 "$wt" "" land "$issue" || exit 4
+      testedhere "$wt" && exit 5
+    else
+      treecheck "$wt" && tested "$wt" || exit 3
+    fi
     : > "$STUB/calls"
     '"$2"
   [ "$RC" = 0 ] && [ "$(cat "$STUB/calls" 2>/dev/null)" = "$3" ] ||
     fail "expected calls [$3], got [$(cat "$STUB/calls" 2>&1)] (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# A clean fit before the test pass used to run checks twice and lose the original output.
+t_fitcheckearly() {
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fitpass 'echo other > b.txt' 'cardtest && treecheck "$wt" || exit 6
+    key=$(git -C "$wt" rev-parse HEAD)-$(treeof "$wt")
+    mkdir -p "$wt.testlog" && checkskept "$wt" &&
+    grep -qx checked "$wt.testlog/checks/$key.out" && grep -qx 0 "$wt.testlog/checks/$key.rc"' '' before
+}
+
+# Each of these changes must prevent a check pass crossing HEAD before tests pass.
+# shellcheck disable=SC2016 # expanded in fx_in
+t_fitchecktrigger() { fitpass 'echo other > trigger.txt' 'treecheck "$wt"' check before; }
+# shellcheck disable=SC2016 # expanded in fx_in
+t_fitcheckpack() { fitpass 'echo other > .conveyor/new && git add -f .conveyor/new' 'treecheck "$wt"' check before; }
+# shellcheck disable=SC2016 # expanded in fx_in
+t_fitcheckwhole() { fitpass 'echo other > b.txt' 'touch "$wt.whole" && treecheck "$wt"' check before; }
+# shellcheck disable=SC2016 # expanded in fx_in
+t_fitcheckpatch() { fitpass 'echo other > b.txt' 'echo fix >> "$wt/a.txt" && git -C "$wt" add a.txt && treecheck "$wt"' check before; }
+# An unstaged edit escapes cardpatch but changes the tree the command checks.
+# shellcheck disable=SC2016 # expanded in fx_in
+t_fitcheckunstaged() { fitpass 'echo other > b.txt' 'echo fix >> "$wt/a.txt" && treecheck "$wt"' check before; }
+# shellcheck disable=SC2016 # expanded in fx_in
+t_fitcheckcommand() { fitpass 'echo other > b.txt' 'PACK_V[test.checkCommand]="echo check >> \"$STUB/calls\"" && treecheck "$wt"' check before; }
+# shellcheck disable=SC2016 # expanded in fx_in
+t_fitcheckforged() { fitpass 'echo other > b.txt' 'echo forged >> "$wt.checks/pass" && treecheck "$wt"' check before; }
+# shellcheck disable=SC2016 # expanded in fx_in
+t_fitcheckpost() { fitpass 'echo other > b.txt' 'treecheck "$wt" post' check before; }
 
 # A ready card passed this one. Its clean settle must land without returning to Test.
 t_fitpassland() {

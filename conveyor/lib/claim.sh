@@ -717,22 +717,18 @@ indoubt() { # <worktree> <why>
 # another function has the same one); a marker with no tree there fails. After main moved, the patch-id alone decides,
 # so a card that waits while others land keeps its pass.
 testedhere() { local h t; h=$(git -C "$1" rev-parse HEAD 2>/dev/null) t=$(git -C "$1" write-tree 2>/dev/null); jq -e --arg p "$(cardpatch "$1")" --arg h "$h" --arg t "$t" '.tested == true and $p != "" and .patch == $p and $h != "" and (.head != $h or ($t != "" and .tree == $t))' "$1.ready" >/dev/null 2>&1; } # <worktree>
-# A clean fit keeps the project's checks too, unless main changed the pack or a file named by the command.
+# A clean fit keeps the project's checks unless main changed the pack, a trigger or a file named by the command.
 # A part that was not last at Test may now owe the hidden run: landone cannot see the move after settle.
 fitpassed() { # <worktree> <issue json> <issue number>
-  local base cc path paths=()
+  local base cc
   [ -z "${parsecheck:-}" ] && [ ! -e "$1.whole" ] && testedhere "$1" || return 1
   if [ -z "${HIDDENREC:-}" ]; then
     [[ $3 =~ ^[1-9][0-9]*$ ]] && [ -e "$HIDDEN/$3/hidden.json" ] && return 1
     hiddenpart "$2" >/dev/null && return 1
   fi
   base=$(passedcommit "$1") || return 1
-  mapfile -d '' -t paths < <(git -C "$1" diff --name-only --no-renames -z "$base" HEAD -- || printf '\0')
-  [ ${#paths[@]} != 0 ] || return 0
   packget test.checkCommand cc || return 1
-  for path in "${paths[@]}"; do
-    [[ -n $path && $path != .conveyor/* && $cc != *"$path"* ]] || return 1
-  done
+  checkfit "$1" "$base" HEAD "$cc"
 }
 # The passes a card keeps at dispatch (testdispatch(), lib/testrun.sh). With the pack's
 # test.cache "manifest" and test.fileCommand set and
