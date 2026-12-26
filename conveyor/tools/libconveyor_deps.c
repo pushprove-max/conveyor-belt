@@ -7,8 +7,8 @@
 //   M <relpath>  a path in the repository that was looked for and is missing (ENOENT, ENOTDIR)
 //   D <relpath>  a folder in the repository that was opened or listed (opendir, open of a folder): a file added to it
 //                can change the run
-//   X <abspath>  a read or lookup outside the repository that is not allowed below: the run is
-//                not hermetic
+//   f,m,d <abspath>  the same three kinds outside the repository. f and d append a tab and the observed version.
+//   X <abspath>  a path containing a newline
 // A path in $TMPDIR or in a .git/objects folder is not recorded (the deeper of $TMPDIR and the repository wins when
 // one holds the other). The allowed folders: /usr, /lib, /etc/ld.so*, /proc, /dev (and /dev/shm), /tmp; and the system
 // files the owner allowed: /bin/sh (git runs it for a push to a local origin), /etc/ssl, /etc/ubuntu-fips and
@@ -136,7 +136,7 @@ static size_t under(const char *p, const char *dir) {
 }
 
 // Node sizes its heap in node::NewIsolate. Its locks use the CPU clock.
-// A test opening the very same file is still an outside read. Without caller information, keep the X.
+// A test opening the very same file is still an outside read. Without caller information, record it.
 static int runtime_probe(const char *p) {
 #ifdef __GLIBC__
   const char *name, *file = strrchr(p, '/') + 1;
@@ -187,14 +187,23 @@ static int repeated(const char *line, size_t n) {
   return same;
 }
 
-static void emit(char kind, const char *p) {
-  char line[2 * PATH_MAX + 4];
+static void emit(char kind, const char *p, const struct stat *st) {
+  char line[2 * PATH_MAX + 128];
+  const char *path = p;
   size_t n = 0;
   line[n++] = kind;
   line[n++] = ' ';
-  for (; *p && n < sizeof line - 3; p++) {
+  for (; *p; p++) {
     if (*p == '\n') { line[0] = 'X'; line[n++] = '\\'; line[n++] = 'n'; }
     else line[n++] = *p;
+  }
+  // The suite can still be running when a writer replaces an earlier file's input.
+  if (st) {
+    n += snprintf(line + n, sizeof line - n, "\t%u", st->st_mode);
+    if (kind != 'f' || (!under(path, "/sys") && !under(path, "/run")))
+      n += snprintf(line + n, sizeof line - n, ":%llu:%llu:%lld:%lld:%ld",
+                    (unsigned long long)st->st_dev, (unsigned long long)st->st_ino,
+                    (long long)st->st_size, (long long)st->st_ctim.tv_sec, st->st_ctim.tv_nsec);
   }
   line[n++] = '\n';
   if (repeated(line, n)) return;
@@ -211,7 +220,7 @@ static void emit(char kind, const char *p) {
 // (no follow): a link to a folder is a file, F.
 static void record_abs(const char *a, int ok, int err, int listed) {
   struct stat st;
-  if (strchr(a, '\n')) { emit('X', a); return; }
+  if (strchr(a, '\n')) { emit('X', a, NULL); return; }
   static const char objects[] = "/.git/objects";
   size_t alen = strlen(a), olen = sizeof objects - 1;
   if (strstr(a, "/.git/objects/") || (alen >= olen && strcmp(a + alen - olen, objects) == 0)) return;
@@ -219,13 +228,14 @@ static void record_abs(const char *a, int ok, int err, int listed) {
   if (t && t >= r) return;
   if (!ok && err != ENOENT && err != ENOTDIR) return;
   // busy: this call records nothing
-  int dir = ok && fstatat(AT_FDCWD, a, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode);
+  int found = ok && fstatat(AT_FDCWD, a, &st, AT_SYMLINK_NOFOLLOW) == 0;
+  int dir = found && S_ISDIR(st.st_mode);
   if (dir && !listed) return;
   if (r) {
     const char *rel = a[r] ? a + r + 1 : ".";
     if (r == 1) rel = a[1] ? a + 1 : ".";
-    emit(!ok ? 'M' : dir ? 'D' : 'F', rel);
-  } else if (!allowed(a)) emit('X', a);
+    emit(!ok ? 'M' : dir ? 'D' : 'F', rel, NULL);
+  } else if (!allowed(a)) emit(!ok ? 'm' : dir ? 'd' : 'f', a, found ? &st : NULL);
 }
 
 // Records the path <p> (from <dirfd>) after a call that succeeded (<ok>) or failed with errno <err>. <listed>: the

@@ -947,7 +947,7 @@ test run keeps the factor of that run, and does not read it again.
 
 Set `test.cache` to `"manifest"` in `.conveyor/project.json` to keep the full test suite from running test files
 whose inputs did not change. The default is `"off"`: each file runs. With `"manifest"`, Run full test suite and Push
-landed run each test file under a read tracer one time. The tracer records each file in your checkout that the test
+landed run each test file under a read tracer one time. The tracer records each file that the test
 reads, each path that it looks for and does not find, and each folder that it lists. When the test passes, Conveyor
 keeps that list and hashes the test's inputs into a cache key. The key covers the test file, those listed paths, and
 the test command. It also covers the system and Bash version, the versions of `git`, `jq`, `node`, `python3`, `ruff`
@@ -960,23 +960,28 @@ These test files always run:
 
 - a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);
 - a file that starts Bubblewrap (`bwrap`). Conveyor cannot check that the trace includes every read inside the sandbox.
-- a file that reads or looks for a path outside your checkout, outside `$TMPDIR` and outside the system folders
-  (`/usr`, `/lib`, `/proc`, `/dev` and `/tmp`) and system files (`/bin/sh`, `/etc/ssl`, `/etc/ubuntu-fips` and
-  `/var/lib/crypto-config`). Conveyor cannot see a change there, so it keeps no pass of that file.
+- a file that reads a path with a newline, or an input that Conveyor cannot read again or that changes
+  between the test's read and the cache check. The run log names the test file, the path and the reason.
+- each file of a run of failed cases alone.
+
+Conveyor also checks inputs outside your checkout. A change to the contents or mode of a file such as
+`/etc/gitconfig` ends the pass. So does a missing path that now exists or a change to the names in a folder
+the test listed. For files under `/sys` and `/run`, Conveyor checks only that the file exists and has the same mode.
+
+The tracer skips `$TMPDIR`, `/usr`, `/lib`, `/proc`, `/dev`, `/tmp`, `/etc/ld.so*`, `/bin/sh`, `/etc/ssl`,
+`/etc/ubuntu-fips` and `/var/lib/crypto-config`.
   The run's own log folder does not count: Conveyor empties it for each run. The Git folders of a card's own
   worktree also do not count: its folder under the common Git folder's `worktrees/`, and the common Git folder
   outside `worktrees/`. A read in the folder of another worktree still counts. The machine's host file and the shell
   test accelerator's build in your cache folder also do not count: they set where and how a test runs, not its
   result. The card runner also reads its case list and slot timer. For files run through `test.fileCommand`,
   Node can load its own program without losing the pass. Node's clock check and initial heap sizing do not
-  count. A test that reads CPU or memory limits still loses its pass. If an outside read prevents Conveyor from keeping a pass,
-  the run log names the test file and the first such path.
+  count. A test that reads CPU or memory limits directly still records those paths.
   A program that you start by its name looks for itself in each `PATH` folder. A test file that runs through
   `test.fileCommand` under the tracer gets a `PATH` that finds the same programs with no lookup in your home folder,
   and an empty `HOME` of its own. Your config, cache and data folders (`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and
   `XDG_DATA_HOME`) stay the same. With `test.fullPerFile: true`, if a `PATH` folder is in your home folder,
-  start the program by its full path;
-- each file of a run of failed cases alone.
+  start the program by its full path.
 
 With `"manifest"`, a suite run does not use the passes of an earlier suite run. Thus a file that always runs is not
 skipped. `conveyor.sh full-test --no-cache` runs each file, whatever `test.cache` is, and it does not use an earlier

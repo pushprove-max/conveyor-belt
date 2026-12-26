@@ -713,7 +713,7 @@ fitpassed() { # <worktree> <issue json> <issue number>
 # another card's version of the test that read a merged file dropped this card's pass, which did not. Each is read
 # through tc_lines(): one it refuses drops the pass.
 sharedtests() { # <worktree> [<merged files, one a line>]
-  local f k c h mode fc TC_CMD keep=() clean=() drop=() ms=(); local -A skip=() own=()
+  local f k c h mode fc TC_CMD TC_BATCH keep=() clean=() drop=() ms=(); local -A skip=() own=()
   grep -qE $'^(changed|main)\t' "$1.rerun" 2>/dev/null || return 0
   packget test.cache mode test.fileCommand fc 2>/dev/null && [ "$mode" = manifest ] && [ -n "$fc" ] && cachedeps > /dev/null 2>&1 || return 0
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check()
@@ -721,6 +721,7 @@ sharedtests() { # <worktree> [<merged files, one a line>]
   while IFS= read -r f; do [ -z "$f" ] || skip[$f]=1; done < <(tc_nocache)
   while IFS=$'\t' read -r k f c; do { [ "$k" = fail ] || { [ "$k" = off ] && [ -z "$c" ]; }; } && [ -n "$f" ] && skip[$f]=1; done < "$1.rerun"
   while IFS=$'\t' read -r f k; do [ -z "$f" ] || own[$f]=$k; done 2>/dev/null < "$1.deps/.stored"
+  TC_BATCH=$(mktemp) || return 1
   while IFS= read -r f; do
     [ -n "$f" ] && [ -z "${skip[$f]:-}" ] || continue
     if tc_check "$1" "$f" 2>/dev/null; then keep+=("$f")
@@ -734,6 +735,7 @@ sharedtests() { # <worktree> [<merged files, one a line>]
     else drop+=("$f")
     fi
   done < <(awk -F'\t' '$1 == "pass" { print $2 }' "$1.rerun" | sort -u)
+  rm -f "$TC_BATCH"
   [ ${#keep[@]} -gt 0 ] || [ ${#clean[@]} -gt 0 ] || [ ${#drop[@]} -gt 0 ] || return 0
   { D=$(printf '%s\n' "${drop[@]}") awk -F'\t' 'BEGIN { n = split(ENVIRON["D"], a, "\n"); for (i = 1; i <= n; i++) d[a[i]] = 1 }
       !(($1 == "pass" || $1 == "ok") && ($2 in d))' "$1.rerun"; for f in "${keep[@]}" "${clean[@]}"; do printf 'off\t%s\n' "$f"; done; } > "$1.rerun.new" \
