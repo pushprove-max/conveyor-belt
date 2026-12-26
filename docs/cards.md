@@ -467,6 +467,13 @@ at git in that checkout.
 Some guards of Conveyor do not start on a call that they cannot refuse, for example `git-safety.sh` on a command with
 no `git`. Each guard of `.conveyor/hooks.json` always runs.
 
+After `cd` into a subfolder, a search can omit the path. A card can also use `rg` across its checkout
+when Conveyor shortens the output. For full output or recursive `grep`, name the folders to search.
+
+A card can install packages listed in the project's manifest and use `pip install -e .` for a local project.
+If `node_modules` links to a shared copy, the guard blocks local `npm install`. If a package needs approval,
+continue without installing it and name it in the card reply.
+
 To require a named profile for AWS CLI commands, set `guards.awsProfileFence` to `true` in
 `.conveyor/project.json`. For example, use `aws --profile dev sts get-caller-identity` or set
 `AWS_PROFILE`. Conveyor skips this check by default. With the check on, you can still run

@@ -18,8 +18,20 @@ FOR_RE='^[[:space:]]*for[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]+in[[:spa
 SUB_OPEN=$'\001(' SUB_CLOSE=$'\001)'
 # `[while] [IFS=] read [-r] VAR`: VAR takes the fed-in lines one at a time.
 READ_RE='^[[:space:]]*(while[[:space:]]+)?(IFS=[^[:space:]]*[[:space:]]+)?read([[:space:]]+-r)?[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*(<[[:space:]]*[^[:space:]]+[[:space:]]*)?$'
-# Bound rg and recursive grep to explicit paths.
+# A card can search its own checkout with rg while output shortening is on.
 SEARCH_BASE=$PWD
+CARD_RG_ROOT=""
+WHOLE_RE='(^|[^[:alnum:]_])CONVEYOR_WHOLE=1([^[:alnum:]_]|$)'
+# Share the pack read and output decision with card-commands.sh.
+WR_PACK="" WR_BRIEF=0
+if [ -n "${CONVEYOR_CARD:-}" ]; then
+  WR_PACK=$(cat "$GUARD_ROOT/.conveyor/project.json" 2>/dev/null) || WR_PACK=""
+fi
+if [ -n "$WR_PACK" ]; then
+  WR_BG=$(strip_quoted "$CMD" | sed -E 's/&&|[0-9]*>&|&>|<&|\|&//g')
+  WR_OB=$(cd "${BASH_SOURCE[0]%/*}/../../tools" 2>/dev/null && pwd -P)/outbrief.sh
+  if [[ $WR_BG != *'&'* && ! $WR_BG =~ $WHOLE_RE ]] && [ -x "$WR_OB" ]; then WR_BRIEF=1; fi
+fi
 RG_SHORT_VALUED=ABCEefgjMmrtT
 GREP_SHORT_VALUED=ABCDdefm
 RG_LONG_VALUED=" --glob --iglob --type --type-not --type-add --type-clear --max-count --context --after-context --before-context --max-depth --maxdepth --threads --sort --sortr --encoding --max-columns --max-filesize --replace --path-separator --pre --pre-glob --ignore-file --colors --color --context-separator --field-match-separator --field-context-separator --dfa-size-limit --regex-size-limit --engine --hyperlink-format "
@@ -125,6 +137,10 @@ search_bounded() {
     *) [ -n "$SEARCH_BASE" ] || return 1; P=$SEARCH_BASE/$OP ;;
   esac
   P=$(p_realpath "$P")
+  if [ "$TOOL" = rg ] && [ -n "$CARD_RG_ROOT" ] && [ "$P" = "$CARD_RG_ROOT" ] && [ "$P" != / ] && [ "$P" != "$HOME" ]; then
+    WR_BRIEF=required
+    return 0
+  fi
   # Scratch space is where logs live (G4): an absolute /tmp path is never an unbounded search, whatever sits in it.
   # Unless this session's own checkout lives under scratch (a /tmp checkout, a test fixture): then a glob or a parent
   # of the checkout would pass, so the root test below judges every path.
@@ -297,6 +313,9 @@ for LINE in "${COMMAND_SEGS[@]}"; do
     READVAR[$NAME]=1
   fi
   load_words "$TEXT"; set -- "${WORDS[@]}"
+  if [ -n "${CONVEYOR_CARD:-}" ] && [[ $TEXT =~ $WHOLE_RE ]]; then
+    unwrap search "$@"; set -- "${WRAP[@]}"
+  fi
   TOOL=${1-}; [ $# -gt 0 ] && shift
   # Follow the command's own `cd`; one this cannot resolve leaves relative
   # paths unbounded. A cd into a directory that does not exist fails and
@@ -320,7 +339,10 @@ for LINE in "${COMMAND_SEGS[@]}"; do
     continue
   fi
   case "$TOOL" in
-    rg) SHORT_VALUED=$RG_SHORT_VALUED; LONG_VALUED=$RG_LONG_VALUED ;;
+    rg) SHORT_VALUED=$RG_SHORT_VALUED; LONG_VALUED=$RG_LONG_VALUED
+        if [ -z "$CARD_RG_ROOT" ] && [ "$WR_BRIEF" != 0 ] && [ "${CONVEYOR_WHOLE:-}" != 1 ]; then
+          CARD_RG_ROOT=$(guard_git rev-parse --show-toplevel)
+        fi ;;
     grep) word_match '^-[a-zA-Z]*[rR]|^--(dereference-)?recursive$' "$@" || continue
           SHORT_VALUED=$GREP_SHORT_VALUED; LONG_VALUED=$GREP_LONG_VALUED ;;
     *) continue ;;
@@ -358,6 +380,7 @@ for LINE in "${COMMAND_SEGS[@]}"; do
   BAD="" NBAD=1
   if [ ${#PATHS[@]} -eq 0 ]; then
     [ "$STDIN" = 1 ] && [ "$TOOL" = rg ] && continue
+    search_bounded . && { caller_hunt; continue; }
     BAD="(no path)"
   else
     NBAD=0
@@ -391,15 +414,18 @@ for LINE in "${COMMAND_SEGS[@]}"; do
     *['$`\']*|*$'\n'*|*'<('*|*'>('*) ;;
     *) case "$(strip_quoted "$CMD")" in *['|;&<>()~*?[{']*) ;; *) SIMPLE_SEARCH=1 ;; esac ;;
   esac
+  # Keep the 200-line rewrite without a pack, but never retarget an outside path.
+  if [ "$TOOL" = rg ] && [ -n "${CONVEYOR_CARD:-}" ]; then
+    if [ -n "$WR_PACK" ] || [[ $BAD != "(no path)" && $BAD != . ]]; then SIMPLE_SEARCH=0; fi
+  fi
   if [ "$NBAD" = 1 ] && [ "$SIMPLE_SEARCH" = 1 ] && SEARCH_ROOT=$(guard_git rev-parse --show-toplevel) &&[ -n "$SEARCH_ROOT" ]; then
     for ((K=${#WORDS[@]}-1; K>=0; K--)); do [ "${WORDS[K]}" = "$BAD" ] && { WORDS[K]=$SEARCH_ROOT; break; }; done
     CAPPED=""; for W in "${WORDS[@]}"; do CAPPED+="$(shq "$W") "; done
     [ "$BAD" = "(no path)" ] && CAPPED+=$(shq "$SEARCH_ROOT")
     SEARCH_RUN="{ ${CAPPED% }; } 2>&1 | { head -n 200; cat >/dev/null; }" SEARCH_CUT="capped at 200 lines"
     # Prefer the card's output log when available.
-    SEARCH_OB=$(cd "${BASH_SOURCE[0]%/*}/../../tools" 2>/dev/null && pwd -P)/outbrief.sh
-    if [ -n "${CONVEYOR_CARD:-}" ] && [ -r "$GUARD_ROOT/.conveyor/project.json" ] && [ -x "$SEARCH_OB" ]; then
-      SEARCH_RUN="if __cv_o=\$(mktemp \"\${TMPDIR:-/tmp}/outbrief.XXXXXX\"); then { ${CAPPED% }; } > \"\$__cv_o\" 2>&1; $(shq "$SEARCH_OB") \"\$__cv_o\" \"\$?\"; else $SEARCH_RUN; fi"
+    if [ -n "$WR_PACK" ] && [ -x "$WR_OB" ]; then
+      SEARCH_RUN="if __cv_o=\$(mktemp \"\${TMPDIR:-/tmp}/outbrief.XXXXXX\"); then { ${CAPPED% }; } > \"\$__cv_o\" 2>&1; $(shq "$WR_OB") \"\$__cv_o\" \"\$?\"; else $SEARCH_RUN; fi"
       SEARCH_CUT="shortened by outbrief.sh"
     fi
     jq -cn --arg c "( set -o pipefail; $SEARCH_RUN )" --argjson ti "$(jq -c '.tool_input' <<<"$INPUT")" \

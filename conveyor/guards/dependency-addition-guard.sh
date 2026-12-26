@@ -21,7 +21,7 @@
 # neighbour, and an unapproved name in the same edit still blocks.
 # Both forms are the owner's: a card session (CONVEYOR_CARD set) gets neither, and its refusals do not name them.
 #
-# Deliberately allowed: bare `npm install` / `npm ci` (lockfile-driven),
+# Deliberately allowed: bare `npm install` / `npm ci` with private node_modules,
 # version bumps of EXISTING deps in package.json.
 # Reads executed programs and arguments through lib/cmd-reader.sh: quoted
 # arguments and non-shell here-documents with quoted end words are data, while
@@ -40,10 +40,17 @@ INPUT=$(cat)
 
 TOOL=$(echo "$INPUT" | jq -r '.tool_name // empty')
 
+card_dependency_help() {
+  [ -n "${CONVEYOR_CARD:-}" ] || return 0
+  echo "Please continue without installing it and name the package in your reply." >&2
+  exit 2
+}
+
 block() {
   echo "BLOCKED: adding a new dependency ($1) requires the owner's explicit approval first." >&2
   echo "Rule 2: check the stdlib, an already-installed package, or an existing helper in shared/ or src/utils/ before reaching for a new package." >&2
-  [ -n "${CONVEYOR_CARD:-}" ] || echo "If the owner has approved this exact package, install it with the token as the COMMAND PREFIX: CONVEYOR_DEP_APPROVED=1 npm install <pkg> (one command per approval; package.json direct edits stay blocked -- the install writes it)." >&2
+  card_dependency_help
+  echo "If the owner has approved this exact package, install it with the token as the COMMAND PREFIX: CONVEYOR_DEP_APPROVED=1 npm install <pkg> (one command per approval; package.json direct edits stay blocked -- the install writes it)." >&2
   echo "Or: the owner answers Yes today to a picker headed exactly \"Dep <pkg>\" in the main checkout, for each package it adds." >&2
   echo "If you need this package, record it as a main-only deferred item (one line under ## Main-only (deferred) in the evidence file) and go on without it; do not ask main." >&2
   exit 2
@@ -118,10 +125,23 @@ folders() { # <dir as written> -- every folder it could name, one per line; fail
   esac
 }
 
-check_npm_ci_dirs() { # <ci_dirs>
+check_npm_dirs() { # <dirs> <action>
   local ci_dir
   while IFS= read -r ci_dir; do
+    # Without an explicit prefix, npm walks up to the nearest project.
+    if [ -z "$3" ] && [ -d "$ci_dir" ]; then
+      ci_dir=$(CDPATH='' cd -P -- "$ci_dir" && pwd -P) || exit 2
+      while [ "$ci_dir" != / ] && [ ! -f "$ci_dir/package.json" ] && [ ! -d "$ci_dir/node_modules" ] && [ ! -L "$ci_dir/node_modules" ]; do
+        ci_dir=${ci_dir%/*}
+        ci_dir=${ci_dir:-/}
+      done
+    fi
     [ -L "$ci_dir/node_modules" ] || continue
+    if [ "$2" = install ]; then
+      echo "BLOCKED: npm install in $ci_dir would change the shared node_modules at $(readlink "$ci_dir/node_modules")." >&2
+      echo "Run npm --prefix <folder> install in a project with its own node_modules." >&2
+      exit 2
+    fi
     echo "BLOCKED: npm ci in $ci_dir would replace node_modules, a symlink to the shared copy at $(readlink "$ci_dir/node_modules"); every worktree using it would lose its modules." >&2
     echo "A worker never reinstalls the shared copy. If package-lock.json changed, main installs in the main checkout; local-checks reuses a link whose lockhash matches." >&2
     [ "$ci_dir" = "$NPM_CWD" ] || [ "${#NPM_DIRS[@]}" = 1 ] \
@@ -190,9 +210,13 @@ check_npm_cmd() { # <ci_only> <argv...>
       *) sub=$a; break ;;
     esac
   done
+  case "$sub" in
+    install|i|add)
+      collect_pkg_args npm "$global" "${@:$((i + 1))}"
+      return 0 ;;
+  esac
   if [ "$ci_only" = 0 ]; then
     case "$sub" in
-      install|i|add) collect_pkg_args npm "$global" "${@:$((i + 1))}" ;;
       pkg)
         i=$((i + 1))
         [ "$i" -le $# ] && [ "${!i}" = set ] || return 0
@@ -208,7 +232,7 @@ check_npm_cmd() { # <ci_only> <argv...>
     ci_dirs=$(folders "$prefix") \
       || { echo "BLOCKED: npm ci into $prefix, a folder this guard cannot read, so it cannot tell whether node_modules there is the shared copy. Name the folder in full." >&2; exit 2; }
   fi
-  check_npm_ci_dirs "$ci_dirs"
+  check_npm_dirs "$ci_dirs" ci "$prefix"
 }
 
 # Install commands and edits must agree on which names the manifest declares.
@@ -274,6 +298,8 @@ def declared(base):
     base = os.path.realpath(base)
     if os.path.commonpath([root, base]) != root:
         return False
+    if kind == "npm" and os.path.islink(os.path.join(base, "node_modules")):
+        return False
     fd = os.open(base, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         files = ["package.json"]
@@ -307,6 +333,7 @@ except (OSError, ValueError, ImportError) as error:
 # After install, guessing that a flag takes a value could hide a package.
 install_value_flag() {
   case "$1:$2" in
+    pip:-c|pip:--constraint|pip:-i|pip:--index-url|pip:--extra-index-url|pip:-t|pip:--target) return 0 ;;
     npm:--prefix|npm:--workspace|npm:-w|npm:-C|npm:--loglevel|npm:--cache|npm:--userconfig|npm:--omit|npm:--include|\
     pnpm:-C|pnpm:--dir|pnpm:-F|pnpm:--filter|pnpm:--filter-prod|pnpm:--reporter|pnpm:--loglevel|\
     pnpm:--store-dir|pnpm:--virtual-store-dir|pnpm:--modules-dir|pnpm:--network-concurrency|\
@@ -348,6 +375,10 @@ collect_pkg_args() { # <manager> <global> <args...>
           i=$((i + 1)); continue ;;
         -*)
           i=$((i + 1))
+          case "$kind:$a" in
+            npm:--prefix|npm:-C) prefix=${!i-} ;;
+            npm:--prefix=*|npm:-C=*) prefix=${a#*=} ;;
+          esac
           if install_value_flag "$kind" "$a"; then i=$((i + 1)); fi
           continue ;;
       esac
@@ -355,6 +386,21 @@ collect_pkg_args() { # <manager> <global> <args...>
     pkgs+=("$a"); i=$((i + 1))
   done
   [ "$global" = 0 ] || return 0
+  if [ "$kind" = npm ]; then
+    local NPM_DIRS=("${NPM_DIRS[@]}") dirs UNREAD=$UNREAD
+    [ -z "$INSTALL_DIR" ] || NPM_DIRS=("$INSTALL_DIR")
+    [[ $prefix != /* ]] || UNREAD=""
+    if [ -n "$UNREAD" ] || { [ -n "$prefix" ] && ! dirs=$(folders "$prefix"); }; then
+      echo "BLOCKED: npm install cannot check for shared node_modules in ${UNREAD:-$prefix}. Run it from the folder itself or use npm --prefix <absolute folder> install." >&2
+      exit 2
+    fi
+    if [ -n "$prefix" ]; then
+      mapfile -t NPM_DIRS <<<"$dirs"
+      local INSTALL_DIR=""
+    fi
+    check_npm_dirs "$(printf '%s\n' "${NPM_DIRS[@]}")" install "$prefix"
+    [ "$ci_only" = 0 ] || return 0
+  fi
   for a in "${pkgs[@]}"; do
     name=$(strip_pkg_ver "$a" "$kind")
     if [ "$kind" = pip ] && [ "$upgrade" = 1 ] && [[ ${a,,} =~ ^pip([=!~\<\>]+[0-9][a-z0-9.*+-]*)?$ ]]; then
@@ -420,7 +466,7 @@ check_install_cmd() { # <argv...>
 
 # Fallback conservative regex check for unparseable input or non-shell interpreter code.
 check_raw_text() {
-  local raw cmd npm_cmd py_cmd seg to d ci_dirs
+  local raw cmd npm_cmd py_cmd seg to d ci_dirs prefix
   local word="\"[^\"]*\"|'[^']*'|[^[:space:]]+"
   local trail='([[:space:]]+-{1,2}\S*)*'
   local tight_flags='([[:space:]]+-{1,2}[^-[:space:]]\S*)*'
@@ -448,11 +494,13 @@ check_raw_text() {
       grep -qE "$npm_ci" <<<"$seg" || continue
       [ -z "$UNREAD" ] || { echo "BLOCKED: npm ci after a move to $UNREAD, a folder this guard cannot read, so it cannot tell whether node_modules there is the shared copy. $WAY_OUT" >&2; exit 2; }
       ci_dirs=$(printf '%s\n' "${NPM_DIRS[@]}")
+      prefix=""
       if [[ $seg =~ (--prefix|-C)[=[:space:]]+($word) ]]; then
-        ci_dirs=$(folders "${BASH_REMATCH[2]}") \
+        prefix=${BASH_REMATCH[2]}
+        ci_dirs=$(folders "$prefix") \
           || { echo "BLOCKED: npm ci into ${BASH_REMATCH[2]}, a folder this guard cannot read, so it cannot tell whether node_modules there is the shared copy. Name the folder in full." >&2; exit 2; }
       fi
-      check_npm_ci_dirs "$ci_dirs"
+      check_npm_dirs "$ci_dirs" ci "$prefix"
     done < <(printf '%s' "$raw" | tr '\n' ';' | sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&>/>/g; s/(&&|\|\||[;|&()])/\n\1\n/g')
   fi
   [ "${2:-0}" = 1 ] && return 0
@@ -473,6 +521,11 @@ check_raw_text() {
 
 scan_cmd_records() { # <cmd_text> <ci_only:0|1>
   local ci_only=${2:-0} kind argc ri word INSTALL_DIR="" CD_RESOLVED
+  # Resolve only a literal path assigned immediately before the first cd.
+  local move='^[[:space:]]*([a-zA-Z_][a-zA-Z_0-9]*)=([a-zA-Z0-9_./-]+)[[:space:]]*(;|&&)[[:space:]]*cd[[:space:]]+"\$([a-zA-Z_][a-zA-Z_0-9]*)"[[:space:]]*&&'
+  if [[ $1 =~ $move && ${BASH_REMATCH[1]} = "${BASH_REMATCH[4]}" ]]; then
+    set -- "cd ${BASH_REMATCH[2]} &&${1:${#BASH_REMATCH[0]}}"
+  fi
   if [[ $1 =~ ^[[:space:]]*cd[[:space:]] && ${1//&&/} != *[';&|()'$'\n']* ]]; then
     INSTALL_DIR=$NPM_CWD
   fi
@@ -492,7 +545,16 @@ scan_cmd_records() { # <cmd_text> <ci_only:0|1>
         [ ${#argv[@]} -gt 0 ] || continue
         check_npm_cmd "$ci_only" "${argv[@]}"
         [ "$ci_only" = 1 ] || check_install_cmd "${argv[@]}" ;;
-      code|raw)
+      code)
+        local CMD_INVOKE_RE line
+        cmd_invoke_re "${argv[0]}"
+        while IFS= read -r line; do
+          [[ $line =~ $CMD_INVOKE_RE ]] || continue
+          # A subprocess argv list separates command words with commas.
+          check_raw_text "${line//,/ }" "$ci_only"
+        # Keep split calls and argv lists together, without folding in later prose.
+        done < <(perl -0777 -pe 's/\\\n//g; s/([(\[,])(?:\h*(?:#[^\n]*)?\n)+/$1 /g; s/\n\h*,/,/g' <<<"${argv[1]}") ;;
+      raw)
         [ ${#argv[@]} -ge 2 ] && check_raw_text "${argv[1]}" "$ci_only" ;;
     esac
   done < <(cmd_read "$1")
@@ -592,7 +654,8 @@ block_manifest() {
   owner_approved "$1" && return 0
   echo "BLOCKED: adding a new dependency ('$1' in $FILE_PATH) requires the owner's explicit approval first." >&2
   echo "Rule 2: check the stdlib, an already-installed package, or an existing helper in shared/ or src/utils/ before reaching for a new package." >&2
-  [ -n "${CONVEYOR_CARD:-}" ] || echo "Once the owner has approved THIS package: CONVEYOR_DEP_APPROVED=$1 (exact, comma-separated for several) in .claude/settings.local.json env, or install it with CONVEYOR_DEP_APPROVED=1 npm install <pkg> as the command prefix." >&2
+  card_dependency_help
+  echo "Once the owner has approved THIS package: CONVEYOR_DEP_APPROVED=$1 (exact, comma-separated for several) in .claude/settings.local.json env, or install it with CONVEYOR_DEP_APPROVED=1 npm install <pkg> as the command prefix." >&2
   echo "Or: the owner answers Yes today to a picker headed exactly \"Dep $1\" in the main checkout." >&2
   echo "If you need this package, record it as a main-only deferred item (one line under ## Main-only (deferred) in the evidence file) and go on without it; do not ask main." >&2
   exit 2

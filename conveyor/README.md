@@ -2788,7 +2788,8 @@ string `tool_name`, an object `tool_input`, a string `command` and `file_path` (
 
 `dependency-addition-guard.sh` refuses a package new to the project until the owner approves it.
 Global tools and their updates, paths in the checkout, packages in the project manifest and updates to
-`pip` itself pass without approval. The same rule applies over SSH. In a card session, only the
+`pip` itself pass without approval. The guard blocks a local `npm install` if `node_modules` links to a
+shared copy, even for a package in the manifest. The same rule applies over SSH. In a card session, only the
 owner's Yes to a picker headed `Dep <package>` in the main checkout approves it. The `CONVEYOR_DEP_APPROVED`
 setting (in the `env` of `.claude/settings.local.json`) and the `CONVEYOR_DEP_APPROVED=1` command prefix work only
 outside a card session (when `CONVEYOR_CARD` is not set), and the refusal in a card session does not name them.

@@ -95,6 +95,18 @@ check 2 'AWS_PROFILE=dev env -C /tm* aws sts get-caller-identity' 'a glob in an 
 echo '{}' > "$pack"
 mkdir -p "$T/p/conveyor/privacy" "$T/p/conveyor/lib" "$T/p/scripts"
 : > "$T/p/conveyor/privacy/check.sh"; : > "$T/p/scripts/check.sh"
+# An implicit path follows cd. At the root only a card's shortened rg output is safe.
+check 0 'cd conveyor/lib && rg -n foo' 'implicit path ignored the bounded cd'
+for cmd in 'cd conveyor/lib && rg -n foo' 'rg -n foo | head -50' "rg -n 'foo\('" 'rg foo . | head' "rg -n 'CONVEYOR_WHOLE=1'"; do
+  if run_hook "$cmd" CONVEYOR_CARD=c1 CONVEYOR_WHOLE=0 CONVEYOR_DEADLINE='' && grep -qF outbrief.sh "$T/out"; then echo "ok   card $cmd"
+  else echo "FAIL card refused bounded search $cmd"; FAIL=1; fi
+done
+for cmd in 'rg foo /' 'rg foo ~' 'rg foo . .. | head' 'grep -rn x . | head' 'CONVEYOR_WHOLE=1 rg foo | head'; do
+  rc=0
+  run_hook "$cmd" CONVEYOR_CARD=c1 CONVEYOR_WHOLE=0 CONVEYOR_DEADLINE='' || rc=$?
+  if [ "$rc" = 2 ] && grep -qF 'unbounded path' "$T/err"; then echo "ok   card $cmd"
+  else echo "FAIL card lost unbounded search refusal for $cmd (exit $rc)"; FAIL=1; fi
+done
 ln -s "$T/p/conveyor/privacy/check.sh" "$T/privlink"
 check_priv() { # <expected exit> <command> <why it matters> (in a card session on the default empty pack)
   local rc=0
