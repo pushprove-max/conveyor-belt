@@ -116,19 +116,21 @@ EOF
 # Bug it catches too: the kept patch is not the card's own change.
 # Seeds a genuine kept-test-eligible prior card so #7 resumes at its Test step (skipping build and review, checked below).
 t_killedtest() {
-  local lp c tp r i ev c0=c20260101T000000-t-7
+  local lp c tp r ev c0=c20260101T000000-t-7
   setup "[$(issue 7 2026-01-01)]"; rv_nopush; echo ': > "$STUB/built"; exit 99' > "$STUB/build"
   rv_kepttest "$c0"
-  # A turn a second, not the pack's 30 s. The test run, then each of two of the loop's waits (atturn, watchturns), wake
-  # the case with ev_signal (lib.sh), its helpers copied in: the loop has looked under the card since its test run
-  # began. The turn hook exits 1, so the loop keeps it for each turn: one set again after a run races the loop's rm.
+  # Count waits in the hook and signal once after a whole turn with the test running.
+  # The first wait leaves the hook installed even if the loop cancels its timer.
   tune '.tunables.poll = 1'; ev=$(printf 'T=%q CASE=%q\n' "$T" "$CASE"; declare -f ev_pipe ev_signal)
   printf '%s\n' "$ev" 'echo $$ > "$STUB/testpid"; ev_signal testpid; exec sleep 600' > "$STUB/test-cmd" # sleep: a test run under way when the card is killed
   watchturns; ( loop run > "$STUB/run.out" 2>&1 ) & lp=$! # loop: the live loop must watch #7 across two turns and block it when killed mid-test
   ev_wait testpid || fail "#7's test run did not start: $(cat "$STUB/run.out")"
-  tp=$(cat "$STUB/testpid"); atturn "$ev; ev_signal turn; exit 1"
-  for i in 1 2; do ev_wait turn || { kill -KILL "$tp"; fail "the loop took no turn $i with #7's test running: $(cat "$STUB/run.out")"; }; done
-  rm -f "$TURNS.at"; kill -TERM "$(st 'select(.issue == 7 and .step == "worktree") | .pid')"
+  tp=$(cat "$STUB/testpid")
+  atturn "$ev
+    [ -e \"\$STUB/firstwait\" ] || { : > \"\$STUB/firstwait\"; exit 1; }
+    ev_signal turn"
+  ev_wait turn || { kill -KILL "$tp"; fail "the loop did not reach its second wait with #7's test running: $(cat "$STUB/run.out")"; }
+  kill -TERM "$(st 'select(.issue == 7 and .step == "worktree") | .pid')"
   # The loop blocks the card it finds gone, then ends with nothing left to pick: its end is the event waited for.
   wait $lp 2>/dev/null
   [ "$(st 'select(.issue == 7) | .step' | tail -n 1)" = blocked ] || { kill -KILL "$tp"; fail "the killed card was not blocked: $(st 'select(.issue == 7)') $(cat "$STUB/run.out")"; }
@@ -149,7 +151,7 @@ t_killedtest() {
 t_cardgone() {
   local CARDS=$T/$CASE/cards out
   mkdir -p "$CARDS"
-  out=$( eval "$(sed -n '/^cardstep() {/,/^}/p;/^cardgone() {/,/^}/p' "$SRC/lib/run.sh")"; cg() { cardgone "$1" "$(cardstep "$1")"; }
+  out=$( eval "$(sed -n '/^cardstep() {/,/^}/p;/^cardgone() {/,/^}/p' "$SRC/lib/runjobs.sh" "$SRC/lib/run.sh")"; cg() { cardgone "$1" "$(cardstep "$1")"; }
     stdb() { printf '%s\n' '{"card":"c-7","step":"review"}' '{"card":"c-7","step":"start","of":"fix"}' '{"card":"c-8","step":"land"}'; }
     echo '{"step":"fix","action":"reading a.txt"}' > "$CARDS/c-7.live"; echo 1 > "$CARDS/c-7.exit"; cg c-7
     echo '{"step":"build","action":"reading b.txt"}' > "$CARDS/c-7.live"; rm "$CARDS/c-7.exit"; cg c-7 )

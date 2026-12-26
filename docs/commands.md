@@ -122,7 +122,9 @@
   not read, the card goes back to the queue with no block. The card's log names the new dependencies, and the issue
   waits on them like any other.
 - `conveyor.sh retry <issue>` gives a blocked card back: the loop picks its issue again and starts from the card's kept
-  work. An issue closed while its card was blocked is picked again on its own once it is opened again. A card that
+  work. Conveyor wakes the reader unless the issue stays held. The issue stays open and waits for the new text.
+  Other ready issues can start while the reader gets the new text. If someone closes the issue while its card is blocked, Conveyor picks it
+  again when it reopens. A card that
   stopped for your yes to a visible change is the exception: if the issue's `## What customers or staff will see`
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
   A card that landed and then blocked only because Conveyor could not read the list of held issues that your FILE

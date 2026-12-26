@@ -943,7 +943,7 @@ sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stan
   local load mem disk queued='' issues line='' w='' ovl room k full
   # Count the same saved queue as the pick. Without a recent list the count is unknown.
   exec 6>>"$SAMPLES.lock" && flock -n 6 || return 0
-  p_newer "$ISSUES" "$SAMPLE" && issues=$(<"$ISSUES") && line=$(upnext "$issues" '' all 2>/dev/null) \
+  p_newer "$ISSUES" "$SAMPLE" && issues=$(issuesopen) && line=$(upnext "$issues" '' all 2>/dev/null) \
     && queued=$(jq -e 'map(select((.hold | not) and .rule == null and (.waits == [] or .forced) and (.before | not))) | length' <<<"$line" 2>/dev/null) || { queued=''; line=''; }
   if [ -n "$line" ] && { [ "$3" = running ] || [ "$3" = "paused by guard" ]; }; then
     ovl=$(for k in "${!OVL_SEEN[@]}"; do [[ ! $k =~ ^[0-9]+$ ]] || echo "$k"; done | jq -cs .) || ovl='[]'

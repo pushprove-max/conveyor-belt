@@ -519,7 +519,7 @@ retryagain() { # <issue | card id> [fresh]
   # no line left for retry() to move, so it is refused before that write. Bug: saidback() wrote ownerSaid, then
   # retry() refused for no card and said nothing changed.
   [ "$aw" != back ] || [ -z "${2:-}" ] || { echo "conveyor: card $ab of issue #$1 was given back already, so --fresh has no card to give back; nothing changed: retry it without --fresh, which releases its hold" >&2; return 1; }
-  [ "$aw" != back ] || saidback "$1" "$ab" || return 1
+  [ "$aw" != back ] || { issuesdrop "[$1]" retry && saidback "$1" "$ab"; } || return 1
   u=1; [ -n "$USDRAISE" ] || [[ ! $1 =~ ^[0-9]+$ ]] || { umbrellaback "$@"; u=$?; }
   # A card given back already (aw back) has no line to move: its hold alone is released below. Bug: retry() refused it
   # as a held issue with no card, so the hold stayed for good.

@@ -175,8 +175,8 @@ selfupdate_project_ready() {
   [ "$(state "$ceff" "$(guardread "$ceff")")" = running ] || return 0
   if ! ghwait >/dev/null 2>&1 && issues=$(openissues "$FIELDS" 2>/dev/null) && jq -e 'arrays' <<<"$issues" >/dev/null 2>&1; then
     :
-  elif [ -s "$ISSUES" ] && jq -e 'arrays' "$ISSUES" >/dev/null 2>&1; then
-    issues=$(<"$ISSUES")
+  elif [ -s "$ISSUES" ]; then
+    issues=$(issuesopen) || { printf 'saved open issues could not be read\n'; return 2; }
   elif [ -s "$ST/snapgh/issues" ] && jq -e 'arrays' "$ST/snapgh/issues" >/dev/null 2>&1; then
     issues=$(<"$ST/snapgh/issues")
   else

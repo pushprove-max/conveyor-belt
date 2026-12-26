@@ -183,17 +183,6 @@ cardrun() { # <card> <issue> <picks the loop has left: below 0 for no limit, whi
   # shellcheck disable=SC2034 # LOOPCARD is read by seatwait() in lib/control.sh, LOOPFIX by redhere() in lib/mainred.sh
   ( LOOPCARD=1; [ "${3:--1}" -ge 0 ] || LOOPFIX=1; export CONVEYOR_CARDRUN=$1; [ -z "${CARDNEW:-}" ] || cardload "$CARDNEW" "$1" || { echo "conveyor: card $1: its copy of commit $CARDNEW did not load; the card ends before its first step" >&2; exit 1; }; startpicked "$1" "$2" "${issuequeue:+$issues}" ); echo $? > "$CARDS/$1.exit"; wakeloop
 }
-# The Conveyor commit a card of the loop runs now: the one its last switch to new code named on its start line
-# (began(), lib/card.sh), else the one it started on (took, or ranon: run()).
-cardcode() { # <card> <the commit it started on>
-  local t
-  t=$(stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(select(.card == $c and .step == "start" and .engine)) | last | .engine // empty' 2>/dev/null) \
-    && [ -n "$t" ] && echo "$t" || echo "$2"
-}
-# A card's last step: its last record line's (the step a start line opens).
-cardstep() { # <card>
-  stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(select(.card == $c)) | last | if .step == "start" then .of else .step end | strings' 2>/dev/null
-}
 # Why a card of the loop ended with no closing line, for its blocked line and its error output: its last step
 # (cardstep()), its last action in that step (<worktree>.live, when it is of that step) and its exit status or the
 # signal that killed it (<cards>/<card>.exit, cardrun()). A card that an older loop started has no exit status.
@@ -697,19 +686,24 @@ turnupkeep() {
 }
 issuesaved() {
   local data
+  # The queue and the open issues waiting for a post-retry read belong to one answer.
+  flock -s 6 || return 1
+  if [ -s "$ISSUES.retry" ]; then
+    [ -z "${issueafter:-}" ] || waits=1
+  fi
   # A list saved before the first background read proves no control request predates it.
   issueseen='{}'
   if [ ! -e "$ISSUES" ]; then issuewhy="Waiting for the first list of open issues."
   elif [ -e "$ISSUES.seen" ] && ! issueseen=$(jq -cse 'select(length == 1) | .[0] | objects' "$ISSUES.seen"); then
     issuewhy="Conveyor cannot read the control values saved with the open issues. Waiting for the first readable list."
-  elif ! data=$(jq -cse 'select(length == 1) | .[0] | arrays' "$ISSUES"); then
+  elif ! data=$(issueslist); then
     issuewhy="Conveyor cannot read the saved list of open issues. Waiting for the first readable list."
   else
     issues=$data issuequeue=1
     return 0
   fi
   return 1
-}
+} 6>>"$ISSUES.lock"
 turnask() {
   # Upkeep starts when none runs, no restart is due (new), and UPKEEPGAP
   # seconds have gone since the last start (ktried); the turn never waits for it. A `run` (not a serve) that may end at

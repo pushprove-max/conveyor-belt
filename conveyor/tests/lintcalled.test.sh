@@ -294,11 +294,32 @@ yesstop() {
   [[ $(st 'select(.step == "blocked") | .reason') == "lint policy: needs "*"it changes lint policy: .lintrc" ]] \
     && [ "$(cat "$STUB/n" 2>&1)" = 1 ] && [ "$(ran 1)" = "one two" ] && [ "$(st 'select(.step == "review") | .result')" = GO ] \
     || fail "#7 did not stop for the yes to its change of .lintrc after one test run and a review: $(ran 1): $(st '"\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
+  yesapprove
+  jq -e 'any(.[]; .number == 7 and (.body | contains("Visible change approved:") | not))' "$ST/issues.json" >/dev/null \
+    || fail "the saved list did not have #7 from before the approval"
+  loop retry 7 > /dev/null || fail "the retry of #7 exited non-zero"
+}
+yesapprove() {
   jq -c '.[0].body += "\n\nVisible change approved: o, 2026-01-03 (Board user o)"' "$STUB/issues.json" > "$STUB/issues.new" \
     && mv "$STUB/issues.new" "$STUB/issues.json" || fail "the approval line"
-  # Wait for the edited issue on the next pick. A stale pick blocks again and archives the retry's lint record.
-  rm "$ST/issues.json" || fail "could not clear the saved list from before the approval"
-  loop retry 7 > /dev/null || fail "the retry of #7 exited non-zero"
+}
+# A read in flight put back the unapproved body. Even after a fresh read, an older turn must pass over #7 for #8.
+t_retryread() {
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'asked > "$STUB/old" && record c7 7 picked ok && record c7 7 blocked blocked'
+  [ "$RC" = 0 ] || fail "could not block #7: $(cat "$T/$CASE/run.out")"
+  yesapprove
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'old=$(cat "$STUB/old")
+    ( queueissues() { bash "$HERE/conveyor.sh" retry 7 >&2 && echo "$old"; }
+      asked >/dev/null ) || exit 2
+    issuequeue=1
+    jq -e "map(.number) == [8]" "$ISSUES" && [[ $(locked pick "" "" "$old") == c*-8\ 8\ false ]] || exit 3
+    asked >/dev/null && jq -e "any(.[]; .number == 7 and (.body | contains(\"Visible change approved:\")))" "$ISSUES" || exit 4
+    locked pick "" "" "$old"'
+  [ "$RC" = 0 ] && [ "$(st 'select(.step == "picked") | .issue')" = 8 ] \
+    || fail "retry during a read did not leave #8 ready ahead of stale #7 (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 # The records of #7's card after the yes (`retry` takes the stopped card's lines out of the records): <step> <reason>,
 # one a line.

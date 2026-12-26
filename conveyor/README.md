@@ -378,8 +378,10 @@ Each turn calls these functions in this order:
   error from GitHub. The age of the queue does not stop a pick. If GitHub's limit is used up,
   picks wait until the limit resets.
   The pack's `tunables.poll` and `tunables.idle` set the seconds between the starts of reads
-  during work and at idle. The reader shortens the interval to start before the next sample. A release,
-  `control now` or an issue filed through Conveyor wakes the reader. If a read is in progress, the next read
+  during work and at idle. The reader shortens the interval to start before the next sample. When you retry
+  an issue, it stays open. A pick skips it until a read that began after the retry returns.
+  A retry of an unheld issue, a release, `control now` or an issue filed through Conveyor wakes the reader.
+  If a read is in progress, the next read
   starts as soon as it ends. The reader waits for GitHub's rate limit to reset. Before an empty pick ends a
   `run`, the loop checks a list read after the run started and its last card ended.
   The reader checks parent issues for closure from the answer it just received. A pick checks for edits to
@@ -397,7 +399,7 @@ Each turn calls these functions in this order:
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
   loop after the turn read its list of issues. A pick can use the queue at any age.
   If the list is missing or unreadable, the loop reports why it waits for the first read.
-  A pick skips an issue if it left the saved list or its labels changed during the turn.
+  A pick skips an issue if it left the saved list or its labels or body changed during the turn.
   The card starts from the copy the turn read. Its `picked` line gives the time that read began in
   `queueReadAt`. When the picks started a card, the loop writes `loop.json`
   again, with those cards counted.

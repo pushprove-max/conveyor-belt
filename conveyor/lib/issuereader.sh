@@ -36,8 +36,8 @@ issuereader() { # <loop pid>
         [ ! -s "$err.new" ] || cat "$err.new" >&2
         rm -f "$err" "$err.new" "$ISSUES.waiting" || return 1
         kill -WINCH "$1" || return 1
-        # A wake during the read needs no timer to start and then cancel.
-        [ -z "$pending" ] || continue
+        # A retry can predate the wake handler. If this read missed it, read again before sleeping.
+        [ -z "$pending" ] && [ ! -s "$ISSUES.retry" ] || continue
         if [ -n "$serve" ] && jq -e '.running == 0' "$SAYS" >/dev/null; then gap=$IDLE; fi
         # Count from the start of the read. Leave a second before the sample expires.
         (( gap < SAMPLE )) || gap=$((SAMPLE > 1 ? SAMPLE - 1 : 1))
