@@ -81,29 +81,30 @@ lintunchanged() { # <worktree> <scratch directory> <base>
 # The scope of one command: LINT_GO is 1 when it runs, LINT_F the files it is given (none for a command without
 # {files}), LINT_TRIG 1 when the change changed one of its triggers. <full> is 1 for a new or changed command or global setting.
 # A size entry is scoped as a command with {files} is, and its exempt file is always one of its triggers.
+# LINT_FULL marks a whole-command replacement even when the last matching file was deleted.
 # Fails when git cannot list the files.
 lintscope() { # <worktree> <index> <base> <command json> <full> <scratch file>
   local -a fs tr
-  local full=$5
+  LINT_FULL=$5
   LINT_F=() LINT_GO='' LINT_TRIG=''
   mapfile -d '' -t fs < <(jq -j '.files[] + "\u0000"' <<<"$4")
   mapfile -d '' -t tr < <(jq -j '((.triggers // []) + [.size.exempt // empty | ":(literal)" + .])[] + "\u0000"' <<<"$4")
   [ ${#fs[@]} != 0 ] || return 0
   if [ ${#tr[@]} != 0 ]; then
     GIT_INDEX_FILE=$2 git -C "$1" diff --cached --no-renames -z --name-only "$3" -- "${tr[@]}" > "$6" || return 1
-    [ ! -s "$6" ] || { full=1; LINT_TRIG=1; }
+    [ ! -s "$6" ] || { LINT_FULL=1; LINT_TRIG=1; }
   fi
   if [[ $(jq -r 'if .size then "{files}" else .run end' <<<"$4") != *'{files}'* ]]; then
-    if [ -z "$full" ]; then
+    if [ -z "$LINT_FULL" ]; then
       GIT_INDEX_FILE=$2 git -C "$1" diff --cached --no-renames -z --name-only "$3" -- "${fs[@]}" > "$6" || return 1
-      [ ! -s "$6" ] || full=1
+      [ ! -s "$6" ] || LINT_FULL=1
     fi
-    [ -n "$full" ] || return 0
+    [ -n "$LINT_FULL" ] || return 0
     # It reads the whole project: with no file of the index copy that `files` matches, it has nothing to read.
     GIT_INDEX_FILE=$2 git -C "$1" ls-files -z -- "${fs[@]}" > "$6" || return 1
     [ ! -s "$6" ] || LINT_GO=1; return 0
   fi
-  if [ -n "$full" ]; then GIT_INDEX_FILE=$2 git -C "$1" ls-files -z -- "${fs[@]}" > "$6" || return 1
+  if [ -n "$LINT_FULL" ]; then GIT_INDEX_FILE=$2 git -C "$1" ls-files -z -- "${fs[@]}" > "$6" || return 1
   else GIT_INDEX_FILE=$2 git -C "$1" diff --cached --no-renames -z --name-only --diff-filter=d "$3" -- "${fs[@]}" > "$6" || return 1; fi
   mapfile -d '' -t LINT_F < "$6"
   [ ${#LINT_F[@]} = 0 ] || LINT_GO=1
@@ -126,22 +127,35 @@ lintlate() { # <worktree> <index> <base> <command json> <scratch file>
   done < "$5"
 }
 
+lintslotpool() { # <output file>
+  local o=$1 q
+  # No slot pool: the command did not start, an execution error (exit 126) whose first line is the engine's why.
+  slot_pool > "$o" 2>&1 || { q=$(grep -m 1 '^conveyor: ' "$o"); echo "${q:-conveyor: no test slot could be taken}" > "$o"; return 126; }
+}
+
 # Runs <run> at <worktree>'s top, {files} in it replaced by the files, each quoted for the shell (as test.list's
 # placeholder is), on a test slot, its stdout and stderr in <output file>. Its exit is returned; LINT_OVER is 1 when
 # it ran over LINT_LIMIT, LINT_SEC the seconds it ran. <index> (empty for the worktree's own) is the GIT_INDEX_FILE the command is given.
 lintcall() { # <worktree> <index> <run> <output file> [<file>...]
+  local rc=0
+  LINT_OVER='' LINT_SEC=0
+  lintslotpool "$4" || return 126
+  [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
+  lintinvoke "$@" || rc=$?
+  [ -n "$SLOT_HOME" ] || slot_free
+  return "$rc"
+}
+
+# Same arguments as lintcall, with the slot already held. Baseline builds share it across commands.
+lintinvoke() {
   local wt=$1 ix=$2 c=$3 o=$4 q='' at rc priority=()
   p_nice priority
   shift 4; LINT_OVER='' LINT_SEC=0
   [ $# = 0 ] || { printf -v q '%q ' "$@"; q=${q% }; }
   c=${c//\{files\}/"$q"}
-  # No slot pool: the command did not start, an execution error (exit 126) whose first line is the engine's why.
-  slot_pool > "$o" 2>&1 || { q=$(grep -m 1 '^conveyor: ' "$o"); echo "${q:-conveyor: no test slot could be taken}" > "$o"; return 126; }
-  [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
   at=$SECONDS
   ( [ -n "$SLOT_HOME" ] || slot_mine || exit 1
     cd "$wt" && { [ -z "$ix" ] || export GIT_INDEX_FILE=$ix; } && exec timeout --kill-after=10 "$LINT_LIMIT" "${priority[@]}" bash -o pipefail -c "$c" ) < /dev/null > "$o" 2>&1 8>&-; rc=$?
-  [ -n "$SLOT_HOME" ] || slot_free
   LINT_SEC=$((SECONDS - at))
   [ $((SECONDS - at)) -lt "$LINT_LIMIT" ] || { [ $rc != 124 ] && [ $rc != 137 ]; } || LINT_OVER=1
   return $rc

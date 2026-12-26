@@ -277,8 +277,8 @@ t_lintbaseprune() {
   lintwt a.c one
   lb_prep
   files=$(ls -1 "$dir" | sort | paste -sd, -)
-  [ "$(wc -l <<<"$(ls -1 "$dir")")" = 2 ] && grep -qxF lock <<<"$(ls -1 "$dir")" \
-    || fail "expected lock and 1 cache file in lintbase/ (got: $files)"
+  [ "$files" = "$(cat "$W.briefs/lint.base.hash")" ] \
+    || fail "expected one list and no leftover key locks (got: $files)"
 
   # Keep the old base's list while a live worktree (w2) is still on it.
   w2=$T/$CASE/cards/c8
@@ -286,24 +286,24 @@ t_lintbaseprune() {
   printf 'BIG\n' > "$R/a.c" && git -C "$R" add a.c && git -C "$R" commit -qm big || fail "advance main"
   git -C "$W" reset -q --hard "$(git -C "$R" rev-parse HEAD)" || fail "move card base"
   lb_prep
-  [ "$(ls -1 "$dir" | wc -l | tr -d ' ')" = 3 ] \
-    || fail "expected lock and 2 live base cache files (got: $(ls -1 "$dir" | sort | paste -sd, -))"
+  [ "$(ls -1 "$dir" | wc -l | tr -d ' ')" = 2 ] \
+    || fail "expected 2 live base cache files (got: $(ls -1 "$dir" | sort | paste -sd, -))"
 
   # Once w2 is gone, the next publication prunes the old base's list. Hits take no writer lock.
   git -C "$R" worktree remove --force "$w2" || fail "remove w2"
   git -C "$R" commit -qm newer --allow-empty && git -C "$W" reset -q --hard "$(git -C "$R" rev-parse HEAD)" || fail "advance base"
   lb_prep
-  [ "$(ls -1 "$dir" | wc -l | tr -d ' ')" = 2 ] && grep -qxF lock <<<"$(ls -1 "$dir")" \
+  [ "$(ls -1 "$dir")" = "$(cat "$W.briefs/lint.base.hash")" ] \
     || fail "expected stale base cache file to be pruned (got: $(ls -1 "$dir" | sort | paste -sd, -))"
 
   # When the lint field changes, the previous lint field's cache file is pruned too.
   lintcmds '[{"files": ["*.c"], "complexity": ["C901", "E3"], "run": "$L {files}"}]'
   lb_prep
-  [ "$(ls -1 "$dir" | wc -l | tr -d ' ')" = 2 ] && grep -qxF lock <<<"$(ls -1 "$dir")" \
+  [ "$(ls -1 "$dir")" = "$(cat "$W.briefs/lint.base.hash")" ] \
     || fail "expected old lint-field cache file to be pruned (got: $(ls -1 "$dir" | sort | paste -sd, -))"
 }
 
-# Both cards reach the writer lock before either builds. Without the locked recheck both run the linter.
+# Both cards must reach the busy key, leave the only slot free for another test and share one build.
 t_lintbaserace() {
   local w2=$T/$CASE/cards/c8
   lintsetup
@@ -312,17 +312,48 @@ t_lintbaserace() {
   git -C "$R" worktree add -q --detach "$w2" || fail "second worktree"
   # shellcheck disable=SC2016 # expanded in lintin
   lintin 'mkdir -p "$CARDS/lintbase" && ev_open miss || exit 1
-    exec 8>"$CARDS/lintbase/lock"
+    packget lint field || exit 1
+    target=$CARDS/lintbase/$(git -C "$W" rev-parse HEAD)-$(git -C "$W" hash-object --stdin <<<"$field").lock
+    exec 8>"$target"
     flock 8 || exit 1
-    flock() { ev_signal miss && command flock "$@"; }
+    slot_pool() { SLOT_DIR=$STUB SLOT_N=1 SLOT_HOME="" SLOT_CPUS=""; }
+    flock() {
+      if [ "$*" = 9 ]; then p_fdis 9 "$target" && ev_signal miss || exit 1; fi
+      command flock "$@"
+    }
     lintbaseprep "$W" 8>&- & first=$!
     lintbaseprep "$w2" 8>&- & second=$!
-    ev_wait miss 10 && ev_wait miss 10 && both=1
+    ev_wait miss 10 && ev_wait miss 10 && command flock -n "$STUB/1" true && both=1
     exec 8>&-
     wait "$first" && wait "$second" && [ "${both:-}" = 1 ]'
   [ "$RC" = 0 ] && [ "$(lintargs)" = 'run a.c' ] && [ -s "$W.briefs/lint.base" ] &&
     cmp "$W.briefs/lint.base" "$w2.briefs/lint.base" && cmp "$W.briefs/lint.base.hash" "$w2.briefs/lint.base.hash" ||
     fail "racing misses did not share one build: $(lintargs) $(cat "$T/$CASE/out")"
+}
+
+# The second card publishes during a failed slot wait. The first must copy it without another slot attempt.
+t_lintbaseslot() {
+  local w2=$T/$CASE/cards/c8
+  lintsetup
+  lintcmds '[{"files":["*.c"],"complexity":["C901"],"run":"$L {files}"}]'
+  lintwt a.c BIG
+  git -C "$R" worktree add -q --detach "$w2" || fail "second worktree"
+  # shellcheck disable=SC2016 # expanded in lintin
+  lintin 'ev_open queued && ev_open resume || exit 1
+    (
+      slot_pool() { SLOT_HOME=""; }
+      slot_try() { [ -z "${waited:-}" ] || exit 1; return 1; }
+      slot_wait() { ev_signal queued && ev_wait resume 15 || exit 1; waited=1; return 1; }
+      lintbaseprep "$w2"
+    ) & queued=$!
+    if ev_wait queued 10; then
+      lintbaseprep "$W"
+      [ -s "$W.briefs/lint.base" ] && published=1
+    fi
+    ev_signal resume
+    wait "$queued" && [ "${published:-}" = 1 ] || exit 1'
+  [ "$RC" = 0 ] && [ "$(lintargs)" = 'run a.c' ] && cmp "$W.briefs/lint.base" "$w2.briefs/lint.base" ||
+    fail "queued card missed publication or repeated lint: $(lintargs) $(cat "$T/$CASE/out")"
 }
 
 # A hit must finish from its open file even when another pack's writer prunes that file during the copy.
@@ -356,34 +387,62 @@ t_lintbasereader() {
     fail "exact read locked or lost its list during prune: $(cat "$T/$CASE/out")"
 }
 
+# A command without {files} may report outside its input group. Deleting its last input must clear those too.
+t_lintbasewhole() {
+  lintsetup
+  lintcmds '[{"files":["*.c"],"complexity":["C901"],"run":"$L"}]'
+  lintwt only.c one other.txt BIG
+  lb_prep
+  grep -q 'other.txt' "$W.briefs/lint.base" || fail "missing whole-project finding"
+  git -C "$W" rm -q only.c && git -C "$W" commit -qm remove || fail "remove last input"
+  lb_prep
+  [ -f "$W.briefs/lint.base" ] && [ ! -s "$W.briefs/lint.base" ] && [ "$(lintargs)" = run ] ||
+    fail "obsolete whole-project finding or extra run: $(lintargs)"
+}
+
 # Reusing a stale command, losing its duplicates, or appending fresh findings out of order differs from a full build.
 t_lintbasereuse() {
-  local f
+  local f prior
   lintsetup
   lintcmds '[{"files":["*.c",":(exclude)tool.c"],"triggers":["tool.c"],"complexity":["C901"],"run":"$L {files}"},
     {"files":["*.js"],"complexity":["C901"],"run":"$L {files}"}]'
   tune '.lint.policy = ["policy"]'
-  lintwt a.c one b.js $'BIG\nBIG' tool.c one policy one
+  lintwt a.c one b.js $'BIG\nBIG' tool.c one policy one keep.c BIG gone.c BIG
   f=$W.briefs/lint.base
   lb_prep
   echo BIG > "$W/a.c"
+  git -C "$W" rm -q gone.c || fail "remove stale finding"
   git -C "$W" commit -qam source || fail "source change"
   lb_prep
-  [ "$(lintargs)" = 'run a.c|run b.js|run a.c' ] && [ "$(wc -l < "$f")" -eq 3 ] || fail "partial build: $(lintargs)"
+  [ "$(lintargs)" = 'run a.c gone.c keep.c|run b.js|run a.c' ] && [ "$(wc -l < "$f")" -eq 4 ] || fail "partial build: $(lintargs)"
   cp "$f" "$STUB/partial" || fail "save partial"
   # Use a fresh cache so even a live older worktree cannot supply findings for the reference build.
   # shellcheck disable=SC2016 # expanded in lintin
   lintin 'CARDS=$STUB/reference; lintbaseprep "$W"'
-  cmp "$f" "$STUB/partial" && [ "$(lintargs)" = 'run a.c|run b.js|run a.c|run a.c|run b.js' ] || fail "full build differs"
+  cmp "$f" "$STUB/partial" && [ "$(lintargs)" = 'run a.c gone.c keep.c|run b.js|run a.c|run a.c keep.c|run b.js' ] || fail "full build differs"
   echo two > "$W/tool.c"
   git -C "$W" commit -qam trigger || fail "trigger change"
   lb_prep
   echo two > "$W/policy"
   git -C "$W" commit -qam policy || fail "policy change"
   lb_prep
-  [ "$(lintargs)" = 'run a.c|run b.js|run a.c|run a.c|run b.js|run a.c|run a.c|run b.js' ] || fail "trigger or policy missed: $(lintargs)"
-  git -C "$W" commit -qm unrelated --allow-empty || fail "advance base"
+  [ "$(lintargs)" = 'run a.c gone.c keep.c|run b.js|run a.c|run a.c keep.c|run b.js|run a.c keep.c|run a.c keep.c|run b.js' ] || fail "trigger or policy missed: $(lintargs)"
+  prior=$T/$CASE/cards/lintbase/$(cat "$f.hash")
+  ln "$prior" "$STUB/pinned" || fail "pin list before pruning"
+  echo note > "$W/note.md"
+  git -C "$W" add note.md && git -C "$W" commit -qm unrelated || fail "advance base"
   # shellcheck disable=SC2016 # expanded in lintin
-  lintin 'lintbasewt() { exit 1; }; lintbaseprep "$W"'
+  lintin 'slot_pool() { exit 1; }; lintbasewt() { exit 1; }
+    CARDCTL={}
+    packget lint field || exit 1
+    eval "compare() $(declare -f lintbaselist | sed 1d)"
+    lintbaselist() { start=${EPOCHREALTIME/[^0-9]/}; compare "$@"; }
+    ln() {
+      command ln "$@" || return 1
+      echo "$((${EPOCHREALTIME/[^0-9]/} - start))" > "$STUB/elapsed"
+    }
+    lintbaseprep "$W"'
+  [ "$(cat "$STUB/elapsed")" -lt 50000 ] || fail "clean comparison and link took $(cat "$STUB/elapsed") us"
+  [ "$STUB/pinned" -ef "$T/$CASE/cards/lintbase/$(cat "$f.hash")" ] || fail "unrelated change did not hardlink the prior list"
   grep -q "^$(git -C "$W" rev-parse HEAD)-" "$f.hash" && cmp "$f" "$STUB/partial" || fail "clean commands needed a worktree"
 }
