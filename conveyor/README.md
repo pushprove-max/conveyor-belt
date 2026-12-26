@@ -130,8 +130,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   stop then, and its own file runs to its end. The run again after such a stop runs the failed
   file, so the cases after the failed one run too; its cases that passed run again too, unless the test command
   leaves out the cases that its `CONVEYOR_TEST_RERUN` list names as passed. Off, the step runs every case that it
-  selects. A release's suite runs every case with either setting. A main-red fix card's test step does not stop at
-  its first failure either way, but it still keeps off the flaky cases and the files with a cached pass.
+  selects. A release's suite runs every case with either setting. Conveyor turns off early stopping while main is
+  red and for main-red fix cards. It still skips flaky cases and files with a cached pass.
 - `teststeponly`: the rule Only the Test step runs tests, off by default. On, the card rules of each session leave out
   each paragraph that starts with the line `Your own test runs, in a build or fix session:`. In their place, the rules
   say that the Test step runs the tests and that a session reads the last Test step's result. The card's command
@@ -1792,8 +1792,10 @@ failure gets a verdict:
   The landed record and the pull request list each case, for example
   `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
   Main's fix card still gets the `main` cases. A release still needs every test to pass.
-  With a P0 or P1 left, the card gives way and waits for main to change. It also waits
-  if only main's cases failed but the run timed out or left files untested. Conveyor then fits the change
+  If only main's cases failed and early stopping left files untested, Conveyor retries once with early stopping off.
+  This applies to changed tests before review and to a GO card's tests.
+  With a P0 or P1 left, a timeout or a run that still has untested files, the card gives way and waits for main
+  to change. Conveyor then fits the change
   onto main and tests it again.
   A main-red fix card and a Foreman Tests page repair must pass the cases they repair.
   A main-red fix card can still land when each case it fails is held by another open entry of the main-red record,
@@ -3956,7 +3958,8 @@ claims the files its change names, documentation files (`README.md` and any othe
 file never makes one card wait for another, whatever their edits to it. Two cards that share a file overlap only when
 their changes do not apply together: a card whose change merges three-way (`git apply --3way`), with no conflict left,
 onto main with the other card's change already merged there does not wait on it, so changes to different parts of one
-file land in turn without waiting, each on main as the one before left it. Two cards that change the same lines
+file land in turn without waiting, each on main as the one before left it. If either change conflicts with main
+on its own, Conveyor checks the pair on the commit the waiting card started from. Two cards that change the same lines
 of a file still wait, one behind the other. A card waits while a card it overlaps holds one of those files, then goes
 on from main as it is then. A ready card lands first: a card whose review gave a GO and whose tests passed on main does
 not wait for a card it overlaps that is still in its tests or its fix, even one picked before it. When both are
@@ -3973,12 +3976,14 @@ test file conflict, and the second card goes to the conflict path below.
 When the merge leaves a conflict and the judge is on in the control record, the fast resolver tries first: one judge
 call (the judge seat, no tools) gets only the conflicts, each with its base and a few lines around it, and answers with
 the merged text of each. It counts when no conflict marker is left, only lines inside the conflicts changed and a change
-is left. The merged files are checked to parse and the card's tests run on them before it lands, with no fitting
-session and no second review. One exception: a merged file that is in the pack's `pipelineFiles`, matches
+is left. Conveyor checks that the merged files parse. If only Markdown files conflicted and the rest of the
+change stayed the same, a test pass stands even through another review. Otherwise the card runs its tests
+before it lands. The merge needs another review if a merged file is in the pack's `pipelineFiles`, matches
 `review.trustPaths` or is a guard hook or its settings (`conveyor/guards/`, `.claude/hooks/`, `hooks/`, `conveyor/card-settings.json`,
-`conveyor/guard-*.sh`, `conveyor/opencode/screen.mjs`), or an answer that changes more than 10 lines of the conflicts.
+`conveyor/guard-*.sh`, `conveyor/opencode/screen.mjs`), or if the answer changes more than 10 lines of the conflicts.
 Then the card goes back for one more review before it lands, and that review and its judge see the merged conflicts as
-a diff. A stop for the owner's yes to a lint policy change comes after that review. Of the tests that passed before, only the tests of the merged files run again: a test
+a diff. A stop for the owner's yes to a lint policy change comes after that review. When tests run again, only
+the tests of the merged files lose their pass. A test
 that reads only files that main changed with no conflict keeps its pass. When the merge is in doubt, or a fix session
 then changes a file that the fast resolver did not merge, the tests run as before. When the answer does not count, or the call fails, the session below fits the card, as before.
 Only when the merge leaves a conflict that the fast resolver does not fit (an earlier landing changed the same lines,
@@ -4000,8 +4005,10 @@ card to one fix session, given each such file and its error, and nothing lands; 
 blocks.
 
 Every card lands alone: one card at a time lands, with its own commit on main and its own landed line.
-A card is ready once its review gave a GO and its own product checks and changed tests passed. A card that waits on
-another card's files runs no lint, checks or tests while it waits. If it needs a pass, it runs its Test
+A card is ready once its review gave a GO and its own product checks and changed tests passed. A Markdown conflict
+keeps the card's place in line. At landing, Conveyor tries the fast resolver once for a Markdown conflict.
+If it cannot resolve the conflict, a second conflict occurs or a code file conflicts, Conveyor starts the rebuild.
+A card that waits on another card's files runs no lint, checks or tests while it waits. If it needs a pass, it runs its Test
 step once, at its turn, on main after that card landed. When a card starts its
 Test step (`orderfix()`, `lib/claim.sh`), the order of the cards that wait on its files is fixed: the claim of each one
 names the card it lands after (`after`), and it waits on that card while that card has a live claim and has not given
@@ -4017,8 +4024,9 @@ fixed or tested again first gives way for that time: it holds nothing, the cards
 meanwhile, and it claims again once it is ready (its review and tests passed and its change applies to main), after
 the cards that were waiting for its files when it gave way. On the belt, the Board shows it as "Waiting behind #N", N
 being the card that took its turn, or that card's name when it has no issue; hover over it to see if the card fits its
-change onto main or fixes its failed tests while it waits. Its live record names that card too (gaveWay). A card that has given way 3 times keeps its next turn,
-but not while it waits for main to change when main is red.
+change onto main or fixes its failed tests while it waits. Its live record names that card too (gaveWay).
+After 3 turns with another card waiting or taking the turn, a card keeps its next turn. It always releases its
+files while it waits for main or the machine. Those waits do not count toward the limit.
 
 When main moves, Conveyor fits and lands a passed change under one claim lock. The same added and removed
 lines keep their passes for lint, product checks, `test.checkCommand` and tests. A clean three-way merge must

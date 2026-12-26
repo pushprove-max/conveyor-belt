@@ -43,8 +43,14 @@ t_landrecover() {
     # The mutation step can fail after tested() has already published a pass.
     mutstep() { [ "$runs" != 1 ]; }
     verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"machine\"}]}"; }
-    repairlane() { readysince "$wt" >/dev/null || exit 11; return 2; }
+    repairlane() {
+      readysince "$wt" >/dev/null || exit 11
+      # A machine hold at the give-way limit used to sleep with the claim held.
+      jq ".gave = 3" "$wt.claim" > "$wt.new" && mv "$wt.new" "$wt.claim" || exit 15
+      return 2
+    }
     holdwaited() {
+      jq -e ".held == false and .red and .gave == 3" "$wt.claim" >/dev/null || exit 16
       # Run the claim reader in another process while the card is held, before a retry can publish a pass.
       ( if readysince "$wt" || testedhere "$wt"; then exit 1; fi
         [ ! -e "$wt.whole" ] && [ "$(jq -c "{issue,msg,extra}" "$wt.ready")" = "$envelope" ]

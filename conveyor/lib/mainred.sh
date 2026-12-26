@@ -340,6 +340,12 @@ holdwait() { # <worktree> [lane]
   done
   rm -f "$1.live" "$1.idle"
 }
+# card()'s wait for the machine hold or the repair lane (mainred.sh holdwait()), its seconds added to card()'s mainsec, as
+# mainwaited() (card.sh) adds a wait for main: the landed line's waitSec counts it, so the drift watch does not count it as work.
+# The same seconds are noted as the card's wait machine (waitnote(), lib/records.sh; the worktree is $CARDS/<card>).
+holdwaited() { # <worktree> [lane]
+  local hw=$SECONDS; holdwait "$@"; mainsec=$((mainsec + SECONDS - hw))
+  [ $((SECONDS - hw)) = 0 ] || waitnote "${1##*/}" machine "$((SECONDS - hw))" || :; }
 # The repair lane (issue 222). While the machine hold stands, a card whose failures are the machine's (verdicts():
 # machine, none the card's) may be a fix of the test step itself, which its own test step, run under the running
 # engine's harness, cannot pass. One card at a time takes the lane (<machine hold>.lane: {card, pid, started}, its
@@ -688,6 +694,24 @@ linksonly() { # <card> <worktree>
 }
 # The push block's entry (pushred()), the fix card's title (REDTITLE, redtitles()) and its issue (redissue()).
 . "${BASH_SOURCE[0]%/*}/redfix.sh" || return 1
+# A failure on main cannot account for unfinished cases. A retry can cover files left by failfast alone.
+redcomplete() {
+  jq -e --arg retry "${2:-}" '[.files[]? | select(any(.cases[]; .timedOut)) | .file] as $named
+    | (if $retry == "retry" then (.notRun | type == "array" and length > 0) else (.notRun // []) == [] end) and
+      (.waiting // []) == [] and ((.ownLimit // []) - $named == []) and
+      (.timeout == null or (.timeout.file != null and
+        ([.timeout.file, .stopped[]?] - (.ownLimit // []) == [])))' <<<"$1" > /dev/null
+}
+# Whether main is red at its commit now, whichever card asks: the main-red record (mainred.sh) holds an entry for main's
+# commit, with a case, whose fix card is not landed or closed (redopen()). redhere() answers only for a card that waits
+# on main: not a main-red fix card, and for a run limited by --only or a loop with a limit on its picks (no LOOPFIX) only
+# while the fix card runs.
+redmain() {
+  local now out
+  [ -s "$MAINRED" ] && now=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || return 1
+  out=$(jq -r --arg s "$now" '[.reds[]? | select(.sha == $s)] | first // empty | (.card // ""), (.cases[].case)' "$MAINRED" 2>/dev/null) || return 1
+  [ "$(wc -l <<<"$out")" -gt 1 ] && redopen "$(head -n 1 <<<"$out")" < /dev/null
+}
 # Whether a main-red fix card is open: not picked yet ("") or given back by `retry` (no line of it in the card
 # records or the ended list: cardall(), lib/records.sh), on the belt or blocked; not when it landed or closed, its
 # lines archived or not. Records that cannot be read count as not open: the pipe fails (pipefail, conveyor.sh) when

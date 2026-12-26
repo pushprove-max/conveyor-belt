@@ -640,9 +640,11 @@ ends the card's test run. No other test file starts, and Conveyor stops the file
 test line and the Board name the files that did not run. When the step runs the failed test file again, the cases
 after the failed one run too. The cases of that file that passed run again too, unless the test command can leave
 out one case of a file. When the rule is off, the card runs every case that it selects. A release's suite runs every
-case with either setting. A main-red fix card's test run does not stop at the first failure with either setting. It
-runs every case that it selects, but like any card's run it keeps off the flaky cases and the files that passed
-before with the same inputs. The Rules tab's row in
+case with either setting. When main is red, Conveyor keeps running the selected tests after a failure.
+It does the same for a main-red fix card. If changed tests before review or a GO card's tests stop early
+and all the failures also occur on main,
+Conveyor retries once with the rule off so the remaining files can run. It still skips flaky cases and files
+that passed with the same inputs. The Rules tab's row in
 Capacity sets the rule, as do `conveyor.sh control rules failfast=off` and `failfast=on`.
 
 The rule **Only the Test step runs tests** is off in a new project. When it is on, the card rules that a build, fix

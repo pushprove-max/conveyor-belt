@@ -360,14 +360,26 @@ parses() { # <worktree>
 # lines are <id> (cardpatch()): that patch fits (fits()) onto main with the card's own change, as it stood at its claim
 # (<worktree>.cpatch), already merged there three-way, as ready() and the landing fit a change onto main. Their
 # documentation files (*.md) are left out of both, as claim() leaves them out (and <id> too). Printed as a json list of
-# cards. A card whose change does not merge onto main, or that has no such patch, overlaps on any shared file.
+# cards. If either change alone conflicts with main, compare them on the claimant's HEAD.
+# A missing patch still overlaps on any shared file.
 together() { # <patch> <claims json> <id>
-  local d o l=''
+  local d o l='' peer
   d=$(mktemp -d) || return 1
   if GIT_INDEX_FILE=$d/main git read-tree "refs/heads/$BRANCH" 2>/dev/null; then
     for o in $(jq -r '.[] | select(.shared != []) | .card' <<<"$2"); do
-      [ -e "$CARDS/$o.cpatch" ] && cp "$d/main" "$d/index" && GIT_INDEX_FILE=$d/index merge3 --exclude='*.md' "$CARDS/$o.cpatch" >/dev/null 2>&1 \
-        && GIT_INDEX_FILE=$d/index fits "$1" "$3" --exclude='*.md' >/dev/null 2>&1 && l+=$o$'\n'
+      peer=$CARDS/$o.cpatch
+      [ -e "$peer" ] && cp "$d/main" "$d/index" || continue
+      if GIT_INDEX_FILE=$d/index merge3 --exclude='*.md' "$peer" >/dev/null 2>&1; then
+        if GIT_INDEX_FILE=$d/index fits "$1" "$3" --exclude='*.md' >/dev/null 2>&1; then
+          l+=$o$'\n'
+          continue
+        fi
+        cp "$d/main" "$d/index" || continue
+        GIT_INDEX_FILE=$d/index fits "$1" "$3" --exclude='*.md' >/dev/null 2>&1 && continue
+      fi
+      GIT_INDEX_FILE=$d/index git -C "${1%.cpatch.new}" read-tree --reset HEAD &&
+        GIT_INDEX_FILE=$d/index merge3 --exclude='*.md' "$peer" >/dev/null 2>&1 &&
+        GIT_INDEX_FILE=$d/index fits "$1" "$3" --exclude='*.md' >/dev/null 2>&1 && l+=$o$'\n'
     done
   fi
   # None, as at most turns of a wait (claim()): the empty list with no jq (#595).
@@ -375,14 +387,14 @@ together() { # <patch> <claims json> <id>
   rm -rf "$d"
 }
 
-# Whether the staged change of the card at <worktree> fits onto main as it is now (fits(): a three-way merge that
+# Whether the staged change outside Markdown fits onto main as it is now (fits(): a three-way merge that
 # leaves no conflict and the same change counting, as settle() fits it): whether it is ready to land. Only a private
 # index is written.
 ready() { # <worktree>
   local d rc
   d=$(mktemp -d) || return 1
   GIT_INDEX_FILE=$d/index git read-tree "refs/heads/$BRANCH" 2>/dev/null && git -C "$1" diff --cached --binary --no-renames > "$d/patch" \
-    && GIT_INDEX_FILE=$d/index fits "$d/patch" "$(cardpatch "$1")" >/dev/null 2>&1; rc=$?
+    && GIT_INDEX_FILE=$d/index fits "$d/patch" "$(cardpatch "$1" ':(exclude)*.md')" --exclude='*.md' >/dev/null 2>&1; rc=$?
   rm -rf "$d"; return $rc
 }
 # Whether a card's change that clashes with main as it is now clashes in documentation files (*.md) alone: its change
@@ -397,12 +409,11 @@ docsonly() { # <patch of its change, by its absolute path> <id>
 # A card that holds its files and cannot land as it is (its change no longer applies to main, or it is to be reviewed,
 # fixed or tested again) gives up its turn for that time: its claim is marked away, so it holds nothing (claim()),
 # and a card that is ready lands meanwhile; it claims again when it is ready (settle()), after the cards
-# that were waiting for its files then (for). gave counts its give-ways; one that has given way GIVEWAY times keeps
+# that were waiting for its files then (for). gave counts contested turns outside main and machine waits. At GIVEWAY it keeps
 # its claim, as before give-ways: returns 1 then, and when
 # it holds nothing to give. fixing marks a give-way for the
 # fix of the card's failed tests, for the Board; fix one for the fix of its review's findings. red gives way to wait for
-# main to change while main is red (cardland.sh mainredhold(), cardfailed()): not capped, as the card cannot land until
-# main changes and the main-red fix card may need its files: a claim kept then has both wait for good. Its claim is
+# main or the machine (cardland.sh mainredhold(), cardfailed()): not capped, as a repair may need its files. Its claim is
 # marked red until it is back, so a card that is not ready does not wait for it either (claim()).
 GIVEWAY=3
 # A claim already away (given way to be fitted, reviewed or fixed: no settle() since) is marked red for the wait too. Each
@@ -435,10 +446,10 @@ waitlap() { # <card> <worktree> [name] [new]
 # main can move during each one, so after it a change that no longer applies is put back as it was and meets the
 # conflict at landing, as before. Returns 1 when it blocked the card, 2 when a session changed the
 # card's change outside documentation (*.md) or when main moved after an ordered card went past the card at its last
-# claim (it needs a review), else 0. Each merge here (a clean three-way one, the fast resolver's or the session's) sets parsecheck:
+# claim (it needs a review), 3 for a landing conflict left for landconflict(), else 0. Each merge here sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
 settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, waitsec, behind and parsecheck; reads its ph and vl
-  local me=$BASHPID w waited='' ws wb old err t lc lp moved=0 away mt cf mk docs dp onto=refs/heads/$BRANCH fs ff fj='' cl
+  local me=$BASHPID w waited='' ws wb old err t lc lp moved=0 away mt cf mk before dp onto=refs/heads/$BRANCH fs ff fj='' cl
   cl=$(claimread "$3.claim") || { block "$1" "$2" "$3" "$5: the engine could not read the claim on the files of the card"; return 1; }
   [ -z "$cl" ] || ! jq -e '.away == true and (.to | type) == "number"' <<<"$cl" >/dev/null 2>&1 || caught=''
   rm -f "$3.waitlap" # a lap an earlier call left open is no wait of this one
@@ -491,8 +502,9 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     if [ "${7:-}" = passed ] && [ "$moved" = 0 ] && [ -z "${parsecheck:-}" ] && testedhere "$3" &&
       { [ "${HIDDENAT:-}" != 0 ] || [ -n "${HIDDENREC:-}" ] || ! hiddenpart "$6" >/dev/null; }; then return 0; fi
     # Keep the test commit across a fit that changes only documentation.
-    docs=$(cardpatch "$3" ':(exclude)*.md'); dp=''
-    if [ -n "$docs" ] && testedhere "$3"; then dp=$(passedcommit "$3") || return 1; fi
+    before=$(cardpatch "$3" ':(exclude)*.md') || { block "$1" "$2" "$3" "$5: could not read the change outside Markdown before the merge"; return 1; }
+    dp=''
+    if testedhere "$3"; then dp=$(passedcommit "$3") || return 1; fi
     # The move onto main (pylib/claim/settle.py, move): the change goes to <worktree>.patch and the worktree onto <onto>.
     # A list of the fast resolver's from an earlier move (fastfit()) goes first: only a fast resolver merge below writes it again.
     # 0: the patch applied as it is. 3: where it does not, a three-way merge that leaves no conflict and the same change
@@ -519,14 +531,22 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       *) block "$1" "$2" "$3" "$5: the engine could not move the change of the card onto main:${t:0:300}"; return 1 ;;
     esac
     # The fast resolver (fastfit()): one judge call merges the conflicts, with no fitting session and, unless fithigh()
-    # finds the merge high-consequence, no second review (the owner's pick, 2026-11-18): its tests are not taken as passed (fastapply takes the pass
-    # off <worktree>.ready: testedhere()), so the merged files' parse check and its tests run on them before it lands.
+    # finds the merge high-consequence, no second review. fastapply clears the pass. Only a Markdown fit can keep it.
     # A fast resolver that did not run (2: the judge off, or no conflict marker to ask about) writes no fit line; one
     # that ran and did not fit writes failed. Either line holds its judge call's usage (fj), once.
-    fastfit "$3" "$cf" "$onto" "$mt"; ff=$?; [ $ff != 1 ] || fitrec "$1" "$2" failed judge "$fs" "$fj"
+    local md=1
+    if grep -qv '\.md$' <<<"$cf"; then md=''; fi
+    if [ "${7:-}" = conflict ] && [ -z "$md" ]; then ff=2
+    else fastfit "$3" "$cf" "$onto" "$mt"; ff=$?; fi
+    [ $ff != 1 ] || fitrec "$1" "$2" failed judge "$fs" "$fj"
     if [ $ff = 0 ]; then
       fitrec "$1" "$2" ok judge "$fs" "$fj"
-      echo "conveyor: card $1: the fast resolver merged its conflicts with main in $(printf '%s' "$cf" | grep -c .) file(s), with no fitting session; its tests run again on the merged files"
+      if [ -n "$md" ] && [ -n "$dp" ]; then
+        t=$(cardpatch "$3" ':(exclude)*.md') || { block "$1" "$2" "$3" "$5: could not read the change outside Markdown after the merge"; return 1; }
+        if [ "$t" = "$before" ]; then marktested "$1" "$2" "$3" "$dp" || return 1
+        else dp=''; fi
+      fi
+      echo "conveyor: card $1: the fast resolver merged its conflicts with main in $(printf '%s' "$cf" | grep -c .) file(s), with no fitting session"
       # Issue 2908: a merge of a high-consequence file, or of more than FITLINES conflict lines (fithigh()), gives way
       # to one review of the merged conflicts before it lands (2), that review's section in <worktree>.fitseen
       # (cardreview(), lib/card.sh). It goes before the lint stop below: that review's pass meets cardready()'s lint
@@ -535,6 +555,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       local resolved
       resolved=$(git -C "$3" write-tree) || { block "$1" "$2" "$3" "$5: could not save the merged tree for review"; return 1; }
       if t=$(fithigh "$3" "$cf" "$mt" "$resolved"); then
+        # Review replaces .ready. Keep the original test commit until cardlanding checks the reviewed patch.
+        if [ -n "$md" ]; then docs=$before; docpass=$dp; fi
         fitafter=$resolved
         printf '%s\n' "$t" > "$3.fitseen" || { block "$1" "$2" "$3" "$5: the engine could not write the section of the review of the fast resolver's merge, so nothing landed"; return 1; }
         echo "conveyor: card $1: the fast resolver's merge goes to one review of its merged conflicts before it lands: $(sed -n '/^$/q; s/^- //p' "$3.fitseen" | paste -sd ';')"
@@ -565,14 +587,16 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       fi
       parsecheck=1; rm -f "$3.base"; return $moved
     fi
-    if [ -n "$caught" ]; then
+    if [ "${7:-}" = conflict ] || [ -n "$caught" ]; then
       err=$(git -C "$3" reset -q --hard "$old" 2>&1 && git -C "$3" apply --index "$3.patch" 2>&1) \
         || { block "$1" "$2" "$3" "$5: the engine could not put the change of the card back in the worktree:${err:0:300}"; return 1; }
-      rm -f "$3.base"; return $moved
+      rm -f "$3.base"
+      [ "${7:-}" != conflict ] || return 3
+      return $moved
     fi
     # Not ready: the card gives way while one session fits it onto main, and is reviewed before it claims again (unless
     # it clashed in documentation alone, docsonly(), and the session left the rest as it was: below).
-    docsonly "$3.patch" "$docs" || docs=''
+    docsonly "$3.patch" "$before" || before=''
     # Its give-way (giveway()) in pylib/claim/settle.py, which takes the lock on the card records ($STATE) itself.
     caught=1; away=''; ! claimpy giveway "$1" "$3" "$GIVEWAY" "$STATE" || away=1; began "$1" "$2" fix
     # A proved test file that conflicts (cf) leaves the bug-card lock before the session, as one an accepted finding is
@@ -610,7 +634,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # its test pass stand (tested()), so only its landing gate and its product checks run before it lands. It claims again, as one that kept its claim.
     # A merge in doubt (the session edited outside the conflicts, a second *.md file too: indoubt()) keeps no pass, and
     # tested() writes none on it, so cardtest() runs its tests whole (tests()).
-    if [ -n "$docs" ] && [ "$(cardpatch "$3" ':(exclude)*.md')" = "$docs" ]; then [ -z "$dp" ] || marktested "$1" "$2" "$3" "$dp" || return 1; continue; fi
+    if [ -n "$before" ] && [ "$(cardpatch "$3" ':(exclude)*.md')" = "$before" ]; then [ -z "$dp" ] || marktested "$1" "$2" "$3" "$dp" || return 1; continue; fi
     moved=2
     [ -z "$away" ] || return 2
   done
@@ -639,6 +663,13 @@ cardpatch() { local p r; p=$(git -C "$1" diff --cached --binary --no-renames -U0
 heldtree() { local t; t=$(git -C "$1" write-tree 2>/dev/null) && [ -n "$t" ] || return 0; git -C "$1" update-ref "refs/conveyor/reviewed/$t" "$t" 2>/dev/null; printf '%s\n' "$t"; } # <worktree>
 # A documentation fit updates head and tree together for testedhere(), but keeps the original test commit.
 passedcommit() { jq -er 'if has("passedOn") then .passedOn else .head end | strings | select(length > 0)' "$1.ready" || { echo "cannot read the commit the tests passed on" >&2; return 1; }; }
+# After a fit or rebuild, reuse the test commit only if review left the change outside Markdown intact.
+restorepass() { # <card> <issue> <worktree>
+  local patch
+  patch=$(cardpatch "$3" ':(exclude)*.md') || { block "$1" "$2" "$3" "land: could not read the change outside Markdown after review"; return 1; }
+  [ "$docs" != "$patch" ] || marktested "$1" "$2" "$3" "$docpass" || return
+  docpass=''
+}
 marktested() { # <card> <issue> <worktree> [test commit]
   tested "$3" "${4:-}" || { block "$1" "$2" "$3" "cannot save the test pass in $3.ready"; return 1; }
 }

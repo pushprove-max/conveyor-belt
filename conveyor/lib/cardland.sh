@@ -108,10 +108,7 @@ cardready() {
 # again (this loop again) or '' (on).
 cardlanding() {
   local testline mainreason
-  # Back from the landing rebuild with the same change outside documentation (docs) as on the test commit (docpass): it
-  # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again; a rebuild
-  # in doubt (docsdoubt()) does not: tested() writes no pass on it.
-  [ -z "$docpass" ] || { [ "$docs" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || marktested "$c" "$n" "$wt" "$docpass" || return; docpass=''; }
+  [ -z "$docpass" ] || restorepass "$c" "$n" "$wt" || return
   away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''
   if [ -z "$away" ]; then
@@ -276,12 +273,6 @@ cardtest() {
   [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1; [ $rc != 0 ] || { mutstep "$wt"; rc=$?; [ $rc != 2 ]; } || { block "$c" "$n" "$wt" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return; }
   go=''
 }
-# card()'s wait for the machine hold or the repair lane (mainred.sh holdwait()), its seconds added to card()'s mainsec, as
-# mainwaited() (card.sh) adds a wait for main: the landed line's waitSec counts it, so the drift watch does not count it as work.
-# The same seconds are noted as the card's wait machine (waitnote(), lib/records.sh; the worktree is $CARDS/<card>).
-holdwaited() { # <worktree> [lane]
-  local hw=$SECONDS; holdwait "$@"; mainsec=$((mainsec + SECONDS - hw))
-  [ $((SECONDS - hw)) = 0 ] || waitnote "${1##*/}" machine "$((SECONDS - hw))" || :; }
 # Main is red at its commit as the card's test step starts (mainred.sh redhere()). A qualifying review lets it
 # run and judge its failures. Otherwise, as after a failed run whose failures are all main's
 # (cardfailed()), the card waits, holding no files, until main changes (redholdwait(); its seconds go to mainsec and are
@@ -313,14 +304,6 @@ mainreviewed() {
   [ -z "${tbefore:-}" ] || return 1
   [ "${res:-}" = GO ] || { [ "${res:-}" = NO-GO ] && [ -n "${last:-}" ] && [ -s "$wt.review" ] &&
     counts "$wt.review" | jq -e '.P0 == 0 and .P1 == 0' > /dev/null; }
-}
-# A failure on main cannot account for files or cases the card never finished.
-redcomplete() {
-  jq -e '[.files[]? | select(any(.cases[]; .timedOut)) | .file] as $named
-    | (.notRun // []) == [] and (.waiting // []) == [] and
-      ((.ownLimit // []) - $named == []) and
-      (.timeout == null or (.timeout.file != null and
-        ([.timeout.file, .stopped[]?] - (.ownLimit // []) == [])))' <<<"$1" > /dev/null
 }
 # A main-red fix card (issue 0, including a hand landing) must pass its own cases, even a slow one. Each remaining main failure must be
 # a case another entry of the main-red record holds, and none a case of its own entry: those cases are other entries',
@@ -359,7 +342,7 @@ redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
 }
 # A complete run can go to review. Landing still needs a qualifying review.
 maincanpass() {
-  { [ "${tbefore:-}" = review ] || mainreviewed; } && redcomplete "$out"
+  { [ "${tbefore:-}" = review ] || mainreviewed; } && redcomplete "$out" "$@"
 }
 # Only repair cards need another open entry to hold their remaining failures at landing.
 mainfailure() {
@@ -377,6 +360,10 @@ mainfailure() {
     echo "conveyor: card $c: this repair must pass its cases and finish its run. $(case $route in fix) echo 'Its failure goes to a fix round' ;; moved) echo 'Main moved, so what failed runs again on main as it is now' ;; repeat) echo 'Its failure repeats one from before a fix round, so it is blocked' ;; *) echo 'Its fix rounds are used up, so it is blocked' ;; esac)"
     return 0
   elif ! maincanpass; then
+    if [ -z "${nofast:-}" ] && maincanpass retry &&
+      jq -e '.verdicts | length > 0 and all(.[]; .verdict == "main")' <<<"$t" >/dev/null; then
+      nofast=$wt; go=again; return 0
+    fi
     echo "conveyor: card $c: every case it still fails fails on main too: it waits for main to change"
     # A card at the give-way limit gives its files way too (giveway() red): the main-red fix card may need them.
     untested "$wt"; locked giveway "$c" "$wt" red; began "$c" "$n" test
@@ -473,16 +460,6 @@ pretest() {
 # pretest()'s check once tests() holds the test slot: it fails, and sets pretest()'s red, when main is red
 # now, as main can go red while the card waits for a slot, after pretest() asked before the wait.
 pretestok() { ! redmain || { red=1; return 1; }; }
-# Whether main is red at its commit now, whichever card asks: the main-red record (mainred.sh) holds an entry for main's
-# commit, with a case, whose fix card is not landed or closed (redopen()). redhere() answers only for a card that waits
-# on main: not a main-red fix card, and for a run limited by --only or a loop with a limit on its picks (no LOOPFIX) only
-# while the fix card runs.
-redmain() {
-  local now out
-  [ -s "$MAINRED" ] && now=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || return 1
-  out=$(jq -r --arg s "$now" '[.reds[]? | select(.sha == $s)] | first // empty | (.card // ""), (.cases[].case)' "$MAINRED" 2>/dev/null) || return 1
-  [ "$(wc -l <<<"$out")" -gt 1 ] && redopen "$(head -n 1 <<<"$out")" < /dev/null
-}
 # A test line's fields (on jq's input) marked before: "review" while pretest() runs (tbefore), else as they are.
 beforemark() { jq -c --arg b "${tbefore:-}" 'if $b == "" then . else . + {before: $b} end'; }
 # The step a fit onto main in a failed run (cardfailed(): settle()) waits to begin: test while pretest() runs (tbefore),
@@ -589,11 +566,17 @@ cardfailed() {
     else
       if [ $lane = 2 ]; then echo "conveyor: card $c: a case it still fails is the machine's: it waits for the repair lane, which another card holds"
       else echo "conveyor: card $c: a case it still fails is the machine's, not main's, and the repair lane did not pass it ($REPAIRED): it waits until the machine passes its controls again"; fi
-      untested "$wt"; locked giveway "$c" "$wt"; began "$c" "$n" test
+      untested "$wt"
+      if ! locked giveway "$c" "$wt" red; then
+        claimflag test held; rc=$?; [ $rc != 2 ] || return
+        [ $rc != 0 ] || { block "$c" "$n" "$wt" "test: could not release the file claim before the machine wait"; return; }
+      fi
+      began "$c" "$n" test
       holdwaited "$wt" "$([ $lane != 2 ] || echo lane)"; held=1
     fi
   elif [ "$route" = main ]; then
     mainfailure || return
+    [ "${go:-}" != again ] || return 0
   fi
   if [ -n "$held" ]; then
     away=''; caught=''
@@ -712,6 +695,18 @@ capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the
   done
   for c in "${held[@]}"; do [ "$n" -lt "$2" ] || break; rm -f "$CARDS/$c.capheld" "$CARDS/$c.idle"; n=$((n + 1)); done
 }
+# A landing conflict gets one fit before the rebuild. Keep the refusal in t for landconflict().
+landfit() {
+  fitclash=1
+  caphold "$c" "$n" "$wt" land
+  settle "$c" "$n" "$wt" "$sprompt" land "$issue" conflict
+  case $? in
+    0) go=again ;;
+    1) return 1 ;;
+    2) readyrm "$wt"; locked giveway "$c" "$wt"; go=next ;;
+    3) go=out ;;
+  esac
+}
 # The land step, its tests passed: lands, then files the follow-ups of a last review (landfile()), run again while a release run,
 # an ordered or ready card or main moving holds it. go: landed, again (cardlanding() again), next or out.
 cardland() {
@@ -764,18 +759,7 @@ cardland() {
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()).
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
     t=$(locked land "${t5[@]}"); rc=$?
-    if [ "$rc" = 0 ]; then
-      if [[ $n != 0 && ${vis:-} == 'differs: '* && $vrule == off ]]; then
-        gh_write issue comment "$n" --body "Card $c landed. The visible change differs from the issue. ${vis#differs: }" >/dev/null || echo "conveyor: card $c landed but could not post the visible difference on #$n" >&2
-      fi
-      landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
-      local notesctl
-      if notesctl=$(ctl) && jq -e '.rules.relnotes' <<<"$notesctl" >/dev/null; then
-        cardrelnotes "$c" "$n" "$issue" "$notesctl" || :
-      fi
-      go=landed
-      return
-    fi
+    [ "$rc" != 0 ] || { landfinish; return; }
     if [ $rc = 3 ] || [ $rc = 4 ]; then
       # The review after a parse fix may have no follow-ups to file.
       left=''; dec=''; fileup=''
@@ -804,6 +788,9 @@ cardland() {
       cb=$(grep -m 1 'BLOCKED:' <<<"$t") || cb='the check could not run'
       ! grep -qxF -e "$cb" <<<"$cland" || { go=out; return; }
       cland+=$cb$'\n'
+    elif [[ $t == "rebase onto main conflicts: "* && -z ${fitclash:-} && -z ${rebased:-} && -z ${ported:-} && -z $last ]]; then
+      landfit
+      return
     else
       [ "$t" = "$PASSED" ] || [ "$t" = "$STALE" ] || [ "$t" = "$RELHELD" ] || { go=out; return; }
     fi
@@ -813,6 +800,17 @@ cardland() {
     [ "$t" != "$STALE" ] && [[ $t != "contract: "* ]] || { caphold "$c" "$n" "$wt" land; go=again; return; }
     capdue=1
   done
+}
+landfinish() {
+  if [[ $n != 0 && ${vis:-} == 'differs: '* && $vrule == off ]]; then
+    gh_write issue comment "$n" --body "Card $c landed. The visible change differs from the issue. ${vis#differs: }" >/dev/null || echo "conveyor: card $c landed but could not post the visible difference on #$n" >&2
+  fi
+  landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
+  local notesctl
+  if notesctl=$(ctl) && jq -e '.rules.relnotes' <<<"$notesctl" >/dev/null; then
+    cardrelnotes "$c" "$n" "$issue" "$notesctl" || :
+  fi
+  go=landed
 }
 # Once cardland()'s card has landed: the follow-ups of its last review (fileup) are filed (followups()) and its filed
 # line written after its landed line; or its P2 and P3 findings at the depth cap go on the self-heals list, each P0 or

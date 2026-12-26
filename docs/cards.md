@@ -2036,7 +2036,9 @@ A file limit counts only when the runner reports a result or a timeout for every
 An unnamed stop, a Test step timeout
 or a file left untested prevents this landing.
 The same applies if the last allowed review leaves no P0 or P1. The card skips the wait and a second review.
-If only main's cases failed but the run timed out or left files untested, the card waits for main to change.
+If only main's cases failed and early stopping left files untested, Conveyor retries once with early stopping off.
+This also applies to changed tests before review. If the run times out or still leaves files untested,
+the card waits for main to change.
 The landed record and the pull request name each case, for example
 `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
 Main's fix card must pass the cases it repairs. If the change also breaks a case, the card goes to a fix round
@@ -2044,8 +2046,9 @@ for its own failure. A release still needs every test to pass.
 
 Every card lands alone, with its own commit on main ([One card at a time](#one-card-at-a-time)). Cards that share a
 file land in turn. A card whose change still applies
-to a main that moved keeps its review and its passes, with no second run. A change reworked to fit is reviewed and
-tested again (`conveyor/README.md`, Same-file cards).
+to a main that moved keeps its review and its passes, with no second run. If only Markdown files conflict at
+landing, Conveyor tries the fast resolver once. Even if the merge needs another review, the test pass stands
+when the change outside Markdown stays the same (`conveyor/README.md`, Same-file cards).
 
 A ready card lands first. A card is ready when its review gave a GO and its tests passed. It does not wait for a card
 that changes the same files and is still in its tests or its fix, even when that card was picked first. When two cards
@@ -2053,8 +2056,8 @@ are ready, the card that became ready first lands first. The other card is then 
 landed. When its change applies there, its review and its passes stand, even when the landed change uses the
 same test files. Two changes that
 each passed alone can fail together. That failure shows on main, as main red, and the main-red fix card fixes it.
-When its change clashes, one session fits it onto main, and it is reviewed and tested again before it
-lands. A card in the `order` list still goes before the cards that are not in it. So the Board shows a ready card as
+If the resolver cannot merge the changes, a code file conflicts or the card hits a second conflict, Conveyor
+starts a rebuild session. A card in the `order` list still goes before the cards that are not in it. So the Board shows a ready card as
 "waiting on card" only when the other card became ready first or is in the `order` list. When a card starts its Test
 step, the cards that wait on its files and are not ready get their places in turn, and each waits on the card before
 it. A ready card gets no place when it has the same place in the `order` list as that card (or neither is in it). A
