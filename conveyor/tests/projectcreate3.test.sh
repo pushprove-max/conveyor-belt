@@ -248,6 +248,29 @@ t_projectcreategithubpushretry() {
     || fail "first commit ($first_sha) was not pushed to origin main on retry"
 }
 
+# The settings push and its verification lost the first push's gh sign-in, including on retry.
+t_projectcreategithubsettings() {
+  # shellcheck disable=SC2034 # pa_fresh_sample sets the job paths for the worker helpers.
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PC3_GH_ST PC3_ANS id sha dst=$T/$CASE/settings-app
+  pc3_setup_github
+  pa_answers_github "$PC3_ANS"
+  touch "$PC3_GH_ST/reject-settings"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create --name settings-app --folder "$dst" \
+    --starter node --home github --answers "$PC3_ANS") || fail "could not start GitHub job"
+  # Only the worker passes the recorded GitHub host to the separate pack-commit process.
+  pa_wait_terminal "$id"
+  jq -e 'any(.steps[]; .name == "commit" and .state == "failed" and (.reason | contains("settings rejected")))' \
+    <<<"$PA_ST" >/dev/null || fail "authenticated settings push did not reach the server: $PA_ST"
+  sha=$(git -C "$dst" rev-parse HEAD) || fail "missing settings commit"
+  rm "$PC3_GH_ST/reject-settings"
+  GH_HOST=other.example.com PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "retry failed to start"
+  # The retry worker must verify the remote with the recorded host even if GH_HOST changed.
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null &&
+    [ "$(git -C "$PC3_GH_ST/repos/octocat__settings-app/bare.git" rev-parse main)" = "$sha" ] \
+    || fail "GitHub retry did not push and verify the settings commit: $PA_ST"
+}
+
 # Bug caught: a legacy state record without repositoryState reused an empty repo instead of treating it as an
 # unfinished create, or refused a repo that already held this job's own first commit.
 t_projectcreategithublegacy() {

@@ -136,7 +136,7 @@ t_projectaddcredretry() {
     || fail "E3 retry: job did not finish using saved credential: $PA_ST"
 }
 
-# Bug caught: E5 background git push (via factory-default preset) inherited PA_LOCK and blocked later project add calls.
+# A job must stay at commit while pre-push runs and release PA_LOCK when the job ends.
 t_projectaddpushlock() {
   local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST base=$CASE ans id rc p_enter p_rel=''
   trap '[ -z "${p_rel:-}" ] || [ ! -p "$p_rel" ] || (printf "go\n" > "$p_rel" 2>/dev/null &); chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
@@ -158,11 +158,14 @@ HOOK
     tracker:{type:"local",storage:"state",forge:"none"}, preset:"factory-default", reviewed:{commit:$sha, commands:true}}' > "$ans" || fail "E5: could not write answers"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || { rm -f "$p_enter" "$p_rel"; p_rel=''; fail "E5: job did not start: rc=$rc id=$id"; }
-  [ "$(timeout "$(loadlimit 30)" cat "$p_enter" 2>/dev/null || :)" = entered ] || { rm -f "$p_enter" "$p_rel"; p_rel=''; fail "E5: pre-push hook did not run"; }
+  # The worker runs setup and applies the preset before it reaches the hook.
+  [ "$(timeout "$WAIT_CEILING" cat "$p_enter" 2>/dev/null || :)" = entered ] || { rm -f "$p_enter" "$p_rel"; p_rel=''; fail "E5: pre-push hook did not run"; }
+  PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json | jq -e 'any(.steps[]; .name == "commit" and .state == "running")' >/dev/null \
+    || fail "job left commit before pre-push finished"
+  printf 'go\n' > "$p_rel"; rm -f "$p_enter" "$p_rel"; p_rel=''
   pa_wait_terminal "$id"
   jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E5: job did not finish: $PA_ST"
-  ( flock -n 9 ) 9>>"$PA_MACH/project-add.lock" || fail "E5: PA_LOCK held by background git push after job finished"
-  printf 'go\n' > "$p_rel"; rm -f "$p_enter" "$p_rel"; p_rel=''
+  ( flock -n 9 ) 9>>"$PA_MACH/project-add.lock" || fail "E5: PA_LOCK held after job finished"
 }
 
 # Bug caught: E6 killed worker stayed running in project status; E14 orphaned setup/gh must stop before the case ends.

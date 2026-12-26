@@ -656,6 +656,14 @@ _pa_check_github_push_target() { # <spec_json> <dir> <origin_url> <is_public:tru
   esac
 }
 
+_pa_github_git_auth() { # <host> <git_args_array>, in the push subshell
+  local host=$1
+  local -n args=$2
+  args+=(-c "credential.https://$host.helper=" -c "credential.https://$host.helper=!gh auth git-credential")
+  export GH_PROMPT_DISABLED=1
+  if [ "$host" != github.com ] || [ -n "${GH_HOST:-}" ]; then export GH_HOST="$host"; fi
+}
+
 _pa_step_push() { # <spec_json>
   local spec=$1 home dir source repo_dir is_public=false host='' err='' rc=0
   local -a push_args=()
@@ -667,19 +675,11 @@ _pa_step_push() { # <spec_json>
       source=$(git -C "$dir" remote get-url -- origin 2>/dev/null || printf 'github')
       _pa_check_github_push_target "$spec" "$dir" "$source" "$is_public" || return 1
     fi
-    push_args=(-C "$dir" push -q -u origin main)
     if [ "$home" = github ] && [[ $source == https://* ]]; then
       host=${source#https://}
-      host=${host%%/*}
-      push_args=(-c "credential.https://$host.helper=" -c "credential.https://$host.helper=!gh auth git-credential" "${push_args[@]}")
-      if [ "$host" != github.com ] || [ -n "${GH_HOST:-}" ]; then
-        err=$(GH_HOST="$host" GH_PROMPT_DISABLED=1 _pa_git_remote 60 "${push_args[@]}" 2>&1) || rc=$?
-      else
-        err=$(GH_PROMPT_DISABLED=1 _pa_git_remote 60 "${push_args[@]}" 2>&1) || rc=$?
-      fi
-    else
-      err=$(_pa_git_remote 60 "${push_args[@]}" 2>&1) || rc=$?
+      _pa_github_git_auth "${host%%/*}" push_args
     fi
+    err=$(_pa_git_remote 60 "${push_args[@]}" -C "$dir" push -q -u origin main 2>&1) || rc=$?
     if [ "$rc" != 0 ]; then
       echo "push to $source failed: $(_pa_redact "${err//$'\n'/; }")"
       return 1

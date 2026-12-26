@@ -12,6 +12,21 @@ if sys.path[:1] == [""]: del sys.path[0]
 import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)' "$mod" "$@"
 }
 
+# Use the same branch for a folder check and the pack setup writes.
+_origin_default_branch() {
+  local b
+  b=$(git -C "$1" symbolic-ref --short -q refs/remotes/origin/HEAD) && b=${b#origin/} \
+    || b=$(GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$1" ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" {sub("^refs/heads/", "", $2); print $2}')
+  [ -n "$b" ] || { echo "conveyor: origin's default branch could not be read; add the remote origin (git remote add origin <url>), then run setup again" >&2; return 1; }
+  printf '%s\n' "$b"
+}
+
+_check_default_branch() {
+  local on
+  on=$(git -C "$1" symbolic-ref -q --short HEAD)
+  [ "$on" = "$2" ] || { echo "conveyor: $1 has ${on:-a detached HEAD} checked out, not the default branch $2: the pack is not committed" >&2; return 1; }
+}
+
 # True when git remote `origin` in <dir> (default $MAIN) points to a directory on this machine (path or file:// URL).
 _origin_is_local_dir() { # [<dir>]
   local dir=${1:-$MAIN} url=''

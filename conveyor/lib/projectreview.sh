@@ -4,6 +4,16 @@
 
 PA_CHANGED_MSG="The project changed after you read it: inspect it again"
 
+_pa_check_branch() {
+  local pack=$1/.conveyor/project.json branch
+  if [ -e "$pack" ]; then
+    branch=$("$HERE/lib/pack.sh" get defaultBranch "$pack") || return 1
+  else
+    branch=$(_origin_default_branch "$1") || return 1
+  fi
+  _check_default_branch "$1" "$branch"
+}
+
 _pa_is_builtin_starter() { # <spec_json>
   jq -e '.kind == "create" and .starterKind == "builtin"' <<<"$1" >/dev/null 2>&1
 }

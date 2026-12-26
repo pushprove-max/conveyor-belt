@@ -95,6 +95,7 @@
         done.append(adding);
       }
       appendFaults(hEl, fillText, info, done);
+      if (info.commitMessage) done.append(fillText(hEl('p'), info.commitMessage));
       if (info.commandsNotRun) {
         const note = hEl('div', 'tracker-banner tracker-banner-warn', "The project's own commands were not run.");
         note.setAttribute('role', 'status');

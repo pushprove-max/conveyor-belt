@@ -835,6 +835,7 @@ test('finish page shows summary, lists doctor faults with fixes when present, an
     steps: [
       { name: 'check', state: 'done', lastLine: 'ok', reason: null },
       { name: 'setup', state: 'done', lastLine: 'wrote control', reason: null, heldCount: 3 },
+      { name: 'commit', state: 'done', lastLine: "conveyor: not pushed, it goes with main's next push" },
       {
         name: 'doctor',
         state: 'done',
@@ -852,6 +853,7 @@ test('finish page shows summary, lists doctor faults with fixes when present, an
   });
   const textOk = wiz(ok.w).textContent;
   assert.match(textOk, /demo is ready/);
+  assert.match(textOk, /not pushed, it goes with main's next push/, 'finish page hid the deferred push');
   assert.doesNotMatch(textOk, /not ready to build/i);
   assert.equal(wiz(ok.w).querySelector('[data-act="pw-doctor-faults"]'), null, 'clean finish page must render no fault list');
   assert.match(textOk, /3 open issues are held/);

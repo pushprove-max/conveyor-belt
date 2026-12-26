@@ -67,6 +67,12 @@ pc_write_github_git_stub() { # <bin_dir> <gh_state_dir> <real_git>
 #!/usr/bin/env bash
 ST_DIR=${st_dir@Q}
 REAL_GIT=${real_git@Q}
+require_gh_auth() {
+  [[ \$url == https://github.com/* ]] || return 0
+  [[ \$GH_PROMPT_DISABLED == 1 && \${GH_HOST:-github.com} == github.com &&
+     " \$* " == *" -c credential.https://github.com.helper= -c credential.https://github.com.helper=!gh auth git-credential "* ]] ||
+    { echo "missing gh sign-in for \$*" >&2; exit 128; }
+}
 args=("\$@")
 dir=''
 for ((i = 0; i < \${#args[@]}; i++)); do
@@ -75,6 +81,11 @@ for ((i = 0; i < \${#args[@]}; i++)); do
     -C) dir=\${args[i+1]}; ((i++)) ;;
     ls-remote)
       url=\${args[\${#args[@]}-1]}
+      # Settings verification asks for a branch on origin after the push.
+      if [ -n "\$dir" ] && [ "\${args[i+3]:-}" = origin ]; then
+        url=\$("\$REAL_GIT" -C "\$dir" remote get-url origin) || exit \$?
+        require_gh_auth "\$@"
+      fi
       if [ "\$url" = "https://github.com/example/fail-tpl.git" ]; then
         printf '0123456789abcdef0123456789abcdef01234567\trefs/heads/main\n'
         exit 0
@@ -84,7 +95,7 @@ for ((i = 0; i < \${#args[@]}; i++)); do
         full=\${full%.git}
         key=\${full//\//__}
         bare=\$ST_DIR/repos/\$key/bare.git
-        [ -d "\$bare" ] && exec "\$REAL_GIT" ls-remote -- "\$bare"
+        [ -d "\$bare" ] && exec "\$REAL_GIT" -c "url.\$bare.insteadOf=\$url" "\$@"
       fi
       break ;;
     clone)
@@ -110,6 +121,10 @@ for ((i = 0; i < \${#args[@]}; i++)); do
       if [ -n "\$dir" ]; then
         url=\$("\$REAL_GIT" -C "\$dir" remote get-url origin 2>/dev/null || :)
         if [[ \$url == https://github.com/*.git ]] || [[ \$url == git@github.com:*.git ]]; then
+          require_gh_auth "\$@"
+          if [ "\${args[i+1]}" = -- ] && [ -f "\$ST_DIR/reject-settings" ]; then
+            echo "settings rejected" >&2; exit 128
+          fi
           if [ -f "\$ST_DIR/fail-push-once" ]; then
             rm -f "\$ST_DIR/fail-push-once"
             echo "fatal: stub push failure" >&2; exit 128

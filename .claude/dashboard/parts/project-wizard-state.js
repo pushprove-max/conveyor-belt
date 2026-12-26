@@ -468,6 +468,7 @@
 
   function finishSummary(job, tf) {
     const doc = stepByName(job, 'doctor');
+    const commit = stepByName(job, 'commit');
     const faults = doc && Array.isArray(doc.faults)
       ? doc.faults
         .filter((f) => f && typeof f === 'object' && typeof f.issue === 'string' && f.issue.trim())
@@ -489,6 +490,7 @@
       notReady,
       heldCount: heldCountOf(job),
       commandsNotRun: Boolean(doc && doc.commandsNotRun === true),
+      commitMessage: commit && commit.state === 'done' ? strOr(commit.lastLine).trim() : '',
       registrationError: strOr(job && job.registrationError).trim(),
       pendingRegistration: isPendingRegistration(job),
     };
