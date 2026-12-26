@@ -331,6 +331,9 @@
   then starts none of the cards it chose in the old order. A pick that reads the new order chooses again, so the turn
   can still start a card in the new order before it ends. The next turn starts at once, in the new order. With
   no wake, a turn fills every free slot.
+  `control rules bugproof=on` turns on **Prove a bug card's tests**. Conveyor runs the new tests on main's code
+  without the fix before review. `control rules bugproof=off` restores the default. The review then judges whether
+  the tests would fail. Main-red cards keep their checks with either setting.
   `control rules` takes three review rules. Each one you set wins over the pack's value: the pack's
   `review.maxReviews`, `review.minReviews` or `review.minorStop`. When neither sets it, the default holds.
   - `reviewsmax=<1-50>`: the most reviews a card gets. The default is 3.

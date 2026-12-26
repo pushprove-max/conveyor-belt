@@ -567,7 +567,7 @@ cardbuild() {
     t=$(mutsession "$c" "$n" "$wt" "$sprompt$more" build builder "$t") || { block "$c" "$n" "$wt" "build: $t"; return; }; t=$(willtimed "$wct" "$t")
     [ "$n" != 0 ] || redbrief "$c" "$n" "$br" # askowner may have added a decision to the card body
     causekept "$wt" "$issue"; checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$t" || return # checked() starts the keep-warm ping (warmon(), lib/claudelast.sh) that keeps the build's session warm through the checks below and in cardreview(); each repair among them ends it (began()) and starts it again (its own checked())
-    # A bug card (the pack's type label): the tests it adds or changes must fail on main's code without the fix
+    # With Prove a bug card's tests on, the tests it adds or changes must fail on main's code without the fix
     # (bugproof.sh bugproof(); a change that selects no test of its own is proved by the test files its issue's Done-when names,
     # and goes on unchecked when it names none). When none does, or it adds none, it goes back to its build session once, told why; when the check
     # still does not hold after it, the card is blocked with that reason and no review. The review is shown the

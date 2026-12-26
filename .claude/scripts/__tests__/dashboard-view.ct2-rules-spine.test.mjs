@@ -36,6 +36,15 @@ const toggle = (w, f) => { const b = box(w, f); b.checked = !b.checked; b.dispat
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => [p.url, p.body]); };
 const open = (w) => act(row(w), 'spine-open').click();
 
+test('An older record leaves bug proof Off and lets the owner turn it on', async () => {
+  const d = full();
+  delete d.panels.rules.data.control.rules.bugproof;
+  const w = shown(d), proof = rulesP(w).querySelector('[data-rule="bugproof"]');
+  assert.equal(act(proof, 'bugproof-off').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await sent(w, () => act(proof, 'bugproof-on').click()),
+    [['control', { action: 'rules', args: ['bugproof=on'], repo: 'sample' }]]);
+});
+
 // Bug it catches: the testing rules show no Card Spine, or a chip that does not say the Spine's size and time; a picker
 // whose boxes do not start at the Spine's files, with no time a file or a wrong total; a Save that sends the whole list
 // (which cuts a file another save added) or sends nothing, or a saved Spine the row does not show until a snapshot.

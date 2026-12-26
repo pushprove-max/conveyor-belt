@@ -197,7 +197,7 @@ t_bugnamedlinked() {
   printf '%s\n' 'while IFS=$'"'\\t'"' read -r k f; do [ "$k" = fail ] || continue; echo "$f" >> "$STUB/mainran"; bash "$f" || exit 1; done < "${CONVEYOR_TEST_RERUN:-/dev/null}"' \
     > "$STUB/mainrun-cmd" || fail "the run on main" # stub: each file of the run's list, as test.fileCommand runs it, noted
   fx_wt "echo new > s.sh" s.sh old w.test.sh '! grep -q old s.sh' l.test.sh true
-  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
+  fx_in 'CARDCTL="{\"rules\":{\"bugproof\":true}}" bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
   [ "$RC" = 0 ] && [ "$(cat "$STUB/mainran" 2>&1)" = $'w.test.sh\nw.test.sh' ] \
     || fail "the Done-when's w.test.sh was not the proof of a change a link ties to l.test.sh (exit $RC): $(cat "$STUB/mainran" "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1)"
 }

@@ -234,7 +234,11 @@
   // Stop a card's tests at the first failure: the record's rules.failfast (`control rules failfast=on|off`). On (the
   // default), a card's test step ends at its first failed case and names the test files it did not run; Off runs every
   // case it selects. A release runs every case either way. A record without it is drawn disabled.
-  function rulesFailFast(el, r) {
+  function rulesTestChecks(el, r) {
+    const proof = r.bugproof === true, title = ROWCOPY.bugproof[0];
+    el.append(row('bugproof', ...ROWCOPY.bugproof, seg(title,
+      choice('On', 'bugproof-on', `${title}: on`, proof, () => { if (!proof) send('rules', ['bugproof=on'], null, ['rules', ['bugproof=off']]); }),
+      choice('Off', 'bugproof-off', `${title}: off`, !proof, () => { if (proof) send('rules', ['bugproof=off'], null, ['rules', ['bugproof=on']]); }))));
     const h = S.ctx.h, on = r.failfast !== false, known = typeof r.failfast === 'boolean', name = "Stop a card's tests at the first failure";
     const fOn = choice('On', 'failfast-on', `${name}: on`, on, () => { if (!on) send('rules', ['failfast=on'], null, ['rules', ['failfast=off']]); });
     const fOff = choice('Off', 'failfast-off', `${name}: off`, !on, () => { if (on) send('rules', ['failfast=off'], null, ['rules', ['failfast=on']]); });
@@ -547,7 +551,7 @@
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, suiteDefault } = shared);
     // MUT_WHEN, MUT_MIN, SERENA_ROLES, the suite machine's kinds and its control: the Presets editor's rows and preview.
-    return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
+    return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
       MUT_WHEN, MUT_MIN, SERENA_ROLES, SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
   });
 })();

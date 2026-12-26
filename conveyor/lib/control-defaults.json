@@ -42,6 +42,7 @@
     "cardusd": 10,
     "issueusd": 25,
     "dayusd": 0,
+    "bugproof": false,
     "failfast": true,
     "teststeponly": false,
     "testskip": false,

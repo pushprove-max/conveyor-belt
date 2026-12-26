@@ -8,7 +8,7 @@
   let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf;
   // Cached lower-cased search text per .rules-row (findText): reset on each rules() build so a retained row whose
   // content placed() updates never serves stale text, and dropped on an in-place effort menu refill.
   let findCache = new WeakMap();
@@ -256,7 +256,7 @@
       return el;
     }
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
-    rulesBuild(el, r); rulesFollowupDepth(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesQuiet(el, r); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesNightly(el, r); rulesFailFast(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSpine(el); rulesMutation(el, r); rulesSeats(el, d); rulesJudge(el, c, d);
+    rulesBuild(el, r); rulesFollowupDepth(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesQuiet(el, r); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesNightly(el, r); rulesTestChecks(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSpine(el); rulesMutation(el, r); rulesSeats(el, d); rulesJudge(el, c, d);
     rulesAccounts(el, c); rulesSerena(el, r); rulesHealsModels(el, d, modelCtl); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
     rulesPick(el, d, r); rulesReviews(el, r, c); rulesCores(el); rulesStanding(el); nested(el, c, r); presetMarks(el); rulesIndexed(el);
     return el;
@@ -900,7 +900,7 @@
       num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf } = shared);
+      relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies
     // the models from the catalogue here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
     // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).

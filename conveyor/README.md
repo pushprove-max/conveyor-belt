@@ -104,6 +104,8 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 - `lint`: the rule Lint check, on by default. On, each card's change goes through the review gate (Lint, below)
   before each review and the landing gate before it lands. The exception is a review of the change that the landing
   gate's lint fix left: while no other session changes it, it has no review gate, because the landing gate checks it. Off, no lint command runs in a card and the brief has no `# Lint` section.
+- `bugproof`: **Prove a bug card's tests**, off by default. Only `true` turns it on. The card keeps the value it
+  started with. Set it with `control rules bugproof=on` or `control rules bugproof=off`.
 - `failfast`: the rule Stop a card's tests at the first failure, on by default. On, a card's test step ends at its
   first failed case: no other test file or case starts, the files that still run stop, and the step names the files
   that did not run. Each file's command gets `CONVEYOR_TEST_FAILFAST=1`. Each worker of `test.poolCommand` gets a
@@ -1927,11 +1929,11 @@ Vitest, Jest, Mocha or Playwright in each `package.json` from the file's folder 
 It runs the first runner it finds from the test file's own package. If it finds none, it checks for a Bun lock. For `.ts` and `.tsx` files
 without a runner, it stops before it runs Node.
 When it has no runner for a file to run, the card stops at its test step under Needs you, and the reason names
-`test.fileCommand` and the file. A bug card with a test file and a fix stops earlier,
+`test.fileCommand` and the file. With `bugproof` on, a bug card with a test file and a fix stops earlier,
 at Build: its bug-card check cannot run, and the card is blocked with that reason (Bug cards: the new tests fail
 without the fix). A bug card whose change is only test files, or only comments in other `.js`, `.mjs`, `.cjs`, `.ts`,
 `.mts` or `.cts` files with or without test files, has no check to run, and with a test file it stops at its test
-step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no changed test names has no check to run either, and stops at its test step. A card with no test file to run passes its
+step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build when the check is on. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no changed test names has no check to run either, and stops at its test step. A card with no test file to run passes its
 test step. [Which tests a card
 runs](../docs/configuration.md#which-tests-a-card-runs) says which files are on the list.
 The list is the test files the card's change adds or changes (`"by": "own"`; a shared helper is none). Conveyor also
@@ -2935,8 +2937,13 @@ are your own, and do not count. Such a problem goes to the plugin's repository, 
 
 ## Bug cards: the new tests fail without the fix
 
-A card whose issue has the pack's type label (`labels.type`, a bug) is checked after its build and before its review:
-the test files its change adds or changes (paths the pack's `tests.patterns` match, [How test files are
+A card whose issue has the pack's type label (`labels.type`, a bug) asks the builder for a failing test.
+With **Prove a bug card's tests** off, the default, the `bugproof` line says `skipped` and names the rule.
+No test file is locked. The review judges a missing test and whether each new test would fail without the fix.
+Main-red fixes keep their checks, including push and post-landing checks. Test speed checks also run as before.
+
+With the rule on, Conveyor checks the card after its build and before its review.
+The test files its change adds or changes (paths the pack's `tests.patterns` match, [How test files are
 found](../docs/configuration.md#how-test-files-are-found)) run on main's code without the fix, alone, in a worktree of
 the commit the card was built on (`cards/mainrun/<card>.unfixed`), each file alone through the pack's
 `test.fileCommand`. When the change also edits the project's test map (`test.map` in `.conveyor/project.json`), main's

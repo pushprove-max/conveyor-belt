@@ -2241,9 +2241,9 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
 3. **Belt & lanes**: Cards at once, Lanes and Quiet hours (UTC).
-4. **Testing & checks**: Lint check, Run the Test step, Skip Test step at 1 card at once, Card Spine, Run tests in the Test
-   step only, Stop a card's tests at the first failure, Mutation checks, Release suite mode, Test files at once,
-   Release suite runs on and Nightly whole-suite test.
+4. **Testing & checks**: Lint check, Prove a bug card's tests, Run the Test step, Skip Test step at 1 card at once,
+   Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure, Mutation checks,
+   Release suite mode, Test files at once, Release suite runs on and Nightly whole-suite test.
 5. **Landing & push**: Approve visible changes, Auto-push landed cards, Send landed cards to, Merge pull request, Test before a push
    and Batch pushes after combined tests.
 6. **Spend & limits**: Pause at the weekly or 5-hour Claude limit and set the dollar limits.
@@ -2586,7 +2586,9 @@ for the capability comparison table.
      ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the
      test limits.
 4. **Testing & checks**
-   - **Card checks**: **Lint check** runs lint before each review and at landing. **Stop a card's tests at the first
+   - **Card checks**: **Lint check** runs lint before each review and at landing. **Prove a bug card's tests** is Off
+     by default. The review judges whether the new tests would fail without the fix. Turn it On to run the tests
+     on main's code before review. **Stop a card's tests at the first
      failure** is On by default. On, a card's test step ends at its first failed case, and the step names the test
      files that did not run. Off, the step runs every case that it selects. A release runs every case with either
      setting. A main-red fix card does not stop at its first failure, but it keeps off flaky cases and files that

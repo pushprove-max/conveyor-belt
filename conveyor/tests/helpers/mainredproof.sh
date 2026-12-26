@@ -39,11 +39,24 @@ redfailagain() {
 }
 # The check alone (bugproof.sh bugproof(), which calls redproof()) on a fix card cfix whose worktree holds <ok.txt> staged: its
 # exit and the first line of its result.
-redcheck() { # <ok.txt in the change>
+redcheck() { # <ok.txt in the change> [<new test with a product change>]
   local w=$T/$CASE/cards/cfix
   jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json"
   git -C "$R" worktree add -q --detach "$w" HEAD && printf '%s\n' "$1" > "$w/ok.txt" && git -C "$w" add ok.txt || fail "the fix card's worktree could not be made"
+  if [ -n "${2:-}" ]; then
+    echo 'echo changed' > "$w/fix.sh" && printf '%s\n' "$2" > "$w/a.test.sh" &&
+      git -C "$w" add fix.sh a.test.sh || fail "could not stage the fix and its test"
+  fi
   eng 'bugproof cfix '"$w"' "$(redissue cfix)"; echo "exit $?"; head -n 1 '"$w"'.unfixed'
+}
+
+# Passing cases must not close a push or post-landing fix, and the default Off must not skip its new test.
+redcheckproof() {
+  local got
+  echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
+  got=$(redcheck changed 'cat ok.txt > "$STUB/proof-input"')
+  [ "$(head -n 1 <<<"$got")" = "exit 1" ] && cmp "$R/ok.txt" "$STUB/proof-input" \
+    || fail "expected the new test to pass on main and send the fix back to Build: $got"
 }
 
 # card.sh cardbuild() on fix card cfix's fixture state, as card() takes it (its locals; waitsec, the card's wait), with

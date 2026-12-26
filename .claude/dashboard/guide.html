@@ -1150,7 +1150,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><strong>Testing &amp; checks</strong></td>
-            <td><strong>Card checks</strong>: <strong>Lint check</strong> and the test step switches. <strong>Mutation testing</strong>: <strong>Mutation checks</strong>. <strong>Release test suite</strong>: <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>), <strong>Test files at once</strong> (default 2: the parallel release limit, and the test-slot limit for <strong>Run full test suite</strong> and <strong>Push landed</strong> even when Release suite mode is One by one) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>) and <strong>Nightly whole-suite test</strong> (Off by default: On runs your main test command on main beside the cards; release preparation and <strong>Run full test suite</strong> run every test either way).</td>
+            <td><strong>Card checks</strong>: <strong>Lint check</strong>, <strong>Prove a bug card's tests</strong> and the test step switches. <strong>Mutation testing</strong>: <strong>Mutation checks</strong>. <strong>Release test suite</strong>: <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>), <strong>Test files at once</strong> (default 2: the parallel release limit, and the test-slot limit for <strong>Run full test suite</strong> and <strong>Push landed</strong> even when Release suite mode is One by one) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>) and <strong>Nightly whole-suite test</strong> (Off by default: On runs your main test command on main beside the cards; release preparation and <strong>Run full test suite</strong> run every test either way).</td>
           </tr>
           <tr>
             <td><strong>Landing &amp; push</strong></td>
@@ -1456,9 +1456,9 @@ conveyor.sh foreman --cli antigravity</code></pre>
 
     <p>When <code>test.fileCommand</code> is set and main is green, Conveyor runs the card's changed tests once before its first review. It skips that run if it has a saved failure of <code>test.checkCommand</code> for this commit and tree. If the tests pass and the review returns <code>GO</code> without further edits, the Test step checks <code>test.checkCommand</code> and can reuse the test results. When tests fail, Conveyor re-runs the failed cases once before spending a fix session. A card gets up to 3 test-fix rounds before blocking.</p>
 
-    <p>For a bug card that edits product code and tests, Conveyor proves the fix by running the new or changed tests against main's code without the fix. A test must fail there (and match the <code>Bug error:</code> line if the issue has one), or the card returns to Build.</p>
+    <p>With <strong>Prove a bug card's tests</strong> on, Conveyor proves the fix by running the new or changed tests against main's code without the fix. A test must fail there (and match the <code>Bug error:</code> line if the issue has one), or the card returns to Build.</p>
 
-    <p>Four switches in <strong>Testing &amp; checks</strong> on the Rules tab tune test speed and strictness:</p>
+    <p>Five switches in <strong>Testing &amp; checks</strong> on the Rules tab tune test speed and strictness:</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -1469,6 +1469,11 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
         </thead>
         <tbody>
+          <tr>
+            <td><strong>Prove a bug card's tests</strong></td>
+            <td>Off</td>
+            <td>The builder still writes or finds a failing test. Off, the review judges whether each new test would fail without the fix. On, Conveyor runs the check before review. Main-red fixes keep their checks.</td>
+          </tr>
           <tr>
             <td><strong>Stop a card's tests at the first failure</strong></td>
             <td>On</td>

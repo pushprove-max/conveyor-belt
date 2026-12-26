@@ -500,12 +500,10 @@ t_pushrednochangeslot() {
     || fail "nochange on cfix did not run the hook with its live record there once the test slot was given back, did not close it, or left the record: $(cat "$T/$CASE/run.out" "$STUB/hookat" 2>&1) $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }
 # Bug it catches: bugproof() proved the fix card's change by its cases (redproof()), which pass on main without it, so
-# exit 3 closed the card as already done while the push check still failed. It is checked as any bug card.
+# exit 3 closed the card as already done while the push check still failed.
 t_pushredproof() {
-  local got
-  pushredcases; got=$(redcheck changed)
-  [ "$(head -n 1 <<<"$got")" != "exit 3" ] && [[ $got != *"closes as already done"* ]] \
-    || fail "bugproof on fix card cfix (cases pass on main, push block typecheck-web) closed it as already done: $got"
+  pushredcases
+  redcheckproof
 }
 
 # A push block that joins fix card cfix's entry while its cases run. The callers read `.push == null` before the cases

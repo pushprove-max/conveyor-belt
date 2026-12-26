@@ -23,10 +23,10 @@ t_presetpick() {
     && jq -e '[.presets[].set.rules.pick] == ["off","on"]' "$f" >/dev/null || fail "preset save did not migrate the old pick: $out"
 }
 
-# Bugs it catches: Factory default version 2 does not set the rules Conveyor recommends for a new project (cards at
+# Bugs it catches: Factory default version 3 does not set the rules Conveyor recommends for a new project (cards at
 # once 8, the 8 lanes in order, new issues held, push on, Land as pr, Merge PR release, the usage guard off), or its
 # apply changes a seat or an account; a record with no cap and no start reads other than 6 and queue (the engine's
-# own values stay); or a record that applied version 1 loses its values, or the list does not name version 2 as newer.
+# own values stay); or a record that applied version 1 loses its values, or the list does not name version 3 as newer.
 t_presetfactory() {
   local out seats lanes
   setup "[$(issue 7 2026-01-01)]"
@@ -36,18 +36,18 @@ t_presetfactory() {
   # P1 false shows the record itself was read, not the defaults in its place.
   fx_in 'ctl | jq -c "[.cap, .start, .rules.P1]"'
   [ "$(cat "$T/$CASE/run.out")" = '[6,"queue",false]' ] || fail "a record {\"rules\":{\"P1\":false}} with no cap and no start did not read cap 6 and start queue: $(cat "$T/$CASE/run.out")"
-  # A record that applied version 1 keeps its values, and the list names version 2 as the one now.
+  # A record that applied version 1 keeps its values, and the list names version 3 as the one now.
   echo '{"cap":6,"start":"queue","preset":{"id":"factory-default","version":1,"at":"2026-11-01T00:00:00Z","set":{"cap":6,"start":"queue"},"was":{}}}' > "$ST/control.json"
-  out=$(loop preset list 2>&1) && [ "$(jq -c '[.here.version, .here.now]' <<<"$out")" = '[1,2]' ] \
+  out=$(loop preset list 2>&1) && [ "$(jq -c '[.here.version, .here.now]' <<<"$out")" = '[1,3]' ] \
     && [ "$(jq -c '[.cap, .start, .preset.version]' "$ST/control.json")" = '[6,"queue",1]' ] \
-    || fail "preset list of a record that applied Factory default version 1 did not keep its values or name version 2: $out / $(cat "$ST/control.json")"
+    || fail "preset list of a record that applied Factory default version 1 did not keep its values or name version 3: $out / $(cat "$ST/control.json")"
   rm -f "$ST/control.json"
   fx_in 'ctl | jq -c "[.model, .reviewer, .judge, .tests, .fix, .testFix, .account, .reviewAccount]"'
   seats=$(cat "$T/$CASE/run.out")
   out=$(loop preset apply factory-default 2>&1) || fail "preset apply factory-default on a new record failed: $out"
   lanes='[["release","issue","followup","test"],["release","issue","followup","test"],["release","issue","followup","heal","test"],["release","issue","followup","heal","test"],["release","followup","heal","test","issue"],["release","followup","heal","test","issue"],["red","hand","followup","issue"],["followup","issue","heal"]]'
-  fx_in 'ctl | jq -c "[.cap, .lanes, .start, .rules.push, .landAs, .prMerge, .guard, .preset.id, .preset.version]"'
-  [ "$(cat "$T/$CASE/run.out")" = "[8,$lanes,\"held\",true,\"pr\",\"release\",null,\"factory-default\",2]" ] \
+  fx_in 'ctl | jq -c "[.cap, .lanes, .start, .rules.push, .landAs, .prMerge, .guard, .preset.id, .preset.version, .preset.set.rules.bugproof, .rules.bugproof]"'
+  [ "$(cat "$T/$CASE/run.out")" = "[8,$lanes,\"held\",true,\"pr\",\"release\",null,\"factory-default\",3,false,false]" ] \
     || fail "preset apply factory-default did not set the recommended rules: $(cat "$T/$CASE/run.out") / $out"
   fx_in 'ctl | jq -c "[.model, .reviewer, .judge, .tests, .fix, .testFix, .account, .reviewAccount]"'
   [ "$(cat "$T/$CASE/run.out")" = "$seats" ] || fail "preset apply factory-default changed a seat or an account: $seats -> $(cat "$T/$CASE/run.out")"
@@ -61,8 +61,8 @@ t_presetgone() {
   local out f rec='{"cap":3,"preset":{"id":"solo","version":1,"at":"2026-11-01T00:00:00Z","set":{"cap":1},"was":{"preset":null,"cap":4}}}'
   setup "[$(issue 7 2026-01-01)]"
   out=$(loop preset list 2>&1) && f=$(jq -r .file <<<"$out") && [ ! -e "$f" ] \
-    && [ "$(jq -c '[.presets[] | [.id, .name, .version, .builtin]]' <<<"$out")" = '[["factory-default","Factory default",2,true]]' ] \
-    || fail "preset list with no presets file of this machine did not list Factory default version 2 alone: $out"
+    && [ "$(jq -c '[.presets[] | [.id, .name, .version, .builtin]]' <<<"$out")" = '[["factory-default","Factory default",3,true]]' ] \
+    || fail "preset list with no presets file of this machine did not list Factory default version 3 alone: $out"
   # A record that applied solo over cap 4, then set cap 3. CONVEYOR_PY_VERIFY: the shell's list must print the same.
   echo "$rec" > "$ST/control.json"
   out=$(CONVEYOR_PY_VERIFY=1 loop preset list 2>&1) && [ "$(jq -c '.here | [.id, .name, .note]' <<<"$out")" = '["solo",null,"no longer a built-in preset"]' ] \

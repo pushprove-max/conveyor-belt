@@ -680,7 +680,7 @@ Newer cards that cover its test cases alone cannot close it.
 
 A "Push blocked" fix card (see Push, below) is not a main-red fix card here, also when main is red at its commit.
 Its cases passing on main do not close it, as its push check can still fail. Before its build session it runs no
-case. Its change is checked as a bug card's change. When its session changes no file, the push's check runs again
+case. Its change gets the bug-card check even when Prove a bug card's tests is off. When its session changes no file, the push's check runs again
 on main as it is now. Conveyor runs `git push --dry-run` of main from the card's worktree, so git runs main's
 pre-push hook as it does for the push: one run for each push URL, with that URL's own copy of the branch. All
 runs together get one `tunables.pushTimeout`. When the check passes, and any cases of the card also pass on main, the card ends as
@@ -1763,13 +1763,17 @@ build check of a bug card, so no test must fail on main for it, and its review c
 code does. A finding with no such mark is a bug, so a follow-up that holds one gets the type label and has no
 `Cleanup:` line.
 
-Only the build brief of a bug card that gets the build check tells the session to verify the cause and reproduce the bug
+The rule **Prove a bug card's tests** is off by default. Conveyor writes `skipped` and the rule name on the
+card's `bugproof` line. It locks no test file. The review judges whether each new test would fail without the fix.
+If the card adds no test, the review judges that too. The card keeps the setting it had at the start.
+
+With either setting, the build brief of a bug card tells the session to verify the cause and reproduce the bug
 first. Before editing, the session checks any proposed cause against the code, writes or finds a failing case, and runs
 it. Then it names the verified cause in its reply on a line `Cause: <file>:<line> <what is wrong>` and fixes that
 cause. With the rule Only the Test step runs tests on, the brief asks for the cause check and failing case, without a
 run. Each review of the card is shown the `Cause:` lines of the build's reply.
 
-The build check of a bug card is skipped for a change with no product code: one that changes test files (the paths
+With the rule on, Conveyor checks the tests before review. It skips a change with no product code, one that changes test files (the paths
 that `tests.patterns` in `.conveyor/project.json` match, test helpers in a test folder too), with or without test
 helpers beside them and `.conveyor/project.json` itself. A test helper beside a test file is a file in the same folder
 that a changed test file names by its name without its extension, and that no other file names but a test file and
@@ -1777,7 +1781,7 @@ the pack. The card's `bugproof` line shows `skipped` with the reason "the change
 goes on to its review. Its Test step runs the changed test files. A change to `.conveyor/project.json` with no test
 file gets the check.
 
-When a bug card's change adds or changes no test file, and no test file that its issue's Done when names fails without
+With the check on, when a bug card adds or changes no test file, and no test file that its issue's Done when names fails without
 the fix and passes with it, the card goes back to its build, and if it still has none it is blocked. A change that edits
 only documents (`.md`, `.txt`, `.rst`) or comments and has no linked or named test is the exception: Conveyor skips the
 check, writes a `bugproof` line with result `skipped`, and sends the card to its review. Otherwise, when the change has
@@ -1791,7 +1795,7 @@ The build check of a bug card does not block a change that changes only comments
 review judges each changed comment.
 
 A bug issue names its error in a line of its body that starts with `Bug error:`, followed by the error text. The text
-needs 8 characters or more, and only the first such line counts. The build check of a bug card runs the card's new
+needs 8 characters or more, and only the first such line counts. With **Prove a bug card's tests** on, Conveyor runs the new
 tests on main's code without the fix, and a failing run proves the fix only when the test command could run, a test failed in it, and, when
 the issue has such a line, the output of a case that failed holds that text, exact in case. The output of a case is
 its failure line and the lines under it, up to the next test result. Text that another case printed does not count.

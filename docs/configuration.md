@@ -308,7 +308,8 @@ The pack must include `test.command`. An empty string means the project has no t
 (`.md`, `.txt`, `.rst`) as product code.
 
 Conveyor must know which files of your project are tests. It uses this to find the tests that a card adds or
-changes, to run those tests on main's code for a bug card, and to keep tests out of product code.
+changes and to keep tests out of product code. With **Prove a bug card's tests** on, Conveyor also uses the
+patterns to select tests to run on main's code.
 
 The pack's `tests.patterns` is a list of globs that name your test files. Each glob is matched against a path from the
 root of the repository:
@@ -354,7 +355,7 @@ that changes the runner runs the test files that name the runner, and the tests 
 `.conveyor/test-links.json` give it. The card's list and the test map show the runner with the reason "the test
 runner, not a test".
 
-For a bug card, Conveyor runs each of the card's test files alone, on main's code without the fix, with
+With **Prove a bug card's tests** on, Conveyor runs each of the card's test files alone, on main's code without the fix, with
 `test.fileCommand`. Then it runs the files that failed there again, with the fix, the same way. It adds the path of the file at the end of the command, for example `"fileCommand": "node --test"`.
 With no `test.fileCommand`, it runs the file with the runner of its language
 ([Which tests a card runs](#which-tests-a-card-runs)). It does not run `test.command` or the full suite for this check.
@@ -362,8 +363,9 @@ When Conveyor has no runner for a file, the check stops with exit 2 and runs no 
 sets no `test.fileCommand` and that Conveyor cannot run the file itself, and it names `test.fileCommand`: set it to a
 command that runs one test file.
 
-When a bug card has no file that the patterns match, and no test file that its issue's Done when names fails without
-the fix and passes with it, the card goes back to its build. If it still has none, the card is blocked. A change that
+With **Prove a bug card's tests** off, the review judges a missing test. With it on, a bug card goes back to its
+build if no file matches the patterns and no test file named in Done when fails without the fix and passes with it.
+If it still has none, the card is blocked. A change that
 edits only documents (`.md`, `.txt`, `.rst`) or comments and has no linked or named test is the exception: Conveyor
 skips the check and sends the card to its review. Otherwise, when the change has a file in a folder named `tests`,
 `test`, `__tests__` or `spec` that the patterns miss, the reason is `no test file found in the change (patterns: <list>):
@@ -385,7 +387,7 @@ runner's config that setup reads, matches.
 ## Tests inside product files
 
 Some tests are in the same file as the code that they test, for example a Rust `#[cfg(test)]` module or a Python
-doctest. For a bug card, Conveyor finds new tests of this type in the product files that the card changes. It runs
+doctest. With **Prove a bug card's tests** on, Conveyor finds new tests in the product files the bug card changes. It runs
 each such product file alone on main's code, with these tests and without the rest of the change, in the way it runs a
 test file: with `test.fileCommand`, else with the runner of its language, else the check stops with exit 2 and names
 `test.fileCommand`. At least one test must fail there.
@@ -528,10 +530,10 @@ the project has one. It runs the class named as a `.cs` file with `dotnet test`,
 and a `*_test.dart` file with `flutter test` or `dart test`. For a `.c`, `.cc`, `.cpp` or `.cxx` file, it runs the
 CTest test with the same name as the file, in the `build/` folder of the CMake project. That folder must already
 contain the build. If Conveyor has no
-runner for a test file of a card, the card stops at its test step, and Needs you shows the reason. A bug card with a test file and a fix stops earlier, at its Build step, because its check cannot run that
+runner for a test file of a card, the card stops at its test step, and Needs you shows the reason. With Prove a bug card's tests on, a bug card with a test file and a fix stops earlier, at its Build step, because its check cannot run that
 file on main's code. A bug card whose change is only test files, or only comments in other `.js`, `.mjs`, `.cjs`,
 `.ts`, `.mts` or `.cts` files with or without test files, has no check to run, and with a test file it stops at its
-test step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no changed test names, and that the test map and `.conveyor/test-links.json` give no test, has no check to run either, and stops at its test step. A test that the change does not change can still read such a page. The reason names the setting. If the pack has no `test.fileCommand` and Conveyor has no runner for one of the
+test step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build when the check is on. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no changed test names, and that the test map and `.conveyor/test-links.json` give no test, has no check to run either, and stops at its test step. A test that the change does not change can still read such a page. The reason names the setting. If the pack has no `test.fileCommand` and Conveyor has no runner for one of the
 project's test files, `conveyor.sh doctor` shows a `warning:` line that names that file.
 
 A card runs the test files that its change adds or changes, as `tests.patterns` finds them. A shared helper or a test
@@ -615,9 +617,15 @@ says this, and the Board shows the note with the step. If no test file is linked
 test. The card's test line says so. When the change also changes code, the test line fails, and the card goes back to
 a fix session once, to add a test or link one. A change of documents or of comments alone does not go back. If the
 next test step again finds no linked test, the card lands, and its `landed` line has `zeroTests: true`.
-Bug cards have an earlier check. If no test covers the changed product code and the issue names none,
-the build must supply a focused test before the card can reach this step. A change to documents or comments
-alone needs no such test.
+With **Prove a bug card's tests** on, bug cards have an earlier check. If no test covers the changed product code
+and the issue names none, the build must supply a focused test before the card can reach this step. A change to
+documents or comments alone needs no such test.
+
+The rule **Prove a bug card's tests** is off by default. The builder still has to find or write a failing case.
+The review judges whether each new test would fail without the fix. Turn the rule on under **Testing & checks**,
+**Card checks** on the Board's Rules tab or run `conveyor.sh control rules bugproof=on`. Conveyor then checks the
+tests on main's code before review. Use `bugproof=off` to turn it off. Each card keeps its starting value.
+Main-red cards and checks of test speed keep their runs with either setting.
 
 The rule **Stop a card's tests at the first failure** is on in a new project. When it is on, the first failed case
 ends the card's test run. No other test file starts, and Conveyor stops the files that still run. The output, the
@@ -737,7 +745,8 @@ landing must also be on. A `conveyor.sh run` that ends while the rule holds a pu
 tab's row in Landing & push sets the rule and both settings, as do `conveyor.sh control rules pushbatch=on` and
 `pushbatch=off`.
 
-The check of a bug card on main's code runs at most `test.cardFiles` test files (in `.conveyor/project.json`). If
+With **Prove a bug card's tests** on, Conveyor runs at most `test.cardFiles` test files on main's code
+(set in `.conveyor/project.json`). If
 more are linked, the files that failed most recently in a test step run first. The same setting caps a card's
 Test step. Of the more test files that `test.command` names for the change, the cap chooses at most `test.cardFiles`. Of a
 list that `test.command` narrows, it chooses at most 3 times `test.cardFiles`. Each time, it chooses the files that failed most
@@ -821,7 +830,7 @@ path.
 These do not change:
 
 - The run before the first review runs only the test files that the card's change adds or changes.
-- The check of a bug card on main's code runs the test files that it ran before.
+- With **Prove a bug card's tests** on, the check on main's code runs the same test files with or without a Card Spine.
 - Run full test suite, Push landed and `release-prep` run every test file of both tiers. The tests that
   `release-prep` runs on its draft of the release notes are also as before.
 
@@ -2648,7 +2657,7 @@ shows that id with the note "no longer a built-in preset", and so does the Prese
 presets stay as they are, also a preset that you copied from one of them. A new preset of yours never gets one of
 these ids. No built-in preset sets a model.
 
-Factory default (version 2) holds the rules that Conveyor recommends for a new project. It sets Cards at once (`cap`) to `8`.
+Factory default (version 3) holds the rules that Conveyor recommends for a new project. It sets Cards at once (`cap`) to `8`.
 It sets 8 lanes: lanes 1 and 2 take `release`, `issue`, `followup`, `test`; lanes 3 and 4 take `release`, `issue`,
 `followup`, `heal`, `test`; lanes 5 and 6 take `release`, `followup`, `heal`, `test`, `issue`; lane 7 takes `red`,
 `hand`, `followup`, `issue`; lane 8 takes `followup`, `issue`, `heal`. Lanes do not lend themselves. The weekly pause is
@@ -2656,7 +2665,7 @@ off. Test files at once is 8, in parallel, on this machine (`suiteMachine` `loca
 collaborator's new issues start in the queue. Test before a push, push, the judge and the dependency guard are on. It clears both judge lists: the levels the
 judge can decline as rare (`judgeRare`) and the kinds it always accepts (`judgeAlways`). Land
 as is `pr` and Merge PR is `release`. Fix session is `fresh`. The rules: P0 to P3 and follow-ups on, visible changes
-off, Split large issues on, Pick settings off, lint on, Test step on, Stop a card's tests at the first failure off, Only the Test step runs
+off, Split large issues on, Pick settings off, lint on, Prove a bug card's tests off, Test step on, Stop a card's tests at the first failure off, Only the Test step runs
 tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, linked tests). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
@@ -2665,7 +2674,7 @@ reviews are 3 to 4. Factory default sets no seat, model, CLI or account. A rule 
 keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you confirm its values in the Board's Setup with
 **Factory defaults** picked on Step 0 (clicking **Keep this value** on a row saves that rule's preset value at once,
 and clicking **Next** or **Finish** saves the remaining rules of that step), or `/conveyor-belt:setup` writes the
-project's first control record. A project that applied version 1 keeps its values and shows "version 2 is ready".
+project's first control record. A project that applied version 1 or 2 keeps its values and shows "version 3 is ready".
 
 A preset can set Cards at once, the weekly pause, Test files at once, the release suite mode, the test rules, Test
 before a push, the combined test run, the builder, reviewer, judge and Tests seats, the judge's settings, the
