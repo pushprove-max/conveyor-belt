@@ -1454,7 +1454,7 @@ pushended() {
 # It also removes the temporary checkout of the Before screenshots (<worktree>.shotbase, beforeshots()) and its mark,
 # and the pictures of `conveyor.sh shots` with its run count and start/capture marks (<worktree>.shots.d/:
 # commands/shots.sh, lib/mockup.sh; a killed run's scratch folder is removed by shots()'s trap).
-mutclear() { tadrop "$1.mut"; git -C "$MAIN" worktree remove --force --force "$1.shotbase" 2>/dev/null; rm -rf "$1".mut.* "$1.mutreply" "$1.shotbase" "$1.shotbase.by" "$1.shots.d"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
+mutclear() { tadrop "$1.mut" defer; git -C "$MAIN" worktree remove --force --force "$1.shotbase" 2>/dev/null; rm -rf "$1".mut.* "$1.mutreply" "$1.shotbase" "$1.shotbase.by" "$1.shots.d"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
 # The temporary checkouts of the Before screenshots (beforeshots()) whose capture no longer runs, at the loop's start
 # and at each look (revive(), lib/run.sh): a block killed during the capture (the service stopped) leaves one, and no
 # step of its card, already blocked, takes it away. Each names its capture's process (pid, start) in <checkout>.by,

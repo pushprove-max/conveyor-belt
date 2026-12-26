@@ -18,7 +18,7 @@ loopend() { # [pid]
 # output is its own; when a case's KILL ends it (t_serve), the case's shell does not report it ("Killed").
 serveeng() {
   { ( exec 2>&3 3>&-; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; set -o pipefail
-      # Not a loop's: the t_ functions, half the shell's, each read twice by a code switch (codediff(), lib/card.sh).
+      # Not a loop's: the t_ functions, half the shell's, each read twice by a code switch (codediff(), lib/codediff.sh).
       mapfile -t fs < <(compgen -A function t_); unset -f "${fs[@]}"
       eval "$(sed -n '/^envof() {/,/^}/p' "$1/conveyor.sh")"; envof < <(env -0)
       eval "$(sed -n '/^codeload() {/,/^}/p' "$SRC/lib/card.sh")"

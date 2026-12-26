@@ -173,8 +173,9 @@ Some pack settings that this site names:
   commit's files from that copy: its Python, jq, JSON, schema and tools files, its core card rules and its guard hooks.
   A later commit of the checkout does not change them, even when it moves or removes one. When the card takes a newer
   commit of the checkout, a copy of that commit replaces the old copy. The copy goes when the card ends. Cards that
-  load the same commit share one copy of its engine files without their tests, in `codecache/<commit>` under
-  `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/projects/` outside the checkout. A loop start keeps the copies of the
+  load the same commit share its engine files and companion scripts in `codecache/<commit>.bundle` under
+  `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/projects/` outside the checkout. This copy excludes the engine tests.
+  A loop start keeps the copies of the
   20 newest commits there and removes the rest. It also removes any old `codecache` folder left in `conveyor/state/`
   once no card is live and no lock is held. When a card reads these
   copies at that time, when a running card started to load its code less than 10 minutes before, or when a card was

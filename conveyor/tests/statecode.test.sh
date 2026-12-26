@@ -40,7 +40,7 @@ t_statecodeclean() {
   case $out in "$R"/*) fail "state-dir --dashboard pointed inside the checkout: $out" ;; esac
   local boarddir=$out
   out=$(CONVEYOR_MAIN=$R bash "$SRC/conveyor.sh" state-dir --codecache 2>&1) || fail "state-dir --codecache failed: $out"
-  [ "$out" = "${cdir%/*}" ] || fail "state-dir --codecache ($out) disagreed with codecache() (${cdir%/*})"
+  [ "$out" = "${cdir%/*/conveyor}" ] || fail "state-dir --codecache ($out) disagreed with codecache() (${cdir%/*/conveyor})"
   if CONVEYOR_MAIN=$R bash "$SRC/conveyor.sh" state-dir --unknown >/dev/null 2>&1; then
     fail "state-dir accepted an unknown flag"
   fi
@@ -128,7 +128,7 @@ t_statecodelegacycache() {
     codesweep
     [ ! -e "$ST/codecache" ] && echo "legacy dropped"' 2>&1)
   grep -qxF "on $B" <<<"$out" || fail "cardload did not load $B from new codecache: $out"
-  [ -d "$cdir/$A" ] && [ -d "$cdir/$B" ] || fail "new codecache $cdir missing $A or $B: $(ls -A "$cdir" 2>&1)"
+  [ -d "$cdir/$A.bundle/conveyor" ] && [ -d "$cdir/$B.bundle/conveyor" ] || fail "new codecache $cdir missing $A or $B: $(ls -A "$cdir" 2>&1)"
   grep -qxF "legacy kept live" <<<"$out" || fail "codesweep removed legacy $ST/codecache while card c-5 was live: $out"
   grep -qxF "legacy kept locked" <<<"$out" || fail "codesweep removed legacy $ST/codecache while .use was locked: $out"
   grep -qxF "legacy dropped" <<<"$out" || fail "codesweep did not remove idle legacy $ST/codecache: $out"

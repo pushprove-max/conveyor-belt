@@ -142,7 +142,7 @@ CARDSNAME=$ST/cards-folder
 # A worktree of the main checkout gone (a session's read-only copy, the mutation check's copy): made writable again,
 # then removed, its folder too, and git's entry pruned, git run from MAIN. Here, as every command loads this file: the
 # Test actions (lib/testaction.sh) and the card's end (mutclear(), lib/push.sh) both call it.
-tadrop() { chmod -R u+w "$1" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1" 2>/dev/null; rm -rf "$1"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
+tadrop() { [ ! -d "$1" ] || chmod -R u+w "$1" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1" 2>/dev/null; rm -rf "$1"; [ "${2:-}" = defer ] || git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree> [defer prune]
 # The decision file a build session writes in its worktree to ask the owner (rules/card-core.md, lib/decision.sh). It is
 # never part of a change: session() and block() (lib/push.sh) remove it.
 # shellcheck disable=SC2034 # read by lib/decision.sh, lib/push.sh and lib/session.sh

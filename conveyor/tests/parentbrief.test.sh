@@ -6,6 +6,35 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# Per-name Git searches repeated the same scans. A batch must keep same-named files,
+# overlapping functions, shared call lines and test hints separate.
+t_briefbatch() {
+  setup '[]'
+  tune '.test.map = "off" | .tests.patterns = ["*.test.sh"]'
+  mkdir -p "$R/one" "$R/two"
+  echo 'batchrun() { :; }' > "$R/one/helper.sh"
+  echo 'batchrunmore() { :; }' > "$R/two/helper.sh"
+  printf '%s\n' 'source "${BASH_SOURCE[0]%/*}/helper.sh"' 'if batchrun; then batchrunmore; fi' > "$R/one/use.sh"
+  printf '%s\n' 'source helper.sh' 'source two/helper.sh' 'batchrunmore; batchrun' '# batchrun' > "$R/use.sh"
+  echo 'echo batchrunmore' > "$R/hint.test.sh"
+  git -C "$R" add one two use.sh hint.test.sh || fail "track brief batch files"
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  fx_in 'git() {
+      case " $* " in *" ls-files "*) echo list >> "$STUB/search" ;; *" grep "*) echo grep >> "$STUB/search" ;; esac
+      command git "$@"
+    }
+    briefsgbin() { echo ast >> "$STUB/search"; return 1; }
+    startbrief "$R" "{\"body\":\"one/helper.sh two/helper.sh batchrun() batchrunmore()\"}"'
+  local b
+  b=$(grep '^- `' "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$b" = '- `one/helper.sh`: named in one/use.sh:1
+- `two/helper.sh`: named in use.sh:2
+- `batchrun()`: defined in one/helper.sh:1; called in one/use.sh:2, use.sh:3
+- `batchrunmore()`: defined in two/helper.sh:1; called in one/use.sh:2, use.sh:3; tests naming it (hints only, map off): hint.test.sh' ] ||
+    fail "wrong batched references: $(cat "$T/$CASE/run.out")"
+  [ "$(<"$STUB/search")" = $'list\ngrep\ngrep\nast' ] || fail "repeated brief searches: $(cat "$STUB/search")"
+}
+
 # The stand-in issue of slice 1 of a split of #<parent>, a card with no GitHub issue, as splitcards() (lib/slices.sh)
 # writes it, to $STUB/slice.<parent>.json, and, unless <nosplit>, the split line of card c1 that split #<parent> and
 # the entry in the cards record that makes card c2 (brief_parentbrief()'s) one of its parts.

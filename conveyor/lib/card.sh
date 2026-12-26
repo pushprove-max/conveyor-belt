@@ -66,13 +66,13 @@ switchcode() { # <card> <the step it begins>
   elif [ -n "$light" ]; then echo "conveyor: card $1: Conveyor took commit $p, which changes no engine file; the card goes on from its $2 step with no reload"
   else echo "conveyor: card $1: Conveyor took commit $p; the card goes on with the new code from its $2 step, and no passed step runs again"; fi
 }
-# In switchcode(), under codeuse() (lib/install.sh): the new code's load (codediff()) to <load file>, from each install's own folder, or from a checkout the copies of the two commits that all cards share (codecache(), lib/install.sh), the new one run from the checkout with its files read from the card's own copy of it, made at <copy folder> (as cardload() makes one, with codepy()).
+# In switchcode(), under codeuse() (lib/install.sh): the new code's load (codediff()) to <load file>, from each install's own folder, or from a checkout the copies of the two commits that all cards share (codecache(), lib/install.sh), the new one run from the checkout with its files read from the card's own copy of it, made at <copy folder> (as cardload() makes one, with its companion scripts).
 # Its form of step files (STEPFILES) is read from those files too, not from the checkout, which a landing can move on meanwhile. Prints why the card keeps its old code, or nothing.
-# shellcheck disable=SC1090,SC2034 # the load file is named at run time; CONVEYOR_MAIN and NAMED: read by paths.sh and names() (lib/prompts.sh)
+# shellcheck disable=SC2034 # CONVEYOR_MAIN is read by paths.sh
 switchload() { # <new engine folder: the install's, or the checkout's> <commit> <load file> [<copy folder>: from a checkout]
   local old=$HERE new=$1 v w="the new code's engine files did not load"; [ -n "$OWN" ] || { old=$(codecache "$RAN") && new=$(codecache "$2" "${1%/*}"); } || { echo "$w"; return 0; }
-  v=$(sed -n 's/^STEPFILES=\([0-9][0-9]*\)$/\1/p' "$new/lib/card.sh" 2>/dev/null); [ "$v" = "$STEPFILES" ] || { echo "the new code cannot read the step files that the old code saved (form $STEPFILES; the new code reads form ${v:-none})"; return 0; }; [ -z "${4:-}" ] || { rm -rf "$4" && mkdir -p "$4" && cp -R "$new" "$4/conveyor" && codepy "$2" "$4" "${1%/*}"; } || { echo "$w"; return 0; }
-  ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$new" "${4:+$4/conveyor}" "$1" ) > "$3" 2>/dev/null && ( . "$3" && NAMED='' && names ) >/dev/null 2>&1 || echo "$w"
+  v=$(sed -n 's/^STEPFILES=\([0-9][0-9]*\)$/\1/p' "$new/lib/card.sh" 2>/dev/null); [ "$v" = "$STEPFILES" ] || { echo "the new code cannot read the step files that the old code saved (form $STEPFILES; the new code reads form ${v:-none})"; return 0; }; [ -z "${4:-}" ] || { rm -rf "$4" && mkdir -p "$4" && cp -R "${new%/*}/." "$4"; } || { echo "$w"; return 0; }
+  ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$new" "${4:+$4/conveyor}" "$1" ) > "$3" 2>/dev/null || echo "$w"
 }
 # The engine files of an engine folder, loaded here as `serve` loads them, with CODE (lib/paths.sh) on <code folder> and HERE on <run folder> (a cached copy's commit runs from its own folder: codecache(), lib/install.sh). paths.sh makes its paths from the run folder; the files after it load with HERE on the engine folder, so each file they source ($HERE/lib/...) is the engine folder's too, not the checkout's, which a landing can move on meanwhile.
 # shellcheck disable=SC1090,SC2034 # the engine folder is named at run time; CONVEYOR_CODE is read by paths.sh
@@ -81,23 +81,7 @@ codeload() { # <engine folder> [<code folder>] [<run folder>, the engine folder 
   for f in $(sed -n 's/^\. "\$HERE\/\(lib\/[a-z]*\.sh\)" || exit 1$/\1/p' "$1/commands/serve.sh"); do [ "$s" = 0 ] || break; . "$1/$f" serve || s=1; done
   HERE=${3:-$1}; return "$s"
 }
-# In a subshell of the card: the declarations, to load with `.`, of what the new folder's engine files load other than
-# the old folder's do: the variables named in capitals (the engine's own; the rest are the shell's or a function's)
-# and the functions. A top-level declare in an engine file needs -g, as this loads inside a function. <code folder> and <run folder>: codeload()'s, for the new folder. Each declaration is read with codedecl(), through a scratch file <t>, as a $(declare ...) forks the whole shell; <t> is made after each load and gone before the next, as a load that fails can exit the shell.
-codediff() { # <old engine folder> <new engine folder> [<code folder>] [<run folder>]
-  local n d t wd=$PWD sh='BASH.*|EPOCH.*|S?RANDOM|SECONDS|LINENO|PIPESTATUS|FUNCNAME|PWD|OLDPWD|OPTIND|OPTARG|PPID|UID|EUID|GROUPS|DIRSTACK|HISTCMD|SHLVL|COLUMNS|LINES|IFS'
-  local -A snap=() # snap: the old folder's declarations; not `was`, card()'s string, which shellcheck takes for this array
-  codeload "$1" >/dev/null 2>&1 && cd "$wd" && t=$(mktemp) || return 1 # both loads from the card's folder: records.sh moves into the main checkout, and paths.sh and records.sh read where they start
-  for n in $(compgen -v | grep -xE '[A-Z][A-Z0-9_]*' | grep -vxE "$sh"); do codedecl -p "$n" "$t" 2>/dev/null; snap[v$n]=$d; done
-  for n in $(compgen -A function); do codedecl -f "$n" "$t"; snap[f$n]=$d; done; rm -f "$t"
-  codeload "$2" "${3:-}" "${4:-}" >/dev/null 2>&1 && t=$(mktemp) || return 1
-  for n in $(compgen -v | grep -xE '[A-Z][A-Z0-9_]*' | grep -vxE "$sh"); do
-    codedecl -p "$n" "$t" 2>/dev/null && [ "$d" != "${snap[v$n]-}" ] && [[ ! $d =~ ^declare\ -[a-zA-Z]*r ]] || continue
-    case $d in "declare -- "*) printf '%s\n' "declare -g ${d#declare -- }" ;; *) printf '%s\n' "declare -g${d#declare -}" ;; esac
-  done
-  for n in $(compgen -A function); do codedecl -f "$n" "$t"; [ "$d" = "${snap[f$n]-}" ] || printf '%s\n' "$d"; done; rm -f "$t"
-}
-codedecl() { local s; declare "$1" "$2" > "$3"; s=$?; d=''; [ "$s" != 0 ] || IFS= read -r -d '' d < "$3"; while [[ $d == *$'\n' ]]; do d=${d%$'\n'}; done; return "$s"; } # <-p|-f> <name> <scratch file>: sets the caller's d to what $(declare <-p|-f> <name>) gives, with no process: declare writes to <scratch file>, read takes it back, and every newline at its end goes, as a command substitution drops them. Returns declare's status; on a failed one d is empty, as the substitution's output is (a scratch file it could not write holds the last name's). Its one local is in lower case, so a declare -p of an engine variable (capitals) sees the caller's.
+. "$HERE/lib/codediff.sh" || exit 1
 # A main-red fix card (issue 0, no branch): a case found failing on its commit while it runs (mainred.sh mainred()) joins its
 # brief. card() calls this right before each session, review, judge, settle() and land, as a case can come at any time
 # (during a review too, with the fix session straight after it). Sets card()'s issue and sprompt. A case that joined
