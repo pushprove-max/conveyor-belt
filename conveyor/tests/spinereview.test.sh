@@ -136,6 +136,31 @@ t_spinecore() {
   grep -qF -- "$m (none), whether" "$d/none.rules" || fail "with no areas the card rules name a core glob: $(grep -o 'first 10 lines ([^)]*)' "$d/none.rules")"
 }
 
+# Off must skip the lock and scan for both prompts, even when the issue names a file.
+t_willcheckrule() {
+  local iss
+  setup '[]'
+  iss=$(issue 11 2026-01-01 | jq -c '.body = "Update lib/a.sh\n\n## Done when\n- Keeps state"')
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  ISS=$iss fx_in 'd=$T/$CASE
+    CARDCTL=$(ctl | jq -c "del(.rules.willcheck)") || exit 10
+    willcheck c1 "$ISS" > "$d/legacy" && grep -qxF "# What the review will check" "$d/legacy" || exit 11
+    locked control rules willcheck=on >/dev/null || exit 12
+    unset CARDCTL
+    willcheck c1 "$ISS" > "$d/on" && cmp "$d/legacy" "$d/on" || exit 13
+    locked control rules willcheck=off >/dev/null || exit 14
+    CARDCTL=$(ctl) || exit 15
+    locked control rules willcheck=on >/dev/null || exit 16
+    flock() { exit 17; }
+    for ids in "" "{\"line\":\"fix this\"}"; do
+      section=$(willcheck c1 "$ISS" "$ids" times) || exit 18
+      willsplit section times
+      [ -z "$section" ] && [ "$times" = "{}" ] && [ "$(willtimed "$times" "{}")" = "{}" ] || exit 19
+    done
+    willcheck c1 "$ISS" > "$d/off" && [ ! -s "$d/off" ]'
+  [ "$RC" = 0 ] || fail "willcheck changed the default prompt or scanned while off (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (#3662): willcheck() omitted REUSECHECK for behaviour Done-when items, appended it when no behaviour
 # item existed, duplicated it for multiple behaviour items, or bypassed REVIEWT/reviewrule() by copying REUSECHECK text.
 t_willcheckreuse() {

@@ -590,6 +590,10 @@
     } else if (lintCmds) lintList = h('span', 'board-from', 'the pack sets no lint command');
     el.append(row('lint', 'Lint check', "the pack's lint commands run on each card's change before its review, and before its landing unless the last pass still stands",
       seg('Lint check', lnOn, lnOff), lintKnown ? offLine(lintOn, 'no lint command runs, and cards land with no lint check') : newer(lintKnown), lintList));
+    const on = r.willcheck !== false, title = ROWCOPY.willcheck[0];
+    el.append(row('willcheck', ...ROWCOPY.willcheck, seg(title,
+      choice('On', 'willcheck-on', `${title}: on`, on, () => { if (!on) send('rules', ['willcheck=on'], null, ['rules', ['willcheck=off']]); }),
+      choice('Off', 'willcheck-off', `${title}: off`, !on, () => { if (on) send('rules', ['willcheck=off'], null, ['rules', ['willcheck=on']]); }))));
   }
   function rulesSplit(el, r) {
     const h = S.ctx.h;

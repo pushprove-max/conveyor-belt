@@ -735,16 +735,17 @@ class RuleBoundaries(Base):
         self.assert_stored_bad_values("grown", (("maybe", "field rules"), (True, "field rules")))
 
     def test_lint_visible_push_and_split_boundaries(self):
-        """Bug caught: lint, visible, push or split lost its default (true, false, false, on), overrode a saved
+        """Bug caught: willcheck, lint, visible, push or split lost its default, overrode a saved
         non-default value, polluted rules.never, accepted invalid values (such as visible=shadow or split=maybe) or
         invalid stored values, or changed the record on refusal."""
-        bad = (("lint", ("maybe", "shadow", "")), ("visible", ("maybe", "shadow", "")),
+        bad = (("willcheck", ("maybe", "true", "")), ("lint", ("maybe", "shadow", "")), ("visible", ("maybe", "shadow", "")),
                ("push", ("maybe", "yes", "")), ("split", ("maybe", "all", "On", "")))
         r = self.read_current()
         self.assertEqual([r["rules"][k] for k in ("lint", "visible", "push", "split")], [True, False, False, "on"])
         for k, vals in bad:
             self.assert_rule_bad_values(k, vals)
-        toggles = (("lint=off", "lint", False), ("lint=on", "lint", True), ("visible=on", "visible", True),
+        toggles = (("willcheck=off", "willcheck", False), ("willcheck=on", "willcheck", True),
+                   ("lint=off", "lint", False), ("lint=on", "lint", True), ("visible=on", "visible", True),
                    ("visible=off", "visible", False), ("push=on", "push", True), ("push=off", "push", False),
                    ("split=off", "split", "off"), ("split=shadow", "split", "shadow"), ("split=on", "split", "on"))
         for arg, k, want in toggles:
@@ -755,7 +756,8 @@ class RuleBoundaries(Base):
         self.put({"rules": {"lint": False, "visible": True, "push": True, "split": "shadow"}})
         r = self.read_current()
         self.assertEqual([r["rules"][k] for k in ("lint", "visible", "push", "split")], [False, True, True, "shadow"])
-        for k in ("lint", "visible", "push"):
+        self.assertIs(r["rules"]["willcheck"], True)
+        for k in ("willcheck", "lint", "visible", "push"):
             self.assert_stored_bad_values(k, (("yes", "field rules"), ("on", "field rules"), (1, "field rules"), (None, "field rules")))
         self.assert_stored_bad_values("split", (("maybe", "field rules"), (True, "field rules"), (None, "field rules")))
 

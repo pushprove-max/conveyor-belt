@@ -33,6 +33,7 @@
     "grown": "off",
     "pick": "off",
     "lint": true,
+    "willcheck": true,
     "testissues": true,
     "foremanissues": true,
     "followupissues": true,

@@ -31,6 +31,7 @@ class Rules(Shape):
     push: bool = ABSENT
     visible: bool = ABSENT
     lint: bool = ABSENT
+    willcheck: bool = ABSENT
     bugproof: bool = ABSENT
     failfast: bool = ABSENT
     teststeponly: bool = ABSENT

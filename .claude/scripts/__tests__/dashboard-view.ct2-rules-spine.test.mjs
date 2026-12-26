@@ -36,6 +36,23 @@ const toggle = (w, f) => { const b = box(w, f); b.checked = !b.checked; b.dispat
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => [p.url, p.body]); };
 const open = (w) => act(row(w), 'spine-open').click();
 
+test('What the review will check defaults to On and sends the opposite setting after a refresh', async () => {
+  const d = full();
+  delete d.panels.rules.data.control.rules.willcheck;
+  const w = shown(d);
+  for (const [current, target] of [['on', 'off'], ['off', 'on']]) {
+    const check = rulesP(w).querySelector('[data-rule="willcheck"]');
+    assert.equal(act(check, `willcheck-${current}`).getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await sent(w, () => act(check, `willcheck-${target}`).click()),
+      [['control', { action: 'rules', args: [`willcheck=${target}`], repo: 'sample' }]]);
+    if (target === 'off') {
+      const saved = full();
+      saved.panels.rules.data.control.rules.willcheck = false;
+      next(w, saved);
+    }
+  }
+});
+
 test('An older record leaves bug proof Off and lets the owner turn it on', async () => {
   const d = full();
   delete d.panels.rules.data.control.rules.bugproof;

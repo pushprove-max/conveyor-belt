@@ -621,6 +621,11 @@ With **Prove a bug card's tests** on, bug cards have an earlier check. If no tes
 and the issue names none, the build must supply a focused test before the card can reach this step. A change to
 documents or comments alone needs no such test.
 
+By default, Conveyor scans past findings for the **What the review will check** section of the build prompt
+and each review fix prompt. To skip the scan and leave out the section, turn off **What the review will check**
+under **Testing & checks**, **Card checks** on the Rules tab or run `conveyor.sh control rules willcheck=off`.
+Run `conveyor.sh control rules willcheck=on` to turn it back on.
+
 The rule **Prove a bug card's tests** is off by default. The builder still has to find or write a failing case.
 The review judges whether each new test would fail without the fix. Turn the rule on under **Testing & checks**,
 **Card checks** on the Board's Rules tab or run `conveyor.sh control rules bugproof=on`. Conveyor then checks the

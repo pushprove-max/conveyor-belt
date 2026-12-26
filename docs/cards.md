@@ -307,7 +307,10 @@ If the main branch and the build worktree's commit both contain it, `# Landed pr
 the short commit ID, changed files, function names that Git's changes reveal and tests the change touched.
 Use the list as a starting point. It can miss functions and stops at 2,000 characters.
 
-The brief of a build session has a `# What the review will check` section. For each kind of Done-when item (test,
+The **What the review will check** rule is on by default. Turn it off under **Testing & checks** on the Rules tab
+to skip the scan of past findings and omit the section from build and review fix briefs.
+
+When the rule is on, the build brief can include `# What the review will check`. For each kind of Done-when item (test,
 docs or behaviour), it gives the rule that the review applies, in the words of the review's own instructions, and
 names the items of that kind by number: `D1` is the first item of the issue's Done when. When at least one item is of
 kind behaviour, it also appends the reuse rule from those instructions. It then lists up to 5 review
@@ -319,8 +322,8 @@ newest first, followed by its card ID and review round so you can inspect the fu
 corroborating code anchor (the same file with the same line, symbol or test, or the same quoted error with one of
 those) fold into one line with a `×N` count and keep the newest source. Distinct findings in the same file or function
 stay separate.
-The section stays under 2,400 characters. Findings that do not fit are left out. The fix session of review findings
-gets the same section, with all the findings of its own review first: the limit of 5 counts only the older findings.
+The section stays under 2,400 characters. Findings that do not fit are left out. When the rule is on, a review fix
+gets the same section with its own review findings first. The limit of 5 counts only the older findings.
 The review, the judge and the other sessions do not get it. A card with no Done-when item, no such finding and no
 matching active bug pattern (below) gets no section. The card records stay locked only while the section reads them, not while it sorts the findings. The build
 or fix line shows `willcheckLockSec`, the seconds it waited for that lock, and `willcheckSec`, the seconds it read and
@@ -331,8 +334,8 @@ pattern-scan`, [Commands](commands.md)). A pattern is active while it is propose
 closed pattern does not show. A pattern shows when its target is a file that the issue names, or when its area is a folder
 of such a file. The most severe come first. Each one shows as `- Pattern [<id>]: <summary>`, at most 180 characters,
 after the fix's own findings and before the older findings, within the same character limit. With no
-`patterns.json` in the test actions folder, the section has no pattern. When `patterns.json` is there but does not
-read, the build or the fix stops with a block that names the patterns store.
+`patterns.json` in the test actions folder, the section has no pattern. If the rule is on and Conveyor cannot read
+an existing `patterns.json`, the build or fix stops with a block that names the patterns store.
 
 When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
 starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
@@ -1193,7 +1196,7 @@ with Fix session at `fresh`. If you switch to `fresh` during a card, Conveyor st
 An OpenCode fix session continues the card's last
 OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
 CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
-A continued fix for review findings gets only its own part of the prompt: the section What the review will check, the
+A continued fix for review findings gets only its own part of the prompt: **What the review will check** (when on), the
 earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does, when the last
 session compacted its context at any time, when the card's brief changed since that session got it (new rules, or a new
 issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same

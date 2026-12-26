@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The section `# What the review will check` (willcheck()), which only the build session and the fix session of review
-# findings read: card() adds it to their own prompts as each starts (lib/card.sh: the build's after its brief, the
+# findings read when rules.willcheck is on: card() adds it as each starts (lib/card.sh: the build's after its brief, the
 # fix's after its card prompt, before its findings), never to the card's prompt (sprompt), which the review, the judge
 # and every other session read.
 # - each item of the issue's Done when (SPLITSIZE's doneWhen, lib/slices.sh: the issue or the card's split slice is the
@@ -118,6 +118,13 @@ reviewrule() { # <start>
     on && /^  [^ ]/ { r = r " " substr($0, 3); next } on { exit } END { if (r == "") exit 1; print r }' <<<"${REVIEWT//'<spine>'/"${SPINE:+ $SPINEBRIEF}"}"
 }
 willcheck() { # <card> <issue json> [<numbered() lines of the review a fix session fixes>] [times]
+  local cc=${CARDCTL:-} enabled
+  [ -n "$cc" ] || cc=$(ctl) || return 1
+  enabled=$(jq -r '.rules.willcheck != false' <<<"$cc") || return 1
+  if [ "$enabled" = false ]; then
+    [ "${4:-}" != times ] || echo '{}'
+    return 0
+  fi
   local x r k s own rules='{}' l now m names files t0 t1 t2 out pf pats
   x=$(jq -c --arg area "${AREA:-}" "$SPLITSIZE"' | .doneWhen' <<<"$2") || return 1
   names=$(jq -c '[.title, .body | strings | scan("[A-Za-z0-9_./-]+") | sub("\\.+$"; "") | ltrimstr("./") | select(. != "")] | unique' <<<"$2") || return 1

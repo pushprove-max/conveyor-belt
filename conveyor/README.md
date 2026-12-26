@@ -114,6 +114,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
 - `lint`: the rule Lint check, on by default. On, each card's change goes through the review gate (Lint, below)
   before each review and the landing gate before it lands. The exception is a review of the change that the landing
   gate's lint fix left: while no other session changes it, it has no review gate, because the landing gate checks it. Off, no lint command runs in a card and the brief has no `# Lint` section.
+- `willcheck`: **What the review will check**, on by default. Run `conveyor.sh control rules willcheck=off` to skip
+  the scan of past findings and omit this section from build and review fix prompts. Use `willcheck=on` to restore it.
 - `bugproof`: **Prove a bug card's tests**, off by default. Only `true` turns it on. The card keeps the value it
   started with. Set it with `control rules bugproof=on` or `control rules bugproof=off`.
 - `failfast`: the rule Stop a card's tests at the first failure, on by default. On, a card's test step ends at its
@@ -874,7 +876,8 @@ ran on the same account and model; an OpenCode fix session continues the card's 
 (`opencode run --session <id>`), and an Antigravity one the card's last `agy` conversation (`agy --conversation <id>`),
 only when both ran on the same model. For each, the last session must have ended 280
 seconds ago or less, with a context under 120,000 tokens. Otherwise the fix starts a new session. A continued fix for review findings gets only
-its own part of the prompt: the section What the review will check, the earlier attempts at the issue, the fix instructions and the findings. It does not get the card's
+its own part of the prompt: What the review will check (when on), the earlier attempts at the issue, the fix
+instructions and the findings. It does not get the card's
 brief again. It gets the whole prompt when the last session compacted its context at any time, when the card's brief changed since
 that session got it, or when Conveyor cannot tell (OpenCode and `agy`). The fixes for the mechanical checks (docs
 lines, the project's checks, lint, the persisted-contract check, no linked test, the size split and missing commit
