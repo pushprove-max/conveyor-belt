@@ -81,7 +81,11 @@
     let filePath;
     try { filePath = decodeURIComponent(parsed.pathname); } catch { return null; }
     if (!filePath.startsWith('/') || hasControlChar(filePath)) return null;
-    return `/api/terms/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(filePath)}`;
+    return terminalFileUrl(sessionId, filePath);
+  }
+
+  function terminalFileUrl(sessionId, filePath) {
+    return sessionId && `/api/terms/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(filePath)}`;
   }
 
   function safeLinkUrl(raw, state) {
@@ -95,12 +99,12 @@
     return parsed.href;
   }
 
-  function openSafeLink(state, ev, rawUri) {
+  function openSafeLink(state, ev, rawUri, filePath) {
     if (state.disposed || ev?.button > 0 || ev?.shiftKey) return;
     // Ignore xterm's own activation after dragging back onto a link.
     if (ev?.type === 'mouseup' && !ev.sourceCapabilities?.firesTouchEvents) return;
     if (state.term && typeof state.term.hasSelection === 'function' && state.term.hasSelection()) return;
-    const safeHref = safeLinkUrl(rawUri, state);
+    const safeHref = filePath ? terminalFileUrl(state.sessionId, filePath) : safeLinkUrl(rawUri, state);
     if (!safeHref) return;
     state.win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
   }
@@ -665,9 +669,9 @@
     try {
       term.open(el);
       wireTerminal(state, term);
-      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter);
       state.touchSelect = mountTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
+      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter);
       if (opts?.webgl !== false) loadWebglAddon(state, term, runtime.WebglAddon);
       state.term = term;
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });

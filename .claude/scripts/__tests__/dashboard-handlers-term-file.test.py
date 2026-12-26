@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Read-only terminal file route tests (GET /api/terms/<id>/file?path=<abs>, #3865)."""
+"""Read-only terminal file route tests (GET /api/terms/<id>/file?path=<path>, #3865)."""
 import base64
 import errno
 import os
@@ -12,6 +12,7 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import H, ds
+from term_tmux_helpers import TmuxTestCase
 
 PW2 = 'ana horse battery'
 WANT_CSP = (
@@ -21,7 +22,7 @@ WANT_CSP = (
 )
 
 
-class TerminalFileRoute(unittest.TestCase):
+class TerminalFileRoute(TmuxTestCase):
     def setUp(self):
         dh.fresh()
 
@@ -135,7 +136,7 @@ class TerminalFileRoute(unittest.TestCase):
 
     def test_file_route_refuses_unauth_non_admin_and_bad_queries(self):
         # Bug (#3865): GET /api/terms/<id>/file allowed unauthenticated/non-admin callers, missing sessions,
-        # or malformed/relative/NUL/extra query parameters.
+        # or malformed/empty/NUL/extra query parameters.
         self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
         _, jar = dh.login()
         _, ana = dh.login(user='ana', password=PW2)
@@ -146,12 +147,49 @@ class TerminalFileRoute(unittest.TestCase):
             self.assertEqual(self._get_file(sid, '/tmp/a.txt', None).status, 401)
             self.assertEqual(self._get_file(sid, '/tmp/a.txt', ana).status, 403)
             self.assertEqual(self._get_file(sid, None, jar).status, 400)
-            self.assertEqual(self._get_file(sid, 'relative/path.txt', jar).status, 400)
+            self.assertEqual(self._get_file(sid, '', jar).status, 400)
             self.assertEqual(dh.call('GET', f'/api/terms/{sid}/file?path=/tmp/a&extra=1',
                                      b'', [('Host', H)], jar).status, 400)
             self.assertEqual(self._get_file(sid, '/tmp/a\x00b', jar).status, 400)
         with mock.patch.object(ds, 'term_tmux_run', return_value=missing_tmux):
             self.assertEqual(self._get_file('ct-missing', '/tmp/a.txt', jar).status, 404)
+
+    def test_relative_files_use_the_pane_folder_instead_of_the_board_folder(self):
+        _, jar = dh.login()
+        # The worktree TMPDIR can exceed the Unix socket path limit.
+        with mock.patch.object(tempfile, 'tempdir', '/tmp'):
+            root, sock, _, _ = self._start_tmux_fixture()
+        pane = os.path.join(root, 'pane folder')
+        dh.write(os.path.join(pane, 'reports/a.md'), 'pane')
+        dh.write(os.path.join(root, 'reports/a.md'), 'home')
+        sid = 'ct-file004'
+        run = ds.term_tmux_run('new-session', '-d', '-s', sid, '-c', pane, 'cat')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        path = 'reports/a.md'
+        with mock.patch.object(ds, 'term_check_grant', return_value=None):
+            self.assertEqual(self._get_file(sid, path, jar).status, 403)
+        self.assertEqual(self._get_file(sid, path, jar).body, b'pane')
+        missing = self._get_file(sid, 'reports/missing.md', jar)
+        self.assertEqual((missing.status, missing.body), (404, b'File not found.'))
+        with mock.patch.dict(os.environ, HOME=root):
+            self.assertEqual(self._get_file(sid, '~/reports/a.md', jar).body, b'home')
+
+        # Execute the SSH payload so a local resolution or a second SSH call fails.
+        target = 'user@build-box'
+
+        def remote(argv, timeout):
+            self.assertEqual((argv[0], argv[-2]), ('ssh', target))
+            return subprocess.run(['sh', '-c', argv[-1]], cwd=root, timeout=timeout, check=False,
+                                  capture_output=True, text=True, env=dict(os.environ, HOME=root))
+
+        with (
+            mock.patch.dict(ds._term_host._TERM_HOST_SOCK_CACHE, {target: sock}),
+            mock.patch.object(ds._control, 'conveyor_host', return_value=('build-box', target, '/srv/eng', {})),
+            mock.patch.object(ds._control, 'run_script', side_effect=remote) as ssh,
+        ):
+            self.assertEqual(self._get_file('host-' + sid, path, jar).body, b'pane')
+            ssh.assert_called_once()
+            self.assertEqual(self._get_file('host-' + sid, '~/reports/a.md', jar).body, b'home')
 
     def test_file_route_remote_session_reads_over_ssh(self):
         # Bug (#3865): remote host-* sessions failed to read files over isolated SSH, mis-parsed ERR/OK replies,

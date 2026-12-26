@@ -226,6 +226,10 @@ shows the host name, **remote** or **local**.
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
+- Click a file path such as `reports/a.md` to open the file in a new tab. A relative path starts in the
+  current folder of the session's tmux pane. `~/` starts in your home folder on the session's machine.
+  The path must have a slash and a file extension, with no spaces. The Board ignores a line number
+  such as `:12`, `:12-20` or `#L12` at the end.
 - A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Both OSC 8 and plain-text
   `file://` links open the file from that session's machine in a new tab through the Board when the host is empty,
   `localhost`, or the session's host name. Click any letter of a link, even in older messages

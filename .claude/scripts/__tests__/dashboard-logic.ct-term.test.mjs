@@ -619,6 +619,65 @@ test('tmux cut OSC 8 links in older messages open beyond the first letter withou
     await write(`${ESC}[5;69H${cut('a')}\r\n${ESC}[4;34mmore${ESC}[44mstop${ESC}[0m`);
     assert.deepEqual(click(3, 5), [a]);
     assert.deepEqual(click(4, 5), []);
+
+    // Plain paths were inert without OSC 8, and must not take over URLs or non-files.
+    const route = path => [`/api/terms/ct-abc123/file?path=${encodeURIComponent(path)}`];
+    await write(`${ESC}[7;1Hreports/a.md /x/a.ts:12-20 (./b/c.html).\r\nand/or 12/26 https://example.com/reports/a.md`);
+    assert.deepEqual(opened, []);
+    assert.deepEqual(click(5, 6), route('reports/a.md'));
+    assert.deepEqual(click(25, 6), route('/x/a.ts'));
+    assert.deepEqual(click(30, 6), route('./b/c.html'));
+    assert.deepEqual(click(38, 6), []);
+    assert.deepEqual(click(2, 7), []);
+    assert.deepEqual(click(9, 7), []);
+    assert.deepEqual(click(40, 7), ['https://example.com/reports/a.md']);
+    await write(`${ESC}[9;78H../notes/a.md#L12 ~/x/y.js:12`);
+    assert.deepEqual(click(78, 8), route('../notes/a.md'));
+    assert.deepEqual(click(13, 9), route('../notes/a.md'));
+    assert.deepEqual(click(25, 9), route('~/x/y.js'));
+
+    // Interior punctuation used to turn a path or a URL tail into a different file.
+    const address = 'https://github.com/o/r/blob/main/app/(shop)/cart/page.tsx';
+    await write(`${ESC}[11;1Happ/[slug]/page.tsx [slug]/a,b;c.ts\r\n${address}`);
+    assert.deepEqual(click(15, 10), route('app/[slug]/page.tsx'));
+    assert.deepEqual(click(32, 10), route('[slug]/a,b;c.ts'));
+    assert.ok(click(address.length - 2, 11).every(url => url === address));
+
+    // A compiler column or grep text after the line number used to hide the path.
+    await write('\r\nsrc/a.ts:12:5 src/a.ts:12:import x');
+    assert.deepEqual(click(4, 12), route('src/a.ts'));
+    assert.deepEqual(click(18, 12), route('src/a.ts'));
+
+    // A wrapper can span words or several files. Each click must send just its own path.
+    const lines = [
+      '(see reports/a.md)', '(reports/a.md, reports/b.md)', 'Read(reports/a.md)',
+      '[plan](reports/a.md)', 'src/a.ts(12,5)', '"reports/a.md."', '|reports/a.md|',
+      'a/b.md,c/d.md', 'one,two/a.test.ts',
+    ];
+    await write(`\r\n${lines.join('\r\n')}`);
+    for (const [i, line] of lines.entries()) {
+      for (const path of ['reports/a.md', 'reports/b.md', 'src/a.ts', 'a/b.md', 'c/d.md', 'one,two/a.test.ts']) {
+        if (line.includes(path)) assert.deepEqual(click(line.indexOf(path) + 2, 13 + i), route(path), line);
+      }
+    }
+
+    // A dotted route component truncated the path, and a Markdown label became part of it.
+    await write(`\r\napp/[...slug]/page.tsx pages/[...slug].tsx [src/app](src/app/page.tsx)`);
+    assert.deepEqual(click(8, 22), route('app/[...slug]/page.tsx'));
+    assert.deepEqual(click(32, 22), route('pages/[...slug].tsx'));
+    assert.deepEqual(click(62, 22), route('src/app/page.tsx'));
+
+    // Trailing punctuation hid both bare files and files with line numbers.
+    await write('\r\nReading reports/a.md... src/a.ts:12... app/[...slug,rest]/page.tsx');
+    assert.deepEqual(click(12, 23), route('reports/a.md'));
+    assert.deepEqual(click(34, 23), route('src/a.ts'));
+    assert.deepEqual(click(50, 23), route('app/[...slug,rest]/page.tsx'));
+
+    // Quotes inside JSON and possessives hid links. An apostrophe inside a name must survive.
+    await write(`${ESC}[1;1H${ESC}[2K{"path":"reports/a.md","line":3} reports/a.md's reports/it's.md`);
+    assert.deepEqual(click(12), route('reports/a.md'));
+    assert.deepEqual(click(39), route('reports/a.md'));
+    assert.deepEqual(click(54), route("reports/it's.md"));
   } finally {
     adapter.dispose();
     env.cleanup();
