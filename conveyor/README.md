@@ -4146,8 +4146,11 @@ and confirmed by a second click (`conveyor.sh declined dismiss
 [--by <who>] <id>...`), take lines off the panel: each keeps who dismissed it and when (`dismissed`) and stays in the
 list, so the reviewer is still told not to raise it when its kind allows that (below).
 
-Thirteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
+Fourteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 
+- If a card implements an item under `## Out of scope`, the reviewer reports a P1 and quotes the bullet and the diff line.
+  Reviewers also flag clearly unrequested behaviour or material changes to an external contract when the diff contradicts
+  the issue. Necessary tests, helpers and sibling fixes are exempt.
 - Each test the change adds names the bug it would catch.
 - A test that only finds text in a source file, where the behaviour could be run, is a finding. One whose one-line
   comment says no behaviour can be run, such as a stylesheet rule in a test with no layout, is not.

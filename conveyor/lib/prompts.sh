@@ -352,7 +352,8 @@ Read the change from three angles, in this one review:
   redundant internal guards) and put unproven hypotheses on an `UNPROVEN:` line.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue. A missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is not a finding by default: it is one only when you show an input the change gets wrong.<spine>
-Thirteen checks hold on every review:
+Fourteen checks hold on every review:
+- If the issue has `## Out of scope`, report each implemented exclusion as [P1]. Quote the bullet and offending diff line (At <file:line>: `...`). Flag clearly unrequested behaviour or material external contract changes where the diff contradicts the issue. Exempt necessary tests, helpers and sibling fixes.
 - every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none,
   or whose assertion cannot catch the bug it names, is a finding.
 - a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where

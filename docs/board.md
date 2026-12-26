@@ -1532,6 +1532,15 @@ another saved decision's file name in any letter case.
 If the Board cannot read a decision, it tells you how many it left out. It also disables **Send choices** and notes the unreadable decisions beside the button.
 
 To start the first draft, click **Draft plan →** on the last decision. You can also open **3. Draft & review** and click **Draft plan & issues**.
+
+The planner opens the draft with 3 to 5 sentences in plain English. They explain the problem, who it affects
+and what changes. Look in `## Design` for file paths and code. Each open guess has its own line,
+`Assumed: <reading>: <why>`. Product choices stay in decisions.
+
+Use `## Out of scope` only when you want to rule something out. Give each exclusion one bullet.
+Copy it word for word under the same heading in the issue so the reviewer can check it.
+Filing checks the bullets and ignores the opening paragraph and plain `Assumed:` lines.
+
 To replace a draft, click **Re-draft plan & issues** if it is out of date or **Re-draft** if it is current.
 The banner above the draft counts accepted findings that no saved draft includes yet.
 Click **Re-draft plan** to include all of them, even those from earlier reviews.

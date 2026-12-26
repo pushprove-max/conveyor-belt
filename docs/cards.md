@@ -1153,6 +1153,14 @@ card, the brief has no `# Lint` section, and a change of lint policy does not st
 
 ## Review and the judge
 
+A draft plan opens with 3 to 5 sentences in plain English about the problem, who it affects and what changes.
+Each open guess appears on a separate `Assumed: <reading>: <why>` line.
+
+To rule out a change, list it as a bullet under `## Out of scope` in the issue. Omit the section if none apply.
+If the card makes that change, the reviewer reports a P1 and quotes the bullet and the line that made the change.
+The reviewer also flags unrequested behaviour and changes to an external contract when the diff contradicts the issue.
+The judge treats an accepted exclusion violation or change to a promised contract as harm.
+
 A second model reviews each card, by default at most three times. To allow one extra review for a privacy hit or a P0 or P1 finding,
 set `review.extraReview` to `true` in `.conveyor/project.json`. These fixes share that one review.
 The rule `reviewsmax` sets that most, and the rules `reviewsmin` and `minorstop` set when minor findings end the reviews.

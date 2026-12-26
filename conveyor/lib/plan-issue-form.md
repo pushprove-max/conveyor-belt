@@ -1,15 +1,19 @@
 # The form of a plan and its issues
 
-The filing checks read the plan and each issue body by these rules. Conveyor saves a readable draft and lists each problem. Fix the problems before filing the plan. The words in quotes are the words of the refusal.
+Open each draft plan with 3 to 5 plain-English sentences about the problem, who it affects and what changes. Leave out file names, paths, function signatures, code and code fences. Keep reuse references in `## Design`.
+Write each open guess on a plain line `Assumed: <reading>: <why>`, never a bullet. Filing counts bullets as work. Use `decision` blocks for product choices.
+For explicit exclusions, add `## Out of scope` to the plan with one `- <exclusion>` per item. Copy each bullet word for word under the same heading in the relevant issue body. Omit the section when empty.
+
+Conveyor saves readable drafts. Fix all listed problems before filing. Quotes give refusal text.
 
 ## Each issue body
 
-- Each body has the sections `## Cause`, `## What to build`, `## Design` and `## Done when` as level 2 headings. A body with `## What to build` needs `## Design` too.
+- Include `## Cause`, `## What to build`, `## Design` and `## Done when`.
 - In `## Design`, each code issue names existing helpers, modules, or data sources to reuse using separate file path and `function()` references, or describes the unsuccessful search.
-- `## Done when` has one `- <item>` bullet for each item. Keep only one "Done when" heading in a body: a second unfenced one always fails, and a fenced one fails when it changes the bullets read (a fenced one after the last bullet, or before the section with identical bullets, passes the gate). Put no fenced code block in the `## Done when` section.
+- Use one `## Done when` heading, one `- <item>` per item and no fenced code in that section. A second unfenced heading always fails. A fenced duplicate fails only if it changes the bullets read.
 - Each body has a line that starts with `Benefit: <the live case it fixes, or the gain as measured>` or `Guards: <the risk>`.
-- An issue that must wait for an earlier issue of the array has a line `Depends on: @<k>`. k is the place of that issue in the array, from 1. Example: `Depends on: @2`. k is less than the place of this issue. The line holds only `@<k>` and issue numbers in the forms `#N`, `<owner>/<repo>#N` and `<repo> #N`, with a comma or a space between two of them. `Depends on: @2 and #123` fails: write `Depends on: @2, #123`.
-- Prefer one standalone issue for a small, cohesive plan. Give it `Mockup lines:` when it builds the mockup. Only in a plan with several issues is the first issue the parent. That parent has no `Mockup lines:` line.
+- List dependencies on one line, e.g. `Depends on: @2, #123`. Separate entries by commas or spaces only. Use `@<k>` for an earlier issue by array position (from 1), or `#N`, `<owner>/<repo>#N` or `<repo> #N`.
+- Prefer one standalone issue for a small, cohesive plan. Give it `Mockup lines:` if it builds the mockup. With several issues, the first is the parent and has no `Mockup lines:`.
 
 ## The items of the plan
 
