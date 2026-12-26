@@ -51,7 +51,7 @@ def cardorigin($fu): cardorigin($fu; []);'
 # What of a control record the lanes' plan reads, as one line: null while every lane is open (the pick is then
 # today's, at any cap). The loop's turn gives the pick that of the record the same-file check judged under (LANESEEN,
 # turnpick(), lib/run.sh; overlap(), lib/pick.sh), and the pick compares its own (pick(), lanesame()): a change between the two (the Rules tab's order turned round while the model judged) can
-# start an issue the check never judged, so nothing is picked and the next turn checks again.
+# start an issue the check never judged, so the turn checks again before an ordinary pick.
 lanekey() { # <control record>
   jq -c 'if any((.lanes // [])[]; . != []) then {lanes, lend: (.laneLend == true), cap} else null end' <<<"$1"
 }

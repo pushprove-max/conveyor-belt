@@ -766,18 +766,9 @@ turnpick() {
   TURNOWN=${runcards-$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)}
   [ "$left" != 0 ] || mode=retried
   if [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ]; then
-    LANESEEN=$(lanekey "${NOWCTL:-$ctl}") || return 1
-    [ -n "$pickentries" ] || pickentries "$issues" || { echo "conveyor: could not read queued cards for the pick" >&2; return 1; }
-    turnmark overlap
-    overlap "$issues" "$mode" "${NOWCTL:-$ctl}" "$((cap - building))" || return 1
-    turnmark picks
-    issues=$OVL RELSEEN=$OVLREL JUDGED=$OVLQ NOWSEEN=$(nowof "${NOWCTL:-$ctl}")
-    [ "${OVLN:-1}" -gt 0 ] || { TURNWHY=judged; return 1; }
+    NOWSEEN=$(nowof "${NOWCTL:-$ctl}") || return 1
   fi
-  picked=$(DAYSPENT=${dayspend:-} PICKEMPTY=1 fresh pick "$mode" "$pct" "${issues:-}" "${ctl:-null}") || {
-    [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || { pushjoin finish; askend; turnlog; exit 1; }
-    return 1
-  }
+  turnchoice "$mode" "$pct" "${running:-}" || return 1
   case $picked in
     stale) return 2 ;;
     wait) waits=1; return 1 ;;

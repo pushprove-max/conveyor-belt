@@ -14,6 +14,7 @@ busyturn() {
   ctlset '.cap = 6 | .lanes = [["issue"],["issue"],["issue"],["issue"],["red"],["hand"]]'
   for n in 1 2 3 4; do heldline "c$n" "$n" "$n"; done
   case $1 in
+    edit) ctlset '.rules.overlap = false' ;;
     release)
       ctlset '.lanes[5] = ["release"]'
       printf '%s\n' 'cA 2026-11-01T00:00:00Z Release fix: v1' | ppcards
@@ -32,6 +33,10 @@ busyturn() {
     cardrun() { echo "started $2"; }
     eval "$(declare -f turnpick | sed "1s/^turnpick /fullpick /")"
     turnpick() { echo pick; fullpick; }
+    if [ '"$1"' = edit ]; then
+      lanes=$(jq -c ".lanes[4] = [\"issue\"] | .lanes" <<<"$ctl")
+      locked control lanes "$lanes" >/dev/null || exit 8
+    fi
     if [ '"$1"' = land ]; then
       turnpicked
       locked append "$(line c4 4 landed ok "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}")" || exit 1
@@ -45,6 +50,12 @@ busyturn() {
 t_pickturnbusy() {
   busyturn land
   [ "$(cat "$T/$CASE/run.out")" = $'landed\npick\nstarted 7' ] || fail "expected one pick after c4 landed: $(cat "$T/$CASE/run.out")"
+}
+
+# The early lane check used to refuse a lane that opened after the turn read control.
+t_pickturnbusyedit() {
+  busyturn edit
+  grep -qx 'started 7' "$T/$CASE/run.out" || fail "new issue lane did not start #7: $(cat "$T/$CASE/run.out")"
 }
 
 # A lane check must still let a main-red fix use the free red lane.

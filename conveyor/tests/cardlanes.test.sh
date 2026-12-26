@@ -20,14 +20,7 @@ lanefn() {
 }
 # The loop's pick below the cap, as turnpick() (lib/run.sh) calls it: with the lanes its cards hold, <held>.
 lanepick() { LANESHELD=$1 lanefn pick '' '' "$(cat "$STUB/issues.json")"; }
-# The newest picked line's <fields>, as one compact JSON object.
-pickline() { st 'select(.step == "picked")' | jq -sc "last | {$1}"; }
-# Issues of each kind an issue can be: #5 a plain one (the oldest), #6 a flaky-test issue, #7 a release fix.
-kindsqueue() {
-  setup "$(jq -cs . <(issue 5 2026-01-01) <(issue 6 2026-02-01 | jq -c '.title = "Flaky test: a.test.sh fails at random"') \
-    <(issue 7 2026-03-01 | jq -c '.body = "Fix it.\n\nRelease fix: 1.2.0"'))"
-  : > "$ST/cards.jsonl"
-}
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/laneturn.sh"
 
 # Bug: a card of two kinds was counted as either. Each kind is told by what its issue, its entry or its picked line
 # says, and one of two kinds counts as the first from the bottom of the list: heal, hand, release, red, test, followup.
@@ -313,28 +306,6 @@ t_lanesredpushed() {
   [ "$(cat "$T/$CASE/run.out")" = "[\"$b\"]" ] || fail "redqueued with push blocks at $a (on origin) and $b (not pushed): $(cat "$T/$CASE/run.out")"
 }
 
-# The loop's pick turn (turnpick(), lib/run.sh, with run()'s variables as t_locklimit sets them; cardrun() only says
-# what it starts) below the cap 2: cA, of #9, holds Card 1 and waits on #5 (urgent: the urgent pick takes only a
-# retried issue, and #5's earlier card was retried). The lanes are <lanes>, else Card 1 GitHub issues and Card 2 test
-# fixes. The same-file check's model is LANECMD, else a command that keeps the prompt and answers NONE. With LANDING
-# set, cC, of #8, holds Card 2 and lands: offcap() leaves it out of the cap's count (building), not out of mine. With
-# TURNONLY set, the run is limited by --only to it (ONLY, set after the engine's files are sourced: lib/paths.sh sets it '').
-laneturn() { # <urgent> [<lanes>]
-  local a b='' m lanes=${2:-'[["issue"], ["test"]]'}
-  ctlset ".cap = 2 | .lanes = $lanes"; heldline cA 9 1; heldline c20261101T000000-p-5 5 1 "$ST/retried.jsonl"
-  sleep 60 & a=$! # sleep: a live cA keeps lane 1 held for assignments(); it is killed, not waited on
-  m="['$a']='cA 9'"
-  if [ -n "${LANDING:-}" ]; then
-    heldline cC 8 2; mkdir -p "$T/$CASE/cards" && echo land > "$T/$CASE/cards/cC.nocap"
-    sleep 60 & b=$! # sleep: a live process stands in for cC, as for cA
-    m+=" ['$b']='cC 8'"
-  fi
-  fx_in 'CONVEYOR_OVERLAP_CMD=${LANECMD:-$(asknone)}; cardrun() { echo "started: $2"; }
-    ONLY='"${TURNONLY:-}"' asking=1 urgent='"$1"' red="" building=1 cap=2 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
-    if [ -n "$urgent" ]; then live() { echo "{\"cA\":{\"waits\":{\"on\":\"retry-5\"}}}"; }; fi
-    declare -A mine=('"$m"'); stdb pickindex retried rewrite; turnpick; wait'
-  kill "$a" $b 2>/dev/null
-}
 # Bugs it catches: the turn gave the lanes its cards hold to its pick below the cap and to nothing else. The urgent
 # pick started the plain #5 while only the test lane was free, and the same-file check judged #5, the oldest, not the
 # flaky-test #6 the free lane starts, which the pick then started unjudged. With lend on, the urgent pick saw only
@@ -363,17 +334,33 @@ t_lanesheld() {
   ! grep -q '^started:' "$T/$CASE/run.out" && [ "$(st 'select(.step == "picked") | .issue' | tr '\n' ' ')" = '9 8 ' ] \
     || fail "cC lands on Card 2 (issues), cA on Card 1 (test fixes), #5 queued: $(cat "$T/$CASE/run.out") $(pickline 'issue, lane')"
 }
-# Bug it catches: the lanes changed while the same-file check's model judged the issue the free lane starts, and the
-# pick after it read the new order and started an issue the check never judged. The model turns Card 2's order round
-# (test fixes, then GitHub issues, to GitHub issues first) before it answers: the check judged the flaky-test #6, and
-# the plain #5 would start unjudged. Nothing starts this turn.
+# An edit after the server chose #6 used to discard even a pick with the check off.
+t_lanesunchecked() {
+  kindsqueue; ctlset '.rules.overlap = false'
+  LANEEDIT=once laneturn '' '[["issue"], ["test", "issue"]]'
+  grep -qx 'started: 5' "$T/$CASE/run.out" && [ "$(pickline 'issue, lane')" = '{"issue":5,"lane":2}' ] && [ ! -e "$T/$CASE/first" ] \
+    || fail "the unchecked pick missed #5 on the new lane: $(cat "$T/$CASE/run.out")"
+}
+# Turning Card 2 round after judging #6 must judge #5 before starting it in this turn.
 t_laneschanged() {
   kindsqueue
-  LANECMD="cat > /dev/null; jq -c '.lanes = [[\"issue\"], [\"issue\", \"test\"]]' \"$ST/control.json\" > \"$ST/control.new\" && mv \"$ST/control.new\" \"$ST/control.json\"; echo NONE" \
-    laneturn '' '[["issue"], ["test", "issue"]]'
-  [ "$(jq -c '.lanes[1]' "$ST/control.json")" = '["issue","test"]' ] || fail "the model's command did not change the lanes: $(jq -c .lanes "$ST/control.json")"
-  ! grep -q '^started:' "$T/$CASE/run.out" && [ "$(st 'select(.step == "picked") | .issue')" = 9 ] && grep -q 'the lanes changed after the same-file check' "$T/$CASE/run.out" \
-    || fail "the lanes turned round during the check of #6: $(cat "$T/$CASE/run.out") $(pickline 'issue, lane')"
+  LANEEDIT=once laneturn '' '[["issue"], ["test", "issue"]]'
+  grep -q '^#6 ' "$T/$CASE/first" && grep -q '^#5 ' "$T/$CASE/asked" && grep -qx 'started: 5' "$T/$CASE/run.out" \
+    && [ "$(pickline 'issue, lane')" = '{"issue":5,"lane":2}' ] || fail "expected #6 then #5 judged and #5 started: $(cat "$T/$CASE/run.out")"
+}
+# A lane edit before each locked start must not delay a now issue or make it retry the check.
+t_lanesnowedit() {
+  kindsqueue; loop control now 7 >/dev/null || fail "control now 7 was refused"
+  LANEEDIT=repeat laneturn '' '[["issue"], ["test", "issue"]]'
+  grep -qx 'started: 7' "$T/$CASE/run.out" && [ "$(pickline 'issue, lane')" = '{"issue":7,"lane":null}' ] && [ "$(wc -l < "$T/$CASE/edits")" = 1 ] \
+    || fail "the lane edit delayed now #7: $(cat "$T/$CASE/run.out")"
+}
+# Repeated edits must end the turn after three rechecks without starting an unjudged issue.
+t_laneseditlimit() {
+  kindsqueue
+  LANEEDIT=always laneturn '' '[["issue"], ["test", "issue"]]'
+  [ "$(wc -l < "$T/$CASE/edits")" = 4 ] && [ "$(st 'select(.step == "picked") | .issue')" = 9 ] && grep -q 'the lanes changed after the same-file check' "$T/$CASE/run.out" \
+    || fail "expected the turn to stop after three rechecks: $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: the same-file check, outside the records' lock, gave back a blocked Tests page card due for its retry
 # (retry() rewrites the card records) as it read the kinds queued for a free lane: a line another card added between
