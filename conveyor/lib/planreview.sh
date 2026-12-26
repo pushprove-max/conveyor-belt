@@ -724,8 +724,9 @@ prvset() {
       else . end' \
     --argjson fs "$fjson" --arg h "$3" --arg w "$4" || return 1
   if [ -f "$x" ]; then
-    jq -c --argjson n "$n" --argjson fs "$fjson" 'select(.round != $n or (.finding as $f | ($fs | index($f)) == null))' "$x" > "$x.$BASHPID" \
-      && mv -f "$x.$BASHPID" "$x" || { rm -f "$x.$BASHPID"; return 1; }
+    local tmp=$x.$BASHPID
+    jq -c --argjson n "$n" --argjson fs "$fjson" 'select(.round != $n or (.finding as $f | ($fs | index($f)) == null))' "$x" > "$tmp" \
+      && mv -f "$tmp" "$x" || { rm -f "$tmp"; return 1; }
   fi
   [ "$3" != decline ] || jq -c --argjson n "$n" --argjson fs "$fjson" --arg w "$4" --arg now "$(clock)" \
     '($fs | map({key: ., value: true}) | from_entries) as $want | .findings[] | select((.id | type == "string") and $want[.id])

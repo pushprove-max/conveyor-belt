@@ -16,11 +16,15 @@ waitopen() { # <card> <name>
   local f=$CARDS/$1.waits.$2 s t
   s=$(jq -r 'select(.sec | type == "number") | .sec' "$f" 2>/dev/null | tail -n 1); t=$(date +%s)
   [[ $t =~ ^[0-9]+$ ]] || { echo "conveyor: waitopen: no time for the wait $2 of card $1: '$t'" >&2; return 1; }
-  jq -cn --arg n "$2" --argjson s "${s:-0}" --argjson t "$t" '{name: $n, sec: $s, since: $t}' > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"
+  local tmp=$f.$BASHPID
+  jq -cn --arg n "$2" --argjson s "${s:-0}" --argjson t "$t" '{name: $n, sec: $s, since: $t}' > "$tmp" \
+    && mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
 }
 waitend() { # <card> <name>
   local f=$CARDS/$1.waits.$2 o t
   o=$(jq -c 'select((.sec | type == "number") and (.since | type == "number"))' "$f" 2>/dev/null | tail -n 1); [ -n "$o" ] || return 0
   t=$(date +%s); [[ $t =~ ^[0-9]+$ ]] || { echo "conveyor: waitend: no time for the wait $2 of card $1: '$t'" >&2; return 1; }
-  jq -c --argjson t "$t" '{name, sec: (.sec + ([$t - .since, 0] | max))}' <<<"$o" > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"
+  local tmp=$f.$BASHPID
+  jq -c --argjson t "$t" '{name, sec: (.sec + ([$t - .since, 0] | max))}' <<<"$o" > "$tmp" \
+    && mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
 }

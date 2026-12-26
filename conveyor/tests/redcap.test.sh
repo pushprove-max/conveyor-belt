@@ -480,6 +480,21 @@ t_redcapta() {
     || fail "Foreman Tests page repair card c7 was held by caphold() while c9 held the slot: $(cat "$T/$CASE/run.out")"
 }
 
+# A different BASHPID at the jq redirect lost both writes even though caphold returned success.
+t_capwaitsave() {
+  ckpt ready_to_land
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'LOOPCARD=1
+    waitfile=$CARDS/c7.waits.cap
+    wakeloop() {
+      jq -e ".name == \"cap\" and .sec == 0 and (.since | type == \"number\")" "$waitfile" || exit 2
+      rm -f "$FXWT.capheld"
+    }
+    caphold c7 7 "$FXWT" land
+    jq -e ".name == \"cap\" and (.sec | type == \"number\") and .sec >= 0 and (has(\"since\") | not)" "$waitfile"'
+  [ "$RC" = 0 ] || fail "cap wait was not saved on open and close: $(cat "$T/$CASE/run.out")"
+}
+
 # Self-heals entry h030d77a10099. Bug it catches: when an active card waits for a queued dependency (urgent) and a
 # main-red or push fix card is also queued, turnpick() tried ONLY=$urgent first and pick() skips redpick() when ONLY is
 # set, so #9 started ahead of the push fix card both at the cap and below it.
