@@ -13,7 +13,7 @@ from .tracker import cli as tracker_cli
 from .tracker.base import TrackerError
 
 _CREATE_KEYS = frozenset({"setupArgs", "tracker", "authRef", "preset", "commitPack", "reviewed"})
-_STARTERS = frozenset({"node", "python"})
+STARTERS = ("empty",)
 
 
 class _ReadAnswers(Protocol):
@@ -62,14 +62,14 @@ def _validate_create_starter(
     usage_error: type[Exception],
     validate_starter_url: Callable[[str], str],
 ) -> tuple[str, str, str]:
-    if starter in _STARTERS:
+    if starter in STARTERS:
         return "builtin", starter, starter
     try:
         url = validate_starter_url(starter)
     except usage_error as err:
         raise usage_error(
             f"unsupported starter {redact_remote_url(starter)!r}; "
-            f"expected one of {', '.join(sorted(_STARTERS))} or a template address ({err})"
+            f"expected {', '.join(STARTERS)} or a template address ({err})"
         ) from None
     return "url", url, redact_remote_url(url)
 
@@ -177,6 +177,8 @@ def cmd_validate_create(
     if contains_key(data, "token"):
         raise usage_error("answers file must not contain a token field; pass --token-stdin instead")
     setup_args = validate_setup_args(data.get("setupArgs"))
+    if starter_kind == "builtin" and "--no-tests" not in setup_args:
+        setup_args.append("--no-tests")
     preset = data.get("preset")
     if preset is not None and (not isinstance(preset, str) or not preset_re.fullmatch(preset)):
         raise usage_error("preset must match ^[a-z0-9][a-z0-9-]{0,63}$")

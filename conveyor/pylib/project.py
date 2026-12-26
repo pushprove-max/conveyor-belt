@@ -32,7 +32,7 @@ _USAGE = (
     "usage: conveyor.sh project inspect <folder | address> --json\n"
     "       conveyor.sh project options --json\n"
     "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]\n"
-    "       conveyor.sh project create --name <name> --folder <path> --starter node|python|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]\n"
+    "       conveyor.sh project create --name <name> --folder <path> --starter empty|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]\n"
     "       conveyor.sh project status <job id> --json\n"
     "       conveyor.sh project retry <job id> [--token-stdin]"
 )
@@ -340,6 +340,7 @@ def _read_setup_questions(
     raw_urls: Sequence[str],
     *,
     source_root: str | None = None,
+    setup_args: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     conveyor_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     conveyor_sh = os.path.join(conveyor_dir, "conveyor.sh")
@@ -353,7 +354,7 @@ def _read_setup_questions(
         env["CONVEYOR_DEPDIRS_ROOT"] = source_root
     try:
         res = subprocess.run(
-            ["bash", conveyor_sh, "setup", "--questions", "--json"],
+            ["bash", conveyor_sh, "setup", "--questions", "--json", *setup_args],
             cwd=copy_dir,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -787,21 +788,6 @@ def _parse_options_args(args: list[str]) -> None:
         raise _UsageError("--json is required")
 
 
-def _list_starters() -> list[str]:
-    starters_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "starters")
-    if not os.path.isdir(starters_dir):
-        raise ProjectError(f"starters directory not found: {starters_dir}")
-    try:
-        entries = list(os.scandir(starters_dir))
-    except OSError as err:
-        raise ProjectError(f"cannot read starters directory {starters_dir}: {err}") from None
-    return sorted(
-        entry.name
-        for entry in entries
-        if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
-    )
-
-
 def _parse_gh_auth_status(output: str, host: str) -> tuple[bool, bool, str | None]:
     """Parse `gh auth status` output for `host`.
 
@@ -860,9 +846,20 @@ def _github_options() -> dict[str, Any]:
 
 
 def _cmd_options(args: list[str]) -> int:
+    from . import projectcreate
+
     _parse_options_args(args)
+    try:
+        with tempfile.TemporaryDirectory(prefix="conveyor-project-options-") as folder:
+            init = _run_git(["init", "-q", folder])
+            if init.returncode:
+                raise ProjectError(f"git init failed: {init.stderr.strip() or init.returncode}")
+            questions = _read_setup_questions(folder, (), setup_args=("--no-tests",))
+    except OSError as err:
+        raise ProjectError(f"cannot use temporary repository: {err}") from None
     payload = {
-        "starters": _list_starters(),
+        "starters": projectcreate.STARTERS,
+        "questions": questions,
         "github": _github_options(),
     }
     sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")

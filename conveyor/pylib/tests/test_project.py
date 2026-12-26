@@ -282,14 +282,13 @@ class ProjectUnitTests(unittest.TestCase):
         self.assertEqual(res, {"installed": True, "signedIn": True, "account": "erruser"})
         self.assertEqual(calls, [("auth", "token"), ("auth", "status")])
 
-    def test_list_starters_missing_dir_fails(self):
-        # Bug caught: missing starters directory silently returned an empty list instead of failing.
+    def test_options_reports_question_failure_and_removes_repo(self):
         with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch("pylib.project.__file__", os.path.join(tmp, "pylib", "project.py")),
-            self.assertRaises(project.ProjectError),
+            mock.patch.object(project, "_read_setup_questions", side_effect=project.ProjectError("setup failed")) as read,
+            self.assertRaisesRegex(project.ProjectError, "setup failed"),
         ):
-            project._list_starters()
+            project._cmd_options(["--json"])
+        self.assertFalse(os.path.exists(read.call_args.args[0]))
 
     def test_validate_create_allowlist_and_repo_dir(self):
         # Bug caught: _validate-create accepted unsupported starter/home/tracker, unknown keys, skipped XDG_DATA_HOME,
@@ -305,16 +304,16 @@ class ProjectUnitTests(unittest.TestCase):
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out,
             ):
                 rc = project._cmd_validate_create(
-                    ["--name", "demo", "--folder", folder, "--starter", "python", "--home", "local", "--answers", ans]
+                    ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", ans]
                 )
             self.assertEqual(rc, 0)
             spec = json.loads(out.getvalue())
             self.assertEqual(spec["kind"], "create")
             self.assertEqual(spec["home"], "local")
             self.assertEqual(spec["starterKind"], "builtin")
-            self.assertEqual(spec["starter"], "python")
-            self.assertEqual(spec["safeStarter"], "python")
-            self.assertEqual(spec["setupArgs"], ["--owner", "Dana"])
+            self.assertEqual(spec["starter"], "empty")
+            self.assertEqual(spec["safeStarter"], "empty")
+            self.assertEqual(spec["setupArgs"], ["--owner", "Dana", "--no-tests"])
             self.assertEqual(spec["repoDir"], os.path.join(data_home, "conveyor", "repos", "demo.git"))
             with open(ans, "w", encoding="utf-8") as fh:
                 json.dump({"setupArgs": ["--owner", "Dana", "--pin"]}, fh)
@@ -323,14 +322,14 @@ class ProjectUnitTests(unittest.TestCase):
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out,
             ):
                 rc = project._cmd_validate_create(
-                    ["--name", "demo", "--folder", folder, "--starter", "python", "--home", "local", "--answers", ans]
+                    ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", ans]
                 )
             self.assertEqual(rc, 0)
-            self.assertEqual(json.loads(out.getvalue())["setupArgs"], ["--owner", "Dana", "--pin"])
+            self.assertEqual(json.loads(out.getvalue())["setupArgs"], ["--owner", "Dana", "--pin", "--no-tests"])
             for bad_args in (
-                ["--name", "../evil", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans],
+                ["--name", "../evil", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", ans],
                 ["--name", "demo", "--folder", folder, "--starter", "ruby", "--home", "local", "--answers", ans],
-                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--public", "--answers", ans],
+                ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--public", "--answers", ans],
             ):
                 with self.subTest(bad_args=bad_args), self.assertRaises(project._UsageError):
                     project._cmd_validate_create(bad_args)
@@ -339,13 +338,13 @@ class ProjectUnitTests(unittest.TestCase):
                 json.dump({"tracker": {"type": "github"}}, fh)
             with self.assertRaises(project._UsageError):
                 project._cmd_validate_create(
-                    ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", bad_ans]
+                    ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", bad_ans]
                 )
             with open(bad_ans, "w", encoding="utf-8") as fh:
                 json.dump({"token": "secret"}, fh)
             with self.assertRaises(project._UsageError):
                 project._cmd_validate_create(
-                    ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", bad_ans]
+                    ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", bad_ans]
                 )
 
     def test_validate_create_main_module_usage_error(self):
@@ -360,10 +359,10 @@ class ProjectUnitTests(unittest.TestCase):
             with open(ans, "w", encoding="utf-8") as fh:
                 json.dump({"tracker": {"type": "github"}}, fh)
             cases = [
-                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--public", "--answers", ans],
-                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans],
-                ["--name", "demo", "--name", "other", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans],
-                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", os.path.join(tmp, "missing.json")],
+                ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--public", "--answers", ans],
+                ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", ans],
+                ["--name", "demo", "--name", "other", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", ans],
+                ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", os.path.join(tmp, "missing.json")],
                 ["--help"],
             ]
             for argv in cases:
@@ -409,7 +408,7 @@ class ProjectUnitTests(unittest.TestCase):
                 ):
                     rc = project._cmd_validate_create(
                         [
-                            "--name", "demo", "--folder", folder, "--starter", "node",
+                            "--name", "demo", "--folder", folder, "--starter", "empty",
                             "--home", repo_url, "--answers", ans, "--has-token",
                         ]
                     )
@@ -432,18 +431,18 @@ class ProjectUnitTests(unittest.TestCase):
             ):
                 with self.subTest(bad_home=bad_home), self.assertRaises(project._UsageError):
                     project._cmd_validate_create(
-                        ["--name", "demo", "--folder", folder, "--starter", "node", "--home", bad_home, "--answers", ans]
+                        ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", bad_home, "--answers", ans]
                     )
             with (
                 mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO((raw_tok + "\n").encode("utf-8")))),
                 self.assertRaises(project._UsageError),
             ):
                 project._cmd_validate_create(
-                    ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans, "--has-token"]
+                    ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", ans, "--has-token"]
                 )
             with self.assertRaises(project._UsageError):
                 project._cmd_validate_create(
-                    ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans]
+                    ["--name", "demo", "--folder", folder, "--starter", "empty", "--home", "local", "--answers", ans]
                 )
             no_auth = os.path.join(tmp, "no-auth.json")
             with open(no_auth, "w", encoding="utf-8") as fh:
@@ -454,7 +453,7 @@ class ProjectUnitTests(unittest.TestCase):
             ):
                 project._cmd_validate_create(
                     [
-                        "--name", "demo", "--folder", folder, "--starter", "node",
+                        "--name", "demo", "--folder", folder, "--starter", "empty",
                         "--home", "https://github.com/example/empty.git", "--answers", no_auth, "--has-token",
                     ]
                 )
@@ -524,7 +523,7 @@ class ProjectUnitTests(unittest.TestCase):
                 ):
                     rc = project._cmd_validate_create(
                         [
-                            "--name", "demo", "--folder", folder, "--starter", "node",
+                            "--name", "demo", "--folder", folder, "--starter", "empty",
                             "--home", "github", "--answers", ans, *extra,
                         ]
                     )
@@ -539,14 +538,14 @@ class ProjectUnitTests(unittest.TestCase):
             with self.assertRaises(project._UsageError):
                 project._cmd_validate_create(
                     [
-                        "--name", "demo", "--folder", folder, "--starter", "node",
+                        "--name", "demo", "--folder", folder, "--starter", "empty",
                         "--home", "github", "--public", "--public", "--answers", ans,
                     ]
                 )
             with self.assertRaises(project._UsageError):
                 project._cmd_validate_create(
                     [
-                        "--name", "demo", "--folder", folder, "--starter", "node",
+                        "--name", "demo", "--folder", folder, "--starter", "empty",
                         "--home", "https://github.com/example/empty.git", "--public", "--answers", ans,
                     ]
                 )
@@ -556,7 +555,7 @@ class ProjectUnitTests(unittest.TestCase):
             ):
                 project._cmd_validate_create(
                     [
-                        "--name", "demo", "--folder", folder, "--starter", "node",
+                        "--name", "demo", "--folder", folder, "--starter", "empty",
                         "--home", "github", "--answers", ans, "--has-token",
                     ]
                 )
@@ -566,7 +565,7 @@ class ProjectUnitTests(unittest.TestCase):
             with self.assertRaises(project._UsageError):
                 project._cmd_validate_create(
                     [
-                        "--name", "demo", "--folder", folder, "--starter", "node",
+                        "--name", "demo", "--folder", folder, "--starter", "empty",
                         "--home", "github", "--answers", auth_ans,
                     ]
                 )
@@ -766,7 +765,7 @@ class ProjectUnitTests(unittest.TestCase):
                 rc = project._cmd_validate_create([
                     "--name", "demo",
                     "--folder", os.path.join(tmp, "new-demo"),
-                    "--starter", "node",
+                    "--starter", "empty",
                     "--home", "local",
                     "--answers", ans,
                 ])
@@ -780,7 +779,7 @@ class ProjectUnitTests(unittest.TestCase):
                 project._cmd_validate_create([
                     "--name", "demo",
                     "--folder", os.path.join(tmp, "new-demo"),
-                    "--starter", "node",
+                    "--starter", "empty",
                     "--home", "local",
                     "--answers", ans,
                 ])

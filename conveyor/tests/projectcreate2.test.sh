@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Tests for `conveyor.sh project create` (issue #3961), part 2: non-empty URL refusal, default GitHub tracker
-# checks, template starters, read-only starter copies, non-clone release lookup, and mkdir retry safety.
+# checks, template starters, read-only retry targets, non-clone release lookup, and mkdir retry safety.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
@@ -24,11 +24,11 @@ t_projectcreateurlnonempty() {
   [ -n "$before_refs" ] || fail "fixture origin.git unexpectedly empty"
   pc_write_url_git_stub "$PA_BIN" "$bare" "$PA_URL" "$push_log"
   jq -n '{
-    setupArgs: ["--owner", "Dana", "--product", "src/", "--test", "node --test"],
+    setupArgs: ["--owner", "Dana"],
     tracker: {type: "local", storage: "state", forge: "none"}
   }' > "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name my-nonempty-app --folder "$dst" --starter node --home "$PA_URL" --answers "$ans"); rc=$?
+    --name my-nonempty-app --folder "$dst" --starter empty --home "$PA_URL" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create nonempty did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
@@ -78,13 +78,13 @@ EOF
   chmod +x "$PA_BIN/gh" || fail "could not chmod gh stub"
   jq -n '{
     setupArgs: [
-      "--owner", "Dana", "--product", "src/", "--test", "node --test",
-      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no",
-      "--spine", "no", "--survey", "no", "--pin"
+      "--owner", "Dana",
+      "--fast-lane", "no", "--research-lane", "no",
+      "--survey", "no", "--pin"
     ]
   }' > "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name my-notracker-app --folder "$dst" --starter node --home "$PA_URL" --answers "$ans"); rc=$?
+    --name my-notracker-app --folder "$dst" --starter empty --home "$PA_URL" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create url without tracker did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
@@ -95,7 +95,7 @@ EOF
   [ ! -e "$dst" ] || fail "target folder $dst should not be created when tracker check fails"
   [ ! -e "$push_log" ] || fail "nothing should be pushed when tracker check fails: $(cat "$push_log")"
   id=$(STUB_GH_SIGNED_IN=1 PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name my-notracker-app --folder "$dst" --starter node --home "$PA_URL" --answers "$ans"); rc=$?
+    --name my-notracker-app --folder "$dst" --starter empty --home "$PA_URL" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "signed-in project create url without tracker did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '.state == "done" and all(.steps[]; .state == "done" and .reason == null)' <<<"$PA_ST" >/dev/null \
@@ -105,31 +105,24 @@ EOF
     || fail "first commit ($first_sha) is not on origin refs/heads/main"
 }
 
-# Bug caught: _pa_step_copy used `cp -p`, copying mode 0444 from a read-only installed Conveyor and failing with
-# Permission denied when retrying over a partial 0444 file.
+# A retry must replace a partial read-only README and leave it writable.
 t_projectcreatecopyro() {
-  local fake_here=$T/$CASE/ro-install dst=$T/$CASE/dst spec out rc
+  local dst=$T/$CASE/dst spec out rc
   trap 'chmod -R u+w "$T/$CASE" 2>/dev/null || :' EXIT
-  mkdir -p "$fake_here/starters/node/src" "$dst" || fail "could not create read-only starter fixture"
-  printf '# New README\n' > "$fake_here/starters/node/README.md"
-  printf 'export const ok = true;\n' > "$fake_here/starters/node/src/app.mjs"
-  chmod -R a-w "$fake_here" || fail "could not make starter read-only"
+  mkdir -p "$dst" || fail "could not create retry fixture"
   printf '# Old partial README\n' > "$dst/README.md"
   chmod 444 "$dst/README.md" || fail "could not make prior destination file read-only"
-  spec=$(jq -cn --arg d "$dst" '{targetDir: $d, starterKind: "builtin", starter: "node", safeStarter: "node"}')
+  spec=$(jq -cn --arg d "$dst" '{targetDir: $d, starterKind: "builtin", starter: "empty", name: "demo"}')
   rc=0
   out=$(
-    # shellcheck disable=SC2034 # HERE is read by lib/projectadd.sh
-    HERE=$fake_here
     # shellcheck disable=SC1091 # loaded from $SRC
     . "$SRC/lib/projectadd.sh"
     _pa_step_copy "$spec" 2>&1
   ) || rc=$?
-  [ "$rc" = 0 ] || fail "_pa_step_copy failed on read-only starter or 0444 retry target (rc $rc): $out"
-  [ "$(cat "$dst/README.md")" = "# New README" ] || fail "_pa_step_copy did not replace prior 0444 README.md"
+  [ "$rc" = 0 ] || fail "_pa_step_copy failed on 0444 retry target (rc $rc): $out"
+  [ "$(cat "$dst/README.md")" = "# demo" ] || fail "_pa_step_copy did not replace prior 0444 README.md"
   [ -z "$(find "$dst" -type f ! -perm -200 -print)" ] \
     || fail "_pa_step_copy left non-owner-writable files in $dst: $(find "$dst" -type f ! -perm -200 -ls)"
-  chmod -R u+w "$fake_here" || :
 }
 
 # Bug caught: non-clone marketplace copy could not create a machine-only local project with failing gh because
@@ -177,13 +170,13 @@ EOF
   ans=$T/$CASE/answers.json
   jq -n '{
     setupArgs: [
-      "--owner", "Dana", "--product", "src/", "--test", "node --test",
-      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no",
-      "--spine", "no", "--survey", "no"
+      "--owner", "Dana",
+      "--fast-lane", "no", "--research-lane", "no",
+      "--survey", "no"
     ]
   }' > "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$copy/conveyor/conveyor.sh" project create \
-    --name noclone-app --folder "$dst" --starter node --home local --answers "$ans"); rc=$?
+    --name noclone-app --folder "$dst" --starter empty --home local --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create from non-clone copy did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
@@ -201,22 +194,17 @@ EOF
     || fail "first commit ($first_sha) is not on origin refs/heads/main"
 }
 
-# Bug caught: retry after a failed mkdir skipped check and let copy/first-commit overwrite user files and push an
-# existing repository instead of stopping because the target folder is no longer empty.
-t_projectcreateretrydir() {
-  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local parent dst bare ans id rc reason
+pc_failed_mkdir() { # sets id and dst for retry
+  local parent ans rc
   pa_fresh_sample "$CASE"
   parent=$T/$CASE/parent
   dst=$parent/user-app
-  bare=$XDG_DATA_HOME/conveyor/repos/user-app.git
   # A regular file at the parent path fails mkdir -p even when tests run as root, while check sees dst absent.
   printf 'block\n' > "$parent" || fail "could not create blocking parent file"
   ans=$T/$CASE/answers.json
-  jq -n '{setupArgs: ["--owner", "Dana", "--product", "src/", "--test", "node --test"]}' > "$ans"
+  jq -n '{setupArgs: ["--owner", "Dana"]}' > "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name user-app --folder "$dst" --starter node --home local --answers "$ans"); rc=$?
+    --name user-app --folder "$dst" --starter empty --home local --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   jq -e '
@@ -224,7 +212,33 @@ t_projectcreateretrydir() {
     and (.steps[] | select(.name == "check") | .state == "done")
     and (.steps[] | select(.name == "mkdir") | .state == "failed")
   ' <<<"$PA_ST" >/dev/null || fail "expected check done and mkdir failed: $PA_ST"
-  rm -f "$parent" && mkdir -p "$dst" \
+  rm -f "$parent" || fail "could not unblock parent"
+}
+
+# Retry must not replace a retired starter with a README after an older worker passed check.
+t_projectcreateretryretired() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id dst job
+  pc_failed_mkdir
+  job=$PA_JOBS/$id.job.json
+  jq '.starter = "node" | .safeStarter = "node" | .setupArgs = ["--product", "src/", "--test", "node --test"]' \
+    "$job" > "$job.tmp" && mv "$job.tmp" "$job" || fail "could not restore old starter job"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "project retry failed to start"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and any(.steps[];
+    .name == "copy" and .state == "failed" and (.reason | test("unsupported starter.*node.*empty.*address")))
+  ' <<<"$PA_ST" >/dev/null || fail "retry did not refuse the retired starter: $PA_ST"
+  [ ! -e "$dst/README.md" ] || fail "retry substituted the empty starter"
+}
+
+# Bug caught: retry after a failed mkdir skipped check and let copy/first-commit overwrite user files and push an
+# existing repository instead of stopping because the target folder is no longer empty.
+t_projectcreateretrydir() {
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local dst bare id reason
+  pc_failed_mkdir
+  bare=$XDG_DATA_HOME/conveyor/repos/user-app.git
+  mkdir -p "$dst" \
     && printf '# User work\n' > "$dst/README.md" \
     && git -C "$dst" init -q -b main && git -C "$dst" add README.md \
     && git -C "$dst" commit -q -m "User commit" \

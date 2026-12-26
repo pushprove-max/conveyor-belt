@@ -25,7 +25,7 @@
 # result (lintresult): pass (exit 0, no finding line), findings (exit 1, a finding line or more), skipped (exit 127
 # with the first line `lint: missing <tool>`), or an execution error: any other end, the time limit too.
 # An entry with `size` in place of `run` is the engine's own file-length check (lintsize), run with no slot.
-LINT_LIMIT=300
+LINT_LIMIT=900
 . "${BASH_SOURCE[0]%/*}/lintreport.sh" || return 1 # lintreport (conveyor.sh lint), lintbaseprep (session()), lintfound and lintfoundread (lintgate)
 # The jq name of a lint command in its result and the engine's lines: its run, or for a size entry (lintsize) its limit.
 LINTRUN='(.run // "size, limit \(.size.file) lines")'

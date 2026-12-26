@@ -19,7 +19,7 @@ shellcheck() {
     [[ $1 == -s && $2 == bash ]] || return 5
     shift 2
   fi
-  [[ $* == '-S warning -f gcc -- '* ]] || return 5
+  [[ $* == '-S error -f gcc -- '* ]] || return 5
   shift 5
   case "$1" in
     first)
@@ -45,5 +45,20 @@ if [[ $rc == 3 && $out == $'first:1:1: error: first\nsecond:1:1: error: second\n
 else
   echo 'not ok 1 - concurrent ShellCheck batches keep output and errors in order'
   echo "# got exit $rc: $out"
+  exit 1
+fi
+
+unset -f shellcheck
+# The engine's files share variables, so a warning such as "appears unused" is no finding. A file bash cannot read is.
+echo 'SHARED=1' > shared.sh
+printf '%s\n' 'f() {' '  echo open' > broken.sh
+shared=$(bash "$HERE/lint-shell.sh" shared.sh 2>&1); shared_rc=$?
+broken=$(bash "$HERE/lint-shell.sh" shared.sh broken.sh 2>&1); broken_rc=$?
+if [[ $shared_rc == 0 && -z $shared && $broken_rc == 1 && $broken == broken.sh:*': error: '* && $broken != *shared.sh* ]]; then
+  echo 'ok 2 - a warning is no finding, and a parse error is one'
+else
+  echo 'not ok 2 - a warning is no finding, and a parse error is one'
+  echo "# got exit $shared_rc: $shared"
+  echo "# got exit $broken_rc: $broken"
   exit 1
 fi

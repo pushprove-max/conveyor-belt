@@ -278,6 +278,9 @@ Some pack settings that this site names:
   themselves. When the free space cannot be read, the loop picks as usual. Set it to 0 to turn the floor off.
 - `tunables.sessionTestSlots`: the most test slots that a test run in a card's build, fix or rebase session holds at
   one time. The default is 2. The loop's own test step keeps its full share.
+- `tunables.healsFixedInterval` sets the minimum wait in seconds after a successful Self-heals check of landings.
+  The default is 21,600 seconds (six hours). Set it to 0 to allow a check on the next turn. After a failed call,
+  the loop still waits one hour.
 - `tunables.codexResumeAge`: the most seconds between the end of a Codex session and a fix that continues its
   thread. The default is 1,800. The minimum is 1.
 - `tunables.fixWarmPing`: the seconds without an answer from the model after which Conveyor sends the card's last Claude session one

@@ -2,8 +2,8 @@
 """The snapshot's metrics.blockedSpend, metrics.splitOutcome and the h24 and d7 byOrigin of metrics.rates made in
 Python (blockedspend(), splitoutcome() of pylib/snapshot/metrics.py, splitgroups() of snapcost.py, byorigin() of
 timerates.py), against the values the bash snapshot gave (snapshot(), lib/snapshot.sh, with jq/metrics.jq) on the
-same state folder: field by field the same JSON text; and the HISTORY file and historySum of history() (snaptail.py)
-against the bash snapshot's: byte for byte the same (by its sha256). Run by conveyor/unit/unit.sh when a module named below changes, or from the
+same state folder: field by field the same JSON text. Check the joined HISTORY against the bash snapshot's sha256
+and historySum against the versioned history. Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_blockspend.py."""
 # unit: conveyor/pylib/snapshot/metrics.py
 # unit: conveyor/pylib/snapshot/snaptail.py
@@ -145,7 +145,7 @@ HANDOFF = [f"shut={NAMES['@SHUT']}", f"ownshut={NAMES['@OWNSHUT']}", "engshut=sh
 KEYS = ("shut=", "ownshut=", "engshut=", "bwhy=")
 LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
 # The bash snapshot's four fields of the fixture (metrics.blockedSpend, metrics.splitOutcome and the h24 and d7
-# byOrigin of metrics.rates), its historySum, and the sha256 and size of the HISTORY file it wrote.
+# byOrigin of metrics.rates) and the sha256 and size of the HISTORY file it wrote.
 ZERO = '{"cards":0,"usd":0,"leftOut":0}'
 NONE = '{"cards":0,"landed":0,"blocked":0,"usd":0}'
 WANT = ('{"blockedSpend":{"owner-shut":{"blocked":' + ZERO + ',"retried":{"cards":1,"usd":3,"leftOut":0}},'
@@ -169,7 +169,8 @@ WANT = ('{"blockedSpend":{"owner-shut":{"blocked":' + ZERO + ',"retried":{"cards
 # the snapshot's "day" (19 bytes), which historySum leaves out.
 # Each landed card with issue > 0 also emits "issueKey":"#<n>" (3 cards * 17 bytes = 51 bytes).
 # Each of the four landed cards adds ,"releaseNotes":null (80 bytes in all).
-HISTSUM = "1878337505-30939"
+# The clock-free checksum uses the declined version. The file checks below use the joined lists.
+HISTSUM = "461968-30788"
 HISTSHA, HISTSIZE = "88d696305b86d4591f97799af40eccfa34bee3b8081324dff95cfa38b175d65f", 32310
 
 
@@ -303,10 +304,7 @@ class Same(unittest.TestCase):
                 self.assertEqual(enc(py[k][f]), enc(v[f]), f"{k}.{f}: the Python snapshot's is the first, the bash snapshot's the second")
 
     def test_history_file_and_historysum(self):
-        """Bug caught: history() (snaptail.py) wrote another HISTORY than the bash snapshot did (snapshot(),
-        lib/snapshot.sh; HISTSHA, HISTSIZE and HISTSUM are its own) for the same state, an entry left out or in another
-        order (Python wrote 146 bytes where the bash wrote 981), so historySum differed too and the Board read other
-        lists than the bash snapshot gave."""
+        """Catch missing or reordered entries in the joined history and changes to the versioned checksum."""
         rec = self.shared()
         # The state folder had no HISTORY, so a file here is the one the Python snapshot wrote.
         self.assertTrue(os.path.isfile(self.hist), f"the Python snapshot wrote no {self.hist}")
@@ -325,7 +323,7 @@ class Same(unittest.TestCase):
             self.assertTrue(v, f"the history has no {k}")
         b = py.encode("utf-8")
         self.assertEqual((hashlib.sha256(b).hexdigest(), len(b)), (HISTSHA, HISTSIZE), "the history file is not the bash snapshot's")
-        self.assertEqual(rec["historySum"], HISTSUM, "historySum: the Python snapshot's first, the bash snapshot's second")
+        self.assertEqual(rec["historySum"], HISTSUM)
 
     def test_clock_zone_put_back(self):
         """Bug caught: a patch of TZ around the Python snapshot put the variable back but not the process's clock, so

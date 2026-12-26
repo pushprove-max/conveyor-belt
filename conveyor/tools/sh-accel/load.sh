@@ -22,8 +22,21 @@
 # starts loads the same way, and never compiles.
 shaccel_load() {
   local self dir src sum so='' tmp out lk='' only=${CONVEYOR_SH_ACCEL_CACHED_ONLY:-}
-  [ "${1:-}" != --cached-only ] || only=1
   case ${OSTYPE:-} in linux*) ;; *) return 0 ;; esac
+  # Older loaders exported only their path and the restriction. A new loader records
+  # 0 for an owner's restriction before exporting its own path on a cache hit.
+  local by_loader=${CONVEYOR_SH_ACCEL_CACHED_BY_LOADER:-}
+  if [ -z "$only" ]; then
+    by_loader=1
+  elif [ -z "$by_loader" ]; then
+    if [ -n "${CONVEYOR_SH_ACCEL_LOADER:-}" ]; then by_loader=1; else by_loader=0; fi
+  fi
+  if [ "${CONVEYOR_SH_ACCEL_NO_COMPILE:-}" = 1 ] || [ "${1:-}" = --cached-only ]; then
+    only=1
+  elif [ "${1:-}" = --startup ] && [ "$only" = 1 ] && [ "$by_loader" = 1 ]; then
+    unset CONVEYOR_SH_ACCEL_CACHED_ONLY CONVEYOR_SH_ACCEL_CACHED_BY_LOADER
+    only=''
+  fi
   # BASH_ENV can have enabled the previous loop's build before exec reached runaccel.
   # Recheck the source hash without changing the owner's compile policy.
   if [ "${1:-}" = --startup ] && [ -n "${CONVEYOR_SH_ACCEL_SO:-}" ]; then
@@ -81,7 +94,9 @@ shaccel_load() {
 # copy kept (CONVEYOR_SH_ACCEL_NEXT) stays the one to run after.
 shaccel_export() {
   [ -z "${BASH_ENV:-}" ] || [ "$BASH_ENV" = "$1" ] || [ "$BASH_ENV" = "${CONVEYOR_SH_ACCEL_LOADER:-}" ] || [[ $BASH_ENV == */tools/sh-accel/load.sh ]] || export CONVEYOR_SH_ACCEL_NEXT=$BASH_ENV
-  [ -z "$3" ] || export CONVEYOR_SH_ACCEL_CACHED_ONLY=1
+  if [ -n "$3" ]; then
+    export CONVEYOR_SH_ACCEL_CACHED_ONLY=1 CONVEYOR_SH_ACCEL_CACHED_BY_LOADER=$by_loader
+  fi
   export CONVEYOR_SH_ACCEL_SO=$2 BASH_ENV=$1 CONVEYOR_SH_ACCEL_LOADER=$1
 }
 # The file BASH_ENV named before is sourced only where it came from the shell that started this one: the shell that

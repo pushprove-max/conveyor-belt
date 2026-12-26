@@ -256,7 +256,7 @@ cmd tracker tracker.sh 'tracker detect [--json] [--remote <name>] | tracker capa
 cmd project project.sh 'project inspect <folder | address> --json'
 cmd project project.sh 'project options --json'
 cmd project project.sh 'project add <folder | address> --answers <file> [--token-stdin]'
-cmd project project.sh 'project create --name <name> --folder <path> --starter node|python|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]'
+cmd project project.sh 'project create --name <name> --folder <path> --starter empty|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]'
 cmd project project.sh 'project status <job id> --json'
 cmd project project.sh 'project retry <job id> [--token-stdin]'
 unset -f cmd

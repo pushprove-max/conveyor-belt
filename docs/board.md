@@ -2166,7 +2166,7 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      detected tracker, the commit SHA, and each runnable command in `.conveyor/project.json` at that commit without
      running any command, checks for uncommitted changes, and removes the temporary copy. Changes nothing.
    - For **Create a new project**, enter the project name and folder on the build machine, pick a starter
-     (**Node starter**, **Python starter**, or **My template** with a template address), and pick the repository home:
+     (**Empty starter** or **My template** with a template address), and pick the repository home:
      **Create on GitHub** (checks `gh` sign-in, lets you pick Private or Public, and shows `conveyor login gh` when
      signed out plus **Open Terminal** when standalone terminals are on), **Use an empty repository**, or
      **Keep on this machine only**. Changes nothing.
@@ -2188,7 +2188,7 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    the list and checkbox stay hidden. The job always sends the inspected commit in `reviewed: {commit, commands}`
    (with `commands: false` when there are no commands or the checkbox is off), so Conveyor verifies that `HEAD` and
    `.conveyor/project.json` still match the inspection even for a project with no commands, and runs without the
-   project's own commands (`doctor --no-project-commands`) when not approved. Built-in starters need no approval.
+   project's own commands (`doctor --no-project-commands`) when not approved. **Empty starter** needs no approval.
    For a template repository in **Create a new project**, the wizard does not inspect the template, so the template's
    commands do not run unless approved through `reviewed` in the CLI `--answers` file. If you reloaded the page with
    token authentication, enter the token again here. Click **Set up project** to start the background job.
@@ -2198,7 +2198,7 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      Conveyor commit, and tracker before any write), `clone` (for an address), `credential` (saves a new login
      in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
      `host.json`), `commit` (commits the pack), and `doctor` (checks faults, readiness, and held open issues).
-   - **Create a new project** runs `check`, `mkdir` (creates the folder), `copy` (copies starter files or validated
+   - **Create a new project** runs `check`, `mkdir` (creates the folder), `copy` (writes `README.md` or copies validated
      template files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),

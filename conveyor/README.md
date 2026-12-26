@@ -785,7 +785,9 @@ The hourly archive run moves entries dropped more than 90 days ago to the archiv
 that identify a batch or let a retry take them back stay in the file. A finding that returns to the list takes its
 entry back while it is in that file. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at most once a minute, in its self-heals upkeep job.
-The loop checks landings together. It waits six hours after a successful check and one hour after a failed call.
+The loop checks landings together. Set `tunables.healsFixedInterval` in `.conveyor/project.json` to the minimum
+wait in seconds after a successful check. The default is 21,600 seconds (six hours). Set it to 0 to let the
+loop check again on the next turn. After a failed call, the loop still waits one hour.
 It skips the docs list, `harm` entries and entries that a batch card holds. For other open entries that name a file
 a landed card changed, the loop asks the judge only if the proof quotes a line that main no longer has.
 After an `OPEN` answer, the loop waits for the quoted file to change before it asks again.
@@ -4275,8 +4277,9 @@ the live feed stops a snapshot at its time limit, it removes the files of that s
 `timed out after <n> s`. The next snapshot that is made has no `snapshotFailed`.
 
 The snapshot keeps those lists in `history.json` and the older declined findings in a separate file beside it.
-`conveyor.sh history` prints the lists together. The snapshot's `historySum` is a checksum of the lists without
-the wait and run times of the Metrics cards, the origin totals or the day. The wait and run times
+`conveyor.sh history` prints the lists together. The snapshot's `historySum` is a checksum of the lists.
+For the older declined findings it uses the file's version. It leaves out the wait and run times of the
+Metrics cards, the origin totals and the day. The wait and run times
 grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page
 server for it (`GET /history`) at most once a minute while one of them is shown and not collapsed, and show the older
 entries from it beside the live ones. The page server reads the history from the host again only when the ledger
@@ -4427,7 +4430,9 @@ loop restarts on new code, it starts a new server too. If the server cannot star
 fault and runs Python directly. If a turn gets no answer, the loop restarts the server once.
 
 On Linux, the machine and each loop use `gcc` to build and cache the Bash builtins at first start.
-Set `CONVEYOR_SH_ACCEL_CACHED_ONLY=1` in the environment to use only a cached build.
+When a loop restarts on new code, it checks the source again and builds any missing version.
+The cached-only setting that the loader gives child shells ends at restart.
+Set `CONVEYOR_SH_ACCEL_CACHED_ONLY=1` before you start Conveyor to use only cached builds across restarts.
 Without the builtins or `libjq.so.1`, Conveyor runs the external `jq`.
 Cards on the loop's commit can use its server. If the server stops or another user owns the socket,
 the card runs Python directly. Cards on another commit run their own Python code.

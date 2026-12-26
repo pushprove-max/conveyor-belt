@@ -188,27 +188,25 @@ _pa_copy_template_url() { # <target_dir> <starter_url> <safe_starter> <spec_json
   echo "copied $count starter file(s) into $dir"
 }
 
+_pa_check_builtin_starter() {
+  [ "$1" = empty ] || { echo "unsupported starter '$1'. Use empty or a template address"; return 1; }
+}
+
 _pa_step_copy() { # <spec_json>
-  local dir starter starter_kind safe_starter src_dir f rel dst count=0
-  IFS=$'\037' read -r dir starter starter_kind safe_starter < <(
-    jq -r '[.targetDir, .starter, .starterKind // "", .safeStarter // ""] | join("\u001f")' <<<"$1"
+  local dir starter starter_kind safe_starter name
+  IFS=$'\037' read -r dir starter starter_kind safe_starter name < <(
+    jq -r '[.targetDir, .starter, .starterKind // "", .safeStarter // "", .name] | join("\u001f")' <<<"$1"
   )
   case $starter_kind in
     builtin)
-      src_dir=$HERE/starters/$starter
-      [ -d "$src_dir" ] || { echo "starter '$starter' not found at $src_dir"; return 1; }
-      while IFS= read -r -d '' f; do
-        rel=${f#"$src_dir"/}
-        dst=$dir/$rel
-        _pa_ensure_copy_parent "$dir" "$rel" || return 1
-        if ! rm -f -- "$dst" || ! cp -- "$f" "$dst" || ! chmod u+w -- "$dst"; then
-          echo "could not copy starter file $rel"
-          return 1
-        fi
-        count=$((count + 1))
-      done < <(find "$src_dir" -type f ! -path '*/__pycache__/*' ! -name '*.py[cod]' -print0 | LC_ALL=C sort -z)
-      [ "$count" -gt 0 ] || { echo "starter '$starter' has no files"; return 1; }
-      echo "copied $count starter file(s) into $dir"
+      # A saved job can resume here with check already done by an older version.
+      _pa_check_builtin_starter "$starter" || return 1
+      _pa_ensure_copy_parent "$dir" README.md || return 1
+      if ! rm -f -- "$dir/README.md" || ! printf '# %s\n' "$name" > "$dir/README.md"; then
+        echo "could not write README.md in $dir"
+        return 1
+      fi
+      echo "wrote README.md in $dir"
       ;;
     url)
       _pa_copy_template_url "$dir" "$starter" "$safe_starter" "$1"
@@ -694,7 +692,7 @@ _pa_step_push() { # <spec_json>
   echo "pushed main to $source"
 }
 
-project_create() { # --name <name> --folder <path> --starter node|python|<url> --home github|<url>|local --answers <file> [--public] [--token-stdin]
+project_create() { # --name <name> --folder <path> --starter empty|<url> --home github|<url>|local --answers <file> [--public] [--token-stdin]
   local tok_stdin=0 is_public=0 has_tok=0 spec='' rc=0
   local -a vargs=(_validate-create)
   while [ $# -gt 0 ]; do

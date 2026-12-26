@@ -21,11 +21,11 @@ pc3_run_github() { # <ans_file> <name> <tracker_json|empty> [extra_env...]
   local ans=$1 name=$2 tracker_json=$3 id rc=0
   shift 3
   jq -n --arg tr "$tracker_json" '{
-    setupArgs: ["--owner", "Dana", "--product", "src/", "--test", "node --test",
-      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no", "--spine", "no", "--survey", "no", "--pin"]
+    setupArgs: ["--owner", "Dana",
+      "--fast-lane", "no", "--research-lane", "no", "--survey", "no", "--pin"]
   } + (if $tr != "" then {tracker: ($tr | fromjson)} else {} end)' > "$ans"
   id=$(env "$@" PATH="$PA_BIN:$PATH" bash "$X" project create \
-    --name "$name" --folder "$T/$CASE/$name" --starter node --home github --answers "$ans") || rc=$?
+    --name "$name" --folder "$T/$CASE/$name" --starter empty --home github --answers "$ans") || rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "$name github create did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
   PC3_ID=$id
@@ -254,9 +254,10 @@ t_projectcreategithubsettings() {
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PC3_GH_ST PC3_ANS id sha dst=$T/$CASE/settings-app
   pc3_setup_github
   pa_answers_github "$PC3_ANS"
+  jq 'del(.setupArgs[2:6])' "$PC3_ANS" > "$PC3_ANS.tmp" && mv "$PC3_ANS.tmp" "$PC3_ANS" || fail "empty answers"
   touch "$PC3_GH_ST/reject-settings"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create --name settings-app --folder "$dst" \
-    --starter node --home github --answers "$PC3_ANS") || fail "could not start GitHub job"
+    --starter empty --home github --answers "$PC3_ANS") || fail "could not start GitHub job"
   # Only the worker passes the recorded GitHub host to the separate pack-commit process.
   pa_wait_terminal "$id"
   jq -e 'any(.steps[]; .name == "commit" and .state == "failed" and (.reason | contains("settings rejected")))' \
@@ -375,8 +376,8 @@ t_projectcreategithublegacypush() {
 
   # Bug caught: retrying a legacy GitHub job after push and commit were already done re-ran repository and failed
   # because refs/heads/main already held a commit after the first commit.
-  git -C "$T/$CASE/legacy-push-app" -c user.name="Dana" -c user.email="dana@example.com" \
-    commit -q --allow-empty -m "chore: pack commit" \
+  # Use setup's pack commit so HEAD still matches the state doctor must verify.
+  git -C "$T/$CASE/legacy-push-app" rev-parse --verify HEAD^ >/dev/null \
     && git -C "$PC3_GH_ST/repos/octocat__legacy-push-app/bare.git" fetch -q "$T/$CASE/legacy-push-app" main:refs/heads/main \
     || fail "could not seed second commit onto stand-in bare repo"
   jq -c 'del(.repositoryState, .repositoryId) | .state = "failed" | .steps |= map(if .name == "doctor" then .state = "failed" | .reason = "old doctor fail" else .state = "done" | .reason = null end)' \

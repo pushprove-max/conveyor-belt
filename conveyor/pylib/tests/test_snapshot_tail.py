@@ -726,27 +726,34 @@ class Cuts(unittest.TestCase):
                 "cost": {"cards": [1], "unpriced": [3]}, "declinedRest": [5], "historySum": hs or None, "landedUsd": 3.75, "landedEstimate": 1}, hs)
 
     def test_history(self):
-        """Bug caught: HISTORY is not written, or historySum is another sum: it is the cksum of the lists written less
-        every waitMaxSec and runSec and the origins, so it moves with an entry and not with the clock; a history that
-        cannot be written gives none and says so. The file and the sum are the ones the bash snapshot (lib/snapshot.sh)
-        wrote and gave."""
+        """Catch rereading the declined file on warm calls, missing history changes and clock-only invalidations."""
         m = FULL["metrics"]
         with tempfile.TemporaryDirectory() as st:
             # Bug caught: HISTORY had no day, so the Board laid a next day's landings into a record of the day before.
             hs = snaptail.history(F(st), dict(FULL, day="2026-11-10"), io.StringIO())
             path = os.path.join(st, "history.json")
             joined = json.loads(read(path))
-            joined["declinedRest"] = json.loads(read(path + ".declined-" + joined["declinedRest"]))
+            version = joined["declinedRest"]
+            sidecar = path + ".declined-" + version
+            joined["declinedRest"] = json.loads(read(sidecar))
             self.assertEqual(joined, {
                 "day": "2026-11-10", "landed": FULL["landed"], "metrics": {"cards": m["cards"], "origins": {"h24": {"o": 1}, "d7": {"o": 2}},
                                                       "blockedSpend": m["blockedSpend"], "splitOutcome": m["splitOutcome"]},
                 "cost": FULL["cost"], "declinedRest": FULL["declinedRest"], "pushedCards": FULL["pushedCards"]})
-            self.assertEqual(hs, "2032637978-685")
+            self.assertEqual(hs, "2456832737-746")
             moved = json.loads(json.dumps(FULL))
             moved["metrics"]["cards"][0]["metrics"]["waitMaxSec"] = 99
-            self.assertEqual(snaptail.history(F(st), moved, io.StringIO()), hs)
-            moved["landed"][0]["usd"] = 9
-            self.assertNotEqual(snaptail.history(F(st), moved, io.StringIO()), hs)
+            moved["metrics"]["cards"][0]["metrics"]["runs"][0]["runSec"] = 90
+            moved["metrics"]["rates"]["h24"]["byOrigin"]["o"] = 3
+            with mock.patch("builtins.open", wraps=open) as opened:
+                self.assertEqual(snaptail.history(F(st), moved, io.StringIO(), version=version), hs)
+            self.assertNotIn(sidecar, [call.args[0] for call in opened.call_args_list])
+            for key, value in (("landed", FULL["landed"][1:]), ("metrics", dict(m, cards=[])),
+                               ("cost", dict(FULL["cost"], cards=[])), ("pushedCards", []), ("declinedRest", [5])):
+                with self.subTest(key=key):
+                    changed = snaptail.history(F(st), {**FULL, key: value}, io.StringIO())
+                    self.assertIsNotNone(changed)
+                    self.assertNotEqual(changed, hs)
         err = io.StringIO()
         self.assertIsNone(snaptail.history(F("/nonexistent/st"), FULL, err))
         self.assertIn("cannot write /nonexistent/st/history.json", err.getvalue())

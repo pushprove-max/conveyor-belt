@@ -210,7 +210,7 @@ t_helpproject() {
     'usage: conveyor.sh project inspect <folder | address> --json' \
     'usage: conveyor.sh project options --json' \
     'usage: conveyor.sh project add <folder | address> --answers <file> [--token-stdin]' \
-    'usage: conveyor.sh project create --name <name> --folder <path> --starter node|python|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]' \
+    'usage: conveyor.sh project create --name <name> --folder <path> --starter empty|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]' \
     'usage: conveyor.sh project status <job id> --json' \
     'usage: conveyor.sh project retry <job id> [--token-stdin]'; do
     grep -qxF -- "$project_line" <<<"$HP_OUT" \

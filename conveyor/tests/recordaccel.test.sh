@@ -75,7 +75,7 @@ t_recordrestart() {
 t_recordnostart() {
   setup '[{"number":7,"title":"build"}]'
   serveeng "$SRC" 'nojobs
-    unset CONVEYOR_SH_ACCEL_SO BASH_ENV
+    unset CONVEYOR_SH_ACCEL_SO BASH_ENV CONVEYOR_SH_ACCEL_LOADER CONVEYOR_SH_ACCEL_CACHED_BY_LOADER CONVEYOR_SH_ACCEL_NO_COMPILE
     # Direct fallback must not restore the socket inherited across exec.
     export CONVEYOR_STDB_SOCK=$STUB/old/sock
     export CONVEYOR_SH_ACCEL_CACHED_ONLY=1 XDG_CACHE_HOME=$STUB/empty
@@ -96,7 +96,7 @@ t_machineaccel() {
   setup '[]'
   serveeng "$SRC" '
     . "$SRC/lib/machine.sh"
-    unset CONVEYOR_SH_ACCEL_SO BASH_ENV
+    unset CONVEYOR_SH_ACCEL_SO BASH_ENV CONVEYOR_SH_ACCEL_LOADER CONVEYOR_SH_ACCEL_CACHED_BY_LOADER CONVEYOR_SH_ACCEL_NO_COMPILE
     unset CONVEYOR_SH_ACCEL_CACHED_ONLY
     export XDG_CACHE_HOME=$STUB/cache
     if [ "$(type -t jq)" = builtin ]; then enable -d jq; fi
