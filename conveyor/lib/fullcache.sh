@@ -35,6 +35,8 @@ fullcached() { # <worktree> <commit>
   elif [ "$per" != true ] && [ -z "$fc" ]; then why='the pack sets neither test.fullPerFile nor test.fileCommand, so no file can run under the tracer alone'; fi
   rm -f "$wt.cachewhy"
   [ -z "$why" ] || { echo "conveyor: full-test: the test cache is not used: $why; every file runs"; tests "$wt" test.full; return; }
+  local -x CONVEYOR_DEPS_LINKS
+  CONVEYOR_DEPS_LINKS=$(tc_links "$wt") || return 1
   local TC_CMD TC_BATCH
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check() and tc_store()
   TC_CMD=$(if [ "$per" = true ]; then fullcmdkey "$wt" "test.full: $full"; else fullcmdkey "$wt" "test.fileCommand: $fc" noreport; fi) \

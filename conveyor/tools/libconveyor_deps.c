@@ -7,10 +7,12 @@
 //   M <relpath>  a path in the repository that was looked for and is missing (ENOENT, ENOTDIR)
 //   D <relpath>  a folder in the repository that was opened or listed (opendir, open of a folder): a file added to it
 //                can change the run
+//   F <link>     a read under a CONVEYOR_DEPS_LINKS target. tc_store adds the package inputs.
 //   f,m,d <abspath>  the same three kinds outside the repository. f and d append a tab and the observed version.
 //   X <abspath>  a path containing a newline
-// A path in $TMPDIR or in a .git/objects folder is not recorded (the deeper of $TMPDIR and the repository wins when
-// one holds the other). The allowed folders: /usr, /lib, /etc/ld.so*, /proc, /dev (and /dev/shm), /tmp; and the system
+// Paths in .git/objects are ignored. Linked targets are recorded even in $TMPDIR. For other paths, the deeper of
+// $TMPDIR (ignore) and the repository (record) wins when one holds the other.
+// The allowed folders: /usr, /lib, /etc/ld.so*, /proc, /dev (and /dev/shm), /tmp; and the system
 // files the owner allowed: /bin/sh (git runs it for a push to a local origin), /etc/ssl, /etc/ubuntu-fips and
 // /var/lib/crypto-config (libssl reads them as python starts its hash module). runtime_probe also allows Node's
 // program load with CONVEYOR_DEPS_NODE, its lock clock calibration and its isolate's initial memory sizing. A write-only
@@ -38,6 +40,7 @@
 #endif
 
 static char root[PATH_MAX], tmp[PATH_MAX], out[PATH_MAX];
+static char *links, *links_end;
 static int ready;
 static __thread int busy;
 static char *failed;
@@ -88,6 +91,13 @@ __attribute__((constructor)) static void deps_init(void) {
   else if (getcwd(cwd, sizeof cwd)) real_path(cwd, root);
   else return;
   if (t && *t) real_path(t, tmp);
+  const char *map = getenv("CONVEYOR_DEPS_LINKS");
+  if (map && *map) {
+    links = strdup(map);
+    if (!links) { if (failed) *failed = '1'; return; }
+    links_end = links + strlen(map);
+    for (char *s = links; *s; s++) if (*s == '\t' || *s == '\n') *s = 0;
+  }
   ready = 1;
 }
 
@@ -131,7 +141,7 @@ static int absolute(int dirfd, const char *p, char *res) {
 static size_t under(const char *p, const char *dir) {
   size_t n = strlen(dir);
   if (!n) return 0;
-  if (n == 1) return 1; // "/"
+  if (n == 1 && *dir == '/') return 1;
   return strncmp(p, dir, n) == 0 && (p[n] == 0 || p[n] == '/') ? n : 0;
 }
 
@@ -225,8 +235,16 @@ static void record_abs(const char *a, int ok, int err, int listed) {
   size_t alen = strlen(a), olen = sizeof objects - 1;
   if (strstr(a, "/.git/objects/") || (alen >= olen && strcmp(a + alen - olen, objects) == 0)) return;
   size_t r = under(a, root), t = tmp[0] ? under(a, tmp) : 0;
-  if (t && t >= r) return;
   if (!ok && err != ENOENT && err != ENOTDIR) return;
+  if (links) {
+    for (const char *s = links; s < links_end;) {
+      const char *rel = s + strlen(s) + 1;
+      if (rel >= links_end) break;
+      if (under(a, s) || (r && a[r] && under(a + r + 1, rel))) { emit('F', rel, NULL); return; }
+      s = rel + strlen(rel) + 1;
+    }
+  }
+  if (t && t >= r) return;
   // busy: this call records nothing
   int found = ok && fstatat(AT_FDCWD, a, &st, AT_SYMLINK_NOFOLLOW) == 0;
   int dir = found && S_ISDIR(st.st_mode);

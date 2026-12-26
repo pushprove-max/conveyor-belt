@@ -956,6 +956,21 @@ file, starting with the one it used last. It ignores passes from earlier version
 matches, Conveyor skips the file, prints `-- ok <file> (cached)` and counts it as passed. If only an older pass
 matches, Conveyor runs the file again.
 
+When a test reads a folder linked from the main checkout by `linkFromMain`, Conveyor checks the link and the
+package files in each parent folder up to the checkout root. The test runs again when a matching file changes.
+
+| Linked folder | Files Conveyor checks |
+| --- | --- |
+| `node_modules` | `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb` |
+| `.venv`, `venv` | `poetry.lock`, `uv.lock`, `Pipfile.lock` |
+| `vendor` | `Gemfile.lock`, `composer.lock` |
+| `.bundle` | `Gemfile.lock` |
+| `target` | `Cargo.lock` |
+| `Pods` | `Podfile.lock` |
+
+Conveyor keeps no pass if any linked folder the test reads has no matching file or is absent from the table.
+Keep the linked dependencies in sync with the package files. Conveyor does not check each file inside the link.
+
 These test files always run:
 
 - a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);

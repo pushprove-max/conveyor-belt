@@ -195,6 +195,26 @@ cachedeps() {
   fi
   printf '%s\n' "$so"
 }
+# setup_q_eval_link also uses these groups to warn about tracked lockfiles.
+NODE_LOCKFILES=(package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lock bun.lockb)
+PYTHON_LOCKFILES=(poetry.lock uv.lock Pipfile.lock)
+RUBY_LOCKFILES=(Gemfile.lock)
+PHP_LOCKFILES=(composer.lock)
+RUST_LOCKFILES=(Cargo.lock)
+POD_LOCKFILES=(Podfile.lock)
+
+# Only links to the matching main folder qualify. The tracer maps its absolute path back to the link.
+tc_links() { # <worktree>
+  local links paths p target
+  packget linkFromMain links && paths=$(jq -r '.[] | if test("[\\t\\n]") then error("invalid linkFromMain path") else . end' <<<"$links") || return 1
+  while IFS= read -r p; do
+    [ -n "$p" ] && [ -L "$1/$p" ] && [ -d "$MAIN/$p" ] && [ "$1/$p" -ef "$MAIN/$p" ] || continue
+    target=$(p_realpath "$MAIN/$p") || return 1
+    [[ $target != / && $target != *[$'\t\n']* && /$p/ != */../* && /$p/ != */./* && /$p/ != *//* ]] || {
+      echo "tc: invalid linkFromMain path $p ($target)" >&2; return 1; }
+    printf '%s\t%s\n' "$target" "$p"
+  done <<<"$paths"
+}
 # The content-addressed test cache (#2052): each pass of a test file whose run the tracer watched, one file a pass in
 # $ST/testcache/v1/, named <key>-<digest> or <key>-<card HEAD>-<digest> (tc_key(), tc_digest()), that holds
 # the run's read manifest (cachedeps(), with fingerprints on outside reads). tc_check() keeps a test off when one of its kept
@@ -203,7 +223,7 @@ cachedeps() {
 # digest holds the test's command (TC_CMD, set by the caller), the values of the environment names in TC_ENV and the
 # version of each tool in TC_TOOLS (installed apart from bash and the system, so an update of one changes no other
 # input: each tool .conveyor/test-machine.sh installs on its own, as the tracer does not record its paths). The manifest is hashed after the run, so a test that changes a file of the repository that it read is not one to keep.
-TC_SCHEMA=3 TC_KEEP=5000 TC_CANDIDATES=8 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
+TC_SCHEMA=4 TC_KEEP=5000 TC_CANDIDATES=8 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
 # No file in the change was read or checked for existence, and no parent folder was listed.
 tc_clean() { # <changed paths, one per line>, tc_lines on stdin
   awk 'FILENAME == ARGV[1] { if ($0 != "") { m[$0] = 1
@@ -306,7 +326,7 @@ tc_check() { # <worktree> <test file> [card: require and print the passing commi
 # (including TC_SOURCE for a card), empty when it kept none.
 # shellcheck disable=SC2034 # TC_STORED is read by fullstore() (lib/fullcache.sh)
 tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
-  local dir=${ST:?}/testcache/v1 l h k
+  local dir=${ST:?}/testcache/v1 l h k link p prefix found tmp files name
   TC_STORED=''
   [ "$4" = 0 ] || return 0
   cachedeps > /dev/null || return 0
@@ -314,12 +334,39 @@ tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
     printf 'conveyor: the test cache did not keep %s. %s\n' "$2" "$l" | tee -a "$1.test" >&2
     return 1
   fi
+  # A workspace can have its own package files and share the root lockfile.
+  while IFS=$'\t' read -r _ link; do
+    [[ -n $link && $'\n'$l$'\n' == *$'\nF '"$link"$'\n'* ]] || continue
+    case ${link##*/} in
+      node_modules) files=(package.json "${NODE_LOCKFILES[@]}");;
+      .venv|venv) files=("${PYTHON_LOCKFILES[@]}");;
+      vendor) files=("${RUBY_LOCKFILES[@]}" "${PHP_LOCKFILES[@]}");;
+      .bundle) files=("${RUBY_LOCKFILES[@]}");;
+      target) files=("${RUST_LOCKFILES[@]}");;
+      Pods) files=("${POD_LOCKFILES[@]}");;
+      *) files=();;
+    esac
+    prefix=${link%"${link##*/}"} found=''
+    while :; do
+      for name in "${files[@]}"; do
+        p=$prefix$name
+        if [ -f "$1/$p" ] && [ ! -L "$1/$p" ]; then l+=$'\nF '"$p"; found=1
+        elif [ -e "$1/$p" ] || [ -L "$1/$p" ]; then echo "tc: $p is not a regular package file" >&2; return 1
+        else l+=$'\nM '"$p"; fi
+      done
+      [ -n "$prefix" ] || break
+      prefix=${prefix%/}; prefix=${prefix%"${prefix##*/}"}
+    done
+    [ -n "$found" ] || { echo "tc: no lockfile or package manifest for $link, not keeping $2" >&2; return 0; }
+  done <<<"${CONVEYOR_DEPS_LINKS:-}"
+  l=$(LC_ALL=C sort -u <<<"$l") || return 1
   h=$(tc_digest "$1" "$2" "$l") && k=$(tc_key "$2") && mkdir -p "$dir" || return 1
   if [ -n "${TC_SOURCE:-}" ]; then
     [[ $TC_SOURCE =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]] || return 1
     k+=-$TC_SOURCE
   fi
-  printf '%s\n' "$l" > "$dir/.$k-$h.$$" && mv -f "$dir/.$k-$h.$$" "$dir/$k-$h" || { rm -f "$dir/.$k-$h.$$"; return 1; }
+  tmp=$(mktemp "$dir/.$k.XXXXXXXX") || return 1
+  printf '%s\n' "$l" > "$tmp" && mv -f "$tmp" "$dir/$k-$h" || { rm -f "$tmp"; return 1; }
   TC_STORED=$k-$h; [ "${TC_NOPRUNE:-}" = 1 ] || tc_prune "$dir"
 }
 # Of the passes in the folder, the TC_KEEP stored or hit last (the file's time) stay; the others are removed. Hidden

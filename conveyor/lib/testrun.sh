@@ -319,7 +319,7 @@ testrec() { # <worktree> <exit> <seconds>
 # ends it, <worktree>.wide) does not run again and fails with <worktree>.stop saying why. card() blocks a card whose
 # run left <worktree>.stop.
 tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest]
-  local prior='' manifest='' prekept=''
+  local prior='' manifest='' prekept='' TEST_LINKS=''
   local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS ws wa t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST='' TEST_SUITE_CORES='' TEST_SUITE_ONE_CMD=''
   TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; TEST_OWNSKIP=''; TEST_NONE=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult" "$1.zerocase"
   # The files the run before timed (testlist.sh timed()): kept below when this run keeps its passes and so may not run them; not when a pass line holds those times already (<worktree>.timesrec, cardland.sh pretest(): the Tests page would count that run twice).
@@ -372,9 +372,9 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   if [ "${3:-}" = pretest ] && ! pretestok; then [ -z "$mw" ] || printf '%s\n' "$mw" > "$1.whole"
     [ -n "$SLOT_HOME" ] || slot_free; slot_unask; return 1; fi
   TEST_WAIT=$ws; TEST_FREE=$((SLOT_N - $(slot_used))); w=$SECONDS; t0=$(date +%s)
-  testdispatch "$@"
+  testdispatch "$@" || { [ -n "$SLOT_HOME" ] || slot_free; slot_unask; return 1; }
   # Scope the tracer to this run and its retry (testagain).
-  [ -z "$TEST_DEPS" ] || local -x CONVEYOR_DEPS_DIR=$1.deps CONVEYOR_DEPS_LIB=$TEST_DEPS
+  [ -z "$TEST_DEPS" ] || local -x CONVEYOR_DEPS_DIR=$1.deps CONVEYOR_DEPS_LIB=$TEST_DEPS CONVEYOR_DEPS_LINKS=$TEST_LINKS
   testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; cardstore "$1" "$TEST_DEPS"; runnernote "$RUNOFF" >> "$1.test"
   # What a card's run passed, by the run that passed it (testlist.sh keptadd()), before a run again clears its logs.
   [ -z "$p" ] || keptadd "$1" "$rc" "$b"
@@ -490,12 +490,14 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
 testdispatch() {
   runfiles "$1"
   if [ -z "${2:-}" ] && TEST_DEPS=$(cardtrace "$1"); then
+    TEST_LINKS=$(tc_links "$1") || return 1
     [ -z "$manifest" ] || cardkeep "$1" "$prior" || echo "conveyor: could not check saved passes, running the selected tests" >&2
   fi
   [ -z "$cw" ] || printf '%s\n' "$cw" >> "$1.testlog/cache"
   # rerunlist drops off lines. Give them to testagain too, so it keeps the same files and cases off.
   off=$(grep $'^off\t' "$1.rerun" 2>/dev/null)
   kp=$(awk -F'\t' '$1 == "pass" {print $2}' "$1.rerun" 2>/dev/null)
+  return 0
 }
 # testslot(): the wait for a test slot, the live record saying so (waitFor: slot: rates(), jq/metrics.jq, leaves it out).
 testslot() { # <worktree>
