@@ -223,26 +223,48 @@ tc_links() { # <worktree>
 # digest holds the test's command (TC_CMD, set by the caller), the values of the environment names in TC_ENV and the
 # version of each tool in TC_TOOLS (installed apart from bash and the system, so an update of one changes no other
 # input: each tool .conveyor/test-machine.sh installs on its own, as the tracer does not record its paths). The manifest is hashed after the run, so a test that changes a file of the repository that it read is not one to keep.
-TC_SCHEMA=4 TC_KEEP=5000 TC_CANDIDATES=8 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
+TC_SCHEMA=5 TC_KEEP=5000 TC_CANDIDATES=8 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
 # No file in the change was read or checked for existence, and no parent folder was listed.
 tc_clean() { # <changed paths, one per line>, tc_lines on stdin
   awk 'FILENAME == ARGV[1] { if ($0 != "") { m[$0] = 1
     p = $0; if (!sub(/\/[^\/]*$/, "", p)) p = "."; d[p] = 1 } next }
     (/^[FM] / && (substr($0, 3) in m)) || (/^D / && (substr($0, 3) in d)) { exit 1 }' <(printf '%s\n' "$1") -
 }
-# Stored passes contain only lines. Live traces also carry a byte shared across forks.
+# Stored passes contain only lines. Live traces also carry a status shared across forks.
 tc_complete() {
-  if [ -e "$1.failed" ] || { [ -e "$1.status" ] && [ "$(< "$1.status")" != 0 ]; }; then
-    echo "tc: the tracer could not write the complete manifest $1" >&2
+  local status
+  if [ -e "$1.failed" ]; then
+    status=1
+    [ ! -f "$1.failed" ] || status+=$(< "$1.failed")
+  elif [ -e "$1.status" ]; then
+    status=$(< "$1.status") || return 1
+    [[ $status =~ ^[[:blank:]]+0$ ]] && status=0
+  else
+    status=0
+  fi
+  if [ "$status" != 0 ]; then
+    read -r status <<<"${status#1}"
+    echo "tc: the tracer could not write the complete manifest $1: ${status:-invalid trace status}" >&2
     return 1
   fi
   [ -f "$1" ] && [ -r "$1" ] || { echo "tc: the manifest $1 cannot be read" >&2; return 1; }
 }
 # Check outside inputs here so a merge cannot reuse a stale pass through tc_clean after a digest miss.
-tc_lines() { # <manifest> [store: bind the raw trace]
+tc_lines() ( # <manifest> [store|check] [worktree]
   tc_complete "$1" || return 1
-  python3 -IS "${CODE:-$HERE}/pylib/testdeps.py" "$1" "${2:-check}" "${TC_BATCH:-}"
-}
+  local config='' dir
+  if [ "${CONVEYOR_TEST_GIT_FSYNC:-}" != 1 ]; then
+    if [ "${2:-}" = store ]; then
+      [ -z "${3:-}" ] || config=$3.gitconfig
+    elif grep -q '^g ' "$1"; then
+      dir=$(mktemp -d) || return 1
+      trap 'rm -rf "$dir"' EXIT
+      config=$dir/gitconfig
+      testgit "$config" || return 1
+    fi
+  fi
+  python3 -IS "${CODE:-$HERE}/pylib/testdeps.py" "$1" "${2:-check}" "${TC_BATCH:-}" "${3:-}" "$config"
+)
 # sharedtests also reads manifests by filename alone. Exclude earlier tracer generations here.
 tc_key() { local s; s=$(printf '%s\t%s' "$TC_SCHEMA" "$1" | p_sha256) && [ -n "$s" ] && printf '%s\n' "${s:0:16}"; } # <test file>
 # The test files whose entry in the pack's test.files sets noCache true, one a line: no kept pass of one is used
@@ -275,7 +297,7 @@ tc_digest() { # <worktree> <test file> <checked lines>
   local d e p ls n=0 rc=0 inputs=${TC_CMD-}
   [ -n "$inputs" ] || inputs=$(tc_inputs '') || return 1
   d=$(mktemp -d) || return 1
-  { printf '%s\n' "$2"; sed -n 's/^[FM] //p' <<<"$3"; } | LC_ALL=C sort -u | cachesums "$1" > "$d/sums" || rc=1
+  { printf '%s\n' "$2"; sed -n '/\t/!s/^[FM] //p' <<<"$3"; } | LC_ALL=C sort -u | cachesums "$1" > "$d/sums" || rc=1
   : > "$d/dirs"
   while IFS= read -r p; do
     [ $rc = 0 ] || break
@@ -287,7 +309,7 @@ tc_digest() { # <worktree> <test file> <checked lines>
     elif [ -e "$1/$p" ] || [ -L "$1/$p" ]; then echo 'not a folder' > "$d/l$n"
     else echo missing > "$d/l$n"; fi
     printf '%s\t%s\n' "$p" "$d/l$n" >> "$d/dirs"
-  done < <(sed -n 's/^D //p' <<<"$3")
+  done < <(sed -n '/\t/!s/^D //p' <<<"$3")
   [ $rc = 0 ] && { [ ! -s "$d/dirs" ] || cut -f2 "$d/dirs" | git -C "$1" hash-object --no-filters --stdin-paths | paste <(cut -f1 "$d/dirs") - > "$d/dsums"; } \
     && : >> "$d/dsums" && {
       printf '%s\n' "$inputs"
@@ -312,14 +334,14 @@ tc_check() { # <worktree> <test file> [card: require and print the passing commi
       source=${BASH_REMATCH[1]}
     fi
     [ -n "$TC_CMD" ] || TC_CMD=$(tc_inputs '') || return 1
-    [ -f "$f" ] && l=$(tc_lines "$f") && h=$(tc_digest "$1" "$2" "$l") && [ "$h" = "${f##*-}" ] || continue
+    [ -f "$f" ] && l=$(tc_lines "$f" check "$1") && h=$(tc_digest "$1" "$2" "$l") && [ "$h" = "${f##*-}" ] || continue
     touch "$f" 2>/dev/null
     [ "${3:-}" != card ] || printf '%s\n' "$source"
     return 0
   done < <(ls -td -- "${ST:?}/testcache/v1/$k"-* 2>/dev/null)
   return 1
 }
-# Keeps the pass of a test file: only for exit status 0 and a manifest with no X line, and only with the tracer there
+# Keeps the pass of a test file: only for exit status 0 and a complete manifest, and only with the tracer there
 # (cachedeps()). Written to a hidden file of its own and renamed, so a check side by side never reads half of one;
 # then tc_prune(), but with TC_NOPRUNE=1 (a bulk store, fullstore(), prunes once at its end). Exit 1 for a manifest
 # tc_lines() refuses, or a pass that cannot be written. Sets TC_STORED to the name the pass is kept under
@@ -330,7 +352,7 @@ tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
   TC_STORED=''
   [ "$4" = 0 ] || return 0
   cachedeps > /dev/null || return 0
-  if ! l=$(TC_BATCH='' tc_lines "$3" store 2>&1); then
+  if ! l=$(TC_BATCH='' tc_lines "$3" store "$1" 2>&1); then
     printf 'conveyor: the test cache did not keep %s. %s\n' "$2" "$l" | tee -a "$1.test" >&2
     return 1
   fi

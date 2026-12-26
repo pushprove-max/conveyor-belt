@@ -62,6 +62,7 @@ def audit_after(n):
 
 class Users(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.dict(os.environ, XDG_CACHE_HOME=os.path.join(M, 'cache')))
         dh.fresh()
         dh.control_setup()
         self.ct = dh.login(trust=True, label='control-test')[1]

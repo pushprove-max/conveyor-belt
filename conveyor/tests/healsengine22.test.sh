@@ -165,7 +165,7 @@ for line in sys.stdin.buffer:
 # where the fixture is: the machine's home here, and a PATH folder first on PATH, are paths outside /tmp that do not
 # exist, so each lookup in them is recorded. The engine is a copy (a link would be read through to this checkout), with
 # one real case file, cardorigin.test.sh: its lib.sh runs git and jq. Node probes CPU and memory limits before
-# the Board file runs. A direct lookup must still be recorded. A newline must refuse the pass and name the path.
+# the Board file runs. A direct lookup and a missing newline path must both survive in the pass.
 # Only a run through the file runner exercises the tracer in both runtimes.
 t_h22realfile() {
   [[ $OSTYPE == linux* ]] && command -v gcc > /dev/null || return 0 # the real tracer is Linux's, built with gcc (cachedeps())
@@ -207,11 +207,11 @@ t_h22realfile() {
     cachedeps 2>&1 > /dev/null
     echo "deps rc $?"'
   grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'stored conveyor/tests/cardorigin.test.sh' "$T/$CASE/run.out" \
-    && grep -qxF "stored $board" "$T/$CASE/run.out" && ! grep -qF 'outside.test.mjs' "$FXWT.deps/.stored" \
+    && grep -qxF "stored $board" "$T/$CASE/run.out" && grep -qxF 'stored outside.test.mjs' "$T/$CASE/run.out" \
     && cut -f1 "$T/$CASE/deps.seen/outside.test.mjs" | grep '^[fm] /sys/fs/cgroup/cpu.max$' >/dev/null \
-    && grep -F 'the test cache did not keep outside.test.mjs.' "$FXWT.test" | grep -F '/nonexistent-conveyor\ninput: the path contains a newline' >/dev/null \
+    && grep -qF 'm /nonexistent-conveyor\ninput' "$T/$CASE/deps.seen/outside.test.mjs" \
     || fail "$(h22why "$T/$CASE")
-the card must keep the engine and Board passes and log the newline: $(cat "$T/$CASE/run.out" 2>&1; head -40 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
+the card must keep the engine, Board and newline passes: $(cat "$T/$CASE/run.out" 2>&1; head -40 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
 }
 # Why t_h22realfile's run (<case folder>) kept no pass, on one line: the release keeps only a case's FAIL line, cut to
 # 200 characters (testfails(), lib/testrun.sh), so this goes first on it: the run's rc, cachedeps() asked again, and
@@ -235,7 +235,7 @@ h22why() { # <case folder>
     [[ -f $f && $f != *.status && $f != *.failed ]] && m+=("$f")
   done
   if [ "${#m[@]}" -eq 0 ]; then echo "$s no manifest was written"; return 0; fi
-  echo "$s ${#m[@]} manifest(s), paths: $(grep -h '^[fmdX] ' "${m[@]}" | cut -f1 | cut -c3- | LC_ALL=C sort -u | head -40 | paste -sd' ' -)"
+  echo "$s ${#m[@]} manifest(s), paths: $(grep -h '^[fmd] ' "${m[@]}" | cut -f1 | cut -c3- | LC_ALL=C sort -u | head -40 | paste -sd' ' -)"
 }
 # A tracer status file hid a missing manifest and doubled the count when the manifest existed.
 t_h22whystatus() {
@@ -244,7 +244,7 @@ t_h22whystatus() {
     && printf 0 > "$d/a.test.sh.status" || fail "could not write the trace status"
   w=$(h22why "$T/$CASE")
   [[ $w == *'no manifest was written' ]] || fail "status counted as a manifest: $w"
-  printf '%s\n' 'F local' 'f /file' 'm /missing' 'd /dir' 'X /new\nline' > "$d/a.test.sh" || fail "could not write the manifest"
+  printf '%s\n' 'F local' 'f /file' 'm /missing' 'd /dir' 'm /new\nline' > "$d/a.test.sh" || fail "could not write the manifest"
   w=$(h22why "$T/$CASE")
   [[ $w == *'1 manifest(s), paths: /dir /file /missing /new\nline' ]] || fail "wrong manifest count or outside read: $w"
 }

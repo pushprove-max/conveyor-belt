@@ -468,6 +468,13 @@ setup() { # <issues json>: a fresh main repo, the three stubs, one billing and o
   casestate
   echo "$1" > "$STUB/issues.json"; PATH=$STUB:$PATH; clireport
 }
+
+sandboxstubs() {
+  printf '#!/usr/bin/env bash\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' > "$G/bwrap"
+  printf '#!/usr/bin/env bash\nwhile [ "$1" != -p ]; do shift; done; shift 2; exec "$@"\n' > "$G/sandbox-exec"
+  chmod +x "$G/bwrap" "$G/sandbox-exec" || fail "the sandbox stubs"
+}
+
 # A fresh report of the installed CLIs in the case's state folder, with the fixture's seats' models: names() then asks no
 # stub for its models. Bug: since #4037 it asked each one, so its warnings stood before the output a case reads, a stub
 # recorded a call of its own and one that waits held the case for 20 s; main was red in one test file after another. A

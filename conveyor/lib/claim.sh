@@ -743,7 +743,7 @@ sharedtests() { # <worktree> [<merged files, one a line>]
       # clean: no manifest read (the run's own, else each kept) reads a merged file (F, M) or lists its folder (D).
       if [ -n "${own[$f]:-}" ]; then ms=("$ST/testcache/v1/${own[$f]}"); [[ ${own[$f]} == "$k"-* && ${own[$f]} != */* ]] || ms=(-)
       else ms=("$ST/testcache/v1/$k"-*); fi
-      if c=$(for h in "${ms[@]}"; do tc_lines "$h" || exit 1; done 2>/dev/null) \
+      if c=$(for h in "${ms[@]}"; do tc_lines "$h" check "$1" || exit 1; done 2>/dev/null) \
         && tc_clean "$2" <<<"$c"; then
         clean+=("$f"); else drop+=("$f"); fi
     elif [ -n "$changed" ]; then drop+=("$f")

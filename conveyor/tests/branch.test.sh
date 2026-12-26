@@ -47,6 +47,8 @@ t_mockupbranch() {
 t_branch() {
   branchsetup; linkset '{"a.txt": ["a.test.sh"], "b.txt": ["a.test.sh"]}'; init=$(git -C "$R" rev-parse HEAD) # b.txt's change runs the stub test file
   # A good change on a branch that names no issue: one review, the changed tests, landed. No build session.
+  # These reviews run stub CLIs. A real private mount hides the trace from the reviewer.
+  G=$STUB sandboxstubs
   lane fast-lane b.txt bee; tip=$(git -C "$R" rev-parse fast-lane); echo "$GO" > "$STUB/review.1"
   out=$(loop land-branch fast-lane) || fail "a good branch did not land: $out"
   c=$(newest); count "0 1 1"
@@ -71,6 +73,7 @@ t_branch() {
 t_lanelandlink() {
   local v out c
   branchsetup; v=$T/$CASE/via; ln -s . "$v"
+  G=$STUB sandboxstubs
   # stub: codex refuses an -o path with a symlink in it, as codex 0.173 does
   printf '%s\n' '[ "$(cd "${out%/*}" && pwd -P)/${out##*/}" = "$out" ] || { echo "Error: Failed to open last message file \"$out\": Not a directory (os error 20)" >&2; exit 1; }' > "$STUB/review-cmd"
   lv() { (cd "$v/main" && CONVEYOR_MAIN=$v/main CONVEYOR_CARDS=$v/cards bash "$SRC/conveyor.sh" lane fast "$@"); }
@@ -480,6 +483,7 @@ t_branchslice() {
 t_branchprivmsg() {
   H=/home; export XDG_CONFIG_HOME=$T/$CASE/config # the home path is put together here, so this file holds none itself
   branchsetup; mkdir -p "$XDG_CONFIG_HOME/conveyor"; echo 'case:Zed' > "$STUB/terms"
+  G=$STUB sandboxstubs
   jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"; echo PUBLIC > "$STUB/visibility"
   fx_in 'splitcards c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$(jq -cn --arg t "Slice for Zed in '"$H"'/x" "[{title: \$t, doneWhen: [\"a\"], covers: [1], dependsOn: []}]")" 1'
   local out a c; a=$(jq -r '.cards[0].id' "$(nicards)")

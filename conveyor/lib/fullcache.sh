@@ -52,6 +52,7 @@ fullcached() { # <worktree> <commit>
   rm -f "$TC_BATCH"
   [ ${#spot[@]} = 0 ] || echo "conveyor: full-test: spot-checks ${#spot[@]} file(s) the test cache keeps as passed (testCacheSpotCheck $p%): ${spot[*]}"
   rm -rf "$wt.deps" && mkdir -p "$wt.deps" && { [ ${#hit[@]} = 0 ] || printf '%s\n' "${hit[@]}"; } > "$wt.cached" || { tests "$wt" test.full; return; }
+  local TC_FULL_GIT=$wt.gitconfig
   if [ "$per" = true ]; then
     CONVEYOR_SUITE_CACHED=$wt.cached CONVEYOR_DEPS_DIR=$wt.deps CONVEYOR_DEPS_LIB=$so tests "$wt" test.full; rc=$?
   elif [ ${#run[@]} = 0 ]; then : > "$wt.test"; rc=0
@@ -61,6 +62,8 @@ fullcached() { # <worktree> <commit>
       tests "$wt" test.full; rc=$?
   fi
   fullstore "$wt" '' "${!off[@]}"
+  rm -f "$TC_FULL_GIT"
+  TC_FULL_GIT=''
   # A pass stopped at its time limit (124) may not have reached a spot-checked file: only a failure it gave is one.
   # Bug: such a file was read as failed, so the whole suite ran again and its exit took the place of 124.
   for f in "${spot[@]}"; do
@@ -195,15 +198,16 @@ cardkeep() { # <worktree> <prior failures and partial runs>
 # this card's own run, until the next run under the tracer (cardtrace()).
 cardstore() { # <worktree> [traced: anything not empty]
   local fc TC_CMD TC_SOURCE no=() FS_STORED='' list=''
-  [ -n "${2:-}" ] && [ -d "$1.deps" ] || return 0
+  [ -n "${2:-}" ] || return 0
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_store()
-  if packget test.fileCommand fc 2>/dev/null && [ -n "$fc" ] && TC_SOURCE=$(git -C "$1" rev-parse --verify HEAD) &&
+  if [ -d "$1.deps" ] && packget test.fileCommand fc 2>/dev/null && [ -n "$fc" ] && TC_SOURCE=$(git -C "$1" rev-parse --verify HEAD) &&
     TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc"); then
     mapfile -t no < <(tc_nocache; printf '%s' "${TEST_CASES:-}" | cut -f1; awk -F'\t' '$1 == "ok" || $1 == "fail" || $1 == "off" { print $2 }' "$1.rerun" 2>/dev/null
       testrec "$1" 0 0 | jq -r '(.ranWhole // [] | arrays) as $w | .ranCases // {} | objects | keys - $w | .[]' 2>/dev/null)
     [ ! -s "$1.rerun" ] || list=$1.rerun
     fullstore "$1" "$list" "${no[@]}" >&2
   fi
+  rm -f "$1.gitconfig"
   rm -rf "$1.deps"; mkdir -p "$1.deps" && printf '%s' "$FS_STORED" > "$1.deps/.stored"
 }
 # The files kept off, each `-- ok <file> (cached)`, on the run's output and in its log (a file of <worktree>.testlog,

@@ -982,7 +982,7 @@ These test files always run:
 
 - a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);
 - a file that starts Bubblewrap (`bwrap`). Conveyor cannot check that the trace includes every read inside the sandbox.
-- a file that reads a path with a newline, or an input that Conveyor cannot read again or that changes
+- a file that reads an input that Conveyor cannot read again or that changes
   between the test's read and the cache check. The run log names the test file, the path and the reason.
 - each file of a run of failed cases alone.
 
