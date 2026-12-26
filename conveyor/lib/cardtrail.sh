@@ -2,12 +2,12 @@
 # shellcheck shell=bash
 # The trailer gate (trailergate()) and its texts: its fix session's ask, that session's reason and
 # the block's reason. <owed> is owing()'s lines (the trailers the pack requires and the card has not written), <dropped>
-# trailersdropped()'s (lib/donewhen.sh: the lines of <worktree>.trailers that trailers() drops, not of a forbidden
-# token). Bug (#2749): a Rollout: line too long to keep was dropped with no word, and the card landed without it; now
+# the Rollout and pack tokens among trailersdropped()'s lines (lib/donewhen.sh).
+# Bug (#2749): a Rollout: line too long to keep was dropped with no word, and the card landed without it; now
 # the session is told each such line, and one still dropped after it blocks the card. Sourced by lib/cardland.sh.
 # shellcheck disable=SC2154,SC2034 # trailergate() declares no variable of its own: each one it reads or sets is card()'s
 # The trailer gate: the trailers the pack requires of the files this change adds (commit.trailers, owing()), and the
-# lines of its trailers file that trailers() drops: a session writes them; still missing or dropped after it, the card
+# dropped lines for those tokens or Rollout: a session writes them; still missing or dropped after it, the card
 # blocks, never committing without them. cardready() (lib/cardland.sh) runs it on the change that lands, prereview()
 # with pre before a review is spent, so a missing trailer's session does not void that review and its judge. tsess:
 # empty, no session yet; pre, the first one ran before a review; 1, the last one ran. Each call, with pre or not, runs
@@ -17,7 +17,7 @@
 # trailers: review it again) or end (blocked).
 trailergate() { # [pre]
   go=end
-  owe=$(owing "$wt") && tdrop=$(trailersdropped "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers that the pack requires. Each when value must be a valid extended regular expression. Nothing landed"; return; }
+  owe=$(owing "$wt") && tdrop=$(trailerdrops "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers that the pack requires. Each when value must be a valid extended regular expression. Nothing landed"; return; }
   if [ -n "$owe$tdrop" ] && [ "${tsess:-}" != 1 ]; then
     tsess=${tsess:+1}; tsess=${tsess:-${1:-1}}; old=$(cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" fix || return 0; cmsg=$(trailers "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers of the card, so nothing landed"; return; }
     began "$c" "$n" fix
@@ -25,10 +25,21 @@ trailergate() { # [pre]
     redbrief "$c" "$n" "$br"; t=$(trailerask "$wt" "$owe" "$tdrop"); t=$(WARMRESUME=1 session "$wt" "$sprompt$t" fix builder "${t#$'\n\n'}" "$sprompt") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$(trailerwhy "$owe" "$tdrop")" '. + {reason: $r}' <<<"$t")" || return
-    tdrop=$(trailersdropped "$wt") && cardgit "$wt" add -A && [ "$(cardgit "$wt" write-tree)" = "$old" ] && [ "$(trailers "$wt")" = "$cmsg" ] || { ! cardhung "$c" "$n" "$wt" fix || return 0; go=next; return; }
+    tdrop=$(trailerdrops "$wt") || { block "$c" "$n" "$wt" "the engine could not read dropped commit trailers after the fix"; return; }
+    cardgit "$wt" add -A && [ "$(cardgit "$wt" write-tree)" = "$old" ] && [ "$(trailers "$wt")" = "$cmsg" ] || { ! cardhung "$c" "$n" "$wt" fix || return 0; go=next; return; }
   fi
   [ -z "$owe$tdrop" ] || { block "$c" "$n" "$wt" "$(trailerstop "$owe" "$tdrop")"; return; }
   go=''
+}
+trailerdrops() { # <worktree>
+  local dropped rules
+  dropped=$(trailersdropped "$1") || return 1
+  [ -n "$dropped" ] || return 0
+  packget commit.trailers rules || return 1
+  jq -Rr --argjson rules "$rules" 'if any(
+    capture("^\\s*(?:[-*+]\\s+|[0-9]+[.)]\\s+)?(?:[*]{2}|__)?`?(?<token>[A-Za-z][A-Za-z-]*)`?(?:[*]{2}|__)?\\s*:");
+    .token | ascii_downcase | IN("rollout", ($rules[].token | ascii_downcase)))
+    then . else "conveyor: ignored dropped commit trailer line \(.[0:80] | @json)\n" | stderr | empty end' <<<"$dropped"
 }
 trailerask() { # <worktree> <owed> <dropped>: the prompt's sections, each only when it has lines
   [ -z "$2" ] || printf '\n\n# A commit trailer is missing: write it and change nothing else\nThis change adds files that need a line in %s, and that file has none for them:%s' \

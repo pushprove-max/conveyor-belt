@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the checks with no model call before a review is spent (cardreview(), lib/card.sh, and prereview(),
-# lib/cardland.sh): a pending parse check of a merge onto main (mergeparse()), the commit trailers
+# lib/cardland.sh): a pending parse check of a merge onto main (mergeparse()), lint policy, the commit trailers
 # (trailergate(), lib/cardtrail.sh) and the persisted-contract check (contractgate(), lib/contract.sh). A fix session
 # here is a fix round with no review; cardready() still checks the trailers of the change that lands. Also the review
 # gate's lint fix after a split's fix (lintfixed).
@@ -11,6 +11,76 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+
+# An unrequested policy edit used to spend a review before the builder could undo it.
+# Leaving it in place gets one fix only and still requires the owner's yes.
+t_prereviewpolicy() {
+  ckpt after_build
+  tune '.lint = {commands: [{files: ["*.txt"], run: "true"}], policy: ["a.txt"]}'
+  fx_in "$PREREVIEW"'issue=$(jq -c ".[0]" "$STUB/issues.json")
+    visgate() { :; }
+    cardreview; echo "$go $pass" >> "$o"
+    pass=1; prereview; [ -z "$go" ] || exit 3
+    go=end; cardready'
+  allset
+  [ "$(head -2 "$T/$CASE/order")" = $'session: # Lint policy change\nnext 0' ] &&
+    grep -q "^block: .*it changes lint policy: a.txt" "$T/$CASE/order" ||
+    fail "policy fix did not precede review or replaced approval: $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
+# Stray lines must not spend a session. A dropped duplicate still matters for a
+# required token, even when its first line satisfied owing(). Markdown must not hide either token.
+t_prereviewdrops() {
+  ckpt after_build
+  tune '.commit.trailers = [{when: "^c.txt$", token: "Checked-by", ask: "Say who checked it."}]'
+  echo c > "$FXWT/c.txt" && git -C "$FXWT" add c.txt || fail "stage c.txt"
+  printf 'stray\nChecked-by: test\nNote: %0300d\n- **Note:** stray\n' 1 > "$FXWT.trailers"
+  fx_in "$PREREVIEW"'prereview; [ -z "$go$tsess" ] || exit 3
+    printf "Rollout: %0291d\nchecked-by:missing space\n" 1 >> "$wt.trailers"
+    printf "%s\n" "- Rollout: migrate" "**Checked-by:** test" "* **Rollout**: deploy" >> "$wt.trailers"
+    trailergate; echo "$go" >> "$o"
+    printf "%s\n" "$tdrop" >> "$o"'
+  allset
+  [ "$RC" = 0 ] && grep -q "ignored dropped commit trailer" "$T/$CASE/run.out" &&
+    grep -q "^session: # A commit trailer is dropped" "$T/$CASE/order" &&
+    grep -q "^block: .*still dropped" "$T/$CASE/order" &&
+    [ "$(tail -6 "$T/$CASE/order")" = "$(printf 'end\nRollout: %0291d\nchecked-by:missing space\n- Rollout: migrate\n**Checked-by:** test\n* **Rollout**: deploy' 1)" ] ||
+    fail "wrong dropped lines stopped the card: $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
+# Empty paths must skip the checker, even when the hook is installed.
+t_contractempty() {
+  ckpt after_build
+  tune '.guards.contract = {paths: [], deployScript: "deploy", contentPattern: "writer"}'
+  fx_in "$PREREVIEW"'contracthook() { echo called >> "$o"; return 1; }
+    prereview; [ -z "$go" ]'
+  [ "$RC" = 0 ] && [ ! -e "$T/$CASE/order" ] || fail "empty contract invoked hook or blocked: $(cat "$T/$CASE/run.out")"
+}
+
+# The landing test repeated the prereview walk. Reuse only a clean pass and
+# invalidate it for a changed tree, push history or checker.
+t_contractpass() {
+  ckpt after_build
+  tune '.guards.contract = {paths: ["a.txt"], deployScript: "deploy", contentPattern: "writer"}'
+  cat > "$T/$CASE/checker" <<EOF
+if [ "\$1" = --base-only ]; then git rev-parse HEAD; exit; fi
+echo walk >> "$T/$CASE/order"
+EOF
+  fx_in "$PREREVIEW"'contracthook() { echo "$T/$CASE/checker"; }
+    began() { :; }; pushgate() { echo test >> "$o"; return 1; }
+    prereview; [ -z "$go" ] || exit 3
+    cardtest
+    echo changed >> "$wt/a.txt"; git -C "$wt" add a.txt || exit 4
+    cardtest
+    git -C "$R" commit -qm advance --allow-empty || exit 5
+    cardtest
+    echo "echo BLOCKED: writer; exit 2" >> "$T/$CASE/checker"
+    contractwaived() { echo waived; }
+    cardtest; cardtest'
+  allset
+  [ "$(paste -sd "|" "$T/$CASE/order")" = "walk|test|walk|test|walk|test|walk|test|walk|test" ] ||
+    fail "wrong contract walks across prereview and cardtest: $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
 
 # The queue switch used to decide whether the same P3 review reached the fixer.
 t_p3minor() { p3review on off; }

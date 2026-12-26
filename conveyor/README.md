@@ -1589,7 +1589,8 @@ failures straight to the fix session. With no `card` verdict, what failed runs a
 The same fix limit and repeat-failure block apply.
 After the fix, the tests run again
 before the review. When the change goes onto main as it is now, the checks before a review run again on the new tree:
-the parse check of merged files, the commit trailers and the persisted-contract check. When one of them fails, a fix
+the parse check of merged files, lint policy, commit trailers and the persisted-contract check. The card gets
+only one fix session for lint policy, even if main moves again. When a check fails, a fix
 session starts and no review runs on that pass, or the card blocks when the check cannot run or its fix attempt was
 already spent. When main is red after a wait, the tests do not run again, and the
 review starts. This is also
@@ -2643,9 +2644,15 @@ findings and the owner's answers. It gives the judge's reasons only for findings
 A session that resumes gets the same details.
 
 Before the review gate, `cardreview()` runs the parse check of a merge onto main when one is due, also on a pass with
-a kept review. Before a review session, it runs the other checks that need no model (`prereview()`): the trailer gate
-and the persisted-contract check. Each fix session there is a fix round with no review. `cardready()` and the landing
-gate run the trailer gate and the contract check again on the change that lands.
+a kept review. Before a review session, `prereview()` checks lint policy, commit trailers and the persisted contract.
+With the rule Lint check on, a policy edit that the issue did not request and the owner has not approved gets one
+fix session. The builder can undo the edit or explain why the issue requires it. Each fix session here is a fix
+round with no review. `cardready()` still checks policy approval and commit trailers before the card lands.
+
+With no paths in `guards.contract`, Conveyor skips the persisted-contract check on the staged change.
+Otherwise, `cardtest()` can reuse a clean pass from `prereview()` while HEAD, the staged tree, the checker,
+the contract settings and the push bases stay the same. A refusal or a waiver never counts as a clean pass.
+Under the landing lock, `landone()` always checks the commits that will land without using the saved pass.
 
 The review gate (`lintgate`) is at the top of each pass of the review loop, in `cardreview()`: after the change is
 staged, before the choice between a kept review and a review session. With the rule Lint check on, the gate first

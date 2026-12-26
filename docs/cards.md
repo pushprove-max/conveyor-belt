@@ -1011,8 +1011,10 @@ of a runtime file marks the change as risky. For each matching source file that 
 test that names the writer and a changed reader. Without `guards.contract`, Conveyor skips the local
 deploy gate and reports no configured paths for the contract check.
 
-After the lint commands, the landing gate runs the persisted-contract check when the project's pre-push hook runs it
-(the hook names `--contract-range`). The check is the copy in the Conveyor install that the project uses: the
+If `guards.contract.paths` lists any paths and the project's pre-push hook names `--contract-range`, Conveyor
+runs the persisted-contract check before review. The Test step reuses a pass while the change, the checker and
+the push bases stay the same. Conveyor checks the commit again when it lands.
+The check is the copy in the Conveyor install that the project uses: the
 commit the pack pins, or the newest commit taken on this machine. So a change that the pre-push hook would refuse does
 not land. A refusal goes to a fix session with the check's message. The card's fix line keeps the reason `contract:
 <the check's BLOCKED line>`, which names the writer and the test the check wants for it. Then the card goes to a review again. The check
@@ -1069,7 +1071,8 @@ changed a trigger of a command that ran, the line says `tools ran as installed`:
 host, not as the change would install them.
 
 A change of lint policy needs your yes. Lint policy is each file that the pack's `lint.policy` matches, and the pack's
-`lint` field ([Lint](configuration.md#lint)). When a review lets such a card land, the card stops with the reason
+`lint` field ([Lint](configuration.md#lint)). Before review, the builder gets one session to undo an edit that
+needs your yes or explain why the issue needs it. If the edit stays and a review lets the card land, the card stops with the reason
 `lint policy: needs <owner>'s yes: it changes lint policy: <files>`, and the reason goes on the issue. If the card
 also stops for a visible change, it stops only once. That reason then names the policy files too, and one yes
 covers both. A change that only removes lines from a policy file that the `files` of a `ratchet: false` command
@@ -1659,8 +1662,9 @@ Board and the Foreman's status say when the sort ran.
 A change can need a step when you deploy it: a migration before the deploy, a new environment value or a flag. The
 reviewer writes this step as a `ROLLOUT:` line: the action, what fails without it, and its file and line. The builder
 writes one as a `Rollout:` line of the card's commit trailers. Conveyor does not keep a trailer line that is too long,
-that comes after the tenth line, or that does not have the form `<Token>: <text>`. When the card has such a line, it gets
-one fix session that must write the line again. If the line is still there after that session, the card stops before it
+that comes after the tenth valid line, or that does not have the form `<Token>: <text>`. If Conveyor drops a
+`Rollout:` line or a line whose token the pack lists in `commit.trailers`, the card gets a fix session to write
+the line again. Conveyor logs other stray lines and ignores them. If the fix still leaves a required line out, the card stops before it
 lands, and the reason shows the first 80 characters of each such line. Conveyor checks the trailers before each review
 session too, so that fix comes before a review reads the change. If a later fix makes a new trailer line necessary,
 the card gets one more session, before its next review or before it lands. A trailer line that is missing after that

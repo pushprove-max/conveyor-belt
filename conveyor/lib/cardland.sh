@@ -28,28 +28,7 @@ cardready() {
   # that were yeses to a visible change then (visiblelines): those after it are yeses to the policy alone, so the visible-change gate counts only those still there word for word (vl, vy: vislines(), lib/lint.sh), with Lint check off too.
   yesfrom='' ph='' pf='' vy=''; pb=$(lintkept); { vl=$(vislines "$pb" "$issue") && vy=$(jq -r 'if . == null then "" else length end' <<<"$vl"); } \
     || { block "$c" "$n" "$wt" "lint: the body $pb, kept for the owner's yes, has a policyyes, visibleyes, visiblelines or visible field that the engine cannot read, so nothing landed"; return; }
-  if lintrule; then
-    local lb # the policy files the caller of `land-branch --lint-policy yes` approved (lintcalled()'s land)
-    # The places of the diff are widened at least as far as in the hash the owner approved (lintpolicy()): all after
-    # its hash, as a path in its widths can hold a space.
-    ph=''; [ -z "$pb" ] || ph=$(jq -r '.policy // "" | index(" ") as $i | if $i then .[$i + 1:] else "" end' "$pb" 2>/dev/null) || ph=''
-    { packget lint pl && pf=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl" "$ph"); } || { block "$c" "$n" "$wt" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return; }
-    ph=${pf%%$'\n'*}; pf=$(tail -n +2 <<<"$pf")
-    [ -z "$pf" ] || [ -z "$pb" ] || ! lintyes "$issue" "$pb" "$ph" || { echo "conveyor: card $c: its lint policy change is the one $OWNER approved"; pf=''; }
-    # A policy file the card's issue names (lintcalled()) needs no yes, in every round: pf keeps only the others, so a
-    # stop names only those. The kept hash (ph) is still the whole diff's, so a yes to that stop covers it as before.
-    # So too a policy file the caller of `land-branch --lint-policy yes` approved (lintcalled()'s land).
-    t=''; lb=''; [ -z "$pf" ] || { t=$(lintcalled "$issue" "$pf" "$c") && pf=$(jq -r '.other | join(", ")' <<<"$t") && lb=$(jq -r '.land | join(", ")' <<<"$t") && t=$(jq -r '.called | join(", ")' <<<"$t"); } \
-      || { block "$c" "$n" "$wt" "lint: the engine could not read which lint policy files the card's issue calls for, so nothing landed"; return; }
-    [ -z "$t" ] || echo "conveyor: card $c: lint policy: called for by the issue: $t"
-    [ -z "$lb" ] || echo "conveyor: card $c: lint policy: approved at land-branch: $lb"
-    # A new stop keeps the widths this diff needs on this main, never the old approval's: a width kept from it (one
-    # number for every file, from before each file had its own) hashed the lines next to an edit, and a later main
-    # edit of one of them asked for the yes again. So too when the yes covers the diff: ph is what a stop for a visible
-    # change saves (visgate()) and what a fast merge widens from (settle(), lib/claim.sh).
-    [ -z "$ph" ] || [ -z "$pb" ] || { ph=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl") && ph=${ph%%$'\n'*} && [ -n "$ph" ]; } \
-      || { block "$c" "$n" "$wt" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return; }
-  fi
+  if lintrule; then policycheck "$c" "$wt" "$issue" "$pb" err || { block "$c" "$n" "$wt" "$err"; return; }; fi
   # The visible-change gate after the review (visgate()): a stop blocks the card, its reason in err.
   visgate || { block "$c" "$n" "$wt" "$err" post; return; }
   [ -z "$pf" ] || { lintstopbody "$issue" "$ph" "$vl" > "$wt.body"; block "$c" "$n" "$wt" "${LINTYES}it changes lint policy: $pf" post; return; }
@@ -202,10 +181,24 @@ mergeparse() {
 }
 # Just before each review session (cardreview(), lib/card.sh, beside pretest(), after the review gate's fixes), the checks with no model call, each with its own fix
 # session: one found after the review voids that review and its judge. A pending parse check (mergeparse()): cardreview() runs it before the review gate, and sets
-# it pending again when that gate's lint fix changed the change, so it runs here on what the fix left; the trailer gate (trailergate pre) and the persisted-contract check (contractgate()). cardready()
+# it pending again when that gate's lint fix changed the change, so it runs here on what the fix left. Then check lint policy,
+# the trailers (trailergate pre) and the persisted contract (contractgate()). cardready()
 # and cardtest() still run them on the change that lands. go: '' (on to the review), next (a fix round with no review, so pass is not counted) or end.
 prereview() {
   go=end; mergeparse; sx=$?; [ -z "${parsecheck:-}" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
+  if [ -z "${policyfixed:-}" ] && lintrule; then
+    go=end; policycheck "$c" "$wt" "$issue" "$(lintkept)" err || { block "$c" "$n" "$wt" "$err"; return; }
+    if [ -n "$pf" ]; then
+      policyfixed=1
+      began "$c" "$n" fix
+      redbrief "$c" "$n" "$br"
+      t=$'# Lint policy change\nUndo this lint policy edit, or explain why the issue requires it. Change nothing else. Files: '"$pf"
+      t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$t" fix builder "$t" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
+      checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "lint policy: $pf" '. + {reason: $r}' <<<"$t")" || return
+      cardgit "$wt" add -A || { block "$c" "$n" "$wt" "lint: could not stage the lint policy fix"; return; }
+      pass=$((pass - 1)); docpass=''; go=next; return
+    fi
+  fi
   go=end; trailergate pre; sx=$?; [ -z "$go" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
   go=end; contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 0) go='' ;; 2) pass=$((pass - 1)); docpass=''; go=next ;; esac
 }
