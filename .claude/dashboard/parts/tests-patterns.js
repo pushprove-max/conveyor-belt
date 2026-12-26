@@ -449,10 +449,15 @@
   function clusterPart(l, cs, pk, repo) {
     const h = S.ctx.h, ul = h('ul', 'tests-list tests-patterns-clusters'), batched = obj(S.d && S.d.healsBatched);
     const xs = list(l.clusterBatches).filter((c) => obj(c) && typeof c.id === 'string' && typeof c.area === 'string' && Array.isArray(c.ids));
+    const families = list(l.selfHeals && l.selfHeals.clusters);
     ul.dataset.item = 'triage:clusters';
-    ul.append(filled('li', 'board-label', 'Root-cause clusters', repo), filled('li', 'board-from', xs.length
+    ul.append(filled('li', 'board-label', 'Root-cause clusters', repo));
+    // Family samples are evidence, not a list of ids approved for a batch.
+    families.forEach((c) => ul.append(filled('li', 'tests-patterns-family',
+      `\`${c.id}\`: ${plural(c.count, 'entry', 'entries')} in ${plural(c.areaCount, 'area', 'areas')}`, repo)));
+    ul.append(filled('li', 'board-from', xs.length
       ? 'Self-heals with one root cause, in one area or more. File the scan\'s card that prevents the cause, or batch cards that fix the entries (`conveyor.sh heals batch`).'
-      : 'The scan found no cluster of self-heals with one root cause.', repo));
+      : 'The scan proposed no batch.', repo));
     xs.forEach((c) => {
       const li = h('li', 'tests-patterns-cluster'), ids = c.ids.filter((x) => typeof x === 'string'), multi = c.area === 'multi';
       const cause = typeof c.cause === 'string' ? `: ${c.cause}` : '';

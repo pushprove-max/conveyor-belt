@@ -75,7 +75,15 @@ import tempfile
 
 # The engine's Python library (../pylib), as `python3 -I -S` puts no PYTHONPATH on the path: its atomic writer.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from pylib.healaudit import MAXSAMPLES, MAXSTALE, healrates, healtimes, selfheals
+from pylib.healaudit import (
+    MAXCLUSTERS,
+    MAXPROMOTE,
+    MAXSAMPLES,
+    MAXSTALE,
+    healrates,
+    healtimes,
+    selfheals,
+)
 from pylib.landrate import COUNTSEC, TIMELIMIT, landedlist, limited, outcome
 from pylib.ruletext import defenses, notes
 from pylib.shellline import shellcode, shelllines, sleepcode, sleeplines
@@ -710,16 +718,21 @@ def run(a):
     facts = {k: doc[k] for k in keys}
     if a.source != 'commits':
         sh = facts['selfHeals'] = healsof(repo, a.state, commits)
-        stale = sh['dropStale']
-        sh['dropStaleCount'] = len(stale)
-        sh['dropStale'] = stale[:MAXSTALE]
+        full = {}
+        for key, limit in [('dropStale', MAXSTALE), ('promoteHarm', MAXPROMOTE), ('clusters', MAXCLUSTERS)]:
+            full[key] = sh[key]
+            sh[key + 'Count'] = len(sh[key])
+            # fit() can shorten sampleIds in place.
+            sh[key] = [row.copy() for row in sh[key][:limit]]
     prompt = fit(facts)
     if a.prompt:
         print(prompt, end='')
         if a.source != 'commits':
             # Only ids shown to the model qualify as proof in psparse().
-            sh['dropStaleShown'] = len(sh['dropStale'])
-            sh['dropStale'] = stale
+            sh['clustersShown'] = sh['clusters']
+            for key in ('dropStale', 'promoteHarm'):
+                sh[key + 'Shown'] = len(sh[key])
+            sh.update(full)
             return json.dumps(facts, separators=(',', ':')) + '\n'
     return prompt
 
@@ -766,7 +779,7 @@ def main(argv=None):
     p.add_argument('--state')
     p.add_argument('--source', choices=('commits', 'selfheals', 'both'))
     p.add_argument('--out', required=True)
-    p.add_argument('--prompt', action='store_true', help='print the model dossier and keep all stale entries in --out')
+    p.add_argument('--prompt', action='store_true', help='print the model dossier and keep all stale entries, harm candidates and clusters in --out')
     a = p.parse_args(argv)
     a.source = a.source or ('both' if a.state is not None else 'commits')
     if a.source != 'commits' and (a.state is None or not os.path.isdir(a.state)):

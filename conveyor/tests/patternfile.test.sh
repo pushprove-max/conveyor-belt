@@ -43,6 +43,18 @@ pflfix() {
     || fail "the store, the dossier or the scan could not be written"
 }
 
+# A second filing erased a dependency on a card already filed by the first request.
+t_patternfilewaves() {
+  pflfix
+  local f=$ST/testactions/0000000000c5.json
+  jq '.cards += [.cards[0] + {n: 16, tier: "AREA-RULE", depends: [1]}]' "$f" > "$f.next" && mv "$f.next" "$f" || fail "seed dependent card"
+  fx_in '. "'"$SRC"'/lib/suiteplan.sh" || exit 1
+    gh_write() { printf "%s\n" "${!#}" > "$T/$CASE/body"; echo "https://github.com/o/r/issues/$issue"; }
+    issue=77 psfile file 0000000000c5 --cards 1 && issue=78 psfile file 0000000000c5 --cards 16'
+  [ "$RC" = 0 ] && grep -qF "Card 16, wave 2" "$T/$CASE/run.out" && grep -qxF "Depends on: #77" "$T/$CASE/body" \
+    || fail "second request lost the wave or dependency: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (issue 3258): a scan that ended while `pattern-scan file` filed a card closed the card's pattern
 # between the check and the filing: the issue was filed all the same, and psmark() then set the closed pattern filed.
 # What must stay true: a pattern a scan closed gets no card filed, and a pattern filed is never closed under it. The

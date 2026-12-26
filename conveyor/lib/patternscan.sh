@@ -19,8 +19,8 @@
 
 # The six tiers of a prevention, cheapest to hold first.
 PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE-AUDIT"]'
-# The most patterns and cards one scan keeps; the most known patterns of the store its prompt names (psfacts()); the word cap of the core card rules a card may not add to.
-PSMAXPATTERNS=25 PSMAXCARDS=15 PSMAXKNOWN=100 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=2560
+# Limits on patterns per scan, cards per Board request, known patterns in the prompt and words in the core card rules.
+PSMAXPATTERNS=25 PSFILEMAX=15 PSMAXKNOWN=100 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=2560
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
 # signature, match, matchGlob (a LINT pattern's MATCH that its test matched, psmatches()), area, baselinePerWeek,
 # status (proposed, filed, landed, dismissed or closed), dismissReason, closedReason, closedAt (pslost()), writtenAt (the time a scan last wrote a proposed one, psstore()), filedIssue, filedIssues, filedEvidence: [{ref, signature, match, matchGlob, baselinePerWeek,
@@ -53,7 +53,7 @@ PROOF: <the SHAs of the commits of the range that show the pattern, comma-separa
 RULE: <what the card makes sessions do or not do, as one sentence>
 <the text of the issue: what to change and why, and a ## Done when section>
 END CARD
-Give at most 15 cards. Name no person, email address, link or home path in a card. Do not add to $PSCARDCORE when the dossier gives defenses.cardCoreWords of $PSCARDCOREMAX or more."
+Give a card for each pattern worth preventing. Give no card for any other pattern. Name no person, email address, link or home path in a card. Do not add to $PSCARDCORE when the dossier gives defenses.cardCoreWords of $PSCARDCOREMAX or more."
 # The id of a self-heal (h or d, then 12 hexadecimal digits); the most ids of one CLUSTER-BATCH line.
 PSHEALID='^[hd][0-9a-f]{12}$' PSMAXBATCH=25
 # What a scan of the self-heals (--source selfheals or both) is asked too, after PSASK. The triage lines are read
@@ -314,7 +314,7 @@ psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | 
 # the refusal, which names the line); when its target is
 # PSCARDCORE (in any case: a file system of macOS names the same file so), the dossier's defenses.cardCoreWords is under
 # PSCARDCOREMAX (a dossier with none refuses it); its title and text pass psprivate() (no person, email, link, handle,
-# home path or token), as does its RULE, and its text passes issueform(). The first PSMAXCARDS cards that read are kept. Each line or block that does not read is left out and named in skipped by
+# home path or token), as does its RULE, and its text passes issueform(). Each line or block that does not read is left out and named in skipped by
 # its line in the text (a PROOF that cites too few commits, by its PROOF line), with why. A line may start with the
 # marks of a list, quote, heading or emphasis. A MATCH line (`MATCH: <glob> | <regular expression>`, cut at its first |)
 # reads on the line under a kept PATTERN line (blank lines between) of the tier LINT with no signature, one a pattern;
@@ -449,7 +449,7 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
         elif $u != null then skip($c.proofLine; "CARD \($c.n) cites \"\($u)\" in PROOF, not a self-heal id that the dossier gives")
         elif $k < $min then skip($c.proofLine; "CARD \($c.n) cites \($ok | length | count("commit"))\(if $hs == [] then "" else " and \($hs | length | count("self-heal"))" end) of the scanned range in PROOF, fewer than \($min)")
         elif ($p.target | ascii_downcase) == ($core | ascii_downcase) and (($ccw | type) != "number" or $ccw >= $coremax) then skip($c.line; "CARD \($c.n) adds to \($core), which has \($ccw // "an unknown number of") words: \($coremax) or more")
-        else .cards += [$c | {n, line, title, pattern: $p.id, tier: $p.tier, target: $p.target, proof: ($ok + $hs), rule, body}] end)
+        else .cards += [$c | {n, line, title, pattern: $p.id, tier: $p.tier, wave: (($tiers | index($p.tier)) + 1), target: $p.target, proof: ($ok + $hs), rule, body}] end)
   | {patterns, cards, skipped, promoteHarm, dropStale, clusterBatches, gone, fenceRefused: (if $fr == "" then null else $fr end)}'
 psparse() { # <text file> <the record>
   local id f plan ccw gone heals areas sigs n t b why x bad='{}' mk fr
@@ -458,8 +458,8 @@ psparse() { # <text file> <the record>
   ccw=$(jq -c '.defenses.cardCoreWords | numbers' "$f.facts" 2>/dev/null) && [ -n "$ccw" ] || ccw=null
   # The self-heal ids the dossier gives (its selfHeals: promoteHarm, dropStale and the clusters' samples); none from a
   # dossier with no selfHeals, or one that does not read.
-  heals=$(jq -c --arg hid "$PSHEALID" '[.selfHeals | objects | ((.promoteHarm, .dropStale[:.dropStaleShown]) | arrays | .[] | objects | .id, .keptId),
-    (.clusters | arrays | .[] | objects | .sampleIds | arrays | .[]) | strings | select(test($hid))] | unique' "$f.facts" 2>/dev/null) && [ -n "$heals" ] || heals='[]'
+  heals=$(jq -c --arg hid "$PSHEALID" '[.selfHeals | objects | ((.promoteHarm[:.promoteHarmShown], .dropStale[:.dropStaleShown]) | arrays | .[] | objects | .id, .keptId),
+    ((.clustersShown // .clusters) | arrays | .[] | objects | .sampleIds | arrays | .[]) | strings | select(test($hid))] | unique' "$f.facts" 2>/dev/null) && [ -n "$heals" ] || heals='[]'
   # The area names of the dossier's selfHeals (the keys of its byArea, less none: an entry with no area), which a
   # CLUSTER-BATCH line's area must be one of, or multi; none from a dossier with none, or one that does not read.
   areas=$(jq -c '[.selfHeals | objects | .byArea | objects | keys[] | select(. != "none")]' "$f.facts" 2>/dev/null) && [ -n "$areas" ] || areas='[]'
@@ -488,10 +488,8 @@ psparse() { # <text file> <the record>
   # Each pattern keeps the self-heal ids that its kept cards cite (healIds), whose rate psstore() keeps once it lands.
   # A pattern that no kept card names is left out, named by its PATTERN line (issue 3257: such a pattern offered
   # nothing to file, and the store kept it).
-  plan=$(jq -c --argjson bad "$bad" --argjson maxc "$PSMAXCARDS" --arg hid "$PSHEALID" '.skipped += [.cards[] | $bad[.n | tostring] // empty]
-    | .cards |= map(select($bad[.n | tostring] == null))
-    | .skipped += [.cards[$maxc:][] | {line, why: "CARD \(.n) is over the limit of \($maxc) cards a scan"}]
-    | .cards |= (.[:$maxc] | map(del(.line)))
+  plan=$(jq -c --argjson bad "$bad" --arg hid "$PSHEALID" '.skipped += [.cards[] | $bad[.n | tostring] // empty]
+    | .cards |= map(select($bad[.n | tostring] == null) | del(.line))
     | [.cards[].pattern] as $named
     | .skipped += [.patterns[] | select(.id | IN($named[]) | not) | {line, why: "PATTERN \(.id) has no card"}]
     | .patterns |= map(select(.id | IN($named[])) | del(.line)) | .skipped |= sort_by(.line)

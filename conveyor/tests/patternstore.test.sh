@@ -131,6 +131,22 @@ print(r.status, json.dumps([x for x in ps.get("tests", {}).get("patternScan", {}
 # One pattern card fixture for mx/a.sh, shared by t_patternstoregone and t_patternstorestale.
 psmxcard() { printf '%s\n' "PATTERN: $1 | LINT | P2 | mx/a.sh | none | 1 | $1 again" 'CARD: Lint it' "FOR: $1" "PROOF: $2, $3" 'Add a lint.' ${4:+"$4"} '## Done when' '- The lint fails it.' 'END CARD'; }
 
+# A scan silently lost valid cards after the fifteenth, along with their patterns.
+t_patternallcards() {
+  setup '[]'
+  local ta=$ST/testactions a b n
+  a=$(printf 'a%.0s' {1..40}) b=$(printf 'b%.0s' {1..40})
+  mkdir -p "$ta" || fail "test actions folder"
+  printf '%s\n' "$a" "$b" > "$ta/0000000000c7.shas"
+  echo '{}' > "$ta/0000000000c7.facts"
+  for n in {1..22}; do
+    psmxcard "topic-$n" "$a" "$b"
+  done > "$ta/0000000000c7.txt"
+  fx_in 'psend "$TESTACTS/0000000000c7.txt" "{\"id\": \"0000000000c7\", \"mode\": \"history\"}" done'
+  [ "$RC" = 0 ] && jq -e '(.cards | length) == 22 and all(.cards[]; .wave == 1) and .skipped == []' "$T/$CASE/run.out" >/dev/null \
+    || fail "the scan did not keep all 22 first-wave cards: $(jq -c .skipped "$T/$CASE/run.out")"
+}
+
 # Bugs it catches (issue 3258): a scan's model could not say a known pattern no longer holds, so x-topic, for a gate
 # the owner turned off, stayed proposed for good; and a closed pattern that a later scan gave again stayed closed. The
 # scans end as a real one does (psend() with the state done). The first gives `GONE: x-topic | ...`: x-topic must be

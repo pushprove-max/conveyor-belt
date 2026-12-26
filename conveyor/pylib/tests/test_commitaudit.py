@@ -8,6 +8,7 @@ Run by conveyor/unit/unit.sh when a file below changes: PYTHONPATH=conveyor pyth
 # unit: conveyor/pylib/landrate.py
 # unit: conveyor/pylib/ruletext.py
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -17,6 +18,7 @@ import unittest
 from unittest import mock
 
 from pylib import healaudit, shellline
+from pylib.snapshot.suite import psheals
 
 TOOL = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'tools',
                     'commitaudit.py')
@@ -250,6 +252,24 @@ class Landed(unittest.TestCase):
         with open(out, encoding='utf-8') as fh:
             got = json.load(fh)
         self.assertEqual(sorted(got), ['defenses', 'headSha', 'mode', 'range', 'repo', 'scannedCommits', 'selfHeals'])
+
+    def test_model_samples_truncated_the_boards_harm_and_cluster_lists(self):
+        d = tempfile.mkdtemp(dir=self.tmp.name)
+        scan = '0000000000c7'
+        with open(os.path.join(d, 'selfheals.jsonl'), 'w', encoding='utf-8') as fh:
+            for i in range(40):
+                print(json.dumps({'id': f'h{i:012x}', 'effect': 'harm', 'finding': f'[P1] group{i % 20:02}'}), file=fh)
+        # The built-in family vocabulary has fewer than 20 groups.
+        families = [(f'group{i:02}', f'group{i:02}') for i in range(20)]
+        with mock.patch.object(healaudit, 'FAMILIES', families), mock.patch('sys.stdout', new_callable=io.StringIO) as prompt:
+            rc = ca.main(['--repo', self.repo, '--head', self.sha['M70'], '--diffs', 'none', '--source', 'selfheals',
+                          '--state', d, '--prompt', '--out', os.path.join(d, scan + '.facts')])
+        self.assertEqual(rc, 0)
+        board, model = psheals(d, scan), json.loads(prompt.getvalue())['selfHeals']
+        for key, count, limit in [('promoteHarm', 40, 30), ('clusters', 20, 15)]:
+            self.assertEqual(len(board[key]), count)
+            self.assertEqual(model[key + 'Count'], count)
+            self.assertEqual(model[key], board[key][:limit])
 
     def test_a_self_heals_scan_over_the_size_limit_with_no_diff_signatures_is_trimmed(self):
         # Bug caught: --source selfheals --diffs none leaves out the empty diffSignatures, and fit() read

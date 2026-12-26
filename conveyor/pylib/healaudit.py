@@ -15,11 +15,11 @@ is counted as "none"):
   escalationRadar {count, areas, files, families}: the dropped entries whose dropped.why is "harm" (moved up to a harm
       card), and of them [{area|file|family, count}], most first, at most MAXRADAR each; a family is family();
   promoteHarm [{id, severity, effect, area, file, reason}]: open entries of effect harm and P0 or P1, then open entries
-      on a file or of a family that ESCALATED or more harm drops name, at most MAXPROMOTE;
+      on a file or of a family that ESCALATED or more harm drops name. Only the model sees at most MAXPROMOTE;
   dropStale [{id, kind, file, line, keptId}]: open entries whose file is not on HEAD (gone(), missing-file), else whose
       quoted line no line of that file on HEAD holds (line-gone), else that name the same file:line as a newer open
       entry (duplicate; keptId names that entry, null for the other kinds). Only the model sees at most MAXSTALE;
-  clusters [{id, count, areaCount, sampleIds}]: open entries by family, most first, at most MAXCLUSTERS.
+  clusters [{id, count, areaCount, sampleIds}]: open entries by family, most first. Only the model sees at most MAXCLUSTERS.
 Sample lists are newest first, at most MAXSAMPLES."""
 import os
 import re
@@ -156,14 +156,14 @@ def promote(opn, harms, tag):
         out.append((rank, w['sev'], {'id': e['id'], 'severity': w['sev'], 'effect': name(e.get('effect')),
                                      'area': name(e.get('area')), 'file': w['file'], 'reason': why}))
     # sorted() keeps the newest-first order of opn within each rank and severity.
-    return [x for _, _, x in sorted(out, key=lambda x: (x[0], x[1]))][:MAXPROMOTE]
+    return [x for _, _, x in sorted(out, key=lambda x: (x[0], x[1]))]
 
 
 def clusters(opn):
     by = {}
     for e in opn:
         by.setdefault(family(e), []).append(e)
-    keys = sorted(by, key=lambda k: (-len(by[k]), k))[:MAXCLUSTERS]
+    keys = sorted(by, key=lambda k: (-len(by[k]), k))
     return [{'id': k, 'count': len(by[k]), 'areaCount': len({name(x.get('area')) for x in by[k]}),
              'sampleIds': [x['id'] for x in by[k]][:MAXSAMPLES]} for k in keys]
 

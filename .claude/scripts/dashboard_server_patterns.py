@@ -37,8 +37,7 @@ def lib_max(root, name, var):
 
 
 def ps_file_body(cards):
-    """The most a pattern-scan-file request may be: the Board sends a File press whole, as one request (the host checks
-    every edit before it files one card), and a scan has at most cards cards (PS_MAX_CARDS), each with an edited title
+    """The Board sends at most PS_MAX_CARDS per pattern-scan-file request, each with an edited title
     of up to TEST_ISSUE_TITLE characters (the Board's TITLE_MAX) and a text of up to TEST_ISSUE_BODY (the Board's
     BODY_MAX), each character 3 bytes at most in the JSON, and room for the rest of the request. A Board run from its
     release folder (cards None: no patternscan.sh) takes MAX_TEST_LIST_BODY, the most of a Tests page list action, and
@@ -48,7 +47,7 @@ def ps_file_body(cards):
     return cards * (_control.TEST_ISSUE_TITLE + _control.TEST_ISSUE_BODY) * 3 + _base.MAX_CONTROL_BODY
 
 
-PS_MAX_CARDS = lib_max(_control.PLUGIN_ROOT, 'patternscan.sh', 'PSMAXCARDS')
+PS_MAX_CARDS = lib_max(_control.PLUGIN_ROOT, 'patternscan.sh', 'PSFILEMAX')
 PS_FILE_BODY = ps_file_body(PS_MAX_CARDS)
 AUDIT_FILE_BODY = ps_file_body(40)  # ssotaudit.MAX_GROUPS per wave. Release Boards ship without conveyor/tools.
 RS_SHA = re.compile(r'[0-9a-f]{40,64}')  # the commit a diff scan read (release-scan's --sha), as the Board draws it

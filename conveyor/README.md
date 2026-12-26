@@ -2265,8 +2265,9 @@ whole history. `selfHeals` counts the open entries by effect, severity, way of h
 entries by reason. `hotspots` names the files of open entries, with the fix commits that changed each. `promoteHarm`
 names open P0 and P1 harm entries, and open entries on a file or of a kind that was moved up to harm two times or
 more. `dropStale` names open entries whose file is gone, whose quoted line is gone from its file, or that name the same
-file and line as a newer entry (`keptId`). The summary gives up to the first 50 and the total in `dropStaleCount`.
-With `--prompt`, the command prints the summary and keeps all the stale entries in the file for the Board.
+file and line as a newer entry (`keptId`). The summary gives the model up to the first 50 stale entries, 30 moves
+to harm and 15 clusters. It gives the totals in `dropStaleCount`, `promoteHarmCount` and `clustersCount`.
+With `--prompt`, the command prints the summary and keeps all three lists in full in the file for the Board.
 `escalationRadar` counts the entries moved up to harm by area, file and
 kind. `clusters` groups the open entries by kind, with sample ids.
 
@@ -3667,12 +3668,12 @@ A line with a self-heal id that the dossier does not give goes in `skipped`, and
 one.
 
 When the session ends, its record (`action` pattern-scan, `file` null) holds `mode` (`history`, or `diff` with
-`--diff`), `since`, `area`, `diffSpec`, `diffs`, `source`, `patterns`, `cards` (`[{n, title, pattern, tier, target,
+`--diff`), `since`, `area`, `diffSpec`, `diffs`, `source`, `patterns`, `cards` (`[{n, title, pattern, tier, wave, target,
 proof, rule, body, note}]`, `rule` and `note` null when there is none), `skipped` (`[{line, why}]`), `promoteHarm` (`[{id, severity, reason}]`), `dropStale` (`[{id, kind,
 reason}]`), `clusterBatches` (`[{id, area, count, ids, cause}]`) and `closed` (`[{id, reason}]`, the patterns
 that the scan closed). Each pattern has `healIds`: the self-heal ids
 that its cards cite. A line or block that cannot be read goes in `skipped`, with its line in the
-text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is not kept when:
+text and the reason. A scan keeps at most 25 patterns and all their valid cards. A card is not kept when:
 
 - its text has no `## Done when` section with a `- <item>` line;
 - its title, text or `RULE` line names a person, an email, a link or a handle, or holds a home path, a token or another item that
@@ -3759,7 +3760,8 @@ scan counted (`estimate` null), and for each landed pattern that has only the ol
 `conveyor.sh pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of the
 pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with the same rule, records, refusals and
 `--edit`. The wave of a card is the place of its tier in the list `LINT`, `AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`,
-`REFACTOR`, `RULE-AUDIT`, so the cheapest prevention is filed first. No card needs another card. Each card that it
+`REFACTOR`, `RULE-AUDIT`, so the cheapest prevention is filed first. A dependency on a card filed in an earlier
+request uses that card's issue number or card id. Each card that it
 files sets the `status` of its pattern to `filed` in `patterns.json`, and `filedIssue` to the issue number, or to the
 card id of a card with no GitHub issue. `filedIssues` keeps each card filed for the pattern, and the pattern becomes
 `landed` when any of them lands on main (the pack's `defaultBranch`), also after the archive run moved its records

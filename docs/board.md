@@ -3996,8 +3996,10 @@ or more of the sentence's content words are in one rule, the card shows a note u
 `REFACTOR` card, the note also says "If this check replaces that rule, say so in the card's text before you file it."
 The note changes nothing: you decide. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a
 `RULE-AUDIT` card get no note. **File N selected cards** files the
-cards that you checked and that show in a tier, with your edits (`conveyor.sh pattern-scan file`). The build machine checks all the cards
-before it files one: if it refuses one card, it files none. A card that is filed shows "Filed as" and
+cards that you checked and that show in a tier, with your edits (`conveyor.sh pattern-scan file`). The Board sends
+up to 15 cards per request, in wave order. It waits for each request to finish before it sends the next.
+If you switch projects, the Board continues filing in the original project. If a request fails, the Board stops
+and shows the earlier results with the reason. Cards already filed stay filed. A card that is filed shows "Filed as" and
 its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
 cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss**, **File N selected
@@ -4052,7 +4054,8 @@ When the scan read the self-heals, its drawer has four more parts:
   entries in this group, even when the scan gives the model only the first 50. Clear any that you want to keep.
   Click **Drop N stale/duplicate**, then click it again. Conveyor drops the checked entries that are still open
   (`conveyor.sh heals drop`). It skips entries that left the list or that a batch card holds.
-- **Root-cause clusters**: the groups of self-heals that the scan finds to have one root cause, with their area (or
+- **Root-cause clusters** shows each group of open self-heals and the number of entries and areas in it.
+  Below the counts are the batches that the scan proposes, with their area (or
   many areas), their ids and the cause. When a card of a pattern in a tier cites an entry of the group in its proof, **File
   prevention card** files that card. When batch cards already hold or fixed every entry of the group, the row shows
   **Batch cards filed** even after a reload. Otherwise, **Batch-fix cluster** files batch cards of the remaining entries
