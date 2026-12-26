@@ -302,6 +302,28 @@ test('a refused paste cannot report a successful insertion', async () => {
   } finally { page.close(); }
 });
 
+test('a 1006 close during b.csv reports saved a.csv and the second request outcome before reconnect', async () => {
+  const pending = Promise.withResolvers();
+  const page = await boot({ upload: opts => opts.body.name === 'a.csv'
+    ? jsonResp({ path: '/saved/a.csv' }) : pending.promise });
+  try {
+    const { w, sockets, pick, desktop, bar, insert, adapters } = page;
+    installFakeTimers(w);
+    pick(desktop, ['a.csv', 'b.csv'].map(name => new w.File(['data'], name)));
+    await settle();
+    assert.match(bar.textContent, /Uploading 2 of 2: b.csv/);
+    sockets[0].close(1006);
+    assert.ok(!bar.hidden);
+    assert.match(bar.textContent, /Connection lost.*b\.csv.*\/saved\/a\.csv/);
+    pending.resolve(jsonResp('No space', 507));
+    await settle();
+    assert.ok(!bar.hidden && insert.disabled);
+    assert.match(bar.textContent, /b\.csv: .*No space/);
+    assert.match(bar.textContent, /Upload stopped.*\/saved\/a\.csv/);
+    assert.deepEqual(adapters[0].pasteCalls, []);
+  } finally { page.close(); }
+});
+
 test('a reconnect keeps the completed path for manual insertion only in the original tab', async () => {
   const pending = Promise.withResolvers();
   const page = await boot({ upload: () => pending.promise });
@@ -309,14 +331,15 @@ test('a reconnect keeps the completed path for manual insertion only in the orig
     const { w, sockets, pick, desktop, adapters, select, bar, insert } = page;
     const timers = installFakeTimers(w);
     const file = new w.File(['data'], 'a.csv');
-    pick(desktop, [file, file]);
+    pick(desktop, [file, new w.File(['data'], 'later.csv')]);
     sockets[0].close(1006);
     pending.resolve(jsonResp({ path: '/saved/a b' }));
     await settle();
     const uploads = page.calls.filter(call => call.url.endsWith('/upload'));
     assert.equal(uploads.length, 1);
     assert.equal(uploads[0].opts.signal.aborted, false);
-    assert.ok(bar.hidden);
+    assert.ok(!bar.hidden && insert.disabled);
+    assert.match(bar.textContent, /Not sent: later\.csv/);
     timers.flush(w.DASH_TERM_UI.reconnectDelayMs(1));
     await settle();
     sockets[1].open();

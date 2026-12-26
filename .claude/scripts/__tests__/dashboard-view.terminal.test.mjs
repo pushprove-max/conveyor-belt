@@ -2064,6 +2064,39 @@ test('dead session shows exited badge, exit banner, captured output without WS a
   }
 });
 
+test('a 1006 close during upload keeps the exit code reported only by the session refresh', async () => {
+  const session = { id: 's-exit', kind: 'shell-local', repo: 'api' };
+  const pending = Promise.withResolvers();
+  const page = await bootTerminalPage({
+    fetchHandler(url) {
+      if (url === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [session], targets: [] });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tok' });
+      if (url === '/api/terms/s-exit/upload') return pending.promise;
+      if (url === '/api/terms/s-exit/history?lines=2000') return jsonResp({ lines: [], historySize: 0, alternateOn: false });
+      throw new Error('Unexpected request ' + url);
+    },
+  });
+  try {
+    const { doc, w, sockets } = page;
+    doc.querySelector('#srail-list [data-session-id="s-exit"] .sitem-sel').click();
+    await settle();
+    sockets[0].open();
+    const paste = new w.Event('paste', { bubbles: true, cancelable: true });
+    paste.clipboardData = { files: [new w.File(['data'], 'b.csv')] };
+    doc.getElementById('panes').dispatchEvent(paste);
+    const bar = doc.getElementById('term-upload-bar');
+    assert.match(bar.textContent, /Uploading 1 of 1: b.csv/);
+    session.dead = true;
+    session.exitStatus = 1;
+    sockets[0].close(1006);
+    await settle();
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Session exited \(exit 1\)/);
+    assert.match(bar.textContent, /Session exited \(exit 1\)\. Upload stops after b\.csv/);
+    pending.resolve(jsonResp('Session exited', 409));
+    await settle();
+  } finally { page.close(); }
+});
+
 // Bug it catches (#3742): unexpected WS close on a deleted session (404) or a newly exited session kept
 // showing "Disconnected. The terminal is still running in conveyor-term." with a broken Reconnect button.
 test('unexpected WS close distinguishes ended sessions from newly exited sessions and renders exit output', async () => {

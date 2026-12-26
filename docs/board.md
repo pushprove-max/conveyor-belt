@@ -188,8 +188,11 @@ local and remote sessions, the rail header shows each label separated by a comma
   Select up to 20 files at a time. A folder or more than 20 files stops the whole batch.
   Each file must contain data and be 25 MiB or smaller. Conveyor lists files it skips and pastes the saved paths into the prompt.
   It adds quotes where needed and a space at the end. **Cancel** stops the upload and leaves saved files in place.
-  If the terminal reconnects, the page goes into the background or you open **Find** or a dialog during an upload,
-  Conveyor stops after the current file. Return to the same session and close **Find** or the dialog.
+  If you select **Disconnect**, the session exits or the connection drops during an upload, Conveyor shows
+  the reason and the saved paths. It waits for the current file to finish, reports the result and lists any
+  files it did not send. If the connection drops, wait for the terminal to reconnect before you insert the paths.
+  If the page goes into the background or you open **Find** or a
+  dialog, Conveyor also stops after the current file. Return to the same session and close **Find** or the dialog.
   Select **Insert path** to paste the saved paths or **Dismiss** to forget them. Locking the terminal, closing
   the session or leaving the page also clears the paths.
   On each upload, Conveyor removes files older than 24 hours from inactive sessions only.

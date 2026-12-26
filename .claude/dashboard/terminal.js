@@ -98,7 +98,7 @@
   function activeHooks() {
     return {
       clearNotice,
-      resetTouch: () => { if (termUi) termUi.resetTouch(); },
+      resetTouch: () => termUi?.resetForTabChange(),
       closeHistory: (restore) => { if (termUi) termUi.closeHistory(restore); },
       saveLastSession: window.DASH_TERM_CHROME.writeLastSession,
     };

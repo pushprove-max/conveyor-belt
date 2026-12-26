@@ -74,6 +74,21 @@
     if (ctx.ui.upload?.busy || !available(ctx, target) || target.pane.hidden) overlay.hidden = true;
   }
 
+  function interruptUpload(ctx, batch) {
+    // Let the current POST return its path, but never resume automatic input after an interruption.
+    batch.interrupted = true;
+    const { entry } = batch;
+    const term = window.DASH_TERM_UI;
+    if (!batch.current || term.isEntryConnected(entry)) return;
+    const info = term.effectiveBannerInfo(ctx.state, term.activeSessionOf(ctx.state), entry);
+    let reason = 'Connection lost.';
+    if (info?.kind === 'disconnected') reason = 'Disconnected.';
+    else if (info?.kind === 'exited') reason = term.exitedBannerText(info.exitStatus);
+    else if (info?.kind === 'ended') reason = 'Session ended.';
+    const saved = batch.paths.length ? ' Saved: ' + batch.paths.join('') : '';
+    show(ctx, 'info', reason + ' Upload stops after ' + batch.current + '.' + saved);
+  }
+
   function syncUpload(ctx) {
     const { els, ui, state } = ctx;
     const batch = ui.upload;
@@ -83,13 +98,15 @@
       for (const entry of state.tabs.values()) entry.pendingUpload = null;
       resetUpload(ctx);
     } else if (batch && !ownsUpload(ctx, batch)) resetUpload(ctx);
-    // Let the current POST return its path, but never resume automatic input after an interruption.
-    else if (batch?.busy && !canPaste(ctx, batch)) batch.interrupted = true;
-    const pending = window.DASH_TERM_UI.activeEntryOf(state)?.pendingUpload;
-    if (pending && ready(ctx)) show(ctx, 'warn', pending.text, true);
+    else if (batch?.busy && !canPaste(ctx, batch)) interruptUpload(ctx, batch);
+    const entry = window.DASH_TERM_UI.activeEntryOf(state);
+    const pending = entry?.pendingUpload;
+    const canInsert = ready(ctx);
+    els.uploadInsert.disabled = !canInsert;
+    if (pending && (canInsert || !window.DASH_TERM_UI.isEntryConnected(entry))) show(ctx, 'warn', pending.text, true);
     else if (!els.uploadInsert.hidden) resetUpload(ctx);
     const session = window.DASH_TERM_UI.activeSessionOf(state);
-    const disabled = Boolean(ui.upload?.busy || pending) || !ready(ctx);
+    const disabled = Boolean(ui.upload?.busy || pending) || !canInsert;
     for (const button of [els.btnUpload, els.touchUpload]) {
       button.disabled = disabled;
       button.title = session && !supportedSession(session) ? FOREMAN_NOTICE : 'Upload files';
@@ -152,16 +169,19 @@
       ctx.ui.upload = null;
       return;
     }
+    const paths = [];
+    batch.paths = paths;
     batch.busy = true;
     syncUpload(ctx);
-    const paths = [];
     const warnings = [];
+    let stopped = false;
     try {
       for (const [index, file] of files.entries()) {
         if (!file.size || file.size > MAX_UPLOAD_BYTES) {
           warnings.push(file.name + (file.size ? ' exceeds 25 MiB.' : ' is empty.'));
           continue;
         }
+        batch.current = file.name;
         show(ctx, 'info', 'Uploading ' + (index + 1) + ' of ' + files.length + ': ' + file.name + '…');
         try {
           const data = await ctx.actions.fetchJson('/api/terms/' + encodeURIComponent(batch.targetId) + '/upload', {
@@ -175,13 +195,15 @@
         } catch (err) {
           if (!ownsUpload(ctx, batch)) return;
           warnings.push(file.name + ': ' + err.message);
-          if ([401, 403, 404, 409].includes(err.status)) {
-            return finishUpload(ctx, batch, paths, warnings, true);
-          }
+          stopped = [401, 403, 404, 409].includes(err.status);
         }
-        if (!canPaste(ctx, batch)) break;
+        if (stopped || !canPaste(ctx, batch)) {
+          const remaining = files.slice(index + 1);
+          if (remaining.length) warnings.push('Not sent: ' + remaining.map(item => item.name).join(', '));
+          break;
+        }
       }
-      finishUpload(ctx, batch, paths, warnings);
+      finishUpload(ctx, batch, paths, warnings, stopped);
     } finally {
       if (ctx.ui.upload?.seq === batch.seq) {
         ctx.ui.upload = null;

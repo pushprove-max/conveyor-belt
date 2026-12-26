@@ -449,7 +449,6 @@
   }
 
   function resetTouch(ctx) {
-    window.DASH_TERM_UPLOAD.resetUpload(ctx);
     clearTouchSelection(ctx);
     const changed = ctx.ui.ctrlArmed || ctx.ui.keyboardOpen;
     ctx.ui.ctrlArmed = false;
@@ -931,6 +930,10 @@
       handleTextareaBlur: (entryId) => handleTextareaBlur(ctx, entryId),
       handleKeyboardDismissed: () => setKeyboardOpen(ctx, false),
       resetTouch: () => resetTouch(ctx),
+      resetForTabChange: () => {
+        window.DASH_TERM_UPLOAD.resetUpload(ctx);
+        resetTouch(ctx);
+      },
       applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
       handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),
       handleWsMessage: (entry, ev) => window.DASH_TERM_WS.handleWsMessage(ctx, entry, ev),
@@ -985,6 +988,7 @@
     splitPasteLines,
     filterHistoryLines,
     formatHistoryTitle,
+    effectiveBannerInfo,
     exitedBannerText,
     bannerKindForStatus,
     endHeading,
