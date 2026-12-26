@@ -109,7 +109,7 @@ else:
         tc_lines "$m" store >/dev/null || exit 12
         # A sandbox exec loses the mapping. Check before namespace setup, even on hosts that forbid it.
         if command -v bwrap >/dev/null; then
-          CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bwrap --version && ! tc_lines "$m" || exit 15
+          CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bwrap --version && ! tc_lines "$m" store || exit 15
         fi
       else
         grep -qx "F dep" "$m" && ! tc_store "$FXWT" a.test.sh "$m" 0 && [ -z "$TC_STORED" ] || { echo "$mode"; exit 13; }
@@ -118,7 +118,7 @@ else:
     done
     # Filtering the run logs must not turn a failed trace into a clean manifest.
     fullstore "$FXWT" ""
-    [ -z "$FS_STORED" ] && ! tc_lines "$FXWT.deps/short.test.sh" || exit 14'
+    [ -z "$FS_STORED" ] && ! tc_lines "$FXWT.deps/short.test.sh" store || exit 14'
   [ "$RC" = 0 ] || fail "lost child reads, duplicate records or accepted incomplete trace ($RC): $(cat "$T/$CASE/run.out")"
 }
 
