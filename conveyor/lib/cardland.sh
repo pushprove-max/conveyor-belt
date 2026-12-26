@@ -117,7 +117,7 @@ cardlanding() {
   # Back from the landing rebuild with the same change outside documentation (docs) as on the test commit (docpass): it
   # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again; a rebuild
   # in doubt (docsdoubt()) does not: tested() writes no pass on it.
-  [ -z "$docpass" ] || { [ "$docs" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || tested "$wt" "$docpass"; docpass=''; }
+  [ -z "$docpass" ] || { [ "$docs" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || marktested "$c" "$n" "$wt" "$docpass" || return; docpass=''; }
   away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''
   if [ -z "$away" ]; then
@@ -127,7 +127,6 @@ cardlanding() {
   fi
   merged=''
   while :; do
-    redt='' redout='' mainreason='' # Only this run's failures can go on the landed line.
     if [ -n "$trc" ]; then
       # A product check failed on its change on main as it is now, in the pass that runs again there what failed in a
       # red run (cardtest(): tmain): that is the run's result. No run of its own tests is on this pass (own: testlist.sh carriedrec(), slowrec()).
@@ -136,6 +135,8 @@ cardlanding() {
       go=end; cardtest; sx=$?
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
     fi
+    # A reused pass still needs its landed reason and landone's check for an open repair card.
+    if [ "$rc" != 0 ] || [ -n "$own" ] || [ -n "$tskip" ]; then redt='' redout='' mainreason=''; fi
     # Its run did not run (no test.fileCommand), or was stopped, as it would have run more than the tests of its
     # change (tests(): <worktree>.stop): no run on main and no fix session, as a session cannot change the pack.
     # The card is blocked with that reason, which names the setting that fixes it.
@@ -144,6 +145,7 @@ cardlanding() {
     if [ $rc != 0 ]; then
       go=end; cardfailed; sx=$?
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
+      [ -n "$tskip" ] || marktested "$c" "$n" "$wt" || return
     fi
     # The test run lets it land, including a reviewed change with only main's failures. On every such path
     # the hidden test files of its issue run here, even under solo because the builder cannot run them.
@@ -274,7 +276,7 @@ cardtest() {
   # file (testrulespass(), after the test line is recorded).
   testedhere "$wt" || own=1
   [ -z "$own" ] || { ran=1; tests "$wt"; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; }
-  [ $rc != 0 ] || [ -z "$own" ] || { zerobounce || return 0; tested "$wt"; } # a change of code with no linked test goes back once (lib/zerotests.sh)
+  [ $rc != 0 ] || [ -z "$own" ] || { zerobounce || return 0; marktested "$c" "$n" "$wt" || return; } # a change of code with no linked test goes back once (lib/zerotests.sh)
   sec=$((SECONDS - sec)); stepwait end # its own run's wait for a slot too, which norun() clears from TEST_WAIT
   # The owner's skip-tests ended its run (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed(). A run that passed: the rule Mutation checks at Test step checks the card's changed test files (mutstep(), lib/mutate.sh), and a file under its minimum fails the step.
   [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1; [ $rc != 0 ] || { mutstep "$wt"; rc=$?; [ $rc != 2 ]; } || { block "$c" "$n" "$wt" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return; }
@@ -792,7 +794,7 @@ cardland() {
     if [ "$t" = "$REDGONE" ]; then
       echo "conveyor: card $c: $t: its tests run again"
       left=''; dec=''; fileup=''
-      redt='' redout=''; rm -f "$wt.ready"; caphold "$c" "$n" "$wt" land; go=again; return
+      redt='' redout=''; untested "$wt"; caphold "$c" "$n" "$wt" land; go=again; return
     fi
     # Refused by the persisted-contract check on the commit it would land on (landone(), lib/claim.sh: its reason starts
     # "contract: "): it goes back to its landing gate, where contractgate() gives the

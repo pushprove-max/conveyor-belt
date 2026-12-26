@@ -171,6 +171,7 @@ t_mainreviewunreadable() {
 redholdsetup() { setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo seven >> a.txt' b.txt base; }
 redholdcard() { # <commands> <times>; after redholdsetup
   fx_in 'cd "$R"; LOOPFIX=1 c=c7 n=7 wt=$FXWT issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" me=$$ cmsg=x mainsec=0 waitsec=0 behind="[]" LIVE=0.2
+    echo "{\"issue\":7}" > "$wt.ready"
     lintgate() { return 0; }; checks() { :; }; treecheck() { :; }; testedhere() { return 1; }
     tests() { echo own >> "$T/$CASE/own"; return 0; }
     [ -n "${REALSETTLE:-}" ] || settle() { return 0; }; s=$(git rev-parse "refs/heads/$BRANCH"); '"$1"'
@@ -214,7 +215,7 @@ redholdnow() { # <commands> <what it checks>; after redholdsetup
 # (a card that reaches its test step there starts its tests). Run in the background: the wait is polled as it runs.
 t_mainredholdwait() {
   redholdsetup
-  redholdwaits 'mainred c1 "a.test: one" a.test "$s"; echo "{\"issue\":7}" > "$wt.ready"'
+  redholdwaits 'mainred c1 "a.test: one" a.test "$s"'
   [ "$(grep '^pass' "$T/$CASE/run.out")" = "$(printf '%s\n' 'pass 1: go=again tests run 0' 'pass 2: go= tests run 1')" ] \
     || fail "once main moved the card did not go on to run its tests on its next pass: $(cat "$T/$CASE/run.out")"
 }
@@ -400,7 +401,7 @@ redstalewait() {
 t_mainredholdstale() {
   local -x REALSETTLE=1 # read by redholdcard(): the real settle(), not its stub
   redholdsetup
-  redholdwaits 'mainred c1 "a.test: one" a.test "$s"; echo "{\"issue\":7}" > "$wt.ready"
+  redholdwaits 'mainred c1 "a.test: one" a.test "$s"
       claim() { [ -e "$T/$CASE/free" ] || echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }; began() { :; }; capowed() { :; }
       record() { :; }; testrulespass() { :; }; testrec() { echo "{}"; }; firstrun() { echo "{}"; }; slowrec() { echo "{}"; }; slowtests() { :; }
       tests() { git -C "$wt" rev-parse HEAD >> "$T/$CASE/own"; return 0; }' redstalewait
