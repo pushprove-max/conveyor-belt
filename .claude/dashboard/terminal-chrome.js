@@ -47,7 +47,7 @@
 
   function statusLabel(status, session, entry) {
     if (status === 'connected') return 'Connected';
-    if (status === 'connecting') return 'Connecting…';
+    if (status === 'connecting') return entry?.reconnectAttempts ? 'Reconnecting…' : 'Connecting…';
     if (status === 'disconnected') return 'Disconnected';
     if (status === 'exited') {
       const code = exitStatusOf(session, entry);

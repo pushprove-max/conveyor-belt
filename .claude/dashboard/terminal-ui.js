@@ -9,7 +9,6 @@
   const HISTORY_MAX_LINES = 10000;
   const RECONNECT_BASE_MS = 1000;
   const RECONNECT_MAX_MS = 8000;
-  const RECONNECT_MAX_ATTEMPTS = 5;
   const SPLIT_MIN_WIDTH = 1100;
   const RAIL_SHEET_MAX_WIDTH = 820;
   const PHONE_MAX_WIDTH = 700;
@@ -955,7 +954,6 @@
     HISTORY_MAX_LINES,
     RECONNECT_BASE_MS,
     RECONNECT_MAX_MS,
-    RECONNECT_MAX_ATTEMPTS,
     reconnectDelayMs,
     controlBytesForKey,
     touchBytesForKey,

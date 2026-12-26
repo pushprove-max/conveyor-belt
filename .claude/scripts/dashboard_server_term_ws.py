@@ -165,6 +165,7 @@ class _TermWsPump:
         self.close_deadline = None
         self.close_reason = 'closed'
         now = time.monotonic()
+        self.opened_at = now
         self.next_recheck = now + self.recheck_interval
         self.next_keepalive = now + self.keepalive_interval
         self.next_dead_check = now + TERM_WS_DEAD_INITIAL_DELAY if self.session_id else None
@@ -337,11 +338,14 @@ class _TermWsPump:
         except self.ws_utils.LocalProtocolError:
             self._begin_close(1011, 'protocol error', 'ws-local-error')
 
-    def _mark_sock_eof(self, reason):
+    def _mark_sock_eof(self, reason, error=None):
         self.sock_read_want_write = False
         self.sock_eof = True
         if not self.closing:
             self.close_reason = reason
+            if error and self.slot is not None:
+                self.slot.close_details.update(error=error, durationMs=round((time.monotonic() - self.opened_at) * 1000),
+                                               queuedBytes=len(self.ws_inflight) + len(self.ws_out))
 
     def _flush_ws(self):
         while self.ws_inflight or self.ws_out:
@@ -357,12 +361,12 @@ class _TermWsPump:
             except (ssl.SSLWantWriteError, BlockingIOError):
                 self.sock_write_want_read = False
                 return
-            except (ssl.SSLError, OSError):
-                self._mark_sock_eof('socket-error')
+            except (ssl.SSLError, OSError) as exc:
+                self._mark_sock_eof('socket-error', type(exc).__name__)
                 return
             self.sock_write_want_read = False
             if sent <= 0:
-                self._mark_sock_eof('socket-error')
+                self._mark_sock_eof('socket-error', 'zero-byte-send')
                 return
             self.ws_inflight = self.ws_inflight[sent:]
             self._update_backpressure(progress=True)
@@ -380,8 +384,8 @@ class _TermWsPump:
         except (ssl.SSLZeroReturnError, ssl.SSLEOFError):
             self._mark_sock_eof('client-eof')
             return None
-        except (ssl.SSLError, OSError):
-            self._mark_sock_eof('socket-error')
+        except (ssl.SSLError, OSError) as exc:
+            self._mark_sock_eof('socket-error', type(exc).__name__)
             return None
         self.sock_read_want_write = False
         if not data:
@@ -709,7 +713,7 @@ def _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slo
         slot.released.set()
     if proc is not None:
         handler._term_audit('term-ws-close', user, ticket_rec['user'], result='ok',
-                            mode=ticket_rec['mode'], sessionId=session_id, reason=reason)
+                            mode=ticket_rec['mode'], sessionId=session_id, reason=reason, **slot.close_details)
 
 
 def _term_ws_enable_nodelay(conn):

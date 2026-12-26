@@ -288,12 +288,11 @@ test('termFontSizeForWidth, buildTermTheme, and readTermTheme derive responsive 
   assert.equal(ui.readTermFontFamily(fakeDoc, { getComputedStyle: () => ({ fontFamily: '', getPropertyValue: () => '' }) }, canvasEl), null);
 });
 
-// Bug it catches (#3765 slice 1): auto-reconnect backoff exceeded 8s cap, drifted from 1s/2s/4s/8s/8s, or used wrong attempt limit.
-test('reconnectDelayMs uses capped exponential backoff 1s, 2s, 4s, 8s, 8s with max 5 attempts', () => {
+// Bug it catches: reconnect delays grow past 8 seconds during a long outage.
+test('reconnectDelayMs doubles the wait up to 8 seconds', () => {
   const ui = loadUi();
   assert.equal(ui.RECONNECT_BASE_MS, 1000);
   assert.equal(ui.RECONNECT_MAX_MS, 8000);
-  assert.equal(ui.RECONNECT_MAX_ATTEMPTS, 5);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((n) => ui.reconnectDelayMs(n)), [1000, 2000, 4000, 8000, 8000, 8000]);
   assert.equal(ui.reconnectDelayMs(0), 1000);
   assert.equal(ui.reconnectDelayMs(NaN), 1000);

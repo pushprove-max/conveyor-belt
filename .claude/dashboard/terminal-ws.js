@@ -157,17 +157,19 @@
   async function reconcileClosedSession(ctx, entry) {
     clearPendingAck(entry);
     const { state, actions } = ctx;
-    const isCurrent = () => state.unlocked && !entry.disposed && state.tabs.get(entry.id) === entry;
+    const connectSeq = entry.connectSeq;
+    const isCurrent = () => state.unlocked && !state.unloading && !entry.disposed && !entry.ws
+      && state.tabs.get(entry.id) === entry && entry.connectSeq === connectSeq;
     if (!isCurrent()) return;
     const seq = state.loadTermsSeq;
     let data;
     try {
       data = await actions.fetchJson('/api/terms');
     } catch {
-      actions.scheduleReconnect(entry);
+      if (isCurrent()) actions.scheduleReconnect(entry);
       return;
     }
-    if (!isCurrent() || entry.ws || state.unloading) return;
+    if (!isCurrent()) return;
     if (seq !== state.loadTermsSeq) {
       actions.scheduleReconnect(entry);
       return;
@@ -181,7 +183,7 @@
       return;
     }
     actions.applyCapability(data, { keepId: entry.id });
-    if (!isCurrent() || entry.ws) return;
+    if (!isCurrent()) return;
     const session = state.sessions.find((s) => s.id === entry.id);
     if (!session) {
       window.DASH_TERM_UI.clearEntryTouchSelection(entry);

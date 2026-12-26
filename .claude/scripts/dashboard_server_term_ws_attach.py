@@ -19,6 +19,7 @@ class _TermAttachment:
         self.user = user
         self.shutdown = threading.Event()
         self.shutdown_deadline = None
+        self.close_details = {}
         self.released = threading.Event()
         self._wake_lock = threading.Lock()
         self.wake_r = -1

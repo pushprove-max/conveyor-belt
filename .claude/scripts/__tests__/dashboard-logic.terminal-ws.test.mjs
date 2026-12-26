@@ -184,6 +184,21 @@ test('guards against sending acks or arming timers on closed, replaced, or dispo
   assert.equal(h3.timers.length, 0);
 });
 
+// Bug it catches: a late session list undid Disconnect after a socket drop.
+test('reconcileClosedSession ignores a reply after Disconnect cancels the connection', async () => {
+  const { termWs, ctx, entry } = createHarness();
+  entry.ws = null;
+  entry.connectSeq = 1;
+  entry.status = 'connecting';
+  ctx.actions.fetchJson = async () => ({ sessions: [] });
+  ctx.actions.applyCapability = () => assert.fail('stale session list applied');
+  const pending = termWs.reconcileClosedSession(ctx, entry);
+  termWs.cancelPendingConnect(entry);
+  entry.status = 'disconnected';
+  await pending;
+  assert.equal(entry.status, 'disconnected');
+});
+
 // Bug it catches (#3847): clearPendingAck, openExitedSession, or reconcileClosedSession left an ack timer
 // running or pendingAckBytes non-zero after exit/close/reconcile.
 test('clearPendingAck, openExitedSession, and reconcileClosedSession clear pending ack timer and byte count', async () => {

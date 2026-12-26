@@ -312,10 +312,10 @@ shows the host name, **remote** or **local**.
 - Select **×** on a tab or rail row, or **End** in the phone list, to see **Disconnect** and **End session** for that
   session. **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session**
   stops the process and deletes the tmux session.
-- If a connection drops, `/terminal` retries automatically with increasing delays before showing the **Disconnected**
-  banner with **Reconnect** (or **Unlock to reconnect** if locked). If a
-  connection fails, the **Error.** banner shows the error message and offers **Retry** (or **Unlock to reconnect** if
-  locked).
+- If a connection drops, the terminal keeps its text and shows **Reconnecting…**. While the pane is visible,
+  the Board retries after 1 second, then 2 seconds, then 4 seconds, then every 8 seconds. If you select
+  **Disconnect**, select **Reconnect** to open the link again. If the Board is locked, select **Unlock to reconnect**.
+  If the connection fails to open, the **Error.** banner shows the error and offers **Retry**.
 - Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. If a
   command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
   **Session exited** banner. When terminals are unlocked, the banner for an exited Foreman pane also offers

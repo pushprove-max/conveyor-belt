@@ -2906,9 +2906,8 @@ test('split-mode switch closes the replaced pane WebSocket', async () => {
   }
 });
 
-// Bug it catches (#3765 slice 1): unexpected WS close skipped capped exponential backoff (1s, 2s, 4s, 8s, 8s; max 5)
-// or showed the manual Reconnect banner before exhausting auto-reconnect attempts; Disconnect left History open.
-test('auto-reconnect uses 1s/2s/4s/8s/8s backoff before manual Reconnect banner and Disconnect closes History', async () => {
+// Bug it catches: the sixth drop required a click or lost the old terminal output.
+test('auto-reconnect keeps text past five retries and Disconnect cancels backoff and closes History', async () => {
   const sessions = [{ id: 's-r', kind: 'shell-local', repo: 'api', label: 'retry shell' }];
   const timers = [];
   let nextTimerId = 1;
@@ -2947,13 +2946,16 @@ test('auto-reconnect uses 1s/2s/4s/8s/8s backoff before manual Reconnect banner 
     sockets[0].open();
     assert.equal(doc.getElementById('btn-sbar-disconnect').hidden, false);
 
-    // Trigger 5 unexpected closes and confirm delays are 1000, 2000, 4000, 8000, 8000 before manual Reconnect banner.
-    const expectedDelays = [1000, 2000, 4000, 8000, 8000];
+    sockets[0].receive(new TextEncoder().encode('before').buffer);
+    const expectedDelays = [1000, 2000, 4000, 8000, 8000, 8000];
     for (let i = 0; i < expectedDelays.length; i += 1) {
+      const before = timers.length;
       sockets[i].close(1006, 'drop');
       await settle();
       await settle();
       assert.equal(doc.getElementById('banner-disc').hidden, true, `banner hidden during attempt ${i + 1}`);
+      assert.equal(doc.getElementById('sbar-state').textContent, 'Reconnecting…');
+      assert.equal(timers.length, before + 1);
       const timer = timers.at(-1);
       assert.equal(timer.ms, expectedDelays[i]);
       assert.equal(timer.cleared, false);
@@ -2963,21 +2965,12 @@ test('auto-reconnect uses 1s/2s/4s/8s/8s backoff before manual Reconnect banner 
       assert.equal(sockets.length, i + 2);
     }
 
-    // 6th close exhausts max 5 attempts and shows manual Reconnect banner without claiming "still running".
-    const timerCount = timers.length;
-    sockets[5].close(1006, 'drop');
-    await settle();
-    await settle();
-    assert.equal(timers.length, timerCount);
-    assert.equal(doc.getElementById('banner-disc').hidden, false);
-    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
-    assert.doesNotMatch(doc.getElementById('banner-disc-text').textContent, /still running/i);
+    sockets[6].open();
+    sockets[6].receive(new TextEncoder().encode('after').buffer);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+    assert.deepEqual(page.adapters[0].writes, ['before', 'after']);
 
     // Open History then click Disconnect -> History overlay closes and Disconnected banner shows.
-    doc.getElementById('btn-reconnect').click();
-    await settle();
-    await settle();
-    sockets[6].open();
     doc.getElementById('btn-history').click();
     await settle();
     assert.equal(doc.getElementById('history-ov').hidden, false);
@@ -3003,6 +2996,8 @@ test('auto-reconnect uses 1s/2s/4s/8s/8s backoff before manual Reconnect banner 
     await settle();
     assert.equal(pendingTimer.cleared, true);
     assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
+    assert.doesNotMatch(doc.getElementById('banner-disc-text').textContent, /still running/i);
   } finally {
     page.close();
   }
@@ -3727,7 +3722,7 @@ test('WS error followed by close(1006) reconciles /api/terms and schedules backo
     await settle();
 
     assert.equal(termsCalls, termsBefore + 1, 'close(1006) after error must reconcile via /api/terms');
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Reconnecting…');
     assert.equal(doc.getElementById('banner-disc').hidden, true);
     const activeTimers = timers.slice(timersBefore).filter((t) => !t.cleared);
     assert.equal(activeTimers.length, 1, 'close(1006) after error must schedule a reconnect timer');
@@ -3745,9 +3740,9 @@ test('WS error followed by close(1006) reconciles /api/terms and schedules backo
   }
 });
 
-// Bug it catches (#3779): relaxing error guard for close(1006) must not turn non-1006 closes after error
-// (such as protocol error 1002) into silent reconnect loops.
-test('WS error followed by non-1006 close keeps Error banner without reconnecting', async () => {
+// Bug it catches: an error before a server close left a live terminal stuck on Error.
+test('WS error followed by non-1006 close retries a live session', async () => {
+  let ticketCalls = 0;
   const sessions = [{ id: 's-e1002', kind: 'shell-local', repo: 'api', label: 'proto shell' }];
   const timers = [];
   let nextTimerId = 1;
@@ -3759,7 +3754,10 @@ test('WS error followed by non-1006 close keeps Error banner without reconnectin
         termsCalls += 1;
         return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
       }
-      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-e1002' });
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        if (++ticketCalls === 2) return jsonResp('restarting', 503);
+        return jsonResp({ ticket: 'tok-e1002' });
+      }
       throw new Error(`unexpected fetch: ${method} ${url}`);
     },
     setup: (w) => {
@@ -3788,11 +3786,56 @@ test('WS error followed by non-1006 close keeps Error banner without reconnectin
     await settle();
     await settle();
 
-    assert.equal(termsCalls, termsBefore, 'non-1006 close after error must not reconcile /api/terms');
-    assert.equal(timers.slice(timersBefore).filter((t) => !t.cleared).length, 0, 'non-1006 close after error must not schedule reconnect');
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
-    assert.equal(doc.getElementById('banner-disc').hidden, false);
-    assert.match(doc.getElementById('banner-disc-text').textContent, /WebSocket connection failed/i);
+    assert.equal(termsCalls, termsBefore + 1);
+    assert.equal(timers.slice(timersBefore).filter((t) => !t.cleared).length, 1);
+    timers.at(-1).fn();
+    await settle();
+    assert.equal(timers.at(-1).ms, 2000);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Reconnecting…');
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches: a ticket answered after split collapse left the promoted pane stuck on Connecting.
+test('ending the active session reconnects a pane hidden during its split ticket request', async () => {
+  const sessions = [
+    { id: 's-a', kind: 'shell-local', repo: 'api', label: 'tab a' },
+    { id: 's-b', kind: 'shell-local', repo: 'web', label: 'tab b' },
+  ];
+  const full = makeLastSessionFetch(() => sessions, [], () => jsonResp({ killed: true }));
+  const pending = Promise.withResolvers();
+  let requests = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms/ticket' && JSON.parse(opts.body).sessionId === 's-b' && ++requests === 1) {
+        return pending.promise;
+      }
+      return full(url, opts);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('.sitem[data-session-id="s-a"]').click();
+    await settle();
+    sockets[0].open();
+    doc.getElementById('btn-split').click();
+    await settle();
+    assert.equal(requests, 1);
+    doc.getElementById('btn-split').click();
+    pending.resolve(jsonResp({ ticket: 'hidden' }));
+    await settle();
+    assert.equal(sockets.length, 1);
+
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.equal(requests, 2);
+    assert.match(sockets[1].url, /\/s-b$/);
+    sockets[1].open();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
   } finally {
     page.close();
   }
@@ -5609,14 +5652,14 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
     assert.equal(tab.querySelector('.term-progress'), null);
     assert.equal(rail.querySelector('.term-progress'), null);
 
-    // Bug it catches (F1): server WebSocket close left the stale progress bar visible during "Connecting…"
+    // Bug it catches (F1): server WebSocket close left the stale progress bar visible during "Reconnecting…"
     // when the ws close handler did not clear entry.progress (unlike Disconnect, which clears it in closeEntryWs).
     adapters[0].emitProgress({ state: 1, value: 55 });
     assert.ok(doc.querySelector('#tab-list .gtab .term-progress'));
     sockets[0].close(1000, 'session detached');
     await settle();
     await settle();
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Reconnecting…');
     assert.equal(doc.querySelector('#tab-list .gtab .term-progress'), null);
     assert.equal(doc.querySelector('#srail-list .sitem .term-progress'), null);
 
@@ -6139,7 +6182,7 @@ test('OSC 7501 renders literal details and clears on close, disconnect, error an
     await settle();
     await settle();
     assertNoProgramStatus('warn');
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Reconnecting…');
 
     doc.getElementById('btn-reconnect').click();
     await settle();
