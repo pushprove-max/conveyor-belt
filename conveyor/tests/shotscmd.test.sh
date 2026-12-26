@@ -530,3 +530,55 @@ t_shotscmdsandbox() {
     [ ! -e "$ST/pwn" ] && [ ! -e "$ldir/pwn" ] || { echo "state or ledger file created"; exit 20; }'
   [ "$RC" = 0 ] || fail "real buildersandbox shot isolation failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# A builder could rewrite external state, host settings and installed versions. Only shots.lock needs a host write.
+t_shotscmdsandboxpaths() {
+  local FXWT=$T/$CASE/cards/c7
+  setup '[]'
+  git -C "$R" worktree add -q --detach "$FXWT" && mkdir "$FXWT.briefs" || fail "card worktree"
+  fx_in '
+    . "$HERE/lib/buildersandbox.sh"
+    cd "$FXWT" || exit 1
+    base=$(cd ../.. && pwd -P) || exit 1
+    ST=$base/external h=$base/host data=$base/data
+    HOST=$h/host.json VERSIONS=$data/versions lock=$h/machine/shots.lock
+    mkdir -p "$ST" "$h" "$VERSIONS" && touch "$ST/control.json" "$HOST" "$data/default-version" || exit 1
+    (
+      KEEP=(); p_darwin() { return 1; }; buildersandbox "$FXWT" || exit 2
+      for path in "$ST" "$h" "$data"; do
+        [[ " ${KEEP[*]} " == *" --ro-bind $path $path "* ]] || { echo "missing read-only bind $path"; exit 3; }
+      done
+      [[ " ${KEEP[*]} " == *" --ro-bind $h $h "*" --bind $lock $lock "* && -f $lock ]] || exit 4
+      KEEP=(); p_darwin() { return 0; }; buildersandbox "$FXWT" || exit 5
+      k=" ${KEEP[*]} "
+      [[ $k == *" ST=$ST "* && $k == *" HOSTDIR=$h "* && $k == *" DATADIR=$data "* && $k == *" SHOTSLOCK=$lock "* ]] || exit 6
+      for key in ST DATADIR; do
+        [[ $k == *"(deny file-write* (subpath (param \"$key\")))"* ]] || exit 7
+      done
+      [[ $k == *"(deny file-write* (require-all (subpath (param \"HOSTDIR\")) (require-not (literal (param \"SHOTSLOCK\")))))"* ]] || exit 8
+    ) || exit $?
+    # Refuse links before opening the lock or granting a write through an alias.
+    for path in "$ST" "$h" "$h/machine" "$lock" "$data"; do
+      mv "$path" "$path.real" && ln -s "$path.real" "$path" || exit 10
+      buildersandbox "$FXWT" 2>"$base/error" && { echo "accepted link $path"; exit 11; }
+      grep -qF "$path" "$base/error" || { echo "missing unsafe path $path"; exit 12; }
+      rm "$path" && mv "$path.real" "$path" || exit 13
+    done
+    for path in "$FXWT" "$FXWT.briefs" "$FXWT.shots.d/shots" "$CARDS" "$base/missing"; do
+      ST=$path buildersandbox "$FXWT" 2>"$base/error" && { echo "accepted unsafe state $path"; exit 14; }
+      grep -qF "$path" "$base/error" || exit 15
+    done
+    if p_darwin; then sandbox-exec -p "(version 1) (allow default)" /usr/bin/true || exit 0
+    else bwrap --bind / / --dev /dev --unshare-pid --proc /proc -- /bin/true || exit 0; fi
+    KEEP=(); buildersandbox "$FXWT" || exit 16
+    "${KEEP[@]}" bash -c '\''
+      wt=$1 lock=$2; shift 2
+      echo ok > "$wt/ok" && echo ok > "$wt.shots.d/shots/ok" && echo 1 > "$wt.shots.d/count" || exit 17
+      exec {fd}>>"$lock" && flock -n "$fd" || exit 18
+      for path; do
+        if echo changed >> "$path"; then echo "allowed write $path"; exit 19; fi
+      done
+    '\'' _ "$FXWT" "$lock" "$ST/control.json" "$ST/cards.jsonl" "$HOST" "$h/tracker-auth.json" \
+      "$h/machine/restart-now.json" "$data/default-version" "$VERSIONS/new"'
+  [ "$RC" = 0 ] || fail "external sandbox isolation failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
