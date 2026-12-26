@@ -39,6 +39,7 @@ redreview() {
     *) testfails() { echo "$failures"; }; failline() { echo "{}"; }
     esac
     mainprobe() {
+      echo "$2" > "$STUB/probed"
       sha=$(git rev-parse HEAD); mf=$failures
       case $kind in mixed|both) mf=$(jq -c ".files[0].cases |= .[:1]" <<<"$mf") ;; slow|edited|slowrepair|assertion) mf=null ;; esac
       m=$(jq -cn --arg s "$sha" --argjson f "$mf" "{sha:\$s,sec:1,exit:(if \$f then 1 else 0 end)}")
@@ -118,9 +119,20 @@ t_mainreviewboth() {
   redreason 'Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)'
 }
 
+# Skipping a whole edited file would hide a real assertion beside a timeout.
+t_mainstagedmixed() {
+  setup '[]'
+  fx_wt 'echo change >> a.test' a.test original
+  fx_in 'mainprobe() { echo "$2" > "$STUB/probed"; }
+    verdicts c7 "$FXWT" "{\"files\":[{\"file\":\"a.test\",\"cases\":[{\"name\":\"one\"},{\"name\":\"two\",\"timedOut\":true}]}]}"'
+  [ "$RC" = 0 ] && jq -e '. == [{file:"a.test",case:"one"}]' "$STUB/probed" >/dev/null ||
+    fail "main did not get just the assertion from the staged file: $(cat "$T/$CASE/run.out")"
+}
+
 # A timeout in a test the card changes still needs a fix.
 t_mainreviewedited() {
   redreview edited
+  [ ! -e "$STUB/probed" ] || fail "staged timeout ran on main: $(cat "$STUB/probed")"
   [ "$(cat "$STUB/fix")" = 'fix testFix' ] &&
     jq -es 'any(.step == "test" and .verdicts == [{case:".gitignore: two", verdict:"card"}])' "$ST/cards.jsonl" >/dev/null ||
     fail "edited test escaped its fix round: $(tail "$T/$CASE/run.out")"
@@ -455,6 +467,20 @@ t_mainwaitfirst() {
     mainwait "$CARDS/c7" 0000000000000000000000000000000000000000 "a.test: one"'
   [ "$(cat "$T/$CASE/run.out")" = 'waiting for main to change: a.test: one fail on main at 000000000000 too' ] \
     || fail "mainwait (main moved past 0000) had no wait record as its first run on main began: $(cat "$T/$CASE/run.out")"
+}
+
+# A timeout on a new commit used to leave the card asleep until main moved again.
+t_mainwaittimeout() {
+  setup '[]'; mkdir -p "$T/$CASE/cards"; echo '{"reds":[]}' > "$ST/mainred.json"
+  fx_in 'cd "$R" || exit 8
+    mainprobe() {
+      sha=$(git rev-parse HEAD); m=null; hits=[]; cf=[]; echo "$sha" > "$STUB/probed"
+      mf="{\"files\":[{\"file\":\"a.test\",\"cases\":[{\"name\":\"one\",\"timedOut\":true}]}]}"
+    }
+    sleep() { exit 7; }
+    mainwait "$CARDS/c7" old "a.test: one"
+    [ "$(cat "$STUB/probed")" = "$(git rev-parse HEAD)" ]'
+  [ "$RC" = 0 ] || fail "mainwait kept waiting on a timeout: $(cat "$T/$CASE/run.out")"
 }
 
 # redhere() for card c7 after <commands>, with main's commit in s and the main-red record and the Tests page record in

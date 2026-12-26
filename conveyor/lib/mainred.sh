@@ -2,6 +2,9 @@
 # A card's failures that are not its own: what still did not pass runs again on main (verdicts()), a failure the machine
 # makes holds the loop (machinehold(), the repair lane: repairlane()), and a case that fails on main goes to the fix
 # card of main's commit (mainred(), redpick(), redrun()), while the cards it fails wait for main (mainwait()). Sourced by lib/testrun.sh.
+MAINFAILJQ='def mainfail($x; $stops): .file == $x.file and
+  ((.cases == [] and $x.case == null) or any(.cases[]; .timedOut != true and
+    (.name == $x.case or ($x.case == null and ($x.file | IN($stops[]))))));'
 # Before a card's failure goes to its fix session (card()), what still did not pass after the run again runs on main
 # (the owner, 2026-11-14: a fix session cannot repair main or the machine): in a worktree of main's commit as it is now
 # ($CARDS/mainrun/<card>; once for each commit and file, its results read by every card that fails the file there:
@@ -58,32 +61,33 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
   # main-red record.)
   nt=$(jq -c '[.[].file | select(test("\\.(md|txt|rst)$"; "i"))] | unique' <<<"$u") || nt='[]'; nf=$(notests "$1" "${3:-null}") || nf='[]'
   jq -r '.[]' <<<"$nt" | while IFS= read -r f; do echo "conveyor: card $1: $f is no test file: its failure is a selection error of the card's run, not main's" >&2; done
-  um=$(jq -c --slurpfile c <(printf '%s' "$chg") --argjson nt "$nt" --argjson nf "$nf" '$c[0] as $c | if $c == null then [] else map(select(.file | IN($c[], $nt[], $nf[]) | not)) end' <<<"$u") || um='[]'
+  fst=$(jq -ce objects "$2.first" 2>/dev/null) || fst=null
+  local staged late
+  staged=$(cardstaged "$2") || { echo "conveyor: card $1: cannot read staged files to check test timeouts" >&2; staged=null; }
+  # A timeout on retry cannot excuse an assertion on the first run.
+  late=$(jq -c --slurpfile fst <(printf '%s' "$fst") '
+    def units(keep): .files[]? | .file as $f | .cases[] | select(keep) | {file: $f, case: .name};
+    [. | units(.timedOut == true)] - [$fst[0].failures, . | units(.timedOut != true)]' <<<"${3:-null}") || return 1
+  um=$(jq -c --slurpfile c <(printf '%s' "$chg") --argjson nt "$nt" --argjson nf "$nf" \
+    --slurpfile staged <(printf '%s' "$staged") --slurpfile late <(printf '%s' "$late") '
+    if $c[0] == null then [] else map(select(.file | IN($c[0][], $nt[], $nf[]) | not))
+      - ($late[0] | map(select($staged[0] == null or (.file | IN($staged[0][]?))))) end' <<<"$u") || return 1
   if [ "$um" != '[]' ]; then
     # The other files of the card's runs (those of its last run, and those its own list names): main's run names them passed.
     k=$(jq -c --rawfile k <(awk -F'\t' '$1 == "pass" || $1 == "ok" || $1 == "fail" {print $2}' "$2.rerun" 2>/dev/null) \
       '[.passed[]?, .files[]?.file, .okcases[]?.file, .passcases[]?.file, (.stopped // [])[], (.timeout.file // empty), ($k | split("\n")[] | select(. != ""))] | unique' <<<"$3") || k='[]'
     mainprobe "${2##*/}" "$um" "$u" "$k" "$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || :
   fi
-  fst=$(jq -ce objects "$2.first" 2>/dev/null) || fst=null
-  local staged
-  staged=$(cardstaged "$2") || { echo "conveyor: card $1: cannot read staged files to check test timeouts" >&2; staged=null; }
   v=$(jq -cn --slurpfile u <(printf '%s' "$u") --slurpfile um <(printf '%s' "$um") --slurpfile m <(printf '%s' "${mf:-null}") --slurpfile l <(printf '%s' "${3:-null}") \
-    --slurpfile staged <(printf '%s' "$staged") \
+    --slurpfile late <(printf '%s' "$late") \
     --slurpfile fst <(printf '%s' "$fst") --slurpfile h <(printf '%s' "$hits") --slurpfile ctl <(printf '%s' "${ctl:-[]}") --slurpfile cf <(printf '%s' "$cf") --argjson nt "$nt" --argjson nf "$nf" \
-    '$u[0] as $u | $um[0] as $um | $m[0] as $m | $l[0] as $l | $fst[0] as $fst | $h[0] as $h | $ctl[0] as $ctl | $cf[0] as $cf
+    "$MAINFAILJQ"'$late[0] as $late | $u[0] as $u | $um[0] as $um | $m[0] as $m | $l[0] as $l | $fst[0] as $fst | $h[0] as $h | $ctl[0] as $ctl | $cf[0] as $cf
     | [($l.stopped? // [])[], ($l.timeout.file? // empty)] as $lt
-    # A timeout on retry cannot excuse an assertion on the first run.
-    | def units(keep): .files[]? | .file as $f | .cases[] | select(keep) | {file: $f, case: .name};
-      ([$l | units(.timedOut == true)] - [$fst.failures, $l | units(.timedOut != true)]) as $late
     | '"$NOTPASSED$PASSEDAGAIN"'
     [($fst | select(. != null) | passedagain($l)[] | {case: ., verdict: "flaky"}),
      ($u[] | . as $x | {case: (if .case == null then .file else "\(.file): \(.case)" end), file,
        # An unnamed stop can match any failure in that file on main, but never another timeout.
-       verdict: (if ($x | IN($late[])) and ($staged[0] == null or ($x.file | IN($staged[0][]?))) then "card"
-         elif $m != null and ($x | IN($um[])) and any($m.files[]?; .file == $x.file and
-           ((.cases == [] and $x.case == null) or any(.cases[]; .timedOut != true and
-             (.name == $x.case or ($x.case == null and ($x.file | IN($lt[])))))))
+       verdict: (if $m != null and ($x | IN($um[])) and any($m.files[]?; mainfail($x; $lt))
          then (if $x.file | IN($h[]) then "machine" elif $ctl == [] or $ctl - $cf != [] then "main" else "controls" end)
          elif $x.file != "" and ($x | IN($um[]) and IN($late[])) then "slow" else "card" end)}
        + if $x.file | IN($nt[]) then {why: "no test file: a selection error"} elif $x.file | IN($nf[]) then {why: "the runner found no tests in it: a selection error"} else {} end)]') || v='[]'
@@ -493,7 +497,7 @@ redrun() { # <worktree> <cases json>
 # holding <its file>): an entry made when the engine's runner named its case files' cases as its own (before issue 214)
 # is the case its case file names now.
 mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke it: "<sha> <card> <issue>">]
-  local lock rec c t k re f fs tf by s lc li vf='' cmd='' same='def same($c; $f; $k): .case == $c or ($k != "" and (.case | endswith(": " + $k)) and any(.files[]?; . == $f));'
+  local key attribution rc cmd=''
   [ -n "$4" ] || return 1
   # The test command itself (what testfails() names a run that wrote no log) is no case: it names no test to fix.
   ! { packget test.command cmd 2>/dev/null && [ "$2" = "$cmd" ]; } \
@@ -501,23 +505,20 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
   # Nor is a document (.md, .txt, .rst; #367), nor a shared helper not named as a test (SHAREDJQ: a stub, mock; #3060): no test file (testpaths()), so no fix card could make it pass.
   [[ ! $3 =~ \.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])$ ]] || { echo "conveyor: main is red: $3 is no test file, so it goes to no fix card" >&2; return 1; }
   ! jq -en --arg f "$3" "$SHAREDJQ"'$f | shared and (testname | not)' >/dev/null 2>&1 || { echo "conveyor: main is red: $3 is a shared test helper, no test file, so it goes to no fix card" >&2; return 1; }
+  # Hold only this commit and case across discovery and blame, through insertion.
+  key=$(printf '%s\0%s' "$4" "$2" | git hash-object --stdin) || return 1
+  { exec {attribution}>>"$MAINRED.$key.lock"; } && flock "$attribution" || {
+    [ -z "${attribution:-}" ] || exec {attribution}>&-
+    echo "conveyor: main is red: cannot lock $2 at $4 for attribution" >&2
+    return 1
+  }
+  mainredadd "$@"; rc=$?
+  exec {attribution}>&-
+  return "$rc"
+}
+mainredadd() { # mainred() with the case locked
+  local lock rec c t k re f fs tf by s lc li found='' same='def same($c; $f; $k): .case == $c or ($k != "" and (.case | endswith(": " + $k)) and any(.files[]?; . == $f));'
   k=${2#"$3: "}; [ "$k" != "$2" ] || k=''
-  # The case's file: a runner names its cases' failures as its own, so the test files at main's commit that define the
-  # case (`t_<case>()`, `<case>()` or the name quoted), the named file alone when it is one of them; else the named
-  # file (a failure naming no case, or one no test file defines).
-  # The test files are those at that commit: its *.test.* files, by git's own glob, so a list of test files that fails
-  # or is empty still searches them (#1066: the runner's case was not found in its case file), and those
-  # testtracked() (lib/issues.sh) lists, the pack's tests.patterns, taken as paths, not globs.
-  fs=()
-  if [ -n "$k" ]; then
-    re=$(sed 's/[][\\.*^$+?(){}|/]/\\&/g' <<<"$k")
-    tf=(); mapfile -d '' -t tf < <(testtracked -z . "$4" 2>/dev/null)
-    mapfile -t fs < <(git grep -lE -e "(^|[^[:alnum:]_])(t_)?${re}\\(\\)|['\"]${re}['\"]" "$4" -- '*.test.*' "${tf[@]/#/:(literal)}" 2>/dev/null | sed "s/^$4://")
-    for f in "${fs[@]}"; do [ "$f" != "$3" ] || { fs=("$3"); break; }; done
-  fi
-  [ ${#fs[@]} -gt 0 ] || [ -z "$3" ] || fs=("$3")
-  t=''; [ ${#fs[@]} = 0 ] || t=$(git log -1 --format='%h %s' "$4" -- "${fs[@]}" 2>/dev/null)
-  by=null; [ -z "${5:-}" ] || { read -r s lc li <<<"$5"; by=$(landingof "$s" "$lc" "$li" "${fs[0]:-$3}" | jq -ce objects 2>/dev/null) || by=null; }
   while :; do
     { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null || { echo "conveyor: the main-is-red record could not be locked; $2 goes to no fix card" >&2; return 1; }
     flock "$lock" || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be locked; $2 goes to no fix card" >&2; return 1; }
@@ -533,8 +534,28 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
     elif jq -e --arg s "$4" --arg c "$2" --arg f "$3" --arg k "$k" "$same"'any(.[]; .sha == $s and any(.cases[]; same($c; $f; $k)))' <<<"$rec" >/dev/null; then
       exec {lock}>&-; return 0
     fi
-    [ -z "$vf" ] && [ -z "${5:-}" ] && [ ${#fs[@]} = 1 ] || break # brokeby()'s guess runs (blamed()) with the record unlocked, which is read again after
-    exec {lock}>&-; vf=1; by=$(brokeby "${fs[0]}" "$4" "$3" "$k" | jq -ce 'select(.sha)' 2>/dev/null) && blamed "$1" "$2" "$3" "$k" "$4" "$(jq -r .sha <<<"$by")" "${fs[@]}" || by=null
+    [ -z "$found" ] || break
+    exec {lock}>&-
+    found=1
+    # The case's file: a runner names its cases' failures as its own, so the test files at main's commit that define the
+    # case (`t_<case>()`, `<case>()` or the name quoted), the named file alone when it is one of them; else the named
+    # file (a failure naming no case, or one no test file defines).
+    # The test files are those at that commit: its *.test.* files, by git's own glob, so a list of test files that fails
+    # or is empty still searches them (#1066: the runner's case was not found in its case file), and those
+    # testtracked() (lib/issues.sh) lists, the pack's tests.patterns, taken as paths, not globs.
+    fs=()
+    if [ -n "$k" ]; then
+      re=$(sed 's/[][\\.*^$+?(){}|/]/\\&/g' <<<"$k")
+      tf=(); mapfile -d '' -t tf < <(testtracked -z . "$4" 2>/dev/null)
+      mapfile -t fs < <(git grep -lE -e "(^|[^[:alnum:]_])(t_)?${re}\\(\\)|['\"]${re}['\"]" "$4" -- '*.test.*' "${tf[@]/#/:(literal)}" 2>/dev/null | sed "s/^$4://")
+      for f in "${fs[@]}"; do [ "$f" != "$3" ] || { fs=("$3"); break; }; done
+    fi
+    [ ${#fs[@]} -gt 0 ] || [ -z "$3" ] || fs=("$3")
+    t=''; [ ${#fs[@]} = 0 ] || t=$(git log -1 --format='%h %s' "$4" -- "${fs[@]}" 2>/dev/null)
+    by=null; [ -z "${5:-}" ] || { read -r s lc li <<<"$5"; by=$(landingof "$s" "$lc" "$li" "${fs[0]:-$3}" | jq -ce objects 2>/dev/null) || by=null; }
+    if [ -z "${5:-}" ] && [ ${#fs[@]} = 1 ]; then
+      by=$(brokeby "${fs[0]}" "$4" "$3" "$k" | jq -ce 'select(.sha)' 2>/dev/null) && blamed "$1" "$2" "$3" "$k" "$4" "$(jq -r .sha <<<"$by")" "${fs[@]}" || by=null
+    fi
   done
   jq -c --arg s "$4" --arg c "$2" --arg f "$3" --arg by "$1" --arg t "$t" --slurpfile b <(printf '%s' "$by") --args '$b[0] as $b | ({case: $c, file: $f, by: $by, files: $ARGS.positional, last: $t}
       + if $b == null then {} else {landing: ($b | {sha, card, issue}), links: $b.links} end) as $x
@@ -827,8 +848,8 @@ mainwait() { # <worktree> <main's commit> <case>...
       [ "$m" = null ] || [ -z "${c:-}" ] || [ -z "${n:-}" ] || record "$c" "$n" start ok "$(jq -c --arg b "${tbefore:-}" '{of: "test", mainRun: .} + (if $b == "" then {} else {before: $b} end)' <<<"$m")"
       [ $r = 0 ] && [ -n "$sha" ] && [ "$sha" != "$on" ] \
         && jq -en --slurpfile u <(printf '%s' "$u") --slurpfile m <(printf '%s' "$mf") --slurpfile h <(printf '%s' "$hits") --slurpfile c <(printf '%s' "$ctl") --slurpfile f <(printf '%s' "$cf") \
-          '$u[0] as $u | $m[0] as $m | $h[0] as $h | $c[0] as $c | $f[0] as $f | ($c == [] or $c - $f != [])
-            and all($u[]; . as $x | ($x.file | IN($h[]) | not) and any($m.files[]?; .file == $x.file and (if $x.case == null then .cases == [] else any(.cases[]; .name == $x.case) end)))' >/dev/null \
+          "$MAINFAILJQ"'$u[0] as $u | $m[0] as $m | $h[0] as $h | $c[0] as $c | $f[0] as $f | ($c == [] or $c - $f != [])
+            and all($u[]; . as $x | ($x.file | IN($h[]) | not) and any($m.files[]?; mainfail($x; [])))' >/dev/null \
         || break
       on=$sha
     fi

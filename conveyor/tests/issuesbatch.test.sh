@@ -12,6 +12,21 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/startrule.sh"
 
+# Test rules used to ask for each filed issue separately under the log lock.
+t_ibtestrules() {
+  setup '[]'
+  tune '.test.rules.on = true'
+  echo OPEN > "$STUB/state.9"
+  echo CLOSED > "$STUB/state.10"
+  echo 2020-01-01T00:00:00Z > "$STUB/closedAt.10"
+  jq -cn '9,10 | {event:"filed",file:"\(.).test",issue:.,time:"2020-01-01T00:00:00Z"}' > "$ST/testrules.jsonl"
+  fx_in 'testrulesmatches() { jq -cn "[9,10 | {file:(tostring + \".test\"),rule:\"failures\",measure:\"failed\",limit:1,values:{count:2,days:7},cards:[]}]"; }
+    testrulespass preview'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/state-batch")" = "9 10" ] && [ ! -s "$STUB/state-viewed" ] &&
+    grep -q "9.test: .*stopped by open" "$T/$CASE/run.out" && grep -q "10.test: .*would file" "$T/$CASE/run.out" ||
+    fail "test rules did not use one batch for open and closed issues: $(cat "$T/$CASE/run.out")"
+}
+
 # A failed history query after a good list erased the owner's saved approval.
 t_ibqueuehistory() {
   out5
