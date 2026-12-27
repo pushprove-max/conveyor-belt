@@ -383,6 +383,7 @@
         "triggers": [
           "ruff.toml"
         ],
+        "fix": "ruff check --fix-only --force-exclude {files}",
         "run": "command -v ruff >/dev/null || { echo 'lint: missing ruff'; exit 127; }; ruff check --no-fix --force-exclude --output-format=concise {files}"
       },
       {

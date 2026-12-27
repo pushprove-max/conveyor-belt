@@ -517,7 +517,7 @@ t_projectinspectcommands() {
     models: {},
     worktree: {setup: "npm ci"},
     lint: {commands: [
-      {files: ["*.md"], run: $cmd},
+      {files: ["*.md"], run: $cmd, fix: ($cmd + " {files}")},
       {files: ["*.md"], size: {file: 1000, exempt: "exempt.txt"}}
     ]}
   }' > "$repo/.conveyor/project.json"
@@ -531,7 +531,8 @@ t_projectinspectcommands() {
     and (.commands | map([.field, .command]) == [
       ["test.command", "pytest"],
       ["worktree.setup", "npm ci"],
-      ["lint.commands[0].run", $cmd]
+      ["lint.commands[0].run", $cmd],
+      ["lint.commands[0].fix", ($cmd + " {files}")]
     ])
   ' <<<"$PJ_OUT" >/dev/null || fail "unexpected inspect commit/commands: $PJ_OUT"
   pj_assert_tmp_clean "t_projectinspectcommands"

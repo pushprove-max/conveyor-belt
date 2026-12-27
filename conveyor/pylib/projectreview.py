@@ -88,7 +88,9 @@ def extract_pack_commands(pack: dict[str, Any]) -> list[dict[str, str]]:
     for path in _SINGLE_COMMAND_FIELDS:
         _add_command(out, ".".join(path), _get_nested(pack, path))
     _extract_list_commands(out, _get_nested(pack, ("test", "wholeCommands")), "test.wholeCommands")
-    _extract_list_commands(out, _get_nested(pack, ("lint", "commands")), "lint.commands", "run")
+    lint = _get_nested(pack, ("lint", "commands"))
+    for key in ("run", "fix"):
+        _extract_list_commands(out, lint, "lint.commands", key)
     _extract_checks_commands(out, pack.get("checks"))
     _extract_land_parse(out, _get_nested(pack, ("land", "parse")))
     return out

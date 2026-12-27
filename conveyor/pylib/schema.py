@@ -474,6 +474,7 @@ class LintCommand(Shape):
     result: str
     run: str
     sec: float
+    corrected: float | None = ABSENT
     why: str | None = ABSENT
     reported: list[Reported] | None = ABSENT
 

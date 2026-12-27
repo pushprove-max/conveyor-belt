@@ -13,6 +13,13 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-steps.js', im
 const plain = (x) => JSON.parse(JSON.stringify(x));
 const card = { usd: 3.1, done: 2.6 };
 
+test('lint rows lost the correction count on pass and the fix failure beside remaining findings', () => {
+  assert.deepEqual(plain(app.lintChips({ result: 'pass', corrected: 1 })), [['Pass', 'ok'], ['Corrected 1', 'quiet']]);
+  const finding = { file: 'a.py', line: 3, text: 'I001 imports' };
+  assert.deepEqual(plain(app.lintOutput({ result: 'findings', reported: [finding], why: 'fix exited 3' })),
+    [finding, { text: 'fix exited 3' }]);
+});
+
 // Bug it catches: the model pill kept the claude- prefix, took one colour for every CLI, named no CLI in its tip, or
 // coloured an unknown CLI as one it is not.
 test('stepPills: the model pill is the id without claude-, coloured and named by its CLI, chip-quiet for an unknown one', () => {

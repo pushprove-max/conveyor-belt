@@ -988,7 +988,14 @@ when the brief has no `# Lint` section. The gate then runs as usual.
 - A command that main added with its script after the card's worktree was made, and that has files to check, is
   skipped while the card's tree does not have the script. It runs at the landing gate, on the card's change on main as it is now
   ([Lint](configuration.md#lint)).
-- A fix session gets the first 50 findings on the change and the total count. Then the gate runs again.
+- If the command has a [`fix`](configuration.md#lint), the gate runs it once on the files with findings
+  from the change. It keeps only the hunks that touch lines the card added or changed in those files.
+  The gate checks the files again. The lint line names the command and shows how many findings it corrected.
+  On the Board, open a failed command to see its findings and why the tool could not fix them.
+  If none remain, the card needs no fix session. At landing, a tool correction goes back to review like a
+  session fix. Conveyor discards the edits if it would keep only half of a moved line or if the tool fails,
+  runs out of time or leaves a file the check cannot read. The session gets the original findings.
+- A fix session gets the first 50 remaining findings on the change and the total count. Then the gate runs again.
   If any finding remains from the first check, Conveyor blocks the card, even if new findings appear too.
   A finding is the same if the lint command, file and message match. The line number can change.
   If all findings are new, a second session fixes them. Any finding after that blocks the card.
@@ -1022,7 +1029,7 @@ When a fix changes one file, a command with `{files}` checks only the new or cha
 on this card. It checks its full list again if a trigger changes, the pack's `lint` field changes or main
 changes a file it checked. Commands that check the whole project still run when their files or triggers call for it.
 
-- Each lint fix runs before the tests. Its step is `Fix <n>: lint findings`. Conveyor reviews the fix
+- Each lint fix runs before the tests. A fix session has the step `Fix <n>: lint findings`. Conveyor reviews the fix
   even at `reviewsmax` ([When the fix loop ends](#when-the-fix-loop-ends)). The gate before that review does not
   run again on the fixed change.
 - The next landing check uses the same rule as the check before review. Only new findings can get a second
@@ -1089,7 +1096,7 @@ fixed. The claim of each of those cards names the card that it lands after. A re
 card whose tests passed before the tests of that card gets no place in the order. It lands first, as the ready rule
 says. A card whose tests pass after it got its place lands first too.
 
-The lint commands must not change the card's work. Before they run, the worktree must have no change that is not
+The `run` commands must not change the card's work. Before they run, the worktree must have no change that is not
 staged, and no file that git does not track or ignore. If it has one, that is an execution error, and Conveyor changes
 nothing. After they run, the staged change, the worktree and the untracked files must be as before. This is also true
 after a command that ran past its time limit. If they are not as before, that is an execution error. Conveyor then puts

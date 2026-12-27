@@ -2734,9 +2734,15 @@ checks whether the engine's last pass still stands. A pass from the session's St
 The session can write that mark itself. If the gate needs a new run, it runs the ratchet on the staged change
 from the commit the card's worktree is on and writes the card's `lint` line.
 
-A pass or a skipped command lets the card go on. An execution error blocks the card, with no fix session. The card's findings go to one
-fix session in the same pass, its reply checked as any fix's reply is. The change is staged again and the gate runs
-again: a finding left then blocks the card, and nothing lands. After that fix, the kept review, a kept patch's review
+A pass or a skipped command lets the card go on. An execution error blocks the card, with no fix session.
+At both gates, a command with `fix` first gets the files with findings from the change. Conveyor keeps only
+hunks that touch the card's lines. It discards the fix if that would split a moved line, the fix fails or
+times out, or the check cannot read the result. The lint line shows how many findings the tool corrected.
+If none remain, no fix session runs.
+
+A fix session gets the remaining findings in the same pass. Conveyor checks its reply, stages the change and
+runs the gate again. A repeated finding blocks the card. New findings can get a second session.
+After a tool or session fix, the kept review, a kept patch's review
 (a retry that lands it) and a kept test pass no longer stand: the review session of the same pass reads the fixed
 change. The fix counts as no review. A later fix or rebuild session that adds a finding gets one new fix session at
 the next pass's gate. When a card is split for its size (`growcheck`), the gate runs again after the split's fix
@@ -2759,12 +2765,11 @@ After a fix, either gate gives the command only new files and files whose staged
 the gate skips that command. A change to a trigger, the pack's `lint` field or main's copy of a checked file
 makes the command check its full list again. Commands without `{files}` still run when their files or triggers match.
 
-At the landing gate, the card's findings go to one fix session, its reply checked as any fix's
-reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
-`Fix <n>: lint findings`. Conveyor reviews the fix even at `reviewsmax`. The
+At the landing gate, only findings left after the tool's fix go to a fix session. Conveyor checks the reply
+and the Board names the session `Fix <n>: lint findings`. Conveyor reviews a tool or session fix even at `reviewsmax`. The
 review gate of that pass does not run on the change the fix left (`lfix`, its `cardpatch`): the landing gate decides
-on it. At the next landing gate, a finding on that same change blocks the card with `lint: <n> findings left after its
-fix session; nothing landed`. A change that a later session changed (a test fix, a check fix) gets one new fix session.
+on it. At the next landing gate, a repeated finding or any finding left after two sessions blocks the card.
+A later session that changes the code starts a new check.
 
 After the lint gate, `cardtest()` runs `contractgate` (`lib/contract.sh`) when main's pre-push hook names
 `--contract-range`: `adversarial-review-gate.sh --contract-range` on the card's staged change, from the install of the

@@ -1696,6 +1696,10 @@ them. A command that cannot run lets the session end ([Lint](cards.md#lint)).
   They are never given to the command as sources. The default is none.
 - `run`: a shell command. `{files}` in it becomes the list of files, each one quoted for the shell. A command without
   `{files}` runs on the whole project.
+- `fix` is an optional shell command for an entry with `run`. Include `{files}` for the files with findings
+  from the change. Use a command that applies safe fixes and exits 0 on success, such as
+  `ruff check --fix-only --force-exclude {files}`. The gate gives it the same test slot rules, time limit
+  and environment as `run`. Like `run`, `fix` is lint policy.
 - `ratchet`: `false` makes every finding of the command count, on any line. The default is `true`.
 - `complexity`: the rule codes of the command that measure size, such as a limit on the length of a function.
 - `size`: in place of `run`, Conveyor's own check of the length of files ([The size entry](#the-size-entry)).
