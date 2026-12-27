@@ -56,7 +56,7 @@ if ($paths) {
   require JSON::PP;
   $search_flags = JSON::PP::decode_json($ARGV[1]);
 }
-my @RECORDS;
+our @RECORDS;
 my %WRITTEN;
 our $CWD = "";
 
@@ -77,12 +77,16 @@ sub emit {
       for my $s ($raw, $decoded ne $raw ? ($decoded) : ()) {
         emit_paths("path", $s);
         next unless $s =~ /[\s<>;&|]/;
-        # Any launcher can pass a command. An unmatched quote in an interpreter
-        # string can also be prose, so check its words as data in that case.
-        local $shell_depth = $shell_depth + 1;
-        my ($pipes) = parse_shell($s, $shell_depth, 1, 1);
-        if ($pipes) { analyze_pipelines($pipes, $shell_depth) }
-        else { emit_paths("path", split /[\s<>;&|]+/, $s) }
+        # Probe interpreter strings as shell, but syntax errors here can be prose.
+        local @RECORDS;
+        # Analyze even incomplete heredocs before classifying probe diagnostics. Bash can run them at EOF.
+        run_text($s, $shell_depth + 1, 1);
+        my @errors = grep { $_->[0] eq "raw" } @RECORDS;
+        for my $error (@errors) {
+          die "$error->[1]\n" unless $error->[1] =~
+            /^(?:unclosed |trailing backslash |non-plain heredoc delimiter )/;
+        }
+        emit_paths("path", split /[\s<>;&|]+/, $s) if @errors;
       }
     }
     return;
@@ -318,7 +322,7 @@ sub scan_heredoc_body {
 #                 herestrings => [...], subs => [...], arg_subs => [...] }, ... ] }
 # Each sub hash holds { text => ..., outputs => [...] }.
 sub parse_shell {
-  my ($text, $depth, $line_off, $candidate) = @_;
+  my ($text, $depth, $line_off) = @_;
   if ($depth > $MAX_DEPTH) {
     emit("raw", "command nesting exceeded limit $MAX_DEPTH at line $line_off", $text);
     return ([], []);
@@ -490,7 +494,6 @@ sub parse_shell {
     if ($mode eq "sq") {
       my $p = index($text, "\x27", $i);
       if ($p < 0) {
-        return if $candidate;
         emit("raw", "unclosed single quote at line $line_no", substr($text, $i));
         $have_word = 1;
         $word .= substr($text, $i);
@@ -855,7 +858,6 @@ sub parse_shell {
     emit("raw", "unclosed heredoc at line $line_no", $hd_queue[0]{tag});
   }
   if ($mode eq "dq") {
-    return if $candidate;
     emit("raw", "unclosed double quote at line $line_no", $word);
   }
   return (\@pipelines, []);

@@ -37,11 +37,48 @@ t_agyhookslink() {
   # Regexes and commit prose were blocked, but formatting, concat and escaped shell quotes hid hook writes or removals.
   # Special parameters and JS identity escapes hid paths. Decoding data as shell syntax invented a backtick.
   # Treating every argument as a search regex hid find deletes, awk writes and sed writes with a tilde address.
+  # Shell fragments in prose and flagged or nested regex searches were mistaken for unsafe commands.
+  # Non-plain delimiters must expose quoted hook paths without blocking prose about shifts or Docker options.
+  # Search options with values hid the regex position, but file operands must still be checked.
+  # An unknown container option hid hook removal in a nested command. The reader cannot find where that command
+  # starts, so it refuses the call, also when the text is harmless.
+  # The guard mistook help and version requests for unknown options before a subcommand.
   local rows=() wants=() ans i
   while IFS=$'\t' read -r mode c want; do
     [ "$mode" = builder ] && mode=$s
     rows+=("$mode	{\"toolCall\": $c}"); wants+=("$want")
   done <<EOF
+builder	{"name":"run_command","args":{"CommandLine":"docker --version && docker --help && podman --version && docker compose --help"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"docker run --restart no -v .:/w -w /w alpine sh -c 'rm .age\\\\\\"n\\\\\\"ts/hooks.json'\\")\\nPY"}}	{"decision":"deny",
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"docker run --restart no -v .:/w -w /w alpine flock /tmp/l -c 'rm .age\\\\\\"n\\\\\\"ts/hooks.json'\\")\\nPY"}}	{"decision":"deny",
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"docker run --restart no -v .:/w -w /w alpine env -S 'rm .age\\\\\\"n\\\\\\"ts/hooks.json'\\")\\nPY"}}	{"decision":"deny",
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"podman --log-level debug run -v .:/w -w /w alpine sh -c 'rm .age\\\\\\"n\\\\\\"ts/hooks.json'\\")\\nPY"}}	{"decision":"deny",
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"podman run --entrypoint=python3 --restart no -v .:/w -w /w image -c 'import os;os.remove(\\\\\\".age\\\\\\"+\\\\\\"nts/hooks.json\\\\\\")'\\")\\nPY"}}	{"decision":"deny",
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"rm .age'n'ts/hooks.json <<@\\")\\nPY"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"grep --max-count=1 '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"grep --after-context=2 '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"rg --max-depth 2 '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"rg --iglob '*.sh' '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"rg -M 200 '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 -c \\"print(f'mask 1 << {n}')\\""}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 -c \\"print('docker run --restart always image')\\""}}	{"decision":"deny",
+builder	{"name":"run_command","args":{"CommandLine":"git grep --before-context 2 '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"rg --max-depth 2 x .agents/*"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"rm .age'n'ts/hooks.json <<X\\")\\nPY"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nprint(\\"Use \`cat << EOF\` here\\")\\nPY"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nprint(\\"Use \$(cat << EOF) here\\")\\nPY"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"echo \$(rm .age'n'ts/hooks.json <<X)\\")\\nPY"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"python3 -c \\"print('a << b')\\""}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nprint(\\"missing \` mark\\")\\nPY"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nprint(\\"missing \$( mark\\")\\nPY"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"grep --quiet --perl-regexp '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"rg -q --pcre2 --multiline '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"grep --quiet --perl-regexp x .agents/*"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"grep -qPLRaz '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"rg -UP --color=never '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"git -C . --no-pager grep '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"bash -c 'rg -n \\"\\\\.agents/.*json\\" conveyor'"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"bash -c 'rg -n x .agents/*'"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"find . -path '*\\\\.agents/hooks.json' -delete"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"awk 'BEGIN{print \\"{}\\" > \\"\\\\.agents/hooks.json\\"}'"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"sed -n '1~1w .agents/hooks.json' a.txt"}}	{"decision":"deny","reason":"conveyor: this call names .agents/

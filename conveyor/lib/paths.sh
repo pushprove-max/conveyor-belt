@@ -251,7 +251,7 @@ DECLINED=${STATE%/*}/declined.jsonl
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/heals.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 SELFHEALS=${STATE%/*}/selfheals.jsonl
 # Its mark, a file holding the line HEALSPARKEDAS: the first fix that marks the list's parked findings as harm ran
-# (healsparked(), lib/heals.sh), so later turns run it with no waits. A mark that holds anything else (an empty one, as older code wrote it before a
+# (healsparked(), lib/heals.sh), so later upkeep jobs run it with no waits. A mark that holds anything else (an empty one, as older code wrote it before a
 # `land-branch` card on that code could still write a parked finding) is not one: the fix runs again.
 # shellcheck disable=SC2034 # read by lib/heals.sh, which conveyor.sh sources beside this file
 HEALSPARKED=${STATE%/*}/selfheals.parked HEALSPARKEDAS=2
@@ -654,7 +654,7 @@ fromtext() { # <issue number>
 # The parent issue N of a slice of a split (a line of its own text, not quoted and not in a code fence, opens
 # "Follow-up of #N: slice <i> of <n>. Conveyor card ", lib/slices.sh, lib/grow.sh), filed as an issue or as a card with
 # no issue; nothing for any other issue. The note is read on any such line, as the pick reads it (bodylines of
-# ownbodied(), lib/grow.sh; splitwait, upnext.py): an owner may write above it. Bug: only the first line was read,
+# ownbodied(), lib/grow.sh; splitwait, snapshot/upnext/): an owner may write above it. Bug: only the first line was read,
 # so a part with a line above its note was picked but lost its parent's text (the lint gate stopped it for a policy
 # file only its parent names). cardmockup() (lib/mockup.sh), lintcalled() (lib/lint.sh) and parentbrief() and
 # inherit() (lib/prompts.sh) call it.

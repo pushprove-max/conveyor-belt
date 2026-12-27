@@ -45,14 +45,19 @@ t_projectaddclonekill() {
   PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$PA3_ID" --json)
   jq -e '.state == "failed" and (.steps[] | select(.name == "clone") | .state == "failed" and (.reason | test("worker stopped"))) and (.steps[] | select(.name == "check") | .state == "done")' <<<"$PA_ST" >/dev/null \
     || fail "E5: expected worker stopped failure in clone: $PA_ST"
-  [ -d "$dst/.git" ] && [ -f "$dst/partial.txt" ] || fail "E5: expected partial clone files to remain after kill"
-  [ -f "$PA_MACH/project-jobs/$PA3_ID.clone-dir" ] || fail "E5: clone ownership marker missing after kill"
+  [ -f "$dst/.conveyor-clone-$PA3_ID/partial.txt" ] && [ -f "$PA_JOBS/$PA3_ID.clone-dir" ] || fail "missing interrupted clone or marker"
+  # Retry used to erase work added at the same real path after a killed clone.
+  printf 'keep\n' > "$dst/keep.txt"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$PA3_ID" >/dev/null || fail "retry with new files failed to start"
+  pa_wait_terminal "$PA3_ID"
+  jq -e '.state == "failed"' <<<"$PA_ST" >/dev/null && [ -f "$dst/keep.txt" ] || fail "retry erased later work"
+  rm "$dst/keep.txt"
   PATH="$PA_BIN:$PATH" bash "$X" project retry "$PA3_ID" >/dev/null || fail "E5: project retry failed"
   pa_wait_terminal "$PA3_ID"
   jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
     || fail "E5: retry after killed clone into existing empty targetDir did not finish: $PA_ST"
   [ -d "$dst/.git" ] && [ ! -e "$dst/partial.txt" ] || fail "E5: retry left partial.txt or missed .git"
-  [ ! -e "$PA_JOBS/$PA3_ID.clone-dir" ] || fail "E5: clone ownership marker not cleaned up after clone finished"
+  [ ! -e "$dst/.conveyor-clone-$PA3_ID" ] && [ ! -e "$PA_JOBS/$PA3_ID.clone-dir" ] || fail "E5: retry left clone staging files or marker"
   [ "$(cat "$T/$CASE/clone.count")" = 2 ] || fail "E5: expected 2 clone attempts, got $(cat "$T/$CASE/clone.count")"
 
   real_empty=$T/$CASE/real-empty; other=$T/$CASE/other-dir; link=$T/$CASE/link-kill-app
@@ -149,77 +154,46 @@ EOF
   ' <<<"$PA_ST" >/dev/null || fail "clean finish metadata missing or wrong: $PA_ST"
 }
 
-# Write a valid pack containing a lint command that creates an outside marker file.
-pa3_write_lint_pack() { # <repo_dir> <marker_file> [extra_cmd]
-  local repo=$1 marker=$2 extra=${3:-}
-  mkdir -p "$repo/.conveyor" || fail "could not create .conveyor"
-  printf 'lint target\n' > "$repo/lint-target.txt"
-  jq -n --arg cmd "touch $marker" --arg ex "$extra" '
-    {
-      owner: {name: "Dana"},
-      labels: {built: "built", followup: "followup", type: "type", priorities: ["P1"], areaPrefix: "area:", nonProductAreas: []},
-      productPaths: ["src/"],
-      test: {command: "true", full: "true"},
-      linkFromMain: [],
-      push: {env: {}},
-      remote: "origin",
-      defaultBranch: "trunk",
-      models: {},
-      lint: {commands: (
-        [{files: ["*.txt"], run: $cmd}]
-        + (if $ex != "" then [{files: ["*.txt"], run: $ex}] else [] end)
-      )}
-    }
-  ' > "$repo/.conveyor/project.json"
-  git -C "$repo" add lint-target.txt .conveyor/project.json \
-    && git -C "$repo" commit -q -m "add lint pack" || fail "could not commit lint pack"
-}
-
-# Bug caught: project add ran an added repository's lint command without user approval (D1) or failed to run it with approval (D2).
-t_projectaddcmdapproval() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local marker=$T/$CASE/lint.ran sha dst ans id rc
+pa3_add_lint_pack() { # [reviewed.commands] -> sets marker, id and PA_ST
+  local PA_URL PA_HOST PA_MACH PA_BIN sha ans=$T/$CASE/answers.json rc
+  marker=$T/$CASE/lint.ran
   pa_fresh_sample "$CASE"
   pa3_write_lint_pack "$S" "$marker"
   git -C "$S" push -q "$T/$CASE/origin.git" trunk || fail "could not push lint pack to bare origin"
-  sha=$(git -C "$S" rev-parse HEAD)
-
-  # Without reviewed: marker file is not created and job ends cleanly.
-  dst=$T/$CASE/no-review
-  ans=$T/$CASE/answers-none.json
-  pa_answers_github "$ans" "$dst"
+  pa_answers_github "$ans" "$T/$CASE/dest"
+  if [ "$#" -gt 0 ]; then
+    sha=$(git -C "$S" rev-parse HEAD) || fail "could not read lint pack commit"
+    jq --arg s "$sha" --argjson approved "$1" '.reviewed = {commit: $s, commands: $approved}' "$ans" > "$ans.tmp" \
+      && mv "$ans.tmp" "$ans" || fail "could not set reviewed.commands=$1"
+  fi
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "unapproved project add failed to start: rc=$rc id=$id"
+  [ "$rc" = 0 ] || fail "project add failed to start: rc=$rc id=$id"
   pa_wait_terminal "$id"
+}
+
+# Without a review, project add must skip lint and say so in the doctor log.
+t_projectaddcmdapproval() {
+  local PA_JOBS PA_ST marker id
+  pa3_add_lint_pack
   jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and .faults == [] and .commandsNotRun == true)' <<<"$PA_ST" >/dev/null \
     || fail "unapproved project add did not finish cleanly with commandsNotRun: $PA_ST"
   [ ! -e "$marker" ] || fail "D1: unapproved lint command executed during project add"
   grep -qF "not run (--no-project-commands)" "$PA_JOBS/$id.log" \
     || fail "D1: doctor log missing skipped command line: $(cat "$PA_JOBS/$id.log")"
+}
 
-  # With reviewed.commands=false: marker file is still not created and job ends cleanly.
-  rm -f "$marker"
-  dst=$T/$CASE/review-false
-  jq 'del(.records)' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST"
-  ans=$T/$CASE/answers-false.json
-  pa_answers_github "$ans" "$dst"
-  jq --arg s "$sha" '.name = "review-false" | .reviewed = {commit: $s, commands: false}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "commands:false project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+# Reviewing the commit alone must not authorize lint.
+t_projectaddcmddeclined() {
+  local PA_JOBS PA_ST marker id
+  pa3_add_lint_pack false
   jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .commandsNotRun == true)' <<<"$PA_ST" >/dev/null || fail "commands:false project add did not finish with commandsNotRun: $PA_ST"
   [ ! -e "$marker" ] || fail "D1: lint command executed with reviewed.commands=false"
+}
 
-  # With reviewed.commands=true at the inspected commit: lint command runs and creates marker.
-  rm -f "$marker"
-  dst=$T/$CASE/review-true
-  jq 'del(.records)' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST"
-  ans=$T/$CASE/answers-true.json
-  pa_answers_github "$ans" "$dst"
-  jq --arg s "$sha" '.name = "review-true" | .reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
-  [ "$rc" = 0 ] || fail "approved project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+# Approval at the inspected commit must let lint run.
+t_projectaddcmdapproved() {
+  local PA_JOBS PA_ST marker id
+  pa3_add_lint_pack true
   jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | (.commandsNotRun // false) == false)' <<<"$PA_ST" >/dev/null || fail "approved project add did not finish without commandsNotRun: $PA_ST"
   [ -e "$marker" ] || fail "D2: approved lint command did not execute during project add: $(cat "$PA_JOBS/$id.log")"
 }

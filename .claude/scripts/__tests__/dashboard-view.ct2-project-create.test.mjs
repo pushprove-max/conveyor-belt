@@ -624,9 +624,7 @@ test('E4: Keep on this machine only blocks advancing with a non-local tracker fr
   assert.match(wiz(w).querySelector('.pw-field-err').textContent, /Create on GitHub|Use an empty repository/);
 });
 
-// Bug caught (E5): Create on GitHub offered token/env fields that start drops, let Linear through,
-// and showed "GitHub CLI login" on Review for non-GitHub trackers.
-test('E5: Create on GitHub hides token controls, disables Linear, and names Host CLI login for GitLab on Review', async () => {
+test('E5: Create on GitHub offers Linear credentials and keeps the GitLab CLI label on Review', async () => {
   const { w } = await bootCreate();
   await openCreateRepo(w);
   setInput(w, 'pw-create-name', 'gl-app');
@@ -635,9 +633,14 @@ test('E5: Create on GitHub hides token controls, disables Linear, and names Host
   await settle();
   act(wiz(w), 'pw-next').click();
   await settle();
-  assert.equal(act(wiz(w), 'tracker-pick-linear').disabled, true);
-  assert.equal(wiz(w).querySelector('[data-act="tracker-auth-token"]'), null);
-  assert.equal(wiz(w).querySelector('[data-act="tracker-auth-env"]'), null);
+  act(wiz(w), 'tracker-pick-linear').click();
+  await settle();
+  assert.ok(act(wiz(w), 'tracker-auth-env'));
+  const method = act(wiz(w), 'tracker-login-method');
+  method.value = 'token';
+  method.dispatchEvent(new w.Event('change'));
+  await settle();
+  assert.ok(act(wiz(w), 'tracker-token-input'));
   act(wiz(w), 'tracker-pick-gitlab').click();
   await settle();
   setInput(w, 'tracker-repo', 'team/gl-app');
@@ -647,37 +650,6 @@ test('E5: Create on GitHub hides token controls, disables Linear, and names Host
   await settle();
   assert.match(wiz(w).textContent, /Host CLI login/);
   assert.doesNotMatch(wiz(w).textContent, /GitHub CLI login \(conveyor login gh\)/);
-
-  // Stale Linear draft under Create on GitHub must be blocked with a working step named.
-  const draft = JSON.stringify({
-    step: 2, maxStep: 3, flow: 'create',
-    createName: 'lin-app', createFolder: '/srv/repos/lin-app', createFolderTouched: true,
-    starterChoice: 'empty', inspectedTarget: 'empty', inspectResult: { questions: [] }, homeChoice: 'github', trackerHomeSynced: 'github',
-    tracker: { draft: { type: 'linear', team: 'ENG' }, authMethod: 'token' },
-  });
-  const { w: w2 } = await bootCreate({ sessionData: { 'conveyor-project-wizard-draft': draft } });
-  act(wiz(w2), 'pw-next').click();
-  await settle();
-  assert.equal(wiz(w2).querySelector('.onboard-body h3').textContent, 'Issue tracker');
-  assert.match(wiz(w2).querySelector('.pw-field-err').textContent, /Use an empty repository/);
-
-  // Stale token auth draft on GitHub tracker under Create on GitHub is blocked and offers CLI switch.
-  const draftTok = JSON.stringify({
-    step: 2, maxStep: 3, flow: 'create',
-    createName: 'gh-tok', createFolder: '/srv/repos/gh-tok', createFolderTouched: true,
-    starterChoice: 'empty', inspectedTarget: 'empty', inspectResult: { questions: [] }, homeChoice: 'github', trackerHomeSynced: 'github',
-    tracker: { draft: { type: 'github', host: 'github.com', repo: 'octo-user/gh-tok' }, authMethod: 'token' },
-  });
-  const { w: w3 } = await bootCreate({ sessionData: { 'conveyor-project-wizard-draft': draftTok } });
-  act(wiz(w3), 'pw-next').click();
-  await settle();
-  assert.equal(wiz(w3).querySelector('.onboard-body h3').textContent, 'Issue tracker');
-  assert.ok(act(wiz(w3), 'pw-use-cli'));
-  act(wiz(w3), 'pw-use-cli').click();
-  await settle();
-  act(wiz(w3), 'pw-next').click();
-  await settle();
-  assert.equal(wiz(w3).querySelector('.onboard-body h3').textContent, 'Project');
 });
 
 // Bug caught (E6): missing GitHub CLI told user to run `conveyor login gh` without saying to install gh first.
@@ -826,6 +798,30 @@ test('E10: changing empty repository address clears old test result and in-fligh
   assert.equal(act(wiz(w), 'tracker-test').disabled, false);
   assert.equal(act(wiz(w), 'tracker-test').textContent, 'Test connection');
   assert.doesNotMatch(wiz(w).textContent, /Connection works/);
+});
+
+test('Test connection must skip the uncreated GitHub repo for a token and pair Linear with its planned URL', async () => {
+  const { w, calls } = await bootCreate({
+    handlers: { 'POST /api/projects/test': () => jsonRes(200, { ok: true, checks: [] }) },
+  });
+  await openCreateRepo(w);
+  setInput(w, 'pw-create-name', 'gh-app');
+  clickByText(wiz(w), 'Create on GitHub');
+  await settle();
+  await settle();
+  const click = async (id) => { act(wiz(w), id).click(); await settle(); };
+  await click('pw-next');
+  await click('tracker-auth-new');
+  setInput(w, 'tracker-token-input', 'test-token');
+  await click('tracker-test');
+  await click('tracker-pick-linear');
+  setInput(w, 'tracker-auth-env', 'LINEAR_API_KEY');
+  await click('tracker-test');
+  const [github, linear] = calls.filter((c) => c.url === '/api/projects/test').map((c) => c.body);
+  assert.equal(github.auth.method, 'token');
+  assert.equal(github.authOnly, true);
+  assert.equal(linear.remoteUrl, 'https://github.com/octo-user/gh-app.git');
+  assert.equal('authOnly' in linear, false);
 });
 
 // Bug caught (E11, E12): Create on GitHub test did not send authOnly for planned repo, and Visibility hint was overwritten on start.

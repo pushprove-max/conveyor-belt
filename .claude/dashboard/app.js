@@ -867,14 +867,14 @@
     },
     out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };
+  // Keep the short delay across failed reconnects until the service returns.
+  let feedRetry = RETRY_MS;
   function openFeed(repo, receive, closed) {
     const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const query = repo ? '?repo=' + encodeURIComponent(repo) : '';
     const socket = new window.WebSocket(`${scheme}//${window.location.host}/ws/feed${query}`);
-    // Match EventSource's short reconnect before the Polling alert, unless the server refused the feed.
-    let retry = RETRY_MS;
-    socket.addEventListener('open', () => { retry = 3000; });
-    socket.onclose = () => closed(retry);
+    socket.addEventListener('open', () => { feedRetry = 3000; });
+    socket.onclose = () => closed(feedRetry);
     socket.addEventListener('message', (event) => {
       const [type, data] = JSON.parse(event.data);
       if (type === 'snapshot' || type === 'panel' || type === 'updated') receive(type, data);

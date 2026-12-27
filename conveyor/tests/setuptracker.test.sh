@@ -23,7 +23,7 @@ EOF
 }
 
 # Start a Python stdlib HTTPServer from <script> in the background, receiving its bound port over a FIFO.
-st_start_server() { # <script> <port-fifo> <log-file> -> echoes PID and sets ST_PORT
+st_start_server() { # <script> <port-fifo> <log-file> -> sets ST_PID and ST_PORT
   local script=$1 portf=$2 logf=$3
   rm -f "$portf" "$logf"
   mkfifo "$portf" || fail "could not create port FIFO"
@@ -542,7 +542,7 @@ t_setuptrackerswitchclean() {
   st_fresh_sample "$base" "https://github.com/example/sample.git"
   out=$(cd "$S" && bash "$X" setup --owner Dana --product src/ --test t --fast-lane no --research-lane no --spine no --survey no --pin 2>&1) \
     || fail "baseline github setup failed: $out"
-  jq -c '.start = "held" | .startHeld = [{"from":500,"to":null}] | .held = [] | .startSeen = [40] | .released = {"40":"2026-12-01T00:00:00Z"}' \
+  jq -c '.model = {cli:"codex",model:"gpt-5"} | .start = "held" | .startHeld = [{"from":500,"to":null}] | .held = [] | .startSeen = [40] | .released = {"40":"2026-12-01T00:00:00Z"}' \
     "$S/conveyor/state/control.json" > "$S/conveyor/state/control.tmp" \
     && mv "$S/conveyor/state/control.tmp" "$S/conveyor/state/control.json" || fail "could not seed control.json"
   LIN_ISSUES_JSON=$(st_lin_issues_json) lin_mock_start "$T/$CASE/linmock" "$T/$CASE/lin.log"
@@ -551,11 +551,11 @@ t_setuptrackerswitchclean() {
   printf '%s\n' "$want" > "$tf"
   printf 'lin_tok_clean\n' | (cd "$S" && bash "$X" tracker auth set lin-clean --type linear --method token --host "$LIN_URL" --token-stdin) >/dev/null \
     || fail "linear auth set failed"
-  out=$(cd "$S" && bash "$X" setup --owner Dana --product src/ --test t --tracker-file "$tf" --fast-lane no --research-lane no --spine no --survey no --pin 2>&1); rc=$?
+  out=$(cd "$S" && bash "$X" setup --board-only --owner Dana --product src/ --test t --tracker-file "$tf" --fast-lane no --research-lane no --spine no --survey no --pin 2>&1); rc=$?
   lin_mock_stop
   [ "$rc" = 0 ] || fail "linear switch setup failed: rc=$rc out=$out"
   ctl_after=$(cat "$S/conveyor/state/control.json")
-  jq -e '.start == "held" and .held == [6] and .startHeld == [{"from":12,"to":null}] and .startSeen == [] and .released == {}' <<<"$ctl_after" >/dev/null \
+  jq -e '.model.model == "gpt-5" and .mode != "pause" and .start == "held" and .held == [6] and .startHeld == [{"from":12,"to":null}] and .startSeen == [] and .released == {}' <<<"$ctl_after" >/dev/null \
     || fail "heldswitch kept stale startSeen or released: $ctl_after"
   ad=$(CONVEYOR_MAIN="$S" HERE="$SRC" CODE="$SRC" bash -c '. "$CODE/lib/portable.sh" && . "$CODE/lib/paths.sh" && . "$CODE/lib/prompts.sh" && . "$CODE/lib/control.sh" && FOLLOWUP=conveyor-followup && adopted "$1" '\''[{"number":6,"labels":[]},{"number":40,"labels":[]}]'\''' _ "$ctl_after") \
     || fail "adopted() failed after switch"

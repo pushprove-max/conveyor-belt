@@ -161,13 +161,15 @@ class Rows(unittest.TestCase):
         snapdefs = importlib.import_module("pylib.snapshot.snapdefs")
         notes = {"built": ["Show totals.", "List calls."], "decisions": [{"kind": "Default", "text": "Use dollars."}]}
         reason = "The call timed out."
-        lines = [line("picked"), line("test", result="pass"), line("landed", sha="abc", product=True),
+        lines = [line("picked"), line("test", result="pass"), line("landed", sha="abc", product=True, notesMissing="No result."),
                  line("relnotes", time="2026-11-01T06:01:00Z", sha="abc", releaseNotes=notes, usage={"output": 24}, sec=3),
                  line("picked", card="c2"), line("landed", card="c2", sha="def", product=True),
                  line("relnotes", card="c2", result="failed", reason=reason, unread="timeout", sec=90),
                  line("picked", card="c3"), line("landed", card="c3", sha="ghi", product=True),
                  line("picked", card="c4"), line("landed", card="c4", sha="jkl", product=True),
-                 line("relnotes", card="c4", result="failed", reason="No diff.")]
+                 line("relnotes", card="c4", result="failed", reason="No diff."),
+                 # An interrupted landing needs a notice, unlike the older c3 landing.
+                 line("picked", card="c5"), line("landed", card="c5", sha="abc5", product=True, notesMissing="No result.")]
         data = "\n".join(lines)
         records = list(map(json.loads, lines))
         code, out, err = run("steps", data=data)
@@ -179,15 +181,15 @@ class Rows(unittest.TestCase):
         rows = rowsio.rows(lines, c)
         args = [a for k, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:]) for a in ("--arg", k, v)]
         self.assertEqual(rows, json.loads(jq(source("jq/rows.jq"), records, "--argjson", "max", ROWARGS[0], *args)))
-        self.assertEqual([(r["step"], r["sha"]) for r in rows], [("landed", "abc"), ("landed", "def"), ("landed", "ghi"), ("landed", "jkl")])
+        self.assertEqual([(r["step"], r["sha"]) for r in rows], [("landed", "abc"), ("landed", "def"), ("landed", "ghi"), ("landed", "jkl"), ("landed", "abc5")])
         self.assertEqual((rows[0]["x"]["at"], rows[0]["x"]["endAt"]), ("landing", records[2]["time"]))
         self.assertEqual([r["steps"][-1]["step"] for r in rows[:2]], ["relnotes", "relnotes"])
         self.assertEqual(rows[3]["steps"], [])
-        want = [{"status": "ok", **notes}, {"status": "failed", "reason": reason}, None, {"status": "failed", "reason": "No diff."}]
+        want = [{"status": "ok", **notes}, {"status": "failed", "reason": reason}, None, {"status": "failed", "reason": "No diff."},
+                {"status": "failed", "reason": "No result."}]
         self.assertEqual([r["x"]["releaseNotes"] for r in rows], want)
         ended = jq("map(select(" + snapfix.quoted("lib/archive.sh", "ENDSEL") + "))", records)
-        folded, _ = rowsio.archfold(list(map(json.dumps, json.loads(ended))), c)
-        arch = rowsio.archjoin(folded, [], [], c, {})
+        arch = rowsio.rows(list(map(json.dumps, json.loads(ended))), c)
         metrics = importlib.import_module("pylib.snapshot.metrics")
         snap = snapdefs.Snap(snapfix.inputs(*metrics.cardruns(arch, snapfix.NOW, [], 60, c["yes"])))
         self.assertEqual([snap.landedrow(r)["releaseNotes"] for r in snap.c], want)
@@ -207,8 +209,9 @@ class Rows(unittest.TestCase):
             return json.loads(out)
 
         c = dict(zip(("max", "nodeps", "yes", "lintyes", "shut"), (3, *ROWARGS[1:4], ROWARGS[4:])))
-        folded, groups = rowsio.archfold(arch, c)
-        self.assertEqual(json.loads(jqv.enc(rowsio.archjoin(folded, live, read(live), c, groups))), read(arch + live))
+        with mock.patch.object(rowsio, "archived", return_value=arch):
+            older, current, _ = rowsio.from_records(["month"], live, c)
+        self.assertEqual(json.loads(jqv.enc(older + current)), read(arch + live))
 
     LINES = (line("picked", time="2026-11-01T06:00:00Z", title="t"),
              line("build", time="2026-11-01T06:01:00Z", tokens={"claude": 2.5, "codex": 0}).replace('"claude":2.5', '"claude":2.50'),

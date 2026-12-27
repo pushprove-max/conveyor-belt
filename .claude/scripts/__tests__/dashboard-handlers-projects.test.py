@@ -875,7 +875,6 @@ PY
         for bad in (
             {'tracker': {'type': 'github'}, 'authOnly': 'yes'},
             {'tracker': {'type': 'linear', 'team': 'ENG'}, 'authOnly': True},
-            {'tracker': {'type': 'github'}, 'auth': {'ref': 'gh-t', 'type': 'github', 'method': 'token', 'token': SECRET}, 'authOnly': True},
         ):
             with self.subTest(bad=bad), mock.patch.object(ds, 'run_script') as spy_run:
                 r = dh.post('/api/projects/test', bad, self.adm)
@@ -890,12 +889,15 @@ PY
         dh.write(gh_path, '#!/usr/bin/env bash\nif [ "$1" = "auth" ] && [ "$2" = "token" ]; then echo "gho_fake"; exit 0; fi\necho "repo not found" >&2\nexit 1\n', 0o755)
         gh_fail_dir = os.path.join(dh.F, 'authonly-bin-fail')
         gh_fail = os.path.join(gh_fail_dir, 'gh')
-        # stub: simulate signed-out gh CLI so authOnly returns ok=False.
-        dh.write(gh_fail, '#!/usr/bin/env bash\necho "not logged into github" >&2\nexit 1\n', 0o755)
+        # stub: a signed-out CLI can only see the credential supplied by Test connection.
+        dh.write(gh_fail, '#!/usr/bin/env bash\n'
+                 'if [[ $1 == auth && $2 == token && $GH_TOKEN == "$EXPECTED_TOKEN" ]]; then echo ok; exit 0; fi\n'
+                 'echo "not logged into github" >&2\nexit 1\n', 0o755)
 
         def run_local(extra_path):
             def _fn(argv, timeout, env=None, stdin=None):
                 child_env = dict(os.environ, PATH=f'{extra_path}:{os.environ.get("PATH", "")}')
+                child_env['EXPECTED_TOKEN'] = SECRET
                 return subprocess.run(['bash', '-c', argv[-1]], input=stdin, env=child_env, capture_output=True, text=True, timeout=15, check=False)
             return _fn
 
@@ -912,6 +914,16 @@ PY
         self.assertTrue(all(c['ok'] for c in ok_body['checks']), ok_body)
 
         with mock.patch.object(ds, 'run_script', side_effect=run_local(gh_fail_dir)):
+            # Planned repositories used to reject token and env logins or drop them before _check-tracker.
+            for auth in ({'method': 'token', 'token': SECRET}, {'method': 'env', 'envVar': 'EXPECTED_TOKEN'}):
+                result = dh.post('/api/projects/test', {
+                    'tracker': {'type': 'github', 'repo': 'octo-user/new-app'},
+                    'auth': {'ref': 'gh-t', 'type': 'github', **auth},
+                    'authOnly': True,
+                }, self.adm)
+                self.assertEqual(result.status, 200, result.text)
+                self.assertNotIn(SECRET, result.text)
+                self.assertTrue(result.json()['ok'], result.text)
             r_bad = dh.post('/api/projects/test', {
                 'tracker': {'type': 'github', 'repo': 'octo-user/new-app'},
                 'authOnly': True,

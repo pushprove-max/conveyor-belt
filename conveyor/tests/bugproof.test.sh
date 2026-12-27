@@ -200,12 +200,11 @@ t_bugproofproduct() {
 t_bugproofstdin() {
   proofsetup; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
   jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
-  local n=$(($(wc -l < "$R/a.txt") + 1))
-  # Check EOF in each timed run. Setup and both runs together can take longer than one file's limit.
-  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 20' 'cat > /dev/null && echo eof >> \"\$STUB/reads\"' '[ \"\$(wc -l < a.txt)\" -ge $n ]' > a.test.sh" b.txt one
+  local n=$(($(wc -l < "$R/a.txt") + 1)) t0=$SECONDS
+  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 20' 'cat > /dev/null' '[ \"\$(wc -l < a.txt)\" -ge $n ]' > a.test.sh" b.txt one
   fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
-  [ "$RC" = 0 ] && [ "$(cat "$STUB/reads")" = $'eof\neof' ] && grep -qF 'at least one fails without the fix, as it should' "$FXWT.unfixed" \
-    || fail "a.test.sh did not reach EOF on both runs and prove the fix (exit $RC): $(indented "$STUB/reads" "$FXWT.unfixed" "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ $((SECONDS - t0)) -lt 20 ] && grep -qF 'at least one fails without the fix, as it should' "$FXWT.unfixed" \
+    || fail "a.test.sh, which reads its stdin to the end, was not held as proof before its 20 s limit (exit $RC, $((SECONDS - t0)) s): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
 }
 
 # Bug it catches (#3150): a test file that ran past its time limit on main's code was taken as a failing test, so a file

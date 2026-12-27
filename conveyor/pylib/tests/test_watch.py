@@ -530,6 +530,9 @@ class InputAsks(Base):
         host, own = os.path.join(self.main, 'cfg', 'host.json'), os.path.join(self.main, 'own', 'map.json')
         inputs = [('a suite plan', os.path.join(self.state, 'testactions', 'plan.json')),
                   ('a decline', os.path.join(self.state, 'declined.jsonl')),
+                  # Health stayed stale when only the record server fault or dispatch waits changed.
+                  ('a record server fault', os.path.join(self.state, 'record.error')),
+                  ('a dispatch wait', os.path.join(self.state, 'dispatch.jsonl')),
                   ('a suite run', os.path.join(self.state, 'suiteruns.jsonl')), ('the host file', host),
                   ('an answered decision', os.path.join(self.cards, 'c1.answered')),
                   ('the pack', os.path.join(self.main, '.conveyor', 'project.json')),

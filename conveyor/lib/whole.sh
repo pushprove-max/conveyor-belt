@@ -15,7 +15,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # pylib/snapshot/parts.py).
 # Once the result is kept, none or failed, the parent's card (its newest card, else whole-<parent>) gets a whole line in
 # the card records, with the review's cost and the GitHub follow-ups it filed: the card page draws it as the step
-# Whole review (track.py lname()), and the pick takes those follow-ups as it takes a landed card's (upnext.py, Ctx.ready).
+# Whole review (track.py lname()), and the pick takes those follow-ups as it takes a landed card's (snapshot/upnext/, Ctx.ready).
 # The most bytes of a brief: over it, each part's body is cut to its `## What to build` and `## Done when` sections,
 # and then the cut bodies of the parts that landed first are left out one at a time (wrbrief()).
 WRMAX=60000
@@ -233,7 +233,7 @@ wrlocked() { # <parent> <parent json> <open issues json> <records>
   l=$(wrlast "$1") \
     || { echo "conveyor: #$1 stays open: $WHOLE has a line that is not a whole-feature review's (${l##*: }); mend or remove it" >&2; return 1; }
   if [ -z "$l" ]; then
-    # issuesend stops the reader and its tree on shutdown or restart. Log outside the reader's per-read error file.
+    # A restart waits for this lock. Shutdown stops the reader and its tree. Log outside the per-read error file.
     wrworker "$1" "$2" "$4" 8>&- </dev/null >/dev/null 2>&"${LOGFD:-2}" &
     wrpid=$!
     return 1

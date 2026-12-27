@@ -321,6 +321,14 @@ fx_in() { # <commands>
   # shellcheck disable=SC2034 # read by the cases of fixcheck.test.sh and runcheck.test.sh
   WHY=$(head -n 1 "$FXWT.unfixed" 2>/dev/null)
 }
+# Run cardopen through the real brief step with no kept work or split.
+fx_cardbrief() {
+  fx_in 'c=c1-5 n=5 wt=$T/$CASE/nowt br="" tip="" vrule=on rv="" sf="" ib="" inh="" mline="" yfile="" note="" mode="" from=""
+    visplan() { :; }; slicepre() { SLICEP=""; }; inherit() { :; }; cardmockup() { :; }; resumeplan() { :; }
+    splitcheck() { :; }; modelpick() { :; }; testlinks() { :; }; deps() { :; }; record() { :; }
+    block() { echo "block: $4"; }
+    '"$1"
+}
 # Card c7's worktree on main ($FXWT), with <change> made in it and staged; main holds the <file> <content> pairs first.
 fx_wt() { # <change> [<file> <content>]...
   local c=$1; shift

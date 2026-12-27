@@ -28,7 +28,7 @@ from .jqv import (
     tostring,
     unique,
 )
-from .parts import branch, git
+from .parts import branch, git, keyed
 from .testhist import fromstart, jsonl, r3, suitetimed
 from .tests import globbed, stream
 
@@ -128,11 +128,28 @@ def newestplan(f):
             "filed": {k: v for k, v in fd.items() if isinstance(v, str)} if isinstance(fd, dict) else {}}
 
 
-def planlines(f, k):
+def planlines(f, k, filed):
     """The landed and picked lines spsnap() reads: the copy's records, the ended list, then the landed list."""
-    ys = [y for y in [*k.cards, *(k.ended or "").split("\n")] if '"landed"' in y or '"picked"' in y]
-    out = [{x: o.get(x) for x in ("step", "card", "entry", "issue", "time", "sha")}
-           for o in records.loads(ys) if o.get("step") in ("landed", "picked")]
+    fields = ("step", "card", "entry", "issue", "time", "sha")
+    if hasattr(k, "db"):
+        def selected():
+            out = []
+            for src in ("cards", "ended"):
+                for v in set(filed.values()):
+                    if v.startswith("#"):
+                        where, value = "issue=?", tonumber(v[1:])
+                    else:
+                        where, value = """card=?1 OR json_extract(line,'$.entry')=?1 OR card IN (
+                            SELECT card FROM cards WHERE step='picked' AND json_extract(line,'$.entry')=?1
+                            UNION SELECT card FROM ended WHERE step='picked' AND json_extract(line,'$.entry')=?1)""", v
+                    query = f"""SELECT step,card,json_extract(line,'$.entry'),issue,json_extract(line,'$.time'),json_extract(line,'$.sha')
+                                FROM {src} WHERE step IN ('picked','landed') AND ({where})"""
+                    out.extend(dict(zip(fields, row)) for row in k.db.execute(query, (value,)))
+            return out
+        out = keyed(f, "suiteCards", repr((k.revs["tests"], sorted(filed.values()))), selected)
+    else:
+        ys = [y for y in [*k.cards, *(k.ended or "").split("\n")] if '"landed"' in y or '"picked"' in y]
+        out = [{x: o.get(x) for x in fields} for o in records.loads(ys) if o.get("step") in ("landed", "picked")]
     for y in (readtext(os.path.join(f.st, "landed.tsv")) or "").split("\n"):
         p = y.split("\t")
         if len(p) >= 4:
@@ -166,7 +183,7 @@ def spsnap(f, k, c):
     if p is None:
         return None
     su = suiteruns(f, c)
-    ls = planlines(f, k) if p["filed"] != {} else []
+    ls = planlines(f, k, p["filed"]) if p["filed"] != {} else []
     try:
         s = alt(p["start"], "")
         p["before"] = short(suitetimed([x for x in su if isinstance(x.get("time"), str) and jcmp(x["time"], s) <= 0]))
@@ -345,7 +362,7 @@ def _suite_comparison(eligible):
     }
 
 
-def spnow(f, c, pool):
+def spnow(f, c, pool, key=None):
     """tests.suiteNow: {run, cores, accelerators, trend, comparison} of this machine now (snaptail.suitein() adds
     weeklyCardCost from tests.py's cached part via withweekly()); None where the shell's jq does not start. trend and
     comparison exclude hand runs, non-numeric wall and time < historyStart."""
@@ -369,14 +386,18 @@ def spnow(f, c, pool):
         pc, cm, pk = packtext(f, "test.poolCommand"), packtext(f, "test.cache"), True
     except PackError:
         pc, cm, pk = "", "", False
-    su = suiteruns(f, c)
-    eligible = _eligible_whole(su)
-    return {"run": suitetimed(su), "cores": cores, "accelerators": {
+    def history():
+        su = suiteruns(f, c)
+        eligible = _eligible_whole(su)
+        return {"run": suitetimed(su), "trend": [_trend_entry(x) for x in eligible[-TREND_MAX:]],
+                "comparison": _suite_comparison(eligible)}
+
+    past = keyed(f, "suiteHistory", key, history) if key else history()
+    return {"run": past["run"], "cores": cores, "accelerators": {
         "testTmpfs": {"value": tv, "on": on},
         "test.poolCommand": {"value": pc or None, "on": re.search(r"\S", pc) is not None} if pk else {"value": None, "on": None},
         "test.cache": {"value": cm or "off", "on": cm == "manifest"} if pk else {"value": None, "on": None}},
-        "trend": [_trend_entry(x) for x in eligible[-TREND_MAX:]],
-        "comparison": _suite_comparison(eligible)}
+        "trend": past["trend"], "comparison": past["comparison"]}
 
 
 PSKEYS = ("id", "start", "end", "commit", "cli", "model", "effort", "mode", "since", "area", "diffSpec", "diffs", "source")
@@ -471,7 +492,7 @@ def withweekly(sn, wcc):
     return {**sn, "weeklyCardCost": wcc} if isinstance(sn, dict) and isinstance(wcc, dict) else sn
 
 
-def parts(f, k, c, pool):
+def parts(f, k, c, pool, key=None):
     """{survey, suitePlan, suiteNow, patternScan} of the state folder now (k: the records' copy, c: the control
     record)."""
-    return {"survey": surveystate(f), "suitePlan": spsnap(f, k, c), "suiteNow": spnow(f, c, pool), "patternScan": psnap(f)}
+    return {"survey": surveystate(f), "suitePlan": spsnap(f, k, c), "suiteNow": spnow(f, c, pool, key), "patternScan": psnap(f)}

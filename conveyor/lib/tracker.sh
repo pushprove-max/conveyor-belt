@@ -94,6 +94,12 @@ gh_run() { # [--timeout <sec>] <gh args...>
   pyargs=(exec --auth-ref "$_GH_AUTH_REF")
   [ -z "$_GH_AUTH_HOST" ] || pyargs+=(--host "$_GH_AUTH_HOST")
   [ -z "$sec" ] || pyargs+=(--timeout "$sec")
+  # OpenCode links conveyor into its private config. Auth must open the original directory.
+  if [[ -n ${CLAUDE_PROJECT_DIR:-} && ${XDG_CONFIG_HOME:-} == "$CLAUDE_PROJECT_DIR.ochome" && -n ${CONVEYOR_OC_CONFIG_HOME:-} ]]; then
+    local -x XDG_CONFIG_HOME=$CONVEYOR_OC_CONFIG_HOME
+  elif [[ ${XDG_CONFIG_HOME:-} == */research.ochome && -n ${CONVEYOR_RESEARCH_CONFIG_HOME:-} ]]; then
+    local -x XDG_CONFIG_HOME=$CONVEYOR_RESEARCH_CONFIG_HOME
+  fi
   PYTHONPATH="$_GH_PYROOT" python3 -S -c "$PYMOD" pylib.forge.github "${pyargs[@]}" -- "$@"
 }
 
@@ -142,6 +148,26 @@ TRACKER_KEY_RE='[A-Z][A-Z0-9]*-[1-9][0-9]*'
 # jq filter normalizing one trimmed line to a tracker key, positive integer string, or empty.
 # shellcheck disable=SC2034 # read by commands/release-prep.sh
 TRACKER_REF_JQ='if test("^'"$TRACKER_KEY_RE"'$") then . elif test("^[0-9]+$") then (tonumber | select(. >= 1) | tostring) else empty end'
+
+# Commits and landing requests must not close an unrelated issue on the code host.
+closetrailer() { # <issue_num> [<issue_key>] [<keyword>]
+  local num=${1:-} key=${2:-} kw=${3:-Closes} same
+  case $kw in
+    Closes | Fixes) ;;
+    *) echo "conveyor: closetrailer: unsupported keyword $kw" >&2; return 1 ;;
+  esac
+  if [[ $key =~ ^${TRACKER_KEY_RE}$ ]]; then
+    printf '%s %s\n' "$kw" "$key"
+  elif [[ $num =~ ^[1-9][0-9]*$ && ( -z $key || $key == "#$num" ) ]]; then
+    if _push_use_forge; then
+      same=$(tracker_call shares_issue_repo) || return 1
+      [ "$same" = true ] || kw=Issue
+    fi
+    printf '%s #%s\n' "$kw" "$num"
+  else
+    echo "conveyor: closetrailer: invalid issue reference ($num / $key)" >&2; return 1
+  fi
+}
 
 # Print the active tracker's configured type (default "github").
 _tracker_type() {

@@ -54,10 +54,11 @@ reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [fir
     fi
     missing=$(reviewmissing "$1.review" "${4:-[]}")
     # A direct GO has no findings (verdict). A GO after the judge or minor needs the full retry.
-    local claimins=''
+    local claimins='' firstvis=''
     [[ ${3:-} != "$OUTSIDE" && ${3:-} != "$CONFIRM" ]] || claimins=$3
+    [ -z "$missing" ] || firstvis=$(visible "$1.review" "${7:-${vmode:-}}")
     if [ -n "$missing" ] && [ -z "${5:-}" ] &&
-      { [ -n "$claimins" ] || [ -n "$(visible "$1.review" "${vmode:-}")" ]; }; then
+      { [ -n "$claimins" ] || [ -n "$firstvis" ]; }; then
       holds=$(reviewholds "$1.review") &&
         brief=$(jq -er --argjson active "$4" --argjson holds "$holds" "$DWITEMS"'
           dwtexts as $items | ($active - $holds)[] as $n
@@ -87,7 +88,13 @@ reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [fir
   u=$(review "$1" "$brief" "$ins2" "$confirm"); rc=$?
   if [ "$rc" = 0 ] && [ -n "$confirm" ]; then
     # Keep the first answers and holds. A NO-GO would count unmarked prose from the GO as P1.
-    { printf '%s\n' "$first" && cat "$1.review"; } > "$1.review.new" && mv -f "$1.review.new" "$1.review" ||
+    # Keep the first explanation when both replies give one valid answer of the same kind.
+    local secondvis filter=''
+    secondvis=$(visible "$1.review" any)
+    if [ -n "$firstvis" ] && [ "${firstvis%%:*}" = "${secondvis%%:*}" ]; then
+      filter='/^USER-VISIBLE:/d'
+    fi
+    { printf '%s\n' "$first" && sed -e "$filter" "$1.review"; } > "$1.review.new" && mv -f "$1.review.new" "$1.review" ||
       { echo "the engine could not combine the review and its confirmations"; return 1; }
   fi
   if [ $rc = 0 ]; then

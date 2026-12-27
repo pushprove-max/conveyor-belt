@@ -9,11 +9,67 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh" # resumesetup(), portkept()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/revive.sh" # gonecard()
 
 # A blocked line of <card> of issue 7 at <time>, with <reason>, as JSON, and the fields of <extra> (a jq object) added.
 rhblocked() { # <card> <time> <reason> [<extra>]
   jq -cn --arg c "$1" --arg t "$2" --arg r "$3" "{card: \$c, issue: 7, step: \"blocked\", time: \$t, tokens: {claude: 0, codex: 0},
     result: \"blocked\", sha: \"\", reason: \$r, repo: \"main\"} + ${4:-{\}}"
+}
+
+# Stop the locked retry at moveout's first database read, or let that read report failure.
+retryusdmoving() {
+  setup "[$(issue 7 2026-01-01)]"
+  rhblocked c1-7 2026-11-01T00:00:00Z limit >> "$ST/cards.jsonl"
+  jq '.usdraise = {"7":64,"8":20}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  fx_in 'eval "real_$(declare -f stdb)"
+    stdb() {
+      if [ "$1 ${2:-} ${3:-}" = "ask -o $STATE.all" ]; then '"$1"'; fi
+      real_stdb "$@"
+    }
+    . "$HERE/commands/retry.sh" retry 7 --usd 88'
+}
+
+# A timeout inside give-back left the next pick with the old limit.
+t_retryusdinterrupted() {
+  retryusdmoving 'exit 77'
+  [ "$RC" = 77 ] && jq -e '.usdraise["7"] == 88' "$ST/control.json" >/dev/null ||
+    fail "retry stopped in moveout without the raise (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A reported failure must undo the raise without dropping the previous override.
+t_retryusdrestore() {
+  retryusdmoving 'return 1'
+  [ "$RC" = 1 ] && grep -q 'Restored the previous dollar limit' "$T/$CASE/run.out" &&
+    jq -e '.usdraise == {"7":64,"8":20}' "$ST/control.json" >/dev/null ||
+    fail "failed give-back did not restore the old limit (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# An ordinary queued issue with no blocked line also lost the raise.
+t_retryusdqueued() {
+  local out
+  setup "[$(issue 7 2026-01-01)]"
+  cat "$STUB/issues.json" > "$ST/issues.json"
+  out=$(loop retry 7 --usd 88 2>&1) && [[ $out == *'no card was given back'* ]] &&
+    jq -e '.usdraise["7"] == 88' "$ST/control.json" >/dev/null ||
+    fail "retry 7 --usd 88 refused the queued issue: $out"
+}
+
+# A running card was refused even when only its limit needed to change.
+t_retryusdrunning() {
+  local out cards p rc c=c20261101T000000-main-7
+  setup "[$(issue 7 2026-01-01)]"
+  mkdir -p "$T/$CASE/cards" || fail "cannot make the card folder"
+  sleep 600 & p=$! # sleep: stand-in for the running build
+  gonecard "$c" 7 "$p" "$(p_started "$p")"
+  echo '{"step":"build","at":"2026-01-01T00:00:00Z","last":null,"turns":0}' > "$T/$CASE/cards/$c.live"
+  cards=$(cat "$ST/cards.jsonl")
+  out=$(loop retry 7 --usd 88 2>&1); rc=$?
+  kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
+  [ "$rc" = 0 ] && [[ $out == *'no card was given back'* ]] &&
+    jq -e '.usdraise["7"] == 88' "$ST/control.json" >/dev/null &&
+    [ "$cards" = "$(cat "$ST/cards.jsonl")" ] ||
+    fail "retry 7 --usd 88 did not leave the running card in place: $out"
 }
 
 # A retry during a read made #7 look closed. The pick lost its hold, started dependent #8 and let a run end early.

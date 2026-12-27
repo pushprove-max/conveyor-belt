@@ -307,8 +307,9 @@ hooksmissing() { # <folder>
 # For a pack that follows the plugin's main or its releases (docs/setup.md, Following releases or main, or pinning a commit), what keeps the project up
 # to date on this machine, with nobody asked: run by the loop once a minute, beside its cards and never one
 # of them, and by shim.sh (`conveyor.sh take`): first, on a machine that has taken no commit yet, then beside a hook
-# once a minute at most. Once the plugin's pushed main (mainof), or its newest release (releaseof), is a commit this
-# project has not taken, that commit is installed (install()), its own pack check is run on the project's
+# once a minute at most. For releases, _su_release_lookup uses the newest version tag if gh is missing or signed out.
+# When headof (main or releases) returns a commit this project has not taken,
+# that commit is installed (install()), its own pack check is run on the project's
 # pack, and every hook the project's .claude/settings.json runs through shim.sh must be in it. Then it is the
 # project's current engine (ENGINE): the loop restarts on it at its next pick when it changes engine code or the files
 # it changes cannot be read, else goes on as it is (stale(), above), and shim.sh runs
@@ -491,12 +492,13 @@ services() {
 }
 # The release <commit> is (ENGINE's release) and whether a newer one is published, for doctor.
 released() { # <commit>
-  local u h t r
+  local u h t r via note=""
   r=$(jq -r '.release // empty' "$ENGINE" 2>/dev/null); r=${r:-a release not recorded}
-  IFS=$'\t' read -r u h t < <(releaseof) && [ -n "$h" ] || { echo "release $r; whether a newer release is published could not be read"; return; }
+  IFS=$'\t' read -r u h t via < <(u=$(releaserepo) && _su_release_lookup "$u") && [ -n "$h" ] || { echo "release $r; whether a newer release is published could not be read"; return; }
+  [ "$via" != git ] || note=" (from Git tags because gh is unavailable or signed out)"
   # The newest release's commit is named by its tag, so one taken while following main has its release named too.
-  if [ "$h" = "$1" ]; then echo "release $t, the newest release"
-  else echo "release $r; a newer release is published: $t (commit $h)"; fi
+  if [ "$h" = "$1" ]; then echo "release $t, the newest release$note"
+  else echo "release $r; a newer release is published: $t (commit $h)$note"; fi
 }
 # How far <commit> is behind the plugin's pushed <branch>, for doctor.
 behind() { # <commit> <branch>

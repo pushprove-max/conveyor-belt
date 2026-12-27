@@ -353,10 +353,12 @@ t_ovlheldeditbefore() {
     jq "(.cards[] | select(.id==\"cQ\")) |= (.title=\"Edited Q\" | .body=\"Card B\")" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" &&
     locked control release 5 >/dev/null && testcardact release cQ >/dev/null &&
     is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" 2 &&
+    overlap "$is" "" "$c" 2 &&
     jq "map(if .number==5 then .body=\"Body C\" else . end)" "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json" &&
     jq "(.cards[] | select(.id==\"cQ\")).body = \"Card C\"" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" &&
     is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" 2'
   unset CONVEYOR_OVERLAP_CMD
+  # A delayed pick used to pay for another verdict on unchanged released text.
   [ "$RC" = 0 ] && jq -es 'map([.verdicts[].did]) == [["held","held"],["started","started"],["held","held"]]' "$ST/overlap.jsonl" >/dev/null \
     || fail "E1: editing before Build it anyway broke the override or missed the later edit: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
 }

@@ -79,25 +79,24 @@ sub analyze_pipelines {
   return @outputs;
 }
 
-my %written_lines;
+my %written_bodies;
 sub record_output {
   my ($file, @bodies) = @_;
   my $path = norm_path($file);
   return if $path eq "";
   for my $body (@bodies) {
-    # A variable cat path can copy the destination back into itself on every pass.
-    next if $body =~ /\n\z/ && exists $WRITTEN{$path} && index("\n$WRITTEN{$path}", "\n$body") >= 0;
-    unless ($body =~ /\n\z/) {
-      # Only suppress a repeated append to the running copy. Earlier lines can be quoted data.
-      next if $written_lines{$path}{$body} && $active{$WRITTEN{$path}};
-      $written_lines{$path}{$body} = 1;
-      $body .= "\n";
+    $body .= "\n" unless $body =~ /\n\z/;
+    # A variable cat can replay every input, including the running destination.
+    # A line inside a previous heredoc is not a separate write.
+    if (exists $WRITTEN{$path} && $active{$WRITTEN{$path}}) {
+      next if $body eq $WRITTEN{$path} || $written_bodies{$path}{$body};
     }
+    $written_bodies{$path}{$body} = 1;
     $WRITTEN{$path} .= $body;
   }
 }
 
-our ($cmd_line, %patterns);
+our ($cmd_line, %patterns, %shell_text);
 sub analyze_cmd {
   my ($cmd, $pipe_data, $depth) = @_;
   local $cmd_line = $cmd->{line};
@@ -135,6 +134,7 @@ sub analyze_cmd {
   my $head = @argv ? basename_of($argv[0]) : "";
   my $cwd = $CWD;
   local %patterns;
+  local %shell_text;
   my @arg_subs = @{$cmd->{arg_subs}};
   for my $file (@{$cmd->{in_files}}) {
     push @hd_bodies, written_inputs($file, $cmd->{subs});
@@ -184,6 +184,7 @@ sub analyze_cmd {
   if ($paths) {
     local $CWD = $cwd;
     for my $i (0..$#argv) {
+      next if $shell_text{$arg_subs[$i]};
       emit_paths($patterns{$arg_subs[$i]} ? "pattern" : "path", $argv[$i]);
     }
     emit_paths("path", @{$cmd->{in_files}}, @{$cmd->{out_files}});
@@ -191,12 +192,17 @@ sub analyze_cmd {
   return @cmd_outs;
 }
 
+sub is_launcher {
+  my ($prog) = @_;
+  return $SHELLS{$prog} || $prog =~ /^(?:ssh|su|eval)$/;
+}
+
 # A script or unfamiliar launcher can pass quoted commands to a shell or ssh.
 sub analyze_launcher {
   my ($args, $subs, $start, $depth, $stdin) = @_;
   for my $i ($start .. $#$args) {
     my $prog = basename_of($args->[$i]);
-    next unless $SHELLS{$prog} || $prog =~ /^(?:ssh|su|eval)$/;
+    next unless is_launcher($prog);
     analyze_argv([@$args[$i..$#$args]], [@$subs[$i..$#$args]], $depth, $stdin);
     last;
   }
@@ -213,7 +219,7 @@ sub search_patterns {
     if ($a eq "--") { $ended = 1; next }
     if ($a =~ /^--([^=]+)(=.*)?\z/s) {
       my ($key, $value) = ($1, $2);
-      next if !defined $value && grep { $_ eq $key } @{$flags->{long}};
+      next if (!defined $value || $key eq "color") && grep { $_ eq $key } @{$flags->{long}};
       return unless grep { $_ eq $key } @{$flags->{lv}};
       return if !defined $value && ++$i >= @$args;
       push @explicit, $i if $key eq "regexp";
@@ -249,9 +255,17 @@ sub analyze_argv {
   my @rsubs = @asubs[1..$#asubs];
 
   if ($paths) {
-    my $git = $head eq "git" && @rest && $rest[0] eq "grep";
-    my $name = $git ? "git grep" : $head =~ /^[ef]grep$/ ? "grep" : $head;
-    search_patterns($search_flags->{$name}, \@rest, \@rsubs, $git ? 1 : 0) if exists $search_flags->{$name};
+    my $i = 0;
+    my $name = $head =~ /^[ef]grep$/ ? "grep" : $head;
+    if ($head eq "git") {
+      while ($i < @rest) {
+        if ($rest[$i] eq "-C" || $rest[$i] eq "-c") { $i += 2; next }
+        if ($rest[$i] =~ /^(?:--no-pager|--paginate|-p|-P|-[Cc].+)$/) { ++$i; next }
+        last;
+      }
+      if ($i < @rest && $rest[$i] eq "grep") { $name = "git grep"; ++$i }
+    }
+    search_patterns($search_flags->{$name}, \@rest, \@rsubs, $i) if exists $search_flags->{$name};
   }
 
   # Wrappers
@@ -339,12 +353,13 @@ sub analyze_argv {
       if ($vr ne qr/^$/ && $o =~ $vr) {
         shift @rest; shift @rsubs; shift @rest; shift @rsubs; next;
       }
-      # An unknown option may consume the next word, shifting the image and command.
-      if ($container && $sub && $o =~ /^-/ && $o !~ /^(?:
-          -[ditPTq]+|--(?:rm|detach|interactive|tty|init|privileged|read-only|no-deps|service-ports|quiet)|
+      # An unknown option may take a value before the subcommand or the image.
+      if ($container && $o =~ /^-/ && $o !~ /^(?:
+          -[ditPTq]+|--(?:rm|detach|interactive|tty|init|privileged|read-only|no-deps|service-ports|quiet|version|help)|
           --[^=]+=.*|-[euwvpfHhlm].+
         )$/x) {
-        emit("raw", "unknown $head option $o at line $cmd_line", join(" ", @argv));
+        my $reason = "unknown $head option $o at line $cmd_line";
+        emit("raw", $reason, join(" ", @argv));
         # The option obscures the command boundary. Check possible interpreter input too.
         for my $arg (@argv) {
           my $prog = basename_of($arg =~ s/^--entrypoint=//r);
@@ -418,6 +433,7 @@ sub analyze_argv {
   # source / . <script>
   if ($head eq "source" || $head eq ".") {
     run_script_if_written($rest[0], "shell", $depth, $rsubs[0]) if @rest;
+    analyze_launcher(\@rest, \@rsubs, 1, $depth, $stdin);
     emit("cmd", @argv);
     return;
   }
@@ -503,7 +519,9 @@ sub analyze_argv {
     }
     if ($has_c) {
       if ($i < @rest) {
+        $shell_text{$rsubs[$i]} = 1 if $paths;
         analyze_shell_args([$rest[$i]], [$rsubs[$i] // []], $depth, $stdin);
+        analyze_launcher(\@rest, \@rsubs, $i + 1, $depth, $stdin);
       }
       return;
     }
@@ -524,8 +542,12 @@ sub analyze_argv {
       my $o = $rest[$i];
       if ($o eq "--") { $i++; last }
       if ($head =~ /^python/) {
-        if ($o eq "-m" && $i + 1 < @rest) { emit("cmd", @rest[($i + 1)..$#rest]); return }
-        if ($o =~ /^-m(.+)$/) { emit("cmd", $1, @rest[($i + 1)..$#rest]); return }
+        if ($o =~ /^-m(.*)$/ && ($1 ne "" || $i + 1 < @rest)) {
+          my $module = $1 ne "" ? $1 : $rest[++$i];
+          emit("cmd", $module, @rest[($i + 1)..$#rest]);
+          analyze_launcher(\@rest, \@rsubs, $i + 1, $depth, $stdin);
+          return;
+        }
         if ($o eq "-c") { emit("code", $head, $rest[$i + 1]) if $i + 1 < @rest; return }
         if ($o =~ /^-c(.+)$/) { emit("code", $head, $1); return }
         if ($o =~ /^(-[WX]|--check-hash-based-pycs)$/) { $i += 2; next }

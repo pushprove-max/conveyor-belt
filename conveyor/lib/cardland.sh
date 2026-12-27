@@ -86,7 +86,7 @@ cardready() {
 # pass of the review loop), landed or out (its landing did not land: landconflict()). Its own steps say
 # again (this loop again) or '' (on).
 cardlanding() {
-  local testline mainreason
+  local testline
   [ -z "$docpass" ] || restorepass "$c" "$n" "$wt" || return
   away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''
@@ -750,6 +750,8 @@ cardland() {
       extra=$(jq -c --arg r "$mainreason" '. + {reason: $r}' <<<"$extra") ||
         { block "$c" "$n" "$wt" "could not record the cases that failed on main"; return; }
     fi
+    local notesctl
+    cardnotesplan "$c" "$issue" || { block "$c" "$n" "$wt" "could not record the release notes request"; return; }
     t5=("$c" "$n" "$wt" "$cmsg" "$extra")
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()).
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
@@ -801,11 +803,8 @@ landfinish() {
   if [[ $n != 0 && ${vis:-} == 'differs: '* && $vrule == off ]]; then
     gh_write issue comment "$n" --body "Card $c landed. The visible change differs from the issue. ${vis#differs: }" >/dev/null || echo "conveyor: card $c landed but could not post the visible difference on #$n" >&2
   fi
+  [ -z "$notesctl" ] || cardrelnotes "$c" "$n" "$issue" "$notesctl" || :
   landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
-  local notesctl
-  if notesctl=$(ctl) && jq -e '.rules.relnotes' <<<"$notesctl" >/dev/null; then
-    cardrelnotes "$c" "$n" "$issue" "$notesctl" || :
-  fi
   go=landed
 }
 # Once cardland()'s card has landed: the follow-ups of its last review (fileup) are filed (followups()) and its filed

@@ -10,11 +10,11 @@ pickidle() {
   PICKIN=$(pickinputs "${issues:-}") || { PICKIN=''; return 1; }
   pickfresh "$PICKIN"
 }
-# The pick inputs, one sha256: GitHub's answer for the open issues (the one the pick reads) less each issue's readAt,
+# The pick inputs, one sha256: the day and next rule deadline, GitHub's answer less each issue's readAt,
 # then the size and the modification time (to the nanosecond, p_filekey()) of the card records, the control record and
 # the record of the cards with no GitHub issue, `none` for one that is not there. readAt (when the read began,
 # openissues(), lib/issues.sh) is new at each read of the same answer, so it stays out of the hash. A pick weighs it
-# only against the card records' lines (upnext.py holds a split slice until a read in a later second than its split
+# only against the card records' lines (snapshot/upnext/ holds a split slice until a read in a later second than its split
 # line), so a read that is not in a later second than the card records' last write fails here: the loop makes a full
 # pick and keeps nothing. An answer that is not a list of issues fails too, and so do inputs while a card with no GitHub
 # issue waits on an issue of another repository (pickfar()), whose state no input holds.
@@ -27,7 +27,7 @@ pickinputs() { # <open issues json>
   l=$(ISSUESREADAT=$(issuesreadat) jq -ce --argjson m "$m" 'if type != "array" or any(.[]; type != "object") then error("not a list of issues")
       elif any(if length == 0 then $ENV.ISSUESREADAT // "" | select(. != "") else .[].readAt end; type == "string" and fromdateiso8601 <= $m) then error("read in the second of the card records last write")
       else map(del(.readAt)) end' <<<"$1" 2>/dev/null) || return 1
-  { printf '%s\n' "$l"; for f in "$STATE" "$CONTROL" "$TACARDS"; do p_filekey "$f" || echo "none $f"; done; } | p_sha256
+  { printf '%s\n' "${pickday:-}" "${ruleat:-}" "$l"; for f in "$STATE" "$CONTROL" "$TACARDS"; do p_filekey "$f" || echo "none $f"; done; } | p_sha256
 }
 # 0 when an entry of TACARDS that testpick() (lib/testaction.sh) can take may wait on an issue of another repository:
 # one not held whose card is none yet or has no line (in the card records or the ended list; a card started, blocked
@@ -79,40 +79,13 @@ turnstats() { # <n>
   local out
   [[ $1 =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: history turns --last takes a whole number over 0, not '$1'" >&2; return 2; }
   out=$(set -o pipefail
-    python3 -I -S -u - "$DISPATCHLOG" <<'PY' | jq -nrR --argjson n "$1" '
-    [limit($n; inputs | select(length > 0) | try (
-      fromjson | if type == "object" and (.action == "start" or .action == "push")
-        and ([.card, .kind] | all(type == "string"))
-        and ([.event, .choice, .started] | all(type == "number"))
-      then . else error("missing or invalid dispatch fields") end
-    ) catch ("conveyor: history turns: skipped a dispatch: \(.)\n" | stderr | empty))] | reverse |
+    python3 -I -S "$CODE/pylib/dispatch.py" "$DISPATCHLOG" "$1" | jq -sr '
+    reverse |
     if length > 0 then
       "action\tcard\tevent\tto choice (s)\tafter choice (s)\twait (s)",
       (.[] | [.action, .card, .kind, ((.choice - .event) / 1000000),
-        ((.started - .choice) / 1000000), ((.started - .event) / 1000000)] | @tsv)
+        ((.started - .choice) / 1000000), .wait] | @tsv)
     else empty end'
-import sys
-
-try:
-    with open(sys.argv[1], "rb") as log:
-        pos = log.seek(0, 2)
-        carry = b""
-        while pos:
-            size = min(pos, 65536)
-            pos -= size
-            log.seek(pos)
-            lines = (log.read(size) + carry).split(b"\n")
-            carry = lines.pop(0)
-            if lines:
-                sys.stdout.buffer.write(b"\n".join(reversed(lines)) + b"\n")
-        sys.stdout.buffer.write(carry + b"\n")
-except FileNotFoundError:
-    pass  # The first start or push creates the log.
-except BrokenPipeError:
-    pass  # jq reached its limit.
-except OSError as exc:
-    sys.exit(str(exc))
-PY
   ) || { echo "conveyor: $DISPATCHLOG does not read" >&2; return 1; }
   [ -n "$out" ] || { echo "conveyor: no dispatch is recorded in $DISPATCHLOG" >&2; return 1; }
   printf '%s\n' "$out"

@@ -615,7 +615,7 @@ def _parse_exec_args(args: list[str]) -> tuple[str | None, str | None, float | N
 def auth_check_local(
     *,
     host: str,
-    auth_ref: str,
+    auth_ref: str | None,
     repo_root: str | None = None,
     env: Mapping[str, str] | None = None,
     timeout: float = 20.0,

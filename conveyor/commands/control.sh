@@ -88,7 +88,7 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | relnotes:*
     # that fails prints them, as the cards were changed.
     if [ ${#tcnums[@]} = 0 ]; then testcardact "$tcact" "${tcids[@]}" || exit $?
     else tcout=$(testcardact "$tcact" "${tcids[@]}") || { tcrc=$?; [ -z "$tcout" ] || printf '%s\n' "$tcout"; exit "$tcrc"; }; fi
-    # The loop's wait ends, so its next turn reads the record now. With issue numbers, control() wakes it once it has
+    # The loop wakes and reads the record. With issue numbers, control() wakes it once it has
     # saved their hold or release: a wake before that could let the woken pick take an issue this holds. A control
     # that fails still wakes it here, for the cards changed above.
     # The owner's release of cards alone clears the count of the cards blocked in a row, as control() does for issues.
@@ -103,5 +103,5 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | relnotes:*
   # in place): no lock, so a reader such as the Foreman's (foreman/flaky-fresh.sh, a 10 s limit) is not held up by a
   # command that holds the lock while GitHub answers (control start).
   # A pause takes the control record's own lock alone (ctllocked(), lib/control.sh), not the card records' one that a
-  # turn's pick holds while it commits: it is saved at once, in the middle of a turn's picks too.
+  # pick holds while it commits. The pause is saved at once, even between picks.
   if [ $# = 0 ]; then control; elif [ "${1:-}" = pause ]; then ctllocked control "$@"; else locked control "$@"; fi; fi

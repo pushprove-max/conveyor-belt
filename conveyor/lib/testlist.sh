@@ -521,16 +521,16 @@ testedbefore() { # <worktree>
   [ "$(stdb ask tested "${1##*/}" 2>/dev/null)" = true ]
 }
 # A card's list (listcmd(), at the Test step, of a list that holds a file; not before the review, which runs the own
-# files alone, #2169, nor in the repair lane's run, mainred.sh repairproof()): each file of a case the last run's list
-# (<worktree>.rerun) names as failed (a `fail` line with a case), that is still there, that the card's change selects
+# files alone, #2169, nor in the repair lane's run, mainred.sh repairproof()): each file the last run's list
+# (<worktree>.rerun) names as failed, that is still there, that the card's change selects
 # (testsel() narrow) and that is not on the list (fs, listcmd()'s), is added to it, and RERUNWHY (listcmd()'s) says
 # why: rerun:<case>, its first failed case (a fix of a test file alone lists that file, by own, so the failed case did
-# not run again). A `fail` line with no case or of a file not selected adds nothing; with a Spine (TEST_SPINE: its list
-# holds each file of the last run's failures) each is added, with no case too (rerun). Bug: tests() added them after
+# not run again). A bare failure runs the file whole (rerun), including after dropfilter(). With a Spine
+# (TEST_SPINE), the change need not select the file. Bug: tests() added them after
 # listcmd() counted the files the caps left out (leftout()): one run again for its failed case was counted as left.
 failsleft() { # <worktree>
   local f c fl s='' sp=${TEST_SPINE:+1}
-  fl=$(awk -F'\t' -v sp="$sp" 'FILENAME == ARGV[1] { t[$0] = 1; next } $1 == "fail" && $2 != "" && ($3 != "" || sp) && !($2 in t) && !s[$2]++ { print $2 "\t" $3 }' \
+  fl=$(awk -F'\t' 'FILENAME == ARGV[1] { t[$0] = 1; next } $1 == "fail" && $2 != "" && !($2 in t) && !s[$2]++ { print $2 "\t" $3 }' \
     <(printf '%s\n' "${fs[@]}") "$1.rerun" 2>/dev/null) && [ -n "$fl" ] && { [ -n "$sp" ] || s=$(testsel "$1" narrow 2>/dev/null); } || return 0
   while IFS=$'\t' read -r f c; do
     [ -f "$1/$f" ] && { [ -n "$sp" ] || grep -qxF -- "$f" <<<"${s#*$'\n'}"; } || continue
@@ -761,8 +761,8 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
 # test file that has a pass there adds no test the change can reach, and with no such read it ran one the change
 # cannot reach (of the 270 links to a test file with a pass, the last pass of 234 did not read the linked file; card
 # #1829 ran 8 such test files). Kept: a link to a test file with no pass on record, a `main:` key (mainlinks()), and a
-# link of an engine case file or library file to an engine case file, whose pass names each of those files whatever it
-# runs (cachereaders()). Also kept, as cachereaders() reads no pass for them: a link of a test file (testpaths()) to another
+# link from an engine case or library file to an engine case file. A single-file run names only its own case file
+# but names every library file. Also kept, as cachereaders() reads no pass for them: a link of a test file (testpaths()) to another
 # test file, one to a test file whose last pass names more inputs than cachewhole() allows, and one of a key with a *
 # (src/x/**), as a file added under it is one no pass read. Prints nothing when the file or the pack cannot be read.
 linkslive() { # <worktree>

@@ -316,6 +316,18 @@ t_turnstatsmissing() {
     || fail "missing dispatch log gave $rc: $out"
 }
 
+# Doctor omitted dispatch waits even with both actions recorded.
+t_doctorwaits() {
+  setup '[]'
+  local out
+  { echo '{"action":"push","card":"c1","kind":"landed","event":1000000,"choice":2000000,"started":6000000}'
+    echo '{"action":"start","card":"c2","kind":"end","event":1000000,"choice":1500000,"started":4000000}'
+  } > "$ST/dispatch.jsonl"
+  out=$(cd "$R" && loop doctor --no-project-commands 2>&1) || :
+  grep -q 'start wait: 3 s' <<<"$out" && grep -q 'push wait: 5 s' <<<"$out" ||
+    fail "doctor omitted start or push wait: $out"
+}
+
 # A tail of two physical lines loses a wait across junk or a chunk boundary.
 t_turnstatslast() {
   setup '[]'

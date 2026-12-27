@@ -139,8 +139,8 @@ class TerminalWsprotoAndSessions(TmuxTestCase):
         dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({'host': short_host, 'main': local_repo}))
         return local_repo
 
-    def test_create_list_cap_and_kill_local_shell_sessions_via_term_tmux(self):
-        # Bug: POST /api/terms failing to create shell-local sessions via tmux -N, failing to auto-recover at 8 sessions,
+    def test_create_list_and_kill_local_shell_sessions_via_term_tmux(self):
+        # Bug: POST /api/terms failing to create shell-local sessions via tmux -N, dropping earlier sessions,
         # ignoring unlock grants, or POST /api/terms/kill failing to end sessions and revoke tickets.
         _, sock, log, _ = self._start_tmux_fixture()
         local_repo = self._setup_default_host()

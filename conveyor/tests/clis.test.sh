@@ -11,34 +11,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# The setup of a CLI case: one folder a CLI, so a case puts each on PATH or leaves it off (on <cli>...: that PATH).
-# Each stub lists the models it has registered as the real CLI does: Codex its catalog as JSON (`codex debug models`,
-# $STUB/codex-models; a model it hides from users among them), OpenCode one <provider>/<model> a line (`opencode
-# models`, with a line that is no model), Claude Code its initialize reply. Other calls use lib.sh's stubs,
-# Codex keeping its arguments ($STUB/codex-args). No other folder of PATH holds any of the three.
-clisetup() { # <issues json>
-  local d np=''
-  setup "$1"; CLIDIR=$T/$CASE/cli
-  rm -f "$ST/clis.json" || fail "the setup report of the CLIs could not be removed" # these cases are about the report itself: the engine makes it
-  mkdir -p "$CLIDIR/claude" "$CLIDIR/codex" "$CLIDIR/opencode"; mv "$STUB/claude" "$CLIDIR/claude/claude"; mv "$STUB/codex" "$STUB/codex-review"; rm "$STUB/opencode"
-  echo '{"models":[{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-hidden","visibility":"hide"},{"slug":"gpt-b","visibility":"list"}]}' > "$STUB/codex-models"
-  # Each stub names the case's STUB itself: with test.shellAccel the snapshot daemon runs it, and the daemon has not
-  # this case's environment, so a stub that read STUB from it read /codex-models (clislist, clisseat).
-  { printf '#!/usr/bin/env bash\nexport STUB=%q\n' "$STUB"; cat <<'EOF'
-[ "$1 ${2:-}" != "debug models" ] || { cat "$STUB/codex-models"; exit 0; }
-printf '%s\n' "$*" >> "$STUB/codex-args"; exec "$STUB/codex-review" "$@"
-EOF
-  } > "$CLIDIR/codex/codex" # stub: Codex that lists the case's catalog, with no real Codex on a test host
-  { printf '#!/usr/bin/env bash\nexport STUB=%q\n' "$STUB"; cat <<'EOF'
-[ "$1" = models ] || { touch "$STUB/opencode-ran"; exit 1; }
-printf '%s\n' prov/m-1 other/vendor/m-2 'Models cached at 12:00'
-EOF
-  } > "$CLIDIR/opencode/opencode" # stub: OpenCode that lists two models, with no real OpenCode on a test host
-  chmod +x "$CLIDIR"/*/*
-  for d in ${PATH//:/ }; do [ -x "$d/claude" ] || [ -x "$d/codex" ] || [ -x "$d/opencode" ] || np+=$d:; done
-  NOCLI=${np%:}
-}
-on() { local c p=''; for c; do p+=$CLIDIR/$c:; done; echo "$p$NOCLI"; } # <cli>...
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/clis.sh"
 
 # A missing flag or a finish denial (even with exit 0) must fail the smoke run.
 t_clissmoke() {
@@ -119,7 +92,8 @@ t_clisresearch() {
   echo '{"at":0,"clis":{"codex":["old"]}}' > "$ST/clis.json"
   out=$(loop lane research create --cli codex --model old --effort high 2>&1) && fail "accepted expired model"
   [[ $out == *"Model old is not offered by codex"* ]] || fail "did not refresh Codex: $out"
-  rm "$ST/clis.json"
+  # A first create used to fail opening the report lock before it could describe the CLI fault.
+  mv "$ST" "$ST.saved" || fail "set aside fixture state"
   echo '{}' > "$STUB/codex-models"
   out=$(loop lane research create --cli codex --model old --effort high 2>&1) && fail "accepted missing report"
   [[ $out == *"codex did not give its models:"*"conveyor.sh clis"* && $out != *"codex did not give"*'codex did not give'* ]] \
@@ -301,16 +275,6 @@ t_clinever() {
     || fail "a reviewer set to a CLI this host never had was not refused at once with its reason: $(cat "$STUB/rv.out"); pauses: $(cat "$STUB/slept")"
 }
 
-# <commands> in the engine shell of `run`, with Claude Code alone on PATH and $ST/clis.json the report <report json>;
-# what they print in $STUB/eng.out. sleep there keeps each pause in $STUB/slept and waits none out.
-cliengine() { # <report json> <commands>
-  clisetup '[]'
-  export PATH; PATH=$(on claude)
-  printf '%s\n' "$1" > "$ST/clis.json"; mkdir -p "$T/$CASE/cards"
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
-    && eval "$(grep -e '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names \
-    && sleep() { echo "$1" >> "$STUB/slept"; } && eval "$2" ) > "$STUB/eng.out" 2>&1
-}
 # First setup used built-in seats, missing Codex's first model and choosing Codex even when absent.
 t_clisfirstseat() {
   cliengine '{"px":false,"clis":{"codex":["gpt-a","gpt-b"]}}' 'firstseat'

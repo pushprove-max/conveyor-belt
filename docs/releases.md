@@ -455,7 +455,7 @@ in a row that stopped for this reason. When the last look did not stop for this 
 is `null`. At each such look, the loop's log shows one line:
 
 ```
-conveyor: release-prep <version> does not start again yet: the commit the suite would run on (<head>) does not hold #<n> (<commit>); looked at again in <idle> s
+conveyor: release-prep <version> does not start again yet: the commit the suite would run on (<head>) does not hold #<n> (<commit>); looked at again in 60 s
 ```
 
 The Foreman gets a wake for this only when the second look in a row still stops the run, or when `held` is `null` and no

@@ -49,7 +49,8 @@ ovlapply() { # <answer> <belt issues> <read cards> <ready cards> <active cards>
       covers[$d]=$f
       waited+=("$d")
       if [[ $d == \#* ]]; then
-        OVLN=$((OVLN - 1))
+        # ovlrel may already have stopped this pick after a release.
+        [ "$OVLN" = 0 ] || OVLN=$((OVLN - 1))
         gh_write issue comment "${d#\#}" --body "Conveyor: this issue waits for $f, which covers the whole change. Conveyor checks again after it lands." >/dev/null \
           || echo "conveyor: could not comment on $d about its wait for $f" >&2
       fi
@@ -80,7 +81,7 @@ ovlapply() { # <answer> <belt issues> <read cards> <ready cards> <active cards>
     # this check never read, would start: the loop starts only the cards it read (bug: self-heals entry h465cf3059e6b).
     OVL_SEEN[$n]=1
     waited+=("#$n")
-    [ -n "$covered" ] || OVLN=$((OVLN - 1))
+    [ -n "$covered" ] || [ "$OVLN" = 0 ] || OVLN=$((OVLN - 1))
     [ -z "$rd" ] || OVLCARDS=$qa
     w='is being built'; jq -e --argjson d "$d" 'index($d) != null' <<<"$belt" >/dev/null || w='is queued before it'
     gh_write issue comment "$n" --body "Conveyor: this issue now waits on #$d, which $w and changes the same part of $f. If that is wrong, remove it with the Board's Depends on… ×." >/dev/null 2>&1 \

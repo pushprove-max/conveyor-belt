@@ -24,7 +24,7 @@ PLAINSHUT='def plainshut($shut; $own): .step == "closed" and ((.reason // "") | 
 # above them, and an issue that quotes a slice is not that slice. Bug: an open issue that quoted a grown slice in a code
 # block was taken for it, and closed; one that pasted a slice's note as indented code was held as that slice; a slice
 # whose owner indented its note under a line of text, or in a list item, lost its split hold. Here, not in lib/slices.sh: testpick() (lib/testaction.sh,
-# which sources this file) and the pick (upnext.py) read the notes too. An issue
+# which sources this file) and the pick (snapshot/upnext/) read the notes too. An issue
 # whose body has a slice note ("Follow-up of #") and no ownbody did not go through ownbodied(): an error, never a guess.
 BODYLINES='def bodylines: if has("ownbody") then .ownbody elif (.body // "" | test("Follow-up of #"))
     then error("bodylines: issue #\(.number) has a slice note and was not read by ownbodied() (lib/grow.sh)") else "" end
@@ -94,7 +94,7 @@ ghissues() { # <state> <fields> [gh issue list arguments]
 # A jq def on a list of card lines (the live and the retried records): unrecorded, {<card>: true} for each card whose
 # plan of a split (on the start line of its filing, splitcheck(), lib/slices.sh) no split line records, neither its own
 # nor that of a card that finished it (split.resumed), as splitplan() reads them. The slices such a card filed or made
-# wait until the parent's next card records the plan or ends it: splitwait (upnext.py) for issues, testpick()
+# wait until the parent's next card records the plan or ends it: splitwait (snapshot/upnext/) for issues, testpick()
 # (lib/testaction.sh) for cards with no GitHub issue. Bug: a card given back after it made its slices (depsback(),
 # lib/pick.sh) left its slice cards free to build while the parent waited on an open dependency. splitnote, on a line of
 # a body: {p: the parent, c: the card its split note names, null for a grown slice's note}, nothing for another line.
@@ -287,11 +287,33 @@ growbeside() { # <card> <issue> <worktree>
     || { block "$1" "$2" "$3" "grown: the records, the open follow-ups of #$2 or the files of the change could not be read, so the slices that an earlier card filed for its grown change are not known"; return 1; }
   [ "$x" = '[]' ] || { block "$1" "$2" "$3" "grown: an earlier card stopped as it filed slices of #$2 for its grown change, and this change builds their files too: $(jq -r 'map("#\(.n) (\(if .files == [] then "its files cannot be read" else .files | join(", ") end))") | join(", ")' <<<"$x"); no card closes them, so close them and retry the card"; return 1; }
 }
+# A filed slice shares its parent's budget for either kind of split (slicepart()).
+USDSPLIT='select(.repo == $repo and .result == "split" and (.step == "split" or .step == "grown"))'
+# The issue and its split parts, including previous attempts at a part. Review follow-ups also
+# have a parent, so match the split label as slicepart() does.
+usdparts() { # <issue>
+  local cards='[]'
+  if [ -e "$TACARDS" ]; then
+    cards=$(jq -ce --argjson n "$1" '.cards | arrays | [.[] | select(.parent == $n and .label == "Split part of #\($n)")
+      | .id, .card, (.was // [])[] | strings] | unique' "$TACARDS") || return 1
+  fi
+  # The split line still names a part whose queue entry is gone (partrestore()).
+  { endedrecs && stdb ask issue cards "$1" -- issue retried "$1"; } | jq -cn --argjson n "$1" --argjson cards "$cards" --arg repo "$REPO" '
+    [inputs | select(.issue == $n) | '"$USDSPLIT"' | .[.step]] |
+    {cards: ($cards + [.[] | .cards[]? | strings] | unique), issues: ([$n, (.[] | .filed[]? | numbers)] | unique)}'
+}
+usdlines() { # <parts json>
+  local id
+  local -a args=()
+  while read -r id; do args+=(issue cards "$id" -- issue retried "$id" --); done < <(jq -r '.issues[]' <<<"$1")
+  while read -r id; do args+=(card "$id" -- retriedcard "$id" --); done < <(jq -r '.cards[]' <<<"$1")
+  stdb ask "${args[@]:0:${#args[@]}-1}"
+}
 # The parent issue of split part <card> (a card of issue 0 whose picked line has noIssue "Split part of #<n>":
-# splitcards(), growparts()); nothing for any other card of issue 0, or when its lines cannot be read.
+# splitcards(), growparts()); nothing for any other card of issue 0. Fail if its lines cannot be read.
 growpart() { # <card>
-  stdb ask card "$1" 2>/dev/null | jq -rn --arg c "$1" 'first(inputs | objects | select(.card == $c and .step == "picked") | .noIssue | strings
-    | capture("^Split part of #(?<n>[1-9][0-9]*)$").n) // empty' 2>/dev/null
+  stdb ask card "$1" | jq -rs --arg c "$1" 'first(.[] | objects | select(.card == $c and .step == "picked") | .noIssue | strings
+    | capture("^Split part of #(?<n>[1-9][0-9]*)$").n) // empty'
 }
 # The slices of split part <card>'s grown change (growcheck()), as cards with no GitHub issue made as a split's parts
 # are (tcadd(), as splitcards() does): each named "Split part of #<parent>", with the part's area, type and priority

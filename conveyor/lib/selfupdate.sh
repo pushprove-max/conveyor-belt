@@ -111,7 +111,7 @@ _su_write_pin() { # <commit> <version> <by> <reason>
 # Sets updates.pin in $HOST under $HOST.lock. Writes immediately without installing or restarting services when
 # <tag|sha> resolves to the running commit. Otherwise launches the detached 5-phase switch with autoPin=true.
 selfupdate_pin() { # <tag|sha> [--version <tag|sha7>] [--by <actor>] [--reason <text>] [--now]
-  local raw=${1:-} c='' ver='' ver_set=0 by=${USER:-cli} reason='' now=0 cur_eng mc='' running='' rsrc='' resolved=''
+  local raw=${1:-} c='' ver='' ver_set=0 by=${USER:-cli} reason='' now=0 running='' rsrc='' resolved=''
   [ -n "$raw" ] || { echo "conveyor: self-update pin expects a tag or commit id, got: (empty)" >&2; return 2; }
   shift
   while [ $# -gt 0 ]; do
@@ -137,15 +137,13 @@ selfupdate_pin() { # <tag|sha> [--version <tag|sha7>] [--by <actor>] [--reason <
     "${SELFUPDATE_VALIDATE_JQ} {version: \$v, commit: \$c, at: (now | todate), by: \$b, reason: \$r} | valid_pin" >/dev/null 2>&1 \
     || { _su_write_pin "$c" "$ver" "$by" "$reason"; return $?; }
   selfupdate_policy >/dev/null || return $?
-  mc=$(machinecommit 2>/dev/null || :)
-  cur_eng=$(enginecommit "$ENGINE" 2>/dev/null || :)
-  running=${mc:-${OWN:-${cur_eng:-${RAN:-}}}}
+  declare -F _su_running_commit >/dev/null || . "${BASH_SOURCE[0]%/*}/selfupdateapply.sh" || return 1
+  running=$(_su_running_commit) || return 1
   if [ "$c" = "$running" ]; then
     _su_write_pin "$c" "$ver" "$by" "$reason" || return $?
     selfupdate_policy
     return $?
   fi
-  declare -F _su_start_switch >/dev/null || . "${BASH_SOURCE[0]%/*}/selfupdateapply.sh" || return 1
   _su_start_switch pin "$c" "$ver" "$now" 1 "$by" "$reason"
 }
 
@@ -632,7 +630,7 @@ _su_prev_commit() { # <running commit> <installs json>
 
 # `conveyor.sh self-update versions [--limit 20] [--json]` (zero network calls).
 selfupdate_versions() {
-  local limit=20 as_json=0 pol pin_c='' mc='' dv='' ec='' running='' prev='' installs cached='null' out
+  local limit=20 as_json=0 pol pin_c='' dv='' running='' prev='' installs cached='null' out
   while [ $# -gt 0 ]; do
     case $1 in
       --limit)
@@ -646,15 +644,8 @@ selfupdate_versions() {
   done
   pol=$(selfupdate_policy) || return $?
   pin_c=$(jq -r '.pin.commit // ""' <<<"$pol")
-  mc=$(machinecommit 2>/dev/null || :)
   dv=$(_su_default_ver)
-  ec=$(enginecommit "$ENGINE" 2>/dev/null || :)
-  if [ -n "$mc" ]; then running=$mc
-  elif [ -n "${OWN:-}" ]; then running=$OWN
-  elif [ -n "$ec" ]; then running=$ec
-  elif [ -n "$dv" ]; then running=$dv
-  elif [[ ${RAN:-} =~ ^[0-9a-f]{40}$ ]]; then running=$RAN
-  fi
+  running=$(_su_running_commit) || return 1
   installs=$(_su_local_installs)
   prev=$(_su_prev_commit "$running" "$installs")
   cached=$(_su_cache_read "$(_su_cache_path)") || cached=null

@@ -34,10 +34,15 @@
   function waitingAll() {
     const d = S.d, c = ctl(), mine = new Set(c ? list(c.held) : []);
     const skip = new Map(list(d.skipped).map((x) => [x.issue, x.rule]));
+    const manual = new Set(list(c?.handHeld));
+    const origins = new Map(list(d.open?.held).map((x) => [x.issue, list(x.reasons).find((r) => r?.kind === 'you')]));
     const held = new Map(list(d.open && d.open.held).map((x) => [x.issue, list(x.reasons).find((r) => r && r.kind !== 'waits' && r.kind !== 'you')]));
     const also = (x) => {
       if (held.get(x.issue)?.kind === 'split') return 'also held by its split';
-      if (mine.has(x.issue)) return 'also held by you';
+      if (mine.has(x.issue)) {
+        const { holdTitles, holdOrigin } = window.DASH_REASONS;
+        return `also ${holdTitles[holdOrigin(origins.get(x.issue), manual.has(x.issue))].toLowerCase()}`;
+      }
       if (skip.has(x.issue)) return `also skipped: ${why(skip.get(x.issue))}`;
       const R = window.DASH_REASONS, r = held.get(x.issue);
       if (!r) return null;
@@ -218,7 +223,7 @@
   function skippedIssues() {
     const all = openIssues(), sk = list(S.d.skipped);
     if (!all) return sk;
-    const ruleName = S.ctx && S.ctx.text && S.ctx.text.ruleName;
+    const ruleName = S.ctx.text.ruleName;
     const rule = new Map(sk.map((x) => [x.issue, x.rule]));
     list(S.d.open.held).forEach((x) => {
       const r = list(x.reasons).find((y) => window.DASH_REASONS.isNamedRule(y, ruleName));
@@ -367,8 +372,8 @@
   // The open issues' filters as the address holds them, with the Time and Date set in Customize (a time written in
   // the old form is drawn again), as one text (S.shown keeps the ones each panel shows).
   const filtersOf = (ctx) => JSON.stringify([...IFILTERS.map((k) => ctx.param(k) || ''), window.DASH_APP.form()]);
-  const queueState = (why, at, hadYou) => (why.length ? 'other' : at >= 0 ? (at < NEXT ? 'next' : 'queued') : hadYou ? 'queued' : 'other');
-  const issueStateOf = (issue, sets, why, k, card, cardOpen, at, you, hasRule, split) => {
+  const queueState = (why, at, released) => (why.length ? 'other' : at >= 0 ? (at < NEXT ? 'next' : 'queued') : released ? 'queued' : 'other');
+  const issueStateOf = (issue, sets, why, k, card, cardOpen, at, you, hasRule, split, hasReasons) => {
     // Only a reason that names a rule is Skipped by a rule; an unknown reason shows Held: reason not known.
     if (k('split')) return 'split';
     if (sets.belt.has(issue)) return 'building';
@@ -387,8 +392,8 @@
     if (cardOpen !== null) return 'landedOpen';
     if (card) return 'card';
     if (k('parent')) return 'parent';
-    // A held issue released since the snapshot (only you in held, not in mine, not in d.queue yet) waits for the next snapshot.
-    return queueState(why, at, Boolean(you));
+    // A release can clear the last reason before the queue refreshes.
+    return queueState(why, at, hasReasons);
   };
   function openIssues() {
     const d = S.d, c = ctl();
@@ -406,7 +411,7 @@
       // only the snapshot's word: bulk() releases one only when the host's last answer still holds it plainly.
       return { split, plainHold: mine.has(issue) && !split && !!you && Object.keys(you).every((key) => key === 'kind') };
     };
-    const R = window.DASH_REASONS, ruleName = S.ctx && S.ctx.text && S.ctx.text.ruleName;
+    const R = window.DASH_REASONS, ruleName = S.ctx.text.ruleName;
     return d.open.issues.filter((x) => x && num(x.issue) !== null).map((x) => {
       const h0 = held.get(x.issue) || {};
       const rs = list(h0.reasons), why = rs.filter((r) => !(r && r.kind === 'you')), k = (kind) => why.find((r) => r && r.kind === kind);
@@ -414,7 +419,7 @@
       const at = q.indexOf(x.issue), card = k('card'), cardOpen = R.landedOpenCount(h0) || R.landedOpenCount(null, card);
       const ruleHit = why.find((r) => R.isNamedRule(r, ruleName)), rule = ruleHit ? R.namedRule(ruleHit, ruleName) : null;
       const hold = holdOf(x.issue, you);
-      const state = issueStateOf(x.issue, sets, why, k, card, cardOpen, at, you, Boolean(ruleHit), hold.split);
+      const state = issueStateOf(x.issue, sets, why, k, card, cardOpen, at, you, Boolean(ruleHit), hold.split, Array.isArray(h0.reasons));
       const cardStep = state === 'card' ? (card && typeof card.step === 'string' && card.step ? card.step : 'open') : null;
       // A split umbrella (as held(): its held entry names slices in umbrella or sliceCards; or its card, still on the
       // belt, has filed its slices and holds it before it closes: splitting) is held by the split: a release would
@@ -425,8 +430,7 @@
   const stateWord = (x) => (x.state === 'waits' ? `Waiting on ${x.waitsFor.map(S.ctx.depRef).join(', ')}`
     : x.state === 'landedOpen' ? window.DASH_REASONS.landedOpenText(x.landedOpen)
       : x.state === 'card' ? `Card ${x.cardStep || 'open'}`
-        : x.state === 'rule' ? (x.rule ? `Skipped by a rule: ${x.rule}` : window.DASH_REASONS.UNKNOWN_REASON)
-          : (STATES.find(([k]) => k === x.state) || [null, window.DASH_REASONS.UNKNOWN_REASON])[1]);
+        : (STATES.find(([k]) => k === x.state) || [null, window.DASH_REASONS.UNKNOWN_REASON])[1]);
   function issueChoice() {
     const p = S.ctx.param, sort = ISORTS.some(([k]) => k === p('isort')) ? p('isort') : 'age';
     const dir = p('idir') === 'desc' ? 'desc' : 'asc';
@@ -643,9 +647,8 @@
     if (!Number.isNaN(t0)) age.append(S.ctx.since(x.created, ' old'));
     const tone = Object.hasOwn(window.DASH_REASONS.holdTitles, x.state) ? 'warn'
       : { blocked: 'bad', label: 'warn', next: 'ok', building: 'info' }[x.state] || 'quiet';
-    const stateChip = x.state === 'rule' && x.rule && S.ctx.text && typeof S.ctx.text.named === 'function'
-      ? (() => { const c = S.ctx.chip('Skipped by a rule: ', tone); c.lastChild.append(S.ctx.text.named('rule', x.rule)); return c; })()
-      : S.ctx.chip(stateWord(x), tone);
+    const stateChip = S.ctx.chip(x.state === 'rule' ? 'Skipped by a rule: ' : stateWord(x), tone);
+    if (x.state === 'rule') stateChip.lastChild.append(S.ctx.text.named('rule', x.rule));
     li.append(age, stateChip);
     if (x.state === 'split' && x.waiting) li.append(S.ctx.chip(`waits for ${plural(x.waiting, 'part', 'parts')}`, 'quiet'));
     // Pinned in the order and still in the record's held list: the engine skips it until it is queued.
@@ -738,7 +741,7 @@
   window.DASH_APP.part('rules-produce', function (shared) {
     ({ RELEASE_MAX, DEPENDS_MAX, PART, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
       moveOf, moveNote, keptPhrase, say, run, send, guarded, button, HELD, IFILTERS, draw, relength } = shared);
-    return { produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
+    return { produce, waitingAll, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
       bulk, orderBack, orderUndoOld, issueRow, issuesSection };
   });
 })();

@@ -118,11 +118,11 @@ _cu_finish_worker() { # <job_json> <status> <to_ver> <smoke_ok> <smoke_detail> <
   local job=$1 st=$2 to_v=$3 smoke_ok=$4 smoke_det=$5 mcnt=$6 err=$7 tail_s=$8 done_at hist_entry state_json
   done_at=$(_cu_now_utc)
   hist_entry=$(jq -cn --argjson j "$job" --arg ts "$done_at" --arg tv "$to_v" --arg st "$st" \
-    --argjson so "$smoke_ok" --arg sd "$smoke_det" --argjson mc "$mcnt" --arg ot "$tail_s" '
+    --argjson so "$smoke_ok" --arg sd "$smoke_det" --argjson mc "$mcnt" --arg ot "$tail_s" --arg err "$err" '
     def sorn: if . == "" then null else . end;
     {jobId: $j.jobId, ts: $ts, cli: $j.cli, path: $j.path, fromVersion: ($j.fromVersion | sorn),
      toVersion: ($tv | sorn), method: $j.method, status: $st, forced: $j.forced,
-     smokeOk: $so, smokeDetail: ($sd | sorn), modelsCount: $mc, outputTail: $ot}') || return 1
+     smokeOk: $so, smokeDetail: ($sd | sorn), error: ($err | sorn), modelsCount: $mc, outputTail: $ot}') || return 1
   # Record history before publishing the terminal state so readers observing done/failed always see the entry.
   _cu_history_append "$hist_entry" || return 1
   state_json=$(_cu_build_worker_state "$job" "$st" "$to_v" "$smoke_ok" "$smoke_det" "$mcnt" "$err" "$done_at") || return 1
@@ -180,33 +180,33 @@ cu_worker() { # <job_file>
   if [ "$upd_rc" != 0 ]; then
     local emsg="update command exited $upd_rc"
     [ "$upd_rc" != 124 ] && [ "$upd_rc" != 137 ] || emsg="update timed out after ${CU_UPDATE_TIMEOUT}s"
-    _cu_finish_worker "$job" failed '' false '' null "$emsg" "$tail_s"
+    _cu_finish_worker "$job" failed '' null '' null "$emsg" "$tail_s"
     exec {lfd}>&-
     return 1
   fi
   _cu_state_write "$(_cu_build_worker_state "$job" verifying '' null '' null '' '')" || { exec {lfd}>&-; return 1; }
   new_path=$(_cu_find_bin "$eff" "$bin") || new_path=''
   if [ -z "$new_path" ] || [ "$new_path" != "$path" ]; then
-    _cu_finish_worker "$job" failed '' false '' null \
+    _cu_finish_worker "$job" failed '' null '' null \
       "effective PATH resolved ${new_path:-nothing} after update instead of $path" "$tail_s"
     exec {lfd}>&-
     return 1
   fi
   to_ver=$(_cu_version_of "$eff" "$bin" "$new_path")
   if [ -z "$to_ver" ]; then
-    _cu_finish_worker "$job" failed '' false '' null "could not read version from $new_path after update" "$tail_s"
+    _cu_finish_worker "$job" failed '' null '' null "could not read version from $new_path after update" "$tail_s"
     exec {lfd}>&-
     return 1
   fi
   if [ -n "$expected_latest" ]; then
     if ! req_vge "$to_ver" "$expected_latest"; then
-      _cu_finish_worker "$job" failed "$to_ver" false '' null \
+      _cu_finish_worker "$job" failed "$to_ver" null '' null \
         "binary at $new_path reported $to_ver after update (expected at least $expected_latest)" "$tail_s"
       exec {lfd}>&-
       return 1
     fi
   elif [ -n "$from_ver" ] && req_vge "$from_ver" "$to_ver"; then
-    _cu_finish_worker "$job" failed "$to_ver" false '' null \
+    _cu_finish_worker "$job" failed "$to_ver" null '' null \
       "binary at $new_path reported $to_ver after update (expected newer than $from_ver; no cached latest version)" "$tail_s"
     exec {lfd}>&-
     return 1

@@ -173,6 +173,7 @@ test('planResumable: only a plan whose last run ended with no answer', () => {
   assert.deepEqual(['new', 'failed', 'stopped', 'timed out', 'done', 'running', '', null].map((state) => CT.planResumable({ ...PLAN, state })),
     [true, true, true, true, false, false, false, false]);
   assert.equal(CT.planResumable(null), false);
+  assert.equal(CT.planResumable({ ...PLAN, state: 'done', unanswered: true }), true, 'failed launch after done must allow retry');
 });
 
 // Bug it catches: a start armed while the project had no plan still run after a plan was started elsewhere; or an

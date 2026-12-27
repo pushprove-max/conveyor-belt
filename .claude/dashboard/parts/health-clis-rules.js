@@ -77,7 +77,7 @@
       })),
       history: data.history.map((item) => ({
         title: `${label(item.machine)} · ${item.cli} · ${item.fromVersion || '?'} → ${item.toVersion || '?'} · ${item.status}`,
-        verdict: [item.smokeOk === true ? 'Smoke passed' : item.smokeOk === false ? 'Smoke failed' : 'No smoke result',
+        verdict: [item.error, item.smokeOk === true ? 'Smoke passed' : item.smokeOk === false ? 'Smoke failed' : 'No smoke result',
           item.modelsCount != null && `${item.modelsCount} models refreshed`].filter(Boolean).join(' · '),
         ts: item.ts, output: admin && item.outputTail,
       })),

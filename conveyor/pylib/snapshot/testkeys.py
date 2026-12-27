@@ -14,7 +14,7 @@ A file is keyed by its size, mtime and ctime to the nanosecond and inode, a link
 when it is not there): written again, even to the same size in the same second, it gives another key.
 - owners: tracked test paths and file stamps, the pack's test settings and the engine.
 - tests: <since> and TZ with /etc/localtime, the test-speed survey, history start and testskip;
-  the end offset and sum of the test lines (a card's start leaves the key as it was); the flaky entries inside the flaky days of
+  the test revision or the checksum of the test lines, the flaky entries inside the flaky days of
   now (flakyAgain counts them from the clock, so an entry that ages out changes the part with no file written); and
   the files flaky.json, slow.json, suiteruns.jsonl, testrules.json and .jsonl, and the test actions' and mutation
   checks' records. testactions/neverloads is not keyed: it holds parse results by each file's content, which main's
@@ -27,11 +27,12 @@ when it is not there): written again, even to the same size in the same second, 
 import glob
 import os
 
+from .. import summaries
 from . import testhist
 from .facts import PackError, readtext
-from .jqv import enc, fromdate_or, loads
-from .linesum import TESTS, linesum, sha
-from .parts import git
+from .jqv import enc, fromdate_or, loads, sort_by
+from .linesum import sha
+from .parts import git, keyed
 from .testfiles import testtracked
 from .testmap import maplang, maptool
 
@@ -60,27 +61,100 @@ def files(d, pattern):
     return sorted(glob.glob(os.path.join(glob.escape(d), pattern)))
 
 
-def signatures(data):
-    """Small live revision inputs. Keep the full test lines in the separate Tests reader."""
-    for x in TESTS[1](data):
-        yield {"step": x["step"], "card": x["card"], "issue": x["issue"],
-               "rev": sha(enc(x).encode("utf-8", "surrogateescape"))}
+def timings(db, cards=None):
+    # A card may run the same file twice in one second. Match the exact step, including across archive moves.
+    out = {}
+    query = "SELECT linekey,file,timing FROM test"
+    rows = db.execute(query) if cards is None else (
+        row for src, card in cards for row in db.execute(query + " WHERE src=? AND card=?", (src, card)))
+    for key, path, timing in rows:
+        cpu, sec = loads(timing)
+        times, clocks = out.setdefault(key, ({}, {}))
+        if cpu is not None:
+            times[path] = cpu
+        if sec is not None:
+            clocks[path] = sec
+    return out
+
+
+def setruns(t, runs, required):
+    if t["step"] == "test" and isinstance(t.get("times"), dict):
+        values = runs.get(summaries.testkey(t))
+        if values is not None:
+            t["times"], t["clocks"] = values
+        # Legacy ended entries without monthly records have no summary rows.
+        elif required and testhist.testruns([t], []):
+            raise OSError(f"missing indexed test runs for {required} card {t['card']} at {t['time']}")
 
 
 def lines(f, k, *, compact=False):
-    """testlines(): JSON text, parsed only on a miss. The retried lines, the ended list's, then the copy's records from
-    their running summaries (linesum.py: retried.jsonl.tests.copy, archive/ended.jsonl.tests.copy, <state>.tests.copy)."""
-    ended = [x for x in (k.ended or "").split("\n") if x]
-    if hasattr(k, "rows"):
-        return (enc(t) for name, source in (("retried", k.retried), ("ended", ended), ("cards", k.cards))
-                for group in (k.testhistory.get(name, ()), source) for line in group
-                if (t := testhist.testline(line)) is not None)
-    reader = ("testRevs", signatures, TESTS[2]) if compact else TESTS
-    suffix = "." + reader[0]
-    return (linesum(f.path("RETRIED") + suffix, k.retried, reader, raw=True)
-            + linesum(os.path.join(f.st, "archive", "ended.jsonl") + suffix, ended, reader, raw=True)
-            + linesum(f.state + suffix, k.cards, reader, k.lineage, k.link, raw=True))
+    """Read retries, ended cards and current records only when the part needs them."""
+    ended = (k.ended or "").split("\n")
+    history = getattr(k, "testhistory", {})
+    for name, source in (("retried", k.retried), ("ended", ended), ("cards", k.cards)):
+        for group in (history.get(name, ()), source):
+            for line in group:
+                t = testhist.testline(line)
+                if t is None:
+                    continue
+                if hasattr(k, "timings"):
+                    setruns(t, k.timings, name if name in k.rows else None)
+                if compact and not hasattr(k, "rows"):
+                    t = {"step": t["step"], "card": t["card"], "issue": t["issue"],
+                         "rev": sha(enc(t).encode("utf-8", "surrogateescape"))}
+                yield enc(t)
 
+
+def history(f, db, revision, start):
+    """Keep the Tests projection separately from file scans. A rewrite or archive move can change
+    line numbers, so match steps by content and preserve the current source order for ties."""
+    from .tests import tacards
+    previous = {}
+    code = sha(stats(engine(f)).encode("utf-8", "surrogateescape"))
+
+    def make():
+        old = previous.get("steps", {}) if previous.get("code") == code else {}
+        issues = {x["issue"] for x in filed(f)}
+        cards = {x["card"] for x in tacards(os.path.join(f.st, "testactions", "cards.json")) or [] if x["card"]}
+        steps, order, fresh = {}, [], {}
+        for src in ("retried", "ended", "cards"):
+            query = f"SELECT line,card,issue,step FROM {src} WHERE step IN ('test','landed','picked','blocked','closed','review','bugproof')"
+            for line, card, issue, step in db.execute(query + " ORDER BY n"):
+                if step not in ("test", "landed") and issue not in issues and card not in cards:
+                    continue
+                key = sha(line.encode())
+                t = old.get(key) or testhist.testline(line)
+                if t is None:
+                    continue
+                if key not in old and step == "test":
+                    fresh[key] = (src, card)
+                steps[key] = t
+                order.append(key)
+        touched = {(source, card) for src, card in fresh.values()
+                   for source in (summaries.SOURCES if src == "ended" else (src,))}
+        runs = timings(db, touched if old else None)
+        for key, (src, _) in fresh.items():
+            setruns(steps[key], runs, src if src != "ended" else None)
+        order = sort_by(order, lambda key: steps[key]["time"])
+        tests = [key for key in order if steps[key]["step"] == "test"]
+        # An older insertion can change which run a carried time belongs to. Replay that
+        # history only when the ordered prefix or the history boundary changed.
+        prefix = previous.get("tests", [])
+        resume = old and previous.get("start") == start and tests[:len(prefix)] == prefix
+        h = previous["context"] if resume else {}
+        filtered = previous["filtered"] if resume else {}
+        for key in tests[len(prefix) if resume else 0:]:
+            step = steps[key]
+            after = testhist.startlines([step], start, h)
+            if after:
+                filtered[key] = {k: v for k, v in after[0].items() if v != step[k]}
+        return {"code": code, "steps": steps, "order": order,
+                "tests": tests, "start": start, "context": h, "filtered": filtered}
+
+    data = keyed(f, "testSteps", code + revision + enc(start), make, previous=previous)
+    steps, filtered = data["steps"], data["filtered"]
+    return ([steps[key] for key in data["order"]],
+            [{**steps[key], **filtered[key]} for key in data["tests"] if key in filtered])
 
 def flakynow(f):
     """The count of the flaky entries inside the flaky days of now; "none" when the record is not there or is no
@@ -142,14 +216,19 @@ def keys(f, k, ctl, since):
         m, tm = "", None
     a = os.path.join(f.st, "testactions")
     filings = stats([os.path.join(a, "filed.jsonl"), os.path.join(a, "cards.json")])
-    ls_ = relevant(f, lines(f, k))
-    if hasattr(k, "rows"):
-        # tests.parts consumes the generator only on a cache miss.
-        linekey = str(k.revs["tests"])
+    if hasattr(k, "db") and k.revs:
+        linekey = "indexed " + str(k.revs["tests"])
+        def ls_(start):
+            return history(f, k.db, linekey + filings, start)
     else:
-        ls_ = list(ls_)
-        data = "".join(x + "\n" for x in ls_).encode("utf-8", "surrogateescape")
-        linekey = f"{len(data)} {sha(data)}"
+        ls_ = relevant(f, lines(f, k))
+        if k.revs:
+            # tests.parts consumes the generator only on a cache miss.
+            linekey = str(k.revs["tests"])
+        else:
+            ls_ = list(ls_)
+            data = "".join(x + "\n" for x in ls_).encode("utf-8", "surrogateescape")
+            linekey = f"{len(data)} {sha(data)}"
     tests = (f"{m}since {since}\ntz {os.environ.get('TZ', 'unset')}\n"
              f"inputs {enc(controls(ctl))} {f.which('node')} {f.which('python3')}\n"
              f"survey {git(f, 'log', '-1', '--format=%H', '--', '.conveyor/test-times.json')}\n"

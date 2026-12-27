@@ -24,8 +24,7 @@ a=$(section "$2") && b=$(section 'every pass') || exit 2
 [ -n "$a" ] && [ -n "$b" ] || { echo "conveyor: the review wording $f has no $([ -n "$a" ] && echo "'# every pass'" || echo "'# $2'") section, or it is empty" >&2; exit 2; }
 # The Fallbacks rule (read from rules/review.md, not copied here): append it only when the wording lacks that exact
 # line, so a pack's review.wording gets it too and no review gets it twice.
-fb=$(awk 'index($0, "Fallbacks: ") == 1 { n++; l = $0 } END { if (n == 1) print l; else exit 1 }' "$HERE/rules/review.md" 2>/dev/null) \
-  || { echo "conveyor: $HERE/rules/review.md has no one line that starts 'Fallbacks: '" >&2; exit 2; }
+fb=$(fallbackrule) || exit 2
 d=$(datarule) || exit 2
 case $'\n'"$a"$'\n\n'"$b"$'\n' in
   *$'\n'"$fb"$'\n'*) printf '%s\n\n%s\n\n%s\n' "$a" "$b" "$d" ;;

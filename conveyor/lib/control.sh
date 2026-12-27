@@ -831,7 +831,7 @@ seatlive() { # <role> <worktree> <step> <cli> <since>
 # subshell (process substitution or pipe) so SEATCARD and SEAT_* changes do not leak.
 # Used by clis(), usedclis() and doctor() so all share one definition of the effective seats.
 # When judgeLight names a model with no CLI that cannot be resolved, emits {"failed": <reason>} as its seat JSON.
-seatseffective() { # [control record] [cards]
+seatseffective() { # [control record] [cards | required (cards without optional notes)]
   local c=${1:-} inc=${2:-} CTL_V r n k s sr judgeon
   [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi; }
   judgeon=$(jq -r 'if type == "object" and .judgeOn == false then "0" else "1" end' <<<"$c" 2>/dev/null) || judgeon=1
@@ -865,7 +865,11 @@ seatseffective() { # [control record] [cards]
   if seat tests "$c" >/dev/null; then
     printf 'tests\tbuilder\t%s\n' "${SEAT_V[tests]}"
   fi
-  if [ "$inc" = cards ] && [ -z "${SEATCARD:-}" ]; then
+  # Doctor includes optional notes. A missing notes CLI must not stop a card.
+  if [ "$inc" = cards ] && s=$(seat relnotes "$c"); then
+    printf 'relnotes\tbuilder\t%s\n' "$s"
+  fi
+  if [[ $inc == cards || $inc == required ]] && [ -z "${SEATCARD:-}" ]; then
     while IFS=$'\t' read -r n k; do
       [ -n "$n" ] && [ -n "$k" ] || continue
       [ "$k" != judge ] || [ "$judgeon" = 1 ] || continue
@@ -877,7 +881,7 @@ seatseffective() { # [control record] [cards]
   fi
 }
 # Unique CLI names used by the effective seats (seatseffective()), one per line.
-usedclis() { # [control record] [cards]
+usedclis() { # [control record] [cards | required]
   seatseffective "${1:-}" "${2:-}" | cut -f3 | jq -r '.agent | strings' 2>/dev/null | sort -u
 }
 # Warnings for builder or reviewer seats in control record $1 (default: read via ctlread) whose model has no CLI
@@ -969,7 +973,12 @@ claudedyn() {
     CONVEYOR_CLAUDEHEADLESS=$hl
     export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA CONVEYOR_CLAUDEHEADLESS CONVEYOR_CLAUDEAPPEND
   fi
-  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by claudeargs(), lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_PP by lib/review.sh; CLAUDE_MB by lib/session.sh; CLAUDE_RESTRICT by claudebare(), lib/review.sh, lib/planexec.sh, lib/healscheck.sh and lib/testaction.sh
+  # CLAUDE_DYN and CLAUDE_HL are read by claudeargs(), lib/claudelast.sh, lib/judgerun.sh, lib/review.sh,
+  # lib/planexec.sh, lib/healscheck.sh, lib/testaction.sh and lanes/research-ask.
+  # lib/session.sh reads CLAUDE_MB and uses CLAUDE_ARGS from claudeargs(). lib/review.sh and lanes/research-ask
+  # read CLAUDE_PP and CLAUDE_RESTRICT. claudebare(), lib/planexec.sh, lib/healscheck.sh and lib/testaction.sh
+  # also read CLAUDE_RESTRICT.
+  # shellcheck disable=SC2034
   if [ "$CONVEYOR_CLAUDEDYN" = 1 ]; then CLAUDE_DYN=(--exclude-dynamic-system-prompt-sections); else CLAUDE_DYN=(); fi
   CLAUDE_HL=() CLAUDE_PP=() CLAUDE_MB=0 CLAUDE_RESTRICT=()
   [ "${CONVEYOR_CLAUDEHEADLESS:0:1}" != 1 ] || CLAUDE_HL+=(--disable-slash-commands)
@@ -1380,7 +1389,9 @@ codexsb() { # <sandbox mode: read-only or workspace-write> [sandbox: keep it eve
 # Codex's -c settings of the provider conveyor-proxy at <base URL> on the Responses API, in CODEX_PX, its env_key the
 # variable named when one is.
 codexpx() { # <base URL> [key variable]
-  # shellcheck disable=SC2034 # read by lib/askmodel.sh, lib/review.sh, lib/session.sh and lib/testaction.sh
+  # CODEX_PX is read by codexiso(), routecall(), lib/askmodel.sh, lib/healscheck.sh, lib/judgerun.sh,
+  # lib/planexec.sh, lib/review.sh, lib/session.sh, lib/startcheck.sh, lib/testaction.sh and lanes/research-ask.
+  # shellcheck disable=SC2034
   CODEX_PX=(-c "model_provider=\"$CODEXPROV\"" -c "model_providers.$CODEXPROV={name = \"$CODEXPROV\", base_url = $(jq -rn --arg b "$1" '$b | @json')$([ -z "${2:-}" ] || printf ', env_key = "%s"' "$2"), wire_api = \"responses\", stream_idle_timeout_ms = $CODEXIDLEMS}")
 }
 # One real call on <cli> (claude or codex), as a check session makes it: in an empty folder, under 120 s, with no
@@ -2398,6 +2409,10 @@ control() { # [action [arguments]]
           || { echo "conveyor: cannot read who opened the open issues; nothing changed" >&2; return 1; }
         f='.filing as $m | .startCollaborator = $v[1]
            | .startSeen = (.startSeen + ($p | fromjson | map(select($m == null or . <= $m))) | unique)'
+      elif [ "$*" = "held" ] && [ "${CONVEYOR_HOLDBY:-}" = tracker ]; then
+        # The old tracker's issue numbers do not identify issues on the new tracker.
+        top=$(newestissue) || { echo "conveyor: cannot read the newest issue number; nothing changed" >&2; return 1; }
+        f='.start = "held" | .startHeld = [{from: $n, to: null}] | .startSeen = [] | .released = {}'
       else
         { [ $# = 1 ] && [[ $1 =~ ^(queue|held)$ ]]; } || [ "$*" = "queue filed" ] || { bad; return; }
         if [ "$(jq -r .start <<<"$c")" != "$1" ]; then
@@ -2997,7 +3012,7 @@ fuparents() { # <control record>
 # reading of that: upnext() in all mode, given the record with the issue released, as control() releases it), or when
 # NOWMAX other open issues are in now (a closed one is not counted: the change drops it, control()); 1 when the open
 # issues, the queue or the card records cannot be read. The line names why the queue leaves the issue out: not open,
-# the parent of GitHub sub-issues, a card of it in the card records or the ended list, a label, a rule (upnext.py:
+# the parent of GitHub sub-issues, a card of it in the card records or the ended list, a label, a rule (snapshot/upnext/:
 # a `Depends on:` line that is not a list of #N too), its open dependencies (each one named), or the owner's yes to a
 # visible change. Each of these would keep the issue in now with no pick. Of a card id (`control now <card id>`), the
 # line says why nowcardwhy() gives. A card id of now counts toward NOWMAX while an entry of TACARDS names it

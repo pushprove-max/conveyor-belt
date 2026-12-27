@@ -13,6 +13,7 @@ notesland() {
   esac
   NOTES_MODE=$1 fx_in '
     releasewait() { :; }
+    if [ "$NOTES_MODE" = heavy ]; then modelcatalog() { printf -v "$1" "%s" "{\"codex\":[\"gpt-heavy\"]}"; }; fi
     privmode() { echo public; }
     askmodel() {
       echo "$ASKSEAT $3" >> "$STUB/ncalls"
@@ -36,11 +37,17 @@ notesland() {
       AGY_GUARD=$CODE/agy/guard.mjs
     fi
     if [ "$NOTES_MODE" = privacy ]; then privmask() { return 1; }; fi
+    if [ "$NOTES_MODE" = interrupted ]; then cardrelnotes() { exit 42; }; fi
+    if [ "$NOTES_MODE" = filing ]; then landfile() { return 1; }; fi
     cardland
-    [ "$go" = landed ]'
+    if [ "$NOTES_MODE" = filing ]; then [ "$go" != landed ]; else [ "$go" = landed ]; fi'
+  if [ "$1" = interrupted ]; then
+    [ "$RC" = 42 ] || fail "did not stop after landing"
+    return
+  fi
   if [ "$1" = off ]; then
     [ "$RC" = 0 ] && [ ! -e "$STUB/ncalls" ] && jq -es '
-      any(.step == "landed") and all(.step != "relnotes")' "$ST/cards.jsonl" >/dev/null ||
+      any(.step == "landed" and (has("notesMissing") | not)) and all(.step != "relnotes")' "$ST/cards.jsonl" >/dev/null ||
       fail "disabled notes called the model, wrote a line or stopped landing"
     return
   fi
@@ -48,6 +55,17 @@ notesland() {
     map(select(.step | IN("landed","relnotes","blocked"))) |
     map(.step) == ["landed","relnotes"] and all(.[]; .sha == $sha)' "$ST/cards.jsonl" >/dev/null \
     || fail "notes changed the landing or missed its commit: $(cat "$T/$CASE/run.out") $(st .step)"
+}
+
+# A failed filing used to return before recording any release notes.
+t_relnotesfiling() { notesland filing; }
+
+# A process exit before the notes line left Landed today blank forever.
+t_relnotesinterrupted() {
+  notesland interrupted
+  loop snapshot --fresh | jq -e '.landed[] | select(.card == "c7") | .releaseNotes |
+    .status == "failed" and (.reason | contains("not recorded"))' >/dev/null ||
+    fail "the interrupted landing has no release notes notice"
 }
 
 # A file name in a decision must cause one rewrite. Both calls cost tokens and the snapshot must use the corrected draft.
@@ -110,6 +128,14 @@ t_relnotesnosha() {
 
 t_relnotesoff() { notesland off; }
 
+# The timeline lost the reason and the command for a missing light model.
+t_relnotesnoseat() {
+  notesland heavy
+  jq -es 'any(.step == "relnotes" and .result == "failed" and
+    (.reason | contains("No light model found") and contains("control relnotes")))' "$ST/cards.jsonl" >/dev/null ||
+    fail "lost the seat error: $(st 'select(.step=="relnotes")')"
+}
+
 # A single-CLI project must not ask an absent Claude or reuse the heavy builder.
 t_relnoteslight() {
   setup '[]'
@@ -138,6 +164,10 @@ t_relnoteschecks() {
   loop control relnotes antigravity gem-1 >/dev/null || fail "could not set notes seat"
   fx_in '. "$CODE/lib/requires.sh" || exit 3
     req_need_node || exit 4
+    # Doctor missed a notes-only CLI. It must stay out of loop startup.
+    used=$(usedclis "" cards) && grep -qx antigravity <<<"$used" || exit 7
+    seats=$(seatseffective "$(ctl)" | cut -f1) || exit 8
+    if grep -qx relnotes <<<"$seats"; then exit 8; fi
     (unset -f seat; req_need_node) || exit 5
     # The last price check covers models in use, even when also offered in the catalogue.
     NOPRICE_CMD="jq .models > \"$STUB/priced\" && echo []"
@@ -165,14 +195,17 @@ t_relnotescontrol() {
 t_relnotesskip() {
   setup '[]'
   fx_in 'askmodel() { touch "$STUB/asked"; return 1; }
-    control=$(ctl) || exit 3
+    checkskip() {
+      extra="{}"
+      cardnotesplan "$1" "$2" && [ "$extra" = "{}" ] && [ -z "$notesctl" ]
+    }
     for origin in split-slice review-followup; do
       record "c$origin" 0 picked ok "{\"origin\":\"$origin\"}" &&
-        cardrelnotes "c$origin" 0 "{\"title\":\"Part\",\"body\":\"\"}" "$control" || exit 3
+        checkskip "c$origin" "{\"title\":\"Part\",\"body\":\"\"}" || exit 3
     done
     record c7 7 landed ok "{\"sha\":\"$(git -C "$MAIN" rev-parse HEAD)\"}" &&
-      cardrelnotes c7 7 "{\"title\":\"Fix\",\"body\":\"\",\"labels\":[{\"name\":\"$FOLLOWUP\"}]}" "$control" &&
-      cardrelnotes c7 7 "{\"title\":\"Fix\",\"body\":\"Follow-up depth: 2\"}" "$control"'
+      checkskip c7 "{\"title\":\"Fix\",\"body\":\"\",\"labels\":[{\"name\":\"$FOLLOWUP\"}]}" &&
+      checkskip c7 "{\"title\":\"Fix\",\"body\":\"Follow-up depth: 2\"}"'
   [ "$RC" = 0 ] && [ ! -e "$STUB/asked" ] && jq -es 'all(.step != "relnotes")' "$ST/cards.jsonl" >/dev/null ||
     fail "slice or follow-up produced notes: $(cat "$T/$CASE/run.out")"
 }

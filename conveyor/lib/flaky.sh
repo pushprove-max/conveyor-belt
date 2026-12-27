@@ -96,7 +96,7 @@ flakyreclosed() { # <issue>
   fi
   exec {lock}>&-; return $rc
 }
-# The snapshot's GitHub step (snapask, commands/snapshot.sh; github(), lib/issues.sh), with the open issues it read
+# The snapshot's GitHub step (snapask, commands/snapshot.sh; github(), lib/github.sh), with the open issues it read
 # (a file of openissues' JSON): a case's last filed issue that is open again (reopened on GitHub) has its kept closedAt
 # taken off, under flaky()'s lock; and one not open whose kept closedAt is older than an entry of its case (the case
 # the snapshot shows off by that entry) is read again from GitHub (flakyclosed()), so a reopen and a second close

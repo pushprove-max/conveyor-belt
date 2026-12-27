@@ -22,41 +22,19 @@ const plainSaid = (ns, at) => `conveyor: control release --plain --at ${at}${ns.
 const stamps = (ns, at) => Object.fromEntries(ns.map((n) => [n, at]));
 const plain = (v) => JSON.parse(JSON.stringify(v));  // the vm's arrays as this realm's
 const T1 = '2026-01-02T03:04:05Z', T2 = '2026-01-02T03:04:09Z', T3 = '2026-01-02T03:04:12Z';
+const MOVES_ROWCOPY = {
+  willcheck: ['What the review will check'], bugproof: ["Prove a bug card's tests"], p3fix: ['Fix P3 review findings'],
+  batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'],
+};
+const moves = (S) => part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: MOVES_ROWCOPY, list, S });
 // The produce part, its run() caught: the steps Order first sends and the Undo it keeps; RELEASE_MAX 50, as the page's.
-const MOVES_ROWCOPY = { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] };
 const producePart = () => part('rules-produce', ['parts/app-followups.js', 'parts/app-reasons.js', 'parts/rules-produce.js']);
 function produce(rec, sent) {
-  const { keptPhrase } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: MOVES_ROWCOPY, list, S: {} });
+  const { keptPhrase } = moves({});
   return producePart()({ RELEASE_MAX: 50,
     S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`, keptPhrase, say: () => {},
     run: (steps, what, done, back) => Object.assign(sent, { steps, what, back }) });
 }
-
-test('All open issues keeps warning chips for automatic and unknown holds and identifies plan parents without a split reason', () => {
-  const held = [
-    { issue: 1, reasons: [{ kind: 'you', changed: 'editor' }] },
-    { issue: 2, reasons: [{ kind: 'you', new: true }] },
-    { issue: 3, reasons: [{ kind: 'you' }] },
-    { issue: 9, reasons: [{ kind: 'you' }], umbrella: [10, 11] },
-    { issue: 12, reasons: [{ kind: 'you' }] },
-  ];
-  const issues = held.map(({ issue }) => ({ issue }));
-  const ctl = () => ({ held: issues.map(x => x.issue), planHeld: [9, 12] });
-  const chips = [];
-  const ctx = {
-    h: () => ({ dataset: {}, append() {}, setAttribute() {}, addEventListener() {} }),
-    chip: (text, tone) => chips.push([text, tone]), issueLink: () => null, submitter: () => null,
-  };
-  const { openIssues, issueRow } = producePart()({
-    S: { picked: new Set(), d: { open: { issues, held } }, ctx }, ctl, list, num: Number,
-    isArea: () => false, prio: () => 'P2', moveOf: () => null,
-  });
-  openIssues().forEach(issueRow);
-  assert.deepEqual(chips, [
-    ['Held again after an edit', 'warn'], ['New, not released', 'warn'], ['Held', 'warn'],
-    ['Parents of parts', 'warn'], ['Parents of parts', 'warn'],
-  ]);
-});
 // Order first of 51 held issues: the host's answers to its two releases, and the holds of the Undo it keeps.
 function orderFirst51(firstAnswer, secondAnswer) {
   const rec = { mode: 'run', order: [], held: nums(1, 51).map(Number) }, sent = {};
@@ -114,7 +92,7 @@ test('orderUndoOld: an older page\'s Undo of Order first with hold --released is
 // The snapshot after the Undo shows #7 held, so moveJudge() read that release as failed, and the row said "Not queued".
 test('moveMark: the Undo hold --released drops the release mark of Order first', () => {
   const S = { moved: new Map(), d: { repo: 'o/r' } };
-  const { moveMark, moveJudge } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] }, list, S });
+  const { moveMark, moveJudge } = moves(S);
   moveMark('o/r', 'release', ['--plain', '7'], { at: null, rec: { held: [] } });
   moveMark('o/r', 'hold', ['--released', T1, '7'], { out: true });
   moveJudge({ repo: 'o/r', control: { held: [7] } }, null);
@@ -124,7 +102,7 @@ test('moveMark: the Undo hold --released drops the release mark of Order first',
 // Bug it catches: the Undo of Order first with no pin moved is one hold-back step, so undoRun() (panels/rules.js) put
 // words() of it on Last change here, and that showed the step's own name, "hold-back".
 test('words: the Undo of Order first says what it held again, not its step name', () => {
-  const { words } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] }, list, S: {} });
+  const { words } = moves({});
   assert.equal(words('hold-back', [T1, '7']), 'held #7 again');
   assert.equal(words('hold-back', [T1, '7', '8']), 'held 2 issues again');
 });
@@ -133,7 +111,7 @@ test('words: the Undo of Order first says what it held again, not its step name'
 // queued, and the line after Undo said so, but Last change here said "held #7 again", as undoRun() took its words from
 // the step asked before the host answered. The host's answer (orderBack()'s kept) now sets those words (keptWhat()).
 test('keptWhat: Last change here of an Undo of Order first names only the issues the host held again', () => {
-  const { keptWhat } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] }, list, S: {} });
+  const { keptWhat } = moves({});
   const notes = [], kept = [], back = [['hold-back', [T1, '7', '8']]];
   const sent = produce({ mode: 'run', held: [] }, {}).orderBack(back, notes, kept);
   sent[0][2]({ said: `conveyor: control hold --released ${T1} 8: saved` });  // the host held #8 alone
@@ -157,7 +135,7 @@ test('keptWhat: Last change here of an Undo of Order first names only the issues
 test('guessed suite-machine: reads size, idleStop and dir defaults from S.d.suiteDefaults', () => {
   const S = { d: { suiteDefaults: { size: '8x16', idleStop: '30m', dir: '~/custom-suite' } } };
   const c = { suiteMachine: { kind: 'local' } };
-  const { guessed } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: MOVES_ROWCOPY, list, S });
+  const { guessed } = moves(S);
   assert.deepEqual(plain(guessed(c, 'suite-machine', ['ssh', 'ci@box.example.com'])[0].suiteMachine),
     { kind: 'ssh', target: 'ci@box.example.com', dir: '~/custom-suite' });
   assert.deepEqual(plain(guessed(c, 'suite-machine', ['ssh', 'ci@box.example.com', '--dir', '/srv/s'])[0].suiteMachine),

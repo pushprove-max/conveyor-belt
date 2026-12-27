@@ -644,7 +644,10 @@ class ClisPostRoutes(_ClisTestCase):
             local_calls.append((argv, timeout)),
             _cp(argv, 0, json.dumps({'ok': True, 'jobId': 'cu-loc-1', 'cli': 'codex', 'state': 'starting'})),
         )[1])
-        r2 = dh.post('/api/clis/update', {'cli': 'codex', 'machine': 'local'}, self.adm)
+        # A worker in the Board service's cgroup dies on restart.
+        with mock.patch.dict(os.environ, INVOCATION_ID='board'), mock.patch('sys.platform', 'linux'):
+            r2 = dh.post('/api/clis/update', {'cli': 'codex', 'machine': 'local'}, self.adm)
+        self.assertIn('systemd-run --user --scope', local_calls[0][0][-1])
         self.assertEqual(r2.status, 202, r2.text)
         self.assertEqual(r2.json()['machine'], 'local')
         self.assertEqual(r2.json()['jobId'], 'cu-loc-1')

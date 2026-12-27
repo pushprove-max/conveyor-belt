@@ -7,6 +7,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_health.py."""
 # unit: conveyor/pylib/snapshot/stuck.py
 # unit: conveyor/pylib/snapshot/healthin.py
 # unit: conveyor/pylib/snapshot/healthrun.py
+# unit: conveyor/pylib/dispatch.py
 # unit: conveyor/pylib/snapshot/assemble.py
 import calendar
 import contextlib
@@ -102,6 +103,26 @@ EXPECT = {
 
 
 class Health(unittest.TestCase):
+    def test_board_missing_start_and_push_waits(self):
+        asmfix = importlib.import_module("pylib.tests.asmfix")
+        panels = importlib.import_module("pylib.snapshot.panels")
+        with tempfile.TemporaryDirectory() as tmp:
+            asmfix.putback(self)
+            st, args = asmfix.fixture(tmp)
+            with open(os.path.join(st, "dispatch.jsonl"), "w", encoding="utf-8") as stream:
+                for action, seconds in [("start", 2), ("push", 1)] + [("start", 0.5)] * 95 + [("start", 3)] * 5:
+                    print(json.dumps({"action": action, "card": "c1", "kind": "end", "event": 1000000,
+                                      "choice": 1500000, "started": (seconds + 1) * 1000000}), file=stream)
+            with open(os.path.join(st, "record.error"), "w") as stream:
+                stream.write("The record server failed to start.")
+            rc, out, err = asmfix.run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            record = panels._health_record({"snap": json.loads(out)})
+            # Last waits hid the 95th percentile and a dead server looked healthy.
+            self.assertEqual(record["dispatch"], {"start": 3, "push": 1, "startP95": 0.5, "pushP95": 1,
+                                                  "startCount": 100, "pushCount": 1})
+            self.assertIn("failed to start", record["recordError"])
+
     def test_stale_push_check_does_not_claim_a_loop_step_is_stuck(self):
         at = DAY0 + "11:55:00Z"
         landing = {"card": "ca", "issue": 7, "sha": "abc", "since": at}
@@ -130,6 +151,20 @@ class Health(unittest.TestCase):
             self.assertIn("HTTP 503", record["queueError"])
             os.rename(queue, queue + ".waiting")
             self.assertIn("first queue", run.queue_error(queue, asmfix.NOW))
+
+    def test_delayed_restart_reaches_health_with_blocker(self):
+        asmfix = importlib.import_module("pylib.tests.asmfix")
+        panels = importlib.import_module("pylib.snapshot.panels")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(healthin, "loopruns", return_value=True):
+            asmfix.putback(self)
+            st, args = asmfix.fixture(tmp)
+            for age, expected in ((900, None), (901, "the issue check")):
+                restart = {"since": asmfix.NOW - age, "reason": "the issue check"}
+                asmfix.write(os.path.join(st, "loop.json"), json.dumps({"restart": restart}))
+                rc, out, err = asmfix.run_in(st, args)
+                self.assertEqual(rc, 0, err)
+                record = panels._health_record({"snap": json.loads(out)})
+                self.assertEqual(record.get("restartWait"), expected)
 
     def test_killed_postcheck_reaches_health(self):
         # A killed worker leaves no error of its own. Its PID can belong to another process now.

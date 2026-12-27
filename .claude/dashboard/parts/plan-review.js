@@ -197,7 +197,7 @@
     if (!ct.planSaved(p).decision) return 'Save each decision first.';
     if (p.filing) return 'Filing has started.';
     if (ct.planBusy([p])) return 'Wait for the run to finish.';
-    if (ct.planResumable(p) && !(p.run && p.draftRun === p.run)) return 'Retry the unanswered turn first.';
+    if (ct.planResumable(p) && !ct.planRunResumable(p, p.draftRun)) return 'Retry the unanswered turn first.';
     return '';
   }
   function reviewWhy(p) {

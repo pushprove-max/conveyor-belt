@@ -287,6 +287,23 @@ t_issuereaderpace() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/gap")" -le 7 ] || fail "reader slept too long after a 52 s read: $(cat "$T/$CASE/run.out")"
 }
 
+# The long-lived reader kept the previous pack's sample interval after a pack edit.
+t_issuereaderpack() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'serve="" told="" attempt=0
+    asked() {
+      if (( ++attempt == 2 )); then
+        [ "$SAMPLE" = 67 ] && exit 0
+        exit 2
+      fi
+      jq ".tunables.sample = 67" "$PACK" > "$PACK.new" && mv "$PACK.new" "$PACK" || exit 3
+    }
+    sleep() { :; }
+    ( issuereader "$BASHPID" )'
+  [ "$RC" = 0 ] || fail "reader missed the new sample interval: $(cat "$T/$CASE/run.out")"
+}
+
 # A slow retry erased the last GitHub error before the Board could show it.
 t_issuereadererror() {
   setup '[]'
@@ -309,11 +326,12 @@ t_issuereadererror() {
 
 # Bug it catches (#4146): a pick checked the age of the turn's copy of the open issues, so a turn whose same-file check
 # took longer than the age limit started no card. The queue can age before or during the turn.
-picklistage() { # saved|stale|closed|label|empty
+picklistage() { # saved|stale|closed|label|priority|empty
   local extra=''
   [ "$1" != closed ] || extra=",$(issue 8 2026-01-02)"
   setup "[$(issue 7 2026-01-01)$extra]"
   [ "$1" != label ] || echo "[$(issue 7 2026-01-01 awaiting-deploy)]" > "$STUB/labelled"
+  [ "$1" != priority ] || echo "[$(issue 7 2026-01-01 P1)]" > "$STUB/labelled"
   # shellcheck disable=SC2016 # expanded in the engine shell
   HOW=$1 fx_in 'cd "$R" || exit 8; card() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
     if [ "$HOW" = stale ]; then
@@ -337,12 +355,14 @@ picklistage() { # saved|stale|closed|label|empty
       case $HOW in
         saved) touch -d "1 hour ago" "$ISSUES" ;;
         closed|empty) issuesdrop "[7]" || exit 8 ;;
-        label) cp "$STUB/labelled" "$STUB/issues.json" && asked >/dev/null || exit 8 ;;
+        label|priority) cp "$STUB/labelled" "$STUB/issues.json" && asked >/dev/null || exit 8 ;;
       esac
     }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=1 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     idles=0 self= why= blockrun=0 rev=0 tst=0 said= # as run() sets them: turnsay() reads them after each start
+    if [ "$HOW" = priority ]; then serve="" ONLY="[7]"; fi
     turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait
+    echo "waits: $waits"
     echo "end: $TURNEND"
     if [ "$HOW" = empty ]; then echo "probe: $(NOISSUE=1 PICKEMPTY=1 pick "" "" "$issues" "$ctl")"; fi'
   out=$(cat "$T/$CASE/run.out")
@@ -371,7 +391,12 @@ t_picklistclosed() {
 # The number alone still matched after the reader saved a label the owner never builds.
 t_picklistlabel() {
   local out; picklistage label
-  grep -qx 'end: empty' <<<"$out" && ! grep -q '^started:' <<<"$out" || fail "the pick kept newly labelled #7 ready: $out"
+  grep -qx 'waits: 1' <<<"$out" && ! grep -q '^started:' <<<"$out" || fail "the pick kept newly labelled #7 ready: $out"
+}
+# A changed priority made a foreground run end before it could judge the new list.
+t_picklistpriority() {
+  local out; picklistage priority
+  grep -qx 'waits: 1' <<<"$out" && ! grep -q '^started:' <<<"$out" || fail "run did not wait for the new priority: $out"
 }
 # A closed last issue left the turn at none and sent the next NOISSUE probe back to overlap().
 t_picklistempty() {

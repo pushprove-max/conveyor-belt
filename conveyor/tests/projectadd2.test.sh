@@ -237,6 +237,8 @@ t_projectadddeadworker() {
   enter=$T/$CASE/dead.enter; release=$T/$CASE/dead.rel; pid_file=$T/$CASE/gh.pid
   mkfifo "$enter" "$release" || fail "E6: could not create fifos"
   pa_answers_github "$ans"
+  # A later lint write left the retry comparing against the initial pack.
+  jq '.setupArgs += ["--lint", "true {files}", "--lint-files", "*.sh"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" || fail "lint answers"
   id=$(PA_BARRIER_ENTER="$enter" PA_BARRIER_RELEASE="$release" PA_BARRIER_PID="$pid_file" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || { rm -f "$enter" "$release"; fail "E6: job did not start: rc=$rc id=$id"; }
   [ "$(timeout "$(loadlimit 30)" cat "$enter" 2>/dev/null || :)" = entered ] || { rm -f "$enter" "$release"; fail "E6: barrier did not fire"; }
@@ -245,7 +247,7 @@ t_projectadddeadworker() {
   wpid=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json | jq -r '.workerPid')
   [[ $wpid =~ ^[0-9]+$ ]] && [ "$wpid" -gt 1 ] || fail "E6: missing workerPid"
   # Only killing the worker here prevents the parent from saving setup's generated command.
-  jq -e '.test.command == "t"' "$S/.conveyor/project.json" >/dev/null || fail "setup stopped before writing the pack"
+  jq -e '.test.command == "t" and any(.lint.commands[]; .run == "true {files}")' "$S/.conveyor/project.json" >/dev/null || fail "setup stopped before writing the pack"
   kill -9 "$wpid" 2>/dev/null || :
   WAIT_CEILING=10 wait_until '! kill -0 "$wpid" 2>/dev/null' || fail "E6: worker still alive"
   PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json)

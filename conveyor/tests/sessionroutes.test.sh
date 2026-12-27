@@ -32,12 +32,14 @@ EOF
 # A successful proxy build returned only its own tokens after the subscription lost its sign-in.
 t_buildrefreshspent() {
   cxrefreshsetup
+  G=$STUB sandboxstubs
   cat > "$STUB/cx-cmd" <<'EOF'
 if ! grep -q conveyor-proxy "$STUB/cx-args"; then cat "$STUB/first"; exit 1; fi
 echo two >> a.txt
 cat "$STUB/second"
 EOF
-  fx_in 'echo "{}" > "$FXWT.settings"; session1 "$FXWT" "Build issue 7."'
+  # An unpriced cx-1 turn must not block the proxy retry under a dollar cap.
+  fx_in 'echo "{}" > "$FXWT.settings"; USDBASE=1 session1 "$FXWT" "Build issue 7."'
   [ "$RC" = 0 ] && tail -1 "$T/$CASE/run.out" | jq -e '.route == "proxy" and .tokens.codex == 130 and .usage.input == 120 and .usage.output == 10' >/dev/null \
     || fail "build lost the subscription spend: $(cat "$T/$CASE/run.out")"
 }

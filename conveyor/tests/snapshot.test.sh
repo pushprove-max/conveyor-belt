@@ -157,7 +157,7 @@ t_snapcliwait() {
 # Bug it catches (issue 1538): the Board and /units took a card in the step "landing" as one the card cap leaves out, but
 # that step also shows a card rebuilt after a landing conflict and one that waits for a release run, which the loop
 # counts, so they showed a free slot the loop did not have. A card is offCap only while the loop's land mark stands
-# (<worktree>.nocap holds land, capmark(), lib/run.sh) and it does not wait (<worktree>.idle).
+# (<worktree>.nocap holds land, capmark(), lib/runwake.sh) and it does not wait (<worktree>.idle).
 t_snapoffcap() {
   local s c=c20261117T100000-r-7
   setup "[]"
@@ -286,18 +286,28 @@ t_snapkeptinputs() {
   echo '{}' > "$R/.conveyor/own-map.json" && echo '{}' > "$R/.conveyor/test-map.json" && mkdir -p "$T/$CASE/cards/release" \
     && echo '{}' > "$T/$CASE/cards/release/run.json" || fail "the maps or the release run's record could not be written"
   loop snapshot --fresh > /dev/null || fail "no snapshot"
-  for f in "$R/.conveyor/project.json" "$R/.conveyor/own-map.json" "$R/.conveyor/test-map.json" "$T/$CASE/cards/release/run.json"; do
+  # An idle writer kept stale Health when only dispatch.jsonl or record.error changed.
+  touch "$ST/dispatch.jsonl" || fail "no dispatch log"
+  for f in "$ST/dispatch.jsonl" "$R/.conveyor/project.json" "$R/.conveyor/own-map.json" "$R/.conveyor/test-map.json" "$T/$CASE/cards/release/run.json"; do
     # snapage dates no file under cards/release: left newer than the kept snapshot, the release run made each pass due.
     snapage 20; touch -t 200001010000 "$T/$CASE/cards/release/run.json" || fail "the release run's record could not be dated"
     cat "$f" > "$T/$CASE/was" && cat "$T/$CASE/was" > "$f" || fail "$f could not be written in place"
     snapwrote "$f was written in place"
   done
+  snapage 20
+  ( . "$SRC/lib/runjobs.sh" && recordfault "server failed" ) 2>"$T/$CASE/fault"
+  snapwrote "the record server failed"
+  jq -e '.health.recordError | contains("server failed")' "$ST/snapshot.json" >/dev/null || fail "missing fault"
+  snapage 20
+  rm "$ST/record.error" || fail "no fault to clear"
+  snapwrote "the record server recovered"
+  jq -e '.health.recordError == null' "$ST/snapshot.json" >/dev/null || fail "stale fault"
 }
 
 # Bug it catches: the writer of a snapshot due on the clock alone kept it (snapsame) while GitHub's answers, but for
 # each issue's readAt, were the same. It did not read $LANDPR, which prsync() brings to GitHub's state as it asks, so a
 # landing pull request merged on GitHub showed only after SNAPIDLE; and a read that began in a later second than the
-# records' last change can clear a resumed slice's hold (upnext.py), which the kept snapshot still showed. The case
+# records' last change can clear a resumed slice's hold (snapshot/upnext/), which the kept snapshot still showed. The case
 # writes GitHub's answers itself (SNAPGH, its asking time in the future: nothing is asked), the issue read 60 s back and
 # the records changed 40 s back, so the kept snapshot's read is older than the records.
 t_snapkeptgh() {

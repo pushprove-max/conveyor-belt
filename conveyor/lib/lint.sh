@@ -27,6 +27,7 @@
 # An entry with `size` in place of `run` is the engine's own file-length check (lintsize), run with no slot.
 LINT_LIMIT=900
 . "${BASH_SOURCE[0]%/*}/lintreport.sh" || return 1 # lintreport (conveyor.sh lint), lintbaseprep (session()), lintfound and lintfoundread (lintgate)
+. "${BASH_SOURCE[0]%/*}/lintfix.sh" || return 1
 # The jq name of a lint command in its result and the engine's lines: its run, or for a size entry (lintsize) its limit.
 LINTRUN='(.run // "size, limit \(.size.file) lines")'
 # The jq defs the ratchet (lintratchet) and `conveyor.sh lint` (lintreport, lib/lintreport.sh) both judge findings by,
@@ -360,6 +361,11 @@ lintcheck() { # <worktree> <base> [gate cache directory]
     LINT_LATE=''
     { lintscope "$1" "$t/index" "$2" "$c" "$full" "$t/scope" "${lintdir:+$n}" && { [ -z "$LINT_GO" ] || lintlate "$1" "$t/index" "$2" "$c" "$t/scope"; }; } \
       || { rm -rf "$t"; echo "conveyor lint: the files of lint command $n could not be listed" >&2; return 1; }
+    # A correction can put a file back to base. Check it even when it left the diff.
+    if [ "$n" = "${fixcommand:-}" ]; then
+      LINT_GO=1
+      [[ $(jq -r .run <<<"$c") != *'{files}'* ]] || LINT_F=("${fixfiles[@]}")
+    fi
     if [ -z "$LINT_GO" ] || [ -n "$LINT_LATE" ]; then
       jq -c --argjson n $n --argjson g "$([ -n "$LINT_TRIG" ] && echo true || echo false)" --arg late "$LINT_LATE" '{n: $n, run: '"$LINTRUN"', ratchet: (.ratchet != false and .size == null),
         complexity: (.complexity // []), result: (if $late == "" then "no files" else "skipped" end),
@@ -614,7 +620,7 @@ lintfileswrite() { # <worktree> <tree> <results> <directory>
   LINTFILESAS=$1$'\t'$rows LINTFILETREE=$2
 }
 # A gate's lint line in the card's records, for <output file> of lintrun and its exit: result pass, findings or error;
-# lint.commands each command's {n, run, result, sec, findings: the count of the change's, reported: all of them as {file, line, text}, when it has any; why: an error's}, a skipped one's result
+# lint.commands each command's {n, run, result, sec, corrected: the tool's count, findings: the count left, reported: all of them as {file, line, text}, when it has any; why: an error's}, a skipped one's result
 # `skipped: missing <tool>` (or <the trigger file, lintlate>); lint.asInstalled true when a command that ran (not
 # one with no files or a missing tool) has a trigger the change changed (the tools ran as installed, not as the change would install them); lint.gate the gate
 # that ran it, review, land (the landing gate) or wait (the gate for a waiting card), so the Board and /units can name
@@ -622,8 +628,8 @@ lintfileswrite() { # <worktree> <tree> <results> <directory>
 lintline() { # <card> <issue> <output file> <lintrun's exit> <review|land>
   local r=pass x
   case $4 in 1) r=findings ;; 2) r=error ;; esac
-  x=$(jq -cs --arg w "$LINT_WHY" --arg g "$5" 'map({n, run, result: (if .result == "skipped" then "skipped: missing \(.why)" else .result end), sec, findings: (.reported | length)} + (if .reported == [] then {} else {reported: (.reported | map({file, line, text}))} end) + (if .result == "error" then {why} else {} end)) as $c
-    | any(.[]; .triggered and (.result | IN("no files", "skipped") | not)) as $i | [$c[] | ": \(.result)\(if .result == "findings" then ", \(.findings) of this change" else "" end), \(.sec) s"] as $t | (if $i then ["tools ran as installed"] else [] end) as $x
+  x=$(jq -cs --arg w "$LINT_WHY" --arg g "$5" 'map({n, run, result: (if .result == "skipped" then "skipped: missing \(.why)" else .result end), sec, findings: (.reported | length)} + (if .reported == [] then {} else {reported: (.reported | map({file, line, text}))} end) + (if .result == "error" or .fixError then {why: (.fixError // .why)} else {} end) + (if .corrected then {corrected} else {} end)) as $c
+    | any(.[]; .triggered and (.result | IN("no files", "skipped") | not)) as $i | [$c[] | ": \(.result)\(if .corrected then ", corrected \(.corrected)" else "" end)\(if .result == "findings" then ", \(.findings) of this change" else "" end), \(.sec) s\(if .result != "error" and .why then ", \(.why)" else "" end)"] as $t | (if $i then ["tools ran as installed"] else [] end) as $x
     | ((1500 - ([range($c | length) as $k | "lint command \($c[$k].n)\($t[$k])"] + $x | join("; ") | length)) / ([$c | length, 1] | max) - 3 | floor) as $room
     | {slotWait: (map(.slotWait) | add // 0), lint: {commands: $c, asInstalled: $i, gate: $g}, reason: ([range($c | length) as $k | ($c[$k].run | tostring) as $r | "lint command \($c[$k].n)\(if $room < 2 then "" elif ($r | length) > $room then " (\($r[0:$room - 1])…)" else " (\($r))" end)\($t[$k])"] + $x + (if $w == "" then [] else [$w] end) | join("; "))}' "$3") \
     || x=$(jq -cn --arg w "$LINT_WHY" --arg g "$5" '{lint: {commands: [], asInstalled: false, gate: $g}, reason: $w}')
@@ -830,10 +836,10 @@ lintstands() { # <worktree> <lint field>
 LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands found <n> finding(s) in this card\'s change. The first 50 are below, each after the command that found it. Fix the code each one names. Do not change lint policy (the pack\'s `lint` field, a linter\'s config or a suppression) to make a finding go away, unless the issue asks for it.'
 # The review gate (card(), at the top of each pass of its review loop, with the change staged), with the rule Lint
 # check on: the pack's lint commands on the card's staged change, from the commit its worktree is on (lintrun), and
-# its lint line (lintline). An execution error blocks the card, with no fix session. Findings of the change's go to
+# its lint line (lintline). An execution error blocks the card. Findings left after the tool's fix go to
 # a fix session with the first 50 and the total count. A second session runs only if all remaining findings are new
 # by command, file and text. Each reply goes through checkedgate(). 0: the card goes on unchanged.
-# 1: the card ended (blocked); 2: the fix session changed it, so
+# 1: the card ended (blocked); 2: a tool or fix session changed it, so
 # the review of this pass reads it anew: no kept review or test pass stands for it. A change that is still the one the
 # landing gate's fix left (lfix, below) is not run here: the landing gate decides on it, before any test.
 # The landing gate (card(), with <land> set: after the parse check and before the product checks, each time they
@@ -864,7 +870,8 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   # Each run gets its start line (lib/records.sh). The review gate's before any review stands (lrelint, card()'s local,
   # not yet set), right after the build or after a fix round (a test fix of pretest()'s too), is marked before "review": the Board keeps a card
   # with no review on the step it reached, not at its landing (bug: with no start line, it read "between steps").
-  local keys='{}' sessions=0 after=''
+  local keys='{}' sessions=0 after='' fixcommand='' lintlive=$wt
+  local -a fixfiles
   if [ -n "$land" ] && [ -n "$p" ] && [ "$p" = "$lfix" ]; then
     keys=$lfixkeys sessions=$lfixsessions
   fi
@@ -874,11 +881,25 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
       2) after=" after 2 fix sessions" ;;
     esac
     betweenstart "$c" "$n" lint "$([ -n "$land${lrelint:-}" ] || echo pre)"
-    lintrun "$wt" "$base" "$c" "$o" gate; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"
+    lintrun "$wt" "$base" "$c" "$o" gate; rc=$?
+    if [ "$rc" = 1 ] && [ -z "${LANDHEALSFIX:-}" ] && jq -e 'any(.commands[]?; .fix)' <<<"$l" >/dev/null; then
+      lintautofix "$wt" "$base" "$c" "$o" "$l"; rc=$?
+    fi
+    lintline "$c" "$n" "$o" $rc "${land:-review}"
     lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || { rm -f "$o"; block "$c" "$n" "$wt" "lint: the engine could not write its findings to $wt.briefs/lint.found, so nothing landed"; return 1; }
     [ $rc != 2 ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: an execution error$after, so nothing landed: $LINT_WHY"; return 1; }
     if [ $rc = 0 ]; then
-      rm -f "$o"; lintpassed "$wt" "$base" "$l"
+      lintpassed "$wt" "$base" "$l"
+      if jq -se 'any(.[]; .corrected != null)' "$o" >/dev/null; then
+        rm -f "$o"
+        if [ -n "$land" ]; then
+          rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing
+          lfixkeys=$keys lfixsessions=$sessions; lfix=$(cardpatch "$wt") || lfix=''
+        fi
+        checkedgate "$c" "$n" "$wt" "$4" "$5" fix '{"reason":"lint: the tool corrected the change"}' || return 1
+        return 2
+      fi
+      rm -f "$o"
       [ -n "$land" ] || [ "$sessions" = 0 ] || return 2
       return 0
     fi

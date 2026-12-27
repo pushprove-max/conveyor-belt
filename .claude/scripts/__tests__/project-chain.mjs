@@ -100,6 +100,11 @@ try {
     await click(remote ? 'pw-home-url' : 'pw-home-github');
     if (remote) type('pw-home-url-input', remote);
     await click('pw-next');
+    if (flow === 'retry') {
+      await click('tracker-auth-new');
+      type('tracker-auth-ref', 'gh-new-login');
+      type('tracker-token-input', process.env.TEST_TOKEN);
+    }
     await click('pw-next');
   }
   type('pw-q-owner', 'team');
@@ -110,6 +115,7 @@ try {
     const query = w.location.search;
     w.close();
     await open(query);
+    type('pw-retry-token', process.env.TEST_TOKEN);
     await click('pw-retry');
   }
   control('pw-finish-rules');

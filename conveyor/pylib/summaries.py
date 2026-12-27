@@ -4,6 +4,7 @@ import functools
 import hashlib
 import json
 import os
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -30,6 +31,7 @@ CREATE TABLE hour(src TEXT,issue INTEGER,card TEXT,hour INTEGER,usd REAL,runsec 
  PRIMARY KEY(src,card,hour)) WITHOUT ROWID;
 CREATE INDEX hour_at ON hour(hour);
 CREATE TABLE test(src TEXT,issue INTEGER,card TEXT,seq INTEGER,at INTEGER,file TEXT,ok INTEGER,sec REAL,
+ linekey BLOB,timing TEXT,
  PRIMARY KEY(src,card,seq,file)) WITHOUT ROWID;
 CREATE INDEX test_file ON test(file,at);
 CREATE INDEX test_at ON test(at);
@@ -60,6 +62,12 @@ def version():
     return h.hexdigest()
 
 
+def testkey(step):
+    """Match a step even after the archive has dropped fields or reordered keys."""
+    data = [step.get(k) for k in ("card", "time", "times", "clocks")]
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).digest()
+
+
 def revisions(db):
     return dict(db.execute("SELECT section,rev FROM revisions"))
 
@@ -71,9 +79,12 @@ def window(db, since, issues, previous=None):
         return rev, None
     query = """SELECT src,card FROM card WHERE open=1
                UNION SELECT src,card FROM card WHERE ended>=?
-               UNION SELECT src,card FROM step WHERE at>=?
-               UNION SELECT src,card FROM test WHERE at>=?"""
-    ids = set(db.execute(query, (since, since, since)))
+               UNION SELECT src,card FROM step WHERE at>=? AND at<?
+               UNION SELECT src,card FROM test WHERE at>=?
+               UNION SELECT src,card FROM hour WHERE hour>=?"""
+    # Whole hours cover the window except for its first, possibly partial, hour.
+    boundary = -(-since // 3600) * 3600
+    ids = set(db.execute(query, (since, since, boundary, since, boundary)))
     for issue in issues:
         ids.update(db.execute("SELECT src,card FROM card WHERE issue=?", (issue,)))
         ids.update(db.execute("SELECT src,card FROM card WHERE card IN (SELECT b FROM link WHERE a=?)", (issue,)))
@@ -81,8 +92,9 @@ def window(db, since, issues, previous=None):
     return rev, ids
 
 
-def settings(db):
-    row = db.execute("SELECT v FROM meta WHERE k='settings'").fetchone()
+def settings(db, *, building=False):
+    table = "next_meta" if building else "meta"
+    row = db.execute(f"SELECT v FROM {table} WHERE k='settings'").fetchone()
     return json.loads(row[0]) if row and row[0] is not None else None
 
 
@@ -162,14 +174,9 @@ def refresh(db, src, start, touched=None, *, replay=False):
             raw = [x for x, in db.execute("SELECT line FROM archived WHERE src=? AND card=? AND step!='push' ORDER BY month,n",
                                           (src, cid))]
             if raw:
-                from .snapshot.rowsio import movedout
+                from .snapshot.rowsio import joined
                 archive = True
-                # A restart before the trim can publish the same picked run twice.
-                if raw[0] in raw[1:] and json.loads(raw[0]).get("step") == "picked":
-                    n = raw.index(raw[0], 1)
-                    while raw[:n] == raw[n:2 * n]:
-                        raw = raw[n:]
-                lines = movedout(raw, set(lines)) + lines
+                lines = joined(raw, lines)
         digest = prior[0] if partial else ""
         for line in lines:
             digest = hashlib.sha256((digest + line).encode()).hexdigest()
@@ -204,11 +211,16 @@ def refresh(db, src, start, touched=None, *, replay=False):
     bump(db, sections, src)
 
 
+def constants(config):
+    # Until the first snapshot supplies project reasons, leave those classifications unset.
+    return config["consts"] if config and config.get("consts") else {
+        "max": float("inf"), "shut": [], "nodeps": "\0", "yes": "\0", "lintyes": "\0"}
+
+
 def materialize(db, src, cid, fold, lines, digest, archive, config, sections):
     from .snapshot.records import ENDSTEPS
     from .snapshot.testhist import Owners, testruns
-    # Until the first snapshot supplies project reasons, leave those classifications unset.
-    consts = config["consts"] if config else {"max": float("inf"), "shut": [], "nodeps": "\0", "yes": "\0", "lintyes": "\0"}
+    consts = constants(config)
     for line in lines:
         seq = fold["an"]
         x, = views.records(line.encode(), seq + 1)
@@ -222,11 +234,13 @@ def materialize(db, src, cid, fold, lines, digest, archive, config, sections):
             owners = Owners({}, {})
             failure = owners.failedrun(x)
             failed = owners.failedfiles(failure) if failure else []
+            linekey = testkey(x)
             for run in testruns([x], []):
-                db.execute("INSERT INTO test VALUES (?,?,?,?,?,?,?,?)",
+                db.execute("INSERT INTO test VALUES (?,?,?,?,?,?,?,?,?,?)",
                            (src, x.get("issue"), cid, seq, cardruns.epoch(run["time"]), run["file"],
                             run["file"] not in failed if failed else x.get("result") in ("ok", "pass"),
-                            run["sec"] if run["sec"] is not None else run["cpu"]))
+                            run["sec"] if run["sec"] is not None else run["cpu"], linekey,
+                            views.enc([run["cpu"], run["sec"]])))
         rowsview.fold(fold, x, consts)
     row = rowsview.row(fold, consts)
     data = row["x"]
@@ -248,18 +262,70 @@ def materialize(db, src, cid, fold, lines, digest, archive, config, sections):
     costs(db, (src, issue, cid), row, ended, config)
 
 
-def costs(db, key, row, ended, config):
+def export_rows(db):
+    """Keep the full export in archive then card order. Refused lines need the checked copy."""
+    if db.execute("SELECT 1 FROM invalid LIMIT 1").fetchone() or any(
+            db.execute(f"SELECT 1 FROM {src} WHERE card IS NULL AND step IS NOT 'push' LIMIT 1").fetchone()
+            for src in SOURCES):
+        return None
+    arch, cards, retried = [], [], []
+    for src, archived, row in db.execute("SELECT src,archived,row FROM card ORDER BY src,card"):
+        target = retried if src == "retried" else arch if archived else cards
+        target.append(views.loads(row))
+    lines = [line for line, in db.execute(
+        "SELECT line FROM archived WHERE src='cards' AND step IN ('push','pushed','review','picked','loopend') ORDER BY month,n")]
+    return arch, cards, retried, lines
+
+
+def priced_steps(db, folder, prices=None):
+    from .snapshot import records, rowsio
+    ready = current(db, folder, None) and not db.execute("SELECT 1 FROM foreign_fold LIMIT 1").fetchone()
+    if ready:
+        saved = settings(db)
+        if prices is None or (saved["prices"] if saved else {}) == prices:
+            if prices is None and saved is None:
+                print("conveyor: card summaries have no pack prices yet, using built-in benchmark rates", file=sys.stderr)
+            yield from (detail for detail, in db.execute("SELECT detail FROM step WHERE usd>0"))
+            return
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='next_meta'").fetchone():
+        config = settings(db, building=True)
+    else:
+        config = settings(db) if meta(db) else None
+    if prices is not None:
+        config = {**(config or {}), "prices": prices}
+    if not ready:
+        why = "rebuilding card summaries" + ("" if config is not None else " without pack prices")
+    else:
+        why = "card summaries lack current pack prices"
+    print(f"conveyor: {why}, reading benchmark prices from records", file=sys.stderr)
+    arch = os.path.join(folder, "archive")
+    for src in SOURCES:
+        live = [line for line, in db.execute(f"SELECT line FROM {src} ORDER BY n")]
+        paths = [records.archstat(os.path.join(arch, name)) for name in records.archnames(arch, src)]
+        older, cards, _ = rowsio.from_records(paths, live, constants(config))
+        for row in older + cards:
+            price(row, config)
+            for step in row["steps"]:
+                if (step.get("usd") or 0) > 0:
+                    yield views.enc(step)
+
+
+def price(row, config):
     from .snapshot import healthin
-    hours = {}
-    def bucket(at):
-        return hours.setdefault(at // 3600 * 3600, [0., 0., 0])
-    if ended is not None and row["step"] == "landed":
-        bucket(ended)[2] = 1
     if row["steps"]:
         code = os.path.dirname(os.path.dirname(__file__))
         with PRICE_LOCK:
             healthin.dashboard(SimpleNamespace(code=code)).card_costs(
                 {"cards": [row], "prices": config["prices"] if config else {}})
+
+
+def costs(db, key, row, ended, config):
+    hours = {}
+    def bucket(at):
+        return hours.setdefault(at // 3600 * 3600, [0., 0., 0])
+    if ended is not None and row["step"] == "landed":
+        bucket(ended)[2] = 1
+    price(row, config)
     for seq, s in enumerate(row["steps"]):
         at = cardruns.epoch(s["time"])
         tokens = sum((s.get("tokens") or {}).values())

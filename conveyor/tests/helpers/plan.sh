@@ -105,15 +105,16 @@ fi
 if [ -p "$STUB/pl-stream" ]; then
   while IFS= read -r line; do printf '%s\n' "$line"; done < "$STUB/pl-stream"
 fi
+reply() { printf '%s' "$t" | jq -n "$1" --rawfile text /dev/stdin --argjson i "$i" '$text | '"$2"; }
 case $c in
-  claude) printf '%s' "$t" | jq -Rsr --argjson i "$i" '({type: "assistant", message: {content: [{type: "text", text: .}]}} | tojson),
+  claude) reply -r '({type: "assistant", message: {content: [{type: "text", text: .}]}} | tojson),
       ({type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: $i, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}} | tojson)' ;;
-  codex) printf '%s' "$t" | jq -Rsr --argjson i "$i" '({type: "item.completed", item: {type: "agent_message", text: .}} | tojson),
+  codex) reply -r '({type: "item.completed", item: {type: "agent_message", text: .}} | tojson),
       ({type: "turn.completed", usage: {input_tokens: $i, cached_input_tokens: 0, output_tokens: 10}} | tojson)' ;;
-  opencode) printf '%s' "$t" | jq -Rsr --argjson i "$i" '({type: "step_start", timestamp: 1, sessionID: "s1", part: {type: "step-start"}} | tojson),
+  opencode) reply -r '({type: "step_start", timestamp: 1, sessionID: "s1", part: {type: "step-start"}} | tojson),
       ({type: "text", timestamp: 2, sessionID: "s1", part: {type: "text", text: .}} | tojson),
       ({type: "step_finish", timestamp: 3, sessionID: "s1", part: {type: "step-finish", cost: 0.01, tokens: {input: $i, output: 10, reasoning: 0, cache: {read: 0, write: 0}}}} | tojson)' ;;
-  agy) printf '%s' "$t" | jq -Rsc --argjson i "$i" '{event: "result", result: {status: "SUCCESS", response: ., num_turns: 1, usage: {input_tokens: $i, output_tokens: 10}}}' ;;
+  agy) reply -c '{event: "result", result: {status: "SUCCESS", response: ., num_turns: 1, usage: {input_tokens: $i, output_tokens: 10}}}' ;;
 esac
 EOF
   chmod +x "$STUB/pl-cli" && for c in claude codex opencode agy; do ln -sf pl-cli "$STUB/$c" || return 1; done || fail "the stand-in CLIs could not be made"

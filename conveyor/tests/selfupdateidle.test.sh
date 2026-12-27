@@ -137,20 +137,13 @@ _sui_fail_svc_stub() {
   printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/launchctl" && chmod +x "$STUB/launchctl"
 }
 
-# Bug caught (#3921): automatic self-update repeated a target commit after its last automatic attempt ended failed or
-# cancelled, and skipped a new target or failed open on corrupt history.
+# Bug caught (#3921): automatic self-update repeated a failed target.
 t_selfupdateautonorepeat() {
-  local d=$T/$CASE SU_OLD SU_NEW SU_CANC SU_NEW2 host mach sf hist job out rc n_hist
+  local SU_OLD SU_NEW mach sf hist out rc n_hist
   _su_apply_setup
-  host=$XDG_CONFIG_HOME/conveyor/host.json; mach=${host%/*}/machine
+  mach=$XDG_CONFIG_HOME/conveyor/machine
   sf=$mach/self-update.json; hist=$mach/self-update-history.jsonl
-  printf '#!/bin/sh\n# launcher v3\n' > "$D/bin/conveyor"
-  git -C "$D" add bin/conveyor && git -C "$D" commit -qm "launcher v3" && SU_CANC=$(git -C "$D" rev-parse HEAD) || fail "SU_CANC failed"
-  printf '#!/bin/sh\n# launcher v4\n' > "$D/bin/conveyor"
-  git -C "$D" add bin/conveyor && git -C "$D" commit -qm "launcher v4" && SU_NEW2=$(git -C "$D" rev-parse HEAD) || fail "SU_NEW2 failed"
-  git -C "$D" push -q origin main || fail "push failed"
 
-  # 1. Auto attempt for SU_NEW fails at service restart -> records auto:true, state:failed in history, then skips repeat.
   _sui_fail_svc_stub
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
   [ "$rc" = 0 ] && _su_wait_done "$sf" || fail "auto apply SU_NEW did not finish (rc=$rc): $out"
@@ -161,7 +154,29 @@ t_selfupdateautonorepeat() {
   [ "$rc" = 0 ] && [[ $out == *'(failed-before)'* ]] && [ "$(wc -l < "$hist")" = "$n_hist" ] \
     || fail "failed auto target was not skipped with failed-before (rc=$rc): out=$out hist=$(cat "$hist")"
 
-  # 2. Cancelled auto attempt for SU_CANC records auto:true, state:idle, error:cancelled, then skips repeat.
+  chmod -R u+w "$V" 2>/dev/null || :
+}
+
+_sui_failed_history() {
+  jq -cn --arg s "$SU_NEW" --arg v "${SU_NEW:0:7}" --arg fs "$SU_OLD" --arg fv "${SU_OLD:0:7}" \
+    '{state:"failed",kind:"update",step:4,from:{version:$fv,commit:$fs},target:{version:$v,commit:$s},autoPin:false,auto:true,reason:"",busyCards:[],error:"restart failed",startedAt:"2026-12-21T00:00:00Z",updatedAt:"2026-12-21T00:00:00Z",completedAt:"2026-12-21T00:00:00Z"}' > "$hist" || fail "failed history setup"
+}
+
+# Bug caught (#3921): automatic self-update repeated a cancelled target, skipped a new one or ignored corrupt history.
+t_selfupdateautonewtarget() {
+  local SU_OLD SU_NEW SU_CANC SU_NEW2 mach sf hist job out rc n_hist
+  _su_apply_setup
+  mach=$XDG_CONFIG_HOME/conveyor/machine
+  sf=$mach/self-update.json; hist=$mach/self-update-history.jsonl
+  # Keep both prior targets in history without running a second install and service restart in this case.
+  _sui_failed_history
+  printf '#!/bin/sh\n# launcher v3\n' > "$D/bin/conveyor"
+  git -C "$D" add bin/conveyor && git -C "$D" commit -qm "launcher v3" && SU_CANC=$(git -C "$D" rev-parse HEAD) || fail "SU_CANC failed"
+  printf '#!/bin/sh\n# launcher v4\n' > "$D/bin/conveyor"
+  git -C "$D" add bin/conveyor && git -C "$D" commit -qm "launcher v4" && SU_NEW2=$(git -C "$D" rev-parse HEAD) || fail "SU_NEW2 failed"
+  git -C "$D" push -q origin main || fail "push failed"
+
+  # Cancelled auto attempt for SU_CANC records auto:true, state:idle, error:cancelled, then skips repeat.
   job=$mach/self-update.job.cancel
   : > "$mach/self-update.cancel"
   jq -cn --arg s "$SU_CANC" --arg v "${SU_CANC:0:7}" --arg fs "$SU_OLD" --arg fv "${SU_OLD:0:7}" \
@@ -174,7 +189,7 @@ t_selfupdateautonorepeat() {
   [ "$rc" = 0 ] && [[ $out == *'(cancelled-before)'* ]] && [ "$(wc -l < "$hist")" = "$n_hist" ] \
     || fail "cancelled auto target was not skipped with cancelled-before (rc=$rc): out=$out hist=$(cat "$hist")"
 
-  # 3. Corrupt history JSONL fails closed instead of running apply --auto for SU_NEW2.
+  # Corrupt history JSONL fails closed instead of running apply --auto for SU_NEW2.
   cp "$hist" "$hist.ok"
   printf '{broken\n' >> "$hist"
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW2" --auto 2>&1); rc=$?
@@ -182,8 +197,7 @@ t_selfupdateautonorepeat() {
     || fail "corrupt history did not fail closed (rc=$rc): out=$out"
   mv -f "$hist.ok" "$hist"
 
-  # 4. A new target commit (SU_NEW2) is not blocked by SU_NEW's failed-before or SU_CANC's cancelled-before entry.
-  _su_svc_stub "$d" "$host"
+  # A new target commit (SU_NEW2) is not blocked by SU_NEW's failed-before or SU_CANC's cancelled-before entry.
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW2" --auto 2>&1); rc=$?
   [ "$rc" = 0 ] && _su_wait_done "$sf" \
     && [ "$(jq -r '[.state, .target.commit] | join("|")' "$sf")" = "done|$SU_NEW2" ] \
@@ -200,8 +214,7 @@ t_selfupdateautoclear() {
   _su_apply_setup
   host=$XDG_CONFIG_HOME/conveyor/host.json; mach=${host%/*}/machine
   sf=$mach/self-update.json; hist=$mach/self-update-history.jsonl
-  jq -cn --arg s "$SU_NEW" --arg v "${SU_NEW:0:7}" --arg fs "$SU_OLD" --arg fv "${SU_OLD:0:7}" \
-    '{state:"failed",kind:"update",step:4,from:{version:$fv,commit:$fs},target:{version:$v,commit:$s},autoPin:false,auto:true,reason:"",busyCards:[],error:"restart failed",startedAt:"2026-12-21T00:00:00Z",updatedAt:"2026-12-21T00:00:00Z",completedAt:"2026-12-21T00:00:00Z"}' > "$hist"
+  _sui_failed_history
 
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
   [ "$rc" = 0 ] && [[ $out == *'(failed-before)'* ]] \
@@ -300,6 +313,18 @@ t_selfupdatecheckout() {
   ' 2>&1); rc=$?
   [ "$rc" = 0 ] && [ -z "$run_out" ] \
     || fail "_su_running_commit fell back in checkout state (rc=$rc): [$run_out]"
+
+  # A live checkout must neither mark the project version running nor silently pin it without a switch.
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update versions --json 2>&1) \
+    && jq -e '.running == null and (.versions | length > 0) and all(.versions[]; .running == false)' <<<"$out" >/dev/null \
+    || fail "checkout versions marked an install running: $out"
+  # shellcheck disable=SC2016 # expanded inside fx_load
+  run_out=$(XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data fx_load '
+    . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
+    OWN='"$SU_NEW"'
+    _su_start_switch() { echo "$1 $2"; }
+    selfupdate_pin "$OWN"
+  ' 2>&1) && [ "$run_out" = "pin $SU_NEW" ] || fail "checkout pin skipped the switch: $run_out"
 
   # 4. apply --auto starts an update even when ENGINE already names SU_NEW, restarting the checkout process onto SU_NEW.
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
@@ -511,7 +536,7 @@ t_selfupdatecheckoutwarn() {
   [ "$rc" = 0 ] && [ "$(jq -r '.warnings | length' "$sf")" = 0 ] \
     || fail "resolved target warning was resurrected on target commit SU_NEW (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
 
-  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s}' > "$mach/loop.json"
+  # Keep the machine on SU_NEW for done after a successful service check.
   # shellcheck disable=SC2016 # expanded inside fx_load
   out=$(XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data fx_load '
     . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"

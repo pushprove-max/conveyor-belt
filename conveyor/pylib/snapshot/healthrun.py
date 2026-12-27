@@ -9,10 +9,10 @@ import os
 import re
 from typing import Any
 
+from .. import dispatch, views
 from . import acts, health, healthin, hostcli, procs, records, stuck
 from .facts import PackError, readjson, readtext, times_p95, writeatomic
 from .jqv import fromdate_or, isnum, localmidnight, todate
-from .linesum import HEALTH, linesum
 from .timesplan import timesadd
 from .upnext import graph
 
@@ -22,12 +22,10 @@ PLANLINE = re.compile(r"^Plan: [A-Za-z0-9][A-Za-z0-9._-]{0,63} [0-9a-f]{12}$")  
 
 
 def recs(f, k):
-    """(cards, retried): what health reads of each line of the copy k's card records and of its retried lines
-    (HEALTHLINE), from their running summaries (linesum.py: <state>.health.copy, retried.jsonl.health.copy), read once
-    a build; views.Refused names a line it cannot read."""
+    """Read the health fields of cards and retries once per build."""
     if k.health is None:
-        k.health = (linesum(f.state + ".health", k.cards, HEALTH, k.lineage, k.link),
-                    linesum(f.path("RETRIED") + ".health", k.retried, HEALTH))
+        k.health = tuple(views.health(views.records("".join(x + "\n" for x in lines).encode("utf-8", "surrogateescape")))
+                         for lines in (k.cards, k.retried))
     return k.health
 
 def section(body):
@@ -449,6 +447,13 @@ def body(f, k, c, r, old, v):
                 "machineHold": mh, "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st),
                 "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"]),
                 "trackerType": m.tracker_type, "trackerHealth": m.tracker_health})
+    if waits := dispatch.latest(os.path.join(f.st, "dispatch.jsonl")):
+        out["dispatch"] = waits
+    if error := readtext(os.path.join(f.st, "record.error")):
+        out["recordError"] = error
     if m.loop and (error := queue_error(f.path("ISSUES"), now, healthin.ghwait(f))):
         out["queueError"] = error
+    restart = (m.says or {}).get("restart")
+    if isinstance(restart, dict) and isnum(restart.get("since")) and now - restart["since"] > 900:
+        out["restartWait"] = restart["reason"]
     return timesadd(f, health.withnames(out, health.names(r, old)))

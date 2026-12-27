@@ -170,11 +170,21 @@
   // a count above 0, or no count, is red.
   const lintChip = (c) => (c.result === 'findings' ? [`Findings: ${num(c.findings) ? c.findings : 0} of this change`, c.findings === 0 ? 'quiet' : 'bad']
     : LINT_RESULT[c.result] || (c.result.startsWith('skipped: ') ? [`Skipped: ${c.result.slice(9)}`, 'warn'] : [c.result, 'quiet']));
-  // A lint step's commands (the record's lint: [{n, run, result, sec, findings, reported: [{file, line, text}], why}]):
+  function lintChips(c) {
+    const chips = [lintChip(c)];
+    if (num(c.corrected)) chips.push([`Corrected ${c.corrected}`, 'quiet']);
+    return chips;
+  }
+  function lintOutput(c) {
+    const found = (Array.isArray(c.reported) ? c.reported : []).filter((f) => f && typeof f.text === 'string');
+    if (typeof c.why === 'string' && c.why) found.push({ text: c.why });
+    return found;
+  }
+  // A lint step's commands (the record's lint: [{n, run, result, sec, findings, corrected, reported: [{file, line, text}], why}]):
   // one closed fold whose summary counts them ("5 lint commands · 3 pass · 2 with no file or no finding of this
-  // change"). Opened, a row a command: its short name, a chip for its result and its time; a failed command (a red
+  // change"). Opened, a row a command: its short name, result, correction count and time; a failed command (a red
   // chip: an error, or findings of this change) comes first. A failed command's row is a closed fold that opens to the
-  // labelled parts Command (a code block), Output (one list item a line: each finding, then an error's why) and Files
+  // labelled parts Command (a code block), Output (each finding, then the reason a check or fix failed) and Files
   // (the files its findings name); any other row has "Show command", which opens the command as a code block. The
   // whole command is on the name's hover and focus too. step and mine: the step's key and the card's drawn timeline,
   // to keep each fold open through a redraw. null when the record has no command, and the step shows its reason.
@@ -193,8 +203,8 @@
       const key = `${step}:${c.n}`, row = h('li', 'lint-cmd'), head = h('span', 'lint-cmd-head'), word = h('span', 'lint-cmd-word', lintName(c.run));
       word.tabIndex = 0;
       tip(word, c.run);
-      const res = lintChip(c), result = h('span', 'lint-cmd-result');
-      result.append(chip(res[0], res[1]));
+      const result = h('span', 'lint-cmd-result');
+      lintChips(c).forEach(([label, kind]) => result.append(chip(label, kind)));
       head.append(word, result, h('span', 'lint-cmd-sec', num(c.sec) ? took(c.sec) : ''));
       const det = h('details', failed(c) ? 'lint-cmd-fold' : 'lint-cmd-show'), prior = was(`details.${det.className}`, 'cmd', key);
       det.dataset.cmd = key;
@@ -214,12 +224,11 @@
     return fold;
   }
   // A failed lint command's labelled parts (lintRows): Command, Output (a line a finding, its place first, and an
-  // error's why), and Files (each file its findings name, once, as a code span) when they name one.
+  // explanation if the check or fix failed), and Files (each file its findings name, once, as a code span) when they name one.
   function lintParts(c) {
     const box = h('div', 'finding-parts lint-parts');
     labelledPart(box, 'Command', h('code', 'finding-code', c.run));
-    const found = (Array.isArray(c.reported) ? c.reported : []).filter((f) => f && typeof f.text === 'string');
-    if (c.result === 'error' && typeof c.why === 'string' && c.why) found.push({ text: c.why });
+    const found = lintOutput(c);
     const items = h('ul', 'lint-found');
     found.forEach((f) => {
       const li = h('li', 'lint-finding');
@@ -241,6 +250,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { testFails, lintRows, metaPills, stepPills, hiddenPill };
+    return { testFails, lintRows, lintChips, lintOutput, metaPills, stepPills, hiddenPill };
   });
 })();

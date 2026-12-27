@@ -145,12 +145,12 @@ def timedon(o, x, st):
     return ranon(o, k, st)
 
 
-def startlines(ls, st):
+def startlines(ls, st, history=None):
     """HISTFROM's startlines($s): the card test lines on or after the start, each with the times of a run on or after it
     (a carried file's time is that of the card's last line that ran it whole)."""
     if st == "":
         return ls
-    h, out = {}, []
+    h, out = history if history is not None else {}, []
     for l in ls:
         c = tostring(g(l, "card"))
         cf = l.get("carried") if isinstance(l.get("carried"), list) else []

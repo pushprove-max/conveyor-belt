@@ -344,7 +344,8 @@
                    elif $l.step == "fit" then {chip: (if $l.result == "failed" then ["conflict", "bad"] else ["fits", "ok"] end)}
                    elif $l.step == "lint" then ({pass: ["pass", "ok"], findings: ["findings", "warn"], error: ["error", "bad"]}[$l.result // ""] | if . then {chip: .} else {} end)
                    elif $l.step == "start" and $l.of != "rebase" then {chip: ["waiting", "warn"], waits: $ws} else {} end)
-                # A blocked line's sentence (why) and the end of its output, a failed test run's, review's or issue closing's reason (why),
+                # A blocked line's sentence (why) and the end of its output, the reason (why) for each test run,
+                # a failed or stopped review, an issue that did not return ok or a failed judge or relnotes call,
                 # a worktree line's reason (why: how the card took up a kept patch), a lint line's reason (why: each
                 # command's result and seconds, `skipped: missing <tool>`, `tools ran as installed`), a NO-GO review's findings (output), a failed test run's failing files (failures) and the end of its output, and a
                 # fix's reason: what started it when its line names it (a failed Done-when check, main moved), as the Board labels it.

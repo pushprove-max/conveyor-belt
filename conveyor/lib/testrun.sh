@@ -178,10 +178,10 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
   out=$(failout "$1" "$out" "$log" 2>/dev/null || printf '%s\n' "$out"); [[ $out == *'"at":['* ]] || { printf '%s\n' "$out"; return 0; }
   atsource "$wd" <<<"$out"
 }
-# What testfails() reads of the records of the cases ($rec: {file, case, result, sec} lines in results/ of the log
-# folder, tests/lib.sh run_case): a file the logs name that has any has the cases they say failed and passed, not those
-# the output's lines gave it, each failure with its line of the output when it has one. With no RECJQ (no globals of
-# this file) the records are not read.
+# testfails() skips results/ records whose SHA-1 matches a progress mark in cases/ok/ or cases/failed/.
+# For each logged file with remaining case records ($rec: {file, case, result, sec} from tests/lib.sh run_case),
+# those records supply the passes and failures. Each failure keeps its output line when available.
+# With no RECJQ (no globals of this file) the records are not read.
 RECJQ='def recs($rec; $log): [$rec[] | objects | select((.case | type) == "string" and IN(.file; $log.files[]) and IN(.result; "ok", "fail"))] as $rd | reduce ([$rd[].file] | unique)[] as $f (.; .oks[$f] = [$rd[] | select(.file == $f and .result == "ok") | .case] | [.files[].cases[]] as $tc | .files |= map(if .file == $f then .cases = ([$rd[] | select(.file == $f and .result == "fail") | .case] | unique | map(. as $c | {name: $c, line: ([$tc[] | select(.name == $c) | .line][0] // "FAIL [\($c)]: its record says it failed")})) else . end));'
 
 testfilelog() { # <runner logs...>
@@ -265,8 +265,9 @@ testrec() { # <worktree> <exit> <seconds>
 # started have ended (but for a while that a runner of the command, waiting for a whole-suite turn, gives it up to a
 # run that asked first and then takes the same slot back on the same descriptor: slot_whole): the command inherits the descriptor that holds the slot (CONVEYOR_TEST_SLOT names it, the run's
 # home slot, for its runners' workers; CONVEYOR_TEST_SLOTS is the library a runner sources to take them) and is pinned
-# to the slot's core (except a parallel single-command test.full run, which slot_suite() pins to more usable cores),
-# so whatever it starts without a slot of its own runs on that core alone. With no slot free the
+# to the slot's core (except a parallel single-command test.full run, which slot_suite() pins to more usable cores).
+# Children inherit that CPU set unless they change it. The parallel Board pool takes no slot and uses taskset
+# to select all cores in SLOT_CPUS when available. With no slot free the
 # card waits, its live record saying so and brought up to date as it waits (so `health` does not call it stuck); the
 # timeout's clock starts only once it has the slot, and does not run while a runner of the command waits for a
 # whole-suite turn (testclock). A loop that itself runs inside a test run (a test of the engine)
@@ -332,6 +333,7 @@ testrec() { # <worktree> <exit> <seconds>
 tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest]
   local prior='' manifest='' prekept='' TEST_LINKS=''
   local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS ws wa t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST='' TEST_SUITE_CORES='' TEST_SUITE_ONE_CMD=''
+  local TEST_STORED=''
   TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; TEST_OWNSKIP=''; TEST_NONE=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult" "$1.zerocase"
   # The files the run before timed (testlist.sh timed()): kept below when this run keeps its passes and so may not run them; not when a pass line holds those times already (<worktree>.timesrec, cardland.sh pretest(): the Tests page would count that run twice).
   mapfile -t l < <(testlogs "$1"); o=''; [ -e "$1.timesrec" ] || o=$({ cat "$1.oldtimes" "$1.times" "$1.reported"; [ ${#l[@]} = 0 ] || grep -h '^TESTRUN sec' "${l[@]}"; } 2>/dev/null)
@@ -394,7 +396,8 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   ownskip "$1" "$rc" "${2:-}${3:-}"; [ -n "$TEST_OWNSKIP" ] || { testagain "$1"; ownskip "$1" "$rc" "${2:-}${3:-}"; } # the owner's skip-tests ended the run (lib/skiptests.sh): it does not run again
   TEST_RUN=$((SECONDS - w))
   # A card's run that passed with a file whose filter ran no case, or a changed test file that ran none (nocases()), failed: its exit is 1 and
-  # <worktree>.noresult says why (nocasewhy(), lib/zerotests.sh: no result for voidrun(), or a changed test file's zero cases for a test-fix round). Its list stays, and nothing of it is a pass on re-run (flakyrun(): f).
+  # <worktree>.noresult says why (nocasewhy(), lib/zerotests.sh: no result for voidrun(), or a changed test file's zero cases for a test-fix round).
+  # cardvoid() calls dropfilter() to retry a file in full when its filter ran no case. Nothing in the run counts as a pass on re-run (flakyrun(): f).
   # In a run that failed, such a file is no pass either: nopass() above.
   [ $rc != 0 ] || [ -n "${2:-}" ] || ! x=$(nocasewhy "$1") || { printf '%s\n' "$x" > "$1.noresult"; printf 'conveyor: %s%s\n' "$([ -s "$1.zerocase" ] || echo 'no result: ')" "$x" >> "$1.test"; rc=1; f=''; }
   # A card's run: the changed lines its coverage report says no test reached (testlist.sh uncovered()), the first run's report
@@ -503,6 +506,7 @@ testdispatch() {
   if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then
     local shared
     shared=$(sharedtests "$1" "${RERUN_FF:-}") || return 1
+    if [ -s "$1.deps/.stored" ]; then TEST_STORED=$(<"$1.deps/.stored") || return 1; fi
     [ -z "$shared" ] || cw+=${cw:+$'\n'}$shared
   fi
   runfiles "$1"

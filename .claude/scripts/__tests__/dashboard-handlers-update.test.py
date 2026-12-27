@@ -363,6 +363,13 @@ class UpdateRoutes(unittest.TestCase):
             f'{SHA_B} (now): pin b',
         ])
 
+    def test_checkout_pin_matching_install_still_starts_switch(self):
+        self._mock_host(target=None, host='local', engine=dh.M)
+        status = dict(STATUS_OK, running=dict(STATUS_OK['running'], machineState='checkout', machineCommit=None))
+        self._mock_run(lambda argv, _t, **_kw: _cp(argv, 0, json.dumps(status if 'status --json' in argv[-1] else POLICY_OK)))
+        response = dh.post('/api/update/pin', {'target': SHA_A}, self.adm)
+        self.assertEqual(response.status, 202, response.text)
+
     def test_pin_fails_closed_when_status_fails(self):
         # Bug caught: pin swallowing a self-update status error and blindly returning 202 to start a switch.
         self._mock_host(target=None, host='local', engine=dh.M)

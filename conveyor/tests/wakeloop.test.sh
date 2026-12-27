@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the wakes of the running loop (wakeloop(), lib/control.sh) after a change that frees a place under the
-# card cap or lets an issue be picked: a card's mark of its land step (capmark(), lib/run.sh), a control action
+# card cap or lets an issue be picked: a card's mark of its land step (capmark(), lib/runwake.sh), a control action
 # (control(), lib/control.sh) and a retry (retryagain(), commands/retry.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.

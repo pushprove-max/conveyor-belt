@@ -418,7 +418,7 @@ t_statereaderrules() {
     ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the state area rules"
   fx_in 'expected=$(cat "$MAIN/.conveyor/rules/records-state.md") && [ -n "$expected" ] || exit 1
     for name in control heals mainred run packread pickserver testaction testcardact \
-      partwait cardlanes relfix turns; do
+      partwait cardlanes relfix turns planlaunch; do
       path=conveyor/lib/$name.sh
       rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||
         { echo "$path did not receive records-state.md"; exit 1; }

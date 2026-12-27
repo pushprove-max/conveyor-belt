@@ -299,10 +299,6 @@ t_fixreviewdiffers() {
     # Omitting the optional line on a fix must not erase the yes for the whole change.
     out=$(run_case "yes: Pay button" "EARLIER: E1 holds"$'\''\n'\''"VERDICT: GO" any "" off) || exit 5
     grep -qF "res=GO vis=yes: Pay button " <<<"$out" && grep -qxF "USER-VISIBLE: yes: Pay button" "$FXWT.review" || { echo "case5d: $out"; exit 25; }
-    # 6. Direct 4-arg rereview() reads the previous differs line from the review file.
-    printf "%s\n" "USER-VISIBLE: differs: file effect" "VERDICT: NO-GO" > "$FXWT.review"
-    out=$(rereview c7 "$FXWT" 1 fix) || exit 22
-    grep -qF "## The visible difference to check again" <<<"$out" && grep -qF "USER-VISIBLE: differs: file effect" <<<"$out" || { echo "case6: $out"; exit 23; }
     echo ok'
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = ok ] \
     || fail "t_fixreviewdiffers (exit $RC): $(cat "$T/$CASE/run.out")"

@@ -19,12 +19,12 @@ import hashlib
 import json
 import os
 import re
-import signal
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
-from .. import cardruns, rowsview, schema, views
+from .. import cardruns, locks, rowsview, schema, summaries, tables, views
 from . import (
     acts,
     bench,
@@ -44,7 +44,6 @@ from . import (
     records,
     release,
     rowsio,
-    runskept,
     snapcost,
     snapdefs,
     snapmain,
@@ -95,23 +94,8 @@ def zone(tz):
             time.tzset()
 
 
-def stoppable(f):
-    """Run alone (main()): a stop (TERM or HUP, as `timeout` sends) ends the process with no finally run, so build()'s
-    link to the kept copy would stay in the state folder until the next copy's records.dropended() finds its process
-    gone. The link goes first, then the process ends by that
-    signal, as the shell's trap removes its own (lib/snapshot.sh)."""
-    def stop(s, _frame):
-        with contextlib.suppress(OSError):
-            os.unlink(records.link(f))
-        signal.signal(s, signal.SIG_DFL)
-        os.kill(os.getpid(), s)
-    for s in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(s, stop)
-
-
-def run(folder, args, mine=lambda p: p, alone=False):
-    """The record of the state folder, printed; the exit (see the usage). alone: run as its own process (main()), not
-    in the daemon's thread, so a stop removes the build's link (stoppable())."""
+def run(folder, args, mine=lambda p: p):
+    """Print the snapshot of the state folder and return the exit status."""
     try:
         o = parse(args)
     except Refused as e:
@@ -121,8 +105,6 @@ def run(folder, args, mine=lambda p: p, alone=False):
         if o.get(k):
             mine(o[k])
     f = Facts(mine(folder), o)
-    if alone:
-        stoppable(f)
     with LOCK, zone(o.get("tz", "")):
         procs.TIMES.clear()
         procs.STAGESFILE = o.get("stages") or ""
@@ -158,7 +140,7 @@ def buildtimes(t):
 
 
 def snaptimes(ts, err):
-    """The build's stage times on one line of err, as the shell reads it (snappytimes, commands/snapshot.sh):
+    """The build's stage times on one line of err, as the shell reads it (snappytimes, commands/snapshot-times.sh):
     `snaptimes <stage>=<seconds, 3 decimals>...`, in STAGES' order, only the stages that ran."""
     print("snaptimes " + " ".join(f"{s}={ts[s]:.3f}" for s in STAGES if s in ts), file=err, flush=True)
 
@@ -167,7 +149,7 @@ def main(argv):
     if not argv or "=" in argv[0]:
         print(USAGE, file=sys.stderr)
         return 2
-    return run(argv[0], argv[1:], alone=True)
+    return run(argv[0], argv[1:])
 
 
 def build(f, err):
@@ -200,9 +182,6 @@ def build(f, err):
             return None
     finally:
         cardruns.record_objects.reset(token)
-        # This build's link to the kept copy (records.copy()) goes when it ends, as the shell's trap removes its own.
-        with contextlib.suppress(OSError):
-            os.unlink(records.link(f))
 
 
 def projection(i):
@@ -444,19 +423,28 @@ def pushedto(f, c):
     return [a for a in (healthin.pushedsha(f, c), f"refs/remotes/{f.o.get('remote', '')}/{f.o.get('branch', '')}") if a]
 
 
+def summary_config(f):
+    _, yes, lintyes = f.names()
+    return {"consts": rowsio.consts(f, yes, lintyes), "prices": parts.pk(f, "prices", {}),
+            "code": _inputcode(f, True)}
+
+
+def putback(f, err):
+    with contextlib.suppress(FileNotFoundError):
+        if os.path.getsize(f.path("QUARANTINE")) > 0:
+            return records.putback(f, err)
+    return True
+
+
 def copied(f, err):
     """(the open issues, the copy, the control record) after the set-aside records went back; None when the copy
     cannot be taken or checked."""
     building = f.o.get("panel") not in ("full", "tests", "heals")
     iss = issues.snapissues(f) if building else None
-    with contextlib.suppress(OSError):
-        if os.path.getsize(f.path("QUARANTINE")) > 0 and not records.putback(f, err):
-            return None
     try:
-        _, yes, lintyes = f.names()
-        config = {"consts": rowsio.consts(f, yes, lintyes), "prices": parts.pk(f, "prices", {}),
-                  "code": _inputcode(f, True)}
-        k, rc = records.copy(f, iss, err, config)
+        if f.o.get("panel") != "tests" and not putback(f, err):
+            return None
+        k, rc = records.copy(f, iss, err, summary_config(f))
     except (OSError, ValueError) as exc:
         print(f"conveyor: cannot copy the card records: {exc}", file=err)
         return None
@@ -490,7 +478,7 @@ def writenotes(f, pnm):
 
 
 def _inputcode(f, pricedok):
-    """SHA-256 of the rows/pricing code and built-in price tables that shape pc before runskept.cardruns();
+    """SHA-256 of the rows/pricing code and built-in price tables that shape the state.db rows;
     None if a source file cannot be read (disables the incremental fast path)."""
     h = hashlib.sha256()
     paths = [views.__file__, schema.__file__, rowsview.__file__, cardruns.__file__,
@@ -527,28 +515,12 @@ def live_lane_counts(f, k, since):
     key = worktree, {path: (st.st_size, st.st_mtime_ns, st.st_ctime_ns) for path, st in files}
 
     def count():
-        kept = runskept.cache_path(f) + ".lanes"
+        kept = parts.lane_path(f)
         with parts.PRICE_LOCK:
             dashboard.private_mode(kept)
             return dashboard.lane_models(projects, worktree, since, kept)
 
     return livepart(k, "lane_counts", key, count)
-
-
-def pricecards(f, al, every, yes):
-    codehash = _inputcode(f, True)
-    cache = runskept.Cache(f, [codehash, parts.pk(f, "prices", {}), every, yes])
-    return (*parts.priced(f, al, cache if codehash else None), cache, codehash)
-
-
-def keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash):
-    """The card runs and waits from runskept.cardruns(), with its cache environment digest and live-card ids."""
-    procs.snaphook(f, "cardruns")
-    env = None if codehash is None else hashlib.sha256(enc([
-        codehash, cst, k.retried, k.archat, models, redtitles, movedout, parts.pk(f, "prices", {}), pricedok, day,
-    ]).encode("utf-8", "surrogateescape")).hexdigest()
-    live_ids = sorted(set(lv["live"]) | set(lv["proof"]) | set(aways) | set(offcaps))
-    return runskept.cardruns(f, pc, ht, k.samples, every, yes, lineage=k.lineage, link=k.link, env=env, live_ids=live_ids, cache=cache)
 
 
 def closewait(f):
@@ -590,20 +562,50 @@ def requested(f, err):
     if not isinstance(snap, dict):
         print(f"conveyor: cannot read {name} for {panel}", file=err)
         return None
+    if panel == "tests":
+        if not putback(f, err):
+            return None
+        # Read control before the records, as in records.copy. Keep one WAL snapshot for both readers.
+        c = readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"), records.ctlfacts(f))
+        config = summary_config(f)
+        with contextlib.ExitStack() as stack:
+            with locks.held(f.state + ".checked.lock"), tables.turn(f.st):
+                db = stack.enter_context(contextlib.closing(tables.opened(f.st, ["cards", "retried"], config=config)))
+                # Release any sync writer before scanning files or waiting at the publication hook.
+                db.commit()
+                stack.enter_context(db)
+                db.execute("BEGIN")
+                ready = (summaries.current(db, f.st, config) and not db.execute("SELECT 1 FROM invalid LIMIT 1").fetchone()
+                         and not any(db.execute(f"SELECT 1 FROM {src} WHERE card IS NULL LIMIT 1").fetchone() for src in summaries.SOURCES))
+            if ready:
+                k = SimpleNamespace(db=db, revs=summaries.revisions(db))
+                return panels(f, snap, k, c)
     got = copied(f, err)
     if got is None:
         return None
     _, k, c = got
+    return panels(f, snap, k, c)
+
+
+def panels(f, snap, k, c):
+    panel = f.o["panel"]
     day, since = parts.days(f.clock())[:2]
     r = {"control": c, "modelSettings": snap.get("modelSettings")}
     if panel != "heals":
         ks = testkeys.keys(f, k, c, since)
-        defs, refs = parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
+        defs, refs = (None, None) if hasattr(k, "db") else parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
         tp = tests.parts(f, ks, c, since, defs, refs)
-        sp = suite.parts(f, k, c, machine(f)[0])
+        sp = suite.parts(f, k, c, machine(f)[0], ks.tests if hasattr(k, "db") else None)
         snaptail.testsin(f, r, tp, sp)
         if panel == "tests":
             tabs.details(f, r["tests"])
+            running = set((snap.get("testSummary") or {}).get("running", ()))
+            rows = (r["tests"] or {}).get("files", [])
+            for i, row in enumerate(rows):
+                if row["file"] in running:
+                    if isinstance(row, views.PrintedRow):
+                        rows[i] = row = views.loads(row.raw)
+                    row["running"] = True
             opened = (snap.get("open") or {}).get("issues")
             if isinstance(opened, list):
                 r["open"] = {"issues": [{"issue": x.get("issue")} for x in opened]}
@@ -630,9 +632,15 @@ def inputs(f, err, *, live=False):
     cst = rowsio.consts(f, yes, lintyes)
     procs.snaphook(f, "rows")
     with procs.stage("rows"):
-        rows = getattr(k, "rows", {}).get("cards")
-        if rows is None:
-            rows = rowsio.keptrows(f, k, cst, err)
+        if hasattr(k, "rows"):
+            rows = k.rows["cards"] if "cards" in k.rows else rowsio.rows(k.cards, cst)
+            old = k.rows["retried"] if "retried" in k.rows else rowsio.rows(k.retried, cst)
+        elif k.export is None:
+            arch, rows, archive = rowsio.from_records(k.archat, k.cards, cst)
+            older, recent, _ = rowsio.from_records(k.retryat, k.retried, cst)
+            old = older + recent
+        else:
+            arch, rows, old, archive = k.export
     pool, ts = machine(f)
     host = snapshot_host(f, c, err)
     if host is None:
@@ -651,14 +659,12 @@ def inputs(f, err, *, live=False):
         allrows, apushes, ajudged = k.arch + rows, k.apushes, k.ajudged
     else:
         with procs.stage("archive"):
-            allrows, apushes, ajudged = rowsio.archrows(f, k.archat, cst, k.cards, rows)
+            allrows = arch + rows
+            apushes, ajudged = rowsio.archpush(archive), rowsio.judgedline(archive)
             keep = {r["card"] for r in allrows if r.get("issue") in opened}
     aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
     redtitles = livefiles.redtitles(k.reds)
     movedout = f.o.get("movedout") or ""
-    old = getattr(k, "rows", {}).get("retried")
-    if old is None:
-        old = rowsio.keptrows(f, k, cst, err, retried=True) if k.retried else []
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
     every, wait = f.tun("sample"), closewait(f)
     if not isnum(every) or not isnum(wait):
@@ -684,7 +690,7 @@ def inputs(f, err, *, live=False):
             if not pricedok:
                 k.livecache.pop("prices")
         else:
-            pc, pr, pricedok, cache, codehash = pricecards(f, al, every, yes)
+            pc, pr, pricedok = parts.priced(f, al)
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
     current, picks = pickrecords(f, c, k, ended, h["only"], iss, area, fu, builtl)
@@ -710,7 +716,8 @@ def inputs(f, err, *, live=False):
         runkey = pc, k.samples, every, yes
         k.runs_at, cs, waits = livepart(k, "runs", runkey, lambda: (ht, *metrics.cardruns(pc, ht, k.samples, every, yes, live=True)))
     else:
-        cs, waits = keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash)
+        procs.snaphook(f, "cardruns")
+        cs, waits = metrics.cardruns(pc, ht, k.samples, every, yes)
     tp, sp = None, {}
     if compact:
         rem = (summary["testSummary"] or {}).get("removed", ())

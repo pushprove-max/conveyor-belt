@@ -238,7 +238,7 @@ workerpipe() {
     IDLE=600
     check() { :; }
     packturn() { :; }
-    restartdue() { :; }
+    restartdue() { new=""; }
     pushturn() { echo "$msg" >> "$STUB/passes"; }
     '"$1"'
   ' && [ "$(cat "$STUB/passes")" = $'start\nfinish' ] || fail "expected one last pass after start"
@@ -411,6 +411,9 @@ t_pushbusyturns() {
   workerbatch '
     ev_open release
     batchdue() { [[ $owed == c1\ * ]]; }
+    # Start the worker clock in the past so a pre-push timestamp cannot pass.
+    eval "orig_$(declare -f pushread)"
+    pushread() { pushturnat=1; orig_pushread; }
     push() {
       ev_signal pushed
       # Let the fifth pick end the push even under load.
@@ -425,9 +428,13 @@ t_pushbusyturns() {
       elif [ "$picks" = 5 ]; then
         ev_signal release
       fi
+      echo "$recorddir" > "$STUB/busy-recorddir"
       nextcheck 5
     }'
   [ "$(cat "$STUB/pushcalls")" = c1 ] || fail "first push did not span the checks"
+  [ -s "$STUB/busy-recorddir" ] && [ ! -d "$(<"$STUB/busy-recorddir")" ] ||
+    fail "the busy push timestamp kept the record folder after exit"
+  jq -e '(.at | fromdate) > 1' "$ST/pushwait" >/dev/null || fail "a busy push hid later loop turns"
   jq -e --arg sha "$(git -C "$R" rev-parse HEAD)" '.sha == $sha and .turns == 1' "$ST/pushwait" >/dev/null \
     || fail "checks during the push counted against the next batch: $(cat "$ST/pushwait")"
 }
@@ -477,4 +484,96 @@ t_pushworkerrestart() {
   [ -s "$STUB/newloop.args" ] && [ ! -s "$STUB/pushcalls" ] || fail "old loop pushed or never restarted: $out"
   workerturn 'pickstandin() { ev_wait pushed 5 || exit 3; }'
   [ "$(cat "$STUB/pushcalls")" = c1 ] || fail "new loop did not push the held landing"
+}
+
+# A checker can hand the delay to a reviver due at every check, keeping the old loop alive forever.
+t_restartdrain() {
+  workerfixture
+  newloop
+  local out
+  # shellcheck disable=SC2016 # evaluated by serveeng
+  out=$(serveeng "$SRC" '
+    cd "$R" || exit 1
+    nojobs
+    BASH=$STUB/newloop RESTARTGAP=0 checks=0
+    turndue() { due=$HERE/conveyor.sh; }
+    stale() { return 0; }
+    ev_open finishcheck
+    eval "orig_$(declare -f dispatchpick)"
+    dispatchpick() {
+      eventkind=timer lostat=0
+      (( ++checks <= 2 )) || exit 2
+      if (( checks == 1 )); then
+        ev_wait finishcheck 10 & checker=$!
+        checkerstart=$(p_started "$checker") || exit 1
+      fi
+      orig_dispatchpick || exit 3
+      [ -z "$reviver" ] && (( checks == 1 )) || exit 4
+      ev_signal finishcheck && wait "$checker" || exit 5
+      deadline=$SECONDS
+    }
+    revive() { echo ran >> "$STUB/revived"; }
+    # loop: the first check must drain the checker and the second must exec before another revive.
+    run 1 serve
+  ' 2>&1) && [ -s "$STUB/newloop.args" ] && [ ! -e "$STUB/revived" ] &&
+    grep -q "restart waits for the issue check" <<<"$out" || fail "jobs prevented restart: $out"
+}
+
+# Another live child can reuse a finished reviver pid. Its start time must not match the old mark.
+t_restartreusedpid() {
+  workerfixture
+  newloop
+  local out
+  # shellcheck disable=SC2016 # evaluated by serveeng
+  out=$(serveeng "$SRC" '
+    cd "$R" || exit 1
+    nojobs
+    BASH=$STUB/newloop RESTARTGAP=0
+    turndue() { due=$HERE/conveyor.sh; }
+    stale() { return 0; }
+    eval "orig_$(declare -f dispatchpick)"
+    dispatchpick() {
+      reviver=$worker reviverstart="Sun Jan  1 00:00:00 2017"
+      p_jobruns "$reviver" || exit 2
+      orig_dispatchpick
+      exit 3
+    }
+    # loop: use the actual worker as the unrelated child and require exec on the first check.
+    run 1 serve
+  ' 2>&1) && [ -s "$STUB/newloop.args" ] || fail "reused pid held the restart: $out"
+}
+
+# A whole review that cannot release its lock used to hold landed work forever.
+t_restartpushlimit() {
+  workerfixture
+  local out
+  # shellcheck disable=SC2016 # evaluated by serveeng
+  out=$(serveeng "$SRC" '
+    cd "$R" && stubland 1 || exit 1
+    nojobs
+    RESTARTGAP=0
+    ev_open pushed
+    turndue() { due=$HERE/conveyor.sh; }
+    stale() { return 0; }
+    exec 7>>"$WHOLE.lock"
+    flock -n 7 || exit 2
+    eval "orig_$(declare -f pushworker)"
+    pushworker() { unset SECONDS; SECONDS=0; orig_pushworker; }
+    eval "orig_$(declare -f pushheld)"
+    pushheld() {
+      orig_pushheld "$@" || return 1
+      if [ "$1" = "$PUSHRESTART" ]; then
+        [ "$deadline" = 300 ] && [ "$SECONDS" = 0 ] || exit 3
+        SECONDS=300
+      fi
+    }
+    push() { echo "$1 $SECONDS" >> "$STUB/pushcalls"; ev_signal pushed; }
+    turnask() {
+      jq -e ".restart.since > 0 and (.restart.reason | contains(\"whole\"))" "$SAYS" &&
+        ev_wait pushed 10 && pushjoin stop || exit 4
+      exit 0
+    }
+    # loop: hold the real review lock while the independent worker reaches its deadline.
+    run 1 serve
+  ' 2>&1) && [ "$(cat "$STUB/pushcalls")" = "c1 300" ] || fail "review hid the reason or held the push: $out"
 }

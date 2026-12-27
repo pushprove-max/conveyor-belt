@@ -154,7 +154,17 @@ const SEARCHES = {
 }
 // Builders can use more search flags than read-only sessions. Keep their extra flags out of readcmd().
 const searchFlags = JSON.stringify(Object.fromEntries(Object.entries(SEARCHES).filter(([, f]) => f.pat)
-  .map(([name, f]) => [name, { ...f, s: f.s + "iohH", long: [...f.long, "ignore-case", "only-matching"] }])))
+  .map(([name, f]) => [name, { ...f,
+    s: f.s + "iohHqPLa" + ({ grep: "Rz", rg: "Uz", "git grep": "" }[name]),
+    v: f.v + (name === "rg" ? "M" : ""),
+    long: [...f.long, "ignore-case", "only-matching", "quiet", "text", "files-without-match",
+      "invert-match", "line-regexp", "with-filename", "no-filename",
+      ...(name === "rg" ? ["pcre2", "multiline", "search-zip", "follow", "case-sensitive", "no-line-number",
+        "heading", "no-ignore-vcs", "no-ignore-parent", "no-config", "trim", "stats", "count-matches", "null", "null-data"]
+        : ["color", "perl-regexp", "basic-regexp", "extended-regexp", "silent", "no-messages", "null",
+          ...(name === "grep" ? ["dereference-recursive", "null-data", "no-ignore-case", "byte-offset"] : ["no-color"])])],
+    lv: [...f.lv, "after-context", "before-context",
+      ...(name === "rg" ? ["color", "max-depth", "max-columns", "iglob"] : ["max-count", "context"])] }])))
 // find's tests and their values (path: the value is a path); its paths come before the first test.
 const FIND = { "-name": 1, "-iname": 1, "-path": 1, "-ipath": 1, "-type": 1, "-maxdepth": 1, "-mindepth": 1, "-size": 1,
   "-mtime": 1, "-mmin": 1, "-newer": "path", "-print": 0, "-empty": 0, "-not": 0, "-a": 0, "-and": 0 }

@@ -8,7 +8,8 @@
 # neither that worktree nor its index, though `git add -A` on its index's copy puts the new files' objects in the repository.
 # `size --list` reads the worktree it was called in too, and makes no state folder either; nor does `precheck` or `shots`, which a build session runs
 # where it may write only in its worktree, its shot outputs and the temporary folders. `tuning` only reads this machine's settings.
-# `lane research` makes only the lane's own folder in it; `lane ask` writes none; `plan` only its plans/ (lib/planrun.sh). CALLED is the folder it was called from.
+# `lane research` makes the lane's folder. Research creation with flags and `lane ask` when it needs a host model
+# can also write clis.json and clis.json.lock. `plan` writes only plans/ (lib/planrun.sh). CALLED is the caller's folder.
 CALLED=$PWD
 # Keeps the cards folder's name, and takes the name kept. One command at a time (the flock) keeps the name it chose
 # when no name is kept, and a file that holds no name (an empty one, say) is no name kept: it is replaced, whole,
@@ -85,7 +86,7 @@ lockstamp() { # <line>
 reviewclock() { REVIEWAT=${EPOCHREALTIME//[!0-9]/}; }
 # <review line> with bookSec: the seconds since began() (lib/card.sh) started the review step (REVIEWAT) outside its
 # reviewer's calls (its sec, which already holds a failed first attempt's firstTry.spent.sec: BOTHTRIES in reviewed(),
-# lib/review.sh, so that is not taken off again) and its judge's calls (judge.sec and firstTry.spent.judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
+# lib/reviewretry.sh, so that is not taken off again) and its judge's calls (judge.sec and firstTry.spent.judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
 # line that reviewlines() (lib/card.sh) and nochange() (lib/followups.sh) write, which `conveyor.sh history reviews` gives. With no review clock, a clock that is not a
 # number or one later than now, or a line that is not one JSON object, <review line> as it is.
 bookstamp() { # <review line>
@@ -394,8 +395,7 @@ rulingtrees() { # <worktree> <the review's fields> <tree> [<existing>]
 # written to <to>: the output of <filter> for each line, in the file's order, from a running summary of the file kept
 # beside the history (<kept>): only the lines added since the last call are parsed. Health, the Tests part and the
 # slow-test list read every line of the records whole on each call, and grew with the history. The summary's reader
-# is the snapshot's (pylib/snapshot/linesum.py, which says its format), so the two keep one format, each in files of
-# its own (the snapshot's are <kept>.copy, as retried.jsonl.health.copy): health's filter (HEALTHLINE, lib/views.sh) is its form health
+# is pylib/snapshot/linesum.py. Health's filter (HEALTHLINE, lib/views.sh) is its form health
 # (the view health of pylib.views), the Tests part's (TESTLINE, lib/testfiles.sh) its form tests, any other filter is
 # run as jq -cR.
 linesum() { # <records file> <kept> <to> <filter>
@@ -537,7 +537,7 @@ outfirst() { # <worktree>
   [ ! -e "$1.out.codex" ] || cp "$1.err" "$1.outerr${f#"$1.out"}" 2>/dev/null || :
 }
 # A failed review's first attempt's events and err that its kept folder does not hold, set aside before reviewed()
-# (lib/review.sh) runs it again. Bug: with a kept folder that could not be written, the first attempt's events were
+# (lib/reviewretry.sh) runs it again. Bug: with a kept folder that could not be written, the first attempt's events were
 # removed and its err written over by the second attempt. <note> is reviewkeep()'s: none means the events were not
 # kept, and its err is kept only when the kept folder has it beside them. Each goes to <worktree>.events.first and
 # .err.first (.events.first-2 and on for a later review); block() moves them to the kept folder, as clean() does (leftkeep()).
@@ -698,23 +698,24 @@ spent() { # <card> <issue>
   local c i='' l
   c=$(cardsteps "$1") && c=$(stepsusd <<<"$c") || c=null
   if [[ ${2:-0} =~ ^[1-9][0-9]*$ ]]; then
-    l=$({ stdb ask issue cards "$2" && stdb ask issue retried "$2"; } 2>/dev/null) && i=$(pyview issue "$REPO" <<<"$l${SPENTMORE:+$'\n'$SPENTMORE}" | stepsusd)
+    l=$(usdparts "$2") && l=$(usdlines "$l") || return 1
+    i=$(pyview issue "$REPO" <<<"$l${SPENTMORE:+$'\n'$SPENTMORE}" | stepsusd)
   fi
   jq -cn --argjson c "$c" --argjson i "${i:-null}" 'def cent: if . == null then null else (. * 100 | round) / 100 end; {card: ($c | cent), issue: ($i | cent)}'
 }
 # The dollar limits of a card and of its issue: the rules cardusd and issueusd of the control record (whole dollars,
 # 0 for off), which this is the one place to read. A session (session(), lib/session.sh) whose card (named by its
-# worktree) or issue (SEATCARD, set by card()) has spent the limit or more (spent(): the step lines at list price) does
+# worktree) or issue (USDISSUE, the umbrella for a split part) has spent the limit or more (spent(): the step lines at list price) does
 # not start: this prints why, the issue's limit first, and fails, and the caller blocks the card, which keeps its patch. A
 # running session is never ended by the engine, so a card can pass a limit by one step; a Claude build is capped by its
 # CLI (builder(), lib/session.sh). A total with no price (a step whose model has
-# none) is not checked: the session starts and the loop log says so. Issue 0 has no issue limit. An issue the owner
+# none) is not checked: the session starts and the loop log says so. Issue 0 has no issue limit except for split parts. An issue the owner
 # raised the limit of (`retry <issue> --usd <dollars>`: the control record's usdraise."<issue>", which usdraise(),
 # commands/retry.sh, writes) has that one value in place of both rules, for each card of it and for all of them together.
 # USDBASE, set by each call, is the smaller of what is left under each limit that is on: the card limit less what the
 # card spent (when a step of the card has no price, what its priced steps spent: stepswork's usd), and the issue limit
-# less what its cards spent (the whole issue limit when that total is not known); the smaller whole limit when the
-# card's lines could not be read; empty when no limit is on or the control record could not be read. With less than
+# less what its cards spent (the whole issue limit when that total is not known). It is empty when no limit is on
+# or the control record could not be read. With less than
 # USDFLOOR dollars left, too little for a session to finish its work, the session does not start: this prints why, as
 # at a limit, and fails. usdleft() makes USDLEFT of it, which builder() passes to a Claude session as --max-budget-usd.
 USDFMT='def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);'
@@ -738,16 +739,20 @@ usdleft() { # [dollars]
   return 0
 }
 usdstop() { # <worktree>
-  local c=${1##*/} n=${SEATCARD:-0} cl il r s p=0 rem
+  local c=${1##*/} n=${USDISSUE:-${SEATCARD:-0}} cl il r s p=0 rem
   # shellcheck disable=SC2034 # USDLEFT is read by builder(), lib/session.sh
   USDBASE='' USDLEFT=''
   [[ $n =~ ^[0-9]+$ ]] || n=0
+  if [ "$n" = 0 ]; then
+    n=$(growpart "$c") || { echo "could not read the split parent of card $c"; return 1; }
+    n=${n:-0}
+  fi
   ctlread 2>/dev/null && read -r cl il r <<<"$(jq -r --arg n "$n" '[.rules.cardusd // 0, .rules.issueusd // 0, (.usdraise // {} | .[$n] // 0)] | @tsv' <<<"$CTL_V" 2>/dev/null)" \
     && [[ $cl =~ ^[0-9]+$ && $il =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] || return 0
   [ "$n" != 0 ] || { il=0; r=0; }
   [ "$r" = 0 ] || { cl=$r; il=$r; }
   [ "$cl" != 0 ] || [ "$il" != 0 ] || return 0
-  s=$(spent "$c" "$n") || { USDBASE=$(jq -n --argjson cl "$cl" --argjson il "$il" '[$cl, $il | select(. > 0)] | min'); usdleft; return 0; }
+  s=$(spent "$c" "$n") || { echo "could not read the spend of card $c and the parts of issue #$n"; return 1; }
   if [ "$cl" != 0 ]; then
     p=$(jq -r '.card // empty' <<<"$s" 2>/dev/null)
     [ -n "$p" ] || p=$(cardsteps "$c" | stepswork | jq -r '.usd // empty' 2>/dev/null)

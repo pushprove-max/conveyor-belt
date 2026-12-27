@@ -485,7 +485,15 @@ DEPSON='[needs[], farneeds[], carddeps[], cardbaddeps[]]'
 depsback() { # <card> <issue> <worktree> [<judge line fields>]
   # shellcheck disable=SC2034 # GHRETRY is read by ghissue() and ghback() in lib/ghlimit.sh
   local p v e rc nw why='' how=block GHRETRY=$3.ghretry
-  if ! { p=$(stdb ask card "$1" 2>&1) && p=$(jq -cn --arg c "$1" 'first(inputs | objects | select(.card == $c and .step == "picked")) | select(has("dependsOn")) | .dependsOn' 2>&1 <<<"$p"); }; then
+  if e=$(mktemp 2>&1); then
+    rc=0
+    p=$(stdb ask card "$1" 2>"$e") || rc=$?
+    if [ "$rc" = 0 ]; then cat "$e" >&2; else p=$(<"$e"); fi
+    rm -f "$e"
+  else
+    rc=1 p="$e"
+  fi
+  if [ "$rc" != 0 ] || ! p=$(jq -cn --arg c "$1" 'first(inputs | objects | select(.card == $c and .step == "picked")) | select(has("dependsOn")) | .dependsOn' 2>&1 <<<"$p"); then
     why="the engine could not read the picked line of card $1 to check for a dependency added after the pick: ${p:0:300}"
   elif [ -z "$p" ]; then return 0
   elif ! jq -e 'type == "array" and all(.[]; type == "number" or type == "string")' <<<"$p" >/dev/null 2>&1; then
@@ -816,8 +824,18 @@ ovlbatch() {
   history=$(ovlhistory "$all" "$q" "$belt" "$qa" "$bc" "$OVL") || return 1
   recent=$(jq -c '.history | map([.card, .sha])' <<<"$history") || return 1
   [ "$recent" = '[]' ] || bk+=" $recent"
+  # Build it anyway covers just the released text. Keep edits out of the old cache entry.
+  local seen=$bk released
+  if [[ $3 == *'"ovlBuild"'* || $pickentries == *'"ovlBuild"'* ]]; then
+    released=$(jq -c --argjson q "$q" --argjson qa "$qa" --slurpfile ctl <(printf '%s' "$3") \
+      --slurpfile entries <(printf '%s' "${pickentries:-[]}") '
+      [.[] | select(.number | IN($q[])) | .ovlBuild = $ctl[0].ovlBuild[.number | tostring]] +
+      [$entries[0][] | select(.id | IN($qa[]))] |
+      map(select(.ovlBuild) | [.number, .id, .ovlBuild, .title, .body])' <<<"$OVL") || return 1
+    [ "$released" = '[]' ] || seen+=" $(p_sha256 <<<"$released")" || return 1
+  fi
   again=$(jq -r --argjson q "$q" --argjson qa "$qa" 'keys[] | select(IN($qa[], ($q[] | "#\(.)")))' <<<"$OVL_COVER") || return 0
-  for n in $(jq -r '.[]' <<<"$qa"); do [ -z "$again" ] && [ -n "${OVL_SEEN[c:$n $bk]+1}" ] || nq+=("$n"); done
+  for n in $(jq -r '.[]' <<<"$qa"); do [ -z "$again" ] && [ -n "${OVL_SEEN[c:$n $seen]+1}" ] || nq+=("$n"); done
   qc=$(jq -cn '$ARGS.positional' --args "${nq[@]}") || return 0
   [ "$q" != '[]' ] || [ "$qc" != '[]' ] || return 0
   [ "$q" = '[]' ] || OVLN=$(jq length <<<"$q")
@@ -825,7 +843,7 @@ ovlbatch() {
   OVLQ=$q
   local batch
   batch=$(jq -r 'join(" ")' <<<"$q") || return 0
-  if [ -z "$again" ] && [ "$qc" = '[]' ] && ovlseen "$batch" "$bk"; then return 0; fi
+  if [ -z "$again" ] && [ "$qc" = '[]' ] && ovlseen "$batch" "$seen"; then return 0; fi
   for n in $batch; do unset 'OVL_TOLD[#$n]'; done
   for n in "${nq[@]}"; do unset 'OVL_TOLD[$n]'; done
   # With no other work to compare, a single issue cannot clash or be covered.
@@ -834,15 +852,14 @@ ovlbatch() {
     return 0
   fi
   ovlquestion "$q" "$belt" "$OVL" "$3" "$qc" "$bc" "$history" defer ||
-    { [ -z "${preview:-}" ] || return 1; OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$OVLANS"; return 0; }
+    { [ -z "${preview:-}" ] || return 1; OVLQ=''; ovlfailed "$o" "$seen" "$q" "$qc" "$OVLANS"; return 0; }
   [ -z "${preview:-}" ] || return 0
   [ "$OVLAHEAD" != used ] || OVLCARDS=$qa
   local landed=''
   ovlholds || { echo "conveyor: could not apply the landed overlap verdict" >&2; return 1; }
-  # A release overrides only this text. Even on the same belt a later edit needs a fresh judgement.
-  for n in $batch; do [[ "$landed" == *" #$n "* ]] || OVL_SEEN[$n $bk]=" $batch "; done
-  for n in "${nq[@]}"; do [[ "$landed" == *" $n "* ]] || OVL_SEEN[c:$n $bk]=1; done
-  ovlrel "$o" "$bk" "$q"
+  for n in $batch; do [[ "$landed" == *" #$n "* ]] || OVL_SEEN[$n $seen]=" $batch "; done
+  for n in "${nq[@]}"; do [[ "$landed" == *" $n "* ]] || OVL_SEEN[c:$n $seen]=1; done
+  ovlrel "$o" "$seen" "$q"
   if [ "$OVLANS" != NONE ]; then
     ovlapply "$OVLANS" "$belt" "$rd" "$qa" "$active" || { echo "conveyor: could not apply the overlap waits" >&2; OVLN=0; }
   fi

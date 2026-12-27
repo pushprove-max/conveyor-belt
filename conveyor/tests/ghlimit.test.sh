@@ -89,11 +89,9 @@ t_ghlimitmockup() {
 t_ghlimitchain() {
   setup "[$(issue 5 2026-01-01)]"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'ghissue() { return 3; }; ghreset() { echo 2026-01-01T00:00:00Z; }
+  fx_cardbrief 'ghissue() { return 3; }; ghreset() { echo 2026-01-01T00:00:00Z; }
     cardissueof() { echo "{\"number\": 5, \"title\": \"fu\", \"labels\": [], \"milestone\": null, \"body\": \"Follow-up to #4 (Conveyor card c1-4)\"}"; }
-    visplan() { :; }; slicepre() { :; }; inherit() { :; }; cardmockup() { :; }; resumeplan() { :; }; testlinks() { :; }; deps() { :; }; record() { :; }
-    block() { echo "block: $4"; }
-    c=c1-5 n=5 wt=$T/$CASE/nowt br="" tip="" vrule=on rv="" sf="" ib="" inh="" mline="" yfile="" note=""; cardopen; echo "cardopen rc $?"'
+    cardopen; echo "cardopen rc $?"'
   grep -qx 'cardopen rc 0' "$T/$CASE/run.out" && ! grep -q '^block: ' "$T/$CASE/run.out" \
     || fail "cardopen() did not give back the follow-up #5 when GitHub's limit refused the read of #4 for its Chain section: $(cat "$T/$CASE/run.out")"
   grep -qF 'so the issue #4 could not be read' "$T/$CASE/run.out" \

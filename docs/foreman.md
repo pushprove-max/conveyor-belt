@@ -399,6 +399,7 @@ see only that project. It shows:
 - each note the snapshot gave as it was read, and each note the health read that checks its stuck or blocked cards
   again gave, as `<project>: <note>`: a record set aside that stays set aside is said
   once only, so this line is the one place it shows
+- the number of cards on the belt, followed by `no tests yet` when `test.command` in `.conveyor/project.json` is empty
 - each card on the belt, one a line: its issue, step, time in that step and title
 - when the card records changed after the last snapshot was made, "as of <time>, the belt has changed since" after the
   count of cards on the belt. The cards building and the blocked cards then come from the card records and
@@ -694,7 +695,9 @@ substitution or here-document in its arguments), and a search such as `rg` or `g
 `gh issue create` in it. Each of these calls can send its output to a file, as in `2>err` or `>out 2>&1`.
 The hook also lets you print `gh issue create` in quotes with `echo` or `printf`, or put it in a here-document
 for a command such as `tee`. You can write two drafts this way in one command or use a here-document
-with `cat` in a `git commit -m` message. You can also print an example or write a draft inside an `if` or a loop.
+with `cat` in a `git commit -m` message. Inside an `if` or a loop, start `echo` or `printf` on a new line
+after `then` or `do` to print an example or write a draft. With `then echo` or `do echo` on one line,
+the hook still refuses the quoted `gh issue create` example.
 The hook checks the text if you send the output of a loop or a group of commands to a shell
 with a pipe or a process substitution such as `> >(bash)`. It checks function bodies even if it cannot
 see where a call sends the output.
@@ -954,7 +957,8 @@ any parts it filed so the Foreman does not file them again (or tells the Foreman
 again) and ends with the exit of the stop. `planissues` prints `foreman: the plan's filing ...` in the same way (and
 with `--umbrella` tells the Foreman to attach any missing children) and ends with the exit of the stop. Any other
 `foreman.sh ask` command stopped at its time limit ends with the exit of the stop (`124`, or `137` if killed) and prints
-no timeout line of its own. The base time limit is the `ASK_LIMIT` environment value (45 seconds by default). Filing
+a line on stderr naming the command and its time limit. The base time limit is the `ASK_LIMIT` environment value
+(45 seconds by default). Filing
 asks (`card`, `testissue`, `parts <parent> --new` with bodies and `planissues` with bodies) require a whole number of
 seconds in `ASK_LIMIT` and add 120 seconds per issue (60 seconds to create the issue and 60 seconds to remove its built
 label). They also add 120 seconds per child attached to a parent: each part of `parts --new`, and each issue after the

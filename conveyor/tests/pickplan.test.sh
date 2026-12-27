@@ -437,14 +437,14 @@ t_pickplanpausesaved() {
   [ "$(jq -c '[.mode, .now]' "$ST/control.json")" = '["pause",[]]' ] || fail "the pick's write of the control record undid the pause saved after its read, or kept #7 in now: $(jq -c '[.mode, .now]' "$ST/control.json"): $out"
 }
 
-# Bug it catches: the paused pick replaced the blocked notes card before giving it back. The release waits on cN,
-# blocked once. Its lines must move out before the new picked line. cN is an id
-# of a card's shape (CARDIDRE, lib/control.sh), as pausenotes() reads only such an id.
 ppnotes() {
   printf '%s\n' "$cN 2026-11-30T03:51:31Z" | ppcards
   mkdir -p "$T/$CASE/cards/release" && jq -cn --arg n "$cN" '{kind: "release", step: "release-prep", version: "1.1.0", ended: "2026-11-30T03:51:31Z", state: "waiting", restarted: null, notes: {card: $n, then: "prep", mode: null, machine: null}}' > "$T/$CASE/cards/release/run.json" \
     && loop control pause > /dev/null || fail "the release record or control pause was refused"
 }
+# Bug it catches: the paused pick replaced the blocked notes card before giving it back. The release waits on cN,
+# blocked once. Its lines must move out before the new picked line. cN is an id
+# of a card's shape (CARDIDRE, lib/control.sh), as pausenotes() reads only such an id.
 t_pickplanpause() {
   local cN=c20261130T035131-r-0
   setup '[]'

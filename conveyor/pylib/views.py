@@ -112,24 +112,9 @@ def jsontext(s):
 class PrintedRow(dict):
     """A snapshot row with its ready-to-print JSON and the fields its readers use."""
 
-    steps: list
-    history: list | None = None
-
     def __init__(self, raw, fields):
         super().__init__(fields)
         self.raw = raw
-
-    def __missing__(self, key):
-        self.update(parse(self.raw, "a kept snapshot row"))
-        if key not in self:
-            raise KeyError(key)
-        return self[key]
-
-    def get(self, key, default=None):
-        try:
-            return self[key]
-        except KeyError:
-            return default
 
 
 def enc(v):

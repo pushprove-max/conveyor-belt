@@ -52,7 +52,8 @@ $prompt"
     prompt+=$'\n\n'"$part (truncated: $cut)"$'\n'$(cat "$1/cut") || return 1
   done
   why="The release notes seat could not be read."
-  s=$(seat relnotes "$control") && jqget "$s" agent agent model model effort effort || return 1
+  s=$(seat relnotes "$control" 2>&1) || { why+=" $s"; return 1; }
+  jqget "$s" agent agent model model effort effort || return 1
   for attempt in draft rewrite; do
     why="Conveyor could not create a folder for the release notes."
     mkdir "$1/$attempt" && cardnotesask "$1/$attempt" "$prompt" || return 1
@@ -71,27 +72,45 @@ $findings"
   return 1
 }
 
+# Save the notice with the commit. A later relnotes line replaces it even if filing fails.
+cardnotesplan() { # <card> <issue json>, sets notesctl and extra in cardland
+  local control skip depth reason
+  notesctl=''
+  if ! control=$(ctl); then
+    reason="Conveyor could not read the release notes setting."
+  elif ! jq -e '.rules.relnotes' <<<"$control" >/dev/null; then
+    return 0
+  elif ! skip=$(set -o pipefail; stdb ask card "$1" | jq -rs --arg c "$1" --argjson issue "$2" --arg fu "$FOLLOWUP" "$CARDKIND"'
+    [.[] | select(.card == $c and .step == "picked") | .origin] + [$issue | cardorigin($fu)]
+    | any(IN("split-slice", "review-followup"))'); then
+    reason="Conveyor could not read the card origin for the release notes."
+  elif [ "$skip" = true ]; then
+    return 0
+  elif ! depth=$(fudepth "$2"); then
+    reason="The follow-up depth could not be read for the release notes."
+  elif [ "$depth" != 0 ]; then
+    return 0
+  else
+    notesctl=$control
+    reason="The card landed. Conveyor has not recorded the release notes yet."
+  fi
+  extra=$(jq -c --arg reason "$reason" '.notesMissing = $reason' <<<"$extra")
+}
+
 cardrelnotes() { # <card> <issue number> <issue json> <control>
-  local d sha='' use='' notes why fields result=failed control=$4 effort='' depth
+  local d sha='' use='' notes why fields result=failed control=$4 effort=''
   # The landed line removes the card's code copy in the lock's subshell.
   if [ ! -d "${CODE:-}" ]; then
     [ -n "${CONVEYOR_AGY_GUARD:-}" ] || AGY_GUARD=${AGY_GUARD/#"$CODE"/"$HERE"}
     CODE=$HERE
   fi
   why="the landed commit could not be read"
-  if sha=$(set -o pipefail; stdb ask card "$1" | jq -ers --arg c "$1" --argjson issue "$3" --arg fu "$FOLLOWUP" "$CARDKIND"'
-    map(select(.card == $c)) |
-    if ([.[] | select(.step == "picked") | .origin] + [$issue | cardorigin($fu)] | any(IN("split-slice", "review-followup")))
-    then "skip" else map(select(.step == "landed")) | last | .sha | strings | select(test("^[0-9a-f]{7,64}$")) end'); then
-    [ "$sha" != skip ] || return 0
-    why="The follow-up depth could not be read for the release notes."
-    if depth=$(fudepth "$3"); then
-      [ "$depth" = 0 ] || return 0
-      why="Conveyor could not create a folder for the release notes."
-      if d=$(mktemp -d); then
-        if cardnotesdraft "$d" "$3"; then result=ok; why=''; fi
-        rm -rf "$d"
-      fi
+  if sha=$(set -o pipefail; stdb ask card "$1" | jq -ers --arg c "$1" '
+    last(.[] | select(.card == $c and .step == "landed")) | .sha | strings | select(test("^[0-9a-f]{7,64}$"))'); then
+    why="Conveyor could not create a folder for the release notes."
+    if d=$(mktemp -d); then
+      if cardnotesdraft "$d" "$3"; then result=ok; why=''; fi
+      rm -rf "$d"
     fi
   fi
   if ! cardnotesmask "$result"; then

@@ -89,6 +89,8 @@ t_planpublishmockup() {
     plansave() { return 1; }
     plancmd mockup '"$id"' "$STUB/pl-msg"'
   [ "$RC" = 1 ] && grep -qF "plan resume $id" "$T/$CASE/run.out" || fail "mockup publication did not fail as expected"
+  loop plan list | jq -e '.[0] | .state == "done" and .unanswered' >/dev/null ||
+    fail "Board cannot retry the unpublished turn after done"
   loop plan resume "$id" || fail "resume mockup"
   pl_wait "$id" 'done'
   [ "$(pl_rec "$id" .mockupRun)" = 2 ] && grep -qF '<body>retry</body>' "$ST/plans/$id/artifacts/mockup/v1" ||

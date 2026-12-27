@@ -17,14 +17,29 @@ vm.runInContext(read('parts/app-followups.js'), ctx);
 vm.runInContext(read('parts/app-reasons.js'), ctx);
 vm.runInContext(read('parts/rules-produce.js'), ctx);
 const { nextPlan } = ctx.DASH_PRODUCE_RULES;
+const text = { ruleName: (name) => name };
 // The plan as text, in an array of this realm (the vm's arrays are not deepEqual to this one's).
 const said = (plan) => Array.from(plan, (p) => (p.cards ? p.cards.map((x) => x.card).join(',') : `#${p.issue.issue}`));
+
+test('openIssues: a release that cleared the last reason queues the issue before the queue refresh', () => {
+  const S = { ctx: { text }, d: { open: { issues: [{ issue: 1 }], held: [{ issue: 1, reasons: [] }] } } };
+  const { openIssues } = produce({ S, ctl: () => ({}), list: (xs) => xs || [], num: Number, isArea: () => false });
+  assert.equal(openIssues()[0].state, 'queued');
+});
+
+test('waitingAll: the start rule must not look like a manual hold', () => {
+  const held = [1, 2].map((issue) => ({ issue, reasons: [{ kind: 'you', new: true }] }));
+  const S = { d: { open: { held }, waits: held.map(({ issue }) => ({ issue, waitsFor: [3] })) } };
+  const ctl = () => ({ held: [1, 2], handHeld: [2] });
+  const { waitingAll } = produce({ S, ctl, list: (xs) => xs || [] });
+  assert.deepEqual(Array.from(waitingAll(), (row) => row.also), ['also new, not released', 'also held by you']);
+});
 
 test('openIssues: only a manual hold shows Held by you, even when the start rule held it first', () => {
   const held = [{ new: true }, {}, { new: true }, { changed: 'editor' }].map((fields, i) =>
     ({ issue: i + 1, reasons: [{ kind: 'you', ...fields }] }));
   const issues = held.map(({ issue }) => ({ issue }));
-  const S = { d: { open: { issues, held } } };
+  const S = { ctx: { text }, d: { open: { issues, held } } };
   const ctl = () => ({ held: [1, 2, 3, 4], handHeld: [3] });
   const { openIssues, STATES } = produce({ S, ctl, list: (xs) => xs || [], num: Number, isArea: () => false });
   const titles = new Map(STATES);
@@ -35,13 +50,44 @@ test('openIssues: only a manual hold shows Held by you, even when the start rule
 test('openIssues: the control hold of a split must not show as Held by you', () => {
   const cards = ['ca', 'cb'], issue = 7;
   const held = [{ issue, sliceCards: cards.map((card) => ({ card, state: 'waiting' })), reasons: [{ kind: 'split', cards, waiting: 2 }] }];
-  const S = { d: { open: { issues: [{ issue }], held } } };
+  const S = { ctx: { text }, d: { open: { issues: [{ issue }], held } } };
   const { openIssues, STATES } = produce({ S, ctl: () => ({ held: [issue] }), list: (xs) => xs || [], num: Number, isArea: () => false });
   const [row] = openIssues();
   assert.equal(new Map(STATES).get(row.state), 'Split into parts');
   assert.equal(row.waiting, 2);
   assert.equal(row.split, true);
   assert.equal(row.plainHold, false);
+});
+
+function issueRows(held, ctl) {
+  const issues = held.map(({ issue }) => ({ issue }));
+  const el = () => ({ dataset: {}, classList: { add() {} }, append(...xs) { this.kids = (this.kids || []).concat(xs); }, setAttribute() {}, addEventListener() {} });
+  const S = {
+    picked: new Set(),
+    d: { open: { issues, held }, skipped: [] },
+    ctx: { text, h: el, chip: (text, tone) => ({ chip: text, tone }), issueLink: (x) => ({ link: x.issue }), submitter: () => null, since: () => '', depRef: (n) => `#${n}` },
+  };
+  return produce({
+    S, ctl, list: (xs) => (Array.isArray(xs) ? xs : []), num: Number,
+    isArea: () => false, areaName: (a) => a, prio: () => 'P2', moveOf: () => null, moveNote: () => null, draw: () => {},
+  });
+}
+
+// Bug it catches: automatic holds lose their warning tone or a plan parent without a split reason shows as a personal hold.
+test('All open issues keeps warning chips for automatic and unknown holds and identifies plan parents without a split reason', () => {
+  const held = [
+    { issue: 1, reasons: [{ kind: 'you', changed: 'editor' }] },
+    { issue: 2, reasons: [{ kind: 'you', new: true }] },
+    { issue: 3, reasons: [{ kind: 'you' }] },
+    { issue: 9, reasons: [{ kind: 'you' }], umbrella: [10, 11] },
+    { issue: 12, reasons: [{ kind: 'you' }] },
+  ];
+  const { openIssues, issueRow } = issueRows(held, () => ({ held: held.map(x => x.issue), planHeld: [9, 12] }));
+  const chips = Array.from(openIssues(), issueRow).flatMap(row => row.kids.filter(k => k?.chip).map(k => [k.chip, k.tone]));
+  assert.deepEqual(chips, [
+    ['Held again after an edit', 'warn'], ['New, not released', 'warn'], ['Held', 'warn'],
+    ['Parents of parts', 'warn'], ['Parents of parts', 'warn'],
+  ]);
 });
 
 // Bug it catches (#4000): openIssues defaulted every unmatched reason to 'rule' ("Skipped by a rule"), so landed
@@ -59,17 +105,7 @@ test('openIssues and issueRow: landedOpen shows Landed, open for N item(s); unkn
     { issue: 15, reasons: [{ kind: 'rule' }] },
     { issue: 16, reasons: [{ kind: 'standing', rule: '   ' }] },
   ];
-  const issues = held.map(({ issue }) => ({ issue }));
-  const el = () => ({ dataset: {}, classList: { add() {} }, append(...xs) { this.kids = (this.kids || []).concat(xs); }, setAttribute() {}, addEventListener() {} });
-  const S = {
-    picked: new Set(),
-    d: { open: { issues, held }, skipped: [] },
-    ctx: { h: el, chip: (text, tone) => ({ chip: text, tone }), issueLink: (x) => ({ link: x.issue }), submitter: () => null, since: () => '', depRef: (n) => `#${n}` },
-  };
-  const { openIssues, issueRow, STATES } = produce({
-    S, ctl: () => ({ held: [], order: [] }), list: (xs) => (Array.isArray(xs) ? xs : []), num: Number,
-    isArea: () => false, areaName: (a) => a, prio: () => 'P2', moveOf: () => null, moveNote: () => null, draw: () => {},
-  });
+  const { openIssues, issueRow, STATES } = issueRows(held, () => ({ held: [], order: [] }));
   const rows = new Map(openIssues().map((r) => [r.issue, r]));
   const chipOf = (issue) => issueRow(rows.get(issue)).kids.find((k) => k && k.chip).chip;
   for (const issue of nums4) {

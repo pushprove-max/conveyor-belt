@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 120
+# timeout: 300
+# Both lintyes cases run a card to its policy stop, retry it and run it through landing.
 # Engine cases: a change of a lint policy file that the card's issue names (or the issue it comes from) needs no
 # owner's yes (lintcalled(), conveyor/lib/lint.sh), at the landing gate (cardready(), lib/cardland.sh) and after a fast
 # merge (settle(), lib/claim.sh); a policy file it does not name stops as before. So too one that the caller of
@@ -11,6 +12,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
 
 # Main with issue #7 whose body is <body> (and the issues <more json>, one object a line), a pack whose lint policy is
@@ -103,7 +105,7 @@ t_lintcalledslice() {
     || fail "a split part whose parent names the policy file stopped for the yes: $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: the owner wrote a line above a split part's note; the pick reads the note on any line of the part's
-# own text (upnext.py splitwait), but sliceparent() (lib/paths.sh) read only the first line, so the part lost its
+# own text (snapshot/upnext/ splitwait), but sliceparent() (lib/paths.sh) read only the first line, so the part lost its
 # parent #5, which names the policy file, and stopped for the yes.
 t_lintcalledsliceprose() {
   calledsetup 'body of 7' 'echo t1 >> .conveyor/lint-traps.sh' "$(issue 5 2026-01-01 | jq -c '.body = "Add a check to .conveyor/lint-traps.sh"')"
@@ -297,7 +299,7 @@ yesstop() {
   yesapprove
   jq -e 'any(.[]; .number == 7 and (.body | contains("Visible change approved:") | not))' "$ST/issues.json" >/dev/null \
     || fail "the saved list did not have #7 from before the approval"
-  loop retry 7 > /dev/null || fail "the retry of #7 exited non-zero"
+  loopstdb retry 7 > /dev/null || fail "the retry of #7 exited non-zero"
 }
 yesapprove() {
   jq -c '.[0].body += "\n\nVisible change approved: o, 2026-01-03 (Board user o)"' "$STUB/issues.json" > "$STUB/issues.new" \

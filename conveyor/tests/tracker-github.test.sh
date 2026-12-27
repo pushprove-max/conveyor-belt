@@ -265,7 +265,10 @@ t_trackergithubauthref() {
   [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.[0].number == 12' <<<"$out" >/dev/null \
     || fail "tracker_call forge.pr_list with saved token failed: rc=$rc out=$out"
 
-  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+  # OpenCode builder precheck used the linked config folder and failed the no-follow auth check.
+  mkdir "$TG_HOME/build.ochome" && ln -s "$TG_XDG/conveyor" "$TG_HOME/build.ochome/conveyor" || fail "builder config link"
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" \
+    CLAUDE_PROJECT_DIR="$TG_HOME/build" XDG_CONFIG_HOME="$TG_HOME/build.ochome" CONVEYOR_OC_CONFIG_HOME="$TG_XDG" \
     TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" CODE="$SRC" bash -c '. "$CODE/lib/tracker.sh"; gh_run --timeout 10 issue view 7 --json number' 2>&1); rc=$?
   [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.number == 7' <<<"$out" >/dev/null \
     || fail "gh_run with saved token failed: rc=$rc out=$out"
@@ -372,6 +375,7 @@ t_trackergithublocalandsetup() {
       bash -c '. "$1" && req_need_gh_login' _ "$SRC/lib/requires.sh" \
       || fail "req_need_gh_login should return 0 for $tf"
   done
+  # The setup prompt is prose, so only the helper above can run in this test.
   grep -q 'req_need_gh_login' "$SRC/../commands/setup.md" \
     || fail "commands/setup.md does not gate gh auth login with req_need_gh_login"
 }

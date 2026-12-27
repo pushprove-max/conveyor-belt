@@ -116,7 +116,12 @@ def research_prices(f):
         return {"worktree": rw, "projects": os.path.join(f.home, ".claude", "projects")}
 
 
-def priced(f, rows, cache=None, *, lane_counts=None):
+def lane_path(f):
+    # Research sessions have no card steps in state.db.
+    return os.path.join(f.st, "lane-transcripts.json")
+
+
+def priced(f, rows, *, lane_counts=None):
     """The cards priced, the prices part and whether the price table ran."""
     pp = pk(f, "prices", {})
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(f.clock() - 30 * 86400)))
@@ -127,7 +132,8 @@ def priced(f, rows, cache=None, *, lane_counts=None):
         cards = [{**r, "steps": [dict(s) for s in r.get("steps") or []],
                   **({"live": dict(r["live"])} if isinstance(r.get("live"), dict) else {})} for r in rows]
         with PRICE_LOCK:
-            out = healthin.dashboard(f).card_costs({**json.loads(enc(part)), "cards": cards}, kept=cache,
+            out = healthin.dashboard(f).card_costs({**json.loads(enc(part)), "cards": cards},
+                                                   lane_path=lane_path(f) if lane_counts is None else None,
                                                    lane_counts=lane_counts)
         # Keep the price table's JSON spelling (1.0 versus 1) in HISTORY and its checksum.
         for card in cards:
@@ -587,17 +593,22 @@ def keptpart(f, name, key, make):
     return v
 
 
-def keyed(f, name, key, make):
+def keyed(f, name, key, make, *, previous=None):
     """Keep the Tests parts and pick lists in snapparts. Bind the key to the exact JSON so a damaged part or a
     concurrent writer's part never passes under another key."""
     d = os.path.join(f.st, PARTS)
     pj, pk_ = os.path.join(d, f"{name}.json"), os.path.join(d, f"{name}.key")
     stamp = readtext(pk_) if key else None
-    if stamp and stamp.startswith(key + "\n"):
+    if stamp and (previous is not None or stamp.startswith(key + "\n")):
+        old, _, checksum = stamp.rpartition("\n")
         t = readtext(pj)
-        if t is not None and stamp == key + "\n" + sha(t.encode("utf-8", "surrogateescape")):
+        if t is not None and checksum == sha(t.encode("utf-8", "surrogateescape")):
             with contextlib.suppress(ValueError):
-                return loads(t)
+                value = loads(t)
+                if old == key:
+                    return value
+                if previous is not None:
+                    previous.update(value)
     v = make()
     if key and v is not None:
         # UnicodeError: a key or part with a name that is no UTF-8 is not kept (made again next time).

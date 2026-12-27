@@ -100,7 +100,7 @@
       return offsetToLineSlice(text, origStart + delta, origEnd + delta);
     }
     // Widen by length - 1 so a hit straddling an affix boundary is found without matching wholly unchanged affix duplicates.
-    const pad = Math.max(0, hit.text.length - 1);
+    const pad = hit.text.length - 1;
     const from = Math.max(0, pre - pad);
     const to = Math.min(text.length, text.length - suf + pad);
     const best = closestInSpan(text.slice(from, to), hit.text, origStart - from);

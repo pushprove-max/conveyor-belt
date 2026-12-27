@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine, each by a direct call of the function that had the fault: the
 # keep of a card's passes in the read-manifest test cache (cardstore(), lib/fullcache.sh) and the read of them once main
-# moved (sharedtests(), lib/claim.sh).
+# moved (sharedtests(), lib/sharedtests.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -164,7 +164,7 @@ for line in sys.stdin.buffer:
 # prevent reuse. The real tracer records no read under /tmp,
 # where the fixture is: the machine's home here, and a PATH folder first on PATH, are paths outside /tmp that do not
 # exist, so each lookup in them is recorded. The engine is a copy (a link would be read through to this checkout), with
-# one real case file, cardorigin.test.sh: its lib.sh runs git and jq. Node probes CPU and memory limits before
+# one real case file, cardorigin.test.sh: its lib.sh runs git and jq. Node probes the memory limit before
 # the Board file runs. A direct lookup and a missing newline path must both survive in the pass.
 # Only a run through the file runner exercises the tracer in both runtimes.
 t_h22realfile() {

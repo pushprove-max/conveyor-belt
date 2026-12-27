@@ -11,8 +11,8 @@ import os
 import re
 import sys
 
-from .. import locks, views
-from . import metrics, procs
+from .. import locks
+from . import procs
 from .declined import declined, reviewerrates
 from .facts import PackError, lastline, readjson, readtext, writeatomic
 from .heals import healssnap
@@ -260,8 +260,6 @@ def full(f, r, dec, rr, sh, pr, mv, tp=None, sp=None):
 
 def _nowait(v):
     """del(.. | objects | .waitMaxSec, .runSec) of v."""
-    if isinstance(v, views.PrintedRow):
-        v = views.parse(v.raw, "kept metrics")
     if isinstance(v, dict):
         return {k: _nowait(x) for k, x in v.items() if k not in ("waitMaxSec", "runSec")}
     if isinstance(v, list):
@@ -270,17 +268,14 @@ def _nowait(v):
 
 
 def _history_cards(cards):
-    """Reuse each printed card's text ranges for the clock-free checksum."""
+    """Encode the cards for history and omit changing durations from the checksum."""
     if cards is None:
         return "null", "null"
     printed, stable = [], []
     for c in each(cards, True):
         raw = enc(c)
         printed.append(raw)
-        if isinstance(c, views.PrintedRow) and c.history is not None:
-            spans = iter(c.history)
-            stable.append("".join(raw[a:b] for a, b in zip(spans, spans)))
-        elif isinstance(c, dict) and "metrics" in c:
+        if isinstance(c, dict) and "metrics" in c:
             stable.append(enc({**c, "metrics": _nowait(c["metrics"])}))
         elif c is not None and not isinstance(c, dict):
             raise JqError("a card of metrics.cards is no object")
@@ -388,10 +383,7 @@ def cuts(f, r, hs, lk):
     steps = []
     mc = g(r, "metrics", "cards")
     for c in each(mc if truth(mc) else []):
-        if isinstance(c, views.PrintedRow):
-            tl = [metrics.timeline(s) for s in c.steps if fromdate_or(s.get("time"), 0) >= day]
-        else:
-            tl = g(c, "metrics", "timeline")
+        tl = g(c, "metrics", "timeline")
         st = [{"step": g(t, "step"), "time": g(t, "time"), **{a: g(t, a) for a in ("writes", "judgeWrites") if g(t, a) is not None}}
               for t in each(tl if truth(tl) else []) if fromdate_or(g(t, "time"), 0) >= day]
         if st:

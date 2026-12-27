@@ -344,7 +344,10 @@ t_limitretry() {
   jq -se 'any(.step == "blocked" and (.reason | contains("did not hold")))' "$ST/cards.jsonl" >/dev/null ||
     fail "no repeat block: $(st '[.step,.reason]')"
   loop retry 7 --land || fail "could not land the kept fix"
-  rulecard 7
+  # A lint repair replaces the kept review. Deferred P2s used to mask its P1.
+  echo "$GO" > "$STUB/review.3"
+  rulecard 7 'lintgate() { if [ "$mode" = land ]; then echo lint >> "$wt/a.txt" && git -C "$wt" add a.txt || return 1; return 2; fi; }'
+  grep -qF 'drops the total' "$STUB/filed" || fail "retry lost the kept P1 after lint: $(tail "$T/$CASE/run.out")"
   grep -qF 'missing period' "$STUB/filed" || fail "retry lost P2: $(st '[.step,.reason]')"
 }
 

@@ -203,7 +203,8 @@ prvjudgeask() {
 # <output> <key>: the JSON object that starts at the last {"<key>": of the answer's text, read from its CLI's output
 # (TATEXT); nothing when there is none that parses.
 prvanswer() {
-  jq -Rrj "$TATEXT" "$1" 2> /dev/null | jq -Rsc --arg k "$2" '. as $t | [match("\\{\\s*\"" + $k + "\"\\s*:"; "g")] | last | select(. != null)
+  jq -nc --rawfile events "$1" --arg k "$2" '[$events | split("\n")[] | '"$TATEXT"'] | join("") as $t
+    | [$t | match("\\{\\s*\"" + $k + "\"\\s*:"; "g")] | last | select(. != null)
     | $t[.offset:] | sub("\\s*(```)?\\s*$"; "") | fromjson? // empty'
 }
 # <seats folder> <seat> <cli> <model> <effort> <worktree>: the seat's CLI run on its prompt (planexec(); a Codex seat

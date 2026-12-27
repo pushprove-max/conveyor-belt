@@ -357,7 +357,8 @@ PATH="$T/psbin:$PATH" TEST_PS_LINE='1 pts/1 claude "fix -p flag"' CONVEYOR_FOREM
 eq "$(opt_get @conveyor_agent_state)" "waiting" "interactive claude positional -p allowed"
 
 # Bug caught (E1): headless `opencode run` (even with --start) must leave the owning session's state and owner unchanged.
-for ps_line in '1 pts/1 opencode run x' '1 pts/1 /bin/opencode --standalone run x' '1 pts/1 opencode --session oc-1 run x'; do
+# A shared OpenCode service inherits the pane of the session that started it.
+for ps_line in '1 ? opencode service' '1 pts/1 opencode run x' '1 pts/1 /bin/opencode --standalone run x' '1 pts/1 opencode --session oc-1 run x'; do
   for args in '--session oc-1 --start idle' '--session oc-1 working' '--session oc-1 clear'; do
     reset_logs
     # shellcheck disable=SC2086

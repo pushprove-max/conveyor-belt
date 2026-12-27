@@ -337,6 +337,7 @@ install_value_flag() {
     npm:--prefix|npm:--workspace|npm:-w|npm:-C|npm:--loglevel|npm:--cache|npm:--userconfig|npm:--omit|npm:--include|\
     pnpm:-C|pnpm:--dir|pnpm:-F|pnpm:--filter|pnpm:--filter-prod|pnpm:--reporter|pnpm:--loglevel|\
     pnpm:--store-dir|pnpm:--virtual-store-dir|pnpm:--modules-dir|pnpm:--network-concurrency|\
+    pnpm:--child-concurrency|pnpm:--package-import-method|\
     yarn:--cwd|yarn:--network-timeout|yarn:--network-concurrency|yarn:--mode|yarn:--cache-folder|yarn:--modules-folder|\
     yarn:--mutex|bun:--omit|bun:--network-concurrency|\
     bun:--cwd|bun:--filter|bun:--backend|bun:--linker|bun:--cache-dir|bun:--concurrent-scripts|\
@@ -428,8 +429,16 @@ check_install_cmd() { # <argv...>
             [ "$direct" = 1 ] || [ "$a" = add ] || return 0
             collect_pkg_args "$prog" "$global" "${@:$((i + 1))}"
             return 0 ;;
-          -*) local next=$((i + 1))
-              if install_value_flag "$prog" "$a" || has_option_value "$a" "${!next-}"; then i=$next; fi ;;
+          -*)
+            local next=$((i + 1))
+            case "$prog:$a" in
+              pnpm:-w|pnpm:--workspace-root|pnpm:-r|pnpm:--recursive|pnpm:--parallel|pnpm:--stream|pnpm:--aggregate-output|\
+              pnpm:--ignore-workspace|pnpm:--if-present|pnpm:--ignore-scripts|pnpm:--offline|pnpm:--prefer-offline|pnpm:--frozen-lockfile|\
+              yarn:--offline|yarn:--prefer-offline|yarn:--non-interactive|yarn:--ignore-scripts|yarn:--ignore-engines|\
+              yarn:--frozen-lockfile|yarn:--pure-lockfile|yarn:--ignore-optional|yarn:--json|\
+              bun:--bun|bun:-b|bun:--watch|bun:--hot|bun:--smol|bun:--if-present|bun:--prefer-offline|bun:--prefer-latest) ;;
+              *) if install_value_flag "$prog" "$a" || has_option_value "$a" "${!next-}"; then i=$next; fi ;;
+            esac ;;
           *) direct=0 ;;
         esac
         i=$((i + 1))
@@ -571,14 +580,26 @@ for kind, text, start, end, _ in tokenize.generate_tokens(sys.stdin.readline):
 ' <<<"${argv[1]}") || exit 2
         else
           # Keep shell command breaks inside strings distinct from source line breaks.
-          code=$(perl -0777 -pe '
+          code=$(INTERP=${argv[0]} perl -0777 -pe '
             s/\\\n//g;
             my $depth = 0;
+            my $node = $ENV{INTERP} =~ /^node(?:js)?$/;
+            my @blocks;
             # Keep the whole argument list together, including expressions with variables.
-            s{(?:\#|//)[^\n]*(*SKIP)(*F)|(["\x27`])(?:\\.|(?!\1)[^\\])*\1|[][()]|\n}{
+            s{(?:\#|//)[^\n]*|(["\x27`])(?:\\.|(?!\1)[^\\])*\1|[][(){}]|\n}{
               my $part = $&;
               if (defined $1) {
                 $part =~ tr/\n/;/;
+              } elsif ($part =~ m{^(?:\#|//)}) {
+                # Inside a call, a comment must neither split the command nor consume the joined arguments.
+                if ($depth) { $part =~ tr/#;&|()/ /; }
+                else { $part .= ";"; }
+              } elsif ($part eq "{") {
+                push @blocks, $depth;
+                # Only a callback body starts fresh statements inside the outer call.
+                $depth = 0 if $node && $` =~ /(?:=>|\))\s*$/;
+              } elsif ($part eq "}") {
+                $depth = pop @blocks if @blocks;
               } elsif ($part eq "\n") {
                 $part = " " if $depth;
               } elsif ($part =~ /^[(\[]/) {

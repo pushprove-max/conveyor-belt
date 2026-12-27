@@ -13,7 +13,7 @@
 # A record with 3 failed files of area:x and 1 of area:y must give 2 cards, each titled with its count and area, its
 # body naming each file with its failure line, a Done-when line a file and the `Release fix: 1.1.0` line. A second run,
 # with one more failed file of area:y, files one card for that file alone. The command is run whole, as the Foreman
-# and the docs run it: the card each bundle files is the real `conveyor.sh card --release`.
+# and the docs run it. It calls cardnew --release in the same process for each bundle.
 # Also caught: a closed fix card of an older run of 1.1.0 (#50, opened before this run started) kept x/a1.test.sh off a
 # card, though the run's fix list (relfixes()) does not count it; an open fix card of 1.1.0 (#55, opened before this run
 # started) is counted by relfixes(), so x/a0.test.sh gets no card (#3985); an

@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases of the loop's docs sweeps (healssweep(), lib/heals.sh) and of a batch card's merged findings
 # (healsbatchone()): each calls the engine function it tests through fx_in, in one shell, as the loop's own process
-# keeps its state (HEALSSWEPT, HEALSENDED) from turn to turn; healskinds.test.sh's kturn starts a fresh shell each time.
+# keeps its state (HEALSSWEPT, HEALSENDED) between calls. kturn() in helpers/heals.sh starts a fresh shell each time.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -160,6 +160,7 @@ t_sweeprunend() {
   loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
   swentry d00000000000e area:board > "$ST/docsdrift.jsonl"
   fx_in 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=0 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said= runcards= bhold=
     serve= pusher= prober= keeper= new= ktried=$SECONDS; turnask >/dev/null; echo "keeper [$keeper]"'
   [ "$(swcards)" = '["Docs sweep: 1 finding of area:board"]' ] && grep -qxF 'keeper []' "$T/$CASE/run.out" \
     || fail "the last turn of a run, in the upkeep job's 60 s, did not file the ready area:board sweep in the turn, or started a job: $(swcards) $(cat "$T/$CASE/run.out")"

@@ -13,6 +13,19 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+# A reader warning blocked a valid pick. Partial stdout on failure must not displace the error.
+t_depsbackreader() {
+  setup '[]'
+  fx_in '
+    block() { echo "blocked: $4"; }
+    ghissue() { echo "{\"body\":\"\"}"; }
+    stdb() { echo "state.py: warning" >&2; echo "{\"card\":\"c7\",\"step\":\"picked\",\"dependsOn\":[]}"; }
+    depsback c7 7 "$CARDS/c7" || exit 2
+    stdb() { printf "%400s" ""; echo "state.py: read failed" >&2; return 1; }
+    ! depsback c7 7 "$CARDS/c7"'
+  [ "$RC" = 0 ] && grep -Fxq "state.py: warning" "$T/$CASE/run.out" && grep -q "^blocked: .*: state.py: read failed$" "$T/$CASE/run.out" \
+    || fail "depsback should log the warning and block only the failed read (exit $RC): $(cat "$T/$CASE/run.out")"
+}
 # The pick waited on a card with no project instead of naming its bad line.
 t_carddepid() {
   setup "$(issue 7 2026-01-01 | jq -c '[.body = "Depends on: c20261130T124128--0\nDepends on: c20261130T124128-x-0"]')"
@@ -471,7 +484,7 @@ t_pickkept() {
   [ "$(jq -c 'map(.number)' <<<"$out")" = '[5]' ] || fail "the order ignored the server's picked card: $out"
 }
 
-# Bugs it catches (self-heals list had4e8cd8bea6, and its review): the split hold (splitwait, upnext.py) read a slice
+# Bugs it catches (self-heals list had4e8cd8bea6, and its review): the split hold (splitwait, snapshot/upnext/) read a slice
 # note that an issue pasted as indented code after a blank line (#6), which GitHub shows as code, and held that issue
 # while the split of #2 filed its slices; then a fix that dropped every indented line lost the note of a real slice whose
 # owner indented it just under a line of text (#5), which GitHub shows as that paragraph's text, and its hold. Then

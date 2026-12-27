@@ -181,7 +181,13 @@
       if (shown.pick) return drawPick(p, shown.pick);
       p.pick = '';
       // Waiting for the part the snapshot left out (GET part): the loading state; an ask that failed, its error.
-      if (shown.wait && !shown.wait.failed) { p.body.replaceChildren(skeleton()); p.ctx.headActs(); putCount(p, null); return 'loading'; }
+      if (shown.wait && !shown.wait.failed) {
+        p.body.replaceChildren(skeleton());
+        if (partOf(mod.id) === 'tests') p.body.prepend(h('p', 'tests-fact', 'Reading the tests'));
+        p.ctx.headActs();
+        putCount(p, null);
+        return 'loading';
+      }
       if (shown.wait) ({ state, message, raw } = { state: 'error', message: `The Board could not get this project's data, so it cannot show it. ${retryText()}`, raw: shown.wait.failed });
       const data = shown.data;
       if (shown.empty) state = 'empty';
@@ -196,6 +202,10 @@
       // An empty panel is given its data too: what it says under its tick may need it (Needs you's retried pushes).
       else if (state === 'empty') mod.empty(p.body, p.ctx, data);
       else mod.render(p.body, data, p.ctx);
+      if (partOf(mod.id) === 'tests' && data?.refreshError) {
+        p.note = unread('The Board could not refresh the tests. It shows the last read and will try again.', data.refreshError);
+        p.body.prepend(p.note);
+      }
       putCount(p, state === 'ready' && mod.count ? mod.count(data) : null);
     } catch (e) {
       state = 'error';
@@ -525,7 +535,13 @@
     // The button takes room in the head line: a head draw queued for this frame fits it then, after its tiles.
     if (rs.hidden === fault) { rs.hidden = !fault; if (!headQueued) refit(); }
     // It runs on every 1 s tick: each value is written only when it differs.
-    setText(up, app.updatedAt === null ? 'never' : `${ago(age)} ago`); if (at) setText(at, app.updatedAt === null ? '' : stamp(app.updatedAt));
+    setText(up, app.updatedAt === null ? 'never' : `${ago(age)} ago`);
+    if (at) {
+      const tests = app.tab === 'tests' && project(app.last?.panels?.tests?.data);
+      const read = tests?.testsStale ? parse(tests.testsReadAt) : null;
+      const rows = read !== null && read < app.updatedAt ? ` · Tests read ${ago(now() - read)} ago` : '';
+      setText(at, app.updatedAt === null ? '' : stamp(app.updatedAt) + rows);
+    }
     const banner = byId('banner');
     const text = faultSaid(word, age);
     setHidden(banner, !text);
@@ -539,6 +555,7 @@
     if (app.tipAt && !app.tipAt.isConnected) closeTip();
     const t = now();
     setText(byId('clock'), stamp(t, { seconds: true }));
+    app.retryTests(t);
     doc.querySelectorAll('time[data-since]').forEach((el) => {
       const off = Number(el.dataset.offset) || 0;
       const text = ago(t - sinceMs(el) + off * 1000) + (el.dataset.suffix || '');

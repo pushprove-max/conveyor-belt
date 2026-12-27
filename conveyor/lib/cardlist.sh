@@ -113,7 +113,10 @@ listcmd() { # <worktree> [report args]
   [ ${#fs[@]} != 0 ] || { LISTNONE=1; return 0; }
   packget test.fileCommand fc test.poolCommand pc || return 1
   [ -n "$fc" ] || fc=$(ownrunner "$1" "${fs[@]}") || { narrowstop "$fc" > "$1.stop"; return 1; }
-  TEST_FAST=; ! failfast || [ "${nofast:-}" = "$1" ] || redmain || jq -e --arg c "${1##*/}" 'any(.reds[]?; .card == $c)' "$MAINRED" > /dev/null 2>&1 || TEST_FAST=fast
+  # A failed file can hide later cases without reporting a skipped file.
+  TEST_FAST=
+  ! failfast || [ "${nofast:-}" = "$1" ] || { [ -n "${res:-}" ] && mainreviewed; } ||
+    redmain || jq -e --arg c "${1##*/}" 'any(.reds[]?; .card == $c)' "$MAINRED" > /dev/null 2>&1 || TEST_FAST=fast
   # shellcheck disable=SC2034 # LISTCMD, TEST_FILES and TEST_GIVEN are read by tests() in lib/testrun.sh
   { LISTCMD=$(filecmd "$fc${2:+ $2}" files "$TEST_FAST" "$pc"); TEST_FILES=$(printf '%s\n' "${fs[@]}"); TEST_GIVEN=${#fs[@]}; }
 }

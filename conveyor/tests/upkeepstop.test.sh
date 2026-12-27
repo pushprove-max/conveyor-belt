@@ -33,7 +33,7 @@ t_upkeepterm() {
 # Bug it catches: a TERM to the loop's process alone (a project taken off the machine's list) killed the upkeep job
 # between the docs sweep's `gh issue create` and the save of its number on the docs list, so the entry still looked
 # open and the next sweep filed a second issue for it. The stub's create, the issue made, waits for the case's go,
-# which comes once the stopped loop waits at a lock (or has ended, as it did with the bug): the docs entry must then
+# which comes once the stopped loop finds the list locked: the docs entry must then
 # be marked with the issue's number.
 t_upkeeptermsweep() {
   local p lp f g n
@@ -46,17 +46,84 @@ t_upkeeptermsweep() {
   echo 'jq -cn --argjson n "$n" '"'"'{number: $n, title: "Docs sweep", body: "", labels: []}'"'"' >> "$STUB/filed"; echo >> "$STUB/filed-ev"; read -r -t 60 _ <> "$STUB/go"; echo "https://github.com/$ghrepo/issues/$n"; exit 0' > "$STUB/create-cmd"
   # loop: the TERM trap of a real run() and its upkeep job; no direct call has the loop's trap and its job to stop.
   set -m # a group of its own, as the machine starts each loop, so the case can end all of it at its end
-  serveeng "$SRC" 'nojobs; echo "$BASHPID" > "$T/$CASE/loop.pid"; run 1' > "$STUB/run.out" 2>&1 & p=$!
+  serveeng "$SRC" 'nojobs
+    parent=$BASHPID
+    echo "$parent" > "$T/$CASE/loop.pid"
+    flock() {
+      if [[ $BASHPID == "$parent" && $# == 1 && /dev/fd/$1 -ef $DOCSDRIFT.lock ]]; then
+        command flock -n "$1" && return 0
+        echo > "$STUB/go"
+      fi
+      command flock "$@"
+    }
+    run 1' > "$STUB/run.out" 2>&1 & p=$!
   set +m
   read -r -t 30 -u "$f" _ || { kill -TERM -- "-$p"; fail "the upkeep job's docs sweep filed no issue: $(cat "$STUB/run.out")"; }
   lp=$(cat "$T/$CASE/loop.pid"); kill -TERM "$lp"
-  # A poll: the TERM trap's wait at a lock sends no event, so the case sees it as its flock (lockwaits, tests/wait.sh).
-  wait_until "lockwaits $lp || ! kill -0 $lp" || { kill -TERM -- "-$p"; fail "the stopped loop neither waited at a lock nor ended: $(cat "$STUB/run.out")"; }
-  echo >&"$g"; wait "$p" 2>/dev/null; exec {f}<&- {g}<&-
+  wait "$p" 2>/dev/null; exec {f}<&- {g}<&-
   kill -TERM -- "-$p" 2>/dev/null
   n=$(jq -r '.number' "$STUB/filed")
-  [ "$(jq -r '.batched' "$ST/docsdrift.jsonl")" = "$n" ] \
+  [ -n "$n" ] && [ "$(jq -r '.batched' "$ST/docsdrift.jsonl")" = "$n" ] \
     || fail "a TERM to the loop's process alone, after the sweep filed #$n, left the docs entry open: $(cat "$ST/docsdrift.jsonl" "$STUB/run.out")"
+  loopend
+}
+
+# Bug it catches: upkeepend() killed the batch filing job as soon as SELFHEALS.lock was released, before healsholdnow()
+# ran `locked control release` for the new issue and before healsbatchareas() printed its output. With new issues
+# starting held, the issue stayed un-released so adopted() held it while its entries stayed marked batched.
+t_upkeeptermbatch() {
+  local p lp n held
+  setup '[]'
+  loop control start held >/dev/null || fail "could not set new issues to start held"
+  loop control rules followupissues=on harmbatch=on >/dev/null || fail "could not enable harm batches"
+  jq -cn '{id:"h-1", time:(now | todate), card:"c0-1", issue:1, repo:"r", area:"area:board",
+    finding:"[P2] src/a.sh:3 fault. Proof: p", why:"w", effect:"harm", from:"review"}' > "$ST/selfheals.jsonl"
+  jq -cn '{id:"h-2", time:(now | todate), card:"c0-1", issue:1, repo:"r", area:"area:engine",
+    finding:"[P2] src/b.sh:3 fault. Proof: p", why:"w", effect:"harm", from:"review"}' >> "$ST/selfheals.jsonl"
+  ev_open release-at; ev_open release-go
+  # loop: the TERM trap of a real run() and its batch filing job; no direct call has the loop's trap and batcher.
+  set -m # a group of its own, as the machine starts each loop, so the case can end all of it at its end
+  serveeng "$SRC" 'nojobs
+    # Give dispatchpick an idle slot immediately, without waiting for the first issue list.
+    turnask() { asking=1 now=running; }
+    turnpickstep() { return 1; }
+    parent=$BASHPID sent=""
+    echo "$parent" > "$T/$CASE/loop.pid"
+    _rl=$(declare -f locked); eval "${_rl/locked ()/real_locked ()}"
+    locked() {
+      if [[ ${1:-} == control && ${2:-} == release ]]; then
+        ev_signal release-at
+        ev_wait release-go 30
+      fi
+      real_locked "$@"
+    }
+    wait() {
+      if [[ $BASHPID == "$parent" && -z $sent && $# == 1 && -n ${batcher:-} && $1 == "$batcher" ]]; then
+        sent=1
+        ev_signal release-go
+      fi
+      builtin wait "$@"
+    }
+    run 1' > "$STUB/run.out" 2>&1 & p=$!
+  set +m
+  ev_wait release-at 30 || { kill -TERM -- "-$p"; wait "$p" 2>/dev/null; fail "batcher did not reach healsholdnow() release: $(cat "$STUB/run.out")"; }
+  lp=$(cat "$T/$CASE/loop.pid"); kill -TERM "$lp"
+  wait "$p" 2>/dev/null
+  kill -TERM -- "-$p" 2>/dev/null
+  [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] \
+    || fail "TERM during batch filing did not stop after the in-flight area: $(cat "$STUB/filed" "$STUB/run.out")"
+  n=$(jq -r '.number' "$STUB/filed")
+  [ -n "$n" ] && [ "$(jq -r 'select(.id == "h-1") | .batched' "$ST/selfheals.jsonl")" = "$n" ] \
+    && [ "$(jq -r 'select(.id == "h-2") | .batched // ""' "$ST/selfheals.jsonl")" = "" ] \
+    || fail "TERM after filing #$n left wrong batched marks: $(cat "$ST/selfheals.jsonl" "$STUB/run.out")"
+  jq -e --argjson n "$n" '(.startSeen | index($n)) != null' "$ST/control.json" >/dev/null \
+    || fail "TERM killed batcher before healsholdnow() released #$n: $(cat "$ST/control.json" "$STUB/run.out")"
+  fx_in 'adopted "$(ctl)" "$(jq -cn --argjson n "'"$n"'" '"'"'[{number:$n,labels:[],authorAssociation:"OWNER"}]'"'"')"'
+  held=$(jq -r '.held | length' "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$held" = 0 ] \
+    || fail "adopted() held batch issue #$n after TERM: $(cat "$T/$CASE/run.out" "$ST/control.json")"
+  grep -q "conveyor: filed $n " "$STUB/run.out" \
+    || fail "TERM killed batcher before healsbatchareas() printed its result for #$n: $(cat "$STUB/run.out")"
   loopend
 }
 
@@ -66,12 +133,13 @@ t_upkeeptermsweep() {
 t_upkeeptermselflock() {
   local p s a rc
   setup '[]'; mkfifo "$T/$CASE/alive"
-  exec {s}>>"$ST/selfheals.jsonl.lock" && flock "$s" || fail "SELFHEALS.lock could not be held"
   # loop: the TERM trap of a real run() and its upkeep job; no direct call has the loop's trap and its job to stop.
   set -m # a group of its own, as the machine starts each loop, so the case can end all of it at its end
   serveeng "$SRC" 'nojobs; echo "$BASHPID" > "$T/$CASE/loop.pid"; healsexpire() { ev_signal upkeep; exec 7> "$T/$CASE/alive"; ev_wait never 30; }; run 1' > "$STUB/run.out" 2>&1 & p=$!
   set +m
-  ev_wait upkeep 20 || { exec {s}>&-; kill -TERM -- "-$p"; fail "the loop's upkeep job did not start: $(cat "$STUB/run.out")"; }
+  ev_wait upkeep 20 || { kill -TERM -- "-$p"; fail "the loop's upkeep job did not start: $(cat "$STUB/run.out")"; }
+  # Earlier upkeep steps can take this lock. Hold it only once healsexpire is waiting at the pipe.
+  exec {s}>>"$ST/selfheals.jsonl.lock" && flock "$s" || { kill -TERM -- "-$p"; fail "SELFHEALS.lock could not be held"; }
   exec {a}< "$T/$CASE/alive"
   kill -TERM "$(cat "$T/$CASE/loop.pid")"
   # The pipe closes only when endall() kills the upkeep job; with the bug, upkeepend() blocks on SELFHEALS.lock first.
@@ -83,8 +151,8 @@ t_upkeeptermselflock() {
 }
 
 # Self-heals entry h27e1525d161a. Bug it catches: run()'s TERM trap (lib/run.sh) stopped the upkeep job, not the turn's
-# idle timer (`sleep "$t" & timer=$!`), so a TERM to the serve shell left the timer running until it expired. The stub
-# sleep for the 30 s idle wait holds the only writer of a pipe; the pipe closes at once only when the TERM trap kills it.
+# idle timer, so a TERM to the serve shell left the timer running until it expired. The stub
+# sleep in runpause holds the only writer of a pipe; the pipe closes at once only when the TERM trap kills it.
 t_upkeeptermtimer() {
   local p a rc sb
   sb=$(type -P sleep) || fail "sleep not found"
@@ -94,7 +162,7 @@ t_upkeeptermtimer() {
   # sleep: the timer stand-in holds the pipe open for 30 s unless the TERM trap kills it; turnupkeep is stubbed so no
   # upkeep job ends during turnwait and wakes the turn early.
   serveeng "$SRC" 'nojobs; turnupkeep() { :; }; IDLE=30; echo "$BASHPID" > "$T/$CASE/loop.pid"
-    sleep() { [ "$1" = 30 ] || { "'"$sb"'" "$@"; return; }; ev_signal timer; exec 7> "$T/$CASE/alive"; echo go >&7; exec "'"$sb"'" 30; }
+    sleep() { [ "${FUNCNAME[1]}" = runpause ] || { "'"$sb"'" "$@"; return; }; ev_signal timer; exec 7> "$T/$CASE/alive"; echo go >&7; exec "'"$sb"'" 30; }
     run -1 serve' > "$STUB/run.out" 2>&1 & p=$!
   set +m
   ev_wait timer 20 || { kill -TERM -- "-$p"; fail "the serve loop did not start its idle timer: $(cat "$STUB/run.out")"; }

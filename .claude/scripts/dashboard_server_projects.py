@@ -6,7 +6,7 @@
 #   GET  /api/projects/logins        admin: names and tracker types from `conveyor.sh tracker auth list --json`
 #   POST /api/projects/inspect       admin, own_page: `conveyor.sh project inspect <target> --json`
 #   POST /api/projects/folders       admin, own_page: list folders on the build machine
-#   POST /api/projects/test          admin, own_page: unsaved tracker connection test via `conveyor.sh tracker test`
+#   POST /api/projects/test          admin, own_page: `pylib.project _check-tracker` for authOnly, else `conveyor.sh tracker test`
 #   POST /api/projects/start         admin, own_page: start `project add|create` (202 with job id; 409 if one runs)
 #   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered`)
 #   POST /api/projects/retry         admin, own_page: `conveyor.sh project retry <id>` (202 with job id)
@@ -157,20 +157,18 @@ try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump({"tracker": cfg, "authOnly": True}, fh, separators=(",", ":"))
         cmd = [sys.executable, "-S", "-m", "pylib.project", "_check-tracker", "--spec", spec_path]
-        run = subprocess.run(cmd, cwd=tmpdir, env=env, capture_output=True, text=True, timeout=40, check=False)
     else:
         cfg_path = os.path.join(tmpdir, "tracker.json")
         fd = os.open(cfg_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(cfg, fh, separators=(",", ":"))
         cmd = ["bash", os.path.join(engine, "conveyor", "conveyor.sh"), "tracker", "test", "--config", cfg_path, "--json"]
-        if secret is not None:
-            cmd.append("--token-stdin")
-        run = subprocess.run(
-            cmd, cwd=tmpdir, env=env,
-            input=secret if secret is not None else None,
-            capture_output=True, text=True, timeout=40, check=False,
-        )
+    if secret is not None:
+        cmd.append("--has-token" if auth_only else "--token-stdin")
+    run = subprocess.run(
+        cmd, cwd=tmpdir, env=env, input=secret,
+        capture_output=True, text=True, timeout=40, check=False,
+    )
 finally:
     shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -510,15 +508,12 @@ def _validate_test_auth(tracker, auth):
     return None
 
 
-def _validate_test_auth_only(body, tracker, auth):
+def _validate_test_auth_only(body, tracker):
     auth_only = body.get('authOnly', False)
     if not isinstance(auth_only, bool):
         return None, 'authOnly must be a boolean'
-    if auth_only:
-        if tracker['type'] != 'github':
-            return None, "authOnly is only supported for tracker type 'github'"
-        if auth is not None and auth['method'] != 'cli':
-            return None, 'authOnly is only supported with CLI authentication'
+    if auth_only and tracker['type'] != 'github':
+        return None, "authOnly is only supported for tracker type 'github'"
     return auth_only, None
 
 
@@ -540,7 +535,7 @@ def _validate_test_body(body):
         remote_url, rerr = _validate_remote_url(body['remoteUrl'], 'remoteUrl')
         if rerr:
             return None, rerr
-    auth_only, aoerr = _validate_test_auth_only(body, tracker, auth)
+    auth_only, aoerr = _validate_test_auth_only(body, tracker)
     if aoerr:
         return None, aoerr
     return {'tracker': tracker, 'auth': auth, 'remoteUrl': remote_url, 'authOnly': auth_only}, None
@@ -576,7 +571,7 @@ def _validate_create_flags(body, home, token):
         return None, 'public must be a boolean'
     if is_public and home != 'github':
         return None, "public is only supported when home is 'github'"
-    if token is not None and home in ('local', 'github'):
+    if token is not None and home == 'local':
         return None, f"token is not supported when home is '{home}'"
     return is_public, None
 

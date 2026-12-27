@@ -134,7 +134,7 @@ These code changes of `590073a54` are not regressions, so the table has no row f
 | 14 | `c7338d21d` | The newline fix can still scan the wrong directory | `conveyor/tests/antigravity-opt.test.sh` | `agyserenano` | Release Tier | fails without the fix, passes with it | passes, 20 s |
 | 15 | `5811f9bbf` | Serena can still follow a symbolic link outside the read-only session’s folders | `conveyor/tests/antigravity-opt.test.sh` | `agyserenano` | Release Tier | fails without the fix, passes with it | passes, 20 s |
 | 16 | `bcfd23f8b` | `noshell()` can still put a host file in an Antigravity, Claude or OpenCode review prompt | `conveyor/tests/reviewprompt.test.sh` | `reviewagentshop` | Release Tier | fails when the fix is taken out on main, passes with it. On main, with the compare of the open file to the path's target by `-ef` put back in `noshell()` (`conveyor/lib/review.sh`) in place of the walk by device and inode, the case fails: an `AGENTS.md` that links through `RULES.md`, a regular file only while the path resolved, to a file outside the worktree is not refused | passes, 47 s |
-| 17 | `7052a3d8b` | The active builder file tools can bypass `.agents/` protection through a symlink | `conveyor/tests/antigravity.test.sh` | `agyhookslink` | Release Tier | fails without the fix, passes with it | passes, 65 s |
+| 17 | `7052a3d8b` | The active builder file tools can bypass `.agents/` protection through a symlink | `conveyor/tests/antigravity-hooks.test.sh` | `agyhookslink` | Release Tier | fails without the fix, passes with it | passes, 65 s |
 | 18 | `439737534` | The filing hook can mistake a GitHub issues URL for an output filename | `conveyor/foreman/files.test.sh` | whole file | Card Spine | fails without the fix, passes with it | passes, 16 s |
 | 19 | `04dd33ef9` | The guard can still screen only part of a patch | `conveyor/tests/opencode.test.sh` | `opencodepatchodd` | Release Tier | fails without the fix, passes with it | passes, 67 s |
 | 20 | `6d1b6e59b` | The v2 patch guard lets OpenCode apply file changes that the guard never sees | `conveyor/tests/opencode.test.sh` | `opencodepatchodd` | Release Tier | fails without the fix, passes with it | passes, 67 s |
@@ -214,7 +214,7 @@ The cases of these 23 files ran for 398 s in all, one file after the other, in t
 These files have rows of the kind above but fail the time or runner rule, so they stay in the Release Tier:
 
 - `conveyor/pylib/tests/foreman/test_filing_plan.py` (a `conveyor/pylib/tests/` module)
-- `conveyor/tests/antigravity.test.sh` (65 s)
+- `conveyor/tests/antigravity-hooks.test.sh` (65 s)
 - `conveyor/tests/branchretry.test.sh` (68 s)
 - `conveyor/tests/codex.test.sh` (97 s)
 - `conveyor/tests/opencode.test.sh` (67 s)

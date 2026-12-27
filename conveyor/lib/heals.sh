@@ -537,6 +537,7 @@ healssweptnow() {
 healssweepopen() { # <area> [<list> [self]]
   local b st c lf=${2:-$DOCSDRIFT} h='' ha; [ "$lf" != "$SELFHEALS" ] || h=${3:-harm}; harmargs ha
   while IFS= read -r b; do
+    [ -z "${batchstop:-}" ] || return 0
     [ -n "$b" ] && [ -z "${HEALSENDED[$b]:-}" ] || continue
     if [[ $b =~ ^[0-9]+$ ]]; then
       # An issue whose every card has ended (HEALSENDEDJQ: landed, closed or completed whole-feature review) in the card records or the ended list (endedrecs()) has ended,

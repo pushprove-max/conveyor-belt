@@ -177,6 +177,11 @@ t_agydoctor() {
   out=$(cd "$S" && HOME=$T/$CASE/home PATH=$b:$PATH bash "$X" doctor 2>&1) || fail "doctor failed with agy signed out and no seat on antigravity: $out"
   grep -qF 'warning: no seat runs on antigravity now, so agy needs no sign-in yet: a sign-in for antigravity (agy)' <<<"$out" \
     || fail "doctor with agy signed out and no seat on antigravity did not warn: $out"
+  # A signed-out notes-only CLI must warn without making builds unready.
+  (cd "$S" && CONVEYOR_MAIN=$S PATH=$b:$PATH bash "$X" control relnotes antigravity gem-1 >/dev/null) || fail "could not set notes seat"
+  out=$(cd "$S" && HOME=$T/$CASE/home PATH=$b:$PATH bash "$X" doctor 2>&1) &&
+    grep -qF 'warning: release notes need a sign-in for antigravity (agy)' <<<"$out" &&
+    grep -qx 'build readiness: ready' <<<"$out" || fail "optional agy sign-in affected readiness or lost its warning: $out"
   # Bug: doctor read only the builder's and the fixes' seats, so a Tests seat on antigravity passed it signed out.
   (cd "$S" && CONVEYOR_MAIN=$S PATH=$b:$PATH bash "$X" control tests antigravity gem-1 >/dev/null 2>&1) || fail "control tests antigravity gem-1 failed"
   out=$(cd "$S" && HOME=$T/$CASE/home PATH=$b:$PATH bash "$X" doctor 2>&1) && fail "doctor passed with agy signed out and the Tests seat on antigravity (control tests antigravity gem-1): $out"

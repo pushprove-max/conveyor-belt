@@ -12,10 +12,12 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_archived.py."""
 import contextlib
 import gzip
 import importlib
+import io
 import json
 import multiprocessing
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -248,6 +250,87 @@ class Archived(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM archived").fetchone(), (6,))
             self.assertEqual(db.execute("SELECT sum(landed) FROM hour").fetchone(), (3,))
 
+    def test_cold_benchmark_uses_pending_pack_rate_for_archived_steps(self):
+        model = "example-model"
+        self.gz("cards-2026-11.jsonl.gz", [ARCHIVE[0], line(
+            A, 1, "build", "00:02:00", model=model,
+            usage={"input": 1000000, "output": 0, "read": 0, "write": 0, "write1h": 0}), ARCHIVE[2]])
+        f = asm.assemble.Facts(self.st, asm.assemble.parse(self.args))
+        config = {"consts": rowsio.consts(f, *f.names()[1:]),
+                  "prices": {model: {"input": 7, "output": 9, "cacheRead": 1}}}
+        with records.locks.held(os.path.join(self.st, "state.db.build.lock")), \
+                contextlib.closing(records.tables.opened(self.st, records.summaries.SOURCES)) as db:
+            db.commit()
+            builder.setup(db, records.summaries.target(self.st, {}, config))
+            self.assertEqual([json.loads(s)["usd"] for s in records.summaries.priced_steps(db, self.st)], [7])
+
+    def test_cold_benchmark_without_snapshot_config_uses_pack_prices(self):
+        """Bug caught: when a cold build starts with no snapshot config (e.g. stdb append after deleting state.db),
+        next_meta stores null settings and priced-steps ignored pack prices, dropping pack-only models."""
+        model = "example-model"
+        self.gz("cards-2026-11.jsonl.gz", [ARCHIVE[0], line(
+            A, 1, "build", "00:02:00", model=model,
+            usage={"input": 1000000, "output": 0, "read": 0, "write": 0, "write1h": 0}), ARCHIVE[2]])
+        main = next(a.split("=", 1)[1] for a in self.args if a.startswith("main="))
+        pack_path = os.path.join(main, ".conveyor", "project.json")
+        with open(pack_path, encoding="utf-8") as fh:
+            pack = json.load(fh)
+        pack["prices"] = {model: {"input": 7, "output": 9, "cacheRead": 1}}
+        asm.write(pack_path, json.dumps(pack))
+
+        def run_pertask():
+            # Only the shell consumer verifies packget prices reaches state.py priced-steps.
+            return subprocess.run(["bash", "-c", """
+                HERE=$1 CODE=$1 ST=$2 MAIN=$3 STATE=$2/cards.jsonl MAX_REVIEWS=1 RTAG=x OWN=""
+                . "$HERE/lib/records.sh" state-dir
+                . "$HERE/lib/packread.sh"
+                set +o pipefail
+                . "$HERE/bench/swe.sh"
+                judgeon() { return 1; }
+                swe_pertask solo agent 1 "$4"
+            """, "bash", CONVEYOR, self.st, main, model], text=True, capture_output=True, check=True)
+
+        # 1. Cold build in progress started with config=None (next_meta.settings is null).
+        with records.locks.held(os.path.join(self.st, "state.db.build.lock")), \
+                contextlib.closing(records.tables.opened(self.st, records.summaries.SOURCES)) as db:
+            db.commit()
+            builder.setup(db, records.summaries.target(self.st, {}, None))
+            cold = run_pertask()
+            self.assertEqual(json.loads(cold.stdout)["session"], 7, cold.stderr)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(list(records.summaries.priced_steps(db, self.st)), [])
+            self.assertIn("without pack prices", err.getvalue())
+
+        # 2. Cold build finished with config=None before any snapshot ran (meta.settings is null).
+        self.assertEqual(records.state.main(["state.py", self.st, "--rebuild"]), 0)
+        unconfigured = run_pertask()
+        self.assertEqual(json.loads(unconfigured.stdout)["session"], 7, unconfigured.stderr)
+        self.assertIn("lack current pack prices", unconfigured.stderr)
+
+        # 3. After a snapshot publishes pack prices, swe_pertask reads them from state.db without fallback.
+        with mock.patch.object(asm.assemble.procs, "dfk", return_value=1000):
+            rc, _, err = asm.run_in(self.st, self.args)
+            self.assertEqual(rc, 0, err)
+        warm = run_pertask()
+        self.assertEqual(json.loads(warm.stdout)["session"], 7, warm.stderr)
+        self.assertNotIn("reading benchmark prices from records", warm.stderr)
+
+    def test_rebuilding_does_not_count_an_archived_pick_and_live_landing_twice(self):
+        self.gz("cards-2026-11.jsonl.gz", [ARCHIVE[0], ARCHIVE[0]])
+        asm.write(os.path.join(self.st, "cards.jsonl"), ARCHIVE[2] + "\n")
+        with mock.patch.object(asm.assemble.procs, "dfk", return_value=1000):
+            with records.locks.held(os.path.join(self.st, "state.db.build.lock")):
+                rc, pending, err = asm.run_in(self.st, self.args)
+                self.assertEqual(rc, 0, err)
+                self.assertIn("reading the original records", err)
+            rc, published, err = asm.run_in(self.st, self.args)
+            self.assertEqual(rc, 0, err)
+        cards = [c for c in json.loads(pending)["metrics"]["cards"] if c["card"] == A]
+        self.assertEqual([c["title"] for c in cards], ["café"])
+        if pending != published:
+            self.fail(asm.snapshot_diff(pending, published))
+
     def test_reuse(self):
         """An unchanged build used to read every archived line again."""
         self.gz("cards-2026-11.jsonl.gz", ARCHIVE + [
@@ -402,8 +485,14 @@ class Archived(unittest.TestCase):
             {"id": "h1", "dropped": {"why": "harm", "filed": 51, "time": "2026-11-09T00:00:00Z"}}) + "\n")
         asm.write(os.path.join(self.st, "testactions", "filed.jsonl"), json.dumps(
             {"event": "filed", "issue": 50, "file": "t/a.test.sh", "time": "2026-08-01T00:00:00Z"}) + "\n")
-        with mock.patch.object(asm.assemble.records, "keepcopy", side_effect=AssertionError("full history copy")), \
-                mock.patch("time.time", return_value=asm.NOW):
+        answer = records.state.answer
+
+        def limited(db, query, args):
+            if query == "lines":
+                self.assertNotIn(args[0], ("cards", "retried"), "panel copied the full history")
+            return answer(db, query, args)
+
+        with mock.patch.object(records.state, "answer", limited), mock.patch("time.time", return_value=asm.NOW):
             rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
             self.assertEqual(rc, 0, err)
             self.assertIn("t/a.test.sh", json.loads(live)["testSummary"]["removed"])
@@ -532,67 +621,21 @@ class Archived(unittest.TestCase):
                     mock.patch.object(asm.assemble.procs, "snaphook", append_after_copy):
                 live()
 
-    def summary(self):
-        name = "cards-2026-11.jsonl.gz"
-        self.gz(name, ARCHIVE)
-        self.path = os.path.join(self.arch, name)
-        self.f = asm.assemble.Facts(self.st, asm.assemble.parse(self.args))
-        self.c = rowsio.consts(self.f, *self.f.names()[1:])
-        self.read([])
-
-    def read(self, live):
-        rows = rowsio.rows(live, self.c)
-        return rowsio.archrows(self.f, [rowsio.archstat(self.path)], self.c, live, rows)[0]
-
-    def rebuilt(self):
-        # A monthly rebuild must retire the full archive summary too.
-        legacy = [self.f.state + suffix for suffix in (".archive", ".archrows", ".archpushes", ".archjudged")]
-        for path in legacy:
-            asm.write(path, "old")
-        with mock.patch.object(os, "replace", wraps=os.replace) as replace, \
-                mock.patch.object(rowsio, "archived", wraps=rowsio.archived) as reader:
-            self.read([])
-        reader.assert_called_once()
-        replace.assert_called_once()
-        src, dest = replace.call_args.args
-        self.assertNotEqual(src, dest)
-        self.assertEqual(dest, "cards.jsonl.archive." + os.path.basename(self.path))
-        self.assertFalse(any(map(os.path.exists, legacy)))
-
-    def test_archive_change(self):
-        """A file of the same size with a new modification time must invalidate the summary."""
-        self.summary()
-        t = os.stat(self.path).st_mtime_ns + 2_000_000_000
-        os.utime(self.path, ns=(t, t))
-        self.rebuilt()
-
-    def test_month_append_reuses_older_fold_and_joins_split_card(self):
-        self.summary()
-        name = "cards-2026-12.jsonl.gz"
+    def test_month_append_joins_split_card_without_archive_copies(self):
+        """A review in a later month must extend the same card in the SQLite export."""
+        self.gz("cards-2026-11.jsonl.gz", ARCHIVE)
+        rc, _, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
         extra = [line(A, 1, "review", "00:08:00", stop="go")]
-        self.gz(name, extra)
-        paths = [self.path, os.path.join(self.arch, name)]
-        with mock.patch.object(rowsio, "archived", wraps=rowsio.archived) as read:
-            got = rowsio.archrows(self.f, list(map(rowsio.archstat, paths)), self.c, [], [])
-        read.assert_called_once_with([rowsio.archstat(paths[1])], [])
-        self.assertEqual(got, (rowsio.rows(ARCHIVE + extra, self.c), [], rowsio.judgedline(ARCHIVE + extra)))
-
-    def test_constant_change(self):
-        """Reusing rows made with the old review limit leaves stale results."""
-        self.summary()
-        self.c["max"] += 1
-        self.rebuilt()
-
-    def test_whole_range(self):
-        """A late whole review used to parse unrelated cards too, even across interleaved lines."""
-        self.summary()
-        live = [line(B, 2, "whole", "00:07:00", result="kept", tokens={"claude": 9, "codex": 0})]
-        expected = rowsio.rows(ARCHIVE + live, self.c)
-        with mock.patch.object(rowsio, "archived", side_effect=AssertionError("archive reread")), \
-                mock.patch.object(rowsio.views, "records", wraps=rowsio.views.records) as parse:
-            self.assertEqual(self.read(live), expected)
-        seen = [x for call in parse.call_args_list for x in call.args[0].decode().splitlines() if x in ARCHIVE]
-        self.assertEqual(seen, ARCHIVE[1::2])
+        self.gz("cards-2026-12.jsonl.gz", extra)
+        rc, _, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        f = asm.assemble.Facts(self.st, asm.assemble.parse(self.args))
+        c = rowsio.consts(f, *f.names()[1:])
+        with contextlib.closing(records.tables.opened(self.st, records.summaries.SOURCES)) as db:
+            archived, _, _, _ = records.summaries.export_rows(db)
+        self.assertEqual(archived, rowsio.rows(ARCHIVE + extra, c))
+        self.assertFalse([n for n in os.listdir(self.st) if n.startswith("cards.jsonl.archive")])
 
     def test_archived_shut_card_stops_warning_after_release(self):
         """An archive copy hid the retry, so the snapshot told the owner to retry a queued dependency."""

@@ -6,7 +6,8 @@
 
 landrecoverrun() { # <failure and recovery steps>
   ckpt ready_to_land
-  local base
+  local base expected=true
+  [ -z "${2:-}" ] || expected+=$'\ntrue'
   base=$(git -C "$R" rev-parse HEAD)
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in 'cd "$R" || exit 9
@@ -27,9 +28,10 @@ landrecoverrun() { # <failure and recovery steps>
       echo "{\"pid\":$me,\"paths\":[\"a.txt\"],\"passed\":true,\"fit\":true}" > "$wt.claim"
     }
     cardlanding
+    if [ "$go" = next ] && [ -n "$docpass" ]; then cardlanding; fi
     echo "$go $runs"'
   [ "$RC" = 0 ] && grep -qx "landed 2" "$T/$CASE/run.out" \
-    && [ "$(st 'select(.card == "c7" and .step == "test" and .reused) | .reused')" = true ] \
+    && [ "$(st 'select(.card == "c7" and .step == "test" and .reused) | .reused')" = "$expected" ] \
     && [ "$(git -C "$R" show main:.conveyor/moved)" = moved ] && [ "$(git -C "$R" show main:a.txt | tail -1)" = two ] \
     && [ "$(st 'select(.card == "c7" and .step == "landed") | .passedOn')" = "$base" ] \
     || fail "recovery exposed or lost the pass, or repeated the run after main moved (exit $RC): $(cat "$T/$CASE/run.out")"
@@ -76,7 +78,16 @@ t_landrecovermain() {
     }
     repairlane() { REPAIRED="passed controls"; }
     res=GO
-    contractrange() { CONTRACT_OUT="BLOCKED: retry"; [ "$runs" = 2 ]; }'
+    # A Markdown conflict reuses the pass in a new landing call, which lost the main failure.
+    original=$(declare -f cardland)
+    eval "${original/#cardland/original_land}"
+    cardland() {
+      if [ "$runs" != 2 ] || [ -n "${clashed:-}" ]; then original_land; return; fi
+      clashed=1
+      docpass=$(passedcommit "$wt") && docs=$(cardpatch "$wt" ":(exclude)*.md") || exit 16
+      go=next
+    }
+    contractrange() { CONTRACT_OUT="BLOCKED: retry"; [ "$runs" = 2 ]; }' docpass
   grep -q "fails on main too" <<<"$(st 'select(.step == "test") | .reason')" || fail "mainfailure did not accept the second run"
   grep -Fq "a.test: one (fails on main too)" <<<"$(st 'select(.step == "landed") | .reason')" || fail "reusing the recovered pass lost the landed reason"
 }

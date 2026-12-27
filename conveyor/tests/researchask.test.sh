@@ -168,7 +168,7 @@ t_researchaskrefuse() {
 t_researchaskclis() {
   local w out err rc
   setup '[]'
-  rm -f "$ST/clis.json" || fail "the setup report of the CLIs could not be removed"
+  mv "$ST" "$ST.saved" || fail "set aside fixture state"
   researchask_stubs
   tune '.lanes.research = {cli:"claude", model:"m", effort:"high"}
     | .models = (.models // {})'
@@ -192,7 +192,7 @@ t_researchaskclis() {
     and .prompt == "review claude"' "$STUB/ask-claude.json" >/dev/null \
     || fail "claude wrong read-only argv: $(cat "$STUB/ask-claude.json")"
 
-  # 2. With no report or --model, ask must discover the Codex model before running read-only.
+  # 2. Without a state folder, ask failed opening the report lock before discovering the model.
   out=$(cd "$w" && PATH=$STUB/ask-bin:$PATH ASK_REPLY='codex ok' ASK_STDERR='codex note' \
     bash "$SRC/lanes/research-ask" --cli codex <<<'review codex' 2>"$STUB/x.err") \
     || fail "codex ask failed: $(cat "$STUB/x.err")"
@@ -342,7 +342,8 @@ EOF
   if CONVEYOR_RESEARCH_REPORTS=$pd/w/reports/research CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp \
     timeout "$(loadlimit 10)" "$SRC/lanes/research-bash" -c true >/dev/null 2>&1; then
     tmp=$T/$CASE/rbtmp; mkdir -p "$tmp"
-    out=$(cd "$w" && CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld TMPDIR=$tmp PATH=$bin:$PATH \
+    # The traced bwrap probe already rules out caching. Its read-only manifest would add errors to the reply.
+    out=$(cd "$w" && CONVEYOR_DEPS_OUT= CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld TMPDIR=$tmp PATH=$bin:$PATH \
       "$SRC/lanes/research-bash" -c "$(printf %q "$SRC/lanes/research-ask") --cli codex --model cx-rev <<<'sandbox ask'" 2>&1) \
       || { rm -rf "$pd"; fail "research-ask inside research-bash failed: $out"; }
     [ "$out" = 'codex review ok' ] || { rm -rf "$pd"; fail "unexpected sandbox ask output: $out"; }

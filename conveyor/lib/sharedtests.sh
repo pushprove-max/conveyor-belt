@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# The passes a card keeps at dispatch (testdispatch(), lib/testrun.sh). With the pack's
+# test.cache "manifest" and test.fileCommand set and
+# the tracer there, each file the list keeps whole as passed (a `pass` line) is checked under test.fileCommand's key,
+# as cardstore() (lib/fullcache.sh) keeps it: a kept pass whose read manifest still gives its digest in the worktree
+# (tc_check()) gets an `off` line, so the file does not run even if selected (filecmd()). With no change to the
+# card or main, a pass without a manifest stands (cardstore skips partial and pooled runs). Any other miss loses its
+# `pass` and `ok` lines, so it runs whole (runfiles()), and its entry in <worktree>.keptat goes, as in rerunsince().
+# Left as the list has it: a file with no `pass` line, one of the pack's noCache (tc_nocache()), one a `fail` line names
+# and one an `off` line keeps off whole already (cacheoff(), flakyoff()). Prints the why line of each such file that
+# the card's list holds (TEST_FILES), as cacheoff() does, for the run's log; that of a kept file starts with its
+# <worktree>.keptat entry's "kept from the run at <sha>: ", so the test line (testrec(), which puts that entry in place
+# of a why that names no kept run) says both where the pass came from and why it still holds. Given <merged files>
+# (RERUN_FF: the files the fast resolver merged, to which rerunsince() narrowed the list), a pass that does not hold
+# only as main changed a file it read with no conflict (no kept manifest of it reads a merged file or lists its folder)
+# is kept off too, its why saying so (#2172: bug, it was dropped, so its test ran again though only the tests of the
+# merged files may). The manifest read for that is the one the card's last run kept the file's pass under
+# (<worktree>.deps/.stored, cardstore()); with none there, each kept manifest of the file. Bug: an older pass of
+# another card's version of the test that read a merged file dropped this card's pass, which did not. Each is read
+# through tc_lines(): one it refuses drops the pass.
+sharedtests() { # <worktree> [<merged files, one a line>]
+  local f k c h mode fc changed='' TC_CMD TC_BATCH keep=() clean=() drop=() ms=(); local -A skip=() own=()
+  grep -q $'^pass\t' "$1.rerun" 2>/dev/null || return 0
+  grep -qE $'^(changed|main)\t' "$1.rerun" && changed=1
+  [ -n "${manifest:-}$changed" ] || return 0
+  packget test.cache mode test.fileCommand fc 2>/dev/null && [ "$mode" = manifest ] && [ -n "$fc" ] && cachedeps > /dev/null 2>&1 || return 0
+  # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check()
+  TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc") || return 0
+  while IFS= read -r f; do [ -z "$f" ] || skip[$f]=1; done < <(tc_nocache)
+  while IFS=$'\t' read -r k f c; do { [ "$k" = fail ] || { [ "$k" = off ] && [ -z "$c" ]; }; } && [ -n "$f" ] && skip[$f]=1; done < "$1.rerun"
+  while IFS=$'\t' read -r f k; do [ -z "$f" ] || own[$f]=$k; done 2>/dev/null < "$1.deps/.stored"
+  TC_BATCH=$(mktemp) || return 1
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ -z "${skip[$f]:-}" ] || continue
+    if tc_check "$1" "$f" 2>/dev/null; then keep+=("$f")
+    # An unchanged pass without its own manifest stands even if another run stored this file.
+    elif [ -z "$changed${own[$f]:-}" ]; then continue
+    elif ! k=$(tc_key "$f"); then drop+=("$f")
+    elif compgen -G "${ST:?}/testcache/v1/$k-*" > /dev/null; then
+      [ -n "${2:-}" ] || { drop+=("$f"); continue; }
+      # clean: no manifest read (the run's own, else each kept) reads a merged file (F, M) or lists its folder (D).
+      if [ -n "${own[$f]:-}" ]; then ms=("$ST/testcache/v1/${own[$f]}"); [[ ${own[$f]} == "$k"-* && ${own[$f]} != */* ]] || ms=(-)
+      else ms=("$ST/testcache/v1/$k"-*); fi
+      if c=$(for h in "${ms[@]}"; do tc_lines "$h" check "$1" || exit 1; done 2>/dev/null) \
+        && tc_clean "$2" <<<"$c"; then
+        clean+=("$f"); else drop+=("$f"); fi
+    elif [ -n "$changed" ]; then drop+=("$f")
+    fi
+  done < <(awk -F'\t' '$1 == "pass" { print $2 }' "$1.rerun" | sort -u)
+  rm -f "$TC_BATCH"
+  [ ${#keep[@]} -gt 0 ] || [ ${#clean[@]} -gt 0 ] || [ ${#drop[@]} -gt 0 ] || return 0
+  { D=$(printf '%s\n' "${drop[@]}") awk -F'\t' 'BEGIN { n = split(ENVIRON["D"], a, "\n"); for (i = 1; i <= n; i++) d[a[i]] = 1 }
+      !(($1 == "pass" || $1 == "ok") && ($2 in d))' "$1.rerun"; for f in "${keep[@]}" "${clean[@]}"; do printf 'off\t%s\n' "$f"; done; } > "$1.rerun.new" \
+    && mv -f "$1.rerun.new" "$1.rerun" || { rm -f "$1.rerun.new"; return 0; }
+  [ ${#drop[@]} = 0 ] || [ ! -e "$1.keptat" ] || { jq -c 'del(.[$ARGS.positional[]])' "$1.keptat" --args "${drop[@]}" > "$1.keptat.new" \
+    && mv -f "$1.keptat.new" "$1.keptat"; } 2>/dev/null || rm -f "$1.keptat.new" "$1.keptat"
+  for f in "${keep[@]}"; do
+    [ -z "${TEST_FILES:-}" ] || grep -qxF -- "$f" <<<"$TEST_FILES" || continue
+    h=$(jq -r --arg f "$f" 'first(.[$f] | arrays | .[] | strings | capture("^kept from the run at (?<h>[0-9a-f]+)").h) // empty' "$1.keptat" 2>/dev/null)
+    printf 'TESTRUN why\t%s\t%sthe inputs match a saved pass, so the test does not run again\n' "$f" "${h:+kept from the run at $h: }"
+  done
+  for f in "${clean[@]}"; do
+    [ -z "${TEST_FILES:-}" ] || grep -qxF -- "$f" <<<"$TEST_FILES" || continue
+    printf 'TESTRUN why\t%s\tmain changed a file its last pass read with no conflict, and the fast resolver merged no file it read, so the test does not run again\n' "$f"
+  done
+  for f in "${drop[@]}"; do
+    [ -z "${TEST_FILES:-}" ] || grep -qxF -- "$f" <<<"$TEST_FILES" || continue
+    printf 'TESTRUN why\t%s\tno saved pass matches the current inputs, so the test runs again\n' "$f"
+  done
+}

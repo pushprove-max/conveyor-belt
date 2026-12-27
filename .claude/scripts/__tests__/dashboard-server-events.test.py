@@ -537,6 +537,10 @@ class FeedEvents(unittest.TestCase):
 
         path = '/part?repo=sample&tab='
         with mock.patch.object(dh.ds, 'FEED', [feed]), mock.patch.object(dh.ds._feed, 'fetch_part', side_effect=fetch) as build:
+            feed.look()
+            version = feed.version
+            self.assertEqual(dh.get(path + 'tests', self.jar).status, 202)
+            self.assertGreater(feed.wait(version, 5)[0], version)
             first = dh.get(path + 'tests', self.jar)
             self.assertEqual(first.json()['panels']['tests']['data']['tests']['files'], [])
             self.assertEqual(dh.get(path + 'tests', self.jar).body, first.body)
@@ -555,6 +559,97 @@ class FeedEvents(unittest.TestCase):
             self.assertEqual(dh.get(path + 'tests&output=aaaaaaaaaaaa', self.jar).json()['text'], 'action output')
             self.assertEqual(dh.get(path + 'tests&output=../bad', self.jar).status, 400)
             self.assertEqual(build.call_count, 3)
+
+    def test_restart_serves_old_tests_during_one_build_without_blocking_heals_or_other_projects(self):
+        panels = {'tests': {'data': {'repo': 'sample', 'repos': ['sample', 'other'], 'testsRev': 'a',
+                                    'others': {'other': {'repo': 'other', 'testsRev': 'a'}}}},
+                  'declined': {'data': {'healParts': [{'repo': 'sample', 'rev': 'h'}]}}}
+        feed, _ = self._start_feed('kept', initial=json.dumps({'panels': panels}))
+        entered, release = threading.Event(), threading.Event()
+        builds = []
+
+        def fetch(directory, repo, tab, arg):
+            if tab == 'heals':
+                return {'repo': repo, 'entries': []}
+            rev = json.loads(arg)['rev']
+            builds.append((repo, rev))
+            if rev == 'b':
+                entered.set()
+                if not release.wait(5):
+                    raise ValueError('request waited for the Tests build')
+            return {'repo': repo, 'tests': {'files': [rev]}, 'testActions': None, 'testMap': None}
+
+        path = '/part?repo=sample&tab=tests'
+        wall = [time.time()]
+        feeds = [feed]
+        with mock.patch.object(dh.ds, 'FEED', feeds), mock.patch.object(dh.ds._feed, 'fetch_part', fetch), \
+                mock.patch.object(dh.ds._feed, 'time', _ClockProxy(time, [0], wall)):
+            feed.look()
+            version = feed.version
+            self.assertEqual(dh.get(path, self.jar).status, 202)
+            self.assertGreater(feed.wait(version, 5)[0], version)
+            feeds[0] = feed = dh.ds.Feed(os.path.dirname(feed.path))
+            panels['tests']['data']['testsRev'] = 'b'
+            self._replace_data(feed, json.dumps({'panels': panels}))
+            wall[0] += 59
+            old = dh.get(path, self.jar)
+            self.assertEqual(old.json()['panels']['tests']['data']['tests']['files'], ['a'])
+            # A browser revalidating current rows after the revision changes needs the new delay on the 304.
+            cached = dh.get(path, self.jar, headers=[('If-None-Match', old.headers['ETag'])])
+            self.assertEqual(cached.status, 304)
+            self.assertEqual(cached.headers['Retry-After'], old.headers['Retry-After'])
+            self.assertEqual(builds, [('sample', 'a')])
+            stream, _ = self._open_events(feed, limit=3)
+            _, snap = stream.frames.get(timeout=5)
+            wall[0] += 2
+            try:
+                self.assertEqual(dh.get(path, self.jar).body, old.body)
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(dh.get(path, self.jar).body, old.body)
+                self.assertEqual(dh.get('/part?repo=sample&tab=heals', self.jar).status, 200)
+                self.assertEqual(dh.get('/part?repo=other&tab=tests', self.jar).status, 202)
+                _, other = stream.frames.get(timeout=5)
+                self.assertEqual(other['partRevs']['sample'], snap['partRevs']['tests']['sample'])
+                self.assertFalse(release.is_set())
+            finally:
+                release.set()
+            kind, event = stream.frames.get(timeout=5)
+            self.assertEqual((kind, event['id']), ('panel', 'tests'))
+            self.assertGreater(event['partRevs']['sample'], other['partRevs']['sample'])
+            new = dh.get(path, self.jar, headers=[('If-None-Match', old.headers['ETag'])])
+            self.assertEqual(new.json()['panels']['tests']['data']['tests']['files'], ['b'])
+            self.assertEqual(builds, [('sample', 'a'), ('sample', 'b'), ('other', 'a')])
+
+    def test_tests_timeout_keeps_rows_and_schedules_retry_even_on_a_cold_read(self):
+        data = {'repo': 'sample', 'repos': ['sample'], 'testsRev': 'a'}
+        feed, _ = self._start_feed('timeout')
+        path = '/part?repo=sample&tab=tests'
+        wall = [time.time()]
+        timeout = subprocess.TimeoutExpired('dashboard.sh', 90)
+        rows = {'repo': 'sample', 'tests': {'files': ['old']}, 'testActions': None, 'testMap': None}
+        with mock.patch.object(dh.ds, 'FEED', [feed]), mock.patch.object(dh.ds._feed, 'fetch_part', side_effect=[timeout, rows, timeout]), \
+                mock.patch.object(dh.ds._feed, 'time', _ClockProxy(time, [0], wall)):
+            def build():
+                self._replace_data(feed, json.dumps({'panels': {'tests': {'data': data}}}))
+                feed.look()
+                version = feed.version
+                dh.get(path, self.jar)
+                self.assertGreater(feed.wait(version, 5)[0], version)
+
+            build()
+            cold = dh.get(path, self.jar)
+            self.assertEqual(cold.status, 502)
+            wall[0] += int(cold.headers['Retry-After'])
+            build()
+            old = dh.get(path, self.jar)
+            data['testsRev'] = 'b'
+            wall[0] += 61
+            build()
+            kept = dh.get(path, self.jar, headers=[('If-None-Match', old.headers['ETag'])])
+            self.assertEqual(kept.status, 200)
+            self.assertEqual(kept.json()['panels'], old.json()['panels'])
+            self.assertIn('timed out', kept.json()['refreshError'])
+            self.assertGreaterEqual(int(kept.headers['Retry-After']), 60)
 
     def test_part_tab_board_returns_only_board_while_overview_keeps_board_and_rules(self):
         # Bug it catches (#3626): /pulse had to ask for GET /part?tab=overview (board + rules) and discard rules;

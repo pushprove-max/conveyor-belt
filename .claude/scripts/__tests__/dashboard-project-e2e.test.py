@@ -2,8 +2,8 @@
 """End-to-end tests for all five project-wizard flows and five data chains (#3965 slice 4).
 
 Starts the real Board server (dashboard_server.py) and real engine (conveyor/conveyor.sh) in an
-isolated temporary home directory with only GitHub (projectcreate.sh's pc_write_github_stub +
-pc_seed_github_repo) and the tracker host (projectadd.sh's pa_write_azdo_server) stubbed. Verifies:
+isolated temporary home directory. Stubs cover GitHub, the tracker host, systemctl, agy,
+serena and the tools that samplemake puts on PATH, including claude. Verifies:
 - All five flows (existing folder, existing address, new on GitHub, new in empty repository, new on
   this machine only), asserting each new project appears in the Board's project list (GET /data.js).
 - All five Chain items end to end from writer to what the page is given:
@@ -678,6 +678,8 @@ class ProjectWizardE2ETests(unittest.TestCase):
         self.assertEqual(start.get('state'), 'running')
         job = self._wait_job_done(start['id'])
         self._assert_all_steps_done(job)
+        # A folder job used to report the checkout path as its repository on the finish page.
+        self.assertEqual(job['repository'], 'https://github.com/example/folder-app.git')
         self._assert_in_board_project_list('folder-app', folder)
 
     def _wizard(self, flow, target, remote='', issues=''):
@@ -693,7 +695,7 @@ class ProjectWizardE2ETests(unittest.TestCase):
             for line in proc.stdout:
                 job_id = line.strip()
                 ids.append(job_id)
-                job = self._wait_job_done(job_id, secret=AZDO_TOKEN if flow == 'add' else None)
+                job = self._wait_job_done(job_id, secret=AZDO_TOKEN if flow in ('add', 'retry') else None)
                 if flow == 'retry' and len(ids) == 1:
                     self.assertEqual(job['state'], 'failed', job)
                     self.assertIn('push', [s['name'] for s in job['steps'] if s['state'] == 'failed'])
@@ -743,7 +745,11 @@ class ProjectWizardE2ETests(unittest.TestCase):
         target_dir = os.path.join(self.repos_dir, 'gh-new-app')
         with open(os.path.join(self.gh_state, 'fail-push-once'), 'w'):
             pass
+        # GitHub creation used to reject tracker tokens or skip saving the login after push.
         self._wizard('retry', target_dir)
+        status, logins = self._get_json('/api/projects/logins')
+        self.assertEqual(status, 200, logins)
+        self.assertIn('gh-new-login', [item['ref'] for item in logins['logins']])
         meta = os.path.join(self.gh_state, 'repos', f'{GH_OWNER}__gh-new-app', 'meta.json')
         self.assertTrue(os.path.isfile(meta), f'expected stand-in GitHub repo created at {meta}')
         self._assert_in_board_project_list('gh-new-app', target_dir)

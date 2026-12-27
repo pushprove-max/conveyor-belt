@@ -27,7 +27,7 @@
 # began, as any reader does: a build of its own after the wait ran past the feed's time limit (watch.py
 # SNAPSHOT_LIMIT) when one build takes most of it, and was killed (#2863).
 # A build with no `watch` feed (GITHUB unset) reads GitHub's answers, and the Claude usage readings the guard reads,
-# from SNAPGH, asked (github(), lib/issues.sh; guardread()) before the lock is taken: a slow GitHub then never holds
+# from SNAPGH, asked (github(), lib/github.sh; guardread()) before the lock is taken: a slow GitHub then never holds
 # the lock, and with it every other writer (the stream's, which has its own GitHub folder), until it answers. One
 # call asks at a time (SNAPGH.lock), and a call asks nothing when another one asked after it began (--fresh) or after
 # the kept snapshot's build began (the writer): two calls for one rebuild ask GitHub once.
@@ -62,63 +62,8 @@ case ${2-} in
   --times) fresh='' times=1 ;;
   *) echo "usage: conveyor.sh snapshot [--fresh|--times|--live|--part tests|heals]" >&2; exit 2 ;;
 esac
-# Whether an input of the kept snapshot changed after its build began (KEPT's time is when that build began). The map's
-# folder (M) counts by its own time as well as by its map files': a run's progress file that is removed (mapend(), as
-# `testmap stop` ends a build) is newer than nothing, but its removal dates the folder. The host file (testTmpfs, read
-# by spnow(), lib/suiteplan.sh) and the suite's timings (SUITERUNS, lib/testlist.sh) are named here as those files
-# name them: their libs are not loaded yet. The test actions' records and output (TESTACTS, lib/paths.sh: a suite
-# plan's progress) count too. Of the test actions' folder, its files count but not the folder's own time or neverloads, which
-# the build itself writes (testfiles.sh), so a build would make the next one due. GitHub's limit (GHLIMIT, health's
-# reason while it lasts) and the benchmark runs file (bench/swe/runs.jsonl, the bench part's runsKey: `bench swe runs
-# archive` changes it alone) count too. `bench swe runs delete` of the last run removes runs.jsonl: a runs file there
-# or not as it was when the kept build began (KEPTRUNS, 1 or 0, which snapkeep keeps with the snapshot) makes it due.
-# With no such line (an older engine's build), the benchmark folder (sw) counts by its own time as M does. Bug: it
-# always did, and a build that wrote the benchmark's versions.json there (putversions(), pylib/snapshot/bench.py)
-# made the next build due. Of the benchmark folder's files, board.json counts too: a running benchmark rewrites it at
-# each task (swe_live(), bench/swe.sh), and the build reads it but never writes it. Bug: with KEPTRUNS set it did not,
-# and the Benchmarks tab showed the task before until the kept snapshot was SNAPOLD old.
-# The pack (M/project.json: its test.map, say), the map file the project keeps itself (KEPTMAP: the one the kept build
-# read, as snapkeep names it) and the release run's record (release/run.json, which `release-run stop` writes alone) count
-# too: each is edited in place, which dates no folder. So do the release hold (RELHOLD, lib/push.sh: relhold() writes
-# in place the version of the run that holds it, which relwait() reads) and the flaky-test record (FLAKY, lib/flaky.sh:
-# flakyreopened() writes it in a GitHub ask, only when it changed), which flakyput() replaces with a rename: that dates
-# only the state folder, which is no input. Both are named as SUITERUNS is. KEPTMAP and KEPTRUNS are read with a
-# builtin: no program more on a read. KEPTMAP's second line is 1 or 0: the map file there or not as the kept build
-# began; there or not now as it was not makes the snapshot due, as KEPTRUNS does for runs.jsonl (no such line: an
-# older engine's build). Bug: a map file removed outside .conveyor dates no folder that counts, so the Board kept the
-# old map until the kept snapshot was SNAPOLD old.
-KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs KEPTREAD=$KEPT.records
-snapinputs() {
-  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' me='' own=() rw='' swd=()
-  local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/declined.jsonl" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUESREAD" "$CARDS" "$M"
-    "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
-  { { read -r mp && { read -r me || :; }; } < "$KEPTMAP"; } 2>/dev/null
-  if [ -n "$mp" ]; then
-    case $me in
-      1) [ -e "$mp" ] || return 0 ;;
-      0) [ ! -e "$mp" ] || return 0 ;;
-    esac
-    f+=("$mp"); own=(-o -path "$mp")
-  fi
-  { read -r rw < "$KEPTRUNS"; } 2>/dev/null
-  case $rw in
-    1) [ -e "$sw/runs.jsonl" ] || return 0; swd=(! -path "$sw") ;;
-    0) [ ! -e "$sw/runs.jsonl" ] || return 0; swd=(! -path "$sw") ;;
-  esac
-  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS" ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$sw/*" "${swd[@]}" -o -path "$CARDS/*.answered" \
-    -o -path "$sw/runs.jsonl" -o -path "$sw/board.json" -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" -o -path "$M/test-map.build.json" -o -path "$M/project.json" -o -path "$CARDS/release/run.json" "${own[@]}" \) \
-    -newer "$KEPT" -print -quit 2>/dev/null)" ]
-}
-snapresting() {
-  local until
-  { read -r until < "$KEPT.rest"; } 2>/dev/null && [[ $until =~ ^[1-9][0-9]{0,10}$ ]] || return 1
-  SNAPWAIT=$((until - EPOCHSECONDS))
-  (( SNAPWAIT > 0 && SNAPWAIT <= 300 ))
-}
-# An input can start a waiter during rest. A clock tick alone cannot.
-snapwanted() { snapinputs || { ! snapresting && ! p_newer "$KEPT" "$SNAPOLD"; }; }
-snapdue() { ! snapresting && { snapinputs || ! p_newer "$KEPT" "$SNAPOLD"; }; }
-snaptrailing() { ! snapresting && snapinputs; }
+# shellcheck source=snapshot-inputs.sh
+. "$HERE/commands/snapshot-inputs.sh" || exit 1
 # GitHub's answers the next build reads (the feed's, or SNAPGH as snapask() asked them), with the landing pull request
 # as prsync() brought it to GitHub's state ($LANDPR: snapask() runs it, and health reads it), as one sum, then the
 # oldest readAt of the issues (none: -). KEPT.gh holds the kept snapshot's (snapkeep takes it before the build reads
@@ -159,7 +104,7 @@ snapsums() { snapghsum; snapdaysum; }
 # Whether GitHub's answers are still those of the kept snapshot's build (KEPT.gh), as snapsame reads them: the same sum,
 # the same day files' sum and local day (snapdaysum, KEPT.gh's second line), and a read that began in the same second, or the kept
 # build's read began in a later second than the last change of the card records, the retried lines and the control
-# record. A build compares a readAt with a time of theirs (a resumed split's line: upnext.py; a filed line: cards.py
+# record. A build compares a readAt with a time of theirs (a resumed split's line: snapshot/upnext/; a filed line: cards.py
 # readat; a hold: records.py), so a later read can clear a hold while the answers are the same; once the kept read is
 # past every such time, a later one changes nothing.
 snapghsame() {
@@ -213,7 +158,7 @@ snapask() { # <since> [nowait]
   local CTL_V; ctlread 2>/dev/null || :
   ( if [ -n "${2-}" ]; then flock -n 9 || exit 3; else flock -w 600 9 || { echo "conveyor: another call asked GitHub for 600 s" >&2; exit 1; }; fi
     [ ! "$SNAPGH/at" -nt "$1" ] || exit 0
-    # What github() keeps (lib/issues.sh), but the label times (labelled) only when an open issue names the label
+    # What github() keeps (lib/github.sh), but the label times (labelled) only when an open issue names the label
     # (BUILT): the snapshot reads them only then, and each question is a program or more a build (t_snapexec).
     local i; : > "$SNAPGH/at" || exit 1
     if i=$(openissues "$FIELDS" 2>/dev/null); then printf '%s\n' "$i" > "$SNAPGH/issues.new" && mv -f "$SNAPGH/issues.new" "$SNAPGH/issues"
@@ -252,8 +197,7 @@ snapask() { # <since> [nowait]
 # place as the build reads it (no program more): once that file is newer than KEPT, snapprint gives only those notes
 # whose lines it still holds.
 # KEPTREAD holds how many lines each card had in the copy of the card records the kept snapshot's build took
-# (`<count>\t<card>`, one card a line: snapcopy keeps them with its copy, so a build never reads the whole records to
-# count them), put in place after the rename and dated then, so it is newer than the snapshot it goes with
+# (`<count>\t<card>`, one card a line), put in place after the rename and dated then, so it is newer than the snapshot
 # (recordsnow reads it): a card's line past its count came after that build's copy, whatever time it was stamped with.
 # A line that waited for the records' lock was stamped before the build began and appended after the build copied the
 # records, so its time alone left it out of both. Counts, not the records' size: a rewrite (retry or stop, moveout();
@@ -270,33 +214,8 @@ snapask() { # <since> [nowait]
 # there for each read (the build is then whole, put in place even when the removal ends before the rename).
 # snapfed <feed> [<file>...] -- true when the feed folder and each file named are still there (builtins only).
 snapfed() { local f; [ -d "$1" ] || return 1; for f in "${@:2}"; do [ -e "$f" ] || return 1; done; }
-# A build that fails is recorded in SNAPFAIL, one line {since, error}: since, when the kept snapshot's build began
-# (KEPT's time, as snapshotAt gives it; null with no kept snapshot), and error, the first line the build wrote to
-# stderr that is not blank and is no notice (KEPT.err, snapkeep; none: that the build exited <rc> with no message).
-# The notices are pylib.snapshot's, which it gives on stderr, where the bash build gives them on SNAPSAY: that it is
-# made from the whole card records (keptrows(), pylib/snapshot/rowsio.py), a set-aside record put back (qnote(),
-# records.py), and the history not written (snaptail.py). A bad record line set aside (quarantine(), lib/views.sh, and
-# records.py) is a notice of both builds, on stderr. snapprint gives it
-# as snapshotFailed while it is newer than KEPT, so the Board and `foreman status` say why the snapshot they show is
-# old (#2609: every build failed for an hour, and the Board showed the belt paused, as the last good snapshot said).
-# A build that is kept removes it. Written whole and renamed into place: a reader never reads half a line.
-SNAPFAIL=$KEPT.failed
-snapfailed() { # <rc>
-  local l e='' k since=''
-  { while IFS= read -r l; do
-      case $l in *[![:space:]]*) ;; *) continue ;; esac
-      case $l in 'conveyor: the snapshot is being made '*'from the whole card records '*'; this one takes longer' \
-        | 'conveyor: a set-aside record of card '* | 'conveyor: '*' is not a whole record of a known step (the check refused '*'); it is set aside in '* \
-        | 'conveyor: cannot write '*'; the history the Board reads is the last one written' \
-        | 'snaptimes '*) continue ;; esac
-      e=$l; break
-    done < "$KEPT.err"; } 2>/dev/null
-  [ -n "$e" ] || e="the snapshot build exited $1 with no error message"
-  SNAPWHY=$e
-  [ ! -s "$KEPT" ] || { read -r k _ < <(p_mtimes "$KEPT") && since=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${k%%[.,]*}"); }
-  jq -nc --arg s "$since" --arg e "$e" '{since: (if $s == "" then null else $s end), error: $e}' > "$SNAPFAIL.new" \
-    && mv -f "$SNAPFAIL.new" "$SNAPFAIL" || rm -f "$SNAPFAIL.new"
-}
+# shellcheck source=snapshot-failure.sh
+. "$HERE/commands/snapshot-failure.sh" || exit 1
 # shellcheck source=snapshot-times.sh
 . "$HERE/commands/snapshot-times.sh"
 # pylib.snapshot's build (pylib/snapshot/assemble.py) on SNAPARGS (snapfacts(), lib/snapshot.sh): the daemon's (its
@@ -335,7 +254,9 @@ snapkeep() {
   return "$rc"
 } 8>>"$KEPT.rest"
 snapmake() {
-  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep q w=$KEPTRUNS.$BASHPID
+  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.new g had=() e ep q w=$KEPTRUNS.new
+  # SNAPLOCK serializes builds. Discard any unfinished publication before starting another.
+  rm -f -- "$c" "$w" || return 1
   [ -z "$feed" ] || for a in "$feed"/*; do [[ $a = *.new ]] || [ "$a" = "$feed/issues" ] || [ ! -e "$a" ] || had+=("$a"); done
   for a in "$KEPT".*.asked "$KEPTREAD".* "$KEPTRUNS".*; do
     case $a in
@@ -353,9 +274,11 @@ snapmake() {
   local tm='' m=$KEPTMAP.$BASHPID; packget test.map tm 2>/dev/null || tm=''
   case $tm in '' | off) tm='' ;; /*) ;; *) tm=$MAIN/$tm ;; esac
   { printf '%s\n' "$tm"; [ -z "$tm" ] || { [ -e "$tm" ] && echo 1 || echo 0; }; } > "$m" 2>/dev/null || rm -f "$m"
-  # Whether the benchmark runs file is there as this build begins, for snapinputs: kept (KEPTRUNS) only with the
-  # snapshot this build keeps, so a failed build leaves the kept snapshot's.
-  { [ -e "$ST/bench/swe/runs.jsonl" ] && echo 1 || echo 0; } > "$w" 2>/dev/null || rm -f "$w"
+  # Keep both presence flags with the snapshot so snapinputs sees removals too.
+  {
+    [ -e "$ST/bench/swe/runs.jsonl" ] && echo 1 || echo 0
+    [ -e "$ST/record.error" ] && echo 1 || echo 0
+  } > "$w" 2>/dev/null || rm -f "$w"
   # The build's stderr goes to KEPT.err (one build at a time: the lock), whose first line a failure records
   # (snapfailed), and to the caller's stderr as it is written (tee, waited for before KEPT.err is read). A notice the
   # build gives as it runs (that it is made anew, a set-aside record put back, the history not written) is no error:
@@ -828,16 +751,16 @@ RECPARTS='([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((
 # <snapshotAt>, stays the closing line); of those, a card stopped for the owner's yes
 # (its reason starts with YES or LINTYES, yesforms() with the pack's owner.name: block(), lib/card.sh) is in waiting
 # instead, as views.sh splits health's, with its sentence: the reason after that start; building, waitingCount and
-# running, the running loop's count at its last turn (loop.json, run(): running is every card of it in progress, in
+# running, the running loop's count at its last write (loop.json, run(): running is every card of it in progress, in
 # review and in its Test step too), building and running each with each card in progress (on the kept belt and not
-# landed, or in started) that loop.json's cards do not name, picked at or after loop.json's last write (turncount()
-# writes it before the turn's pick, and again only when it changes, so a read between two picks of one turn has the
+# landed, or in started) that loop.json's cards do not name, picked at or after loop.json's last write (turnsay()
+# writes it when counts or state change, so a read between a pick and the next write can have the
 # card on the belt but not in the count), building not with one loop.json's others names (a `land-branch` card the
 # loop counted in building already, cardsother(); bug: one picked in the second of that write counted twice, 2/4 slots
 # for one card), null when no process of that loop lives, and left out when there is no
 # loop.json (the loop does not run on this machine, so there is no count of it here to read); landed, the
 # count of landed cards waiting for push on the kept belt plus those snapacts adds from the closing rows,
-# except cards loop.json still names (running counts them until the next turn); started,
+# except cards loop.json still names (running counts them until the next update); started,
 # each card picked since that the kept belt does not hold and still in the records, as a
 # belt card {card, issue, name, title, step (from its last step line, as rows.jq names it, roughly), stepAt, landed
 # false, fromRecords true: it is in no full build yet, so it has no track, model or cost; lane and cardKind: those its
@@ -954,7 +877,7 @@ recordsnow() { # <snapshotAt> [<counts>]
            | unique | map(select($have[.] == null or $replaced[.] != null)))}
       | if $ends == [] then . else .loopCards = ($loop.cards // []) | .pushEnabled = ($push != false)
           | .endClosed = ([$new[] | select(.step == "issue" and .result == "ok") | .issue] | unique) end
-      # loop.json is written before its turn picks, and again only when it changes: a card in progress that its cards
+      # loop.json can lag behind a pick: a card in progress that its cards
       # do not name, picked at or after its last write (its mtime, at), is in progress too, on the kept belt or started,
       # and takes a slot: running counts it, building too unless others names it (cardsother(); bug: 0/4 slots beside it).
       | if (.running | type) == "number" then ([([$s.belt | arrays | .[] | objects | select(.landed != true and (.card | type) == "string" and $have[.card] != null and $ended[.card] == null) | {card, t: .pickedAt}]
@@ -968,7 +891,7 @@ recordsnow() { # <snapshotAt> [<counts>]
 . "$HERE/commands/snapshot-reply.sh" || exit 1
 if [ -n "$times" ]; then snaptimesprint; exit; fi
 if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
-  if [ -z "${SNAPNOWRITE:-}" ] && snapwanted; then
+  if [ "$1" != status ] && snapwanted; then
     # None of the reader's descriptors stays open in the writer (the engine's own stderr, LOGFD, too): a reader that
     # reads this one's output to its end (watch.py) would wait for the writer's build.
     # Nor the feed's stages file (CONVEYOR_SNAPSTAGES, snaptime): the feed does not wait for the writer's build.

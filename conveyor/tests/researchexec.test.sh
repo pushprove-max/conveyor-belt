@@ -93,6 +93,7 @@ t_researchexec() {
   mkdir -p "$engine/lanes" "$CODEX_HOME"
   local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
   researchver "${engine%/conveyor}"
+  researchtimeout
   researchexec_stubs
 
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}
@@ -343,6 +344,7 @@ t_researchclaudeabsent() {
     && [ ! -e "$w/.claude/settings.local.json" ] \
     || fail "exec without claude wrote settings or wrong error: $out"
   # 3. Standalone Claude research lane works with claude present and no plugin installed/active.
+  researchtimeout
   researchexec_stubs
   git -C "$R" worktree remove --force "$w" || fail "worktree remove failed"
   local -x CLAUDE_CONFIG_DIR="$T/$CASE/no-plugin-claude"
@@ -517,6 +519,7 @@ t_researchhostremote() {
   mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor" "$sb"
   local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
   researchver "${engine%/conveyor}"
+  researchtimeout
   researchexec_stubs
   git -C "$R" remote add origin 'git@github.com:org/app.git' 2>/dev/null \
     || git -C "$R" remote set-url origin 'git@github.com:org/app.git'

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The list ONLY is for a run limited by --only that asks for the open issues (turnask(), lib/run.sh): the
 # issues the run names (ONLYNAMED, given) and the closed GitHub sub-issues of this repository under them now, at any
-# depth, printed. The pick grows ONLY from the open issues alone (upnext.py, testpick(): the parts of an open one,
+# depth, printed. The pick grows ONLY from the open issues alone (snapshot/upnext/, testpick(): the parts of an open one,
 # and each whose parent, its umbrella, is in ONLY), so a closed part gave no follow-up and no part of its own. Read
 # again at each refresh: a part that closes during the run (landed and closed by its push) is taken in, and one moved to
 # another parent is let go. An open part is left to that pick, which reads its parent as GitHub has it then. A deleted
@@ -24,12 +24,14 @@ onlyparts() { # <the named issues json>
 # The loop forwards wakes to this job. A wake during a read asks for one more read.
 # WINCH wakes the loop without sending its own notification back to the reader.
 issuereader() { # <loop pid>
-  local timer='' pending='' gap err=$ISSUES.err msg until began
+  local timer='' pending='' gap err=$ISSUES.err msg until began nopack told=''
   [ -e "$ISSUES" ] || touch "$ISSUES.waiting" || return 1
   trap 'pending=1; [ -z "$timer" ] || kill "$timer" 2>/dev/null' URG
   while kill -0 "$1" 2>/dev/null; do
-    pending='' gap=$POLL
-    if ! ghwait >/dev/null; then
+    pending=''
+    packturn
+    gap=$POLL
+    if [ -z "$nopack" ] && ! ghwait >/dev/null; then
       began=$SECONDS
       # Keep the last failure visible to the Board while the next read waits for GitHub.
       if asked >/dev/null 2>"$err.new"; then

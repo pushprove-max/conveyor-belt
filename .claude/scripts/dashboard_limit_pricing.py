@@ -681,7 +681,7 @@ class _CardPricing:
                     seen[x] = (k + 1, ways | ({r} if r else set()))
 
 
-def card_costs(part, kept=None, *, lane_counts=None):
+def card_costs(part, *, lane_path=None, lane_counts=None):
     """Conveyor's cards priced: each finished session (build, fix, rebase), review (Codex too) and judge call (seats,
     judge, and split: the rows view makes a step of a judge or split line only when it has sec) at the list
     price of the model that ran it, from the token split its record line holds. A finished step is priced only at the
@@ -741,8 +741,8 @@ def card_costs(part, kept=None, *, lane_counts=None):
     `stats.byModel` tokens are left out of `seen`. The part's `research` ({worktree, projects}: the research lane's folder and Claude Code's projects
     folder), taken out of the part, adds the model IDs its sessions ran from that time on (lane_models), one session
     each: they are no card's step. An ID only they ran has lane: true, as the belt never runs it: the Board counts its
-    sessions, and does not list it as a model with no price. With <kept>, the transcripts read are kept in
-    <kept>.lanes, so the next call reads only the ones new or changed (lane_models).
+    sessions, and does not list it as a model with no price. With lane_path, lane_models keeps the transcripts
+    there so the next call reads only the ones new or changed.
     """
 
     _reset_builtins()
@@ -755,12 +755,7 @@ def card_costs(part, kept=None, *, lane_counts=None):
     since, seen = part.pop("since", None), {}
     pricing = _CardPricing(unrounded, since)
 
-    # The snapshot keeps exact prices with the card's metrics. Always refresh moving estimates below.
-    if kept is None:
-        got = [(card, pricing.priced(card)) for card in part["cards"]]
-    else:
-        got = [(card, kept.price(card, pricing.priced)) for card in part["cards"]]
-        kept = kept.path
+    got = [(card, pricing.priced(card)) for card in part["cards"]]
     for _, g in got:
         pricing.count(g["uses"], seen)
     if isinstance(since, str):
@@ -769,15 +764,15 @@ def card_costs(part, kept=None, *, lane_counts=None):
             if g["rest"]:
                 pricing.estimate_rest(card, med)
     research, steps = part.pop("research", None), set(seen)
-    if kept:
-        # <kept>.lanes names transcripts: lane_models writes it only when something is new, and a part with no research
+    if lane_path:
+        # lane_path names transcripts: lane_models writes it only when something is new, and a part with no research
         # lane (the host record dropped it) never calls it, so a file an earlier version left readable by others is
         # narrowed here, for every snapshot.
-        _usage.private_mode(f"{kept}.lanes")
+        _usage.private_mode(lane_path)
     if isinstance(since, str) and isinstance(research, dict):
         start = _usage.epoch(since)
         lane_counts = lane_models(research.get("projects"), research.get("worktree"), start,
-                                  f"{kept}.lanes" if kept else None)
+                                  lane_path)
     if lane_counts:
         for x, n in lane_counts.items():
             k, ways = seen.get(x, (0, set()))

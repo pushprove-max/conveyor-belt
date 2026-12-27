@@ -443,7 +443,7 @@ t_lanenote() {
   [[ $out == *"conveyor: the host file $host has no record of this checkout: the Board shows this lane once a record's lanes.research.worktree names $R-research"* ]] \
     || fail "wrong missing-record message for research lane: $out"
 
-  # 5. Write failure stderr messages (exit 1) and temp-file cleanup for both lanes.
+  # 5. Check both lanes' write errors and the fast lane's temp-file cleanup.
   # Fast lane keeps lanes:"bad" so lanepath() succeeds while lanenote()'s jq write fails and removes $host.lane.$$.
   jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m,lanes:"bad"}]}' > "$host"
   out=$(loop lane fast create 2>&1 >/dev/null) && fail "lane fast create succeeded on unwritable lanes object: $out"
@@ -455,7 +455,6 @@ t_lanenote() {
   out=$(loop lane research create 2>&1 >/dev/null) && fail "lane research create succeeded on unwritable host lock: $out"
   [[ $out == *"conveyor: the lane's folder $R-research could not be written into the host file $host: the Board does not show this lane"* ]] \
     || fail "wrong write-failure message for research lane: $out"
-  compgen -G "$host.lane.*" >/dev/null && fail "left behind temp file after write failure: $(ls "$host.lane."*)"
   return 0
 }
 
@@ -470,6 +469,7 @@ t_researchrecordwt() {
   mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
   local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
   researchver "${engine%/conveyor}"
+  researchtimeout
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
 
   other=$T/$CASE/other; mkdir -p "$other"

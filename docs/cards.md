@@ -7,6 +7,8 @@ its work kept, until you retry or close it.
 The queue is the list of open issues that Conveyor saves on the build machine. A reader asks GitHub for
 the open issues at intervals set by `tunables.poll` and `tunables.idle` in the project pack.
 A release, `control now` or an issue filed through Conveyor wakes the reader.
+The reader checks the pack again before each read.
+If the reader saves new labels or a new body during a pick, Conveyor checks that issue on the next turn.
 A pick and the start of a card use the saved copy without asking GitHub,
 even if GitHub does not answer. An issue that you edited or closed since the last read can still start
 from that copy. The card's `picked` line shows when the reader began that read in `queueReadAt`.
@@ -73,7 +75,11 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   and its change is in the commit the suite tests, the release suite starts again ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)). The Board
   shows the card as "Release fix".
 - **Split parts**: the parts of an issue that Split large issues cuts into 2 to 6. Each part is a card with no GitHub
-  issue, under the umbrella issue, which stays open and held. If a part has more Done-when items than
+  issue, under the umbrella issue, which stays open and held. All parts and all earlier cards of the issue share
+  its dollar limit (`issueusd` or the limit you set with `retry --usd`). A part that reaches it stops.
+  If a retry can apply the kept patch to main, directly or with a three-way merge, Conveyor keeps the issue
+  whole. The `split` line says `kept` and names the card whose work it uses. If neither works, the usual
+  split rule applies. If a part has more Done-when items than
   `split.doneWhen` in `.conveyor/project.json` allows, Conveyor asks the judge once more. If the second split
   still exceeds the limit and meets the other rules, Conveyor uses it. The `split` line names each part over
   the limit. A part that depends on an earlier part has the line
@@ -157,6 +163,7 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   Conveyor checks it again when that card lands. If the card ends without landing, the wait ends.
   If a landed commit covers the whole change, Conveyor holds the issue or card and takes the next ready item.
   In **Needs you**, **Build it anyway** releases it for its current title and body.
+  A wait for a free slot alone does not start another check of the same work.
   **Close as done** names the commit in an issue comment or in the card record.
   For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
   Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
@@ -588,7 +595,8 @@ At landing, Conveyor counts an item as met if the build or a fix verified it, ev
 A later report of `not met` or a failed check of the item's evidence cancels that result.
 When GitHub hosts the issue and the code in the same repository, the commit and the landing pull request both
 say `Closes #N`. GitHub closes the issue when the push reaches the default branch or when you merge the pull request.
-If the issue is elsewhere, [Conveyor closes it through the tracker](configuration.md#land-as).
+If the issue is elsewhere or Conveyor cannot identify the repository from the Git remote URL, the commit says
+`Issue #N` for a GitHub issue. [Conveyor closes it through the tracker](configuration.md#land-as).
 If any items still need a check after landing, Conveyor lists
 them in a comment when it pushes the card. These items do not delay closure. If all items are met or the card has
 no Done-when check, Conveyor sends no such comment.
@@ -980,7 +988,15 @@ when the brief has no `# Lint` section. The gate then runs as usual.
 - A command that main added with its script after the card's worktree was made, and that has files to check, is
   skipped while the card's tree does not have the script. It runs at the landing gate, on the card's change on main as it is now
   ([Lint](configuration.md#lint)).
-- A fix session gets the first 50 findings on the change and the total count. Then the gate runs again.
+- If the command has a [`fix`](configuration.md#lint), the gate runs it once on the files with findings
+  from the change. The tool can insert lines anywhere. If it changes or removes a line the card did
+  not add or change, Conveyor discards all the tool's edits to that file.
+  The gate checks the files again. The lint line names the command and shows how many findings it corrected.
+  On the Board, open a failed command to see its findings and why the tool could not fix them.
+  If none remain, the card needs no fix session. At landing, a tool correction goes back to review like a
+  session fix. Conveyor discards the edits if the tool fails,
+  runs out of time or leaves a file the check cannot read. The session gets the original findings.
+- A fix session gets the first 50 remaining findings on the change and the total count. Then the gate runs again.
   If any finding remains from the first check, Conveyor blocks the card, even if new findings appear too.
   A finding is the same if the lint command, file and message match. The line number can change.
   If all findings are new, a second session fixes them. Any finding after that blocks the card.
@@ -1014,7 +1030,7 @@ When a fix changes one file, a command with `{files}` checks only the new or cha
 on this card. It checks its full list again if a trigger changes, the pack's `lint` field changes or main
 changes a file it checked. Commands that check the whole project still run when their files or triggers call for it.
 
-- Each lint fix runs before the tests. Its step is `Fix <n>: lint findings`. Conveyor reviews the fix
+- Each lint fix runs before the tests. A fix session has the step `Fix <n>: lint findings`. Conveyor reviews the fix
   even at `reviewsmax` ([When the fix loop ends](#when-the-fix-loop-ends)). The gate before that review does not
   run again on the fixed change.
 - The next landing check uses the same rule as the check before review. Only new findings can get a second
@@ -1055,8 +1071,9 @@ has a finding that got no follow-up issue is checked again with the cards after 
 without it, because a push can start after it. A landed card that has no leftover finding, or a follow-up issue for
 each one, is not checked again with the cards after it, because a push does not check that card.
 
-Then the landing gate runs the push checks on the card's change, when the project's pre-push hook names the push-gate
-variable. For the push checks to run before a card lands, add that variable to the project's pre-push hook: its name is
+The landing gate runs the push checks on the card's change when `test.command` is set to a nonempty string
+and the project's pre-push hook names the push-gate variable. With an empty `test.command`, the hook runs
+only at the push. For the push checks to run before a card lands, add that variable to the project's pre-push hook: its name is
 in the engine reference ([Lint](../conveyor/README.md#lint)). The hook runs in the card's worktree, as for a
 push of the card's change alone: its input line gives the card's change as the local commit and the commit before it as
 the remote's. So the checks that the hook selects by changed files are those of the card. The hook gets the push-gate
@@ -1080,7 +1097,7 @@ fixed. The claim of each of those cards names the card that it lands after. A re
 card whose tests passed before the tests of that card gets no place in the order. It lands first, as the ready rule
 says. A card whose tests pass after it got its place lands first too.
 
-The lint commands must not change the card's work. Before they run, the worktree must have no change that is not
+The `run` commands must not change the card's work. Before they run, the worktree must have no change that is not
 staged, and no file that git does not track or ignore. If it has one, that is an execution error, and Conveyor changes
 nothing. After they run, the staged change, the worktree and the untracked files must be as before. This is also true
 after a command that ran past its time limit. If they are not as before, that is an execution error. Conveyor then puts
@@ -1132,8 +1149,10 @@ A card with no GitHub issue, such as a Tests page card or a main-red fix card, h
 approve it, use Approve on the Board: it adds the approval line to the card and gives the card back if it still waits
 for your yes. If you shut the card while the approval line is written, the approval line stays saved and the card is
 not given back. To say no, use Decline on the Board: the card shuts, and nothing of it lands.
-A reason that you give goes on the card. After Approve gives the card back, the next card of a main-red fix card is
-built again, and it lands when it makes the same policy change. A different policy change stops for a new yes.
+A reason that you give goes on the card. After Approve, Conveyor builds a main-red fix again unless you used
+`land-branch` to take over the repair. In that case the next card starts from the kept patch.
+The same policy change keeps your approval.
+A different policy change stops for a new yes.
 
 A yes gives a condition in one form only: `condition:`, in any case, with the condition after it, as in
 `Visible change approved: <owner>, <date>; condition: <text>`. **Approve with this condition** on the Board writes
@@ -1173,7 +1192,8 @@ The rules `reviewsmin` and `minorstop` set when those findings can end the revie
 - P2: a real defect with a limited effect.
 - P3: a real but minor defect with no wrong result that users or the next card meet. By default the card lists
   an accepted P3 as `MINOR:`. With `p3fix` on or when the review skips the judge for P0 or P1, Conveyor
-  handles it as a P2.
+  handles it as a P2. If a Done-when confirmation is missing, an accepted P3 gets a fix round even with
+  `p3fix` off.
 
 The `review.proof` of the pack (the project's settings, `.conveyor/project.json`) sets the proof that a finding
 needs. `any`, the default, takes any proof that can be reproduced. `real` asks for a proof with what the project really
@@ -1511,7 +1531,8 @@ whatever kind the judge gives it.
 - On a card that is not a follow-up, an accepted finding in the card's own change that is `self-heals`, `cleanup`,
   `already guarded` or `docs drift` gets one fix round first. At the card's first review, such a finding makes the
   review give NO-GO even when `new-p2` would end the loop. For P3 this applies only with `p3fix` on.
-  With `p3fix` off, Conveyor lists that P3 as `MINOR:` and skips its fix. The review's record marks a finding
+  With `p3fix` off, Conveyor lists that P3 as `MINOR:` and skips its fix unless a Done-when confirmation
+  is missing. The review's record marks a finding
   sent for this first fix with `round1: true` on its line of the judge's `accepted` list.
 - At a later review, when each accepted finding is P2 or P3 and its kind is
   `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
@@ -1612,6 +1633,7 @@ entries: when the loop has a free slot, it files one Self-heals batch card for e
 are not harm batch entries and no open card holding one of those entries for that area (a card filed by hand with harm
 batch entries alone does not block it). The card holds up to `rules.batchsize` (10 at first) of these entries, and it
 goes to the queue. The rule is off at first.
+The loop can pick another card while it waits for GitHub to file a batch.
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has
@@ -1931,8 +1953,9 @@ file, does not wait for main: it goes to the fix path instead (a re-run if main 
 its fix rounds are used up or the failure repeats). When a failed case is a fault of the machine and the card's change repairs that fault (the
 repair lane, `conveyor/README.md`, The test step), the review starts. If not, the card waits until the machine passes
 its checks again. When the repair lane passes the failure, the card goes on as a card whose tests passed. When main
-moved since the card's commit, Conveyor fits the change onto current main once per fix round. If a session changes
-files outside the docs to resolve a conflict, the card goes back to review and tests. Otherwise, a `card` verdict
+moved since the card's commit, Conveyor fits the change onto current main once per fix round. The card goes back
+to review and tests if the fast resolver's merge needs review or a session changes files outside the docs
+to resolve a conflict. Otherwise, a `card` verdict
 sends the failures straight to the fix session. With no `card` verdict, what failed runs again on the newer main,
 even when Conveyor could read no verdicts.
 After the fix, the tests run again under the same rules. The review also starts if main is red after a wait,
@@ -2085,8 +2108,9 @@ An unnamed stop, a Test step timeout
 or a file left untested prevents this landing.
 The same applies if the last allowed review leaves no P0 or P1. The card skips the wait and a second review.
 If changed tests stop early and all the failures also occur on main, the card goes to review
-without another test run when main is red. After GO, if only main's cases failed and early stopping
-left files untested, Conveyor retries once with early stopping off. If the run times out or still leaves files untested,
+without another test run when main is red. After GO or a last review with no P0 or P1 left,
+Conveyor runs the selected tests past the first failure, including later cases in the same file.
+If the run times out or still leaves files untested,
 the card waits for main to change.
 The landed record and the pull request name each case, for example
 `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
@@ -2219,7 +2243,8 @@ One push worker runs beside the loop for each project. It checks for landings an
 even when a pick takes a long time. If more cards land during a push, the worker checks them together when
 that push ends. Push now uses the same lock. A loop that runs from a checkout keeps pushing until a restart
 is due. The loop then keeps picking until the current push ends.
-The new worker takes the next push and keeps the retry time and batch hold.
+The next push waits up to five minutes for the restart. If the restart still has to wait, the current worker
+can push. The new worker keeps the retry time and batch hold.
 
 The push closes the issue of each card that it carries. With **Push on landing** off, the issue of a landed card stays
 open until you push. The Board and `/pulse` show it as "landed, not pushed", and the queue does not list it. A parent issue, such

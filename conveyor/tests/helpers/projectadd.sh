@@ -197,6 +197,32 @@ pa_stop_pid() {
   [ -z "${1-}" ] || { kill "$1" 2>/dev/null || :; wait "$1" 2>/dev/null || :; }
 }
 
+# Write a valid pack containing a lint command that creates an outside marker file.
+pa3_write_lint_pack() { # <repo_dir> <marker_file> [extra_cmd]
+  local repo=$1 marker=$2 extra=${3:-}
+  mkdir -p "$repo/.conveyor" || fail "could not create .conveyor"
+  printf 'lint target\n' > "$repo/lint-target.txt"
+  jq -n --arg cmd "touch $marker" --arg ex "$extra" '
+    {
+      owner: {name: "Dana"},
+      labels: {built: "built", followup: "followup", type: "type", priorities: ["P1"], areaPrefix: "area:", nonProductAreas: []},
+      productPaths: ["src/"],
+      test: {command: "true", full: "true"},
+      linkFromMain: [],
+      push: {env: {}},
+      remote: "origin",
+      defaultBranch: "trunk",
+      models: {},
+      lint: {commands: (
+        [{files: ["*.txt"], run: $cmd}]
+        + (if $ex != "" then [{files: ["*.txt"], run: $ex}] else [] end)
+      )}
+    }
+  ' > "$repo/.conveyor/project.json"
+  git -C "$repo" add lint-target.txt .conveyor/project.json \
+    && git -C "$repo" commit -q -m "add lint pack" || fail "could not commit lint pack"
+}
+
 pa_answers_github() { # <out_file> [target_dir]
   jq -n --arg td "${2:-}" '
     {
@@ -209,8 +235,10 @@ pa_answers_github() { # <out_file> [target_dir]
 
 # The worker holds the lock from before its start acknowledgement through its final state write.
 pa_wait_terminal() { # <job_id> -> sets PA_ST
-  flock -w "$WAIT_CEILING" "$PA_MACH/project-add.lock" true || fail "project worker $1 did not release its lock"
+  local locked=''
+  flock -w "$(loadlimit 60)" "$PA_MACH/project-add.lock" true || locked=1
   PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$1" --json) || fail "could not read project status for $1"
+  [ -z "$locked" ] || fail "project worker $1 did not release its lock: $PA_ST"
   jq -e '.state == "done" or .state == "failed"' <<<"$PA_ST" >/dev/null \
     || fail "project job $1 did not reach terminal state: $PA_ST"
 }

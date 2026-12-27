@@ -11,6 +11,18 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
+# A resumed result charged the previous conversation again while the CLI was still running.
+t_agyliveresume() {
+  printf '%s\n' '{"id":"c1","total":{"input":300,"read":500,"output":60}}' > "$T/$CASE/wt.out.agybase"
+  agywatched <<'SH'
+echo '{"event":"init","conversation_id":"c1"}'
+echo '{"event":"result","result":{"usage":{"input_tokens":1000,"cache_read_tokens":600,"output_tokens":80}}}'
+exec sleep 20 # sleep: watch ends the stalled CLI after it records the result
+SH
+  jq -e '.usage.input == 100 and .usage.read == 100 and .usage.output == 20' <<<"$REC" >/dev/null \
+    || fail "live result counted earlier agy turns: $REC"
+}
+
 # Bugs: an agy build left no <worktree>.claudelast, or one with the result's sum of the session (500000), the context
 # of its first step that reports a usage (9000) or of its last step, which reports none, and not the context of its last
 # step that reports a usage (60000, in either token split), so a fix on the same model started cold; the fix was not
@@ -50,7 +62,7 @@ t_agyapiresume() {
 # Bugs: an agy fix resumed a record of another agent, model, age or context, an id not of OCIDRE's form or a file of two
 # records; fixlost() took an agy try that answered (a SUCCESS, an error after turns), was refused by the API (a 429) or
 # resumed nothing for a lost conversation; resumeid() resumed a build cut off before a step of the model; or an output
-# with no step usage left a stale record.
+# with no step usage kept the build context and let the next fix resume.
 t_agyresumeodd() {
   setup "[$(issue 7 2026-01-01)]"
   fx_in 'w=$T/$CASE/w ok="{\"id\":\"cv-1\",\"agent\":\"antigravity\",\"end\":$EPOCHSECONDS,\"ctx\":60000,\"model\":\"gem-1\",\"account\":\"\",\"step\":\"build\"}" e="{\"event\":\"result\",\"result\":{\"status\":"
@@ -61,8 +73,10 @@ t_agyresumeodd() {
     l none "{\"event\":\"init\",\"conversation_id\":\"cv-1\"}"; l noturns "$e\"ERROR\",\"error\":\"not found\"}}"; l turns "$e\"ERROR\",\"num_turns\":2}}"; l success "$e\"SUCCESS\"}}"
     l api "$e\"ERROR\",\"error\":{\"code\":429,\"message\":\"Resource has been exhausted\"}}}"; l fresh "" ""
     echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\"}" > "$w.out"; resumeid "$w.out" antigravity || echo noanswer=none
-    printf "%s\n" "$ok" > "$w.claudelast"; claudelast "$w" antigravity gem-1 "" fix; [ -e "$w.claudelast" ] || echo nousage=gone'
-  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[cv-1]' 'old=[]' 'big=[]' 'model=[]' 'badid=[]' 'codex=[]' 'two=[]' 'empty=[]' 'missing=[]' none=lost noturns=lost turns=found success=found api=found fresh=found noanswer=none nousage=gone)" ] \
+    printf "%s\n" "$ok" > "$w.claudelast"; claudelast "$w" antigravity gem-1 "" fix
+    jq -c "select(has(\"ctx\")) | {id, step, ctx}" "$w.claudelast"
+    printf "nousage=[%s]\n" "$(fixresume "$w" gem-1 "" antigravity)"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[cv-1]' 'old=[]' 'big=[]' 'model=[]' 'badid=[]' 'codex=[]' 'two=[]' 'empty=[]' 'missing=[]' none=lost noturns=lost turns=found success=found api=found fresh=found noanswer=none '{"id":"cv-1","step":"fix","ctx":null}' 'nousage=[]')" ] \
     || fail "fixresume(), fixlost(), resumeid() or claudelast() on odd agy records and outputs: $(cat "$T/$CASE/run.out")"
 }
 

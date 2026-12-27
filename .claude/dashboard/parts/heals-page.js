@@ -238,7 +238,7 @@
   function headEl() {
     const ctx = S.ctx, box = h('div', 'sh-head'), side = h('div', 'sh-head-side');
     const title = h('div', 'sh-head-main');
-    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one. Fix them in batch cards for each area, or move one up to harm when it shows up in real logs. The Real bugs here wait for you until they are fixed or dropped.'));
+    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next check. Conveyor does not build them one by one. Fix them in batch cards for each area, or move one up to harm when it shows up in real logs. The Real bugs here wait for you until they are fixed or dropped.'));
     title.append(aboutEl());
     const pill = h('span', 'sh-pill');
     const link = h('a', 'btn btn-quiet sh-rules', 'Rules › Self-heals');
@@ -728,7 +728,7 @@
     if (S.sheet) sheet.drawSheet();  // the drawer, over the page drawn under it
     if (!S.sheet && !detail.detailShown()) refocus(k);
   }
-  const emptyBox = (ctx) => ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards fix an area\'s entries. When a review sorts a finding so, it shows here.');
+  const emptyBox = (ctx) => ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next check. Conveyor does not build them one by one: batch cards fix an area\'s entries. When a review sorts a finding so, it shows here.');
   function areaGroup(key, title) {
     const sec = h('section', 'sh-area-group'), head = h('div', 'sh-section-head'), count = h('span', 'sh-section-count'), grid = h('div', 'sh-area-grid');
     sec.dataset.group = key;

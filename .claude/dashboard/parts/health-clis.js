@@ -149,7 +149,10 @@
       else if (!current.pending && !current.readError) box.append(h('div', null, 'No cached CLI reading.'));
       return box;
     }
-    const model = rules.table(data, window.DASH_APP.update?.me());
+    // Regular checks refresh busy processes and cooldowns but omit admin output.
+    const history = current.data?.history;
+    const reading = !live && history && readingKey(history) === readingKey(data.history) ? { ...data, history } : data;
+    const model = rules.table(reading, window.DASH_APP.update?.me());
     if (model.polling) poll(ctx, current);
     const table = h('table', 'metrics-table cli-versions'), tr = table.createTHead().insertRow();
     tr.append(h('th', null, 'CLI'), ...model.columns.map((name) => h('th', null, name)));

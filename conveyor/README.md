@@ -91,7 +91,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
 - `p3fix` (**Fix P3 review findings** under **Rules** → **Models & AI** → **Reviews**):
   `rules.p3fix` defaults to off, including on older records without it, regardless of the queue rule `P3`.
   When on, Conveyor handles accepted P3 review findings like P2 findings. When off, it lists them
-  as `MINOR:` unless the review skips the judge for P0 or P1 (below, The judge).
+  as `MINOR:` unless the review skips the judge for P0 or P1 or a Done-when confirmation is missing (below, The judge).
 - In each project, set **Least reviews per card** and **Most reviews per card** under **Reviews** or run
   `conveyor.sh control rules reviewsmin=2 reviewsmax=4`. Each rule overrides its pack setting,
   `review.minReviews` (default 1) or `review.maxReviews` (default 3). Both take whole numbers from 1 to 50.
@@ -148,7 +148,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   file, so the cases after the failed one run too; its cases that passed run again too, unless the test command
   leaves out the cases that its `CONVEYOR_TEST_RERUN` list names as passed. Off, the step runs every case that it
   selects. A release's suite runs every case with either setting. Conveyor turns off early stopping while main is
-  red and for main-red fix cards. It still skips flaky cases and files with a cached pass.
+  red, for main-red fix cards, after GO and after a last review that leaves no P0 or P1.
+  It still skips flaky cases and files with a cached pass.
 - `teststeponly`: the rule Only the Test step runs tests, off by default. On, the card rules of each session leave out
   each paragraph that starts with the line `Your own test runs, in a build or fix session:`. In their place, the rules
   say that the Test step runs the tests and that a session reads the last Test step's result. The card's command
@@ -458,7 +459,7 @@ The event or clock tells the loop which work to do.
   again, with those cards counted.
   An idle `serve` skips the pick when none of its cards are in progress and
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
-  GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
+  GitHub gives, the day, the next rule deadline, and the size and change time of the card records, the control record and the record of the cards with
   no GitHub issue. The loop keeps them as one line, `pickinputs`, in the state folder. A full pick still runs every
   300 seconds, and at the first check after one of the inputs changes. While a card with no GitHub issue that has not
   started waits on an issue of another repository, the loop always makes a full pick: the inputs do not show when that issue
@@ -696,7 +697,8 @@ and otherwise makes a NO-GO as a P2 does (a review whose findings are all P2 or 
 unless the card is at the follow-up depth cap and the review is not its last, the review comes before review `reviewsmin`,
 or the rule `minorstop` is off: `new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
 an issue with none counts as P3). A review that skips the judge for P0 or P1 keeps its P3 findings too.
-Otherwise, with `p3fix=off` (the default), a P3 becomes a
+If a Done-when confirmation is missing, accepted P3 findings get a fix round even with `p3fix=off`.
+Otherwise, with `p3fix=off` (the default), an accepted P3 becomes a
 `MINOR:` line of the review: listed and counted on the card's review line, with no fix round and no follow-up, and a
 review left with no other finding is a GO. This holds with the judge off too, where every finding is accepted. A
 line the reviewer itself starts with `MINOR:` is a finding. A declined finding causes no fix round and no
@@ -748,6 +750,8 @@ expire), also `docs drift` on a line that the card changed: it becomes a `SELFHE
 follow-up, and the review's record line holds it in `judge.selfheals`. On a card that is not a follow-up, an accepted finding
 of another kind in the change gets one fix round first: at the card's first review, such a finding makes the review
 give NO-GO, the fix round gets it, and its line of `judge.accepted` holds `round1: true`.
+For P3 this applies only with `p3fix` on. With it off, Conveyor lists the finding as `MINOR:` unless
+a Done-when confirmation is missing.
 At a later review, if each accepted finding is P2 or P3 and has a kind other than `harm`, the findings go to
 their lists and the review gives GO. When a P0 or P1, a `harm` finding, or
 a finding with no kind, is beside them, the review gives NO-GO. A finding that cannot be written to its list
@@ -774,7 +778,7 @@ closed files nothing (exit 2).
 `conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries of the self-heals list and of
 the docs list against main with calls of a
 first and a second reader: the defaults in `conveyor/lib/control-defaults.json` (`defaults.heals.check.first` and
-`check.second`, falling back to the first Claude model in the catalogue when the default is missing), or the models that
+`check.second`), even when Claude does not list them, or the models that
 `conveyor.sh control heals check.first|check.second <model> [<effort>]` sets, on Claude, Codex or OpenCode. Each call
 can only read the copy of main. `conveyor.sh heals fix` (the Board's "Fix comments with <fixer>") runs its fixer,
 judge and larger model on the models that `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets, else on the
@@ -1642,8 +1646,9 @@ on as after a failed Test step. If the run finishes and each failed case has the
 the review starts at once. The review prompt lists each case and its verdict.
 When a failed case is a fault of the machine, the line is `held`, not `fail`, and the card goes to the repair
 lane. When the lane passes the card, the review starts. If not, the card waits until the machine passes its checks
-again. If main moved, Conveyor fits the change onto current main once per fix round. If a session changes files
-outside the docs to resolve a conflict, the card goes back to review and tests. Otherwise, a `card` verdict sends the
+again. If main moved, Conveyor fits the change onto current main once per fix round. The card goes back to review
+and tests if the fast resolver's merge needs review or a session changes files outside the docs to resolve
+a conflict. Otherwise, a `card` verdict sends the
 failures straight to the fix session. With no `card` verdict, what failed runs again on the newer main.
 The same fix limit and repeat-failure block apply.
 After the fix, the tests run again
@@ -1748,7 +1753,9 @@ The reason is the first such why. A card's run that passes is also a run with no
 records (see below), and no record is of that file: the filter ran no case. Before the step runs again, Conveyor records
 what that run passed in `<worktree>.rerun`, keeps its `off` lines (flaky cases and cache hits), removes that file's
 `ok`, `fail` and `pass` lines, and adds a `fail` line with no case for that file. The next try skips the files that
-passed and runs that file whole, also when only its `fail` line puts it on the list. The log says
+passed and runs that file whole. Without a Card Spine, a file the map still selects runs even
+if it falls past the file limit. If the change edits that file and the whole file runs no case,
+the card goes to a fix session for `zero cases:`. The log for the empty filter says
 `its filter (<cases>) ran no case, so <file> runs whole`. A retry of a blocked card gets the changed list. Nothing of a
 run with no result goes to main, to `mainred.json`, to a wait for main or to a fix session. The step's `test` line has
 the reason `no result: <why>`, and the test step runs again. This is also true for a card that a restarted loop adopted. After the third such run in a
@@ -1855,8 +1862,8 @@ failure gets a verdict:
   `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
   Main's fix card still gets the `main` cases. A release still needs every test to pass.
   If changed tests stop early and all the failures also occur on main, the card goes to review
-  without another test run when main is red. After GO, if only main's cases failed and early stopping
-  left files untested, Conveyor retries once with early stopping off.
+  without another test run when main is red. After GO or a last review with no P0 or P1 left,
+  Conveyor runs the selected tests past the first failure, including later cases in the same file.
   With a P0 or P1 left, a timeout or a run that still has untested files, the card gives way and waits for main
   to change. Conveyor then fits the change
   onto main and tests it again.
@@ -1866,7 +1873,8 @@ failure gets a verdict:
   the other entries' fix cards fix those cases. If no open card still holds one of those failing cases when the card
   reaches landing, the landing is refused and the card runs its tests again. Otherwise, including when a file of its run
   did not run or ran out of time, it does not go on as if it passed. When main moved since its commit, its change first
-  goes onto current main once per fix round. If a session changes files outside the docs to resolve a conflict,
+  goes onto current main once per fix round. If the fast resolver's merge needs review or a session changes
+  files outside the docs to resolve a conflict,
   the card goes back to review and tests. Otherwise, what failed runs again only if no case has a `card` verdict.
   A pass lets the card go on to land. Otherwise the failure goes to a fix round, unless the card has
   had its last test fix round or the run repeats one from before an earlier test-fix round (same base commit, `main`
@@ -1934,8 +1942,9 @@ failure gets a verdict:
 - **flaky**: it failed on the first run and passed on the run again (Flaky tests, below).
 
 When main has moved since the card's commit, Conveyor fits the change onto current main once per fix round.
-If the change no longer applies, a session resolves the conflict. If that session changes files outside the
-docs, the card goes back to review and tests, even with a `card` verdict.
+The fast resolver or a session can resolve a conflict. The card goes back to review and tests even with a
+`card` verdict if the fast resolver's merge needs review or the session changes files outside the docs.
+For example, a fast merge needs review when a file in the pack's `pipelineFiles` conflicts.
 
 Otherwise, if any case has a `card` verdict, the fix session gets the failures from that run without another
 test run first. It sees which cases also failed on main. With no `card` verdict, even when Conveyor could read
@@ -2725,9 +2734,15 @@ checks whether the engine's last pass still stands. A pass from the session's St
 The session can write that mark itself. If the gate needs a new run, it runs the ratchet on the staged change
 from the commit the card's worktree is on and writes the card's `lint` line.
 
-A pass or a skipped command lets the card go on. An execution error blocks the card, with no fix session. The card's findings go to one
-fix session in the same pass, its reply checked as any fix's reply is. The change is staged again and the gate runs
-again: a finding left then blocks the card, and nothing lands. After that fix, the kept review, a kept patch's review
+A pass or a skipped command lets the card go on. An execution error blocks the card, with no fix session.
+At both gates, a command with `fix` first gets the files with findings from the change. Conveyor keeps only
+hunks that touch the card's lines. It discards the fix if that would split a moved line, the fix fails or
+times out, or the check cannot read the result. The lint line shows how many findings the tool corrected.
+If none remain, no fix session runs.
+
+A fix session gets the remaining findings in the same pass. Conveyor checks its reply, stages the change and
+runs the gate again. A repeated finding blocks the card. New findings can get a second session.
+After a tool or session fix, the kept review, a kept patch's review
 (a retry that lands it) and a kept test pass no longer stand: the review session of the same pass reads the fixed
 change. The fix counts as no review. A later fix or rebuild session that adds a finding gets one new fix session at
 the next pass's gate. When a card is split for its size (`growcheck`), the gate runs again after the split's fix
@@ -2750,12 +2765,11 @@ After a fix, either gate gives the command only new files and files whose staged
 the gate skips that command. A change to a trigger, the pack's `lint` field or main's copy of a checked file
 makes the command check its full list again. Commands without `{files}` still run when their files or triggers match.
 
-At the landing gate, the card's findings go to one fix session, its reply checked as any fix's
-reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
-`Fix <n>: lint findings`. Conveyor reviews the fix even at `reviewsmax`. The
+At the landing gate, only findings left after the tool's fix go to a fix session. Conveyor checks the reply
+and the Board names the session `Fix <n>: lint findings`. Conveyor reviews a tool or session fix even at `reviewsmax`. The
 review gate of that pass does not run on the change the fix left (`lfix`, its `cardpatch`): the landing gate decides
-on it. At the next landing gate, a finding on that same change blocks the card with `lint: <n> findings left after its
-fix session; nothing landed`. A change that a later session changed (a test fix, a check fix) gets one new fix session.
+on it. At the next landing gate, a repeated finding or any finding left after two sessions blocks the card.
+A later session that changes the code starts a new check.
 
 After the lint gate, `cardtest()` runs `contractgate` (`lib/contract.sh`) when main's pre-push hook names
 `--contract-range`: `adversarial-review-gate.sh --contract-range` on the card's staged change, from the install of the
@@ -4223,7 +4237,7 @@ and confirmed by a second click (`conveyor.sh declined dismiss
 [--by <who>] <id>...`), take lines off the panel: each keeps who dismissed it and when (`dismissed`) and stays in the
 list, so the reviewer is still told not to raise it when its kind allows that (below).
 
-Fourteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
+Fifteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 
 - If a card implements an item under `## Out of scope`, the reviewer reports a P1 and quotes the bullet and the diff line.
   Reviewers also flag clearly unrequested behaviour or material changes to an external contract when the diff contradicts
@@ -4238,6 +4252,8 @@ Fourteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
   finding (a style-only copy is a P2 `harm` finding) that names the canonical file and line and proves it serves the
   same contract. A thin wrapper that delegates to the canonical implementation is valid. Reviewers search the repo for
   existing equivalents before approving new helpers, and leaving a duplicate behind after a fix still fails this check.
+- Fallbacks that hide a failure are P1 findings. The reviewer names the failure and the input that causes it.
+  If the issue asks for a substitute and the change tells the user when it uses one, the reviewer accepts it.
 - A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
 - Unrequested placeholder UI is a P1 finding.
 - A smaller change that fully solves the issue is a finding.
@@ -4302,7 +4318,11 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 ## The snapshot
 
 Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
-The live record reads this week's totals and the previous week's totals from `state.db`.
+Conveyor updates the card, step, test and hourly totals in the SQLite database `state.db`
+as the records change. The live record reads this week's totals and the previous week's totals
+from that database. The Board asks for details when you open a list or read the history.
+When you start `watch` or finish an archive run, Conveyor removes old snapshot copies and
+row files if no reader holds them.
 If you delete the database, Conveyor rebuilds it from the records and monthly archives. If an older
 archive omitted issue checks from `archive/ended.jsonl`, Conveyor reads them from the monthly
 archives and saves them in the database.
@@ -4445,7 +4465,10 @@ gives its time to the second. `time` gives the start in UTC for the archive.
 
 `conveyor.sh history turns --last <n>` shows the last `<n>` starts and pushes in the live log, or the last 100
 without `--last`. Each row gives the seconds from the event to the choice, from the choice to the start
-and for the whole wait.
+and for the whole wait. The Board's Telemetry tab and `conveyor.sh doctor` show the last start wait
+and the last push wait in seconds when the live log has them. Each also shows the 95th percentile for
+the last 100 starts and the last 100 pushes, or all available waits if fewer. The target for each is
+under one second.
 
 ## One card's state
 
@@ -4527,7 +4550,8 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 The daemon and the command line share the card summaries in `state.db`. Conveyor builds them again if
 you delete the database while the engine is stopped or the code that reads the cards changes.
 One process builds large summaries in the background. If it stops, the next read resumes the build.
-While it runs, the Board can read the original records. Build errors go to `state.db.build.log`
+While it runs, the Board, the full snapshot and the SWE benchmark read the original records.
+The benchmark uses steps with a price above zero. Build errors go to `state.db.build.log`
 in the state folder. To rebuild the summaries by hand, run
 `python3 -S conveyor/pylib/state.py <state folder> --rebuild`. Keep the JSONL files and the monthly
 archives. They hold the original records.
@@ -4536,8 +4560,9 @@ The daemon's record server (`recordserver.py`) keeps decoded card lines in memor
 Ask for a card in the live records (`cards`), the retry history (`retried`) or the archive's ended list (`ended`).
 The loop starts its own server and asks it for open cards and their last steps, unfinished filings, occupied
 lanes, today's spend, pushes and holds, urgent issues, main repairs and dependencies to remove. When the
-loop restarts on new code, it starts a new server too. If the server cannot start, the loop reports the
-fault and runs Python directly. If the loop gets no answer, the loop restarts the server once.
+loop restarts on new code, it starts a new server too. If the loop gets no answer, it restarts the server once.
+If the server cannot start or fails again, the loop stops. The Board shows the fault until the next
+successful start. Check the service log and restart the loop.
 
 On Linux, the machine and each loop use `gcc` to build and cache the Bash builtins at first start.
 When a loop restarts on new code, it checks the source again and builds any missing version.
@@ -4546,7 +4571,8 @@ Set `CONVEYOR_SH_ACCEL_CACHED_ONLY=1` before you start Conveyor to use only cach
 Without the builtins or `libjq.so.1`, Conveyor runs the external `jq`.
 Cards on the loop's commit can use its server. If the server stops or another user owns the socket,
 the card runs Python directly. Cards on another commit run their own Python code.
-Conveyor does not pass the loop's socket to sessions or test commands.
+Conveyor removes `CONVEYOR_STDB_SOCK` from the environment of sessions it starts through `apirun` and of
+card test commands. Judge calls that the loop starts directly for self-heals can inherit the socket path.
 The server checks the file before each answer. It decodes new lines after an append and reads the lines
 again after a rewrite. A missing file counts as empty. For any other read error or a line it cannot decode,
 the call fails and names the file.
@@ -4736,7 +4762,8 @@ Subcommands:
   `window` sets `windowUtc`, `every` sets `checkMinutes`, and `keep` sets `keepVersions`.
 - `self-update pin <tag|sha> [--version <v>] [--by <actor>] [--reason <text>] [--now]`: writes `updates.pin` right away
   when the target matches the running commit. Otherwise it starts a detached switch with auto-pin enabled so auto-update
-  stays paused until unpinned.
+  stays paused until unpinned. If the machine process runs from a checkout with no commit,
+  pinning starts a switch even when the project already uses that commit.
 - `self-update unpin`: clears `updates.pin` to `null` and keeps all other policy keys.
 - `self-update check [--channel releases|main] [--force] [--json]`: checks the latest `vX.Y.Z` release (using `gh`,
   or `git ls-remote --tags` when `gh` is missing or signed out) or `main` commit. It caches the result in

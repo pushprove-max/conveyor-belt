@@ -418,6 +418,13 @@ class Split(Shape):
     forced: Literal[True] = ABSENT
     labels: dict[str, Strs] = ABSENT
 
+class KeptSplit(Shape):
+    """An applied patch kept the issue whole without a size or text check."""
+    mode: Mode
+    verdict: Literal["kept"]
+    why: str
+    resumed: AStr = ABSENT
+
 class EndedSplit(Shape):
     """A plan withdrawn without checking the issue again."""
     verdict: Literal["ended"]
@@ -467,6 +474,7 @@ class LintCommand(Shape):
     result: str
     run: str
     sec: float
+    corrected: float | None = ABSENT
     why: str | None = ABSENT
     reported: list[Reported] | None = ABSENT
 
@@ -682,9 +690,10 @@ class CardRecord(Shape):
     doneLines: AStrs = ABSENT
     ran: AStrs = ABSENT
     checks: Annotated[Literal[True], ALT] = ABSENT
-    split: Split | EndedSplit | None = ABSENT
+    split: Split | KeptSplit | EndedSplit | None = ABSENT
     grown: Grown | None = ABSENT
     rollout: list[Rollout] | None = ABSENT
+    notesMissing: str = ABSENT
     releaseNotes: ReleaseNotes | None = ABSENT
     plan: Plan | None = ABSENT
     pick: Pick | None = ABSENT
@@ -742,6 +751,7 @@ def card_rules(r):
         step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split", "fit", "lint"),
         step != "judge" or (of in ("review", "split") and result in ("ok", "failed")),  # split: depsback() (lib/pick.sh)
         step != "warm" or result in ("ok", "failed"),
+        "notesMissing" not in r or (step == "landed" and bool(g("notesMissing").strip())),
         "releaseNotes" not in r or (step == "relnotes" and result == "ok" and g("releaseNotes") is not None),
         step != "relnotes" or (result == "ok" and "releaseNotes" in r) or (result == "failed" and bool(g("reason").strip())),
         step != "land" or (result == "refused" and g("reason") in REFUSALS and conform(float, g("sec")) and g("sec") >= 0),

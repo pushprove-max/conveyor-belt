@@ -279,7 +279,8 @@ shows the host name, **remote** or **local**.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
   Click **Alerts** and allow browser notifications to get an alert when a background session needs input.
-  The alert includes the reason, such as **permission** or **question**, when the session reports one.
+  In a separate `/terminal` tab, the alert shows the session label. On the Board, the alert also shows the reason,
+  such as **permission** or **question**, when the session reports one.
   If the connection drops and returns while the session still waits, you get no second alert for that wait.
   Click the alert to open that session. The Board and terminal tabs share this setting.
   If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off.
@@ -287,7 +288,8 @@ shows the host name, **remote** or **local**.
   the percentage when the program reports progress. The status bar still shows **Connected**.
   A disconnect, connection error or session exit replaces the activity dot with the connection status.
 - When you resume OpenCode with `opencode --continue`, the first prompt sets the pane status to `working`,
-  even if you used another CLI in that pane.
+  even if you used another CLI in that pane. A nested `opencode run` leaves the pane status alone,
+  including when it uses the shared OpenCode service.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
   **Keyboard**, **Upload**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**.
@@ -314,7 +316,6 @@ shows the host name, **remote** or **local**.
   A lone project or the only terminal in a project has no grip. **Running in another terminal** rows stay
   at the end and have no grip. The Board saves the order for all your devices. New projects and new shells
   go last in their lists. Foreman and Research keep their places when you restart them.
-  If you close shells above them, the next save drops those shells from the order.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
@@ -528,6 +529,7 @@ show their loading state. If the data does not come, the panels show the error. 
 to try again. The **Waiting to build** tile adds the issues of all projects. It shows a dash until the Board has the
 data of each project.
 
+The Board reads the counts from `snapshot --live` and asks for the list when you open a tab.
 The Self-heals tab shows when a filed issue enters the queue. The Tests tab shows when an Optimize issue
 closes before a card takes it. Both lists update while you keep the tab open.
 If the live feed stops, the Board keeps the open Tests or Self-heals list on screen while it checks for changes.
@@ -719,7 +721,8 @@ the note under **Pause all projects** say what the button does, at each width.
     built**. Press Esc or **Close** to close the drawer.
   - In **Landed today**, **What it built** lists what the commit changed. **Decisions & other changes** lists
     choices and changes outside the request, if any. If Conveyor could not write the notes, **Release notes not
-    written** tells you why. **Before deploy** stays in view.
+    written** tells you why. If a card stops after it lands, the row tells you that Conveyor has
+    not recorded the notes yet. **Before deploy** stays in view.
     Open **Build details** to see reviews, follow-ups, step times, Done when, stalls, splits and seats.
     This section starts closed.
   - Review rows: in **Landed today**, each finished review of a card has one row. On the belt shows the reviews of a
@@ -980,7 +983,7 @@ The status mark in the head tells you how new the data is:
 - **Live**: the Board's feed is open and sends changes as they come, each panel at most once a second. When a
   panel's data changes again in that second, the panel shows only the newest data, at the end of that second.
 - **Polling**: the feed is not open, and the page reads the Board's data again at each refresh. **Updated** shows the
-  age of the data.
+  age of the data. If the feed drops, the page tries to reconnect every three seconds.
 - **Stale** or **No data**: the page does not get new data.
 - **Feed stopped**: the feed's heartbeat stopped. The page can still show data that a feed message brings.
 
@@ -1385,6 +1388,7 @@ Click **Show more** to read a long point or open **Technical details** for the f
 For a plan item in no issue, click the issue that should include it or **Leave it out**.
 For a bullet under **Not filed** that matches no item, click **Remove the bullet** or **Keep it as a note**.
 These choices save the change without a model run. For other points, **Edit this issue** opens **Edit draft** at the issue.
+When you save, the page stays at the points to fix.
 For invalid item numbers, check the issue against the plan and click **Save draft**.
 For points the planner can fix, click **Fix with the planner** for a paid turn.
 The planner gets those points and only the issues they name.
@@ -1397,6 +1401,7 @@ For an older draft that failed a filing check, **Recover the draft** saves the a
 The button appears only if Conveyor can read the answer and no newer plan or batch would be lost.
 **Re-draft** replaces the present draft. **Retry last turn** stays hidden for the saved draft.
 If a chat, mockup, re-draft, resend or repair stops before the planner answers, click **Retry last turn**.
+You can also retry a saved message if its run did not start.
 If you changed a decision or fixed all the points that name an issue, retrying a repair replaces the draft with a new one.
 You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
@@ -1492,7 +1497,8 @@ The Board follows the log of the open plan. You can open another plan and send i
 planner runs. When you return, the Board reads the log from where it stopped.
 
 In **2. Decisions**, **Planner's reply** shows the latest written answer, even when the planner has no decisions for you.
-Open **Earlier conversation** to read previous turns. Type in **Reply to the planner** and click **Send reply**
+Open **Earlier conversation** to read previous turns. For a draft retry, you see your changes without the filing instructions.
+Type in **Reply to the planner** and click **Send reply**
 or press Cmd+Enter or Ctrl+Enter. Click **Confirm and run** to start the paid turn.
 If the host refuses the reply or the request fails, your text stays in the box.
 
@@ -1564,6 +1570,7 @@ if the answer is unreadable and you have not saved an edit since. After an edit 
 If the planner gave no answer to a draft request, it resumes that request.
 If a draft already exists, **Re-draft plan & issues** and **Re-draft** do the same.
 While a non-draft turn has no answer, those draft buttons stay off with "Retry the unanswered turn first."
+If a message failed to start a run after a draft finished, click **Retry last turn** before you draft again.
 If a decision has an unsent customization note, the confirmation warns you, and **Revise plan** asks you to confirm too. Cancel and use **Customize** then **Send note** or **Send choices** in **Decisions** first to send it.
 While a draft runs, the running bar reports that the planner is drafting the plan and issues, and **Implementation tasks** shows that the draft is running.
 The draft shows your attached screenshots, settled decisions and numbered tasks.
@@ -1928,6 +1935,10 @@ The Board records each successful action in the ruling log.
 
 ## Health and Lanes
 
+- When the loop has waited more than 15 minutes to restart on new code, **Loop restart** shows **Waiting** and
+  names the job or review that holds the restart. The loop lets cards run. A push waits up to five minutes for
+  the restart. After that, the running loop can push with its current code.
+
 - A row's next step of 150 characters or more, with two sentences or more, shows the label **Next:** and then a list,
   one item for each sentence. A shorter next step shows on one line. The same is true for a rule's text on the Rules
   tab and in the setup, for the text under an empty or failed panel, and for a foot line or a hint. In these lists,
@@ -2105,8 +2116,10 @@ The Board records each successful action in the ruling log.
   when it cannot tell whether the CLI is busy. Select **Update anyway** twice to proceed.
   If a CLI becomes busy or another update starts before you click, Conveyor shows why it refused
   the update and checks the status again.
-  The update runs in the background even if you leave the view. While it runs, the view checks progress
-  every three seconds. **Update history** shows the version change, smoke test result and number of models refreshed.
+  The update runs in the background even if you leave the view or restart the Board. While it runs, the view
+  checks progress every three seconds. **Update history** shows the version change, smoke test result and number
+  of models refreshed. If the update fails before the smoke test, the history shows why it failed.
+  Admins can still open **Show output** when a refresh changes only the busy list or the time of the next check.
 - **Performance** shows six tiles of the
   Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
@@ -2216,8 +2229,9 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    If that name is in use, it tries `github-demo-2`, then `github-demo-3`, until it finds a free name.
    If you enter a name that is in use, choose the saved login or enter another name.
    If the Board cannot load saved logins, choose **Try again** to reload the list.
-   **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
-   **Local Markdown**. Changes nothing.
+   **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** uses `gh` to create the
+   repository. You can choose any tracker and use a separate login for it. If the tracker uses the GitHub
+   repository you plan to create, **Test connection** checks the login only.
 4. **Project**: confirm the project name and answer the required setup questions. The Board fills in answers it
    detects. For a new project, enter the owner's name.
    Open **Advanced** to change the defaults, including whether to make fast and research lanes.
@@ -2244,7 +2258,7 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
-     `credential` (only for an empty repository address with a new login), `setup`, `commit`, and `doctor`.
+     `credential` (when you save a new login), `setup`, `commit`, and `doctor`.
 
 The Board wizard has no control for a starting preset or skipping the pack commit. When you run
 `conveyor.sh project add` or `conveyor.sh project create` from a terminal, the `--answers` file can set `preset` (which
@@ -2253,6 +2267,7 @@ adds a `preset` step) and `commitPack: false` (which skips the commit in `commit
 Only one project job runs at a time on a machine. If a step fails, the project folder and any repository created so far
 stay in place. Click **Try again** to resume from the first unfinished step without repeating finished steps. If the
 `credential` step is not done, you can enter a token again before retrying.
+To change your answers after a failure, click **Add project** to start again. **Back** returns to the failed job.
 
 When the job finishes (or when `doctor` fails), the finish page shows:
 
@@ -2637,8 +2652,8 @@ for the capability comparison table.
      disabled (**Default model** and **Default effort**). When you pick a CLI, the model menu lists only that CLI's
      models and **Other…** for a custom name. When a CLI lists more than 50 models, the model menu is a find field. The
      effort menu lists the efforts for that CLI and model (for Antigravity, the efforts `agy models` lists for that
-     model). A fix step's default uses the pack's model if set. Other steps use the defaults in `control-defaults.json` or the
-     first Claude model in force ([Self-heals fix](configuration.md#self-heals-fix)). Changing a menu marks the row
+     model). A fix step's default uses the pack's model if set. Other steps use the defaults in `control-defaults.json`
+     ([Self-heals fix](configuration.md#self-heals-fix)). Changing a menu marks the row
      **Unsaved** and sends nothing until you click **Save** (`conveyor.sh control heals <step> [<cli>] <model>
      [<effort>]`, or `default`, [Commands](commands.md)). **Cancel** discards the draft and restores the saved menus.
      **Undo** restores the previous step setting with conflict checking. If the build machine names no models yet, each
@@ -3300,7 +3315,8 @@ In **Queue forecast** on **Queue** (**Queue Forecast**), "waiting on another car
 on, as "waits on #12 (testing), #13 (landed)". A review follow-up waits on its parent's `Depends on:` lines when
 Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
 each waiting GitHub issue that nothing else holds or skips has **Queue anyway**, which asks once and then sends `control force`.
-Waiting cards with no GitHub issue have no **Queue anyway**.
+If another hold applies, the waiting list shows it too. For example, a new issue that still needs its first release
+shows "also new, not released". Waiting cards with no GitHub issue have no **Queue anyway**.
 
 Select a card in **Up Next (build order)** or **Held Back** to open its **Issue Inspector**, which has **Depends on…**: type or pick open issues, or remove one (×). The host
 writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends`). It refuses a self-dependency, an
@@ -3865,11 +3881,17 @@ issue number, as a link, and the issue title.
 
 ## Tests page
 
+The Tests page shows the rows from the last read while Conveyor reads new ones.
+If the tests have changed since that read, the top row tells you how old the rows are.
+If the read fails, the Board shows the reason and tries again after a minute while you keep the page open.
+If Conveyor has no rows to show yet, the page says **Reading the tests**.
+
 On **Tests**, **Benchmarks** and **Cost**, a button that needs an admin is off for other users.
 Point to it to see “Only an admin can do this”. You can still estimate the cost of a judge replay.
 
 When `test.command` in `.conveyor/project.json` is empty, the Tests tab shows **no tests yet**.
-Conveyor records the Test step as skipped and gives the reason. It runs no push check or release suite.
+Conveyor records the Test step as skipped and gives the reason. It skips the push checks at landing and
+the release suite. Git still runs the project's pre-push hook at the push.
 
 The Tests tab splits into seven views in its ribbon:
 
@@ -3905,7 +3927,8 @@ full-suite run timed yet." When that run is a Board full test run that waited fo
 <time> for card test runs to get a test slot" below it.
 
 Under the latest run, two side-by-side sparklines show **Wall time** and **Recorded CPU** for up to the 20 newest
-eligible full-suite runs (hand runs, partial runs, runs without numeric wall time and runs before `testsFrom` do not
+eligible full-suite runs (hand runs, partial runs, runs without numeric wall time and runs before the time set in
+**Test history starts at** do not
 count). A hollow amber ring marks a run that waited for card test runs. When fewer than two eligible runs exist, the
 box shows a short note instead of sparklines or a comparison. When a metric has fewer than two recorded values, that
 card shows a note instead of an empty chart.
@@ -3929,7 +3952,8 @@ minutes. The chips show whether tmpfs, the worker pool and the manifest cache ar
 shows in its chip at once.
 
 In the Suite speed box, the folded list **Most CPU used by card tests · 7 days** shows up to five tracked test files
-ranked by summed recorded card-test CPU seconds over the last seven days (bounded by `testsFrom` when set). It has three
+ranked by total recorded CPU seconds for card tests over the last seven days. If **Test history starts at** in the
+Test settings gives a later time, the list counts only tests since then. It has three
 columns: **File** (with the **Spine** chip when the file is in the Card Spine), **Recorded CPU** and **Timed card
 runs**. Click a file name to open its row in **File Explorer**. The totals sum recorded card-test CPU only: surveys,
 hand runs, whole-suite runs, reused passes and carried timings are excluded. When card runs in the window had no CPU
@@ -4966,8 +4990,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open, also the entries that
   left the list since or went to a batch card) and **Unsure**. Under
   them, the entries that the first and second readers read with their cost, and the cost for each entry. The engine's
-  default readers are set in `control-defaults.json` (falling back to the first Claude model in the catalogue when the
-  default is missing): the texts name the models that this check ran on, also when you set other models since. A check
+  default readers are set in `control-defaults.json`. The Board names the models the check used, even if you
+  changed the settings later. A check
   that does not record its models names them "the first reader" and "the second reader".
 - **Fix comments with <fixer>** box: under the check's box, after a run started. It shows the state, main's commit
   ("main" and the commit) and the cost (so far, while it runs). While the run is on, or when it failed, four step

@@ -10,6 +10,13 @@ for (const name of ['update-rules', 'health-clis-rules']) {
 const { count, table } = win.HEALTH_CLIS;
 const row = (state) => ({ state, busyCards: [], busyProcesses: [] });
 
+test('a timeout before smoke shows the update error without blaming smoke', () => {
+  const history = [{ machine: 'host', status: 'failed', smokeOk: null, error: 'update timed out after 300s' }];
+  const result = table({ host: { clis: {} }, history }).history[0];
+  assert.match(result.verdict, /update timed out after 300s/);
+  assert.doesNotMatch(result.verdict, /Smoke failed/);
+});
+
 test('unknown usage requires force and an active worker locks only its machine until it finishes or goes stale', () => {
   const clis = { codex: { ...row('update-available'), version: '1', latest: '2', canUpdate: true } };
   const worker = { cli: 'claude', state: 'verifying' };

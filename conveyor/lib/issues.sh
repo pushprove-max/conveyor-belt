@@ -104,6 +104,13 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
       || { echo "conveyor: card $c has no kept review with a verdict; nothing changed" >&2; return 1; }
   fi
   ends=$(retryends "$k" "${a[@]}" <<<"$l") || return 1
+  if [ -n "${USDRAISE:-}" ] && [ "$k" = '.issue == $n' ]; then
+    if [ "$ends" = open ]; then USDONLY=1; return 0; fi
+    if [ "$ends" = none ] && [ -e "$ISSUES" ]; then
+      p=$(issuesopen) || { echo "conveyor: could not read the queue in $ISSUES" >&2; return 1; }
+      if jq -e "${a[@]}" 'any(.number == $n)' <<<"$p" >/dev/null; then USDONLY=1; return 0; fi
+    fi
+  fi
   case $ends in
     none) if [ "$k" != '.issue == $n' ] && [ -n "${TACARDS:-}" ] && p=$(jq -ce --arg c "$1" 'first(.cards[]? | select((.card | type) == "string" and (.id == $c or .card == $c)))' "$TACARDS" 2>/dev/null); then
         f=$(jq -r .card <<<"$p"); [ "$f" = "$1" ] || { retry "$f" "${@:2}"; return; }; l=$(stdb ask lines retried | jq -Rc --arg n "$1" 'fromjson? | objects | select(.card == $n)') || return 1; g=1
@@ -129,7 +136,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # A shut self-heals batch card or docs sweep card takes its entries back, or is refused if another card has one (healstake()).
   if [ "$k" = '.issue == $n' ]; then healstake "" "$1"; else healstake "$1" 0 && branchback "$1" "$l" "$d" "$g"; fi || return 1
   # fresh (`retry <issue | card id> --fresh`): the kept work (kept folder, review beside the worktree) of every blocked card of
-  # the issue, or of the card and those given back before it (testcardwas(), read by resumeplan()), moves to a dated folder
+  # the issue, or of the card and those resumewas() gives resumeplan() (from .branchCard onward for a main-red repair landed by hand), moves to a dated folder
   # under the state folder, not deleted. Done after branchback()'s refusals, before the lines move out (a failed move leaves
   # it blocked). A card with a branch had its own kept folder moved by branchback(), which put the branch's patch in its place.
   if [ -n "${2:-}" ]; then
@@ -354,7 +361,8 @@ prior() { # <issue> [cards of issue 0, one a line]
 # the owner's yes (YES or LINTYES) after a review of that patch (the kept review is that card's own) that gave a
 # verdict and met the visibility requirement.
 yeskept() { # <prior json>
-  local from was rev
+  local from was rev vrule=on
+  yesrule "${CARDCTL:-}" || vrule=off
   from=$(jq -r .card <<<"$1"); was=$(jq -r .reason <<<"$1"); rev=$(jq -r .review <<<"$1")
   [ -n "$from" ] && [[ $was == "$YES"* || $was == "$LINTYES"* ]] && { [ "$rev" = "$(jq -r .kept <<<"$1")/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } \
     && [ -s "$rev" ] && [ "$(verdict "$rev")" != none ] && [ -n "$(cardvisible "$rev" any)" ]
@@ -846,27 +854,7 @@ privmask() {
     | $a | gsub("-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"; "<token>")
     | privmarks($e; "<\(.)>")'
 }
-# github <folder> -- the GitHub reads of a snapshot, each written whole into the folder for `watch`: issues (the
-# open issues with the snapshot's fields; no file when gh did not list them, so the queue is not read, as it would not
-# be), labelled, gh (signed in: true or false), ghwhy (why not signed in: ghok()'s GHWHY) and ghreach (GitHub reached: true or false). It also keeps the host's report of its CLIs and their models (hostclis()), and
-# the landing pull request's state (prsync(), lib/push.sh, which `conveyor.sh github` loads).
-github() {
-  local d=$1 i o=
-  # Keep the time of an unchanged answer. snapissues() compares it with the time of the loop's issue list.
-  { o=$(<"$d/issues"); } 2>/dev/null
-  if i=$(openissues "$FIELDS" 2>/dev/null); then { [ -f "$d/issues" ] && [ "$o" = "$i" ]; } || { printf '%s\n' "$i" > "$d/issues.new" && mv -f "$d/issues.new" "$d/issues"; }
-    flakyreopened "$d/issues" || : # a flaky issue open again: its kept closing time goes (lib/flaky.sh)
-  else rm -f "$d/issues"; fi
-  labelled > "$d/labelled.new" && mv -f "$d/labelled.new" "$d/labelled"
-  # ghwhy first, so a reader that finds gh false finds its reason.
-  { ghok && echo true || echo false; } > "$d/gh.new" && printf '%s\n' "$GHWHY" > "$d/ghwhy.new" && mv -f "$d/ghwhy.new" "$d/ghwhy" \
-    && mv -f "$d/gh.new" "$d/gh"
-  { ghreach && echo true || echo false; } > "$d/ghreach.new" && mv -f "$d/ghreach.new" "$d/ghreach"
-  prsync # the landing pull request's state, which health reads from $LANDPR (lib/push.sh)
-  # On this slower timer too, never in a snapshot the feed builds: the CLIs' models, read again once the host's report
-  # is CLI_TTL old (a snapshot with no feed reads them itself, as it reads GitHub).
-  hostclis due >/dev/null 2>&1 || :
-}
+. "${BASH_SOURCE[0]%/*}/github.sh" || return 1
 
 # Every open issue, with the fields asked for.
 # When each open awaiting-deploy issue last got that label: {"<number>": <time>}, from one GraphQL question (the issue
@@ -885,9 +873,9 @@ labelled() {
 # issue the second answer leaves out (closed between the two questions) is left without them (OPENEDBY: outside). An issue whose text was edited gets editor, the login of who last edited it (edited(), lib/pick.sh). The same question gives each issue's GitHub sub-issues (its parts): an
 # issue that is a part gets umbrella (its parent's number, when the parent is an issue of this repository), and a
 # parent gets parts ([{ref: "#N", or "owner/repo#N" for another repository's, number: N, null for another
-# repository's, open}]; GitHub allows 100 a parent). A pick never takes a parent (upnext.py), and umbrellas()
+# repository's, open}]; GitHub allows 100 a parent). A pick never takes a parent (snapshot/upnext/), and umbrellas()
 # (lib/slices.sh) closes one whose parts are each closed or landed. With NOFAR set, the far states of other
-# repositories' issues are not asked (farstates()), and no issue has far. The same issues with a benefit claim then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (upnext.py) tells a read begun after a split line from an older one. readAt is past the second of the last hold or release ($CONTROL.heldat, ctlstamp()), as readstart() (pylib/snapshot/issues.py) makes it: the Board's listsseen() (pylib/snapshot/records.py) takes a stamp of the list's own second as after the read, so a release stamped in that second before it kept a closed issue in startSeen. Such a read waits for the next second, and a list read while the stamp changed is read again (a release before GitHub's answer ties with readAt); a fixed clock (CONVEYOR_NOW) does neither.
+# repositories' issues are not asked (farstates()), and no issue has far. The same issues with a benefit claim then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (snapshot/upnext/) tells a read begun after a split line from an older one. readAt is past the second of the last hold or release ($CONTROL.heldat, ctlstamp()), as readstart() (pylib/snapshot/issues.py) makes it: the Board's listsseen() (pylib/snapshot/records.py) takes a stamp of the list's own second as after the read, so a release stamped in that second before it kept a closed issue in startSeen. Such a read waits for the next second, and a list read while the stamp changed is read again (a release before GitHub's answer ties with readAt); a fixed clock (CONVEYOR_NOW) does neither.
 . "$HERE/lib/benefit.sh" || exit 1
 # issuesreadput <time>: the time of a full read that found no open issue, written to ISSUESREAD (lib/paths.sh), except
 # while the kept time is after the second of the card records' last write: a read time counts only against a filed

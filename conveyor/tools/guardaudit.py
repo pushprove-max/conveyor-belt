@@ -51,7 +51,7 @@ def check_judge_output(*args):
     held = set()
     for item in report['findings']:
         field = item['key'].rsplit(':', 1)[-1]
-        sensitive = field in ('tool_name', 'csp', 'origin') or item['kind'] in ('Hook/sandbox', 'CSP/CORS/auth')
+        sensitive = field in ('tool_name', 'tool', 'sandbox', 'csp', 'origin') or item['kind'] in ('Hook/sandbox', 'CSP/CORS/auth')
         if sensitive and item['fix'] in ('RELAX-GUARD', 'ADD-ESCAPE'):
             held.add(item['pairId'])
     for item in report['findings'] + report['cards']:

@@ -1,24 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's copy of the card records and what it reads beside them (snapcopy(), lib/snapshot.sh), the check of
-that copy and the set-aside of a bad line (check(), quarantine(), putback(), lib/views.sh), and the hold of new
-issues before the copy (adopt(), adopted(), lib/control.sh).
-
-The copy is the state database's answer to one call (pylib.state, in this process): the card lines added since the
-copy kept between builds (`since cards`), the retried lines, the pushes, the cards waiting for the owner's yes, the
-samples and the declined list, read in one transaction under the lock on <state>/cards.jsonl.checked.lock, as
-snapcopy() reads them. The main-red record's push entries are read with it, under that record's lock (redheld(),
-lib/views.sh). The kept copy is the shell's, in its names and formats: cards.jsonl.copy, .copy.at (`<end> <mark>
-<lineage> <bytes>`) and .copy.counts (`<count> TAB <card>`), so a bash build and a Python build can follow each
-other. An append replaces the file only when another reader holds a link. This build
-reads it through its own link, cards.jsonl.copy.r<pid> (link()), which assemble.build() removes when the build ends."""
+"""Read the snapshot's records and summaries in one state.db transaction, after adopting new issues.
+Check card lines and set aside bad records before assembly."""
 import contextlib
+import contextvars
 import fcntl
-import glob
 import gzip
 import json
 import os
 import re
-import shutil
 import sqlite3
 import sys
 import time
@@ -61,11 +50,15 @@ def waited(path, limit, shared=False):
         os.close(fd)
 
 
+_ASK_EXPORT: contextvars.ContextVar[tuple | None] = contextvars.ContextVar("_ASK_EXPORT", default=None)
+
+
 def ask(folder, qs):
     """The state database's answers to the questions qs ([(question, args)]) in one transaction, each a list of
     lines, as `stdb ask` gives them."""
     with tables.turn(folder):
-        return state.answers(folder, [(None, q, a) for q, a in qs])
+        cfg, extra = _ASK_EXPORT.get() or (None, None)
+        return state.answers(folder, [(None, q, a) for q, a in qs], config=cfg, extra=extra)
 
 
 def append(folder, t, line):
@@ -606,10 +599,7 @@ class Copy:
     """What the snapshot reads of the state folder at one time: cards and retried (the lines, as text), pushes,
     yes ([(card, kept folder)]), samples, declined (the lines), redpush, ended (the ended list's text), archat (the
     archive files, each (path, size, inode, mtime_ns)) and control (the control record's bytes, read before the card records; b"" when
-    there is none, None when it cannot be read). link is this build's link to the kept copy (link()); lineage is
-    (lineage, bytes) of it, None once check() dropped a line from cards (cards is then no longer the kept copy: the
-    shell's READG='', check()). health is what health reads of cards and retried (healthrun.recs()), None until it is
-    read. Assembly sets daily to the lazy spend reading shared by health and the issue guards."""
+    there is none, None when it cannot be read). Health and daily spend are shared across the build."""
 
     def __init__(self):
         self.cards, self.retried, self.declined, self.pushes, self.yes, self.samples = [], [], [], [], [], []
@@ -617,144 +607,25 @@ class Copy:
         self.redpush, self.ended, self.control = None, None, None
         self.reds = []
         self.archat = []
+        self.retryat = []
         self.revs = {}
+        self.export = None
         self.livecache = {}
-        self.link, self.lineage, self.health = None, None, None
-
-
-def link(f):
-    """This build's link to the kept copy (the shell's $STATE.copy.r<pid>): one build at a time in a process
-    (assemble.LOCK), so the pid names it."""
-    return f"{f.state}.copy.r{os.getpid()}"
-
-
-def keptat(kp):
-    """(end, mark, lineage, bytes) of the kept copy's .at, as snapcopy() reads it; (0, "-", "", 0) when it, the copy or
-    its counts is missing or the line is not of that shape: the whole records are then read."""
-    p = (readtext(kp + ".at") or "").split("\n")[0].split()
-    if (len(p) == 4 and p[0].isdigit() and p[3].isdigit() and p[2].startswith("g") and os.path.isfile(kp)
-            and os.path.isfile(kp + ".counts")):
-        return int(p[0]), p[1], p[2], int(p[3])
-    return 0, "-", "", 0
+        self.health = None
 
 
 # A line counts for the card its text begins with (RECCOUNT, lib/snapshot.sh).
 CARDAT = re.compile(r'\{"card":"([^"]*)"')
 
 
-def recount(text, lines):
-    """RECCOUNT: the counts text (`<count> TAB <card>` a line) with each line's card added in."""
+def counts(lines):
+    """Line counts for the shell's recordsNow overlay."""
     n = {}
-    for l in text.split("\n"):
-        c, tab, k = l.partition("\t")
-        if tab:
-            n[k] = n.get(k, 0) + (int(c) if c.isdigit() else 0)
     for l in lines:
         m = CARDAT.match(l)
         if m:
             n[m.group(1)] = n.get(m.group(1), 0) + 1
     return "".join(f"{v}\t{c}\n" for c, v in n.items())
-
-
-def dropended(kp, r):
-    """The links to the kept copy kp of builds that ended (their process gone) removed, with what the shell's check left
-    beside one (<link>.kept); this build's own link r is kept."""
-    for l in glob.glob(glob.escape(kp) + ".r*"):
-        q = l.rsplit(".r", 1)[1].removesuffix(".kept")
-        if q.isdigit() and l != r:
-            try:
-                os.kill(int(q), 0)
-            except ProcessLookupError:
-                with contextlib.suppress(OSError):
-                    os.unlink(l)
-            except OSError:
-                pass
-
-
-# In-process cache of kept copies: {abspath(kp): (lineage, bytes, inode, lines)}, bounded so multi-project daemons stay
-# small. Avoids re-reading and decoding the whole kept copy from disk on initial and incremental builds.
-_COPIES: dict[str, tuple[str, int, int, list[str]]] = {}
-
-
-def readcopy(path):
-    """Read and decode all lines of the kept copy link at path."""
-    with open(path, "rb") as fh:
-        return fh.read().decode("utf-8", "replace").split("\n")[:-1]
-
-
-def _writecopy(kp, frm, new, e, m, g, b):
-    """Invalidate .at before changing any bytes. A reader's link pins the old inode."""
-    for x in (kp + ".at", kp + ".new"):
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(x)
-    direct = frm > 0 and os.stat(kp, follow_symlinks=False).st_nlink == 1 and not os.path.islink(kp)
-    if frm == 0:
-        counts = ""
-        with open(kp + ".new", "wb"):
-            pass
-    else:
-        counts = readtext(kp + ".counts") or ""
-        if not direct:
-            shutil.copyfile(kp, kp + ".new")
-    with open(kp if direct else kp + ".new", "ab") as o:
-        o.write("".join(x + "\n" for x in new).encode("utf-8"))
-    if not direct:
-        os.replace(kp + ".new", kp)
-    with open(kp + ".counts.new", "w", encoding="utf-8") as o:
-        o.write(recount(counts, new))
-    os.replace(kp + ".counts.new", kp + ".counts")
-    with open(f"{kp}.at.{os.getpid()}", "w", encoding="utf-8") as o:
-        o.write(f"{e} {m} {g} {b}\n")
-    os.replace(f"{kp}.at.{os.getpid()}", kp + ".at")
-
-
-def _cachedlines(akp, r, kp, frm, n, g, old_b, old_ino, b, new):
-    """Return the kept copy's lines from the in-process cache when valid, otherwise read from r, and refresh _COPIES."""
-    r_st, kp_st = os.stat(r), os.stat(kp)
-    cached = _COPIES.get(akp)
-    if frm == 0 and r_st.st_size == b:
-        lines = list(new)
-    elif frm > 0 and r_st.st_size == b and cached is not None and cached[0] == g and cached[1] == old_b and cached[2] == old_ino:
-        lines = list(cached[3]) if n == 0 else cached[3] + list(new)
-    else:
-        lines = readcopy(r)
-    if len(_COPIES) >= 16 and akp not in _COPIES:
-        _COPIES.pop(next(iter(_COPIES)))
-    _COPIES[akp] = (g, b, kp_st.st_ino, list(lines))
-    return lines
-
-
-def keepcopy(f, since):
-    """snapcopy()'s kept copy brought up to date with the database's `since` answer (its first line `<from> <end> <mark>
-    <bytes>`, then the lines), under the records' checked lock (the caller's). Append only without reader links.
-    The lines of the link and (lineage, bytes); ValueError when the answer does not read."""
-    kp, r = f.state + ".copy", link(f)
-    akp = os.path.abspath(kp)
-    _, _, g, b = keptat(kp)
-    old_b = b
-    p = since[0].split() if since else []
-    if len(p) != 4 or not p[0].isdigit() or not p[3].isdigit():
-        raise ValueError(f"the state database's since answer does not read: {since[:1]}")
-    frm, e, m, n = int(p[0]), p[1], p[2], int(p[3])
-    old_ino = None
-    if frm > 0:
-        with contextlib.suppress(OSError):
-            old_ino = os.stat(kp).st_ino
-    dropended(kp, r)
-    new = since[1:] if frm == 0 or n != 0 else []
-    if frm == 0:
-        g, b = f"g{time.time_ns() // 1000}-{os.getpid()}", 0
-    if frm == 0 or n != 0:
-        b += n
-        _writecopy(kp, frm, new, e, m, g, b)
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(r)
-    try:
-        os.link(kp, r)
-    except OSError:
-        shutil.copyfile(kp, r)
-    lines = _cachedlines(akp, r, kp, frm, n, g, old_b, old_ino, b, new)
-    return lines, (g, b)
 
 
 def alltime(db, ids, movedout):
@@ -839,7 +710,7 @@ def indexed(f, k, issues, yes, config):
             if archived and src == "cards":
                 k.arch.append(jload(row))
                 archive.extend(x for x, in db.execute(
-                    "SELECT line FROM archived WHERE src=? AND card=? AND step IN ('push','pushed','review','picked') ORDER BY month,n",
+                    "SELECT line FROM archived WHERE src=? AND card=? AND step IN ('push','pushed','review','picked','loopend') ORDER BY month,n",
                     (src, cid)))
             else:
                 k.rows[src].append(jload(row))
@@ -867,6 +738,7 @@ def indexed(f, k, issues, yes, config):
         # Tests needs all runs and edits, even for closed issues outside the live window.
         k.testhistory = {}
         if tests:
+            k.timings = testkeys.timings(db)
             for src in ("retried", "ended", "cards"):
                 if src != "ended" and src not in k.rows:
                     continue  # The quarantine path already copied this file in full.
@@ -877,6 +749,8 @@ def indexed(f, k, issues, yes, config):
         k.ajudged = rowsio.judgedline(archive)
         if len(k.rows) == len(summaries.SOURCES):
             names = ("rows", "arch", "cards", "retried", "pushes", "yes", "ended", "apushes", "ajudged", "oldChoices", "livecache", "testhistory")
+            if tests:
+                names += ("timings",)
             cache[window] = key, k.revs["live"], {name: getattr(k, name) for name in names}
 
 
@@ -905,33 +779,35 @@ def copy(f, issues, err, config=None):
             k.redpush = redpush(red)
             if isinstance(red, dict) and isinstance(red.get("reds"), list):
                 k.reds = [x for x in red["reds"] if isinstance(x, dict)]
-            if f.o.get("panel") in ("live", "base", "tests", "full", "heals"):
+            panel = f.o.get("panel") in ("live", "base", "tests", "full", "heals")
+            if panel:
                 indexed(f, k, issues, yes, config)
                 if k.revs:
                     return k, rc
                 print("conveyor: card summaries are rebuilding, reading the original records", file=err)
-            elif config:
-                with tables.turn(f.st), contextlib.closing(tables.opened(f.st, summaries.SOURCES, config=config)) as db, db:
-                    if summaries.current(db, f.st, config):
-                        k.revs = summaries.revisions(db)
-            e, m, _, _ = keptat(f.state + ".copy")
-            since, k.retried, pushes, ys, samples, k.declined, readings, guardlog = ask(
-                f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
-                       ("lines", ["declined"]), ("lines", ["limit"]), ("lines", ["guardlog"])])
+
+            def export(db):
+                if summaries.current(db, f.st, config):
+                    k.revs = summaries.revisions(db)
+                    k.export = summaries.export_rows(db)
+                else:
+                    print("conveyor: card summaries are rebuilding, reading the original records", file=err)
+
+            token = None if panel or not config else _ASK_EXPORT.set((config, export))
+            try:
+                k.cards, k.retried, pushes, ys, samples, k.declined, readings, guardlog = ask(
+                    f.st, [("lines", ["cards"]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]),
+                           ("samples", []), ("lines", ["declined"]), ("lines", ["limit"]), ("lines", ["guardlog"])])
+            finally:
+                if token is not None:
+                    _ASK_EXPORT.reset(token)
         arch = os.path.join(f.st, "archive")
         k.archat = [archstat(os.path.join(arch, n)) for n in archnames(arch)]
+        k.retryat = [archstat(os.path.join(arch, n)) for n in archnames(arch, "retried")]
         k.ended = readtext(os.path.join(arch, "ended.jsonl"))
-        k.cards, k.lineage = keepcopy(f, since)
-        k.link = link(f)
-        # The counts of the kept copy, as the shell gives them (snapshot.json.records: SNAPCOUNTS).
         if f.o.get("counts"):
-            n = (readtext(f.state + ".copy.counts") or "").rstrip("\n")
-            try:
-                with open(f.o["counts"], "w", encoding="utf-8") as o:
-                    o.write(n + "\n" if n else "")
-            except OSError:
-                with contextlib.suppress(OSError):
-                    os.unlink(f.o["counts"])
+            with open(f.o["counts"], "w", encoding="utf-8") as o:
+                o.write(counts(k.cards))
     k.pushes = loads(pushes)
     k.yes = [tuple(l.split("\t", 1)) for l in ys if "\t" in l]
     k.samples = loads(samples)
@@ -953,8 +829,8 @@ def check(f, k, err):
             times = [jload(k.cards[n - 1]).get("time") for n in drop]
             k.unknown = {"count": len(drop), "newest": max((t for t in times if isinstance(t, str)), default=None)} if drop else None
             if drop:
+                k.export = None
                 k.cards = [l for i, l in enumerate(k.cards, 1) if i not in drop]
-                k.lineage = None
             else:
                 k.livecache["checked"] = True
             return True
@@ -965,6 +841,6 @@ def check(f, k, err):
         except TimeoutError:
             return False
         k.cards = [l for i, l in enumerate(k.cards, 1) if i not in bad]
-        k.lineage = None
+        k.export = None
     print(f"conveyor: {f.state} still holds a line that is not a whole record of a known step after it was set aside; stopping", file=err)
     return False

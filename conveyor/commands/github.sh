@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh github <folder>`: what GitHub holds for the snapshot, read into the folder (github(), lib/issues.sh),
+# `conveyor.sh github <folder>`: tracker issues and GitHub status for the snapshot (github(), lib/github.sh),
 # sourced by conveyor.sh. Beside what github() keeps: cardfar, the state of each issue of another repository that a
 # waiting card with no GitHub issue names (queuedfar(), lib/snapshot.sh).
 . "$HERE/lib/prompts.sh" || exit 1

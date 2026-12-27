@@ -6,8 +6,9 @@
 # naming its process (pid and start), and either that process gone, or alive with no process of its step for a stall's
 # time (below). Its step is the one its last start line begins, else the one after its last line, read past the start
 # line of a fit or a lint run (stepline, lib/records.sh), which begins no step of the engine's. A step's process (a session, a review, a test run, a wait at the claim or for the machine or the model API,
-# a bug card's run on main's code, the run on main of its failing cases, the repair lane's run: $CARDS/mainrun/<card>
-# .unfixed.live, .live, .repair.live; hidden test runs: $CARDS/hiddenrun/<card>.*)
+# a bug card's run on main's code, the run on main of its failing cases, the repair lane's run or either run of the
+# paired benchmark: $CARDS/mainrun/<card> with .unfixed.live, .live, .repair.live, .speed.base.live or .speed.change.live;
+# hidden test runs: $CARDS/hiddenrun/<card>.*)
 # keeps a live record while it runs, and watch() ends one that makes no progress for
 # STUCK seconds; the step then waits REVIEW_PAUSE and runs once more, writing nothing meanwhile. So a card in its build,
 # review, fix or test step with no live record, and with no new line and no write to its files for over STUCK and

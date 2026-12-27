@@ -72,7 +72,8 @@ cli_interactive_session() {
         read -ra words <<<"$args"
         for ((i=0; i<${#words[@]}; i++)); do
           case ${words[i]} in
-            run) return 1 ;;
+            # A shared service can inherit a pane from an unrelated interactive client.
+            run | service) return 1 ;;
             -- | -) break ;;
             --server | --session | -s | --prompt | -p | --log-level | --completions) ((++i)) ;;
             -*) ;;

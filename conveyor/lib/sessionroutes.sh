@@ -32,7 +32,8 @@ retryspent() { # <first fields with step> <reason> <command> <worktree> ...
     if [ "$APIUSED" = null ]; then APIUSED=$first
     else APIUSED=$(jq -ce --argjson p "$APIUSED" "$APIFOLD" <<<"$first") || return 1; fi
     if [ -n "${USDBASE:-}" ]; then
-      spent=$(jq -cs . <<<"$APIUSED" | stepswork floor | jq -er .usd) || { echo "could not price the session before the proxy retry"; return 1; }
+      spent=$(jq -cs . <<<"$APIUSED" | stepswork floor | jq -er 'if has("usd") and .usd == null then 0 else .usd | numbers end') ||
+        { echo "${why%%$'\n'*}; could not price the session before the proxy retry"; return 1; }
       usdleft "$spent" || { echo "${why%%$'\n'*}; not run again: its tries spent all that its dollar limit left"; return 1; }
     fi
   fi

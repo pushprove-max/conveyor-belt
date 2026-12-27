@@ -109,10 +109,14 @@ t_planrepair() {
   [[ $(pl_rec "$PFID" .reason) == *"changed issues only"* ]] &&
     [ "$(loop plan read-draft "$PFID" | jq -c '{markdown,issues}')" = "$broken" ] || fail "unrelated replacement changed draft"
   # A fenced answer with commentary used to lose a valid repair.
+  # A multi-buffer repair used to replace split UTF-8 characters in the saved body.
+  before=$(jq '.issues[1].body |= sub("## Cause\n"; "## Cause\n" + ("Step — “one” " * 500) + "\n")' <<<"$before")
   printf 'Updated issue:\n```json\n%s\n```\n' "$(jq '[.issues[1] + {at:2}]' <<<"$before")" > "$STUB/pl-answer"
   loop plan resume "$PFID" || fail "retry repair"
   # The saved points change only at the end of the background run.
   pl_wait "$PFID" 'done'
+  jq -es --rawfile reply "$STUB/pl-answer" 'last.text == ($reply | rtrimstr("\n"))' "$d/messages.jsonl" >/dev/null ||
+    fail "the saved repair message lost UTF-8 characters"
   jq -es 'length == 2 and .[0] == .[1]' <<<"$request $(tail -1 "$STUB/pl-prompt")" >/dev/null &&
     [[ $(<"$STUB/pl-prompt") != *"Plan stepper"* && $(<"$STUB/pl-prompt") != *"Start button"* ]] ||
     fail "repair did not isolate the named issue"
@@ -140,6 +144,30 @@ t_planrepairresume() {
   loop plan resume "$PFID" || fail "resume blocked after manual repair"
   pl_wait "$PFID" 'done'
   jq -e '.run == .draftRun' "$ST/plans/$PFID/plan.json" >/dev/null || fail "resume repeated the stale repair"
+}
+
+# A manual item-number warning alone trapped an unanswered repair in repair mode.
+t_planrepairmanual() {
+  pf_generated
+  pl_stubs
+  printf '%s\n' '- Write the schema.' > "$T/$CASE/plan.md"
+  pf_batch_write "$PFB2" "${PFB3N/Benefit:/Gain:}" '.issues[1].planItems=[1,9]'
+  pl_draft "$(jq -c .issues "$T/$CASE/batch.json")"
+  loop plan draft "$PFID" || fail "start draft"
+  # Only the runner saves the points and the unanswered repair turn.
+  pl_wait "$PFID" 'done'
+  touch "$STUB/pl-fail"
+  loop plan repair "$PFID" || fail "start repair"
+  pl_wait "$PFID" failed
+  local d=$ST/plans/$PFID
+  jq --arg b "$PFB3N" '.issues[2].body=$b' "$d/artifacts/decision/batch" |
+    loop plan artifact "$PFID" decision batch - || fail "save corrected benefit"
+  jq -e '[.draftPoints[].kind] == ["planItems"]' "$d/plan.json" >/dev/null || fail "expected only manual points: $(pl_rec "$PFID" .draftPoints)"
+  rm -f "$STUB/pl-fail"
+  pl_draft "$(jq -c .issues "$d/artifacts/decision/batch")"
+  loop plan resume "$PFID" || fail "manual point blocked resume"
+  pl_wait "$PFID" 'done'
+  jq -e '.run == .draftRun' "$ST/plans/$PFID/plan.json" >/dev/null || fail "resume repeated a manual repair"
 }
 
 # A changed pick used to trap resume in a repair of a stale draft.
@@ -262,6 +290,11 @@ pd_editresume() {
   local input
   input=$(loop plan read-draft "$PFID" | jq -c '{markdown,issues} | .issues[0].title += " edited"') &&
     loop plan edit "$PFID" --rev "$(pl_rec "$PFID" .planRev)" - <<<"$input" || fail "edit after failed $1"
+  if [ "$1" = resend ]; then
+    local reason
+    reason=$(loop plan resend "$PFID" 2>&1) && fail "resend reused the edited answer"
+    [[ $reason == *"plan resume $PFID"* ]] || fail "resend directed an unanswered turn to a blocked command: $reason"
+  fi
   loop plan resume "$PFID" || fail "edit after failed $1 blocked retry"
   pl_wait "$PFID" "$2"
   jq -es 'map(select(.role == "user")) | last.mode == "draft"' "$ST/plans/$PFID/messages.jsonl" >/dev/null ||
@@ -291,6 +324,39 @@ pd_setup() {
   jq -nc --arg b1 "$PFB1" --arg b2 "$PFB2" --arg b3 "$PFB3" \
     '[{title: "Plan stepper", body: $b1}, {title: "Plan batch store", body: $b2}, {title: "Start button", body: $b3}]' \
     > "$T/$CASE/issues.json" || fail "issues JSON could not be written"
+}
+
+# jq raw reads split UTF-8 inside long events, review answers, draft bodies and decisions.
+t_planutf8() {
+  local text decision issues review d
+  pd_setup
+  text=$(jq -nr '"a" + ("— “one” " * 1200)')
+  decision=$(jq -cn --arg t "$text" '{id:"D1",title:"Store",summary:$t,options:[{id:"A",name:"a"},{id:"B",name:"b"}]}')
+  issues=$(jq -c --arg t "$text" '.[1].body += $t' "$T/$CASE/issues.json")
+  pl_draft "$issues" "$T/$CASE/draft"
+  printf '```decision\n%s\n```\n' "$decision" > "$T/$CASE/decision"
+  review=$(jq -cn --arg t "$text" '{findings:[{detail:$t}]}')
+  jq -cn --arg t "$review" '{type:"text",part:{text:$t}}' > "$T/$CASE/event"
+  d=$ST/plans/p1
+  mkdir -p "$d/runs" "$d/artifacts/decision" || fail "create plan"
+  echo '{"id":"p1","planRev":1,"run":1,"draftFrom":{"of":"input"}}' > "$d/plan.json"
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && . "$HERE/commands/plan-file.sh" || exit 1
+    kd=$T/$CASE
+    planwatch p1 1 claude < "$kd/event"
+    planmocktext "$PLANS/p1/runs/1.out" > "$kd/mock" &&
+      prvanswer "$kd/event" findings > "$kd/review" &&
+      plandecsave p1 1 "$(<"$kd/decision")" &&
+      plandecisions p1 > "$kd/list" &&
+      plandraftsave p1 1 "$(<"$kd/draft")" 0.1 &&
+      planbatch p1 > "$kd/batch"'
+  [ "$RC" = 0 ] || fail "planner readers failed: $(cat "$T/$CASE/run.out")"
+  [ "$(<"$T/$CASE/mock")" = "$review" ] || fail "mockup text changed"
+  [ "$(jq -r 'select(.kind=="text").text' "$d/events.jsonl")" = "$review" ] || fail "live text changed"
+  [ "$(<"$T/$CASE/review")" = "$review" ] || fail "review text changed"
+  [ "$(jq -r .summary "$d/artifacts/decision/D1")" = "$text" ] || fail "saved decision changed"
+  [ "$(jq -r '.decisions[0].summary' "$T/$CASE/list")" = "$text" ] || fail "listed decision changed"
+  jq -e --arg t "$text" '.issues[1].body | endswith($t)' "$d/artifacts/decision/batch" >/dev/null || fail "saved issue changed"
+  jq -e --arg t "$text" '.[1].body | contains($t)' "$T/$CASE/batch" >/dev/null || fail "listed issue changed"
 }
 
 # Issue 3901. Bug it catches: fenceblocks() matched only three backticks, no space, and lowercase tags, so

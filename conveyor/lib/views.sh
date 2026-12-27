@@ -33,13 +33,10 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # of the card records to $QUARANTINE, under the records' lock (taken here, for LOCKLIMIT seconds at most, unless the
 # caller holds it: LOCKHELD), and health names it until the owner deals with it or the check accepts it (putback(): here
 # for the records themselves; a reader of a copy puts back before it takes the copy). A copy a reader holds (READ, not
-# STATE: whole(), the snapshot)
-# drops the same lines, and the copy's lineage (READG: the snapshot's copy is then no longer the one it keeps,
-# snapcopy()). The check then reads the rest again; a line still refused after three tries
-# stops the reader.
+# STATE: whole()) drops the same lines. The check reads the rest again and stops after three failed tries.
 # A line refused only for a name this check does not know (the check's kind unknown: a key or a step a newer engine
 # writes) is not set aside: it stays in the card records, as the newer engine that wrote it reads it. This reader
-# drops it from its copy (READG too), and counts it in $STATE.checked (checkpart()), whose count health shows; such
+# drops it from its copy, and counts it in $STATE.checked (checkpart()), whose count health shows; such
 # lines never stop the reader. Read from the card records themselves (READ is STATE: the loop's pick, recs() and
 # turncards(), lib/records.sh), the lines that file names are left out (skipunknown()).
 check() {
@@ -47,10 +44,10 @@ check() {
   [ "$READ" != "$STATE" ] || [ ! -s "$QUARANTINE" ] || putback || return 1
   for _ in 1 2 3; do
     checkpart; rc=$?
-    if [ $rc = 4 ]; then [ "$READ" = "$STATE" ] || { dropbad "$READ" && READG=''; } || return 1; return 0; fi
+    if [ $rc = 4 ]; then [ "$READ" = "$STATE" ] || dropbad "$READ" || return 1; return 0; fi
     [ $rc = 3 ] || return $rc
     if [ -n "${LOCKHELD:-}" ]; then quarantine; else lockedfor "the set-aside of a bad line" quarantine; fi || return 1
-    [ "$READ" = "$STATE" ] || { dropbad "$READ" bad && READG=''; } || return 1
+    [ "$READ" = "$STATE" ] || dropbad "$READ" bad || return 1
   done
   echo "conveyor: $READ still holds a line that is not a whole record of a known step after it was set aside; stopping" >&2
   return 1
@@ -142,10 +139,6 @@ qputback() {
 }
 # 3: a whole line the check refuses as bad; 4: none, but what it passed holds lines refused only for a name the check
 # does not know (check()).
-# A copy with a lineage (the snapshot's: READG, `<lineage> <bytes>`, snapcopy(), lib/snapshot.sh) is not read to sum
-# it: its first bytes are the ones checked while the lineage is the same. What checked of it is kept apart
-# ($STATE.copy.checked, the lineage in place of the sum), so a check of the records themselves and one of the copy,
-# each in turn, never make the other read the whole file again.
 # The checked file's second line is {"check": the sum of the check's rules (checkver(), lib/records.sh), "unknown":
 # {count, newest, lines}}: how many of the lines it passed this check refused only for a name it does not know, the
 # newest time of them (null with none), and their line numbers in the file (skipunknown()).
@@ -155,16 +148,16 @@ qputback() {
 # count is never one of the records before.
 checkpart() (
   flock 5 || exit 1
-  n=0; l=0; sum=''; u=0; un=null; ul=''; lines=0; r=''; g=${READG:-}; size=${g#* }; g=${g% *}; cf=$STATE.checked
-  if [[ $g == g* && $size =~ ^[0-9]+$ ]]; then cf=$STATE.copy.checked; else g=''; size=$(($(wc -c < "$READ"))) || exit 1; fi
+  n=0; l=0; sum=''; u=0; un=null; ul=''; lines=0; r=''; cf=$STATE.checked
+  size=$(($(wc -c < "$READ"))) || exit 1
   { read -r n l sum < "$cf"; } 2>/dev/null
   ck=$(checkver) || exit 1
   m=$(checkedunknown "$cf" "$ck")
   [[ "$n,$l" =~ ^[0-9]+,[0-9]+$ ]] && [ -n "$m" ] && [ "$n" -le "$size" ] \
-    && if [ -n "$g" ]; then [ "$sum" = "$g" ]; else [ "$(head -c "$n" "$READ" | cksum)" = "$sum" ]; fi || { n=0; l=0; m=''; r=1; }
+    && [ "$(head -c "$n" "$READ" | cksum)" = "$sum" ] || { n=0; l=0; m=''; r=1; }
   [ -z "$m" ] || read -r u un ul <<<"$m"
   save() {
-    { printf '%s %s %s\n{"check":"%s","unknown":{"count":%s,"newest":%s,"lines":[%s]}}\n' "$size" "$((l + lines))" "${g:-$(head -c "$size" "$READ" | cksum)}" "$ck" "$u" "$un" "$ul" > "$cf.new" \
+    { printf '%s %s %s\n{"check":"%s","unknown":{"count":%s,"newest":%s,"lines":[%s]}}\n' "$size" "$((l + lines))" "$(head -c "$size" "$READ" | cksum)" "$ck" "$u" "$un" "$ul" > "$cf.new" \
       && mv -f "$cf.new" "$cf"; } 2>/dev/null
   }
   [ "$size" -gt "$n" ] || { [ -z "$r" ] || save; exit $((u ? 4 : 0)); }
@@ -186,12 +179,10 @@ checkpart() (
   save
   exit $((u ? 4 : 0))
 ) 5>>"$STATE.checked.lock"
-# Health's unknownRecords: {count, newest, line} from the last check ($STATE.checked, or the snapshot's
-# $STATE.copy.checked: the newer of the two that this engine's check wrote), null when it counted none.
+# Health's unknownRecords from the last check, null when it counted none.
 unknownrecs() {
-  local a=$STATE.checked b=$STATE.copy.checked m ck
-  [ ! "$b" -nt "$a" ] || { a=$b; b=$STATE.checked; }
-  ck=$(checkver) && { m=$(checkedunknown "$a" "$ck") || m=$(checkedunknown "$b" "$ck"); } && [ "${m%% *}" -gt 0 ] || { echo null; return 0; }
+  local m ck
+  ck=$(checkver) && m=$(checkedunknown "$STATE.checked" "$ck") && [ "${m%% *}" -gt 0 ] || { echo null; return 0; }
   m=${m% *}
   jq -cn --argjson n "${m% *}" --argjson t "${m#* }" '{count: $n, newest: $t,
     line: "\($n) card records have fields or steps this engine does not know (newest \($t)): a newer engine wrote them; this engine skips them"}'
@@ -462,7 +453,7 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # What health reads of each line of the records (linesum(), lib/records.sh): every field it reads below, the cycles
 # (DEPS) and the issues before their build (SEE) take of a line, and none other: a line's tail, review and token counts
 # were most of the bytes it read. A test line's times only as whether they are an object (untimed). The pick order
-# (upnext.py) reads whether a start line holds a plan of a split, and a split line's time, resumed, filed, whether its
+# (snapshot/upnext/) reads whether a start line holds a plan of a split, and a split line's time, resumed, filed, whether its
 # slices are cards and the slices' dependsOn: without them the Board listed a slice of a plan not recorded as ready, which the pick does not take.
 # It reads a picked line's entry too: without it the Board's order did not tie a card picked again for an entry (retry
 # --fresh, then land-branch) to that entry, so an issue whose Depends on: line names the entry waited there for good. A landed line's filing too (landed(), DEPS).
@@ -690,7 +681,13 @@ health() {
   # Signed in (ghok, read without the network); only then whether GitHub answers (ghreach): null when signed out.
   # Not signed in: why (ghok's GHWHY, health ghWhy), so a wake can say it (#490). ghRead names the GitHub read both
   # answers are from (ghok's GHREAD).
-  if ghok; then gh=true; ghreach && ghr=true || ghr=false; else ghwhy=$GHWHY; fi
+  local tracker=null
+  if [ "$(_tracker_type)" = github ]; then
+    if ghok; then gh=true; ghreach && ghr=true || ghr=false; else ghwhy=$GHWHY; fi
+  else
+    tracker=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.healthin trackerhealth "${STATE%/*}" "$MAIN" "$REPO") \
+      || { rm -rf "$hd"; return 1; }
+  fi
   # The card the machine holds back (room()), while the loop runs: {issue, reason, since}.
   rm=null; [ "$loop" != true ] || rm=$(jq -ce 'select((.issue | type == "number") and (.reason | type == "string"))' "$ROOMF" 2>/dev/null) || rm=null
   mc=$(mhost); mc=${mc:-null}
@@ -725,7 +722,7 @@ health() {
   # The records read beside it (pw, mh, rd, lp, lm, qt): one that is missing or empty starts no jq.
   jq -cs --argjson loop "$loop" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --argjson spinning "$sf" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
     --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson only "$ol" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" \
-    --slurpfile tc "$tc" --slurpfile mr "$mr" \
+    --slurpfile tc "$tc" --slurpfile mr "$mr" --argjson tracker "$tracker" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
     --argjson cap "$cap" --argjson bw "$bw" --arg bpause "$bp" --arg repo "$REPO" --argjson room "$rm" --argjson machine "$mc" --argjson cores "$co" --argjson force "$(inforce "$c")" --argjson cycles "$cyc" --slurpfile before <(printf '%s\n' "$bf") --argjson pushing "$pu" --argjson pushlast "$pl" --argjson homes "$(homes "$c")" --argjson routes "$(routesnow)" --argjson report "$tr" --argjson serviceold "$so" \
     --slurpfile old "$hd/old" --slurpfile mh <([ ! -s "$MACHINEHOLD" ] || jq -c 'objects | {since, card, sha, controls, cases}' "$MACHINEHOLD" 2>/dev/null) --slurpfile rd "$rp" --slurpfile lp <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged == null and .closed == null and (.number | type) == "number") | {number, url, merge, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile lm <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged != null and (.number | type) == "number") | {number, merged, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile qt <([ ! -s "$QUARANTINE" ] || jq -c 'objects | {line, field, time}' "$QUARANTINE" 2>/dev/null) --argjson unk "$(unknownrecs)" --rawfile ans <(answeredmarks) --rawfile ahead <(git rev-list "refs/heads/$BRANCH" --not "${not[@]}" 2>/dev/null) --rawfile carry <(printf '%s\n' "$carry") "$UNTIMED$SPLITM$REVIEWAGAIN$ROWDEFS"'
@@ -854,7 +851,7 @@ health() {
            else null end
          | if . == null then null else {card: $u.card, issue: $u.issue, sha: $u.sha, since: $un[0].since, lastTurn: ($w.at // null)} + . end),
        pushFlaky: ([.[] | select(.step == "pushed" and (.flaky | type) == "object" and $now - (.time | fromdate) < 86400)] | last | if . then {time, card, issue, files: .flaky.files, issues: .flaky.issues, held: [.flaky.issues | arrays | .[] | select(IN($ctl | objects | .held | arrays | .[]))]} else null end),
-       gh: $gh, ghReached: $ghr, ghWhy: (if $gh then null else $ghwhy end), ghRead: $ghread, diskFreeKb: $free, builderCap: $cap, building: $bw.building, waitingCount: $bw.waiting, models: $force.models, efforts: $force.efforts, cycles: $cycles, before: $before[0], homes: $homes,
+       diskFreeKb: $free, builderCap: $cap, building: $bw.building, waitingCount: $bw.waiting, models: $force.models, efforts: $force.efforts, cycles: $cycles, before: $before[0], homes: $homes,
        refused: [.[] | select(.step == "test" and (.refused | type) == "string" and $now - (.time | fromdate) < 86400) | {card, issue, reason: .refused, since: .time}],
        untimed: untimed, split: splitm([.[], $old[]]),
        unchecked: ([$bycard[] | select(any(.step == "landed")) | map(select(.step == "lint")) | last | select(.skipped == true)] | length), report: $report, routes: $routes, quarantined: $qt, unknownRecords: $unk, serviceOld: $serviceold, machineHold: ($mh[0] // null), blockPause: (if $bpause == "" then null else $bpause end),
@@ -862,6 +859,8 @@ health() {
          | $lp[0] // null | if . == null then null else . + {cards: ([($pp[] | select(.pr == $lp[0].number) | .card), $lp[0].carried[]] | unique | length)} end),
        landingMerged: ([.[] | select(.step == "pushed" and (.pr | type) == "number" and (.pr <= $lm[0].number or (.card | IN($lm[0].carried[]?))))] as $mp
          | $lm[0] // null | if . == null then null else del(.carried) + {issues: ([$mp[] | .issue | numbers] | unique), cards: ([$mp[] | .card | strings] | unique)} end)}
+    + (if $tracker then {gh: $tracker.ok, ghReached: $tracker.reached, ghWhy: (if $tracker.ok then null else $tracker.why end), ghRead: $tracker.readAt}
+       else {gh: $gh, ghReached: $ghr, ghWhy: (if $gh then null else $ghwhy end), ghRead: $ghread} end)
     | [.stuck[].card] as $sk | .longWait = [longwaits(true)[] | select(.card | IN($sk[]) | not) | . + ($own[.card] // null | if . then {alive: {pid: .}} else {} end)]
     | walk(if type == "object" and (.card | type) == "string" and $names[.card] then .name = $names[.card] else . end)' "$hd/rec" > "$hd/out" && aliveshut "$hd/out"
   rc=$?; rm -rf "$hd"; return $rc

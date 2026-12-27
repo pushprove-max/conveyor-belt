@@ -106,7 +106,7 @@ def summary(f, ctl, paths, owners, lines):
 
 def revisions(f, k, c, day):
     acts = os.path.join(f.st, "testactions")
-    records = str(k.revs["selfheals"]) if k.revs else digest(k.lineage or k.cards, k.retried, k.ended)
+    records = str(k.revs["selfheals"]) if k.revs else digest(k.cards, k.retried, k.ended)
     common = digest(stats([f.pack, f.host, *testkeys.engine(f), *files(acts, "*.json"),
                            *files(os.path.dirname(f.pack), "test-map*.json")]), day)
     active = parts.keyed(f, "activeActions", common, lambda: [
@@ -117,7 +117,7 @@ def revisions(f, k, c, day):
     hs = digest(common, states, [x.get("id") for x in running if str(x.get("action")).endswith("-audit")],
                 (c or {}).get("heals"), ((c or {}).get("rules") or {}).get("healsdays"),
                 stats([*files(f.st, "heals*json*"), *files(f.st, "selfheals.jsonl"),
-                               *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json"), os.path.join(acts, "cards.json")]))
+                       *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json")]))
     return records, common, hs, running
 
 
@@ -125,6 +125,8 @@ def live(f, k, c, day):
     records, common, hs, running = revisions(f, k, c, day)
     acts = os.path.join(f.st, "testactions")
     rounds = [{n: x.get(n) for n in ("round", "file", "state")} for x in running if x.get("action") == "debug" and x.get("round")]
+    active = sorted({x["file"] for x in running if x.get("state") == "running" and x.get("action") == "run"
+                     and isinstance(x.get("file"), str)})
     filings = stats([os.path.join(acts, n) for n in ("filed.jsonl", "cards.json")])
     sh = parts.keyed(f, "healSummary", digest(hs, records), lambda: heals.summary(f, k.cards, k.ended))
     testrev = k.revs.get("tests", records)
@@ -144,7 +146,8 @@ def live(f, k, c, day):
     extra = stats([*files(acts, "mutations/*"), *files(acts, "*.txt"), *files(f.st, "testrules.*"),
                    *files(f.st, "suite*.json"), *files(f.st, "testsreset.json"), *files(f.st, "slow.json"),
                    *files(f.st, "survey.json"), *files(acts, "patterns/*")])
-    return {"testSummary": {**t, "debug": rounds, "survey": suite.surveystate(f)} if t else None, "testMap": tm, "selfheals": sh,
+    return {"testSummary": {**t, "debug": rounds, "running": active, "survey": suite.surveystate(f)} if t else None,
+            "testMap": tm, "selfheals": sh,
             "partRevs": {"tests": digest(base, key, common, extra, tm, running, testkeys.flakynow(f)),
                          "heals": digest(hs, records)}}, defs, refs
 

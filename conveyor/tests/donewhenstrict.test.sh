@@ -314,6 +314,35 @@ dwreviewholds_confirm() {
   [ "$RC" = 0 ] && [ "$(paste -sd "|" "$T/$CASE/order")" = "try|try|block: review 0: the GO is missing DONE-WHEN: D3 holds|try|try|try|try" ] \
     || fail "expected missing D3 to block, disputed D3 to give one P2, then GO with D1 and D3 (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
 }
+# A confirmation that reworded the same visibility answer blocked an otherwise complete GO.
+t_dwconfirmvisible() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$PREREVIEW"'issue="{\"body\":\"## Done when\\n- Check the link\"}"
+    review() {
+      : > "$1.events"
+      : > "$1.err"
+      if [ "$2" = brief ]; then
+        printf "USER-VISIBLE: %s\nVERDICT: GO\n" "$original"
+      else
+        printf "DONE-WHEN: D1 holds\nUSER-VISIBLE: %s\nVERDICT: GO\n" "$answer"
+      fi > "$1.review"
+      echo "{}"
+    }
+    original=no answer="yes: new link"
+    why=$(reviewed "$wt" brief "" "[1]" "" "" normal) && exit 1
+    [[ $why == *"exactly one USER-VISIBLE"* ]] || exit 2
+    checkanswer() {
+      local vmode=$1 original=$2 answer=$3
+      reviewed "$wt" brief "" "[1]" "" "" "$vmode" && [ "$(visible "$wt.review" "$vmode")" = "$original" ] || exit 3
+    }
+    checkanswer normal no no
+    checkanswer normal "yes: The card page shows a new link" "yes: Staff see a new link on the card page"
+    checkanswer held matches matches
+    checkanswer held "differs: The link is missing" "differs: Staff cannot see the link"'
+  [ "$RC" = 0 ] || fail "confirmation must agree with the first visibility answer (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # A confirmation lost the builder's proof and cleared the first review's trust marker.
 t_dwconfirmtrust() {
   ckpt after_build

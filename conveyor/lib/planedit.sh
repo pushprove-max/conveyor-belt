@@ -91,7 +91,8 @@ planrepairapply() {
   b=$(planeditable "$1") || return
   local marked error="Give the changed issues as one JSON array."
   marked=$(planmarked "$2") || return 1
-  changes=$(jq -Rers "$PLANDECJQ"'
+  changes=$(jq -ner --rawfile answer /dev/stdin "$PLANDECJQ"'
+    $answer |
     fenceblocks("(?:json|issues)?") as $blocks
     | if ($blocks | length) == 1 then $blocks[0]
       elif $blocks == [] and (contains("\u0002") | not) then

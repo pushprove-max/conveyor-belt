@@ -346,6 +346,11 @@ test('a completed worker published before or after GET resolves cannot erase adm
     if (first === 'reply') push();
     assert.equal($(w, '.cli-entry summary')?.textContent, 'Show output', first);
     assert.equal($(w, '.cli-entry pre').textContent, `${cli} log`);
+    Object.assign(data.host, { cacheHit: true, cooldown: true, cooldownSeconds: 60 });
+    data.host.clis[cli].busyProcesses = [{ role: 'build', pid: 42 }];
+    push();
+    assert.match($(w, '.health-clis').textContent, /PID 42/);
+    assert.equal($(w, '.cli-entry pre')?.textContent, `${cli} log`, 'regular check lost admin output');
     $(w, '#sub-health').click();
   }
 });

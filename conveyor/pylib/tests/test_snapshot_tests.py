@@ -420,6 +420,104 @@ class Kept(unittest.TestCase):
         self.assertEqual(rc, 0, err.getvalue()[-2000:])
         return jqv.loads(out.getvalue())
 
+    def test_run_during_publication_rebuilds_only_its_row_and_live_runs_do_not_stick(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            live = os.path.join(st, "snapshot.live.json")
+            with mock.patch.object(procs, "kill0", return_value=True):
+                write(live, enc(self.panel(main, st, d, "live")))
+
+            def rows():
+                return {x["file"]: x for x in self.panel(main, st, d, "tests")["tests"]["files"]}
+
+            def append(f, point):
+                if point == "tests":
+                    with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as log:
+                        log.write(jl(line("cNext-80", 80, "test", "10T02:00:00", times={"t/a.test.sh": 17},
+                                          clocks={"t/a.test.sh": 23})))
+
+            with mock.patch.object(procs, "snaphook", append):
+                first = rows()
+            self.assertTrue(first["t/b.test.mjs"]["running"])
+            write(live, enc(self.panel(main, st, d, "live")))
+            with mock.patch.object(tests.Part, "row", autospec=True, side_effect=tests.Part.row) as made, \
+                    mock.patch.object(testkeys.testhist, "testline", wraps=testkeys.testhist.testline) as parsed, \
+                    mock.patch.object(testkeys.testhist, "startlines", wraps=testkeys.testhist.startlines) as filtered, \
+                    mock.patch.object(testkeys, "timings", wraps=testkeys.timings) as indexed:
+                after = rows()
+            indexed.assert_called_once()
+            self.assertEqual([json.loads(c.args[0])["card"] for c in parsed.call_args_list], ["cNext-80"])
+            self.assertEqual([x["card"] for c in filtered.call_args_list for x in c.args[0]], ["cNext-80"])
+            self.assertEqual([call.args[1][0]["file"] for call in made.call_args_list], ["t/a.test.sh"])
+            self.assertNotIn("running", after["t/b.test.mjs"])
+            runs = after["t/a.test.sh"]["runs"]
+            self.assertEqual([(x["cpu"], x["sec"]) for x in runs if x["card"] == "cNext-80"], [(17, 23)])
+
+    def test_retry_shifting_a_pass_to_a_failure_position_keeps_both_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            write(os.path.join(st, "snapshot.live.json"), "{}")
+            path = os.path.join(st, "cards.jsonl")
+            moved = jl(line("cB-5", 5, "test", "06T00:00:00", times={"t/b.test.mjs": 1}),
+                       line("cB-5", 5, "blocked", "06T01:00:00"))
+            kept = jl(line("cA-4", 4, "test", "07T01:00:00", result="fail", times={"t/a.test.sh": 3}),
+                      line("cA-4", 4, "review", "07T02:00:00"),
+                      line("cA-4", 4, "test", "07T03:00:00", result="pass", times={"t/a.test.sh": 2}))
+            write(path, moved + kept)
+            self.panel(main, st, d, "tests")
+            # Retry moves B between builds. A's pass now occupies its failure's old row.
+            with open(os.path.join(st, "retried.jsonl"), "a", encoding="utf-8") as log:
+                log.write(moved)
+            write(path, kept)
+            files = self.panel(main, st, d, "tests")["tests"]["files"]
+            runs = next(x["runs"] for x in files if x["file"] == "t/a.test.sh")
+            self.assertCountEqual([r["cpu"] for r in runs if r["card"] == "cA-4"], [3, 2])
+
+    def test_kept_rows_match_cold_after_main_edits_adds_and_deletes_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            write(os.path.join(st, "snapshot.live.json"), "{}")
+            write(os.path.join(st, "testactions", "plan.json"), enc({
+                "action": "suite-plan", "state": "done", "id": "plan", "filed": {"a": "#4", "b": "cB-5"}}))
+
+            def panel():
+                return self.panel(main, st, d, "tests")
+
+            first = panel()
+            self.assertEqual(first["tests"]["suitePlan"]["landed"], "2026-11-07T02:00:00Z")
+            # A cache hit used to copy every card. A single blob edit rescanned every test.
+            with mock.patch.object(assemble, "copied", wraps=assemble.copied) as copied, \
+                    mock.patch.object(assemble.suite, "_eligible_whole", wraps=assemble.suite._eligible_whole) as trend, \
+                    mock.patch.object(testkeys.testhist, "testline", wraps=testkeys.testhist.testline) as parsed, \
+                    mock.patch.object(tests, "testowners", wraps=tests.testowners) as owners, \
+                    mock.patch.object(tests, "cases", wraps=tests.cases) as scans, \
+                    mock.patch.object(tests.Part, "row", autospec=True, side_effect=tests.Part.row) as made:
+                self.assertEqual(first, panel())
+                copied.assert_not_called()
+                parsed.assert_not_called()
+                scans.assert_not_called()
+                owners.assert_not_called()
+                made.assert_not_called()
+                trend.assert_not_called()
+                commit(main, "one edit", {"t/a.test.sh": "t_changed() { true; }\n"})
+                edited = panel()
+                self.assertEqual([p for call in scans.call_args_list for p in call.args[1]], ["t/a.test.sh"])
+                self.assertEqual([p for call in owners.call_args_list for p in call.args[1]], ["t/a.test.sh"])
+                self.assertEqual([c.args[1][0]["file"] for c in made.call_args_list], ["t/a.test.sh"])
+                parsed.assert_not_called()
+                self.assertNotEqual(first["tests"]["files"], edited["tests"]["files"])
+            os.unlink(os.path.join(main, "t/bad.test.sh"))
+            os.unlink(os.path.join(main, "t/whole.test.sh"))
+            commit(main, "change tests", {"t/a.test.sh": "t_again() { true; }\n", "t/new.test.sh": "t_new() { true; }\n"})
+            kept = panel()
+            for name in ("tests", "testSteps", "suiteCards", "suiteHistory"):
+                os.unlink(os.path.join(st, "snapparts", name + ".json"))
+            self.assertEqual(kept, panel())
+            tracked = {x["file"]: x["tracked"] for x in kept["tests"]["files"]}
+            self.assertTrue(tracked["t/new.test.sh"])
+            self.assertFalse(tracked["t/whole.test.sh"])
+            self.assertNotIn("t/bad.test.sh", tracked)
+
     def test_live_tests_panel_lost_open_ids_and_hid_both_pattern_actions(self):
         from pylib.snapshot.panels_views import _tests_of
 
@@ -434,7 +532,6 @@ class Kept(unittest.TestCase):
         from pylib.snapshot.panels_views import _tests_of
 
         with tempfile.TemporaryDirectory() as d, mock.patch.object(assemble.issues, "snapissues") as issues:
-            # A nonempty card log keeps its lineage across snapshots.
             main, st = fixture(d, True)
             write(os.path.join(st, "healsdropped.jsonl"), jl({
                 "id": "a", "dropped": {"why": "harm", "filed": 91, "time": "2026-11-09T00:00:00Z"}}))
@@ -533,16 +630,16 @@ class Kept(unittest.TestCase):
             original = testkeys.lines
             extra = [enc(line("other", 99, step, "09T00:00:00")) for step in ("picked", "review")]
             with mock.patch.object(assemble.issues, "snapissues", return_value=[{"number": 99, "title": "Edited", "labels": []}]), \
-                    mock.patch.object(testkeys, "lines", lambda f, k: original(f, k) + extra):
+                    mock.patch.object(testkeys, "lines", lambda f, k: [*original(f, k), *extra]):
                 _, made, _ = self.build(main, st, d)
             self.assertEqual(made["tests"], 0)
 
     def build(self, main, st, d):
         """One real build of the snapshot on the fixture, with each maker of a Tests part (testspart(), mapboard(),
-        testowners()) and the test line reader of the records' running summaries (testkeys' TESTS) counted. Gives
+        testowners()) and the test line reader counted. Gives
         (the record, {maker: calls}, the record lines the reader parsed)."""
         calls, parsed = {"tests": 0, "testMap": 0, "owners": 0}, []
-        name, fn, path = testkeys.TESTS
+        fn = testkeys.testhist.testline
 
         def counted(part, real):
             def go(*a, **kw):
@@ -551,13 +648,13 @@ class Kept(unittest.TestCase):
             return go
 
         def reader(b):
-            parsed.extend(x for x in b.split(b"\n") if x)
+            parsed.append(b)
             return fn(b)
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(procs, "ncpu", lambda: 16), mock.patch.object(tests, "testspart", counted("tests", tests.testspart)), \
                 mock.patch.object(tests, "mapboard", counted("testMap", tests.mapboard)), \
                 mock.patch.object(assemble, "testowners", counted("owners", assemble.testowners)), \
-                mock.patch.object(testkeys, "TESTS", (name, reader, path)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                mock.patch.object(testkeys.testhist, "testline", reader), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
         self.assertEqual(rc, 0, err.getvalue()[-2000:])
         return jqv.loads(out.getvalue()), calls, parsed
@@ -565,10 +662,7 @@ class Kept(unittest.TestCase):
     def test_second_build_reads_nothing_again(self):
         """Bug caught: a second build with no input changed computes the tests, testMap or owners part again (the parts
         kept in a form the build does not take, or a key that changes from build to build), or parses the card
-        records' test lines again for the tests part's key. Unchanged inodes of the summaries could not show that read.
-        The first build keeps each part as <part>.json with its key in <part>.key (keyed()). Out of scope by the
-        owner's choice: records.keepcopy() still reads the whole kept copy on each build, as every other page reads its
-        lines; this test holds only the Tests parts and their test-line reader to reading nothing again."""
+        records' test lines again for the tests part's key."""
         with tempfile.TemporaryDirectory() as d:
             main, st = fixture(d, True)
             # A build record that names a pid keeps no testMap part (mapkey()): without one, all three are kept.
@@ -605,7 +699,7 @@ class Kept(unittest.TestCase):
             self.assertEqual(made["tests"], 1)
             self.assertNotEqual(changed["tests"], a["tests"])
             os.unlink(path)
-            os.unlink(record + ".tests.copy")
+            self.assertFalse(os.path.exists(record + ".tests.copy"))
             cold, _, _ = self.build(main, st, d)
             self.assertEqual(changed["tests"], cold["tests"])
 

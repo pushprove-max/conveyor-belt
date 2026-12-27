@@ -43,7 +43,7 @@ LINKRX=$LINKBAD'def linkrx: if linkbad then null else linkparts as $s | ($s | le
 # so does a change of the area rule files' `Core: yes` marks (spinemarks(), read before SPINE: NAMED_CORE).
 NAMED='' NAMED_PJ='' NAMED_CTL='' NAMED_AREAS='' NAMED_CORE=''
 names() {
-  local p x r y t pj='' CTL_V=${CARDCTL:-}
+  local p x r y t fb pj='' CTL_V=${CARDCTL:-}
   packok || return 1
   [ ! -f "$MAIN/package.json" ] || IFS= read -r -d '' pj < "$MAIN/package.json" || :
   [ "$pj" = "$NAMED_PJ" ] || NAMED=''
@@ -73,8 +73,10 @@ names() {
   TESTRUNNERS=$(testpaths <<<"$SUITERUNNERS"); NAMED_PJ=$pj
   # The two stops for the owner's yes (yesforms(), lib/records.sh).
   yesforms "$OWNER"
+  fb=$(fallbackrule) || return 1
   [ "$r" = real ] && r=$REALPROOF || r=''; NAMED_AREAS=$(spineareas) && NAMED_CORE=$(spinemarks <<<"$NAMED_AREAS") && SPINE=$(spinetext) || return 1
   REVIEW=${REVIEWT//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<product paths>'/"$p"}; REVIEW=${REVIEW//'<real proof>'/"$r"}; REVIEW=${REVIEW//'<spine>'/"${SPINE:+ $SPINE}"}
+  REVIEW=${REVIEW//'<fallbacks>'/"$fb"}
   REVIEWOFF=${REVIEW//'<yes>'/"$NOYESREVIEW"}; y=${YESREVIEW//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<yes>'/"${y//'<product paths>'/"$p"}"}
   tunables && NAMED=1
 }
@@ -313,14 +315,19 @@ STE='Write in plain English: short sentences, one idea in each, active voice, th
 each time, no filler and no hedging. Keep the form these instructions give each line: `[P1] file:line what.
 Proof: ...` for a finding, `F<n> ACCEPT: ...` or `F<n> DECLINE: ...` for a decision. Do not change the names of
 files, commands, settings and functions.'
+fallbackrule() {
+  awk 'index($0, "Fallbacks: ") == 1 { n++; l = $0 } END { if (n == 1) print l; else exit 1 }' "$HERE/rules/review.md" 2>/dev/null \
+    || { echo "conveyor: $HERE/rules/review.md has no one line that starts 'Fallbacks: '" >&2; return 2; }
+}
+
 # The review prompt, with the pack's owner, product paths and realistic-proof bar put in their places by names().
 # Its first sentence (REVIEWHEAD) asks for a review of the whole staged change; the review of a fix alone (FIXREVIEW, card()) is given FIXREVIEW in its place. REUSECHECK is its one reuse check, the judge's too (JUDGE's <reuse>, judgeprompt() in lib/review.sh).
+
 REVIEWHEAD='Review the staged change in this worktree (`git diff --cached`) against the issue below.'
 REUSECHECK='Search the repo for existing equivalents before approving new helpers. A change that writes its own copy of a helper, parser, formatter or fact the project already has, in place of using it, is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid).'
 # shellcheck disable=SC2034 # used in lib/card.sh and lib/review.sh
-FIXREVIEW='Review the fix of the last review'"'"'s findings, not the whole staged change: the rest of the change passed
-its earlier review. The fix'"'"'s diff and the findings it was told to fix are under `# This review follows a fix`
-below. The staged change (`git diff --cached`) and the issue below are context for the fix only. Leaving a duplicate
+FIXREVIEW='Review the fix of the last review'"'"'s findings, not the whole staged change. See `# This review follows a fix`
+for the diff and findings. Use `git diff --cached` and the issue only for context. Leaving a duplicate
 helper, parser, formatter, style or fact behind still fails the reuse check below.'
 REVIEWT=$REVIEWHEAD' Do not run tests or
 builds. Do not write that tests or builds were not run. The card rules, under `# Rules` above when a card has them,
@@ -334,9 +341,8 @@ Proof: <proof>`. The levels:
   name or message, a small inconsistency, or dead code the change left).
 If you cannot read a mockup or visual spec cited by the issue in the worktree or at `<worktree>.mockup.html`
 and the card improvised UI markup without it, report a [P1] finding.
-When a finding says that a visible change or text falls outside what `Visible change approved:` covers,
-including wording outside the approved table, put `[visible-unapproved]` immediately after its level,
-before any other mark or id. Example: `[P1] [visible-unapproved] [E2] a.txt:2 The table does not approve this sentence.`
+For visible changes beyond `Visible change approved:`, including wording outside the approved table,
+put `[visible-unapproved]` right after the level, before other marks or ids.
 A finding whose fix changes no behaviour (a comment, dead code, or a redundant check, never a copy of an existing helper, parser, formatter, style or fact) has the mark `[cleanup]` after
 its level and any other mark, as `[P3][cleanup] file:line what. Proof: <proof>`: its follow-up is a cleanup, with no
 test that must fail. When the issue has a line that starts `Cleanup:`, a change to what the code does is a finding.
@@ -355,7 +361,7 @@ Read the change from three angles, in this one review:
   redundant internal guards) and put unproven hypotheses on an `UNPROVEN:` line.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue. A missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is not a finding by default: it is one only when you show an input the change gets wrong.<spine>
-Fourteen checks hold on every review:
+Fifteen checks hold on every review:
 - If the issue has `## Out of scope`, report each implemented exclusion as [P1]. Quote the bullet and offending diff line (At <file:line>: `...`). Flag clearly unrequested behaviour or material external contract changes where the diff contradicts the issue. Exempt necessary tests, helpers and sibling fixes.
 - every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none,
   or whose assertion cannot catch the bug it names, is a finding.
@@ -364,11 +370,10 @@ Fourteen checks hold on every review:
   no behaviour can be run (a stylesheet rule in a test with no layout) is not.
 - An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for that test to change or go, is not.
 - '"$REUSECHECK"'
+- <fallbacks>
 - A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
-- unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that
-  the issue does not ask for) is a P1 finding.
-- a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is
-  never a reason to cut scope the issue needs.
+- unrequested placeholder UI (always disabled controls, stub screens, "coming soon") is a P1 finding.
+- a smaller change that fully solves the issue is a finding. Name it and explain why it covers the full scope.
 - An `Assumed:` line the issue does not support is a finding.
 - a change to some values of a fixed set (a status, an enum, a flag) where an unchanged value now gets a wrong result is a finding.
 - an id or handle the code held, used again after a call that can make it invalid, is a finding.
@@ -827,7 +832,7 @@ even if every earlier finding holds.'
 # Dependencies. An issue body may hold lines `Depends on: #N` (several on a line, each with its own #, split by spaces or commas); `owner/repo#N`
 # there names issue N of another repository (farneeds, as "owner/repo#N"), and `repo #N` (a name with a letter, `3d-tools` too, spaces, then #N: depref, deprepo) issue N of this repository's owner's repo (as "repo #N"), never this one's #N. baddeps is each such line that names no #N, or that keeps
 # a digit or a # once its #N are taken out (`Depends on: # 12 13`, `Depends on: #12 13`, `repo #12oops`: a #N with a letter or _ right after it is no #N),
-# and each near-form line with a #N (`Depends on #12`, `- depends on: #12`, `**Depends on:** #12`, `Depends  on: #12`: only the exact form waits): the pick does not take that issue (upnext.py), and its rule names the line (badrule, of a list of such lines). cardbaddeps is baddeps less a line of one card id (`Depends on: c...-0`), which an issue (upnext.py) and a card with no GitHub issue may wait on: testpick() does not take that card, and the snapshot's rule for it names the line (tcqueue, lib/snapshot.sh). carddeps is each card id the `Depends on:` lines name.
+# and each near-form line with a #N (`Depends on #12`, `- depends on: #12`, `**Depends on:** #12`, `Depends  on: #12`: only the exact form waits): the pick does not take that issue (snapshot/upnext/), and its rule names the line (badrule, of a list of such lines). cardbaddeps is baddeps less a line of one card id (`Depends on: c...-0`), which an issue (snapshot/upnext/) and a card with no GitHub issue may wait on: testpick() does not take that card, and the snapshot's rule for it names the line (tcqueue, lib/snapshot.sh). carddeps is each card id the `Depends on:` lines name.
 # openissues() asks GitHub for the state of each and keeps it on the issue as far: {"owner/repo#N": {open, error}}; one with no state kept, or one that could not be read (error: what gh said), counts as open.
 # An issue waits while any issue it depends on is open, and while any follow-up Conveyor filed from one of them is open, and theirs through the chain (a card is not built on work whose known
 # faults are not fixed yet, and the follow-ups take priority). It is picked at the next poll after the last of them closes; closed for any reason (not planned, a withdrawn follow-up, too) clears it. One whose newest card (the card of

@@ -71,23 +71,44 @@ t_recordrestart() {
   [ ! -e "$(<"$STUB/server")" ] || fail "the loop left its restarted server socket behind"
 }
 
-# loop: only run can switch the whole turn to direct reads when the server fails to start.
+# loop: only run decides whether to pick after the record server fails to start.
 t_recordnostart() {
   setup '[{"number":7,"title":"build"}]'
   serveeng "$SRC" 'nojobs
     unset CONVEYOR_SH_ACCEL_SO BASH_ENV CONVEYOR_SH_ACCEL_LOADER CONVEYOR_SH_ACCEL_CACHED_BY_LOADER CONVEYOR_SH_ACCEL_NO_COMPILE
-    # Direct fallback must not restore the socket inherited across exec.
+    # A failed start must not pick through an inherited socket or direct reads.
     export CONVEYOR_STDB_SOCK=$STUB/old/sock
     export CONVEYOR_SH_ACCEL_CACHED_ONLY=1 XDG_CACHE_HOME=$STUB/empty
     if [ "$(type -t jq)" = builtin ]; then enable -d jq; fi
     recordlaunch() { return 1; }
-    pushstart() {
-      [ -z "${CONVEYOR_STDB_SOCK:-}" ] && [ "$(type -t jq)" = file ] || exit 3
-      record c7 7 picked ok || exit 4
+    turnpickstep() { touch "$STUB/picked"; exit 0; }
+    run 1' > "$STUB/run.out" 2>&1 && fail "run continued without the record server"
+  [ ! -e "$STUB/picked" ] && grep -q "record server" "$ST/record.error" && grep -q "failed to start" "$STUB/run.out" \
+    || fail "record server failure did not stop picks and reach Health: $(tail "$STUB/run.out")"
+}
+
+# Fallback waited for a busy push or left its worker asking the dead socket.
+t_recordpushfallback() {
+  setup '[]'
+  serveeng "$SRC" '
+    recorddir=$STUB recordtried="" recordpid="" CONVEYOR_STDB_SOCK=$STUB/dead
+    recordstart() { return 1; }
+    pushread() { :; }; pushsave() { :; }; check() { :; }; packturn() { :; }; restartdue() { :; }
+    pushturn() {
+      if [ ! -e "$STUB/started" ]; then
+        : > "$STUB/started"
+        : > "$PUSHSTATE.busy"
+        ( ev_signal pushing && ev_wait resume 10 && echo pushed > "$STUB/pushed" ) & pusher=$!
+        return 0
+      fi
+      recordask owed > "$STUB/owed" || return $?
+      echo direct > "$STUB/read"
     }
-    turnended() { jq -es "map(.issue) == [7]" <<< "$TURNOPEN" || exit 5; exit 0; }
-    run 1' > "$STUB/run.out" 2>&1 && grep -q "runs Python directly" "$STUB/run.out" \
-    || fail "run failed to use external jq and direct reads: $(tail "$STUB/run.out")"
+    ev_open pushing && ev_open resume && pushstart && ev_wait pushing 10 && pushbusy &&
+      ! ( recordretry ) && grep -q "could not restart" "$ST/record.error" &&
+      ev_signal resume && pushjoin finish &&
+      [ -s "$STUB/pushed" ] && [ -s "$STUB/read" ] && [ ! -e "$recorddir/failed" ]
+  ' > "$STUB/run.out" 2>&1 || fail "record fallback blocked on a push or lost direct reads: $(tail "$STUB/run.out")"
 }
 
 # Startup must replace stale builds only when the owner allows compilation.

@@ -103,7 +103,7 @@ recorded() { # <card> <split json>
 # Bug caught (self-heals): #7 got `Depends on: #6` after its first slice was filed; splitcheck() read the dependency
 # only before the filing, recorded the split and held #7, so the first slice, which names no dependency of #7, could
 # build while #6 was open. The stub's issue create adds the line as the first slice is filed: the card is given back
-# after the filing, and the next pick (upnext.py's splitwait) takes no slice while #6 is open. Once a card of #7 records
+# after the filing, and the next pick (splitwait in snapshot/upnext/) takes no slice while #6 is open. Once a card of #7 records
 # the plan, the pick takes the first slice: the hold was the unrecorded plan's.
 t_splitdepsfiling() {
   slices on "$SPLIT2" "[$(big 7)]"

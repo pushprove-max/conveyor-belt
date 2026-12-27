@@ -25,7 +25,8 @@ names() { grep -qF 'conveyor.sh machine-restart' <<<"$1" && echo yes || echo no;
 restart='systemctl --user restart conveyor-machine.service'
 # A launcher hid the quoted command from the guard.
 for launcher in 'systemd-run --user bash -c' 'flock /tmp/l bash -c' 'sshpass -p x ssh devhost' 'su -lc' \
-  'bash retry.sh ssh devhost' 'python3 retry.py ssh devhost'; do
+  'bash retry.sh ssh devhost' 'python3 retry.py ssh devhost' \
+  "bash -c '\"\$@\"' _ ssh devhost" 'python3 -m retry ssh devhost' '. retry.sh ssh devhost'; do
   check "$launcher runs the restart" rc=2 "$(run "$launcher '$restart'" | tail -n 1)"
 done
 # With no command argument the login shell reads its commands from stdin.

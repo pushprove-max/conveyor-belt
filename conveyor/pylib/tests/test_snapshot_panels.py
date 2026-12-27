@@ -659,11 +659,20 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(cu["host"], {"name": "devbox", "version": None, "commit": None})
         self.assertIsNone(doc["panels"]["machine"]["data"])
 
+    def test_standalone_health_dropped_restart_reason(self):
+        conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
+        conv["records"][0]["snap"]["health"]["restartWait"] = "the issue check"
+        self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        records = json.loads(self._run_jq_panels("full"))["panels"]["health"]["data"]["records"]
+        self.assertEqual(records[0]["restartWait"], "the issue check")
+        self.assertNotIn("restartWait", records[1])
+
     def test_issue_url_and_tracker_health_parity(self):
         """Bug caught: link($r) / _link() ignored issueUrl (including explicit null for local trackers) or dropped
         trackerType/trackerHealth from health.records between Python panels.py and jq dashboard_panels.sh."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         conv["records"][0]["snap"]["health"].update({
+            "dispatch": {"start": 0.125, "push": 0},
             "trackerType": "gitlab",
             "trackerHealth": {"type": "gitlab", "ok": True, "reached": True, "why": None, "readAt": "1"},
         })
@@ -687,6 +696,8 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         gl_card = next(c for c in cards.values() if c.get("issueKey") == "ENG-42")
         self.assertEqual(gl_card["url"], "https://gitlab.example.com/grp/proj/-/issues/42")
         rec0 = doc["panels"]["health"]["data"]["records"][0]
+        # The Health panel lost the latest dispatch waits, including an immediate push.
+        self.assertEqual(rec0["dispatch"], {"start": 0.125, "push": 0})
         self.assertEqual(rec0["trackerType"], "gitlab")
         self.assertEqual(rec0["trackerHealth"]["type"], "gitlab")
 

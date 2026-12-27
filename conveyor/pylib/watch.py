@@ -83,6 +83,7 @@ import threading
 import time
 from typing import ClassVar
 
+from .snapshot.cleanup import cleanup
 from .watchissues import IssuesNow
 from .watchloop import UNREAD, LoopLines, read_loop
 
@@ -110,6 +111,7 @@ POLL = 0.5
 SNAPSHOT_LIMIT = 120  # a snapshot that hangs is killed, and the next change tries again
 KILL_GRACE = 5  # after SIGTERM, the seconds a timed-out snapshot's process group has before SIGKILL
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
+               'record.error': 'record', 'dispatch.jsonl': 'record',
                'issues.json': 'record', 'loop.json': 'record', 'declined.jsonl': 'record', 'snapshot.live.json': 'kept',
                # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.
                'foreman-notes': 'record',
@@ -158,7 +160,7 @@ def run_snapshot(env, state):
     process ends first, GUARD ends the group."""
     cmd = ['bash', SH, 'snapshot', '--live']
     before, began = kept_key(state), time.monotonic()
-    # The build's stages so far: the shell's in stages (commands/snapshot.sh snaptime), the Python build's in
+    # The build's stages so far: the shell's in stages (commands/snapshot-times.sh snaptime), the Python build's in
     # stages.py (procs.stage()), for the times line of a build killed here. Out.end removes the folder too: a stop of
     # the feed ends it with os._exit, which runs no finally. Bug: each stop during a build left the folder behind.
     tmp = tempfile.mkdtemp(prefix='conveyor-snapstages.')
@@ -195,8 +197,7 @@ class SnapshotTimeout(subprocess.TimeoutExpired):
     failed = None
 
 
-# A build's files beside the kept snapshot, named by the pid of the shell that builds (commands/snapshot.sh snapkeep:
-# the snapshot, its records' counts, and the map and runs inputs it keeps for snapinputs).
+# Include counts and run flags left by older writers.
 SNAP_TEMP = re.compile(r'snapshot(?:\.live)?\.json\.(?:records\.|map\.|runs\.)?([0-9]+)')
 
 
@@ -249,7 +250,7 @@ def snapshot_timed_out(state, group, before, took=None, stages=None):
     finished, from the files of <stages>, then total) goes to snapshot.json.times under the lock, whether or not the
     record is written: a call that took the lock at the kill records its own outcome, not this build's line. While
     another build holds the lock, the line goes whole to snapshot.json.times.<group>.pending, which the next build's
-    snaptimesadd (commands/snapshot.sh) adds under the lock: it is kept if the feed ends before that build does
+    snaptimesadd (commands/snapshot-times.sh) adds under the lock: it is kept if the feed ends before that build does
     (#2865 review: a `snapshot --fresh` waiting at the kill took the lock, and the killed build got no line). The
     build that holds the lock may have looked for pending files before this one was written, so a process that outlives
     the feed (pending_wait), started before the file is written, waits for the lock too and adds the line itself when no
@@ -957,6 +958,7 @@ def main(argv):
     state, cards, main, host = argv[1:]
     if not os.path.isdir(state):
         sys.exit('conveyor: no state folder at %s' % state)
+    cleanup(state)
     s = Stream(state, cards, main, host)
     Out.temps.add(s.github)
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):

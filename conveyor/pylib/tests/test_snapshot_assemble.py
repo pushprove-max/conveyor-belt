@@ -21,14 +21,12 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_assemble.py."""
 # unit: conveyor/pylib/tables.py
 import contextlib
 import fcntl
-import glob
 import importlib
 import io
 import json
 import os
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -317,7 +315,7 @@ class Assemble(unittest.TestCase):
         real = records.ask
 
         def ask(folder, qs):
-            if qs and qs[0][0] == "since" and qs[0][1][:1] == ["cards"] and len(qs) > 1:
+            if qs and qs[0] == ("lines", ["cards"]) and len(qs) > 1:
                 write(ctl, '{"held": [11]}\n')
             return real(folder, qs)
         with mock.patch.object(records, "ask", ask):
@@ -657,9 +655,8 @@ class Turn(unittest.TestCase):
         self.st, self.args = fixture(d)
 
     def test_state_call_waits_for_the_snapshots_card_read(self):
-        """Bug caught: the card read of records.ask() (state.since() of cards) moved out of the folder's turn. The
-        snapshot pauses at that read (waits())."""
-        self.waits("since", lambda db, folder, a: a[:1] == ["cards"])
+        """Bug caught: the snapshot read the card lines outside the folder's turn."""
+        self.waits("answer", lambda db, q, a: (q, a) == ("lines", ["cards"]))
 
     def test_state_call_waits_for_the_snapshots_retried_read(self):
         """Bug caught: the retried read of records.ask() (state.answer() of lines retried) moved out of the folder's
@@ -748,7 +745,7 @@ class Turn(unittest.TestCase):
             records.append(self.st, "cards", pick)
 
         def ask(folder, qs):
-            if qs and qs[0][0] == "since":
+            if qs and qs[0] == ("lines", ["cards"]):
                 with open(p + ".lock", "a", encoding="utf-8") as lk:
                     try:
                         fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -769,38 +766,16 @@ class Turn(unittest.TestCase):
 
 
 class Kept(unittest.TestCase):
-    """The kept copy of the card records and the row summary (records.keepcopy(), rowsio.keptrows()), in the shell's
-    files: cards.jsonl.copy (.at, .counts), cards.jsonl.rows and the counts file (snapshot.json.records). Each case has
-    a fixture of its own, as each writes to the records. The state database's `since` answers and the runs of the view
-    rows with kept states are noted through spies on the real functions."""
-
     def setUp(self):
         putback(self)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         self.st, args = fixture(d)
-        self.recs, self.copyf, self.counts = (os.path.join(self.st, n) for n in ("cards.jsonl", "cards.jsonl.copy", "snapshot.json.records"))
+        self.recs = os.path.join(self.st, "cards.jsonl")
+        self.counts = os.path.join(self.st, "snapshot.json.records")
         self.args = [*args, f"counts={self.counts}"]
-        state, rowsview = importlib.import_module("pylib.state"), importlib.import_module("pylib.rowsview")
-        self.since, self.rowsruns = [], []
-        since, rows = state.since, rowsview.rows
-
-        def spysince(db, folder, a):
-            out = since(db, folder, a)
-            self.since.append(out[0])
-            return out
-
-        def spyrows(lines, consts, kept=None):
-            if kept is not None:
-                self.rowsruns.append(f"{len(lines)}:{len(kept)}")
-            return rows(lines, consts, kept)
-        for p in (mock.patch.object(state, "since", spysince), mock.patch.object(rowsview, "rows", spyrows)):
-            p.start()
-            self.addCleanup(p.stop)
 
     def build(self):
-        self.since.clear()
-        self.rowsruns.clear()
         rc, out, err = run_in(self.st, self.args)
         self.assertEqual(rc, 0, err)
         return json.loads(out)
@@ -809,125 +784,33 @@ class Kept(unittest.TestCase):
         with open(os.path.join(self.st, name), encoding="utf-8") as f:
             return f.read()
 
-    def rowsof(self):
-        """The row summary's card lines: its first line names the copy's lineage, which each whole copy makes anew."""
-        return self.text("cards.jsonl.rows").split("\n", 1)[1]
-
     def add(self, *lines):
         with open(self.recs, "a", encoding="utf-8") as f:
             f.write("".join(x + "\n" for x in lines))
 
-    def test_second_build_reads_the_new_line_alone(self):
-        """Bug caught (#1564, snapbuilds under the Python build): each Python build read every card line from the state
-        database and made every row from them, so the Board fell minutes behind on a long history. After one new line
-        the second build must ask the database for the bytes past the first build's copy and get that line's bytes
-        alone, give the view rows that line and its card's kept state alone, and keep rows and line counts equal to a
-        whole build's. No build leaves its link to the kept copy."""
+    def test_append_counts_include_records_even_when_a_step_is_unknown(self):
+        """The overlay must count even a newer engine's line or it will replay a step already in the build."""
+        self.add(line(OPEN, 5, "zzlater", "02:05:00"))
         self.build()
-        size = os.path.getsize(self.recs)
-        self.assertEqual((self.text("cards.jsonl.copy"), self.rowsruns), (self.text("cards.jsonl"), [f"{len(CARDS)}:0"]))
-        self.assertEqual(self.text("cards.jsonl.copy.at").split()[3], str(size), "the .at line is not <end> <mark> <lineage> <bytes>")
-        one = self.rowsof()
-        nl = line(OPEN, 5, "build", "02:10:00")
-        self.add(nl)
+        self.add(line(OPEN, 5, "build", "02:10:00"))
         self.build()
-        two = self.rowsof()
-        got = self.since[0].split()
-        self.assertEqual((got[0], got[3]), (str(size), str(len(nl) + 1)), f"the database's since answer after one new line: {self.since}")
-        self.assertEqual(self.rowsruns, ["1:1"], "the view rows was given other than the new line and its card's kept state")
-        self.assertEqual(self.text("cards.jsonl.copy"), self.text("cards.jsonl"))
-        self.assertEqual(sorted(self.text("snapshot.json.records").splitlines()), sorted([f"2\t{LANDED}", f"3\t{OPEN}"]))
-        mine = [x for x in two.splitlines() if x.startswith(json.dumps(OPEN))]
-        self.assertTrue(len(mine) == 1 and mine[0] not in one, f"the second build's rows do not show {OPEN}'s new line: {mine}")
-        self.assertEqual(glob.glob(self.copyf + ".r*"), [], "a build left its link to the kept copy")
-        os.remove(os.path.join(self.st, "cards.jsonl.rows"))
-        self.build()
-        self.assertEqual(self.rowsruns, [f"{len(CARDS) + 1}:0"], "the reference build was not a whole one")
-        self.assertEqual(two, self.rowsof(), "the rows after one new line differ from a whole build's")
+        self.assertEqual(sorted(self.text("snapshot.json.records").splitlines()), sorted([f"2\t{LANDED}", f"4\t{OPEN}"]))
 
     def test_rewritten_records_are_read_whole(self):
-        """Bug caught (snaprewrite under the Python build): a copy and a summary kept from before a rewrite of the
-        records (`retry` moves a card's lines out) are no longer the records' first bytes, and reading on past their
-        end keeps the moved card. Rewritten in place with two lines of a new card past the old end: the next build
-        must read the whole records, and its rows lose the moved card, gain the new one and equal a whole build's."""
+        """A longer rewrite must drop the moved card and include the replacement."""
         self.build()
         new = "c20261110T040000-ex-12"
         rest = [x for x in CARDS if LANDED not in x] + [line(new, 12, "picked", "04:00:00", title="twelve")] + [
             line(new, 12, "build", f"04:0{t}:00") for t in range(1, 5)]
         write(self.recs, "".join(x + "\n" for x in rest))
-        self.assertGreater(os.path.getsize(self.recs), len(self.text("cards.jsonl.copy")), "the fixture's rewrite is not longer")
-        self.build()
-        self.assertEqual(self.since[0].split()[0::3], ["0", str(os.path.getsize(self.recs))], f"the since answer: {self.since}")
-        self.assertEqual((self.text("cards.jsonl.copy"), self.rowsruns), (self.text("cards.jsonl"), [f"{len(rest)}:0"]))
-        two = self.rowsof()
-        self.assertEqual([json.loads(x.split("\t")[0]) for x in two.splitlines()], [OPEN, new])
-        os.remove(os.path.join(self.st, "cards.jsonl.rows"))
-        self.build()
-        self.assertEqual(two, self.rowsof(), "the rows after the rewrite differ from a whole build's")
-
-    def test_stale_kept_files_read_whole(self):
-        """Bug caught: a kept copy that cannot be trusted (its .at line garbled or empty, its counts or the copy gone)
-        read on from a wrong place, and a row summary with a line of another shape failed the build. Each must make
-        the next build read the whole records (since from 0, or the view rows given every line), with rows equal to a
-        whole build's. Two new lines of two cards first, so the summary holds the cards they name."""
-        self.build()
-        self.add(line(OPEN, 5, "build", "02:10:00"), line("c20261110T040000-ex-12", 12, "picked", "04:00:00", title="twelve"))
-        self.build()
-        self.assertEqual(self.rowsruns, ["2:1"], "two new lines of two cards (one new) are not read past the summary")
-        whole = self.rowsof()
-        for name, how in ((".at", "x 1"), (".at", ""), (".counts", None), ("", None)):
-            with self.subTest(file=f"cards.jsonl.copy{name}", text=how):
-                p = self.copyf + name
-                if how is None:
-                    os.remove(p)
-                else:
-                    write(p, how)
-                self.build()
-                self.assertEqual(self.since[0].split()[0], "0", f"with {p} as {how!r} the build did not read the whole records")
-                self.assertEqual((self.text("cards.jsonl.copy"), self.rowsof()), (self.text("cards.jsonl"), whole))
-        write(os.path.join(self.st, "cards.jsonl.rows"), self.text("cards.jsonl.rows").replace("\t", " ", 1))
-        self.build()
-        self.assertEqual((self.rowsruns, self.rowsof()), ([f"{len(CARDS) + 2}:0"], whole), "a summary line of another shape")
-
-    def test_unread_since_answer_stops_the_build(self):
-        """Bug caught: a `since` answer whose first line is not `<from> <end> <mark> <bytes>` was taken as a copy of
-        no new line, and the build went on from a copy that is not the records. It must stop (exit 1, no record) and
-        say the copy could not be taken, leaving no link and the kept copy as it was."""
-        self.build()
-        kept = self.text("cards.jsonl.copy")
-        self.add(line(OPEN, 5, "build", "02:10:00"))
-        for first in ("", "1 2 x", "a 2 x 4"):
-            with self.subTest(first=first), mock.patch.object(records.state, "since", lambda db, folder, a, first=first: [first]):
-                rc, out, err = run_in(self.st, self.args)
-                self.assertEqual((rc, out), (1, ""), err)
-                self.assertIn("cannot copy the card records", err)
-                self.assertEqual((self.text("cards.jsonl.copy"), glob.glob(self.copyf + ".r*")), (kept, []))
-
-    def test_dropped_line_reads_on_by_sum(self):
-        """Bug caught: with a line the check drops from the copy (a step a newer engine writes), the copy read is not
-        the kept copy, so its lineage cannot name the summary (the shell's READG=''): the summary is summed by the
-        crc of the lines read instead. The next build after one more line must still read on past the summary (the
-        view rows given that line and its card's state alone), with rows equal to a whole build's."""
-        self.add(line(OPEN, 5, "zzlater", "02:05:00"))
-        self.build()
-        self.assertEqual(self.rowsruns, [f"{len(CARDS)}:0"], "the dropped line was given to the view rows")
-        self.add(line(OPEN, 5, "build", "02:10:00"))
-        self.build()
-        self.assertEqual(self.rowsruns, ["1:1"], "the build after a dropped line did not read on past the summary")
-        two = self.rowsof()
-        os.remove(os.path.join(self.st, "cards.jsonl.rows"))
-        self.build()
-        self.assertEqual(two, self.rowsof(), "the rows after a dropped line differ from a whole build's")
+        self.assertEqual({x["card"] for x in self.build()["belt"]}, {OPEN, new})
+        self.assertEqual(sorted(self.text("snapshot.json.records").splitlines()), sorted([f"2\t{OPEN}", f"5\t{new}"]))
 
     def test_held_build_keeps_its_copy(self):
-        """Bug caught (snapcopyheld under the Python build): a build reads the kept copy through its link
-        (cards.jsonl.copy.r<pid>), the same file. A second build that adds a new line while the first still runs must
-        write the copy anew, never add to it in place, or the first build's copy changes under it. The first build is
-        held at rows through the fact snaphook, in a thread; the second runs as a process of its own (one build at a
-        time in a process: assemble.LOCK), so what is checked is the real link of a held build."""
+        """A second build must not change the rows read by a build paused before assembly.
+        A separate process bypasses the first process's assembly lock."""
         self.build()
         self.add(line(OPEN, 5, "build", "02:10:00"))
-        before = self.text("cards.jsonl")
         with tempfile.TemporaryDirectory() as d:
             at, go, hook, hold = (os.path.join(d, n) for n in ("at", "go", "hook", "hold"))
             os.mkfifo(at)
@@ -948,47 +831,19 @@ class Kept(unittest.TestCase):
             try:
                 with open(at, encoding="utf-8") as f:
                     f.read()
-                lk = f"{self.copyf}.r{os.getpid()}"
-                self.assertTrue(t.is_alive() and os.path.samefile(lk, self.copyf), "the first build is not held with its link to the kept copy")
-                self.add(line(OPEN, 5, "review", "02:20:00", result="GO"))
+                self.assertTrue(t.is_alive(), "the first build did not pause before assembly")
+                self.add(line(OPEN, 5, "landed", "02:20:00", sha="c" * 40, product=True))
                 r = subprocess.run([sys.executable, "-S", "-m", "pylib.snapshot", self.st, *self.args], cwd=CONVEYOR, capture_output=True,
                                    text=True, timeout=120, check=False)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                with open(lk, encoding="utf-8") as f:
-                    self.assertEqual(f.read(), before, "the held build's copy changed under it")
-                self.assertEqual(self.text("cards.jsonl.copy"), self.text("cards.jsonl"), "the kept copy is not the records after the second build")
             finally:
                 if t.is_alive():
                     with open(go, "w", encoding="utf-8") as f:
                         f.write("\n")
                 t.join(120)
         self.assertEqual(got[0][0], 0, got[0][2])
-        self.assertFalse(os.path.exists(lk), "the held build left its link")
+        self.assertEqual([json.loads(out)["landedCount"] for out in (got[0][1], r.stdout)], [1, 2])
 
-
-class Stop(unittest.TestCase):
-    def test_hup_removes_link(self):
-        # Bug it catches: a snapshot run alone that a HUP stops (as `timeout` or a closed terminal sends) ended with no
-        # finally run and left its link to the kept copy in the state folder (stoppable() without SIGHUP). A process of
-        # its own, as a signal ends the process: it makes the link, sets stoppable(), says the link's path, then waits
-        # for the HUP.
-        with tempfile.TemporaryDirectory() as d:
-            st = os.path.join(d, "cards.jsonl")
-            code = ("import os, sys, types\nfrom pylib.snapshot import assemble, records\n"
-                    "f = types.SimpleNamespace(state=sys.argv[1])\nlk = records.link(f)\nopen(lk, 'w').close()\n"
-                    "assemble.stoppable(f)\nprint(lk, flush=True)\nsys.stdin.read()\n")
-            with subprocess.Popen([sys.executable, "-S", "-c", code, st], cwd=CONVEYOR, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  text=True) as p:
-                try:
-                    lk = (p.stdout.readline() if p.stdout else "").rstrip("\n")
-                    self.assertTrue(lk.startswith(d + os.sep), f"the process did not set stoppable() and say its link: {lk!r}")
-                    self.assertTrue(os.path.exists(lk), "the process made no link")
-                    p.send_signal(signal.SIGHUP)
-                    self.assertEqual(p.wait(60), -signal.SIGHUP, "the process did not end by the HUP")
-                finally:
-                    if p.poll() is None:
-                        p.kill()
-            self.assertFalse(os.path.exists(lk), "a snapshot stopped by HUP left its link to the kept copy")
 
 
 if __name__ == "__main__":

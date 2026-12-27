@@ -558,7 +558,9 @@ def fold(s, x, consts):
         s["le"] = {k: x.get(k) for k in ENDLINE}
     if _is("landed", "closed")(x) or (i == 0 and wholeend(x)):
         s["lc"] = {k: x.get(k) for k in ENDLINE}
-    if step == "relnotes":
+    if step == "landed" and x.get("notesMissing"):
+        s["releaseNotes"] = {"status": "failed", "reason": x["notesMissing"]}
+    elif step == "relnotes":
         s["releaseNotes"] = {"status": "ok", **x["releaseNotes"]} if x["result"] == "ok" else {"status": "failed", "reason": x["reason"]}
     # A card files its follow-ups after it lands (cardland(), lib/cardland.sh): a filed line after its landed line
     # gives that landed line its follow-ups. A landed line that names its own (written before that order) keeps them.

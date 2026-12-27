@@ -229,6 +229,68 @@ t_recsbothbig() {
   cmp -s <(jq -c . "$ST/retried.jsonl") <(jq -c . "$T/$CASE/old") || fail "recsboth's retried lines are not the retried file's lines"
 }
 
+# A bounded wake picked from the fresh list before checking owner approvals, then exited.
+t_wakeapproval() {
+  setup "[$(issue 7 2026-01-01)]"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'eventkind=wake left=1 serve="" running=0 scanner="" sampled=$SECONDS loopid=$BASHPID building=0 cap=1 recorddir=$STUB
+    declare -A mine=() shuts=()
+    pushensure() { :; }; packturn() { :; }; pickcontrol() { :; }; turnended() { :; }
+    cardsbusy() { :; }; blockhold() { :; }; turnsay() { :; }; issuesstart() { :; }
+    turneligible() { asking=1 now=running issues=$(<"$STUB/issues.json"); }
+    reopened() { :; }; startagain() { :; }; redstale() { :; }
+    approved() { jq -er ".[0].number" <<<"$1" > "$STUB/approved"; }
+    turnpickstep() { cat "$STUB/approved"; return 1; }
+    healsharmbatch() { return 1; }; healsselfbatch() { return 1; }
+    dispatchpick'
+  grep -qx 7 "$T/$CASE/run.out" || fail "wake pick missed approval for #7: $(cat "$T/$CASE/run.out")"
+}
+
+# A failed control refresh or slot update at capacity counted toward ending the loop.
+t_fullpickretry() {
+  setup '[]'
+  fx_in 'building=1 cap=1 inuse=1 now=running nopack=1
+    declare -A mine=()
+    urgent() { :; }; redfix() { :; }; redtests() { :; }
+    echo "{\"mode\":\"sideways\"}" > "$CONTROL"
+    slotturn() { echo slot; return 1; }
+    turneligible && [ -z "$asking" ]'
+  [ "$RC" = 0 ] && grep -qx slot "$T/$CASE/run.out" || fail "full belt failed a pick check: $(cat "$T/$CASE/run.out")"
+}
+
+# A slow batch filing must let dispatch return before GitHub answers.
+t_slowbatchpick() {
+  setup '[]'
+  fx_in 'eventkind=wake left=1 serve=1 running=1 scanner="" loopid=$BASHPID building=0 cap=1 recorddir=$STUB
+    declare -A mine=()
+    pushensure() { :; }; packturn() { :; }; pickcontrol() { :; }; turnended() { :; }
+    cardsbusy() { :; }; blockhold() { :; }; turnsay() { :; }; issuesstart() { :; }
+    turneligible() { asking=1 now=running; }
+    turnpickstep() { return 1; }
+    ev_open picked
+    echo "{}" > "$SELFHEALS"
+    healsharmbatch() { ev_wait picked 5 && echo released > "$STUB/checked"; return 1; }
+    healsselfbatch() { return 1; }
+    dispatchpick && ev_signal picked
+    wait'
+  [ -s "$STUB/checked" ] || fail "batch filing blocked dispatch: $(cat "$T/$CASE/run.out")"
+}
+
+# A slow closed-issue read used to hold the next pick in the loop shell.
+t_slowissuepick() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'serve=1 running=1 ktried=$SECONDS sampled=$SECONDS now=running
+    declare -A shuts=()
+    turneligible() { asking="" issues=""; }
+    redstale() { :; }
+    ev_open picked
+    closedissues() { ev_wait picked 5 && echo released > "$STUB/checked"; }
+    turnask && ev_signal picked
+    wait'
+  [ -s "$STUB/checked" ] || fail "turnask waited on closedissues before picking: $(cat "$T/$CASE/run.out")"
+}
+
 # Self-heals entry h6892756af742. Bug it catches: a standalone `run --only 7` wrote ask-<card> to the ledger via
 # askjob(), then when the card was shut before the next IDLE interval the run skipped the next ledger pass and exited
 # after reaping the card, leaving ask-<card> open. Uses run() itself because the closing pass runs when run() exits.

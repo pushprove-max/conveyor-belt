@@ -190,11 +190,11 @@ cardkeep() { # <worktree> <prior failures and partial runs>
 }
 # After each run of a card's tests under the tracer (tests(), which gives traced after cardtrace()), each file it
 # passed whole is kept in the test cache (fullstore()), under test.fileCommand's key, as fullcached() keeps a file run
-# alone, so sharedtests() (lib/claim.sh) checks its pass after a fix or a move of main. Not kept: a file of the pack's noCache, one the
+# alone, so sharedtests() (lib/sharedtests.sh) checks its pass after a fix or a move of main. Not kept: a file of the pack's noCache, one the
 # run ran only some cases of (testrec()'s ranCases, but those of its ranWhole: a runner logs each case of a file it
 # runs whole too) and one its list (<worktree>.rerun) keeps, fails or keeps off cases of
 # (`ok`, `fail` and `off` lines). The manifests then go, so a run again keeps none of this run's; what this run kept
-# stays in <worktree>.deps/.stored (fullstore()'s FS_STORED), for sharedtests() (lib/claim.sh) to read the pass of
+# stays in <worktree>.deps/.stored (fullstore()'s FS_STORED), for sharedtests() (lib/sharedtests.sh) to read the pass of
 # this card's own run, until the next run under the tracer (cardtrace()).
 cardstore() { # <worktree> [traced: anything not empty]
   local fc TC_CMD TC_SOURCE no=() FS_STORED='' list=''
@@ -208,6 +208,13 @@ cardstore() { # <worktree> [traced: anything not empty]
     fullstore "$1" "$list" "${no[@]}" >&2
   fi
   rm -f "$1.gitconfig"
+  # A kept pass has no new trace. Carry its manifest through this run and the run again.
+  if [ -n "${TEST_STORED:-}" ] && [ -s "$1.rerun" ]; then
+    TEST_STORED=$(awk -F'\t' 'NR == FNR { if ($1 == "pass") pass[$2] = 1; if ($1 == "fail") failed[$2] = 1; next }
+      $1 in pass && !($1 in failed) { print }' "$1.rerun" - <<<"$TEST_STORED") || return 1
+    FS_STORED=${TEST_STORED:+$TEST_STORED$'\n'}$FS_STORED
+  fi
+  TEST_STORED=$FS_STORED
   rm -rf "$1.deps"; mkdir -p "$1.deps" && printf '%s' "$FS_STORED" > "$1.deps/.stored"
 }
 # The files kept off, each `-- ok <file> (cached)`, on the run's output and in its log (a file of <worktree>.testlog,

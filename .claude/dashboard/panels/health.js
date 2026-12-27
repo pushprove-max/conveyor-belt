@@ -131,6 +131,20 @@ window.DASH_APP.panel({
     };
     (d.records || []).forEach((r) => {
       const of = d.records.length > 1 ? ` (${r.repo})` : '';
+      for (const action of ['start', 'push']) {
+        const wait = r.dispatch?.[action];
+        if (!Number.isFinite(wait)) continue;
+        const p95 = r.dispatch[action + 'P95'];
+        const count = r.dispatch[action + 'Count'];
+        check(`Last ${action} wait${of}`, ctx.chip(`${wait} s`, 'quiet'));
+        if (Number.isFinite(p95)) check(`95th percentile of ${action} waits${of}`, ctx.chip(`${p95} s`, p95 < 1 ? 'ok' : 'warn'),
+          `Target under 1 s. Sample size ${count}.`);
+      }
+      if (r.recordError) {
+        check(`Record server${of}`, ctx.chip('Stopped', 'bad'),
+          ctx.text.fill(h('span', 'detail'), r.recordError, r.repoUrl || null, new Set(), 'why')).next =
+          'Check the service log and restart the loop.';
+      }
       const guard = window.DASH_APP.use('health-snap', {}).guardRow(r.guard);
       if (guard) check(`Usage guard${of}`, ctx.chip(guard.chip, 'quiet'), guard.text);
       // A loop its control record stops is not meant to run: it is off, not a fault. One meant to run with no
@@ -153,6 +167,10 @@ window.DASH_APP.panel({
         check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
           `Conveyor makes a new snapshot after each change. If it stays old, run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine}: it says why the snapshot cannot be made.`;
       } else if (!Number.isNaN(snapAt)) snapOldAt = Math.min(snapOldAt, snapAt + oldMs);
+      if (r.restartWait) {
+        check(`Loop restart${of}`, ctx.chip('Waiting', 'warn'),
+          ctx.text.fill(h('span', 'detail'), `The loop has waited more than 15 minutes to restart. It waits for ${r.restartWait}.`, r.repoUrl || null, new Set(), 'why'));
+      }
       if (r.queueError) {
         check(`Issue queue${of}`, ctx.chip('Read failed', 'bad'),
           ctx.text.fill(h('span', 'detail'), r.queueError, r.repoUrl || null, new Set(), 'why')).next =

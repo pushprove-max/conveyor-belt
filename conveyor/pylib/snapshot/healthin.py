@@ -460,31 +460,14 @@ def ghok(f):
         return False, w or "the GitHub folder says signed out, with no reason", rd
     rd = str(int(time.time() * 1e6))
     host, auth_ref = _gh_auth(f)
-    if auth_ref is not None:
-        from ..forge import github as forge_github
+    from ..forge import github as forge_github
 
-        try:
-            target_host = forge_github.resolve_host(host or None, os.environ)
-        except (TypeError, ValueError) as e:
-            return False, str(e).replace("\n", " ")[:300], rd
-        ok, detail = forge_github.auth_check_local(host=target_host, auth_ref=auth_ref, repo_root=f.main, timeout=20)
-        if ok:
-            return True, "", rd
-        return False, detail.replace("\n", " ")[:300], rd
     try:
-        r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20,
-                           cwd=f.main, check=False)
-    except subprocess.TimeoutExpired:
-        return False, "gh auth token timed out after 20 s", rd
-    except OSError as e:
-        return False, f"gh auth token failed (exit 127): {str(e)[:200]}", rd
-    o = (r.stdout + r.stderr).rstrip("\n")
-    if r.returncode == 0 and o:
-        return True, "", rd
-    if r.returncode == 0:
-        return False, "gh auth token gave an empty token", rd
-    o = re.sub(r"[\n\t\r]", " ", o)
-    return False, f"gh auth token failed (exit {r.returncode})" + (f": {o[:200]}" if o else ""), rd
+        target_host = forge_github.resolve_host(host or None, os.environ)
+    except (TypeError, ValueError) as e:
+        return False, str(e).replace("\n", " ")[:300], rd
+    ok, detail = forge_github.auth_check_local(host=target_host, auth_ref=auth_ref, repo_root=f.main, timeout=20)
+    return ok, detail.replace("\n", " ")[:300], rd
 
 
 def ghreach(f):
@@ -855,6 +838,10 @@ def _parse_own(s):
 
 
 def _cli(argv):
+    if len(argv) == 4 and argv[0] == "trackerhealth":
+        _, health = trackerhealth(Facts.for_project(*argv[1:]))
+        print(tostring(health))
+        return 0
     if len(argv) in (12, 13) and argv[0] == "refreshmode":
         _, st, main, repo, host, now, ctl_path, defaults_path, lanekinds, lanesmax, nowmax, cardidre, *rest = argv
         try:

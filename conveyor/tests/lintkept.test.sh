@@ -10,6 +10,78 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lint.sh"
 
+# Capture the exact files and findings a session sees, then let the usual gate finish.
+toolgate() { # <fix script> <card lines> [land] [main imports]
+  lintsetup
+  local run='if grep -q BROKEN a.c; then echo unreadable; exit 2; fi; $L {files}'
+  if [ -n "${4:-}" ]; then
+    # pipe: tail writes just one short import from the fixture.
+    run='if tail -n 1 a.c | grep -Eq "^(import ast|from os import path)$"; then echo "a.c:3: I001 unsorted imports"; exit 1; fi; : {files}'
+  fi
+  lintcmds "$(jq -cn --arg run "$run" '[{files:["*.c"],run:$run,fix:"bash $STUB/correct {files}"}]')"
+  printf '%s\n' 'echo "$*" >> "$STUB/targets"' "$1" > "$STUB/correct"
+  lintwt a.c "${4:-$'old\nkeep'}" b.c original
+  printf '%s\n' "$2" >> "$W/a.c"
+  echo other >> "$W/b.c"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  FXWT=$W fx_in 'session() {
+      cat "$1.briefs/lint.found" >> "$STUB/session"
+      git -C "$1" show :a.c > "$STUB/staged"
+      cat "$1/a.c" > "$STUB/work"
+      echo done > "$1/a.c"; echo "{}"
+    }
+    checkedgate() { echo checked >> "$STUB/checks"; }
+    git -C "$FXWT" add -A || exit 3
+    lintgate c7 7 "$FXWT" "{}" prompt br '"${3:-}"'; echo "rc=$?"'
+  grep -qx rc=2 "$T/$CASE/run.out" && [ "$(<"$STUB/targets")" = a.c ] && [ -s "$STUB/checks" ] ||
+    fail "expected one fix on a.c and review of the checked change: $(cat "$T/$CASE/run.out"); $(st 'select(.step == "lint")')"
+}
+
+# A corrected landing skipped review, started a session or lost its correction count.
+t_linttoolpass() {
+  toolgate 'sed -i s/BAD/good/ "$1"' BAD land
+  [ ! -e "$STUB/session" ] && [ "$(git -C "$W" show :a.c)" = $'old\nkeep\ngood' ] &&
+    [ "$(st 'select(.step == "lint" and .result == "pass" and (.reason | contains("corrected 1"))) | .lint.commands[0].corrected')" = 1 ] &&
+    [ "$(lintargs)" = 'run a.c b.c|run a.c' ] || fail "tool pass: $(lintargs); $(st 'select(.step == "lint")')"
+}
+
+# A session got both findings or the original code after a partial correction.
+t_linttoolpartial() {
+  toolgate 'sed -i s/BAD/good/ "$1"' $'BAD\nBIG'
+  [ "$(<"$STUB/work")" = $'old\nkeep\ngood\nBIG' ] &&
+    [ "$(jq -rs 'map(.code) | join(",")' "$STUB/session")" = C901 ] &&
+    [ "$(st 'select(.step == "lint" and .result == "findings") | .lint.commands[0].corrected')" = 1 ] ||
+    fail "partial correction: $(cat "$STUB/session" "$STUB/work")"
+}
+
+# Keeping just the deletion of the card import lost path when the tool merged it into main.
+t_linttoolscope() {
+  local base=$'from os import getcwd\n# keep'
+  toolgate 'printf "from os import getcwd, path\n# keep\n" > "$1"; echo wrong > b.c' 'from os import path' '' "$base"
+  [ "$(<"$STUB/work")" = "$base"$'\nfrom os import path' ] && cmp "$STUB/work" "$STUB/staged" &&
+    [ "$(jq -r .code "$STUB/session")" = I001 ] && [ "$(<"$W/b.c")" = $'original\nother' ] ||
+    fail "merged import changed the session input or leaked a write outside the list"
+}
+
+toolrejected() {
+  toolgate "$1" BAD
+  [ "$(<"$STUB/work")" = $'old\nkeep\nBAD' ] && cmp "$STUB/work" "$STUB/staged" &&
+    [ "$(jq -r .code "$STUB/session")" = E1 ] &&
+    [[ $(st 'select(.step == "lint" and .result == "findings") | .lint.commands[0].why') == *"$2"* ]] ||
+    fail "failed correction reached session or hid $2: $(st 'select(.step == "lint")')"
+}
+t_linttoolfailure() { toolrejected 'echo good > "$1"; exit 3' 'exited 3'; }
+t_linttoolunreadable() { toolrejected 'sed -i s/BAD/BROKEN/ "$1"' unreadable; }
+# Rejecting an insertion above main's imports sent a safe move to a session.
+t_linttoolmove() {
+  toolgate 'printf "import ast\nimport json\nimport os\n" > "$1"' 'import ast' '' $'import json\nimport os'
+  [ ! -e "$STUB/session" ] && [ "$(<"$W/a.c")" = $'import ast\nimport json\nimport os' ] &&
+    git -C "$W" diff --quiet -- a.c || fail "the gate did not stage the complete import move"
+}
+
+# Overlap alone let a single replacement overwrite main's line next to the card line.
+t_linttoolmixed() { toolrejected 'printf "old\ngood\n" > "$1"' 'fix made no change'; }
+
 # A no-op review or landing repeated the gate. A fix repeated unchanged blobs, but a change
 # to the command's inputs must still invalidate every blob, even when the staged text stays put.
 t_lintfilepass() {

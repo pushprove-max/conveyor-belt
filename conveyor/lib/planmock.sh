@@ -25,12 +25,12 @@ planpreviewclean() {
 
 # Keep all parts of the answer after the last tool call. Earlier progress can itself mention HTML.
 planmocktext() {
-  jq -Rnrj 'reduce inputs as $line ([];
+  jq -nrj --rawfile events "$1" 'reduce ($events | split("\n")[]) as $line ([];
     ($line | (fromjson? | objects) // {}) as $e |
     if ($e.type == "assistant" and any($e.message.content[]?; .type == "tool_use"))
       or ($e.type == "item.completed" and $e.item.type == "command_execution")
       or $e.type == "tool_use" or ($e.event == "step_update" and $e.step_update.step_type == "tool")
-    then [] else . + [$line | '"$TATEXT"'] end)[]' "$1"
+    then [] else . + [$line | '"$TATEXT"'] end)[]'
 }
 
 # <checkout> <run output>: check this attempt alone, before its worktree goes away.

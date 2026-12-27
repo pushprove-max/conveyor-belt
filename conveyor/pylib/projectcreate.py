@@ -88,8 +88,6 @@ def _validate_create_home(
             raise usage_error("--public is only supported with --home github")
         return "local", ""
     if home == "github":
-        if has_token:
-            raise usage_error("--token-stdin is not supported with --home github; sign in with conveyor login gh")
         return "github", ""
     if is_public:
         raise usage_error("--public is only supported with --home github")
@@ -129,22 +127,16 @@ def _resolve_home_fields(
         data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
         repo_dir = os.path.normpath(os.path.join(data_home, "conveyor", "repos", f"{raw_name}.git"))
         return repo_dir, repo_dir, repo_dir, tracker, check_tracker, None
-    if home_kind == "github":
-        if data.get("authRef") is not None:
-            raise usage_error("answers.authRef cannot be used with --home github; sign in with conveyor login gh")
-        tracker: dict[str, Any] | None = None
-        if data.get("tracker") is not None:
-            try:
-                tracker = tracker_cli._validate_tracker_block(data["tracker"], "answers.tracker")
-            except TrackerError as err:
-                raise usage_error(str(err)) from None
-        check_tracker = dict(tracker) if tracker is not None else None
-        return "", "github", None, tracker, check_tracker, None
     auth_ref: dict[str, Any] | None = None
     if data.get("authRef") is not None:
         auth_ref = validate_auth_ref_spec(data["authRef"], has_token=has_token)
     elif has_token:
         raise usage_error("--token-stdin requires authRef with method 'token' in answers file")
+    if home_kind == "github":
+        if auth_ref and data.get("tracker") is None:
+            raise usage_error("answers.authRef requires answers.tracker with --home github")
+        tracker, check_tracker = validate_add_tracker(data, auth_ref, None)
+        return "", "github", None, tracker, check_tracker, auth_ref
     tracker, check_tracker = validate_add_tracker(data, auth_ref, parse_remote(url))
     return url, redact_remote_url(url), None, tracker, check_tracker, auth_ref
 

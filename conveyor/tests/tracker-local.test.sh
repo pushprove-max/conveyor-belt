@@ -115,6 +115,17 @@ t_trackerlocalintegration() {
   jq -e 'length == 1 and .[0].benefitYes == true' <<<"$out" >/dev/null \
     || fail "expected benefitYes=true from local label_events: $out"
 
+  # Live feed and standalone health used to probe GitHub for local issues.
+  local feed=$T/$CASE/feed
+  mkdir "$feed" && touch "$feed"/{gh,ghwhy,ghreach,labelled} || fail "could not seed stale feed"
+  (export PATH="$TL_BIN:$PATH" TL_GH_LOG && loop github "$feed" && loop health > "$feed/health") \
+    || fail "local feed or health failed"
+  # Skipping GitHub left Foreman seeing a signed-out local tracker with no read time.
+  jq -e '.gh == true and .ghReached == true and .ghWhy == null and (.ghRead | length > 0)' "$feed/health" >/dev/null \
+    || fail "local tracker health: $(jq '{gh,ghReached,ghWhy,ghRead}' "$feed/health")"
+  jq -e 'any(.[]; .number == 1)' "$feed/issues" >/dev/null && [ ! -e "$feed/gh" ] && [ ! -e "$feed/labelled" ] \
+    && [ ! -e "$feed/ghwhy" ] && [ ! -e "$feed/ghreach" ] || fail "local feed kept stale GitHub answers or lost issues"
+
   # pushclosed() closes issue #1 explicitly with a landed-commit comment and records `issue ok`.
   la_eng locked append "$(la_eng line "$cid" 1 landed ok '{}')" || fail "seed landed record failed"
   out=$(PATH="$TL_BIN:$PATH" TL_GH_LOG="$TL_GH_LOG" la_eng pushclosed "$cid 1 $sha" 2>&1) \

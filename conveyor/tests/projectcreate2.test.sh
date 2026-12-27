@@ -184,6 +184,7 @@ EOF
     and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "setup", "commit", "doctor"])
     and all(.steps[]; .state == "done" and .reason == null)
   ' <<<"$PA_ST" >/dev/null || fail "non-clone create should finish with failing gh via git tag fallback: $PA_ST"
+  grep -Fq "release v1.0.0, the newest release" "$PA_JOBS/$id.log" || fail "doctor missed the release found from tags"
   ! jq -e 'any(.setupArgs[]?; . == "--pin")' "$PA_JOBS/$id.job.json" >/dev/null \
     || fail "saved job unexpectedly injected --pin: $(cat "$PA_JOBS/$id.job.json")"
   jq -e '.tracker == {"type":"local","storage":"state","forge":"none"} and .defaultBranch == "main" and .plugin == {"follow":"releases"}' \
@@ -443,6 +444,11 @@ t_projectcreatetemplatepack() {
   dst=$T/$CASE/tpl-pack-app
   bare=$T/$CASE/tpl-pack-app.git
   pc_setup_template_pack tpl-pack-app local "$dst" "$bare"
+  # Saving the refused tracker under this job ID used to block retry after its removal.
+  local -x PA_W_ID=template-pack
+  PC_PACK_SPEC=$(jq --arg sha "$(git -C "$dst" rev-parse HEAD)" \
+    '.starterKind = "template" | .reviewed = {commit: $sha, commands: true}' <<<"$PC_PACK_SPEC") || fail "could not mark template reviewed"
+  printf '%s\n' "$PC_PACK_SPEC" > "$PA_JOBS/$PA_W_ID.job.json" || fail "could not save template job"
   rc=0
   out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$PC_PACK_SPEC" 2>&1) || rc=$?
   [ "$rc" != 0 ] && grep -qF "already has a tracker block that differs" <<<"$out" \
@@ -549,6 +555,11 @@ t_projectcreatetemplatesymlinkretry() {
   [ "$rc" != 0 ] && grep -qF "refusing to follow symlink a" <<<"$out" && grep -qF "project retry" <<<"$out" \
     || fail "expected _pa_step_copy to refuse symlink parent (rc=$rc): $out"
   [ "$(cat "$outside/authorized_keys")" = "keep" ] || fail "_pa_step_copy overwrote file outside target folder through symlink"
+  # The chosen root may itself be a link. Only links below it can redirect a template entry.
+  unlink "$dst/a" && ln -s "$dst" "$dst-link" || fail "could not prepare linked root"
+  spec=$(jq -c --arg d "$dst-link" '.targetDir = $d' <<<"$spec")
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; PA_DIR=$2; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_copy "$3"' _ "$SRC" "$PA_JOBS" "$spec" 2>&1) \
+    && [ -f "$dst/a/authorized_keys" ] || fail "copy rejected linked root: $out"
 }
 
 # Bug caught: _pa_step_setup only refused a template's tracker for --home local, letting --home <repository address>

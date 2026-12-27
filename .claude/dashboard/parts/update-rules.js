@@ -70,6 +70,7 @@
   function runningOf(cu) {
     const cur = isObj(cu && cu.current) ? cu.current : {};
     const host = isObj(cu && cu.host) ? cu.host : {};
+    if (cur.machineState === 'checkout') return { version: '', commit: '', name: nonEmpty(host.name) };
     const version = fmtVersion(host.version) || fmtVersion(cur.version) || shortSha(host.commit) || shortSha(cur.machineCommit) || shortSha(cur.commit);
     const commit = nonEmpty(host.commit) || nonEmpty(cur.machineCommit) || nonEmpty(cur.commit);
     return { version, commit, name: nonEmpty(host.name) };

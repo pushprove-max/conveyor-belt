@@ -264,6 +264,14 @@ t_projectcreategithubsettings() {
     <<<"$PA_ST" >/dev/null || fail "authenticated settings push did not reach the server: $PA_ST"
   sha=$(git -C "$dst" rev-parse HEAD) || fail "missing settings commit"
   rm "$PC3_GH_ST/reject-settings"
+  # A retry of commit skipped the identity check after push was already done.
+  local repo=$PC3_GH_ST/repos/octocat__settings-app
+  jq '.id = "replacement"' "$repo/meta.json" > "$repo/new" && mv "$repo/meta.json" "$repo/original" && mv "$repo/new" "$repo/meta.json" || fail "replace repo id"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "replacement retry failed to start"
+  pa_wait_terminal "$id"
+  jq -e 'any(.steps[]; .name == "commit" and .state == "failed" and (.reason | contains("not the repository this job created")))' <<<"$PA_ST" >/dev/null &&
+    [ "$(git -C "$repo/bare.git" rev-parse main)" != "$sha" ] || fail "settings pushed to a replacement repo: $PA_ST"
+  mv "$repo/original" "$repo/meta.json" || fail "restore repository id"
   GH_HOST=other.example.com PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "retry failed to start"
   # The retry worker must verify the remote with the recorded host even if GH_HOST changed.
   pa_wait_terminal "$id"

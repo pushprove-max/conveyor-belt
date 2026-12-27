@@ -212,7 +212,7 @@ pushlast() { # <card> <issue>
 mainsha() { locked git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null; }
 # pushone()'s rules, set in its la (Land as), or its pwhy and it fails: the loop's push reads them again, Push when a card
 # lands with Land as, from one read of the control record. pushturn() read the push rule in owed() before it read
-# pushbatch(), so a turn that spans the Board's saves (push off first, then Land as main and Push after a combined test
+# pushbatch(), so a push check that spanned the Board's saves (push off first, then Land as main and Push after a combined test
 # run off) started a push the rule no longer allowed, to the new Land as. Push now and Push landed (PUSHBY) push whether
 # the rule is on or off.
 # PUSHRULEOFF: why a push of the loop did not start when the rule was turned off after the loop read it; the loop's next
@@ -594,7 +594,7 @@ landpr() { # <"card issue sha" of each card this push carries>...
       [ -n "$team" ] && ckey="${team}-${cnum}" \
         || { echo "the pull request's body could not be made: no issue key for card $cid (issue $cnum) and tracker.team is not set"; return 1; }
     fi
-    ctr=$(closetrailer "$cnum" "$ckey") || { echo "the pull request's body could not be made: invalid issue reference for card $cid"; return 1; }
+    ctr=$(closetrailer "$cnum" "$ckey" 2>&1) || { echo "the pull request's body could not be made for card $cid: $ctr"; return 1; }
     entries+=("$cid"$'\t'"${ctr#* }"$'\t'"$ctr")
   done <<<"$rows"
   if [ ${#entries[@]} -gt 0 ]; then
@@ -1217,7 +1217,7 @@ batchdue() {
         | any($l[]; .time < $last) end' ) > /dev/null 2>&1
 }
 # The worker's push: with the pack read (nopack), no
-# push running (pusher) and no restart due (new), the owed push (owed) is started beside the cards as a job, its pid
+# push running (pusher) and no restart wait left (new), the owed push (owed) is started beside the cards as a job, its pid
 # in pusher, at once when it is not the one last tried (tried), else once PUSH_RETRY seconds have passed since that
 # try (triedat); never while it failed its check on main's commit (checkheld()).
 # An owed push that it does not start, with no push running, is held: pushheld() records why, on each check. A last
@@ -1252,7 +1252,14 @@ pushfillturn() {
   ( pushfillnow ) > /dev/null 2>&1 || :
   return 1
 }
-PUSHRESTART='the loop restarts on new code first, and the new loop starts the push'
+PUSHRESTART='the push waits up to five minutes for the loop to restart on new code'
+# The worker checks independently of the pick. Keep one deadline across landings and both pin checks.
+pushrestart() {
+  restartdue
+  if [ -z "$new" ]; then restartlimit=''; return 0; fi
+  restartlimit=${restartlimit:-$((SECONDS + 300))}
+  if (( SECONDS >= restartlimit )); then new=''; else deadline=$restartlimit; fi
+}
 pushturn() {
   local why='' c n failed='' batchdelay='' attempt='' status push_event
   batchheld=''
@@ -1272,7 +1279,7 @@ pushturn() {
       # Both modes skip turn messages during a push. Publish before serve's last pin check.
       : > "$PUSHSTATE.busy" || { pushstep=busy; return 1; }
       if [ -n "${serve:-}" ]; then
-        restartdue
+        pushrestart
         if [ -n "$new" ]; then pushheld "$PUSHRESTART"; return; fi
       fi
       attempt=$owed
@@ -1396,10 +1403,13 @@ pushmessage() {
 pushworker() {
   local input msg=start partial='' marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat=''
   local pushstep previous='' turnrc
-  local deadline='' heldwhy='' pushturnat=$EPOCHSECONDS
+  local deadline='' restartlimit='' heldwhy='' pushturnat=$EPOCHSECONDS
   exec {input}<&0 </dev/null || return 1
   pushread || return 1
   while :; do
+    if [ -n "${recorddir:-}" ] && [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -e "$recorddir/direct" ]; then
+      unset CONVEYOR_STDB_SOCK
+    fi
     pushstep='' turnrc=0
     marks=$(p_mtimens "$STATE" "$CONTROL" "$PACK" "$PUSHLOOP" "$PUSHED" "$MAINRED" "$CARDS/release/run.json")
     # Only a new `turn` message counts toward health's three-check warning.
@@ -1418,7 +1428,7 @@ pushworker() {
       if [ -z "$pushstep" ]; then
         if check; then
           packturn
-          restartdue
+          pushrestart
           pushturn || { turnrc=$?; pushstep=${pushstep:-save}; }
         else
           pushstep=check
@@ -1427,6 +1437,11 @@ pushworker() {
       if [ -n "$pusher" ]; then
         wait "$pusher" || : # push writes the result, including a refusal, to PUSHLOOP
         pushended
+        if [ -n "${recorddir:-}" ] && [ -f "$recorddir/pushturn" ]; then
+          local busyat
+          read -r busyat < "$recorddir/pushturn" || return 1
+          if (( busyat > pushturnat )); then pushturnat=$busyat; fi
+        fi
         last=''
         [ "$msg" = finish ] || msg=ended
       fi
@@ -1457,7 +1472,7 @@ pushworker() {
   done
 }
 # The worker's decision for health(), kept between checks in heldsha and heldn.
-# PUSHWAIT holds {pid, at: the last `turn` message, sha: the owed commit that no push started (owed), held: <why>,
+# PUSHWAIT holds {pid, at: the last loop turn, sha: the owed commit that no push started (owed), held: <why>,
 # turns: consecutive checks that held that commit}, sha and held null and turns 0 when no push waits.
 pushheld() { # <why, or "" when no push is held>
   local s=''
@@ -1814,7 +1829,7 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
   while [[ $shown == *"$fence"* ]]; do fence+='`'; done
   [ -z "$shown" ] || body+=$'\n\n'"<details><summary>Last output</summary>"$'\n\n'"$fence"$'\n'"$shown"$'\n'"$fence"$'\n\n'"</details>"
   # A card that waits for the owner (ownerwait(), lib/donewhen.sh) holds its issue. The Board's Queue alone leaves it
-  # blocked, and the picker skips an issue with a blocked card (upnext.py); the owner's Retry gives the card back
+  # blocked, and the picker skips an issue with a blocked card (snapshot/upnext/); the owner's Retry gives the card back
   # and releases the issue (retry.sh). A card a Foreman gave back already is in Held, where its release is enough.
   if [[ $4 == *": $ASKSOWNER"* || $4 == *": $NEEDSOWNER"* ]]; then
     next="Answer in this issue, then click Retry on its card in Needs you on the Board: that gives the card back and releases the issue, which is held until then. When the card is no longer in Needs you, release the issue in Held."

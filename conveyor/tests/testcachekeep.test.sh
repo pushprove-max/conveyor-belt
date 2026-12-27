@@ -33,13 +33,29 @@ t_tclatewrite() {
   [ "$RC" = 0 ] || fail "wrong pass or change reason ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test")"
 }
 
+# Another run's stale manifest dropped an unchanged pass this card never stored.
+t_tcforeignpass() {
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.fileCommand = "true"'
+  fx_wt ':' own.test.sh 't_one() { :; }'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }
+    k=$(tc_key own.test.sh) && d=$ST/testcache/v1 && mkdir -p "$d" "$FXWT.deps" || exit 8
+    printf "F own.test.sh\n" > "$d/$k-$(printf "1%.0s" {1..64})" || exit 9
+    : > "$FXWT.deps/.stored"
+    printf "pass\town.test.sh\n" > "$FXWT.rerun"
+    manifest=1 sharedtests "$FXWT" && grep -qx "pass[[:space:]]own.test.sh" "$FXWT.rerun"'
+  [ "$RC" = 0 ] || fail "foreign manifest dropped the pass ($RC): $(cat "$T/$CASE/run.out")"
+}
+
 # A same-card pass could skip a changed input during the slot wait, or go unchecked without a changed row.
 # An unchanged retry must also keep a pass whose manifest is gone.
 t_tckeepfix() {
   [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
   setup '[]'
-  tune '.test.cache = "manifest" | .test.cardSpine = ["hit.test.sh","race.test.sh","gone.test.sh"] | .test.fileCommand = "bash"'
-  fx_wt 'echo edit >> a.txt' hit.test.sh 'echo hit >> "$STUB/starts"' \
+  tune '.test.cache = "manifest" | .test.cardSpine = ["hit.test.sh","race.test.sh","gone.test.sh","late.test.sh"] | .test.fileCommand = "bash"'
+  # A pass kept on the second run lost its manifest and hid a changed input on the third.
+  fx_wt 'echo edit >> a.txt' hit.test.sh 'echo hit >> "$STUB/starts"' late.test.sh 'cat late >> "$STUB/starts"' late initial \
     race.test.sh 'cat dep >> "$STUB/starts"' dep first gone.test.sh 'echo gone >> "$STUB/starts"'
   # Only consecutive runs exercise the saved list and the manifests together.
   # shellcheck disable=SC2016 # expanded by fx_in
@@ -50,12 +66,16 @@ t_tckeepfix() {
     : > "$STUB/starts"
     slot_served() { echo "$value" > "$FXWT/dep"; }
     for value in second third; do
-      if [ "$value" = third ]; then rm "${ST:?}/testcache/v1/$gone"-* || exit 14; fi
+      if [ "$value" = third ]; then
+        rm "${ST:?}/testcache/v1/$gone"-* || exit 14
+        echo late > "$FXWT/late"
+      fi
       tests "$FXWT" && testrec "$FXWT" 0 0 >> "$STUB/records" || exit 12
     done'
-  [ "$RC" = 0 ] && [ "$(paste -sd, "$STUB/starts")" = second,third ] &&
-    jq -se 'length == 2 and all(.[]; .ran == ["race.test.sh"] and
-      any(.why["hit.test.sh"][]; contains("inputs match a saved pass")))' "$STUB/records" >/dev/null ||
+  [ "$RC" = 0 ] && [ "$(sort "$STUB/starts" | paste -sd, -)" = late,second,third ] &&
+    jq -se 'length == 2 and .[0].ran == ["race.test.sh"] and
+      all(.[]; any(.why["hit.test.sh"][]; contains("inputs match a saved pass"))) and
+      (.[1].ran | sort) == ["late.test.sh","race.test.sh"]' "$STUB/records" >/dev/null ||
     fail "wrong same-card starts or reuse ($RC): $(cat "$T/$CASE/run.out" "$STUB/starts" "$STUB/records" "$FXWT.test" 2>&1)"
 }
 

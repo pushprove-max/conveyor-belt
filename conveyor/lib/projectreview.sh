@@ -148,7 +148,7 @@ _pa_save_reviewed_state() { # <dir> <spec_json> [allow-head-move]
 }
 
 _pa_step_setup() { # <spec_json>
-  local spec=$1 dir name='' kind='' home='' tjson='' exp='' tmp='' rc=0 msg=''
+  local spec=$1 dir name='' kind='' home='' tjson='' tmp='' rc=0 msg=''
   local -a sargs=()
   local resume=''
   IFS=$'\037' read -r dir name kind home < <(
@@ -169,18 +169,10 @@ _pa_step_setup() { # <spec_json>
     if [ -z "$tjson" ] && [ "$home" = local ]; then
       tjson='{"type":"local","storage":"state","forge":"none"}'
     fi
-    if [ -f "$dir/.conveyor/project.json" ] && jq -e 'has("tracker")' "$dir/.conveyor/project.json" >/dev/null 2>&1; then
-      if [ -n "$tjson" ]; then
-        exp=$tjson
-        [ "$home" != local ] || exp=$(jq -c '. + {forge: "none"}' <<<"$exp") || return 1
-        if ! jq -en --argjson tr "$exp" --slurpfile pk "$dir/.conveyor/project.json" '$pk[0].tracker == $tr' >/dev/null 2>&1; then
-          echo "$dir/.conveyor/project.json already has a tracker block that differs from the project's tracker; remove tracker from $dir/.conveyor/project.json and run project retry"
-          return 1
-        fi
-      else
-        echo "$dir/.conveyor/project.json already has a tracker block; remove tracker from $dir/.conveyor/project.json and run project retry"
-        return 1
-      fi
+    local -x CONVEYOR_SETUP_KIND=create
+    if [ -z "$tjson" ] && [ -f "$dir/.conveyor/project.json" ] && jq -e 'has("tracker")' "$dir/.conveyor/project.json" >/dev/null; then
+      echo "$dir/.conveyor/project.json already has a tracker block; remove tracker from $dir/.conveyor/project.json and run project retry"
+      return 1
     fi
   fi
   if [ -n "$tjson" ]; then
@@ -189,17 +181,15 @@ _pa_step_setup() { # <spec_json>
     sargs+=(--tracker-file "$tmp")
   fi
   _pa_record_pre_setup_commands "$dir" "$spec" || return 1
-  if _pa_commands_approved "$spec" "$dir"; then
-    (cd "$dir" && CONVEYOR_SETUP_JOB=${PA_W_ID:-} CONVEYOR_SETUP_RESUME=$resume CONVEYOR_MAIN=$dir CONVEYOR_HOST_NAME=$name "$BASH" "$HERE/conveyor.sh" setup "${sargs[@]}") || rc=$?
-  else
-    (cd "$dir" && CONVEYOR_MAIN=$dir CONVEYOR_HOST_NAME=$name CONVEYOR_NO_REPO_EXEC=1 "$BASH" "$HERE/conveyor.sh" setup "${sargs[@]}") || rc=$?
-  fi
+  (
+    cd "$dir" || exit 1
+    _pa_commands_approved "$spec" "$dir" || export CONVEYOR_NO_REPO_EXEC=1
+    CONVEYOR_SETUP_JOB=${PA_W_ID:-} CONVEYOR_SETUP_RESUME=$resume CONVEYOR_MAIN=$dir CONVEYOR_HOST_NAME=$name "$BASH" "$HERE/conveyor.sh" setup "${sargs[@]}"
+  ) || rc=$?
   [ -z "$tmp" ] || rm -f "$tmp"
-  # A rejected --no-tests must never mark an existing pack as this job's creation.
-  if [ "$rc" != 0 ] && [ -n "${PA_W_ID:-}" ] && [ ! -f "$(_pa_reviewed_state_path "$PA_W_ID")" ] \
-    && _pa_no_tests "$spec"; then return "$rc"; fi
-  _pa_save_reviewed_state "$dir" "$spec" || return 1
-  return "$rc"
+  # Setup checkpoints its writes. Never pin a pack it refused on a tracker or --no-tests check.
+  [ "$rc" = 0 ] || return "$rc"
+  _pa_save_reviewed_state "$dir" "$spec"
 }
 
 _pa_step_doctor() { # <spec_json>

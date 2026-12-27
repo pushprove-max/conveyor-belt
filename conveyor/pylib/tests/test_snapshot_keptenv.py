@@ -1,11 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Incremental cardruns cache invalidation (assemble.keptruns(), runskept.cardruns()): changing built-in prices,
-pricing or rows code, or rows constants must recompute closed issues on the same local day, and an unread step whose
-median estimate ages out must recompute its issue. Run by
-conveyor/unit/unit.sh when a module named below changes, or from the repository's root:
-python3 -S -m unittest conveyor/pylib/tests/test_snapshot_keptenv.py."""
+"""Closed cards must reflect new prices and expired estimates on the same local day."""
 # unit: conveyor/pylib/snapshot/assemble.py
-# unit: conveyor/pylib/snapshot/runskept.py
 import importlib
 import json
 import os
@@ -20,15 +15,12 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 asm = importlib.import_module("pylib.tests.asmfix")
 healthin = importlib.import_module("pylib.snapshot.healthin")
-runskept = importlib.import_module("pylib.snapshot.runskept")
 rowsview = importlib.import_module("pylib.rowsview")
 
 
 class KeptEnv(unittest.TestCase):
     def test_incremental_recomputes_when_builtin_prices_change(self):
-        """Bug caught (E1): assemble.keptruns() omitted built-in price tables, pricing/rows code and rows constants
-        from its incremental cache env digest, so updating PRICES in dashboard_limit.py left closed cards with stale
-        cached dollar figures on the same local day."""
+        """A built-in price change left closed cards with stale dollar figures."""
         asm.putback(self)
         with tempfile.TemporaryDirectory() as d:
             st, args = asm.fixture(d)
@@ -52,43 +44,17 @@ class KeptEnv(unittest.TestCase):
             self.assertEqual((cost2["today"], cost2["week"], cost2["todayLeftOut"], cost2["perLanded"]),
                              (5.0, 5.0, 0, 2.5), cost2)
 
-    def test_inputcode_and_consts_invalidate_incremental_cache(self):
-        """Bug caught (E1): a change to rows/pricing code or rows constants (cst) did not change keptruns()'s env
-        digest, so closed cards kept stale cached rows until the next local day."""
-        asm.putback(self)
-        with tempfile.TemporaryDirectory() as d:
-            st, args = asm.fixture(d)
-            rc, _, err1 = asm.run_in(st, args)
-            self.assertEqual(rc, 0, err1)
-            # Changing maxreviews changes cst and must invalidate env so the closed landed card is recomputed.
-            encoded, real_enc = [], runskept.enc
-
-            def spy_enc(v):
-                if isinstance(v, dict) and "card" in v and "steps" in v:
-                    encoded.append(v["card"])
-                return real_enc(v)
-
-            args2 = ["maxreviews=4" if a == "maxreviews=3" else a for a in args]
-            with mock.patch.object(runskept, "enc", spy_enc):
-                rc, _, err2 = asm.run_in(st, args2)
-            self.assertEqual(rc, 0, err2)
-            self.assertIn(asm.LANDED, encoded, f"changing cst (maxreviews) did not recompute closed card: {encoded}")
-            # A code-only change in rowsview or dashboard_limit must also change _inputcode().
-            f_ns = types.SimpleNamespace(code=CONVEYOR)
-            dl = healthin.dashboard(f_ns)
-            h0 = asm.assemble._inputcode(f_ns, True)
-            alt_py = os.path.join(d, "alt.py")
-            with open(alt_py, "wb") as fh:
-                fh.write(b"# changed\n")
-            with mock.patch.object(rowsview, "__file__", alt_py):
-                self.assertNotEqual(asm.assemble._inputcode(f_ns, True), h0, "rowsview.py change did not alter env")
-            with mock.patch.object(dl, "__file__", alt_py):
-                self.assertNotEqual(asm.assemble._inputcode(f_ns, True), h0, "dashboard_limit.py change did not alter env")
+    def test_inputcode_tracks_rows_and_pricing_changes(self):
+        """A code-only change must invalidate the stored price and row summaries."""
+        f = types.SimpleNamespace(code=CONVEYOR)
+        dl = healthin.dashboard(f)
+        before = asm.assemble._inputcode(f, True)
+        for module in (rowsview, dl):
+            with mock.patch.object(module, "__file__", __file__):
+                self.assertNotEqual(asm.assemble._inputcode(f, True), before, module.__name__)
 
     def test_incremental_recomputes_unread_card_when_median_estimate_ages_out(self):
-        """Bug caught (E4): runskept._card_dirty() checked only step.estimate and not step.unread, so when a closed
-        card's unread step lost its median estimate as its 30-day sample aged out on the same local day, the
-        incremental cache kept the stale estimated dollars."""
+        """A closed card kept stale estimated dollars when its 30-day sample aged out."""
         asm.putback(self)
         with tempfile.TemporaryDirectory() as d:
             st, args = asm.fixture(d)
@@ -117,19 +83,9 @@ class KeptEnv(unittest.TestCase):
             self.assertEqual((snap1["cost"]["today"], snap1["cost"]["todayEstimate"], snap1["cost"]["todayLeftOut"]),
                              (3.0, 1, 0), snap1["cost"])
             # Ten minutes later on the same local day (unchanged cards.jsonl and env), c_sample ages past 30 days.
-            encoded, real_enc = [], runskept.enc
-
-            def spy_enc(v):
-                if isinstance(v, dict) and "card" in v and "steps" in v:
-                    encoded.append(v["card"])
-                return real_enc(v)
-
             args2 = [f"now={asm.NOW + 600}" if a.startswith("now=") else a for a in args]
-            with mock.patch.object(runskept, "enc", spy_enc):
-                rc, out2, err2 = asm.run_in(st, args2)
+            rc, out2, err2 = asm.run_in(st, args2)
             self.assertEqual(rc, 0, err2)
-            self.assertNotIn(asm.LANDED, encoded, f"unchanged closed card was encoded instead of taking incremental path: {encoded}")
-            self.assertIn(c_unread, encoded, f"closed card with unread step was not rechecked when estimate aged out: {encoded}")
             snap2 = json.loads(out2)
             u2 = next(c for c in snap2["metrics"]["cards"] if c["card"] == c_unread)["metrics"]
             self.assertEqual((u2["usd"], u2["estimate"], u2["unpriced"]), (None, False, 1), u2)

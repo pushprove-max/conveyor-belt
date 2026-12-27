@@ -39,7 +39,7 @@ relfixopen() { # <version> <the run's record> <relfixkept()'s list>
 }
 # The issues of <issues json> but each one the pick holds until the owner releases it: not released (released,
 # lib/control.sh), and held: one the control record's held list has, whoever opened it (`control hold`), as the pick
-# reads it (upnext.py), but one of <relfixkept()'s list>, a card this command filed held for the owner's yes, which
+# reads it (snapshot/upnext/), but one of <relfixkept()'s list>, a card this command filed held for the owner's yes, which
 # still names its files unless handHeld has it (the owner ran `control hold`, even before its first release);
 # or a new one (startSeen does not have it) opened by an outside contributor, or by a
 # collaborator while startCollaborator is not queue (heldnew(), OPENEDBY, lib/paths.sh). Who opened it is its
@@ -64,8 +64,8 @@ relfixheld() { # <issues json> <relfixkept()'s list>
 }
 # The failed test files of the run's record ($CARDS/release/run.json: a failed, ended run of <version>, its
 # files.failed) are grouped by the area of their file at the run's commit (fullarea(), areabatch(): lib/areabatch.sh),
-# and each bundle is filed as one `conveyor.sh card --release <version>` (cardnew(), lib/testaction.sh: an issue, or a
-# card with no GitHub issue under the rule Release fix cards), titled "Release fix: <n> failed test files in <area>
+# and cardnew --release (lib/testaction.sh) files each bundle as one card (an issue, or a card with no GitHub
+# issue under the rule Release fix cards), titled "Release fix: <n> failed test files in <area>
 # (<version>)". Its body names each file with its failure line (the record's alone: a case that failed alone first,
 # else one judged flaky; else the line `release` saved in its reasons, `failed: <file>: <line>` or `failed: <file> (at
 # <place>)`; else the first failed case of the file in its cases), has a ## Cause section, as a fix issue needs, and a

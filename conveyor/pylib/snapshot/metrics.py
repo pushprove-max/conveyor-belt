@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A card's measurements and a window's totals (jq/metrics.jq: cardm, totals, blockedspend, splitoutcome and their
-helpers), and each card with its metrics and the sums of its issue's runs, with the stretches waiting on the owner (CARDRUNS, lib/snapshot.sh,
-kept by issue between builds: runskept.cardruns()). Each function has the name of the jq it stands for."""
+helpers), and each card with its metrics and the sums of its issue's runs, with the stretches waiting on the owner.
+Each function has the name of the jq it stands for."""
 import bisect
 import math
 from datetime import datetime
@@ -339,14 +339,7 @@ def cardruns(cs, now, smp, every, yes, *, live=False):
     return [c for c, _, _ in each], [w for _, w1, _ in each for w in w1] + [w for _, _, w2 in each for w in w2]
 
 
-def runs(cs, now, smp, every, yes, inputs):
-    """CARDRUNS a card at a time: [(the card with its metrics and its runs' sums, its stretches of the first kind,
-    those of the second)], in the order of cs (runskept.py): cardruns_each()."""
-    return cardruns_each(cs, now, smp, every, yes, inputs)
-
-
 def run_inputs(cs):
-    """Include picks and blocks even from cards whose figures the snapshot reuses."""
     blocks = []
     for c in cs:
         if g(c, "x", "blockedAt") is not None:
@@ -365,9 +358,9 @@ def next_pick(c, picks, e):
     return None
 
 
-def cardruns_each(cs, now, smp, every, yes, inputs=None, *, live=False):
+def cardruns_each(cs, now, smp, every, yes, *, live=False):
     """cardruns() card by card: (the card, its waits to its issue's next pick, its waits to its issue's close)."""
-    picks, blocks = run_inputs(cs) if inputs is None else inputs
+    picks, blocks = run_inputs(cs)
     sm = Samples(smp, every)
     al = [{**c, "metrics": cardm(c, now, blocks, sm, yes)} for c in cs]
     ro = runsof(al)

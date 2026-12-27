@@ -258,7 +258,9 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
       | .log += [$x | logline($i; $pt)] | .an += 1 | .at = (if $x.step | IN("judge", "warm") then $pt else $x.time end)
       | if ($x.step | IN("landed", "closed", "blocked", "pushed")) and ($x.step != "pushed" or (.le | filingfail | not)) then .le = ($x | endline) else . end
       | if ($x.step | IN("landed", "closed")) or ($i == 0 and ($x | wholeend)) then .lc = ($x | endline) else . end
-      | if $x.step == "relnotes" then
+      | if $x.step == "landed" and $x.notesMissing then
+          .releaseNotes = {status: "failed", reason: $x.notesMissing}
+        elif $x.step == "relnotes" then
           .releaseNotes = (if $x.result == "ok" then {status: "ok"} + $x.releaseNotes else {status: "failed", reason: $x.reason} end)
         else . end
       # A card files its follow-ups after it lands (cardland(), lib/cardland.sh): a filed line after its landed line

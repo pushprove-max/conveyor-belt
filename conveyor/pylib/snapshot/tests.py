@@ -6,10 +6,12 @@ and the test actions (testacts(), testmap.py, with the Tests seat and the limits
 value. Its settings.survey, suitePlan and suiteNow are suite.py's, put in by snaptail.py (with weeklyCardCost from
 weeklycardcost(), passed through the cached part as _weeklyCardCost and stripped by snaptail.suitein()). The tests,
 testMap and owners parts are kept between builds under keys of what they read (keys(), parts.keyed())."""
+import json
 import math
 import os
 
-from . import procs, testsreset
+from ..views import PrintedRow, enc
+from . import procs, testkeys, testsreset
 from .acts import Bad, values
 from .facts import PackError, readtext
 from .jqv import (
@@ -32,10 +34,11 @@ from .jqv import (
     test,
     todate,
 )
+from .linesum import sha
 from .metrics import med as median
 from .metrics import r3
 from .parts import git, keyed
-from .testfiles import testtracked
+from .testfiles import testowners, testtracked
 from .testhist import (
     Owners,
     alledits,
@@ -187,16 +190,17 @@ class Part:
     """testspart()'s program: its inputs read once, then each file's row (row()) and the part (make()). lines: the
     record lines it reads (testlines(), read once by keys(); the part sorts them by time)."""
 
-    def __init__(self, f, lines, ctl, since, defs, refs):
+    def __init__(self, f, lines, ctl, since, defs, refs, previous):
         for x in PACKED:
             f.get(x)
-        self.f, self.since, self.o = f, since, Owners(defs, refs)
+        self.f, self.since = f, since
         self.st = st = alt(ctl.get("testsFrom") if isinstance(ctl, dict) else None, "")
         self.si = f.text("test.slowIssues")
         self.sh, self.rn, self.mn = (argjson(f, f"test.slower.{x}") for x in ("share", "runs", "minRuns"))
         ft = f.text("test.files")
         self.fs = loads(ft) if ft != "" else None
         self.tf = testtracked(f)
+        self.stamps = {fl: testkeys.stats([os.path.join(f.main, fl)]) for fl in self.tf}
         fl = first(os.path.join(f.st, "flaky.json"), {})
         if isinstance(fl.get("entries"), list):
             fl = {**fl, "entries": [x for x in fl["entries"] if fromstart(st, x)]}
@@ -220,13 +224,61 @@ class Part:
         self.tc = tacards(os.path.join(acts, "cards.json"))
         self.tj = [{"file": x.get("file"), "end": x.get("end"), "waits": x.get("waits")} for x in stream(globbed(acts, ".json"))
                    if x.get("action") == "judge" and x.get("state") == "done" and isinstance(x.get("file"), str) and isinstance(x.get("waits"), list)]
-        self.cs, self.hv, self.px = cases(f, self.tf), hollow(f, self.tf), proxy(f, self.tf) or {}
-        self.cr = sort_by(lines, lambda x: x.get("time"))
+        self.code = sha(testkeys.stats(testkeys.engine(f)).encode("utf-8", "surrogateescape"))
+        self.scan(previous.get("_scans", {}), defs is None)
+        self.o = Owners(*self.scans["owners"]) if defs is None else Owners(defs, refs)
+        if callable(lines):
+            self.cr, self.lf = lines(st)
+        else:
+            self.cr = sort_by(lines, lambda x: x.get("time"))
+            self.lf = startlines([x for x in self.cr if x.get("step") == "test"], st)
         self.ls = [x for x in self.cr if x.get("step") == "test"]
-        self.lf = startlines(self.ls, st)
         self.ch = changed(f, self.cr, self.lf)
 
-    def make(self):
+    def scan(self, old, owners):
+        f = self.f
+        settings = [self.code, *[f.text(k) for k in ("test.command", "test.full", "test.pollHelpers")]]
+        if old.get("settings") != settings:
+            old = {}
+        stamps, blobs = old.get("stamps", {}), old.get("blobs", {})
+        current, dirty = {}, []
+        for path, stamp in self.stamps.items():
+            if stamp and stamp == stamps.get(path):
+                current[path] = blobs[path]
+                continue
+            try:
+                with open(os.path.join(f.main, path), "rb") as stream:
+                    current[path] = sha(stream.read())
+            except OSError:
+                current[path] = None
+            if not current[path] or current[path] != blobs.get(path):
+                dirty.append(path)
+        keep = set(current).difference(dirty)
+
+        def update(name, reader):
+            result = {p: v for p, v in old.get(name, {}).items() if p in keep}
+            if dirty:
+                result.update(reader(f, dirty) or {})
+            return result
+
+        names = {p: v for p, v in old.get("cases", {}).items() if p in keep}
+        self.cs = cases(f, dirty, names)
+        self.hv, self.px = update("hollow", hollow), update("proxy", proxy)
+        self.blobs = current
+        self.scans = {"settings": settings, "stamps": self.stamps, "blobs": current, "cases": names, "hollow": self.hv, "proxy": self.px}
+        if owners:
+            # Owner lookups also depend on the path being a regular file (testfiles.read).
+            same = {p for p in keep if self.stamps[p] == stamps.get(p)} if "owners" in old else set()
+            defs, refs = testowners(f, [p for p in self.tf if p not in same])
+            prior, links = old.get("owners", ({}, {}))
+            for name, paths in prior.items():
+                retained = same.intersection(paths)
+                if retained:
+                    defs[name] = sorted(retained.union(defs.get(name, ())))
+            refs.update({p: v for p, v in links.items() if p in same})
+            self.scans["owners"] = [defs, refs]
+
+    def make(self, previous):
         o, st, cr, lf = self.o, self.st, self.cr, self.lf
         failed, catch, flaky = {}, {}, {}
         for l in lf[::-1]:
@@ -251,7 +303,7 @@ class Part:
         ever = {} if st == "" else {n: True for n in [*(x["file"] for x in testruns(self.ls, self.su)), *(g(x, "file") for x in self.sv)]
                                     if isinstance(n, str)}
         allr = tr + [x for x in self.sv if rows.get(x["file"]) is True and fromstart(st, x)] + [{"file": n, "none": True} for n in named]
-        files = [self.row(grp, failed, catch, flaky, ever) for grp in group_by(allr, lambda x: x.get("file"))]
+        files = self.rows(allr, failed, catch, flaky, ever, previous)
         files = sort_by(files, lambda x: [-alt(x["cpu"], -1), x["file"]])
         wk = [x for x in lf if x.get("reused") is not True and jcmp(day(x.get("time")), self.since) >= 0]
         self.wk = wk
@@ -270,12 +322,45 @@ class Part:
                            "steps": {"count": len(wk), "waitSec": r3(alt(add(nums(x.get("wait") for x in wk)), 0)),
                                      "runSec": r3(alt(add(nums(x.get("run") for x in wk)), 0))}}}
 
-    def row(self, grp, failed, catch, flaky, ever):
+    def rows(self, allr, failed, catch, flaky, ever, previous):
+        old = {x["file"]: x for x in previous.get("files", [])}
+        keys = previous.get("_rowKeys", {})
+        self.keys = {}
+        issues, cards = {}, {}
+        for x in self.cr:
+            # Optimize only needs the test step's position and identity, never another file's timings.
+            if x["step"] == "test":
+                x = {k: x[k] for k in ("step", "issue", "card")}
+            issues.setdefault(x["issue"], []).append(x)
+            cards.setdefault(x["card"], []).append(x)
+        groups = {}
+        for x in allr:
+            groups.setdefault(x["file"], []).append(x)
+        files = []
+        for fl, grp in groups.items():
+            ta = [g[0] for g in group_by([x for x in self.ta if x["file"] == fl], lambda x: x.get("issue"))]
+            filings = sort_by(ta + [x for x in self.tc if x["file"] == fl], lambda x: x.get("time"))[::-1]
+            history = [(x, issues.get(x["issue"], []) if x["issue"] is not None else
+                        cards.get(x["card"], []) if x["card"] is not None else []) for x in filings]
+            muts = [x for x in self.mu if jcmp(x.get("file"), fl) == 0]
+            js = max_by([x for x in self.tj if x["file"] == fl], lambda x: alt(x.get("end"), ""))
+            facts = {"tracked": fl in self.stamps, "flaky": flaky.get(fl, 0),
+                     "flakyAgain": self.o.again(fl, self.fl, self.f.clock(), self.f.flakydays),
+                     "issue": jmax([x["issue"] for x in [*objs(arr(g(self.sf, "filed"))), *self.fd]
+                                    if jcmp(x.get("file"), fl) == 0 and isnum(x.get("issue"))]),
+                     "mutationPlace": self.place.get(fl), "waits": None if js is None or js.get("waits") == [] else js.get("waits"),
+                     "cases": self.cs.get(fl), "hollow": alt(self.hv.get(fl), None), "proxy": alt(self.px.get(fl), None)}
+            inputs = [grp, failed.get(fl, []), catch.get(fl, {}), ever.get(fl), alt(ix(self.fs, fl), {}), facts, muts, history]
+            key = sha(json.dumps([self.code, self.blobs.get(fl), self.sh, self.rn, self.mn, inputs]).encode())
+            self.keys[fl] = key
+            files.append(old[fl] if keys.get(fl) == key else self.row(*inputs))
+        return files
+
+    def row(self, grp, fs, catch, ever, own, facts, muts, history):
         fl = grp[0]["file"]
         r = sort_by([x for x in grp if x.get("none") is not True], lambda x: x.get("time"))
         c = nums(x.get("cpu") for x in r)
         m, now, rn = median(c), c[-1] if c else None, int(self.rn)
-        own = alt(ix(self.fs, fl), {})
         wo = g(own, "wholeOnly") is True
         usual, slower = slowdown(c, rn, self.mn, self.sh, wo)
         last = None
@@ -285,42 +370,37 @@ class Part:
                     "clockPerCpu": r3(x["sec"] / x["cpu"]) if x.get("sec") is not None and gt0(x.get("cpu")) else None,
                     "time": x.get("time"), "whole": x.get("whole"), **({"survey": True} if x.get("survey") is True else {}),
                     **({"hand": True} if x.get("hand") is True else {})}
-        fs = failed.get(fl) or []
-        mut = max_by([x for x in self.mu if jcmp(x.get("file"), fl) == 0], lambda x: x.get("at"))
-        js = max_by([x for x in self.tj if x["file"] == fl], lambda x: alt(x.get("end"), ""))
-        cs = self.cs.get(fl)
+        mut = max_by(muts, lambda x: x.get("at"))
+        cs = facts["cases"]
         out = {"file": fl, "cpu": now, "median": r3(m), "change": r3((now - m) / m) if gt0(m) else None,
                "runs": [{k: v for k, v in x.items() if k != "file"} for x in r[-KEEP:][::-1]], "lastRun": last, "timedRuns": len(c),
-               "runsOnRecord": len(r), "everRun": r != [] or ever.get(fl) is True, "wholeOnly": wo, "failedSteps": len(fs),
+               "runsOnRecord": len(r), "everRun": r != [] or ever is True, "wholeOnly": wo, "failedSteps": len(fs),
                "failures": [x if i < KEEP else {**x, "tail": None} for i, x in enumerate(fs)],
-               "caught": catch.get(fl, {}).get("caught", 0), "changedToPass": catch.get(fl, {}).get("changed", 0), "flaky": flaky.get(fl, 0),
-               "flakyAgain": self.o.again(fl, self.fl, self.f.clock(), self.f.flakydays),
-               "issue": jmax([x["issue"] for x in [*objs(arr(g(self.sf, "filed"))), *self.fd] if jcmp(x.get("file"), fl) == 0 and isnum(x.get("issue"))]),
+               "caught": catch.get("caught", 0), "changedToPass": catch.get("changed", 0),
+               "flaky": facts["flaky"], "flakyAgain": facts["flakyAgain"], "issue": facts["issue"],
                "slowOnPurpose": alt(g(own, "slowOnPurpose"), None), "usual": r3(usual),
                "slower": slower,
-               "hollow": alt(self.hv.get(fl), None), "proxy": alt(self.px.get(fl), None),
+               "hollow": facts["hollow"], "proxy": facts["proxy"],
                "mutation": None if mut is None else {**{k: mut.get(k) for k in ("file", "at", "sha", "seed", "state", "reason")},
                                                      "of": jlen(mut.get("mutants")),
                                                      **{k: mut.get(k) for k in ("tried", "killed", "survived", "noresult", "notMutated", "end")},
                                                      **({"runs": mut["runs"]} if mut.get("runs") is not None else {})},
-               "mutationPlace": self.place.get(fl), "cases": alt(cs, []) if test(fl, r"\.(sh|bash)$") else cs,
-               "waits": None if js is None or js.get("waits") == [] else js.get("waits")}
-        ta = [grp[0] for grp in group_by([x for x in self.ta if x["file"] == fl], lambda x: x.get("issue"))]
-        filings = sort_by(ta + [x for x in self.tc if x["file"] == fl], lambda x: x.get("time"))[::-1]
-        out["optimize"] = [optimize(x, r, self.cr, self.mu) for x in filings]
-        out["removed"] = not jin(fl, self.tf) and any(x["state"] == "landed" and x["fix"] in ("deleted", "merged") for x in out["optimize"])
+               "mutationPlace": facts["mutationPlace"], "cases": alt(cs, []) if test(fl, r"\.(sh|bash)$") else cs,
+               "waits": facts["waits"]}
+        out["optimize"] = [optimize(x, r, lines, muts) for x, lines in history]
+        out["removed"] = not facts["tracked"] and any(x["state"] == "landed" and x["fix"] in ("deleted", "merged") for x in out["optimize"])
         # tracked: main's checkout has the file (testtracked()); a file deleted with no Optimize card keeps its row for
         # its runs, with removed false, and `tests spine add` refuses it (the Board's Card Spine picker leaves it out).
-        out["tracked"] = jin(fl, self.tf)
+        out["tracked"] = facts["tracked"]
         return out
 
 
-def testspart(f, lines, ctl, since, defs, refs):
+def testspart(f, lines, ctl, since, defs, refs, previous=None):
     """testspart(): the tests part, None when the pack cannot be read or its jq stops on a value; lines the test lines
     (testkeys.lines())."""
     try:
-        p = Part(f, lines, ctl, since, defs, refs)
-        out = None if p.tc is None else p.make()
+        p = Part(f, lines, ctl, since, defs, refs, previous or {})
+        out = None if p.tc is None else p.make(previous or {})
         if out is not None and f.get("test.command") == "":
             out["noTestsYet"] = True
         rt = None if out is None else releasetier(f, p.tf, p.su)
@@ -343,6 +423,9 @@ def testspart(f, lines, ctl, since, defs, refs):
     out["_weeklyCardCost"] = weeklycardcost(p.wk, p.tf, sj)
     if rt is not None:
         out["releaseTier"] = rt
+    if previous is not None:
+        out["_rowKeys"] = p.keys
+        out["_scans"] = p.scans
     return out
 
 
@@ -413,11 +496,25 @@ def parts(f, ks, ctl, since, defs, refs):
     <state>/snapparts under their keys ks (testkeys.keys(), read before this reads any input), else computed and
     kept. The build's pause point tests (procs.snaphook()) is just after the tests part read its inputs, before it is
     kept. tests.reset (testsreset.py) is read on each build, after the kept part: it is in no key."""
+    previous = {}
+
     def made():
-        t = testspart(f, [loads(line) for line in ks.lines], ctl, since, defs, refs)
+        if "files" in previous:
+            previous["files"] = [loads(x["printed"]) if "printed" in x else x for x in previous["files"]]
+        lines = ks.lines if callable(ks.lines) else [loads(line) for line in ks.lines]
+        t = testspart(f, lines, ctl, since, defs, refs, previous)
+        if t is not None and callable(lines):
+            # Failure tails still need extraction. The remaining rows can go straight to the wire.
+            t["files"] = [x if x["failures"] else {"file": x["file"], "printed": enc(x)} for x in t["files"]]
         procs.snaphook(f, "tests")
         return t
-    t = keyed(f, "tests", ks.tests, made)
+    t = keyed(f, "tests", ks.tests, made, previous=previous)
+    if t is not None:
+        del t["_rowKeys"]
+        del t["_scans"]
+        if callable(ks.lines):
+            t["files"] = [PrintedRow(x["printed"], {"file": x["file"], "failures": []}) if "printed" in x else x
+                          for x in t["files"]]
     r = None if t is None else testsreset.reset(f)
     if r is not None:
         t["reset"] = r

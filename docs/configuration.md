@@ -658,9 +658,9 @@ test line and the Board name the files that did not run. When the step runs the 
 after the failed one run too. The cases of that file that passed run again too, unless the test command can leave
 out one case of a file. When the rule is off, the card runs every case that it selects. A release's suite runs every
 case with either setting. When main is red, Conveyor keeps running the selected tests after a failure.
-It does the same for a main-red fix card. If a run stops early and all the failures also occur on main,
-the next step depends on when the tests ran. Before review, if main is red, the card goes to review
-without another test run. After GO, Conveyor retries once with the rule off so the remaining files can run.
+It does the same for a main-red fix card, after GO and after a last review that leaves no P0 or P1.
+Before review, if main is red and all the failures also occur on main, the card goes to review
+without another test run.
 It still skips flaky cases and files that passed with the same inputs. The Rules tab's row in
 Capacity sets the rule, as do `conveyor.sh control rules failfast=off` and `failfast=on`.
 
@@ -1055,7 +1055,8 @@ Conveyor uses no other card's pass for a test file the card adds or changes, a f
 again, a selection of cases or a `noCache` file. If the merge is in doubt, Conveyor runs the whole list.
 After a fix or a move of main, Conveyor checks the card's own whole passes once it has a test slot,
 even with `test.changed` set. A file runs again if a recorded input changed during the wait.
-If the card and main stayed the same, a pass with no saved manifest still counts.
+If the card and main stayed the same, a pass the card did not save still counts,
+even when another run saved a manifest for the same file.
 With `test.poolCommand` set, the files run on its workers
 and Conveyor keeps no pass of them.
 
@@ -1184,8 +1185,7 @@ model and effort menus; click **Save** to save a row, **Cancel** to discard edit
 step setting. **Default** shows the model the step will use ([Board](board.md)).
 
 For both check readers and each fix step the pack leaves unset, Conveyor reads `defaults.heals` in
-`control-defaults.json`. If the default is absent from the Claude models in force, Conveyor names
-the first Claude model in that list and uses it for the run. This leaves your settings unchanged.
+`control-defaults.json`. Conveyor keeps the default even when Claude does not list that model.
 
 - `fixer`: the model that fixes the entries first.
 - `judge`: the model that grades each fixed entry.
@@ -1230,8 +1230,8 @@ Before each build, fix or rebase session, Conveyor adds up the cost of the steps
 the judge in their reviews, the judge's call on a change that grew past its size (a `grown` line) and the fast
 resolver's call that merges conflicts with main (a `fit` line), at the list price of their models (the prices of [The Board](board.md#rules) and the pack's
 `prices`). The card counts its own steps. The
-issue counts the steps of all its cards, also the cards that `conveyor.sh retry` took out of the records. A card of no
-issue has no issue limit.
+issue counts the steps of all its cards and split parts, also the cards that `conveyor.sh retry` took out of the
+records. Other cards with no issue have no issue limit.
 
 At a limit, Conveyor does not start the session. It blocks the card and keeps its work as a patch. The issue limit is
 checked first. The reason names the limit and what was spent, for example `stopped at the dollar limit of the card: it
@@ -1257,8 +1257,10 @@ session gets then count only the steps that have a price.
 
 To let one issue go on without a change to the limits of the other cards, run `conveyor.sh retry <issue> --usd
 <dollars>`. The value is a whole number of dollars from 1 to 100000. For that issue, it replaces both `cardusd` and
-`issueusd`: each card of the issue, and all of its cards together, can spend up to it. The other issues keep the
-project limits. The raise stays until you give the issue a new value with `--usd`. `retry` refuses a value at or below
+`issueusd`: each card of the issue, and all of its cards together, can spend up to it. If you retry a split part
+by its issue number, you raise the shared limit of its parent. This also applies to parts of a change that grew.
+Other issues keep the project limits. The raise stays until you set a new value with `--usd`.
+`retry` refuses a value at or below
 what the cards of the issue spent, says that amount, and does not give the card back. It also refuses when that amount
 is not known. At the raised limit, the reason says so, for example `stopped at the dollar limit of issue #12 (raised
 for this issue): its cards spent $31 of $30`.
@@ -1317,8 +1319,8 @@ own setting. `conveyor.sh control rules split=shadow` sets Shadow, `split=off` s
 
 Conveyor checks an issue one time, when it picks the issue and before the card builds it. It checks the issue again
 only after you edit its title or body, and when two or more cards of the issue have blocked. It does not check follow-ups, the
-slices of a split issue, or fix cards that have no issue. It also does not check an issue when the card will land the kept patch that
-waited for your yes, though the `Visible change approved:` line changed the body.
+slices of a split issue, or fix cards that have no issue. A retry that starts from a kept patch skips the check,
+also when Conveyor applies the patch with a three-way merge.
 
 The check for an issue with two or more blocked cards ignores the limits below and always asks the judge. The judge also gets
 why each of the last two blocked cards stopped, and is told that Conveyor built the issue twice and nothing landed.
@@ -1694,6 +1696,14 @@ them. A command that cannot run lets the session end ([Lint](cards.md#lint)).
   They are never given to the command as sources. The default is none.
 - `run`: a shell command. `{files}` in it becomes the list of files, each one quoted for the shell. A command without
   `{files}` runs on the whole project.
+- `fix` is an optional shell command for an entry with `run`. Include `{files}` for the files with findings
+  from the change. Use a command that applies safe fixes and exits 0 on success, such as
+  `ruff check --fix-only --force-exclude {files}`. The gate gives it the same test slot rules, time limit
+  and environment as `run`. Like `run`, `fix` is lint policy.
+  Conveyor checks each file separately. The tool can insert lines anywhere. It can change or remove
+  only lines the card added or changed. If any edit breaks this rule, Conveyor discards all the tool's
+  edits to that file and sends its findings to a fix session. Otherwise it keeps all the edits for the
+  [next check](cards.md#lint).
 - `ratchet`: `false` makes every finding of the command count, on any line. The default is `true`.
 - `complexity`: the rule codes of the command that measure size, such as a limit on the length of a function.
 - `size`: in place of `run`, Conveyor's own check of the length of files ([The size entry](#the-size-entry)).
@@ -2372,8 +2382,10 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - the rules: P0 to P3, follow-ups, push, visible changes, split large issues and the dependency guard,
 - **Fix P3 review findings** (`rules.p3fix`) under **Models & AI** → **Reviews**. It starts off,
   including in older projects with no saved value, even when `P3` is on for queue picks.
-  With `p3fix=off`, Conveyor lists P3 findings as `MINOR:` without a fix or follow-up. A review with
-  only these findings gets a GO. Run `conveyor.sh control rules p3fix=on` to handle them like P2 findings.
+  With `p3fix=off`, Conveyor normally lists accepted P3 findings as `MINOR:` without a fix or follow-up.
+  A review with only these findings gets a GO if the reviewer confirms every Done-when item.
+  A missing confirmation gives accepted P3 findings a fix round even with the rule off.
+  Run `conveyor.sh control rules p3fix=on` to handle P3 findings like P2 findings.
 - whether to skip the judge for a whole review with a P0 or P1 finding. With **Skip P0/P1** on the Rules tab's
   Judge row (the default), Conveyor keeps all findings for the fix or for follow-ups after the last review.
   This includes P3 findings even with `p3fix=off`.
@@ -2966,6 +2978,8 @@ Each project keeps two settings in `control.json`.
   Use `conveyor.sh control rules relnotes=off` to stop these calls or `conveyor.sh control rules relnotes=on` to start them again.
 - `relnotes` sets the seat. Use `conveyor.sh control relnotes <cli> <model> [effort]` to choose the model.
   Use `conveyor.sh control relnotes default` to clear the seat (`null`). Conveyor then looks for a light model on the builder's CLI first.
+  `conveyor.sh doctor` warns if this seat cannot start. The warning does not change build readiness.
+  If Conveyor finds no light model, the card's release notes step tells you how to set one.
 
 ### The rule Serena
 

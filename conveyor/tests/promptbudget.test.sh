@@ -171,7 +171,7 @@ t_fixcontext() {
     priv="" p1="" rep="" ended="{}" rline=$(<"$T/$CASE/line")
     mkdir -p "$wt/.claude" && printf "%s\n" "$BUGLOCK" a.txt owner.test.sh still.test.sh > "$wt/$BUGLOCK" || exit 1
     echo unstaged >> "$wt/b.txt"
-    afterreview() { after=fix; }
+    afterreview() { atmax=""; after=fix; }
     reviewlines() { :; }
     bugdecided() { bugunlock "$1" "{\"at\":\"owner.test.sh:2\"}"; }
     willcheck() { :; }
@@ -207,9 +207,11 @@ t_promptcond() {
     printf "%s" "$BUGFIRST" > "$dir/bug-first"
     printf "%s" "$BUGFIRSTSTEP" > "$dir/bug-first-step"
     c=c7 n=7 wt=$FXWT br="" sprompt="Build it." sf="" sk="" pk="" pt="" ps="" mode="" from="" rep="" kept="" grown=1 fin="" pass=1 issue="{}" docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" refix="" vmode="" rv=$REVIEWT prv="" pretold="" fixtree="" ftree="" rtree=""
+    rprompt=$sprompt
     redbrief() { :; }; growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }; began() { :; }
     prereview() { go=""; }; pretest() { go=""; }; warmon() { :; }; warmoff() { :; }; minor() { :; }; reusable() { return 1; }
     judged() { echo "$5"; }; block() { echo "block: $4" >&2; return 1; }
+    rprompt="Review it."
     revcap=$dir/rev-none
     reviewed() { printf "%s" "$2" > "$revcap"; printf "USER-VISIBLE: no\nVERDICT: GO\n" > "$1.review"; echo "{}"; }
     rm -f "$wt.assumed" && cardreview || exit 11
@@ -241,7 +243,7 @@ t_promptcond() {
   promptbytes "$dir/bug-first" 215
   promptbytes "$dir/bug-first-step" 244
 
-  promptcount "$dir/rev-none" 1 "Build it."
+  promptcount "$dir/rev-none" 1 "Review it."
   # Moving decisions out of shared rules must keep the filing instructions in both build modes.
   for f in "$dir/cb-nonbug" "$dir/cb-nonbug.lean"; do
     promptcount "$f" 1 '.conveyor/decision.json' '`filings`' 'ONE-WAY: ' 'with `WONT-FIX: ` (on' 'with `FILE: ` (after'

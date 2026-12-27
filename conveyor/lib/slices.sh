@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The rule Split large issues (the control record's rules.split: off, shadow or on; on by default). card() asks
-# splitcheck() once, as the card starts, once its worktree is made and holds no stray staged change (cardtree(), lib/card.sh), and before the build, for an issue of its own (not a main-red fix
+# splitcheck() once, after the card takes up any kept patch (resumeplan(), lib/card.sh), and before the build, for an issue of its own (not a main-red fix
 # card, issue 0, nor a branch). Its issue is left out when it is a follow-up (the pack's follow-up label: the slices of
 # a split issue have it too), or when a split line of the card records or the retried lines already holds the same
 # text of it (hash: the git hash of its title, a newline and its body): an issue is checked again only once it has
@@ -23,7 +23,8 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # their work is gone, if `retry --fresh` dropped it after them), and its line holds forced: true. It is made once for each text of the issue, and not when the kept patch of the last
 # blocked card waits only for the owner's yes (yeskept(), lib/issues.sh) or was given back by review-land. Any answer
 # but a valid split builds the issue whole, as the rest of this rule does. One whose card lands a yeskept() patch is not checked.
-# The card's split line records it: result kept or split, and split {mode (the rule: shadow or on), hash, verdict
+# An applied patch skips the check (verdict kept, with no hash or size).
+# The card's split line records a check: result kept or split, and split {mode (the rule: shadow or on), hash, verdict
 # (under: under the thresholds; keep; split; invalid: an answer that broke the rules; failed: the call failed), why,
 # size, slices ({title, doneWhen, covers, dependsOn}, each slice's number from 1), filed (the issues filed, On only),
 # held (On only: whether they started held, as the issue was, or queued), resumed (the card whose plan this card
@@ -31,7 +32,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # first answer when the judge was asked twice)}, and model (the judge's) when
 # the judge was asked. Before the first slice is filed, the start line of the filing holds the plan: {split, cards
 # (whether the slices are cards with no GitHub issue)}. A card that stops after that and before its split line leaves
-# the plan unrecorded, and the pick holds its slices until each waits as it should (splitwait, upnext.py). While the
+# the plan unrecorded, and the pick holds its slices until each waits as it should (splitwait, snapshot/upnext/). While the
 # rule is On and the issue's text is the plan's, the next card of the issue files the slices it lacks (splitmade()),
 # keeps those it filed, picked or not, where they are, and records the split as its own line with resumed, with no new
 # judge call. Else (the rule is Shadow, or the issue was edited) it ends the plan: it gives the issue back the slices'
@@ -233,8 +234,8 @@ splitforce() { # <issue> <hash> <issue json>
   jq -c --argjson dr "$dr" '{reasons: (.[-2:] | map((.reason // "")[0:300])), dropped: $dr}' <<<"$b"
 }
 # <card> <issue>: the split check's start line names the card's process (pid, started) for revive(), `shut`, `retry` (stuckcard()), on disk (RECSYNC). Bug: lost in a power cut, #<issue> stayed taken.
-# splitcheck() writes it after growresume() (which can ask GitHub for open slices) and the read of the plan
-# (splitplan()): with a plan, before splitmade() reads its slices; with none, before the read of the issue
+# cardopen() writes it before the issue read for resumeplan(). When called alone or finishing a plan
+# with the rule off, splitcheck() writes it before splitmade() reads its slices or before the read of the issue
 # (splitread()) and the judge call (SPLIT_TIMEOUT). Bugs: a card that waited or died in the judge
 # call could not be ended; `shut` during the read of the issue found no pid and changed nothing.
 splitpid() { local me=$BASHPID; RECSYNC=1 record "$1" "$2" start ok "$(jq -cn --argjson f "$(pidfields "$me")" '{of: "split"} + $f')"; }
@@ -283,7 +284,7 @@ splitask() { # <control json> <issue json> <size json> <force> <owned json> <ful
   splituseadd "$u1"
   v=$(jq -c --rawfile f <(printf '%s' "$v1") '($f | fromjson) as $f | . + {first: {why: $f.why, answer: $f.answer}}' <<<"$v")
 }
-splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the card has ended (the issue was split, or the card blocked)
+splitcheck() { # <card> <issue> [resume mode] [prior card]: 0 to build, 1 when split or blocked
   local c=${CARDCTL:-} rule issue h size who t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force='' fc='[]' ow='[]'
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
@@ -296,7 +297,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     old=${x%%$'\t'*} x=${x#*$'\t'}
     [ "$(jq -r .cards <<<"$x")" != true ] || sf=splitcards
     # Each rule, before its first GitHub call (splitpid()). Bug: a card stopped here was not revived; #<issue> stayed taken.
-    splitpid "$1" "$2"
+    [ -n "${splitstarted:-}" ] || splitpid "$1" "$2"
     # Slices not read, or not all withdrawn (splitend()), may stay queued: the card is blocked. Bug: built whole beside them.
     made=$(splitmade "$old" "$2" "$sf") || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and $made"; return 1; }
     if [ "$rule" != shadow ] && [ "$rule" != on ]; then
@@ -305,7 +306,17 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     fi
   fi
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
-  [ -n "$x" ] || splitpid "$1" "$2" # with no plan (its start line is above): before the issue's read (splitpid())
+  # A port still needs a session to recover the work. Only an applied patch keeps the issue whole.
+  # Leave out the hash so a later fresh retry can still split the same text.
+  if [[ ${3:-} =~ ^(session|land|review|merge)$ ]]; then
+    if [ -n "$x" ]; then
+      gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#. }"; return 1; }
+    fi
+    RECSYNC=1 record "$1" "$2" split kept "$(jq -cn --arg m "$rule" --arg c "$4" --arg old "${old:-}" --arg g "$gone" \
+      '{split: ({mode: $m, verdict: "kept", why: ("starts from the work of " + $c + $g)} + (if $old == "" then {} else {resumed: $old} end))}')"
+    return 0
+  fi
+  [ -n "$x${splitstarted:-}" ] || splitpid "$1" "$2"
   # An issue that cannot be read is built as it is, with no line (with no plan): its card reads it again (card()). A released issue is split from the body the owner said yes to, or not at all (relbody(), lib/pick.sh). A follow-up is not split.
   # With a plan (x), an issue not read blocks the card; one not split ends the plan (splitend()), as under Off. Bug: built whole beside its slices, and the follow-up label added to the parent, or a failed read of it, left the plan's slices queued beside it.
   splitread "$2" || { p=$?; [ -n "$x" ] || return 0; [ "$p" = 2 ] || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and #$2 could not be read"; return 1; }
@@ -353,7 +364,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
       # stop (halt(), lib/runjobs.sh) leaves the card to finish from here: its slices are being filed. Its start line holds
       # the plan (the split and whether its slices are cards) before the first slice is filed, for splitplan(), on disk
       # (RECSYNC, append(), lib/records.sh: a line that is not ends the card). Bug: a power cut after a slice was
-      # filed could lose the plan, and the next card filed that slice again. First, a `Depends on:` line the issue got after the pick gives the card back (depsback(), lib/pick.sh, as cardbuild() does): a slice names only the slices before it. Bug: with #6 added as the judge split the issue, the first slice built while #6 was open. Again once they are filed, before the split line: a card given back leaves its plan unrecorded, which holds its slices until the issue's next card (upnext.py). Bug: #6 added as the first slice was filed let it build. The judge's usage (w) goes on a judge line then. Bug: it was on no line.
+      # filed could lose the plan, and the next card filed that slice again. First, a `Depends on:` line the issue got after the pick gives the card back (depsback(), lib/pick.sh, as cardbuild() does): a slice names only the slices before it. Bug: with #6 added as the judge split the issue, the first slice built while #6 was open. Again once they are filed, before the split line: a card given back leaves its plan unrecorded, which holds its slices until the issue's next card (snapshot/upnext/). Bug: #6 added as the first slice was filed let it build. The judge's usage (w) goes on a judge line then. Bug: it was on no line.
       w=''; [ -z "$use" ] || w=$(jq -c --arg m "$model" '{of: "split"} + del(.model) + (if $m != "" then {model: $m} else {} end)' <<<"$use") || w=''; depsback "$1" "$2" "$CARDS/$1" "$w" || return 1; x=''; [ -n "$res" ] || x=$(jq -c --arg sf "$sf" '{plan: {split: ., cards: ($sf == "splitcards")}}' <<<"$split")
       RECSYNC=1 began "$1" "$2" file "$x" || { made='' nums='the plan of the split could not be recorded'; }
       if [ -z "$made" ]; then :
@@ -643,7 +654,7 @@ JUDGELINE='{($k): .} + (if $m != "" and .verdict != "under" then {model: $m} els
 # issue that waits on an earlier slice the new ones replace is made to wait on the issue too (growwait()), those earlier
 # slices are closed (growclose()), then the slices are filed as follow-ups of the issue (splitfile(), held or
 # queued as the issue is, and each held when one it replaces was; an open issue that waited on one of those waits on
-# the new ones that take its files too, growafter(); a run limited by --only to the issue takes them too, upnext.py),
+# the new ones that take its files too, growafter(); a run limited by --only to the issue takes them too, snapshot/upnext/),
 # their files are put back to what HEAD has (a file the change added is removed), and one fix session (GROWFIX) makes
 # what is left work alone; the card then goes on to its review, unless open slices a stopped filing left take files of
 # what is left (growbeside(), lib/grow.sh): then it is blocked. Slices that cannot be filed, earlier slices that cannot

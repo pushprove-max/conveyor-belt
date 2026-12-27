@@ -249,6 +249,7 @@
     "conveyor/lib/cardland.sh": ".conveyor/rules/records-state.md",
     "conveyor/commands/plan-file.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/planrun.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/planlaunch.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/plandraft.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/planmock.sh": ".conveyor/rules/records-state.md",
     "conveyor/pylib/*": ".conveyor/rules/records-state.md",
@@ -382,6 +383,7 @@
         "triggers": [
           "ruff.toml"
         ],
+        "fix": "ruff check --fix-only --force-exclude {files}",
         "run": "command -v ruff >/dev/null || { echo 'lint: missing ruff'; exit 127; }; ruff check --no-fix --force-exclude --output-format=concise {files}"
       },
       {

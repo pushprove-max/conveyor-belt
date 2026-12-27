@@ -244,12 +244,15 @@ planlistrow() {
   record=$(planfindings "$1" list) || return 1
   mode=$(jq -r --arg filing "$PLANFILINGFAIL" 'if any(.draftPoints[]?; .kind == "unreadable") then "answer"
     elif .state == "failed" and ((.reason // "") | startswith($filing)) then "recover"
-    elif .state == "failed" and .run == .draftRun then "failed" else empty end' <<<"$record") || return 1
+    elif .state == "failed" and .run == .draftRun then "failed"
+    elif .state == "done" then "done" else empty end' <<<"$record") || return 1
   # A later unanswered turn keeps the earlier draft and any unreadable answer.
-  if [[ $mode = failed || $mode = answer ]]; then
+  if [[ $mode = failed || $mode = answer || $mode = done ]]; then
     local line
     line=$(planlastline "$1") || return 1
-    record=$(jq -cs '.[0] + {draftAnswered: (.[1].role == "assistant" and .[1].run == .[0].run)}' <<<"$record $line") || return 1
+    record=$(jq -cs --arg mode "$mode" '.[0] + (if .[0].state == "done" and .[1].role == "user" then {unanswered:true}
+      elif $mode == "done" then {}
+      else {draftAnswered: (.[1].role == "assistant" and .[1].run == .[0].run)} end)' <<<"$record $line") || return 1
   fi
   if [ "$mode" = answer ]; then
     local answer

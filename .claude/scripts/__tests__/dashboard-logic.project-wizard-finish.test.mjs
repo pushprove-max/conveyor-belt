@@ -11,6 +11,23 @@ const load = (name) => vm.runInNewContext(readFileSync(new URL(`../../dashboard/
 load('project-wizard-state');
 load('ct-shell-rules');
 
+test('Next must not claim GitHub is signed out while initial options load', () => {
+  const errors = new Map();
+  const draft = { createName: 'demo', createFolder: '/repos/demo', starters: ['empty'], starterChoice: 'empty', homeChoice: 'github', optionsLoading: true };
+  assert.equal(state.validateCreateRepo(draft, errors), false);
+  assert.match(errors.get('home'), /Checking GitHub/);
+});
+
+test('an invalid project name clears the proposed folder without blaming Repository', () => {
+  const errors = new Map();
+  const draft = { flow: 'create', createFolder: '' };
+  assert.equal(state.validateProject('bad name', {}, null, errors, draft), false);
+  assert.deepEqual([...errors.keys()], ['name']);
+  draft.createFolderTouched = true;
+  state.validateProject('', {}, null, errors, draft);
+  assert.ok(errors.has('createFolder'));
+});
+
 test('a missing git flag or malformed second folder cannot enable a repository choice', () => {
   const data = { path: '/', parent: null, git: false, folders: [{ name: 'repo', hidden: false, git: true }] };
   assert.ok(state.validFolderList(data));
