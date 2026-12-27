@@ -1700,9 +1700,9 @@ Reading the belt:
   A landed card's `releaseNotes` field is `null` if the card has no notes. When `status` is `ok`, `built` lists
   what the card built and `decisions` lists other changes. When `status` is `failed`, `reason` tells you why.
   The card timeline also shows why the release notes failed.
-  When the snapshot it prints is old, `snapshot` builds a new one in the background. The messages of that build, such
-  as new issues it could not hold in time, go to `snapshot.json.log` in the state folder, beside `snapshot.json`. The
-  file keeps the last 500 lines.
+  When the snapshot is old, one call builds a new one. Other calls get the last snapshot while the build runs.
+  The build writes messages to `snapshot.json.log` in the state folder, or to `snapshot.live.json.log` for
+  `--live`. Each log keeps the last 500 lines.
 - `snapshot --times` prints where the snapshot builds spend their time. Each build that ends, also one that fails,
   adds one JSON line to `snapshot.json.times` in the state folder, beside `snapshot.json`. The file keeps the last 500
   lines. A line has `at` (when the build ended), `pid`, `fresh`, `ok`, `why` (the reason of a failed build) and `s`:

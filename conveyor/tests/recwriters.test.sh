@@ -178,7 +178,7 @@ t_recmovedonce() {
   qrec 1 > "$ST/cards.jsonl"
   r5=$(qrec 5); r6=$(qrec 6); mkdir -p "$ST/archive" && printf '%s\n' "${r5/picked/blocked}" "${r6/picked/blocked}" > "$ST/archive/ended.jsonl"
   jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
-  # Bug (#2558, review): a check whose stderr is /dev/null (the background snapshot's writer) marked the note said, and
+  # Bug (#2558, review): a check whose stderr is /dev/null marked the note said, and
   # no reader ever saw it. Zygote passes caller descriptors via SCM_RIGHTS, so fd 2 stays /dev/null in the fork too.
   loop check > /dev/null 2>&1 || fail "a check with no stderr failed"
   jq -cn --arg r "$r6" '{line: 3, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$T/$CASE/q2"
@@ -198,7 +198,7 @@ t_recmovedonce() {
 }
 
 # Bug (#2609 slice 2): a snapshot build's stderr goes to a file (snapkeep, commands/snapshot.sh, which records a failed
-# build's error), so a build whose caller's stderr is /dev/null (the background writer) no longer looked like one to
+# build's error), so a build whose caller's stderr is /dev/null no longer looked like one to
 # qsay, and marked the moved record's note said: no reader ever saw it. A build with stderr then says it once.
 t_recmovedsnapquiet() {
   local r5 n f=$T/$CASE/feed

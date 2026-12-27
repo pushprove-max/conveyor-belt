@@ -268,10 +268,11 @@ t_snaprest() {
   snapage 10
   touch "$T/$CASE/cards/first.answered" || fail "no answer"
   got=$(writerclockrun)
-  [ "$got" = $'build 1000\nwake 1096\nbuild 1096\n1192\n2420' ] || fail "wrong builds or deadlines after an answer: $got"
+  [ "$got" = $'build 1000\n1096\nbuild 1096\n1192\n2420' ] || fail "wrong builds or deadlines after an answer: $got"
 }
-# A single read during rest lost the answer until the next poll.
+# The feed lost a change under lock or rebuilt after its own publication.
 t_snapwait() { snapboth writerwaitcase; }
+t_snapshare() { snapboth snapsharecase; }
 
 # Bug it catches: the writer saw no edit in place of the pack (its test.map turned off, say), of the map file the
 # project keeps itself (test.map names it, here in .conveyor as .conveyor/engine-areas.json is), of the map Conveyor
@@ -521,7 +522,7 @@ t_snapfeedissues() {
 
 # Self-heals list, two bugs of snapsame() (commands/snapshot.sh), which keeps an idle kept snapshot for up to SNAPIDLE
 # seconds while its inputs are the same. It is called as `conveyor.sh snapshot` loads it (its EXIT trap, after
-# `snapshot --times` exits): the writer that calls it runs in the background, and its one outcome a read could see is
+# `snapshot --times` exits): the only outcome of keeping a snapshot that a read could see is
 # a build that did not happen. Bug 1: the sum of GitHub's answers counted a cardparents.new that `conveyor.sh github`
 # had not yet moved into place, so an idle belt was built again. Bug 2: another project's day file (the all-projects
 # daily limit of the host file, which health reads) was no input, so health said the loop runs for minutes after the

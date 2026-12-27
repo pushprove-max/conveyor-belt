@@ -4,9 +4,6 @@ SNAPTIMES=$ST/snapshot.json.times
 SNAPSTAGES='lockWait gap github facts records python rows archive tests pricing history parts write publish total'
 declare -A SNAPT=()
 
-# snaptimereset: clears SNAPT before the writer's next build.
-snaptimereset() { SNAPT=(); }
-
 # snaptime <stage> <since>: adds the time from <since> (microseconds, as SNAPT0) to now to that stage of SNAPT. With
 # CONVEYOR_SNAPSTAGES set (the live feed's run_snapshot, pylib/watch.py), the stages so far are written to the file it
 # names as one line {<stage>: seconds} (snapstages): a build the feed kills at its limit never reaches snaptimesadd,

@@ -4,7 +4,7 @@
 # Engine cases of one self-heals batch of area:engine (5 of 69), each through the snapshot's real caller (`conveyor.sh
 # snapshot`, `health`) or the engine function that had the fault: the release a queued issue waits for while a new run
 # holds the release hold (relhold(), lib/push.sh), a flaky issue reopened on GitHub (flakyreopened(), lib/flaky.sh),
-# the kept snapshot's control.held after a release (snapheld(), commands/snapshot.sh), the background writer's stderr
+# the kept snapshot's control.held after a release (snapheld(), commands/snapshot.sh), the refresh log
 # (SNAPLOG) and a card blocked to be shut for a privacy hit (PRIVSHUT) in the blocked lists.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -97,31 +97,21 @@ t_h5keptheld() {
   [ "$got" = '[52]' ] || fail "after control release 51 and a new hold of #60, the kept snapshot's control.held: $got"
 }
 
-# Bug it catches: the background writer that a reader of an old snapshot starts sent its stderr to /dev/null, so what
-# its build said (here the note of a set-aside record whose card's lines left the records, as an adopt that ran out of
-# time says its message) was lost. It is in SNAPLOG once the build ends, and, as no caller reads that log, the note is
-# not marked said: the next build with a reader's stderr says it. The hook's FIFO (at copied) and the build lock are
-# the barriers: no sleep.
+# A refresh lost the set-aside record notice. The log must keep it without marking it said.
 t_h5writerlog() {
   setup '[]'
-  local f=$T/$CASE r5 n='card c0-5 passes the record check now, but the card'"'"'s lines have left'
+  local r5 n='card c0-5 passes the record check now, but the card'"'"'s lines have left'
   h5q() { echo "{\"card\":\"c0-$1\",\"issue\":$1,\"step\":\"picked\",\"time\":\"2026-11-01T0$1:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"\",\"reason\":\"\"}"; }
   h5q 1 > "$ST/cards.jsonl"
   r5=$(h5q 5); mkdir -p "$ST/archive" && printf '%s\n' "${r5/picked/blocked}" > "$ST/archive/ended.jsonl"
   jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl" || fail "the set-aside record"
   # The first build's stderr /dev/null, so it marks nothing said (t_recmovedsnapquiet).
-  CONVEYOR_ZYGOTE='' loop snapshot --fresh > /dev/null 2>&1 || fail "the first snapshot failed"
-  printf '#!/bin/sh\n[ "$1" = copied ] || exit 0\necho > "%s/at"\n' "$f" > "$f/hook" \
-    && chmod +x "$f/hook" && mkfifo "$f/at" && touch "$ST/control.json" || fail "the fixture could not be made"
-  rm "$ST/snapshot.json.rest" || fail "the first build's rest could not be cleared"
-  # The build in the writer's own process (CONVEYOR_STDB_DIRECT, ZYG_LOOP ''), so the hook runs there.
-  ZYG_LOOP='' CONVEYOR_STDB_DIRECT=1 CONVEYOR_SNAP_HOOK=$f/hook loop snapshot > /dev/null || fail "the reader of the kept snapshot failed"
-  # A writer that never builds leaves the FIFO unopened: the time limit ends the wait, and the case fails below.
-  timeout "$(loadlimit 120)" bash -c 'read -r _ < "$1"' _ "$f/at" || fail "the background writer did not build"
-  flock "$ST/snapshot.json.lock" true || fail "the build lock could not be taken"
-  grep -qF "$n" "$ST/snapshot.json.log" \
-    || fail "the writer's build said nothing into $ST/snapshot.json.log: $(cat "$ST/snapshot.json.log" 2>&1) ERR: $(cat "$ST/snapshot.json.err" 2>&1)"
-  [ ! -s "$ST/quarantined.jsonl.said" ] || fail "the background writer's build marked the note said: $(cat "$ST/quarantined.jsonl.said")"
+  # A full export reads the records again for its panels and says the notice to the caller.
+  CONVEYOR_ZYGOTE='' loop snapshot --live --fresh > /dev/null 2>&1 || fail "the first snapshot failed"
+  touch "$ST/control.json" && rm "$ST/snapshot.live.json.rest" || fail "cannot make the snapshot due"
+  ZYG_LOOP='' CONVEYOR_STDB_DIRECT=1 loop snapshot --live > /dev/null || fail "the reader of the kept snapshot failed"
+  grep -qF "$n" "$ST/snapshot.live.json.log" || fail "the refresh lost the notice: $(cat "$ST/snapshot.live.json.log" 2>&1)"
+  [ ! -s "$ST/quarantined.jsonl.said" ] || fail "the refresh marked the note said: $(cat "$ST/quarantined.jsonl.said")"
 }
 
 # Bug it catches: a card blocked by privshut() (PRIVSHUT), which the engine shuts at once, was listed blocked by the
@@ -161,12 +151,10 @@ t_h5privkept() {
   [ "$got" = '["c20261117T100000-r-2"]' ] || fail "the kept snapshot's recordsNow.blocked after the blocks: $got"
 }
 
-# A reader of the kept snapshot, waited for with its background writer with no sleep: the writer inherits the pipe
-# on fd 7 of the reader, so the pipe ends when the writer ends.
-h5writer() { { ZYG_LOOP='' loop snapshot 7>&1 > /dev/null; } | cat > /dev/null; }
+h5writer() { ZYG_LOOP='' loop snapshot > /dev/null || fail "snapshot refresh failed"; }
 
 # Bug it catches: flaky.json (flakyreopened(), lib/flaky.sh) and release.hold (relhold(), lib/push.sh) are written
-# with no input folder dated, and snapinputs() did not name them: on an idle belt the background writer kept the
+# with no input folder dated, and snapinputs() did not name them: on an idle belt the refresh kept the
 # snapshot that showed the case off, or the queue with no release wait, for up to SNAPIDLE seconds.
 t_h5inputs() {
   local -x TZ
@@ -198,7 +186,7 @@ t_h5flakysame() {
   [ "$(ls -i "$ST/flaky.json")" = "$i" ] || fail "the GitHub ask wrote flaky.json again with the same record: $(cat "$ST/flaky.json")"
 }
 
-# Bug it catches: a background writer cut SNAPLOG (snaplogkeep()) while a build or a GitHub ask, which write to it,
+# Bug it catches: a refresh cut SNAPLOG (snaplogkeep()) while a build or a GitHub ask, which write to it,
 # went on: a line one appended between that writer's read and its rewrite (an adopt that ran out of time) was lost.
 # The case holds the build lock, as a build does, then the GitHub ask's lock, as an ask does: the writer cuts
 # nothing. With no lock held, the next writer cuts it.

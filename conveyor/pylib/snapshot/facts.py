@@ -595,7 +595,7 @@ SNAPSH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.re
 
 def snapold(path=SNAPSH):
     """SNAPOLD as commands/snapshot.sh sets it: the age in seconds of the kept snapshot at which a reader of it starts a
-    new build (snapdue()). It is the period old_after() gets in `foreman status`, which reads the snapshot with no live
+    new build (snapwanted()). It is the period old_after() gets in `foreman status`, which reads the snapshot with no live
     feed and so has no every of its own; read from the engine's own file, so the status keeps no copy of it. Raises
     ValueError, with the file and line, unless the file sets it once (SNAPOLD=, not a "$SNAPOLD" read of it), to a whole
     number of seconds over 0; OSError when the file does not read."""
