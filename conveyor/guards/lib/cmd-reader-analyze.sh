@@ -353,9 +353,9 @@ sub analyze_argv {
       if ($vr ne qr/^$/ && $o =~ $vr) {
         shift @rest; shift @rsubs; shift @rest; shift @rsubs; next;
       }
-      # An unknown option may consume the next word, shifting the image and command.
-      if ($container && $sub && $o =~ /^-/ && $o !~ /^(?:
-          -[ditPTq]+|--(?:rm|detach|interactive|tty|init|privileged|read-only|no-deps|service-ports|quiet)|
+      # An unknown option may take a value before the subcommand or the image.
+      if ($container && $o =~ /^-/ && $o !~ /^(?:
+          -[ditPTq]+|--(?:rm|detach|interactive|tty|init|privileged|read-only|no-deps|service-ports|quiet|version|help)|
           --[^=]+=.*|-[euwvpfHhlm].+
         )$/x) {
         my $reason = "unknown $head option $o at line $cmd_line";
@@ -363,10 +363,7 @@ sub analyze_argv {
         # The option obscures the command boundary. Check possible interpreter input too.
         for my $arg (@argv) {
           my $prog = basename_of($arg =~ s/^--entrypoint=//r);
-          # A probe cannot treat an unparsed nested command as prose.
-          my $interp = is_interp($prog);
-          die "$reason\n" if $paths && (is_launcher($prog) || $interp);
-          next unless $interp;
+          next unless is_interp($prog);
           emit("code", $prog, $_) for @$stdin;
           last;
         }

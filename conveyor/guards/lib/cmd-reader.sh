@@ -84,7 +84,7 @@ sub emit {
         my @errors = grep { $_->[0] eq "raw" } @RECORDS;
         for my $error (@errors) {
           die "$error->[1]\n" unless $error->[1] =~
-            /^(?:unclosed |trailing backslash |non-plain heredoc delimiter |unknown (?:docker|podman) option )/;
+            /^(?:unclosed |trailing backslash |non-plain heredoc delimiter )/;
         }
         emit_paths("path", split /[\s<>;&|]+/, $s) if @errors;
       }

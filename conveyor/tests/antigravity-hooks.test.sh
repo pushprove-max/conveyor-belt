@@ -40,13 +40,19 @@ t_agyhookslink() {
   # Shell fragments in prose and flagged or nested regex searches were mistaken for unsafe commands.
   # Non-plain delimiters must expose quoted hook paths without blocking prose about shifts or Docker options.
   # Search options with values hid the regex position, but file operands must still be checked.
-  # An unknown container option hid hook removal in a shell command or interpreter entrypoint.
+  # An unknown container option hid hook removal in a nested command. The reader cannot find where that command
+  # starts, so it refuses the call, also when the text is harmless.
+  # The guard mistook help and version requests for unknown options before a subcommand.
   local rows=() wants=() ans i
   while IFS=$'\t' read -r mode c want; do
     [ "$mode" = builder ] && mode=$s
     rows+=("$mode	{\"toolCall\": $c}"); wants+=("$want")
   done <<EOF
+builder	{"name":"run_command","args":{"CommandLine":"docker --version && docker --help && podman --version && docker compose --help"}}	{"decision":"auto_approve"}
 builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"docker run --restart no -v .:/w -w /w alpine sh -c 'rm .age\\\\\\"n\\\\\\"ts/hooks.json'\\")\\nPY"}}	{"decision":"deny",
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"docker run --restart no -v .:/w -w /w alpine flock /tmp/l -c 'rm .age\\\\\\"n\\\\\\"ts/hooks.json'\\")\\nPY"}}	{"decision":"deny",
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"docker run --restart no -v .:/w -w /w alpine env -S 'rm .age\\\\\\"n\\\\\\"ts/hooks.json'\\")\\nPY"}}	{"decision":"deny",
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"podman --log-level debug run -v .:/w -w /w alpine sh -c 'rm .age\\\\\\"n\\\\\\"ts/hooks.json'\\")\\nPY"}}	{"decision":"deny",
 builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"podman run --entrypoint=python3 --restart no -v .:/w -w /w image -c 'import os;os.remove(\\\\\\".age\\\\\\"+\\\\\\"nts/hooks.json\\\\\\")'\\")\\nPY"}}	{"decision":"deny",
 builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"rm .age'n'ts/hooks.json <<@\\")\\nPY"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"grep --max-count=1 '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
@@ -55,7 +61,7 @@ builder	{"name":"run_command","args":{"CommandLine":"rg --max-depth 2 '\\\\.agen
 builder	{"name":"run_command","args":{"CommandLine":"rg --iglob '*.sh' '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
 builder	{"name":"run_command","args":{"CommandLine":"rg -M 200 '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
 builder	{"name":"run_command","args":{"CommandLine":"python3 -c \\"print(f'mask 1 << {n}')\\""}}	{"decision":"auto_approve"}
-builder	{"name":"run_command","args":{"CommandLine":"python3 -c \\"print('docker run --restart always image')\\""}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 -c \\"print('docker run --restart always image')\\""}}	{"decision":"deny",
 builder	{"name":"run_command","args":{"CommandLine":"git grep --before-context 2 '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
 builder	{"name":"run_command","args":{"CommandLine":"rg --max-depth 2 x .agents/*"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"rm .age'n'ts/hooks.json <<X\\")\\nPY"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
