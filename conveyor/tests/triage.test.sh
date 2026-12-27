@@ -61,9 +61,9 @@ t_snaptriage() {
     "engine":{"reason":"Check the engine"},"pipeline":[{"issue":6,"cost":"one test"}],
     "shutDeps":[{"issue":7,"dependency":8,"direct":true},{"issue":7,"dependency":9,"direct":false}],
     "asks":[{"card":"ask","question":"Which palette should the board use?"}]}}')"
-  # A kept card without a live block disappears when the snapshot checks the records.
-  keptline c20261117T100000-r-0 0 blocked "$KEPTAT" '{"result":"","reason":"review failed"}'
-  keptline c20261117T100000-r-9 9 blocked "$KEPTAT" '{"result":"","reason":"review failed"}'
+  # These blocks predate the build. A new block replaces the kept row and its onMain fields.
+  keptline c20261117T100000-r-0 0 blocked "$today"T00:00:00Z '{"result":"","reason":"review failed"}'
+  keptline c20261117T100000-r-9 9 blocked "$today"T00:00:00Z '{"result":"","reason":"review failed"}'
   s=$(keptread) || fail "cannot read triage"
   jq -e '(.autopilot | .on == false and .scope == null and .handledToday == 0 and .recentRulings == [])
     and (.needsYou | (.blocked | map(.triage) |

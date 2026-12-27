@@ -59,7 +59,13 @@ t_planlistartifacts() {
       done
       original_sha
     }
-    jq() { [[ ${*: -1} != */decision/D1 ]] || echo parse >> "$T/$CASE/parses"; command jq "$@"; }
+    jq() {
+      local arg
+      for arg in "$@"; do
+        [[ $arg != */decision/D1 ]] || echo parse >> "$T/$CASE/parses"
+      done
+      command jq "$@"
+    }
     set -- plan list
     . "$HERE/commands/plan.sh"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/parses")" = parse ] && [ "$(sort "$T/$CASE/hashes" | uniq -d)" = "" ] &&

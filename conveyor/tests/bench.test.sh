@@ -112,6 +112,8 @@ t_benchpromptcheck() {
 # the live loop's records (GBs on a build checkout) past the run's temp share.
 t_benchreplay() {
   agysetup '[]'
+  # reviewwords uses bwrap for the session's private /tmp (2b22283dd). The replay must reach the stub reviewer.
+  G=$STUB sandboxstubs
   local d=$T/$CASE in=$T/$CASE/in at=$T/$CASE/at v1=$T/$CASE/v1 out
   # The engine the case's versions are made from: $SRC with a state/ as a build checkout has one, so a version made
   # with its state/ shows on every checkout, not only on one the loop runs in.

@@ -71,7 +71,6 @@ def rulesok(r):
              ("blockrun", lambda: within(r.get("blockrun"), 0, 100, True)),
              ("cardusd, issueusd or dayusd", lambda: all(within(r.get(k), 0, 100000, True) for k in ("cardusd", "issueusd", "dayusd"))),
              ("pushbatchwhen", lambda: within(r.get("pushbatchwhen"), 1, 100, True) or test("^([01][0-9]|2[0-3]):[0-5][0-9]$", r.get("pushbatchwhen"))),
-             ("mutmin", lambda: within(r.get("mutmin"), 1, 100, True)),
              ("reviewsmax or reviewsmin", lambda: all(nullor(r.get(k), lambda v: within(v, 1, 50, True)) for k in ("reviewsmax", "reviewsmin"))),
              ("minorstop", lambda: nullor(r.get("minorstop"), lambda v: isinstance(v, bool))),
              ("quiet", lambda: nullor(r.get("quiet"), quietok)))
@@ -128,7 +127,7 @@ NEEDED = ("mode", "held", "now", "order", "start", "startCollaborator", "startSe
 # The rules ctlcheck() needs, each of its type (a field of Rules, which may leave one out).
 RULES = ("never", "P0", "P1", "P2", "P3", "p3fix", "followups", "push", "visible", "lint", "willcheck", "docsfix", "bugproof", "failfast", "teststeponly", "testskip",
          "pushbatch", "flakyheld", "overlap", "docsweeps", "harmbatch", "healbatch", "nightly", "testissues", "foremanissues", "followupissues", "releaseissues",
-         "relnotes", "splitissues", "split", "grown", "pick", "pushbatchtests", "teststep", "p2followups", "mutidle", "mutwhen", "serena")
+         "relnotes", "splitissues", "split", "grown", "pick", "pushbatchtests", "teststep", "p2followups", "serena")
 
 
 def unwhole(c, f):

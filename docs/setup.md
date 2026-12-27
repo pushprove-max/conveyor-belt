@@ -1078,6 +1078,8 @@ The host file holds the machine's settings. Each is unset by default:
   a card's test step ([Releases](releases.md)). Before the first run, Conveyor reserves that much space.
   After that, it reserves twice the largest temp folder size it saw in the last 10 runs of the whole file. It reserves at
   least 128 MB, but never more than `testTmpMB`. A smaller reservation leaves the write limit unchanged.
+  In the full suite, the engine test batch reserves and can use `testTmpMB` times its number of workers.
+  If space is short, the batch uses fewer workers, down to one. A file run alone keeps its own limit.
 - `testCacheSpotCheck`: 5 when unset. A whole number from 0 to 100: the percentage of the test files that the test
   cache keeps as passed that the full test suite runs anyway, chosen at random. When one of them fails, the run gives
   a cache-integrity warning and runs each file again with no cache. Any other value turns the cache off, and the

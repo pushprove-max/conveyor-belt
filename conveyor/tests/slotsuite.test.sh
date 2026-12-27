@@ -72,19 +72,36 @@ slot_steps() {
   tune '.lint = {commands: [{files: ["*"], run: "true"}]}'
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in '
-    export CONVEYOR_TEST_POOL=1:$STUB/pool
+    export CONVEYOR_TEST_POOL=1:$STUB/pool CONVEYOR_TEST_LANDING=""
     cardtree() { go=""; }; splitcheck() { return 0; }; modelpick() { :; }
     cardsubject() { echo subject; }
     '"$1"'
-    listcmd() { LISTCMD="printenv CONVEYOR_TEST_LANDING > $STUB/rank" LISTNONE=""; }
+    listcmd() { LISTCMD="echo \${CONVEYOR_TEST_LANDING+set} > $STUB/rank" LISTNONE=""; }
     eval "$(declare -f slot_try | sed "1s/slot_try/real_try/")"
     slot_try() {
       if slot_held "$SLOT_DIR/first/land/$BASHPID"; then echo "${FUNCNAME[1]}" >> "$STUB/claims"; fi
       real_try
     }
     card c7 7'
-  [ "$RC" = 0 ] && grep -qx lintcall "$STUB/claims" && grep -qx testslot "$STUB/claims" && grep -qx 1 "$STUB/rank" \
-    || fail "missing landing claims: $(cat "$STUB/claims" "$T/$CASE/run.out" "$FXWT.test" 2>&1)"
+  [ "$RC" = 0 ] && grep -qx lintcall "$STUB/claims" && grep -qx testslot "$STUB/claims" && grep -qx "" "$STUB/rank" \
+    || fail "missing landing claim or rank leaked to worker: $(cat "$STUB/claims" "$STUB/rank" "$T/$CASE/run.out" "$FXWT.test" 2>&1)"
+}
+
+# Coverage used to keep the only slot and the card's ask after the command finished.
+t_slotbeforecoverage() {
+  setup '[]'
+  fx_wt ':' a.test.sh 'exit 0'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '
+    export CONVEYOR_TEST_POOL=1:$STUB/pool
+    unset CONVEYOR_TEST_SLOT
+    listcmd() { LISTCMD=true LISTNONE=""; }
+    uncovered() {
+      [ "$(slot_used)" = 0 ] && [ ! -e "$SLOT_ASKF" ] && touch "$STUB/released"
+    }
+    tests "$FXWT"'
+  [ "$RC" = 0 ] && [ -e "$STUB/released" ] \
+    || fail "slot or ask held at coverage: $(cat "$T/$CASE/run.out" "$FXWT.test" 2>&1)"
 }
 
 # The card's landing lint and Test step must each hold a claim when they ask for a slot.

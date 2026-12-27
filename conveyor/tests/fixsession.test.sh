@@ -108,18 +108,20 @@ FSWARM='w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" || exit 
 # fields are in $T/$CASE/fix, and the claude stub's session arguments in $STUB/sessions. Fails unless it ends as
 # <want>: ok (the default, exit 0) or p2cold (it failed and marked <worktree>.p2cold).
 fswarm() { # <before: env assignments or a command and ;, or none> <step> <seat> [<want>]
+  G=$STUB sandboxstubs
   fx_in "${FSWARM//@SEAT@/$3}"'; '"$1"' session1 "$w" "the fix brief" '"$2 $3"' > "$T/$CASE/fix" && echo ok > "$T/$CASE/end" \
       || { [ ! -e "$w.p2cold" ] || echo p2cold > "$T/$CASE/end"; }; :'
   [ "$RC" = 0 ] || fail "fswarm '$1' $2 $3 exited $RC (7: the warm record is not one fixresume() resumes): $(cat "$T/$CASE/run.out")"
   [ "$(cat "$T/$CASE/end" 2>/dev/null)" = "${4:-ok}" ] || fail "fswarm '$1' $2 $3 did not end ${4:-ok}: $(cat "$T/$CASE/fix" "$T/$CASE/run.out")"
 }
 # FSWARM, then a review fix round on it as cardfix() (lib/card.sh) runs one, with <before> run first: session on step
-# fix and seat fix, mutsession() and checked(), which writes the round's fix line. The fix appends to a.txt, so
-# mutsession() checks its change. That line is in $T/$CASE/line.
+# fix and seat fix, then checked(), which writes the round's fix line to $T/$CASE/line.
 fsround() { # <before: commands and ;, or none>
+  G=$STUB sandboxstubs
   echo 'echo fixed >> a.txt' > "$STUB/build"
   issue 7 2026-01-01 P1 > "$T/$CASE/issue7"
-  fx_in "${FSWARM//@SEAT@/fix}"'; '"$1"' t=$(session "$w" "the fix brief" fix fix) && t=$(mutsession c7 7 "$w" "the fix brief" fix fix "$t") \
+  # A build that resumes can export WARMRESUME. A regular review fix must read its own session rule.
+  fx_in "${FSWARM//@SEAT@/fix}"'; unset WARMRESUME; '"$1"' t=$(session "$w" "the fix brief" fix fix) \
       && checked c7 7 "$w" "$(cat "$T/$CASE/issue7")" "the fix brief" fix "$t"; rc=$?; warmoff; exit $rc'
   [ "$RC" = 0 ] || fail "the fix round '$1' exited $RC (7: the warm record is not one fixresume() resumes): $(cat "$T/$CASE/run.out")"
   jq -c 'select(.card == "c7" and .step == "fix")' "$ST/cards.jsonl" > "$T/$CASE/line"
@@ -141,14 +143,34 @@ t_fixstallresume() {
     fail "stalled fix did not continue its own session with the brief: $(cat "$STUB/sessions" "$T/$CASE/fix")"
 }
 
-# A refusal before any model answer must not send warm P2 findings straight to filing.
-t_fixapiwarm() {
+FSCOLD='jq ".end -= 900 | .compacted = false | .ctx = 119999" "$w.claudelast" > "$w.new" && mv "$w.new" "$w.claudelast" || exit 8; '
+# A cold cache used to force a fresh Claude fix. It must still rule out an extra P2 round.
+t_fixcoldresume() {
+  setup '[]'
+  fswarm "$FSCOLD"'if fixcanresume "$w"; then exit 9; fi
+    : > "$w.p2warm"
+    if session1 "$w" brief fix fix || [ ! -e "$w.p2cold" ]; then exit 10; fi
+    rm -f "$w.p2warm" "$w.p2cold";' fix fix
+  grep -q -- "--resume s-warm" "$STUB/sessions" || fail "cold Claude fix started fresh"
+}
+fsrefused() { # <refusal events> <before>
   setup '[]'
   tune '.tunables.apiPause = 0'
-  jq -cn '{type:"assistant",session_id:"s-warm",message:{model:"<synthetic>",usage:{input_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0}}},
-    {type:"result",subtype:"success",is_error:true,num_turns:1,result:"You\u0027ve hit your weekly limit"}' > "$STUB/refused"
+  jq -cn "$1" > "$STUB/refused"
   echo 'if [ "$(wc -l < "$STUB/sessions")" -eq 1 ]; then cat "$STUB/refused"; exit 1; fi' > "$STUB/first"
-  fsround ': > "$w.p2warm"; cat "$STUB/first" >> "$STUB/build";'
+  fsround "$2"'cat "$STUB/first" >> "$STUB/build";'
+}
+# An init followed by a zero-turn refusal used to erase the context needed for the P2 retry.
+t_fixapizero() {
+  fsrefused '{type:"system",subtype:"init",session_id:"s-warm"},
+    {type:"result",is_error:true,num_turns:0,result:"API Error: 503"}' ': > "$w.p2warm"; '
+  [ "$(grep -c -- "--resume s-warm" "$STUB/sessions")" = 2 ] && jq -e '.resumedFix and (.resumeLost == null)' "$T/$CASE/line" >/dev/null ||
+    fail "Claude lost the resumed fix on a 503: $(cat "$STUB/sessions" "$T/$CASE/line")"
+}
+# A refusal before any model answer must not send warm P2 findings straight to filing.
+t_fixapiwarm() {
+  fsrefused '{type:"assistant",session_id:"s-warm",message:{model:"<synthetic>",usage:{input_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0}}},
+    {type:"result",subtype:"success",is_error:true,num_turns:1,result:"You\u0027ve hit your weekly limit"}' ': > "$w.p2warm"; '
   [[ $(sed -n 2p "$STUB/sessions") == *"--resume s-warm"* ]] && grep -q "the fix brief" "$STUB/brief" &&
     jq -e '.resumedFix and (.resumed == null)' "$T/$CASE/line" >/dev/null ||
     fail "refusal before an answer lost the warm P2 fix: $(cat "$STUB/sessions" "$T/$CASE/line")"
@@ -156,6 +178,9 @@ t_fixapiwarm() {
 
 # A second 429 before another answer used to send the third fix try cold after the first retry resumed.
 t_fixapitwice() {
+  # cxwarm sets up the fixture and starts the build before it returns.
+  mkdir -p "$T/$CASE/stub" || fail "could not prepare the Codex stub directory"
+  G=$T/$CASE/stub sandboxstubs
   cxwarm 'API_PAUSE=0
     fixrun() { session "$@"; }
     cat > "$STUB/cx-resume" <<\EOF
@@ -214,23 +239,14 @@ t_fixsessionresume() {
   [ "$(jq -c '[.fixSession, .resumedFix]' "$T/$CASE/line")" = '["resume",true]' ] \
     || fail "the resumed review fix's journal line: $(cat "$T/$CASE/line")"
 }
-# Bug it catches: a Mutation checks resume of a fresh review fix (mutsession(), lib/mutate.sh: a WARMRESUME session,
-# which names no fixSession) left the round's fixSession only under firstTry, so perf did not count the round. The
-# check (mutin, mutgate) is stubbed to fail once: the fold of the resume into the line is under test, not the check.
-t_fixsessionmutate() {
-  setup '[]'
-  loop control fix-session fresh > /dev/null || fail "control fix-session fresh was refused"
-  fsround 'mutin() { :; }; mutgate() { MUTLINE="[]"; MUTWHY="a mutant lived"; [ -e "$T/$CASE/mut1" ] && return 0; : > "$T/$CASE/mut1"; return 1; };'
-  [ "$(jq -c '[.fixSession, .mutationResumes, .firstTry.spent.fixSession]' "$T/$CASE/line")" = '["fresh",1,"fresh"]' ] \
-    || fail "the fresh review fix's journal line after a Mutation checks resume: $(cat "$T/$CASE/line")"
-}
 # Bug it catches: fixSession fresh also turned off the resume of a mechanical gate fix (WARMRESUME: the docs, lint,
 # contract, zero-tests, size-split, checks and trailer fixes), which the issue keeps; and such a fix is no review or
 # test fix round, so its line names no fixSession.
 t_fixsessiongate() {
   setup '[]'
   loop control fix-session fresh > /dev/null || fail "control fix-session fresh was refused"
-  fswarm WARMRESUME=1 fix builder
+  # WARMRESUME used to lose the builder session after 280 seconds.
+  fswarm "$FSCOLD"WARMRESUME=1 fix builder
   grep -q -- '--resume s-warm' "$STUB/sessions" || fail "a mechanical gate fix with fixSession fresh did not resume s-warm: $(cat "$STUB/sessions")"
   [ "$(jq -c .fixSession "$T/$CASE/fix")" = null ] || fail "the gate fix's line names a fixSession: $(cat "$T/$CASE/fix")"
 }
@@ -239,36 +255,15 @@ t_fixsessiongate() {
 # prompt it is sent to $STUB/told, and runs <build> after. Then <commands>.
 FSTOLD='p=$(printf "the card prompt\n\n%s" "@TOLD@"); jq -c --arg p "$p" ".compacted = false | .told = \$p" "$w.claudelast" > "$w.cl" && mv "$w.cl" "$w.claudelast" || exit 6'
 fstold() { # <seat> <told after, or none> <build> <commands>
+  G=$STUB sandboxstubs
   printf '%s\n' 'cp "$STUB/brief" "$STUB/told"' "$3" > "$STUB/build"
   fx_in "${FSWARM//@SEAT@/$1}; ${FSTOLD//@TOLD@/$2}; $4"
   grep -q -- '--resume s-warm' "$STUB/sessions" 2>/dev/null || fail "the $1 fix did not resume the warm session s-warm (exit $RC): $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>&1)"
 }
-# Bug it catches: a Mutation checks resume after a warm review fix (cardfix(), lib/card.sh; mutsession(),
-# lib/mutate.sh) asked fixwarm() for the whole fix prompt in the session's record, which holds the card prompt and the
-# fix's delta in turns of their own, so the warm resume was sent the whole prompt again. mutsession() must take the
-# fix round's card prompt (card()'s sprompt), and the resume is then sent MUTFIX and the reason alone. One review pass as card()
-# runs it (jpasses(): the real cardreview() and cardfix()), the build's warm session on record (FSREC, FSTOLD); the
-# fix session (its brief holds the findings' heading) names that session and a context, so claudelast() keeps its
-# record. The mutation check (mutin, mutgate) fails once, and warmon() starts no keep-warm worker that would outlive the case.
-t_fixsessionmutwarm() {
-  judging "[$(issue 7 2026-01-01)]" off
-  printf '%s\n' '[P1] a.txt:1 the line is wrong. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
-  printf '%s\n' 'echo two >> a.txt' \
-    '! grep -q "^# The mutation check of your changed test files failed" "$STUB/brief" 2> /dev/null || { cp "$STUB/brief" "$STUB/told"; return 0; }' \
-    'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
-    "jq -cn '{type: \"system\", subtype: \"init\", session_id: \"s-warm\"}'" \
-    "jq -cn '{type: \"assistant\", session_id: \"s-warm\", message: {model: \"m\", usage: {input_tokens: 3, cache_read_input_tokens: 50, cache_creation_input_tokens: 7}}}'" > "$STUB/build"
-  # shellcheck disable=SC2016 # expanded in fx_in's shell
-  jpasses 1 'sprompt="the card prompt" w=$FXWT; '"${FSREC//@SEAT@/fix}; ${FSTOLD//@TOLD@/the lint fix of the build}"'; warmon() { :; }
-    mutin() { :; }; mutgate() { MUTLINE="[]"; MUTWHY="a mutant lived"; [ -e "$T/$CASE/mut1" ] && return 0; : > "$T/$CASE/mut1"; return 1; }'
-  grep -q -- '--resume s-warm' "$STUB/sessions" && [ -e "$T/$CASE/mut1" ] \
-    || fail "the review fix and its mutation resume did not resume s-warm, or no mutation check ran: $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>&1)"
-  ! grep -qF 'the card prompt' "$STUB/told" && grep -qF 'make your tests catch these mutants' "$STUB/told" \
-    || fail "the warm mutation resume after a review fix was sent the whole prompt, not MUTFIX alone: $(cat "$STUB/told" 2>&1)"
-}
 # Bug: a failed builder left its empty bind mount among the card's evidence.
 t_failedtrailer() {
   setup '[]'
+  G=$STUB sandboxstubs
   fx_wt : b.txt one
   echo 'exit 17' > "$STUB/build"
   fx_in 'echo "{}" > "$FXWT.settings"; session1 "$FXWT" brief build builder'
@@ -277,6 +272,7 @@ t_failedtrailer() {
 }
 fsdw() { # <what the resumed CLI does> <D2 answer>
   setup '[]'
+  G=$STUB sandboxstubs
   jq -c '.fixSession = "fresh" | .fix = {cli: "claude", model: "claude-sonnet-5-5", effort: "high"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" \
     || fail "the control record could not be set"
   printf '%s\n' "$1" > "$STUB/build"
@@ -446,6 +442,8 @@ t_fixsessionwarmreview() {
 # subscription, then names session s-route. Its record's route must be "", the route it started on.
 t_fixsessionroutelaunch() {
   setup '[]'
+  # The stub simulates an owner changing host settings outside the builder sandbox.
+  G=$STUB sandboxstubs
   jq -n '{claudeProxy: {kind: "api", baseUrl: "https://proxy.example.com", roles: {builder: "subscription"}}}' > "$T/$CASE/proxy.json" \
     && jq -cn '{type: "system", subtype: "init", session_id: "s-route"}' > "$T/$CASE/init" || fail "the case's files could not be written"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
@@ -499,6 +497,7 @@ t_fixsessionmisses() {
 # the judge off so the NO-GO stands); the fix session's reply (its brief opens with FIX's heading) has no Assumed: line.
 t_fixassumedgone() {
   judging "[$(issue 7 2026-01-01)]" off
+  G=$STUB sandboxstubs
   printf '%s\n' '[P1] a.txt:1 the reading is not the issue'"'"'s. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
   printf '%s\n' 'echo two >> a.txt' 'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
     "jq -cn '{type: \"result\", is_error: false, result: \"Followed the issue: no reading is assumed now.\", usage: {input_tokens: 10, output_tokens: 5}}'; exit 0" > "$STUB/build"
@@ -508,22 +507,18 @@ t_fixassumedgone() {
   [ ! -e "$T/$CASE/cards/c7.assumed" ] || fail "the review fix's reply with no Assumed: line left the withdrawn line for the next review: $(cat "$T/$CASE/cards/c7.assumed")"
 }
 
-# Self-heals entry hce6fdb0816a2. Bug it catches: cardfix() read the fix's reply for its attempts entry from
-# <worktree>.out after mutsession(), and a mutation check's resume that failed before it replied had emptied that file
-# (session1()), so the entry, which the next fix prompt and a retry's brief show, had no approach. One review pass as
-# card() runs it (jpasses()); the mutation check is stubbed to fail, and the resume (its brief holds MUTFIX's heading) exits 1.
-t_fixattemptmutfail() {
+# A review fix must record its reply without starting a mutation resume.
+t_fixattemptreply() {
   judging "[$(issue 7 2026-01-01)]" off
+  G=$STUB sandboxstubs
   printf '%s\n' '[P1] a.txt:1 the line is wrong. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
   printf '%s\n' 'echo two >> a.txt' 'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
-    '! grep -q "^# The mutation check of your changed test files failed" "$STUB/brief" || exit 1' \
     "jq -cn '{type: \"result\", is_error: false, result: \"Moved the check to line 1.\", usage: {input_tokens: 10, output_tokens: 5}}'; exit 0" > "$STUB/build"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  jpasses 1 'mutin() { return 0; }; mutgate() { MUTWHY="a mutant of a.txt lived"; MUTLINE="[]"; return 1; }'
-  grep -q '^# The mutation check of your changed test files failed' "$STUB/brief" 2>/dev/null \
-    || fail "no mutation resume ran after the fix: $(cat "$T/$CASE/run.out")"
+  jpasses 1 'mutsession() { touch "$STUB/resumed"; echo "$7"; }'
+  [ ! -e "$STUB/resumed" ] || fail "a review fix still called mutsession"
   [ "$(jq -r 'select(.kind == "fix") | .approach' "$ST/attempts/7.jsonl" 2>/dev/null)" = 'Moved the check to line 1.' ] \
-    || fail "the fix round's attempts entry lost the fix's reply after its mutation resume failed: $(cat "$ST/attempts/7.jsonl" "$T/$CASE/run.out" 2>&1)"
+    || fail "the fix round's attempts entry lost the fix's reply: $(cat "$ST/attempts/7.jsonl" "$T/$CASE/run.out" 2>&1)"
 }
 
 # Self-heals entry h41007b1b8f73. Bug it catches: session1() read cltools() before clbase() and builder() re-read
@@ -531,6 +526,7 @@ t_fixattemptmutfail() {
 # route A.
 t_fixsessionretryroute() {
   setup '[]'
+  G=$STUB sandboxstubs
   jq -n '{claudeProxy: {kind: "proxy", baseUrl: "https://a.example.com", roles: {builder: "proxy"}}}' > "$T/$CASE/a.json" \
     && jq -n '{claudeProxy: {kind: "proxy", baseUrl: "https://b.example.com", roles: {builder: "proxy"}}}' > "$T/$CASE/b.json" \
     && jq -cn '{type: "system", subtype: "init", session_id: "s-rt"}' > "$T/$CASE/init" || fail "the case's files"

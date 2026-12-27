@@ -710,38 +710,11 @@ Cards at once is 1: the card's own tests did not run`. The run before a push has
 linked test file. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
 `teststep=on`.
 
-**Automatic idle mutation checks** is off by default. Run `conveyor.sh control rules mutidle=on` to let Conveyor
-choose test files on main while the machine is idle. `conveyor.sh control rules mutidle=off` stops automatic
-selection and leaves automatic checks that stopped on hold. Checks you ask for with `conveyor.sh mutate ask`
-still run and resume. This rule is independent of the checks on a card.
+Use **Mutation check** on the Tests page to [check a file](../conveyor/README.md#mutation-checks).
 
-The rule **Mutation checks** is off in a new project. `conveyor.sh control rules mutwhen=<off|test|build|both>` sets
-it. A mutation check looks at each test file that the card adds or changes. It makes small changes (mutants) to the
-source files that the test file covers, and runs the test file on each one
-([Mutation checks](../conveyor/README.md#mutation-checks)). A file's score is the percent of mutants that it caught.
-Mutants that gave no result do not count. The minimum score is 70 at first, and
-`conveyor.sh control rules mutmin=<1-100>` sets it. A file gets no score and passes when it does not pass with no
-mutant, or when it covers no shell, JavaScript or TypeScript source. Its entry in the line's `mutation` field says
-why. Each check adds up to 21 runs of each changed test file. A card that changes no test file gets no check.
-
-- `off`: no step runs a check. This costs nothing. A card's Done-when item that asks for a mutation target is
-  withdrawn. Such an item names mutants or mutation and sets a level, as a percent, a score, a kill rate, `at least`
-  a number, or all mutants. The build brief and the review brief list it under `Withdrawn`, and the Done-when check
-  counts it as met with the reason `withdrawn: the rule Mutation checks is off`. An item that the card's
-  `## Owner decisions` section names is not withdrawn. If Conveyor withdraws every item, it blocks the card before
-  the build and leaves the issue open. Turn on mutation checks with `conveyor.sh control rules mutwhen=test` and
-  retry the card, or close the issue.
-- `test`: the Test step runs the check after the card's selected tests pass. When a file scores under the minimum, the Test step fails. Its reason
-  names the file, its score and each mutant that the file did not catch, as `source:line: before -> after`. The
-  card's test fix round gets that reason. This costs one check in each Test step. With **Skip the Test step** on, the
-  check does not run, and the skipped test line says so.
-- `build`: the check runs after each build session, and after each review fix or test fix session that changed the
-  card. When a file scores under the minimum, the session is resumed with the mutants that its tests did not catch,
-  and the check runs again, at most 2 times. A score that is still under the minimum does not fail the step. The
-  build or fix line keeps the last check as `mutation` and the number of resumes as `mutationResumes`. This costs up
-  to 3 checks and 2 more sessions for each session.
-- `both`: the `build` and the `test` checks both run, and the Test step fails under the minimum. This costs the two
-  together.
+Conveyor withdraws a Done-when item that sets a mutation target unless the owner's decisions
+name it. The build and review briefs list the item under `Withdrawn`. If Conveyor withdraws every item, it blocks
+the card before the build and leaves the issue open. To keep the target, name the item in the owner's decisions.
 
 When a run fails, the card runs again only the files that did not pass. After a fix, Conveyor also checks
 [saved passes](#the-test-cache-of-the-full-test-suite) when the pack sets `test.cache` to `"manifest"`.
@@ -756,18 +729,31 @@ or `off`, or the Rules tab's **Test before a push**, sets it in the control reco
 pack's. `conveyor.sh control push-check default` clears it, so the pack's holds again.
 
 The rule **Push after a combined test run** is off in a new project. When it is off, the loop pushes each card when
-it lands. When it is on, the loop does not push a card when it lands. It waits until the combined run is due, then
-pushes all the cards that landed since the last push, in one push. Before that push, Conveyor runs the tests on main,
-also when Test before a push is off. If a file fails, no card is pushed. The push line names the landing that broke
-the file, or says that the file failed before those landings. The push waits until main moves. When every fix card of a
-failed release has landed, Conveyor pushes those fixes without waiting for the batch so `release-prep` can start again.
+it lands. When it is on, the loop pushes all the cards that landed since the last push together. It runs the tests
+on main first, even when Test before a push is off. The run starts before the set count or time if no card is
+running and the loop can pick no queued card, or if a release waits for a commit in the batch. When every fix card
+of a failed release has landed, Conveyor pushes those fixes so `release-prep` can start again.
+
+If a check fails, Conveyor holds the batch. The push line names the landing that broke the file, or says that the
+file failed before those landings. The batch waits until main moves and all fix cards for the failed checks
+or test files close or land. If another card or a manual commit fixed main, you can shut the remaining fix cards.
+Conveyor retries the batch when it is due. In `/pulse`, a successful push stays green while main is ahead of the remote
+between batches.
+
+After the files pass, Conveyor runs lint if enabled, the project checks and `test.checkCommand` once on the batch.
+This run replaces the separate checks after landing. The checks use the last pushed commit as their base.
+If a check fails, Conveyor records the landings and the failure for a main-fix card. The push waits until main changes.
+If the checks cannot run, Conveyor tries the push again later. Turn off batching to release a batch check hold.
+Push landed and Push anyway run the batch checks on the commit the full suite tested, without repeating the tests.
+With no test command, Conveyor skips the test files and still runs the batch checks.
 
 Two settings in the control record change the run:
 
 - `pushbatchwhen` sets when the run is due. A number from 1 to 100 makes it due when that many landings are not
   pushed. A UTC time of day, `HH:MM`, makes it due once that time has come after a landing that is not pushed.
   `conveyor.sh control rules pushbatchwhen=<1-100|HH:MM>` sets it.
-- `pushbatchtests` sets which tests run. `linked` runs the test files linked to the landings, as above. `all` runs
+- `pushbatchtests` sets which tests run. `linked` runs the Card Spine and the files linked to the landings.
+  Each file runs once unless it already passed with the same inputs. `all` runs
   every test file of main, each one alone, but not the pack's runners of the whole suite (`test.wholeCommands`).
   `conveyor.sh control rules pushbatchtests=<linked|all>` sets it.
 
@@ -1174,6 +1160,9 @@ row **Batch card size** on the Rules tab sets 1, 3, 5 or 10 entries, and also sh
 another. The rule applies to each batch card and docs sweep card filed after you set it: by **File a batch card** and **File docs sweep card** on the Board, by
 `conveyor.sh heals batch` and `conveyor.sh heals docs`, and by the rules **Auto-file docs sweeps**, **Auto-file harm batches** and **Auto-file self-heals batches**. A card
 filed before keeps its entries.
+
+For automatic harm and Self-heals batches, Conveyor groups ready entries in each area by file before it applies
+the size limit. It keeps cleanup entries separate and queues the group whose first entry expires soonest.
 
 ## Self-heals fix
 
@@ -2411,7 +2400,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - `fixSession`: where a review fix or a test fix runs. With `resume`, the default, the fix resumes the card's build
   session within the time limit for its CLI. With `fresh`, each such fix starts a new session with the same prompt, as
   it does when no session can be resumed. The fixes of the checks that run before a card lands (docs, lint, project
-  checks and the others) and the Mutation checks resume the build session with either value. With `fresh`, the one
+  checks and the others) resume the build session with either value. With `fresh`, the one
   fix round of a review's `harm` P2 findings does not run, as when the session goes cold: Conveyor files those
   findings ([Cards](cards.md)).
   `conveyor.sh control fix-session resume|fresh` sets it, as does Fix session on the Rules tab. Each fix line in the
@@ -2806,7 +2795,7 @@ off, Split large issues on, Pick settings off, lint on, Prove a bug card's tests
 tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, linked tests). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
-`harmbatch` and `healbatch` are off, `mutwhen` is `off` with `mutmin` 70, `serena` and Never build are empty, and
+`harmbatch` and `healbatch` are off, `serena` and Never build are empty, and
 reviews are 3 to 4. Factory default sets no seat, model, CLI or account. A rule that a control record does not hold
 keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you confirm its values in the Board's Setup with
 **Factory defaults** picked on Step 0 (clicking **Keep this value** on a row saves that rule's preset value at once,
@@ -2821,7 +2810,7 @@ issue. It can also set the lanes (`lanes`) and whether they lend themselves (`la
 Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), Fix session
 (`fixSession`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
-`batchsize` (Batch card size), `docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build),
+`batchsize` (Batch card size), `docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `never` (Never build),
 `serena`, `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
 A preset never holds the per-card settings
 (`cards`), `filing`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.
@@ -2934,7 +2923,8 @@ Merge PR sets who merges the pull request of Land as `pr`.
   `release-prep` holds the merge while a ready card with no GitHub issue waits to start, even though the release limit
   is on, or when the queue or those cards cannot be read. When Test before a push or Push
   after a combined test run is on, Conveyor first runs the test files linked to every card in the pull request (every test file with `pushbatchtests` `all`), each one alone, on the head of
-  `conveyor/landing`. Conveyor merges only when they all pass. A file that fails goes to a main-fix card, as in the run
+  `conveyor/landing`. With Push after a combined test run on, the Card Spine and batch checks also apply.
+  Conveyor merges only when they all pass. A file that fails goes to a main-fix card, as in the run
   before a push. This run needs a pack that can run one test file at a time: `test.fileCommand`, or a `test.list` form
   that can give the test command one file. When both rules are off, Conveyor merges with no test run first. When
   the pack cannot run one test file, Conveyor merges with no test run first while Push after a combined test run is

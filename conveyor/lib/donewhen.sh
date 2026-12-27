@@ -126,10 +126,10 @@ DWITEMS="$DWINLINE$DWSECT$DWLINE$DWFULLSUITE"'def dwtexts: (.body // "") as $b
     | [range(1; ($t | length) + 1) as $n
       | select(("D\($n)" | IN($ids[])) or (("F\($n)" | IN($ids[])) and
           (($t[$n-1] | startswith("F\($n):")) or ($b | startswith("Follow-up to "))))) | $n];
-  def dwgone($b): . as $t | if ($ARGS.named.off // false) != true then [] else
+  def dwgone($b): . as $t |
     ([$b | splits("\r?\n")] as $l | ($ARGS.named.h // "") as $h | (if $h == "" then null else $l | index([$h]) end) as $d
       | if $d == null then "" else $l[$d:] | join("\n") end) as $own
-    | [range($t | length) as $i | select(($t[$i] | mutitem) and ($own | contains($t[$i]) | not)) | $i + 1] end;'
+    | [range($t | length) as $i | select(($t[$i] | mutitem) and ($own | contains($t[$i]) | not)) | $i + 1];'
 DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; "") | capture("^(?<p>.*?)(?<l>:[0-9]+(-[0-9]+)?)?[.,:;]*$")
     | .p |= if startswith($wt + "/") then .[($wt | length) + 1:] else . end];
   def toks($s): [refs($s)[] | .p];
@@ -147,7 +147,7 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
       | .line = $x] as $d
   | def withdrawn: "D\(.) met: withdrawn: " + (if IN($accepted[]) then "accepted as not met by the owner"
       elif IN($owned[]) then "Conveyor-owned full-suite check (verified by Conveyor'\''s Test and Push-check stages)"
-      else "the rule Mutation checks is off" end);
+      else "Mutation checks run only on request" end);
     [range(1; $items + 1) as $n | ([$d[] | select(.n == $n)] | first) as $x
       | if IN($gone[]; $n) then {n: $n, met: true, paths: []}
         elif $x == null then {n: $n, why: "D\($n): no `D\($n) met:` or `D\($n) not met:` line in the `## Done when` section that ends the reply"}
@@ -165,7 +165,7 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
        said: (if IN($gone[]; $n) then $n | withdrawn else [$d[] | select(.n == $n) | .line | gsub("^\\s+|\\s+$"; "")[:500]] | first end)}]}'
 # 0 when <text>, a Done-when item, asks for a mutation target: it names mutants or mutation and sets a level to reach
 # (a % number, percent, score, kill rate, at least <number>, or all mutants), case ignored. The jq def mutitem
-# (DWITEMS, above) is its one rule; the rule Mutation checks off withdraws such an item (lib/dwgone.sh).
+# (DWITEMS, above) is its one rule; dwgone withdraws it unless the owner keeps it (lib/dwgone.sh).
 mutitem() { jq -ne --arg t "$1" "$DWITEMS"'$t | mutitem' > /dev/null; } # <text>
 # The form of a reply written so far (a file holding its text), as `conveyor.sh precheck` asks it before a session
 # ends: one line each of the issue's Done-when items the reply does not answer with a D<n> line and evidence, and

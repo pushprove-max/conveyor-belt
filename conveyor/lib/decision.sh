@@ -2,7 +2,7 @@
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # A build session's question to the owner (rules/card-core.md): it writes ASKFILE (lib/paths.sh) in its worktree,
 # {"question": "<text>", "options": ["<text>", ...]} with 2 to 4 options, and ends its turn. Only the card's own build
-# session asks: cardbuild() and mutsession() take its question, and session() removes any other session's file unread.
+# session asks: cardbuild() takes its question, and session() removes any other session's file unread.
 # If the saved build cannot resume, askkept() keeps the checked question for decidekept() on the next build.
 # askowner() records a decision step with the question and options; the card keeps its slot and its
 # worktree and waits, with no time limit, for `conveyor.sh decide <card> <option number>` (decideanswer()), or for
@@ -270,8 +270,8 @@ askwork() { # <card> <issue>
 # lib/modelpick.sh), as each build session of cardbuild() (lib/card.sh) is, its tries run with PLANREQ <plan>, which
 # builder() (lib/session.sh) gives them as CONVEYOR_PLAN_REQUIRED: session1() removes the plan file an earlier session
 # left in the card's briefs folder before each fresh try (the first, and one after an API refusal or a stall that
-# resumes nothing), and a warm resume (a cut-off session's, an owner's answer's) keeps it. Without it (mutsession()'s
-# resume, lib/mutate.sh, a repair) the plan file stays and CONVEYOR_PLAN_REQUIRED is 0.
+# resumes nothing), and a warm resume (a cut-off session's, an owner's answer's) keeps it.
+# For a repair the plan file stays and CONVEYOR_PLAN_REQUIRED is 0.
 buildsession() { # <card> <issue> <worktree> <prompt> [<plan: 0 or 1>]
   # shellcheck disable=SC2034 # PLANREQ is read by session1() and builder() in lib/session.sh
   local t PLANREQ=${5:-}
@@ -448,8 +448,7 @@ anstimes() { # <times>
 }
 # The asking session's fields (askowner()) in <worktree>.spent, which block() (lib/push.sh) puts on the blocked line's
 # spent, so the card and its issue are charged for it: folded (BOTHTRIES) into what a failed resumed session left there,
-# else a build step of their own. [reason] and [step] name another session a failed resume follows (mutsession(),
-# lib/mutate.sh).
+# else a build step of their own. [reason] and [step] identify the session before a failed resume.
 askspent() { # <worktree> <the asking session's fields> [reason] [step: build (the default) or fix]
   local f s
   f=$(jq -c --arg r "${3:-it asked the owner a decision}" '{reason: $r, spent: del(.ok)}' <<<"$2") || return 0

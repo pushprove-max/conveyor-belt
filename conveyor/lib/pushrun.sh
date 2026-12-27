@@ -7,7 +7,7 @@
 # each run alone, once: a commit whose run passed ($PUSHED.tested; PUSHTESTED names another such file) is not run again,
 # nor a file whose pass in the test results cache holds with the commit's inputs (cachehits(), lib/testcache.sh).
 # With the rule Push after a combined test run on and its pushbatchtests all, every test file of the commit in their
-# place (testtracked(), less the pack's runners); that pass is kept as "<commit> all", so a pass of the linked files
+# place (testtracked(), less the pack's runners); the pass includes the batch mode and base, so a pass of linked files
 # does not clear a push that the owner then asked all the files for. Never a test runner or the whole
 # suite: testsel() narrow selects neither, and each file runs through a command that runs one file (mapone(),
 # lib/testmap.sh: test.fileCommand, else test.command given it as test.list says); a pack with neither runs none and
@@ -18,15 +18,16 @@
 # the landings after that one, as a file that failed, passed, then failed again was broken by the last change, else
 # none (mainred() of lib/mainred.sh looks for it then: brokeby() there). When the oldest landing fails it too, the file
 # is run on the commit before that landing: when it fails there as well, it failed before these landings, and the
-# reason names no landing for it. Each such file goes to the main-fix card of
-# the commit (mainred(), naming that landing),
+# reason names no landing for it. Each such file goes to a main-fix card (mainred() can reuse an open card),
 # and the push is held: a push line, result fail, kind check, its check the first file, its reason naming each file
 # with the landing that broke it and the first place its stack traces say it failed, or the scaled time limit it ran
 # past (pushfile()), and its excerpt the failed files' output (failexcerpt()), so the loop pushes again only
-# once main moves (checkheld()). It fails then, and when its worktree or the test slots cannot be had (kind
-# transport, tried again later). With the push check off (pushcheck()), it runs nothing and the push goes on.
+# after main moves and, for a batch, all matching fix cards close or land (checkheld()). It fails then, and when
+# its worktree or the test slots cannot be had (kind transport, tried again later). With the push check off
+# (pushcheck()), it runs nothing and the push goes on.
 # The start of the reason of a push the run before it failed (checkheld() reads it).
 PUSHRAN='the run before the push failed'
+PUSHBATCHFAIL='Batch checks failed: '
 # What the reason of a failed run of every test file (pushall()) says of it, before its ": " (checkheld() reads it).
 PUSHALL='(pushbatchtests all)'
 # Whether the run before the push runs every test file: the rule Push after a combined test run on, with its
@@ -51,20 +52,33 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
   local -A fat=() hit=() # fat: why each failed file failed (pushfile()), which the reason gives after the landing that broke it; hit: cachehits()
   shift 3
+  local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() TEST_SPINE own=()
   # Until #395 (the push.check rule): a state folder holding push.check.off runs no test before a push (owner's order),
   # unless the rule Push after a combined test run is on (pushbatch(), lib/push.sh): the owner asked for the run then.
   [ ! -f "$ST/push.check.off" ] || pushbatch || return 0
   pushcheck || { echo "conveyor: the push check is off (push.check, control push-check): no test file runs before the push" >&2; return 0; }
-  # With the rule Push after a combined test run on and its pushbatchtests all, every test file runs, and its pass is
-  # kept as "<commit> all": a pass of the linked files alone does not clear it.
-  ! pushall || all=' all'
-  [ "$(cat "$tested" 2>/dev/null)" != "$sha$all" ] || return 0
-  rm -f "$wt.log" "$wt.at.log"
+  # A pass without batch checks, or against a different set of origin commits, cannot clear this batch.
+  if pushbatch; then
+    # Standalone push commands do not load the loop's landing and card modules.
+    declare -F postreport >/dev/null || . "$HERE/lib/postcheck.sh" || return 1
+    declare -F lintrule >/dev/null || . "$HERE/lib/lint.sh" || return 1
+    batch=1
+    ! pushall || all=' all'
+    pass="$sha batch$all $*"
+  fi
   packget test.command tc test.fileCommand fc test.list lm || { why='packget failed before the push'; pushreadfail; return 1; }
-  [ -n "$tc" ] || { echo "conveyor: before the push: $TESTNOTYET" >&2; return 0; }
+  if [ -z "$tc" ]; then
+    echo "conveyor: before the push: $TESTNOTYET" >&2
+    [ -n "$batch" ] || return 0
+  elif [ "${PUSHBY:-}" = full ]; then
+    tc=''
+  fi
+  [ -n "$tc" ] || pass+=" checks"
+  [ "$(cat "$tested" 2>/dev/null)" != "$pass" ] || return 0
+  rm -f "$wt.log" "$wt.at.log"
   # With the rule Push after a combined test run on, a push the run cannot test is not made: it fails, kind transport,
   # and is tried again later, once the pack can run one test file.
-  if [ -z "$fc" ] && { [ -z "$lm" ] || [ "$lm" = runner ] || [ -n "$(listwhy "$MAIN" "$tc" "$lm")" ]; }; then
+  if [ -n "$tc" ] && [ -z "$fc" ] && { [ -z "$lm" ] || [ "$lm" = runner ] || [ -n "$(listwhy "$MAIN" "$tc" "$lm")" ]; }; then
     echo "conveyor: $PUSHNOFILE" >&2
     pushbatch || return 0
     record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --arg r "$PUSHNOFILE; the rule Push after a combined test run holds the push until they can run" '{sha: $s, reason: $r, sec: 0, kind: "transport"}')"
@@ -72,14 +86,20 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   fi
   local rows
   pushlands "$sha" "$@" || { pushreadfail; return 1; }
-  [ -n "$rows" ] || { echo "$sha$all" > "$tested"; return 0; }
-  mapfile -t lands <<<"$rows"
-  pushwt "$wt" "$sha" && slot_pool \
+  [ -n "$rows$batch" ] || { echo "$pass" > "$tested"; return 0; }
+  [ -z "$rows" ] || mapfile -t lands <<<"$rows"
+  if [ -n "$batch" ] && [ -z "$base" ]; then
+    s=${lands[0]:-$sha}
+    base=$(git rev-parse --verify "${s%% *}^") || { why='cannot read the parent of the first batch commit'; pushreadfail; return 1; }
+  fi
+  pushwt "$wt" "$sha" && { [ -z "$tc" ] || slot_pool; } \
     || { pushwt "$wt"; record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) '{sha: $s, reason: "the worktree or the test slots of the run before the push could not be had", sec: $t, kind: "transport"}')"; return 1; }
   names > /dev/null 2>&1 || :
   # With the rule Push after a combined test run on and its pushbatchtests all, every test file of the commit
   # (testtracked()) but the pack's runners of the whole suite (SUITERUNNERS); else the files linked to the landings.
-  if [ -n "$all" ]; then
+  if [ -z "$tc" ]; then
+    fs=()
+  elif [ -n "$all" ]; then
     mapfile -t fs < <(testtracked "$wt" | grep -vxF -f <(printf '%s\n' "${SUITERUNNERS:-}"))
     what="of ${sha:0:12} $PUSHALL"
   else
@@ -87,6 +107,15 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
         s=$(testsel "$wt" narrow "${l%% *}^" "${l%% *}" 2>/dev/null) && [[ $s == *$'\n'* ]] && printf '%s\n' "${s#*$'\n'}"
       done | awk 'NF && !seen[$0]++')
     what='linked to the landings since the last push'
+    if [ -n "$batch" ]; then
+      if ! spinelist "$wt"; then
+        why="cannot list test.cardSpine before the push: $(cat "$wt.stop" 2>/dev/null)"
+        pushwt "$wt"
+        pushreadfail
+        return 1
+      fi
+      [ -z "$TEST_SPINE" ] || what="in the Card Spine or $what"
+    fi
   fi
   # The files whose last pass in the test results cache read the same inputs as the commit has (cachehits(),
   # lib/testcache.sh): a linked one does not run again, as that pass (a card's Test step, most often) holds on the
@@ -136,15 +165,30 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     done
     [ -n "$SLOT_HOME" ] || slot_free
   fi
+  if [ ${#bad[@]} = 0 ] && [ -n "$batch" ]; then
+    CONVEYOR_CHECKS_BASE=$base postreport "$base" "$base" "$sha" "$wt" "$wt.testlog" pushtest "$rows" || rc=$?
+    rm -rf "$wt.checks" "$wt.lint"
+  fi
   pushwt "$wt"; pushwt "$wt.at"
-  [ ${#bad[@]} != 0 ] || { echo "$sha$all" > "$tested"; return 0; }
+  if [ "$rc" = 1 ]; then
+    record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) \
+      --arg r "$PUSHBATCHFAIL${POSTFAIL[*]}" --arg f "batch ${POSTFAIL[0]}" \
+      '{sha: $s, reason: $r, sec: $t, kind: "check", check: $f, failedChecks: ($ARGS.positional | map("batch " + .))}' --args "${POSTFAIL[@]}")"
+    return 1
+  elif [ "$rc" -ge 2 ]; then
+    why="could not run or record the batch checks on $sha (exit $rc)"
+    pushreadfail
+    return 1
+  fi
+  [ ${#bad[@]} != 0 ] || { echo "$pass" > "$tested"; return 0; }
   # Its excerpt is the failed files' output in the run's log (failexcerpt()), which the Foreman's push blocked wake and
   # status show, as for a failed pre-push hook. Bug: the record had none, so they showed no output of the failure.
   x=$(failexcerpt "$(sed 's/\x1b\[[0-9;]*m//g' "$wt.log" 2>/dev/null | tr -d '\000\r')" \
     "$(jq -cn --args '{all: $ARGS.positional}' "${fs[@]}" | jq -c --args '. + {failed: $ARGS.positional}' "${bad[@]}")") || x=''
   record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) --arg f "${bad[0]}" --arg x "$x" \
-    --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Each goes to the main-fix card of ${sha:0:12}, and main is pushed again once it moves" \
-    '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100])} + (if $x == "" then {} else {excerpt: $x} end)')"
+    --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Main must move before the next try. A batch also waits for its fix cards to close or land" \
+    '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100]), failedChecks: $ARGS.positional}
+      + (if $x == "" then {} else {excerpt: $x} end)' --args "${bad[@]}")"
   return 1
 }
 # Whether the run before a push (pushtests()) runs: always while the rule Push after a combined test run is on

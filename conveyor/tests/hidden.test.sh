@@ -141,6 +141,7 @@ hiddencard() { # <s.txt's content in the card's change> [again|''] [<store>] [<c
     tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed=""
     eval "$(declare -f session | sed "1s/^session /realsession /")" # the real session() before its stand-in, for <code>
     eval "$(declare -f block | sed "1s/^block /realblock /")" # and the real block()
+    fitpassed() { return 1; } # No previous check pass. Only the ordinary tests are stubbed as passed below.
     settle() { return 0; }; redbrief() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; testedhere() { return 0; }; mutstep() { return 0; }
     orderfix() { :; }; giveway() { :; }; cardland() { go=end; return 0; }; testrulespass() { :; }; checked() { return 0; }; mutsession() { printf "%s" "$7"; }
@@ -237,7 +238,8 @@ t_hiddenswap() {
 t_hiddenrepair() {
   # Its own run (tests() and voidrun() on its worktree alone) fails with a result; the hidden run is the real one.
   # shellcheck disable=SC2016 # expanded where fx_in runs it
-  hiddencard six '' '' 'testedhere() { return 1; }; depsmissing() { :; }; carriedrec() { echo "{}"; }; testfails() { echo null; }
+  hiddencard six '' '' 'echo "{}" > "$wt.ready" || exit 3
+    testedhere() { return 1; }; depsmissing() { :; }; carriedrec() { echo "{}"; }; testfails() { echo null; }
     eval "$(declare -f tests | sed "1s/^tests /realtests /")"; eval "$(declare -f voidrun | sed "1s/^voidrun /realvoidrun /")"
     tests() { [ "$1" != "$wt" ] || return 1; realtests "$@"; }; voidrun() { [ "$1" != "$wt" ] || return 1; realvoidrun "$@"; }
     verdicts() { echo "{\"verdicts\":[]}"; }; testroute() { echo machine; }; failline() { echo "{}"; }

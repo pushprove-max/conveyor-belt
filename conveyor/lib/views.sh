@@ -267,8 +267,8 @@ cards() {
 # the decision step its build session asked the owner (askowner(), lib/decision.sh) and that has no answer yet (answeredmarks(), lib/paths.sh), as the snapshot's needsYou.asks; stuck (card, issue, step: the last one recorded or begun, since): every open card with neither a new line
 # nor, from the step it is running, any output (its live record's `last`, which a card waiting at its claim brings up
 # to date each poll, and a session its `progress`: a file or commit of its worktree, watch(); a test run's, its start and
-# its cases beginning or ending; in its test step, its .test file and the run again of its failed tests on main, and in
-# any step, the files of its mutation check, <card>.mut and <card>.mut.*, testouts(); between two steps, its bug-card check's run on main's code, proofs()) for STUCK seconds, but never one
+# its cases beginning or ending; in its test step, its .test file and the run again of its failed tests on main
+# (testouts()); between two steps, its bug-card check's run on main's code, proofs()) for STUCK seconds, but never one
 # that waits in its test step for main to change (its live record's action says so: mainwait(), redholdwait()), or for the owner's answer to the decision its build session asked (its last line a decision step: askowner(), lib/decision.sh), which has no time limit;
 # every open card running a step again after the engine ended the step before it for no progress (since: when its
 # progress stopped; did: "ended and retried", on any stuck entry of such a card); and at once every open
@@ -400,9 +400,8 @@ proofs() {
   if [ -n "$o" ]; then jq -cs 'add // {}' <<<"$o"; else echo '{}'; fi
 }
 # The output of each card's test run, of the run again of its failed tests on main (mainred.sh verdicts(), in
-# $CARDS/mainrun/<card>, whose live record is mainrun/<card>.live) and of its mutation check (mutgate(), lib/mutate.sh: its copy <card>.mut and
-# its files <card>.mut.*; the card is the name up to its first .mut), as one object by card: the newest of its .test, .mut and .mut.* write times and that live
-# record's last and progress. Health counts it as output in the step a card began: while main's run or the check runs, the card writes no line and
+# $CARDS/mainrun/<card>, whose live record is mainrun/<card>.live) and any legacy .mut files, as one object per card.
+# Health reads the latest file time and the live record's last and progress. During the run on main the card writes no line and
 # its own live record is gone or still. One jq reads the live records (each one line) and the file times; with no file, it is {} with no program started.
 testouts() {
   local f c t o='' m=() s=(); for f in "$CARDS"/*.test "$CARDS"/*.mut "$CARDS"/*.mut.*; do [ ! -e "$f" ] || s+=("$f"); done
@@ -539,7 +538,10 @@ stopsince() { # <now>
 redheld() { # <file> <command> [<arg>...]
   local lock='' rc f=$1; shift
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock -s -w "$LOCKLIMIT" "$lock" 2>/dev/null
-  { [ -s "$MAINRED" ] && jq -c '[.reds[]? | objects | .card as $c | (select(.push != null) | {check: .push.check, card: $c}), (.cases[]? | objects | select(.file | type == "string") | {check: .file[0:100], card: $c})]' "$MAINRED" 2>/dev/null; } > "$f" || echo '[]' > "$f"
+  { [ -s "$MAINRED" ] && jq -c '[.reds[]? | objects | .card as $c |
+    (select(.push != null) | {check: .push.check, card: $c}),
+    (.post.checks[]? | {check: ("batch " + .), card: $c}),
+    (.cases[]? | objects | select(.file | type == "string") | {check: .file[0:100], card: $c})]' "$MAINRED" 2>/dev/null; } > "$f" || echo '[]' > "$f"
   "$@"; rc=$?
   [ -z "$lock" ] || exec {lock}>&-
   return "$rc"
@@ -748,7 +750,7 @@ health() {
              // (if $w | wholeend then $w else null end)),
            # Its output: the live record of the step it began, or, between two steps (its last line no start), that of
            # the run of its bug-card check on main code (proofs(): the run of main failing cases of a main-red fix card too);
-           # in a step it began, the output of its test run, of the run again of its failed tests on main and of its mutation check (testouts()).
+           # in a step it began, the output of its test run and of the run again of its failed tests on main (testouts()).
            out: (last as $l | [($live[.[0].card] | select(. != null and $l.step == "start" and $l.of == .step)), ($proof[.[0].card] | select(. != null and $l.step != "start")),
              ($testout[.[0].card] | select(. != null and $l.step == "start") | {last: .})
              | [.last, .progress] | map(strings) | max | strings] | max)}] as $c

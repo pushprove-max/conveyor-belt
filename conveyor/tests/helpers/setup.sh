@@ -47,7 +47,7 @@ sampleenv() {
 termsock() {
   local s=$CONVEYOR_TERM_SOCKET
   (umask 077 && mkdir -p "${s%/*}" && chmod 700 "${s%/*}") && rm -f "$s" \
-    && python3 -c 'import socket, sys; k = socket.socket(socket.AF_UNIX); k.bind(sys.argv[1])' "$s"
+    && (cd "${s%/*}" && python3 -c 'import socket, sys; k = socket.socket(socket.AF_UNIX); k.bind(sys.argv[1])' "${s##*/}")
 }
 samplemake() { # <folder>: what sample copies, in <folder>: sample, origin.git, gh (G) and board-venv
   local S=$1/sample G=$1/gh

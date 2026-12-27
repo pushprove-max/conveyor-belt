@@ -78,7 +78,7 @@
 // on which commit on hover; "queued", "running" or "paused" beside it); an opened row's check state (queued with its
 // place, running with mutant n of m, paused, failed or done) and surviving mutants (source and line, before and after,
 // "tests still passed"). Mutation check, in More and in the bar, sends POST control {action: mutate, args: [file...]}
-// (`conveyor.sh mutate ask`: the front of the idle queue; no check starts while a card needs a test slot, and the bar
+// (`conveyor.sh mutate ask`: the front of the queue; no check starts while a card needs a test slot, and the bar
 // says so). The Judge issue preview lists the survivors; a landed Optimize shows the mutants caught before and after.
 // Its More menu holds Explain the slowdown, Mutation check, Split it (#768: an issue preview to split
 // the file; disabled on a runner; a button of the row, primary, when the judge's newest verdict is split), Keep a case off,

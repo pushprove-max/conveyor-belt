@@ -86,6 +86,8 @@ t_keepwarmreview() {
 # try started on; and warmping() must then send no ping on the route of now.
 t_keepwarmroute() {
   setup '[]'
+  # The stub simulates an owner changing host settings outside the builder sandbox.
+  G=$STUB sandboxstubs
   local d=$T/$CASE
   jq -n '{claudeProxy: {kind: "api", baseUrl: "https://proxy.example.com", roles: {builder: "subscription"}}}' > "$d/proxy.json" \
     && echo 'del(.claudeProxy)' > "$d/host1.jq" && echo '. + $p[0]' > "$d/host2.jq" \

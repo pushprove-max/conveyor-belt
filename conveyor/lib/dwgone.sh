@@ -1,21 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-# The Done-when items that the owner, Mutation checks, or Conveyor ownership withdraws. Sourced by lib/donewhen.sh.
-# The rule off (rules.mutwhen, mutwhen(), lib/mutate.sh) withdraws each item that asks for a mutation target
-# (mutitem(), lib/donewhen.sh) from the briefs (withdrawnpart()) and from the Done-when check (DONEWHEN), which counts
-# it as met with the reason "withdrawn: the rule Mutation checks is off": no check runs to reach the target. Full-suite
+# Done-when items withdrawn by the owner or Conveyor. Sourced by lib/donewhen.sh.
+# Mutation targets are withdrawn unless the owner explicitly keeps them. Full-suite
 # certification items (dwfullsuite, DWFULLSUITE in lib/issueform.sh) are listed by withdrawnpart() under
 # "Conveyor-owned:", counted as met by DONEWHEN, and left out of active review items (reviewactive(), lib/review.sh).
-# The jq def dwgone($b) (part of DWITEMS, lib/donewhen.sh) gives the numbers of the mutation-withdrawn items of the
-# item texts (its input) of the issue body <b>, from the named arguments off (true when the rule is off; with none,
-# nothing is withdrawn) and h (DECIDEHEAD, lib/lane.sh): an item whose text the body holds from its owner's decisions
-# heading on is never withdrawn, as the owner decided on it.
-# The named arguments of DWITEMS in DWGONE, which the caller makes local: off true when the rule Mutation checks
-# (mutwhen(), lib/mutate.sh) is off (false when the rule cannot be read, so nothing is withdrawn); fullcmds, the pack's
+# DWGONE holds the named arguments of DWITEMS. h (DECIDEHEAD, lib/lane.sh) marks the owner's decisions,
+# which keep a mutation target in scope when they repeat its text. fullcmds holds the pack's
 # normalized full-suite commands (fullsuitecmds(), lib/issueform.sh; fails when the pack cannot be read); and h, ap,
 # own, dec for owner decisions when <issue json> is given.
 dwgoneargs() { # [<issue json>], omitted for the mutation-only check before build
-  local o=false d='' b='' fc=''
-  [ "$(mutwhen 2>/dev/null)" != off ] || o=true
+  local d='' b='' fc=''
   fc=$(fullsuitecmds) || return 1
   if [ $# != 0 ]; then
     d=$(decidedpart "$1") || return 1
@@ -25,11 +18,11 @@ dwgoneargs() { # [<issue json>], omitted for the mutation-only check before buil
       b=$(awk -v h="$DECIDEHEAD" '$0 == h {keep=1; next} /^##? / {keep=0} keep' <<<"$b") || return 1
     fi
   fi
-  DWGONE=(--argjson off "$o" --argjson fullcmds "$fc" --arg h "${DECIDEHEAD:-}" --arg ap "${DECIDEAT:-}" --arg own "$b" --arg dec "$d")
+  DWGONE=(--argjson fullcmds "$fc" --arg h "${DECIDEHEAD:-}" --arg ap "${DECIDEAT:-}" --arg own "$b" --arg dec "$d")
 }
 # issuepart() (lib/session.sh) lists withdrawn and Conveyor-owned items after the issue text in both the build
 # and review briefs. It omits the list when there are no such items.
-WITHDRAWN='Withdrawn: the rule Mutation checks is off. Do not work on these and do not ask about them.'
+WITHDRAWN='Withdrawn: Mutation checks run only on request. Do not work on these and do not ask about them.'
 CONVEYOROWNED='Conveyor-owned: verified by Conveyor'\''s Test and Push-check stages outside the sandbox. Do not run the full suite in the sandbox or block on these.'
 withdrawnpart() { # <issue json>
   local -a DWGONE; dwgoneargs "$1" || return 1
@@ -41,7 +34,7 @@ withdrawnpart() { # <issue json>
 # Keep the reason for older closed slices that gonein() reads. New cards block in cardbuild().
 GONECLOSE='every Done-when item asks for a mutation result, and the rule Mutation checks is off'
 # 0 when the issue <issue json> (a card's with no GitHub issue too: its text, as the brief reads it) has Done-when items
-# and the rule withdraws each one: no session could do anything for it. 1 with no item, or with one item kept.
+# and each one is a withdrawn mutation target: no session could do anything for it. 1 with no item, or with one item kept.
 dwallgone() { # <issue json>
   local -a DWGONE; dwgoneargs || return 1
   jq -e "${DWGONE[@]}" "$DWITEMS"'(.body // "") as $b | dwtexts as $t | $t != [] and ($t | dwgone($b) | length) == ($t | length)' <<<"$1" > /dev/null 2>&1

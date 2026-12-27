@@ -258,7 +258,7 @@ class MutantRec(Shape):
     after: str
 
 class MutationFile(Shape):
-    """A file of a Test step's mutation check (mutgate(), lib/mutate.sh): score null with why, else no why."""
+    """A legacy card mutation result has a reason only when the score is null."""
     file: str
     seed: float
     tried: float
@@ -648,6 +648,7 @@ class CardRecord(Shape):
     # reader, where a kind it does not know (a push failure's kind) is bad.
     fitKind: Annotated[Fit, ALT] = ABSENT
     check: AStr = ABSENT
+    failedChecks: AStrs = ABSENT
     excerpt: AStr = ABSENT
     why: Annotated[dict[str, Strs], ALT] = ABSENT
     wholeSuite: Annotated[Literal[True], ALT] = ABSENT

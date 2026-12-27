@@ -41,6 +41,7 @@ t_sameclassafterlint() {
   ckpt after_build
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in "$(declare -f told)"'
+    from="" fromk=""
     c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree=""
     issue=$(jq -c ".[0]" "$STUB/issues.json")
     redbrief() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { return 1; }

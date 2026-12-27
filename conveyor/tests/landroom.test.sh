@@ -20,7 +20,9 @@ t_landroom() {
     LOOPCARD=1 LIVE=0.1 br="" cmsg=$(jq -r .msg "$FXWT.ready") ats="$me c7"$'"'"'\n'"'"'"$me c9"
     c=c7 n=7 wt=$FXWT issue="{}" last="" left="" dec="" yesfrom="" ro="[]" tskip="" cland="" fileup="" cwaived=""
     releasewait() { :; }; began() { :; }; redbrief() { :; }; reading() { :; }; landextra() { :; }
-    wakeloop() { echo asked; capfree "$ats" 1; }
+    # A successful landing wakes the push worker and schedules checks on main.
+    poststart() { :; }
+    wakeloop() { [ ! -e "$FXWT.capheld" ] || { echo asked; capfree "$ats" 1; }; }
     printf "land\n" > "$FXWT.nocap"
     cardland; [ "$go" = landed ] || exit 4'
   [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] && [ ! -e "$STUB/ran" ] && [ ! -e "$FXWT.capheld" ] \

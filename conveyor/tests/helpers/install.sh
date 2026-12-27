@@ -16,9 +16,7 @@ codeenv() {
   # CLAUDE_CONFIG_DIR: the case's own, as an install writes auto-update in Claude Code's settings (autoupdate(), lib/lean.sh).
   export XDG_DATA_HOME=$T/$CASE/data CLAUDE_CONFIG_DIR=$T/$CASE/claude; V=$T/$CASE/data/conveyor/versions; D=$T/$CASE/code
 }
-# capbound <control.sh> <n>: the record check in <control.sh> takes a cap of 1 to <n>, in place of 1 to 100. Only the
-# cap's bound changes: other fields have the same bound (mutmin, whose default is 70), and one cut below its value makes
-# that code refuse every record. Fails when the cap's bound is not found, or another bound would change with it.
+# capbound <control.sh> <n>: change only the cap's upper bound. Fail unless exactly one cap bound matches.
 capbound() {
   local re='\.cap | type == "number" and \. >= 1 and \. <= '
   [ "$(grep -o "$re"'100 and' "$1" | wc -l)" = 1 ] && sed -i "s/\\($re\\)100 and/\\1$2 and/" "$1" && grep -q "$re$2 and" "$1"

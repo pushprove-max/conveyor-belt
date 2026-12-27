@@ -1170,7 +1170,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><strong>Testing &amp; checks</strong></td>
-            <td><strong>Card checks</strong>: <strong>Lint check</strong>, <strong>Prove a bug card's tests</strong> and the test step switches. <strong>Mutation testing</strong>: <strong>Mutation checks</strong>. <strong>Release test suite</strong>: <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>), <strong>Test files at once</strong> (default 2: the parallel release limit, and the test-slot limit for <strong>Run full test suite</strong> and <strong>Push landed</strong> even when Release suite mode is One by one) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>) and <strong>Nightly whole-suite test</strong> (Off by default: On runs your main test command on main beside the cards; release preparation and <strong>Run full test suite</strong> run every test either way).</td>
+            <td><strong>Card checks</strong>: <strong>Lint check</strong>, <strong>Prove a bug card's tests</strong> and the test step switches. <strong>Release test suite</strong>: <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>), <strong>Test files at once</strong> (default 2: the parallel release limit, and the test-slot limit for <strong>Run full test suite</strong> and <strong>Push landed</strong> even when Release suite mode is One by one) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>) and <strong>Nightly whole-suite test</strong> (Off by default: On runs your main test command on main beside the cards; release preparation and <strong>Run full test suite</strong> run every test either way).</td>
           </tr>
           <tr>
             <td><strong>Landing &amp; push</strong></td>
@@ -1537,7 +1537,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
     <h3>The Tests tab in full</h3>
     <p>The Board's <strong>Tests</strong> tab tracks the speed, reliability and usefulness of every test file in your project. Its <strong>Test Map &amp; Suite Speed</strong> view holds the <strong>Test map</strong> section, with <strong>Build the test map</strong>, unmapped files and live progress. Its <strong>File Explorer</strong> view holds five summary tiles (timed files, slow files, waiting files, and 7-day slot wait and run time), status filter chips with counts, a search box for file paths and case names, and the table of test files.</p>
 
-    <p>By default, files that need a look sort to the top, followed by the highest CPU seconds. Click any column heading to sort by CPU time, median CPU, change against the median, last runs, clock time and clock-to-CPU ratio, runs, <strong>Caught</strong>, <strong>Mutants caught</strong>, or status. <strong>Caught</strong> counts real bugs caught on landed cards that fixed code without changing the test. <strong>Mutants caught</strong> shows results from idle mutation checks that test up to 20 single-line mutations when no card needs a slot.</p>
+    <p>By default, files that need a look sort to the top, followed by the highest CPU seconds. Click any column heading to sort by CPU time, median CPU, change against the median, last runs, clock time and clock-to-CPU ratio, runs, <strong>Caught</strong>, <strong>Mutants caught</strong>, or status. <strong>Caught</strong> counts real bugs caught on landed cards that fixed code without changing the test. <strong>Mutants caught</strong> shows results from the mutation checks you request. Each check tests up to 20 single-line changes.</p>
 
     <p>Each file shows every status that applies:</p>
     <div class="table-wrap">
@@ -1648,7 +1648,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><strong>Run</strong> / <strong>Explain the slowdown</strong> / <strong>Mutation check</strong></td>
-            <td>Runs the file alone on a test slot, asks the Tests model to weigh commits in the slowdown window, or moves the file to the front of the idle mutation queue.</td>
+            <td>Runs the file alone on a test slot, asks the Tests model to weigh commits in the slowdown window, or queues the file for a mutation check.</td>
           </tr>
           <tr>
             <td><strong>Debug</strong> (on any failing or flaky case)</td>

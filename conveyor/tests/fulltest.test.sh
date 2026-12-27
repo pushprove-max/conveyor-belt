@@ -12,6 +12,18 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltestcases.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
 
+# Only the standalone command can catch batch checks missing from its imports.
+t_fullbatchchecks() {
+  setup "[$(issue 7 2026-01-01)]"
+  ftland
+  tune '.test.full = "true" | .test.checkCommand = "git rev-parse HEAD > \"$STUB/checked\""'
+  loop control rules push=on pushbatch=on >/dev/null || fail "could not enable batching"
+  loopstdb full-test push >/dev/null || fail "Push landed did not start"
+  ftended 1
+  [ "$(cat "$STUB/checked")" = "$(ftmain)" ] && [ "$(ftorigin)" = "$(ftmain)" ] ||
+    fail "standalone Push landed missed the batch checks: $(cat "$ST/fulltest.jsonl")"
+}
+
 # Bugs this guards: a new install (a record that names no push rule) pushed every landing with nobody asked; with
 # land only, the loop still pushed, so the owner could not hold main back from the remote; Push landed then did not
 # take the landed commit to the remote.

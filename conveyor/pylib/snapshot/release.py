@@ -413,6 +413,14 @@ def _sd(xs):
     return jround(math.sqrt(sum((x - m) ** 2 for x in xs) / (len(xs) - 1)) * 10) / 10
 
 
+def drift_engines(runs):
+    """The two latest commits by first worktree time, breaking ties by commit id."""
+    starts = {}
+    for run in runs:
+        starts.setdefault(run["engine"], []).append(run.get("time"))
+    return sort_by(sorted(starts), lambda e: jmin(starts[e]))[-2:]
+
+
 def drift(rs):
     """bench/drift.sh --json: the cards of the latest engine commit against those of the commit before it."""
     by = {}
@@ -426,7 +434,7 @@ def drift(rs):
         e = next((o for o in ls if o.get("step") in ("landed", "closed", "blocked")), None)
         if w is None:
             continue
-        x: dict = {"engine": w["engine"], "at": w.get("time"), "ended": e is not None}
+        x: dict = {"engine": w["engine"], "time": w.get("time"), "ended": e is not None}
         if e is not None:
             ws = e.get("waitSec")
             x.update(landed=e["step"] == "landed", blocked=e["step"] == "blocked",
@@ -435,7 +443,7 @@ def drift(rs):
                      reviews=sum(o.get("step") == "review" for o in ls), fixes=sum(o.get("step") == "fix" for o in ls),
                      wait=ws / 60 if isnum(ws) else None)
         al.append(x)
-    order = sort_by(sorted({x["engine"] for x in al}), lambda e: jmin([x["at"] for x in al if x["engine"] == e]))
+    order = drift_engines(al)
     i = len(order) - 1
     if i < 1:
         return None

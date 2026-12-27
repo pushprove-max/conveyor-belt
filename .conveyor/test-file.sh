@@ -20,7 +20,8 @@
 # The cases named: of the run's list (CONVEYOR_TEST_RERUN), the `fail<TAB><file><TAB><case>` lines of the file, unless
 # a `fail` line names the file with no case; else the `<file><TAB><case>` lines of CONVEYOR_TEST_CASES (the cases a
 # card's change adds or changes); else none, and the file runs every case. A case an `off<TAB><file><TAB><case>` line
-# of the list names (one the loop keeps off as flaky) does not run in an engine case file or a node file, and a file
+# of the list names (one the loop keeps off as flaky) does not run in an engine case file or a node file. An ok case
+# also stays out unless the card or main changed or the file has a forced retry. A file
 # an `off` line names with no case does not run at all. A path that is no file, a runner of the whole suite and a file
 # of another kind run nothing (exit 2), but for the engine's CLI stubs (conveyor/tests/stubs/claude, codex, gh,
 # opencode) and a .json data file with no .test. in its name, which run nothing and pass.
@@ -43,9 +44,15 @@ of() { # <kind>
 }
 ! of off | grep -qx -- - || { echo "test-file: the run's list keeps $f off: not run"; exit 0; }
 mapfile -t off < <(of off)
+off_count=${#off[@]}
 want=$(of fail)
 if grep -qx -- - <<<"$want"; then want=''
-elif [ -z "$want" ]; then want=$(awk -F'\t' -v f="$f" '$1 == f && $2 != "" { print $2 }' <<<"$CASES"); fi
+elif [ -z "$want" ]; then
+  if [[ $list == *$'ok\t'* ]] && ! grep -qE $'^(changed|main)(\t|$)' <<<"$list"; then
+    mapfile -t -O "$off_count" off < <(of ok)
+  fi
+  want=$(awk -F'\t' -v f="$f" '$1 == f && $2 != "" { print $2 }' <<<"$CASES")
+fi
 mapfile -t want < <(grep . <<<"$want" | LC_ALL=C sort -u)
 case $f in
   conveyor/tests/*.test.sh)
@@ -59,6 +66,12 @@ case $f in
       # With cases kept off and none named: every case of the file but those.
       [ ${#want[@]} != 0 ] || mapfile -t want < <(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$f")
       mapfile -t want < <(printf '%s\n' "${want[@]}" | grep -vxF -f <(printf '%s\n' "${off[@]}"))
+      if (( ${#off[@]} > off_count )) && [ -d "${CONVEYOR_TEST_LOG:-}" ]; then
+        # An empty selection also needs a partial marker or fe_finish times it as a whole file.
+        for c in "${want[@]-}"; do
+          printf 'TESTRUN case\t%s\t%s\n' "$f" "$c" || exit 2
+        done >> "$CONVEYOR_TEST_LOG/test-file.log" || exit 2
+      fi
       [ ${#want[@]} != 0 ] || { echo "test-file: the run's list keeps off each case of $f it would run: none run"; exit 0; }
     fi
     [ ${#want[@]} = 0 ] || export CONVEYOR_SHELL_TEST_CASE="${want[*]}"

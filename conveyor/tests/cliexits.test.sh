@@ -45,6 +45,7 @@ ce_row() {
   CE_N=0
   [ -n "$CE_ISS7" ] || fail "ce_row: issue 7 fixture was not built"
   setup "$CE_ISS7"; mkdir -p "$T/$CASE/cards"
+  G=$STUB sandboxstubs
   ce_freshvis || fail "the fresh visibility fixture"
   case $1 in
     # A review's answer on each CLI is one verdict() reads, so a review that ends on exit 0 is one reviewed() takes.
@@ -89,6 +90,8 @@ ce_ensure() { # <cli>
   CE_ENG_KEY=''
   # Reset in-memory engine caches so a CLI, model, env or pack change never reuses stale state.
   unset CTL_K HOST_K SEAT_K SEAT_V READY_H READY_V PACK_K PACK_V
+  # records.sh's local declarations expire when this loader returns. usdstop still needs the card cache.
+  declare -gA ASKED_K=() ASKED_V=()
   export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
   eval "$stdb"
   # shellcheck disable=SC1091 # SRC is set by conveyor/tests/lib.sh
@@ -279,6 +282,7 @@ t_cliexitrevagy() { ce_table review agy; }
 t_cliexitlimitclaude() {
   local d
   setup '[]'; ce_freshvis || fail "the fresh visibility fixture"
+  G=$STUB sandboxstubs
   tune '.tunables.apiPause = 0.02 | .tunables.live = 60'
   jq -c '.rules.cardusd = 0 | .rules.issueusd = 0' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
@@ -308,6 +312,7 @@ t_cliexitlimitclaude() {
 # old, and the check session on the fix seat starts, so the issue is retried once.
 t_cliexitapiback() {
   setup '[]'; ce_freshvis || fail "the fresh visibility fixture"
+  G=$STUB sandboxstubs
   tune '.tunables.apiPause = 0.02 | .tunables.live = 60'
   jq -c '.rules.cardusd = 0 | .rules.issueusd = 0' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   fx_wt : b.txt one; echo '{}' > "$FXWT.settings"

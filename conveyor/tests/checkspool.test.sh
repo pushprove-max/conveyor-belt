@@ -38,11 +38,40 @@ checksfixture() {
   scanners=(.conveyor/test-lint.sh .conveyor/no-browser-tests.sh .conveyor/no-records-split.sh .conveyor/checks/readme.sh)
 }
 
+# Comparing a clean batch to HEAD hid missing SPDX headers and deleted scanners.
+t_checksbase() {
+  local scanners=() base out status
+  checksfixture
+  packcopy .conveyor/spdx.sh
+  mkdir -p "$R/conveyor/unit" "$R/conveyor/tools" "$R/hooks" &&
+    echo 'echo "unit $*"' > "$R/conveyor/unit/unit.sh" &&
+    echo 'echo "closure $*"' > "$R/conveyor/tools/closure.sh" &&
+    echo ':' > "$R/${scanners[0]}" &&
+    echo parent > "$R/hooks/version" &&
+    git -C "$R" add -f conveyor/unit/unit.sh conveyor/tools/closure.sh "${scanners[0]}" hooks/version ||
+    fail "cannot stage the parent checks"
+  # stub: record which plugin copies Claude was asked to validate.
+  printf '%s\n' '#!/usr/bin/env bash' 'cat "$3/hooks/version" >> "$STUB/validated"' > "$STUB/claude" &&
+    chmod +x "$STUB/claude" || fail "cannot stub plugin validation"
+  fx_wt 'rm .conveyor/test-lint.sh && echo batch > hooks/version && echo : > conveyor/bad.sh && git add -f conveyor/bad.sh'
+  git -C "$FXWT" commit -qm batch && base=$(git -C "$FXWT" rev-parse HEAD^) || fail "cannot commit the batch"
+  out=$(unset CONVEYOR_CHECKS_BASE; bash "$FXWT/.conveyor/checks.sh" 2>&1) &&
+    [[ -z $out && ! -e $STUB/validated ]] || fail "default checks saw a clean commit as changed: $out"
+  out=$(CONVEYOR_CHECKS_BASE=$base bash "$FXWT/.conveyor/checks.sh" 2>&1)
+  status=$?
+  [[ $status == 1 && $out == *"${scanners[0]}: the scanner of a check is at $base"* ]] &&
+    grep -Fxq 'conveyor/bad.sh' <<<"$out" && grep -q '^unit .*conveyor/bad\.sh' <<<"$out" &&
+    grep -Fxq 'closure --check-spine' <<<"$out" || fail "batch checks missed a change: $out"
+  [[ $(<"$STUB/validated") == $'batch\nparent' ]] || fail "plugin validation missed the parent"
+  out=$(CONVEYOR_CHECKS_BASE=HEAD:hooks/version bash "$FXWT/.conveyor/checks.sh" 2>&1)
+  [[ $? == 1 && $out == *CONVEYOR_CHECKS_BASE*HEAD:hooks/version* ]] || fail "checks accepted a blob as the base: $out"
+}
+
 # Completion order, lost stderr, extra newlines or a later success must not change the serial result.
 t_checkspoolorder() {
   local d=$T/$CASE s failures status got evp scanners=()
   checksfixture
-  # The fourth scanner can release the first only after another slot has been reaped.
+  # Let the fourth scanner release the first to force out-of-order completion.
   ev_open fourth || fail "cannot open the completion barrier"
   {
     printf 'T=%q CASE=%q\n' "$T" "$CASE"
@@ -83,6 +112,7 @@ EOF
 t_checkspoolstop() {
   local d=$T/$CASE s p evp pid status scanners=() started=() ready=0
   checksfixture
+  scanners+=(.conveyor/checks/{readme-pages,claude-md,no-actions}.sh)
   packcopy conveyor/lib/{testaction,grow,issueform,tracker}.sh conveyor/pylib/fences.py
   mkdir "$d/tmp" && ev_open up || fail "cannot make scanner barrier"
   for s in "${scanners[@]}"; do
@@ -103,8 +133,8 @@ wait
 EOF
   done
   CEILING=${WAIT_CEILING:-120} D=$d TMPDIR=$d/tmp bash "$R/.conveyor/checks.sh" > "$d/out" 2>&1 & p=$!
-  for s in 1 2 3; do ev_wait up || break; ((++ready)); done
-  # A fourth start before any release would exceed the cap.
+  for s in {1..6}; do ev_wait up || break; ((++ready)); done
+  # A seventh start before any release would exceed the cap.
   if ev_wait up 0.2 2>/dev/null; then ((++ready)); fi
   kill -TERM "$p"
   wait "$p"; status=$?
@@ -112,7 +142,7 @@ EOF
   while read -r pid; do
     if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid"; status=1; fi
   done < <(cat "$d/started" "$d/children")
-  [ "$status" = 143 ] && [ "$ready" = 3 ] && [ "${#started[@]}" = 3 ] && rmdir "$d/tmp" \
+  [ "$status" = 143 ] && [ "$ready" = 6 ] && [ "${#started[@]}" = 6 ] && rmdir "$d/tmp" \
     && diff <(sort "$d/started") <(sort "$d/ended") \
     || fail "TERM returned $status with ${#started[@]} scanners or leftover buffers: $(cat "$d/out")"
 }

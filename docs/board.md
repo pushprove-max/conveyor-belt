@@ -532,6 +532,7 @@ data of each project.
 The Board reads the counts from `snapshot --live` and asks for the list when you open a tab.
 The Self-heals tab shows when a filed issue enters the queue. The Tests tab shows when an Optimize issue
 closes before a card takes it. Both lists update while you keep the tab open.
+When you open a link to a project's Tests tab, the Board waits for that project's data before it shows the list.
 If the live feed stops, the Board keeps the open Tests or Self-heals list on screen while it checks for changes.
 When you use a compact Board snapshot with `shots` or `mockup-diff.mjs`, the tool reads both lists from the
 project host before it draws the page.
@@ -1800,6 +1801,7 @@ The Board records each successful action in the ruling log.
   the green chip **Nothing needs you**, a tile with the count of pushes that fail and are tried again, and, when a fix
   card for one is on the belt, **Fix card** with the issue of each fix card as a link and the chip **on the belt**.
   Only the first three fix cards show. When there are more, a button such as **2 more** shows the others in its place.
+  If a check stops a push, the Board tracks the fix even when the change landed more than 30 days ago.
   When the fix card of a push that fails a check has landed, the blocked card shows the check as code with the chip
   **on main**, and the fix card with the chip **landed**.
 - **The whole test fails on main.** The row shows a tile with the count of failing cases, then the first three
@@ -2315,7 +2317,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 3. **Belt & lanes**: Cards at once, Lanes and Quiet hours (UTC).
 4. **Testing & checks**: Lint check, What the review will check, Prove a bug card's tests, Run the Test step,
    Skip Test step at 1 card at once,
-   Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure, Mutation checks,
+   Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure,
    Release suite mode, Test files at once, Release suite runs on and Nightly whole-suite test.
 5. **Landing & push**: Approve visible changes, Auto-push landed cards, Send landed cards to, Merge pull request, Test before a push
    and Batch pushes after combined tests.
@@ -2739,15 +2741,6 @@ for the capability comparison table.
      is set and **Run the Test step** is Off (the rule Skip the Test step is on), no card runs the Spine, and the row
      shows the warning chip "The Spine is set, but cards do not run it: Skip the Test step is on". Click it to go to
      **Run the Test step**. A project whose Conveyor does not give the Spine to the Board shows no Card Spine row.
-   - **Mutation testing**: **Mutation checks** sets the rule Mutation
-     checks ([Mutation checks](../conveyor/README.md#mutation-checks)): **Off**, **Test step**, **Builder and fixer**
-     or **Both**. Each choice adds mutation runs of a card's changed test files to those steps. When the choice is not
-     **Off**, the row also shows the minimum score: **50%**, **60%**, **70%**, **80%** or **90%**, and the project's
-     own minimum when it is another. A click sends `conveyor.sh control rules mutwhen=<off|test|build|both>` or
-     `conveyor.sh control rules mutmin=<1-100>`, and Undo puts the last setting back. A project whose Conveyor does
-     not have the rule shows no row.
-     **Automatic idle mutation checks** lets Conveyor choose files on main when the machine is idle. It is off by
-     default. Checks you ask for on the Tests page still run.
    - **Release test suite**: **Test files at once** is the most test files a parallel release suite runs together. The
      default is 2, and the next parallel run reads it. A **Run full test suite** or **Push landed** run holds at most
      this many test slots, its test files and their test cases together. If the number is above the machine's test
@@ -3463,7 +3456,8 @@ its reason. Any other failed case gets no issue: the result shows it as not conf
 failures were not confirmed. When each failed case passes its rerun, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. A flaky case's row says "passed its one rerun". When a saved result ran a case again
 more than one time, or with the other failed cases, the row says that. **Push anyway**, beside a red result, pushes those commits after a confirm. It does not show when each landed commit
-that waits landed after that run ended. **Run full
+that waits landed after that run ended. With Batch pushes after combined tests On, Push landed and Push anyway
+both require the batch checks to pass on the selected commit. **Run full
 test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
 test file. The files that run go on. A run that waited shows "Waited <time> for card test runs to get a test slot" in
 its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
@@ -3507,8 +3501,8 @@ commands name, runs the whole suite ([Releases](releases.md)).
 **Push now**, beside Push landed, pushes the landed commits at once, with no full test run. Click it, then click again.
 It pushes main as Conveyor does after each card when the rule is On. When **Test before a push** or **Batch pushes
 after combined tests** is On, the test files linked to the landings since the last push run first, as before each push.
-When Batch pushes after combined tests is On and has `pushbatchtests` set to `all`, every test file of the commit runs in
-place of the linked ones, except the runners of the whole suite.
+With Batch pushes after combined tests On, `linked` adds the Card Spine. With `pushbatchtests` set to `all`,
+every test file of the commit runs except the runners of the whole suite. The batch checks follow the tests.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
 for a push. Push landed and Push now are both greyed while a push is under way, as one push runs at a time. A stale
@@ -4313,7 +4307,7 @@ The Mutants caught column shows the newest mutation check of a file, as "14 / 20
 the file finishes with at least one mutant. It also shows a dash after a failed check or a check that ends with no
 mutants. Point at the count to see when the check ran and on which commit. A check that runs, waits in the
 queue or is paused also shows "running", "queued" or "paused". The Mutation tab of an open row shows the state of its check: queued, with
-its place in the idle queue; running, with the mutant it runs ("mutant 4 of 20"); paused for a card; or done. Once a check
+its place in the queue; running, with the mutant it runs ("mutant 4 of 20"); paused for a card; or done. Once a check
 has generated mutants and is not queued, the tab shows the generated and no-result counts beside the state (such as
 "20 generated · 3 gave no result"). Older snapshots without `noresult` show only the generated count. When the check could not mutate one or more source files, the tab shows them
 in a folded **Sources that could not be mutated (N)** list. It lists each mutant that survived: the source file and
@@ -4414,12 +4408,11 @@ a card only because that card's run was the first slower one. The model cannot r
 the model gets their start and a note that says which lines and files are left out. All times are in the time zone
 of your browser, on the clock that is set in **Time** in Preferences when you click Explain the slowdown.
 
-Mutation check puts the file at the front of the idle queue (`conveyor.sh mutate ask`). It does not start a check.
-`conveyor.sh serve` runs the checks of the queue one at a time, and only while no card needs a test slot. When a card
-asks for a test slot, the check pauses, and it goes on from its next mutant later. By default, Conveyor checks only
-the files you ask for. Turn on **Automatic idle mutation checks** in Rules to check more files after those.
-Conveyor checks the files that the page flags (Never caught anything, or Hollow) first, then the files checked
-longest ago (`conveyor/README.md`, Mutation checks).
+Mutation check queues the files you choose (`conveyor.sh mutate ask`). Each file waits until no card is building
+or testing and no test run needs a slot. The loop checks the queue once a minute so queued files still run
+after the Board restarts. If you run `conveyor.sh mutate` on the same file while a build keeps it waiting,
+the file stays in the queue. Conveyor checks one file at a time. If a running check pauses for a card,
+choose Mutation check again to resume at the next mutant.
 
 An open row also shows its newest action, in a box under its buttons. When Judge ends, its result moves to the Judge tab. When you click Judge, Run or Explain the
 slowdown, the box shows at once, with a bar and "Starting", until the build machine answers. When the build machine

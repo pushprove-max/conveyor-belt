@@ -175,15 +175,18 @@ If Conveyor cannot find a light model, set the seat with the command above.
   it started, and when it started with `teststeponly` on. A main-red fix card keeps its Test step always. `teststep=solo` with `teststeponly` on is refused, in either order: no
   test would run before a card lands.
 - `pushbatch`: the rule Push after a combined test run, off by default. On, the loop pushes no landing until the run
-  is due (`pushbatchwhen`). Then it pushes all the landings since the last push together, after their tests pass on
-  main (the run before a push, which then runs even with `push.check` off). A file that fails holds them all, and the
-  push line names the landing that broke it, or says that it failed before those landings. Landed fix cards of a failed
-  release push without waiting for the batch once every fix card has landed. Off, the loop pushes each
-  landing as it comes.
+  is due (`pushbatchwhen`). The run starts early if no card is running and the loop can pick no queued card, or if
+  a release waits for an unpushed commit in the batch. The loop pushes all the landings since the last push together,
+  after their tests pass on main (even with `push.check` off). Lint, the project checks and `test.checkCommand` run
+  once on the batch in place of the separate checks after landing. After a failure, the batch waits until main
+  moves and all fix cards for the failed checks or test files close or land.
+  The push line names the landing that broke a test file, or
+  says that it failed before those landings. When every fix card of a failed release has landed, the loop pushes
+  them without waiting for the batch. Off, the loop pushes each landing as it comes.
 - `pushbatchwhen`: when the run of Push after a combined test run is due: a number of landings not pushed (1 to 100),
   or a UTC time of day, `HH:MM`. The default is in `lib/control-defaults.json`.
-- `pushbatchtests`: which tests that run runs: `linked` (the default), the test files linked to the landings; `all`,
-  every test file of main but the pack's runners of the whole suite.
+- `pushbatchtests` selects the files. `linked` (the default) runs the Card Spine and the files linked to the landings.
+  `all` runs every test file of main except the pack's runners of the whole suite.
 - `serena`: the rule Serena, the card sessions that start with Serena, a code search tool: a list of `build`, `fix`,
   `testfix`, `review` and `judge`, empty (off) by default (`conveyor.sh control rules serena=<role,...|off>`). A
   Claude session of a role in the list gets Serena as its one MCP server, from the file `<card>.mcp.json` beside the
@@ -254,11 +257,6 @@ If Conveyor cannot find a light model, set the seat with the command above.
   Start and end must differ. Overnight wrap windows such as `22:00-06:00` are supported. While UTC time is inside the
   window (from start up to end, excluding end), Conveyor starts no new cards and reports
   `paused by quiet hours (until <HH:MM> UTC)`. Running cards finish, and picks resume when the window ends.
-- `mutidle`: `conveyor.sh control rules mutidle=on` lets the loop choose test files for mutation checks while idle.
-  `mutidle=off` is the default. Checks you ask for still run.
-- `mutwhen` and `mutmin`: the rule Mutation checks, `off`, `test`, `build` or `both`, and its minimum score, a whole
-  number from 1 to 100 (`conveyor.sh control rules mutwhen=<off|test|build|both>` and `mutmin=<1-100>`;
-  [Mutation checks](#mutation-checks)).
 - `cardusd` and `issueusd`: the dollars a card, and all the cards of one issue together, can spend before a session
   does not start and the card is blocked, a whole number from 1 to 100000, or `off`
   (`conveyor.sh control rules cardusd=<dollars|off>`; [Dollar limits](../docs/configuration.md#dollar-limits)). When
@@ -266,7 +264,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   rebase session gets the smaller of the dollars left under the active limits as its `--max-budget-usd`. With less
   than $1 left under any active limit, the session does not start and the card is blocked.
 
-Every rule is on by default, except `mutidle`, `p3fix`, `push` and `visible`, which are off, `pick` and `grown`, which are `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
+Every rule is on by default, except `p3fix`, `push` and `visible`, which are off, `pick` and `grown`, which are `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
@@ -407,8 +405,7 @@ The event or clock tells the loop which work to do.
   stop, it ends the loop's cards, except a card that has begun to land, to file its follow-ups or to file the slices
   of a split. A card that waits at its land step for a release run, or at any step for the CLI of its seat, is ended,
   unless it has filed slices.
-- `turnside` starts the jobs that a `serve` runs beside the cards: the whole test on main, the idle mutation checks
-  and the test-speed survey.
+- `turnside` starts the whole test on main and the test-speed survey beside the cards during `serve`.
 - `turncount` counts the cards that build against the cap, the cards that wait, and the cards in their review or
   Test step, and writes `loop.json`.
 - `turnrestart` runs only when the loop's code is stale and a new script is known. It restarts the loop on the new
@@ -940,7 +937,7 @@ brief again. It gets the whole prompt when the last session compacted its contex
 that session got it, or when Conveyor cannot tell (OpenCode and `agy`). The fixes for the mechanical checks (docs
 lines, the project's checks, lint, the persisted-contract check, no linked test, the size split and missing commit
 trailers, before the review, in the Test step or before the card lands) continue the session in the same way on the
-builder's seat, with only their own part of the prompt, as does a session that the mutation check continues. A Claude
+builder's seat, with only their own part of the prompt. A Claude
 fix continues it only when its tools, Serena and route are the same as the session had. A resumed fix that the CLI cannot find runs once more as a new session, with the whole prompt
 ([Review and the judge](../docs/cards.md#review-and-the-judge)). When a card lands or stops and Conveyor removes its
 worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
@@ -1421,10 +1418,11 @@ waiting, in this order.
 
 1. A push. Both a landed card's push and Push landed run `git push` and the project's pre-push hook on the slot's
    core. The push's time limit starts when it has its slot.
-2. A landing card's lint and tests, including each test file. This includes cards that land kept work without a
-   build (`owner-land`, `review-land` and `land-branch`) and every other card during its landing step.
-3. All other work.
+2. A landing card's lint and the first slot for its Test step. This includes cards that land kept work
+   without a build (`owner-land`, `review-land` and `land-branch`).
+3. All other work, including extra slots for parallel test files and nested test runs.
 
+The Test step frees its slot after the last attempt, before it checks coverage and saves results.
 Two landing cards share slots as other cards do. This order leaves the slot count, the share limit for each run,
 the cores kept free and the slots for a whole-suite release run unchanged.
 
@@ -1584,10 +1582,8 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 
 - `sec`: all the step took, and apart from it `wait`, the seconds it waited for a test slot, and `run`, the seconds
   its command ran (null when not known).
-- `slotWait`: the seconds the step waited for test slots over all its runs, part of `sec`. A pause between the runs and
-  a mutation check (such as a records-lock wait) is not added to `slotWait`; it stays in `sec` and `slotWaitAt` (and is
-  recorded in `waits`). The running hours of `conveyor.sh snapshot` leave this time out.
-- `slotWaitAt`: when those waits (and any pause between the runs and a mutation check) were, `[[<from>, <to>], ...]` in
+- `slotWait`: the seconds the step waited for test slots over all its runs, part of `sec`.
+- `slotWaitAt`: when those waits were, `[[<from>, <to>], ...]` in
   seconds since 1970. Left out when the step did not wait. The running hours leave out the hours that the step only
   waited.
 - `runEnd`: when the step's runs ended, in seconds since 1970. The running hours put the step's time before it, not
@@ -1615,8 +1611,7 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 - `refused`: `refused full run: <the reason seen>`, when the step could not compare its list, dropped its kept rerun
   list and ran the card's selection (still excluding flaky cases and valid test-cache hits; below, When a full test run
   is allowed).
-- `mutation`: the Test step's mutation check of the card's changed test files, when the rule Mutation checks is at
-  `test` or `both` and the check ran (below, Mutation checks).
+- `mutation`: older cards may show the result of a mutation check in the Test step.
 - `hidden`: the run of the hidden test files you store for the issue with `conveyor.sh hidden put` (`docs/cards.md`, Tests):
   `commit` (the card's commit that ran them), `patchId` (the `git patch-id` of the card's change), `files` (for each
   file, `path`, `says` (its sentence; none on a line from before the field), `rc` and `seconds`) and `pass`.
@@ -2202,8 +2197,8 @@ session to write its plan to the file `plan` in the card's briefs folder, and th
 other edits until a complete plan (`## Cause` or `## Design`, `## Invariants`, `## Reuse`, and `## Tests`, each with at
 least 20 non-space characters) is in that file. Writes to the plan file itself and to `.conveyor/decision.json` are always
 allowed ([Card sessions](../docs/cards.md)). Every other session gets `CONVEYOR_PLAN_REQUIRED=0`: the first build of a
-`small docs` card, each fix, test fix, rebase, docs fix and check fix session, and the repair after a weak mutation
-score. Conveyor changes no `--tools` or `--disallowedTools` value for it, so the
+`small docs` card and each fix, test fix, rebase, docs fix and check fix session.
+Conveyor changes no `--tools` or `--disallowedTools` value for it, so the
 session keeps its prompt cache. Each new build session starts with no plan, and so does a try that starts again from
 nothing after an API refusal or a stall: Conveyor removes the plan of an earlier session or try first. A session that
 Conveyor resumes, after it was cut off or after your answer to its question, keeps its plan.
@@ -3373,9 +3368,10 @@ does not run again. Such a run does not run the whole suite again.
   failed case passes its one rerun (flaky): the commit it tested is pushed as on green, and the result says
   "Flaky". Else red: nothing is pushed; press Push landed again once main is green. A press with no landed commit to push is refused.
 - **Push anyway** (`full-test anyway <run id>`), beside a red result: after a confirm that names the failed cases, the
-  commit that red run tested is pushed with no new run, logged (`fulltest.jsonl` in the state folder) as the owner's
+  commit that red run tested is pushed with no new suite run, logged (`fulltest.jsonl` in the state folder) as the owner's
   push over a red suite, with the Board user who confirmed it. The Board sends the id of the red run the confirm named;
-  when a later run has ended since, nothing is pushed.
+  when a later run has ended since, nothing is pushed. With `pushbatch` on, Push landed and Push anyway
+  both require the batch checks to pass on the selected commit.
 
 A release's suite runs its test files one by one or in parallel. `release-prep` and `release-run` take `--serial` or
 `--parallel` for the run. With neither, they use the control record's `suiteMode` (`conveyor.sh control suite-mode
@@ -4023,33 +4019,7 @@ in the state folder. The full `snapshot` command includes `text`, the last 16,00
 
 A mutation check asks: does a test file fail when the code it tests is wrong? It makes small changes (mutants) to
 the source files the test file covers, runs the test file on each one, and records which mutants the test file
-caught. With the rule Mutation checks off, which is the default, mutation checks never run in a card's steps, and
-never slow a card's Test step.
-
-With the rule at `test` (`conveyor.sh control rules mutwhen=test`), the Test step checks each test file that the card
-adds or changes, after the card's selected tests pass. Each such file gets the check below,
-run on the card's change in the copy `<card>.mut` beside the card's worktree, which is removed when the check ends or
-when the card is shut. These runs take the card's
-test slots, and other cards' test runs do not preempt them (stopping the card with `conveyor.sh shut` still ends them). A file's score is the mutants it caught, as a percent of the mutants with a
-result. When a file scores under `mutmin` (`conveyor.sh control rules mutmin=<1-100>`, 70 at first), the Test step
-fails. Its reason names the file, its score and each mutant that it did not catch, as `source:line: before ->
-after`, and the card's test fix round gets that reason. A file with no score passes: one that does not pass with no
-mutant, one that covers no shell, JavaScript or TypeScript source, and one with no mutant that gave a result. The test
-line keeps the check as `mutation`: for each file, `file`, `seed`, `tried`, `killed`, `survived`, `noresult`, `score`,
-and `why` when it has no score. With the rule Skip the Test step on, the check does not run, and the skipped test
-line says so. Each mutant adds one run of the test file to the card's Test step, so the rule costs up to 21 runs of
-each changed test file.
-
-With the rule at `build` (`conveyor.sh control rules mutwhen=build`), the same check runs after each build session,
-and after each review fix or test fix session that changed the card, before the session's Done-when check. When a
-file scores under `mutmin`, the session is resumed (the card's warm session, as a fix resumes it, else a new one with
-the brief) and told the check's reason: each mutant its tests did not catch, and to make its tests catch them. Then
-the check runs again, at most 2 resumes for each session. A score still under the minimum does not fail the step. The
-build or fix line keeps the last check as `mutation` and the number of resumes as `mutationResumes`. The rule costs up
-to 3 checks (each up to 21 runs of each changed test file) and 2 more sessions for each session. With the rule at
-`both`, the build and fix sessions get this check and the Test step gets its check too, which fails under the minimum:
-the cost of the two together. With the rule at `off` (`mutwhen=off`), or for a card that changes no test file, no step
-starts a mutation run.
+caught. You choose the files to check.
 
 `conveyor.sh mutate <test file>` checks one test file of main now. A path that is not a test file of main (a file
 whose own name has `.test.` or `.spec.` in it, or a file the pack's own `tests.patterns` match) is refused (exit 2), and so is a second check while one runs. One
@@ -4059,11 +4029,7 @@ check:
   or `require` of a path that starts with `./` or `../`) or sources (shell: `. <path>` or `source <path>`). When it
   finds none, it takes the files whose name is the test file's name up to `.test.` or `.spec.`. A test file is never
   a source.
-- It makes up to 20 mutants, one line each, chosen at random with a seed that it records. A manual (`conveyor.sh
-  mutate`) or idle check samples across the whole covered source files. A card check samples lines the card added or
-  changed first, then fills any remaining slots up to 20 from unchanged lines without duplicates. When the card adds or
-  changes no covered source line (including a deletion-only diff), it samples across the whole covered source files
-  under the same seed. The kinds are `flip` (a
+- It makes up to 20 mutants, one line each, chosen at random with a seed that it records. The kinds are `flip` (a
   comparison flipped: `<` and `>=`, `>` and `<=`, `==` and `!=`, `===` and `!==`, `-lt` and `-ge`, `-gt` and `-le`,
   `-eq` and `-ne`), `negate` (an `if` condition negated), `number` (a number constant made one more), `andor` (`&&`
   and `||` swapped) and `delete` (a call statement deleted). The rules are plain text rules for shell, JavaScript and
@@ -4074,7 +4040,7 @@ check:
   `test.fileCommand` on a test slot, and puts the line back from `HEAD`. No other test file runs with it, so only that
   file can catch the mutant. If putting the mutated source back from `HEAD` fails, the check ends at once and runs no
   later mutant on the changed source.
-- Each mutant run ends as `killed`, `survived`, `noresult` or `stopped` (when another card's test run preempts an idle
+- Each mutant run ends as `killed`, `survived`, `noresult` or `stopped` (when another card's test run interrupts a
   check). A mutant counts as `killed` only on a completed non-zero run where `testfails()` reports a non-empty named
   failed test case in the target test file. An exit `0` completed run counts as `survived`. Every other non-zero or
   incomplete run counts as `noresult`. That includes a file-level failure with no named case (such as a syntax or import
@@ -4082,27 +4048,17 @@ check:
   `TESTRUN cannotrun` log line, a timeout, and missing output or log evidence. `noresult` mutants stay out of the score
   denominator, and a file whose mutants all give `noresult` gets a `null` score and passes.
 
-A mutant of `conveyor.sh mutate` or of the idle queue starts only when no card of the project is in its build or test step, no test run of any project on the
+A mutant starts only when no card of the project is in its build or test step and no test run on the
 machine asks for a test slot or holds one. When a card of any project goes into its test step, which asks for a
 test slot, the mutant that runs is stopped at once, with every process it started, and its slot is free for the
-card. The check then stops. It resumes later from its next mutant, on the same commit and with
-the same mutants.
+card. Ask for the file again to resume at the next mutant on the same commit.
 
-`conveyor.sh serve` keeps an idle queue of test files to check, and looks at it once a minute when no mutant is held
-back. A check that stopped resumes first. An automatic check waits for `mutidle=on` unless you ask for that file.
-If you do, the check becomes manual and can resume even with `mutidle=off`.
-Then come the files asked for with `conveyor.sh mutate ask <test file>...`
-(the Board's Mutation check), the newest ask first: an ask starts no check, and a path that is not a test file of main
-is refused (exit 2), with nothing asked. A file leaves that list when its check starts. With `mutidle=on`, the loop
-then chooses more files from main. It skips tests outside shell, JavaScript and TypeScript unless a source
-in one of those languages has a matching name (for example, `calc.test.py` and `calc.js`). The automatic queue uses this
-order: the files the Tests page flags (Never
-caught anything, or hollow cases), then the files checked longest ago. A file never checked comes before a checked
-one. A file leaves the queue when it is checked, and comes back when the test file or one of its sources changes on
-main. When the queue has nothing left, the loop does nothing more until main moves.
+`conveyor.sh mutate ask <test file>...` queues the files you request on the Board. Each file waits for builds,
+tests and requests for test slots to finish before its check starts in the background.
+Conveyor checks one file at a time. If any file is not a test file on main, it refuses the whole request.
 
 Each check keeps its record in `testactions/mutations/<id>.json` of the state folder: `id`, `action` (mutate),
-`file`, `project`, `automatic` (true for a check the loop chose), `at` (its start), `sha` (the commit of main it checks),
+`file`, `project`, `at` (its start), `sha` (the commit of main it checks),
 `seed`, `state` (running, stopped, done or
 failed), `reason` (why it stopped or failed), `base` (the run with no mutant: pass or fail; null before it), `next`
 (the next mutant to run), `mutants` (each `{source, line, kind, before, after}`), `tried`, `killed`, `survived` (each

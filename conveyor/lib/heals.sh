@@ -123,7 +123,6 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     --title) [[ -n ${2:-} && ${#2} -le 200 && $2 != *$'\n'* ]] || { echo "$use" >&2; return 2; }; name=$2; shift 2 ;;
     *) break ;; esac; done
   healsidsok hd "$@" || { echo "$use" >&2; return 2; }
-  local ids; ids=$(jq -cn '$ARGS.positional' --args "$@")
   # The trap removes the folder before healsholdnow(), which exits; it gets the subshell's exit status back first.
   ( hold=(); queue=(); heldwhy='it was filed held'; hd=''; trc=0
     trap 'trc=$?; [ -z "$hd" ] || rm -rf "$hd"; (exit "$trc"); healsholdnow "${hold[@]}"' EXIT
@@ -138,7 +137,7 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     # that marks a named entry between two reads would drop it from the count, not refuse it (exit 2) as a filing does.
     hd=$(mktemp -d) && { cat "$lf" 2>/dev/null || :; } > "$hd/list" \
       || { echo "conveyor: the $what could not be read; nothing filed" >&2; exit 1; }
-    if [ "$ids" != '[]' ]; then
+    if [ "$#" -gt 0 ]; then
       miss=$(healsopenjq "$hd/list" '' -rn '$ARGS.positional - $have | join(" ")' "$@") \
         || { echo "conveyor: the $what could not be read; nothing filed" >&2; exit 1; }
       [ -z "$miss" ] || { echo "conveyor: the $what has no open entry $miss; nothing filed" >&2; exit 2; }
@@ -147,11 +146,12 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     # One pass over the list: the named ids, the busy cards and issues and each card the Tests page gave a new card for
     # (the first that names it in its was) are looked up by key (tojson, so 5 and "5" stay apart), not scanned again
     # for each entry.
-    es=$(jq -cs --arg a "$a" --argjson ids "$ids" --slurpfile b <(printf '%s\n' "$busy") --slurpfile tc "$hd/tac" \
-      'def idx: map({key: tojson, value: true}) | from_entries; ($ids | idx) as $want | ($b[0].cards | idx) as $bc | ($b[0] | .issues + .retries | idx) as $bi
+    es=$(jq -cs --arg a "$a" --slurpfile b <(printf '%s\n' "$busy") --slurpfile tc "$hd/tac" \
+      'def idx: map({key: tojson, value: true}) | from_entries; $ARGS.positional as $ids
+      | ($ids | idx) as $want | ($b[0].cards | idx) as $bc | ($b[0] | .issues + .retries | idx) as $bi
       | (reduce $tc[0][] as $t ({}; reduce (($t.was // []) | arrays | .[] | tojson) as $w (.; if has($w) then . else .[$w] = $t.card end))) as $new
       | map(objects | select((if $ids == [] then (.area // "") == $a else $want[.id | tojson] != null end) and .batched == null))
-      | map(.card as $c | . + {wait: (([$c, ($new[$c | tojson] // $c)] | any($bc[tojson] != null)) or (.from == "review" and $bi[.issue | tojson] != null))})' "$hd/list" 2>/dev/null) || es='[]'
+      | map(.card as $c | . + {wait: (([$c, ($new[$c | tojson] // $c)] | any($bc[tojson] != null)) or (.from == "review" and $bi[.issue | tojson] != null))})' --args "$@" < "$hd/list") || exit 1
     # A parked [cleanup] entry written as harm before cleanmark() (cleanparked) files as cleanup: healsparked() has not set it when the loop has not run upkeep since the upgrade (bug: a bug label and no Cleanup: line).
     harmargs ha; w=$(jq 'map(select(.wait)) | length' <<<"$es") && es=$(jq -c "${ha[@]}" "$HEALSHARMJQ"'map(select(.wait | not) | del(.wait) | if cleanparked then .effect = "cleanup" else . end)' <<<"$es") || exit 1
     k=$(jq length <<<"$es")
@@ -161,6 +161,8 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     cards=$("$pack" "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }
     m=$k n=$(jq length <<<"$cards") said="$([ "$w" = 0 ] || echo "; $w wait for their card to end and stay on the list")"
     [ -z "$count" ] || { echo "$n"; exit 0; }
+    # Automatic batches group the whole part by file but queue only its first card this pass.
+    [ -z "${HEALSFIRST:-}" ] || n=1
     for ((i = 1; i <= n; i++)); do
       es=$(jq -c --argjson i "$i" '.[$i - 1]' <<<"$cards") || exit 1
       healsbatchone "$([ "$n" -gt 1 ] || printf '%s' "$said")"

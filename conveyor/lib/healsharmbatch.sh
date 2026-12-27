@@ -71,10 +71,10 @@ healsbatchareas() {
     [ -z "${batchstop:-}" ] || break
     # shellcheck disable=SC2086 # the ids, one word each (healsbatch() refuses any other shape)
     # HEALSBATCHN: healsgroups() packs the part by this call's read, not a second one the owner may have changed since.
-    out=$(HEALSBATCHN=$m healsbatch "${a:--}" '' --queue --title "$1: ${a:-no area}" $ids 2>&1); case $? in
+    out=$(HEALSFIRST=1 HEALSBATCHN=$m healsbatch "${a:--}" '' --queue --title "$1: ${a:-no area}" $ids 2>&1); case $? in
       0) printf '%s\n' "$out"; rc=0; seen[x$a]=1 ;; 2) ;;
       *) echo "conveyor: no ${1,,} card of ${a:-no area} was filed: ${out:0:400}" >&2; seen[x$a]=1 ;; esac
-  done < <(jq -rs --argjson m "$m" "${ha[@]}" "$HEALSHARMJQ$HEALSLEAVEJQ"'map(objects | select(.batched == null and ('"$2"'))) | group_by(.area // "")[]
-    | group_by(.effect == "cleanup" or cleanparked) | sort_by(map(leave) | min)[] | . as $g | range(0; length; $m) | "\($g[0].area // "")\u001f\($g[.:. + $m] | map(.id) | join(" "))"' "$SELFHEALS" 2>/dev/null)
+  done < <(jq -rs "${ha[@]}" "$HEALSHARMJQ$HEALSLEAVEJQ"'map(objects | select(.batched == null and ('"$2"'))) | group_by(.area // "")[]
+    | group_by(.effect == "cleanup" or cleanparked) | sort_by(map(leave) | min)[] | "\(.[0].area // "")\u001f\(map(.id) | join(" "))"' "$SELFHEALS" 2>/dev/null)
   return "$rc"
 }

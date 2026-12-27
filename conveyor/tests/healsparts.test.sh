@@ -10,10 +10,10 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/heals.sh" # sbsetup()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # nicards: the record of the cards with no GitHub issue
 
-# sbsetup <control rules...> then hpentry <id> <effect> <age in seconds>...: a fresh main whose card c0-1 has landed
+# sbsetup <control rules...> then hpentry <id> <effect> <age in seconds> [file stem]: a fresh main whose card c0-1 has landed
 # (so no entry waits for its card), the rules set, and entries of area:engine of that age (the oldest leaves first).
 hpentry() {
-  jq -cn --arg i "$1" --arg e "$2" --argjson s "$3" --arg f "[P2] src/$1.sh:3 fault. Proof: p" \
+  jq -cn --arg i "$1" --arg e "$2" --argjson s "$3" --arg f "[P2] src/${4:-$1}.sh:3 fault. Proof: p" \
     '{id: $i, card: "c0-1", issue: 1, repo: "r", area: "area:engine", finding: $f, why: "w", effect: $e, from: "review", time: (now - $s | todate)}' \
     >> "$ST/selfheals.jsonl"
 }
@@ -31,6 +31,20 @@ t_healspartsloop() {
   fx_in 'healsselfbatch'
   [ "$(hpcards)" = '[["cleanup"]]' ] \
     || fail "healsselfbatch with 1 self-heals and 1 older cleanup entry of one area did not file one cleanup card: $(hpcards) $(cat "$T/$CASE/run.out")"
+}
+
+# Slicing before grouping split a.sh across cards and put b.sh on the first card.
+t_healspartsfiles() {
+  sbsetup healbatch=on batchsize=2
+  hpentry h-1 self-heals 60 b
+  hpentry h-2 self-heals 300 a
+  hpentry h-3 cleanup 240 a
+  hpentry h-4 self-heals 180 c
+  hpentry h-5 self-heals 120 a
+  fx_in 'healsselfbatch && ! healsselfbatch final'
+  [ "$RC" = 0 ] && [ "$(hpcards)" = '[["self-heals","self-heals"]]' ] \
+    && jq -se '[.[] | select(.batched) | .id] == ["h-2","h-5"]' "$ST/selfheals.jsonl" >/dev/null \
+    || fail "expected one open card with both a.sh self-heals entries: $(hpcards) $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches (healsparts()): the cleanup cards came after the self-heals ones though their entry leaves the list

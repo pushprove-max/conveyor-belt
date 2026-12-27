@@ -18,9 +18,8 @@
 . "$HERE/lib/donewhen.sh" || exit 1
 . "$HERE/lib/decision.sh" || exit 1 # decidedpart(), the decisions dwform() reads
 . "$HERE/lib/outsidehold.sh" || exit 1 # outsidebad(): what the reply's DONE-OUTSIDE line names that its review cannot read
-# The rule Mutation checks (mutwhen()) and the owner's decisions heading (DECIDEHEAD), so dwform() withdraws the items
-# donewhen() withdraws.
-. "$HERE/lib/control.sh" && . "$HERE/lib/mutate.sh" && . "$HERE/lib/lane.sh" || exit 1
+# Use the same owner's decisions heading as donewhen() when checking withdrawn items.
+. "$HERE/lib/control.sh" && . "$HERE/lib/lane.sh" || exit 1
 # Removes the copy of the index and the temporary object folder.
 pcclean() { rm -rf "$PCIDX" "$PCOBJ"; }
 [ $# = 1 ] || [ $# = 3 ] || { echo "usage: conveyor.sh precheck [<issue> <reply file>]" >&2; exit 2; }

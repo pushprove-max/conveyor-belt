@@ -11,7 +11,7 @@
 // what a release takes when its press names no mode; "needs a newer Conveyor" for a record without it), Release suite runs on (the record's suiteMachine: This machine, a Namespace Devbox or a Linux
 // box over ssh, with Check the box; parts/rules-suite.js), Stop a card's tests at the first failure (the record's rules.failfast: On or Off; parts/rules-suite.js), Run tests in the Test step only (the
 // record's rules.teststeponly: On or Off; parts/rules-suite.js), Run the Test step (the record's rules.testskip: On is testskip off, Off is testskip on;
-// parts/rules-suite.js), Card Spine (the pack's test.cardSpine, from the Tests part; parts/rules-spine.js), Mutation checks (the record's rules.mutwhen and, when not Off, rules.mutmin; no row for a record without them; parts/rules-suite.js), Reserved cores (shown, not set here: the
+// parts/rules-suite.js), Card Spine (the pack's test.cardSpine, from the Tests part; parts/rules-spine.js), Reserved cores (shown, not set here: the
 // machine's reserveCores, the cores it keeps and the test slots left, or why the machine cannot keep cores; with "Test limits are on the Tests page.", #520), Build issues (P0, P1, P2, P3,
 // Follow-ups), Never build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your new issues start in and Collaborators' issues start in (Queue
 // or Held), Outside issues (Held), Wait for the issues it depends on (On or Off; drawn disabled, "needs a newer engine", for a project whose control record has no depGuard), Split large issues (Off,
@@ -122,7 +122,7 @@
       ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'lanes', 'quiet'], ['host', 'Host resources', 'cores']]],
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'bugproof', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
-      ['mutation', 'Mutation testing', 'mutation', 'mutidle'], ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
+      ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
       ['prepush', 'Pre-push verification', 'push-check', 'pushbatch']]],
     ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage & dollar guards', 'guard', 'guard5h', 'cardusd', 'issueusd', 'dayusd']]],
@@ -240,8 +240,7 @@
   // The one quiet-hours window check for both undoOf (WORD_BACK.quiet) and the row's Save validation (rules-rows.js).
   const quietOk = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(v) && v.slice(0, 5) !== v.slice(6);
   const WORD_BACK = {
-    split: word(['off', 'shadow', 'on']), grown: word(['off', 'shadow', 'on']), pick: word(['off', 'on']), mutwhen: word(['off', 'test', 'build', 'both']), pushbatchtests: word(['linked', 'all']),
-    mutmin: (v) => (num(v) === null ? null : String(v)),
+    split: word(['off', 'shadow', 'on']), grown: word(['off', 'shadow', 'on']), pick: word(['off', 'on']), pushbatchtests: word(['linked', 'all']),
     pushbatchwhen: (v) => (Number.isInteger(v) ? String(v) : typeof v === 'string' && /^\d\d:\d\d$/.test(v) ? v : null),
     quiet: (v) => (v === null || v === undefined ? 'off' : quietOk(v) ? v : null),
     serena: (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? serenaArg(v) : null),

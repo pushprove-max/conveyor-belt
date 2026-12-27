@@ -495,7 +495,7 @@ any card whose issue names a path in `pipelineFiles`, and any retried card. The 
 [Pick settings](configuration.md#pick-settings), also when that rule is Off. Conveyor gives such a session
 `CONVEYOR_PLAN_REQUIRED=1`, and its brief tells it where to write the plan. Each other session gets
 `CONVEYOR_PLAN_REQUIRED=0`, so the guard is off: the build of a `small docs` card on its first try, every fix, test fix
-and rebase session, and the repair after a weak mutation score. The guard changes no tool of the session. Each new
+and rebase session. The guard changes no tool of the session. Each new
 build session starts with no plan, and so does a try that starts again from nothing after an API refusal or a stall:
 Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan. When it is on, it refuses other Edit,
 Write and MultiEdit calls until a complete plan is in the file `plan` in the card's briefs folder. The plan
@@ -1246,11 +1246,13 @@ A review after a fix gets the findings that the fix was told to fix and the find
 findings again only with a new, concrete reason.
 
 A Claude fix session for review findings or for failed tests continues the card's last Claude session
-(`claude --resume`) while that session is still in the prompt cache. With the rule Fix session at `fresh`
+(`claude --resume`) for up to 30 minutes after it ends, even if the prompt cache has expired. With the rule Fix session at `fresh`
 (`fixSession` in [the control record](configuration.md)), such a fix never continues a session, at any effort: it
 starts a new session with the whole brief. Conveyor skips Claude keep-warm requests for cards that start
 with Fix session at `fresh`. If you switch to `fresh` during a card, Conveyor stops sending new requests.
-Claude, OpenCode and Antigravity fixes can continue a session that ended up to 280 seconds ago.
+Claude keep-warm requests and extra P2 rounds still require a session that ended at most 280 seconds ago.
+OpenCode and Antigravity fixes have the same 280-second limit.
+When the API refuses a continued Claude or Codex fix, Conveyor can retry it on the same session.
 A Codex fix can continue a thread that ended up to 1,800 seconds ago by default. Set the limit in the pack's
 `tunables.codexResumeAge`. The session must have run on the same CLI, model and account as the fix and had a context
 under 120,000 tokens. If the session compacted its context, the fix starts fresh. A higher effort alone does not start a new session.
@@ -1265,14 +1267,15 @@ either value of Fix session. These
 are the fixes for docs lines, the project's checks, lint, the persisted-contract check, a change with no linked test,
 a change split for its size, and missing commit trailers. Some of these checks run before the review, some in the
 Test step, and the trailer check runs before the card lands. When the card's brief is still in that session, the fix
-gets only its own part of the prompt. A session that the mutation check continues also gets only the mutants and its
-fix instructions. A Claude fix continues the last session only when the fix has the same
+gets only its own part of the prompt.
+A Claude fix continues the last session only when the fix has the same
 tools, Serena and route as that session had. A continued Claude fix that gets only its own part of the prompt does
 not get the Serena line again. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
 session, with the whole brief, and its line shows `resumeLost: true`.
 
-If the API refuses a warm fix before the model answers, Conveyor tries the same session again while it is still warm.
+If the API refuses a continued fix before the model answers, Conveyor tries the same session again
+if it still meets the age limit for that fix.
 If a fix stops making progress or the API refuses it after an answer, Conveyor can continue that fix once, even after the
 cache expires. The output must name the session and show that the model answered. Conveyor tells the model that
 the session stopped and sends the whole brief again. The fix line shows `resumed: 1`. With Fix session at `fresh`, a review
@@ -1358,8 +1361,8 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   missing folder. A fix round also follows for a card whose issue is a
   follow-up at the follow-up depth cap, as it files no follow-up. A fix round also follows for a finding in the card's
   own change that gets its one fix round at the first review (Harm or self-heals, below). A review with a `harm` P2 finding also gets
-  one fix round, once for each card, when the fix can continue the build session (the session is still warm, as a fix for review findings
-  continues it, above). That fix runs in the session that built the change. When that session goes cold before the
+  one fix round, once for each card, when the build session is still warm.
+  That fix runs in the session that built the change. When that session goes cold before the
   fix starts (for example during a wait for the model API), no fix runs: the review ends the loop with `new-p2`, and
   its findings are filed. The card's records then get a `loopend` line with the result `ok` and the stop `new-p2`.
   The card's steps show that line. The review's track, `conveyor.sh history reviews` and the Board's count of why
@@ -2256,13 +2259,17 @@ Before the loop pushes main, and before Push now, Conveyor runs the test files t
 `.conveyor/test-links.json` link to the landings since the last push. Each file runs alone, once for each commit of
 main. When more than one file must run, the pack sets `test.fileCommand` and more than one test slot is free, the
 files run side by side, each in its own process on its own test slot. A file does not run again when it passed before, for example in a card's Test step, and none of the files that it
-reads changed since that pass. When the rule Push after a combined test run is on and has `pushbatchtests`
-set to `all`, every file runs. This run never runs a test runner or the whole suite. If a file fails, Conveyor runs that file on each landing
+reads changed since that pass. With Push after a combined test run on, `linked` adds the Card Spine.
+With `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
+This run never runs a test runner or the whole suite. If a file fails, Conveyor runs that file on each landing
 in turn to find the landing that broke it. Then it files a main-fix card that names that landing, and it holds the
-push until main changes. When that main-fix card lands, the loop pushes at once, also while the rule Push after a
-combined test run holds other landings, and the Health panel and Needs you name the card as they do for a "Push
+push until main changes. With Push after a combined test run on, the batch also waits while any fix card for a
+failed check or test file is open. Once all those fix cards have closed or landed, Conveyor checks the changed
+main when the batch is due, even if you fixed it by hand. If the last open fix card lands, the loop pushes at once,
+even if the batch is not due. The Health panel and Needs you name the main-fix card as they do for a "Push
 blocked" card. When a run of every file failed and you then set `pushbatchtests` to `linked`, the next push runs the
-linked files on the same commit. Push landed pushes the commit that its full test run tested, so it skips this run. The run
+linked files on the same commit. Push landed and Push anyway skip the file run. With batching on, both still run
+the batch checks on the commit the full suite tested. The file run
 needs `test.fileCommand`, or a `test.list` form that can give the test command one file. Without them, the push goes
 on without the run. With `push.check` off, or the Rules tab's **Test before a push** Off, the push goes on without
 the run too ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). These two do not apply while the
@@ -2291,10 +2298,11 @@ pull request on GitHub), the push worker or Push now marks those cards pushed wi
 A push that fails is one of three kinds:
 
 - `check`: the pre-push hook failed (typecheck, tests, lint), or a test file failed in the run before the push. A retry fails the same way,
-  so the loop does not run the checks again until main's commit changes. When the pre-push hook failed, Conveyor makes
+  so the loop waits for main's commit to change. A batch also waits until all fix cards for the failed checks
+  or test files close or land. When the pre-push hook failed, Conveyor makes
   a fix card with no issue, titled "Push blocked: <check> fails on main". The loop starts it before the queued cards,
-  and also when the cap is reached, as it starts a "Main is red" card. When that card lands, the loop pushes at once,
-  also while the rule Push after a combined test run holds other landings. If origin has the blocked commit before
+  and also when the cap is reached, as it starts a "Main is red" card. When that card lands and no other matching
+  fix card is open, the loop pushes at once, even if the batch is not due. If origin has the blocked commit before
   the loop starts the card (you pushed it yourself), the loop does not start the card. When Push now fails the same
   check on the same commit and the fix card is blocked, Conveyor keeps that card and makes no second one: retry it.
   When main is red at that commit and its "Main is red" card is blocked, the new fix card takes its place, and the

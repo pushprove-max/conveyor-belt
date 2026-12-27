@@ -69,10 +69,11 @@
   // Rules part are): the part of the project the address picks (?repo=), else the part itself (host.json's main). The
   // live feed's snapshot has no others: until askParts() has put the project's in, the panel waits (waiting()).
   function project(d) {
+    if (!d) return d;
     // Only a record of the host file: a name like __proto__ is no project.
     // The project the page is filtered to (?project=, which a link may carry with no ?repo=) comes first: the Board and
     // the Rules never show, or steer, another project than the one every list is cut to.
-    const want = projectOnly() || param('repo'), o = d && d.others && typeof d.others === 'object' ? d.others : {};
+    const want = projectOnly() || param('repo'), o = d.others && typeof d.others === 'object' ? d.others : {};
     const known = want && want !== d.repo && Array.isArray(d.repos) && d.repos.includes(want) && Object.prototype.hasOwnProperty.call(o, want);
     return known && o[want] && typeof o[want] === 'object' ? Object.assign({}, o[want], { repos: d.repos, others: o }) : d;
   }

@@ -531,7 +531,7 @@ mainredadd() { # mainred() with the case locked
     rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) || rec='[]'
     # After redclosed() releases this lock, a fresh failure starts a new entry without the cases that passed.
     c=$(jq -r --arg s "$4" '.[] | select(.sha == $s) | .card // empty' <<<"$rec")
-    if [ -n "$c" ] && cardall "$c" | jq -se 'any(.step == "closed")' >/dev/null && ! redshut "$c"; then
+    if redconfirmed "$c"; then
       rec=$(jq -c --arg s "$4" 'map(select(.sha != $s))' <<<"$rec") || { exec {lock}>&-; return 1; }
     fi
     if ! jq -e --arg s "$4" 'any(.[]; .sha == $s)' <<<"$rec" >/dev/null; then
@@ -813,6 +813,10 @@ redhere() { # <the card's id> [<a worktree>]
   else [ -n "$c" ] && redrunning "$c" || return 1; fi
   ! jq -r '.reds[]?.cases[]?.case | strings' "$MAINRED" 2>/dev/null | redtacard "$1" || return 1
   printf '%s\n' "$sha"; tail -n +2 <<<"$out"
+}
+# A fix card closed after its checks passed, including a card already in the archive.
+redconfirmed() {
+  [ -n "$1" ] && cardall "$1" | jq -se 'any(.step == "closed")' >/dev/null && ! redshut "$1"
 }
 # Whether main-red fix card <card> was shut (shut(), lib/issues.sh: a closed line whose reason is SHUT, OWNSHUT or
 # ENGSHUT) and never landed: no fix of its entry landed, so main is still red at that commit. A card closed as already

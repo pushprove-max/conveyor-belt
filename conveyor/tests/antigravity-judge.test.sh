@@ -112,7 +112,8 @@ t_ocjudgetext() {
   ocsetup
   loop control judge on >/dev/null && loop control judge opencode prov/mod-1 >/dev/null || fail "could not set the OpenCode judge"
   printf '%s\n' '[P2] a.txt:2 wrong path' 'VERDICT: NO-GO' > "$STUB/review"
-  node --input-type=module - "$SRC/opencode/v2/server.mjs" > "$STUB/refusal" <<'JS' || fail "OpenCode guard did not refuse finish"
+  echo '{}' > "$STUB/card.settings" || fail "could not write OpenCode guard settings"
+  CONVEYOR_GUARD_SETTINGS=$STUB/card.settings node --input-type=module - "$SRC/opencode/v2/server.mjs" > "$STUB/refusal" <<'JS' || fail "OpenCode guard did not refuse finish"
 const guard = (await import(process.argv[2])).default
 let before
 await guard.setup({tool: {hook: (_, fn) => { before = fn }}})

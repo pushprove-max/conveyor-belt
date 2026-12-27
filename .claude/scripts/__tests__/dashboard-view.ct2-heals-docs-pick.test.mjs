@@ -119,9 +119,11 @@ test('Docs multi-select: 412 entries auto-chunk into 2 sequential waves and offe
 
 // The rules of index.html's stylesheets at a width, whose selector names sel (a class, not one that only starts with it) and whose
 // declarations hold decl. jsdom lays nothing out, so the rules are read.
-const ruleAt = (width, sel, decl) => cssAt(width).split('}').some((b) => {
+const ruleAt = (width, sel, decl, element) => cssAt(width).split('}').some((b) => {
   const [s, body] = b.split('{');
-  return body !== undefined && new RegExp(`${sel.replace('.', '\\.')}(?![\\w-])`).test(s) && body.includes(decl);
+  if (!body?.includes(decl) || !new RegExp(`${sel.replace('.', '\\.')}(?![\\w-])`).test(s)) return false;
+  // A folder picker's desktop .btn rule does not size the Docs bar.
+  return !element || element.matches(s);
 });
 // Bug it catches: at a phone's 390px, a tab list or a Docs bar that runs past the screen (no wrapping class), or a
 // tab, button or check box under 44px high for a finger.
@@ -134,10 +136,11 @@ test('Docs multi-select at 390px: the sub-tabs and the bar wrap, and each contro
   assert.ok(ruleAt(390, '.sh-bar', 'flex-wrap: wrap'), 'the bar wraps');
   assert.ok(ruleAt(390, '.sh-docs-head', 'flex-wrap: wrap'), 'an area head wraps');
   const tall = ['.sub-tab', '.btn', '.sh-pick'];
-  assert.deepEqual(tall.filter((sel) => !ruleAt(390, sel, 'min-height: 44px')), [], 'tabs, buttons and check boxes are 44px high');
+  const button = bar(w).querySelector('button');
+  assert.deepEqual(tall.filter((sel) => !ruleAt(390, sel, 'min-height: 44px', sel === '.btn' ? button : null)), [], 'tabs, buttons and check boxes are 44px high');
   assert.ok(Array.from(bar(w).querySelectorAll('button')).every((b) => b.classList.contains('btn')), 'each bar button is a .btn');
   assert.ok(Array.from(w.document.querySelectorAll('.sh-docs .sh-check')).every((b) => b.parentElement.classList.contains('sh-pick')), 'each check box is in a .sh-pick');
-  assert.equal(ruleAt(1440, '.btn', 'min-height: 44px'), false, 'the 44px rule is the phone\'s only');
+  assert.equal(ruleAt(1440, '.btn', 'min-height: 44px', button), false, 'the 44px rule is the phone\'s only');
 });
 
 // Bug it catches (#3637): paginating Docs rows broke whole-area selection above the 50-row page cap, left newly

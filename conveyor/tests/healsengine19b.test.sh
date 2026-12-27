@@ -90,7 +90,8 @@ t_umbrellanowshare() {
   setup "[$(issue 3 2026-01-01),$(issue 4 2026-01-02),$(issue 6 2026-01-03)]"
   printf '3 6\n4 8\n' > "$STUB/subs"
   jq -cs '.[1].parts = [{ref: "#8", number: 8, open: false}]' <(issue 3 2026-01-01) <(issue 4 2026-01-02) > "$STUB/kept.json"
-  { landed 5; jq -cn '{card: "c1-3", issue: 3, step: "split", time: "2026-11-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: {verdict: "split", why: "two parts", filed: [5]}}'; } >> "$ST/cards.jsonl"
+  { landed 5; jq -cn '{card: "c1-3", issue: 3, step: "split", time: "2026-11-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",
+    split: {hash: "h", mode: "on", size: {areas: 1, chars: 1, doneWhen: 1, files: 1}, verdict: "split", why: "two parts", filed: [5]}}'; } >> "$ST/cards.jsonl"
   ctlset '.now = [2]'
   for i in 1 2 3; do
     jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"

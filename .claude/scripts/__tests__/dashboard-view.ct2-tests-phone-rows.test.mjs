@@ -173,7 +173,7 @@ test('Mutation check preserves file order when each wave prepends and shows the 
     const { action, args } = w.posts.at(-1).body;
     assert.equal(action, 'mutate');
     queue.unshift(...args);
-    return `conveyor: mutation check asked of ${args.length} file(s), at the front of the idle queue.`;
+    return `conveyor: requested mutation checks for ${args.length} file(s).`;
   } };
   act(tp(w), 'bulk-mutate').click();
   await settle();

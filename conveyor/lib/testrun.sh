@@ -210,7 +210,7 @@ norun() { rm -rf "$1.testlog" "$1.first" "$1.testlist" "$1.noresult" "$1.zerocas
 
 # The fields of a test record of a run (README.md, The test step): sec (all the step took), usage (none), tests
 # (testcounts()), wait and run (tests(): the seconds it waited for its slot and the seconds its command ran, null when
-# not known), slotWait (stepwait(), lib/testcache.sh: the step's wait for test slots over all its runs, its mutation check's too, mutstep(), lib/mutate.sh, part of sec), slotWaitAt (when those waits were, and the records-lock wait before the mutation check, with Mutation checks off too, which is in sec and not in slotWait: [[<from>, <to>], ...] in epoch seconds, left out with none, SLOTWAITAT), runEnd (when the step's runs ended, epoch seconds: TEST_STEPEND, stepwait(); left out when not known), slotsFree, selected ({files, filesOf, cases, casesOf, kept}: what the runner selected and out of how many, from
+# not known), slotWait (stepwait(), lib/testcache.sh: the step's wait for test slots over all its runs, part of sec), slotWaitAt (when those waits were: [[<from>, <to>], ...] in epoch seconds, left out with none, SLOTWAITAT), runEnd (when the step's runs ended, epoch seconds: TEST_STEPEND, stepwait(); left out when not known), slotsFree, selected ({files, filesOf, cases, casesOf, kept}: what the runner selected and out of how many, from
 # its log lines `TESTRUN files=<n> of=<m>` and `TESTRUN cases=<n> of=<m>`, and the cases that passed in the last run
 # and were kept as passed, not run (`TESTRUN kept=<n>`), summed over its logs; files is testcounts()'s
 # when no log names it; a count nothing gives is null); caseTotal, the cases the run counted as it ran them: the sum of
@@ -377,7 +377,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
     fi
   fi
   # Its ask (slot_ask), held until it ends, so no mutation check of any project runs beside it; the run of a mutation
-  # check that is not a card's Test step's (MUT_RUN, lib/mutate.sh mutone()) makes none. Once it holds its slot, its
+  # check (MUT_RUN, lib/mutate.sh mutone()) makes none. Once it holds its slot, its
   # ask says so (slot_served): the Board's full run, which gives way to an ask not served, starts its files again.
   [ -n "${MUT_RUN:-}" ] || slot_ask || :
   ws=$SECONDS wa=$EPOCHSECONDS
@@ -395,6 +395,8 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   [ -z "$p" ] || keptadd "$1" "$rc" "$b"
   ownskip "$1" "$rc" "${2:-}${3:-}"; [ -n "$TEST_OWNSKIP" ] || { testagain "$1"; ownskip "$1" "$rc" "${2:-}${3:-}"; } # the owner's skip-tests ended the run (lib/skiptests.sh): it does not run again
   TEST_RUN=$((SECONDS - w))
+  [ -n "$SLOT_HOME" ] || slot_free
+  slot_unask
   # A card's run that passed with a file whose filter ran no case, or a changed test file that ran none (nocases()), failed: its exit is 1 and
   # <worktree>.noresult says why (nocasewhy(), lib/zerotests.sh: no result for voidrun(), or a changed test file's zero cases for a test-fix round).
   # cardvoid() calls dropfilter() to retry a file in full when its filter ran no case. Nothing in the run counts as a pass on re-run (flakyrun(): f).
@@ -418,14 +420,12 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
     elif [ -n "$f" ] && [ "$wn" -le "$TEST_GIVEN" ] 2>/dev/null; then narrowstop "the test command, given $TEST_GIVEN test file(s), reported $wn test files before it had begun them all: $f, run alone by test.fileCommand, ran test files it is not given, so its run was stopped" > "$1.stop"
     elif [ -n "$f" ]; then narrowstop "the test command, given $TEST_GIVEN test file(s), reported $wn test files: $f, run alone by test.fileCommand, ran test files it is not given, so its run was stopped" > "$1.stop"
     else narrowstop "the test command, given $TEST_GIVEN test file(s), reported $wn test files: it runs test files it is not given, so its run was stopped" > "$1.stop"; fi
-    cat "$1.stop" >> "$1.test"; [ -n "$SLOT_HOME" ] || slot_free; slot_unask; return 1
+    cat "$1.stop" >> "$1.test"; return 1
   fi
   if ! testsave "$@"; then
     echo 'conveyor: could not save the passes before review' >> "$1.test"
     rm -f "$1.rerun"; rc=1
   fi
-  [ -n "$SLOT_HOME" ] || slot_free
-  slot_unask
   # A pass on re-run goes to the flaky-test record now, before a later run clears <worktree>.first; so do
   # the cases of a run again that failed which passed in it (f: its failures).
   if [ -e "$1.first" ]; then if [ $rc = 0 ]; then flakyrun "$1"; else flakyrun "$1" "${f:-}"; fi; fi
@@ -911,8 +911,9 @@ testonce() { # <worktree> <cmd>
   printf '%s\n' "$lim" > "$1.limit" || return 1
   [ -z "${TALIMIT:-}" ] || talimit "$lim"
   [ "$hard" = 0 ] || hard=$(awk -v n="$hard" -v f="$lf" "$LOADSCALE") || hard=$TEST_HARD
-  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY TEST_TIMED PACK MUT_RUN CONVEYOR_GUARD_BIN CONVEYOR_STDB_SOCK && { if [ -n "${TEST_SUITE_CORES:-}" ]; then slot_suite "$TEST_SUITE_CORES" "$1.cores"; else { [ -n "$SLOT_HOME" ] || slot_mine; } && { [ -z "${TEST_SUITE_ONE_CMD:-}" ] || [ -z "$SLOT_CPUS" ] || { read -ra _sc <<<"$SLOT_CPUS" && printf '1 %s\n' "${#_sc[@]}" > "$1.cores"; }; }; fi; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
-    CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_LIVE=$(loadlive) CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" "${priority[@]}" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
+  # Unsetting card's local rank can expose an exported outer value. Remove it from the command environment too.
+  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY TEST_TIMED PACK MUT_RUN CONVEYOR_TEST_LANDING CONVEYOR_GUARD_BIN CONVEYOR_STDB_SOCK && { if [ -n "${TEST_SUITE_CORES:-}" ]; then slot_suite "$TEST_SUITE_CORES" "$1.cores"; else { [ -n "$SLOT_HOME" ] || slot_mine; } && { [ -z "${TEST_SUITE_ONE_CMD:-}" ] || [ -z "$SLOT_CPUS" ] || { read -ra _sc <<<"$SLOT_CPUS" && printf '1 %s\n' "${#_sc[@]}" > "$1.cores"; }; }; fi; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
+    CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_LIVE=$(loadlive) CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec env -u CONVEYOR_TEST_LANDING "${KEEP[@]}" timeout --kill-after=30 "$hard" "${priority[@]}" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
   pid=$!; testclock $pid "$1.turnwait" "$lim" & clock=$!
   watch $pid "$1.test" "$1.live" test; rc=$?
   kill $clock 2>/dev/null; wait $clock 2>/dev/null; rm -f "$1.turnwait"

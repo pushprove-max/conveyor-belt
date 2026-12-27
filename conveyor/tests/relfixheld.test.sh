@@ -278,11 +278,11 @@ t_relfixpushbatch() {
     && git -C "$T/$CASE/origin" merge-base --is-ancestor "$fix20" main 2>/dev/null \
     && git -C "$T/$CASE/origin" merge-base --is-ancestor "$fixc" main 2>/dev/null \
     || fail "pushturn did not push landed release fixes immediately past pushbatchwhen=5 (exit $RC): $(cat "$T/$CASE/run.out")"
-  # Once all release fix commits are at origin (even before relfixes marks restarted), an unrelated landing stays held by pushbatch.
+  # With more work queued, fixes already at origin must not flush an unrelated landing.
   echo other > "$R/other.txt" && git -C "$R" add -A && git -C "$R" commit -qm 'other #30' && other=$(git -C "$R" rev-parse HEAD) \
     && jq -cn --arg s "$other" '{card: "c20261119T115000-p-30", issue: 30, step: "landed", time: "2026-11-19T11:50:00Z", tokens: {claude: 0, codex: 0},
       result: "ok", sha: $s, reason: "", product: false}' >> "$ST/cards.jsonl" || fail "unrelated card could not be landed"
-  fx_in "$turn"
+  fx_in "idlequeue() { return 1; }; $turn"
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 'the rule Push after a combined test run holds the push until its run is due (pushbatchwhen)' ] \
     && ! git -C "$T/$CASE/origin" merge-base --is-ancestor "$other" main 2>/dev/null \
     || fail "pushturn bypassed pushbatch for unrelated landing after all release fixes were already at origin (exit $RC): $(cat "$T/$CASE/run.out")"
@@ -423,85 +423,98 @@ t_relfixwhole() {
 # (test.fullPerFile not true), pinning it to 1 core with thread caps of 1 regardless of suiteAtOnce in parallel mode.
 # Checks parallel (chosen core count, no thread caps, reserveCores respected), serial (1 core, thread caps, cut reason
 # names cores), test.fullPerFile true (still 1 core, no false cut note), and a card's own test step (still 1 core).
-t_relsuitecores() {
-  command -v taskset >/dev/null || return 0
-  local lock=$T/$CASE/cards/release/lock log=$T/$CASE/cards/release/run.log usable=() total want gotcaps ncpu host hostbak=''
+# Give each release run its own case deadline. Only the real child can report its affinity and inherited caps.
+suitecores_setup() {
+  local usable=()
   local probe='l=$(taskset -cp "$$"); l=${l##*: }; n=0; IFS=, read -ra r <<<"$l"; cs=""
     for x in "${r[@]}"; do for ((i = 10#${x%-*}; i <= 10#${x#*-}; i++)); do cs="$cs $i"; n=$((n + 1)); done; done
     printf "count=%d\ncores=%s\nGOMAXPROCS=%s\nRAYON_NUM_THREADS=%s\nOMP_NUM_THREADS=%s\nOPENBLAS_NUM_THREADS=%s\nUV_THREADPOOL_SIZE=%s\nCONVEYOR_WORKER_THREADS=%s\n" \
       "$n" "${cs# }" "${GOMAXPROCS-unset}" "${RAYON_NUM_THREADS-unset}" "${OMP_NUM_THREADS-unset}" \
       "${OPENBLAS_NUM_THREADS-unset}" "${UV_THREADPOOL_SIZE-unset}" "${CONVEYOR_WORKER_THREADS-unset}" > "$STUB/env"'
   runsetup "$probe"$'\nexit "$(cat "$STUB/exit" 2>/dev/null || echo 0)"'
-  host=$XDG_CONFIG_HOME/conveyor/host.json
-  mkdir -p "${host%/*}"
-  [ ! -f "$host" ] || hostbak=$(cat "$host")
   mapfile -t usable < <(slot_cpus)
   total=${#usable[@]}
-  ncpu=$(p_ncpu)
   # Use a private pool with no inherited CONVEYOR_TEST_SLOT so SLOT_HOME is empty and testonce() runs the real
   # production slot_mine() / slot_suite() branch (never touches the machine's /tmp/conveyor-test-slots pool).
-  local pool=$T/$CASE/ownpool
-  export CONVEYOR_TEST_POOL="$total:$pool"
+  export CONVEYOR_TEST_POOL="$total:$T/$CASE/ownpool"
   unset CONVEYOR_TEST_SLOT
   unset GOMAXPROCS RAYON_NUM_THREADS OMP_NUM_THREADS OPENBLAS_NUM_THREADS UV_THREADPOOL_SIZE CONVEYOR_WORKER_THREADS
+}
 
-  # 1. Parallel mode with suiteAtOnce=4 (single-command test.full, test.fullPerFile not true).
+suitecores_run() {
+  local lock=$T/$CASE/cards/release/lock log=$T/$CASE/cards/release/run.log
+  loop release-run prep 1.1.0 "$1" > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+    || fail "$1 release-prep did not finish: $(cat "$T/$CASE/out" "$log" 2>/dev/null)"
+  gotcaps=$(cat "$STUB/env" 2>/dev/null)
+}
+
+t_relsuitecores() {
+  command -v taskset >/dev/null || return 0
+  local total want gotcaps
+  suitecores_setup
   want=$((total < 4 ? total : 4))
   loop control atonce 4 > /dev/null 2>&1 || fail "could not set suiteAtOnce 4"
-  rm -f "$ST/suites.jsonl" "$STUB/env" "$STUB/exit"
-  loop release-run prep 1.1.0 --parallel > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
-    || fail "parallel release-prep did not finish: $(cat "$T/$CASE/out" "$log" 2>/dev/null)"
-  gotcaps=$(cat "$STUB/env" 2>/dev/null)
+  suitecores_run --parallel
   grep -qx "count=$want" <<<"$gotcaps" \
     && grep -qx 'GOMAXPROCS=unset' <<<"$gotcaps" && grep -qx 'RAYON_NUM_THREADS=unset' <<<"$gotcaps" \
     && grep -qx 'OMP_NUM_THREADS=unset' <<<"$gotcaps" && grep -qx 'OPENBLAS_NUM_THREADS=unset' <<<"$gotcaps" \
     && grep -qx 'UV_THREADPOOL_SIZE=unset' <<<"$gotcaps" && grep -qx 'CONVEYOR_WORKER_THREADS=unset' <<<"$gotcaps" \
     || fail "parallel single-command suite did not get $want cores with no thread caps: $gotcaps"
+}
 
-  # 2. reserveCores caps usable cores below suiteAtOnce: never pins to a reserved core.
+t_relsuitecoresreserved() {
+  command -v taskset >/dev/null || return 0
+  local total gotcaps ncpu host hostbak=''
+  suitecores_setup
+  ncpu=$(p_ncpu)
   if [ "$ncpu" -ge 3 ]; then
+    host=$XDG_CONFIG_HOME/conveyor/host.json
+    mkdir -p "${host%/*}"
+    [ ! -f "$host" ] || hostbak=$(cat "$host")
     jq -cn --argjson r "$((ncpu - 2))" '($h // {}) + {reserveCores: $r}' --argjson h "${hostbak:-null}" > "$host"
     loop control atonce 8 > /dev/null 2>&1 || fail "could not set suiteAtOnce 8"
-    rm -f "$ST/suites.jsonl" "$STUB/env" "$STUB/exit"
-    loop release-run prep 1.1.0 --parallel > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
-      || fail "reserved-core release-prep did not finish: $(cat "$T/$CASE/out" "$log" 2>/dev/null)"
-    gotcaps=$(cat "$STUB/env" 2>/dev/null)
+    suitecores_run --parallel
     grep -qx 'count=2' <<<"$gotcaps" && grep -qx 'cores=0 1' <<<"$gotcaps" && grep -qx 'GOMAXPROCS=unset' <<<"$gotcaps" \
       || fail "parallel suite did not respect reserveCores (expected 2 cores: 0 1, no caps): $gotcaps"
     if [ -n "$hostbak" ]; then printf '%s\n' "$hostbak" > "$host"; else rm -f "$host"; fi
   fi
+}
 
-  # 3. Serial mode keeps 1 core with thread caps and reports core count when cut at time limit (exit 124).
-  rm -f "$ST/suites.jsonl" "$STUB/env"
+t_relsuitecoresserial() {
+  command -v taskset >/dev/null || return 0
+  local total gotcaps log=$T/$CASE/cards/release/run.log
+  suitecores_setup
   echo 124 > "$STUB/exit"
-  loop release-run prep 1.1.0 --serial > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
-    || fail "serial cut release-prep did not finish: $(cat "$T/$CASE/out" "$log" 2>/dev/null)"
-  gotcaps=$(cat "$STUB/env" 2>/dev/null)
+  suitecores_run --serial
   grep -qx 'count=1' <<<"$gotcaps" && grep -qx 'GOMAXPROCS=1' <<<"$gotcaps" && grep -qx 'CONVEYOR_WORKER_THREADS=1' <<<"$gotcaps" \
     || fail "serial single-command suite did not keep 1 core with thread caps: $gotcaps"
   if [ "$total" -gt 1 ]; then
     grep -qF "; ran on 1 of $total cores" "$log" \
       || fail "serial cut suite did not report 1 of $total cores: $(cat "$log" 2>/dev/null)"
   fi
+}
 
-  # 4. test.fullPerFile true in parallel mode stays on 1 core with thread caps and does not falsely note 1 core on cut.
+t_relsuitecoresperfile() {
+  command -v taskset >/dev/null || return 0
+  local total gotcaps log=$T/$CASE/cards/release/run.log
+  suitecores_setup
   tune '.test.fullPerFile = true'
   loop control atonce 4 > /dev/null 2>&1 || fail "could not set suiteAtOnce 4"
-  rm -f "$ST/suites.jsonl" "$STUB/env"
   echo 124 > "$STUB/exit"
-  loop release-run prep 1.1.0 --parallel > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
-    || fail "fullPerFile release-prep did not finish: $(cat "$T/$CASE/out" "$log" 2>/dev/null)"
-  gotcaps=$(cat "$STUB/env" 2>/dev/null)
+  suitecores_run --parallel
   grep -qx 'count=1' <<<"$gotcaps" && grep -qx 'GOMAXPROCS=1' <<<"$gotcaps" \
     || fail "fullPerFile suite did not keep slot_mine 1 core with thread caps: $gotcaps"
   ! grep -qF 'ran on 1 of' "$log" \
     || fail "fullPerFile suite falsely reported ran on 1 of N cores: $(cat "$log" 2>/dev/null)"
+}
 
-  # 5. A card's own test step still runs on 1 core with slot_mine thread caps.
+t_relsuitecorescard() {
+  command -v taskset >/dev/null || return 0
+  local total gotcaps
+  suitecores_setup
   tune '.test.fullPerFile = false | .test.fileCommand = ". \"$STUB/full-cmd\""'
   mkdir -p "$R/t" && fx_wt 'echo "# change" >> t/a.test.sh' t/a.test.sh 'exit 0'
-  rm -f "$STUB/env" "$STUB/exit"
-  fx_in "export CONVEYOR_TEST_POOL='$total:$pool'; unset CONVEYOR_TEST_SLOT GOMAXPROCS RAYON_NUM_THREADS OMP_NUM_THREADS OPENBLAS_NUM_THREADS UV_THREADPOOL_SIZE CONVEYOR_WORKER_THREADS; tests '$FXWT'"
+  fx_in "export CONVEYOR_TEST_POOL='$CONVEYOR_TEST_POOL'; unset CONVEYOR_TEST_SLOT GOMAXPROCS RAYON_NUM_THREADS OMP_NUM_THREADS OPENBLAS_NUM_THREADS UV_THREADPOOL_SIZE CONVEYOR_WORKER_THREADS; tests '$FXWT'"
   [ "$RC" = 0 ] && [ -s "$STUB/env" ] || fail "card test step failed or did not run (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.test" 2>/dev/null)"
   gotcaps=$(cat "$STUB/env" 2>/dev/null)
   grep -qx 'count=1' <<<"$gotcaps" && grep -qx 'GOMAXPROCS=1' <<<"$gotcaps" \

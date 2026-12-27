@@ -233,9 +233,10 @@ pushone() { # <card> <issue> [<commit>]
   a=$(pushed) && a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) && before=("$a") && nb=("$a")
   a=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) && before+=("$a") && [ ${#nb[@]} != 0 ] || nb=("${before[@]}")
   # Main as it is now, with its landed lines (mainsha()), runs the test files linked to its landings first (pushtests()),
-  # and that commit is pushed: one that lands meanwhile waits for the next push. A given commit had the full test run.
+  # and that commit is pushed: one that lands meanwhile waits for the next push. A full run still owes batch checks.
   at=${want:-refs/heads/$BRANCH}
-  if [ -z "$want" ] && sha=$(mainsha); then
+  sha=$want
+  if { [ -n "$want" ] && pushbatch; } || { [ -z "$want" ] && sha=$(mainsha); }; then
     pushing "$sha" tests; pushtests "$1" "$2" "$sha" "${before[@]}" || return 1; at=$sha
   fi
   # A pre-push hook that failed naming test files that each pass alone (hookalone()) failed under load, not in the
@@ -1000,19 +1001,45 @@ hookfailed() { # <trace2 event file>
   local c
   c=$(hookcode "$1") && [ -n "$c" ]
 }
+# The push line displays only the first failure. Older lines have only that name, cut at 100 for files.
+PUSHMATCH='def pushmatch($p):
+  ($p.failedChecks // [$p.check | strings]) as $keys
+  | (.push.check | IN($keys[]))
+    or any(.post.checks[]?; ("batch " + .) | IN($keys[]))
+    or any(.cases[]?; (.file | strings | if $p.failedChecks then . else .[0:100] end) | IN($keys[]));'
 # The last push failed its check (kind check) on the commit main is at now: the loop does not push again until main
 # moves (a fix lands), for the check fails the same way on the same commit. A failure of the run before the push
 # (pushtests()) holds it only while the push check is on (pushcheck()): turned off, that run does not run again. One of
 # every test file (PUSHALL) holds it only while that run is still the one that runs (pushall()): once the owner picks
 # the linked files, those run. Bug: that failure held the commit, so the run the owner picked never started.
-checkheld() {
+checkheld() { # [batchcheck: a later tip also waits for every open fix for the failed checks while the failed commit is unpushed]
   local tip on=true all=true
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
   pushcheck || on=false
   pushall || all=false
-  local held
-  held=$(recordask checkheld "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
-  [ "$held" = true ]
+  local held disabled='' cards c
+  pushbatch || disabled=$PUSHBATCHFAIL
+  held=$(recordask "${1:-checkheld}" "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" "$disabled" </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
+  if [ "${1:-checkheld}" != batchcheck ] || [ "$held" = true ] || [ "$held" = false ]; then
+    [ "$held" = true ]
+    return
+  fi
+  local sha
+  sha=$(jq -r '.sha // ""' <<<"$held") || return 2
+  if [ -n "$sha" ]; then
+    git merge-base --is-ancestor "$sha" "$tip" && ! atorigin "$sha" || return 1
+  fi
+  # A later failure may share an earlier entry, even when it has no entry of its own.
+  if [ -e "$MAINRED" ]; then
+    # Keep an unpicked entry (empty card id) distinct from no matching entry.
+    cards=$(jq -r --argjson p "$held" "$PUSHMATCH"'.reds[] | select(pushmatch($p)) | "card:" + (.card // "")' "$MAINRED") || return 2
+    while IFS= read -r c; do
+      [ -n "$c" ] && redopen "${c#card:}" </dev/null && return 0
+    done <<<"$cards"
+  fi
+  # A hand commit changes the tip without changing the last landing (the retry key).
+  [ -n "${triedwhy:-}" ] || batchretry=1
+  return 1
 }
 # Has the pack's remote this commit? Yes when the last push that worked to its branch, or that branch as last seen
 # here, holds it.
@@ -1194,9 +1221,9 @@ PUSHBATCHWAIT='the rule Push after a combined test run holds the push until its 
 # The run of the rule Push after a combined test run is due, as the control record's rules.pushbatchwhen says: a number
 # of landings, when that many of the landings in main are not at origin (atorigin()); a UTC time of day (HH:MM), when
 # one of them landed before that time last came (today's, once it has passed, else yesterday's), now as clock() has
-# it. Fails when the record or the card records cannot be read, so a push is held then.
+# it. Flush early when idle. pushfixowed handles landed release fixes separately.
 batchdue() {
-  local w at=() a t
+  local w at=() a t due IDLEOPEN
   t=$(clock) || return 1
   w=$(ctl 2>/dev/null | jq -er '.rules.pushbatchwhen | select(type == "number" or type == "string")' 2>/dev/null) || return 1
   if [[ $w == *:* ]]; then
@@ -1208,13 +1235,16 @@ batchdue() {
     [ -z "$a" ] || ! a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) || at+=("$a")
   done
   # Reset the loop's caught URG trap in a subshell before the pipeline starts.
-  ( stdb ask lines cards 2>/dev/null | jq -se --rawfile in <(git rev-list "refs/heads/$BRANCH" --not "${at[@]}" 2>/dev/null) \
-    --arg w "$w" --arg now "$t" '
+  due=$(stdb ask lines cards | jq -sr --rawfile in <(git rev-list "refs/heads/$BRANCH" --not "${at[@]}" 2>/dev/null) \
+    --arg w "$w" --arg now "$t" "$RELFIXJQ"'
     ($in | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $c
     | [.[] | select(.step == "landed" and (.sha | type) == "string" and $c[.sha])] as $l
-    | if $w | test("^[0-9]+$") then ($l | length) >= ($w | tonumber)
+    | (if $w | test("^[0-9]+$") then ($l | length) >= ($w | tonumber)
       else ($now[0:11] + $w + ":00Z") as $t | (if $t <= $now then $t else $t | fromdate - 86400 | todate end) as $last
-        | any($l[]; .time < $last) end' ) > /dev/null 2>&1
+        | any($l[]; .time < $last) end) as $due
+    | if $due then "due"
+      elif $l != [] and onbelt == [] then "idle" else "wait" end') || return 1
+  [ "$due" = due ] || { [ "$due" = idle ] && IDLEOPEN=$(openissues "$FIELDS") && idlequeue; }
 }
 # The worker's push: with the pack read (nopack), no
 # push running (pusher) and no restart wait left (new), the owed push (owed) is started beside the cards as a job, its pid
@@ -1261,21 +1291,26 @@ pushrestart() {
   if (( SECONDS >= restartlimit )); then new=''; else deadline=$restartlimit; fi
 }
 pushturn() {
-  local why='' c n failed='' batchdelay='' attempt='' status push_event
+  local why='' c n batchdelay='' attempt='' status push_event check=checkheld batchretry=''
   batchheld=''
   if [ -n "$pusher" ] || [ -n "$nopack" ]; then pushheld ""; return; fi
   readowed || { status=$?; pushstep=owed; return "$status"; }
   if [ -n "$owed" ]; then
     if [ -n "$new" ]; then why="$PUSHRESTART"
-    elif pushbatch && ! batchdue && ! pushfixowed; then
+    elif pushbatch && check=batchcheck && ! batchdue && ! pushfixowed; then
       [ -z "$batchdelay" ] || deadline=$((SECONDS + batchdelay))
       why="$PUSHBATCHWAIT"
-    elif [ "$owed" = "$tried" ] && [ $((SECONDS - triedat)) -lt "$PUSH_RETRY" ]; then
+    elif checkheld "$check"; then
+      why="its last push failed its check on main's commit; no push starts until main moves"
+      [ "$check" != batchcheck ] || why="the batch waits for main to move and for each fix card of the failed checks to close or land"
+    elif status=$? && [ "$status" != 1 ]; then
+      pushstep=checkheld
+      return "$status"
+    elif [ -z "$batchretry" ] && [ "$owed" = "$tried" ] && [ $((SECONDS - triedat)) -lt "$PUSH_RETRY" ]; then
       deadline=$((triedat + PUSH_RETRY))
       if [ -n "${triedwhy:-}" ]; then why="its last push did not start: $triedwhy; the next try waits for the pack's pushRetry time"
       else why="its last push failed; the next try waits for the pack's pushRetry time"; fi
     else
-      if checkheld; then failed=1; else status=$?; [ "$status" = 1 ] || { pushstep=checkheld; return "$status"; }; fi
       # Both modes skip turn messages during a push. Publish before serve's last pin check.
       : > "$PUSHSTATE.busy" || { pushstep=busy; return 1; }
       if [ -n "${serve:-}" ]; then
@@ -1284,13 +1319,9 @@ pushturn() {
       fi
       attempt=$owed
       fillat=''
-      if [ -n "$failed" ]; then
-        why="its last push failed its check on main's commit; no push starts until main moves"
-      else
-        read -r c n _ <<<"$owed"
-        rm -f "$PUSHLOOP" || { pushstep=busy; return 1; }
-        push_choice=${EPOCHREALTIME/[.,]/} push "$c" "$n" & pusher=$!
-      fi
+      read -r c n _ <<<"$owed"
+      rm -f "$PUSHLOOP" || { pushstep=busy; return 1; }
+      push_choice=${EPOCHREALTIME/[.,]/} push "$c" "$n" & pusher=$!
     fi
     if [ -n "$why" ] && [ -z "$new" ] && pushfillturn; then
       readowed || { status=$?; pushstep=owed; return "$status"; }
@@ -1308,8 +1339,8 @@ pushturn() {
 # from run.json.fixes and live $TACARDS no-issue release fix cards via relfixlist() all landed), is in main and not at
 # origin (atorigin()), for pushturn(). A push
 # block's fix card: a card a push entry of $MAINRED names (redfix.sh pushred()), or one an entry names that holds a
-# case of the file the last push line names as its failed check (the run before the push files each failed file
-# through mainred(): pushtests(), lib/pushrun.sh; its record's check is the first, cut at 100 characters). Bug: that
+# failed check or file of the last push (the run before the push files each failed file
+# through mainred(): pushtests(), lib/pushrun.sh). Bug: that
 # second kind waited for the batch rule. A transport failure (the remote could not be reached) is no line of that
 # choice: it says nothing of the check, so the fix's landing is tried again after the pack's pushRetry time, not held
 # for the batch. Bug: an immediate push of the fix that met no remote put it back on the batch schedule.
@@ -1320,9 +1351,9 @@ pushfixowed() {
   while read -r s; do
     [ -n "$s" ] && git merge-base --is-ancestor "$s" "refs/heads/$BRANCH" 2>/dev/null && ! atorigin "$s" && return 0
   done < <(
-    stdb ask lines cards 2>/dev/null | jq -rs --slurpfile r <(jq -c '[.reds[]? | objects]' "$MAINRED" 2>/dev/null || echo '[]') '
-      (map(select(.step == "push" and .kind != "transport")) | last // {} | if .result == "fail" and .kind == "check" then (.check | strings) // null else null end) as $k
-      | [($r[0] // [])[] | select(.push != null or ($k != null and any(.cases[]?; (.file // "" | tostring | .[0:100]) == $k))) | .card | strings] as $c
+    stdb ask lines cards 2>/dev/null | jq -rs --slurpfile r <(jq -c '[.reds[]? | objects]' "$MAINRED" 2>/dev/null || echo '[]') "$PUSHMATCH"'
+      ((map(select(.step == "push" and .kind != "transport")) | last | select(.result == "fail" and .kind == "check")) // {}) as $p
+      | [($r[0] // [])[] | select(.push != null or pushmatch($p)) | .card | strings] as $c
       | .[] | select(.step == "landed" and (.card | IN($c[])) and (.sha | type) == "string") | .sha' 2>/dev/null
     if [ -e "$rel" ] && r=$(jq -ce 'objects
       | select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
@@ -1504,10 +1535,7 @@ pushended() {
 # (claudepurge(), on the account its worktree line names), first, while the worktree's real path can still be read,
 # its OpenCode sessions (ocpurge(): the ids in <worktree>.ocids, deleted best-effort) and its agy conversations
 # (agypurge(): the ids in <worktree>.agyids, cleaned best-effort).
-# Its Test step's mutation check's copy (<worktree>.mut, mutgate(), lib/mutate.sh) and the files beside it, which the
-# check removes as it ends: a card shut during the check (`conveyor.sh shut`) is killed before that. block() removes it
-# too where it keeps the worktree. And the reply a session gave before its mutation resume (<worktree>.mutreply, mutsession()),
-# which only a review fix round reads and removes (cardfix(), lib/card.sh): a build's or test fix's resume leaves it.
+# Remove any old mutation worktree and its files, including a saved reply from a previous engine version.
 # It also removes the temporary checkout of the Before screenshots (<worktree>.shotbase, beforeshots()) and its mark,
 # and the pictures of `conveyor.sh shots` with its run count and start/capture marks (<worktree>.shots.d/:
 # commands/shots.sh, lib/mockup.sh; a killed run's scratch folder is removed by shots()'s trap).

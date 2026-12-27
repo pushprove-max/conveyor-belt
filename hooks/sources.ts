@@ -189,7 +189,7 @@ export type Drafts = { repo: string; tag: string; versions: string[] }
 // (pushLast: by loop, now for Push now, full for Push landed; started false when it never reached a commit, why then;
 // ahead, the commits of main at its end the remote still lacks), and unpushed, how many landed commits wait for a push.
 export type Push = {
-  repo: string; unpushed: number
+  repo: string; unpushed: number; batch: boolean
   running: { since: number | null; sha: string; stage: string; pid: number | null; log: string; line: string; sec: number | null; stale: boolean } | null
   last: { at: number | null; by: string; started: boolean; why: string; sha: string; ok: boolean; ahead: number | null; check: string; log: string } | null
 }
@@ -463,10 +463,11 @@ const ratesOf = (m: any): Rates | null => {
   const p = m.projection && typeof m.projection === 'object' ? m.projection : {}
   return { repo: '', h24, d7, queueEmptyHours: num(p.queueEmptyHours), dayUsdAtMidnight: num(p.dayUsdAtMidnight) }
 }
-const pushOf =(repo: string, h: any): Push => {
+const pushOf =(repo: string, j: any): Push => {
+  const h = j.health
   const r = h?.pushing, l = h?.pushLast
   return {
-    repo, unpushed: Array.isArray(h?.unpushed) ? h.unpushed.length : 0,
+    repo, batch: j.control?.rules?.pushbatch === true, unpushed: Array.isArray(h?.unpushed) ? h.unpushed.length : 0,
     running: r && typeof r === 'object' ? { since: time(r.since), sha: one(r.sha), stage: one(r.stage), pid: num(r.pid), log: one(r.log), line: one(r.line), sec: num(r.sec), stale: r.stale === true } : null,
     last: l && typeof l === 'object' ? { at: time(l.time), by: one(l.by), started: l.started !== false, why: one(l.why), sha: one(l.sha), ok: l.ok === true, ahead: num(l.ahead), check: one(l.check), log: one(l.log) } : null,
   }
@@ -615,7 +616,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     // day, as landed holds only today's landings.
     unpushed: (Array.isArray(j.open?.held) ? j.open.held : []).filter((x: any) => x && num(x.issue) !== null && Array.isArray(x.reasons)
       && x.reasons.some((r: any) => r && r.kind === 'card' && r.notPushed === true)).map((x: any) => x.issue as number).sort((a: number, b: number) => a - b),
-    push: pushOf(repo, j.health),
+    push: pushOf(repo, j),
     // When the kept snapshot was made (null from a snapshot that does not say).
     snapshotAt: time(j.snapshotAt),
     rates: ratesOf(j.metrics),
@@ -1639,7 +1640,7 @@ const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (sna
   if (!l.started) return wrap([`✗ ${of}${who} started no push${l.why ? `: ${l.why}` : ''}`, ...ahead], C.bad)
   const at = l.sha ? ` ${l.sha.slice(0, 12)}` : ''
   if (!l.ok) return wrap([`✗ ${of}${who} of${at} failed${l.check ? `: ${l.check} failed` : ''}`, ...log(l.log), ...ahead], C.bad)
-  return wrap([`✓ ${of}${who} of${at} passed ${since(l.at, s.now)} ago`, ...ahead], ahead.length ? C.you : C.ok)
+  return wrap([`✓ ${of}${who} of${at} passed ${since(l.at, s.now)} ago`, ...ahead], ahead.length && !p.batch ? C.you : C.ok)
 })
 
 // QUEUE: the next five, numbered, the title cut to fit and the priority right-aligned; then the

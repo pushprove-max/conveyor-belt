@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# The engine copy a case makes: each case file that copies the engine sources this file.
+# Engine copies and sandbox stubs shared by the runner and standalone fixtures.
+
+sandboxstubs() {
+  printf '#!/usr/bin/env bash\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' > "$G/bwrap"
+  printf '#!/usr/bin/env bash\nwhile [ "$1" != -p ]; do shift; done; shift 2; exec "$@"\n' > "$G/sandbox-exec"
+  chmod +x "$G/bwrap" "$G/sandbox-exec" || fail "the sandbox stubs"
+}
 
 # The engine ($SRC) copied into <dest> (made if missing), never its state/ folder and its tests/ only with
 # --with-tests. On a checkout the loop runs in, state/ is the loop's own records and kept work (GBs): each copy of it

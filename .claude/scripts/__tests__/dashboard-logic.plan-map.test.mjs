@@ -73,7 +73,9 @@ test('plan map batchOf: the batch mockup digest is a sha256, the same on each is
 // never triggered a redraw after the draft read finished (or on a filing-only plan).
 test('PLAN_FILE.docState: transitions unread -> loading -> ready, failed and retry across readDoc', async () => {
   let resolveFetch;
-  const localCtx = { window: { fetch: () => new Promise((r) => { resolveFetch = r; }) } };
+  const localCtx = { window: { AbortController, setTimeout, clearTimeout, DASH_APP: { goLogin: (r) => r },
+    fetch: () => new Promise((r) => { resolveFetch = r; }) } };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-state.js', import.meta.url), 'utf8'), localCtx);
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), localCtx);
   const LPF = localCtx.window.PLAN_FILE;
   const okRes = (text) => ({ ok: true, headers: new Map([['Content-Type', 'text/plain; charset=utf-8']]), text: async () => text });

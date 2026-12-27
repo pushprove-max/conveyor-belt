@@ -941,9 +941,8 @@ Tests:
   when there is no map, when the map was made with another test command, when the commit of the map is not in the
   history, or when the language of your project changed ([The test map](configuration.md#the-test-map)).
 - `mutate <test file>` runs a mutation check of one test file now: it changes a line of the code the file tests, up
-  to 20 times, and records which changes the file caught. With `rules.mutidle` on, `serve` runs checks automatically when no card is in
-  its build or test step and no test of another project runs on the machine (`conveyor/README.md`, Mutation checks).
-  `mutate ask <test file>...` puts files at the front of that queue and starts no check (the Board's Mutation check).
+  to 20 times, and records which changes the file caught. The Board's Mutation check uses
+  `mutate ask <test file>...` to run the files you choose in the background, one at a time.
 - `test-settings` saves a test setting in the pack: a "slow on purpose" mark,
   whether slow files file issues, the test-speed survey (`survey off|weekly|monthly`, off by default) and its hour (`survey-hour <0-23>`), the time the test history starts at (saved in the control record), and the test command that records a Wall only file's CPU time (`conveyor/README.md`, The test files in the snapshot).
 - `preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] |
@@ -1671,8 +1670,7 @@ Reading the belt:
   no sign-in, so `gh` is true and `ghReached` reports whether Conveyor can use the issue folder.
   The `stuck` list of the health record names an open card
   with no new step and no output for longer than the pack's `tunables.stuck`, or `tunables.sessionStuck` for a build,
-  fix or rebase session. The files of a card's mutation check, `<card>.mut` and `<card>.mut.*` in the cards folder,
-  count as its output in each step. CPU use by a program under the card's process stops the card from going on the list
+  fix or rebase session. CPU use by a program under the card's process stops the card from going on the list
   for this reason: the card's live record keeps the time of that use as `treeCpuAt`. A process stopped by a signal does
   not count. A card can still go on the list for other reasons, for example a stopped process or a test case that runs
   too long. A listed session says what runs in `process`. `gone` means that the card's process ended. `idle` means that
@@ -1809,7 +1807,8 @@ GitHub and releases:
   `release-run atonce --machine local` prints that number for a run on this machine.
   Add `--machine local` at the end to run that one suite on this machine, whatever `control suite-machine` chose.
   `release-run fixcards <version>` files the fix cards of the failed test files of that version's failed run,
-  bundled by area. It files no card for a file that an open fix card of that version names, unless that
+  bundled by area. It counts and skips files that passed their rerun. If more than 100 files need new cards,
+  it files none and says the run broke off. It skips a file that an open fix card of that version names, unless that
   card waits for your release ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)).
 - `release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>]` marks one
   warning of the last diff scan of `release-prep` as a false hit. It keeps `{id, file, text, why, time}` in `release/scan-dismissed.json`

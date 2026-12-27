@@ -469,7 +469,7 @@ def counted(cmd, *a, **k):
         started.append(cmd)
     return real_run(cmd, *a, **k)
 ds.run_script = counted
-class Page:
+class Page(ds.Handler):
     """A stand-in request: logged in, from the page's own address, its reply kept."""
     def __init__(self, inm=None, body=None, patch='2'):  # patch: the X-History-Patch it sends, as the Board's page does
         self.directory, self.out, self.code, self.tag, self.close_connection = OUT, io.BytesIO(), None, None, False
@@ -480,7 +480,6 @@ class Page:
         self.wfile, self.client_address = self.out, ('192.0.2.1', 0)
     def authed(self, store=None): return 'ann'
     def own_page(self): return True
-    reply_head = ds.Handler.reply_head  # the real status, headers and body of send_json(), which writes what it returns
     def send_response(self, code): self.code = code
     def send_header(self, *a): return None
     def end_headers(self): return None
@@ -488,12 +487,12 @@ class Page:
     def send_error(self, code): self.code = code
 def get(inm=None, patch='2'):
     p = Page(inm, patch=patch)
-    ds.Handler.history(p)
+    p.history()
     return p
 def dismiss(did):
     """POST /control dismiss of did, then the host's history after it: the line in sample's declinedRest."""
     d = Page(body={'action': 'dismiss', 'args': [did], 'repo': 'sample'})
-    ds.Handler.control(d)
+    d.control()
     lines = open(SSH_OUT).read().split('\n')
     h = json.loads(lines[0])
     h['declinedRest'] = h['declinedRest'] + [{'id': did, 'repo': 'sample', 'finding': '[P2] a.txt:1 a line', 'dismissed': {'by': 'ann'}}]

@@ -191,7 +191,7 @@ cardsother() { # <the loop's own cards, one a line>
 }
 # Wait for the timer, one of the loop's cards (mine), the
 # machine hold's look (prober, which runends() waits for), the Self-heals upkeep job (keeper, which
-# runends() and a restart wait for) or the sort the pick waits for (sorter, healsonce()) ends, at once when one has ended already. The other jobs (take, relfixes, needsask, maintest, mutnext, idlemerge) never end it:
+# runends() and a restart wait for) or the sort the pick waits for (sorter, healsonce()) ends, at once when one has ended already. The other jobs (take, relfixes, needsask, maintest, idlemerge) never end it:
 # A bare wait -n used to return for unrelated jobs and spin the loop.
 # Bash retains a finished job's status. A wait on it always returns at once,
 # so only include the prober while it runs.
@@ -884,7 +884,8 @@ runpause() {
   { [ "$running" != 0 ] || pushbusy || [ -n "$waits" ]; } && t=$POLL || t=$IDLE
   jobtimer "$turnstart" "$deadline" '' "$lostat" "$reviver" "$scanat" "$scanner" "$archiveat" "$archiver" \
     "$((ktried + UPKEEPGAP))" "$keeper" "$((stried + UPKEEPGAP))" "$surveyor" \
-    "$((mtried + UPKEEPGAP))" "$tester" "$((utried + UPKEEPGAP))" "$muter" \
+    "$((mtried + UPKEEPGAP))" "$tester" \
+    "$((utried + UPKEEPGAP))" '' \
     "$((gtried + UPKEEPGAP))" "$merger" "$((atried + UPKEEPGAP))" "$asker" \
     "$((rtried + UPKEEPGAP))" "$fixer" "$((ttook + UPKEEPGAP))" "$taker"
   deadline=$((SECONDS + t))
@@ -923,14 +924,15 @@ run() { # [max-cards] [serve]
   unset CONVEYOR_STDB_SOCK
   runaccel
   local inhibitor='' inhibitfailed=''
+  local utried=-1000000
   local loopid=$BASHPID reader='' issuewhy='' issuequeue='' issueready='' issueseen reportonly='' issueafter=''
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer worker='' pushwoke='' tried='' batchheld='' ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
-  local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards='' runseen='' swept=''
+  local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f sorter='' nudged='' runcards='' runseen='' swept=''
   local dayspend='' blockrun='[]' bhold='' mhold htold='' swarn='' stold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000
   local landingcards='' others=0 othercards='' # the loop's count of the land-branch cards in building (turncount()), which its pick counts again (turnpick()), and their ids (loop.json's others)
   local inuse hb rev tst
   local scanner='' reviver='' archiver='' surveyor='' checker='' scanat=0 lostat=0 archiveat=''
-  : "$tester" "$muter" "$surveyor" "$pushwoke" # Read by turnside in runjobs.sh and pushwake in runwake.sh.
+  : "$tester" "$surveyor" "$pushwoke" # Read by turnside in runjobs.sh and pushwake in runwake.sh.
   local -A stuck=()
   # The loop's own cards in progress: pid -> "card issue"; took: those it adopted at its start -> the commit they run;
   # ranon: those it started -> the commit it ran then (RAN), which stays theirs when a commit with no engine code
@@ -955,7 +957,7 @@ run() { # [max-cards] [serve]
   recordstart || recordfault "The record server failed to start. No card picked."
   rm -f "$ST/record.error" || exit 1
   speedretry
-  [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; for p in judgelines.jq ranlines.jq linkslive.jq mutants.jq misses.jq; do jqran p "$p" || exit 1; done # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
+  [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; for p in judgelines.jq ranlines.jq linkslive.jq misses.jq; do jqran p "$p" || exit 1; done # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
   if [ -n "$ONLY" ] && [ -z "$serve" ]; then
     [ "$left" -le 0 ] || lim=$left
     left=-1 ONLYNAMED=$ONLY

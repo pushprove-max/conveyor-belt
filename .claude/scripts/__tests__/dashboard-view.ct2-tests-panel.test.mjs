@@ -1260,12 +1260,15 @@ test('Mutation tab: shows generated/noresult counts, folds notMutated, pins surv
   for (const [label, opts, wantState] of [
     ['running before mutants', { mutation: { state: 'running', at: at(1), sha: SHA, tried: 0, killed: 0, of: 0, noresult: 0, survived: [] } }, /Running: it makes its mutants\./],
     ['failed before mutants', { mutation: { state: 'failed', at: at(1), sha: SHA, reason: 'no worktree', tried: 0, killed: 0, of: 0, noresult: 0, survived: [] } }, /Failed: no worktree\./],
-    ['done file queued again', { mutationPlace: 2, mutation: { state: 'done', at: at(5), sha: SHA, killed: 12, of: 20, noresult: 5, survived: [] } }, /Queued: place 2 in the idle queue, 1 ahead\./],
+    ['done file queued again', { mutationPlace: 2, mutation: { state: 'done', at: at(5), sha: SHA, killed: 12, of: 20, noresult: 5, survived: [] } }, /Queued: place 2 in the queue, 1 ahead\./],
   ]) {
     next(w, makeSnap(opts));
     assert.match(mutPane(w).querySelector('.tests-mut-state').textContent, wantState, `${label} keeps expected state text`);
     assert.equal(mutPane(w).querySelector('.tests-mut-counts'), null, `${label} omits generated/noresult counts`);
   }
+  // A paused check used to promise an automatic resume.
+  next(w, makeSnap({ mutation: { state: 'stopped', at: at(1), sha: SHA, tried: 3, of: 20, survived: [] } }));
+  assert.match(mutPane(w).querySelector('.tests-mut-state').textContent, /Choose Mutation check again to resume at mutant 4 of 20/);
   // Running after mutants were generated keeps showing counts (and wins over a stale mutationPlace).
   next(w, makeSnap({ mutationPlace: 1, mutation: { state: 'running', at: at(1), sha: SHA, tried: 3, killed: 2, of: 20, noresult: 2, survived: [] } }));
   assert.equal(mutPane(w).querySelector('.tests-mut-counts').textContent.trim(), '20 generated · 2 gave no result');

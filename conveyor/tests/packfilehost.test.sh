@@ -73,6 +73,43 @@ t_packnodeescape() {
   (cd "$FXWT" && CONVEYOR_TEST_RERUN=$FXWT.rerun bash .conveyor/test-file.sh x.test.mjs) &&
     [ -s "$FXWT/ran" ] || fail "the Node rerun filter missed the escaped name or ran another case"
 }
+
+# Only the one-file runner turns pretest passes into exclusions. Stale passes must never hide retries.
+t_packfileok() {
+  local f=conveyor/tests/b.test.sh marker expected got
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  mkdir -p "$R/conveyor/tests" && printf '%s\n' 't_passed() { :; }' 't_new() { :; }' 't_flaky() { :; }' \
+    'echo "${CONVEYOR_SHELL_TEST_CASE:-all}"' > "$R/$f" || fail "cannot make case file"
+  for marker in clean changed main fail; do
+    printf 'ok\t%s\tpassed\noff\t%s\tflaky\nok\tother\tnew\n' "$f" "$f" > "$R/rerun"
+    case $marker in
+      clean) expected=new ;;
+      changed|main) printf '%s\tsrc.sh\n' "$marker" >> "$R/rerun"; expected='passed new' ;;
+      fail) printf 'fail\t%s\tpassed\n' "$f" >> "$R/rerun"; expected=passed ;;
+    esac
+    got=$(CONVEYOR_TEST_RERUN=$R/rerun bash "$R/.conveyor/test-file.sh" "$f") && [ "$got" = "$expected" ] \
+      || fail "$marker selected '$got', expected '$expected'"
+  done
+}
+
+# Only fileeach supplies the false whole-file time when pretest passes leave some or no cases.
+t_packfileoktime() {
+  local wt=$T/$CASE/w f=conveyor/tests/a.test.sh g=conveyor/tests/b.test.sh
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  mkdir -p "$R/conveyor/tests" "$wt.testlog" &&
+    printf '%s\n' 't_saved() { :; }' 't_left() { :; }' > "$R/$f" &&
+    printf '%s\n' 't_saved() { :; }' > "$R/$g" &&
+    printf 'ok\t%s\tsaved\n' "$f" "$g" > "$wt.rerun" || fail "cannot make pretest fixture"
+  fx_in "export CONVEYOR_TEST_LOG='$wt.testlog' CONVEYOR_TEST_RERUN='$wt.rerun' CONVEYOR_TEST_CASES=''
+    (fileeach one 'bash $R/.conveyor/test-file.sh' '' '' '$wt.testlog/files' '$f' '$g') &&
+    timed '$wt' > '$wt.timesout' && partran '$wt' > '$wt.partial'"
+  [ "$RC" = 0 ] && jq -e '. == {}' "$wt.timesout" >/dev/null &&
+    jq -e --arg f "$f" --arg g "$g" '. == [$f, $g]' "$wt.partial" >/dev/null &&
+    grep -Fxq $'TESTRUN case\t'"$f"$'\tleft' "$wt.testlog/test-file.log" ||
+    fail "wrong timing after pretest skips: $(cat "$T/$CASE/run.out" "$wt.testlog"/*)"
+}
 # Bug it catches: Optimize got no CPU seconds when the host's file command logged no times.
 t_filecpuabsent() {
   setup '[]'

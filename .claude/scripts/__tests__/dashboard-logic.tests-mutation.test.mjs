@@ -14,6 +14,7 @@ const S = {
   ctx: { h: el, now: () => Date.parse('2026-01-01T00:00:10Z'), when: (iso) => iso, refusal: (t) => t, post: null },
 };
 const shared = {
+  button: (text, cls, act, label, click) => ({ click }),
   S, ACTS: { run: 'Run this file now', 'suite-plan': 'Suite speed plan' }, ID: /^[0-9a-f]{12}$/, WAIT: 'wait', SENDING: 'sending', FILES_MAX: 20,
   num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null),
   obj: (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null),
@@ -23,7 +24,7 @@ const shared = {
 };
 let api;
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/tests-mutation.js', import.meta.url), 'utf8'),
-  { window: { DASH_APP: { part: (name, fn) => { api = fn(shared); } } }, Intl });
+  { window: { DASH_APP: { update: { adminOnly: (b) => b }, part: (name, fn) => { api = fn(shared); } } }, Intl });
 const textOf = (parts) => parts.map((p) => p.text).join(' ');
 
 // Bug it catches: a check asked here that resumed a stopped one (its at older than the ask) stayed Queued after it
@@ -68,7 +69,7 @@ test('Stop sends code audits to their dedicated control instead of testaction st
   };
   for (const action of ['ssot-audit', 'fallback-audit', 'guard-audit', 'pattern-scan', 'suite-plan', 'run']) {
     const out = said();
-    api.stop({ action, id });
+    api.stopButton({ action, id }, 'Stop').click();
     await out;
   }
   assert.deepEqual(sent, [
@@ -81,7 +82,7 @@ test('Stop sends code audits to their dedicated control instead of testaction st
 test('stop: a suite plan with no file says its name alone', async () => {
   S.ctx.post = () => Promise.resolve({ ok: true, status: 200, headers: null, text: () => Promise.resolve('stopping') });
   const out = said();
-  api.stop({ action: 'suite-plan', id: 'abcdefabcdef', file: null });
+  api.stopButton({ action: 'suite-plan', id: 'abcdefabcdef', file: null }, 'Stop').click();
   assert.equal(await out, 'Stop sent: Suite speed plan. stopping');
 });
 

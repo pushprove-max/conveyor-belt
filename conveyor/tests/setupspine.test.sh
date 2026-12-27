@@ -32,15 +32,18 @@ spinesetup() { RC=0; OUT=$(cd "$S" && bash "$X" setup "${SPINEARGS[@]}" "$@" 2>&
 
 # A new pack used to pin a stale research model and fail when the lane was made.
 t_setupresearch() {
-  local defaults model
+  local defaults model reported
   sample
+  local ST=$S/conveyor/state
+  mkdir -p "$ST" && clireport || fail "research model report"
+  reported=$(jq -er '.clis.claude[0]' "$ST/clis.json") || fail "no Claude model reported"
   X=$D/conveyor/conveyor.sh
   defaults=$D/conveyor/lib/control-defaults.json
   jq '.defaults.research = {model:"removed", effort:"high"}' "$defaults" > "$defaults.new" && mv "$defaults.new" "$defaults" || fail "research fixture"
   spinesetup --spine no
   [ "$RC" = 0 ] || fail "research setup exited $RC: $OUT"
   model=$(jq -er '.lanes.research | select(.effort == "high") | .model' "$S/.conveyor/project.json") || fail "lost the research effort"
-  [[ $model != removed && $OUT == *"removed is not in force; $model is used"* ]] || fail "wrong research model $model: $OUT"
+  [[ $model != removed && $model == "$reported" && $OUT == *"removed is not in force; $model is used"* ]] || fail "wrong research model $model: $OUT"
   jq -e '.defaults.research.model == "removed"' "$defaults" >/dev/null || fail "setup overwrote the research default"
 }
 

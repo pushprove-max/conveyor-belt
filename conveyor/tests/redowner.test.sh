@@ -19,10 +19,16 @@ t_mainreviewincomplete() {
     verdicts() { jq -cn "{mainRun:{sha:\"abc\"},verdicts:[{case:\"a.test\",verdict:\"main\"}]}"; }
     mainwaited() { echo "wait $2 $3"; }; redbrief() { :; }; settle() { return 1; }
     for gap in "notRun:[\"b.test\"]" "timeout:{sec:30}" "ownLimit:[\"a.test\"]"; do
+      go=""
       rc=1
       cardfailed || :
+      if [[ $gap == notRun:* ]]; then
+        [ "$go" = again ] && [ "$nofast" = "$wt" ] || exit 1
+        go="" rc=1
+        cardfailed || :
+      fi
     done'
-  [ "$(grep -cx "wait abc a.test" "$T/$CASE/run.out")" = 3 ] ||
+  [ "$RC" = 0 ] && [ "$(grep -cx "wait abc a.test" "$T/$CASE/run.out")" = 3 ] ||
     fail "a reviewed card did not wait for main after an incomplete run: $(tail "$T/$CASE/run.out")"
 }
 

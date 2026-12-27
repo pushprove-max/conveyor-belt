@@ -25,7 +25,7 @@ EOF
 }
 # `testissue <file> <title> <body>` as the Board's Tests page sends it; its output in $TCOUT, and nothing filed.
 tcask() {
-  TCOUT=$(loop testissue "$1" "$2" "$3" 2>&1) || fail "testissue $1 \"$2\" with the rule off failed: $TCOUT"
+  TCOUT=$(loop testissue "$1" "$2" "$3") || fail "testissue $1 \"$2\" with the rule off failed: $TCOUT"
   [ "$TCOUT" = "Card queued with no GitHub issue: $2" ] || fail "testissue $1 \"$2\" with the rule off does not say its card is queued: $TCOUT"
   [ ! -e "$STUB/filed" ] || fail "testissue $1 \"$2\" with the rule off filed a GitHub issue: $(cat "$STUB/filed")"
 }

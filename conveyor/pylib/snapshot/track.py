@@ -9,7 +9,7 @@ NAMES = ["queued", "picked", "worktree ready", "dependencies linked", "brief wri
          "review 3", "tests", "rebuild", "landing", "pushed", "issue closed", "follow-ups filed"]
 SIX = ["Build", "Review", "Fix", "Test", "Land", "Push"]
 FAILS = ("pushfail", "pushheld", "issuefail")
-AFTER = {"push": "pushing", "pushfail": "push failed; it is tried again", "pushheld": "push failed its check; tried again once main moves",
+AFTER = {"push": "pushing", "pushfail": "push failed; it is tried again", "pushheld": "push failed its check and waits for a fix",
          "issue": "waiting for GitHub to close the issue", "issuefail": "GitHub did not close the issue"}
 # A lint line's result (lintline(), lib/lint.sh) as its timeline row's chip, [word, kind].
 LINTCHIP = {"pass": ["pass", "ok"], "findings": ["findings", "warn"], "error": ["error", "bad"]}
