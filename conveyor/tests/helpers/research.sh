@@ -129,7 +129,7 @@ researchver() { # <version dir>
   cp -a "$SRC/../hooks/." "$ver/hooks/"
   cp -a "$SRC/conveyor.sh" "$SRC/commands" "$SRC/lib" "$SRC/lanes" "$SRC/foreman" "$SRC/agy" "$SRC/codex" "$SRC/opencode" "$SRC/pylib" "$SRC/jq" "$SRC/guards" "$SRC/schema" "$ver/conveyor/"
   # Exercise research-bash even where the OS sandbox cannot start.
-  . "$SRC/tests/helpers/setup.sh"
+  . "$SRC/tests/helpers/engine.sh"
   local G=$STUB/sandbox
   mkdir -p "$G"
   sandboxstubs

@@ -532,6 +532,7 @@ data of each project.
 The Board reads the counts from `snapshot --live` and asks for the list when you open a tab.
 The Self-heals tab shows when a filed issue enters the queue. The Tests tab shows when an Optimize issue
 closes before a card takes it. Both lists update while you keep the tab open.
+When you open a link to a project's Tests tab, the Board waits for that project's data before it shows the list.
 If the live feed stops, the Board keeps the open Tests or Self-heals list on screen while it checks for changes.
 When you use a compact Board snapshot with `shots` or `mockup-diff.mjs`, the tool reads both lists from the
 project host before it draws the page.

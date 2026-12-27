@@ -195,8 +195,8 @@
     return [p, machineSteps(h, ctx, ms.m, failed)];
   }
 
-  // A request that fails, or whose answer's body cannot be read (the connection dropped after the headers), is not
-  // answered: either way its count in out ends, or Release without tests would stay off until the page reloads.
+  // The status tells us whether the request succeeded even if the body was lost. Always clear the pending count
+  // or Release without tests would stay off until the page reloads.
   function send(ctx, repo, args, what) {
     said.set(repo, SENDING); out.set(repo, (out.get(repo) || 0) + 1); ctx.redraw();
     ctx.post('control', { action: 'release-run', args, repo })

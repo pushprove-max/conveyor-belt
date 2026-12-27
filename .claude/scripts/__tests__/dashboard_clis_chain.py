@@ -30,6 +30,8 @@ def main(cache):
         events = dh.get('/events', admin)
     assert events.status == 200 and events.text.startswith('event: snapshot'), events
     cli = host['clis']['claude']
+    # Reproduce a session that exits between the initial status and the explicit check.
+    cli['busyProcesses'] = [{'pid': 1234, 'command': 'claude', 'role': 'session'}]
     worker = {'cli': 'claude', 'jobId': 'cu-chain', 'state': 'starting', 'fromVersion': cli['version']}
 
     def run(argv, _timeout, **_kw):
@@ -42,7 +44,9 @@ def main(cache):
             payload = dict(worker, ok=True)
         else:
             if 'clis check --force' in command:
-                cli['latest'] = '2.1.341'
+                # Live sessions on the release host would turn this one-click update into Update anyway.
+                host['busyUnknown'] = False
+                cli.update(latest='2.1.341', busyCards=[], busyProcesses=[])
             else:
                 assert 'clis status' in command, command
             payload = host

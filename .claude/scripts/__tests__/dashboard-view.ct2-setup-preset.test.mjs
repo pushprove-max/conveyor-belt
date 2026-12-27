@@ -239,7 +239,10 @@ test('Setup: a new project starts on Factory defaults, and Finish sends the valu
   const got = sends.map((p) => [p.action, p.args]), input = `record control-defaults.json not onboarded, presets.json shipped, Next to Finish: ${JSON.stringify(got)}`;
   assert.ok(sends.some((p) => p.action === 'onboarded'), `the setup reached Finish (${input})`);
   for (const want of [['cap', ['8', 'keep']], ['start', ['held']], ['start', ['collaborator', 'queue']], ['atonce', ['8']], ['suite-mode', ['parallel']],
-    ['land-as', ['pr']], ['pr-merge', ['release']], ['rules', ['push=on']], ['guard', ['off']], ['fix-session', ['fresh']], ['judge', ['on']]]) {
+    ['land-as', ['pr']], ['pr-merge', ['release']], ['rules', ['push=on']], ['guard', ['off']], ['judge', ['on']]]) {
     assert.ok(got.some((g) => JSON.stringify(g) === JSON.stringify(want)), `Finish sends ${JSON.stringify(want)} of Factory default (${input})`);
   }
+  const fix = shipped.find((p) => p.id === 'factory-default').set.fixSession;
+  assert.deepEqual(sends.filter((p) => p.action === 'fix-session').map((p) => p.args),
+    fix === DEFAULTS.fixSession ? [] : [[fix]], 'Finish changes Fix session only when the preset differs');
 });

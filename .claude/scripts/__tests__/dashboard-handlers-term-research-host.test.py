@@ -203,6 +203,9 @@ class ResearchHostConfigTests(unittest.TestCase):
         self.assertTrue(os.path.isdir(wt_real))
 
     def _enroll_and_unlock(self):
+        # The research catalog must not depend on the build machine's tmux socket or remote sessions.
+        self.enterContext(mock.patch.object(ds, 'term_list_sessions', return_value=[]))
+        self.enterContext(mock.patch.object(ds._term_host, 'term_host_status_sessions', return_value=([], None)))
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         _, jar = dh.login()
         self.assertEqual(dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar).status, 200)
