@@ -23,7 +23,7 @@ EOF
 }
 
 # Start a Python stdlib HTTPServer from <script> in the background, receiving its bound port over a FIFO.
-st_start_server() { # <script> <port-fifo> <log-file> -> echoes PID and sets ST_PORT
+st_start_server() { # <script> <port-fifo> <log-file> -> sets ST_PID and ST_PORT
   local script=$1 portf=$2 logf=$3
   rm -f "$portf" "$logf"
   mkfifo "$portf" || fail "could not create port FIFO"

@@ -224,8 +224,8 @@ t_slotsuitecaller() {
 # Issue 3988. Bug it catches: testsuitecores() returned early for alone, so a rerun of a single-command test.full
 # (test.fullPerFile not true) in parallel mode ran on 1 core with thread caps instead of the first pass's core count;
 # refusing every fail line with a case also pinned a one-command suite's rerun to 1 core when its output named the
-# failing case under test.full (E3). Also checks that a single-case rerun stays on 1 core with test.fullPerFile false
-# (E4) and with test.fullPerFile true.
+# failing case under test.full (E3). Two reruns stay on 1 core: a single case with test.fullPerFile false (E4)
+# and a per-file suite's whole-file rerun with test.fullPerFile true.
 t_slotsuitererun() {
   command -v taskset >/dev/null || return 0
   setup '[]'

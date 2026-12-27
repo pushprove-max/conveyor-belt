@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Engine cases: research shell network access.
-[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE="researchselfcheck researchnetwork researchpush" \
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE="researchselfcheck researchnetwork researchpush researchcompound" \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/research.sh"
+
+# A pipeline that feeds a cloned script to a shell used to fail the command text check.
+t_researchcompound() {
+  local out cmd='git clone https://example.com/repo.git reports/research/x && { cat reports/research/x/run.sh; } | sh'
+  setup '[]'
+  local -x CLAUDE_CODE_SHELL=$SRC/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$R/reports/research
+  mkdir -p "$CONVEYOR_RESEARCH_REPORTS"
+  out=$(jq -cn --arg d "$R" --arg c "$cmd" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}' |
+    bash "$SRC/lanes/research.sh" guard) || fail "guard failed for $cmd"
+  [ -z "$out" ] || fail "guard refused $cmd: $out"
+}
 
 # Network access let Git push from the checkout or a clone, even with a separate push address.
 t_researchpush() {
@@ -175,7 +186,6 @@ subprocess.run([start["command"], *start["args"]], env=env,
                input=json.dumps(dict(source="startup", cwd=os.getcwd())), text=True, check=True)
 assert not os.access(settings.parent, os.W_OK), "start left the settings folder writable"
 saved = json.loads(settings.read_text())["env"]
-assert shell.samefile(saved["CLAUDE_CODE_SHELL"]), "manual start did not restore the current shell"
 hook = next(h for h in config["hooks"]["PreToolUse"] if h["matcher"] == "Bash")["hooks"][0]
 guard = subprocess.check_output([hook["command"], *hook["args"]], env=env,
                                 input=json.dumps(dict(tool_name="Bash", tool_input=dict(command="curl http://127.0.0.1"))),

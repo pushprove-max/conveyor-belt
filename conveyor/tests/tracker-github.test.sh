@@ -372,6 +372,7 @@ t_trackergithublocalandsetup() {
       bash -c '. "$1" && req_need_gh_login' _ "$SRC/lib/requires.sh" \
       || fail "req_need_gh_login should return 0 for $tf"
   done
+  # The setup prompt is prose, so only the helper above can run in this test.
   grep -q 'req_need_gh_login' "$SRC/../commands/setup.md" \
     || fail "commands/setup.md does not gate gh auth login with req_need_gh_login"
 }

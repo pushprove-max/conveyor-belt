@@ -511,7 +511,7 @@ t_selfupdatecheckoutwarn() {
   [ "$rc" = 0 ] && [ "$(jq -r '.warnings | length' "$sf")" = 0 ] \
     || fail "resolved target warning was resurrected on target commit SU_NEW (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
 
-  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s}' > "$mach/loop.json"
+  # Keep the machine on SU_NEW for done after a successful service check.
   # shellcheck disable=SC2016 # expanded inside fx_load
   out=$(XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data fx_load '
     . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
