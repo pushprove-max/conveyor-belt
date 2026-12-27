@@ -1246,11 +1246,13 @@ A review after a fix gets the findings that the fix was told to fix and the find
 findings again only with a new, concrete reason.
 
 A Claude fix session for review findings or for failed tests continues the card's last Claude session
-(`claude --resume`) while that session is still in the prompt cache. With the rule Fix session at `fresh`
+(`claude --resume`) for up to 30 minutes after it ends, even if the prompt cache has expired. With the rule Fix session at `fresh`
 (`fixSession` in [the control record](configuration.md)), such a fix never continues a session, at any effort: it
 starts a new session with the whole brief. Conveyor skips Claude keep-warm requests for cards that start
 with Fix session at `fresh`. If you switch to `fresh` during a card, Conveyor stops sending new requests.
-Claude, OpenCode and Antigravity fixes can continue a session that ended up to 280 seconds ago.
+Claude keep-warm requests and extra P2 rounds still require a session that ended at most 280 seconds ago.
+OpenCode and Antigravity fixes have the same 280-second limit.
+When the API refuses a continued Claude or Codex fix, Conveyor can retry it on the same session.
 A Codex fix can continue a thread that ended up to 1,800 seconds ago by default. Set the limit in the pack's
 `tunables.codexResumeAge`. The session must have run on the same CLI, model and account as the fix and had a context
 under 120,000 tokens. If the session compacted its context, the fix starts fresh. A higher effort alone does not start a new session.
@@ -1272,7 +1274,8 @@ not get the Serena line again. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
 session, with the whole brief, and its line shows `resumeLost: true`.
 
-If the API refuses a warm fix before the model answers, Conveyor tries the same session again while it is still warm.
+If the API refuses a continued fix before the model answers, Conveyor tries the same session again
+if it still meets the age limit for that fix.
 If a fix stops making progress or the API refuses it after an answer, Conveyor can continue that fix once, even after the
 cache expires. The output must name the session and show that the model answered. Conveyor tells the model that
 the session stopped and sends the whole brief again. The fix line shows `resumed: 1`. With Fix session at `fresh`, a review
@@ -1358,8 +1361,8 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   missing folder. A fix round also follows for a card whose issue is a
   follow-up at the follow-up depth cap, as it files no follow-up. A fix round also follows for a finding in the card's
   own change that gets its one fix round at the first review (Harm or self-heals, below). A review with a `harm` P2 finding also gets
-  one fix round, once for each card, when the fix can continue the build session (the session is still warm, as a fix for review findings
-  continues it, above). That fix runs in the session that built the change. When that session goes cold before the
+  one fix round, once for each card, when the build session is still warm.
+  That fix runs in the session that built the change. When that session goes cold before the
   fix starts (for example during a wait for the model API), no fix runs: the review ends the loop with `new-p2`, and
   its findings are filed. The card's records then get a `loopend` line with the result `ok` and the stop `new-p2`.
   The card's steps show that line. The review's track, `conveyor.sh history reviews` and the Board's count of why

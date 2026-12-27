@@ -143,14 +143,34 @@ t_fixstallresume() {
     fail "stalled fix did not continue its own session with the brief: $(cat "$STUB/sessions" "$T/$CASE/fix")"
 }
 
-# A refusal before any model answer must not send warm P2 findings straight to filing.
-t_fixapiwarm() {
+FSCOLD='jq ".end -= 900 | .compacted = false | .ctx = 119999" "$w.claudelast" > "$w.new" && mv "$w.new" "$w.claudelast" || exit 8; '
+# A cold cache used to force a fresh Claude fix. It must still rule out an extra P2 round.
+t_fixcoldresume() {
+  setup '[]'
+  fswarm "$FSCOLD"'if fixcanresume "$w"; then exit 9; fi
+    : > "$w.p2warm"
+    if session1 "$w" brief fix fix || [ ! -e "$w.p2cold" ]; then exit 10; fi
+    rm -f "$w.p2warm" "$w.p2cold";' fix fix
+  grep -q -- "--resume s-warm" "$STUB/sessions" || fail "cold Claude fix started fresh"
+}
+fsrefused() { # <refusal events> <before>
   setup '[]'
   tune '.tunables.apiPause = 0'
-  jq -cn '{type:"assistant",session_id:"s-warm",message:{model:"<synthetic>",usage:{input_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0}}},
-    {type:"result",subtype:"success",is_error:true,num_turns:1,result:"You\u0027ve hit your weekly limit"}' > "$STUB/refused"
+  jq -cn "$1" > "$STUB/refused"
   echo 'if [ "$(wc -l < "$STUB/sessions")" -eq 1 ]; then cat "$STUB/refused"; exit 1; fi' > "$STUB/first"
-  fsround ': > "$w.p2warm"; cat "$STUB/first" >> "$STUB/build";'
+  fsround "$2"'cat "$STUB/first" >> "$STUB/build";'
+}
+# An init followed by a zero-turn refusal used to erase the context needed for the P2 retry.
+t_fixapizero() {
+  fsrefused '{type:"system",subtype:"init",session_id:"s-warm"},
+    {type:"result",is_error:true,num_turns:0,result:"API Error: 503"}' ': > "$w.p2warm"; '
+  [ "$(grep -c -- "--resume s-warm" "$STUB/sessions")" = 2 ] && jq -e '.resumedFix and (.resumeLost == null)' "$T/$CASE/line" >/dev/null ||
+    fail "Claude lost the resumed fix on a 503: $(cat "$STUB/sessions" "$T/$CASE/line")"
+}
+# A refusal before any model answer must not send warm P2 findings straight to filing.
+t_fixapiwarm() {
+  fsrefused '{type:"assistant",session_id:"s-warm",message:{model:"<synthetic>",usage:{input_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0}}},
+    {type:"result",subtype:"success",is_error:true,num_turns:1,result:"You\u0027ve hit your weekly limit"}' ': > "$w.p2warm"; '
   [[ $(sed -n 2p "$STUB/sessions") == *"--resume s-warm"* ]] && grep -q "the fix brief" "$STUB/brief" &&
     jq -e '.resumedFix and (.resumed == null)' "$T/$CASE/line" >/dev/null ||
     fail "refusal before an answer lost the warm P2 fix: $(cat "$STUB/sessions" "$T/$CASE/line")"
@@ -235,7 +255,8 @@ t_fixsessionmutate() {
 t_fixsessiongate() {
   setup '[]'
   loop control fix-session fresh > /dev/null || fail "control fix-session fresh was refused"
-  fswarm WARMRESUME=1 fix builder
+  # WARMRESUME used to lose the builder session after 280 seconds.
+  fswarm "$FSCOLD"WARMRESUME=1 fix builder
   grep -q -- '--resume s-warm' "$STUB/sessions" || fail "a mechanical gate fix with fixSession fresh did not resume s-warm: $(cat "$STUB/sessions")"
   [ "$(jq -c .fixSession "$T/$CASE/fix")" = null ] || fail "the gate fix's line names a fixSession: $(cat "$T/$CASE/fix")"
 }

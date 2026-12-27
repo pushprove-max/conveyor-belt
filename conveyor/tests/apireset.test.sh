@@ -9,6 +9,19 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
+
+# A Codex status error before thread.started used to send the next fix try to a fresh thread.
+t_fixapicodex() {
+  mkdir -p "$T/$CASE/stub" || fail "could not prepare the Codex stub directory"
+  G=$T/$CASE/stub sandboxstubs
+  cxwarm 'API_PAUSE=0
+    fixrun() { session "$@"; }
+    echo "echo last status: 503; rm -f \"\$STUB/cx-resume\"; exit 1" > "$STUB/cx-resume"'
+  [ "$(grep -c ' resume th-1 ' "$STUB/cx-calls")" = 2 ] && jq -e '.resumedFix and (.resumeLost == null)' "$T/$CASE/fix" >/dev/null ||
+    fail "Codex lost the resumed fix on a 503: $(cat "$STUB/cx-calls" "$T/$CASE/fix")"
+}
+
 # Bug it catches: the engine before APIRESET keeps a usage limit's reset as APIERR's second line. A reset a card on it
 # marked there did not hold a retry on this engine, which read APIRESET alone; and a reset this engine marked was not
 # in APIERR's second line, which that engine's retry reads (jq's $u[1] of APIERR). The old write here is that engine's
