@@ -4,7 +4,6 @@
 history file of the state folder, and how each call brings them up to date with their files, are in pylib/tables.py.
 
 Usage: state.py <state folder> <command> ...
-  --rebuild                 rebuild card summaries and cursors from the live, retried and archived files
   append <table>            the lines on stdin, appended to the file and the table. The caller holds the file's lock,
                             as before. Exit 1 only when the file could not be written; a database that could not
                             take them takes them from the file at its next call. Card lines (append cards) are
@@ -20,8 +19,6 @@ Usage: state.py <state folder> <command> ...
                             itself finds the same file), and the table is made from it anew. The caller holds the
                             file's lock. Exit 1 when the file could not be written whole. With sync, the file and its
                             folder are on disk before it returns, and exit 3 when that sync failed.
-  rewrite <cards|retried> archive
-                            mark the archived cards, then replace the trimmed file under the archive lock
   keep <table> <over> <n>   when the table holds more than <over> lines, the file and the table keep the last <n>
   last                      each card's latest line in the card records (the cardlast table), one a line, in the
                             records' order
@@ -75,7 +72,6 @@ state.py --daemon <sock>    serves the commands above on the Unix socket <sock>,
                             format, its answer the call's stdout, its stderr and its exit code, as a call of its own
                             gives them. It prints "ready" on stdout once it listens.
 """
-import contextlib
 import json
 import os
 import sqlite3
@@ -218,22 +214,11 @@ def append(folder, t, durable=False):
         if db:
             db.rollback()
         return 1
-    try:
-        _sync_after_append(db, folder, t, pre_key, post_st, data)
-        # Closing the last connection checkpoints the entire WAL after each append.
-        if db and DAEMON and not db.in_transaction:
-            entry = tables.memory(folder)
-            if entry[0] is None:
-                db.execute("PRAGMA shrink_memory")
-                entry[3]["inode"] = os.stat(os.path.join(folder, "state.db")).st_ino
-                entry[0], db = db, None
-    finally:
-        if db:
-            db.close()
+    _sync_after_append(db, folder, t, pre_key, post_st, data)
     return 0 if synced else 3
 
 
-def rewrite(folder, t, data, durable=False, archive=False):
+def rewrite(folder, t, data, durable=False):
     """The file of t holds data (whole lines) alone, written in place (a lock held on the file itself must find the
     same file), and the table is made from it anew. Exit 1 when the file could not be written whole. With durable, the
     file is on disk after its truncation (ondisk()), and exit 3 when that sync failed: a retry's rollback of the retried
@@ -243,34 +228,21 @@ def rewrite(folder, t, data, durable=False, archive=False):
         data += b"\n"
     db = None
     try:
-        db = opened(folder, [t], write=True, archive=archive)
-        if archive:
-            # Publish the durable gzip rows before either live file can disappear.
-            db.commit()
-            db.execute("BEGIN IMMEDIATE")
+        db = opened(folder, [], write=True)
     except (sqlite3.Error, OSError) as e:
-        if archive:
-            print(f"state.py: cannot mark archived cards before trimming {t}: {e}", file=sys.stderr)
-            return 1
         print(f"state.py: the database could not be read ({e}); the file alone is rewritten", file=sys.stderr)
     path, synced = os.path.join(folder, TABLES[t]), True
     post_st = None
     try:
-        if archive:
-            from . import nofollow
-            with nofollow.directory(folder) as directory:
-                nofollow.replace_atomic(directory, TABLES[t], data, sync=tables.flushed, check_existing=True)
-            post_st = os.stat(path)
-        else:
-            with open(path, "r+b" if os.path.exists(path) else "wb") as f:
-                f.write(data)
-                f.truncate()
-                if durable:
-                    synced = ondisk(f, folder, path)
-                else:
-                    f.flush()
-                if t == "retried":
-                    post_st = os.fstat(f.fileno())
+        with open(path, "r+b" if os.path.exists(path) else "wb") as f:
+            f.write(data)
+            f.truncate()
+            if durable:
+                synced = ondisk(f, folder, path)
+            else:
+                f.flush()
+            if t == "retried":
+                post_st = os.fstat(f.fileno())
     except OSError as e:
         print(f"state.py: cannot write {path} whole: {e}", file=sys.stderr)
         if db:
@@ -285,8 +257,6 @@ def rewrite(folder, t, data, durable=False, archive=False):
             db.commit()
         except sqlite3.Error as e:
             print(f"state.py: the database did not take the file ({e}); it takes it from the file next", file=sys.stderr)
-        finally:
-            db.close()
     return 0 if synced else 3
 
 
@@ -493,7 +463,8 @@ def answers(folder, asks):
             if write:
                 raise
         finally:
-            db.close()
+            if os.environ.get("CONVEYOR_STDB_MEM") != "1":
+                db.close()
 
 
 def ask(folder, argv):
@@ -522,8 +493,6 @@ def lastlines(folder):
 
 
 def _table_cmd(folder, cmd, args):
-    if cmd == "rewrite" and args in (["cards", "archive"], ["retried", "archive"]):
-        return rewrite(folder, args[0], stdin(), archive=True)
     if cmd in ("append", "rewrite") and len(args) in (1, 2) and args[0] in TABLES and args[1:] in ([], ["sync"]):
         durable = args[1:] == ["sync"]
         return append(folder, args[0], durable) if cmd == "append" else rewrite(folder, args[0], stdin(), durable)
@@ -539,10 +508,6 @@ def main(argv):
     res = _table_cmd(folder, cmd, args)
     if res is not None:
         return res
-    if cmd == "--rebuild" and not args:
-        with contextlib.closing(opened(folder, [], write=True)) as db, db:
-            tables.rebuild(db, folder)
-        return 0
     if cmd == "check" and len(args) == 1:
         return check(folder, args[0])
     if cmd == "sync" and len(args) == 1:

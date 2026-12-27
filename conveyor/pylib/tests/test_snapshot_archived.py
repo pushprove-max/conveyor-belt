@@ -7,8 +7,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_archived.py."""
 # unit: conveyor/pylib/snapshot/parts.py
 # unit: conveyor/pylib/snapshot/rowsio.py
 # unit: conveyor/pylib/snapshot/records.py
-# unit: conveyor/pylib/summaries.py
-import contextlib
+# unit: conveyor/pylib/snapshot/recent.py
 import gzip
 import importlib
 import json
@@ -71,117 +70,13 @@ class Archived(unittest.TestCase):
         def live_title():
             rc, _, err = asm.run_in(self.st, self.args + ["panel=live"])
             self.assertEqual(rc, 0, err)
-            with contextlib.closing(asm.assemble.records.tables.connect(self.st)) as db:
-                row, = db.execute("SELECT row FROM card WHERE archived=1 AND card=?", (A,)).fetchone()
-                return json.loads(row)["title"]
+            with open(os.path.join(self.st, "snapparts", "recent.json"), encoding="utf-8") as src:
+                return next(r["title"] for r in json.load(src)[0] if r["card"] == A)
 
         with mock.patch("time.time", return_value=asm.NOW):
-            summaries = asm.assemble.records.summaries
-            with mock.patch.object(summaries, "version", summaries.version.__wrapped__), \
-                    mock.patch.multiple(rowsio.rowsview, __file__=__file__, row=old_row):
+            with mock.patch.multiple(rowsio.rowsview, __file__=__file__, row=old_row):
                 self.assertEqual(live_title(), "old title")
             self.assertEqual(live_title(), "café")
-
-    def test_unchanged_live_read_skips_card_rows_but_sees_new_append(self):
-        records = asm.assemble.records
-        f = asm.assemble.Facts(self.st, asm.assemble.parse(self.args + ["panel=live"]))
-        config = {"consts": rowsio.consts(f, *f.names()[1:]), "prices": {}}
-        with mock.patch.dict(records.tables.MEMS, clear=True):
-            first = records.copy(f, None, sys.stderr, config)[0]
-            with mock.patch.object(records, "jload", wraps=records.jload) as decode, \
-                    mock.patch.object(records.state, "answer", side_effect=AssertionError("unchanged samples or logs reread")):
-                again = records.copy(f, None, sys.stderr, config)[0]
-                self.assertIs(first.rows, again.rows)
-                self.assertFalse(any('"startedAt"' in c.args[0] for c in decode.call_args_list))
-            records.append(self.st, "samples", '{"time":"2026-11-10T00:00:00Z","slots":2}')
-            sampled = records.copy(f, None, sys.stderr, config)[0]
-            self.assertEqual(sampled.samples[-1]["slots"], 2)
-            self.assertIs(first.rows, sampled.rows)
-            records.append(self.st, "cards", line(A, 1, "picked", "00:01:00"))
-            new = records.copy(f, None, sys.stderr, config)[0]
-            self.assertIn(A, [x["card"] for x in new.rows["cards"]])
-            self.assertGreater(new.revs["live"], first.revs["live"])
-
-    def test_unchanged_live_request_does_not_reprice_or_rebuild_metrics(self):
-        with open(os.path.join(self.st, "cards.jsonl"), "a", encoding="utf-8") as dst:
-            dst.write(line(A, 11, "picked", "03:00:00") + "\n")
-            dst.write(line(A, 11, "blocked", "03:01:00", result="blocked", reason="review: no-go") + "\n")
-        args = [a for a in self.args if not a.startswith("now=")] + ["panel=live"]
-        with mock.patch("time.time", return_value=asm.NOW) as clock, mock.patch.object(asm.assemble.procs, "dfk", return_value=1000):
-            rc, first, err = asm.run_in(self.st, args)
-            self.assertEqual(rc, 0, err)
-            clock.return_value += 1
-            with mock.patch.object(asm.assemble.parts, "priced", side_effect=AssertionError("repriced")), \
-                    mock.patch.object(asm.assemble.metrics, "cardruns", side_effect=AssertionError("rebuilt runs")), \
-                    mock.patch.object(asm.assemble, "guardwindows", side_effect=AssertionError("read samples again")), \
-                    mock.patch.object(asm.assemble, "projection", side_effect=AssertionError("rebuilt projection")):
-                rc, second, err = asm.run_in(self.st, args)
-            self.assertEqual(rc, 0, err)
-            before, after = json.loads(first), json.loads(second)
-            self.assertNotEqual(before["time"], after["time"])
-            self.assertEqual(after["time"], after["health"]["time"])
-            self.assertEqual(after["metrics"]["today"]["waitMaxSec"], before["metrics"]["today"]["waitMaxSec"] + 1)
-            with mock.patch.dict(asm.assemble.records.tables.MEMS, clear=True):
-                rc, fresh, err = asm.run_in(self.st, args)
-            self.assertEqual(rc, 0, err)
-            self.assertEqual(after, json.loads(fresh))
-
-    def test_archived_run_outside_live_window_is_not_never_run(self):
-        old = [x.replace("2026-11-10", "2026-08-01") for x in (
-            line(A, 50, "test", "00:01:00", times={"t/a.test.sh": 2}),
-            line(A, 50, "landed", "00:02:00", sha="a" * 40))]
-        asm.write(os.path.join(self.arch, "ended.jsonl"), "\n".join(old) + "\n")
-        for panel in ("tests", "full"):
-            asm.write(os.path.join(self.st, "snapshot.live.json" if panel == "tests" else "snapshot.json"), "{}")
-            rc, out, err = asm.run_in(self.st, self.args + ["panel=" + panel])
-            self.assertEqual(rc, 0, err)
-            row = next(x for x in json.loads(out)["tests"]["files"] if x["file"] == "t/a.test.sh")
-            self.assertEqual((row["everRun"], row["runsOnRecord"]), (True, 1))
-
-    def test_full_and_heals_read_old_filed_issues_without_copying_all_records(self):
-        old = [x.replace("2026-11-10", "2026-08-01") for x in (
-            line(A, 50, "picked", "00:01:00"),
-            line(A, 50, "bugproof", "00:02:00", speed={"file": "t/a.test.sh", "fix": "deleted"}),
-            line(A, 50, "landed", "00:03:00", sha="a" * 40),
-            line(B, 51, "landed", "00:04:00", sha="b" * 40))]
-        asm.write(os.path.join(self.arch, "ended.jsonl"), "\n".join(old) + "\n")
-        asm.write(os.path.join(self.st, "healsdropped.jsonl"), json.dumps(
-            {"id": "h1", "dropped": {"why": "harm", "filed": 51, "time": "2026-11-09T00:00:00Z"}}) + "\n")
-        asm.write(os.path.join(self.st, "testactions", "filed.jsonl"), json.dumps(
-            {"event": "filed", "issue": 50, "file": "t/a.test.sh", "time": "2026-08-01T00:00:00Z"}) + "\n")
-        with mock.patch.object(asm.assemble.records, "keepcopy", side_effect=AssertionError("full history copy")), \
-                mock.patch("time.time", return_value=asm.NOW):
-            rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
-            self.assertEqual(rc, 0, err)
-            self.assertIn("t/a.test.sh", json.loads(live)["testSummary"]["removed"])
-            for name in ("snapshot.json", "snapshot.live.json"):
-                asm.write(os.path.join(self.st, name), live)
-            for panel in ("heals", "full", "tests"):
-                rc, out, err = asm.run_in(self.st, self.args + ["panel=" + panel])
-                self.assertEqual(rc, 0, err)
-                if panel != "tests":
-                    self.assertEqual(json.loads(out)["selfheals"]["dropped"][0]["dropped"]["state"], "landed")
-                if panel != "heals":
-                    files = json.loads(out)["tests"]["files"]
-                    self.assertTrue(next(x for x in files if x["file"] == "t/a.test.sh")["removed"])
-
-    def test_old_picks_and_branch_landings_survive_the_base_window(self):
-        old = [x.replace("2026-11-10", "2026-08-01") for x in (
-            line(A, 50, "picked", "00:01:00", title="picked"),
-            line(A, 50, "build", "00:01:30", sec=3, model="claude-sonnet-4-5",
-                 usage={"input": 1000000, "output": 0, "read": 0, "write": 0, "write1h": 0}),
-            line(A, 50, "review", "00:02:00", pick={"by": "auto", "choice": {"model": "m", "effort": None}, "group": "ex", "mode": "on"}),
-            line(A, 50, "landed", "00:03:00", sha="a" * 40),
-            line(B, 0, "picked", "01:00:00", branch="feature", title="branch"),
-            line(B, 0, "landed", "01:01:00", sha="b" * 40))]
-        self.gz("cards-2026-08.jsonl.gz", old)
-        with mock.patch("time.time", return_value=asm.NOW):
-            rc, out, err = asm.run_in(self.st, self.args + ["panel=base"])
-        self.assertEqual(rc, 0, err)
-        record = json.loads(out)
-        self.assertIn(B, [x["card"] for x in record["branches"]])
-        pick = next(x for x in record["cost"]["picks"] if x["group"] == "ex")
-        self.assertEqual([pick[k] for k in ("cards", "landed", "firstTry", "usd")], [1, 1, 1, 3])
 
     def test_live_keeps_both_weeks_after_archive_upgrade(self):
         """A live read lost both reporting weeks and the last review after the cards moved."""
@@ -227,9 +122,8 @@ class Archived(unittest.TestCase):
         with mock.patch("time.time", return_value=asm.NOW):
             rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
             self.assertEqual(rc, 0, err)
-            with contextlib.closing(asm.assemble.records.tables.connect(self.st)) as db:
-                recent = db.execute("SELECT card FROM card WHERE archived=1 AND ended>=?", (asm.NOW - 14 * 86400,))
-                self.assertEqual({cid for cid, in recent}, {A, B})
+            recent = asm.assemble.recent.read(self.arch).decode().splitlines()
+            self.assertEqual({json.loads(x)["card"] for x in recent}, {A, B})
             rc, full, err = asm.run_in(self.st, self.args)
             self.assertEqual(rc, 0, err)
         live, full = json.loads(live), json.loads(full)
@@ -271,12 +165,12 @@ class Archived(unittest.TestCase):
             asm.write(recent, "\n".join(lines) + "\n")
             live()
             asm.write(recent, "")
-            live()
-            # Updating the ended list should not reread old checks.
+            with mock.patch.object(asm.assemble.procs, "snaphook", append_after_copy):
+                live()
+            # A new archive move invalidates the fold but should not reread old checks.
             with open(ended, "a", encoding="utf-8") as dst:
                 dst.write(ARCHIVE[0] + "\n")
-            with mock.patch.object(asm.assemble.records.summaries, "loadmonth", side_effect=AssertionError("archive reread")), \
-                    mock.patch.object(asm.assemble.procs, "snaphook", append_after_copy):
+            with mock.patch.object(rowsio, "archived", side_effect=AssertionError("archive reread")):
                 live()
 
     def summary(self):

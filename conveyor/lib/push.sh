@@ -864,7 +864,7 @@ mergecall() { # <who> <pull request>
 # gh_write()'s GHGATE for idle's merge: the card records lock, left in GHGATEFD, and idle holds still under it
 # (idlerule(), idlequeue()); else held, of mergecall(), is set.
 idlegate() {
-  recordsgate && idlerule && idlequeue && return 0
+  { exec {GHGATEFD}>>"$STATE"; } 2>/dev/null && flock "$GHGATEFD" && idlerule && idlequeue && return 0
   held=1; return 1
 }
 # The remote's <branch>, fetched with the pack's push.env and the push time limit: prints its commit. Fails 2 when

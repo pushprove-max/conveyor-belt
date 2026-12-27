@@ -132,6 +132,7 @@ class Assemble(unittest.TestCase):
             self.assertEqual(r["suiteDefaults"], json.load(f)["defaults"]["suiteMachine"])
 
     def test_guard_windows_do_not_split_jitter_or_charge_restart_gaps(self):
+        os.environ.pop("CONVEYOR_STDB_MEM", None)
         rc, out, err = self.run_(self.args)
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)["metrics"]["guardWindows"], [])
@@ -468,11 +469,10 @@ class Assemble(unittest.TestCase):
     def test_daemon_serves_snapshot(self):
         """Bug caught: the daemon registers no module snapshot (stdb_rpc -m snapshot reaches the unknown-module
         refusal), or answers it otherwise than the record run on its own."""
-        args = [*self.args, "panel=base"]
-        want = self.run_(args)
+        want = self.run_(self.args)
         daemon.start()
         self.addCleanup(lambda: [m[0].close() for m in [tables.MEMS.pop(self.st, None)] if m and m[0]])
-        fs = [(b"M", b"snapshot"), (b"F", self.st.encode())] + [(b"A", a.encode()) for a in args] + [(b"D", b"")]
+        fs = [(b"M", b"snapshot"), (b"F", self.st.encode())] + [(b"A", a.encode()) for a in self.args] + [(b"D", b"")]
         rc, out, err = rpchelp.rpc(daemon, *fs)
         self.assertEqual((rc, settled(out), err), (want[0], settled(want[1]), want[2]))
 
@@ -668,7 +668,7 @@ class Turn(unittest.TestCase):
         self.waits("answer", lambda db, q, a: (q, a) == ("lines", ["retried"]))
 
     def waits(self, name, at):
-        """Bug caught: in the daemon the snapshot reads the folder's database outside the folder's turn, so a
+        """Bug caught: in the daemon the snapshot reads the folder's database in memory outside the folder's turn, so a
         state call of the same folder (staterun()) writes the records in the middle of the snapshot's read. What must
         stay true: a state call through the daemon waits while the snapshot's read of that folder holds the turn. The
         snapshot is paused inside its read, at the first call of state.<name> whose arguments at() takes: a read moved

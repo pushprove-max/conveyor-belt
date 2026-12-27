@@ -17,6 +17,8 @@ the processes) in this process, on the facts snapfacts() (lib/snapshot.sh) gives
 record (snapmain.py) and what the shell added to it (snaptail.py), which python3 -S -m
 pylib.snapshot (__main__.py) and stdb_rpc -m snapshot print.
 A value jq stops on stops the builder too (rowsview.JqError)."""
+import os
+
 from .. import state, views
 from ..control import core
 from ..rowsview import JqError, truth
@@ -32,7 +34,8 @@ def lines(folder, table):
         return state.answer(db, "lines", [table])
     finally:
         db.commit()
-        db.close()
+        if os.environ.get("CONVEYOR_STDB_MEM") != "1":
+            db.close()
 
 
 def healthlines(folder):

@@ -260,7 +260,9 @@ def serve(path, parent=None, paths=()):
             os.remove(path)
 
 
-# The daemon shares state.db with standalone calls. Serialize its record cache per folder.
+# The state module (pylib/state.py). Its databases are in memory (CONVEYOR_STDB_MEM=1, which setup sets): one for
+# each of the last MEMMAX state folders served, made from the files at their first call, as a lost state.db is. The
+# files stay the truth, written as a call of its own writes them. The calls of one folder run one at a time (staterun).
 def statemod():
     from . import state
     return state
@@ -268,6 +270,7 @@ def statemod():
 
 def statesetup():
     st = statemod()
+    os.environ["CONVEYOR_STDB_MEM"] = "1"
     st.tables.MEMLOCK, st.tables.NEWLOCK, st.DAEMON = threading.Lock(), threading.Lock, sys.modules[__name__]
 
 

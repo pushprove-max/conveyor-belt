@@ -17,7 +17,6 @@ import time
 from ..control import presets as presetmod
 from ..foreman.context import filed_note
 from ..rowsview import filingfail
-from ..summaries import PRICE_LOCK
 from ..views import Num, enc
 from . import healthin, testfiles
 from .cards import followup as isfollowup
@@ -121,8 +120,7 @@ def priced(f, rows, cache=None):
     try:
         cards = [{**r, "steps": [dict(s) for s in r.get("steps") or []],
                   **({"live": dict(r["live"])} if isinstance(r.get("live"), dict) else {})} for r in rows]
-        with PRICE_LOCK:
-            out = healthin.dashboard(f).card_costs({**json.loads(enc(part)), "cards": cards}, kept=cache)
+        out = healthin.dashboard(f).card_costs({**json.loads(enc(part)), "cards": cards}, kept=cache)
         # Keep the price table's JSON spelling (1.0 versus 1) in HISTORY and its checksum.
         for card in cards:
             for item in (card, *card["steps"], card.get("live")):

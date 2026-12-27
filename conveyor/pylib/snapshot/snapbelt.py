@@ -257,10 +257,6 @@ def queue(s):
     i = s.i
     q = alt(cards.waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"], i["fn"]), {})
     nx, ordr = i["next"], q.get("order")
-    # Assigning pick positions must leave the cached projection inputs unchanged.
-    if ordr:
-        ordr = [dict(row) for row in ordr]
-    red = [dict(row) for row in i["rq"]] if i["rq"] else i["rq"]
     rules = alt(g(s.ctl, "rules"), {})
     # Live totals omit older runs. Restore their queue facts without bringing back retried cards.
     missing = set(i["ended"]).union(i["pickRecords"])
@@ -280,7 +276,7 @@ def queue(s):
             if card["card"] in ready:
                 card.pop("release", None)
         positions = {x["id"]: n for n, x in enumerate(picks["ready"] + picks["waiting"])}
-        for row in (ordr or []) + (cs or []) + (red or []):
+        for row in (ordr or []) + (cs or []) + (i["rq"] or []):
             key = row.get("issue", row.get("card", row.get("sha")))
             if key in positions:
                 row["pick"] = positions[key]
@@ -296,7 +292,7 @@ def queue(s):
            "holding": None if hd is None else [{**e, **s.umbrella(e), **s.byof(e), **s.issmeta(e)} for e in hd],
            "skipped": None if sk is None else [{**e, **s.umbrella(e), **s.byof(e), **s.issmeta(e)} for e in sk],
            "waiting": None if wt is None else [{**e, **s.umbrella(e), **s.byof(e), **s.issmeta(e)} for e in wt],
-           "cards": cs, "red": red, "picks": picks}
+           "cards": cs, "red": i["rq"], "picks": picks}
     od = [{"id": e.get("issue"), "kind": e.get("cardKind")} for e in alt(out["order"], [])]
     rd = [{"id": e.get("sha"), "kind": "red"} for e in alt(i["rq"], [])]
     qc = [e for e in alt(cs, []) if not truth(e.get("held")) and e.get("rule") is None]
