@@ -12,6 +12,7 @@ lib/views.sh). The kept copy is the shell's, in its names and formats: cards.jso
 other. An append replaces the file only when another reader holds a link. This build
 reads it through its own link, cards.jsonl.copy.r<pid> (link()), which assemble.build() removes when the build ends."""
 import contextlib
+import contextvars
 import fcntl
 import glob
 import gzip
@@ -61,11 +62,15 @@ def waited(path, limit, shared=False):
         os.close(fd)
 
 
+_ASK_EXPORT: contextvars.ContextVar[tuple | None] = contextvars.ContextVar("_ASK_EXPORT", default=None)
+
+
 def ask(folder, qs):
     """The state database's answers to the questions qs ([(question, args)]) in one transaction, each a list of
     lines, as `stdb ask` gives them."""
     with tables.turn(folder):
-        return state.answers(folder, [(None, q, a) for q, a in qs])
+        cfg, extra = _ASK_EXPORT.get() or (None, None)
+        return state.answers(folder, [(None, q, a) for q, a in qs], config=cfg, extra=extra)
 
 
 def append(folder, t, line):
@@ -617,7 +622,9 @@ class Copy:
         self.redpush, self.ended, self.control = None, None, None
         self.reds = []
         self.archat = []
+        self.retryat = []
         self.revs = {}
+        self.export = None
         self.livecache = {}
         self.link, self.lineage, self.health = None, None, None
 
@@ -839,7 +846,7 @@ def indexed(f, k, issues, yes, config):
             if archived and src == "cards":
                 k.arch.append(jload(row))
                 archive.extend(x for x, in db.execute(
-                    "SELECT line FROM archived WHERE src=? AND card=? AND step IN ('push','pushed','review','picked') ORDER BY month,n",
+                    "SELECT line FROM archived WHERE src=? AND card=? AND step IN ('push','pushed','review','picked','loopend') ORDER BY month,n",
                     (src, cid)))
             else:
                 k.rows[src].append(jload(row))
@@ -905,21 +912,32 @@ def copy(f, issues, err, config=None):
             k.redpush = redpush(red)
             if isinstance(red, dict) and isinstance(red.get("reds"), list):
                 k.reds = [x for x in red["reds"] if isinstance(x, dict)]
-            if f.o.get("panel") in ("live", "base", "tests", "full", "heals"):
+            panel = f.o.get("panel") in ("live", "base", "tests", "full", "heals")
+            if panel:
                 indexed(f, k, issues, yes, config)
                 if k.revs:
                     return k, rc
                 print("conveyor: card summaries are rebuilding, reading the original records", file=err)
-            elif config:
-                with tables.turn(f.st), contextlib.closing(tables.opened(f.st, summaries.SOURCES, config=config)) as db, db:
-                    if summaries.current(db, f.st, config):
-                        k.revs = summaries.revisions(db)
+
+            def export(db):
+                if summaries.current(db, f.st, config):
+                    k.revs = summaries.revisions(db)
+                    k.export = summaries.export_rows(db)
+                else:
+                    print("conveyor: card summaries are rebuilding, reading the original records", file=err)
+
             e, m, _, _ = keptat(f.state + ".copy")
-            since, k.retried, pushes, ys, samples, k.declined, readings, guardlog = ask(
-                f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
-                       ("lines", ["declined"]), ("lines", ["limit"]), ("lines", ["guardlog"])])
+            token = None if panel or not config else _ASK_EXPORT.set((config, export))
+            try:
+                since, k.retried, pushes, ys, samples, k.declined, readings, guardlog = ask(
+                    f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]),
+                           ("samples", []), ("lines", ["declined"]), ("lines", ["limit"]), ("lines", ["guardlog"])])
+            finally:
+                if token is not None:
+                    _ASK_EXPORT.reset(token)
         arch = os.path.join(f.st, "archive")
         k.archat = [archstat(os.path.join(arch, n)) for n in archnames(arch)]
+        k.retryat = [archstat(os.path.join(arch, n)) for n in archnames(arch, "retried")]
         k.ended = readtext(os.path.join(arch, "ended.jsonl"))
         k.cards, k.lineage = keepcopy(f, since)
         k.link = link(f)
@@ -953,6 +971,7 @@ def check(f, k, err):
             times = [jload(k.cards[n - 1]).get("time") for n in drop]
             k.unknown = {"count": len(drop), "newest": max((t for t in times if isinstance(t, str)), default=None)} if drop else None
             if drop:
+                k.export = None
                 k.cards = [l for i, l in enumerate(k.cards, 1) if i not in drop]
                 k.lineage = None
             else:
@@ -965,6 +984,7 @@ def check(f, k, err):
         except TimeoutError:
             return False
         k.cards = [l for i, l in enumerate(k.cards, 1) if i not in bad]
+        k.export = None
         k.lineage = None
     print(f"conveyor: {f.state} still holds a line that is not a whole record of a known step after it was set aside; stopping", file=err)
     return False

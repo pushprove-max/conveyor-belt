@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The card rows the snapshot reads (assemble.py): the rows of the copy, from the row summary kept
-beside the card records (keptrows(): snaprows(), in its file and format), and a separate summary of the retried
-lines, those of the archived cards (archrows(): the archive files
-to the sizes the copy noted), their join (ARCHJOIN), and each row with its live record, its proof run and the other
-marks of the cards folder (the jq that writes $d/all)."""
+"""Live marks on snapshot rows, the record fold during a state.db build and the incremental writers
+for the legacy card, retry and archive summaries."""
 import contextlib
 import gzip
 import os
@@ -132,6 +129,32 @@ def archived(archat, live):
             ys = movedout(ys, held)
         out += ys
     return [x for x in out if x != ""]
+
+
+def joined(raw, live):
+    """An archive restart before the trim can publish the same picked run twice."""
+    if raw[0] in raw[1:] and loads(raw[0]).get("step") == "picked":
+        n = raw.index(raw[0], 1)
+        while raw[:n] == raw[n:2 * n]:
+            raw = raw[n:]
+    return movedout(raw, set(live)) + live
+
+
+def from_records(paths, live, c):
+    """Fold archived cards with their live tails in the same order as summaries.refresh."""
+    if not paths:
+        return [], rows(live, c), []
+    lines = archived(paths, live)
+    prior, current = {}, {}
+    for source, groups in ((lines, prior), (live, current)):
+        for line in source:
+            if not line.strip():
+                continue
+            x, = views.records(line.encode())
+            if x.get("step") != "push":
+                groups.setdefault(x.get("card"), []).append(line)
+    merged = [line for cid, raw in prior.items() for line in joined(raw, current.pop(cid, []))]
+    return rows(merged, c), rows([line for group in current.values() for line in group], c), lines
 
 
 def movedout(ys, held):

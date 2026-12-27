@@ -281,11 +281,12 @@ swe_noise() { jq -rn --argjson n "$1" "$SWE_NOISED"'noised($n) as $d | if $d >= 
 # token usage reads priced at its model's list rate (dashboard_limit.py work, the pack's prices over its table, as
 # swe_cost); null when none prices so.
 swe_pertask() { # <arm> <conveyor | agent> <the arm's sessions> [<the arm's model>]
-  local w=$((3 * MAX_REVIEWS + 3)) pr e=null pp o PACK=${PACK-}; ! judgeon > /dev/null || w=$((4 * MAX_REVIEWS + 4))
+  local w=$((3 * MAX_REVIEWS + 3)) pr e=null pp o PACK=${PACK-} pa=(); ! judgeon > /dev/null || w=$((4 * MAX_REVIEWS + 4))
   [ "$2" = conveyor ] || w=$3
-  pr=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.runskept "$ST/state.db" "$STATE.cardruns.db") || return 1
+  swe_root
+  if packget prices pp 2>/dev/null; then [ -n "$pp" ] || pp='{}'; pa=("$pp"); else pp='{}'; fi
+  pr=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.state "$ST" priced-steps "${pa[@]}") || return 1
   if [ -n "${4:-}" ] && jq -e --arg pm "$4" '. != [] and all(.[]; .pricedAs != $pm)' <<<"$pr" > /dev/null 2>&1; then
-    swe_root; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
     e=$(jq -c --arg pm "$4" --argjson p "$pp" '{prices: $p, live: null, steps: map({step, model: $pm, usage, unread, time})}' <<<"$pr" \
       | python3 "$HERE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null | jq -c --argjson n "$(jq length <<<"$pr")" \
         'if (.usd | type) == "number" and (.unpriced | type) == "number" and $n > .unpriced then .usd / ($n - .unpriced) * 10000 | round / 10000 else null end') \

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A card's measurements and a window's totals (jq/metrics.jq: cardm, totals, blockedspend, splitoutcome and their
-helpers), and each card with its metrics and the sums of its issue's runs, with the stretches waiting on the owner (CARDRUNS, lib/snapshot.sh,
-kept by issue between builds: runskept.cardruns()). Each function has the name of the jq it stands for."""
+helpers), and each card with its metrics and the sums of its issue's runs, with the stretches waiting on the owner.
+Each function has the name of the jq it stands for."""
 import bisect
 import math
 from datetime import datetime
@@ -335,7 +335,10 @@ def sums(c, r):
 def cardruns(cs, now, smp, every, yes, *, live=False):
     """CARDRUNS: (each card with its metrics and its runs' sums, the stretches waiting on the owner: those of a blocked
     card to its issue's next pick, then those of a card blocked before its issue closed)."""
-    each = cardruns_each(cs, now, smp, every, yes, live=live)
+    return collect(cardruns_each(cs, now, smp, every, yes, live=live))
+
+
+def collect(each):
     return [c for c, _, _ in each], [w for _, w1, _ in each for w in w1] + [w for _, _, w2 in each for w in w2]
 
 

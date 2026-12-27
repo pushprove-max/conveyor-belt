@@ -20,8 +20,7 @@ Readers of an ended card:
 * timerates reads STEPSEC and TOTALS, end time, intervals, dollars and estimate flag by card, step and origin.
 * Tests reads its own lines. Panels and history take the printed card, issue, title, state, at, sha and metrics.
   History also reads the ranges of that text to include in historySum, excluding waitMaxSec and runSec.
-  cuts reads step, time, writes and judgeWrites from the source steps. The benchmark reads positive step prices,
-  model, time, unread and usage. PrintedRow parses its text on an unlisted lookup."""
+  cuts reads step, time, writes and judgeWrites from the source steps. PrintedRow parses its text on an unlisted lookup."""
 import bisect
 import contextlib
 import functools
@@ -155,41 +154,30 @@ class Cache:
         self.path = cache_path(f)
         self.key = sha(enc([code(), pricing, os.environ.get("TZ"), list(time.tzname), time.timezone]).encode())
         self.groups = {}
-        self.prices = {}
         self.current = []
         self.meta: dict | None = None
         try:
             meta, rows = readkept(self.path, self.key)
-            for group, raw, sums, price, issue, cid in rows:
+            for group, raw, sums, _, issue, cid in rows:
                 self.groups.setdefault(issue, []).append((group, json.loads(cid), raw, loads(sums), sums))
-                if price:
-                    self.prices[price[:64]] = price
             self.meta = meta
         except FileNotFoundError:
             pass
         except (OSError, ValueError, sqlite3.Error) as exc:
             print(f"conveyor: cannot read {self.path}: {exc}", file=sys.stderr)
             self.groups.clear()
-            self.prices.clear()
 
     def price(self, card, priced):
-        """Reuse the fields priced() adds, before estimate_rest changes them."""
+        """Write the fields priced() adds, before estimate_rest changes them."""
         from .linesum import sha
 
         steps = card["steps"]
         live = isinstance(card.get("live"), dict)
         key = "-" * 64 if live else sha(json.dumps(steps, separators=(",", ":")).encode())
-        saved = None if live else self.prices.get(key)
-        if saved:
-            usd, fields, usage = loads(saved[64:])
-            card["usd"] = usd
-            for step, values in zip(steps, fields):
-                step.update(values)
-        else:
-            usage = priced(card)
-            names = ("usd", "pricedAs", "pricedBy", "override", "unpriced", "estimate", "step", "time", "usage", "unread")
-            fields = [{k: s[k] for k in names if k in s} for s in steps]
-            saved = key + json.dumps([card["usd"], fields, usage], separators=(",", ":"))
+        usage = priced(card)
+        names = ("usd", "pricedAs", "pricedBy", "override", "unpriced", "estimate", "step", "time", "usage", "unread")
+        fields = [{k: s[k] for k in names if k in s} for s in steps]
+        saved = key + json.dumps([card["usd"], fields, usage], separators=(",", ":"))
         self.current.append(saved)
         return usage
 
@@ -356,7 +344,7 @@ def _can_incremental(meta, lineage, link, env):
             and isinstance(meta.get("smpHours"), dict))
 
 
-def cardruns(f, cs, now, smp, every, yes, lineage=None, link=None, env="", live_ids=(), cache=None):
+def cardruns(f, cs, now, smp, every, yes, lineage=None, link=None, env="", live_ids=(), cache=None, measured=None):
     """Reuse unchanged runs. With matching lineage, skip hashing groups outside changed sample hours."""
     cache = cache or Cache(f, [every, yes])
     by_issue, meta = cache.groups, cache.meta
@@ -380,7 +368,8 @@ def cardruns(f, cs, now, smp, every, yes, lineage=None, link=None, env="", live_
     todo = sorted(i for k, ix in byk.items() if len(was.get(k, [])) != len(ix) for i in ix)
     made = {}
     if todo:
-        for i, (c, w1, w2) in zip(todo, metrics.runs([cs[i] for i in todo], now, smp, every, yes, inputs)):
+        fresh = (measured[i] for i in todo) if measured is not None else metrics.runs([cs[i] for i in todo], now, smp, every, yes, inputs)
+        for i, (c, w1, w2) in zip(todo, fresh):
             made[i] = (of[i], tostring(c.get("card")), *summary(c, w1, w2, now))
     runs = metrics.runsof(cs)
     out, waits, changed = {}, {}, {}
@@ -396,22 +385,3 @@ def cardruns(f, cs, now, smp, every, yes, lineage=None, link=None, env="", live_
     if changed or groups.keys() != by_issue.keys() or meta != new_meta:
         cache.keep(groups, changed, new_meta)
     return [out[i] for i in range(len(cs))], [w for n in (0, 1) for i in range(len(cs)) for w in waits[i][n]]
-
-
-if __name__ == "__main__":
-    # swe_pertask uses exact prices before moving median estimates, including finished steps on live cards.
-    try:
-        if len(sys.argv) == 3 and os.path.exists(sys.argv[1]):
-            with contextlib.closing(sqlite3.connect(sys.argv[1])) as db:
-                if db.execute("SELECT 1 FROM sqlite_master WHERE name='step'").fetchone():
-                    print("[" + ",".join(x for x, in db.execute("SELECT detail FROM step WHERE usd>0")) + "]")
-                    sys.exit(0)
-        if len(sys.argv) == 3 and not os.path.exists(sys.argv[2]):
-            print("[]")
-        else:
-            print("conveyor: using legacy cardruns.db for benchmark prices", file=sys.stderr)
-            _, rows = readkept(sys.argv[-1])
-            print(enc([s for _, _, _, price, _, _ in rows if price for s in loads(price[64:])[1]
-                       if isnum(s["usd"]) and s["usd"] > 0]))
-    except (OSError, ValueError, KeyError, IndexError, sqlite3.Error) as exc:
-        sys.exit(f"conveyor: cannot read benchmark session prices: {exc}")

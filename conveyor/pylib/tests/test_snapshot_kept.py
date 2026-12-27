@@ -8,6 +8,7 @@ the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot
 # unit: conveyor/pylib/snapshot/records.py
 import contextlib
 import importlib
+import io
 import json
 import os
 import sqlite3
@@ -415,6 +416,75 @@ class SnapshotRows(unittest.TestCase):
             rows[0]["finding"] = "changed"
             self.asm.write(path, "".join(json.dumps(x) + "\n" for x in rows))
             self.assertNotEqual(aged["historySum"], json.loads(self.build())["historySum"])
+
+    def test_unpublished_summaries_do_not_drop_steps_or_use_stale_snapshot_rows(self):
+        with open(self.path, "a") as fh:
+            fh.write(self.asm.line(self.asm.OPEN, 5, "build", "03:30:00", model="claude-sonnet-4-5",
+                                   usage={"input": 1000000, "output": 0, "read": 0, "write": 0, "write1h": 0}) + "\n")
+
+        def prices():
+            with contextlib.closing(records.tables.opened(self.st, records.summaries.SOURCES)) as db, db:
+                return [json.loads(step) for step in records.summaries.priced_steps(db, self.st)]
+
+        # The background builder owns this lock until the new generation is published.
+        with records.locks.held(os.path.join(self.st, "state.db.build.lock")):
+            pending = self.build()
+            before = prices()
+        self.assertEqual([s["usd"] for s in before], [3])
+        with mock.patch.object(self.asm.assemble.rowsio, "keptrows", return_value=[]), \
+                mock.patch.object(runskept, "cardruns", return_value=([], [])):
+            published = self.build()
+        self.assertEqual(before, prices())
+        self.assertEqual(json.loads(pending)["landedCount"], 1)
+        if pending != published:
+            self.fail(self.asm.snapshot_diff(pending, published))
+
+    def test_full_snapshot_reads_exported_rows_and_card_lines_in_one_transaction(self):
+        """Bug caught: copy() read k.export and k.cards in two separate database transactions, so a concurrent
+        stdb append cards between them landed in k.cards while k.export still had the card open. What must stay
+        true: k.cards and k.export come from one transaction."""
+        self.build()
+        f = self.asm.assemble.Facts(self.st, self.asm.assemble.parse(self.args))
+        _, yes, lintyes = f.names()
+        config = {"consts": self.asm.assemble.rowsio.consts(f, yes, lintyes),
+                  "prices": self.asm.assemble.parts.pk(f, "prices", {}),
+                  "code": self.asm.assemble._inputcode(f, True)}
+
+        def copy_with_append(hook_obj, hook_name, record_line):
+            real, appended = getattr(hook_obj, hook_name), False
+
+            def trigger(*args, **kwargs):
+                nonlocal appended
+                out = real(*args, **kwargs)
+                if not appended and (hook_name != "since" or args[2][:1] == ["cards"]):
+                    appended = True
+                    with mock.patch.object(records.state, "stdin", return_value=(record_line + "\n").encode()):
+                        self.assertEqual(records.state.append(self.st, "cards"), 0)
+                return out
+
+            with mock.patch.object(hook_obj, hook_name, trigger):
+                k, rc = records.copy(f, self.asm.ISSUES, io.StringIO(), config)
+            self.assertEqual(rc, 0)
+            self.assertTrue(appended)
+            self.assertIsNotNone(k.export)
+            return k
+
+        # Weak point 1: concurrent append after summaries.revisions() (split transaction before ask()).
+        built = self.asm.line(self.asm.OPEN, 5, "build", "03:20:00", model="claude-sonnet-4-5")
+        k1 = copy_with_append(records.summaries, "revisions", built)
+        self.assertEqual(
+            any(json.loads(l).get("card") == self.asm.OPEN and json.loads(l).get("step") == "build" for l in k1.cards),
+            any(r["card"] == self.asm.OPEN and r["step"] == "build" for r in k1.export[0] + k1.export[1]),
+        )
+        # Sync the build line into state.db so the next copy opens a clean WAL read transaction.
+        self.build()
+        # Weak point 2: concurrent append after state.since() (split transaction after ask()).
+        landed = self.asm.line(self.asm.OPEN, 5, "landed", "03:30:00", sha="c" * 40, product=True)
+        k2 = copy_with_append(records.state, "since", landed)
+        cards_landed = any(json.loads(l).get("card") == self.asm.OPEN and json.loads(l).get("step") == "landed" for l in k2.cards)
+        export_landed = any(r["card"] == self.asm.OPEN and r["step"] == "landed" for r in k2.export[0] + k2.export[1])
+        self.assertEqual((cards_landed, export_landed), (False, False))
+        self.assertEqual(json.loads(self.build())["landedCount"], 2)
 
     def test_benchmark_reads_session_price_from_snapshot_without_old_price_file(self):
         with open(self.path, "a") as fh:

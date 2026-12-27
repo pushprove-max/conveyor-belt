@@ -542,13 +542,16 @@ def pricecards(f, al, every, yes):
 
 
 def keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash):
-    """The card runs and waits from runskept.cardruns(), with its cache environment digest and live-card ids."""
+    """Maintain the incremental writer independently of the exported metrics."""
     procs.snaphook(f, "cardruns")
     env = None if codehash is None else hashlib.sha256(enc([
         codehash, cst, k.retried, k.archat, models, redtitles, movedout, parts.pk(f, "prices", {}), pricedok, day,
     ]).encode("utf-8", "surrogateescape")).hexdigest()
     live_ids = sorted(set(lv["live"]) | set(lv["proof"]) | set(aways) | set(offcaps))
-    return runskept.cardruns(f, pc, ht, k.samples, every, yes, lineage=k.lineage, link=k.link, env=env, live_ids=live_ids, cache=cache)
+    measured = metrics.cardruns_each(pc, ht, k.samples, every, yes)
+    runskept.cardruns(f, pc, ht, k.samples, every, yes, lineage=k.lineage, link=k.link, env=env,
+                      live_ids=live_ids, cache=cache, measured=measured)
+    return metrics.collect(measured)
 
 
 def closewait(f):
@@ -630,9 +633,20 @@ def inputs(f, err, *, live=False):
     cst = rowsio.consts(f, yes, lintyes)
     procs.snaphook(f, "rows")
     with procs.stage("rows"):
-        rows = getattr(k, "rows", {}).get("cards")
-        if rows is None:
-            rows = rowsio.keptrows(f, k, cst, err)
+        if hasattr(k, "rows"):
+            rows = k.rows["cards"] if "cards" in k.rows else rowsio.rows(k.cards, cst)
+            old = k.rows["retried"] if "retried" in k.rows else rowsio.rows(k.retried, cst)
+        else:
+            # Maintain the legacy files without taking snapshot inputs from them.
+            rowsio.keptrows(f, k, cst, err)
+            if k.retried:
+                rowsio.keptrows(f, k, cst, err, retried=True)
+            if k.export is None:
+                arch, rows, archive = rowsio.from_records(k.archat, k.cards, cst)
+                older, recent, _ = rowsio.from_records(k.retryat, k.retried, cst)
+                old = older + recent
+            else:
+                arch, rows, old, archive = k.export
     pool, ts = machine(f)
     host = snapshot_host(f, c, err)
     if host is None:
@@ -651,14 +665,14 @@ def inputs(f, err, *, live=False):
         allrows, apushes, ajudged = k.arch + rows, k.apushes, k.ajudged
     else:
         with procs.stage("archive"):
-            allrows, apushes, ajudged = rowsio.archrows(f, k.archat, cst, k.cards, rows)
+            allrows = arch + rows
+            apushes, ajudged = rowsio.archpush(archive), rowsio.judgedline(archive)
+            if k.archat:
+                rowsio.archrows(f, k.archat, cst, k.cards, rows)
             keep = {r["card"] for r in allrows if r.get("issue") in opened}
     aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
     redtitles = livefiles.redtitles(k.reds)
     movedout = f.o.get("movedout") or ""
-    old = getattr(k, "rows", {}).get("retried")
-    if old is None:
-        old = rowsio.keptrows(f, k, cst, err, retried=True) if k.retried else []
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
     every, wait = f.tun("sample"), closewait(f)
     if not isnum(every) or not isnum(wait):
