@@ -734,6 +734,11 @@ on main first, even when Test before a push is off. The run starts before the se
 running and the loop can pick no queued card, or if a release waits for a commit in the batch. When every fix card
 of a failed release has landed, Conveyor pushes those fixes so `release-prep` can start again.
 
+With both `rules.push` and `rules.pushbatch` on, an ordinary card runs only its own changed test files before
+landing. The Card Spine, linked tests and `test.checkCommand` run on the batch before the push. A main-red fix
+card still runs the usual Test step and checks before landing. Turn either rule off to restore the usual checks
+on each card. If Conveyor builds itself, run the loop from an install so it cannot load unchecked changes from main.
+
 If a check fails, Conveyor holds the batch. The push line names the landing that broke the file, or says that the
 file failed before those landings. The batch waits until main moves and all fix cards for the failed checks
 or test files close or land. If another card or a manual commit fixed main, you can shut the remaining fix cards.
@@ -743,7 +748,8 @@ between batches.
 After the files pass, Conveyor runs lint if enabled, the project checks and `test.checkCommand` once on the batch.
 This run replaces the separate checks after landing. The checks use the last pushed commit as their base.
 If a check fails, Conveyor records the landings and the failure for a main-fix card. The push waits until main changes.
-If the checks cannot run, Conveyor tries the push again later. Turn off batching to release a batch check hold.
+If the checks cannot run, Conveyor tries the push again later. Turning off batching releases a batch check hold
+only if no landing in the push still needs its deferred checks.
 Push landed and Push anyway run the batch checks on the commit the full suite tested, without repeating the tests.
 With no test command, Conveyor skips the test files and still runs the batch checks.
 
@@ -830,7 +836,8 @@ set, a run that uses passes from the cache is not a whole run either. When `test
 `conveyor.sh full-test --no-cache` runs every file and makes a new whole run. With no `test.full`, `full-test` runs
 nothing, so the line of `conveyor.sh doctor` tells you to set `test.full` first. Neither notice starts a run.
 
-When the setting lists a file, the Test step of each card selects these files and no others:
+When the setting lists a file, the usual Test step selects these files and no others. With both push rules on,
+an ordinary card runs only the files it adds or changes. The batch runs the Spine.
 
 - each file in `test.cardSpine`
 - the test files that the card's change adds or changes
@@ -1640,7 +1647,8 @@ table.
 ## The project's checks
 
 Set `test.checkCommand` in `.conveyor/project.json` to a command that runs your project's checks, for example a lint
-or shellcheck. Conveyor runs it in the card's worktree at the start of the Test step.
+or shellcheck. Conveyor runs it in the card's worktree at the start of the Test step, except on ordinary cards
+when both `rules.push` and `rules.pushbatch` are on. Then it runs once before the push.
 A release also runs it on your checkout when `release.versionCommand` changed a file, before
 the release commit ([Releases](releases.md), step 6). Exit 0 means that the checks pass.
 

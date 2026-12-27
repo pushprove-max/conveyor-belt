@@ -51,7 +51,7 @@ postchecks() { # <worktree> <base> <tip> <lint worktree name>
   checks "$1" "$2" "$3" >&3 2>&1; rc=$?
   [ "$rc" -lt 2 ] || return 2
   [ "$rc" = 0 ] || POSTFAIL+=(checks)
-  treecheck "$1" post >&4 2>&1; rc=$?
+  CONVEYOR_CHECKS_BASE=$2 treecheck "$1" post >&4 2>&1; rc=$?
   [ "$rc" -lt 2 ] || return 2
   [ "$rc" = 0 ] || POSTFAIL+=(test.checkCommand)
   [ "${#POSTFAIL[@]}" = 0 ]

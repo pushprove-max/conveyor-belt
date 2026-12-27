@@ -40,8 +40,10 @@ pushlands() { # <the commit to push> [<a commit origin holds>...]
   commits=$(git rev-list --reverse "$1" --not "${@:2}") || { why='git rev-list failed before the push'; return 1; }
   rows=$(stdb ask lines cards | jq -rs --rawfile in /dev/fd/3 '
     (map(select(.step == "landed" and (.sha | type) == "string" and .sha != "")) | INDEX(.sha)) as $l
-    | $in | split("\n")[] | $l[.] // empty | "\(.sha) \(.card) \(.issue)"' 3<<<"$commits") \
+    | [$in | split("\n")[] | $l[.] // empty]
+    | (if any(.batchChecks) then "batch" else empty end), (.[] | "\(.sha) \(.card) \(.issue)")' 3<<<"$commits") \
     || { why='stdb or jq failed to read landings before the push'; return 1; }
+  if [[ $rows == batch$'\n'* ]]; then owed=1; rows=${rows#*$'\n'}; fi
 }
 # record() exits if stdb cannot append either. Keep that exit inside the failed push check.
 pushreadfail() {
@@ -53,18 +55,19 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local -A fat=() hit=() # fat: why each failed file failed (pushfile()), which the reason gives after the landing that broke it; hit: cachehits()
   shift 3
   local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() TEST_SPINE own=()
-  # Until #395 (the push.check rule): a state folder holding push.check.off runs no test before a push (owner's order),
-  # unless the rule Push after a combined test run is on (pushbatch(), lib/push.sh): the owner asked for the run then.
-  [ ! -f "$ST/push.check.off" ] || pushbatch || return 0
-  pushcheck || { echo "conveyor: the push check is off (push.check, control push-check): no test file runs before the push" >&2; return 0; }
+  local rows owed=''
+  pushlands "$sha" "$@" || { pushreadfail; return 1; }
   # A pass without batch checks, or against a different set of origin commits, cannot clear this batch.
-  if pushbatch; then
+  if [ -n "$owed" ] || pushbatch; then
     # Standalone push commands do not load the loop's landing and card modules.
     declare -F postreport >/dev/null || . "$HERE/lib/postcheck.sh" || return 1
     declare -F lintrule >/dev/null || . "$HERE/lib/lint.sh" || return 1
     batch=1
     ! pushall || all=' all'
     pass="$sha batch$all $*"
+  else
+    [ "${PUSHBY:-}" != full ] && [ ! -f "$ST/push.check.off" ] || return 0
+    pushcheck || { echo "conveyor: the push check is off (push.check, control push-check): no test file runs before the push" >&2; return 0; }
   fi
   packget test.command tc test.fileCommand fc test.list lm || { why='packget failed before the push'; pushreadfail; return 1; }
   if [ -z "$tc" ]; then
@@ -80,12 +83,10 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   # and is tried again later, once the pack can run one test file.
   if [ -n "$tc" ] && [ -z "$fc" ] && { [ -z "$lm" ] || [ "$lm" = runner ] || [ -n "$(listwhy "$MAIN" "$tc" "$lm")" ]; }; then
     echo "conveyor: $PUSHNOFILE" >&2
-    pushbatch || return 0
+    [ -n "$batch" ] || return 0
     record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --arg r "$PUSHNOFILE; the rule Push after a combined test run holds the push until they can run" '{sha: $s, reason: $r, sec: 0, kind: "transport"}')"
     return 1
   fi
-  local rows
-  pushlands "$sha" "$@" || { pushreadfail; return 1; }
   [ -n "$rows$batch" ] || { echo "$pass" > "$tested"; return 0; }
   [ -z "$rows" ] || mapfile -t lands <<<"$rows"
   if [ -n "$batch" ] && [ -z "$base" ]; then
@@ -173,7 +174,8 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   if [ "$rc" = 1 ]; then
     record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) \
       --arg r "$PUSHBATCHFAIL${POSTFAIL[*]}" --arg f "batch ${POSTFAIL[0]}" \
-      '{sha: $s, reason: $r, sec: $t, kind: "check", check: $f, failedChecks: ($ARGS.positional | map("batch " + .))}' --args "${POSTFAIL[@]}")"
+      --arg owed "$owed" '{sha: $s, reason: $r, sec: $t, kind: "check", check: $f, failedChecks: ($ARGS.positional | map("batch " + .))}
+        + if $owed != "" then {batchChecks:true} else {} end' --args "${POSTFAIL[@]}")"
     return 1
   elif [ "$rc" -ge 2 ]; then
     why="could not run or record the batch checks on $sha (exit $rc)"
@@ -187,7 +189,8 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     "$(jq -cn --args '{all: $ARGS.positional}' "${fs[@]}" | jq -c --args '. + {failed: $ARGS.positional}' "${bad[@]}")") || x=''
   record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) --arg f "${bad[0]}" --arg x "$x" \
     --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Main must move before the next try. A batch also waits for its fix cards to close or land" \
-    '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100]), failedChecks: $ARGS.positional}
+    --arg owed "$owed" '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100]), failedChecks: $ARGS.positional}
+      + (if $owed != "" then {batchChecks:true} else {} end)
       + (if $x == "" then {} else {excerpt: $x} end)' --args "${bad[@]}")"
   return 1
 }

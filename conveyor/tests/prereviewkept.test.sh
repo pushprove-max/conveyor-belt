@@ -18,7 +18,7 @@ t_prereviewparsekept() {
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in "$PREREVIEW"'parsecheck=1 kept=1 vmode="" FIX="echo true > b.sh && git add b.sh"
     go=end; cardreview; echo "go=$go kept=$kept" >> "$o"; pass=$((pass + 1)); go=end; cardreview'
-  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "session: # A file no longer parses after the card's change was merged onto main: fix that and nothing else|go=next kept=|review" ] \
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "session: # Fix only the changed files that do not parse|go=next kept=|review" ] \
     || fail "the pass after the merge's parse fix kept the review read before that fix: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
 
@@ -30,7 +30,7 @@ t_prereviewlintparse() {
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in "$PREREVIEW"'lintgate() { [ -n "$LINTFIX" ] || return 0; LINTFIX=""; echo lintfix >> "$o"; echo "{" > "$FXWT/c.json" && git -C "$FXWT" add c.json; return 2; }
     parsecheck=1 LINTFIX=1 FIX="echo {} > c.json && git add c.json"; go=end; cardreview; echo "go=$go pass=$pass" >> "$o"'
-  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "lintfix|session: # A file no longer parses after the card's change was merged onto main: fix that and nothing else|go=next pass=0" ] \
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "lintfix|session: # Fix only the changed files that do not parse|go=next pass=0" ] \
     || fail "a lint fix after the merge's parse check left a file that does not parse for the review: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
 

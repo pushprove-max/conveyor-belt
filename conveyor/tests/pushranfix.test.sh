@@ -57,6 +57,40 @@ t_batchcheckred() {
   pushnow 'checkheld; [ $? = 1 ]' || fail "disabled batch checks still held the commit"
 }
 
+# A blocked post fix keeps its retry on the same commit but must not absorb a newer failure.
+t_batchpostblocked() {
+  local tip c old
+  batchfixture on 'exit 1'
+  pushnow
+  pickbatchfix
+  old=$c
+  fx_in "record $c 0 blocked fail"
+  [ "$RC" = 0 ] || fail "block fix record"
+  pushnow
+  [ "$(jq -r '.reds[].card' "$ST/mainred.json")" = "$old" ] || fail "same commit lost retry"
+  git -C "$R" commit --allow-empty -qm later || fail "advance main"
+  pushnow
+  pickbatchfix
+  [ "$c" != "$old" ] && [ "$(jq -r '.reds[].sha' "$ST/mainred.json")" = "$(git -C "$R" rev-parse HEAD)" ] &&
+    [ "$(st 'select(.step == "closed") | .card')" = "$old" ] || fail "stale post fix survived: $(cat "$ST/mainred.json")"
+}
+
+# A clean detached checkout made a broken batch look fixed when the command compared HEAD to itself.
+t_batchpostbase() {
+  local tip c
+  # shellcheck disable=SC2016 # expanded by the project command
+  batchfixture on 'git diff --quiet "${CONVEYOR_CHECKS_BASE:-HEAD}" HEAD -- lib/core.test.js || { echo broken-range; exit 1; }'
+  pushnow
+  pickbatchfix
+  git -C "$R" worktree add -q --detach "$T/$CASE/cards/$c" main || fail "fix worktree"
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'cd "$R" || exit 2
+    ncblock() { echo "$4"; }
+    rednochange '"$c"' 0 "$CARDS/'"$c"'" unchanged ""'
+  [ "$RC" = 0 ] && grep -q 'Checks after landing still fail:' "$T/$CASE/run.out" && grep -q broken-range "$T/$CASE/run.out" ||
+    fail "lost post range: $(cat "$T/$CASE/run.out")"
+}
+
 # Push landed and Push anyway used to publish the selected commit without checking it.
 t_batchfull() {
   local tip

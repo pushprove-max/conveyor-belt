@@ -23,7 +23,7 @@ pushred() { # <main's commit> <check> <card> <issue> [<the push's log>] [<its re
 }
 # Only push failures expire at origin. A check after landing can fail on a pushed commit.
 checkred() { # <commit> <key> <push|post> <entry json>
-  local lock rec s c covered entry=$4 open=false
+  local lock rec s c covered entry=$4 open=false stale=()
   [ -n "$1" ] && [ -n "$2" ] || return 1
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" \
     || { echo "conveyor: the main-is-red record could not be locked; the check $2 gets no fix card" >&2; return 1; }
@@ -33,7 +33,11 @@ checkred() { # <commit> <key> <push|post> <entry json>
   fi
   while IFS=$'\t' read -r s covered c; do # The card goes last: read drops an empty tab-separated field between two others.
     if [ "$3" = post ]; then
-      redopen "$c" < /dev/null || continue
+      if ! redlive "$c" < /dev/null; then
+        redopen "$c" < /dev/null || continue
+        if [ "$s" != "$1" ]; then stale+=("$c"); continue; fi
+        open=true
+      fi
       entry=$(jq -c --argjson held "$covered" '.checks -= $held | select(.checks != [])' <<<"$entry") ||
         { exec {lock}>&-; return 1; }
       [ -z "$entry" ] || continue
@@ -47,15 +51,21 @@ checkred() { # <commit> <key> <push|post> <entry json>
   # An entry of main's commit already (main red there too): it takes the push block, and its fix card, when on the
   # belt, clears both; one whose card ended (closed as already done, or blocked) is picked again, with a new card.
   [ "$open" = true ] || { c=$(jq -r --arg s "$1" '.[] | select(.sha == $s) | .card // ""' <<<"$rec") && [ -n "$c" ] && redlive "$c" < /dev/null && open=true; }
-  jq -c --arg s "$1" --arg kind "$3" --slurpfile entry <(printf '%s' "$entry") --argjson o "$open" '
+  # Transfer only repeated checks. A blocked card may still own cases or a different check.
+  jq -c --arg s "$1" --arg kind "$3" --slurpfile entry <(printf '%s' "$entry") --argjson o "$open" --args '
     {($kind): ($entry[0] | if $kind == "post" then .output = ([.output[.checks[]]] | join("")) else . end)} as $p
+    | map(if (.card | IN($ARGS.positional[])) and .post then
+        .post.checks -= $p.post.checks | if .post.checks == [] then del(.post) | select(.push or .cases != []) else . end
+      else . end)
     | {reds: (if any(.[]; .sha == $s) then map(if .sha == $s then . + $p + (if $o then {} else {card: null} end) else . end)
-        else . + [{sha: $s, cases: [], card: null} + $p] end | .[-100:])}' <<<"$rec" > "$MAINRED.new" \
+        else . + [{sha: $s, cases: [], card: null} + $p] end | .[-100:])}' "${stale[@]}" <<<"$rec" > "$MAINRED.new" \
     && mv -f "$MAINRED.new" "$MAINRED" || { exec {lock}>&-; echo "conveyor: the check $2: the main-is-red record could not be written" >&2; return 1; }
   exec {lock}>&-
   # The records' lock comes before the main-red record's (pick()'s order), so it is taken once that one is let go.
-  [ -n "$c" ] && [ "$open" = false ] || return 0
-  if [ -n "${LOCKHELD:-}" ]; then redswapped "$c" "$2" "$1"; else locked redswapped "$c" "$2" "$1"; fi
+  if [ -n "$c" ] && [ "$open" = false ]; then stale+=("$c"); fi
+  for c in "${stale[@]}"; do
+    if [ -n "${LOCKHELD:-}" ]; then redswapped "$c" "$2" "$1"; else locked redswapped "$c" "$2" "$1"; fi || return 1
+  done
 }
 # Under the records' lock, after pushred() gave a main-red entry a new fix card: <card>, the card it replaced, ends with
 # a closed line when it is still blocked (open, as redopen() says, and not on the belt, as redlive() says: a `retry`
@@ -167,6 +177,9 @@ blamed() { # <card> <case> <its file> <its name in the file, or ""> <main's comm
 redtitles() {
   jq -ce "$REDTITLE"'[.reds[]? | select(.card) | {key: .card, value: redtitle}] | from_entries' "$MAINRED" 2>/dev/null || echo '{}'
 }
+redbase() { # <card>
+  jq -er --arg c "$1" '[.reds[] | select(.card == $c) | .post.base] | first // ""' "$MAINRED"
+}
 # A session of a main-red fix card (issue 0, its entry in the main-red record) that left no change: its build session
 # (followups.sh nochange()) or the session that brought its change onto main (claim.sh settle(), issue 2623). A push
 # block's entry (pushred()) first runs the push's check on main as it is now (redpushrun(), issue 2724), as its cases
@@ -187,7 +200,7 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
   [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] && err=$(git -C "$wt" checkout -q --detach "refs/heads/$BRANCH" 2>&1) \
     || { ncblock "$c" "$n" "$wt" "$t. The engine could not run its $([ "$push" = null ] && echo cases || echo "push check") again on main: the worktree is not clean or could not be moved to main. ${err:0:400}" "$why"; return 0; }
   local base
-  base=$(jq -er --arg c "$c" '[.reds[] | select(.card == $c) | .post.base] | first // ""' "$MAINRED") || { ncblock "$c" "$n" "$wt" "Could not read the checks for $c." "$why"; return 0; }
+  base=$(redbase "$c") || { ncblock "$c" "$n" "$wt" "Could not read the checks for $c." "$why"; return 0; }
   if [ -n "$base" ]; then
     unset REDRAN REDPASS
     REDSHA=$(git -C "$wt" rev-parse HEAD) && err=$(postchecks "$wt" "$base" "$REDSHA" "$c" 2>&1 3>&1 4>&1) ||

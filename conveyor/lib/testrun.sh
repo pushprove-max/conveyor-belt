@@ -330,7 +330,7 @@ testrec() { # <worktree> <exit> <seconds>
 # its output saying so (NONELINKED); and a run that reports more test files than it was given (TEST_GIVEN: watch()
 # ends it, <worktree>.wide) does not run again and fails with <worktree>.stop saying why. card() blocks a card whose
 # run left <worktree>.stop.
-tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest]
+tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest|batch]
   local prior='' manifest='' prekept='' TEST_LINKS=''
   local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS ws wa t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST='' TEST_SUITE_CORES='' TEST_SUITE_ONE_CMD=''
   local TEST_STORED=''
@@ -352,8 +352,15 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # A full suite run that runs each file through test.fileCommand (FULLCMD, scoped by fullcached(), lib/fullcache.sh) runs it for test.full, with no report.
   REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ] && [ -n "${FULLCMD:-}" ]; then cmd=$FULLCMD; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; testsuitecores "${3:-}" "$1" || return 1; fi
   if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then # pretest: the card's own test files alone (OWNONLY: cardlist.sh listcmd()); the Test step keeps their passes
-    OWNONLY=$([ "${3:-}" != pretest ] || echo 1) FAILSLEFT=$([ "${3:-}" = pretest ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
+    local selection=${3:-}
+    # Batch changes selection only. Pass reuse and owner skips need the normal Test step arguments.
+    [ "$selection" != batch ] || set -- "$1"
+    OWNONLY=${selection:+1} FAILSLEFT=$([ -n "$selection" ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" "$selection" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
     cmd=$LISTCMD
+    if [ "$LISTNONE" = batch ]; then
+      norun "$1" "The linked tests will run before the push."
+      return 0
+    fi
     # shellcheck disable=SC2034 # No test file linked to the change: nothing runs, and its output says so; TEST_NONE tells cardtest() (zerobounce(), lib/zerotests.sh).
     [ -z "$LISTNONE" ] || { printf 'conveyor: %s\n' "$NONELINKED" > "$1.test"; runnernote "$RUNOFF" >> "$1.test"; TEST_WAIT=0; TEST_RUN=0; TEST_NONE=1; return 0; }
   fi

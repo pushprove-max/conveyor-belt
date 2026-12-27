@@ -657,7 +657,8 @@ restorepass() { # <card> <issue> <worktree>
 marktested() { # <card> <issue> <worktree> [test commit]
   tested "$3" "${4:-}" || { block "$1" "$2" "$3" "cannot save the test pass in $3.ready"; return 1; }
 }
-tested() { [ ! -e "$1.whole" ] || return 0; readyput "$1" 'del(.units, .cases, .kept, .passedOn) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $s != "" then {passedOn: $s} else {} end + if $u then $u | {units, cases, kept} else {} end' \
+tested() { [ ! -e "$1.whole" ] || return 0; readyput "$1" 'del(.units, .cases, .kept, .passedOn, .batchChecks) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $batch != "" then {batchChecks:true} else {} end + if $s != "" then {passedOn: $s} else {} end + if $u then $u | {units, cases, kept} else {} end' \
+  --arg batch "${deferred:-}" \
   --arg s "${2:-}" \
   --arg t "$(git -C "$1" write-tree)" --arg h "$(git -C "$1" rev-parse HEAD)" --arg p "$(cardpatch "$1")" --argjson u "$(jq -ce objects "$1.passed" 2>/dev/null || echo null)"; } # <worktree>
 # <worktree>.ready rewritten by <jq filter> (with its jq args), under <worktree>.ready.lock, which readyrm() takes too;
@@ -700,7 +701,8 @@ indoubt() { # <worktree> <why>
 # the main commit recorded with the tree (head), the same staged tree too, as the patch-id has no line numbers (an edit moved to
 # another function has the same one); a marker with no tree there fails. After main moved, the patch-id alone decides,
 # so a card that waits while others land keeps its pass.
-testedhere() { local h t; h=$(git -C "$1" rev-parse HEAD 2>/dev/null) t=$(git -C "$1" write-tree 2>/dev/null); jq -e --arg p "$(cardpatch "$1")" --arg h "$h" --arg t "$t" '.tested == true and $p != "" and .patch == $p and $h != "" and (.head != $h or ($t != "" and .tree == $t))' "$1.ready" >/dev/null 2>&1; } # <worktree>
+# A pass of own files alone cannot stand in for a full Test step after a rule change.
+testedhere() { local h t; h=$(git -C "$1" rev-parse HEAD 2>/dev/null) t=$(git -C "$1" write-tree 2>/dev/null); jq -e --arg batch "${deferred:-}" --arg p "$(cardpatch "$1")" --arg h "$h" --arg t "$t" '.tested == true and (.batchChecks != true or $batch != "") and $p != "" and .patch == $p and $h != "" and (.head != $h or ($t != "" and .tree == $t))' "$1.ready" >/dev/null 2>&1; } # <worktree>
 # A clean fit keeps the project's checks unless main changed the pack, a trigger or a file named by the command.
 # A part that was not last at Test may now owe the hidden run: landone cannot see the move after settle.
 fitpassed() { # <worktree> <issue json> <issue number>
@@ -876,7 +878,9 @@ landone() { # <the arguments of land()>
     [ "$(cardpatch "$3")" = "$p" ] || { echo "$STALE"; return 1; }
     l=$(line "$1" "$2" fit ok "$(jq -cn --arg k "$kind" --argjson s "$((SECONDS - fs))" '{fitKind: $k, sec: $s}')") && append "$l" || { echo "cannot record the fit"; return 1; }
     # Return the failed parse to mergeparse() outside the lock, without running it twice.
-    if [ "$kind" = threeway ]; then parses "$3" || return $(($? + 2)); fi
+  fi
+  if [ "${kind:-}" = threeway ] || [ -n "${deferred:-}" ]; then
+    parses "$3" || return $(($? + 2))
   fi
   # Exit 1 with nothing on stderr is a change; any other failure is git's own error, never read as a change.
   err=$(git diff --quiet "$base" -- "${paths[@]}" 2>&1); h=$?
@@ -900,7 +904,8 @@ landone() { # <the arguments of land()>
   [ -z "$cw" ] || wv=$sha
   contractrange . "$base" "$sha" "$wv" || { untested "$3"; echo "$CONTRACTNO$1's change on the commit it would land on, or could not run; nothing was landed: ${CONTRACT_OUT:0:600}"; return 1; }
   p=false; ! product "$sha" || p=true
-  x=$(jq -c --arg s "$sha" --argjson p "$p" '. + {sha: $s, product: $p}' <<<"$x")
+  x=$(jq -c --arg s "$sha" --argjson p "$p" --arg batch "${deferred:-}" '
+    . + {sha: $s, product: $p} + if $batch != "" then {batchChecks:true} else {} end' <<<"$x") || return 1
   x=$(hiddenlanded "$1" "$base" "$sha" <<<"$x") # landedDiffers: the change that lands is not the one its hidden tests ran on (lib/hidden.sh)
   onmain && [ "$(git rev-parse "refs/heads/$BRANCH")" = "$base" ] || { echo "main moved during the landing; nothing was landed"; return 1; }
   err=$(git diff --binary --no-renames "$base" "$sha" | git apply --index 2>&1) || { echo "rebase onto main conflicts: ${err:0:600}"; return 1; }

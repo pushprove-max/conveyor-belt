@@ -115,6 +115,8 @@ def pushes(q, lines, args):
     tip, ran, prefix, on, allchecks, disabled = args
     p = next((r for r in reversed(lines) if r.get("step") == "push"), {})
     reason = p.get("reason") or ""
+    if p.get("batchChecks"):
+        on, disabled = "true", ""
     held = p.get("result") == "fail" and p.get("kind") == "check" and (
         not disabled or not reason.startswith(disabled)) and (
         not reason.startswith(ran) or (on == "true" and (allchecks == "true" or prefix not in reason)))

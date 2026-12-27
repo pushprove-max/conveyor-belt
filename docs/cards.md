@@ -1944,9 +1944,16 @@ flaky entry. The card's Test step also runs the cases of that file that the flak
 running when the Test step's time limit stopped it is not flaky: it runs once more, and a pass then adds no flaky
 entry. A case that failed in it before the stop and then passed on the re-run still goes on the record.
 
+With `rules.push` and `rules.pushbatch` both on, an ordinary card runs only its own changed test files before
+landing. It keeps passes from before review and tests changes from a fix again. The Card Spine, linked tests
+and `test.checkCommand` wait for the batch. A main-red fix card still runs its usual checks and tests before
+landing. A fix for a failed batch check must pass the check from the start of that batch.
+Turning off batching does not cancel checks that a landing still needs before the push.
+If Conveyor builds itself, run the loop from an install so it cannot load unchecked changes from the checkout.
+
 A card's changed tests also run once before its first review when the pack has a `test.fileCommand` and main is
 not red. A saved failure of `test.checkCommand` on this tree stops that run. Conveyor waits until the Test step
-to run the checks. The run before review gets only the test files that the card's change
+or the batch to run the checks. The run before review gets only the test files that the card's change
 adds or changes. A card whose change adds or changes no test file has no such run, and its review starts at once.
 If the run finishes and each failed case has the verdict `main` or `slow`, the card does not wait for main before
 its review. The reviewer gets each case name and verdict. A `main` case also fails on main. A `slow` case ran out
@@ -2157,10 +2164,12 @@ The card keeps its passes for lint, product checks, the project's checks (`test.
 no room under the card cap to land. The `landed` line names the commit the tests ran on in `passedOn` when that
 commit differs from the parent of the new commit. Older records can show a refusal with the reason `turn` or `stale`.
 
-If Conveyor fits the change before it takes the landing lock, it checks what changed on main. It runs
+When the batch will run the project's checks, Conveyor checks that the files parse before landing even if main
+has not moved. Otherwise, if Conveyor fits the change before it takes the landing lock, it checks what changed
+on main. It runs
 `test.checkCommand` again if main changed a file under `.conveyor/` or a file the command names.
 
-When `passedOn` differs from the parent, Conveyor checks main in a separate worktree. It runs lint on files
+With batching off, when `passedOn` differs from the parent, Conveyor checks main in a separate worktree. It runs lint on files
 changed since the last run, the product checks and `test.checkCommand`. It runs no test files. The checks use
 no card slot and hold up no landing. If more cards land during the run, one run follows on the newest commit.
 
@@ -2268,12 +2277,12 @@ failed check or test file is open. Once all those fix cards have closed or lande
 main when the batch is due, even if you fixed it by hand. If the last open fix card lands, the loop pushes at once,
 even if the batch is not due. The Health panel and Needs you name the main-fix card as they do for a "Push
 blocked" card. When a run of every file failed and you then set `pushbatchtests` to `linked`, the next push runs the
-linked files on the same commit. Push landed and Push anyway skip the file run. With batching on, both still run
-the batch checks on the commit the full suite tested. The file run
+linked files on the same commit. Push landed and Push anyway skip the file run. With batching on or deferred
+checks due, both still run the batch checks on the commit the full suite tested. The file run
 needs `test.fileCommand`, or a `test.list` form that can give the test command one file. Without them, the push goes
 on without the run. With `push.check` off, or the Rules tab's **Test before a push** Off, the push goes on without
 the run too ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). These two do not apply while the
-Rules tab's **Push after a combined test run** is On. Then the run always runs before the push, and when it cannot run
+Rules tab's **Push after a combined test run** is On or a landing still needs deferred tests. Then the run always runs before the push, and when it cannot run
 one file, the push is held. If Conveyor cannot read the pack, the landing records or the commits to check,
 it reports the error and holds the push. The last tested commit stays the same.
 

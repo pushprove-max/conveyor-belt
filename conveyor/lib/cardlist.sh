@@ -17,7 +17,7 @@
 # reports more: tests()). <report args> (reportask() files) go after the command, before each file's path.
 # TEST_FAST is `fast` when the command stops at its first failure (failfast()), else empty.
 # A red main, its repair card and a retry after a main-only failure need a complete run.
-listcmd() { # <worktree> [report args]
+listcmd() { # <worktree> [report args] [batch: defer linked files]
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin()
   local s fs=() by fc pc rn='' SELOFF='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READOUT=() READCAP='' READWHOLE='' READLINKS=0 READFROM='' KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY='' COVWHY=''
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
@@ -34,7 +34,11 @@ listcmd() { # <worktree> [report args]
   # The run before the first review (tests() pretest: OWNONLY) is given the card's own files alone (listown()), and with
   # none it runs nothing: the map's files, the links, the readers, main's links and the command's files are the Test step's. With test.cardSpine, the Test step's list is the own files and the Spine alone (spinelist(); not for release-prep's draft, NOSPINE).
   mapfile -t fs < <(owntests "$1")
-  CAPLEFT=0; CAPNOTE=''; by='{"by":"own","age":null}'; TEST_SPINE=''; [ -n "${OWNONLY:-}" ] || [ -n "${NOSPINE:-}" ] || spinelist "$1" || return 1
+  # With no own files, distinguish a deferred selection from a genuinely untested change (zeroowed).
+  local linkedonly='' OWNONLY=${OWNONLY:-}
+  if [ "${3:-}" = batch ] && [ ${#fs[@]} = 0 ]; then linkedonly=1; OWNONLY=''; fi
+  CAPLEFT=0; CAPNOTE=''; by='{"by":"own","age":null}'; TEST_SPINE=''
+  if [ -z "${NOSPINE:-}" ] && { [ -z "$OWNONLY" ] || [ "${3:-}" = batch ]; }; then spinelist "$1" || return 1; fi
   if [ -n "$TEST_SPINE" ]; then :; elif [ ${#fs[@]} != 0 ]; then listown "$1" || return 1
   elif [ -z "${OWNONLY:-}" ]; then
     s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
@@ -60,6 +64,7 @@ listcmd() { # <worktree> [report args]
   # Each test file the changed-tests command names for the change beyond the list (alsoin(), #1829), up to
   # test.cardFiles of them, with the cases it names of it (TEST_CASES); the note says how many (ALSONAMED). None with a Spine.
   [ -n "$TEST_SPINE" ] || alsoin "$1"
+  if [ -n "$linkedonly" ] && [ ${#fs[@]} != 0 ]; then LISTNONE=batch; return 0; fi
   # The file of a case that failed in the last run (testlist.sh failsleft()), at the Test step alone (FAILSLEFT, tests()).
   [ -z "${FAILSLEFT:-}" ] || [ ${#fs[@]} = 0 ] || failsleft "$1"
   # A file a cap left out (ma: the files the caps chose from) that the list holds now ran: the links, the last passes, a
@@ -308,6 +313,7 @@ spinelist() { # <worktree>
     narrowstop "the list of the card's tests could not be made: test.cardSpine in .conveyor/project.json names $SPINEBAD, and $SPINEWHY" bare > "$1.stop"
     return 1
   fi
+  [ -z "${OWNONLY:-}" ] || return 0 # A deferred card still cannot remove a Spine file.
   [ ${#ps[@]} = 0 ] || TEST_SPINE=$(printf '%s\n' "${ps[@]}")
   [ -n "$TEST_SPINE" ] || return 0
   by='{"by":"spine","age":null}'; own=("${fs[@]}")
