@@ -2243,7 +2243,8 @@ One push worker runs beside the loop for each project. It checks for landings an
 even when a pick takes a long time. If more cards land during a push, the worker checks them together when
 that push ends. Push now uses the same lock. A loop that runs from a checkout keeps pushing until a restart
 is due. The loop then keeps picking until the current push ends.
-The new worker takes the next push and keeps the retry time and batch hold.
+The next push waits up to five minutes for the restart. If the restart still has to wait, the current worker
+can push. The new worker keeps the retry time and batch hold.
 
 The push closes the issue of each card that it carries. With **Push on landing** off, the issue of a landed card stays
 open until you push. The Board and `/pulse` show it as "landed, not pushed", and the queue does not list it. A parent issue, such

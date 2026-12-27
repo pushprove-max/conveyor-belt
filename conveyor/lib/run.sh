@@ -284,9 +284,9 @@ turnopen() {
   pushensure open || return 1
   # The script a `serve` restarts on, once no Self-heals upkeep job (keeper, turnask()) runs: the pinned
   # commit's install, or the checkout's own (its new code); no upkeep job starts then, as the restart would
-  # wait for it (the new loop makes the push). turnrestart joins the worker before exec. due: the script (turndue()). A loop from its checkout restarts only once this process has run RESTARTGAP seconds (lib/paths.sh; SECONDS starts again at each exec): till then it picks on, each card on the checkout's new code (cardon()), and pushes, so landings of engine code a few minutes apart make one restart, not one each.
+  # wait for it. turnrestart joins the worker before exec. due: the script (turndue()). A loop from its checkout restarts only once this process has run RESTARTGAP seconds (lib/paths.sh; SECONDS starts again at each exec): till then it picks on, each card on the checkout's new code (cardon()), and pushes, so landings of engine code a few minutes apart make one restart, not one each.
   restartdue
-  if upkeeps || pushbusy || [ -n "${reviver:-}${archiver:-}${checker:-}${batcher:-}" ]; then new=''; fi
+  restartcheck
   if [ -n "${worker:-}" ] && [ -z "$firstturn" ]; then
     # A busy worker cannot drain the pipe. Keep the latest turn without counting it against the next batch.
     if pushbusy; then
@@ -568,8 +568,9 @@ turnsay() { # Write loop.json when the counts or state change, including between
   turnsleep
   say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "${why:-${issuewhy:-}}" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$building" --argjson w "$idles" \
     --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" --argjson br "$blockrun" --arg bp "$bhold" --argjson o "${ONLY:-null}" \
-    --arg oc "${othercards:-}" \
-    '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort), others: ($oc | split("\n") | map(select(. != "")) | sort), blockRun: $br, blockPause: (if $bp == "" then null else $bp end), only: $o}')
+    --arg oc "${othercards:-}" --argjson since "${restartsince:-null}" --arg wait "${restartwhy:-}" \
+    '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort), others: ($oc | split("\n") | map(select(. != "")) | sort), blockRun: $br, blockPause: (if $bp == "" then null else $bp end), only: $o}
+    + (if $wait == "" then {} else {restart: {since: $since, reason: $wait}} end)')
   [ "$say" = "$said" ] || { printf '%s\n' "$say" > "$SAYS.new" && mv -f "$SAYS.new" "$SAYS" && said=$say; }
 }
 # What the loop says of itself (SAYS) outside a check (turncount()): its process and the commit a card of it reads as
@@ -590,7 +591,7 @@ sayself() { # <commit, or ""> <checkout, or "">
 turnrestart() {
   # Keep the review and its filing intact. No new review can start between the check and stopping the reader.
   {
-    flock -n 9 || { new=''; return 0; }
+    flock -n 9 || { restartwait "the whole feature review"; turnsay; return; }
     trap '' USR1 USR2
     scanend
     issuesend
@@ -676,23 +677,26 @@ issuesaved() {
   return 1
 } 6>>"$ISSUES.lock"
 turnask() {
-  # Upkeep starts when none runs, no restart is due (new), and UPKEEPGAP
+  # Upkeep starts when none runs, no restart is pending, and UPKEEPGAP
   # seconds have gone since the last start (ktried). Picks do not wait for upkeep. A foreground run
   # about to end (runends()) with no job running sweeps the docs (healssweep(), which checks then whatever
   # the minute), so it does not end with a docs sweep ready that a card's drift made after the last job started.
   fudepthcap
   if ! upkeeps; then
-    if [ -z "${new:-}" ] && [ $((SECONDS - ${ktried:--1000000})) -ge "$UPKEEPGAP" ]; then ktried=$SECONDS; ( turnupkeep ) 8>&- < /dev/null & keeper=$!; fi
+    if [ -z "${restartsince:-}${new:-}" ] && [ $((SECONDS - ${ktried:--1000000})) -ge "$UPKEEPGAP" ]; then
+      ktried=$SECONDS
+      ( turnupkeep ) 8>&- < /dev/null & jobmark keeper "$!" || return 1
+    fi
     if [ -z "${serve-x}" ] && ! upkeeps && runends; then [ "$now" != running ] || { healssweep; swept=1; }; fi
   fi # in the job: until its mark is written, the judge names the way of healing of each open self-heals entry that has none, in the background (healsrejudgeturn()); after a landing, the open entries main now fixes leave the list, in the background (healsfixedturn()); until its mark is written, the dropped entries the check of 3 Dec 2026 found fixed get that check's reasons (healscheck1203()); an entry of the self-heals list that nobody fixed or saw again, but a harm or parked cleanup one (healsexpiry()), leaves it at each job, whether or not the loop can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
   [ -z "${loopid:-}" ] || issuesstart "$loopid" "$running"
   turneligible || return 1
   # Only an idle bounded run needs the result before its last pick.
-  if [ -z "${checker:-}" ]; then
+  if [ -z "${checker:-}${restartsince:-}" ]; then
     if [ -z "${serve:-}" ] && [ "$running" = 0 ]; then
       issuework
     else
-      issuework 8>&- </dev/null & checker=$!
+      issuework 8>&- </dev/null & jobmark checker "$!" || return 1
     fi
   fi
   # The sample and the weekly limit reading run beside the loop.
@@ -960,6 +964,7 @@ run() { # [max-cards] [serve]
   local pushsince=$SECONDS triedat=0 firstturn=1 dispatch='' deadline='' turnstart recordmark='' ruleat='' ghblocked='' pickday=''
   local eventkind=run eventat releases=() waitingland='' failed
   local batcher='' btried=-1000000
+  local restartwhy='' restartsince='' checkerstart batcherstart reviverstart archiverstart keeperstart
   pushstart || exit 1
   while :; do
     eventat=${EPOCHREALTIME/[.,]/}

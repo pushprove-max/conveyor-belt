@@ -158,15 +158,45 @@ pinchanged() {
   return 1
 }
 
+# A pid can be reused even by another child of this loop.
+jobmark() {
+  local -n pid=$1 born=${1}start
+  pid=$2
+  born=$(p_started "$pid") || ! p_jobruns "$pid"
+}
+
+restartwait() {
+  new=''
+  if [ "${restartwhy:-}" != "$1" ]; then
+    echo "conveyor: restart waits for $1"
+    restartwhy=$1
+  fi
+}
+
+restartcheck() {
+  if [ -z "$new" ]; then restartsince='' restartwhy=''; return 0; fi
+  restartsince=${restartsince:-$EPOCHSECONDS}
+  if upkeeps; then restartwait "Self-heals upkeep"
+  elif pushbusy; then restartwait "the push"
+  elif [ -n "${reviver:-}" ]; then restartwait "the lost card check"
+  elif [ -n "${archiver:-}" ]; then restartwait "the archive job"
+  elif [ -n "${checker:-}" ]; then restartwait "the issue check"
+  elif [ -n "${batcher:-}" ]; then restartwait "the Self-heals batch"
+  fi
+}
+
 dispatchpick() {
-  local hb=1
-  [ -z "${checker:-}" ] || p_jobruns "$checker" || checker=''
-  [ -z "${batcher:-}" ] || p_jobruns "$batcher" || batcher=''
+  local hb=1 job born
+  for job in checker batcher reviver archiver keeper; do
+    [ -n "${!job:-}" ] || continue
+    born=${job}start
+    if ! p_jobruns "${!job}" || [ "$(p_started "${!job}")" != "${!born:-}" ]; then
+      printf -v "$job" %s ''
+    fi
+  done
   case $eventkind in
     run|timer)
       deadline='' turnstart=$SECONDS
-      [ -z "$reviver" ] || kill -0 "$reviver" 2>/dev/null || reviver=''
-      [ -z "$archiver" ] || kill -0 "$archiver" 2>/dev/null || archiver=''
       failed=open
       turnopen || return 1 ;;
     *)
@@ -187,7 +217,7 @@ dispatchpick() {
       turncount || return 1
       if [ -n "$old" ] && [ -n "$new" ]; then
         # Only a busy whole-feature review returns here. Keep picking until the next check.
-        turnrestart
+        turnrestart || return 1
       elif pinskips; then
         [ -n "$serve" ] || return 0
         if pinchanged; then deadline=$SECONDS; return 0; fi
@@ -223,16 +253,16 @@ dispatchpick() {
   fi
   if [ "$eventkind" = run ] || [ "$eventkind" = timer ]; then
     turnside
-    archivejob
+    archivejob || return 1
   fi
   # The first issue list can arrive after startup. A bounded run may end on that wake.
   if [ "$asking" = 1 ] && [ "$now" = running ] && [ "$building" -lt "$cap" ] && [ -s "$SELFHEALS" ] &&
-      [ -z "${batcher:-}" ] && (( SECONDS - ${btried:--1000000} >= UPKEEPGAP )); then
+      [ -z "${batcher:-}${restartsince:-}" ] && (( SECONDS - ${btried:--1000000} >= UPKEEPGAP )); then
     # upkeepend sends TERM and waits so any in-flight filing finishes healsholdnow() and prints its result.
     btried=$SECONDS
     ( batchstop=''; trap 'batchstop=1' TERM
       healsharmbatch
-      [ -n "$batchstop" ] || healsselfbatch ) 8>&- </dev/null & batcher=$!
+      [ -n "$batchstop" ] || healsselfbatch ) 8>&- </dev/null & jobmark batcher "$!" || return 1
   fi
   case $eventkind in wake|job) return 0 ;; esac
   [ "$hb" = 1 ] || return 0

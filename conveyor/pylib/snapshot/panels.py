@@ -395,6 +395,7 @@ def _health_record(r):
         "postCheckError": g(h, "postCheckError"),
         "snapshotBuildP95": g(h, "snapshotBuildP95"),
         **({"queueError": h["queueError"]} if g(h, "queueError") else {}),
+        **({"restartWait": h["restartWait"]} if g(h, "restartWait") else {}),
         **({"trackerType": h["trackerType"]} if isinstance(h, dict) and "trackerType" in h else {}),
         **({"trackerHealth": h["trackerHealth"]} if isinstance(h, dict) and "trackerHealth" in h else {}),
         "flaky": [{**x, "url": _link(x, r)} for x in fl] if isinstance(fl, list) else None,

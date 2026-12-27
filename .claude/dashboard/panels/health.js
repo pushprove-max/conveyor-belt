@@ -167,6 +167,10 @@ window.DASH_APP.panel({
         check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
           `Conveyor makes a new snapshot after each change. If it stays old, run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine}: it says why the snapshot cannot be made.`;
       } else if (!Number.isNaN(snapAt)) snapOldAt = Math.min(snapOldAt, snapAt + oldMs);
+      if (r.restartWait) {
+        check(`Loop restart${of}`, ctx.chip('Waiting', 'warn'),
+          ctx.text.fill(h('span', 'detail'), `The loop has waited more than 15 minutes to restart. It waits for ${r.restartWait}.`, r.repoUrl || null, new Set(), 'why'));
+      }
       if (r.queueError) {
         check(`Issue queue${of}`, ctx.chip('Read failed', 'bad'),
           ctx.text.fill(h('span', 'detail'), r.queueError, r.repoUrl || null, new Set(), 'why')).next =

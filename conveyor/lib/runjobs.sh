@@ -106,10 +106,10 @@ cardchecks() { # <pid to card map> <pid to stuck step map>
     scanat=$((SECONDS + checkgap))
     stuckscan "$1" 8>&- </dev/null > "$recorddir/stuck" & scanner=$!
   fi
-  if (( SECONDS >= lostat )) && [ -z "$new$reviver" ]; then
+  if (( SECONDS >= lostat )) && [ -z "$new$reviver${restartsince:-}" ]; then
     lostat=$((SECONDS + checkgap))
     ( revive "$(for pid in "${!owned[@]}"; do echo "${owned[$pid]% *}"; done)" ||
-        echo "conveyor: the check for lost cards failed. The loop tries again in $checkgap seconds." >&2 ) 8>&- </dev/null & reviver=$!
+        echo "conveyor: the check for lost cards failed. The loop tries again in $checkgap seconds." >&2 ) 8>&- </dev/null & jobmark reviver "$!" || return 1
   fi
 }
 
@@ -121,9 +121,9 @@ archivejob() {
       archiveat=$((SECONDS + last + ARCHEVERY - EPOCHSECONDS))
     fi
   fi
-  if [ -z "$archiver$new" ] && (( SECONDS >= archiveat )); then
+  if [ -z "$archiver$new${restartsince:-}" ] && (( SECONDS >= archiveat )); then
     archiveat=$((SECONDS + ARCHEVERY))
-    archiverun 8>&- </dev/null & archiver=$!
+    archiverun 8>&- </dev/null & jobmark archiver "$!" || return 1
   fi
 }
 

@@ -453,4 +453,7 @@ def body(f, k, c, r, old, v):
         out["recordError"] = error
     if m.loop and (error := queue_error(f.path("ISSUES"), now, healthin.ghwait(f))):
         out["queueError"] = error
+    restart = (m.says or {}).get("restart")
+    if isinstance(restart, dict) and isnum(restart.get("since")) and now - restart["since"] > 900:
+        out["restartWait"] = restart["reason"]
     return timesadd(f, health.withnames(out, health.names(r, old)))

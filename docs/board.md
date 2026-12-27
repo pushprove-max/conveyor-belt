@@ -1935,6 +1935,10 @@ The Board records each successful action in the ruling log.
 
 ## Health and Lanes
 
+- When the loop has waited more than 15 minutes to restart on new code, **Loop restart** shows **Waiting** and
+  names the job or review that holds the restart. The loop lets cards run. A push waits up to five minutes for
+  the restart. After that, the running loop can push with its current code.
+
 - A row's next step of 150 characters or more, with two sentences or more, shows the label **Next:** and then a list,
   one item for each sentence. A shorter next step shows on one line. The same is true for a rule's text on the Rules
   tab and in the setup, for the text under an empty or failed panel, and for a foot line or a hint. In these lists,

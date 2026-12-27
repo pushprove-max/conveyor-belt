@@ -152,6 +152,20 @@ class Health(unittest.TestCase):
             os.rename(queue, queue + ".waiting")
             self.assertIn("first queue", run.queue_error(queue, asmfix.NOW))
 
+    def test_delayed_restart_reaches_health_with_blocker(self):
+        asmfix = importlib.import_module("pylib.tests.asmfix")
+        panels = importlib.import_module("pylib.snapshot.panels")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(healthin, "loopruns", return_value=True):
+            asmfix.putback(self)
+            st, args = asmfix.fixture(tmp)
+            for age, expected in ((900, None), (901, "the issue check")):
+                restart = {"since": asmfix.NOW - age, "reason": "the issue check"}
+                asmfix.write(os.path.join(st, "loop.json"), json.dumps({"restart": restart}))
+                rc, out, err = asmfix.run_in(st, args)
+                self.assertEqual(rc, 0, err)
+                record = panels._health_record({"snap": json.loads(out)})
+                self.assertEqual(record.get("restartWait"), expected)
+
     def test_killed_postcheck_reaches_health(self):
         # A killed worker leaves no error of its own. Its PID can belong to another process now.
         run = importlib.import_module("pylib.snapshot.healthrun")

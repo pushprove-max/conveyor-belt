@@ -1217,7 +1217,7 @@ batchdue() {
         | any($l[]; .time < $last) end' ) > /dev/null 2>&1
 }
 # The worker's push: with the pack read (nopack), no
-# push running (pusher) and no restart due (new), the owed push (owed) is started beside the cards as a job, its pid
+# push running (pusher) and no restart wait left (new), the owed push (owed) is started beside the cards as a job, its pid
 # in pusher, at once when it is not the one last tried (tried), else once PUSH_RETRY seconds have passed since that
 # try (triedat); never while it failed its check on main's commit (checkheld()).
 # An owed push that it does not start, with no push running, is held: pushheld() records why, on each check. A last
@@ -1252,7 +1252,14 @@ pushfillturn() {
   ( pushfillnow ) > /dev/null 2>&1 || :
   return 1
 }
-PUSHRESTART='the loop restarts on new code first, and the new loop starts the push'
+PUSHRESTART='the push waits up to five minutes for the loop to restart on new code'
+# The worker checks independently of the pick. Keep one deadline across landings and both pin checks.
+pushrestart() {
+  restartdue
+  if [ -z "$new" ]; then restartlimit=''; return 0; fi
+  restartlimit=${restartlimit:-$((SECONDS + 300))}
+  if (( SECONDS >= restartlimit )); then new=''; else deadline=$restartlimit; fi
+}
 pushturn() {
   local why='' c n failed='' batchdelay='' attempt='' status push_event
   batchheld=''
@@ -1272,7 +1279,7 @@ pushturn() {
       # Both modes skip turn messages during a push. Publish before serve's last pin check.
       : > "$PUSHSTATE.busy" || { pushstep=busy; return 1; }
       if [ -n "${serve:-}" ]; then
-        restartdue
+        pushrestart
         if [ -n "$new" ]; then pushheld "$PUSHRESTART"; return; fi
       fi
       attempt=$owed
@@ -1396,7 +1403,7 @@ pushmessage() {
 pushworker() {
   local input msg=start partial='' marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat=''
   local pushstep previous='' turnrc
-  local deadline='' heldwhy='' pushturnat=$EPOCHSECONDS
+  local deadline='' restartlimit='' heldwhy='' pushturnat=$EPOCHSECONDS
   exec {input}<&0 </dev/null || return 1
   pushread || return 1
   while :; do
@@ -1421,7 +1428,7 @@ pushworker() {
       if [ -z "$pushstep" ]; then
         if check; then
           packturn
-          restartdue
+          pushrestart
           pushturn || { turnrc=$?; pushstep=${pushstep:-save}; }
         else
           pushstep=check

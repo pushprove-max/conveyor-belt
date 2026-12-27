@@ -659,6 +659,14 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(cu["host"], {"name": "devbox", "version": None, "commit": None})
         self.assertIsNone(doc["panels"]["machine"]["data"])
 
+    def test_standalone_health_dropped_restart_reason(self):
+        conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
+        conv["records"][0]["snap"]["health"]["restartWait"] = "the issue check"
+        self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        records = json.loads(self._run_jq_panels("full"))["panels"]["health"]["data"]["records"]
+        self.assertEqual(records[0]["restartWait"], "the issue check")
+        self.assertNotIn("restartWait", records[1])
+
     def test_issue_url_and_tracker_health_parity(self):
         """Bug caught: link($r) / _link() ignored issueUrl (including explicit null for local trackers) or dropped
         trackerType/trackerHealth from health.records between Python panels.py and jq dashboard_panels.sh."""
