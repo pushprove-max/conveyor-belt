@@ -491,12 +491,13 @@ services() {
 }
 # The release <commit> is (ENGINE's release) and whether a newer one is published, for doctor.
 released() { # <commit>
-  local u h t r
+  local u h t r via note=""
   r=$(jq -r '.release // empty' "$ENGINE" 2>/dev/null); r=${r:-a release not recorded}
-  IFS=$'\t' read -r u h t < <(releaseof) && [ -n "$h" ] || { echo "release $r; whether a newer release is published could not be read"; return; }
+  IFS=$'\t' read -r u h t via < <(u=$(releaserepo) && _su_release_lookup "$u") && [ -n "$h" ] || { echo "release $r; whether a newer release is published could not be read"; return; }
+  [ "$via" != git ] || note=" (from Git tags because gh is unavailable or signed out)"
   # The newest release's commit is named by its tag, so one taken while following main has its release named too.
-  if [ "$h" = "$1" ]; then echo "release $t, the newest release"
-  else echo "release $r; a newer release is published: $t (commit $h)"; fi
+  if [ "$h" = "$1" ]; then echo "release $t, the newest release$note"
+  else echo "release $r; a newer release is published: $t (commit $h)$note"; fi
 }
 # How far <commit> is behind the plugin's pushed <branch>, for doctor.
 behind() { # <commit> <branch>

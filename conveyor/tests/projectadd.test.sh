@@ -244,6 +244,27 @@ t_projectaddoldmachine() {
   [ ! -e "$S/.conveyor/project.json" ] || fail "pack created despite stale machine loop"
 }
 
+# Declining project commands lost setup's pack checkpoint when label lookup failed, blocking retry.
+t_projectaddunapprovedretry() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local marker=$T/$CASE/lint.ran ans=$T/$CASE/answers.json fail_once=$T/$CASE/fail-label-once id
+  pa_fresh_sample "$CASE"
+  pa3_write_lint_pack "$S" "$marker"
+  pa_answers_github "$ans"
+  jq --arg sha "$(git -C "$S" rev-parse HEAD)" '.reviewed = {commit: $sha, commands: false}' "$ans" > "$ans.tmp" \
+    && mv "$ans.tmp" "$ans" || fail "could not decline project commands"
+  : > "$fail_once"
+  id=$(PA_FAIL_LABEL_ONCE="$fail_once" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans") || fail "project add failed to start"
+  pa_wait_terminal "$id"
+  [ ! -e "$fail_once" ] && jq -e 'any(.steps[]; .name == "setup" and .state == "failed")' <<<"$PA_ST" >/dev/null \
+    && jq -e '.plugin' "$S/.conveyor/project.json" >/dev/null || fail "expected label failure after setup wrote plugin: $PA_ST"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "retry failed to start"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and any(.steps[]; .name == "doctor" and .commandsNotRun == true)' <<<"$PA_ST" >/dev/null \
+    || fail "retry failed to recognize setup's pack or keep commands disabled: $PA_ST"
+  [ ! -e "$marker" ] || fail "setup or retry ran the declined lint command"
+}
+
 # Only the worker retry shows whether saved --no-tests answers reject the pack written before label lookup failed.
 t_projectaddnotestsretry() {
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST

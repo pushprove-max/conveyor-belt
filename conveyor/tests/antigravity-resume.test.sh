@@ -11,6 +11,18 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
+# A resumed result charged the previous conversation again while the CLI was still running.
+t_agyliveresume() {
+  printf '%s\n' '{"id":"c1","total":{"input":300,"read":500,"output":60}}' > "$T/$CASE/wt.out.agybase"
+  agywatched <<'SH'
+echo '{"event":"init","conversation_id":"c1"}'
+echo '{"event":"result","result":{"usage":{"input_tokens":1000,"cache_read_tokens":600,"output_tokens":80}}}'
+exec sleep 20 # sleep: watch ends the stalled CLI after it records the result
+SH
+  jq -e '.usage.input == 100 and .usage.read == 100 and .usage.output == 20' <<<"$REC" >/dev/null \
+    || fail "live result counted earlier agy turns: $REC"
+}
+
 # Bugs: an agy build left no <worktree>.claudelast, or one with the result's sum of the session (500000), the context
 # of its first step that reports a usage (9000) or of its last step, which reports none, and not the context of its last
 # step that reports a usage (60000, in either token split), so a fix on the same model started cold; the fix was not

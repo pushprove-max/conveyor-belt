@@ -214,6 +214,12 @@ setup_save_pack_state() (
   _pa_save_reviewed_state "$MAIN" "$spec" "${2:-}"
 )
 
+# A retry must recognize every pack revision setup installs, even if the worker stops before setup returns.
+setup_replace_pack() {
+  mv "$PACK.new" "$PACK" || return 1
+  [ -z "${setup_job:-}" ] || setup_save_pack_state "$setup_job"
+}
+
 setup() { # as SETUP_USAGE
   local start_held=''
   local setup_job=${CONVEYOR_SETUP_JOB:-} resume=${CONVEYOR_SETUP_RESUME:-} no_tests='' test_given=''
@@ -357,28 +363,29 @@ setup() { # as SETUP_USAGE
     pin=$(git -C "$HERE" rev-parse HEAD 2>/dev/null) && [[ $pin =~ ^[0-9a-f]{40}$ ]] \
       || { echo "conveyor: the pin could not be written: $HERE has no commit at HEAD; remove --pin to follow releases" >&2; return 1; }
   fi
+  tr=${tjson:-'{}'}
+  if _origin_is_local_dir; then
+    if [ -n "$tjson" ]; then tr=$(jq -c '. + {forge: "none"}' <<<"$tr") || return 1
+    else tr='{"type":"local","storage":"state","forge":"none"}'; fi
+  fi
   if [ ! -e "$PACK" ]; then
     b=$(_origin_default_branch "$MAIN") || return 1
     x=$(researchdefault) || return 1
-    tr=${tjson:-'{}'}
-    if _origin_is_local_dir; then
-      if [ -n "$tjson" ]; then tr=$(jq -c '. + {forge: "none"}' <<<"$tr") || return 1
-      else tr='{"type":"local","storage":"state","forge":"none"}'; fi
-    fi
     mkdir -p "$(dirname "$PACK")" && jq -n --argjson research "$x" --arg o "$owner" --arg t "$test" --arg b "$b" --argjson tr "$tr" "$PACK0"' + {owner: {name: $o}, productPaths: $ARGS.positional,
         test: {command: $t, slowIssues: false}, defaultBranch: $b} + (if $tr == {} then {} else {tracker: $tr} end)
         | if $t == "" then . else .test.full = $t end' --args "${prods[@]}" > "$PACK.new" \
-      && "$HERE/lib/pack.sh" check "$PACK.new" && mv "$PACK.new" "$PACK" || { rm -f "$PACK.new"; return 1; }
-    [ -z "$setup_job" ] || setup_save_pack_state "$setup_job" || return 1
+      && "$HERE/lib/pack.sh" check "$PACK.new" && setup_replace_pack || { rm -f "$PACK.new"; return 1; }
     echo "conveyor: wrote the pack $PACK"
   elif [ -n "$tjson" ]; then
-    tr=$tjson
-    if _origin_is_local_dir; then
-      tr=$(jq -c '. + {forge: "none"}' <<<"$tr") || return 1
-    fi
     if jq -e 'has("tracker")' "$PACK" >/dev/null 2>&1; then
-      jq -en --argjson tr "$tr" --slurpfile pk "$PACK" '$pk[0].tracker == $tr' >/dev/null 2>&1 \
-        || { echo "conveyor: $PACK already has a tracker block that differs from $tf" >&2; return 1; }
+      if ! jq -en --argjson tr "$tr" --slurpfile pk "$PACK" '$pk[0].tracker == $tr' >/dev/null; then
+        if [ "${CONVEYOR_SETUP_KIND:-}" = create ]; then
+          echo "conveyor: $PACK already has a tracker block that differs from the project's tracker; remove tracker from $PACK and run project retry" >&2
+        else
+          echo "conveyor: $PACK already has a tracker block that differs from $tf" >&2
+        fi
+        return 1
+      fi
     else
       old_tt=$(jq -r '.tracker.type? // "github"' "$PACK" 2>/dev/null) || old_tt=github
       new_tt=$(jq -r '.type // "github"' <<<"$tr") || return 1
@@ -398,22 +405,21 @@ setup() { # as SETUP_USAGE
         : > "$CONTROL.tracker-switch" \
           || { rm -f "$PACK.new"; echo "conveyor: could not record pending tracker switch at $CONTROL.tracker-switch" >&2; return 1; }
       fi
-      mv "$PACK.new" "$PACK" \
+      setup_replace_pack \
         || { rm -f "$PACK.new" ${tswitched:+"$CONTROL.tracker-switch"}; return 1; }
       echo "conveyor: wrote the pack's tracker from $tf"
     fi
   fi
   if [ -z "$p$f" ] && [ -n "$pin" ]; then
     p=$pin
-    jq --arg c "$p" '.plugin = {commit: $c}' "$PACK" > "$PACK.new" && mv "$PACK.new" "$PACK" \
+    jq --arg c "$p" '.plugin = {commit: $c}' "$PACK" > "$PACK.new" && setup_replace_pack \
       || { rm -f "$PACK.new"; echo "conveyor: the pin could not be written" >&2; return 1; }
     echo "conveyor: pinned Conveyor commit $p"
   elif [ -z "$p$f" ]; then
-    f=releases; jq '.plugin = {follow: "releases"}' "$PACK" > "$PACK.new" && mv "$PACK.new" "$PACK" \
+    f=releases; jq '.plugin = {follow: "releases"}' "$PACK" > "$PACK.new" && setup_replace_pack \
       || { rm -f "$PACK.new"; echo "conveyor: the pack's plugin could not be written" >&2; return 1; }
     echo "conveyor: the project follows the plugin's releases"
   fi
-  [ -z "$setup_job" ] || setup_save_pack_state "$setup_job" || return 1
   # Auto-update on for Conveyor's marketplace, with no question (autoupdate(), lib/lean.sh): one line says what it did,
   # and a failure does not stop setup. Skipped when Claude Code is absent. Before the install or take below, whose own
   # step then finds it written and prints no second line.
@@ -435,12 +441,12 @@ setup() { # as SETUP_USAGE
   servicerenew || return 1
   # dds is read only while the pack has neither: what the owner wrote in either is kept.
   if [ "$lk" = yes ] && [ ${#dds[@]} -gt 0 ]; then
-    jq '.linkFromMain = $ARGS.positional' "$PACK" --args "${dds[@]}" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    jq '.linkFromMain = $ARGS.positional' "$PACK" --args "${dds[@]}" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
       || { rm -f "$PACK.new"; echo "conveyor: the dependency folders could not be written as the pack's linkFromMain" >&2; return 1; }
     echo "conveyor: wrote the pack's linkFromMain: $(printf '%s, ' "${dds[@]}" | sed 's/, $//'), linked from the main checkout into each card's worktree"
   fi
   if [ -n "$ws" ] && [ -z "$wsx" ]; then
-    jq --arg s "$ws" '.worktree.setup = $s' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    jq --arg s "$ws" '.worktree.setup = $s' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
       || { rm -f "$PACK.new"; echo "conveyor: worktree.setup could not be written in the pack" >&2; return 1; }
     echo "conveyor: wrote the pack's worktree.setup: $ws, run in each card's worktree before its build and tests"
   fi
@@ -448,12 +454,12 @@ setup() { # as SETUP_USAGE
   [ -z "$lc" ] || setuplint "$p" "$lc" "${lfs[@]}" || return 1
   if [ "$tpa" = yes ] && [ -n "$tp" ]; then
     tp=$(jq -c 'map(.p)' <<<"$tp") || return 1
-    jq --argjson p "$tp" '.tests.patterns = $p' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    jq --argjson p "$tp" '.tests.patterns = $p' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
       || { rm -f "$PACK.new"; echo "conveyor: the pack's tests.patterns could not be written" >&2; return 1; }
     echo "conveyor: wrote the pack's tests.patterns: $(jq -r 'join(", ")' <<<"$tp") ($(testcount "$tp") tracked files)"
   fi
   if [ "$tla" = yes ] && [ -n "$tl" ]; then
-    jq '.test.fileCommand = .test.command' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    jq '.test.fileCommand = .test.command' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
       || { rm -f "$PACK.new"; echo "conveyor: the pack's test.fileCommand could not be written" >&2; return 1; }
     echo "conveyor: wrote the pack's test.fileCommand: $(jq -r '.test.command' "$PACK") (the test command runs ${tl#* }), which a card runs each of its test files alone with"
   fi
@@ -469,7 +475,7 @@ setup() { # as SETUP_USAGE
     echo "conveyor: skipped building the test map (project commands were not approved)"
   elif [ "$tma" = yes ] && [ -n "$tmt" ]; then mapbuild "$MAIN" || :
   elif [ -z "$bo" ] && [ "$tma" = no ] && ! jq -e '.test.map' "$PACK" >/dev/null 2>&1; then
-    jq '.test.map = "off"' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    jq '.test.map = "off"' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
       || { rm -f "$PACK.new"; echo "conveyor: the pack's test.map could not be written" >&2; return 1; }
     echo "conveyor: wrote the pack's test.map: off; a card's tests are found by name"
   fi
@@ -477,7 +483,7 @@ setup() { # as SETUP_USAGE
   # no format: written again each run, so a report option added to the test command since is found.
   if [ -z "$bo" ] && ! jq -e '.test.report.format' "$PACK" >/dev/null 2>&1 && packget test.command x && x=$(reportguess "$x") && [ -n "$x" ] \
     && ! jq -e --argjson r "$x" '.test.report == $r' "$PACK" >/dev/null 2>&1; then
-    jq --argjson r "$x" '.test.report = $r' "$PACK" > "$PACK.new" && "$HERE/lib/pack.sh" check "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    jq --argjson r "$x" '.test.report = $r' "$PACK" > "$PACK.new" && "$HERE/lib/pack.sh" check "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
       || { rm -f "$PACK.new"; echo "conveyor: the pack's test.report could not be written" >&2; return 1; }
     jq -r '"conveyor: wrote the pack'"'"'s test.report: the test command runs \(.runner), "
       + if .format then "and Conveyor reads each test file'"'"'s clock seconds from its report (\(.format), \(if .env or .args then "which Conveyor asks it for at each run" else .path // "its output" end))"
@@ -518,7 +524,7 @@ setup() { # as SETUP_USAGE
   fi
   if [ -n "$sv" ]; then
     [ "$sv" = no ] || { names && firstsurvey; } || return 1
-    jq --argjson a "$([ "$sv" = yes ] && echo true || echo false)" '.test.firstSurvey = $a' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    jq --argjson a "$([ "$sv" = yes ] && echo true || echo false)" '.test.firstSurvey = $a' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
       || { rm -f "$PACK.new"; echo "conveyor: the answer to the first test-speed survey could not be saved in the pack" >&2; return 1; }
     echo "conveyor: saved the answer to the first test-speed survey ($sv) as the pack's test.firstSurvey"
   fi
@@ -535,7 +541,7 @@ setup() { # as SETUP_USAGE
   if [ "$rl" = yes ]; then
     # A pack an earlier setup wrote has no lanes.research, which the lane's create needs: PACK0's is written in.
     packget lanes.research x || return 1
-    [ -n "$x" ] || { x=$(researchdefault) && jq --argjson research "$x" '.lanes.research = $research' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    [ -n "$x" ] || { x=$(researchdefault) && jq --argjson research "$x" '.lanes.research = $research' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
       && echo "conveyor: wrote the research lane's model and effort as the pack's lanes.research"; } \
       || { rm -f "$PACK.new"; echo "conveyor: the research lane's model and effort could not be written in the pack" >&2; return 1; }
     setuplane research || return 1
@@ -564,14 +570,13 @@ setup() { # as SETUP_USAGE
     echo "conveyor: landed cards wait for Push landed on the Board until push is turned on in the Rules tab$([ -n "$full" ] || echo "; Push landed needs the pack's test.full, the full test suite: add it")"
   fi
 }
-heldswitch() { # <top> <open-json> <bo> <reason>
-  local top=$1 open=$2 bo=$3 c new
+heldswitch() { # <top> <open-json> <reason>
+  local top=$1 open=$2 c new
   c=$(ctl) || return 1
-  new=$(jq -c --argjson top "$top" --argjson open "$open" --arg bo "$bo" --arg msg "$BOARDONLY_HOLD" \
-    '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = ((.held + $open) | unique) | .startSeen = [] | .released = {}
-     | if $bo == "1" then .mode = "pause" | .signin = $msg | .model = null | .reviewer = null | .judge = null else . end' <<<"$c") \
+  new=$(jq -c --argjson top "$top" --argjson open "$open" \
+    '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = ((.held + $open) | unique) | .startSeen = [] | .released = {}' <<<"$c") \
     && [ -n "$new" ] \
-    && ctlput "$c" "$new" "setup $4"
+    && ctlput "$c" "$new" "setup $3"
 }
 
 # The control record, when the project has none (no file, or an empty one, which reads as the defaults): new issues
@@ -600,7 +605,7 @@ heldstart() { # [board-only] [switch] [start-held]
     && open=$(jq -ce 'map(.number | numbers) | unique' <<<"$raw") \
     || { echo "conveyor: the control record $CONTROL could not be written with the open issues held (the tracker's issue list, or the folder); run setup again" >&2; return 1; }
   if [ -s "$CONTROL" ]; then
-    ctllocked heldswitch "$top" "$open" "$bo" "$sw" \
+    ctllocked heldswitch "$top" "$open" "$sw" \
       || { echo "conveyor: could not hold the open issues in $CONTROL. Run setup again" >&2; return 1; }
     rm -f "$CONTROL.tracker-switch" \
       || { echo "conveyor: could not remove pending tracker switch marker $CONTROL.tracker-switch" >&2; return 1; }
@@ -658,13 +663,18 @@ desktopbundle() {
   fi
 }
 packpushwait() (
-  local log=$1 job=$2 ref=refs/heads/$BRANCH sha tip why detail row repo host source
+  local log=$1 job=$2 ref=refs/heads/$BRANCH sha tip why detail row repo host source spec urls PA_W_ID=$2
   local -a gitcmd=(git -C "$MAIN")
   local -x GIT_TERMINAL_PROMPT=0
   sha=$("${gitcmd[@]}" rev-parse HEAD) || return 1
   if [ -n "$job" ]; then
     . "$HERE/lib/projectadd.sh" || return 1
     _pa_valid_id "$job" || return 1
+    spec=$(<"$(_pa_job_path "$job")") || return 1
+    if [ "$(jq -r .home <<<"$spec")" = github ]; then
+      urls=$(git -C "$MAIN" remote get-url --push --all "$REMOTE") || return 1
+      _pa_check_github_push_target "$spec" "$MAIN" "$urls" "$(jq -r '.public // false' <<<"$spec")" || return 1
+    fi
     row=$(_pa_state_read_github_repo "$job") || { echo "$row" >&2; return 1; }
     IFS=$'\037' read -r repo host source _ <<<"$row"
     if [ -n "$repo" ] && [ -n "$host" ] && [[ $source == https://* ]]; then
@@ -844,7 +854,7 @@ setuplint() {
   o=$(lintprobe "$c" "$t"); rm -rf "$t"
   case $o in
     ok|findings:*)
-      jq --argjson c "$c" '.lint.commands = (.lint.commands // []) + [$c]' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+      jq --argjson c "$c" '.lint.commands = (.lint.commands // []) + [$c]' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
         || { rm -f "$PACK.new"; echo "conveyor: the lint command $r could not be written in the pack's lint.commands" >&2; return 1; }
       echo "conveyor: wrote the lint command $r in the pack's lint.commands (the probe says $o)" ;;
     missing:*) echo "conveyor: the lint command $r was not written: the probe says $o; install it, then run setup again" ;;
@@ -884,7 +894,7 @@ setupready() {
   local p=$1 o=$2 s=$3 pol
   pol=$(jq -c --arg s "$s" '[.[] | .policy[], (if $s == "yes" then .shared[] else empty end)]' <<<"$o") || return 1
   jq --argjson o "$o" --argjson pol "$pol" '.lint.commands = (.lint.commands // []) + [$o[].entry]
-    | if $pol == [] then . else .lint.policy = (.lint.policy // []) + $pol end' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    | if $pol == [] then . else .lint.policy = (.lint.policy // []) + $pol end' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
     || { rm -f "$PACK.new"; echo "conveyor: the ready lint entries could not be written in the pack's lint.commands" >&2; return 1; }
   jq -r '.[] | "conveyor: wrote the ready lint entry for \(.tool) in the pack'"'"'s lint.commands, on \(.entry.files | join(", "))"' <<<"$o"
   [ "$pol" = '[]' ] || echo "conveyor: wrote the pack's lint.policy: $(jq -r 'join(", ")' <<<"$pol"); a card that changes one stops for your yes"
@@ -925,7 +935,7 @@ setupsize() {
     exemptadd "$f" || { echo "conveyor: $SIZE_EXEMPT could not be written" >&2; return 1; }
   done < <(sed 's/:[0-9]*: size [0-9]* lines, limit [0-9]*$//' <<<"$out")
   jq --argjson l "$lim" --arg e "$SIZE_EXEMPT" --argjson fs "$(jq -nc '$ARGS.positional' --args "$@")" '.lint.commands = (.lint.commands // []) + [{files: $fs, size: {file: $l, exempt: $e}}]
-    | .lint.policy = (.lint.policy // [] | if index($e) then . else . + [$e] end)' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    | .lint.policy = (.lint.policy // [] | if index($e) then . else . + [$e] end)' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
     || { rm -f "$PACK.new"; echo "conveyor: the size entry could not be written in the pack's lint.commands" >&2; return 1; }
   echo "conveyor: wrote a size entry in the pack's lint.commands: no file over $lim lines on $(printf '%s, ' "$@" | sed 's/, $//'); $SIZE_EXEMPT names the files that are over it now (the pack's commit takes it too), and is in the pack's lint.policy, so a card that changes it stops for your yes"
   sizeself
@@ -1006,6 +1016,7 @@ setupspine() { # yes|no|later [<test file>...]
   esac
   # CONVEYOR_MAIN: `tests` is for the checkout the engine is in, which for the plugin copy is not this project's.
   out=$(cd "$MAIN" && CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" tests spine add "$@" --commit no 2>&1)
+  [ -z "${setup_job:-}" ] || setup_save_pack_state "$setup_job" || return 1
   if ! jq -e '(.test.cardSpine // []) as $s | all($ARGS.positional[]; . as $x | $s | index([$x]) != null)' "$PACK" --args "$@" >/dev/null 2>&1; then
     printf '%s\n' "$out" >&2; echo "conveyor: the Card Spine was not written" >&2; return 1
   fi
@@ -1147,7 +1158,7 @@ progresswire() { # <commit> yes|no
   done
   [ -n "$any" ] || { echo "conveyor: $me runs no runner Conveyor has a reporter for (node:test, pytest, vitest, jest): cards show file or step progress only"; return 0; }
   [ -n "$pre$post" ] || return 0
-  jq --arg c "$pre$cmd$post" '.test.fileCommand = $c' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+  jq --arg c "$pre$cmd$post" '.test.fileCommand = $c' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && setup_replace_pack \
     || { rm -f "$PACK.new"; echo "conveyor: the pack's test.fileCommand could not be written with the test reporters" >&2; return 1; }
   echo "conveyor: changed $me, so cards show case progress: it was $cmd; it is now $pre$cmd$post"
 }

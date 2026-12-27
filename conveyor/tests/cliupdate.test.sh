@@ -305,6 +305,11 @@ t_cliupbusy() {
   [ "$rc" = 3 ] && jq -e --arg c "$cid" '.ok == false and .error == "busy" and .requiresForce == true
     and any(.busyCards[]; .card == $c and .issue == 77 and .model == "claude-opus-5-5")' <<<"$out" >/dev/null \
     || fail "active card did not block clis update (rc=$rc): $out"
+  # A judge writes its model before seatCli exists. Losing that row let the update start.
+  printf '{"step":"judge","model":"claude-opus-5-5"}\n' > "$cards_dir/$cid.live"
+  out=$(_cu_run clis update claude --json); rc=$?
+  [ "$rc" = 3 ] && jq -e --arg c "$cid" 'any(.busyCards[]; .card == $c)' <<<"$out" >/dev/null \
+    || fail "model-only judge did not block clis update (rc=$rc): $out"
   kill "$spid" 2>/dev/null || :; wait "$spid" 2>/dev/null || :
   rm -f "$cards_dir/$cid.live"
   # (b) Remote SSH host: must not probe remote records[].main (E11), must still catch local Foreman claude process,

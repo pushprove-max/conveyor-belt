@@ -2405,6 +2405,10 @@ control() { # [action [arguments]]
           || { echo "conveyor: cannot read who opened the open issues; nothing changed" >&2; return 1; }
         f='.filing as $m | .startCollaborator = $v[1]
            | .startSeen = (.startSeen + ($p | fromjson | map(select($m == null or . <= $m))) | unique)'
+      elif [ "$*" = "held" ] && [ "${CONVEYOR_HOLDBY:-}" = tracker ]; then
+        # The old tracker's issue numbers do not identify issues on the new tracker.
+        top=$(newestissue) || { echo "conveyor: cannot read the newest issue number; nothing changed" >&2; return 1; }
+        f='.start = "held" | .startHeld = [{from: $n, to: null}] | .startSeen = [] | .released = {}'
       else
         { [ $# = 1 ] && [[ $1 =~ ^(queue|held)$ ]]; } || [ "$*" = "queue filed" ] || { bad; return; }
         if [ "$(jq -r .start <<<"$c")" != "$1" ]; then

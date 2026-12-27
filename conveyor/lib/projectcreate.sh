@@ -74,10 +74,6 @@ _pa_step_mkdir() { # <spec_json>
 _pa_ensure_copy_parent() { # <root_dir> <rel_path>
   local root=$1 rel=$2 parent='' cur=$1 seg='' cur_rel=''
   local -a parts=()
-  if [ -L "$root" ]; then
-    echo "refusing to copy into symlink target folder $root; use a real folder or remove the symlink and run project retry"
-    return 1
-  fi
   [ -d "$root" ] || { echo "target folder $root is not a directory"; return 1; }
   [[ $rel == */* ]] || return 0
   parent=${rel%/*}
@@ -670,7 +666,7 @@ _pa_step_push() { # <spec_json>
   )
   if [ "$home" = url ] || [ "$home" = github ]; then
     if [ "$home" = github ]; then
-      source=$(git -C "$dir" remote get-url -- origin 2>/dev/null || printf 'github')
+      source=$(git -C "$dir" remote get-url --push --all origin) || return 1
       _pa_check_github_push_target "$spec" "$dir" "$source" "$is_public" || return 1
     fi
     if [ "$home" = github ] && [[ $source == https://* ]]; then

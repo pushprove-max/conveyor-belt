@@ -272,7 +272,7 @@ def read_pack(root):
 
 def run_conv(engine, root, args, timeout=30, stdin_text=None):
     env = dict(os.environ, CONVEYOR_MAIN=root)
-    if args[:2] == ["control", "hold"]:
+    if args[:2] == ["control", "hold"] or args == ["control", "start", "held"]:
         env["CONVEYOR_HOLDBY"] = "tracker"
     return subprocess.run(
         ["bash", os.path.join(engine, "conveyor", "conveyor.sh"), *args],

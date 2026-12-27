@@ -506,16 +506,6 @@ _pa_step_check() { # <spec_json>
   echo "checks passed"
 }
 
-_pa_clear_dir_contents() { # <dir>
-  local dir=$1 entry
-  (
-    shopt -s dotglob nullglob
-    for entry in "$dir"/*; do
-      rm -rf -- "$entry" || exit 1
-    done
-  )
-}
-
 _pa_git_remote() { # <timeout_s or ""> <git args...>
   local tout=$1; shift
   local -a cmd=(git -c core.fsmonitor=false -c protocol.allow=never -c protocol.https.allow=always -c protocol.ssh.allow=always "$@")
@@ -556,7 +546,7 @@ _pa_check_empty_dir() { # <dir>
 }
 
 _pa_step_clone() { # <spec_json>
-  local spec=$1 source dir parent base tmp='' err='' contents='' real=''
+  local spec=$1 source dir parent base tmp='' err='' real=''
   source=$(jq -r '.source' <<<"$spec")
   dir=$(jq -r '.targetDir' <<<"$spec")
   base=${dir##*/}
@@ -570,40 +560,25 @@ _pa_step_clone() { # <spec_json>
   if [ -e "$dir" ]; then
     [ -d "$dir" ] || { echo "target folder $dir exists and is not a directory"; return 1; }
     real=$(p_realpath "$dir") || { echo "could not resolve target folder $dir"; return 1; }
-    contents=$(ls -A "$dir/" 2>/dev/null) || { echo "could not read target folder $dir"; return 1; }
-    if _pa_clone_marker_matches "$PA_W_ID" "$dir" "$real"; then
-      if [ -n "$contents" ]; then
-        _pa_clear_dir_contents "$dir" || { echo "could not clear partial clone folder $dir"; return 1; }
-      fi
-    else
-      [ -z "$contents" ] || { echo "target folder $dir is not empty"; return 1; }
+    # Only the private staging folder belongs to this job. A retry can find new work beside it.
+    parent=$real
+    base=''
+  else
+    mkdir -p "$parent" || { echo "could not create parent folder $parent"; return 1; }
+  fi
+  tmp=$parent/${base:+.$base}.conveyor-clone-$PA_W_ID
+  if [ -e "$tmp" ] || [ -L "$tmp" ]; then
+    if [ -n "$real" ] && ! _pa_clone_marker_matches "$PA_W_ID" "$dir" "$real"; then
+      echo "target folder $dir is not empty"
+      return 1
+    fi
+    rm -rf -- "$tmp" || { echo "could not remove partial clone folder $tmp"; return 1; }
+  fi
+  if [ -n "$real" ]; then
+    _pa_check_empty_dir "$dir" || return 1
+    if [ -n "${PA_W_ID:-}" ]; then
       _pa_clone_marker_write "$PA_W_ID" "$dir" "$real" || { echo "could not record clone folder $dir"; return 1; }
     fi
-    if ! err=$(_pa_git_clone "$source" "$dir"); then
-      if _pa_clear_dir_contents "$dir"; then
-        rm -f "$(_pa_clone_marker_path "$PA_W_ID")"
-      else
-        echo "could not clear partial clone folder $dir"
-      fi
-      echo "clone failed: $(_pa_redact "${err//$'\n'/; }")"
-      return 1
-    fi
-    if ! err=$(_pa_verify_reviewed "$dir" "$spec"); then
-      if _pa_clear_dir_contents "$dir"; then
-        rm -f "$(_pa_clone_marker_path "$PA_W_ID")"
-      else
-        echo "could not clear partial clone folder $dir"
-      fi
-      printf '%s\n' "$err"
-      return 1
-    fi
-    echo "cloned into $dir"
-    return 0
-  fi
-  mkdir -p "$parent" || { echo "could not create parent folder $parent"; return 1; }
-  tmp=$parent/.${base}.conveyor-clone-$PA_W_ID
-  if [ -e "$tmp" ] || [ -L "$tmp" ]; then
-    rm -rf -- "$tmp" || { echo "could not remove partial clone folder $tmp"; return 1; }
   fi
   if ! err=$(_pa_git_clone "$source" "$tmp"); then
     rm -rf -- "$tmp" || echo "could not remove partial clone folder $tmp"
@@ -615,12 +590,17 @@ _pa_step_clone() { # <spec_json>
     printf '%s\n' "$err"
     return 1
   fi
-  if [ -e "$dir" ] || [ -L "$dir" ]; then
+  if [ -n "$real" ]; then
+    # Keep the chosen directory (possibly a symlink or under a read-only parent).
+    (
+      shopt -s dotglob
+      mv -n -- "$tmp"/* "$real/" && rmdir -- "$tmp"
+    ) || { echo "could not move cloned files from $tmp into $dir"; return 1; }
+  elif [ -e "$dir" ] || [ -L "$dir" ]; then
     rm -rf -- "$tmp" || :
     echo "target folder $dir already exists"
     return 1
-  fi
-  if ! mv -- "$tmp" "$dir"; then
+  elif ! mv -- "$tmp" "$dir"; then
     rm -rf -- "$tmp" || :
     echo "could not move cloned folder into $dir"
     return 1

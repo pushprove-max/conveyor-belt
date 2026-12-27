@@ -740,6 +740,11 @@ class TrackerRoutes(unittest.TestCase):
                 'XDG_DATA_HOME': xdg_data,
                 'PATH': fake_bin + os.pathsep + os.environ.get('PATH', ''),
             }
+            # Numbers seen or released on the old tracker must not bypass future holds.
+            state = os.path.join(repo, 'conveyor', 'state')
+            os.makedirs(state)
+            with open(os.path.join(state, 'control.json'), 'w', encoding='utf-8') as f:
+                json.dump({'start': 'queue', 'startSeen': [40], 'released': {'40': '2026-12-01T00:00:00Z'}}, f)
             rsave = _host_exec_local('save', {'tracker': {'type': 'github', 'repo': 'owner/app'}}, repo, env_extra)
             self.assertEqual(rsave.returncode, 0, rsave.stdout + rsave.stderr)
             saved = json.loads(rsave.stdout)
@@ -752,6 +757,8 @@ class TrackerRoutes(unittest.TestCase):
             self.assertIn(19, ctl.get('held', []))
             # A tracker switch used to put every open issue in Held by you.
             self.assertTrue({12, 19}.issubset(ctl['startSeen']))
+            self.assertNotIn(40, ctl['startSeen'])
+            self.assertNotIn('40', ctl['released'])
             self.assertTrue({12, 19}.isdisjoint(ctl.get('handHeld', [])))
 
 

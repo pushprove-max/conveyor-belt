@@ -628,7 +628,7 @@ _cu_live_clis() { # <all_procs> <recs> <host_clis>
   jq -c --argjson h "$host_clis" --argjson valid "$clis_arr" "$MODELCAT"'
     map(. + {cli: (
       if (.seatCli | type) == "string" and (.seatCli as $s | $valid | index($s)) != null then .seatCli
-      elif (.model | type) == "string" and .model != "" then ($h | cliof(.model))
+      elif (.model | type) == "string" and .model != "" then .model as $m | ($h | cliof($m))
       else null end
     )})
   ' <<<"$live_in"
@@ -736,7 +736,7 @@ _cu_busy_scan() { # <cli_paths_json>
     if [ -f "$CLIS" ] && [ ! -L "$CLIS" ]; then
       host_clis=$(jq -c '.clis // {}' "$CLIS" 2>/dev/null) || host_clis='{}'
     fi
-    live_clis=$(_cu_live_clis "$all" "$recs" "$host_clis" 2>/dev/null) || live_clis='[]'
+    live_clis=$(_cu_live_clis "$all" "$recs" "$host_clis") || { echo '{"busyUnknown":true,"byCli":{}}'; return; }
   fi
   _cu_busy_match "$cli_paths" "$all" "$live_clis" "$([ "$hrc" = 0 ] && echo 1 || echo 0)" 2>/dev/null \
     || echo '{"busyUnknown":true,"byCli":{}}'

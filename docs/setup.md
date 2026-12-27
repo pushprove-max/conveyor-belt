@@ -794,7 +794,9 @@ During or after setup, choose a tracker in one of three ways:
 > or use a CLI login or environment variable.
 
 Switching `tracker.type` on an existing project refuses while cards are running on that project. After you confirm the
-switch, Conveyor holds open issues on the new tracker so nothing starts until you release them.
+switch, Conveyor holds open issues on the new tracker so nothing starts until you release them. Conveyor clears the old
+tracker’s list of issues it has seen and its release times. Running setup with `--board-only` keeps the seats and
+run mode of a project you already set up.
 
 #### Tracker capability comparison
 
@@ -841,7 +843,8 @@ The pack's `plugin` names the engine the project runs, in one of three ways:
 
 - `{"follow": "releases"}`, the default for a new project. The project runs the plugin's newest published release, a
   `vX.Y.Z` tag with a GitHub release that is not a draft or a prerelease. The loop looks for a new release about once a
-  minute. It installs and checks a new release, then takes it.
+  minute. It installs and checks a new release, then takes it. When `gh` is missing or signed out, `take` and `doctor`
+  use the newest `vX.Y.Z` Git tag. The doctor report tells you when it used tags.
 - `{"follow": "main"}`, to test changes before they are released. The loop takes each new commit of the plugin's
   pushed `main` in the same way.
 - `plugin.commit`: the project runs exactly that commit. Nothing changes when `main` moves or a release is published.
