@@ -332,10 +332,10 @@ def sums(c, r):
     return c
 
 
-def cardruns(cs, now, smp, every, yes):
+def cardruns(cs, now, smp, every, yes, *, live=False):
     """CARDRUNS: (each card with its metrics and its runs' sums, the stretches waiting on the owner: those of a blocked
     card to its issue's next pick, then those of a card blocked before its issue closed)."""
-    each = cardruns_each(cs, now, smp, every, yes)
+    each = cardruns_each(cs, now, smp, every, yes, live=live)
     return [c for c, _, _ in each], [w for _, w1, _ in each for w in w1] + [w for _, _, w2 in each for w in w2]
 
 
@@ -365,7 +365,7 @@ def next_pick(c, picks, e):
     return None
 
 
-def cardruns_each(cs, now, smp, every, yes, inputs=None):
+def cardruns_each(cs, now, smp, every, yes, inputs=None, *, live=False):
     """cardruns() card by card: (the card, its waits to its issue's next pick, its waits to its issue's close)."""
     picks, blocks = run_inputs(cs) if inputs is None else inputs
     sm = Samples(smp, every)
@@ -384,7 +384,8 @@ def cardruns_each(cs, now, smp, every, yes, inputs=None):
             elif nx is not None:
                 w1.append({"from": e, "to": nx})
             elif not truth(g(c, "x", "retried")):
-                w1.append({"from": e, "to": now})
+                # A reused live window clips ongoing waits at the read time.
+                w1.append({"from": e, "to": float("inf") if live else now})
         if g(c, "x", "blockedAt") is not None:
             w2.append({"from": fromdate(c["x"]["blockedAt"]), "to": fromdate(c["x"]["endAt"])})
     return out
@@ -518,6 +519,10 @@ def loop(smp, every):
             "heldSec": sum(1 for s in smp if s.get("state") != "running" and isnum(s.get("cap")) and jcmp(s.get("slots"), s["cap"]) < 0) * every}
 
 
+def waitseconds(waits, t0, t1):
+    return alt(add([min(w["to"], t1) - max(w["from"], t0) for w in waits if min(w["to"], t1) > max(w["from"], t0)]), 0)
+
+
 def totals(cs, smp, pu, every, waits, t0, t1):
     """totals: the figures of the cards that ended in a window, with its samples and pushes."""
     ld, bk = [c for c in cs if landed(c)], [c for c in cs if c.get("step") == "blocked"]
@@ -538,7 +543,7 @@ def totals(cs, smp, pu, every, waits, t0, t1):
             "testFailures": {"card": v.count("card"), "main": v.count("main"), "slow": v.count("slow"), "flaky": v.count("flaky"),
                              "mainSec": alt(add([y.get("mainSec") for c in cs for y in each(g(c, "x", "log")) if isnum(y.get("mainSec"))]), 0)},
             "perLanded": perlanded(ld),
-            "waitMaxSec": alt(add([min(w["to"], t1) - max(w["from"], t0) for w in waits if min(w["to"], t1) > max(w["from"], t0)]), 0),
+            "waitMaxSec": waitseconds(waits, t0, t1),
             "limitPerCard": med([u for u in (g(c, "metrics", "limit", "used") for c in cs) if isnum(u)]),
             "loop": loop(smp, every),
             "pushes": {"ok": len(unique([alt(y.get("head"), y.get("time")) for y in ok])), "failed": sum(y.get("step") == "push" for y in pu),

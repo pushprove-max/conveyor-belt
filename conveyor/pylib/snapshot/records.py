@@ -23,7 +23,7 @@ import sqlite3
 import sys
 import time
 
-from .. import locks, pickhist, state, tables
+from .. import locks, pickhist, state, summaries, tables
 from ..control import core
 from . import testhist
 from .cards import readat
@@ -47,7 +47,11 @@ def waited(path, limit, shared=False):
         while True:
             try:
                 fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
-                break
+                if os.path.samestat(os.fstat(fd), os.stat(path)):
+                    break
+                old = fd
+                fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CLOEXEC)
+                os.close(old)
             except BlockingIOError:
                 if time.monotonic() >= end:
                     raise TimeoutError(path) from None
@@ -72,10 +76,9 @@ def append(folder, t, line):
             with open(os.path.join(folder, tables.TABLES[t]), "ab") as fh:
                 fh.write((line + "\n").encode("utf-8"))
             tables.sync(db, folder, t)
-        finally:
             db.commit()
-            if os.environ.get("CONVEYOR_STDB_MEM") != "1":
-                db.close()
+        finally:
+            db.close()
 
 
 def keep(folder, t, over, n):
@@ -200,13 +203,12 @@ def qcards(lines):
     return out
 
 
-def archnames(a):
+def archnames(a, src="cards"):
     """The names of folder a's archive files (cards-YYYY-MM.jsonl.gz: ARCHIVE, lib/records.sh), oldest month first;
     none when the folder cannot be read."""
     try:
-        return sorted(n for n in os.listdir(a) if len(n) == len("cards-0000-00.jsonl.gz") and n.startswith("cards-")
-                      and n.endswith(".jsonl.gz") and n[6:10].isdigit() and n[11:13].isdigit() and n[10] == "-")
-    except OSError:
+        return sorted(n for n in os.listdir(a) if re.fullmatch(rf"{src}-[0-9]{{4}}-[0-9]{{2}}\.jsonl\.gz", n))
+    except FileNotFoundError:
         return []
 
 
@@ -373,8 +375,6 @@ def qhome(f, s):
             g.write(gzip.compress("".join(x + "\n" for x in timeplace(lines, rs, True)).encode("utf-8", "surrogateescape")))
         os.replace(p + ".qput", p)
         qended(a, rs)
-        from . import recent
-        recent.update(a)
     return True
 
 
@@ -410,8 +410,7 @@ def qended(a, rs):
                 pickhist.rebuild(db, folder, "ended", log=False)
                 db.commit()
             finally:
-                if os.environ.get("CONVEYOR_STDB_MEM") != "1":
-                    db.close()
+                db.close()
     except (sqlite3.Error, OSError, ValueError):
         print("conveyor: putback could not update the ended pick index in state.db", file=sys.stderr)
 
@@ -618,7 +617,8 @@ class Copy:
         self.redpush, self.ended, self.control = None, None, None
         self.reds = []
         self.archat = []
-        self.recent = b""
+        self.revs = {}
+        self.livecache = {}
         self.link, self.lineage, self.health = None, None, None
 
 
@@ -757,7 +757,128 @@ def keepcopy(f, since):
     return lines, (g, b)
 
 
-def copy(f, issues, err):
+def alltime(db, ids, movedout):
+    """Keep only totals for old picks. A retry spanning the cutoff needs its whole run in the current window."""
+    from . import metrics, rowsio, snapcost
+    groups = {}
+    ids.update(db.execute("SELECT src,card FROM card WHERE branch=1 AND src='cards'"))
+    for issue, cid in db.execute("SELECT DISTINCT issue, CASE WHEN issue=0 THEN card END FROM card WHERE chosen=1"):
+        where, value = ("issue", issue) if cid is None else ("card", cid)
+        keys = set(db.execute(f"SELECT src,card FROM card WHERE {where}=?", (value,)))
+        if not keys.isdisjoint(ids):
+            ids.update(keys)
+            continue
+        rows = {"cards": [], "retried": []}
+        for key in keys:
+            row = jload(db.execute("SELECT row FROM card WHERE src=? AND card=?", key).fetchone()[0])
+            row["steps"] = [jload(x) for x, in db.execute("SELECT detail FROM step WHERE src=? AND card=? ORDER BY seq", key)]
+            rows[key[0]].append(row)
+        cards = rowsio.withlive(rows["cards"], rows["retried"], {}, {}, {}, {}, {}, {}, movedout)
+        runs = metrics.runsof(cards)
+        snapcost.countpicks(groups, cards, runs, {c["card"]: True for run in runs.values() for c in run[:-1]})
+    return groups
+
+
+def indexed(f, k, issues, yes, config):
+    """Read panel inputs under the same checked lock and WAL snapshot as the card rows."""
+    from . import heals, parts, rowsio, testkeys
+    from .assemble import tacards
+    with tables.turn(f.st) as cache, contextlib.closing(tables.opened(f.st, list(tables.TABLES), config=config)) as db, db:
+        since = parts.days(f.clock())[3] - 30 * 86400
+        opened = {x["number"] for x in issues or []}
+        paths = [os.path.join(f.st, n) for n in ("selfheals.jsonl", "healsdropped.jsonl", "testactions/filed.jsonl")]
+        stamps = testkeys.stats(paths)
+        if cache.get("targets", (None,))[0] != stamps:
+            harms = set(heals.harmids(x for path in paths[:2] for x in heals.stream(path)))
+            targets = {int(i) for i in harms if re.fullmatch("[0-9]+", i)}
+            targets.update(x["issue"] for x in testkeys.filed(f))
+            cache["targets"] = stamps, targets, harms
+        _, targets, harms = cache["targets"]
+        opened.update(targets)
+        cursors = {name: (size, mark) for name, size, mark in db.execute("SELECT name,size,sum FROM files")}
+        for name, attr in (("samples", "samples"), ("declined", "declined"), ("limit", "readings"), ("guardlog", "guardlog")):
+            if name not in cache or cache[name][0] != cursors[name]:
+                lines = state.answer(db, "samples", []) if name == "samples" else state.answer(db, "lines", [name])
+                cache[name] = cursors[name], lines if name == "declined" else loads(lines)
+            setattr(k, attr, cache[name][1])
+        pr = readjson(os.path.join(f.st, "landingpr.json"))
+        actions = tacards(f)["tid"]
+        base = f.o.get("panel") == "base"
+        movedout = f.o.get("movedout") or ""
+        tests = f.o.get("panel") in ("tests", "full")
+        window = "testWindow" if tests else "window"
+        key = since, opened, harms, pr, actions, yes, cursors["cards"], cursors["retried"], base, movedout
+        old, rev, selected = cache.get(window, (None, None, None))
+        k.revs, ids = summaries.window(db, since, opened, rev if key == old else None)
+        if ids is None:
+            vars(k).update(selected)
+            return
+        k.rows = {"cards": [], "retried": []}
+        k.arch = []
+        archive = []
+        # Older landings can still be waiting for a push or carried by the open PR.
+        for cid, in db.execute("SELECT card FROM cardlast WHERE step IN ('landed','filed','whole')"):
+            ids.add(("cards", cid))
+        if isinstance(pr, dict) and pr.get("number"):
+            for cid, line in db.execute("SELECT card,line FROM cards WHERE step='pushed'"):
+                if jload(line).get("pr") == pr["number"]:
+                    ids.add(("cards", cid))
+        for entry in actions.keys() | harms:
+            ids.update(db.execute("SELECT src,card FROM link WHERE kind='entry' AND a=?", (entry,)))
+        for item in actions.values():
+            for card in item["all"]:
+                ids.update(db.execute("SELECT src,card FROM card WHERE card=?", (card,)))
+        k.oldChoices = alltime(db, ids, movedout) if base else {}
+        for src, cid in sorted(ids):
+            result = db.execute("SELECT archived,row FROM card WHERE src=? AND card=?", (src, cid)).fetchone()
+            if result is None:
+                continue  # Refused lines go through the regular quarantine check below.
+            archived, row = result
+            if archived and src == "cards":
+                k.arch.append(jload(row))
+                archive.extend(x for x, in db.execute(
+                    "SELECT line FROM archived WHERE src=? AND card=? AND step IN ('push','pushed','review','picked') ORDER BY month,n",
+                    (src, cid)))
+            else:
+                k.rows[src].append(jload(row))
+        for src in summaries.SOURCES:
+            # Keep original order and the actual line numbers for quarantine.
+            bad = db.execute("SELECT 1 FROM invalid WHERE src=? LIMIT 1", (src,)).fetchone()
+            if bad or db.execute(f"SELECT 1 FROM {src} WHERE card IS NULL LIMIT 1").fetchone():
+                setattr(k, src, state.answer(db, "lines", [src]))
+                del k.rows[src]
+                continue
+            raw = [r for source, cid in ids if source == src
+                   for r in db.execute(f"SELECT n,line FROM {src} WHERE card=?", (cid,))]
+            if src == "cards":
+                raw.extend((n, line) for n, cid, line in db.execute("SELECT n,card,line FROM cards WHERE step='push'")
+                           if (src, cid) not in ids)
+            setattr(k, src, [line for _, line in sorted(raw)])
+        k.pushes = loads(state.answer(db, "pushes", []))
+        k.yes = [tuple(x.split("\t", 1)) for x in state.answer(db, "yes", [yes, f.st])]
+        ended = dict(db.execute("SELECT n,line FROM ended WHERE at>=?", (since,)))
+        for issue in opened:
+            ended.update(db.execute("SELECT n,line FROM ended WHERE issue=?", (issue,)))
+        for _, cid in ids:
+            ended.update(db.execute("SELECT n,line FROM ended WHERE card=?", (cid,)))
+        k.ended = "".join(ended[n] + "\n" for n in sorted(ended))
+        # Tests needs all runs and edits, even for closed issues outside the live window.
+        k.testhistory = {}
+        if tests:
+            for src in ("retried", "ended", "cards"):
+                if src != "ended" and src not in k.rows:
+                    continue  # The quarantine path already copied this file in full.
+                k.testhistory[src] = [line for n, card, line in db.execute(
+                    f"SELECT n,card,line FROM {src} WHERE step IN ('test','landed') ORDER BY n")
+                    if (n not in ended if src == "ended" else (src, card) not in ids)]
+        k.apushes = rowsio.archpush(archive)
+        k.ajudged = rowsio.judgedline(archive)
+        if len(k.rows) == len(summaries.SOURCES):
+            names = ("rows", "arch", "cards", "retried", "pushes", "yes", "ended", "apushes", "ajudged", "oldChoices", "livecache", "testhistory")
+            cache[window] = key, k.revs["live"], {name: getattr(k, name) for name in names}
+
+
+def copy(f, issues, err, config=None):
     """snapcopy(): the copy, after adopt's holds of the issues (when they are given); (copy, rc): rc 3 when the
     copy was taken and the hold could not be saved. OSError or ValueError when the copy cannot be taken. An empty list
     is a list: adopt reads the control record for it too, as snapcopy does for each list it is given, so a record that
@@ -778,26 +899,22 @@ def copy(f, issues, err):
         k.control = None
     _, yes, _ = f.names()
     with locks.held(f.state + ".checked.lock"):
-        e, m, _, _ = keptat(f.state + ".copy")
         with redheld(f) as red:
             k.redpush = redpush(red)
             if isinstance(red, dict) and isinstance(red.get("reds"), list):
                 k.reds = [x for x in red["reds"] if isinstance(x, dict)]
+            if f.o.get("panel") in ("live", "base", "tests", "full", "heals"):
+                indexed(f, k, issues, yes, config)
+                return k, rc
+            e, m, _, _ = keptat(f.state + ".copy")
+            if config:
+                with tables.turn(f.st), contextlib.closing(tables.opened(f.st, summaries.SOURCES, config=config)) as db, db:
+                    k.revs = summaries.revisions(db)
             since, k.retried, pushes, ys, samples, k.declined, readings, guardlog = ask(
                 f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
                        ("lines", ["declined"]), ("lines", ["limit"]), ("lines", ["guardlog"])])
         arch = os.path.join(f.st, "archive")
-        from . import recent
         k.archat = [archstat(os.path.join(arch, n)) for n in archnames(arch)]
-        if k.archat and f.o.get("panel") == "base" and not os.path.exists(os.path.join(arch, "recent.jsonl")):
-            recent.update(arch)
-        if f.o.get("panel") == "live":
-            try:
-                k.recent = recent.read(arch)
-            except FileNotFoundError:
-                if k.archat:
-                    recent.update(arch)
-                    k.recent = recent.read(arch)
         k.ended = readtext(os.path.join(arch, "ended.jsonl"))
         k.cards, k.lineage = keepcopy(f, since)
         k.link = link(f)
@@ -821,15 +938,20 @@ def check(f, k, err):
     """check() of the copy: each bad line set aside from the records (quarantine()) and dropped from the copy, then
     each line refused only for a name this engine does not know dropped from it too. Sets k.unknown: {count, newest}
     of those (None for none). False when a bad line is still there after three tries."""
+    if k.livecache.get("checked"):
+        k.unknown = None
+        return True
     for _ in range(3):
         bad, unk = checked(k.cards)
         if not bad:
             drop = {n for n, _ in unk}
             times = [jload(k.cards[n - 1]).get("time") for n in drop]
             k.unknown = {"count": len(drop), "newest": max((t for t in times if isinstance(t, str)), default=None)} if drop else None
-            k.cards = [l for i, l in enumerate(k.cards, 1) if i not in drop]
             if drop:
+                k.cards = [l for i, l in enumerate(k.cards, 1) if i not in drop]
                 k.lineage = None
+            else:
+                k.livecache["checked"] = True
             return True
         try:
             with waited(f.state, f.locklimit):

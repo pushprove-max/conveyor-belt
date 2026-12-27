@@ -641,7 +641,7 @@ umbrellaback() { # <issue> [fresh]
 # new card current, and after `shut --done` said the slice was done the close comment said it still had to be built.
 umbrellagate() {
   local ok tc
-  { exec {GHGATEFD}>>"$STATE"; } 2>/dev/null && flock "$GHGATEFD" || { echo "conveyor: the card records lock could not be taken" >&2; return 1; }
+  recordsgate || { echo "conveyor: the card records lock could not be taken" >&2; return 1; }
   # The record of the cards with no GitHub issue: absent is no entry; else its cards a list of objects, each was absent,
   # null or a list. Any other shape is refused: whether a card was taken over cannot be told.
   if [ ! -e "$TACARDS" ]; then tc='[]'

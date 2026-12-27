@@ -30,7 +30,7 @@ TABLES = {"cards": "cards.jsonl", "retried": "retried.jsonl", "declined": "decli
 # The end of an insert into cardlast: a card's row is replaced only by a later row (a higher n) of that card.
 LATER = ("ON CONFLICT (card) DO UPDATE SET n = excluded.n, issue = excluded.issue, step = excluded.step, "
          "time = excluded.time, line = excluded.line WHERE excluded.n > cardlast.n")
-# The databases in memory (CONVEYOR_STDB_MEM=1): state folder -> [database or None, lock, requests, record cache],
+# Per-folder request state [idle WAL connection, lock, requests, record cache],
 # the folder used least lately first. MEMLOCK guards it and NEWLOCK makes each folder's lock: Free in a call of its
 # own, which runs in one thread; threading.Lock in the daemon (pylib/daemon.py, its state module's setup).
 MEMMAX = 32
@@ -66,17 +66,14 @@ def memory(folder, use=0):
 @contextlib.contextmanager
 def turn(folder):
     """The state module, record server and snapshot take turns under the folder's lock. Yield the folder's
-    record cache for the record server. In the daemon the database is one in memory that each call
-    of the folder shares, and a state call runs beside a snapshot; in a call of its own the lock never waits. A
-    transaction left open is rolled back. Never nested."""
+    record cache for the record server. Never nested."""
     e = memory(folder, 1)
     try:
         with e[1]:
-            try:
-                yield e[3]
-            finally:
-                if e[0] and e[0].in_transaction:
-                    e[0].rollback()
+            if e[0] and pickhist.stat_key(os.path.join(folder, "state.db"))[2] != e[3]["inode"]:
+                e[0].close()
+                e[0] = None
+            yield e[3]
     finally:
         memory(folder, -1)
 
@@ -120,16 +117,7 @@ def _migrate(db, version):
 
 
 def connect(folder):
-    if os.environ.get("CONVEYOR_STDB_MEM") == "1":
-        e = memory(folder)
-        if e[0] is None:
-            e[0] = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
-        db = e[0]
-        # A request that failed in its transaction left it open: the next one starts from the last commit.
-        if db.in_transaction:
-            db.rollback()
-    else:
-        db = sqlite3.connect(os.path.join(folder, "state.db"), timeout=60, isolation_level=None)
+    db = sqlite3.connect(os.path.join(folder, "state.db"), timeout=60, isolation_level=None, check_same_thread=False)
     # No wait for the disk on each commit: a commit lost to a crash is taken from the files again at the next call.
     db.execute("PRAGMA synchronous=NORMAL")
     version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -193,54 +181,90 @@ def sync(db, folder, t, *, check=False):
     with tablefile(folder, t) as f:
         kept = db.execute("SELECT size, sum FROM files WHERE name = ?", (t,)).fetchone()
         current = kept and f.seek(0, 2) >= kept[0] and mark(f, kept[0]) == kept[1]
+        cards = t in ("cards", "retried")
+        if cards:
+            from . import summaries
+            stamp = json.dumps(pickhist.stat_key(os.path.join(folder, TABLES[t])))
+            previous = db.execute("SELECT v FROM meta WHERE k=?", (t,)).fetchone()
+            if previous and previous[0] != stamp:
+                old, new = json.loads(previous[0]), json.loads(stamp)
+                current = current and old[2] == new[2] and old[1] < new[1]
         start = kept[0] if current else 0
         f.seek(start)
         if check:
             return bool(current and b"\n" not in f.readline())
-        data = f.read()
-        data = data[:data.rfind(b"\n") + 1]
-        if start == 0:
+        if current and not f.peek(1):
+            return
+        if not current:
             db.execute(f'DELETE FROM "{t}"')
-        insert(db, t, data)
-        size = start + len(data)
+        last = db.execute(f'SELECT coalesce(max(n),0) FROM "{t}"').fetchone()[0]
+        size = start
+        for line in f:
+            if not line.endswith(b"\n"):
+                break
+            insert(db, t, line)
+            size += len(line)
         db.execute("INSERT OR REPLACE INTO files (name, size, sum) VALUES (?, ?, ?)", (t, size, mark(f, size)))
-        if t in ("cards", "retried") and (data or not current):
+        if cards:
+            db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (t, stamp))
+            summaries.refresh(db, t, last if current else None)
             reviewindex.create(db)
             reviewindex.live(db, t, kept if current else None, rebuild=not current)
 
 
-def _begin(db, folder, tables, write, picks):
+def rebuild(db, folder):
+    """Re-read all sources inside the caller's write transaction."""
+    from . import summaries
+    if summaries.meta(db):
+        db.execute("DELETE FROM meta WHERE k='version'")
+    for t in summaries.SOURCES:
+        db.execute("DELETE FROM files WHERE name=?", (t,))
+        db.execute(f"DELETE FROM {t}")
+    summaries.ensure(db, folder, None, False)
+    for t in summaries.SOURCES:
+        sync(db, folder, t)
+
+
+def _begin(db, folder, tables, write, picks, config, archive):
+    cards = any(t in ("cards", "retried") for t in tables)
+    if cards:
+        from . import summaries
     if not write:
         db.execute("BEGIN")
-        if (all(sync(db, folder, t, check=True) for t in tables)
+        if ((not cards or summaries.ensure(db, folder, config, True))
+                and all(sync(db, folder, t, check=True) for t in tables)
                 and all(pickhist.ensure(db, folder, s, check=True) for s in picks)):
             return
         # Another writer may commit while we wait. Check every input again under the lock.
         db.rollback()
     db.execute("BEGIN IMMEDIATE")
+    if cards:
+        summaries.ensure(db, folder, config, False, strict=archive or config is not None)
     for t in tables:
         sync(db, folder, t)
     for s in picks:
         pickhist.ensure(db, folder, s)
 
 
-def opened(folder, tables, *, write=False, picks=()):
+def opened(folder, tables, *, write=False, picks=(), config=None, archive=False):
     """Open a snapshot, taking the writer lock only for updates. Rebuild an unreadable database from the files."""
     for again in (False, True):
         try:
             db = connect(folder)
-            _begin(db, folder, tables, write, picks)
-            return db
+            try:
+                _begin(db, folder, tables, write, picks, config, archive)
+                return db
+            except BaseException:
+                db.close()
+                raise
         except sqlite3.DatabaseError as e:
             # A lock not given in time (OperationalError) is no broken database.
-            if again or isinstance(e, sqlite3.OperationalError):
+            if again or isinstance(e, (sqlite3.OperationalError, sqlite3.IntegrityError, sqlite3.ProgrammingError)):
                 raise
-            if os.environ.get("CONVEYOR_STDB_MEM") == "1":
-                m = memory(folder)
-                if m[0]:
-                    m[0].close()
-                m[0] = None
-                continue
+            e = memory(folder)
+            if e[0]:
+                e[0].close()
+                e[0] = None
             for x in ("", "-wal", "-shm"):
                 try:
                     os.remove(os.path.join(folder, "state.db" + x))

@@ -4,6 +4,7 @@
 # unit: conveyor/pylib/pickhist.py
 # unit: conveyor/pylib/state.py
 # unit: conveyor/pylib/tables.py
+# unit: conveyor/pylib/summaries.py
 # unit: conveyor/pylib/daemon.py
 import contextlib
 import gzip
@@ -26,6 +27,7 @@ daemon = importlib.import_module("pylib.daemon")
 pickhist = importlib.import_module("pylib.pickhist")
 state = importlib.import_module("pylib.state")
 tables = importlib.import_module("pylib.tables")
+summaries = importlib.import_module("pylib.summaries")
 
 
 def jline(**kw):
@@ -143,9 +145,113 @@ class PickHistTest(unittest.TestCase):
         rc, out, err = run_state(self.folder, query)
         self.assertEqual((rc, err, json.loads(out)["round"]), (0, "", 2))
 
+    def test_append_does_not_refold_other_cards_or_double_hour_totals(self):
+        def facts():
+            with contextlib.closing(tables.opened(self.folder, ["cards", "retried"])) as db:
+                db.commit()
+                return [db.execute(f"SELECT * FROM {t} ORDER BY src,card").fetchall()
+                        for t in ("card", "step", "hour", "test", "link")]
+
+        picked = jline() + jline(card="legacy", issue=0)
+        self.assertEqual(run_state(self.folder, ["append", "cards"], picked.encode()), (0, "", ""))
+        build = jline(step="build", sec=3, model="claude-sonnet-4-5",
+                      usage={"input": 1000000, "output": 0, "read": 0, "write": 0, "write1h": 0})
+        self.assertEqual(run_state(self.folder, ["append", "cards"], build.encode()), (0, "", ""))
+        tail = jline(step="test", times={"a": 2}) + jline(step="landed", followups=[2])
+        with mock.patch.object(summaries.rowsview, "fold", wraps=summaries.rowsview.fold) as fold:
+            self.assertEqual(run_state(self.folder, ["append", "cards"], tail.encode()), (0, "", ""))
+            self.assertEqual(fold.call_count, 2)
+        with contextlib.closing(self.db()) as db:
+            self.assertEqual(db.execute("SELECT sum(usd),sum(landed) FROM hour").fetchone(), (3, 1))
+            self.assertEqual(db.execute("SELECT file FROM test").fetchall(), [("a",)])
+            self.assertEqual(db.execute("SELECT b FROM link").fetchall(), [(2,)])
+        expected = facts()
+        os.unlink(os.path.join(self.folder, "state.db"))
+        self.assertEqual(facts(), expected)
+        with contextlib.closing(self.db()) as db:
+            db.execute("UPDATE meta SET v='obsolete' WHERE k='version'")
+            db.execute("DELETE FROM hour")
+            db.commit()
+        self.assertEqual(facts(), expected)
+
+    def test_damaged_archive_cannot_block_card_append_or_read_or_allow_trim(self):
+        path = os.path.join(self.folder, "archive", "cards-2026-01.jsonl.gz")
+        raw = jline().encode()
+        member = gzip.compress(raw)
+        for name, data in ((path, member[:-4]), (path, member[:10] + b"\xff" + member[11:]), (self.ended, b"{\n")):
+            with self.subTest(name=name, size=len(data)):
+                with open(name, "wb") as f:
+                    f.write(data)
+                rc, _, err = run_state(self.folder, ["append", "cards"], raw)
+                self.assertEqual(rc, 0, err)
+                self.assertIn(f"cannot index {name}", err)
+                self.assertEqual(run_state(self.folder, ["rewrite", "cards", "archive"])[0], 1)
+                rc, text, err = run_state(self.folder, ["ask", "lines", "cards"])
+                self.assertEqual((rc, text), (0, raw.decode()), err)
+                os.unlink(name)
+                self.assertEqual(run_state(self.folder, ["rewrite", "cards"]), (0, "", ""))
+
+    def test_archive_overlap_and_trim_keep_one_landing_after_rebuild(self):
+        raw = (jline() + jline(step="build", sec=7) + jline(step="landed")).encode()
+        self.assertEqual(run_state(self.folder, ["append", "cards"], raw), (0, "", ""))
+        archive = os.path.join(self.folder, "archive")
+        os.makedirs(archive, exist_ok=True)
+        with gzip.open(os.path.join(archive, "cards-2026-01.jsonl.gz"), "wb") as f:
+            f.write(raw)
+        for phase in ("overlap", "trim", "lost database"):
+            if phase == "trim":
+                # The worker died after the archive commit. Its next run appends the same member.
+                with gzip.open(os.path.join(archive, "cards-2026-01.jsonl.gz"), "ab") as f:
+                    f.write(raw)
+                self.assertEqual(run_state(self.folder, ["rewrite", "cards", "archive"], jline(card="c2").encode()), (0, "", ""))
+            if phase == "lost database":
+                os.unlink(os.path.join(self.folder, "state.db"))
+            with contextlib.closing(tables.opened(self.folder, ["cards"])) as db:
+                self.assertEqual(db.execute("SELECT archived FROM card WHERE card='c1'").fetchall(), [(1,)], phase)
+                self.assertEqual(db.execute("SELECT sum(landed),sum(runsec) FROM hour").fetchone(), (1, 7), phase)
+                db.commit()
+
+    def test_rebuild_recovers_retried_test_missing_from_index(self):
+        raw = (jline(issue=0) + jline(issue=0, step="test", result="pass", times={"a": 3})).encode()
+        self.assertEqual(run_state(self.folder, ["append", "retried"], raw), (0, "", ""))
+        with contextlib.closing(self.db()) as db:
+            db.execute("DELETE FROM test")
+            db.commit()
+        self.assertEqual(run_state(self.folder, ["--rebuild"]), (0, "", ""))
+        with contextlib.closing(self.db()) as db:
+            self.assertEqual(db.execute("SELECT src,file,ok,sec FROM test").fetchall(), [("retried", "a", 1, 3)])
+
+    def test_new_writer_and_old_server_do_not_rebuild_each_others_history(self):
+        self.assertEqual(run_state(self.folder, ["append", "cards"], jline().encode()), (0, "", ""))
+        config = {"consts": {"max": 3, "shut": [], "nodeps": "none", "yes": "yes", "lintyes": "lint"}, "prices": {}}
+        with contextlib.closing(tables.opened(self.folder, ["cards"], config=config)) as db:
+            db.commit()
+        with mock.patch.object(summaries.rowsview, "fold", wraps=summaries.rowsview.fold) as fold:
+            for cid in ("c2", "c3"):
+                with mock.patch.object(summaries, "version", return_value="new"):
+                    self.assertEqual(run_state(self.folder, ["append", "cards"], jline(card=cid).encode()), (0, "", ""))
+                with contextlib.closing(tables.opened(self.folder, ["cards"])) as db:
+                    self.assertEqual(db.execute("SELECT card FROM card WHERE card=?", (cid,)).fetchone(), (cid,))
+            self.assertEqual(fold.call_count, 2)
+            with contextlib.closing(tables.opened(self.folder, ["cards"], config=config)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM card").fetchone(), (3,))
+                self.assertEqual(fold.call_count, 4)  # Only c2 and c3 need the server's row code.
+
+    def test_unchanged_window_skips_rows_while_writer_holds_wal(self):
+        self.assertEqual(run_state(self.folder, ["append", "cards"], jline().encode()), (0, "", ""))
+        with contextlib.closing(self.db()) as writer, self.no_wait():
+            writer.execute("BEGIN IMMEDIATE")
+            rev = summaries.revisions(writer)
+            with contextlib.closing(tables.opened(self.folder, ["cards"])) as db:
+                sql = []
+                db.set_trace_callback(sql.append)
+                self.assertEqual(summaries.window(db, 0, [], rev["live"]), (rev, None))
+                self.assertEqual(len(sql), 1)
+                self.assertIn("FROM revisions", sql[0])
+
     def test_current_readers_do_not_wait_for_writer(self):
         line = jline()
-        with mock.patch.dict(os.environ, {"CONVEYOR_STDB_MEM": ""}), self.no_wait():
+        with self.no_wait():
             self.assertEqual(run_state(self.folder, ["append", "retried"], line.encode())[0], 0)
             with contextlib.closing(self.db()) as writer:
                 writer.execute("DELETE FROM retried")
@@ -170,7 +276,7 @@ class PickHistTest(unittest.TestCase):
             self.assertEqual(run_state(folder, ["rewrite", "retried"], new.encode()), (0, "", ""))
             return since(db, folder, args)
 
-        with mock.patch.dict(os.environ, {"CONVEYOR_STDB_MEM": ""}), self.no_wait():
+        with self.no_wait():
             self.assertEqual(run_state(self.folder, ["append", "retried"], old.encode())[0], 0)
             with mock.patch.object(state, "since", side_effect=rewrite) as read:
                 rc, out, err = run_state(self.folder, ["ask", "lines", "retried", "--", "since", "retried", "0", "-"])

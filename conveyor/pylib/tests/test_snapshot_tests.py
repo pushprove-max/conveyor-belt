@@ -410,7 +410,7 @@ class Kept(unittest.TestCase):
             def live(*numbers):
                 issues.return_value = [{"number": n, "title": "Work", "labels": []} for n in numbers]
                 snap = self.panel(main, st, d, "live")
-                write(os.path.join(st, "snapshot.json"), enc(snap))
+                write(os.path.join(st, "snapshot.live.json"), enc(snap))
                 return snap["partRevs"]
 
             def states():
@@ -443,7 +443,7 @@ class Kept(unittest.TestCase):
 
             with mock.patch.object(procs, "kill0", return_value=True) as action, mock.patch.object(procs, "alive", return_value=True) as heal:
                 first = request("live")
-                write(os.path.join(st, "snapshot.json"), enc(first))
+                write(os.path.join(st, "snapshot.live.json"), enc(first))
                 self.assertEqual(request("heals")["selfheals"]["check"]["state"], "running")
                 self.assertEqual(request("tests")["testActions"]["actions"][0]["state"], "running")
                 action.return_value = False
@@ -472,7 +472,7 @@ class Kept(unittest.TestCase):
             self.assertEqual(live["selfheals"]["areas"], [{"area": "docs", "count": 1}])
             self.assertEqual(live["testMap"]["state"], "made")
             self.assertIn("t/a.test.sh", live["flaky"][0]["files"])
-            write(os.path.join(st, "snapshot.json"), enc(live))
+            write(os.path.join(st, "snapshot.live.json"), enc(live))
             self.assertEqual(request("heals")["selfheals"]["entries"][0]["finding"], "a finding")
             part = request("tests")
             rows = part["tests"]["files"]

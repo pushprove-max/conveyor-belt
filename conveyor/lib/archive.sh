@@ -214,11 +214,17 @@ archwrite() { # <scratch folder> <inode read> <bytes read> <cksum of the last 4 
   [ "$ino" = "$2" ] && [ "$size" -ge "$3" ] && [ "$(tail -c +"$from" "$STATE" | head -c "$n" | cksum)" = "$4" ] || return 3
   tail -c +$(($3 + 1)) "$STATE" >> "$d/c/-" && archwhole "$RETRIED" "$d/old" && archsplit "$d/old" "$d/map" "$d/r" || return 1
   ( flock 5 || exit 1
-    for f in "$d"/z/[0-9]*; do [ ! -e "$f" ] || archappend "$ARCHIVE/cards-${f##*/}.jsonl.gz" cat -- "$f" || exit 1; done
-    for f in "$d"/r/[0-9]*; do [ ! -e "$f" ] || archappend "$ARCHIVE/retried-${f##*/}.jsonl.gz" gzip -c < "$f" || exit 1; done
+    for f in "$d"/z/[0-9]*; do
+      [ -e "$f" ] || continue
+      archappend "$ARCHIVE/cards-${f##*/}.jsonl.gz" cat -- "$f" && stdb sync "$ARCHIVE/cards-${f##*/}.jsonl.gz" || exit 1
+    done
+    for f in "$d"/r/[0-9]*; do
+      [ -e "$f" ] || continue
+      archappend "$ARCHIVE/retried-${f##*/}.jsonl.gz" gzip -c < "$f" && stdb sync "$ARCHIVE/retried-${f##*/}.jsonl.gz" || exit 1
+    done
     archappend "$LANDEDTSV" jq -r '.landed[]' "$d/pick" && { [ ! -s "$d/ended" ] || { archappend "$ENDED" cat -- "$d/ended" && { stdb pickindex ended append < "$d/ended" || echo "conveyor: the archive run could not update the ended pick index in state.db" >&2; }; }; } || exit 1
-    PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.recent "$ARCHIVE" "$d/c" || exit 1
-    stdb rewrite retried < "$d/r/-" && stdb rewrite cards < "$d/c/-" || exit 1
+    stdb sync "$LANDEDTSV" && { [ ! -s "$d/ended" ] || stdb sync "$ENDED"; } || exit 1
+    stdb rewrite retried archive < "$d/r/-" && stdb rewrite cards archive < "$d/c/-" || exit 1
     # The summaries kept of the records are made anew from them by their next reader, and the links of snapshots
     # that ended are removed (the copy of one still running is its own).
     # Only remove the old flat cardruns file. The database checks lineage and may have active readers.

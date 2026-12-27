@@ -75,7 +75,7 @@ def fixture(d):
 
 
 def putback(case):
-    """The daemon's setup (statesetup()) sets CONVEYOR_STDB_MEM, the tables' locks and state.DAEMON for the process:
+    """The daemon's setup (statesetup()) sets the tables' locks and state.DAEMON for the process:
     each is put back after the case, with the environment and stdout and stderr."""
     for p in (mock.patch.dict(os.environ), mock.patch.object(tables, "MEMLOCK", tables.MEMLOCK),
               mock.patch.object(tables, "NEWLOCK", tables.NEWLOCK), mock.patch.object(state, "DAEMON", state.DAEMON),

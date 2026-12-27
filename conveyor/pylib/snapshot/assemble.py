@@ -11,7 +11,7 @@ times=1, the build's stage times then go on one line of stderr: snaptimes()); ex
 when the card records cannot be copied or checked, 2 for a call refused (a key not known, a needed one missing).
 
 The files it reads and writes are the shell's, with the names and formats it gives them (the kept copy of the card
-records: records.py; the row summary: rowsio.keptrows()).
+records: records.py; indexed panels and full export: summaries.py).
 It calls git and gh only where the shell does."""
 import contextlib
 import functools
@@ -41,17 +41,20 @@ from . import (
     parts,
     procs,
     queued,
-    recent,
     records,
     release,
     rowsio,
     runskept,
+    snapcost,
+    snapdefs,
     snapmain,
+    snapneeds,
     snaptail,
     suite,
     tabs,
     testkeys,
     tests,
+    timerates,
     wakes,
 )
 from . import control as readcontrol
@@ -172,7 +175,8 @@ def build(f, err):
     err)."""
     saw = f.clockstr()
     cardruns.fresh()
-    token = cardruns.record_objects.set({})
+    # Streaming a cold index must not pin the history in the per-build decode cache.
+    token = cardruns.record_objects.set(None if f.o.get("panel") else {})
     try:
         if f.o.get("panel") in ("tests", "heals", "full"):
             return requested(f, err)
@@ -185,8 +189,6 @@ def build(f, err):
                     return None
                 i, k, pr, aj, tp, sp = got
                 record = projection(i)
-                if i.get("summary"):
-                    tabs.finish(record)
                 out = snaptail.tail(f, record, k, saw, pr, aj, err, tp, sp)
             if out is None:
                 return None
@@ -206,7 +208,62 @@ def build(f, err):
 def projection(i):
     record = snapmain.out(i)
     record["foreman"] = i["foreman"]
-    record.update(i.get("summary", {}))
+    # tabs.finish consumes the private fields. Leave the projection inputs intact for reuse.
+    record.update({key: dict(value) if isinstance(value, dict) else value for key, value in i.get("summary", {}).items()})
+    if i.get("summary"):
+        tabs.finish(record)
+    return record
+
+
+def livepart(k, name, key, make):
+    """The selected card window owns this cache. Clock and non-card inputs can change independently."""
+    old, value = k.livecache.get(name, (None, None))
+    if old != key:
+        value = make()
+        k.livecache[name] = key, value
+    return value
+
+
+def liveprojection(i, k):
+    """Reuse the projection between clock boundaries and update elapsed times at each read."""
+    h = i["hs"]
+    now = fromdate(h["time"])
+    # A close timeout, a forecast sample leaving the week or a paused clock can change the projection.
+    clock = (timerates.hstart(now), h["time"][11:16] if h.get("state") == "paused" else None,
+             snapneeds.stopped(h),
+             now if any(timerates.livestep(c, now) for c in i["all"][0] if c.get("live")) else None,
+             sum(fromdate(r["time"]) >= now - 7 * 86400 for r in i["lim"]),
+             sum(fromdate(r["time"]) + i["wait"] > now for r in i["pu"] if r.get("step") == "pushed"))
+    key = {**i, "hs": {**h, "time": clock}}
+    record = dict(livepart(k, "projection", key, lambda: projection(i)))
+    if k.runs_at != now:
+        needs = dict(record["needsYou"])
+        for name in ("blocked", "waiting"):
+            needs[name] = [row if row.get("push") or jqv.g(row, "metrics", "waitMaxSec") is None else
+                           {**row, "metrics": {**row["metrics"], "waitMaxSec": row["metrics"]["waitMaxSec"] + now - k.runs_at}}
+                           for row in needs[name]]
+        record["needsYou"] = needs
+    if record["time"] != h["time"]:
+        m = record["metrics"]
+        waits = i["all"][1]
+        if waits:
+            h24 = m["rates"]["h24"]
+            m["today"]["waitMaxSec"] = metrics.waitseconds(waits, i["t0d"], now)
+            m["week"]["waitMaxSec"] = metrics.waitseconds(waits, i["t0w"], now)
+            m["rates"]["d7"]["totals"]["waitMaxSec"] = m["week"]["waitMaxSec"]
+            h24["totals"]["waitMaxSec"] = metrics.waitseconds(waits, fromdate(h24["buckets"][0]["start"]), now)
+        p = m["projection"]
+        times = snapcost.forecast_times(p["queueEmptyHours"], p["dayUsd"], m["rates"]["h24"].get("usdPerHour"), now)
+        record.update(time=h["time"], health={**record["health"], "time": h["time"]},
+                      metrics={**m, "projection": {**p, **times}})
+    # The belt carries both the current run and the total across retries.
+    for card in record["belt"]:
+        if card["totalSec"] is None:
+            totals = card["metrics"]
+            own = totals.get("thisRun", totals)
+            elapsed = snapdefs.secof(card["pickedAt"], h["time"])
+            totals["runSec"] += elapsed - own["runSec"]
+            own["runSec"] = elapsed
     return record
 
 
@@ -217,7 +274,7 @@ def build_live(f, err):
     if got is None:
         return None
     i, k, pr, aj, tp, sp = got
-    r = snaptail.tail(f, projection(i), k, saw, pr, aj, err, tp, sp)
+    r = snaptail.tail(f, liveprojection(i, k), k, saw, pr, aj, err, tp, sp)
     m = r["metrics"]
     m["cards"] = [{a: x.get(a) for a in ("card", "issue", "state", "sha")} for x in m["cards"]]
     for row in r["declined"] + r["declinedRest"]:
@@ -275,9 +332,12 @@ def keptpicks(f, c, iss, k, cs, old, landed, area, fu, builtl, only):
         waits = [cards.filingnow(cs, cards.readat(iss)), [pending(resumed, x) for x in iss]]
         h = hashlib.sha256(enc([issueinputs(iss), waits, {**o, "now": time.localtime(o["now"]).tm_hour}, rw, landed, labelled,
                                 testkeys.stats(testkeys.engine(f))]).encode("utf-8", "surrogateescape"))
-        for text in (k.ended or "", "\n".join(k.cards), "\n".join(k.retried)):
-            h.update(b"\0")
-            h.update(text.encode("utf-8", "surrogateescape"))
+        if hasattr(k, "rows"):
+            h.update(enc([k.revs["live"], parts.days(f.clock())[0]]).encode())
+        else:
+            for text in (k.ended or "", "\n".join(k.cards), "\n".join(k.retried)):
+                h.update(b"\0")
+                h.update(text.encode("utf-8", "surrogateescape"))
     except (PackError, JqError, TypeError, AttributeError, OSError):
         return unread
 
@@ -389,9 +449,12 @@ def copied(f, err):
         if os.path.getsize(f.path("QUARANTINE")) > 0 and not records.putback(f, err):
             return None
     try:
-        k, rc = records.copy(f, iss, err)
-    except (OSError, ValueError):
-        print("conveyor: cannot copy the card records", file=err)
+        _, yes, lintyes = f.names()
+        config = {"consts": rowsio.consts(f, yes, lintyes), "prices": parts.pk(f, "prices", {}),
+                  "code": _inputcode(f, True)}
+        k, rc = records.copy(f, iss, err, config)
+    except (OSError, ValueError) as exc:
+        print(f"conveyor: cannot copy the card records: {exc}", file=err)
         return None
     # Only the snapshot writer signals the copy barrier. A panel read can run alongside it.
     if building:
@@ -545,7 +608,9 @@ def inputs(f, err, *, live=False):
     cst = rowsio.consts(f, yes, lintyes)
     procs.snaphook(f, "rows")
     with procs.stage("rows"):
-        rows = rowsio.keptrows(f, k, cst, err)
+        rows = getattr(k, "rows", {}).get("cards")
+        if rows is None:
+            rows = rowsio.keptrows(f, k, cst, err)
     pool, ts = machine(f)
     host = snapshot_host(f, c, err)
     if host is None:
@@ -558,17 +623,19 @@ def inputs(f, err, *, live=False):
     ended = records.loads((k.ended or "").split("\n"))
     ht = int(fromdate(h["time"]))
     day, since, prev, t0d, t0w, t0p = parts.days(ht)
-    if live:
-        # A held issue or one of its slices can outlive both reporting weeks.
+    if hasattr(k, "rows"):
         opened = {x["number"] for x in iss or []}
-        allrows, apushes, ajudged, keep = recent.join(f, k, cst, rows, ended, opened)
+        keep = {r["card"] for r in k.arch if r.get("issue") in opened}
+        allrows, apushes, ajudged = k.arch + rows, k.apushes, k.ajudged
     else:
         with procs.stage("archive"):
             allrows, apushes, ajudged = rowsio.archrows(f, k.archat, cst, k.cards, rows)
     aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
     redtitles = livefiles.redtitles(k.reds)
     movedout = f.o.get("movedout") or ""
-    old = rowsio.keptrows(f, k, cst, err, retried=True) if k.retried else []
+    old = getattr(k, "rows", {}).get("retried")
+    if old is None:
+        old = rowsio.keptrows(f, k, cst, err, retried=True) if k.retried else []
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
     every, wait = f.tun("sample"), closewait(f)
     if not isnum(every) or not isnum(wait):
@@ -585,15 +652,20 @@ def inputs(f, err, *, live=False):
                 keep.update(x["card"] for x in health.pushedpr(healthrun.recs(f, k)[0]) if x["pr"] == lp["number"])
             al = [r for r in al if not jqv.g(r, "x", "endAt") or fromdate(r["x"]["endAt"]) >= t0p
                   or r.get("step") == "blocked" and not jqv.g(r, "x", "retried") or r["card"] in keep]
-            pc, pr, pricedok = parts.priced(f, al)
+            # The median changes when a step leaves the rolling window. Estimates also name its UTC date.
+            since30 = ht - 30 * 86400
+            pricekey = (ht // 86400, al, parts.researchwt(f), parts.pk(f, "prices", {}),
+                        sum(fromdate(s["time"]) >= since30 for r in al for s in r.get("steps") or [] if s.get("time")))
+            pc, pr, pricedok = livepart(k, "prices", pricekey, lambda: parts.priced(f, al))
+            if not pricedok:
+                k.livecache.pop("prices")
         else:
             pc, pr, pricedok, cache, codehash = pricecards(f, al, every, yes)
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
     current, picks = pickrecords(f, c, k, ended, h["only"], iss, area, fu, builtl)
     # A progress write changes neither the ledger nor the Board's key for asking for it.
-    k.ledger = tabs.digest(day, [x for x in current if x.get("step") in records.ENDSTEPS and x["step"] != "picked"],
-                           k.retried, k.pushes, k.declined, parts.pk(f, "prices", {}), jqv.g(pr, "builtIn"))
+    k.ledger = tabs.digest(day, k.revs["history"], k.pushes, k.declined, parts.pk(f, "prices", {}), jqv.g(pr, "builtIn"))
     lines = current + picks["old"]
     onm, soff = parts.onmain(f, rows, ended)
     # The keys of the kept Tests parts, read before any of them reads its inputs (testkeys.py); the test owners, kept
@@ -609,7 +681,8 @@ def inputs(f, err, *, live=False):
     folder, pn = writenotes(f, pnm)
     ww = f.text("foreman.waitWake")
     if live:
-        cs, waits = metrics.cardruns(pc, ht, k.samples, every, yes)
+        runkey = pc, k.samples, every, yes
+        k.runs_at, cs, waits = livepart(k, "runs", runkey, lambda: (ht, *metrics.cardruns(pc, ht, k.samples, every, yes, live=True)))
     else:
         cs, waits = keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash)
     tp, sp = None, {}
@@ -621,6 +694,8 @@ def inputs(f, err, *, live=False):
         rem = {x["file"] for x in (tp[0].get("files") or []) if isinstance(x, dict) and x.get("removed") is True} if isinstance(tp[0], dict) else ()
         sp = suite.parts(f, k, c, pool)
     tt = tacards(f)
+    guardargs = k.readings, k.samples, k.guardlog, lines, every
+    windows = livepart(k, "guards", guardargs, lambda: guardwindows(*guardargs)) if live else guardwindows(*guardargs)
     i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
             **picks, "live": lv["live"], "others": h.pop("others"),
             "fuch": parts.fufiles(f, tt["queued"]),
@@ -644,7 +719,8 @@ def inputs(f, err, *, live=False):
             "pst": parts.presetlist(f), "sd": parts.suitedefaults(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, current), "allp": parts.yespaths(f, k.yes),
             "reds": k.reds, "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
-            "guardWindows": guardwindows(k.readings, k.samples, k.guardlog, lines, every),
+            "guardWindows": windows,
             "shots": parts.yesshots(f, k.yes), "onm": onm, "landable": parts.landable(f, rows)})
     i["summary"] = summary
+    i["oldChoices"] = getattr(k, "oldChoices", {})
     return i, k, pr, ajudged, tp, {**sp, **bench.parts(f, host)}

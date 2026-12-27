@@ -88,7 +88,7 @@ def summary(f, ctl, paths, owners, lines):
         if isinstance(x.get("case"), str) and fromstart(start, x):
             warn.update(owners.caseowners(x["case"]))
     acts = os.path.join(f.st, "testactions")
-    filings = [x for x in jsonl(readtext(os.path.join(acts, "filed.jsonl"))) if x.get("event") == "filed" and tests.isnum(x.get("issue"))]
+    filings = testkeys.filed(f)
     tracked = set(paths)
     removed = set()
     untaken = set()
@@ -106,7 +106,7 @@ def summary(f, ctl, paths, owners, lines):
 
 def revisions(f, k, c, day):
     acts = os.path.join(f.st, "testactions")
-    records = digest(k.lineage or k.cards, k.retried, k.ended)
+    records = str(k.revs["selfheals"]) if k.revs else digest(k.lineage or k.cards, k.retried, k.ended)
     common = digest(stats([f.pack, f.host, *testkeys.engine(f), *files(acts, "*.json"),
                            *files(os.path.dirname(f.pack), "test-map*.json")]), day)
     active = parts.keyed(f, "activeActions", common, lambda: [
@@ -127,7 +127,8 @@ def live(f, k, c, day):
     rounds = [{n: x.get(n) for n in ("round", "file", "state")} for x in running if x.get("action") == "debug" and x.get("round")]
     filings = stats([os.path.join(acts, n) for n in ("filed.jsonl", "cards.json")])
     sh = parts.keyed(f, "healSummary", digest(hs, records), lambda: heals.summary(f, k.cards, k.ended))
-    rev = parts.keyed(f, "testRecords", digest(records, filings, common), lambda: digest(
+    testrev = k.revs.get("tests", records)
+    rev = parts.keyed(f, "testRecords", digest(testrev, filings, common), lambda: digest(
         list(testkeys.relevant(f, testkeys.lines(f, k, compact=True)))))
     base = digest(rev, filings, testkeys.controls(c), stats([os.path.join(f.st, n) for n in ("flaky.json", "suiteruns.jsonl")]),
                   parts.git(f, "log", "-1", "--format=%H", "--", ".conveyor/test-times.json"))
