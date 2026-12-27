@@ -41,6 +41,15 @@ t_caseprofilemissingcommand() {
   [[ $out == *test.fileCommand* && $out == *.conveyor/project.json* ]] || fail "unclear missing command error: $out"
 }
 
+# A runner in a one-slot pool waits on itself if Python passes the number but closes its lock.
+t_caseprofileslot() {
+  setup '[]'
+  tune --arg cmd 'flock -n "${CONVEYOR_TEST_SLOT%%.*}" && test -f' '.test.fileCommand = $cmd'
+  ( cd "$R" && exec {fd}>>"$STUB/slot" && flock "$fd" &&
+    CONVEYOR_TEST_SLOT=$fd.t bash "$SRC/tools/caseprofile.sh" a.txt ) >/dev/null ||
+    fail "caseprofile closed the home slot before test.fileCommand"
+}
+
 # A custom command with no records must not acquire synthetic cases or lose its file times.
 t_caseprofilefileonly() {
   setup '[]'

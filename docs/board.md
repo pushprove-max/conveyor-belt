@@ -4242,8 +4242,8 @@ and take at most 2 times its CPU seconds on the clock. When a run does not, the 
 that run.
 
 A test must check what it protects directly. Some files check it through a proxy: they run other test files or the
-suite runner, run the real loop, or wait for a real process with a poll such as `wait_until`. Judge says what a file
-protects and how it checks it. For a proxy, the verdict is indirect, and Judge names each proxy part on a line
+suite runner, run the real loop, or wait for a real process with a poll such as `wait_until`. An earlier Judge
+report can have the verdict indirect. It lists proxy checks on lines that start with
 `DIRECT: <what it protects> | <the direct check> | <the cases that must keep passing>`. The cases are the text
 after the last `|` of the line. A DIRECT line keeps only the cases that the file has. The record lists the other
 names as dropped. With that verdict,
@@ -4318,7 +4318,7 @@ cards and by how much each one changed it, and whether its runs are slower or fa
 verdict of Judge as a chip with its reason in one line, and **Full report**, which opens the Judge tab. Then come the
 buttons for the next step: Judge, Optimize (**Optimize again** after an Optimize landed), **Fix failures** (on a file
 with a flaky, slow or main failure), **Fix hollow cases** (on a Hollow file), **Fix the waiting** (on a file that Waits),
-**Make it run** and **Delete it** (on a file Never run), **Make it run alone** (on a Whole suite only file), **Rewrite as a direct check** (when the verdict is indirect, on a file that is not Whole suite only), **Split it**
+**Make it run** and **Delete it** (on a file Never run), **Make it run alone** (on a Whole suite only file), **Rewrite as a direct check** (when an earlier verdict is indirect, on a file that is not Whole suite only), **Split it**
 (when the newest verdict is split, on a file that is not Whole suite only), Run and More. The step that the Board suggests is the primary
 button. Six tiles follow: the CPU seconds now with the median, the last 4 runs as bars, the last Optimize as a
 percentage with its issue and its CPU seconds before → after, the clock time with its clock / CPU ratio, the bugs
@@ -4405,7 +4405,7 @@ the reason when they are refused, the issue filed, or the state of the check (qu
 with its mutants and its time, then its result). Optimize on a file that runs other test files tells you why it files
 no issue. The text of Judge and Explain the
 slowdown shows as formatted text: paragraphs, bold, lists and code. Copy copies the text as the model wrote it. A
-Judge result starts with "Verdict:" and the verdict. When the verdict is speed up, split, merge or delete, click
+Judge result starts with "Verdict:" and gives keep, delete or stabilise. For delete, or for an earlier verdict of speed up, split or merge, click
 "Optimize with this verdict" to open the Optimize issue with that verdict and its text. When the verdict is
 stabilise, the same button opens the Fix failures issue, with the causes that Judge found. The page scrolls to the
 issue, which shows the verdict, and the cursor is in its text.
@@ -4500,7 +4500,7 @@ When no reply comes back from the Board for Judge, Run or Optimize, the bar mark
 the build machine may have done some of them, and that you must check the row of each file before you click again. When no reply comes back for Mutation check, the bar shows each file as refused.
 
 An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. Row
-Optimize, Bulk Optimize, and "Optimize with this verdict" (for speed up, split, merge, or delete) all use the same
+Optimize, Bulk Optimize, and "Optimize with this verdict" (for delete or an earlier speed up, split or merge) all use the same
 bottleneck-first, invariant-preserving Optimize draft. Fix failures and a Judge verdict of stabilise stay on the
 separate Fix failures draft. An Optimize card does not need a test that fails on main. The card must do what the
 judge's verdict in the issue asks, address the real bottleneck, and keep every protected behaviour and real caller

@@ -81,7 +81,8 @@ spfacts() { # <id> <worktree>
 # `## Done when` section that has an item, no second Done-when heading issueform() refuses (one fenced after the
 # section's last item passes) and no fenced line that changes its items (issueform(), whose reason skipped names), and each card it depends on read and is of an earlier wave. Each line or block that does not read is left out and named in
 # skipped by its line in the text, with why. A line may start with the marks of a list, quote, heading or emphasis.
-SPPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
+SPTAG='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");'
+SPPARSE="$SPTAG"'
   def skip($l; $w): .skipped += [{line: $l, why: $w}];
   def trimmed: until(length == 0 or (.[0] | test("\\S")); .[1:]) | until(length == 0 or (.[-1] | test("\\S")); .[:-1]);
   def bad($l; $w): if .cur.bad == null then .cur.bad = {line: $l, why: $w} else . end;
@@ -169,7 +170,8 @@ spstopok() { # <id> <plan | other>
   case $2:$a in
     other:suite-plan) echo "conveyor: the test action $1 is a suite plan, stopped with testaction suite-plan stop $1; nothing stopped" >&2; return 2 ;;
     other:pattern-scan) echo "conveyor: the test action $1 is a pattern scan, stopped with testaction pattern-scan stop $1; nothing stopped" >&2; return 2 ;;
-    plan:suite-plan | other:judge | other:explain | other:run | other:debug) return 0 ;;
+    optimize:optimize | other:optimize | plan:suite-plan | other:judge | other:explain | other:run | other:debug) return 0 ;;
+    optimize:*) echo "conveyor: $1 is not an optimize plan" >&2; return 2 ;;
     other:*)
       if ca_is_audit "$a"; then
         echo "conveyor: stop this audit with testaction $a stop $1; nothing stopped" >&2

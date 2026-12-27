@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# testaction optimize and optimize-bulk plan test file changes. optimize-plan build files one plan (lib/optimizeplan.sh).
 # `conveyor.sh testaction <judge | explain | run> <test file> | testaction stop <id>`: a session of the Tests seat about
 # one test file, a run of one test file, or the stop of one (testaction(), lib/testaction.sh); `conveyor.sh testaction
 # debug <test file> <case> <cli>:<model>:<effort>...`, 1 to 3 root-cause debuggers of one case (tadebug(),
@@ -33,6 +34,7 @@
 . "$HERE/lib/testaction.sh" || exit 1
 . "$HERE/lib/testdebug.sh" || exit 1
 . "$HERE/lib/suiteplan.sh" || exit 1
+. "$HERE/lib/optimizeplan.sh" || exit 1
 . "$HERE/lib/codeaudit.sh" || exit 1 # ca_spec routes all code audits, including stop and filing
 . "$HERE/lib/testcardact.sh" || exit 1
 . "$HERE/lib/testfiles.sh" || exit 1
@@ -58,6 +60,7 @@ case $1 in
     elif [ "${1:-}:${2:-}:$#" = pattern-scan:stop:3 ]; then psstopok "$3" && tastop "$3"
     elif [ "${2:-}:$#" = stop:3 ] && ca_spec "$1"; then ca_stopok "$3" && tastop "$3"
     else testaction "$@"; fi ;;
+  optimize-plan) shift; opbuild "$@" ;;
   testissue) shift; testissue "$@" ;;
   suite-plan) shift; if [ "${1:-}" = apply ]; then spapply "$@"; else spfile "$@"; fi ;;
   pattern-scan) shift; if [ "${1:-}" = dismiss ]; then psdismiss "$@"; else psfile "$@"; fi ;;

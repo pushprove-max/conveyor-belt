@@ -731,6 +731,11 @@ Tests:
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
   cause of one case, each in a copy of main that it can change.
+  `testaction judge` checks test health, failures and hollow cases.
+  `testaction optimize <file>` profiles one file at the tip of main and prints the plan ID. The Tests seat reads
+  the profile. Only an `OPTIMIZE` verdict gets a second read. Neither session changes the files or queues a card.
+  `testaction optimize stop <id>` stops a running or queued plan.
+  `testaction optimize-bulk <file>...` plans up to 5 files by recent total CPU time, one at a time.
   `testaction suite-plan [--target <minutes>]` asks the Tests seat, in a read-only session, for a plan that makes
   the whole test suite run in the target time: settings to change and cards in waves.
   `testaction suite-plan stop <id>` stops a suite plan. `testaction stop <id>` does not stop one.
@@ -804,6 +809,9 @@ Tests:
 - `fallback-audit verify [<pair id>]` checks landed fixes on the default branch. A missing file or symbol gives
   `Could not verify`. A fallback in the same symbol gives `Still present`. A clean scan gives `Verified`.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
+- `optimize-plan build <id>` queues one Optimize card from a plan at the current commit of main. Read
+  `testactions/<id>.json` in the state folder first. If either model says `KEEP`, the record gives the reason.
+  Conveyor reuses that verdict at the same commit. If main has moved, run `testaction optimize <file>` again.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card
   that it needs. `--edit` files card `<n>` with the title and body you give in place of the plan's own

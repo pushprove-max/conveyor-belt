@@ -1599,7 +1599,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
 
     <p>Click any file row to open its four tabs. <strong>Overview</strong> shows the state line, Judge verdict chip, primary suggested button and action buttons, six summary tiles, failures list and latest 3 events. <strong>Timeline</strong> lists every run, Optimize card, test edit and Judge run with filter chips. <strong>Judge</strong> shows the full Judge report and failure causes. <strong>Mutation</strong> shows queue position, progress and surviving mutants.</p>
 
-    <p>To judge a file, click <strong>Judge</strong>. Conveyor runs the Tests model in a read-only session to check whether the file tests what it should. Judge flags hollow cases, waits (<code>WAIT:</code>) and proxy checks (<code>DIRECT:</code>), names causes for recent failures, and returns a verdict: <code>speed up</code>, <code>split</code>, <code>merge</code>, <code>delete</code>, <code>stabilise</code> or <code>indirect</code>. After Judge finishes, click <strong>Optimize with this verdict</strong> to open <strong>Optimize</strong> (or <strong>Fix failures</strong> when the verdict is <code>stabilise</code>) prefilled with the verdict.</p>
+    <p>Click <strong>Judge</strong> to check a file in a read-only session. Judge flags hollow cases and waits, explains recent failures and gives a verdict of <code>keep</code>, <code>delete</code> or <code>stabilise</code>. For <code>delete</code>, <strong>Optimize with this verdict</strong> opens <strong>Optimize</strong>. For <code>stabilise</code>, it opens <strong>Fix failures</strong>.</p>
 
     <p>Click <strong>Optimize</strong> (or <strong>Optimize again</strong> after a landed Optimize) to open an editable issue preview with the file's numbers, hollow cases, surviving mutants, Judge verdict and a <code>## Done when</code> section. When <strong>Tests page actions</strong> (under <strong>Skip GitHub issues for</strong> in <strong>Automation &amp; Foreman</strong> on the Rules tab) is On, clicking starts a no-issue card immediately. An Optimize card speeds up, splits, merges or deletes the file while keeping its coverage. Before review, Conveyor verifies the change against main. Kept files must pass in fewer CPU seconds (<code>stabilise</code> allows up to 1.10x). Splits must stay within the old CPU time plus a start-up allowance per new file, and merges must stay within the combined baseline. Deletes and merges must prove kept coverage with <code>COVERED-BY:</code> lines.</p>
 
@@ -1628,7 +1628,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><strong>Rewrite as a direct check</strong></td>
-            <td>Shown when Judge returns <code>indirect</code> (on files not <code>Whole suite only</code>). Converts proxy checks to direct checks while preserving every named case and lowering CPU seconds.</td>
+            <td>Shown for an earlier Judge verdict of <code>indirect</code> (on files not <code>Whole suite only</code>). Converts proxy checks to direct checks while preserving every named case and lowering CPU seconds.</td>
           </tr>
           <tr>
             <td><strong>Split it</strong></td>

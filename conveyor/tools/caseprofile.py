@@ -50,11 +50,16 @@ def profile(file, root):
                CONVEYOR_TEST_TIME=str(Path(__file__).resolve().with_name("testtime.sh")))
     for key in ("CONVEYOR_TEST_RERUN", "CONVEYOR_TEST_CASES", "CONVEYOR_SHELL_TEST_CASE"):
         env.pop(key, None)
+    # A nested runner must inherit its home slot's lock, including on a numbered turn such as 12.t.
+    slot = env.get("CONVEYOR_TEST_SLOT", "").partition(".")[0]
+    if slot and not slot.isdecimal():
+        raise ValueError("expected a descriptor in CONVEYOR_TEST_SLOT")
     # timed() reads .reported before the runner's own log files.
     with (root / "run.reported").open("wb") as output:
         start = time.monotonic()
         run = subprocess.run(["bash", "-c", command + ' "$CONVEYOR_TEST_FILE"'], env=env,
-                             stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, check=False)
+                             pass_fds=(int(slot),) if slot else (), stdin=subprocess.DEVNULL,
+                             stdout=output, stderr=subprocess.STDOUT, check=False)
         wall = time.monotonic() - start
     if run.returncode:
         sys.stderr.buffer.write((root / "run.reported").read_bytes())

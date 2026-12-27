@@ -3444,14 +3444,9 @@ as before: a case that fails its one rerun blocks the release.
 A test action asks a model about one test file of the project, in one headless session that needs no code review
 and files no issue (or runs the file by hand, with no session: `testaction run`, below):
 
-- `conveyor.sh testaction judge <test file>`: is the file worth its cost? The session answers keep, speed up, split,
-  merge with another file (it names that file), delete, stabilise, or indirect, with its evidence, and ends with a line
-  `VERDICT: <keep | speed up | split | merge | delete | stabilise | indirect>`. Before the verdict, the session reports
-  ranked bottlenecks and which setup or process boundaries the test requires. It states whether local simplification or
-  a structural rebuild is needed, and names the key behavioural invariants that a change must keep. Indirect is for a file that checks
-  what it protects through a proxy: it runs other test files or the suite runner, runs the real loop, or waits for a
-  real process with a poll. The session names each proxy part on a line
-  `DIRECT: <what it protects> | <the direct check> | <the cases that must keep passing>`. Stabilise is for a file whose failures with the
+- `conveyor.sh testaction judge <test file>` checks the health of the tests. The session explains failures and ends
+  with `VERDICT: <keep | delete | stabilise>`. Conveyor can still read earlier verdicts, including indirect.
+  Stabilise is for a file whose failures with the
   verdict flaky, slow or main have a cause in the test: shared state, timing, order, environment or a fixture. The session
   names the cause of each failing case on a line `CAUSE: <case> | <kind> | <one-line reason>`. The kind is
   `shared state`, `timing`, `order`, `environment` or `fixture`. Before that line it names each hollow case of the file, a case
@@ -3483,8 +3478,8 @@ read, list and search its worktree and a screened search command (`rg`, `grep`, 
 every call. The command returns the action's id once the session has started, or once it is queued.
 
 At most 3 test actions run at once: sessions and runs by hand (`testaction run`, below) together. The command takes
-each ask. When 3 actions run, it keeps the new ask as `queued`. When an action ends, the oldest queued ask starts.
-`conveyor.sh testaction stop <id>` cancels a queued judge, explain, run or debug action.
+each ask. When 3 actions run, it keeps the new ask as `queued`. The oldest ask that can run starts next.
+`conveyor.sh testaction stop <id>` cancels a queued judge, explain, run, optimize or debug action.
 Its record says stopped. An ask that
 cannot start (its copy of main cannot be made) is failed, with the reason.
 
@@ -3509,6 +3504,30 @@ put `suite-plan`, `pattern-scan`, `ssot-audit`, `fallback-audit` or `guard-audit
 On the Board, only an admin can stop a suite plan. One time
 limit applies to every action: the pack's `tunables.testActionTimeout`, 900 seconds by default. An action that runs
 past it is ended, and its record says timed out.
+
+### Plan a faster test file
+
+`conveyor.sh testaction optimize <file>` prints a plan ID. Conveyor runs `test.fileCommand` from the project pack
+on a copy of the commit at the tip of main when you asked. The profile shows CPU and clock time. It lists the
+slowest cases first when the runner reports case times. Otherwise it marks the profile `file-only`.
+
+The Tests seat reads the profile and the code. It can say `KEEP`, `INCONCLUSIVE` or `OPTIMIZE`. Only `OPTIMIZE`
+gets a second read. A model from another family, when set, checks for weaker tests, deadlocks and simpler changes.
+It gives objections and says `APPROVE`, `REVISE` or `KEEP`. Both sessions are read-only. Either model can say
+`KEEP`. The record gives the reason in `slowOnPurpose`. Another request at that commit returns the same ID.
+
+Read `testactions/<id>.json` in the state folder. Check the commit (`sha`), profile, cause, proposed changes,
+permitted helpers, expected savings, checks to keep and objections. Use `conveyor.sh testaction optimize stop <id>`
+to stop a plan in the queue or while it runs.
+
+The command `conveyor.sh testaction optimize-bulk <file>...` ranks files by total CPU time over the last
+7 days. It prints cached KEEP IDs and starts up to 5 new plans. Files with the same known helper as the
+cause at that commit share one place. The command names the files it skips. Only one plan
+runs at a time. It takes one of the 3 test action slots. Planning files no issues or cards.
+
+`conveyor.sh optimize-plan build <id>` queues one Optimize card with the plan. For `REVISE`, the builder must
+address the objections. The rule `testissues` controls whether the card has a GitHub issue. If main has moved,
+ask for a new plan.
 
 `conveyor.sh testaction suite-plan [--target <minutes>]` asks the Tests seat for a plan that makes the whole test
 suite run in the target time (the default of `suiteaudit.py`, below, when you give none). The target is a whole
