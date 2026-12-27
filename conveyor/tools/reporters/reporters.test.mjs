@@ -2,6 +2,7 @@
 // Tests of the case-progress reporters (jest.cjs, node-test.mjs) and of the node:test pool worker
 // (conveyor_node_worker.mjs) under the rule Stop a card's tests at the first failure.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import VitestReporter from './vitest.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const tmp = (t) => {
@@ -16,6 +18,35 @@ const tmp = (t) => {
   t.after(() => fs.rmSync(d, { recursive: true, force: true }));
   return d;
 };
+
+// Catch extra records for skips, stale marks after a flip and timings in milliseconds instead of seconds.
+function checkResults(log, file, expected) {
+  const dir = path.join(log, 'results');
+  assert.equal(fs.readdirSync(dir).length, expected.length);
+  for (const [name, result, sec] of expected) {
+    const id = createHash('sha1').update(`${file}\t${name}`).digest('hex');
+    const state = result === 'ok' ? 'ok' : 'failed';
+    assert.ok(fs.existsSync(path.join(log, 'cases', state, id)));
+    assert.ok(!fs.existsSync(path.join(log, 'cases', state === 'ok' ? 'failed' : 'ok', id)));
+    const line = fs.readFileSync(path.join(dir, id), 'utf8');
+    assert.match(line, /^[^\n]+\n$/);
+    assert.deepEqual(JSON.parse(line), { file, case: name, result, sec });
+  }
+}
+
+test('Vitest keeps timings from both hook versions and replaces a stale pass', (t) => {
+  const r = new VitestReporter();
+  r.log = tmp(t);
+  t.mock.method(process.stdout, 'write', () => true);
+  const filepath = path.resolve('a.test.js');
+  r.onCollected([{ filepath, tasks: [{ id: 'a', name: 'a' }, { id: 'b', name: 'b' }] }]);
+  r.onTaskUpdate([['a', { state: 'pass', duration: 0 }], ['b', { state: 'pass', duration: 50 }]]);
+  checkResults(r.log, 'a.test.js', [['a', 'ok', 0], ['b', 'ok', 0.05]]);
+  const b = { module: { moduleId: filepath }, fullName: 'b', diagnostic: () => ({ duration: 125 }) };
+  r.onTestCaseResult({ ...b, result: () => ({ state: 'failed' }) });
+  r.onTestCaseResult({ ...b, fullName: 'skip', result: () => ({ state: 'skipped' }) });
+  checkResults(r.log, 'a.test.js', [['a', 'ok', 0], ['b', 'fail', 0.125]]);
+});
 
 // Bug it catches: jest.cjs marked each case as it ended but printed `TESTRUN cases=` only at the file's end, so while
 // the file ran the Board had marks and no total. The first ended case prints its count at once; the file's end prints
@@ -27,11 +58,16 @@ test('jest reporter prints a case count before its file ends', (t) => {
   const said = [];
   t.mock.method(process.stdout, 'write', (s) => { said.push(String(s)); return true; });
   const file = path.join(process.cwd(), 'a.test.js');
-  const a = { status: 'passed', title: 'a', ancestorTitles: [] }, b = { status: 'failed', title: 'b', ancestorTitles: [] };
+  const a = { status: 'passed', title: 'a', ancestorTitles: [], duration: 20 };
+  const b = { status: 'failed', title: 'b', ancestorTitles: [], duration: 30 };
   r.onTestCaseResult({ path: file }, a);
+  checkResults(r.log, 'a.test.js', [['a', 'ok', 0.02]]);
   const before = said.join('');
   r.onTestCaseResult({ path: file }, b);
-  r.onTestFileResult({ path: file }, { testFilePath: file, testResults: [a, b] });
+  r.onTestFileResult({ path: file }, { testFilePath: file, testResults: [
+    { ...a, status: 'failed', duration: 45 }, b, { title: 'c', status: 'pending' },
+  ] });
+  checkResults(r.log, 'a.test.js', [['a', 'fail', 0.045], ['b', 'fail', 0.03]]);
   t.mock.restoreAll();
   assert.equal(before, 'TESTRUN cases=1\n', 'no count was printed as the first case ended');
   const sum = said.join('').match(/^TESTRUN cases=\d+$/gm).reduce((n, l) => n + Number(l.slice('TESTRUN cases='.length)), 0);
@@ -43,20 +79,29 @@ test('jest reporter prints a case count before its file ends', (t) => {
 // the summary is read; the lines add up to the file's two cases.
 test('node:test reporter yields a case count before its file ends', async (t) => {
   const was = process.env.CONVEYOR_TEST_LOG;
-  process.env.CONVEYOR_TEST_LOG = tmp(t);
+  const log = tmp(t);
+  process.env.CONVEYOR_TEST_LOG = log;
   // A copy of its own: the reporter reads CONVEYOR_TEST_LOG as it loads.
   const { default: reporter } = await import(`./node-test.mjs?log=${Date.now()}`);
   if (was === undefined) delete process.env.CONVEYOR_TEST_LOG; else process.env.CONVEYOR_TEST_LOG = was;
   const file = path.join(process.cwd(), 'a.test.mjs');
   const said = [];
   let summaryRead = false;
-  const ev = (type, name) => ({ type, data: { file, name, nesting: 0, details: { type: 'test' } } });
+  const ev = (type, name, skip = false) => ({
+    type, data: { file, name, nesting: 0, skip, details: { type: 'test', duration_ms: 12.5 } },
+  });
   async function* source() {
-    for (const n of ['a', 'b']) { yield ev('test:start', n); yield ev('test:pass', n); yield ev('test:complete', n); }
+    for (const n of ['a', 'b']) {
+      yield ev('test:start', n);
+      yield ev(n === 'a' ? 'test:pass' : 'test:fail', n);
+      yield ev('test:complete', n);
+    }
+    yield ev('test:pass', 'skip', true);
     summaryRead = true;
     yield { type: 'test:summary', data: { file, counts: { skipped: 0, todo: 0 } } };
   }
   for await (const s of reporter(source())) said.push([s, summaryRead]);
+  checkResults(log, 'a.test.mjs', [['a', 'ok', 0.0125], ['b', 'fail', 0.0125]]);
   assert.deepEqual(said[0], ['TESTRUN cases=1\n', false], `no count came before the file's end: ${JSON.stringify(said)}`);
   assert.deepEqual(said.pop(), ['TESTRUN skip\ta.test.mjs\t0\t0\n', true]);
   const sum = said.map(([s]) => Number(/^TESTRUN cases=(\d+)$/m.exec(s)[1])).reduce((n, x) => n + x, 0);

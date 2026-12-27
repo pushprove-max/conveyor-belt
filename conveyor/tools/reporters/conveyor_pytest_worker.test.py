@@ -5,8 +5,10 @@ pytest is not installed here: its stand-in (a `pytest` package on PYTHONPATH) ru
 does, prints `pid=<its process>` and returns pytest's exit status. The three fixture files each add one to a counter
 in a shared module and assert that it is 1, so a file passes only when it does not see the globals an earlier file set.
 """
+import hashlib
 import importlib.util
 import io
+import json
 import os
 import re
 import shutil
@@ -14,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -104,6 +107,32 @@ NO_ORIG_ARGV = ('import importlib.util, sys\n'
 # Three files, an empty line (skipped), a path with no file (pytest's usage error: FAIL)
 STDIN = 'tests/test_a.py\ntests/test_b.py\n\ntests/test_c.py\ntests/none.py\n'
 WANT = [('tests/test_a.py', 'ok'), ('tests/test_b.py', 'FAIL'), ('tests/test_c.py', 'ok'), ('tests/none.py', 'FAIL')]
+
+
+class Reporter(unittest.TestCase):
+    def test_teardown_failure_replaces_pass_with_all_phase_times_and_excludes_skips(self):
+        spec = importlib.util.spec_from_file_location('conveyor_pytest', Path(HERE) / 'conveyor_pytest.py')
+        reporter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(reporter)
+        with tempfile.TemporaryDirectory() as log, mock.patch.dict(os.environ, CONVEYOR_TEST_LOG=log):
+            results = Path(log) / 'results'
+            key = hashlib.sha1(b'test_a.py\tgroup::a').hexdigest()
+            for name, outcome in [('group::a', 'ok'), ('skip', 'skip'), ('group::a', 'fail')]:
+                nodeid = 'test_a.py::' + name
+                for phase, duration in [('setup', 0.125), ('call', 0.5), ('teardown', 0.25)]:
+                    reporter.pytest_runtest_logreport(mock.Mock(
+                        nodeid=nodeid, when=phase, duration=duration,
+                        failed=phase == 'teardown' and outcome == 'fail',
+                        skipped=phase == 'call' and outcome == 'skip'))
+                reporter.pytest_runtest_logfinish(nodeid, None)
+                self.assertEqual(list(results.iterdir()), [results / key])
+                if outcome != 'skip':
+                    line = (results / key).read_text()
+                    self.assertTrue(line.endswith('\n'))
+                    self.assertEqual(json.loads(line), {
+                        'file': 'test_a.py', 'case': name, 'result': outcome, 'sec': 0.875})
+            self.assertTrue((Path(log) / 'cases' / 'failed' / key).is_file())
+            self.assertFalse((Path(log) / 'cases' / 'ok' / key).exists())
 
 
 class Worker(unittest.TestCase):

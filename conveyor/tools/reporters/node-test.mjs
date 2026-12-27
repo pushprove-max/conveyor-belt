@@ -16,13 +16,17 @@ const log = process.env.CONVEYOR_TEST_LOG || '';
 // The least time between two count lines of one running file, in ms: a line for each case would fill the output.
 const EVERY = 1000;
 
-export function mark(dir, file, name, ok) {
+export function mark(dir, file, name, ok, ms) {
   const id = createHash('sha1').update(`${file}\t${name}`).digest('hex');
   const [to, from] = ok ? ['ok', 'failed'] : ['failed', 'ok'];
   mkdirSync(join(dir, 'cases', to), { recursive: true });
   writeFileSync(join(dir, 'cases', to, id), '');
   // A case marked once and then again the other way (a hook that failed after it) counts once, as its last state.
   rmSync(join(dir, 'cases', from, id), { force: true });
+  if (!Number.isFinite(ms) || ms < 0) throw new Error(`invalid duration for ${file} > ${name}: ${ms}`);
+  const record = { file, case: name, result: ok ? 'ok' : 'fail', sec: ms / 1000 };
+  mkdirSync(join(dir, 'results'), { recursive: true });
+  writeFileSync(join(dir, 'results', id), JSON.stringify(record) + '\n');
 }
 
 // The test file as a path from the run's folder; '' for a test that is not in a file.
@@ -64,7 +68,9 @@ export default async function* conveyorReporter(source) {
     open[d.nesting] = String(d.name);
     names.set(f, open);
     if (e.type === 'test:start' || (d.details && d.details.type === 'suite') || d.skip || d.todo) continue;
-    try { mark(log, f, open.join(' > '), e.type === 'test:pass'); } catch { /* the run goes on */ }
+    try {
+      mark(log, f, open.join(' > '), e.type === 'test:pass', d.details?.duration_ms);
+    } catch (error) { console.error('conveyor: could not record case:', error.message); }
   }
   for (const c of counts.values()) if (c.n > c.shown) yield `TESTRUN cases=${c.n - c.shown}\n`;
 }

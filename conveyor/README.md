@@ -1559,7 +1559,10 @@ prints `TESTRUN cases=<n>` (several lines add up), and marks each case when it e
 `cases/ok/` or `cases/failed/` of its test log folder (`CONVEYOR_TEST_LOG`). The reporters in `tools/reporters/` do
 this for node:test (`node-test.mjs`), pytest (`conveyor_pytest.py`), Vitest (`vitest.mjs`) and Jest (`jest.cjs`).
 Each names each mark by the sha1 of `<test file><TAB><case full name>` and writes no mark for a skipped or todo
-case. Without `CONVEYOR_TEST_LOG`, only node:test prints a line, the file's `TESTRUN skip` counts.
+case. Each reporter writes one line of JSON to `results/<sha1>` in the same log folder. It gives the relative
+path (`file`), full name (`case`), result (`ok` or `fail`) and elapsed seconds (`sec`). For pytest the time includes
+setup and teardown. A later result for the same case replaces the first.
+Without `CONVEYOR_TEST_LOG`, only node:test prints a line, the file's `TESTRUN skip` counts.
 `conveyor.sh setup` copies the reporter of each runner it finds to
 `.conveyor/reporters/` and adds it to the pack's `test.fileCommand`, the command that a card runs its test files with.
 `docs/configuration.md`, Test progress, gives the setting for each runner and tells how to take a reporter out.

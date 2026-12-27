@@ -9,6 +9,34 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# Reporter timings used to replace a file's traceback and a nested TAP case's assertion with synthetic failures.
+t_reporterfaildetails() {
+  setup '[]'
+  fx_wt ':' a.test.js 'throw Error()' b.test.js 'assert.equal(1, 2)'
+  (cd "$SRC/tools/reporters" && CONVEYOR_TEST_LOG="$FXWT.testlog" node --input-type=module -e '
+    import Jest from "./jest.cjs";
+    import report from "./node-test.mjs";
+    new Jest().onTestCaseResult({path: "a.test.js"}, {title: "broken", status: "failed", duration: 3});
+    const file = "b.test.js";
+    const events = [
+      {type: "test:start", data: {file, name: "outer", nesting: 0}},
+      {type: "test:fail", data: {file, name: "inner", nesting: 1, details: {duration_ms: 2}}},
+    ];
+    for await (const line of report(events)) process.stdout.write(line);
+  ') || fail "reporters could not write the failed cases"
+  [ "$(jq -sr 'map(.case) | sort | join(",")' "$FXWT.testlog"/results/*)" = 'broken,outer > inner' ] ||
+    fail "missing failed reporter records"
+  printf '%s\n' '== a.test.js' '-- FAIL a.test.js' '== b.test.js' '-- FAIL b.test.js' > "$FXWT.testlog/files"
+  printf '%s\n' '== a.test.js' 'Error: broken' "    at $FXWT/a.test.js:1:2" '== b.test.js' \
+    'not ok 1 - inner' '  ---' '  expected: 2' '  actual: 1' "    at $FXWT/b.test.js:1:3" '  ...' > "$FXWT.test"
+  fx_in 'testfails "$FXWT.test" 1'
+  [ "$RC" = 0 ] && jq -e '
+    any(.files[]; .file == "a.test.js" and .cases == [] and (.at | startswith("a.test.js:1")) and (.output | contains("Error: broken"))) and
+    any(.files[]; .file == "b.test.js" and (.cases | length) == 1 and
+      (.cases[0] | .name == "inner" and .expected == "2" and .actual == "1" and (.line | contains("at b.test.js:1"))))
+  ' "$T/$CASE/run.out" >/dev/null || fail "reporter timings displaced failure details: $(cat "$T/$CASE/run.out")"
+}
+
 # progresswire() on the pack's test.fileCommand <command>, with the pin p (a link to this checkout's code). -fn: a second
 # call in one case replaces the link, not adds one inside the checkout through it.
 progressrun() { # <command>
