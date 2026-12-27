@@ -14,7 +14,7 @@ import sys
 import time
 import types
 
-from .. import views
+from .. import summaries, views
 from ..control.checks import quietok, utc
 from ..tracker import get_tracker
 from ..tracker.base import TrackerError
@@ -68,7 +68,8 @@ def dayspent(f, lines):
     lines and the retried ones, as text."""
     try:
         ls = views.records("".join(x + "\n" for x in lines).encode("utf-8"))
-        w = dashboard(f).work_cost({"steps": views.day(ls, f.repo, f.now or ""), "live": None, "prices": prices(f)})
+        with summaries.PRICE_LOCK:
+            w = dashboard(f).work_cost({"steps": views.day(ls, f.repo, f.now or ""), "live": None, "prices": prices(f)})
     except (OSError, ValueError, TypeError, AttributeError):
         return None
     u = w.get("usd") if isinstance(w, dict) else None

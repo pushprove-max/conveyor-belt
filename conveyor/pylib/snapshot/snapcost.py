@@ -114,23 +114,38 @@ def costcards(s):
     return [{k: v for k, v in r.items() if k != "last"} for r in out]
 
 
-def picks(s):
-    xs = []
-    for c in s.all0:
-        if truth(s.laterk.get(tostring(c.get("card")))):
+def choices(cards, runs, later):
+    for c in cards:
+        if truth(later.get(tostring(c.get("card")))):
             continue
-        ps = [g(r, "x", "pick") for r in alt(s.runsOf.get(c.get("card")), [c]) if isinstance(g(r, "x", "pick"), dict)]
+        run = alt(runs.get(c.get("card")), [c])
+        ps = [g(r, "x", "pick") for r in run if isinstance(g(r, "x", "pick"), dict)]
         if ps:
-            xs.append({**c, "pick": ps[-1]})
-    out = []
-    for grp in group_by(xs, lambda c: [g(c, "pick", "group"), g(c, "pick", "choice", "model"), g(c, "pick", "choice", "effort")]):
-        p, ld = grp[0]["pick"], [c for c in grp if landed(c)]
-        rs = [x for c in grp for x in each(c.get("runSteps"))]
-        out.append({"group": p.get("group"), "model": g(p, "choice", "model"), "effort": g(p, "choice", "effort"), "cards": len(grp), "landed": len(ld),
-                    "usd": usd(rs), "estimate": estimated(rs), "firstTry": sum(1 for c in ld if g(c, "metrics", "runs") == 1),
-                    "reviews": alt(add([c.get("runReviews") for c in ld]), 0),
-                    "open": sum(1 for c in grp if not truth(g(c, "x", "retried")) and (c.get("result") == "" or c.get("step") == "blocked"))})
-    return out
+            yield ps[-1], c, run
+
+
+def countpicks(groups, cards, runs, later):
+    for p, c, run in choices(cards, runs, later):
+        key = [p.get("group"), g(p, "choice", "model"), g(p, "choice", "effort")]
+        row = groups.setdefault(jkey(key), {"group": key[0], "model": key[1], "effort": key[2], "cards": 0, "landed": 0,
+                                            "usd": 0, "estimate": 0, "firstTry": 0, "reviews": 0, "open": 0})
+        row["cards"] += 1
+        if landed(c):
+            row["landed"] += 1
+            row["firstTry"] += len(run) == 1
+            row["reviews"] += sum(r.get("reviews") or 0 for r in run)
+        if not truth(g(c, "x", "retried")) and (c.get("result") == "" or c.get("step") == "blocked"):
+            row["open"] += 1
+        for r in run:
+            for step in r["steps"]:
+                row["estimate"] += step.get("estimate") is not None
+                row["usd"] = None if row["usd"] is None or step.get("usd") is None else row["usd"] + step["usd"]
+
+
+def picks(s):
+    groups = {key: dict(row) for key, row in s.i.get("oldChoices", {}).items()}
+    countpicks(groups, s.all0, s.runsOf, s.laterk)
+    return [{**row, "usd": r4(row["usd"]) if row["usd"] is not None else None} for _, row in sorted(groups.items())]
 
 
 def cost(s):
@@ -181,21 +196,25 @@ def slots(s):
              "cap": jmax([x.get("cap") for x in grp if isnum(x.get("cap"))])} for grp in group_by(xs, lambda x: x["hour"])]
 
 
+def forecast_times(qh, du, uph, nowt):
+    lt = time.localtime(math.floor(nowt))
+    return {"queueEmptyAt": None if qh is None else todate(math.floor(nowt + qh * 3600)),
+            "dayUsdAtMidnight": None if du is None or uph is None else r4(du + uph * (86400 - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)) / 3600)}
+
+
 def projection(s, r, nowt):
     i = s.i
     o = g(i["q"], "order")
     qn = len(o) if isinstance(o, list) else None
     cph = r.get("cardsPerHour")
     qh = None if cph is None or qn is None else 0 if qn == 0 else None if cph == 0 else r3(qn / cph)
-    lt = time.localtime(math.floor(nowt))
     st = steps(s)
     du = priced([x for x in st if day(x.get("time")) == i["day"]]) if i["priced"] else None
     uph = r.get("usdPerHour")
     yd = lday(i["t0d"] - 43200)
     b0 = fromdate(r["buckets"][0]["start"]) if r.get("buckets") else None
     lim = [g(c, "metrics", "limit", "used") for c in s.all0 if g(c, "x", "endAt") is not None and b0 is not None and fromdate(c["x"]["endAt"]) >= b0]
-    return {"queued": qn, "queueEmptyHours": qh, "queueEmptyAt": None if qh is None else todate(math.floor(nowt + qh * 3600)), "dayUsd": du,
-            "dayUsdAtMidnight": None if du is None or uph is None else r4(du + uph * (86400 - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)) / 3600),
+    return {"queued": qn, "queueEmptyHours": qh, "dayUsd": du, **forecast_times(qh, du, uph, nowt),
             "yesterdayUsd": priced([x for x in st if day(x.get("time")) == yd]) if i["priced"] else None,
             "limitPts24h": jround(alt(add([u for u in lim if isnum(u)]), 0) * 100) / 100}
 

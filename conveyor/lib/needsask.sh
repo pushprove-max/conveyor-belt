@@ -322,7 +322,7 @@ yescards() {
 # lock, as cardyes (lib/testcardact.sh) checks the same for a card with no issue. Bug: a `shut` after needsask() read
 # the records and before the line was written was undone: the line went on the issue and the retry queued it again.
 yesgate() {
-  { exec {GHGATEFD}>>"$STATE"; } 2>/dev/null && flock "$GHGATEFD" || { echo "conveyor: the card records lock could not be taken" >&2; return 1; }
+  recordsgate || { echo "conveyor: the card records lock could not be taken" >&2; return 1; }
   yeswaits "$YESCARD"; case $? in
     0) ;;
     1) echo "conveyor: card $YESCARD no longer waits for your yes (shut, given back or landed since this pass read it); no approval line was written" >&2; return 1 ;;

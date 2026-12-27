@@ -27,6 +27,7 @@ when it is not there): written again, even to the same size in the same second, 
 import glob
 import os
 
+from . import testhist
 from .facts import PackError, readtext
 from .jqv import enc, fromdate_or, loads
 from .linesum import TESTS, linesum, sha
@@ -70,6 +71,10 @@ def lines(f, k, *, compact=False):
     """testlines(): JSON text, parsed only on a miss. The retried lines, the ended list's, then the copy's records from
     their running summaries (linesum.py: retried.jsonl.tests.copy, archive/ended.jsonl.tests.copy, <state>.tests.copy)."""
     ended = [x for x in (k.ended or "").split("\n") if x]
+    if hasattr(k, "rows"):
+        return (enc(t) for name, source in (("retried", k.retried), ("ended", ended), ("cards", k.cards))
+                for group in (k.testhistory.get(name, ()), source) for line in group
+                if (t := testhist.testline(line)) is not None)
     reader = ("testRevs", signatures, TESTS[2]) if compact else TESTS
     suffix = "." + reader[0]
     return (linesum(f.path("RETRIED") + suffix, k.retried, reader, raw=True)
@@ -107,11 +112,17 @@ def controls(ctl):
     return [c.get("testsFrom"), (c.get("rules") or {}).get("testskip")]
 
 
+def filed(f):
+    from .tests import isnum, jsonl
+    path = os.path.join(f.st, "testactions", "filed.jsonl")
+    return [x for x in jsonl(readtext(path)) if x.get("event") == "filed" and isnum(x.get("issue"))]
+
+
 def relevant(f, ls):
     # Picks and reviews affect only Optimize filings, including cards filed without an issue.
-    from .tests import jsonl, tacards
+    from .tests import tacards
     a = os.path.join(f.st, "testactions")
-    issues = {x["issue"] for x in jsonl(readtext(os.path.join(a, "filed.jsonl"))) if x.get("event") == "filed" and isinstance(x.get("issue"), int)}
+    issues = {x["issue"] for x in filed(f)}
     cards = {x["card"] for x in tacards(os.path.join(a, "cards.json")) or [] if x["card"]}
     for line in ls:
         if '"step":"test"' in line or '"step":"landed"' in line:
@@ -131,12 +142,18 @@ def keys(f, k, ctl, since):
         m, tm = "", None
     a = os.path.join(f.st, "testactions")
     filings = stats([os.path.join(a, "filed.jsonl"), os.path.join(a, "cards.json")])
-    ls_ = list(relevant(f, lines(f, k)))
-    data = "".join(x + "\n" for x in ls_).encode("utf-8", "surrogateescape")
+    ls_ = relevant(f, lines(f, k))
+    if hasattr(k, "rows"):
+        # tests.parts consumes the generator only on a cache miss.
+        linekey = str(k.revs["tests"])
+    else:
+        ls_ = list(ls_)
+        data = "".join(x + "\n" for x in ls_).encode("utf-8", "surrogateescape")
+        linekey = f"{len(data)} {sha(data)}"
     tests = (f"{m}since {since}\ntz {os.environ.get('TZ', 'unset')}\n"
              f"inputs {enc(controls(ctl))} {f.which('node')} {f.which('python3')}\n"
              f"survey {git(f, 'log', '-1', '--format=%H', '--', '.conveyor/test-times.json')}\n"
-             f"lines {len(data)} {sha(data)}\nflaky {flakynow(f)}\n{filings}"
+             f"lines {linekey}\nflaky {flakynow(f)}\n{filings}"
              + stats(["/etc/localtime", *(os.path.join(f.st, n) for n in ("flaky.json", "slow.json", "suiteruns.jsonl", "testrules.json", "testrules.jsonl")),
                       *files(a, "*.json"),
                       *files(os.path.join(a, "mutations"), "*.json"), os.path.join(a, "mutations", "asked")]))

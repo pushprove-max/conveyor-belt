@@ -265,8 +265,7 @@ class Folder(unittest.TestCase):
         the call opened are closed after it, as its process's end closes them."""
         out, err, dbs, real = io.StringIO(), io.StringIO(), [], state.tables.connect
         with mock.patch.object(state, "stdin", return_value=data), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch.object(state.tables, "connect", side_effect=lambda f: dbs.append(real(f)) or dbs[-1]), \
-                mock.patch.dict(os.environ, {"CONVEYOR_STDB_MEM": ""}):
+                mock.patch.object(state.tables, "connect", side_effect=lambda f: dbs.append(real(f)) or dbs[-1]):
             try:
                 rc = state.main(["state.py", self.folder, *args])
             except SystemExit as e:
@@ -529,14 +528,27 @@ class Daemon(Folder):
     def test_dispatches_to_state_with_or_without_the_module_frame(self):
         """Bug caught: the daemon moved out of state.py answers state's calls otherwise than state.py --daemon did. A
         call with no 'M' frame (the stdb_rpc client's) and one that names the module state both reach state.main(),
-        stdin and all, from a database in memory (no state.db), and write the file as a call of its own does."""
+        stdin and all, and commit the same on-disk rows a standalone reader sees."""
         daemon.start()
         self.assertEqual(self.rpc(*self.call_of("append", "samples", data=b'{"x":1}\n')), (0, "", ""))
         self.assertEqual(self.rpc(*self.call_of("ask", "lines", "samples", module=b"state")), (0, '{"x":1}\n', ""))
-        self.assertEqual((self.file("samples"), os.path.exists(os.path.join(self.folder, "state.db"))), (b'{"x":1}\n', False))
+        self.assertEqual(self.file("samples"), b'{"x":1}\n')
+        with contextlib.closing(state.connect(self.folder)) as db:
+            self.assertEqual(db.execute("SELECT line FROM samples").fetchone(), ('{"x":1}',))
         rc, _, err = self.rpc(*self.call_of("ask", "-o", "rel", "lines", "samples"))
         self.assertEqual(rc, 2, f"ask -o rel through the daemon: {err}")
         self.assertIn("not an absolute path outside /dev and /proc: rel", err)
+
+    def test_daemon_keeps_wal_between_appends_but_reopens_deleted_database(self):
+        daemon.start()
+        raw = (state.dumps(line("picked")) + "\n").encode()
+        self.assertEqual(self.rpc(*self.call_of("append", "cards", data=raw)), (0, "", ""))
+        path = os.path.join(self.folder, "state.db")
+        self.assertGreater(os.path.getsize(path + "-wal"), 0)
+        os.unlink(path)
+        self.assertEqual(self.rpc(*self.call_of("ask", "lines", "cards")), (0, raw.decode(), ""))
+        with contextlib.closing(state.connect(self.folder)) as db:
+            self.assertEqual(db.execute("SELECT card FROM card").fetchall(), [("c1",)])
 
     def test_record_server_refresh(self):
         """An append must decode only the new line. A rewrite between unchanged edges must drop stale steps."""

@@ -553,8 +553,8 @@ card's test runs. The same run moves each line of `dispatch.jsonl` and `overlap.
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
-The snapshot keeps a summary for each month of archived cards beside `cards.jsonl`.
-If a whole review arrives after a card went to the archive, the snapshot reads that card's lines from the summary.
+The snapshot reads archived cards from `state.db`. If a whole review arrives after a card went to
+the archive, Conveyor adds the review to that card's summary in the database.
 
 The record check (`conveyor/pylib/schema.py`) reads each new line of the card records before a reader uses it. A line
 that is not a whole record goes to `quarantined.jsonl` in the state folder, and Health names it. This is a line that
@@ -4281,11 +4281,11 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 ## The snapshot
 
 Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
-The live record reads `archive/recent.jsonl` for this week's totals and the previous week's totals.
-If that file is missing, the first live read builds it from the monthly archives. If an older
+The live record reads this week's totals and the previous week's totals from `state.db`.
+If you delete the database, Conveyor rebuilds it from the records and monthly archives. If an older
 archive omitted issue checks from `archive/ended.jsonl`, Conveyor reads them from the monthly
-archives when it first needs them and saves them for later reads.
-For the queue, Conveyor also checks `archive/ended.jsonl` for older cards and
+archives and saves them in the database.
+For the queue, Conveyor also checks the index of `archive/ended.jsonl` for older cards and
 the entry IDs on their `picked` lines. The `issue` line tells the Board that Conveyor checked the
 issue after the push. If Done-when items kept the issue open, the Board counts it as held.
 Finished cards stay in `testactions/cards.json` but leave
@@ -4502,6 +4502,14 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 `waiter.lock` is free or when the session process of the waiter that holds it has ended.
 
 ## Python modules
+
+The daemon and the command line share the card summaries in `state.db`. Conveyor builds them again if
+you delete the database while the engine is stopped or the code that reads the cards changes.
+One process builds large summaries in the background. If it stops, the next read resumes the build.
+While it runs, the Board can read the original records. Build errors go to `state.db.build.log`
+in the state folder. To rebuild the summaries by hand, run
+`python3 -S conveyor/pylib/state.py <state folder> --rebuild`. Keep the JSONL files and the monthly
+archives. They hold the original records.
 
 The daemon's record server (`recordserver.py`) keeps decoded card lines in memory for each state folder.
 Ask for a card in the live records (`cards`), the retry history (`retried`) or the archive's ended list (`ended`).

@@ -258,9 +258,13 @@ def healsended(f, es, cards, ended, snap=None):
     return harmstates(harmrecords(f, es, cards, ended), snap)
 
 
+def harmids(es):
+    return unique([tostring(x[k]["filed"]) for x in es for k in _harms(x) if isnum(x[k].get("filed")) or isinstance(x[k].get("filed"), str)])
+
+
 def harmrecords(f, es, cards, ended):
     """Keep ended states and the issue numbers or card names still to find in the live rows."""
-    ids = unique([tostring(x[k]["filed"]) for x in es for k in _harms(x) if isnum(x[k].get("filed")) or isinstance(x[k].get("filed"), str)])
+    ids = harmids(es)
     if not ids:
         return {}
     v = readjson(os.path.join(f.st, "testactions", "cards.json"))
