@@ -989,11 +989,12 @@ when the brief has no `# Lint` section. The gate then runs as usual.
   skipped while the card's tree does not have the script. It runs at the landing gate, on the card's change on main as it is now
   ([Lint](configuration.md#lint)).
 - If the command has a [`fix`](configuration.md#lint), the gate runs it once on the files with findings
-  from the change. It keeps only the hunks that touch lines the card added or changed in those files.
+  from the change. The tool can insert lines anywhere. If it changes or removes a line the card did
+  not add or change, Conveyor discards all the tool's edits to that file.
   The gate checks the files again. The lint line names the command and shows how many findings it corrected.
   On the Board, open a failed command to see its findings and why the tool could not fix them.
   If none remain, the card needs no fix session. At landing, a tool correction goes back to review like a
-  session fix. Conveyor discards the edits if it would keep only half of a moved line or if the tool fails,
+  session fix. Conveyor discards the edits if the tool fails,
   runs out of time or leaves a file the check cannot read. The session gets the original findings.
 - A fix session gets the first 50 remaining findings on the change and the total count. Then the gate runs again.
   If any finding remains from the first check, Conveyor blocks the card, even if new findings appear too.

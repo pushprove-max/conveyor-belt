@@ -11,11 +11,16 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lint.sh"
 
 # Capture the exact files and findings a session sees, then let the usual gate finish.
-toolgate() { # <fix script> <card lines> [land]
+toolgate() { # <fix script> <card lines> [land] [main imports]
   lintsetup
-  lintcmds '[{"files":["*.c"],"run":"if grep -q BROKEN a.c; then echo unreadable; exit 2; fi; $L {files}","fix":"bash $STUB/correct {files}"}]'
+  local run='if grep -q BROKEN a.c; then echo unreadable; exit 2; fi; $L {files}'
+  if [ -n "${4:-}" ]; then
+    # pipe: tail writes just one short import from the fixture.
+    run='if tail -n 1 a.c | grep -Eq "^(import ast|from os import path)$"; then echo "a.c:3: I001 unsorted imports"; exit 1; fi; : {files}'
+  fi
+  lintcmds "$(jq -cn --arg run "$run" '[{files:["*.c"],run:$run,fix:"bash $STUB/correct {files}"}]')"
   printf '%s\n' 'echo "$*" >> "$STUB/targets"' "$1" > "$STUB/correct"
-  lintwt a.c $'old\nkeep' b.c original
+  lintwt a.c "${4:-$'old\nkeep'}" b.c original
   printf '%s\n' "$2" >> "$W/a.c"
   echo other >> "$W/b.c"
   # shellcheck disable=SC2016 # expanded in fx_in
@@ -49,11 +54,13 @@ t_linttoolpartial() {
     fail "partial correction: $(cat "$STUB/session" "$STUB/work")"
 }
 
-# Dropping a deletion above the card hunk shifted it, or a write outside the list leaked.
+# Keeping just the deletion of the card import lost path when the tool merged it into main.
 t_linttoolscope() {
-  toolgate 'sed -i -e 1d -e s/BAD/good/ "$1"; echo wrong > b.c' BAD
-  [ ! -e "$STUB/session" ] && [ "$(<"$W/a.c")" = $'old\nkeep\ngood' ] && [ "$(<"$W/b.c")" = $'original\nother' ] ||
-    fail "wrong hunks survived: $(cat "$W/a.c" "$W/b.c")"
+  local base=$'from os import getcwd\n# keep'
+  toolgate 'printf "from os import getcwd, path\n# keep\n" > "$1"; echo wrong > b.c' 'from os import path' '' "$base"
+  [ "$(<"$STUB/work")" = "$base"$'\nfrom os import path' ] && cmp "$STUB/work" "$STUB/staged" &&
+    [ "$(jq -r .code "$STUB/session")" = I001 ] && [ "$(<"$W/b.c")" = $'original\nother' ] ||
+    fail "merged import changed the session input or leaked a write outside the list"
 }
 
 toolrejected() {
@@ -65,8 +72,15 @@ toolrejected() {
 }
 t_linttoolfailure() { toolrejected 'echo good > "$1"; exit 3' 'exited 3'; }
 t_linttoolunreadable() { toolrejected 'sed -i s/BAD/BROKEN/ "$1"' unreadable; }
-# Keeping just the deletion of a line moved above the card range silently removed it.
-t_linttoolmove() { toolrejected 'printf "BAD\nold\nkeep\n" > "$1"' 'split a moved line'; }
+# Rejecting an insertion above main's imports sent a safe move to a session.
+t_linttoolmove() {
+  toolgate 'printf "import ast\nimport json\nimport os\n" > "$1"' 'import ast' '' $'import json\nimport os'
+  [ ! -e "$STUB/session" ] && [ "$(<"$W/a.c")" = $'import ast\nimport json\nimport os' ] &&
+    git -C "$W" diff --quiet -- a.c || fail "the gate did not stage the complete import move"
+}
+
+# Overlap alone let a single replacement overwrite main's line next to the card line.
+t_linttoolmixed() { toolrejected 'printf "old\ngood\n" > "$1"' 'fix made no change'; }
 
 # A no-op review or landing repeated the gate. A fix repeated unchanged blobs, but a change
 # to the command's inputs must still invalidate every blob, even when the staged text stays put.

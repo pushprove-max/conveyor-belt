@@ -1700,6 +1700,10 @@ them. A command that cannot run lets the session end ([Lint](cards.md#lint)).
   from the change. Use a command that applies safe fixes and exits 0 on success, such as
   `ruff check --fix-only --force-exclude {files}`. The gate gives it the same test slot rules, time limit
   and environment as `run`. Like `run`, `fix` is lint policy.
+  Conveyor checks each file separately. The tool can insert lines anywhere. It can change or remove
+  only lines the card added or changed. If any edit breaks this rule, Conveyor discards all the tool's
+  edits to that file and sends its findings to a fix session. Otherwise it keeps all the edits for the
+  [next check](cards.md#lint).
 - `ratchet`: `false` makes every finding of the command count, on any line. The default is `true`.
 - `complexity`: the rule codes of the command that measure size, such as a limit on the length of a function.
 - `size`: in place of `run`, Conveyor's own check of the length of files ([The size entry](#the-size-entry)).

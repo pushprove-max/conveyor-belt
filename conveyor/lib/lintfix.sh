@@ -3,7 +3,7 @@
 # filtered patch that passed a second read can reach the card's index and files.
 
 # One file's zero-context diff. Compare its old side with the new side of the card's hunks.
-# Recompute new offsets because an earlier discarded hunk can add or remove lines.
+# Keep the whole file or none of it. Separate hunks can merge or move imports.
 lintfixhunks() { # <card ranges or all> <diff>
   LC_ALL=C RANGES="$1" awk '
     BEGIN { ranges = ENVIRON["RANGES"]; n = split(ranges, lines, "\n") }
@@ -11,28 +11,20 @@ lintfixhunks() { # <card ranges or all> <diff>
     /^@@ / {
       seen = 1
       count = split(substr($2, 2), a, ",") == 1 ? 1 : a[2]
-      added = split(substr($3, 2), b, ",") == 1 ? 1 : b[2]
       start = a[1] + 0
-      keep = ranges == "all"
+      keep = ranges == "all" || count == 0
       for (i = 1; !keep && i <= n; i++) {
         split(lines[i], h, " ")
-        keep = h[2] > 0 && start + (count ? count : 1) > h[1] && start < h[1] + h[2]
+        keep = start >= h[1] && start + count <= h[1] + h[2]
       }
-      if (keep) {
-        printf "%s@@ -%d,%d +%d,%d @@\n", header, start, count, start + delta + !count - !added, added
-        header = ""
-        delta += added - count
-      }
-      next
+      if (!keep) exit
     }
-    # A sort can put the insertion and deletion of one line in different hunks.
-    seen && /^[+-]/ {
-      sign = substr($0, 1, 1)
-      text = substr($0, 2)
-      if (((sign == "+" ? "-" : "+"), !keep, text) in edits) exit 3
-      edits[sign, keep, text] = 1
+    seen { patch[++size] = $0 }
+    END {
+      if (!keep) exit
+      printf "%s", header
+      for (i = 1; i <= size; i++) print patch[i]
     }
-    keep { print }
   ' "$2"
 }
 
@@ -55,10 +47,7 @@ lintfixpatch() { # <card worktree> <base> <scratch> <result> <fix>
     [ -f "$w/$f" ] && [ ! -L "$w/$f" ] || { fixerror="fix left no regular file at $f"; return 1; }
     ranges=$(jq -r --arg f "$f" '.[$f].hunks | if . == "all" then . else .[]? | "\(.[2]) \(.[3])" end' "$t/hunks") &&
       git -C "$w" diff --no-ext-diff --no-textconv --no-color --no-renames -U0 --inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/ "$tree" -- ":(literal)$f" > "$t/diff" &&
-      lintfixhunks "$ranges" "$t/diff" >> "$t/patch" || {
-        [ "$?" != 3 ] || fixerror="fix would split a moved line in $f"
-        return 1
-      }
+      lintfixhunks "$ranges" "$t/diff" >> "$t/patch" || return 1
   done
   [ -s "$t/patch" ] || { fixerror='fix made no change on the card lines'; return 1; }
   git -C "$w" read-tree --reset -u "$tree" && git -C "$w" clean -fdq &&
