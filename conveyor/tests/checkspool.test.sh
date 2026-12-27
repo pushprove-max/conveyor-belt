@@ -38,6 +38,35 @@ checksfixture() {
   scanners=(.conveyor/test-lint.sh .conveyor/no-browser-tests.sh .conveyor/no-records-split.sh .conveyor/checks/readme.sh)
 }
 
+# Comparing a clean batch to HEAD hid missing SPDX headers and deleted scanners.
+t_checksbase() {
+  local scanners=() base out status
+  checksfixture
+  packcopy .conveyor/spdx.sh
+  mkdir -p "$R/conveyor/unit" "$R/conveyor/tools" "$R/hooks" &&
+    echo 'echo "unit $*"' > "$R/conveyor/unit/unit.sh" &&
+    echo 'echo "closure $*"' > "$R/conveyor/tools/closure.sh" &&
+    echo ':' > "$R/${scanners[0]}" &&
+    echo parent > "$R/hooks/version" &&
+    git -C "$R" add -f conveyor/unit/unit.sh conveyor/tools/closure.sh "${scanners[0]}" hooks/version ||
+    fail "cannot stage the parent checks"
+  # stub: record which plugin copies Claude was asked to validate.
+  printf '%s\n' '#!/usr/bin/env bash' 'cat "$3/hooks/version" >> "$STUB/validated"' > "$STUB/claude" &&
+    chmod +x "$STUB/claude" || fail "cannot stub plugin validation"
+  fx_wt 'rm .conveyor/test-lint.sh && echo batch > hooks/version && echo : > conveyor/bad.sh && git add -f conveyor/bad.sh'
+  git -C "$FXWT" commit -qm batch && base=$(git -C "$FXWT" rev-parse HEAD^) || fail "cannot commit the batch"
+  out=$(unset CONVEYOR_CHECKS_BASE; bash "$FXWT/.conveyor/checks.sh" 2>&1) &&
+    [[ -z $out && ! -e $STUB/validated ]] || fail "default checks saw a clean commit as changed: $out"
+  out=$(CONVEYOR_CHECKS_BASE=$base bash "$FXWT/.conveyor/checks.sh" 2>&1)
+  status=$?
+  [[ $status == 1 && $out == *"${scanners[0]}: the scanner of a check is at $base"* ]] &&
+    grep -Fxq 'conveyor/bad.sh' <<<"$out" && grep -q '^unit .*conveyor/bad\.sh' <<<"$out" &&
+    grep -Fxq 'closure --check-spine' <<<"$out" || fail "batch checks missed a change: $out"
+  [[ $(<"$STUB/validated") == $'batch\nparent' ]] || fail "plugin validation missed the parent"
+  out=$(CONVEYOR_CHECKS_BASE=HEAD:hooks/version bash "$FXWT/.conveyor/checks.sh" 2>&1)
+  [[ $? == 1 && $out == *CONVEYOR_CHECKS_BASE*HEAD:hooks/version* ]] || fail "checks accepted a blob as the base: $out"
+}
+
 # Completion order, lost stderr, extra newlines or a later success must not change the serial result.
 t_checkspoolorder() {
   local d=$T/$CASE s failures status got evp scanners=()
