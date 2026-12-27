@@ -232,6 +232,67 @@ t_pushmidretry() {
     || fail "second worker lost the retry hold: $(cat "$STUB/pushcalls" "$ST/pushwait")"
 }
 
+workerpipe() {
+  setup '[]'
+  serveeng "$SRC" '
+    IDLE=600
+    check() { :; }
+    packturn() { :; }
+    restartdue() { :; }
+    pushturn() { echo "$msg" >> "$STUB/passes"; }
+    '"$1"'
+  ' && [ "$(cat "$STUB/passes")" = $'start\nfinish' ] || fail "expected one last pass after start"
+}
+
+# A timed read used to treat each half of finish as a separate wake.
+t_pushsplitfinish() {
+  workerpipe '
+    ev_open sent && ev_open timed && ev_open ended || exit 1
+    # The second file check follows the real one-second read timeout.
+    p_mtimens() {
+      if [ "$msg" = start ]; then ev_wait sent 5; else ev_signal timed; fi
+      echo unchanged
+    }
+    {
+      printf fin && ev_signal sent && ev_wait timed 5 && echo ish && ev_wait ended 5
+    } | (pushworker && ev_signal ended)
+  '
+}
+
+# EOF without a command used to skip the last decision.
+t_pushworkereof() {
+  workerpipe 'pushworker </dev/null'
+}
+
+# Only the final pass can push this landing before run checks origin.
+t_pushlastlanding() {
+  workerfixture
+  workerturn '
+    eval "real_$(declare -f pushturn)"
+    pushturn() { [ "$msg" != finish ] || real_pushturn; }
+    pickstandin() { stubland 1 || exit 3; }
+  ' origin ""
+}
+
+# A writer held by the loop or its background job would keep the worker waiting after a lost command.
+t_pushjoinchild() {
+  setup '[]'
+  serveeng "$SRC" '
+    pushworker() {
+      read -r msg && [ "$msg" = finish ] || return 1
+      read -r -t 5 msg
+      [ "$?" = 1 ]
+    }
+    ev_open release && pushstart || exit 1
+    ev_wait release 10 &
+    child=$!
+    pushjoin finish && kill -0 "$child"
+    joined=$?
+    ev_signal release && wait "$child" && exit "$joined"
+    exit 1
+  ' || fail "the worker did not see EOF while a loop child was alive"
+}
+
 # The worker's final write can wake the parent while it joins a successful push.
 t_pushjoinwake() {
   setup '[]'

@@ -1353,15 +1353,36 @@ pushjoin() {
   trap - URG WINCH
   # The record server can still signal during the last push. Both signals default to termination.
   trap '' USR1 USR2
-  if [ -z "${PUSHWORK[1]:-}" ] || ! echo "$1" >&"${PUSHWORK[1]}" || ! wait "$worker"; then
+  # Keep the native coprocess descriptor. Bash closes it in children, so our close delivers EOF.
+  local output=${PUSHWORK[1]:-} failed=''
+  if [ -n "$output" ]; then
+    echo "$1" >&"$output" || failed=1
+    exec {output}>&- || failed=1
+  else
+    failed=1
+  fi
+  if ! wait "$worker" || [ -n "$failed" ]; then
     echo "conveyor: the push worker failed" >&2
     return 1
   fi
   worker=''
 }
+# A timed read can consume part of a command. Keep it across idle checks and record retries.
+pushmessage() {
+  local part=''
+  if IFS= read -r "$@" -u "$input" part; then
+    msg=$partial$part
+    partial=''
+  elif [ "$?" -gt 128 ]; then
+    partial+=$part
+    msg=''
+  else
+    msg=finish
+  fi
+}
 # One decision after the last card of a finite run. A restart instead drains the current push and stops.
 pushworker() {
-  local input msg=start marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat=''
+  local input msg=start partial='' marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat=''
   local pushstep previous='' turnrc
   local deadline='' heldwhy='' pushturnat=$EPOCHSECONDS
   exec {input}<&0 </dev/null || return 1
@@ -1401,7 +1422,7 @@ pushworker() {
       # Clear busy before waiting for the next `turn` message and retry even if no file changed.
       if [ "$turnrc" = 69 ] && [ "$pushstep" != busy ] && [ -n "${recorddir:-}" ] && [ "$msg" != finish ]; then
         last=''
-        IFS= read -r -u "$input" msg || return 1
+        pushmessage
         [ "$msg" != stop ] || return 0
         continue
       fi
@@ -1419,11 +1440,8 @@ pushworker() {
       # Check the newest landing immediately, unless the loop already sent a command.
       if [ "$msg" = ended ] && ! read -r -t 0 -u "$input"; then msg=wake; continue; fi
     fi
-    msg=''
-    if read -r -t 1 -u "$input" msg; then
-      [ "$msg" != stop ] || return 0
-    elif [ "$?" -le 128 ]; then return 0
-    fi
+    pushmessage -t 1
+    [ "$msg" != stop ] || return 0
   done
 }
 # The worker's decision for health(), kept between checks in heldsha and heldn.

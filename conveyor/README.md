@@ -371,8 +371,11 @@ Cards in flight keep running. On the fifth failure in a row across these steps, 
 
 The loop starts one push worker for the project. A landing, a change to the control record or the end of a push
 wakes it, even during a pick. It checks the files once a second in case it missed a wake. It applies the batch
-and retry rules and writes the reason for a wait to `pushwait`. Push now takes the same lock. When a restart is
-due, the worker starts no more pushes. The loop keeps picking while a push finishes. The new worker reads the last try
+and retry rules and writes the reason for a wait to `pushwait`. Push now takes the same lock.
+
+When the loop ends, it sends `finish` and closes the pipe. The worker checks once more for a push on `finish`
+or at the end of the pipe. For a restart, the loop sends `stop` instead. The worker then starts no more pushes.
+In both cases the loop waits for the worker to finish any push in progress. The new worker reads the last try
 and the batch hold from the project state.
 
 If a pass fails, the worker logs the step that failed and tries again after one second. It starts no push
