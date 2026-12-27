@@ -571,19 +571,17 @@ _pa_step_clone() { # <spec_json>
     [ -d "$dir" ] || { echo "target folder $dir exists and is not a directory"; return 1; }
     real=$(p_realpath "$dir") || { echo "could not resolve target folder $dir"; return 1; }
     contents=$(ls -A "$dir/" 2>/dev/null) || { echo "could not read target folder $dir"; return 1; }
-    if [ -n "${PA_W_ID:-}" ] && _pa_clone_marker_matches "$PA_W_ID" "$dir" "$real"; then
+    if _pa_clone_marker_matches "$PA_W_ID" "$dir" "$real"; then
       if [ -n "$contents" ]; then
         _pa_clear_dir_contents "$dir" || { echo "could not clear partial clone folder $dir"; return 1; }
       fi
     else
       [ -z "$contents" ] || { echo "target folder $dir is not empty"; return 1; }
-      if [ -n "${PA_W_ID:-}" ]; then
-        _pa_clone_marker_write "$PA_W_ID" "$dir" "$real" || { echo "could not record clone folder $dir"; return 1; }
-      fi
+      _pa_clone_marker_write "$PA_W_ID" "$dir" "$real" || { echo "could not record clone folder $dir"; return 1; }
     fi
     if ! err=$(_pa_git_clone "$source" "$dir"); then
       if _pa_clear_dir_contents "$dir"; then
-        [ -z "${PA_W_ID:-}" ] || rm -f "$(_pa_clone_marker_path "$PA_W_ID")"
+        rm -f "$(_pa_clone_marker_path "$PA_W_ID")"
       else
         echo "could not clear partial clone folder $dir"
       fi
@@ -592,7 +590,7 @@ _pa_step_clone() { # <spec_json>
     fi
     if ! err=$(_pa_verify_reviewed "$dir" "$spec"); then
       if _pa_clear_dir_contents "$dir"; then
-        [ -z "${PA_W_ID:-}" ] || rm -f "$(_pa_clone_marker_path "$PA_W_ID")"
+        rm -f "$(_pa_clone_marker_path "$PA_W_ID")"
       else
         echo "could not clear partial clone folder $dir"
       fi
@@ -603,14 +601,9 @@ _pa_step_clone() { # <spec_json>
     return 0
   fi
   mkdir -p "$parent" || { echo "could not create parent folder $parent"; return 1; }
-  if [ -n "${PA_W_ID:-}" ]; then
-    tmp=$parent/.${base}.conveyor-clone-$PA_W_ID
-    if [ -e "$tmp" ] || [ -L "$tmp" ]; then
-      rm -rf -- "$tmp" || { echo "could not remove partial clone folder $tmp"; return 1; }
-    fi
-  else
-    tmp=$(mktemp -d "$parent/.${base}.conveyor-clone.XXXXXX") || { echo "could not create temporary clone folder in $parent"; return 1; }
-    rmdir -- "$tmp" || { echo "could not prepare temporary clone folder $tmp"; return 1; }
+  tmp=$parent/.${base}.conveyor-clone-$PA_W_ID
+  if [ -e "$tmp" ] || [ -L "$tmp" ]; then
+    rm -rf -- "$tmp" || { echo "could not remove partial clone folder $tmp"; return 1; }
   fi
   if ! err=$(_pa_git_clone "$source" "$tmp"); then
     rm -rf -- "$tmp" || echo "could not remove partial clone folder $tmp"

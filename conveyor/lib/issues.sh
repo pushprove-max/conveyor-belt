@@ -129,7 +129,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # A shut self-heals batch card or docs sweep card takes its entries back, or is refused if another card has one (healstake()).
   if [ "$k" = '.issue == $n' ]; then healstake "" "$1"; else healstake "$1" 0 && branchback "$1" "$l" "$d" "$g"; fi || return 1
   # fresh (`retry <issue | card id> --fresh`): the kept work (kept folder, review beside the worktree) of every blocked card of
-  # the issue, or of the card and those given back before it (testcardwas(), read by resumeplan()), moves to a dated folder
+  # the issue, or of the card and those resumewas() gives resumeplan() (from .branchCard onward for a main-red repair landed by hand), moves to a dated folder
   # under the state folder, not deleted. Done after branchback()'s refusals, before the lines move out (a failed move leaves
   # it blocked). A card with a branch had its own kept folder moved by branchback(), which put the branch's patch in its place.
   if [ -n "${2:-}" ]; then

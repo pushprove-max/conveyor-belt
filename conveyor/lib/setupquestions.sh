@@ -431,7 +431,6 @@ setup_q_run() { # <mode> <phase>...
   fi
   local _sq_flag _sq_kind _sq_choices _sq_default _sq_req _sq_safe _sq_when _sq_text _sq_need _sq_show _sq_detected
   shift
-  [ $# -gt 0 ] || { echo "conveyor: setup_q_run requires at least one phase" >&2; return 1; }
   _sq_phases=("$@")
   setup_q_validate || return 1
   mapfile -d '' -t _sq_rows < <(jq -nj '

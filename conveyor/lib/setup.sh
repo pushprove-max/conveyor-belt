@@ -218,7 +218,7 @@ setup() { # as SETUP_USAGE
   local start_held=''
   local setup_job=${CONVEYOR_SETUP_JOB:-} resume=${CONVEYOR_SETUP_RESUME:-} no_tests='' test_given=''
   unset CONVEYOR_SETUP_JOB CONVEYOR_SETUP_RESUME
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_route_mode=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=() _sq_extra_ans=() _sq_route_need=() _sq_route_choices=(); local clis=() _sq_rc=''
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   # --lean-settings or --auto-allow given alone changes only that machine setting: the undo the setup page names asks
@@ -317,7 +317,7 @@ setup() { # as SETUP_USAGE
     fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} mts=${mts:-no}
   fi
   if [ -n "$qmode" ]; then
-    if [ -z "$bo" ]; then _sq_route_mode=1; routeask nomodel || return; fi
+    if [ -z "$bo" ]; then routeask nomodel || return; fi
     setup_q_run json early route late project
     return
   fi
@@ -332,7 +332,7 @@ setup() { # as SETUP_USAGE
     setup_q_run interactive late || return 1
   else
     setup_q_run need early || return 1
-    if [ -z "$bo" ]; then _sq_route_mode=1; routeask || return; setup_q_run need route || return 1; fi
+    if [ -z "$bo" ]; then routeask || return; setup_q_run need route || return 1; fi
     setup_q_run need late || return 1
     setup_q_run need project || return 1
   fi
@@ -564,15 +564,6 @@ setup() { # as SETUP_USAGE
     echo "conveyor: landed cards wait for Push landed on the Board until push is turned on in the Rules tab$([ -n "$full" ] || echo "; Push landed needs the pack's test.full, the full test suite: add it")"
   fi
 }
-# The control record, when the project has none (no file, or an empty one, which reads as the defaults): new issues
-# start held (as `control start held` sets it, from the newest issue's number) and every issue open now is held, so
-# no loop builds an issue the owner did not release. With no record the loop reads the defaults, where new issues
-# start in the Queue, and it would queue the whole backlog. The newest number is read before the open issues, so an
-# issue opened between the two reads is in the span (adopt() holds it) or in the list. setup writes it before the
-# host file names the project (hostadd), and doctor names a project with no record as missing, so the service is not
-# offered before it is there. Only the wizard and a tracker switch reset an existing record under CONTROL.lock.
-# A new record is written whole beside its place and moved in.
-# A hold time left beside it (CONTROL.heldat, ctlstamp()) goes first: the record's own file time then dates its lists.
 heldswitch() { # <top> <open-json> <bo> <reason>
   local top=$1 open=$2 bo=$3 c new
   c=$(ctl) || return 1
@@ -582,6 +573,16 @@ heldswitch() { # <top> <open-json> <bo> <reason>
     && [ -n "$new" ] \
     && ctlput "$c" "$new" "setup $4"
 }
+
+# The control record, when the project has none (no file, or an empty one, which reads as the defaults): new issues
+# start held (as `control start held` sets it, from the newest issue's number) and every issue open now is held, so
+# no loop builds an issue the owner did not release. With no record the loop reads the defaults, where new issues
+# start in the Queue, and it would queue the whole backlog. The newest number is read before the open issues, so an
+# issue opened between the two reads is in the span (adopt() holds it) or in the list. setup writes it before the
+# host file names the project (hostadd), and doctor names a project with no record as missing, so the service is not
+# offered before it is there. Only the wizard and a tracker switch reset an existing record under CONTROL.lock.
+# A new record is written whole beside its place and moved in.
+# A hold time left beside it (CONTROL.heldat, ctlstamp()) goes first: the record's own file time then dates its lists.
 heldstart() { # [board-only] [switch] [start-held]
   local top open raw new bo='' sw='' a
   for a; do
@@ -1645,7 +1646,7 @@ keyfileask() { # <variable> <key file> <option>
 # proxy variable, the ones that work in pxok; the provider's own API with the key (apicheck()), in as. Each check, a
 # failing one with why, is printed, and named in the CLI's text (desc). Each role is offered the routes of its own CLI that work
 # (off); its route is asked when that is more than the CLI's own login, and an answer naming a route not offered is
-# refused (exit 2). Adds to need each question still unanswered: the roles' routes; --fallback-route, when a role takes
+# refused (exit 2). Records each unanswered question for setup_q_run(): the roles' routes; --fallback-route, when a role takes
 # the fallback and its CLI has both a proxy and the API; --claude-proxy or --codex-proxy, when more than one proxy
 # works for the CLI a role goes through; --claude-key or --codex-key, where the key of a CLI going to its API is kept;
 # --claude-proxy-key or --codex-proxy-key, where the key of a CLI going to its proxy is kept, while it is only in the
@@ -1654,15 +1655,9 @@ keyfileask() { # <variable> <key file> <option>
 # (proxy, api, or empty for its own login only), with its proxy in pxu. A key file that is not there, not the user's
 # own or readable by others, or an answer of settings with no key there, stops setup (exit 1), for an API key or a
 # proxy's.
-# Records a route question in _sq_route_need (and optional dynamic choices) for SETUP_QUESTIONS when called from
-# setup(), or appends directly to need when routeask() is called standalone.
 route_need_add() { # <flag> <need text> [choices json]
-  if [ -n "${_sq_route_mode:-}" ]; then
-    _sq_route_need[$1]=$2
-    [ -z "${3:-}" ] || _sq_route_choices[$1]=$3
-  else
-    need+=("$2")
-  fi
+  _sq_route_need[$1]=$2
+  [ -z "${3:-}" ] || _sq_route_choices[$1]=$3
 }
 # Reads a CLI's local API proxy key into pk[$1] and where it is kept into pkf[$1] (settings, a key file's path, or empty
 # while the key is only in this shell). Uses only settings, env, and keyfile reads (no model or network call).
@@ -1992,8 +1987,9 @@ doctorloops() {
 # but for the project's instruction files (agentfiles(), which sessions run without). bash older than 5.1 stops at require_bash, above,
 # which says how to get a newer one. The project's checks need jq and git; without either they are named as not checked.
 # Setup's suggestion of a test.fileCommand, while the pack sets none and the project's test files run alone as plain
-# scripts (fileguess()): a card runs each of its test files alone through it, and stops at its test step without it (a bug card with a fix at Build, bugproof.sh bugproof(): any change but test files alone, or test files with comments in
-# JavaScript or TypeScript files, commentsonly(); a comment change with no test file, or a shell comment, is a fix).
+# scripts (fileguess()): a card runs each of its test files alone through it. Without a runner the card stops at Test,
+# or earlier at Build when bugproof() checks the fix. Prove a bug card's tests is off by default, but fixes for
+# push or post-landing checks get the Build check even when the rule is off.
 filehint() {
   local fc g
   packget test.fileCommand fc 2>/dev/null && [ -z "$fc" ] && g=$(fileguess "$MAIN") && [ -n "$g" ] || return 0
@@ -2030,8 +2026,7 @@ machineoffer() { # <yes|no|empty>
 # Doctor's warning of a pack whose cards cannot run their test files (listcmd(), lib/cardlist.sh): a card runs each
 # alone through test.fileCommand, else, when the pack does not set it, through Conveyor's own runner (lib/filerun.sh),
 # so with neither for one of the project's test files (testpaths()), a card whose change is linked to it stops at its
-# test step (a bug card with a fix at Build, bugproof.sh bugproof(): a comment change with no test file in the change, or in a file
-# that is not JavaScript or TypeScript, is a fix, commentsonly()). It names the first such file (NORUNNER). Of the test
+# Test step, or at Build if bugproof() checks the fix (see filehint() above). It names the first such file (NORUNNER). Of the test
 # files of one kind (their ending) in one folder, which have one runner, only the first is asked.
 narrowwarn() {
   local fc f k r why
