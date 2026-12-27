@@ -889,7 +889,7 @@ CODEXREFRESH='access token could not be refreshed|please sign in again'
 # Whether a one-answer call that failed (the judge, askmodel(), a test action, a check session)
 # runs again at once through the proxy: it failed (its exit not 0 and not the timeout's 124) and its words
 # (NOSTARTSAID, then the last lines of its stderr) say its login failed, and the proxy set for its CLI is its role's
-# fallback (proxyfallback()). Sets NOSTART_LOGIN as nostart() does.
+# fallback (proxyfallback()). Codex gets no retry if it mentions a hardware key. Sets NOSTART_LOGIN as nostart() does.
 loginfallback() { # <exit> <cli> <its output file> [<its stderr file>]
   local raw
   NOSTART_LOGIN=''

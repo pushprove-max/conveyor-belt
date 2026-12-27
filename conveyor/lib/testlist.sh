@@ -761,8 +761,8 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
 # test file that has a pass there adds no test the change can reach, and with no such read it ran one the change
 # cannot reach (of the 270 links to a test file with a pass, the last pass of 234 did not read the linked file; card
 # #1829 ran 8 such test files). Kept: a link to a test file with no pass on record, a `main:` key (mainlinks()), and a
-# link of an engine case file or library file to an engine case file, whose pass names each of those files whatever it
-# runs (cachereaders()). Also kept, as cachereaders() reads no pass for them: a link of a test file (testpaths()) to another
+# link from an engine case or library file to an engine case file. A single-file run names only its own case file
+# but names every library file. Also kept, as cachereaders() reads no pass for them: a link of a test file (testpaths()) to another
 # test file, one to a test file whose last pass names more inputs than cachewhole() allows, and one of a key with a *
 # (src/x/**), as a file added under it is one no pass read. Prints nothing when the file or the pack cannot be read.
 linkslive() { # <worktree>

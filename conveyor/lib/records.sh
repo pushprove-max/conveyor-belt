@@ -8,7 +8,8 @@
 # neither that worktree nor its index, though `git add -A` on its index's copy puts the new files' objects in the repository.
 # `size --list` reads the worktree it was called in too, and makes no state folder either; nor does `precheck` or `shots`, which a build session runs
 # where it may write only in its worktree, its shot outputs and the temporary folders. `tuning` only reads this machine's settings.
-# `lane research` makes only the lane's own folder in it; `lane ask` writes none; `plan` only its plans/ (lib/planrun.sh). CALLED is the folder it was called from.
+# `lane research` makes the lane's folder. Research creation with flags and `lane ask` when it needs a host model
+# can also write clis.json and clis.json.lock. `plan` writes only plans/ (lib/planrun.sh). CALLED is the caller's folder.
 CALLED=$PWD
 # Keeps the cards folder's name, and takes the name kept. One command at a time (the flock) keeps the name it chose
 # when no name is kept, and a file that holds no name (an empty one, say) is no name kept: it is replaced, whole,
@@ -85,7 +86,7 @@ lockstamp() { # <line>
 reviewclock() { REVIEWAT=${EPOCHREALTIME//[!0-9]/}; }
 # <review line> with bookSec: the seconds since began() (lib/card.sh) started the review step (REVIEWAT) outside its
 # reviewer's calls (its sec, which already holds a failed first attempt's firstTry.spent.sec: BOTHTRIES in reviewed(),
-# lib/review.sh, so that is not taken off again) and its judge's calls (judge.sec and firstTry.spent.judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
+# lib/reviewretry.sh, so that is not taken off again) and its judge's calls (judge.sec and firstTry.spent.judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
 # line that reviewlines() (lib/card.sh) and nochange() (lib/followups.sh) write, which `conveyor.sh history reviews` gives. With no review clock, a clock that is not a
 # number or one later than now, or a line that is not one JSON object, <review line> as it is.
 bookstamp() { # <review line>
@@ -537,7 +538,7 @@ outfirst() { # <worktree>
   [ ! -e "$1.out.codex" ] || cp "$1.err" "$1.outerr${f#"$1.out"}" 2>/dev/null || :
 }
 # A failed review's first attempt's events and err that its kept folder does not hold, set aside before reviewed()
-# (lib/review.sh) runs it again. Bug: with a kept folder that could not be written, the first attempt's events were
+# (lib/reviewretry.sh) runs it again. Bug: with a kept folder that could not be written, the first attempt's events were
 # removed and its err written over by the second attempt. <note> is reviewkeep()'s: none means the events were not
 # kept, and its err is kept only when the kept folder has it beside them. Each goes to <worktree>.events.first and
 # .err.first (.events.first-2 and on for a later review); block() moves them to the kept folder, as clean() does (leftkeep()).

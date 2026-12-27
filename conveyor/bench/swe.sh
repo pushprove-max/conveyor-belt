@@ -272,7 +272,7 @@ swe_noise() { jq -rn --argjson n "$1" "$SWE_NOISED"'noised($n) as $d | if $d >= 
 # The sessions a task takes, usual (the mean of the arm's results so far, else build and review for a conveyor arm,
 # or the arm's own sessions) and worst case (a conveyor arm's: the build, MAX_REVIEWS reviews, the fix rounds between
 # them, the one fix of a failed test step and the review after it, each review run twice (one with no verdict runs
-# again: lib/review.sh) and, while the control record has the judge on, a judge session for each review; another arm's
+# again: lib/reviewretry.sh) and, while the control record has the judge on, a judge session for each review; another arm's
 # own sessions), its minutes (swe.json's for its kind at first) and
 # session, the dollars one session costs at list prices: the mean
 # of this project's own priced card sessions (state.db, each step with dollars above 0;

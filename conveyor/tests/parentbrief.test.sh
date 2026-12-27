@@ -444,7 +444,7 @@ t_parentunread() {
 # Bug it catches (#3215): a Chain case of the last part wrote the data it then read, so its stage stayed empty in a
 # real run. The brief of a card whose issue has a `## Chain` section holds the paragraph (chainbrief(), lib/session.sh)
 # that says each bullet calls the real command; an issue with none, or with the heading only in a fenced example,
-# does not get it. The review is given this same brief (the card's prompt). The heading has two blanks after `##`, which
+# does not get it. The build and review briefs share the issue part. The heading has two blanks after `##`, which
 # the filing checks read as a heading (bug: the brief asked for one, so a Chain the filing passed got no paragraph); the
 # fenced example follows a `<details>` block, which the strict fence reader refuses (bug: the brief then read the body
 # whole, fences and all), and a `<pre>` HTML block holds one more, which GitHub shows as no heading (bug, review E6:

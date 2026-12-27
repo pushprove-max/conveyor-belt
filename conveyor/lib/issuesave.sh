@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Under ISSUES.lock, include pending retries for holds and dependencies. Only picks use the bare queue.
+# Under ISSUES.lock, include pending retries for holds and dependencies. Picks use the bare queue.
 issueslist() {
   local pending=/dev/null
   [ ! -s "$ISSUES.retry" ] || pending=$ISSUES.retry

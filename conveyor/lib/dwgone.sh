@@ -27,8 +27,8 @@ dwgoneargs() { # [<issue json>], omitted for the mutation-only check before buil
   fi
   DWGONE=(--argjson off "$o" --argjson fullcmds "$fc" --arg h "${DECIDEHEAD:-}" --arg ap "${DECIDEAT:-}" --arg own "$b" --arg dec "$d")
 }
-# The part of a brief that lists the withdrawn and Conveyor-owned items, after the issue's text (issuepart(), lib/session.sh:
-# the build's brief, and the review's, which is the same brief): nothing with none.
+# issuepart() (lib/session.sh) lists withdrawn and Conveyor-owned items after the issue text in both the build
+# and review briefs. It omits the list when there are no such items.
 WITHDRAWN='Withdrawn: the rule Mutation checks is off. Do not work on these and do not ask about them.'
 CONVEYOROWNED='Conveyor-owned: verified by Conveyor'\''s Test and Push-check stages outside the sandbox. Do not run the full suite in the sandbox or block on these.'
 withdrawnpart() { # <issue json>
