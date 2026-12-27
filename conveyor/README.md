@@ -1567,6 +1567,14 @@ Without `CONVEYOR_TEST_LOG`, only node:test prints a line, the file's `TESTRUN s
 `.conveyor/reporters/` and adds it to the pack's `test.fileCommand`, the command that a card runs its test files with.
 `docs/configuration.md`, Test progress, gives the setting for each runner and tells how to take a reporter out.
 
+**Profile one file.** From the checkout root, run `bash conveyor/tools/caseprofile.sh <file>` with the relative
+path of a test file. It runs the pack's `test.fileCommand` once and prints one JSON line with the commit
+(`sha`), elapsed time of the command (`wallSec`), the runner's times (`fileSec` and `fileCpu`) and the case
+count (`caseCount`). The shell runner adds CPU seconds (`cpu`) to each case record. Its file times add up the
+times of cases that can run together. A time the runner does not give is `null`.
+With case records, `confidence` is `per-case` and `cases` lists the longest elapsed time first. Without them,
+`confidence` is `file-only` and `cases` is empty.
+
 Each run of a card's changed tests writes one `test` line to the card records, `pass` or `fail`, holding:
 
 - `sec`: all the step took, and apart from it `wait`, the seconds it waited for a test slot, and `run`, the seconds

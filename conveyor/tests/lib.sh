@@ -609,15 +609,17 @@ jsonstr() { # <variable> <text>
   while [[ $js_s =~ $js_re ]]; do js_c=${BASH_REMATCH[0]}; printf -v js_h '\\u%04x' "'$js_c"; js_s=${js_s//"$js_c"/"$js_h"}; done
   printf -v "$1" '"%s"' "$js_s"
 }
-# A case's record (run_case), one JSON line {file, case, result, sec}: result "ok" for an end of ok and "fail" for any
-# other, sec the case's microseconds as seconds (0 when they are not a whole number).
-caserec() { # <file> <case> <end> <microseconds>
-  local r=fail u=$4 f c
+# A case's record (run_case), with elapsed and optional CPU time in seconds.
+caserec() { # <file> <case> <end> <microseconds> [CPU milliseconds]
+  local r=fail u=$4 f c cpu=''
   [ "$3" != ok ] || r=ok
   [[ $u =~ ^[0-9]{1,15}$ ]] || u=0
   u=$((10#$u))
   jsonstr f "$1"; jsonstr c "$2"
-  printf '{"file":%s,"case":%s,"result":"%s","sec":%d.%06d}\n' "$f" "$c" "$r" $((u / 1000000)) $((u % 1000000))
+  if [[ ${5:-} =~ ^[0-9]+$ ]]; then
+    printf -v cpu ',"cpu":%d.%03d' $((10#$5 / 1000)) $((10#$5 % 1000))
+  fi
+  printf '{"file":%s,"case":%s,"result":"%s","sec":%d.%06d%s}\n' "$f" "$c" "$r" $((u / 1000000)) $((u % 1000000)) "$cpu"
 }
 # Cases run several at a time, the slowest first (one after another the file ran past its 300 s budget; the runner
 # starts one for each test slot it gets); each has its own $T/$CASE. A
@@ -693,10 +695,14 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   exec {w}>&-
   # A case that ended is named in cases/ok, cases/failed and cases/timedout before its running mark goes (case_named).
   [ -z "$mark" ] || case_named "$mark"
-  # Its record, which the loop reads before the output's lines (testrun.sh testfails()): {file, case, result, sec},
+  # Its record, which the loop reads before the output's lines (testrun.sh testfails()): {file, case, result, sec, cpu},
   # its file CASE_RUNFILE (in a --per-file-report run, its case file as named, the name of its `== <file>` block:
   # pfr_report()), in a file of its own under results/, so no other worker's output can mix with it or take its case.
-  [ -z "$mark" ] || { mkdir -p "$CONVEYOR_TEST_LOG/results" && caserec "$CASE_RUNFILE" "$CASE" "$end" "$(cat "$T/$CASE.sec" 2>/dev/null)" >"$CONVEYOR_TEST_LOG/results/$CASE"; }
+  if [ -n "$mark" ]; then
+    local CASE_CPU
+    case_cpu "$T/$CASE.cpu" || CASE_CPU=''
+    mkdir -p "$CONVEYOR_TEST_LOG/results" && caserec "$CASE_RUNFILE" "$CASE" "$end" "$(<"$T/$CASE.sec")" "$CASE_CPU" >"$CONVEYOR_TEST_LOG/results/$CASE"
+  fi
   [ -e "$T/$CASE.rc" ] || echo "FAIL [$CASE]: the case's keeper did not start, or was ended before the case was: $(cat "$T/$CASE.keeper" 2>/dev/null)" >> "$T/$CASE.out"
   [ "$(cat "$T/$CASE.rc" 2>/dev/null)" != 0 ] || { echo "ok $CASE" >> "$T/$CASE.out"; chmod -R u+w "$T/$CASE" 2>/dev/null; rm -rf "${T:?}/${CASE:?}"; } # a passed case's folder goes now: a run of every case file kept thousands until its end, past its temp share (testTmpMB); a failed one's stays to be read
   # Told to end from here, it prints the output once, here, and then ends as told: the trap above would print it again
