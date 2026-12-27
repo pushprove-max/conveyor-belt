@@ -210,6 +210,7 @@ t_promptcond() {
     redbrief() { :; }; growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }; began() { :; }
     prereview() { go=""; }; pretest() { go=""; }; warmon() { :; }; warmoff() { :; }; minor() { :; }; reusable() { return 1; }
     judged() { echo "$5"; }; block() { echo "block: $4" >&2; return 1; }
+    rprompt="Review it."
     revcap=$dir/rev-none
     reviewed() { printf "%s" "$2" > "$revcap"; printf "USER-VISIBLE: no\nVERDICT: GO\n" > "$1.review"; echo "{}"; }
     rm -f "$wt.assumed" && cardreview || exit 11
@@ -241,7 +242,7 @@ t_promptcond() {
   promptbytes "$dir/bug-first" 215
   promptbytes "$dir/bug-first-step" 244
 
-  promptcount "$dir/rev-none" 1 "Build it."
+  promptcount "$dir/rev-none" 1 "Review it."
   # Moving decisions out of shared rules must keep the filing instructions in both build modes.
   for f in "$dir/cb-nonbug" "$dir/cb-nonbug.lean"; do
     promptcount "$f" 1 '.conveyor/decision.json' '`filings`' 'ONE-WAY: ' 'with `WONT-FIX: ` (on' 'with `FILE: ` (after'
