@@ -314,6 +314,7 @@ shows the host name, **remote** or **local**.
   A lone project or the only terminal in a project has no grip. **Running in another terminal** rows stay
   at the end and have no grip. The Board saves the order for all your devices. New projects and new shells
   go last in their lists. Foreman and Research keep their places when you restart them.
+  If you close shells above them, the next save drops those shells from the order.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,

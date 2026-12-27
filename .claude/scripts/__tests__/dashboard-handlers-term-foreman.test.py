@@ -64,6 +64,26 @@ class TerminalForemanLauncher(unittest.TestCase):
             rows.extend([{**foreman, 'id': 'restart'}, {**research, 'id': 'again'}])
             self.assertEqual(ids(), ['again', 'restart', 'two', 'old', 'one'])
 
+    def test_ended_shells_and_projects_do_not_push_restarted_agents_down(self):
+        _, jar = dh.login()
+        rows = [{'id': 'gone', 'repo': 'tools', 'kind': 'shell-local'},
+                {'id': 'research', 'repo': 'web', 'kind': 'lane-research'},
+                {'id': 'sh1', 'repo': 'api', 'kind': 'shell-local'},
+                {'id': 'sh2', 'repo': 'api', 'kind': 'shell-local'},
+                {'id': 'foreman', 'repo': 'api', 'kind': 'foreman'},
+                {'id': 'sh3', 'repo': 'api', 'kind': 'shell-local'},
+                {'id': 'sh4', 'repo': 'api', 'kind': 'shell-local'}]
+        with mock.patch.object(ds, 'term_list_sessions', return_value=rows), \
+                mock.patch.object(ds, 'term_host_status_sessions', return_value=([], None)):
+            path = '/api/terms/order'
+            self.assertEqual(dh.post(path, {'order': [r['id'] for r in rows]}, jar).status, 200)
+            research, foreman = rows[1], rows[4]
+            del rows[:5]
+            self.assertEqual(dh.post(path, {'order': ['sh4', 'sh3']}, jar).status, 200)
+            rows.extend([{**foreman, 'id': 'restart'}, {**research, 'id': 'again'}])
+            sessions = dh.get('/api/terms', jar).json()['sessions']
+            self.assertEqual([r['id'] for r in sessions], ['again', 'restart', 'sh4', 'sh3'])
+
     def _start_tmux_fixture(self):
         if not REAL_TMUX:
             self.skipTest('tmux not installed')

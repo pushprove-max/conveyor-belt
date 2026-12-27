@@ -250,8 +250,11 @@ def _saved_order(rows, ids):
     for sid in ids:
         groups.setdefault(keys[sid][0], []).append(keys[sid])
     projects = list(groups)
+    current = set(keys.values())
     offsets = {}
     for repo, kind in previous:
+        if kind not in _RESTARTABLE and (repo, kind) not in current:
+            continue
         index = offsets.get(repo, 0)
         offsets[repo] = index + 1
         if kind not in _RESTARTABLE:
