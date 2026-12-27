@@ -166,31 +166,29 @@ def tablecases(text, t):
     return out
 
 
-def cases(f, tf):
-    """cs: the cases each test file defines, by file: a shell file's by CASESCAN, the others' by TABLECASES (all of
-    those or none, as a file jq cannot open fails its run)."""
-    cs = {}
+def cases(f, tf, cache=None):
+    """Keep both scans per blob. TABLECASES is all or none across the current set of files."""
+    out = {} if cache is None else cache
     for p in tf:
+        shell, table, failed = None, None, False
         t = raw(f.main, p)
         if t is not None and any(CASE.match(y) for y in lines(t)):
             got = unique(casescan(t))
             if got:
-                cs[p] = [utf8(x) for x in got]
-    ot = [p for p in tf if not p.endswith((".sh", ".bash"))]
-    tc = {}
-    for p in ot:
-        try:
-            with open(os.path.join(f.main, p), encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
-        except OSError:
-            return cs
-        t = row(p)
-        if t is not None and text != "":
+                shell = [utf8(x) for x in got]
+        if not p.endswith((".sh", ".bash")):
             try:
-                tc[p] = unique(tablecases(text, t))
-            except JqError:
-                return cs
-    return {**cs, **tc}
+                with open(os.path.join(f.main, p), encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
+                kind = row(p)
+                if kind is not None and text:
+                    table = unique(tablecases(text, kind))
+            except (OSError, JqError):
+                failed = True
+        out[p] = [shell, table, failed]
+    failed = any(bad for _, _, bad in out.values())
+    return {p: shell if failed or table is None else table for p, (shell, table, _) in out.items()
+            if shell is not None or (not failed and table is not None)}
 
 
 def hcount(s):

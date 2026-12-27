@@ -23,8 +23,9 @@ import signal
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
-from .. import cardruns, rowsview, schema, views
+from .. import cardruns, locks, rowsview, schema, summaries, tables, views
 from . import (
     acts,
     bench,
@@ -443,19 +444,28 @@ def pushedto(f, c):
     return [a for a in (healthin.pushedsha(f, c), f"refs/remotes/{f.o.get('remote', '')}/{f.o.get('branch', '')}") if a]
 
 
+def summary_config(f):
+    _, yes, lintyes = f.names()
+    return {"consts": rowsio.consts(f, yes, lintyes), "prices": parts.pk(f, "prices", {}),
+            "code": _inputcode(f, True)}
+
+
+def putback(f, err):
+    with contextlib.suppress(FileNotFoundError):
+        if os.path.getsize(f.path("QUARANTINE")) > 0:
+            return records.putback(f, err)
+    return True
+
+
 def copied(f, err):
     """(the open issues, the copy, the control record) after the set-aside records went back; None when the copy
     cannot be taken or checked."""
     building = f.o.get("panel") not in ("full", "tests", "heals")
     iss = issues.snapissues(f) if building else None
-    with contextlib.suppress(OSError):
-        if os.path.getsize(f.path("QUARANTINE")) > 0 and not records.putback(f, err):
-            return None
     try:
-        _, yes, lintyes = f.names()
-        config = {"consts": rowsio.consts(f, yes, lintyes), "prices": parts.pk(f, "prices", {}),
-                  "code": _inputcode(f, True)}
-        k, rc = records.copy(f, iss, err, config)
+        if f.o.get("panel") != "tests" and not putback(f, err):
+            return None
+        k, rc = records.copy(f, iss, err, summary_config(f))
     except (OSError, ValueError) as exc:
         print(f"conveyor: cannot copy the card records: {exc}", file=err)
         return None
@@ -573,23 +583,49 @@ def requested(f, err):
     if not isinstance(snap, dict):
         print(f"conveyor: cannot read {name} for {panel}", file=err)
         return None
+    if panel == "tests":
+        if not putback(f, err):
+            return None
+        # Read control before the records, as in records.copy. Keep one WAL snapshot for both readers.
+        c = readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"), records.ctlfacts(f))
+        config = summary_config(f)
+        with contextlib.ExitStack() as stack:
+            with locks.held(f.state + ".checked.lock"), tables.turn(f.st):
+                db = stack.enter_context(contextlib.closing(tables.opened(f.st, ["cards", "retried"], config=config)))
+                # Release any sync writer before scanning files or waiting at the publication hook.
+                db.commit()
+                stack.enter_context(db)
+                db.execute("BEGIN")
+                ready = (summaries.current(db, f.st, config) and not db.execute("SELECT 1 FROM invalid LIMIT 1").fetchone()
+                         and not any(db.execute(f"SELECT 1 FROM {src} WHERE card IS NULL LIMIT 1").fetchone() for src in summaries.SOURCES))
+            if ready:
+                k = SimpleNamespace(db=db, revs=summaries.revisions(db))
+                return panels(f, snap, k, c)
     got = copied(f, err)
     if got is None:
         return None
     _, k, c = got
+    return panels(f, snap, k, c)
+
+
+def panels(f, snap, k, c):
+    panel = f.o["panel"]
     day, since = parts.days(f.clock())[:2]
     r = {"control": c, "modelSettings": snap.get("modelSettings")}
     if panel != "heals":
         ks = testkeys.keys(f, k, c, since)
-        defs, refs = parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
+        defs, refs = (None, None) if hasattr(k, "db") else parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
         tp = tests.parts(f, ks, c, since, defs, refs)
-        sp = suite.parts(f, k, c, machine(f)[0])
+        sp = suite.parts(f, k, c, machine(f)[0], ks.tests if hasattr(k, "db") else None)
         snaptail.testsin(f, r, tp, sp)
         if panel == "tests":
             tabs.details(f, r["tests"])
             running = set((snap.get("testSummary") or {}).get("running", ()))
-            for row in (r["tests"] or {}).get("files", []):
+            rows = (r["tests"] or {}).get("files", [])
+            for i, row in enumerate(rows):
                 if row["file"] in running:
+                    if isinstance(row, views.PrintedRow):
+                        rows[i] = row = views.loads(row.raw)
                     row["running"] = True
             opened = (snap.get("open") or {}).get("issues")
             if isinstance(opened, list):

@@ -187,10 +187,10 @@ def read(top, path):
             os.close(fd)
 
 
-def testowners(f):
+def testowners(f, paths=None):
     """(defs, refs): each function a test file defines, by name, with the files that define it; each test file with
     the *.test.* names it holds."""
-    ts = testtracked(f)
+    ts = testtracked(f) if paths is None else paths
     if not ts:
         return {}, {}
     top = os.open(f.main, os.O_RDONLY | os.O_DIRECTORY)

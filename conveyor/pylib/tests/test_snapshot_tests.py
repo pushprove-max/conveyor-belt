@@ -441,30 +441,79 @@ class Kept(unittest.TestCase):
             self.assertTrue(first["t/b.test.mjs"]["running"])
             write(live, enc(self.panel(main, st, d, "live")))
             with mock.patch.object(tests.Part, "row", autospec=True, side_effect=tests.Part.row) as made, \
+                    mock.patch.object(testkeys.testhist, "testline", wraps=testkeys.testhist.testline) as parsed, \
+                    mock.patch.object(testkeys.testhist, "startlines", wraps=testkeys.testhist.startlines) as filtered, \
                     mock.patch.object(testkeys, "timings", wraps=testkeys.timings) as indexed:
                 after = rows()
             indexed.assert_called_once()
+            self.assertEqual([json.loads(c.args[0])["card"] for c in parsed.call_args_list], ["cNext-80"])
+            self.assertEqual([x["card"] for c in filtered.call_args_list for x in c.args[0]], ["cNext-80"])
             self.assertEqual([call.args[1][0]["file"] for call in made.call_args_list], ["t/a.test.sh"])
             self.assertNotIn("running", after["t/b.test.mjs"])
             runs = after["t/a.test.sh"]["runs"]
             self.assertEqual([(x["cpu"], x["sec"]) for x in runs if x["card"] == "cNext-80"], [(17, 23)])
 
+    def test_retry_shifting_a_pass_to_a_failure_position_keeps_both_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            write(os.path.join(st, "snapshot.live.json"), "{}")
+            path = os.path.join(st, "cards.jsonl")
+            moved = jl(line("cB-5", 5, "test", "06T00:00:00", times={"t/b.test.mjs": 1}),
+                       line("cB-5", 5, "blocked", "06T01:00:00"))
+            kept = jl(line("cA-4", 4, "test", "07T01:00:00", result="fail", times={"t/a.test.sh": 3}),
+                      line("cA-4", 4, "review", "07T02:00:00"),
+                      line("cA-4", 4, "test", "07T03:00:00", result="pass", times={"t/a.test.sh": 2}))
+            write(path, moved + kept)
+            self.panel(main, st, d, "tests")
+            # Retry moves B between builds. A's pass now occupies its failure's old row.
+            with open(os.path.join(st, "retried.jsonl"), "a", encoding="utf-8") as log:
+                log.write(moved)
+            write(path, kept)
+            files = self.panel(main, st, d, "tests")["tests"]["files"]
+            runs = next(x["runs"] for x in files if x["file"] == "t/a.test.sh")
+            self.assertCountEqual([r["cpu"] for r in runs if r["card"] == "cA-4"], [3, 2])
+
     def test_kept_rows_match_cold_after_main_edits_adds_and_deletes_files(self):
         with tempfile.TemporaryDirectory() as d:
             main, st = fixture(d, True)
             write(os.path.join(st, "snapshot.live.json"), "{}")
+            write(os.path.join(st, "testactions", "plan.json"), enc({
+                "action": "suite-plan", "state": "done", "id": "plan", "filed": {"a": "#4", "b": "cB-5"}}))
 
-            def rows():
-                return self.panel(main, st, d, "tests")["tests"]["files"]
+            def panel():
+                return self.panel(main, st, d, "tests")
 
-            rows()
+            first = panel()
+            self.assertEqual(first["tests"]["suitePlan"]["landed"], "2026-11-07T02:00:00Z")
+            # A cache hit used to copy every card. A single blob edit rescanned every test.
+            with mock.patch.object(assemble, "copied", wraps=assemble.copied) as copied, \
+                    mock.patch.object(assemble.suite, "_eligible_whole", wraps=assemble.suite._eligible_whole) as trend, \
+                    mock.patch.object(testkeys.testhist, "testline", wraps=testkeys.testhist.testline) as parsed, \
+                    mock.patch.object(tests, "testowners", wraps=tests.testowners) as owners, \
+                    mock.patch.object(tests, "cases", wraps=tests.cases) as scans, \
+                    mock.patch.object(tests.Part, "row", autospec=True, side_effect=tests.Part.row) as made:
+                self.assertEqual(first, panel())
+                copied.assert_not_called()
+                parsed.assert_not_called()
+                scans.assert_not_called()
+                owners.assert_not_called()
+                made.assert_not_called()
+                trend.assert_not_called()
+                commit(main, "one edit", {"t/a.test.sh": "t_changed() { true; }\n"})
+                edited = panel()
+                self.assertEqual([p for call in scans.call_args_list for p in call.args[1]], ["t/a.test.sh"])
+                self.assertEqual([p for call in owners.call_args_list for p in call.args[1]], ["t/a.test.sh"])
+                self.assertEqual([c.args[1][0]["file"] for c in made.call_args_list], ["t/a.test.sh"])
+                parsed.assert_not_called()
+                self.assertNotEqual(first["tests"]["files"], edited["tests"]["files"])
             os.unlink(os.path.join(main, "t/bad.test.sh"))
             os.unlink(os.path.join(main, "t/whole.test.sh"))
-            commit(main, "change tests", {"t/a.test.sh": "t_changed() { true; }\n", "t/new.test.sh": "t_new() { true; }\n"})
-            kept = rows()
-            os.unlink(os.path.join(st, "snapparts", "tests.json"))
-            self.assertEqual(kept, rows())
-            tracked = {x["file"]: x["tracked"] for x in kept}
+            commit(main, "change tests", {"t/a.test.sh": "t_again() { true; }\n", "t/new.test.sh": "t_new() { true; }\n"})
+            kept = panel()
+            for name in ("tests", "testSteps", "suiteCards", "suiteHistory"):
+                os.unlink(os.path.join(st, "snapparts", name + ".json"))
+            self.assertEqual(kept, panel())
+            tracked = {x["file"]: x["tracked"] for x in kept["tests"]["files"]}
             self.assertTrue(tracked["t/new.test.sh"])
             self.assertFalse(tracked["t/whole.test.sh"])
             self.assertNotIn("t/bad.test.sh", tracked)

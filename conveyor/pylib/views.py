@@ -109,9 +109,19 @@ def jsontext(s):
     return json.dumps(re.sub("[\ud800-\udfff]", "�", s), ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
+class PrintedRow(dict):
+    """A snapshot row with its ready-to-print JSON and the fields its readers use."""
+
+    def __init__(self, raw, fields):
+        super().__init__(fields)
+        self.raw = raw
+
+
 def enc(v):
     """The value v as jq -c writes it."""
     if isinstance(v, dict):
+        if isinstance(v, PrintedRow):
+            return v.raw
         return "{" + ",".join(f"{text(k)}:{enc(x)}" for k, x in v.items()) + "}"
     if isinstance(v, list):
         return "[" + ",".join(enc(x) for x in v) + "]"
