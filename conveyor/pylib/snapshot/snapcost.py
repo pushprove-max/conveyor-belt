@@ -102,7 +102,7 @@ def costcards(s):
     for c in s.all0:
         if truth(s.laterk.get(tostring(c.get("card")))):
             continue
-        days = c.daily if hasattr(c, "daily") else dailycost(c)
+        days = dailycost(c)
         recent = [v for d, v in days.items() if d >= i["since"]]
         if not recent:
             continue
@@ -320,7 +320,7 @@ def metrics(s):
          "prev": totals(ended(s, lambda d: pv <= d < sn), inday(i["smp"], lambda d: pv <= d < sn), inday(i["pu"], lambda d: pv <= d < sn), i["every"],
                         s.waits, i["t0p"], i["t0w"]),
          "days": days(s), "slots": slots(s),
-         "cards": sort_by([c.printed if hasattr(c, "printed") else metricrow(c)
+         "cards": sort_by([metricrow(c)
                            for c in s.all0 if day(alt(g(c, "x", "endAt"), c.get("stepAt"))) >= sn], lambda r: r["at"])[::-1],
          "guardWindows": i.get("guardWindows", []),
          "blockedSpend": blockedspend(ended(s, lambda d: d >= sn), i["bwhy"], i["yes"], i["shuts"]),

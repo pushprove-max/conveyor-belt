@@ -660,6 +660,15 @@ class Archived(unittest.TestCase):
         read.assert_called_once_with([rowsio.archstat(paths[1])], [])
         self.assertEqual(got, (rowsio.rows(ARCHIVE + extra, self.c), [], rowsio.judgedline(ARCHIVE + extra)))
 
+    def test_archive_reuses_rows_after_rate_change(self):
+        """A rate calculation change used to force a reread of every archive month."""
+        self.summary()
+        with mock.patch("pylib.snapshot.timerates.__file__", __file__), \
+                mock.patch.object(rowsio, "archived", side_effect=AssertionError("archive reread")):
+            self.assertEqual(self.read([]), rowsio.rows(ARCHIVE, self.c))
+        with mock.patch.object(rowsio.rowsview, "__file__", __file__):
+            self.rebuilt()
+
     def test_constant_change(self):
         """Reusing rows made with the old review limit leaves stale results."""
         self.summary()

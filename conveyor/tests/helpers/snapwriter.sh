@@ -13,7 +13,7 @@ if sys.path[:1] == [""]: del sys.path[0]
 from pylib.snapshot import assemble as a
 def forbidden(*args, **kwargs):
     raise AssertionError("live snapshot ran history or panel code")
-a.rowsio.archrows = a.pricecards = a.keptruns = a.testkeys.keys = forbidden
+a.rowsio.archrows = a.testkeys.keys = forbidden
 a.tests.parts = a.suite.parts = a.snaptail.history = forbidden
 def check_read(event, args):
     if event == "open" and str(args[0]).endswith("/history.json"):

@@ -35,9 +35,8 @@ status_load_libs() {
 }
 
 status_read_kept() {
-  ( export SNAPNOWRITE=1
-    set -- snapshot
-    if [ "$ST/snapshot.live.json" -nt "$ST/snapshot.json" ]; then set -- snapshot --live; fi
+  ( set -- status
+    if [ "$ST/snapshot.live.json" -nt "$ST/snapshot.json" ]; then set -- status --live; fi
     # shellcheck source=commands/snapshot.sh
     . "$HERE/commands/snapshot.sh" )
 }

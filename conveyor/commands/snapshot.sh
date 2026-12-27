@@ -968,7 +968,7 @@ recordsnow() { # <snapshotAt> [<counts>]
 . "$HERE/commands/snapshot-reply.sh" || exit 1
 if [ -n "$times" ]; then snaptimesprint; exit; fi
 if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
-  if [ -z "${SNAPNOWRITE:-}" ] && snapwanted; then
+  if [ "$1" != status ] && snapwanted; then
     # None of the reader's descriptors stays open in the writer (the engine's own stderr, LOGFD, too): a reader that
     # reads this one's output to its end (watch.py) would wait for the writer's build.
     # Nor the feed's stages file (CONVEYOR_SNAPSTAGES, snaptime): the feed does not wait for the writer's build.

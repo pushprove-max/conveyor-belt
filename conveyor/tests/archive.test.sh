@@ -37,14 +37,15 @@ t_archfindings() {
     || fail "archive run left wrong findings in live lists or archive: $(cat "$T/$CASE/run.out")"
 }
 
-# Archive cleanup used to unlink the snapshot's cardruns database along with the old flat file.
+# A full snapshot used to leave a second database of runs beside state.db.
 t_archkeepsruns() {
   setup '[]'
   archcards >/dev/null || fail "the records were not written"
-  loop snapshot --fresh >/dev/null && [ -s "$ST/cards.jsonl.cardruns.db" ] || fail "snapshot did not keep card runs"
+  loop snapshot --fresh >/dev/null || fail "snapshot failed before archive"
+  [ ! -e "$ST/cards.jsonl.cardruns.db" ] || fail "snapshot wrote the obsolete runs database"
   fx_in 'archiverun'
-  [ "$RC" = 0 ] && ! grep -qF '"card":"c2-2"' "$ST/cards.jsonl" && [ -s "$ST/cards.jsonl.cardruns.db" ] \
-    || fail "archive did not move the card and keep the runs database: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && ! grep -qF '"card":"c2-2"' "$ST/cards.jsonl" && [ -s "$ST/state.db" ] \
+    || fail "archive did not move the card and keep state.db: $(cat "$T/$CASE/run.out")"
 }
 
 # The records of this file's cases: c2-2 landed, pushed and checked 100 days ago (the run moves it), and c3-3 picked

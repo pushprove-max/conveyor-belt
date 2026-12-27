@@ -44,7 +44,6 @@ from . import (
     records,
     release,
     rowsio,
-    runskept,
     snapcost,
     snapdefs,
     snapmain,
@@ -490,7 +489,7 @@ def writenotes(f, pnm):
 
 
 def _inputcode(f, pricedok):
-    """SHA-256 of the rows/pricing code and built-in price tables that shape pc before runskept.cardruns();
+    """SHA-256 of the rows/pricing code and built-in price tables that shape the state.db rows;
     None if a source file cannot be read (disables the incremental fast path)."""
     h = hashlib.sha256()
     paths = [views.__file__, schema.__file__, rowsview.__file__, cardruns.__file__,
@@ -527,31 +526,12 @@ def live_lane_counts(f, k, since):
     key = worktree, {path: (st.st_size, st.st_mtime_ns, st.st_ctime_ns) for path, st in files}
 
     def count():
-        kept = runskept.cache_path(f) + ".lanes"
+        kept = parts.lane_path(f)
         with parts.PRICE_LOCK:
             dashboard.private_mode(kept)
             return dashboard.lane_models(projects, worktree, since, kept)
 
     return livepart(k, "lane_counts", key, count)
-
-
-def pricecards(f, al, every, yes):
-    codehash = _inputcode(f, True)
-    cache = runskept.Cache(f, [codehash, parts.pk(f, "prices", {}), every, yes])
-    return (*parts.priced(f, al, cache if codehash else None), cache, codehash)
-
-
-def keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash):
-    """Maintain the incremental writer independently of the exported metrics."""
-    procs.snaphook(f, "cardruns")
-    env = None if codehash is None else hashlib.sha256(enc([
-        codehash, cst, k.retried, k.archat, models, redtitles, movedout, parts.pk(f, "prices", {}), pricedok, day,
-    ]).encode("utf-8", "surrogateescape")).hexdigest()
-    live_ids = sorted(set(lv["live"]) | set(lv["proof"]) | set(aways) | set(offcaps))
-    measured = metrics.cardruns_each(pc, ht, k.samples, every, yes)
-    runskept.cardruns(f, pc, ht, k.samples, every, yes, lineage=k.lineage, link=k.link, env=env,
-                      live_ids=live_ids, cache=cache, measured=measured)
-    return metrics.collect(measured)
 
 
 def closewait(f):
@@ -702,7 +682,7 @@ def inputs(f, err, *, live=False):
             if not pricedok:
                 k.livecache.pop("prices")
         else:
-            pc, pr, pricedok, cache, codehash = pricecards(f, al, every, yes)
+            pc, pr, pricedok = parts.priced(f, al)
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
     current, picks = pickrecords(f, c, k, ended, h["only"], iss, area, fu, builtl)
@@ -728,7 +708,8 @@ def inputs(f, err, *, live=False):
         runkey = pc, k.samples, every, yes
         k.runs_at, cs, waits = livepart(k, "runs", runkey, lambda: (ht, *metrics.cardruns(pc, ht, k.samples, every, yes, live=True)))
     else:
-        cs, waits = keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash)
+        procs.snaphook(f, "cardruns")
+        cs, waits = metrics.cardruns(pc, ht, k.samples, every, yes)
     tp, sp = None, {}
     if compact:
         rem = (summary["testSummary"] or {}).get("removed", ())

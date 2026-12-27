@@ -8,7 +8,6 @@ import sys
 
 from .. import nofollow, rowsview, schema, views
 from ..tables import flushed
-from . import runskept
 from .facts import readtext
 from .jqv import alt, enc, g, loads
 from .records import archstat
@@ -231,8 +230,8 @@ def archfold(lines, c):
 def archversion(f, c):
     from . import linesum
 
-    code = linesum._code(sys.modules[__name__], rowsview, views, schema).hexdigest()
-    return [rowskey(f, c), runskept.code(), code]
+    code = linesum._code(sys.modules[__name__], rowsview, views, schema)
+    return [rowskey(f, c), code.hexdigest()]
 
 
 def archsummary(f, archat, c, live, whole):

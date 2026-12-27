@@ -227,7 +227,6 @@ archwrite() { # <scratch folder> <inode read> <bytes read> <cksum of the last 4 
     stdb rewrite retried archive < "$d/r/-" && stdb rewrite cards archive < "$d/c/-" || exit 1
     # The summaries kept of the records are made anew from them by their next reader, and the links of snapshots
     # that ended are removed (the copy of one still running is its own).
-    # Only remove the old flat cardruns file. The database checks lineage and may have active readers.
     rm -f -- "$STATE.cardruns" "$STATE".{rows,priced,health,tests,driftlines,driftin,drift,judged}* "$RETRIED".{rows,health,tests,judged}* \
       "$STATE.copy" "$STATE.copy".{at,counts,checked} "$STATE.rest"
     for f in "$STATE.copy".r*; do
