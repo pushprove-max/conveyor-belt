@@ -35,7 +35,11 @@ t_visiblelintkept() {
   fx_in 'printf %s "$LINTYES"'
   portkept 7 c1-7 "$(cat "$T/$CASE/run.out")it changes lint policy: lint.sh" 'echo check > lint.sh' 'VERDICT: GO'
   jq '.[0] | .body = ""' "$STUB/issues.json" > "$K/c1-7.body"
-  loop retry 7 >/dev/null || fail "could not retry the approved lint patch"
+  # Before cardopen, retry and splitforce lost a GO without USER-VISIBLE.
+  local out
+  out=$(loop retry 7) && [[ $out == *"with no build and no review"* ]] || fail "retry missed the approved lint patch: $out"
+  fx_in 'vrule=on; splitforce 7 changed "$(jq -c ".[0]" "$STUB/issues.json")"'
+  [ "$RC" = 2 ] || fail "approved patch could be split: $(cat "$T/$CASE/run.out")"
   resumed 7
   jq -e '.rc == 0 and .mode == "land" and .staged == ["lint.sh"]' <<<"$RESUMED" >/dev/null || fail "approved GO was lost: $RESUMED"
 }

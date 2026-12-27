@@ -27,7 +27,7 @@
 # began, as any reader does: a build of its own after the wait ran past the feed's time limit (watch.py
 # SNAPSHOT_LIMIT) when one build takes most of it, and was killed (#2863).
 # A build with no `watch` feed (GITHUB unset) reads GitHub's answers, and the Claude usage readings the guard reads,
-# from SNAPGH, asked (github(), lib/issues.sh; guardread()) before the lock is taken: a slow GitHub then never holds
+# from SNAPGH, asked (github(), lib/github.sh; guardread()) before the lock is taken: a slow GitHub then never holds
 # the lock, and with it every other writer (the stream's, which has its own GitHub folder), until it answers. One
 # call asks at a time (SNAPGH.lock), and a call asks nothing when another one asked after it began (--fresh) or after
 # the kept snapshot's build began (the writer): two calls for one rebuild ask GitHub once.
@@ -213,7 +213,7 @@ snapask() { # <since> [nowait]
   local CTL_V; ctlread 2>/dev/null || :
   ( if [ -n "${2-}" ]; then flock -n 9 || exit 3; else flock -w 600 9 || { echo "conveyor: another call asked GitHub for 600 s" >&2; exit 1; }; fi
     [ ! "$SNAPGH/at" -nt "$1" ] || exit 0
-    # What github() keeps (lib/issues.sh), but the label times (labelled) only when an open issue names the label
+    # What github() keeps (lib/github.sh), but the label times (labelled) only when an open issue names the label
     # (BUILT): the snapshot reads them only then, and each question is a program or more a build (t_snapexec).
     local i; : > "$SNAPGH/at" || exit 1
     if i=$(openissues "$FIELDS" 2>/dev/null); then printf '%s\n' "$i" > "$SNAPGH/issues.new" && mv -f "$SNAPGH/issues.new" "$SNAPGH/issues"

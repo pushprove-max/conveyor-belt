@@ -262,6 +262,15 @@ test('driftOf detects version and commit mismatch across SSH hosts without false
 });
 
 // Bug it catches: Machine Pulse pip or version block returning wrong state for blocked, applying, draining, drift, or up-to-date installs.
+test('a live checkout cannot look up to date from the matching host install', () => {
+  const cu = baseCu({
+    host: { version: '1.62.0', commit: SHA_NEW },
+    current: { version: '1.62.0', commit: SHA_NEW, machineState: 'checkout', machineCommit: null },
+  });
+  assert.equal(R.runningOf(cu).commit, '');
+  assert.equal(R.hasUpdate(cu), true);
+});
+
 test('pulsePipOf and pulseBlockOf cover blocked, applying, draining, available, drift, and up-to-date states', () => {
   const upToDate = baseCu({ latest: { version: '1.61.0', commit: SHA_OLD } });
   assert.equal(R.pulsePipOf(upToDate), null);

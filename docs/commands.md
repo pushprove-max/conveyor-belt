@@ -1657,7 +1657,11 @@ Setup and the engine:
 Reading the belt:
 
 - `check` checks the pack and the card records.
-- `cards` and `health` print the cards and the health record. The `stuck` list of the health record names an open card
+- `cards` and `health` print the cards and the health record. In `health`, `gh` says whether the sign-in check for
+  the project's issue tracker passed. If it failed, `ghWhy` gives the reason. `ghRead` gives the time of the check.
+  `ghReached` says whether the tracker responded, or is `null` if Conveyor did not check. The local tracker needs
+  no sign-in, so `gh` is true and `ghReached` reports whether Conveyor can use the issue folder.
+  The `stuck` list of the health record names an open card
   with no new step and no output for longer than the pack's `tunables.stuck`, or `tunables.sessionStuck` for a build,
   fix or rebase session. The files of a card's mutation check, `<card>.mut` and `<card>.mut.*` in the cards folder,
   count as its output in each step. CPU use by a program under the card's process stops the card from going on the list

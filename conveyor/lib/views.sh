@@ -690,7 +690,13 @@ health() {
   # Signed in (ghok, read without the network); only then whether GitHub answers (ghreach): null when signed out.
   # Not signed in: why (ghok's GHWHY, health ghWhy), so a wake can say it (#490). ghRead names the GitHub read both
   # answers are from (ghok's GHREAD).
-  if ghok; then gh=true; ghreach && ghr=true || ghr=false; else ghwhy=$GHWHY; fi
+  local tracker=null
+  if [ "$(_tracker_type)" = github ]; then
+    if ghok; then gh=true; ghreach && ghr=true || ghr=false; else ghwhy=$GHWHY; fi
+  else
+    tracker=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.healthin trackerhealth "${STATE%/*}" "$MAIN" "$REPO") \
+      || { rm -rf "$hd"; return 1; }
+  fi
   # The card the machine holds back (room()), while the loop runs: {issue, reason, since}.
   rm=null; [ "$loop" != true ] || rm=$(jq -ce 'select((.issue | type == "number") and (.reason | type == "string"))' "$ROOMF" 2>/dev/null) || rm=null
   mc=$(mhost); mc=${mc:-null}
@@ -725,7 +731,7 @@ health() {
   # The records read beside it (pw, mh, rd, lp, lm, qt): one that is missing or empty starts no jq.
   jq -cs --argjson loop "$loop" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --argjson spinning "$sf" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
     --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson only "$ol" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" \
-    --slurpfile tc "$tc" --slurpfile mr "$mr" \
+    --slurpfile tc "$tc" --slurpfile mr "$mr" --argjson tracker "$tracker" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
     --argjson cap "$cap" --argjson bw "$bw" --arg bpause "$bp" --arg repo "$REPO" --argjson room "$rm" --argjson machine "$mc" --argjson cores "$co" --argjson force "$(inforce "$c")" --argjson cycles "$cyc" --slurpfile before <(printf '%s\n' "$bf") --argjson pushing "$pu" --argjson pushlast "$pl" --argjson homes "$(homes "$c")" --argjson routes "$(routesnow)" --argjson report "$tr" --argjson serviceold "$so" \
     --slurpfile old "$hd/old" --slurpfile mh <([ ! -s "$MACHINEHOLD" ] || jq -c 'objects | {since, card, sha, controls, cases}' "$MACHINEHOLD" 2>/dev/null) --slurpfile rd "$rp" --slurpfile lp <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged == null and .closed == null and (.number | type) == "number") | {number, url, merge, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile lm <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged != null and (.number | type) == "number") | {number, merged, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile qt <([ ! -s "$QUARANTINE" ] || jq -c 'objects | {line, field, time}' "$QUARANTINE" 2>/dev/null) --argjson unk "$(unknownrecs)" --rawfile ans <(answeredmarks) --rawfile ahead <(git rev-list "refs/heads/$BRANCH" --not "${not[@]}" 2>/dev/null) --rawfile carry <(printf '%s\n' "$carry") "$UNTIMED$SPLITM$REVIEWAGAIN$ROWDEFS"'
@@ -854,7 +860,7 @@ health() {
            else null end
          | if . == null then null else {card: $u.card, issue: $u.issue, sha: $u.sha, since: $un[0].since, lastTurn: ($w.at // null)} + . end),
        pushFlaky: ([.[] | select(.step == "pushed" and (.flaky | type) == "object" and $now - (.time | fromdate) < 86400)] | last | if . then {time, card, issue, files: .flaky.files, issues: .flaky.issues, held: [.flaky.issues | arrays | .[] | select(IN($ctl | objects | .held | arrays | .[]))]} else null end),
-       gh: $gh, ghReached: $ghr, ghWhy: (if $gh then null else $ghwhy end), ghRead: $ghread, diskFreeKb: $free, builderCap: $cap, building: $bw.building, waitingCount: $bw.waiting, models: $force.models, efforts: $force.efforts, cycles: $cycles, before: $before[0], homes: $homes,
+       diskFreeKb: $free, builderCap: $cap, building: $bw.building, waitingCount: $bw.waiting, models: $force.models, efforts: $force.efforts, cycles: $cycles, before: $before[0], homes: $homes,
        refused: [.[] | select(.step == "test" and (.refused | type) == "string" and $now - (.time | fromdate) < 86400) | {card, issue, reason: .refused, since: .time}],
        untimed: untimed, split: splitm([.[], $old[]]),
        unchecked: ([$bycard[] | select(any(.step == "landed")) | map(select(.step == "lint")) | last | select(.skipped == true)] | length), report: $report, routes: $routes, quarantined: $qt, unknownRecords: $unk, serviceOld: $serviceold, machineHold: ($mh[0] // null), blockPause: (if $bpause == "" then null else $bpause end),
@@ -862,6 +868,8 @@ health() {
          | $lp[0] // null | if . == null then null else . + {cards: ([($pp[] | select(.pr == $lp[0].number) | .card), $lp[0].carried[]] | unique | length)} end),
        landingMerged: ([.[] | select(.step == "pushed" and (.pr | type) == "number" and (.pr <= $lm[0].number or (.card | IN($lm[0].carried[]?))))] as $mp
          | $lm[0] // null | if . == null then null else del(.carried) + {issues: ([$mp[] | .issue | numbers] | unique), cards: ([$mp[] | .card | strings] | unique)} end)}
+    + (if $tracker then {gh: $tracker.ok, ghReached: $tracker.reached, ghWhy: (if $tracker.ok then null else $tracker.why end), ghRead: $tracker.readAt}
+       else {gh: $gh, ghReached: $ghr, ghWhy: (if $gh then null else $ghwhy end), ghRead: $ghread} end)
     | [.stuck[].card] as $sk | .longWait = [longwaits(true)[] | select(.card | IN($sk[]) | not) | . + ($own[.card] // null | if . then {alive: {pid: .}} else {} end)]
     | walk(if type == "object" and (.card | type) == "string" and $names[.card] then .name = $names[.card] else . end)' "$hd/rec" > "$hd/out" && aliveshut "$hd/out"
   rc=$?; rm -rf "$hd"; return $rc

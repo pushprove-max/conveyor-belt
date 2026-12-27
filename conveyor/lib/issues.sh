@@ -354,7 +354,8 @@ prior() { # <issue> [cards of issue 0, one a line]
 # the owner's yes (YES or LINTYES) after a review of that patch (the kept review is that card's own) that gave a
 # verdict and met the visibility requirement.
 yeskept() { # <prior json>
-  local from was rev
+  local from was rev vrule=on
+  yesrule "${CARDCTL:-}" || vrule=off
   from=$(jq -r .card <<<"$1"); was=$(jq -r .reason <<<"$1"); rev=$(jq -r .review <<<"$1")
   [ -n "$from" ] && [[ $was == "$YES"* || $was == "$LINTYES"* ]] && { [ "$rev" = "$(jq -r .kept <<<"$1")/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } \
     && [ -s "$rev" ] && [ "$(verdict "$rev")" != none ] && [ -n "$(cardvisible "$rev" any)" ]
@@ -846,27 +847,7 @@ privmask() {
     | $a | gsub("-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"; "<token>")
     | privmarks($e; "<\(.)>")'
 }
-# github <folder> -- the GitHub reads of a snapshot, each written whole into the folder for `watch`: issues (the
-# open issues with the snapshot's fields; no file when gh did not list them, so the queue is not read, as it would not
-# be), labelled, gh (signed in: true or false), ghwhy (why not signed in: ghok()'s GHWHY) and ghreach (GitHub reached: true or false). It also keeps the host's report of its CLIs and their models (hostclis()), and
-# the landing pull request's state (prsync(), lib/push.sh, which `conveyor.sh github` loads).
-github() {
-  local d=$1 i o=
-  # Keep the time of an unchanged answer. snapissues() compares it with the time of the loop's issue list.
-  { o=$(<"$d/issues"); } 2>/dev/null
-  if i=$(openissues "$FIELDS" 2>/dev/null); then { [ -f "$d/issues" ] && [ "$o" = "$i" ]; } || { printf '%s\n' "$i" > "$d/issues.new" && mv -f "$d/issues.new" "$d/issues"; }
-    flakyreopened "$d/issues" || : # a flaky issue open again: its kept closing time goes (lib/flaky.sh)
-  else rm -f "$d/issues"; fi
-  labelled > "$d/labelled.new" && mv -f "$d/labelled.new" "$d/labelled"
-  # ghwhy first, so a reader that finds gh false finds its reason.
-  { ghok && echo true || echo false; } > "$d/gh.new" && printf '%s\n' "$GHWHY" > "$d/ghwhy.new" && mv -f "$d/ghwhy.new" "$d/ghwhy" \
-    && mv -f "$d/gh.new" "$d/gh"
-  { ghreach && echo true || echo false; } > "$d/ghreach.new" && mv -f "$d/ghreach.new" "$d/ghreach"
-  prsync # the landing pull request's state, which health reads from $LANDPR (lib/push.sh)
-  # On this slower timer too, never in a snapshot the feed builds: the CLIs' models, read again once the host's report
-  # is CLI_TTL old (a snapshot with no feed reads them itself, as it reads GitHub).
-  hostclis due >/dev/null 2>&1 || :
-}
+. "${BASH_SOURCE[0]%/*}/github.sh" || return 1
 
 # Every open issue, with the fields asked for.
 # When each open awaiting-deploy issue last got that label: {"<number>": <time>}, from one GraphQL question (the issue

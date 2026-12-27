@@ -855,6 +855,10 @@ def _parse_own(s):
 
 
 def _cli(argv):
+    if len(argv) == 4 and argv[0] == "trackerhealth":
+        _, health = trackerhealth(Facts.for_project(*argv[1:]))
+        print(tostring(health))
+        return 0
     if len(argv) in (12, 13) and argv[0] == "refreshmode":
         _, st, main, repo, host, now, ctl_path, defaults_path, lanekinds, lanesmax, nowmax, cardidre, *rest = argv
         try:

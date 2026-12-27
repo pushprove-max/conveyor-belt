@@ -1748,7 +1748,9 @@ The reason is the first such why. A card's run that passes is also a run with no
 records (see below), and no record is of that file: the filter ran no case. Before the step runs again, Conveyor records
 what that run passed in `<worktree>.rerun`, keeps its `off` lines (flaky cases and cache hits), removes that file's
 `ok`, `fail` and `pass` lines, and adds a `fail` line with no case for that file. The next try skips the files that
-passed and runs that file whole, also when only its `fail` line puts it on the list. The log says
+passed and runs that file whole. Without a Card Spine, a file the map still selects runs even
+if it falls past the file limit. If the change edits that file and the whole file runs no case,
+the card goes to a fix session for `zero cases:`. The log for the empty filter says
 `its filter (<cases>) ran no case, so <file> runs whole`. A retry of a blocked card gets the changed list. Nothing of a
 run with no result goes to main, to `mainred.json`, to a wait for main or to a fix session. The step's `test` line has
 the reason `no result: <why>`, and the test step runs again. This is also true for a card that a restarted loop adopted. After the third such run in a
@@ -4736,7 +4738,8 @@ Subcommands:
   `window` sets `windowUtc`, `every` sets `checkMinutes`, and `keep` sets `keepVersions`.
 - `self-update pin <tag|sha> [--version <v>] [--by <actor>] [--reason <text>] [--now]`: writes `updates.pin` right away
   when the target matches the running commit. Otherwise it starts a detached switch with auto-pin enabled so auto-update
-  stays paused until unpinned.
+  stays paused until unpinned. If the machine process runs from a checkout with no commit,
+  pinning starts a switch even when the project already uses that commit.
 - `self-update unpin`: clears `updates.pin` to `null` and keeps all other policy keys.
 - `self-update check [--channel releases|main] [--force] [--json]`: checks the latest `vX.Y.Z` release (using `gh`,
   or `git ls-remote --tags` when `gh` is missing or signed out) or `main` commit. It caches the result in

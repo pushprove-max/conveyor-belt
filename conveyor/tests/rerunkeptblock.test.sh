@@ -73,7 +73,7 @@ t_rerunkeptlinesmove() {
 # rerunsince() writes a `changed` line in try 1), with b.test.sh in test.cardSpine, a stub file runner writing TESTRUN
 # logs and results/ records, a .rerun from before the fix holding pass/ok/fail for a.test.sh plus pass for b.test.sh,
 # and a real flaky.json entry so flakyoff() adds `off` for b.test.sh (a.test.sh is staged, so flakyoff() skips it).
-# $1 is pass or fail for a.test.sh when run with no filter.
+# $1 is pass, fail or empty for a.test.sh when run with no filter.
 ncf_setup() {
   local mode=$1 p b t
   setup "[$(issue 7 2026-01-01)]"
@@ -114,6 +114,7 @@ if [ "$f" = a.test.sh ] || [ "$f" = x.test.sh ]; then
   case ,$fail_cs, in
     *,removedcase,*) exit 0 ;;
   esac
+  [ "$mode" != empty ] || exit 0
   if [ "$mode" = fail ]; then
     jq -cn --arg f "$f" '{file: $f, case: "newcase", result: "fail"}' > "$log/results/case.$$"
     echo 'FAIL [newcase]: boom'; exit 1
@@ -167,6 +168,16 @@ t_nocasefilterwhole() {
     || fail "rerun list passed to try 2 did not replace a.test.sh filter with bare fail, clear changed lines, and keep off and b.test.sh: $(cat "$STUB/rerun.whole")"
   grep -qxF $'pass\tb.test.sh' "$FXWT.rerun" && grep -qxF $'pass\ta.test.sh' "$FXWT.rerun" \
     || fail "rerun list after pass lost b.test.sh or a.test.sh pass: $(cat "$FXWT.rerun")"
+}
+
+# A changed file that still runs no case whole must reach a fix, even after two void runs.
+t_nocasefilterempty() {
+  ncf_setup empty
+  ncf_run 'voids=1'
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/block" ] && [ ! -s "$T/$CASE/landed" ] \
+    && [ "$(grep '^a\.test\.sh' "$STUB/runs")" = $'a.test.sh\tremovedcase\t\t\na.test.sh\t-\t\t' ] \
+    && grep -qF 'zero cases:' "$T/$CASE/prompt" && grep -qF 'go=next tfix=1 voids=0' "$T/$CASE/run.out" \
+    || fail "empty whole retry did not reach a zero-case fix: $(cat "$T/$CASE/run.out" "$STUB/runs")"
 }
 
 # Bug it catches (#3980): when the whole-file retry after dropping an empty filter fails on a real case, the card must

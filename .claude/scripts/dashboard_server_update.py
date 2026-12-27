@@ -593,7 +593,7 @@ class Updates:
                 return self.reply(*st_err)
             running_info = st.get('running') if isinstance(st.get('running'), dict) else {}
             running = running_info.get('machineCommit') or running_info.get('commit') or ''
-            if running and data['target'] == running:
+            if running_info.get('machineState') != 'checkout' and running and data['target'] == running:
                 obj, e = self._update_read_json(*info, _update_cli_args('pin', data, user), UPDATE_ACTION_LIMIT)
                 if e:
                     return self.reply(*e)
