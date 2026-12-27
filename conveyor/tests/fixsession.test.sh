@@ -108,6 +108,7 @@ FSWARM='w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" || exit 
 # fields are in $T/$CASE/fix, and the claude stub's session arguments in $STUB/sessions. Fails unless it ends as
 # <want>: ok (the default, exit 0) or p2cold (it failed and marked <worktree>.p2cold).
 fswarm() { # <before: env assignments or a command and ;, or none> <step> <seat> [<want>]
+  G=$STUB sandboxstubs
   fx_in "${FSWARM//@SEAT@/$3}"'; '"$1"' session1 "$w" "the fix brief" '"$2 $3"' > "$T/$CASE/fix" && echo ok > "$T/$CASE/end" \
       || { [ ! -e "$w.p2cold" ] || echo p2cold > "$T/$CASE/end"; }; :'
   [ "$RC" = 0 ] || fail "fswarm '$1' $2 $3 exited $RC (7: the warm record is not one fixresume() resumes): $(cat "$T/$CASE/run.out")"
@@ -117,6 +118,7 @@ fswarm() { # <before: env assignments or a command and ;, or none> <step> <seat>
 # fix and seat fix, mutsession() and checked(), which writes the round's fix line. The fix appends to a.txt, so
 # mutsession() checks its change. That line is in $T/$CASE/line.
 fsround() { # <before: commands and ;, or none>
+  G=$STUB sandboxstubs
   echo 'echo fixed >> a.txt' > "$STUB/build"
   issue 7 2026-01-01 P1 > "$T/$CASE/issue7"
   fx_in "${FSWARM//@SEAT@/fix}"'; '"$1"' t=$(session "$w" "the fix brief" fix fix) && t=$(mutsession c7 7 "$w" "the fix brief" fix fix "$t") \
@@ -156,6 +158,9 @@ t_fixapiwarm() {
 
 # A second 429 before another answer used to send the third fix try cold after the first retry resumed.
 t_fixapitwice() {
+  # cxwarm sets up the fixture and starts the build before it returns.
+  mkdir -p "$T/$CASE/stub" || fail "could not prepare the Codex stub directory"
+  G=$T/$CASE/stub sandboxstubs
   cxwarm 'API_PAUSE=0
     fixrun() { session "$@"; }
     cat > "$STUB/cx-resume" <<\EOF
@@ -239,6 +244,7 @@ t_fixsessiongate() {
 # prompt it is sent to $STUB/told, and runs <build> after. Then <commands>.
 FSTOLD='p=$(printf "the card prompt\n\n%s" "@TOLD@"); jq -c --arg p "$p" ".compacted = false | .told = \$p" "$w.claudelast" > "$w.cl" && mv "$w.cl" "$w.claudelast" || exit 6'
 fstold() { # <seat> <told after, or none> <build> <commands>
+  G=$STUB sandboxstubs
   printf '%s\n' 'cp "$STUB/brief" "$STUB/told"' "$3" > "$STUB/build"
   fx_in "${FSWARM//@SEAT@/$1}; ${FSTOLD//@TOLD@/$2}; $4"
   grep -q -- '--resume s-warm' "$STUB/sessions" 2>/dev/null || fail "the $1 fix did not resume the warm session s-warm (exit $RC): $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>&1)"
@@ -252,6 +258,7 @@ fstold() { # <seat> <told after, or none> <build> <commands>
 # record. The mutation check (mutin, mutgate) fails once, and warmon() starts no keep-warm worker that would outlive the case.
 t_fixsessionmutwarm() {
   judging "[$(issue 7 2026-01-01)]" off
+  G=$STUB sandboxstubs
   printf '%s\n' '[P1] a.txt:1 the line is wrong. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
   printf '%s\n' 'echo two >> a.txt' \
     '! grep -q "^# The mutation check of your changed test files failed" "$STUB/brief" 2> /dev/null || { cp "$STUB/brief" "$STUB/told"; return 0; }' \
@@ -269,6 +276,7 @@ t_fixsessionmutwarm() {
 # Bug: a failed builder left its empty bind mount among the card's evidence.
 t_failedtrailer() {
   setup '[]'
+  G=$STUB sandboxstubs
   fx_wt : b.txt one
   echo 'exit 17' > "$STUB/build"
   fx_in 'echo "{}" > "$FXWT.settings"; session1 "$FXWT" brief build builder'
@@ -277,6 +285,7 @@ t_failedtrailer() {
 }
 fsdw() { # <what the resumed CLI does> <D2 answer>
   setup '[]'
+  G=$STUB sandboxstubs
   jq -c '.fixSession = "fresh" | .fix = {cli: "claude", model: "claude-sonnet-5-5", effort: "high"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" \
     || fail "the control record could not be set"
   printf '%s\n' "$1" > "$STUB/build"
@@ -446,6 +455,8 @@ t_fixsessionwarmreview() {
 # subscription, then names session s-route. Its record's route must be "", the route it started on.
 t_fixsessionroutelaunch() {
   setup '[]'
+  # The stub simulates an owner changing host settings outside the builder sandbox.
+  G=$STUB sandboxstubs
   jq -n '{claudeProxy: {kind: "api", baseUrl: "https://proxy.example.com", roles: {builder: "subscription"}}}' > "$T/$CASE/proxy.json" \
     && jq -cn '{type: "system", subtype: "init", session_id: "s-route"}' > "$T/$CASE/init" || fail "the case's files could not be written"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
@@ -499,6 +510,7 @@ t_fixsessionmisses() {
 # the judge off so the NO-GO stands); the fix session's reply (its brief opens with FIX's heading) has no Assumed: line.
 t_fixassumedgone() {
   judging "[$(issue 7 2026-01-01)]" off
+  G=$STUB sandboxstubs
   printf '%s\n' '[P1] a.txt:1 the reading is not the issue'"'"'s. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
   printf '%s\n' 'echo two >> a.txt' 'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
     "jq -cn '{type: \"result\", is_error: false, result: \"Followed the issue: no reading is assumed now.\", usage: {input_tokens: 10, output_tokens: 5}}'; exit 0" > "$STUB/build"
@@ -514,6 +526,7 @@ t_fixassumedgone() {
 # card() runs it (jpasses()); the mutation check is stubbed to fail, and the resume (its brief holds MUTFIX's heading) exits 1.
 t_fixattemptmutfail() {
   judging "[$(issue 7 2026-01-01)]" off
+  G=$STUB sandboxstubs
   printf '%s\n' '[P1] a.txt:1 the line is wrong. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
   printf '%s\n' 'echo two >> a.txt' 'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
     '! grep -q "^# The mutation check of your changed test files failed" "$STUB/brief" || exit 1' \
@@ -531,6 +544,7 @@ t_fixattemptmutfail() {
 # route A.
 t_fixsessionretryroute() {
   setup '[]'
+  G=$STUB sandboxstubs
   jq -n '{claudeProxy: {kind: "proxy", baseUrl: "https://a.example.com", roles: {builder: "proxy"}}}' > "$T/$CASE/a.json" \
     && jq -n '{claudeProxy: {kind: "proxy", baseUrl: "https://b.example.com", roles: {builder: "proxy"}}}' > "$T/$CASE/b.json" \
     && jq -cn '{type: "system", subtype: "init", session_id: "s-rt"}' > "$T/$CASE/init" || fail "the case's files"

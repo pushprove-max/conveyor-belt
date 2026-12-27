@@ -277,7 +277,8 @@ t_wholereviewpin() {
     FOLLOW=1 RESTARTGAP=0 RAN=abc123 self=x inhibitor=""
     turnopen() { new=/dev/null; }
     cardchecks() { :; }; turnended() { :; }
-    turncount() { old=due due=/dev/null running=0; }
+    said="" blockrun="[]" bhold=""
+    turncount() { old=due due=/dev/null running=0 now=idle building=0 idles=0 rev=0 tst=0 runcards=""; }
     turnask() { asking=pick; }
     turnpickstep() { touch "$STUB/picked"; return 2; }
     dispatchpick || exit 1

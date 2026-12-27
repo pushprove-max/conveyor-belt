@@ -59,6 +59,7 @@ t_strictscope() {
   printf -v reason '%0200d' 1
   is=$(issue 8 2026-01-01 P1 area:engine)
   judging "[$is]"
+  G=$STUB sandboxstubs
   fx_in 'declined c7 7 judge "'"$reason"'extra" "a.txt:1 count" fixed &&
     declined c7 7 judge samearea "lib/b.sh:2 retry" "claim wrong" &&
     declined c7 7 judge unrelated "ui/a.txt:1 draw" "cannot happen"'
@@ -253,7 +254,7 @@ t_reuseharm() {
 }
 
 # Bug it catches: judged() allowing DECLINE: other at P1 or refusing DECLINE: claim wrong on a repeated [P1][E1]
-# finding, or afterreview() failing to end an accepted repeated P1 harm finding as repeat (after=last, hard set,
+# finding, or afterreview() failing to end an accepted repeated P1 harm finding as repeat (after=repeat, hard set,
 # off selfheals.jsonl). (The judge prompt's repeat-decline rule is checked in t_reuseprompt.)
 t_reuserepeat() {
   local base='[P1] a.txt:2 copies helper foo() from lib/a.sh:10 with same contract. Proof: a.txt:2'
@@ -277,7 +278,7 @@ t_reuserepeat() {
   # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
   fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=2 rounds=1 \
     rebased="" tfix="" lfix="" mode="" privfix="" p1fix=1; afterreview; printf "%s\t%s\t%s\n" "$after" "$stop" "$hard"'
-  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out" | cut -f1,2)" = "$(printf 'last\trepeat')" ] \
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out" | cut -f1,2)" = "$(printf 'repeat\trepeat')" ] \
     && grep -qF 'copies helper foo()' <<<"$(tail -n 1 "$T/$CASE/run.out" | cut -f3)" && [ ! -s "$ST/selfheals.jsonl" ] \
     || fail "repeated accepted P1 harm duplication did not end as repeat with hard set: $(cat "$T/$CASE/run.out")"
 }
