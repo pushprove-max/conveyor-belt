@@ -3465,7 +3465,8 @@ its reason. Any other failed case gets no issue: the result shows it as not conf
 failures were not confirmed. When each failed case passes its rerun, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. A flaky case's row says "passed its one rerun". When a saved result ran a case again
 more than one time, or with the other failed cases, the row says that. **Push anyway**, beside a red result, pushes those commits after a confirm. It does not show when each landed commit
-that waits landed after that run ended. **Run full
+that waits landed after that run ended. With Batch pushes after combined tests On, Push landed and Push anyway
+both require the batch checks to pass on the selected commit. **Run full
 test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
 test file. The files that run go on. A run that waited shows "Waited <time> for card test runs to get a test slot" in
 its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
@@ -3509,8 +3510,8 @@ commands name, runs the whole suite ([Releases](releases.md)).
 **Push now**, beside Push landed, pushes the landed commits at once, with no full test run. Click it, then click again.
 It pushes main as Conveyor does after each card when the rule is On. When **Test before a push** or **Batch pushes
 after combined tests** is On, the test files linked to the landings since the last push run first, as before each push.
-When Batch pushes after combined tests is On and has `pushbatchtests` set to `all`, every test file of the commit runs in
-place of the linked ones, except the runners of the whole suite.
+With Batch pushes after combined tests On, `linked` adds the Card Spine. With `pushbatchtests` set to `all`,
+every test file of the commit runs except the runners of the whole suite. The batch checks follow the tests.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
 for a push. Push landed and Push now are both greyed while a push is under way, as one push runs at a time. A stale

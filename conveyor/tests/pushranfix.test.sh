@@ -14,6 +14,100 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/sigurg.sh"
 
+batchfixture() { # <on|off> <check command>
+  pushfix true
+  echo good > "$R/lib/cart.js"
+  echo : > "$R/lib/core.test.js"
+  echo : > "$R/lib/cached.test.js"
+  git -C "$R" add lib && git -C "$R" commit -qm combined && tip=$(git -C "$R" rev-parse HEAD) ||
+    fail "could not make the combined commit"
+  tune --arg cc "$2" '.test.cardSpine = ["lib/core.test.js","lib/cached.test.js"] | .test.checkCommand = $cc'
+  loop control rules push=on "pushbatch=$1" pushbatchwhen=5 >/dev/null || fail "could not set pushbatch=$1"
+}
+
+# A linked-only pass skipped the Spine and the combined checks, or ran them once per landing.
+t_batchspine() {
+  local tip
+  batchfixture on 'echo "$CONVEYOR_CHECKS_BASE $(git rev-parse HEAD) $PWD" >> "$STUB/checked"'
+  pushnow 'poststart "$base" "$l1" "$l2"
+    mkdir -p "${TESTCACHE%/*}" && printf "lib/cached.test.js\tlib/cart.js\n" | cachesums "$CONVEYOR_MAIN" |
+      awk -F"\t" -v OFS="\t" "{ \$1 = \$1 OFS \"c0\"; print }" > "$TESTCACHE" || exit 1
+    echo "$tip" > "$PUSHED.tested"
+    push c2 2'
+  [ ! -e "$ST/postcheck.base" ] &&
+    [ "$(sort "$STUB/ran")" = "$(printf '%s lib/cart.test.js\n%s lib/core.test.js' "$tip" "$tip")" ] &&
+    [ "$(cat "$STUB/checked")" = "$base $tip $T/$CASE/cards/pushtest" ] &&
+    [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||
+    fail "wrong batch files, worker, base or push: $(cat "$STUB/ran" "$STUB/checked" "$T/$CASE/push.out" 2>&1)"
+}
+
+# A combined command failure reached origin without a hold or a fix record for the batch.
+t_batchcheckred() {
+  local tip
+  batchfixture on 'echo incompatible; exit 1'
+  pushnow
+  [ -e "$T/$CASE/held" ] && [ "$(st 'select(.step == "push" and .result == "fail") | .kind')" = check ] &&
+    [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$base" ] &&
+    jq -e --arg tip "$tip" --arg base "$base" '.reds[] | select(.sha == $tip) | .post |
+      .base == $base and .checks == ["test.checkCommand"] and (.output | contains("incompatible")) and
+      (.landings | contains("card c1") and contains("card c2"))' "$ST/mainred.json" >/dev/null ||
+    fail "batch failure lost its hold or evidence: $(cat "$T/$CASE/push.out" "$ST/mainred.json" 2>&1)"
+  # Turning batching off must release this hold even with ordinary push checks still on.
+  loop control rules pushbatch=off >/dev/null || fail "could not disable batching"
+  pushnow 'checkheld; [ $? = 1 ]' || fail "disabled batch checks still held the commit"
+}
+
+# Push landed and Push anyway used to publish the selected commit without checking it.
+t_batchfull() {
+  local tip
+  batchfixture on 'git rev-parse HEAD > "$STUB/checked"; exit 1'
+  git -C "$R" commit --allow-empty -qm later || fail "could not advance main"
+  pushnow 'fullpush "$tip" c2 2'
+  [ "$(cat "$STUB/checked")" = "$tip" ] && [ ! -e "$STUB/ran" ] &&
+    [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$base" ] &&
+    jq -e --arg tip "$tip" 'any(.reds[]; .sha == $tip and .post.checks == ["test.checkCommand"])' "$ST/mainred.json" >/dev/null ||
+    fail "full push skipped checks or checked the wrong commit: $(cat "$T/$CASE/push.out")"
+}
+
+# A no-tests pack ran linked files with a guessed command instead of just checking the batch.
+t_batchnotests() {
+  local tip
+  batchfixture on 'git rev-parse HEAD > "$STUB/checked"'
+  tune '.test.command = "" | .test.cardSpine = []'
+  pushnow
+  [ ! -e "$STUB/ran" ] && [ "$(cat "$STUB/checked")" = "$tip" ] &&
+    [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||
+    fail "no-tests batch ran files or missed checks: $(cat "$T/$CASE/push.out")"
+}
+
+# Health lost the batch fix and its landing waited for five cards.
+t_batchfixowed() {
+  local tip
+  batchfixture on 'grep -qx fixed lib/cart.js'
+  pushnow
+  assertfixowed fixed
+}
+
+# A stopped command must leave the same commit eligible for retry.
+t_batchcheckstop() {
+  local tip
+  batchfixture on 'exit 127'
+  pushnow
+  [ ! -e "$T/$CASE/held" ] && [ "$(st 'select(.step == "push" and .result == "fail") | .kind')" = transport ] &&
+    [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$base" ] ||
+    fail "stopped batch command did not leave a retry: $(cat "$T/$CASE/push.out")"
+}
+
+# An ordinary push must not repeat the landing checks or add unlinked Spine files.
+t_batchoff() {
+  local tip
+  batchfixture off 'touch "$STUB/checked"; exit 1'
+  pushnow
+  [ ! -e "$STUB/checked" ] && [ "$(cat "$STUB/ran")" = "$tip lib/cart.test.js" ] &&
+    [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||
+    fail "ordinary push ran batch checks: $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
+}
+
 # The push worker used to lose the time from the landing to the push lock.
 t_dispatchpush() {
   pushfix false
@@ -92,12 +186,16 @@ t_pushranallheld() {
 # snapshot's were null, so status asked for help without naming it. Picked, health and the snapshot name it; landed,
 # the next turn pushes it.
 t_pushranfixowed() {
-  local l3 c
   pushfix true
   loop control rules push=on pushbatch=on pushbatchwhen=5 > /dev/null || fail "control rules push=on pushbatch=on pushbatchwhen=5 failed"
   pushnow
   [ "$(st 'select(.step == "push") | "\(.kind) \(.check)"')" = "check lib/cart.test.js" ] \
     || fail "the run before the push did not fail lib/cart.test.js: $(st 'select(.step == "push")') $(cat "$T/$CASE/push.out")"
+  assertfixowed good
+}
+
+assertfixowed() {
+  local l3 c
   fx_in 'cd "$R" && locked redpick'; c=$(cat "$T/$CASE/run.out"); c=${c%% *}
   [[ $c =~ -0$ ]] || fail "the main-fix card of the failed run was not picked: $(cat "$T/$CASE/run.out")"
   [ "$(loop health | jq -r '.pushError.fix.card')" = "$c" ] || fail "health does not name the fix card $c of the failed run: $(loop health | jq -c .pushError)"
@@ -105,7 +203,7 @@ t_pushranfixowed() {
   pushnow "$STUBPUSH$PUSHTURN"
   [ ! -e "$STUB/pushcalls" ] && [ "$(cat "$T/$CASE/push.out")" = 'the rule Push after a combined test run holds the push until its run is due (pushbatchwhen)' ] \
     || fail "before the fix card landed, the turn did not hold the push for the rule: $(cat "$STUB/pushcalls" "$T/$CASE/push.out" 2>&1)"
-  echo good > "$R/lib/cart.js" && git -C "$R" commit -qam fix && l3=$(git -C "$R" rev-parse HEAD) || fail "the fix could not be committed"
+  echo "$1" > "$R/lib/cart.js" && git -C "$R" commit -qam fix && l3=$(git -C "$R" rev-parse HEAD) || fail "the fix could not be committed"
   fx_in "append \"\$(line $c 0 landed ok '{\"sha\":\"$l3\",\"product\":true}')\""; [ "$RC" = 0 ] || fail "the fix card's landed line could not be written: $(cat "$T/$CASE/run.out")"
   pushnow "$STUBPUSH$PUSHTURN"
   [ "$(cat "$STUB/pushcalls" 2>&1)" = "$c 0" ] && [ "$(cat "$T/$CASE/push.out")" = null ] \

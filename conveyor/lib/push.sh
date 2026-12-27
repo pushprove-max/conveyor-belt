@@ -233,9 +233,10 @@ pushone() { # <card> <issue> [<commit>]
   a=$(pushed) && a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) && before=("$a") && nb=("$a")
   a=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) && before+=("$a") && [ ${#nb[@]} != 0 ] || nb=("${before[@]}")
   # Main as it is now, with its landed lines (mainsha()), runs the test files linked to its landings first (pushtests()),
-  # and that commit is pushed: one that lands meanwhile waits for the next push. A given commit had the full test run.
+  # and that commit is pushed: one that lands meanwhile waits for the next push. A full run still owes batch checks.
   at=${want:-refs/heads/$BRANCH}
-  if [ -z "$want" ] && sha=$(mainsha); then
+  sha=$want
+  if { [ -n "$want" ] && pushbatch; } || { [ -z "$want" ] && sha=$(mainsha); }; then
     pushing "$sha" tests; pushtests "$1" "$2" "$sha" "${before[@]}" || return 1; at=$sha
   fi
   # A pre-push hook that failed naming test files that each pass alone (hookalone()) failed under load, not in the
@@ -1010,8 +1011,9 @@ checkheld() {
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
   pushcheck || on=false
   pushall || all=false
-  local held
-  held=$(recordask checkheld "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
+  local held disabled=''
+  pushbatch || disabled=$PUSHBATCHFAIL
+  held=$(recordask checkheld "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" "$disabled" </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
   [ "$held" = true ]
 }
 # Has the pack's remote this commit? Yes when the last push that worked to its branch, or that branch as last seen
@@ -1322,7 +1324,8 @@ pushfixowed() {
   done < <(
     stdb ask lines cards 2>/dev/null | jq -rs --slurpfile r <(jq -c '[.reds[]? | objects]' "$MAINRED" 2>/dev/null || echo '[]') '
       (map(select(.step == "push" and .kind != "transport")) | last // {} | if .result == "fail" and .kind == "check" then (.check | strings) // null else null end) as $k
-      | [($r[0] // [])[] | select(.push != null or ($k != null and any(.cases[]?; (.file // "" | tostring | .[0:100]) == $k))) | .card | strings] as $c
+      | [($r[0] // [])[] | select(.push != null or ($k != null and
+          (any(.cases[]?; (.file // "" | tostring | .[0:100]) == $k) or any(.post.checks[]?; "batch " + . == $k)))) | .card | strings] as $c
       | .[] | select(.step == "landed" and (.card | IN($c[])) and (.sha | type) == "string") | .sha' 2>/dev/null
     if [ -e "$rel" ] && r=$(jq -ce 'objects
       | select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"

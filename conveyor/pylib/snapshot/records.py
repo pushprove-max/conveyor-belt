@@ -122,6 +122,8 @@ def redpush(v):
                 continue
             if r.get("push") is not None:
                 out.append({"check": r["push"].get("check"), "card": r.get("card")})
+            out += [{"check": "batch " + check, "card": r.get("card")}
+                    for check in (r.get("post") or {}).get("checks") or [] if isinstance(check, str)]
             out += [{"check": c["file"][:100], "card": r.get("card")} for c in r.get("cases") or []
                     if isinstance(c, dict) and isinstance(c.get("file"), str)]
     except (AttributeError, TypeError):

@@ -112,10 +112,11 @@ def pushes(q, lines, args):
                 print(r["time"], r["card"], r["issue"], r["sha"])
                 break
         return
-    tip, ran, prefix, on, allchecks = args
+    tip, ran, prefix, on, allchecks, disabled = args
     p = next((r for r in reversed(lines) if r.get("step") == "push"), {})
     reason = p.get("reason") or ""
     held = p.get("result") == "fail" and p.get("kind") == "check" and p.get("sha") == tip and (
+        not disabled or not reason.startswith(disabled)) and (
         not reason.startswith(ran) or (on == "true" and (allchecks == "true" or prefix not in reason)))
     print(views.enc(held))
 
@@ -201,7 +202,7 @@ def answer(folder, cache, args, data, unknown):
 
 
 ARITY = {"turncards": 0, "revive": 0, "revivefiling": 0, "filingopen": 1, "cardsother": 0, "owed": 0,
-         "checkheld": 5, "urgent": 1, "redfix": 1, "upnext": 0, "ovlended": 0, "dayspent": 3}
+         "checkheld": 6, "urgent": 1, "redfix": 1, "upnext": 0, "ovlended": 0, "dayspent": 3}
 
 
 def run(folder, args, data=b""):

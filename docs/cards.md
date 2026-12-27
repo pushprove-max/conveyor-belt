@@ -2259,13 +2259,15 @@ Before the loop pushes main, and before Push now, Conveyor runs the test files t
 `.conveyor/test-links.json` link to the landings since the last push. Each file runs alone, once for each commit of
 main. When more than one file must run, the pack sets `test.fileCommand` and more than one test slot is free, the
 files run side by side, each in its own process on its own test slot. A file does not run again when it passed before, for example in a card's Test step, and none of the files that it
-reads changed since that pass. When the rule Push after a combined test run is on and has `pushbatchtests`
-set to `all`, every file runs. This run never runs a test runner or the whole suite. If a file fails, Conveyor runs that file on each landing
+reads changed since that pass. With Push after a combined test run on, `linked` adds the Card Spine.
+With `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
+This run never runs a test runner or the whole suite. If a file fails, Conveyor runs that file on each landing
 in turn to find the landing that broke it. Then it files a main-fix card that names that landing, and it holds the
 push until main changes. When that main-fix card lands, the loop pushes at once, also while the rule Push after a
 combined test run holds other landings, and the Health panel and Needs you name the card as they do for a "Push
 blocked" card. When a run of every file failed and you then set `pushbatchtests` to `linked`, the next push runs the
-linked files on the same commit. Push landed pushes the commit that its full test run tested, so it skips this run. The run
+linked files on the same commit. Push landed and Push anyway skip the file run. With batching on, both still run
+the batch checks on the commit the full suite tested. The file run
 needs `test.fileCommand`, or a `test.list` form that can give the test command one file. Without them, the push goes
 on without the run. With `push.check` off, or the Rules tab's **Test before a push** Off, the push goes on without
 the run too ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). These two do not apply while the

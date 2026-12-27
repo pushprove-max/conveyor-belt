@@ -762,12 +762,20 @@ also when Test before a push is off. If a file fails, no card is pushed. The pus
 the file, or says that the file failed before those landings. The push waits until main moves. When every fix card of a
 failed release has landed, Conveyor pushes those fixes without waiting for the batch so `release-prep` can start again.
 
+After the files pass, Conveyor runs lint if enabled, the project checks and `test.checkCommand` once on the batch.
+This run replaces the separate checks after landing. The checks use the last pushed commit as their base.
+If a check fails, Conveyor records the landings and the failure for a main-fix card. The push waits until main changes.
+If the checks cannot run, Conveyor tries the push again later. Turn off batching to release a batch check hold.
+Push landed and Push anyway run the batch checks on the commit the full suite tested, without repeating the tests.
+With no test command, Conveyor skips the test files and still runs the batch checks.
+
 Two settings in the control record change the run:
 
 - `pushbatchwhen` sets when the run is due. A number from 1 to 100 makes it due when that many landings are not
   pushed. A UTC time of day, `HH:MM`, makes it due once that time has come after a landing that is not pushed.
   `conveyor.sh control rules pushbatchwhen=<1-100|HH:MM>` sets it.
-- `pushbatchtests` sets which tests run. `linked` runs the test files linked to the landings, as above. `all` runs
+- `pushbatchtests` sets which tests run. `linked` runs the Card Spine and the files linked to the landings.
+  Each file runs once unless it already passed with the same inputs. `all` runs
   every test file of main, each one alone, but not the pack's runners of the whole suite (`test.wholeCommands`).
   `conveyor.sh control rules pushbatchtests=<linked|all>` sets it.
 
@@ -2937,7 +2945,8 @@ Merge PR sets who merges the pull request of Land as `pr`.
   `release-prep` holds the merge while a ready card with no GitHub issue waits to start, even though the release limit
   is on, or when the queue or those cards cannot be read. When Test before a push or Push
   after a combined test run is on, Conveyor first runs the test files linked to every card in the pull request (every test file with `pushbatchtests` `all`), each one alone, on the head of
-  `conveyor/landing`. Conveyor merges only when they all pass. A file that fails goes to a main-fix card, as in the run
+  `conveyor/landing`. With Push after a combined test run on, the Card Spine and batch checks also apply.
+  Conveyor merges only when they all pass. A file that fails goes to a main-fix card, as in the run
   before a push. This run needs a pack that can run one test file at a time: `test.fileCommand`, or a `test.list` form
   that can give the test command one file. When both rules are off, Conveyor merges with no test run first. When
   the pack cannot run one test file, Conveyor merges with no test run first while Push after a combined test run is

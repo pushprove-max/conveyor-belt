@@ -2,6 +2,7 @@
 # The records lock serializes a landing with the worker's last look at main. Only the
 # handoff runs under it. In particular, a card that lands during a run need not signal it.
 poststart() { # <pass base> <parent> <landing>
+  pushbatch && return 0
   local post=${STATE%/*}/postcheck pid='' started base=$1 good=$1
   [ "$1" != "$2" ] || [ -e "$post.running" ] || [ -e "$post.error" ] || return 0
   if [ -e "$post.running" ]; then
@@ -56,8 +57,30 @@ postchecks() { # <worktree> <base> <tip> <lint worktree name>
   [ "${#POSTFAIL[@]}" = 0 ]
 }
 
+postreport() { # <base> <last good> <tip> <worktree> <output folder> <lint name> [<batch landings>]
+  local wt=$4 dir=$5 rc=2 entry
+  { postchecks "$wt" "$1" "$3" "$6"; rc=$?; } 3>"$dir/checks" 4>"$dir/command" >"$dir/lint" 2>&1
+  if [ "$rc" = 1 ]; then
+    if [ "$#" = 7 ]; then
+      awk 'NF {print substr($1,1,12) " card " $2 " (#" $3 ")"}' <<<"$7" > "$dir/landings"
+    else
+      git rev-list "$2..$3" > "$dir/commits" &&
+        { endedrecs && recs; } | jq -r --rawfile ids "$dir/commits" '
+          select(.step == "landed" and (.sha as $s | $ids | split("\n") | index($s))) |
+          "\(.sha[:12]) card \(.card) (#\(.issue))"' > "$dir/landings"
+    fi &&
+      entry=$(jq -cn --arg base "$1" --rawfile landings "$dir/landings" --rawfile lint "$dir/lint" \
+        --rawfile checks "$dir/checks" --rawfile command "$dir/command" --args '
+        {checks: $ARGS.positional, base: $base, landings: $landings,
+         output: {lint: $lint, checks: $checks, "test.checkCommand": $command}}' "${POSTFAIL[@]}") &&
+      checkred "$3" "${POSTFAIL[*]}" post "$entry" || rc=2
+  fi
+  [ "$rc" -lt 2 ] || cat "$dir/lint" "$dir/checks" "$dir/command" >&2
+  return "$rc"
+}
+
 postrun() { # <base> <last good> <tip>
-  local dir=$CARDS/mainrun/postcheck wt rc entry POSTFAIL=()
+  local dir=$CARDS/mainrun/postcheck wt rc POSTFAIL=()
   wt=$dir/tree
   # Only the registered worker gets here. Clear a killed worker's checkout outside the landing lock.
   if [ -d "$dir" ]; then
@@ -68,19 +91,8 @@ postrun() { # <base> <last good> <tip>
   git worktree add -q --detach "$wt" "$3" || { rmdir "$dir"; return 2; }
   rc=2
   if deps "$wt"; then
-    { postchecks "$wt" "$1" "$3" postcheck; rc=$?; } 3>"$dir/checks" 4>"$dir/command" >"$dir/lint" 2>&1
-    if [ "$rc" = 1 ]; then
-      git rev-list "$2..$3" > "$dir/commits" &&
-        { endedrecs && recs; } | jq -r --rawfile ids "$dir/commits" '
-          select(.step == "landed" and (.sha as $s | $ids | split("\n") | index($s))) |
-          "\(.sha[:12]) card \(.card) (#\(.issue))"' > "$dir/landings" &&
-        entry=$(jq -cn --arg base "$1" --rawfile landings "$dir/landings" --rawfile lint "$dir/lint" \
-          --rawfile checks "$dir/checks" --rawfile command "$dir/command" --args '
-          {checks: $ARGS.positional, base: $base, landings: $landings,
-           output: {lint: $lint, checks: $checks, "test.checkCommand": $command}}' "${POSTFAIL[@]}") &&
-        checkred "$3" "${POSTFAIL[*]}" post "$entry" || rc=2
-    fi
-    [ "$rc" -lt 2 ] || cat "$dir/lint" "$dir/checks" "$dir/command" >&2
+    postreport "$1" "$2" "$3" "$wt" "$dir" postcheck
+    rc=$?
   fi
   git worktree remove --force "$wt" && rm -rf "$dir" || return 2
   return "$rc"

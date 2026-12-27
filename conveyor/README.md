@@ -176,14 +176,15 @@ If Conveyor cannot find a light model, set the seat with the command above.
   test would run before a card lands.
 - `pushbatch`: the rule Push after a combined test run, off by default. On, the loop pushes no landing until the run
   is due (`pushbatchwhen`). Then it pushes all the landings since the last push together, after their tests pass on
-  main (the run before a push, which then runs even with `push.check` off). A file that fails holds them all, and the
+  main, even with `push.check` off. Lint, the project checks and `test.checkCommand` run once on the batch
+  in place of the separate checks after landing. A file that fails holds them all, and the
   push line names the landing that broke it, or says that it failed before those landings. Landed fix cards of a failed
   release push without waiting for the batch once every fix card has landed. Off, the loop pushes each
   landing as it comes.
 - `pushbatchwhen`: when the run of Push after a combined test run is due: a number of landings not pushed (1 to 100),
   or a UTC time of day, `HH:MM`. The default is in `lib/control-defaults.json`.
-- `pushbatchtests`: which tests that run runs: `linked` (the default), the test files linked to the landings; `all`,
-  every test file of main but the pack's runners of the whole suite.
+- `pushbatchtests` selects the files. `linked` (the default) runs the Card Spine and the files linked to the landings.
+  `all` runs every test file of main except the pack's runners of the whole suite.
 - `serena`: the rule Serena, the card sessions that start with Serena, a code search tool: a list of `build`, `fix`,
   `testfix`, `review` and `judge`, empty (off) by default (`conveyor.sh control rules serena=<role,...|off>`). A
   Claude session of a role in the list gets Serena as its one MCP server, from the file `<card>.mcp.json` beside the
@@ -3374,9 +3375,10 @@ does not run again. Such a run does not run the whole suite again.
   failed case passes its one rerun (flaky): the commit it tested is pushed as on green, and the result says
   "Flaky". Else red: nothing is pushed; press Push landed again once main is green. A press with no landed commit to push is refused.
 - **Push anyway** (`full-test anyway <run id>`), beside a red result: after a confirm that names the failed cases, the
-  commit that red run tested is pushed with no new run, logged (`fulltest.jsonl` in the state folder) as the owner's
+  commit that red run tested is pushed with no new suite run, logged (`fulltest.jsonl` in the state folder) as the owner's
   push over a red suite, with the Board user who confirmed it. The Board sends the id of the red run the confirm named;
-  when a later run has ended since, nothing is pushed.
+  when a later run has ended since, nothing is pushed. With `pushbatch` on, Push landed and Push anyway
+  both require the batch checks to pass on the selected commit.
 
 A release's suite runs its test files one by one or in parallel. `release-prep` and `release-run` take `--serial` or
 `--parallel` for the run. With neither, they use the control record's `suiteMode` (`conveyor.sh control suite-mode

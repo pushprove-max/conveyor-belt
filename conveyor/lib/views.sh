@@ -539,7 +539,10 @@ stopsince() { # <now>
 redheld() { # <file> <command> [<arg>...]
   local lock='' rc f=$1; shift
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock -s -w "$LOCKLIMIT" "$lock" 2>/dev/null
-  { [ -s "$MAINRED" ] && jq -c '[.reds[]? | objects | .card as $c | (select(.push != null) | {check: .push.check, card: $c}), (.cases[]? | objects | select(.file | type == "string") | {check: .file[0:100], card: $c})]' "$MAINRED" 2>/dev/null; } > "$f" || echo '[]' > "$f"
+  { [ -s "$MAINRED" ] && jq -c '[.reds[]? | objects | .card as $c |
+    (select(.push != null) | {check: .push.check, card: $c}),
+    (.post.checks[]? | {check: ("batch " + .), card: $c}),
+    (.cases[]? | objects | select(.file | type == "string") | {check: .file[0:100], card: $c})]' "$MAINRED" 2>/dev/null; } > "$f" || echo '[]' > "$f"
   "$@"; rc=$?
   [ -z "$lock" ] || exec {lock}>&-
   return "$rc"
