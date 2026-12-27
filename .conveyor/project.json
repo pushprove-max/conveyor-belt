@@ -249,6 +249,7 @@
     "conveyor/lib/cardland.sh": ".conveyor/rules/records-state.md",
     "conveyor/commands/plan-file.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/planrun.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/planlaunch.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/plandraft.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/planmock.sh": ".conveyor/rules/records-state.md",
     "conveyor/pylib/*": ".conveyor/rules/records-state.md",

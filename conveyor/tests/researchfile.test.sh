@@ -569,22 +569,14 @@ t_researchfileauthref() {
   rf_setup
   printf '%s\n' "$saved" | env -u CONVEYOR_MAIN bash "$SRC/conveyor.sh" tracker auth set rf-good --type github --method token --token-stdin >/dev/null || fail "set rf-good failed"
   printf '%s\n' "$bad" | env -u CONVEYOR_MAIN bash "$SRC/conveyor.sh" tracker auth set rf-bad --type github --method token --token-stdin >/dev/null || fail "set rf-bad failed"
-  # stub: records token env var name and argv for issue view/edit/create, refusing any wrong token.
-  cat > "$STUB/rf-bin/gh" <<'EOF'
-#!/usr/bin/env bash
-tok=none; [ -z "${GH_TOKEN:-}" ] || tok=GH_TOKEN
-printf '%s\t%s\n' "$tok" "$*" >> "$RF_GHLOG"
-[ "${GH_TOKEN:-}" = "${RF_TOK:-}" ] || { echo "HTTP 401: Bad credentials for ${GH_TOKEN:-ambient}" >&2; exit 1; }
-case "${1:-}:${2:-}" in
-  issue:view) jq -cn --argjson n "${3:-0}" '{number:$n, url:"https://github.com/example/alpha/issues/\($n)"}' ;;
-  issue:edit) echo "https://github.com/example/alpha/issues/${3:-0}" ;;
-  issue:create) echo "https://github.com/example/alpha/issues/9" ;;
-  api:graphql) echo '{"data":{"repository":{"nameWithOwner":"example/alpha","issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}' ;;
-  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
-esac
-EOF
-  chmod +x "$STUB/rf-bin/gh"
+  . "$SRC/tests/helpers/research.sh"
+  rf_auth_stub || fail "research auth stub"
   local -x PATH="$RF_PATH" CONVEYOR_FOREMAN_ASK='case $CONVEYOR_CMD in control) echo "{\"start\":\"queue\"}" ;; "control adopt"*) echo "{\"held\":[9]}" ;; "plugin-issue --judge") echo "project: ok" ;; esac'
+  # An inherited builder home must not override the research lane's auth store.
+  local -x CONVEYOR_OC_CONFIG_HOME=$STUB/other-config CLAUDE_PROJECT_DIR=$STUB/build
+  local -x CONVEYOR_RESEARCH_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+  local -x XDG_CONFIG_HOME=$STUB/research.ochome
+  mkdir "$XDG_CONFIG_HOME" && ln -s "$CONVEYOR_RESEARCH_CONFIG_HOME/conveyor" "$XDG_CONFIG_HOME/conveyor" || fail "research config link"
   jq '.tracker = {type: "github", repo: "example/alpha", authRef: "rf-good"}' "$R/.conveyor/project.json" > "$R/.conveyor/project.json.tmp" && mv "$R/.conveyor/project.json.tmp" "$R/.conveyor/project.json"
   : > "$RF_GHLOG"
   resp=$(cd "$RF_W" && env -u GH_TOKEN -u GH_ENTERPRISE_TOKEN RF_TOK="$saved" CONVEYOR_LANE=research CONVEYOR_MAIN="$R" \

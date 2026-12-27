@@ -19,6 +19,8 @@ COMMAND = re.compile(r'(?:^|[\s(;|&])(?:jq|cat|curl|wget|git|gh_run|gh|read|grep
                      r'python3|node|stdb|load\w*|read\w*|fetch\w*|parse\w*)\b')
 PREDICATE = re.compile(r'\b(?:grep\b[^|;&]*?\s(?:-\w*q\w*|--quiet|--silent)|'
                        r'jq\b[^|;&]*?\s(?:-\w*e\w*|--exit-status))\b')
+CAPTURED_JQ = re.compile(r'=\$\(\s*jq\b')
+JQ_FILE = re.compile(r'=\$\(\s*jq\b[^<]*"\$(\w+)(?:\.[\w.-]+)?"\s+2>/dev/null')
 OUTPUT = re.compile(r'(?<![2>])>>?(?![>&]|\s*/dev/null\b)')
 ECHO_WRITE = re.compile(r'\becho\b[^;|&]*' + OUTPUT.pattern + r'[^;|&]*')
 SIGNAL = re.compile(r'\b(?:raise|throw|die|fail|warn|log|logger|logging|console|error|'
@@ -156,10 +158,10 @@ def shell_sites(pf, dropped):
             dropped['source'] += 1
             continue
         fallback = raw[len(left) + 2:].strip()
-        default = re.match(r'(\w+)=(' + EMPTY + r"""|'(?:\[\]|\{\}|0)'|"(?:\[\]|\{\}|0)")(?=\s|;|$)""", fallback)
-        if PREDICATE.search(left) and not default and not OUTPUT.search(left):
+        default = re.match(r'(\w+)=(' + EMPTY + r"""|'(?:\[\]|\{[^']*\}|0)'|"(?:\[\]|\{\}|0)")(?=\s|;|$)""", fallback)
+        if PREDICATE.search(left) and not CAPTURED_JQ.search(left) and not default and not OUTPUT.search(left):
             dropped['predicate'] += 1
-        elif signals(right):
+        elif signals(right[default.end():] if default else right):
             dropped['signal'] += 1
         elif default and re.search(r'\b' + default[1] + r'=\$\(', left):
             yield Site(no, no, 'default-fallback', default[1], fallback=default[2])
@@ -193,11 +195,14 @@ def closed_sets(pf):
             yield Site(no, end, 'silent-degrade', terminal=True)
 
 
-def use(lines, name, shell=False):
+def use(lines, name, shell=False, collection=False):
     ref = re.compile((r'\$\{?' if shell else r'\b') + re.escape(name) + r'\b')
     for idx, line in enumerate(lines):
         if not ref.search(line):
             continue
+        # A later jq error handler cannot detect an earlier read replaced with valid JSON.
+        if collection and (f'<<<"${name}"' in line or ('| jq ' in line and ref.search(line.partition('| jq ')[0]))):
+            return 'sink'
         if signals(line) or re.search(r'(?:is(?: not)?|[!=]=+)\s*(?:None|null|undefined)\b', line):
             return 'signal'
         if re.search(r'\b' + re.escape(name) + r'\s*=(?!=)', line):
@@ -268,10 +273,11 @@ def index_file(pf, calls, dropped, symbols):
 def assess(owner, site, tail, callers, shell):
     if site.terminal:
         return 'sink'
-    if tail and signals(tail[0]):
+    collection = shell and site.fallback.strip("'\"").startswith(('[', '{'))
+    if tail and signals(tail[0]) and not (collection and f'${site.value}' in tail[0]):
         return 'signal'
     if site.value:
-        return use(tail, site.value, shell)
+        return use(tail, site.value, shell, collection)
     if shell and any(line.strip() not in ('', '}') for line in tail):
         return ''
     sink = bool(GATE.match(owner))
@@ -285,13 +291,21 @@ def assess(owner, site, tail, callers, shell):
     return 'sink' if sink else ''
 
 
-def priority(site):
-    # Empty collections and zero look like usable data even to callers checking for absence.
+def priority(site, evidence):
     if site.detector == 'silent-degrade':
         return 0
-    if site.fallback.strip("'\"") in ('[]', '{}', '0'):
+    # Prefer persisted state over transformations of JSON already in memory.
+    file = JQ_FILE.search(evidence)
+    fallback = site.fallback.strip("'\"")
+    # A replacement object can be written back. A failed scalar probe may just end the check.
+    if file and site.detector == 'default-fallback' and not re.search(r'jq -\w+ "\$', evidence) and (
+            fallback.startswith(('[', '{')) or (fallback == 'null' and file[1].isupper()) or '.commit' in evidence):
         return 1
-    return 2
+    if file and file[1].isupper():
+        return 2
+    if 'JSON.parse(window.localStorage' in evidence or ('json.load(' in evidence and fallback in ('[]', '{}')):
+        return 2
+    return 3 if fallback in ('[]', '{}', '0') else 4
 
 
 def rank(sites, calls, project, dropped):
@@ -323,7 +337,7 @@ def rank(sites, calls, project, dropped):
         item = {'id': pid, 'pairIds': [pid], 'detector': site.detector, 'path': sf.path,
                 'symbol': owner, 'ordinal': ordinal, 'line': site.start, 'evidence': evidence,
                 'evidenceFingerprint': hashlib.sha256(evidence.encode()).hexdigest(), 'callers': context}
-        ranked.append((priority(site), item))
+        ranked.append((priority(site, evidence), item))
     # Input is already in path and line order.
     return [item for _, item in sorted(ranked, key=lambda pair: pair[0])]
 

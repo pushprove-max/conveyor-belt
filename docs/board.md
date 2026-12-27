@@ -287,7 +287,8 @@ shows the host name, **remote** or **local**.
   the percentage when the program reports progress. The status bar still shows **Connected**.
   A disconnect, connection error or session exit replaces the activity dot with the connection status.
 - When you resume OpenCode with `opencode --continue`, the first prompt sets the pane status to `working`,
-  even if you used another CLI in that pane.
+  even if you used another CLI in that pane. A nested `opencode run` leaves the pane status alone,
+  including when it uses the shared OpenCode service.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
   **Keyboard**, **Upload**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**.

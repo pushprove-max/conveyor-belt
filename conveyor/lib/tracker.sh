@@ -94,6 +94,12 @@ gh_run() { # [--timeout <sec>] <gh args...>
   pyargs=(exec --auth-ref "$_GH_AUTH_REF")
   [ -z "$_GH_AUTH_HOST" ] || pyargs+=(--host "$_GH_AUTH_HOST")
   [ -z "$sec" ] || pyargs+=(--timeout "$sec")
+  # OpenCode links conveyor into its private config. Auth must open the original directory.
+  if [[ -n ${CLAUDE_PROJECT_DIR:-} && ${XDG_CONFIG_HOME:-} == "$CLAUDE_PROJECT_DIR.ochome" && -n ${CONVEYOR_OC_CONFIG_HOME:-} ]]; then
+    local -x XDG_CONFIG_HOME=$CONVEYOR_OC_CONFIG_HOME
+  elif [[ ${XDG_CONFIG_HOME:-} == */research.ochome && -n ${CONVEYOR_RESEARCH_CONFIG_HOME:-} ]]; then
+    local -x XDG_CONFIG_HOME=$CONVEYOR_RESEARCH_CONFIG_HOME
+  fi
   PYTHONPATH="$_GH_PYROOT" python3 -S -c "$PYMOD" pylib.forge.github "${pyargs[@]}" -- "$@"
 }
 

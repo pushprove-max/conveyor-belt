@@ -11,6 +11,16 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # ocsetup(), ocwarm(), ocrefused(), ocv2stub(), ocwt(), occlis(), ocseedlast(), OCLOST
 
+# A builder that loses the original config cannot read tracker profiles through precheck.
+t_opencodeauthhome() {
+  ocsetup
+  ocwt
+  echo 'printf "%s\n" "$CONVEYOR_OC_CONFIG_HOME" > "$STUB/oc-home"' > "$STUB/oc-cmd"
+  fx_in 'ocready "$FXWT" && ocexec "$FXWT" 20 opencode:prov/mod-1 "" </dev/null'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/oc-home")" = "$XDG_CONFIG_HOME" ] \
+    || fail "OpenCode lost the original config path: $(cat "$T/$CASE/run.out")"
+}
+
 # Bugs: an OpenCode model is run on Claude Code, or OpenCode runs outside the worktree, on another model, without the
 # card's prompt, or without the guard plugin and the card's settings; its events leave the live record empty (no
 # turns, no action, no usage) or are read as a Claude stream; its line has no tokens, usage or cost, or names an

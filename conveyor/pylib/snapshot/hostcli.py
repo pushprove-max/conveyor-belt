@@ -155,6 +155,8 @@ def _refresh(f, path, installed, account, one):
 
 
 def _publish(path, installed, targets, fresh, answers, errors):
+    # Research and ask can be the first commands to use the state directory.
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with locks.held(path + ".lock"):
         report = _clisread(path)
         clis = report.setdefault("clis", {})

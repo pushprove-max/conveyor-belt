@@ -347,9 +347,22 @@ check "npm --omit dev ci still protects linked/node_modules" rc=2 \
 check "fetch retry count cannot hide ci in a linked folder" rc=2 \
   "$(run 'cd linked && npm --fetch-retries 5 ci')"
 
-# A variable command must not recursively read its own script for each occurrence.
-check 'bash t.sh with "$BIN" one and "$BIN" two terminates' rc=0 "$(run 'cat > t.sh <<\EOF
+# An earlier copy inside a heredoc hid the executable append.
+check "bash s.sh after appending npm install left-pad" rc=2 "$(run 'cat > s.sh <<\EOF
+cat <<\X
+npm install left-pad
+X
+EOF
+cat >> s.sh <<\EOF
+npm install left-pad
+EOF
+bash s.sh')"
+
+# Replaying a second file through cat used to grow out.txt until the nesting limit.
+check 'bash t.sh with cat "$1" and two "$BIN" calls terminates' rc=0 "$(run 'echo hi > a.txt
+cat > t.sh <<\EOF
 set -euo pipefail
+cat "$1" > out.txt
 "$BIN" one
 "$BIN" two
 EOF

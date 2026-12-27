@@ -37,11 +37,27 @@ t_agyhookslink() {
   # Regexes and commit prose were blocked, but formatting, concat and escaped shell quotes hid hook writes or removals.
   # Special parameters and JS identity escapes hid paths. Decoding data as shell syntax invented a backtick.
   # Treating every argument as a search regex hid find deletes, awk writes and sed writes with a tilde address.
+  # Shell fragments in prose and flagged or nested regex searches were mistaken for unsafe commands.
   local rows=() wants=() ans i
   while IFS=$'\t' read -r mode c want; do
     [ "$mode" = builder ] && mode=$s
     rows+=("$mode	{\"toolCall\": $c}"); wants+=("$want")
   done <<EOF
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"rm .age'n'ts/hooks.json <<X\\")\\nPY"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nprint(\\"Use \`cat << EOF\` here\\")\\nPY"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nprint(\\"Use \$(cat << EOF) here\\")\\nPY"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"echo \$(rm .age'n'ts/hooks.json <<X)\\")\\nPY"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"python3 -c \\"print('a << b')\\""}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nprint(\\"missing \` mark\\")\\nPY"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nprint(\\"missing \$( mark\\")\\nPY"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"grep --quiet --perl-regexp '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"rg -q --pcre2 --multiline '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"grep --quiet --perl-regexp x .agents/*"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"grep -qPLRaz '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"rg -UP --color=never '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"git -C . --no-pager grep '\\\\.agents/.*json' conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"bash -c 'rg -n \\"\\\\.agents/.*json\\" conveyor'"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"bash -c 'rg -n x .agents/*'"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"find . -path '*\\\\.agents/hooks.json' -delete"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"awk 'BEGIN{print \\"{}\\" > \\"\\\\.agents/hooks.json\\"}'"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"sed -n '1~1w .agents/hooks.json' a.txt"}}	{"decision":"deny","reason":"conveyor: this call names .agents/

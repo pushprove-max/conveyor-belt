@@ -16,48 +16,48 @@ def source(path, text):
 ROOT = Path(__file__).resolve().parents[2]
 
 # Manual labels for the ranked 40. Match by path, enclosing symbol and evidence, never rank.
-# Count uncertain cases and any new, unlabelled candidates against precision.
+# Count only lost state or changed decisions. Normal absence, display, recomputation and uncertainty count against precision.
 LABELS = [
+    (True, '.claude/dashboard/app.js', 'stored', 's = null'),  # app-layout.save replaces tabs when saving one preference
     (True, '.claude/dashboard/panels/rules.js', 'lastAll', 'return {}'),  # next write loses other repos' undo records
-    (False, '.claude/dashboard/parts/app-feed.js', 'drawTile', 'r = {}'),  # display
+    (True, '.claude/dashboard/panels/rules.js', 'drafts', 'all = null'),  # saving a draft overwrites other projects' drafts
     (False, '.claude/dashboard/terminal-pulse.js', 'readStorageJson', 'return {}'),  # theme and width
     (True, '.claude/dashboard/units.js', 'stored', 'return {}'),  # theme write replaces other stored fields
-    (True, '.claude/scripts/dashboard.sh', 'foremen', '|| bugs=0'),  # skips copying the notes
     (False, '.claude/scripts/dashboard_limit_pricing.py', 'lanes_kept', 'return {}'),  # cache rebuilt
-    (False, '.claude/scripts/dashboard_limit_pricing.py', 'card_costs', 'was = {}'),  # costs recomputed
     (True, '.claude/scripts/dashboard_server_auth.py', 'load_store', 'return {}'),  # corrupt store replaced on mutation
     (False, '.claude/scripts/dashboard_server_auth.py', 'parse_store', 'return {}'),  # first use
-    (True, '.claude/scripts/dashboard_server_auth.py', 'read_store', 'return {}'),  # stat failure denies existing tokens
-    (True, 'conveyor/commands/auto.sh', '<module>', "|| s='[]'"),  # failed read can skip clearing host holds
-    (True, 'conveyor/lib/card.sh', 'visplan', '|| nyes=0'),  # plan approval count
-    (True, 'conveyor/lib/claudelast.sh', 'claudelast', "|| tl='{}'"),  # saved resume constraints
-    (True, 'conveyor/lib/cliupdate.sh', '_cu_busy_scan', "|| recs='[]'"),  # busy check loses records
-    (True, 'conveyor/lib/cliupdate.sh', '_cu_busy_scan', "|| host_clis='{}'"),  # busy check loses CLI paths
-    (True, 'conveyor/lib/followups.sh', 'mainrun', "|| was='{}'"),  # next main test
-    (True, 'conveyor/lib/mainred.sh', 'verdicts', "|| um='[]'"),  # failure classification
-    (True, 'conveyor/lib/mainred.sh', 'verdicts', "|| v='[]'"),  # machine hold
-    (True, 'conveyor/lib/mainred.sh', 'mainprobe', "|| ur='[]'"),  # skips comparison
-    (True, 'conveyor/lib/mainred.sh', 'mainprobe', "|| hits='[]'"),  # rerun controls
-    (True, 'conveyor/lib/push.sh', 'blockcomment', "|| all='[]'"),  # findings omitted from posted comment
-    (True, 'conveyor/lib/redfix.sh', 'pushred', "|| rec='[]'"),  # duplicate fix check
-    (True, 'conveyor/lib/session.sh', 'stopuse', '|| s=0'),  # stopped record duration
-    (True, 'conveyor/lib/snapshot.sh', 'queuedfarkeep', "|| open='[]'"),  # saved parent set
-    (False, 'conveyor/lib/speedproof.sh', 'speedproof', "|| cpus='[]'"),  # names missing CPU seconds
-    (True, 'conveyor/lib/codeaudit.sh', 'ca_waves', "|| pids='[]'"),  # wave prompt omits dispositions
-    (True, 'conveyor/lib/codeaudit.sh', 'ca_run', "|| pids='[]'"),  # single prompt omits dispositions
-    (False, 'conveyor/lib/codeaudit.sh', 'ca_parse', "|| pids='[]'"),  # judge independently checks dossier
-    (True, 'conveyor/lib/suiteplan.sh', 'spparse', "|| names='[]'"),  # test selection
-    (True, 'conveyor/lib/testaction.sh', 'testpick', "|| rec='[]'"),  # parent and pick decisions
+    (False, '.claude/scripts/dashboard_server_auth.py', 'read_store', 'return {}'),  # no store yet
+    (False, 'conveyor/conveyor.sh', '<module>', 'ol_h=$(jq'),  # checkout hint
+    (False, 'conveyor/lib/card.sh', 'switchcode', 's=$(jq'),  # no pending switch
+    (False, 'conveyor/lib/control.sh', 'noprice_', "|| st='{}'"),  # prices recomputed
+    (True, 'conveyor/lib/flaky.sh', 'flaky', "|| rec='{}'"),  # flakyput overwrites previous entries
+    (False, 'conveyor/lib/flaky.sh', 'flakyoff', 'rec=$(jq'),  # absent file keeps nothing off
+    (False, 'conveyor/lib/flaky.sh', 'flakypush', '|| rec='),  # flaky already replaced corrupt state
+    (True, 'conveyor/lib/followups.sh', 'mainrun', "|| was='{}'"),  # forgets last tested SHA and schedule
+    (True, 'conveyor/lib/grow.sh', 'growparts', "|| held=''"),  # split cards lose their parent's hold
+    (False, 'conveyor/lib/grow.sh', 'splitfence', "|| m='{}'"),  # missing notes leave slices held
+    (False, 'conveyor/lib/heals.sh', 'healssweepopen', 'c=$(jq'),  # unreadable counts as open
+    (True, 'conveyor/lib/mainred.sh', 'machineprobe', 'h=$(jq'),  # existing hold skips probe
+    (True, 'conveyor/lib/mainred.sh', 'mainredadd', "|| rec='[]'"),  # new failure replaces prior failures
+    (True, 'conveyor/lib/mainred.sh', 'testlinks', "|| old='{}'"),  # linkput replaces previous links
+    (True, 'conveyor/lib/mainred.sh', 'redpick', "|| rec='[]'"),  # existing red record produces no fix pick
+    (True, 'conveyor/lib/projectreview.sh', '_pa_save_reviewed_state', "|| exp_commit=''"),  # skips commit comparison
+    (True, 'conveyor/lib/push.sh', 'prstate', '|| x=null'),  # replacement drops merge state
+    (True, 'conveyor/lib/reviewretry.sh', 'reviewed', '|| s='),  # overwrites second attempt usage in .spent
+    (False, 'conveyor/lib/run.sh', 'refusetell', 'mk=$(jq'),  # restart notice
+    (False, 'conveyor/lib/selfupdateapply.sh', '_su_carry_mr_warnings', 'tc=$(jq'),  # prior read already lost warnings
+    (False, 'conveyor/lib/selfupdatecancel.sh', 'selfupdate_cancel', 'cur_st=$(jq'),  # idle rewrite needs the same JSON
+    (True, 'conveyor/lib/testaction.sh', 'tcput', "|| rec='[]'"),  # new card replaces the queue
+    (True, 'conveyor/lib/testaction.sh', 'testpick', "|| rec='[]'"),  # queued cards excluded from pick
     (False, 'conveyor/lib/testaction.sh', 'testfacts', "|| fl='[]'"),  # history display
-    (True, 'conveyor/pylib/foreman/run.py', 'size', 'return 0'),  # context_state omits unreadable state
-    (False, 'conveyor/pylib/foreman/terminal.py', 'launch', 'return 0'),  # EOF
-    (False, 'conveyor/pylib/snapshot/cards.py', 'accounts', 'return []'),  # display
-    (False, 'conveyor/pylib/snapshot/facts.py', 'stages_done', 'return {}'),  # absent file
-    (False, 'conveyor/pylib/snapshot/wakes.py', 'read', 'return {}'),  # absent file
+    (True, 'conveyor/lib/testcardact.sh', 'testcardact', "|| rec='[]'"),  # existing cards rejected as unknown
+    (True, 'conveyor/lib/testcardact.sh', 'umbrellaparts', "|| rec='[]'"),  # held parts missed on release
+    (False, 'conveyor/lib/testfiles.sh', 'neverwhy', "|| ld='{}'"),  # parse cache rebuilt
+    (True, 'conveyor/lib/testrules.sh', 'testrulesmatches', "|| fl='{}'"),  # flaky counts omitted from filing rules
+    (True, 'conveyor/lib/testrules.sh', 'testrulespass', "|| log='[]'"),  # filing limits lose prior issues
+    (False, 'conveyor/lib/views.sh', 'health', '|| pl=null'),  # status display
+    (False, 'conveyor/pylib/foreman/run.py', 'size', 'return 0'),  # absent file
     (False, 'conveyor/tools/suiteaudit.py', 'jsonfile', 'return {}'),  # absent file
-    (False, 'hooks/opencode-foreman.js', 'emitState', '.catch'),  # empty callback body
-    (False, 'hooks/units.tsx', '<module>', '.catch'),  # clock also read separately
-    (False, '.claude/dashboard/parts/ct-shell-rules.js', 'needsCount', 'return null'),  # display
 ]
 
 
@@ -139,6 +139,30 @@ jq -er '.ready' state > /dev/null 2>&1 || exit 0
         report = audit.scan([source('gate.sh', code)], 'demo')
         self.assertEqual(report['candidates'], [])
         self.assertEqual(report['coverage']['suppressed']['predicate'], 4)
+
+    def test_captured_jq_state_read_is_not_a_predicate(self):
+        code = 'h=$(jq -ce objects "$MACHINEHOLD" 2>/dev/null) || return 0'
+        report = audit.scan([source('gate.sh', code)], 'demo')
+        self.assertEqual([item['detector'] for item in report['candidates']], ['error-coerced'])
+
+    def test_later_jq_success_cannot_hide_a_lost_queue_behind_generated_json(self):
+        code = """ids=$(jq -cn '$ARGS.positional') || return 0
+copy=$(jq -c '.' <<<"$ids") || return 0
+rec=$(jq -ce '.cards | arrays' "$QUEUE" 2>/dev/null) || rec='[]'
+rec=$(jq -c '. + [1]' <<<"$rec") || return 1
+echo "$rec" > "$QUEUE"
+"""
+        items = audit.scan([source('queue.sh', code)], 'demo')['candidates']
+        self.assertEqual(items[0]['line'], 3)
+
+    def test_log_assignment_and_seed_object_are_silent_state_replacements(self):
+        code = """log=$(jq -c objects "$LOG" 2>/dev/null) || log='[]'
+jq length <<<"$log"
+s=$(jq -ce objects "$1.spent" 2>/dev/null) || s='{"step":"review"}'
+jq . <<<"$s" > "$1.spent"
+"""
+        items = audit.scan([source('retry.sh', code)], 'demo')['candidates']
+        self.assertEqual([item['line'] for item in items], [1, 3])
 
     def test_echo_overwriting_state_is_a_write_but_stderr_is_a_signal(self):
         code = '''x=$(cat state) || x='[]'

@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 
+rf_auth_stub() {
+  # stub: records token env var name and argv for issue view/edit/create, refusing any wrong token.
+  cat > "$STUB/rf-bin/gh" <<'EOF'
+#!/usr/bin/env bash
+tok=none; [ -z "${GH_TOKEN:-}" ] || tok=GH_TOKEN
+printf '%s\t%s\n' "$tok" "$*" >> "$RF_GHLOG"
+[ "${GH_TOKEN:-}" = "${RF_TOK:-}" ] || { echo "HTTP 401: Bad credentials for ${GH_TOKEN:-ambient}" >&2; exit 1; }
+case "${1:-}:${2:-}" in
+  issue:view) jq -cn --argjson n "${3:-0}" '{number:$n, url:"https://github.com/example/alpha/issues/\($n)"}' ;;
+  issue:edit) echo "https://github.com/example/alpha/issues/${3:-0}" ;;
+  issue:create) echo "https://github.com/example/alpha/issues/9" ;;
+  api:graphql) echo '{"data":{"repository":{"nameWithOwner":"example/alpha","issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}' ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+EOF
+  chmod +x "$STUB/rf-bin/gh"
+}
+
 # Install recording stubs for claude, codex, opencode, and agy so exec captures cwd, argv, and guard env.
 researchexec_stubs() {
   # stub: record exact exec'd cwd, argv, and guard/isolation env vars instead of calling real CLIs.
