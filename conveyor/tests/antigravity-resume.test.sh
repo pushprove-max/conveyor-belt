@@ -50,7 +50,7 @@ t_agyapiresume() {
 # Bugs: an agy fix resumed a record of another agent, model, age or context, an id not of OCIDRE's form or a file of two
 # records; fixlost() took an agy try that answered (a SUCCESS, an error after turns), was refused by the API (a 429) or
 # resumed nothing for a lost conversation; resumeid() resumed a build cut off before a step of the model; or an output
-# with no step usage left a stale record.
+# with no step usage kept the build context and let the next fix resume.
 t_agyresumeodd() {
   setup "[$(issue 7 2026-01-01)]"
   fx_in 'w=$T/$CASE/w ok="{\"id\":\"cv-1\",\"agent\":\"antigravity\",\"end\":$EPOCHSECONDS,\"ctx\":60000,\"model\":\"gem-1\",\"account\":\"\",\"step\":\"build\"}" e="{\"event\":\"result\",\"result\":{\"status\":"
@@ -61,8 +61,10 @@ t_agyresumeodd() {
     l none "{\"event\":\"init\",\"conversation_id\":\"cv-1\"}"; l noturns "$e\"ERROR\",\"error\":\"not found\"}}"; l turns "$e\"ERROR\",\"num_turns\":2}}"; l success "$e\"SUCCESS\"}}"
     l api "$e\"ERROR\",\"error\":{\"code\":429,\"message\":\"Resource has been exhausted\"}}}"; l fresh "" ""
     echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\"}" > "$w.out"; resumeid "$w.out" antigravity || echo noanswer=none
-    printf "%s\n" "$ok" > "$w.claudelast"; claudelast "$w" antigravity gem-1 "" fix; [ -e "$w.claudelast" ] || echo nousage=gone'
-  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[cv-1]' 'old=[]' 'big=[]' 'model=[]' 'badid=[]' 'codex=[]' 'two=[]' 'empty=[]' 'missing=[]' none=lost noturns=lost turns=found success=found api=found fresh=found noanswer=none nousage=gone)" ] \
+    printf "%s\n" "$ok" > "$w.claudelast"; claudelast "$w" antigravity gem-1 "" fix
+    jq -c "select(has(\"ctx\")) | {id, step, ctx}" "$w.claudelast"
+    printf "nousage=[%s]\n" "$(fixresume "$w" gem-1 "" antigravity)"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[cv-1]' 'old=[]' 'big=[]' 'model=[]' 'badid=[]' 'codex=[]' 'two=[]' 'empty=[]' 'missing=[]' none=lost noturns=lost turns=found success=found api=found fresh=found noanswer=none '{"id":"cv-1","step":"fix","ctx":null}' 'nousage=[]')" ] \
     || fail "fixresume(), fixlost(), resumeid() or claudelast() on odd agy records and outputs: $(cat "$T/$CASE/run.out")"
 }
 
