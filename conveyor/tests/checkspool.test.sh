@@ -42,7 +42,7 @@ checksfixture() {
 t_checkspoolorder() {
   local d=$T/$CASE s failures status got evp scanners=()
   checksfixture
-  # The fourth scanner can release the first only after another slot has been reaped.
+  # Let the fourth scanner release the first to force out-of-order completion.
   ev_open fourth || fail "cannot open the completion barrier"
   {
     printf 'T=%q CASE=%q\n' "$T" "$CASE"
@@ -83,6 +83,7 @@ EOF
 t_checkspoolstop() {
   local d=$T/$CASE s p evp pid status scanners=() started=() ready=0
   checksfixture
+  scanners+=(.conveyor/checks/{readme-pages,claude-md,no-actions}.sh)
   packcopy conveyor/lib/{testaction,grow,issueform,tracker}.sh conveyor/pylib/fences.py
   mkdir "$d/tmp" && ev_open up || fail "cannot make scanner barrier"
   for s in "${scanners[@]}"; do
@@ -103,8 +104,8 @@ wait
 EOF
   done
   CEILING=${WAIT_CEILING:-120} D=$d TMPDIR=$d/tmp bash "$R/.conveyor/checks.sh" > "$d/out" 2>&1 & p=$!
-  for s in 1 2 3; do ev_wait up || break; ((++ready)); done
-  # A fourth start before any release would exceed the cap.
+  for s in {1..6}; do ev_wait up || break; ((++ready)); done
+  # A seventh start before any release would exceed the cap.
   if ev_wait up 0.2 2>/dev/null; then ((++ready)); fi
   kill -TERM "$p"
   wait "$p"; status=$?
@@ -112,7 +113,7 @@ EOF
   while read -r pid; do
     if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid"; status=1; fi
   done < <(cat "$d/started" "$d/children")
-  [ "$status" = 143 ] && [ "$ready" = 3 ] && [ "${#started[@]}" = 3 ] && rmdir "$d/tmp" \
+  [ "$status" = 143 ] && [ "$ready" = 6 ] && [ "${#started[@]}" = 6 ] && rmdir "$d/tmp" \
     && diff <(sort "$d/started") <(sort "$d/ended") \
     || fail "TERM returned $status with ${#started[@]} scanners or leftover buffers: $(cat "$d/out")"
 }

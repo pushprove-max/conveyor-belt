@@ -61,7 +61,7 @@ reap() {
 }
 submit() {
   local out=$tmp/${#buffers[@]}
-  if [ "${#active[@]}" = 3 ]; then reap; fi
+  if [ "${#active[@]}" = 6 ]; then reap; fi
   buffers+=("$out")
   # One process group per scanner, including any commands it starts.
   set -m
