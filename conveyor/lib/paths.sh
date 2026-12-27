@@ -529,12 +529,9 @@ MISSING='def bare: if .agent == "opencode" then .model | ltrimstr("opencode:") e
 SAMPLES=${STATE%/*}/samples.jsonl # the loop's and the host's samples, one a minute (README.md)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/archive.sh
 DISPATCHLOG=${STATE%/*}/dispatch.jsonl # one line per card start and push, kept ARCHIVE_DAYS days
-# shellcheck disable=SC2034 # read by lib/ovlcards.sh and lib/archive.sh
-OVLLOG=${STATE%/*}/overlap.jsonl  # the same-file check's outcome verdicts and latency (lib/ovlcards.sh), kept ARCHIVE_DAYS days
+# shellcheck disable=SC2034 # read by lib/archive.sh
+OVLLOG=${STATE%/*}/overlap.jsonl  # historical outcomes, kept ARCHIVE_DAYS days
 OVLWAITS=${STATE%/*}/overlap-waits.json
-ovlread() {
-  if [ -e "$OVLWAITS" ]; then cat "$OVLWAITS"; else echo '{}'; fi
-}
 # shellcheck disable=SC2034 # read by lib/turns.sh
 PICKINPUTS=${STATE%/*}/pickinputs PICKFULL=300 # the inputs of the last full pick while idle, and the most seconds the idle loop goes with no full pick (pickidle(), lib/turns.sh)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/partwait.sh

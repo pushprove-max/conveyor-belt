@@ -14,22 +14,19 @@ busyturn() {
   ctlset '.cap = 6 | .lanes = [["issue"],["issue"],["issue"],["issue"],["red"],["hand"]]'
   for n in 1 2 3 4; do heldline "c$n" "$n" "$n"; done
   case $1 in
-    edit) ctlset '.rules.overlap = false' ;;
     release)
       ctlset '.lanes[5] = ["release"]'
       printf '%s\n' 'cA 2026-11-01T00:00:00Z Release fix: v1' | ppcards
       ppback cA
       ppgh : '' '{"state":"CLOSED"}'
-      jq '.cards[0].body += "\nDepends on: other/repo#5"' "$ST/testactions/cards.json" > "$STUB/c.new" &&
-        mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "could not set the release dependency"
-      fx_in 'tcovl add cA 8' ;;
+      jq '.cards[0].body += "\nDepends on: other/repo#5\nDepends on: #8" | .cards[0].ovlDeps = [8]' "$ST/testactions/cards.json" > "$STUB/c.new" &&
+        mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "could not set the release dependency" ;;
     red) jq -cn '{reds: [{sha: "deadbeef0000", cases: [{case: "a.test.sh: t", file: "a.test.sh"}]}]}' > "$ST/mainred.json" ;;
     now) loop control now 7 >/dev/null || fail "control now 7 was refused" ;;
   esac
   fx_in 'asking=1 building=4 cap=6 left=5 pct="" running=4 serve=1 started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=()
     runcards="c1 c2 c3 c4"
-    CONVEYOR_OVERLAP_CMD=$(asknone)
     cardrun() { echo "started $2"; }
     eval "$(declare -f turnpick | sed "1s/^turnpick /fullpick /")"
     turnpick() { echo pick; fullpick; }
@@ -39,18 +36,28 @@ busyturn() {
     fi
     if [ '"$1"' = late ]; then locked control now 7 >/dev/null || exit 8; fi
     if [ '"$1"' = land ]; then
+      # A full set of issue lanes used to leave a landed wait behind without a queued card file.
+      echo "{\"#7\":null}" > "$ST/overlap-waits.json"
       turnpicked
+      [ ! -e "$ST/overlap-waits.json" ] || { echo "busy lanes kept the landed wait"; exit 8; }
+      echo "{\"#7\":\"c1\",\"#8\":\"c4\"}" > "$ST/overlap-waits.json"
       locked append "$(line c4 4 landed ok "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}")" || exit 1
       echo landed
       runcards="c1 c2 c3" building=3 running=3
+      turnpicked; wait
+      jq -e ". == {\"#7\":\"c1\"}" "$ST/overlap-waits.json" >/dev/null || exit 8
+      locked append "$(line c1 1 landed ok "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}")" || exit 1
+      echo covered
+      runcards="c2 c3" building=2 running=2
     fi
     turnpicked; wait'
 }
 
-# Free specialist lanes used to trigger a full pick until an ordinary lane opened.
+# A free lane must not start #7 while its covering card c1 is still building.
 t_pickturnbusy() {
   busyturn land
-  [ "$(cat "$T/$CASE/run.out")" = $'landed\npick\nstarted 7' ] || fail "expected one pick after c4 landed: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/run.out")" = $'landed\npick\ncovered\npick\nstarted 7' ] || fail "expected #7 only after c1 landed: $(cat "$T/$CASE/run.out")"
+  [ ! -e "$ST/overlap-waits.json" ] || fail "the pick left a retired covering wait on #7"
 }
 
 # The early lane check used to refuse a lane that opened after the turn read control.
@@ -97,10 +104,9 @@ t_pickturnurgent() {
 
 latepick() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03), $(issue 10 2026-01-04)]"
-  ctlset '.cap = 1 | .rules.overlap = true'
+  ctlset '.cap = 1'
   [ "${2:-}" != full ] || heldline cBusy 6 1
   fx_in 'asking=1 building=0 cap=1 left=5 pct="" running=0 serve=1 started=0 ctl=$(ctl) issues=$(cat "$STUB/issues.json")
-    CONVEYOR_OVERLAP_CMD=$(asknone)
     declare -A mine=() ranon=()
     cardrun() { echo "started $2"; }
     '"$1"
@@ -176,9 +182,9 @@ t_pickturnlatewait() {
   latepick 'locked control cap 2 >/dev/null || exit 8
     cap=2 ctl=$(ctl) tries=0 runcards=""
     issues=$(jq -c "map(if .number == 10 then .body += \"\\nDepends on: #9\" else . end)" <<<"$issues")
-    eval "saved_$(declare -f overlap)"
-    overlap() {
-      saved_overlap "$@" || return 1
+    eval "saved_$(declare -f pickentries)"
+    pickentries() {
+      saved_pickentries "$@" || return 1
       tries=$((tries + 1))
       [ "$tries" != 1 ] || locked control now 10 >/dev/null || exit 8
     }
@@ -194,9 +200,9 @@ t_pickturnlatewait() {
 t_pickturnlowercap() {
   latepick 'locked control cap 2 >/dev/null || exit 8
     cap=2 ctl=$(ctl) building=1 running=1 mine[1]="cBusy 6"
-    eval "saved_$(declare -f overlap)"
-    overlap() {
-      saved_overlap "$@" || return 1
+    eval "saved_$(declare -f pickentries)"
+    pickentries() {
+      saved_pickentries "$@" || return 1
       locked control cap 1 >/dev/null && locked control now 8 >/dev/null || exit 8
     }
     turnpick; wait' full
@@ -221,15 +227,14 @@ t_pickturnholdcap() {
     || fail "hold and lost slot did not stop the third choice: $(cat "$STUB/choices" "$T/$CASE/run.out")"
 }
 
-# A lane edit and two additions must exhaust one budget, even if the loop wakes.
+# Three additions to now must exhaust one budget, even if the loop wakes.
 t_pickturnlatelimit() {
   latepick 'tries=0 nudged=1 ISSUESWOKE=0 runcards=""
-    eval "saved_$(declare -f overlap)"
-    overlap() {
-      saved_overlap "$@" || return 1
+    eval "saved_$(declare -f pickentries)"
+    pickentries() {
+      saved_pickentries "$@" || return 1
       tries=$((tries + 1))
-      if [ "$tries" = 1 ]; then locked control lanes "[[\"issue\"]]" >/dev/null || exit 8
-      else locked control now "$((tries + 6))" >/dev/null || exit 8; fi
+      locked control now "$((tries + 6))" >/dev/null || exit 8
     }
     turnpicks; wait
     echo "tries $tries"'
@@ -379,7 +384,7 @@ t_pickturnownrule() {
     || fail "with #7 still ready after control force 7 during the plan, the turn ended empty (or gave no why): $out"
 }
 
-# The same-file batch omitted urgent #7, then blocked it. Only ordinary #9 should reach the judge.
+# Priority picks must precede the ordinary queue.
 t_pickturnshare() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
   loop control cap 4 > /dev/null && loop control now 8 > /dev/null || fail "cap 4 or control now 8 was refused"
@@ -389,7 +394,6 @@ t_pickturnshare() {
   fx_in 'locked append "$(line cWaiting 11 picked ok "{\"title\":\"Waiting\"}")" || exit 1
     live() { echo "{\"cWaiting\":{\"waits\":{\"on\":\"retry-7\"}}}"; }
     cardrun() { echo "$2" >> "$T/$CASE/started"; }
-    CONVEYOR_OVERLAP_CMD="grep -c \"picked\" \"$STATE\" >> \"$T/$CASE/counts\"; $(asknone)"
     asking=1 urgent="[7]" red="deadbeef0000" redtc="" building=0 others=0 cap=4 left=5 pct="" now=running inuse=0 running=0
     serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json") ONLY=""
     self= why= blockrun=0 rev=0 tst=0 said=
@@ -399,8 +403,6 @@ t_pickturnshare() {
   local out; out=$(cat "$T/$CASE/run.out")
   grep -qx 'order: 0 7 8 9' <<<"$out" \
     || fail "turnpicks did not start main-red, urgent, now, and queue in order (0 7 8 9): $out"
-  [ "$(cat "$T/$CASE/counts")" = 4 ] && grep -q "^#9 " "$T/$CASE/asked" \
-    || fail "the judge must run only after cWaiting and all three priority picks: $out"
 }
 
 # Without DAYSPENT the unlocked pick priced the day again instead of saving it for the next pick.
@@ -426,7 +428,6 @@ t_pickturnwakenow() {
       building=${#mine[@]}; inuse=$building
       if [ "${did_wake:-}" != 1 ]; then did_wake=1; locked control now 12 > /dev/null; nudged=$((nudged + 1)); fi
     }
-    overlap() { OVL=$1; }
     asking=1 urgent="" red="" redtc="" building=0 others=0 cap=2 left=5 pct="" now=running inuse=0 running=0
     serve=1 pusher="" started=0 waits="" ctl="$c" issues="$i" ONLY=""
     self= why= blockrun=0 bhold="" idles=0 rev=0 tst=0 said= nudged=0 ISSUESWOKE=0 did_wake=0

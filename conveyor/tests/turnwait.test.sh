@@ -460,8 +460,6 @@ dispatchcase() {
     asked >/dev/null || exit 1
     issuesstart() { :; }
     cardchecks() { :; }
-    ovlahead() { :; }
-    overlap() { OVL=$1; OVLN=1; }
     turnupkeep() {
       ev_signal upkeep
       if [ "$event" = end ]; then
@@ -472,7 +470,8 @@ dispatchcase() {
     maintest() { ev_signal side; ev_wait release 60 || : > "$STUB/late"; }
     eval "orig_$(declare -f turnwait)"
     turnwait() {
-      if [ "$started" = 1 ] && [ -n "$serve" ]; then
+      # Let the loop consume pending wakes from the first pick before firing the review record.
+      if [ "$started" = 1 ] && [ -n "$serve" ] && { [ "$event" != record ] || [ -z "$dispatch$nudged$issueready" ]; }; then
         # serveeng runs in a subshell, so the landing must signal the loop instead of $$.
         jq --argjson p "$loopid" --arg t "$(p_started "$loopid")" ".pid=\$p | .started=\$t" "$SAYS" > "$SAYS.new" && mv "$SAYS.new" "$SAYS" || exit 1
         serve=""

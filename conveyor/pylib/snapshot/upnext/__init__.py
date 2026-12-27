@@ -276,8 +276,8 @@ def entry(x, k, o):
     ls = [y.get("name") for y in x.get("labels") or []]
     ctl = o["ctl"]
     rules = ctl.get("rules") if isinstance(ctl.get("rules"), dict) else {}
-    cover = o.get("cover", {}).get(f"#{x['number']}")
     waits = waitsof(x, k.fc, k.open, k.done, k.now) + [d for d in carddeps(x.get("body")) if not k.depdone(d)]
+    cover = o.get("cover", {}).get(f"#{x['number']}")
     if isinstance(cover, str) and x["number"] not in (ctl.get("now") or []):
         waits.append(cover)
     return {**x, "later": o["fu"] not in ls, "p": level(ls, o["prio"]), "rank": rank(ls, o["prio"]), "again": x.get("number") in o["again"],
@@ -423,8 +423,7 @@ def pickpause(ctl, release, run, clock):
 
 
 def pickorder(issues, entries, reds, ctl, fu, release, cap0, maximum, held, urgent, repair, *,
-              only=None, retried=False, pause=None, redcards=(), nowroom=True, building, nobenefit, batch=0,
-              judgedCards=None, preview=None):
+              only=None, retried=False, pause=None, redcards=(), nowroom=True, building, nobenefit, preview=None):
     """Answer one question. Lanes describe alternatives for this pick, never reservations for the next one."""
     pins = ctl.get("order") or []
     slots = lanes(ctl, cap0, maximum)
@@ -462,10 +461,8 @@ def pickorder(issues, entries, reds, ctl, fu, release, cap0, maximum, held, urge
         place = min((pins.index(p) for p in x["pins"] if p in pins), default=len(pins))
         on_now = any(p in now for p in ids)
         first = REPAIR if beyond else NOW_CARD if on_now else NORMAL
-        if first == NORMAL and judgedCards is not None and x["card"] not in judgedCards:
-            reason = reason or "waiting for the same-file check"
         add(x["card"], x["cardKind"], place, first, reason, x["waitsFor"], on_now)
-    answer = pick_answer(rows, ctl, slots, held, full, batch, preview)
+    answer = pick_answer(rows, ctl, slots, held, full, preview)
     retries = {x["number"] for x in issues if x["again"]}
     for row in answer["ready"]:
         row["again"] = row["id"] in retries
@@ -476,31 +473,11 @@ def pickorder(issues, entries, reds, ctl, fu, release, cap0, maximum, held, urge
     return answer
 
 
-def pick_answer(rows, ctl, slots, held, full, batch, preview):
+def pick_answer(rows, ctl, slots, held, full, preview):
     rows.sort(key=lambda t: t[:2])
     if preview is not None:
         preview.update((row["id"], n) for n, (_, _, row) in enumerate(rows))
-    answer = place_rows(rows, ctl, slots, held, full)
-    if batch:
-        # Judge the issue queue even if a card takes its slot. Then simulate shared lanes in pick order.
-        chosen = []
-        for issues_only in (True, False):
-            remaining, used, step = rows, set(held), answer
-            for _ in range(batch):
-                row = next((r for r in step["ready"] if not r.get("skipOverlap")
-                            and (not issues_only or isinstance(r["id"], int))), None)
-                if row is None:
-                    break
-                if issues_only or isinstance(row["id"], str):
-                    chosen.append(row["id"])
-                elif ctl.get("order"):
-                    break  # A wait on the first pinned issue must not promote an unjudged card.
-                if "lane" in row:
-                    used.add(row["lane"])
-                remaining = [r for r in remaining if r[2]["id"] != row["id"]]
-                step = place_rows(remaining, ctl, slots, used, full)
-        answer["batch"] = chosen
-    return answer
+    return place_rows(rows, ctl, slots, held, full)
 
 
 def place_rows(rows, ctl, slots, held, full):
@@ -522,8 +499,6 @@ def place_rows(rows, ctl, slots, held, full):
         if "reason" in row:
             waiting.append(row)
         else:
-            if first in (NOW_CARD, NOW_ISSUE, URGENT, REPAIR, RED):
-                row["skipOverlap"] = True
             ready.append((first, row))
     return {"ready": [r for _, r in sorted(ready, key=lambda t: t[0])], "waiting": waiting}
 
@@ -615,8 +590,7 @@ def pickanswer(lines, old, o, reds, priority):
                        replaced(lines + old, iss, o["ow"]), unrecorded(lines + old), allowed)
     pause = pickpause(ctl, o["release"], o.get("releaseRun"), lambda: time.strftime("%H:%M", time.gmtime(o["now"])))
     answer = pickorder(issues, tc, reds, ctl, o["fu"], o["release"], o["cap0"], o["lmax"],
-                       nobenefit=o["nobenefit"], retried=o["mode"] == "retried", pause=pause, batch=o.get("batch", 0),
-                       judgedCards=o.get("judgedCards"), **priority)
+                       nobenefit=o["nobenefit"], retried=o["mode"] == "retried", pause=pause, **priority)
     if o.get("queueChanged"):
         answer["onlyWait"] = True
     return answer

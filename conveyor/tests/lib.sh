@@ -177,9 +177,6 @@ nocmd() { # <command> <folder for the link folders>: a case hides one CLI so (in
   PATH=$(IFS=:; printf %s "${p[*]}")
 }
 ! command -v agy > /dev/null || nocmd agy "$T/noagy" || { echo "the machine's agy could not be left out of the cases' PATH" >&2; exit 1; }
-# The same-file check before a pick (overlap(), lib/pick.sh) is never a model call here: it fails, so each issue is
-# picked as it is. The fixture enables the check so cases can supply their own answers (ovlcards.test.sh).
-export CONVEYOR_OVERLAP_CMD=false
 # So is the judge of the rule Split large issues (splitcheck(), lib/slices.sh): a case of that rule sets its own
 # (slices.test.sh).
 export CONVEYOR_SPLIT_CMD=false

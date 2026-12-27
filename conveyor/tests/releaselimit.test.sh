@@ -5,8 +5,7 @@
 # waits on an open fix card (its record's fixes, relfixes(), lib/fulltest.sh), pick() takes only that release's fix
 # issues and fix cards, their review follow-ups and a main-red fix card; once each fix has landed or closed, only a
 # main-red fix card until the run starts again (restarted). `release-run stop` (relstopwaiting()) ends it.
-# Each case calls pick() as the loop's turn does, under the records' lock, or the turn's pick itself (turnpick(): the
-# same-file check, then the pick). The record's fixes are never written ahead: the pick reads them itself.
+# The pick reads the release record's fixes itself.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -101,26 +100,19 @@ t_rellimitcards() {
   done
 }
 
-# Bug: the same-file check judged the oldest queued issue, #5, found no clash and stopped; the release limit then dropped
-# #5 and the pick started fix #21 unchecked beside #1's card on the belt. And when the check judged #21 and `release-run
-# stop` ended the wait while the model answered, the pick read the limit again and started #5, never judged. The turn's
-# pick (turnpick(), as run() runs it, cardrun() stubbed to say what it was given) judges #21; the stop comes in the
-# model's answer, NONE. The same turn judges #5, then starts it. #1's card in flight (a stand-in
+# A release stop before the pick must free #5 without stopping #1 (a stand-in
 # in mine) runs on, with no new step: runs() refuses a process freeze() stopped (p_stopped: kill -0 passes on one), proven below.
 t_rellimitturn() {
   setup "$(jq -cs . <(issue 1 2026-01-01 P1) <(issue 5 2026-01-02 P1) <(rlfix 21 OPEN))"
   rlline 1 c1-1 picked; rlrun .
   sleep 60 & local c1=$!; echo "$c1" > "$STUB/card1" # sleep: the stand-in process of #1's card in flight, which the turn must leave running; killed below
-  export CONVEYOR_OVERLAP_CMD='p=$(cat); n=$(sed -n "/^# The queued issues$/{n;p;q}" <<<"$p" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"
-    [ "$n" != "#21" ] || bash "'"$SRC"'/conveyor.sh" release-run stop >> "$STUB/stop.out" 2>&1; echo NONE'
   fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }; c1=$(cat "$STUB/card1"); s1=$(p_started "$c1"); mine[$c1]="c1-1 1"
     asking=1 urgent= red= building=1 cap=3 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(cat "$STUB/issues.json"); runs() { p_alive "$c1" "$s1" && ! p_stopped "$c1" && [ "${mine[$c1]:-}" = "c1-1 1" ]; }
+    pickentries() { bash "$HERE/conveyor.sh" release-run stop > "$STUB/stop.out" 2>&1; }
     waits="" picked=""; turnpick || :; wait; echo "turn waits=$waits"; runs && echo "c1-1 runs"; freeze "$c1" > /dev/null; runs && echo "frozen c1-1 runs"'
-  kill -KILL "$c1" 2>/dev/null; [ "$(tr '\n' ' ' < "$STUB/judged" 2>/dev/null)" = '#21 #5 ' ] && jq -e '(.waitStopped | type) == "string"' "$RUN" > /dev/null \
-    || fail "with release 1.1.0 waiting on #21, #1 on the belt and the wait stopped during the check, the checks (exit $RC) judged '$(cat "$STUB/judged" 2>/dev/null)', not #21 then #5, or the stop failed: $(cat "$STUB/stop.out" "$T/$CASE/run.out")"
+  kill -KILL "$c1" 2>/dev/null; jq -e '(.waitStopped | type) == "string"' "$RUN" >/dev/null || fail "release wait did not stop"
   [ "$(grep -E '^(started|turn) ' "$T/$CASE/run.out" | tr '\n' ' ')" = 'started 5 turn waits= ' ] && [ -z "$(st 'select(.issue == 21) | .card')" ] \
-    && grep -q 'Dropped #21 .*release limit changed' "$T/$CASE/run.out" \
-    || fail "after the limit changed during the check of #21, expected #5 checked and started: $(cat "$T/$CASE/run.out")"
+    || fail "after the release limit changed, expected #5 to start: $(cat "$T/$CASE/run.out")"
   grep -qx 'c1-1 runs' "$T/$CASE/run.out" && ! grep -q 'frozen c1-1 runs' "$T/$CASE/run.out" && [ "$(st 'select(.card == "c1-1") | .step' | tr '\n' ' ')" = 'picked ' ] \
     || fail "#1's card c1-1, in flight through the release limit change, was stopped, dropped from the loop's own or given a step: $(st 'select(.card == "c1-1") | .step' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
 }

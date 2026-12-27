@@ -5,8 +5,10 @@ unset TURNOWN TURNOTHER TURNBUILDING TURNOFF
 PICKENTRIES='to_entries | map(if (.value | has("id") | not) and (.value.file | type == "string") then .value.id = "@\(.key)" else . end | .value)'
 # Send large lists on stdin, never in argv.
 pickrequest() { # <open issues> <mode> <control> [issue view]
-  local c=$3 cover sh gd n lv='{}' reds='[]' pushed='' sha run=null saved=/dev/null
-  cover=$(ovlread) && packget test.surveyHour sh || return 1
+  local c=$3 sh gd n lv='{}' reds='[]' pushed='' sha run=null saved=/dev/null
+  local cover='{}'
+  if [ -e "$OVLWAITS" ]; then cover=$(<"$OVLWAITS") || return 1; fi
+  packget test.surveyHour sh || return 1
   gd=$(jq -r --slurpfile i <(printf '%s' "$1") 'select((.guard // .guard5h) != null) | .cards // {} | keys[] | select(tonumber? | IN($i[0][].number))' <<<"$c" \
     | while read -r n; do ! cardheld "$c" "$n" || echo "$n"; done) || return 1
   [ -z "$gd" ] && gd='[]' || gd=$(jq -cs . <<<"$gd") || return 1
@@ -30,11 +32,11 @@ pickrequest() { # <open issues> <mode> <control> [issue view]
     --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson release "${RELONLY:-null}" \
     --arg main "$MAIN" --arg branch "$BRANCH" --argjson now "${CONVEYOR_NOW:-$EPOCHSECONDS}" --arg readAt "$(issuesreadat)" \
     --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" --argjson nowMax "$NOWMAX" --argjson limit "${lim:-null}" \
-    --argjson batch "${PICKBATCH:-0}" --argjson held "${LANESHELD:-[]}" --argjson back "${back:-[]}" \
+    --argjson held "${LANESHELD:-[]}" --argjson back "${back:-[]}" \
     --arg mine "${TURNOWN:-}" --arg other "${othercards:-}" --arg past "${TURNOFF:-}" --arg sent "$pushed" \
     --slurpfile live <(printf '%s' "$lv") --slurpfile reds <(printf '%s' "$reds") --slurpfile run <(printf '%s' "$run") \
     --slurpfile entries <(printf '%s' "${pickentries:-[]}") --slurpfile far <(printf '%s' "${pickfarrows:-[]}") \
-    --slurpfile open "$saved" --arg saved "$saved" --argjson judgedCards "${OVLCARDS:-null}" \
+    --slurpfile open "$saved" --arg saved "$saved" \
     --arg view "${4+x}" --arg all "${4:-}" '
     def ids: [splits("\\s+") | select(length > 0)];
     $ARGS.named + {issues: ., shuts: [$shut,$own,$eng], own: ($mine|ids), others: ($other|ids),
@@ -60,12 +62,51 @@ upnext() { # <issues> [mode] [all] [control] for issue views and dry picks
   recordask upnext <<<"$request"
 }
 
+# Drop only generated waits on targets that ended without landing.
+dropwait() { # <queued entry> <card id or issue number>
+  local lock rec new
+  { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || return 1
+  rec=$(jq -ce '.cards | arrays' "$TACARDS") || { exec {lock}>&-; return 1; }
+  new=$(jq -c --arg e "$1" --arg d "$2" '($d | if test("^[0-9]+$") then tonumber else . end) as $v | ("Depends on: " + if ($v | type) == "number" then "#\($v)" else $v end) as $l
+    | {cards: map(if .id != $e then . else (.body // "" | split("\n")) as $b | (.ovlDeps // [] | arrays) as $w
+      | if ($w | index([$v])) == null then .
+        else .body = ($b | map(select(. != $l)) | join("\n")) | .ovlDeps = ($w - [$v]) | if .ovlDeps == [] then del(.ovlDeps) else . end end end)}' <<<"$rec") \
+    || { exec {lock}>&-; return 1; }
+  printf '%s\n' "$new" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; }
+  exec {lock}>&-
+}
+
+endedwaits() { # <open issues json>
+  local e x r
+  [ -s "${TACARDS:-}" ] && jq -e 'any(.cards[]?; (.ovlDeps // []) != [])' "$TACARDS" >/dev/null 2>&1 || return 0
+  r=$(recordask ovlended <<<"[$(<"$TACARDS"),$1]") || return 1
+  while IFS=$'\t' read -r e x; do
+    [ -z "$e" ] || dropwait "$e" "$x" || echo "conveyor: the generated Depends on: line for $x could not be taken out of card $e; it waits on it" >&2
+  done <<<"$r"
+}
+
+# Keep legacy waits only while their covering cards are open, even when no lane is free.
+pickwaits() {
+  local active waits
+  [ -e "$OVLWAITS" ] || return 0
+  active=$(recordask turncards </dev/null) || return 1
+  waits=$(jq -ce --slurpfile active <(printf '%s' "$active") '
+    ($active | INDEX(.card)) as $open | with_entries(select(.value != null and $open[.value] != null))' "$OVLWAITS") ||
+    { echo "conveyor: could not read covering waits in $OVLWAITS" >&2; return 1; }
+  if [ "$waits" = '{}' ]; then
+    rm -f "$OVLWAITS" || return 1
+  elif [ "$waits" != "$(<"$OVLWAITS")" ]; then
+    printf '%s\n' "$waits" > "$OVLWAITS.new" && mv -f "$OVLWAITS.new" "$OVLWAITS" || return 1
+  fi
+}
+
 pickentries() { # Read parent and remote dependencies before taking the records lock.
   local have
+  endedwaits "$1" || return 1
   [ -e "$TACARDS" ] || return 0
   have=$(stdb ask issue cards 0 && echo && pickended) && pickentries=$(jq -ce ".cards | arrays | $PICKENTRIES" "$TACARDS") &&
     pickentries=$(tcparents "$pickentries" "$1" "$have") || return 1
-  [ -n "${preview:-}" ] || tcparentskeep "$pickentries"
+  tcparentskeep "$pickentries"
   pickfarrows=$(tcfar "$pickentries" "$have") || return 1
 }
 pickbacks() {
@@ -104,13 +145,13 @@ pickstamp() {
 
 pickquery() { # <issues> <mode> <control>
   local req start
+  [ ! -e "$OVLWAITS" ] || picklocked pickwaits || return 1
   req=$(pickrequest "$@") || { echo "conveyor: could not read the record server's pick inputs" >&2; return 1; }
   start=${EPOCHREALTIME/[.,]/}
   answer=$(recordask upnext <<<"$req") || { echo "conveyor: record server pick failed" >&2; return 1; }
   SERVER_US=$(( ${EPOCHREALTIME/[.,]/} - start ))
   jq -se --argjson kinds "$LANEKINDS" 'length == 1 and (.[0] | (.ready | type == "array") and (.waiting | type == "array") and
     all(.ready[]; (.kind | IN($kinds[])) and (.again | type == "boolean") and
-    (if has("skipOverlap") then (.skipOverlap | type == "boolean") else true end) and
     (if has("now") then (.now | type == "boolean") else true end) and
     (.id | if type == "string" then length > 0 else type == "number" and . > 0 and floor == . end)))' <<<"$answer" >/dev/null ||
     { echo "conveyor: record server returned an invalid pick answer" >&2; return 1; }
@@ -142,7 +183,7 @@ pickask() { # <mode> <guard percent> [recheck under lock]
     MAINRED='' PAUSEONLY=1 issues='[]'
   else
     [ -n "$issues" ] || { echo wait; return 0; }
-    pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; pickdrop "the release limit changed after the same-file check" "${n:-${OVLCHOICE:-}}"; return; }
+    RELONLY=$(rellimit "$issues") || return 1
   fi
   ! ghwait >/dev/null && [ -z "$(blocknow "$c")" ] || { [ -n "$PAUSEONLY" ] || echo wait; return 0; }
   if nowjoined "$c"; then echo recheck-now; return 0; fi
@@ -177,10 +218,6 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
   local original=$c openissues=$issues redfile=$MAINRED
   pickask "${1:-}" "${2:-}" || return 1
   [ -n "$answer" ] || return 0
-  if [ -n "${LANESEEN:-}" ] && ! jq -e '.ready[0].now' <<<"$answer" >/dev/null && ! lanesame "$LANESEEN" "$c"; then
-    pickdrop "the lanes changed after the same-file check"
-    return
-  fi
   : "$SERVER_US" "$PICKMODE" # Used by lockstamp and room under the lock.
   if ! jq -e '.ready[0]' <<<"$answer" >/dev/null; then
     if [ -n "${NOWSEEN:-}" ]; then
@@ -249,8 +286,7 @@ pickstart() { # <guard percent> <control at the guard reading> <mode>
   else
     [ "$(state "$c" "$1")" = running ] && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; }
   fi
-  local skipOverlap
-  choice=$(jq -ce '.ready[0]' <<<"$answer") && skipOverlap=$(jq -r '.skipOverlap // false' <<<"$choice") || return 1
+  choice=$(jq -ce '.ready[0]' <<<"$answer") || return 1
   n=$(jq -r .id <<<"$choice") && kind=$(jq -r .kind <<<"$choice") && again=$(jq -r .again <<<"$choice") || return 1
   if [ -n "${TURNBUILDING:-}${LANESHELD:-}" ]; then
     LANEOF=$(jq -c '{(.kind): .lane}' <<<"$choice") || return 1
@@ -276,7 +312,6 @@ pickstart() { # <guard percent> <control at the guard reading> <mode>
     fi
     tctake "$rec" "$i" "$kind" "$lock"; return
   fi
-  pickjudged "$n" "$skipOverlap" || { pickdrop "the same-file check did not judge it" "$n"; return; }
   f=$(pickfields "$n" "$issues") || return 1
   roomwait "$n" || { echo wait; return 0; }
   while card="c$(date -u +%Y%m%dT%H%M%S)-$CTAG-$n"; [ "$(stdb ask hascard retried "$card")" = true ]; do sleep 1; done

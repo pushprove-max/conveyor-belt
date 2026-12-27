@@ -78,7 +78,6 @@ lockedfor() { # <step> <command> [args]
 # locked), a clock that is not a number or one later than now, or a line that is not one JSON object, <line> as it is.
 lockstamp() { # <line>
   local line=$1
-  [ -z "${OVLAHEAD:-}" ] || line=$(jq -c --arg why "$OVLAHEAD" '.overlapAhead = $why' <<<"$line") || return 1
   [ -z "${SERVER_US:-}" ] || line=$(jq -c --argjson us "$SERVER_US" '.serverSec = ($us / 1000000)' <<<"$line") || return 1
   clockstamp "${LOCKAT:-}" '.lockSec = (($us / 1000 | round) / 1000)' "$line"
 }
@@ -955,29 +954,25 @@ ASKSOWNER='the session changed nothing and asks the owner: ' NEEDSOWNER="the ses
 # of the line (upnext's whole list, less those a rule other than the guard leaves out, that wait for the owner's yes
 # before their build or that are stuck) up to and with the first one the pick would take. Each issue before that one
 # waits on its own cause: "held" (the control record holds it), "guard" (the usage guard holds its seats) or a
-# dependency, "overlap" for a covering card or when this loop added its Depends on: line (overlap(), OVL_SEEN; after a
-# restart it reads "Depends on"), else "Depends on". The one the pick would take waits on "guard" while the guard
+# dependency ("Depends on"). The one the pick would take waits on "guard" while the guard
 # pauses the loop (state "paused by guard"), else on "machine hold" while the machine hold stands (a fault of the
 # machine, not a red main: machineheld(), lib/mainred.sh), else on "cap" while every slot is taken or the machine
 # holds it back (room(), ROOMF); with none of these it waits on nothing and is not named. A red main holds no pick
 # back: a card that waits for main's fix leaves its slot (mainwait()). The metrics add these up per card (waitWhy,
 # jq/metrics.jq).
 sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stands]
-  local load mem disk queued='' issues line='' w='' ovl room k full
+  local load mem disk queued='' issues line='' w='' room full
   # Count the same saved queue as the pick. Without a recent list the count is unknown.
   exec 6>>"$SAMPLES.lock" && flock -n 6 || return 0
   p_newer "$ISSUES" "$SAMPLE" && issues=$(issuesopen) && line=$(upnext "$issues" '' all 2>/dev/null) \
     && queued=$(jq -e 'map(select((.hold | not) and .rule == null and (.waits == [] or .forced) and (.before | not))) | length' <<<"$line" 2>/dev/null) || { queued=''; line=''; }
   if [ -n "$line" ] && { [ "$3" = running ] || [ "$3" = "paused by guard" ]; }; then
-    ovl=$(for k in "${!OVL_SEEN[@]}"; do [[ ! $k =~ ^[0-9]+$ ]] || echo "$k"; done | jq -cs .) || ovl='[]'
     room=$(jq -r '.issue | numbers' "$ROOMF" 2>/dev/null) || room=''
     full=false; [[ ${2:-} =~ ^[0-9]+$ && $1 =~ ^[0-9]+$ ]] && [ "$2" -gt 0 ] && [ "$1" -ge "$2" ] && full=true
-    local cover
-    cover=$(ovlread) || return 1
-    w=$(jq -c --argjson cover "$cover" --argjson ovl "$ovl" --arg room "$room" --arg st "$3" --arg mhold "${4:-}" --argjson full "$full" '
+    w=$(jq -c --arg room "$room" --arg st "$3" --arg mhold "${4:-}" --argjson full "$full" '
       def guarded: .rule | IN("the weekly limit guard", "the usage guard");
       def why: if .hold then "held" elif guarded then "guard"
-        elif .waits != [] and (.forced | not) then $cover["#\(.number)"] as $ref | (if (.number | IN($ovl[])) or (.waits | index([$ref])) then "overlap" else "Depends on" end) else null end;
+        elif .waits != [] and (.forced | not) then "Depends on" else null end;
       [.[] | select((.rule == null or guarded) and (.stuck | not) and (.before | not))] as $l
       | ([range($l | length) | select($l[.] | why == null)] | first) as $i
       | [$l[:(if $i == null then ($l | length) else $i + 1 end)][]

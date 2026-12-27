@@ -25,24 +25,24 @@ t_recordtrees() {
 }
 
 # Review finding E2 of self-heals entry h8532fbcface7. Bug it catches: the turn's ordinary pick checked the cap only
-# against the turn's count, so a `land-branch` card that started during the same-file check (overlap(), outside the
+# against the turn's count, so a `land-branch` card that started during queue preparation (pickentries(), outside the
 # records' lock) was missed: at cap 2 with one loop card building, the pick started #7 as a third card. The stand-in
-# overlap() writes that card's worktree line (an open card of #9 naming a live process) when the check runs.
+# pickentries() writes that card's worktree line (an open card of #9 naming a live process) when the check runs.
 t_pickcapother() {
   local alive
   setup "[$(issue 7 2026-01-01)]"; loop control cap 2 > /dev/null || fail "cap 2 was refused"
   sleep 600 & alive=$! # sleep: the land-branch command's process, alive
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
-    overlap() { gonecard c20260101T000000-t-9 9 '"$alive"' "$(p_started '"$alive"')"; OVL=$1; }
-    declare -A shuts=() took=() mine=([999999]="cA 5"); asking="" urgent="" building=1 others=0 cap=2 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues="" OVLTURN=open
+    pickentries() { gonecard c20260101T000000-t-9 9 '"$alive"' "$(p_started '"$alive"')"; :; }
+    declare -A shuts=() took=() mine=([999999]="cA 5"); asking="" urgent="" building=1 others=0 cap=2 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpick'
   kill $alive 2>/dev/null; wait $alive 2>/dev/null
   ! grep -q 'did not ask' "$T/$CASE/run.out" || fail "the case's turn did not reach its pick: $(cat "$T/$CASE/run.out")"
-  [ -n "$(st 'select(.issue == 9 and .step == "worktree")')" ] || fail "the same-file check was not run, so no land-branch card started during it: $(cat "$T/$CASE/run.out")"
+  [ -n "$(st 'select(.issue == 9 and .step == "worktree")')" ] || fail "queue preparation was not run, so no land-branch card started during it: $(cat "$T/$CASE/run.out")"
   [ "$(grep -c 'Dropped #7 .*cap' "$T/$CASE/run.out")" = 1 ] && ! grep -q 'after 3 tries' "$T/$CASE/run.out" \
     || fail "the retry missed the live branch and kept offering #7: $(cat "$T/$CASE/run.out")"
-  [ -z "$(st 'select(.issue == 7)')" ] || fail "cap 2, one loop card and a land-branch card started during the same-file check: the pick started #7 as a third card: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
+  [ -z "$(st 'select(.issue == 7)')" ] || fail "cap 2, one loop card and a land-branch card started during queue preparation: the pick started #7 as a third card: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
 }
 
 # Self-heals entries hd65056e12999 and h71942758c9f0. Bug it catches: loop.json counted a live `land-branch` card in
@@ -77,8 +77,8 @@ t_runoldprobeonce() {
 }
 
 # Self-heals entry hf67e1cc3340a. Bug it catches: after the picks started a card, loop.json had running and cards
-# counted again but building and waiting as the turn counted them before the picks (the same-file check can take
-# OVERLAP_TIMEOUT), so it said three cards building and none waiting beside one running. Of the loop's two cards, #8's
+# counted again but building and waiting as the turn counted them before the picks,
+# so it said three cards building and none waiting beside one running. Of the loop's two cards, #8's
 # (a job of the loop) ends and #9's (adopted, as after a restart) starts to wait (its .idle mark) while the picks run:
 # one card runs, builds and waits, and #8's is gone from running and cards. The case runs run() itself, so it fails too
 # if run() stops counting again after its picks (turnpickstep()). Stand-ins: the ask (turnask()), the picks' idle check
@@ -188,7 +188,6 @@ t_issuereader() {
   serveeng "$SRC" 'nojobs
     ev_open reading && ev_open answered && ev_open finish && asked >/dev/null || exit 2
     ghissues() { ev_signal reading; ev_wait answered 90 || echo timeout >> "$STUB/late"; return 1; }
-    overlap() { OVL=$1; }
     cardrun() {
       echo "$2" >> "$STUB/started"
       if [ "$2" = 7 ]; then ev_wait reading 90 && ev_wait finish 90 && touch -t 202001010000 "$ISSUES"; fi
@@ -255,7 +254,6 @@ t_issuereaderend() {
         cat "$STUB/issues.json"
       fi
     }
-    overlap() { OVL=$1; }
     cardrun() {
       echo "$2" >> "$STUB/started"
       if [ "$2" = 7 ]; then
@@ -324,7 +322,7 @@ t_issuereadererror() {
   [ "$RC" = 0 ] || fail "retry lost the queue error: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches (#4146): a pick checked the age of the turn's copy of the open issues, so a turn whose same-file check
+# Bug it catches (#4146): a pick checked the age of the turn's copy of the open issues, so a turn whose queue read
 # took longer than the age limit started no card. The queue can age before or during the turn.
 picklistage() { # saved|stale|closed|label|priority|empty
   local extra=''
@@ -350,8 +348,7 @@ picklistage() { # saved|stale|closed|label|priority|empty
           cardissueof "$1" "$2" "" "" >/dev/null && depsback "$1" "$2" "$CARDS/$1" && echo "started: issue $2"
       }
     fi
-    overlap() {
-      OVL=$1
+    pickentries() {
       case $HOW in
         saved) touch -d "1 hour ago" "$ISSUES" ;;
         closed|empty) issuesdrop "[7]" || exit 8 ;;
@@ -381,9 +378,9 @@ t_issuefirstread() {
 
 t_picklistsaved() {
   local out; picklistage saved
-  grep -qx 'started: issue 7' <<<"$out" || fail "the saved list aged during the same-file check, and no card started: $out"
+  grep -qx 'started: issue 7' <<<"$out" || fail "the saved list aged during queue preparation, and no card started: $out"
 }
-# A fresh list used to let the turn start #7 after it closed during the same-file check.
+# A fresh list used to let the turn start #7 after it closed during queue preparation.
 t_picklistclosed() {
   local out; picklistage closed
   grep -qx 'started: issue 8' <<<"$out" || fail "the pick did not pass over closed #7 for open #8: $out"
@@ -398,7 +395,7 @@ t_picklistpriority() {
   local out; picklistage priority
   grep -qx 'waits: 1' <<<"$out" && ! grep -q '^started:' <<<"$out" || fail "run did not wait for the new priority: $out"
 }
-# A closed last issue left the turn at none and sent the next NOISSUE probe back to overlap().
+# A closed last issue left the turn at none instead of checking the queue again.
 t_picklistempty() {
   local out; picklistage empty
   grep -qx 'end: empty' <<<"$out" && grep -qx 'probe: empty' <<<"$out" || fail "the turn or probe kept closed #7 ready: $out"
@@ -417,7 +414,7 @@ t_pickliststale() {
 t_turnpausemid() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"; loop control cap 3 > /dev/null || fail "cap 3 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"; overlap() { OVL=$1; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
     stdbkeeps() { [ -e "$STUB/paused" ] || { loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     idles=0 self= why= blockrun=0 rev=0 tst=0 said= # as run() sets them: turnsay() reads them after each start
@@ -434,7 +431,7 @@ t_turnpausemid() {
 t_turnpauseroom() {
   setup "[$(issue 7 2026-01-01)]"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"; overlap() { OVL=$1; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
     mkdir -p "${HOST%/*}" && echo "{}" > "$HOST" || exit 8
     eval "real_$(declare -f roomed)"; roomed() { loop control pause > /dev/null && : > "$STUB/paused"; real_roomed "$@"; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
@@ -453,7 +450,7 @@ t_turnpauseroom() {
 t_picksaybuilding() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; loop control cap 4 > /dev/null || fail "cap 4 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; ev_wait picked; }; cp "$STUB/issues.json" "$ISSUES"; overlap() { OVL=$1; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; ev_wait picked; }; cp "$STUB/issues.json" "$ISSUES"
     stdbkeeps() { [ -e "$STUB/paused" ] || { echo "loop.json: $(jq -c .building "$SAYS")"; loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=4 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     idles=0 self= why= blockrun=0 rev=0 tst=0 said=
@@ -482,16 +479,16 @@ t_roomrefuseonce() {
   # shellcheck disable=SC2016 # expanded inside serveeng
   out=$(RR_PID=$$ RR_STARTED=$started RR_OUT=$d serveeng "$SRC" '
     nojobs; stubissues; turnwait() { :; }
-    # With #7 ready, exercise the real pick and refusal path without starting another loop.
-    refused() { (
+    # After the failed read, exercise recovery and the empty turn without restarting the loop.
+    pickstep() { (
       cd "$R" || exit 1
       declare -A mine=()
       asking=1 building=0 running=0 RUNNING=0 started=0 cap=1 left=1 PICKJQ=$STATE.pickjq
       serve="" urgent="" red="" pct="" waits="" pusher="" now=running
       ctl=$(ctl) && issuesaved || exit 1
       turnpickstep
-      [ "$?" = 1 ] && [ -s "$ROOMWHYF" ]
-    ) > "$RR_OUT/$1" 2>&1 || { echo "$1 did not refuse: $(cat "$RR_OUT/$1")" >&2; exit 1; }; }
+      [ "$?" = 1 ] && { [ "$1" = empty ] || [ -s "$ROOMWHYF" ]; }
+    ) > "$RR_OUT/$1" 2>&1 || { echo "$1 returned an unexpected pick: $(cat "$RR_OUT/$1")" >&2; exit 1; }; }
     mkdir -p "$MACH/slots" || exit 1
     jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,running:1}'\'' > "$MACH/slots/other-busy.json" || exit 1
     echo "{\"cap\":1}" > "$HOST" || exit 1
@@ -500,29 +497,29 @@ t_roomrefuseonce() {
     jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,running:2}'\'' > "$MACH/slots/other-busy.json" || exit 1
     echo "{\"cap\":2}" > "$HOST" || exit 1
     runends() { turns=$((${turns:-0} + 1)); [ "$turns" -ge 1 ]; }
-    refused cap2
+    pickstep cap2
     issuesaved() { return 1; }
     ( turns=0; run 1 serve ) > "$RR_OUT/askfail" 2>&1 || { echo "askfail failed: $(cat "$RR_OUT/askfail")" >&2; exit 1; }
     [ -e "$REFUSETOLD" ] || { echo "refuse-told was cleared by a failed issue read" >&2; exit 1; }
     stubissues
-    ( turns=0; run 1 ) > "$RR_OUT/afterfail" 2>&1 || exit 1
+    pickstep afterfail
     echo "{\"mode\":\"pause\"}" > "$HOST" || exit 1
-    refused pause
+    pickstep pause
     echo "[]" > "$STUB/issues.json" || exit 1
-    ( turns=0; run 1 ) > "$RR_OUT/empty" 2>&1 || exit 1
+    pickstep empty
     [ ! -e "$REFUSETOLD" ] && [ ! -e "$ROOMWHYF" ] || { echo "refuse-told or room-why survived empty turn" >&2; exit 1; }
     cp "$RR_OUT/issues-one.json" "$STUB/issues.json" || exit 1
-    refused again
+    pickstep again
     echo "{}" > "$HOST" || exit 1
     rm -f "$MACH/slots/other-busy.json" || exit 1
     jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,since:"2026-12-21T00:00:01Z"}'\'' > "$RESTARTF" || exit 1
-    refused mk1
+    pickstep mk1
     echo "{\"mode\":\"pause\"}" > "$HOST" || exit 1
-    refused mkpause
+    pickstep mkpause
     echo "{}" > "$HOST" || exit 1
-    refused mkback
+    pickstep mkback
     echo "{\"mode\":\"pause\"}" > "$HOST" || exit 1
-    refused mkpause2
+    pickstep mkpause2
     rm -f "$RESTARTF" || exit 1' 2>&1) || fail "roomrefuseonce runs failed: $out"
   cnt=$(grep -cF "$why1" "$d/two" || :)
   [ "$cnt" = 1 ] || fail "expected 1 machine-cap refusal over 2 turns (got $cnt): $(cat "$d/two")"
@@ -568,8 +565,8 @@ conveyor: restarting on the new code; 1 cards in flight carry on on def456; a st
 }
 
 # Self-heals entries hc90154703390 and h092f7bb40f9f. Bug it catches: cardsrun() counted every adopted card in took
-# without checking whether its process was still alive, so when an adopted card ended during turnpicks() (e.g. during
-# the same-file check) and a replacement started, turnpickstep()'s post-pick loop.json still listed and counted the
+# without checking whether its process was still alive, so when an adopted card ended during turnpicks()
+# and a replacement started, turnpickstep()'s post-pick loop.json still listed and counted the
 # ended adopted card.
 t_pickedsayadopted() {
   setup '[]'

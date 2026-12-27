@@ -147,9 +147,7 @@ t_pickplantook() {
   [ "$(grep -x '[0-9][0-9]*' <<<"$out" | tr '\n' ' ')" = '7 8 9 10 ' ] || fail "repeated or missing pick: $out"
 }
 
-# Bug it catches: a pick on the turn's shared plan started an issue that the same-file check (overlap()) made wait
-# after the plan: the plan is kept by issue numbers alone, and listed #8 ready. Here the turn takes #7, then #8's body
-# gets `Depends on: #7`, as overlap() writes it: the next pick on the same plan passes #8 over and takes #9.
+# A dependency added after planning must keep #8 waiting on #7, so the next pick takes #9.
 t_pickplanbody() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
   fx_in 'i=$(cat "$STUB/issues.json"); pick "" "" "$i" | cut -d " " -f 2
@@ -212,8 +210,7 @@ t_pickplanday() {
 }
 
 # Bug it catches: the commit took an issue the owner held between the plan and the commit. Here `control hold 7` runs
-# during the plan's GitHub read: #7 is not picked, and #8 is. It also catches the same-file check, which made no call
-# (the belt empty, one free slot), naming #7 judged: the pick then refused #8 as unjudged and started nothing.
+# during the plan's GitHub read. The pick must take #8.
 t_pickplanheld() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
@@ -466,10 +463,7 @@ t_pickplanpause() {
 # land-branch card with `Release fix: 1.1.0`). The dry pick (`pick --dry`) names #21, as the pick takes it. The paused
 # turn asks for the open issues (turnask(), lib/run.sh, in run()'s variables as t_redfixarchived sets them, PPTURN;
 # ISSUES holds the stub's list), and its picks take cX, then #21, then nothing. Both lanes start main-red fixes, lend
-# on, and a main-red fix is ready: the pause starts no main-red fix, so no lane is kept for one (lanequeue(), and the
-# same-file check, overlap()), and the free lane lends itself to the release's fix cards. With cB (#9) in flight on
-# lane 1, the turn's own pick (turnpick()) has the check judge #21: one that kept lane 2 for a main-red fix judged
-# nothing, and the pick then started #21 unjudged.
+# on, and a main-red fix is ready. The pause leaves the lane free for release fixes.
 PPTURN='cp "$STUB/issues.json" "$ISSUES"
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 cap=2 left=5 pct="" now=paused inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     '
@@ -550,11 +544,10 @@ t_pickplanpausefix() {
   heldline cB 9 1
   sleep 60 & local b=$! # sleep: a live cB keeps lane 1 held for assignments(); it is killed, not waited on
   fx_in "$PPTURN"'turnask > /dev/null 2>&1; echo "asked: [$asking] $(jq -c "map(.number)" <<<"${issues:-[]}")"; cardrun() { :; }; mine['"$b"']="cB 9"
-    CONVEYOR_OVERLAP_CMD=$(asknone) building=1 red="" turnpick; wait; for h in "[1]" "[2]"; do LANESHELD=$h pick "" "" "$issues"; done'
+    building=1 red="" turnpick; wait; for h in "[1]" "[2]"; do LANESHELD=$h pick "" "" "$issues"; done'
   kill "$b"
   local out; out=$(cat "$T/$CASE/run.out")
   grep -qxF 'asked: [1] [5,21,22]' <<<"$out" || fail "paused, with release 1.1.0 failed, the turn did not ask for the open issues: $out"
-  grep -q '^#21 ' "$T/$CASE/asked" 2>/dev/null || fail "paused, cB in flight on lane 1, the turn's same-file check (overlap()) kept lane 2 for a main-red fix and did not judge #21, which the pick then started: $(cat "$T/$CASE/asked" 2>&1): $out"
   [ "$(jq -sc '[.[] | select(.step == "picked") | if .issue == 0 then .entry else .issue end]' "$ST/cards.jsonl")" = '[9,"cX",21]' ] \
     || fail "paused, with release 1.1.0 failed and cB (#9) in flight, the picks did not take fix card cX, then fix issue #21, and nothing else: $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $out"
 }
@@ -563,8 +556,7 @@ t_pickplanpausefix() {
 # guard 90 and #21's own seat (`control card`) read at 95%. A pause after a failed sign-in (signinpause()) lifts for
 # no card: the pick took cX. The project's reading at 95% holds the turn, as a running belt's: it asked for no issue
 # and gave up its place in the machine's slot queue (its slot file, wants true before, says false). #21's seat at the guard holds #21: the pick took it, as a pause read as no seat's guard. And once no fix
-# of the run waits (here the run is 1.2.0's), the release limit, which the same-file check reads, takes nothing: it
-# was off, so the check judged ordinary issues it cannot pick.
+# of the run waits, the release limit must keep ordinary issues out.
 t_pickplanpauseheld() {
   ppfixes
   loop control guard 90 > /dev/null && loop control card 21 builder claude-sonnet-5-5 high > /dev/null || fail "guard 90 or #21's seat was refused"
