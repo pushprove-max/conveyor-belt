@@ -1068,11 +1068,13 @@ identify a batch or let a card take its findings back on a retry.
   4. The second model takes each entry that did not pass, one entry to a session. Its change must pass the checks of
      step 2 again, or the entry stays open.
 
-  The files that passed land as two commits, one for step 3 and one for step 4, as `land-branch` lands a branch, with
-  the lint and with no review and no Test step. A lint finding stops that landing: no fix session changes the text that
-  passed. An entry whose file landed, and an entry that the second model calls `STALE`, leaves the list as fixed. Each
-  other entry of the run stays on the list with the mark `fix` and the reason. When a landing fails, no entry of the
-  run leaves the list, and the record gives the reason. The models are the ones that `control heals fix.fixer`,
+  Each of steps 3 and 4 lands the files that fit main in one commit. If main changed a file, Conveyor merges
+  the two edits and checks the result against main again. It never chooses a side in a conflict. The second model
+  takes the files that did not fit once more on the current text. Changes that pass the same checks land in a last
+  commit. A file that main removed or moved stays out. Only comment and doc text can land. Each commit goes through
+  `land-branch` with lint and without review or Test. A lint finding stops that commit. Fixed and stale entries
+  leave the list even if another commit fails. Each other entry keeps its reason.
+  The models are the ones that `control heals fix.fixer`,
   `fix.judge` and `fix.second` set, else the pack's `heals.fix.fixer`, `heals.fix.judge` and `heals.fix.second`
   ([Self-heals fix](configuration.md#self-heals-fix)), else the defaults in `control-defaults.json`.
   Each session runs on the CLI of its model, with the same effort rules as `heals check`.
@@ -1084,9 +1086,12 @@ identify a batch or let a card take its findings back on a retry.
   after 25 minutes. `healsfix.json` in the state folder gives main's commit, the state, the progress of each step, the
   dollars so far, each landing and, once results are written, `counts` (`judgeLanded`, `secondLanded`, `staleDropped`
   and `open`). `judgeLanded` and `secondLanded` count entries whose step landed a commit (entries where main already
-  held the change are not counted). `open` counts every entry that stays open, including entries whose own commit
-  landed when the other landing failed, so those entries count in both. `healsfix-<run id>.jsonl` gives a line for
-  each entry of the run: the result of each step, its model and dollars, and the comment lines before and after.
+  held the change are not counted). `open` counts every entry that stays open. `healsfix-<run id>.jsonl` gives a line
+  for each entry with the result of each step, its model and dollars, and the comment lines before and after.
+- `heals fix land <run id>` starts the same landing for the saved branches of an ended run. Use the 12 digits
+  (hex) from its run file or click **Land the saved work** twice on the Board. The dollar limit, model settings
+  and judge still apply. Each new pass has its own branch, so a failed landing keeps its work.
+  Conveyor keeps branches from up to three runs.
 - `heals fix stop` stops the fix that runs. It lands what passed so far and leaves the other entries open. When no fix
   runs, it exits 2. `heals fix stop <run id>` stops the fix only when its `id` in `healsfix.json` is `<run id>`.
 

@@ -7,6 +7,7 @@ below changes, or from the repository's root: python3 -S -m unittest conveyor/py
 # unit: conveyor/pylib/snapshot/snaptail.py
 # unit: conveyor/pylib/snapshot/declined.py
 # unit: conveyor/pylib/snapshot/heals.py
+import fcntl
 import importlib
 import io
 import json
@@ -539,6 +540,48 @@ class Heals(unittest.TestCase):
             got_real = heals.fixpart(F(d, main=d))
         self.assertEqual(got_noop["landing"], [{"step": "judge", "branch": "heals-fix/cccccccccccc/judge", "landed": True, "nothing": True}])
         self.assertEqual(got_real["landing"], real["landing"])
+
+    def test_fix_kept_branch_disappears_after_prune(self):
+        with tempfile.TemporaryDirectory() as d:
+            rid = "123456789abc"
+            ref = f"refs/heads/heals-fix/{rid}/judge"
+            subprocess.run(["git", "init", "-q", "-b", "main", d], check=True)
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                            "commit", "-qm", "saved", "--allow-empty"], check=True)
+            subprocess.run(["git", "-C", d, "update-ref", ref, "HEAD"], check=True)
+            reason = "rebase it on main first. Nothing recorded: 100644 abcdef123456 1\ta.sh\n"
+            write(os.path.join(d, "healsfix.json"), json.dumps({"id": rid, "state": "done", "landing": [
+                {"step": "judge", "landed": False, "reason": reason}]}))
+            write(os.path.join(d, f"healsfix-{rid}.jsonl"), json.dumps({"file": "a.sh", "why": reason}) + "\n")
+            got = heals.fixpart(F(d, main=d))
+            self.assertTrue(got["landing"][0]["kept"])
+            self.assertEqual(got["landing"][0]["changed"], ["a.sh"])
+            self.assertNotIn("abcdef123456", json.dumps(got))
+            subprocess.run(["git", "-C", d, "update-ref", "-d", ref], check=True)
+            self.assertNotIn("kept", heals.fixpart(F(d, main=d))["landing"][0])
+
+    def test_dead_runner_does_not_hide_a_saved_pass_without_a_landing_result(self):
+        with tempfile.TemporaryDirectory() as d:
+            rid = "123456789abc"
+            subprocess.run(["git", "init", "-q", "-b", f"heals-fix/{rid}/retry1", d], check=True)
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                            "commit", "-qm", "saved", "--allow-empty"], check=True)
+            write(os.path.join(d, f"healsfix-{rid}.jsonl"), json.dumps({"step": "retry1", "result": "open"}))
+            write(os.path.join(d, "healsfix.json"), json.dumps({"id": rid, "state": "running", "pid": 123, "landing": []}))
+            with mock.patch.object(heals.procs, "alive", return_value=False):
+                got = heals.fixpart(F(d, main=d))
+            self.assertEqual(got["state"], "failed")
+            self.assertEqual([x["step"] for x in got["landing"] if x.get("kept")], [got["entries"][0]["step"]])
+
+    def test_saved_launch_without_pid_is_running_only_while_locked(self):
+        with tempfile.TemporaryDirectory() as d:
+            rid = "123456789abc"
+            write(os.path.join(d, f"healsfix-{rid}.jsonl"), json.dumps({"step": "retry", "result": "open"}))
+            with open(os.path.join(d, "healscheck.lock"), "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                write(os.path.join(d, "healsfix.json"), json.dumps({"id": rid, "state": "running", "landing": []}))
+                self.assertEqual(heals.fixpart(F(d, main=d))["state"], "running")
+            self.assertEqual(heals.fixpart(F(d, main=d))["state"], "failed")
 
     def test_fixable(self):
         """Bug caught: the Board's Fix comments with Haiku counted an entry `heals fix` does not take (its file is not

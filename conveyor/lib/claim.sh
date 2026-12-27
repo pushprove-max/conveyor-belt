@@ -905,6 +905,7 @@ landone() { # <the arguments of land()>
   # A checkout set to bare (core.bare=true) fails each git command that needs a work tree (status, diff, merge), so it is named as that, first (#254).
   [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || { echo "$NOTWORK"; return 1; }
   onmain && base=$(git rev-parse "refs/heads/$BRANCH") || return 1
+  [ -z "${healsbase:-}" ] || [ "$base" = "$healsbase" ] || { echo "main moved before the fix landed"; return 1; }
   x=${5:-}; [ -n "$x" ] || x='{}'
   cl=$(claimread "$3.claim") || { echo "cannot read the card's claim; nothing was landed"; return 1; }
   [ -z "$cl" ] || ! jq -e '.passed == true' <<<"$cl" >/dev/null 2>&1 || { echo "$PASSED"; return 1; }

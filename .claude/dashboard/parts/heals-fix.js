@@ -43,7 +43,7 @@
   // [label, tone]: the result, then the second model's yes to an already fixed entry or the judge's grade when not correct.
   // A landed entry names the step that landed it only from its line: a mark of an older run (no line) says Landed alone.
   // A fixed mark with nothing: true, on it or its line, says Already on main: main held its change, so the run landed no
-  // commit for it. An open mark stays Still open with it too (the other commit's landing failed, so nothing was dropped).
+  // commit for it.
   function chipsOf(mark, line) {
     const m = obj(mark), l = obj(line), sec = obj(l.second), jg = obj(l.judge), out = [];
     if (m.result === 'fixed') {
@@ -64,20 +64,44 @@
       ['stale', 'Already fixed, dropped', 'ok', k(c.staleDropped), `${short(m.second)} agreed`],
       ['open', 'Still open', 'warn', k(c.open), openWhy(rec)]];
   }
-  // Why the run's entries stay open, from its lines and landing, each cause once: a failed landing, a NOTCOMMENT
-  // answer, a change of the second model that failed the checks, a FIXED of it that changed nothing (no proof: no check
-  // ran), no verdict of it, and a stop before it took an entry. "none" with no open line; with open lines of none of
-  // these, each entry's own why.
   function openWhy(rec) {
-    const ls = linesOf(rec).filter((l) => l.result === 'open'), why = [];
-    const any = (f) => ls.some((l) => f(obj(l.second), l));
-    if ((Array.isArray(rec && rec.landing) ? rec.landing : []).some((x) => obj(x).landed !== true)) why.push('a landing failed');
-    if (any((s) => s.verdict === 'NOTCOMMENT')) why.push('not a comment job');
-    if (any((s) => s.verdict === 'FIXED' && s.proof && obj(s.proof).pass !== true)) why.push('a check failed');
-    if (any((s) => s.verdict === 'FIXED' && !s.proof)) why.push('the second model changed nothing');
-    if (any((s, l) => l.second && !['FIXED', 'STALE', 'NOTCOMMENT'].includes(s.verdict))) why.push('the second model gave no verdict');
-    if (rec && rec.state === 'stopped' && any((s, l) => !l.second)) why.push('stopped before the second model took it');
-    return why.length ? why.join(', ') : ls.length ? 'each entry says why' : 'none';
+    const counts = new Map(), changed = new Set();
+    for (const l of linesOf(rec)) {
+      if (l.result !== 'open') continue;
+      if (l.changed) { changed.add(l.file); continue; }
+      const s = obj(l.second);
+      const why = s.verdict === 'NOTCOMMENT' ? 'not a comment job'
+        : s.verdict === 'FIXED' && !s.proof ? 'the second model changed nothing'
+        : s.verdict === 'FIXED' && !s.proof.pass ? 'a check failed'
+        : l.second && !s.verdict ? 'the second model gave no verdict'
+        : rec.state === 'stopped' && !l.second ? 'stopped before the second model took it'
+        : /landing failed|commit failed/.test(l.why) ? 'a landing failed' : 'other entries (see reasons)';
+      counts.set(why, (counts.get(why) || 0) + 1);
+    }
+    const why = [...counts].map(([reason, count]) => `${count} ${reason}`);
+    if (changed.size) why.unshift(`${changed.size} file${changed.size === 1 ? '' : 's'} changed on main`);
+    return why.join(', ') || 'none';
+  }
+  function notLanded(rec) {
+    const open = new Set(linesOf(rec).filter((l) => l.changed && l.result === 'open').map((l) => l.file));
+    const reasons = [];
+    for (const l of (Array.isArray(rec.landing) ? rec.landing : []).map(obj)) {
+      const files = (l.changed || []).filter((f) => open.delete(f));
+      if (files.length) reasons.push(`${files.length} of ${l.total} files changed on main during the run: ${files.join(', ')}`);
+      if (!l.landed && !files.length) reasons.push(l.reason || 'no reason on record');
+    }
+    return reasons;
+  }
+  function savedCount(rec) {
+    if (!rec || rec.state === 'running' || !Array.isArray(rec.landing)) return 0;
+    const kept = new Set(rec.landing.filter((l) => obj(l).kept).map((l) => l.step));
+    const lines = linesOf(rec);
+    const rejected = new Set(lines.filter((l) => l.second || obj(l.judge).grade !== 'correct' || !obj(l.proof).pass).map((l) => l.file));
+    return lines.filter((l) => {
+      if (l.result !== 'open') return false;
+      if ('step' in l) return !l.changed && kept.has(l.step);
+      return kept.has(obj(obj(l.second).proof).pass ? 'second' : rejected.has(l.file) ? null : 'judge');
+    }).length;
   }
   // The cost lines of a run: the entries each model took and its usd. A judge and a second session take one entry
   // each, so their usd add up; a fixer session takes up to 10 entries of a file, and each of its lines names the
@@ -96,7 +120,7 @@
     return (Array.isArray(rec && rec.landing) ? rec.landing.map(obj) : [])
       .filter((l) => l.landed === true && l.nothing !== true && !(base && typeof l.sha === 'string' && l.sha.length >= 7 && base.startsWith(l.sha))).length;
   };
-  const logic = { fixable, short, estimate, chipsOf, tilesOf, costsOf, commitsOf };
+  const logic = { fixable, short, estimate, chipsOf, tilesOf, costsOf, commitsOf, notLanded, savedCount };
 
   const STEPS = [['fixer', (m) => `1. ${short(m.fixer)} fixes`, 'One session for each file, comment and doc text only', ''],
     ['checks', () => '2. No code changed?', 'A parser proof and the check step, with no model', ' files'],
@@ -113,13 +137,13 @@
   // fixer: the short name of the fixer a start runs on (fixerOf), null when the list names none.
   const fixerOf = (x) => { const m = x ? chk.modelOf(x, 'fix.fixer').model : null; return m ? short(m) : null; };
   function make(sig, mode, ask, repo, run, fixer) {
-    const label = mode === 'stop' ? 'Stop the fix run' : mode === 'none' ? 'No comment or doc entry is open' : `Fix comments${fixer ? ` with ${fixer}` : ''}`;
+    const label = mode === 'land' ? 'Land the saved work' : mode === 'stop' ? 'Stop the fix run' : mode === 'none' ? 'No comment or doc entry is open' : `Fix comments${fixer ? ` with ${fixer}` : ''}`;
     const b = S.ctx.text.fill(h('button', 'btn btn-quiet sh-fixrun-btn'), label, null, new Set(), 'notes');
-    b.type = 'button'; b.dataset.act = mode === 'stop' ? 'heals-fix-stop' : 'heals-fix'; b.dataset.focus = 'heals-fix'; b.dataset.sig = sig;
+    b.type = 'button'; b.dataset.act = run ? `heals-fix-${mode}` : 'heals-fix'; b.dataset.focus = mode === 'land' ? b.dataset.act : 'heals-fix'; b.dataset.sig = sig;
     if (!sig || mode === 'none') return b;
     const words = S.ctx.text.fill(document.createDocumentFragment(), mode === 'stop' ? 'Click again to stop the fix run' : ask, null, new Set(), 'notes');
     return S.ctx.twice(b, mode === 'stop' ? 'final' : 'spend', words, () => {
-      if (repo) chk.post(mode === 'stop' ? 'heals-fix-stop' : 'heals-fix', mode === 'stop' ? [run] : [], repo, mode === 'stop' ? 'Not stopped' : 'Not started');
+      if (repo) chk.post(b.dataset.act, run ? [run] : [], repo, mode === 'land' ? 'Not landed' : mode === 'stop' ? 'Not stopped' : 'Not started');
     });
   }
   const button = () => make('', 'start', '', null);
@@ -147,6 +171,14 @@
     if (b.dataset.sig !== sig) { const f = make(sig, mode, ask, repo, mode === 'stop' ? rec.id : null, fixer); b.replaceWith(f); b = f; }
     b.disabled = !x || S.busy || mode === 'none' || unknown;
     S.ctx.setAttr(b, 'title', titleOf(x, unknown, estimate(part, 1, at, rec, now), at));
+    const count = savedCount(rec), key = JSON.stringify([repo, rec && rec.id, count]);
+    let land = head.querySelector('[data-act="heals-fix-land"]');
+    if (land && land.dataset.sig !== key) { land.remove(); land = null; }
+    if (count && !land) {
+      land = make(key, 'land', `Click again to land up to ${plural(count, 'entry', 'entries')}`, repo, rec.id);
+      b.after(land);
+    }
+    if (land) land.disabled = S.busy;
     const line = head.querySelector('.sh-fixrun-read'), said1 = readSaid(rec, mode === 'start' ? n || 0 : 0);
     line.hidden = !said1;
     S.ctx.setText(line, said1);
@@ -210,9 +242,8 @@
     else { fact(short(c.fixer.model), `${c.fixer.fixed} fixed · ${ctx.money(c.fixer.usd)}`); fact(short(c.judge.model), `${c.judge.judged} judged · ${ctx.money(c.judge.usd)}`); }
     fact(short(c.second.model), `${plural(c.second.entries, 'entry', 'entries')} · ${ctx.money(c.second.usd)}`);
     fact('Per entry', ctx.money(c.perEntry));
-    const ls = Array.isArray(rec.landing) ? rec.landing.map(obj) : [];
     fact('Landed as', `${plural(commitsOf(rec), 'commit', 'commits')} on main, comment and doc text only`);
-    ls.filter((l) => l.landed !== true).forEach((l) => fact('Not landed', said(h('span', null), `The ${l.step === 'second' ? 'second model' : 'judge'} commit: ${l.reason || 'no reason on record'}`, x)));
+    notLanded(rec).forEach((reason) => fact('Not landed', said(h('span', null), reason, x)));
     // The entries this run took off the list, each as the Dropped entries draw it (goneEl(), heals-page.js: its chips
     // and the comment before and after), here at once: the Dropped entries are closed until opened.
     const rows = h('ul', 'sh-dropped sh-fixrun-rows'), mine = (Array.isArray(x && x.dropped) ? x.dropped : []).filter((e) => e && dropOf(e) && e.fix.run === rec.id);

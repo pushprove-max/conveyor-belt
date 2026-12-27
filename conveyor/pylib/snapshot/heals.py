@@ -40,7 +40,7 @@ from .jqv import (
     unique,
 )
 from .records import loads
-from .release import branch, git
+from .release import branch, freelock, git
 from .testfiles import runnerfiles, testpaths, tracked
 
 LINE = re.compile(r"([A-Za-z0-9_./-]+):([0-9]{1,9})")
@@ -553,8 +553,41 @@ def fixpart(f):
     i = v.get("id")
     es = stream(os.path.join(f.st, f"healsfix-{i}.jsonl")) if isinstance(i, str) and re.fullmatch("[0-9a-f]{12}", i) else []
     r = ranout(v)
+    # The launcher holds the check lock before it publishes a saved run and hands it to the runner.
+    if es and r.get("state") == "running" and r.get("pid") is None and freelock(os.path.join(f.st, "healscheck.lock")):
+        r = {**r, "state": "failed", "reason": "The saved landing stopped before the runner recorded its process ID"}
     if "landing" in r:
         r = {**r, "landing": _fixland(f, i, r["landing"])}
+        if r.get("state") != "running" and isinstance(i, str) and re.fullmatch("[0-9a-f]{12}", i) and isinstance(r["landing"], list):
+            refs = git(f, "for-each-ref", "--format=%(refname:strip=4)", f"refs/heads/heals-fix/{i}/")
+            if refs is None:
+                r["landing"].append({"landed": False, "reason": "Git could not list the saved branches"})
+            else:
+                # A stopped machine can leave a branch without a landing result.
+                failed = {x["step"]: x for x in r["landing"] if isinstance(x, dict) and
+                          x.get("landed") is False and isinstance(x.get("step"), str)}
+                for step in refs.splitlines():
+                    if not re.fullmatch("judge|second|retry[0-9]*", step):
+                        continue
+                    if step not in failed:
+                        failed[step] = {"step": step, "landed": False, "reason": "The landing did not finish"}
+                        r["landing"].append(failed[step])
+                    failed[step]["kept"] = True
+            for item in r["landing"]:
+                if not isinstance(item, dict) or item.get("landed") is not False:
+                    continue
+                # Old failures include git's stage lines, sometimes cut short after the first file.
+                reason = item.get("reason")
+                if item.get("step") in ("judge", "second") and isinstance(reason, str) and "rebase it on main first" in reason:
+                    files = {e["file"] for e in es if isinstance(e.get("file"), str) and
+                             ("second" if e.get("second") else "judge") == item["step"]}
+                    changed = sorted(path for path in files if re.search(r"\t" + re.escape(path) + r"(?:\n|; its branch|$)", reason))
+                    item.update(reason="Files changed on main during the run", changed=changed, total=len(files))
+                    for e in es:
+                        if e.get("file") in changed:
+                            e["changed"] = True
+                        if "rebase it on main first" in str(e.get("why")):
+                            e["why"] = item["reason"]
     return {**r, "entries": es}
 
 

@@ -4921,6 +4921,9 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   run the ask says "no estimate for this model". When the Board cannot read the files on main, the button is off. Click again to start
   the run. While a run is on, the button is **Stop the fix
   run**: click it, then click it again. It stops only the run that the tab shows, and it lands what passed so far.
+  When a run has a saved branch, click **Land the saved work**. The button shows how many entries can land.
+  Click again to start, or run `conveyor.sh heals fix land <run id>`. Conveyor keeps failed branches for up to
+  three runs. The same dollar limit, models and judge apply.
   When no entry is open for it, the button is off and says "No comment or doc entry is open". When the tab shows more
   than one project, the button is off. Under it, the line "N open comment and doc entries" shows before a run, and
   "last fix run <date> <time>: N landed of M" after one. Under the run boxes, **Queued follow-up sort log** shows, for
@@ -4972,9 +4975,11 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   that the proof and the check step read), **3. Haiku judges** (each fixed entry) and **4. Opus takes the rest** (each
   entry that did not pass). The step names give the models that the run uses. When the run is done or stopped, four tiles
   give the result: **Landed after the Haiku judge**, **Landed, fixed by Opus**, **Already fixed, dropped** and **Still
-  open**. **Still open** says why the entries stay open: a landing failed, not a comment job, a check failed, the
-  second model changed nothing, the second model gave no verdict, or the run stopped before the second model took
-  them. Under the tiles come the cost
+  open**. **Still open** counts each reason. **Not landed** names the files that changed on main.
+  Each step lands the files that fit. Conveyor checks merged text against main and never chooses a side in a
+  conflict. The second model takes the files that did not fit once more on the current text. Only comment and doc
+  changes that pass the checks land in the last commit. A failed commit leaves the other results alone.
+  Under the tiles come the cost
   lines: the entries that each model fixed, judged or took with its cost, the cost for each entry, and the commits
   that landed. A landing that failed shows its reason. Under them, the entries that the run took off the list, each
   as the dropped entries show it, with its chips and the comment before and after.

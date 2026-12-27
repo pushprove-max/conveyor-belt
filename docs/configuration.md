@@ -1198,11 +1198,15 @@ The pack's `fixer`, `judge` and `second` can be any well-formed model of any ins
 catalogue or prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). When a model has no resolvable CLI, `heals fix` does
 not start and names it.
 
-A run lands the passed changes of its judge and of its second model on the branches `heals-fix/<run id>/judge` and
-`heals-fix/<run id>/second`. When a landing passes, Conveyor removes its branch. When a landing fails, the branch stays,
-and the reason of its entries on the Board names it. To land it, rebase the branch on main, then run
-`conveyor.sh land-branch <branch>`. Conveyor does not land it again itself. The branches of the 3 newest runs with a
-failed landing stay: the start of a run removes the older ones.
+The judge and second model each have a branch, `heals-fix/<run id>/judge` and `heals-fix/<run id>/second`.
+Each lands the files that fit main. Conveyor checks each merged file against main again. It never chooses a side
+in a conflict. The second model gets one more pass on the current text of files that did not fit. Only comment
+and doc changes that pass the checks can land in the last commit. The first extra pass uses
+`heals-fix/<run id>/retry`. Later passes use `retry1`, `retry2` and so on. The same dollar
+limit, models and judge apply. A failed commit leaves its entries open without changing the other results.
+
+Conveyor removes a branch after it lands. It keeps failed branches for up to three runs. To land saved work,
+run `conveyor.sh heals fix land <run id>` or click **Land the saved work** twice on the Board. The same checks apply.
 
 ## Dollar limits
 

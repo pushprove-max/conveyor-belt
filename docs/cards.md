@@ -1589,8 +1589,8 @@ four steps. A small model changes the comment and doc text. Two checks with no m
 be the same, and the project's checks must pass. A judge model then grades each change, and a larger model takes each
 entry that did not pass. The changes that passed land with no review and no Test step, and their entries leave the
 list as fixed, along with entries that the larger model calls `STALE`. Each other entry stays, with the mark `fix` and
-its reason. When either landing fails, no entry of the run leaves the list: every entry stays open with the mark `fix`
-and the reason. The pack's `heals.fix` sets the default of the
+its reason. If a commit fails to land, entries from the other commits keep their results. Use **Land the saved work**
+on the Self-heals tab to try a kept branch again. The pack's `heals.fix` sets the default of the
 three models (`fixer`, `judge` and `second`) and `heals.fix.estimate`, the dollars an entry is estimated to cost.
 Steps the pack leaves unset take their defaults from `control-defaults.json`
 ([Self-heals fix](configuration.md#self-heals-fix)). `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets
