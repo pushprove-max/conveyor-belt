@@ -10,7 +10,8 @@ record's own:
   an issue the start rule held as new, not released (open.held, a you reason with new) that the Foreman did not
     file (filed.txt: common.filed_put()), with its number, title and author; once an issue
   a card blocked; one blocked by its review, while the standing kind review-retry is on, the watcher retries itself
-    and wakes nothing for, unless that retry fails, its reason holds a word of auto.reserved or an item of the
+    and wakes nothing for, unless that retry fails, the review marks a visible change as unapproved,
+    its reason holds a word of auto.reserved or an item of the
     owner's profile, `auto reserved` fails on the record's host (no retry runs then), or its card came after an
     earlier review-retry of its issue (an issue is given back once), each of which it leaves blocked (retryable(),
     common_wake.py, reviewretry()); a card still blocked 30 minutes after a poll first listed it, and once an hour after,

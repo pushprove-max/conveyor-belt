@@ -165,6 +165,34 @@ t_yesapprovelimit() {
     || fail "the approval did not say that GitHub's limit refused the read of #7: $(cat "$T/$CASE/run.out")"
 }
 
+# A second finding outside the approved table used to disappear from the block, so both automatic paths retried it.
+t_reviewapprovalheld() {
+  ckpt after_build
+  local marked='[P2] [visible-unapproved] a.txt:2 The approved table omits this sentence.'
+  export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  loop auto on >/dev/null && loop auto standing review-retry on >/dev/null || fail "could not enable review-retry"
+  mkdir -p "$FXWT.rounds"
+  echo '{"id":"E1","round":1,"line":"[P1] a.txt:1 wrong value"}' > "$FXWT.rounds/findings.jsonl"
+  printf '%s\n' '[P1] [E1] a.txt:1 wrong value' "$marked" 'USER-VISIBLE: differs: extra sentence' 'VERDICT: NO-GO' > "$FXWT.review"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '[[ $REVIEWT == *"outside the approved table"*"[visible-unapproved]"* ]] || exit 1
+    c=c7 n=7 wt=$FXWT issue="{}" mode=build pass=3 rounds=1 res=NO-GO fin="" earlier="" rline=""
+    cardfix'
+  jq -es --arg mark "$marked" 'any(.[]; .card == "c7" and .step == "blocked" and (.reason | contains($mark) and contains("wrong value")))' "$ST/cards.jsonl" >/dev/null \
+    || fail "review prompt or block lost the unapproved finding: $(cat "$T/$CASE/run.out")"
+  fx_in 'needsretry; needsask'
+  [ ! -s "$ST/auto/review-retry.cards" ] || fail "needsretry attempted the marked card"
+  loop auto decide >/dev/null || fail "auto decide failed"
+  nhdec list | jq -e 'any(.[]; .id == "blocked-c7" and .answeredAt == null)' >/dev/null || fail "auto did not leave the card for the owner"
+  local out
+  out=$(CONVEYOR_REVIEWRETRY=c7 loop retry 7 2>&1)
+  [[ $out == *"a visible change is not approved"* && ! -s "$ST/retried.jsonl" ]] || fail "review-retry gave back the marked card: $out"
+  # A previous retry must not let legacy review-land bypass the approval either.
+  nhline c6 blocked '{retriedBy:"review-retry", retriedAt:"2026-11-01T00:02:00Z"}' > "$ST/retried.jsonl"
+  out=$(CONVEYOR_REVIEWLAND=1 loop retry 7 2>&1)
+  [[ $out == *"a visible change is not approved"* ]] || fail "review-land missed the approval mark: $out"
+}
+
 # Auto on with review-retry must give the first review block back once.
 t_automodegates() {
   setup "[$(issue 7 2026-01-01)]"

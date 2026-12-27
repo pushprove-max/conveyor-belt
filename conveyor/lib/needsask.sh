@@ -524,7 +524,7 @@ needsretry() {
   done < <(jq -rs --argjson r "$res" --arg rb "$REVIEWBLOCK" --slurpfile old <(printf '%s' "$old") "$REVIEWAGAIN"'retrylines($old) as $all
     | group_by(.card)[] | select(all(.step != "pushed")) | map(select(.step | IN("landed", "closed", "blocked"))) | last
     | select(. != null and .step == "blocked" and (.issue | numbers) > 0 and (.reason | strings | test($rb))
-      and (.reason | heldin($r) | not)
+      and (.reason | approvalblock or heldin($r) | not)
       and reviewretried(.issue; $all) == null) | "\(.card)\t\(.issue)"' <<<"$cs")
 }
 # needsnotify: one notice to a webhook for each card that waits for the owner, so an owner away from the Board and the

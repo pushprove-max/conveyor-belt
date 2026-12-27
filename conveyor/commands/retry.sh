@@ -262,7 +262,7 @@ usdraise() { # <issue> <dollars>
 # Only the legacy review-land path checks these conditions under the lock.
 # Auto must be on (scope full) with the standing kind review-retry on; the issue's last blocked card is blocked by
 # its review after review-retry gave the issue back, and no retry by review-land came since (reviewlanded()); its
-# reason names no P0 and no word or item of auto.reserved or the owner's profile (landable(), lib/views.sh); its issue
+# reason has no missing approval mark, P0, reserved word or profile item (landable(), lib/views.sh); its issue
 # is under the follow-up depth cap, as at the cap its finding could not be filed (fudepth(), lib/fufile.sh: RLDEPTH,
 # read from GitHub before the lock); and the owner gave its decision (needsask()'s blocked-<card>) in the ledger RLLED
 # no answer: that answer is theirs, never overridden; that open decision is then closed (below). Not a fresh retry,
@@ -277,7 +277,8 @@ landable() { # <issue> [fresh]
   c=$({ stdb ask issue cards "$1" && stdb ask issue retried "$1"; } | jq -rs --argjson n "$1" --arg rb "$REVIEWBLOCK" --argjson r "$r_" "$REVIEWAGAIN"'retrylines([]) as $all
     | select(reviewretried($n; $all) != null and (reviewlanded($n; $all) | not))
     | [.[] | select(.issue == $n and .step == "blocked" and .retriedAt == null)] | last | select(. != null and (.reason | strings | test($rb)))
-    | "\(.card)\t\(landable($r; $rb))"') || { echo "the card records of issue #$1 could not be read"; return 1; }
+    | if .reason | approvalblock then "approval" else "\(.card)\t\(landable($r; $rb))" end') || { echo "the card records of issue #$1 could not be read"; return 1; }
+  [ "$c" != approval ] || { echo "a visible change is not approved"; return 1; }
   [ -n "$c" ] || { echo "issue #$1 has no card blocked by its review after review-retry gave it back once, or review-land already gave it back once to land"; return 1; }
   [ "${c#*$'\t'}" = true ] || { echo "the block reason of card ${c%%$'\t'*} names a P0, or a word of auto.reserved or an item of the owner's profile"; return 1; }
   c=${c%%$'\t'*}
@@ -476,12 +477,14 @@ retryagain() { # <issue | card id> [fresh]
     c=$({ stdb ask issue cards "$1" | jq -c '. + {now: true}' && stdb ask issue retried "$1"; } | jq -rs --argjson n "$1" --arg k "$CONVEYOR_REVIEWRETRY" --arg own "$OWNSHUT" "$REVIEWAGAIN"'
       def mine: .card == $k and .step == "blocked";
       if any(.[]; mine and .retriedBy == "review-retry" and (.retriedAt | type) == "string") then "gave\t\($k)"
+      elif any(.[]; .now == true and .step == "blocked" and .retriedAt == null and (.reason | strings | approvalblock)) then "approval"
       elif any(.[]; .card == $k and .now == true and .retriedAt == null
         and (.step == "closed" and .reason == $own or .step == "blocked" and (.reason // "" | tostring | startswith($own)))) then "shut\t\($k)"
       else (retrylines([]) as $all | reviewretried($n; $all) | .card // "") as $g
         | if $g != "" then "once\t\($g)" elif any(.[]; mine and .now == true and .retriedAt == null) then "" else "gone\t\($k)" end end') \
       || { echo "conveyor: the card records of issue #$1 could not be read; nothing changed" >&2; return 1; }
     case ${c%%$'\t'*} in
+      approval) echo "conveyor: review-retry left issue #$1 for the owner: a visible change is not approved" >&2; return 1 ;;
       gave) echo "conveyor: review-retry already gave back card ${c#*$'\t'} of issue #$1; nothing changed" >&2; return 3 ;;
       once) echo "conveyor: review-retry already gave issue #$1 back once (its card ${c#*$'\t'} was blocked by its review), and neither the owner's retry nor a landed card came after; nothing changed: it waits for the owner" >&2; return 1 ;;
       shut) echo "conveyor: the owner shut card ${c#*$'\t'} of issue #$1, so review-retry does not give it back; nothing changed: a retry by the owner or the Foreman does" >&2; return 1 ;;

@@ -35,7 +35,9 @@ automode() { jq -ce 'select(type == "object" and (.scope == "full" or .scope == 
 HELDIN='def heldre: (if test("\\A\\w") then "(?<!\\w)" else "" end) + gsub("(?<c>[\\\\^$.|?*+()\\[\\]{}])"; "\\\(.c)")
     + (if test("\\w\\z") then "(?!\\w)" else "" end);
   def heldnames($l): . as $t | [$l[] | select(. as $w | $t | test($w | heldre; "i"))];
-  def heldin($l): heldnames($l) | length > 0;'
+  def heldin($l): heldnames($l) | length > 0;
+  def unapproved: test("\\A\\[P[0-3]\\]\\s*\\[visible-unapproved\\]");
+  def approvalblock: startswith("the fix for ") and (ltrimstr("the fix for ") | unapproved);'
 # The ruling log's path (conveyor/guards/lib/rulings.sh rulings_log, of main's checkout); fails when it cannot be named.
 rulingslog() { [ -z "${CONVEYOR_RULING_LOG:-}" ] || { echo "$CONVEYOR_RULING_LOG"; return; }; CONVEYOR_MAIN=$MAIN bash -c '. "$1" && rulings_log' _ "$HERE/guards/lib/rulings.sh"; }
 # The owner's written profile of how they decide (owner-way.md, in the folder foreman/lib.sh FD names): its path when
@@ -148,7 +150,8 @@ EOF
 standinghow() { # <kind>
   case $1 in
     release-check) echo "For the red test files of a failed suite, run \`release-run fixcards <version>\`: it files their fix cards bundled by area, at most 10 files of one area a card, and none for a file that an open fix card of that version names. For another check (a privacy hit), file one fix card with the line \`Release fix: <version>\` in its body. Once every fix card has landed, the engine starts \`release-run prep <version>\` for a red test file; for another check, go on with the release." ;;
-    review-retry) echo "A wake for such a card has one of five causes. The first is a failed retry. The second is a retry that worked but that the watcher could not log (\"was retried (review-retry), but the act was not logged\"). The third is a block whose reason holds a word of auto.reserved or an item of the owner's profile, which the watcher leaves blocked for the owner (its wake says \"review-retry left it for the owner: its reason names <the words>\"). The fourth is a block the watcher did not retry, as it could not read auto.reserved or the owner's profile on the card's host. The fifth is a second such block of an issue that review-retry already gave back once (the watcher, or the engine while the watcher was down). It waits for the owner in Needs you with both block reasons. Act on the reason of a failed retry. A failed retry whose reason says that review-retry already gave the issue back once is such a second block. A retry that was not logged worked: log nothing, and do not say that the retry failed. Ask the owner for the last three, do not retry them, and do not say that a retry failed: no retry ran." ;;
+    review-retry) echo "When the review marks a visible change as unapproved, ask the owner. Do not retry the card."
+      echo "Other wakes for a review block have five causes. The first is a failed retry. The second is a retry that worked but that the watcher could not log (\"was retried (review-retry), but the act was not logged\"). The third is a block whose reason holds a word of auto.reserved or an item of the owner's profile, which the watcher leaves blocked for the owner (its wake says \"review-retry left it for the owner: its reason names <the words>\"). The fourth is a block the watcher did not retry, as it could not read auto.reserved or the owner's profile on the card's host. The fifth is a second such block of an issue that review-retry already gave back once (the watcher, or the engine while the watcher was down). It waits for the owner in Needs you with both block reasons. Act on the reason of a failed retry. A failed retry whose reason says that review-retry already gave the issue back once is such a second block. A retry that was not logged worked: log nothing, and do not say that the retry failed. Ask the owner for the last three, do not retry them, and do not say that a retry failed: no retry ran." ;;
     *) echo "conveyor: auto: the standing kind $1 has no more to its rule than auto standing prints" >&2; return 1 ;;
   esac
 }

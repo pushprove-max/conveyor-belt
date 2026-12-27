@@ -334,6 +334,9 @@ Proof: <proof>`. The levels:
   name or message, a small inconsistency, or dead code the change left).
 If you cannot read a mockup or visual spec cited by the issue in the worktree or at `<worktree>.mockup.html`
 and the card improvised UI markup without it, report a [P1] finding.
+When a finding says that a visible change or text falls outside what `Visible change approved:` covers,
+including wording outside the approved table, put `[visible-unapproved]` immediately after its level,
+before any other mark or id. Example: `[P1] [visible-unapproved] [E2] a.txt:2 The table does not approve this sentence.`
 A finding whose fix changes no behaviour (a comment, dead code, or a redundant check, never a copy of an existing helper, parser, formatter, style or fact) has the mark `[cleanup]` after
 its level and any other mark, as `[P3][cleanup] file:line what. Proof: <proof>`: its follow-up is a cleanup, with no
 test that must fail. When the issue has a line that starts `Cleanup:`, a change to what the code does is a finding.

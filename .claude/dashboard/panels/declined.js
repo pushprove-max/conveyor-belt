@@ -59,7 +59,7 @@
   const FIRST_RE = /^.*?[.!?](?=\s|$)/;
   const FREF_RE = /\bF([0-9]+)\b/g; // matchAll works on a copy, so its lastIndex is never shared
   // Leading severity, optional tags ([E1], [cleanup]: HEAD_RE, parts/app-format.js), then a single `file:line` (not a range).
-  const LEAD_PLACE_RE = /^\[P[0-9]\](?:\s*\[(?:[A-Za-z]+[0-9]+|cleanup)\])*\s+((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+:[0-9]+)\b(?![-–])/;
+  const LEAD_PLACE_RE = /^\[P[0-9]\](?:\s*\[(?:[A-Za-z]+[0-9]+|cleanup|visible-unapproved)\])*\s+((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+:[0-9]+)\b(?![-–])/;
   const EMPTY = [], NONE = {}, noop = () => {};
   // A finding's first sentence: its level, file and line lead it.
   const first = (s) => { const m = FIRST_RE.exec(s); return m ? m[0] : s; };

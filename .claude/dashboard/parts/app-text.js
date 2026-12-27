@@ -301,7 +301,7 @@
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
-  const FINDING = /^\[(P[0-3])\]\s*((?:\[(?:E\d+|F\d+|cleanup)\]\s*)*)(.*)$/;
+  const FINDING = /^\[(P[0-3])\]\s*((?:\[(?:E\d+|F\d+|cleanup|visible-unapproved)\]\s*)*)(.*)$/;
   // A finding the judge declined, as the engine writes it into the review (review.sh): "DECLINED: <finding> (judge: <reason>)".
   const DECLINED = /^DECLINED:\s*(\[P[0-3]\].*?) \(judge: ([\s\S]*)\)\s*$/;
   // A finding the judge found real but not caused by the card's change (review.sh judged()): "OUTSIDE: <finding> (judge:

@@ -26,6 +26,10 @@ const ctx = {
 vm.runInNewContext(read('parts/app-text.js'), ctx);
 vm.runInNewContext(read('panels/declined.js'), ctx);
 const { expired, nextLeave, indexOf, near, refSig, leadPlace } = parts['declined-rules']();
+test('an unapproved mark before the ID must not hide the declined finding location', () => {
+  assert.equal(leadPlace('[P1] [visible-unapproved] [E3] a.txt:2 Table omits this.'), 'a.txt:2');
+});
+
 const DAY = 86400000, T = Date.parse('2026-11-09T17:00:00Z');
 const REPO = 'https://github.com/example/sample';
 const at = (ms) => ({ time: new Date(ms).toISOString() });

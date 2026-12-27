@@ -27,6 +27,36 @@ fx = importlib.import_module("pylib.tests.foreman.watcherfx")
 Watcher, T, NOW = fx.Watcher, fx.T, fx.NOW
 
 
+class ReviewRetry(Watcher):
+    def poll_review(self, mark):
+        R.RECS = [("acme", "ssh://example.com/project")]
+        reason = f"the fix for [P1] {mark}a.txt:2 unapproved sentence did not hold after 1 round"
+        block = {"card": "c7", "issue": 7, "since": T, "reason": reason}
+        snap = {"snapshotAt": W.utc(NOW), "belt": [], "health": {"loop": True, "gh": True, "time": W.utc(NOW),
+                "blocked": [block], "waiting": [], "stuck": [], "before": []}}
+        with mock.patch.object(R, "ask", return_value=(0, json.dumps(snap))) as ask, \
+                mock.patch.object(common_wake, "ask", side_effect=[(0, "- review-retry: once"), (0, "[]")]), \
+                mock.patch.object(W, "ended", return_value=False), mock.patch.object(R.Record, "asked", return_value=set()), \
+                mock.patch.object(common, "pending_put", return_value=True) as put:
+            self.assertEqual(W.Poll(NOW).run(), 0 if mark else 1)
+        return [call.args[2:] for call in ask.call_args_list], put
+
+    def test_missing_approval_wakes_once_instead_of_retrying(self):
+        calls, put = self.poll_review("[visible-unapproved] ")
+        self.assertEqual(calls, [("snapshot",)])
+        put.assert_called_once()
+        wake = put.call_args.args[0]
+        self.assertIn("#7 is blocked", wake)
+        self.assertIn("a.txt:2 unapproved sentence", wake)
+        self.assertIn("review-retry left it for the owner: a visible change is not approved (card c7)", wake)
+        self.assertIn("acme/blocked:c7", common_wake.lines_of(R.SEEN))
+
+    def test_unmarked_approval_words_still_retry_once_without_wake(self):
+        calls, put = self.poll_review("")
+        self.assertEqual([call[:2] for call in calls], [("snapshot",), ("retry", "7"), ("auto", "act")])
+        put.assert_not_called()
+
+
 class GitHubAlertAfterUnreadPolls(Watcher):
     # Bug it catches: after the alert, polls whose snapshot timed out kept the reported key but did not time the file,
     # so the next good read, over 3 polls on and still in the outage, counted from 1, dropped the key and alerted again.
