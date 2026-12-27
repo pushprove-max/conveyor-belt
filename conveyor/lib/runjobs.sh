@@ -13,6 +13,11 @@ cardstep() { # <card>
 
 # The jobs serve starts beside the cards once a minute: the whole test on main and the test-speed survey.
 turnside() {
+  # A Board restart can leave requests without a worker.
+  if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - utried)) -ge "$UPKEEPGAP" ]; then
+    utried=$SECONDS
+    mutstart || echo "conveyor: could not start the requested mutation checks" >&2
+  fi
   # The whole test on main (maintest()), looked at once a minute: a job beside the cards, never counted as one, and
   # given no run lock (fd 8), so a loop that ends while it runs leaves the checkout free for the next loop.
   if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - mtried)) -ge "$UPKEEPGAP" ] && { [ -z "$tester" ] || ! p_jobruns "$tester"; }; then

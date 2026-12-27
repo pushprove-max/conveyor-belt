@@ -408,9 +408,7 @@ t_taliveacts() {
     || fail "with TATEXT_SHOWN=1, testacts does not list each queued action past the cut, once: $out"
 }
 
-# A Board request used to depend on serve. It must start on its own and save progress when a card needs a slot.
-t_tamutation() {
-  local rec id
+mutsetup() {
   setup "[]"
   mkdir -p "$R/t"
   printf '%s\n' 'export A=10' 'export B=20' 'export C=30' > "$R/t/p.sh"
@@ -424,6 +422,12 @@ t_tamutation() {
     'exit 0' > "$R/t/p.test.sh"
   git -C "$R" add t/ && git -C "$R" commit -qm "add preempt/resume fixture" || fail "commit"
   tune '.test.fileCommand = "bash"'
+}
+
+# A Board request used to depend on serve. It must start on its own and save progress when a card needs a slot.
+t_tamutation() {
+  local rec id
+  mutsetup
   mkfifo "$STUB/hold.fifo" && : > "$STUB/preempt" || fail "preempt setup"
   # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
   fx_in '
@@ -453,6 +457,57 @@ t_tamutation() {
   rec=$(jq -c . "$ST/testactions/mutations/$id.json")
   jq -e '.state == "done" and .runs == 2 and .next == 3 and .tried == 3 and .killed == 1 and (.survived | length) == 1 and .noresult == 1 and .end != null' <<<"$rec" >/dev/null \
     || fail "resumed check record unexpected: $rec"
+}
+
+# A direct check during a build was refused or consumed the Board request without running a mutant.
+t_tamutdirect() {
+  mutsetup
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  fx_in '
+    mkdir -p "$CARDS" && echo "{\"step\":\"build\"}" > "$CARDS/c9.live" || exit 4
+    slot_asked() { return 1; }
+    sleep() {
+      unset -f sleep
+      mutate t/p.test.sh || exit 1
+      grep -Fxq t/p.test.sh "$MUTS/asked" || exit 2
+      rm "$CARDS/c9.live" || exit 3
+    }
+    mutate ask t/p.test.sh && wait "$!" && [ ! -s "$MUTS/asked" ]
+  '
+  [ "$RC" = 0 ] && jq -se 'length == 1 and (.[0] | .runs == 2 and .state == "done" and .tried == 3)' "$ST"/testactions/mutations/*.json >/dev/null \
+    || fail "direct check refused or queued mutants lost (exit $RC): $(cat "$T/$CASE/run.out" "$ST/testactions/mutations/asked.log")"
+}
+
+# A Board restart stranded queued checks. Only a nonempty queue without a worker needs a fork.
+t_tamutrestart() {
+  tasetup
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  fx_in '
+    unset SECONDS
+    SECONDS=0 serve=1 new= nopack= mtried=1000 stried=1000 utried=-1000
+    mutheld() { return 0; }
+    sleep() { read -r -t 10 _ <&6 || exit 1; exit 0; }
+    mkfifo "$STUB/end-worker" && exec 6<>"$STUB/end-worker" || exit 1
+    mutate ask tests/x.test.sh || exit 2
+    board=$!
+    turnside
+    other=$!
+    echo stop >&6
+    if [ "$other" != "$board" ]; then echo stop >&6; wait "$other"; fi
+    exec 6>&-
+    wait "$board" && [ "$other" = "$board" ] && [ -s "$MUTS/asked" ] || exit 3
+    unset -f sleep
+    mutheld() { return 1; }
+    SECONDS=$UPKEEPGAP
+    turnside
+    recovered=$!
+    [ "$recovered" != "$board" ] && wait "$recovered" && [ ! -s "$MUTS/asked" ] || exit 4
+    SECONDS=$((2 * UPKEEPGAP))
+    turnside
+    [ "$!" = "$recovered" ] || exit 5
+    jq -se "length == 1 and .[0].file == \"tests/x.test.sh\" and .[0].state == \"done\"" "$MUTS"/*.json
+  '
+  [ "$RC" = 0 ] || fail "mutation worker recovery or fork count (exit $RC): $(cat "$T/$CASE/run.out" "$ST/testactions/mutations/asked.log")"
 }
 
 # What the Tests page's Judge is told of a test file (testfacts(), lib/testaction.sh) after one run of it by hand

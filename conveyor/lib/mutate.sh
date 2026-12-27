@@ -171,7 +171,7 @@ mutate() { # <test file> | ask <test file>...
 # The check of <file>, under the lock: the newest one of it that has not ended (stopped, or running when the engine
 # running it was ended) resumes; else a new one, on main's <commit>. Prints its id and the state it is left in.
 mutrun() { # <file> <main commit>
-  local f=$1 sha=$2 r id wt out src=() seed i m n why pid=$BASHPID rc=0
+  local f=$1 sha=$2 r id wt out src=() seed i m n why pid=$BASHPID rc=0 claimed=''
   r=$(mutrecs | jq -c --arg f "$f" 'map(select(.file == $f and (.state == "stopped" or .state == "running"))) | max_by(.at) // empty')
   if [ -n "$r" ]; then
     id=$(jq -r .id <<<"$r"); sha=$(jq -r .sha <<<"$r")
@@ -181,7 +181,6 @@ mutrun() { # <file> <main commit>
       seed: null, state: "running", base: null, next: 0, mutants: [], tried: 0, killed: 0, survived: [], noresult: 0, notMutated: [], blobs: {}, end: null}')
   fi
   wt=$CARDS/mutate/$id
-  mutunask "$f" || return 1
   r=$(jq -c --argjson p "$pid" 'del(.automatic) | .state = "running" | .pid = $p | .runs = ((.runs // 0) + 1) | del(.reason)' <<<"$r")
   taput "$MUTS/$id.json" "$r" || { echo "conveyor: the record of the mutation check could not be written; nothing checked" >&2; return 1; }
   if out=$({ tadrop "$wt"; rm -rf "$wt".*; mkdir -p "${wt%/*}" && git -C "$MAIN" worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null); then
@@ -199,6 +198,15 @@ mutrun() { # <file> <main commit>
     # Done once each mutant has a result; a check with no mutant needs no run.
     [ "$n" = 0 ] || { [ "$(jq -r .base <<<"$r")" != null ] && [ "$i" -ge "$n" ]; } && { r=$(jq -c '.state = "done"' <<<"$r"); break; }
     if why=$(mutheld); then r=$(jq -c --arg w "$why" '.state = "stopped" | .reason = $w' <<<"$r"); break; fi
+    # A direct check stopped by a build must leave the Board request queued.
+    if [ -z "$claimed" ]; then
+      if ! mutunask "$f"; then
+        r=$(jq -c '.state = "stopped" | .reason = "could not remove the file from the mutation queue"' <<<"$r")
+        rc=1
+        break
+      fi
+      claimed=1
+    fi
     if [ "$(jq -r .base <<<"$r")" = null ]; then
       mutone "$wt" "$f"
       case $MUT_RES in
@@ -225,11 +233,12 @@ mutrun() { # <file> <main commit>
   tadrop "$wt"; rm -rf "$wt".*
   r=$(jq -c --arg t "$(clock)" 'del(.pid) | if .state == "stopped" then . else .end = $t end' <<<"$r")
   taput "$MUTS/$id.json" "$r"
+  # Setup failures and files without mutants end before the first run.
+  if [ -z "$claimed" ] && jq -e '.end != null' <<<"$r" >/dev/null; then mutunask "$f" || return 1; fi
   echo "conveyor: mutation check $id of $f: $(jq -r '.state + (if .reason then ": " + .reason else "" end) + " (\(.tried) of \(.mutants | length) tried, \(.killed) killed, \(.survived | length) survived, \(.noresult) with no result)"' <<<"$r")"
   return "$rc"
 }
-# The Board reads the requested files from asked. Each request starts a worker that waits for
-# the current check and takes files in list order. No worker stays alive after the list empties.
+# The Board reads the requested files from asked. Start the worker even without a loop.
 mutask() { # <test file>...
   local sha f MUTASK
   [ $# -gt 0 ] || { echo "usage: conveyor.sh mutate ask <test file>..." >&2; return 2; }
@@ -240,12 +249,29 @@ mutask() { # <test file>...
     && printf '%s\n' "$@" | awk '!seen[$0]++' - "$MUTS/asked" > "$MUTS/asked.new" && mv -f "$MUTS/asked.new" "$MUTS/asked" \
     || { exec {MUTASK}>&-; echo "conveyor: could not save the requested mutation checks" >&2; return 1; }
   exec {MUTASK}>&-
+  mutstart || { echo "conveyor: mutation checks saved but the worker could not start" >&2; return 1; }
+  echo "conveyor: requested mutation checks for $# file(s)."
+}
+# Claim the queue before forking so the Board and serve cannot start two workers.
+mutstart() {
+  local workerfd MUTLOCK MUTASK f sha
+  [ -s "$MUTS/asked" ] || return 0
+  exec {workerfd}>>"$MUTS/worker.lock" || return 1
+  flock -n "$workerfd" || { exec {workerfd}>&-; return 0; }
   (
     trap '' HUP
-    exec {MUTLOCK}>>"$MUTS/lock" && flock "$MUTLOCK" || exit 1
-    while IFS= read -r f < "$MUTS/asked"; do
-      # Leave the file queued and read the newest request first when the machine is free.
+    while :; do
+      # Hand off to a new request atomically with its append, even without serve.
+      if [ ! -s "$MUTS/asked" ]; then
+        exec {MUTASK}>>"$MUTS/asked.lock" && flock "$MUTASK" || exit 1
+        if [ ! -s "$MUTS/asked" ]; then flock -u "$workerfd"; exit; fi
+        exec {MUTASK}>&-
+      fi
       if mutheld >/dev/null; then sleep 1; continue; fi
+      exec {MUTLOCK}>>"$MUTS/lock" || exit 1
+      flock -n "$MUTLOCK" || { exec {MUTLOCK}>&-; sleep 1; continue; }
+      # A direct check may have taken the file while we waited.
+      if ! IFS= read -r f < "$MUTS/asked"; then exec {MUTLOCK}>&-; continue; fi
       sha=$(git -C "$MAIN" rev-parse --verify "refs/heads/$BRANCH^{commit}") || exit 1
       if mutfile "$f" "$sha"; then
         mutrun "$f" "$sha" || exit 1
@@ -253,9 +279,10 @@ mutask() { # <test file>...
         echo "conveyor: $f is no longer a test file of $BRANCH" >&2
         mutunask "$f" || exit 1
       fi
+      exec {MUTLOCK}>&-
     done
-  ) </dev/null >>"$MUTS/asked.log" 2>&1 &
-  echo "conveyor: requested mutation checks for $# file(s)."
+  ) 8>&- </dev/null >>"$MUTS/asked.log" 2>&1 &
+  exec {workerfd}>&-
 }
 mutunask() { # <test file>: off the asked list
   local MUTASK

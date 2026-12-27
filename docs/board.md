@@ -4409,7 +4409,9 @@ the model gets their start and a note that says which lines and files are left o
 of your browser, on the clock that is set in **Time** in Preferences when you click Explain the slowdown.
 
 Mutation check queues the files you choose (`conveyor.sh mutate ask`). Each file waits until no card is building
-or testing and no test run needs a slot. Conveyor checks one file at a time. If a running check pauses for a card,
+or testing and no test run needs a slot. The loop checks the queue once a minute so queued files still run
+after the Board restarts. If you run `conveyor.sh mutate` on the same file while a build keeps it waiting,
+the file stays in the queue. Conveyor checks one file at a time. If a running check pauses for a card,
 choose Mutation check again to resume at the next mutant.
 
 An open row also shows its newest action, in a box under its buttons. When Judge ends, its result moves to the Judge tab. When you click Judge, Run or Explain the

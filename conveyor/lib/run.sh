@@ -885,6 +885,7 @@ runpause() {
   jobtimer "$turnstart" "$deadline" '' "$lostat" "$reviver" "$scanat" "$scanner" "$archiveat" "$archiver" \
     "$((ktried + UPKEEPGAP))" "$keeper" "$((stried + UPKEEPGAP))" "$surveyor" \
     "$((mtried + UPKEEPGAP))" "$tester" \
+    "$((utried + UPKEEPGAP))" '' \
     "$((gtried + UPKEEPGAP))" "$merger" "$((atried + UPKEEPGAP))" "$asker" \
     "$((rtried + UPKEEPGAP))" "$fixer" "$((ttook + UPKEEPGAP))" "$taker"
   deadline=$((SECONDS + t))
@@ -923,6 +924,7 @@ run() { # [max-cards] [serve]
   unset CONVEYOR_STDB_SOCK
   runaccel
   local inhibitor='' inhibitfailed=''
+  local utried=-1000000
   local loopid=$BASHPID reader='' issuewhy='' issuequeue='' issueready='' issueseen reportonly='' issueafter=''
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer worker='' pushwoke='' tried='' batchheld='' ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f sorter='' nudged='' runcards='' runseen='' swept=''
