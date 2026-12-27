@@ -442,7 +442,9 @@ EOF
   chmod +x "$d/tools/timeout"
   _cu_run clis update claude --force --json >/dev/null || fail "timeout update did not start"
   _cu_wait_worker "$d" || fail "timeout worker did not finish"
-  jq -e '.worker.state == "failed" and (.worker.error | contains("timed out"))' <<<"$(_cu_run clis status --json)" >/dev/null \
+  # A timeout used to blame smoke and omit the update error from history.
+  jq -e '.worker.state == "failed" and (.worker.error | contains("timed out"))
+    and .worker.smokeOk == null and .history[0].smokeOk == null and .history[0].error == .worker.error' <<<"$(_cu_run clis status --json)" >/dev/null \
     || fail "timeout failure was not recorded: $(_cu_run clis status --json)"
   # Bug caught (E5): two concurrent clis update calls must not both return ok:true or drop a job with no record.
   rm -f "$d/tools/timeout" "$d/v.claude.started"

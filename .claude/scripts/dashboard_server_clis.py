@@ -15,6 +15,7 @@
 import concurrent.futures
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -323,6 +324,9 @@ class Clis:
             return self.reply(*rerr)
         print(f'dashboard: cli update {answer} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
         script = _update._conv_cmd(run_dir, run_engine, subargs, remote=run_target is not None)
+        if run_target is None and sys.platform == 'linux' and os.environ.get('INVOCATION_ID'):
+            # A new session alone still belongs to the Board service's cgroup on restart.
+            script = 'systemd-run --user --scope --quiet --collect -- bash -c ' + shlex.quote(script)
         err, run = self._update_run(run_host, run_target, script, CLIS_LAUNCH_LIMIT)
         if err:
             return self.reply(*err)

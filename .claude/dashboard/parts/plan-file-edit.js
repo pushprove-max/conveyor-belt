@@ -168,7 +168,7 @@
     function close(saved = false) {
       document.removeEventListener('keydown', dismiss, true);
       box.remove();
-      restoreEditorFocus(ctx, issue && (saved ? 'plan-preflight' : opener));
+      restoreEditorFocus(ctx, issue && !deps.point && (saved ? 'plan-preflight' : opener));
     }
     function dismiss(e) {
       // Repeated Escape can trigger a native cancel event that cannot be prevented.
@@ -298,7 +298,7 @@
           () => fix('choice', { line: point.line, choice })));
       } else {
         actions.append(button(h, 'Edit this issue', 'btn', id + '-edit', off,
-          () => editor(h, ctx, api, list.length, deps, point.issue)));
+          () => editor(h, ctx, api, list.length, { ...deps, point }, point.issue)));
         if (repair?.draftPoints.includes(point)) {
           const ask = button(h, 'Fix with the planner', 'btn', id + '-repair',
             off || plannerOff, () => fix('repair', repair));

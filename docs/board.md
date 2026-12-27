@@ -719,7 +719,8 @@ the note under **Pause all projects** say what the button does, at each width.
     built**. Press Esc or **Close** to close the drawer.
   - In **Landed today**, **What it built** lists what the commit changed. **Decisions & other changes** lists
     choices and changes outside the request, if any. If Conveyor could not write the notes, **Release notes not
-    written** tells you why. **Before deploy** stays in view.
+    written** tells you why. If a card stops after it lands, the row tells you that Conveyor has
+    not recorded the notes yet. **Before deploy** stays in view.
     Open **Build details** to see reviews, follow-ups, step times, Done when, stalls, splits and seats.
     This section starts closed.
   - Review rows: in **Landed today**, each finished review of a card has one row. On the belt shows the reviews of a
@@ -980,7 +981,7 @@ The status mark in the head tells you how new the data is:
 - **Live**: the Board's feed is open and sends changes as they come, each panel at most once a second. When a
   panel's data changes again in that second, the panel shows only the newest data, at the end of that second.
 - **Polling**: the feed is not open, and the page reads the Board's data again at each refresh. **Updated** shows the
-  age of the data.
+  age of the data. If the feed drops, the page tries to reconnect every three seconds.
 - **Stale** or **No data**: the page does not get new data.
 - **Feed stopped**: the feed's heartbeat stopped. The page can still show data that a feed message brings.
 
@@ -1385,6 +1386,7 @@ Click **Show more** to read a long point or open **Technical details** for the f
 For a plan item in no issue, click the issue that should include it or **Leave it out**.
 For a bullet under **Not filed** that matches no item, click **Remove the bullet** or **Keep it as a note**.
 These choices save the change without a model run. For other points, **Edit this issue** opens **Edit draft** at the issue.
+When you save, the page stays at the points to fix.
 For invalid item numbers, check the issue against the plan and click **Save draft**.
 For points the planner can fix, click **Fix with the planner** for a paid turn.
 The planner gets those points and only the issues they name.
@@ -1397,6 +1399,7 @@ For an older draft that failed a filing check, **Recover the draft** saves the a
 The button appears only if Conveyor can read the answer and no newer plan or batch would be lost.
 **Re-draft** replaces the present draft. **Retry last turn** stays hidden for the saved draft.
 If a chat, mockup, re-draft, resend or repair stops before the planner answers, click **Retry last turn**.
+You can also retry a saved message if its run did not start.
 If you changed a decision or fixed all the points that name an issue, retrying a repair replaces the draft with a new one.
 You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
@@ -1492,7 +1495,8 @@ The Board follows the log of the open plan. You can open another plan and send i
 planner runs. When you return, the Board reads the log from where it stopped.
 
 In **2. Decisions**, **Planner's reply** shows the latest written answer, even when the planner has no decisions for you.
-Open **Earlier conversation** to read previous turns. Type in **Reply to the planner** and click **Send reply**
+Open **Earlier conversation** to read previous turns. For a draft retry, you see your changes without the filing instructions.
+Type in **Reply to the planner** and click **Send reply**
 or press Cmd+Enter or Ctrl+Enter. Click **Confirm and run** to start the paid turn.
 If the host refuses the reply or the request fails, your text stays in the box.
 
@@ -1564,6 +1568,7 @@ if the answer is unreadable and you have not saved an edit since. After an edit 
 If the planner gave no answer to a draft request, it resumes that request.
 If a draft already exists, **Re-draft plan & issues** and **Re-draft** do the same.
 While a non-draft turn has no answer, those draft buttons stay off with "Retry the unanswered turn first."
+If a message failed to start a run after a draft finished, click **Retry last turn** before you draft again.
 If a decision has an unsent customization note, the confirmation warns you, and **Revise plan** asks you to confirm too. Cancel and use **Customize** then **Send note** or **Send choices** in **Decisions** first to send it.
 While a draft runs, the running bar reports that the planner is drafting the plan and issues, and **Implementation tasks** shows that the draft is running.
 The draft shows your attached screenshots, settled decisions and numbered tasks.
@@ -2105,8 +2110,10 @@ The Board records each successful action in the ruling log.
   when it cannot tell whether the CLI is busy. Select **Update anyway** twice to proceed.
   If a CLI becomes busy or another update starts before you click, Conveyor shows why it refused
   the update and checks the status again.
-  The update runs in the background even if you leave the view. While it runs, the view checks progress
-  every three seconds. **Update history** shows the version change, smoke test result and number of models refreshed.
+  The update runs in the background even if you leave the view or restart the Board. While it runs, the view
+  checks progress every three seconds. **Update history** shows the version change, smoke test result and number
+  of models refreshed. If the update fails before the smoke test, the history shows why it failed.
+  Admins can still open **Show output** when a refresh changes only the busy list or the time of the next check.
 - **Performance** shows six tiles of the
   Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,

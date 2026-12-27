@@ -36,11 +36,17 @@ notesland() {
       AGY_GUARD=$CODE/agy/guard.mjs
     fi
     if [ "$NOTES_MODE" = privacy ]; then privmask() { return 1; }; fi
+    if [ "$NOTES_MODE" = interrupted ]; then cardrelnotes() { exit 42; }; fi
+    if [ "$NOTES_MODE" = filing ]; then landfile() { return 1; }; fi
     cardland
-    [ "$go" = landed ]'
+    if [ "$NOTES_MODE" = filing ]; then [ "$go" != landed ]; else [ "$go" = landed ]; fi'
+  if [ "$1" = interrupted ]; then
+    [ "$RC" = 42 ] || fail "did not stop after landing"
+    return
+  fi
   if [ "$1" = off ]; then
     [ "$RC" = 0 ] && [ ! -e "$STUB/ncalls" ] && jq -es '
-      any(.step == "landed") and all(.step != "relnotes")' "$ST/cards.jsonl" >/dev/null ||
+      any(.step == "landed" and (has("notesMissing") | not)) and all(.step != "relnotes")' "$ST/cards.jsonl" >/dev/null ||
       fail "disabled notes called the model, wrote a line or stopped landing"
     return
   fi
@@ -48,6 +54,17 @@ notesland() {
     map(select(.step | IN("landed","relnotes","blocked"))) |
     map(.step) == ["landed","relnotes"] and all(.[]; .sha == $sha)' "$ST/cards.jsonl" >/dev/null \
     || fail "notes changed the landing or missed its commit: $(cat "$T/$CASE/run.out") $(st .step)"
+}
+
+# A failed filing used to return before recording any release notes.
+t_relnotesfiling() { notesland filing; }
+
+# A process exit before the notes line left Landed today blank forever.
+t_relnotesinterrupted() {
+  notesland interrupted
+  loop snapshot --fresh | jq -e '.landed[] | select(.card == "c7") | .releaseNotes |
+    .status == "failed" and (.reason | contains("not recorded"))' >/dev/null ||
+    fail "the interrupted landing has no release notes notice"
 }
 
 # A file name in a decision must cause one rewrite. Both calls cost tokens and the snapshot must use the corrected draft.
@@ -165,14 +182,17 @@ t_relnotescontrol() {
 t_relnotesskip() {
   setup '[]'
   fx_in 'askmodel() { touch "$STUB/asked"; return 1; }
-    control=$(ctl) || exit 3
+    checkskip() {
+      extra="{}"
+      cardnotesplan "$1" "$2" && [ "$extra" = "{}" ] && [ -z "$notesctl" ]
+    }
     for origin in split-slice review-followup; do
       record "c$origin" 0 picked ok "{\"origin\":\"$origin\"}" &&
-        cardrelnotes "c$origin" 0 "{\"title\":\"Part\",\"body\":\"\"}" "$control" || exit 3
+        checkskip "c$origin" "{\"title\":\"Part\",\"body\":\"\"}" || exit 3
     done
     record c7 7 landed ok "{\"sha\":\"$(git -C "$MAIN" rev-parse HEAD)\"}" &&
-      cardrelnotes c7 7 "{\"title\":\"Fix\",\"body\":\"\",\"labels\":[{\"name\":\"$FOLLOWUP\"}]}" "$control" &&
-      cardrelnotes c7 7 "{\"title\":\"Fix\",\"body\":\"Follow-up depth: 2\"}" "$control"'
+      checkskip c7 "{\"title\":\"Fix\",\"body\":\"\",\"labels\":[{\"name\":\"$FOLLOWUP\"}]}" &&
+      checkskip c7 "{\"title\":\"Fix\",\"body\":\"Follow-up depth: 2\"}"'
   [ "$RC" = 0 ] && [ ! -e "$STUB/asked" ] && jq -es 'all(.step != "relnotes")' "$ST/cards.jsonl" >/dev/null ||
     fail "slice or follow-up produced notes: $(cat "$T/$CASE/run.out")"
 }

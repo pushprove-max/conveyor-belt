@@ -267,7 +267,7 @@
     return line;
   }
   function showMockupReason(plan) {
-    return plan.run && plan.mockupRun === plan.run && CT().planResumable(plan) && plan.cli !== 'codex';
+    return CT().planRunResumable(plan, plan.mockupRun) && plan.cli !== 'codex';
   }
   function barTone(dr) {
     if (!dr?.note) return dr?.busy ? 'info' : null;
@@ -282,7 +282,7 @@
   }
   function barReason(h, ctx, plan) {
     if (plan?.recoverable || plan?.recoveryError || plan?.draftAnswered) return null;
-    if (plan?.run && plan.draftRun === plan.run && CT().planResumable(plan)) {
+    if (CT().planRunResumable(plan, plan?.draftRun)) {
       return ctx.text.fill(h('strong', 'why-block'), `Draft · ${plan.reason || plan.state}`, '', new Set(), 'why');
     }
     if (plan?.reason && (plan.state === 'refused' || showMockupReason(plan))) {
@@ -330,7 +330,7 @@
     const newest = window.PLAN_FILE.versionsOf(p).list.at(-1);
     const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
     const warning = p.batch != null ? ' This replaces the existing draft.' : '';
-    const resumeDraft = Boolean(p.run && p.draftRun === p.run && showRetry(p) && !got.body.message);
+    const resumeDraft = CT().planRunResumable(p, p.draftRun) && showRetry(p) && !got.body.message;
     const label = resumeDraft
       ? `Resume the unanswered draft of plan ${p.id}.${warning} No estimate. No review will start.`
       : got.body.message

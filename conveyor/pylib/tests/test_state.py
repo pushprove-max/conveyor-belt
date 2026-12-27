@@ -244,14 +244,14 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust", "judgeSkipped",
            "scope", "portDiff", "caseTotal", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits", "healsFix",
-           "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut", "releaseNotes"}
+           "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut", "releaseNotes", "notesMissing"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "healsFix", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
             "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "offService", "excerpt", "fitKind", "filing", "ownerLand", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden",
-            "timedOut", "passedOn", "releaseNotes", "judgeSkipped"}
+            "timedOut", "passedOn", "releaseNotes", "judgeSkipped", "notesMissing"}
 
 
 class Folder(unittest.TestCase):
@@ -317,8 +317,10 @@ class Check(Folder):
         notes = {"built": ["Show the total."], "decisions": [{"kind": "Default", "text": "Use dollars."}]}
         ok = line("relnotes", sha="abc", releaseNotes=notes)
         failed = line("relnotes", "failed", reason="The diff could not be read.")
-        valid = [ok, failed, {**ok, "releaseNotes": {**notes, "decisions": []}}]
+        landed = line("landed", sha="abc", product=True, notesMissing="No result.")
+        valid = [ok, failed, landed, {**ok, "releaseNotes": {**notes, "decisions": []}}]
         bad = [line("picked", releaseNotes=notes), line("relnotes"), line("relnotes", "failed"),
+               {**landed, "notesMissing": " "}, line("picked", notesMissing="No result."),
                {**failed, "releaseNotes": notes}, {**failed, "releaseNotes": None}, {**ok, "result": "other"},
                *[{**ok, "releaseNotes": value} for value in (None, {"built": ["x"]}, {**notes, "built": []},
                                                             {**notes, "decisions": [{"kind": "Default"}]})]]

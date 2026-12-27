@@ -447,8 +447,10 @@
   function ownerLines(source) {
     const form = source.indexOf('# The form of a plan and its issues');
     if (form < 2 || !source[form - 2].startsWith('Write the plan and its issues from the decisions as chosen')) return source;
-    const revision = source[0] === 'Revise the drafted plan and its issues with these changes from the owner:';
-    return source.slice(revision ? 1 : 0, form - 2);
+    const end = source.findIndex((line) => line.endsWith('. Write the plan and its issues again so that this check passes.'));
+    const start = source[0].startsWith('Your last draft failed this check: ') && end >= 0 && source[end + 1] === '' ? end + 2 : 0;
+    const revision = source[start] === 'Revise the drafted plan and its issues with these changes from the owner:';
+    return source.slice(revision ? start + 1 : start, form - 2);
   }
   function proseTurns(messages) {
     const turns = [];

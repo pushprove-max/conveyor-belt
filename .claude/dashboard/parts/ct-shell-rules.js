@@ -753,9 +753,12 @@
   }
   const planAtCap = (p) => Number.isFinite(p?.planusd) && p.planusd > 0 && Number.isFinite(p.spent) && p.spent >= p.planusd;
   // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planlaunch.sh). A
-  // run that ended done saved its answer (planfinish()). A lost runner can also leave a turn unanswered.
+  // later user line can survive a failed launch while the previous run still says done.
   const PLAN_RESUMABLE = ['new', 'failed', 'refused', 'stopped', 'timed out'];
-  const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
+  const planResumable = (p) => Boolean(obj(p)) && (PLAN_RESUMABLE.includes(p.state)
+    || (p.state === 'done' && p.unanswered === true));
+  // A completed run cannot tell us the mode of a later message that failed to launch.
+  const planRunResumable = (p, run) => Boolean(run && run === p.run && PLAN_RESUMABLE.includes(p.state));
   // The review round a stop of plan record p ends: its latest round, when that round runs, a planner turn of p live or
   // not (`plan stop <id> --round <n>` stops that round alone, planstop() in lib/planrun.sh); else null.
   const planStopRound = (p) => (obj(p) && obj(p.round) && p.round.state === 'running'
@@ -961,6 +964,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount: heals?.droppedCount, weekly, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
+    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planRunResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planReviewState, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();

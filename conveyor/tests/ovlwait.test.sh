@@ -98,8 +98,10 @@ ovlwaitpick() { # <covering card's last step>
     declare -A mine=() ranon=()
     cardrun() { :; }
     asking=1 urgent= red= building=1 cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
-    ctl=$(ctl) issues=$(asked) waits= picked=; turnpick
-    [ "$started" = 0 ] || exit 1
+    # A restart drops OVL_TOLD. Only the saved dependency and landed history survive.
+    ( ctl=$(ctl) issues=$(asked) waits= picked=
+      turnpick
+      [ "$?" = 1 ] && [ "$started" = 0 ] && grep -q "Depends on: '"$id"'" "$TACARDS" ) || exit 1
     if [ "'"$1"'" = landed ]; then
       cardrecline "'"$id"'" 0 landed 2026-11-01T00:05:00Z "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}"
       CONVEYOR_OVERLAP_CMD="echo NONE; echo cQ OUTCOME large BY '"$id"': shared parser landed"

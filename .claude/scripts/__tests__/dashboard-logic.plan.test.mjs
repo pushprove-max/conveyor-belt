@@ -91,6 +91,8 @@ test('draftWhy blocks non-draft unanswered turns and keeps failed draft turns en
   assert.equal(RV.draftWhy({ ...p, run: 2, draftRun: 1, state: 'failed' }), 'Retry the unanswered turn first.');
   assert.equal(RV.draftWhy({ ...p, run: 2, state: 'stopped' }), 'Retry the unanswered turn first.');
   assert.equal(RV.draftWhy({ ...p, run: 2, draftRun: 2, state: 'failed' }), '');
+  // A chat that failed to launch must not make Re-draft resume the completed draft.
+  assert.equal(RV.draftWhy({ ...p, run: 2, draftRun: 2, state: 'done', unanswered: true }), 'Retry the unanswered turn first.');
 });
 
 // Bug it catches (#3902): resumeArm() dropped dr.reseat[plan.id] or let an incomplete reseat arm POST /resume.
@@ -358,6 +360,10 @@ test('planner prose keeps code examples and questions after markup or raw payloa
 test('planner prose keeps Markdown paragraphs around fences and excludes saved form instructions and raw payloads', () => {
   const turns = pfCtx.window.PLAN_MD.proseTurns([
     { role: 'note', text: 'decision block not saved' },
+    // A retried draft must hide both engine instructions and keep the revision.
+    { role: 'user', mode: 'draft', text: 'Your last draft failed this check: Missing cause. Write the plan and its issues again so that this check passes.\n\n' +
+      'Revise the drafted plan and its issues with these changes from the owner:\nSplit issue 2.\n\n' +
+      'Write the plan and its issues from the decisions as chosen.\n\n# The form of a plan and its issues' },
     // Older draft turns have no mode. Their prompt must not appear as the owner's words.
     { role: 'user', text: 'Write the plan and its issues from the decisions as chosen and the newest mockup. ' +
       'Answer with one fenced block.\n\n# The form of a plan and its issues\nFiling rules' },
@@ -365,7 +371,8 @@ test('planner prose keeps Markdown paragraphs around fences and excludes saved f
     { role: 'assistant', text: 'First.\n\n~~~html\n<div>mockup</div>\n~~~\n**Second.**\n[mockup v1 saved]' },
     { role: 'assistant', text: '[\n{"title":"issue"}\n]' },
   ]);
-  assert.deepEqual(plain(turns), [{ role: 'user', text: 'Use tabs.' }, { role: 'assistant', text: 'First.\n\n**Second.**' }]);
+  assert.deepEqual(plain(turns), [{ role: 'user', text: 'Split issue 2.' },
+    { role: 'user', text: 'Use tabs.' }, { role: 'assistant', text: 'First.\n\n**Second.**' }]);
 });
 
 test('a stale read, legacy batch, live run or frozen filing cannot seed an editable draft', () => {

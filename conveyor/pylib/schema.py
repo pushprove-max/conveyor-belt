@@ -685,6 +685,7 @@ class CardRecord(Shape):
     split: Split | EndedSplit | None = ABSENT
     grown: Grown | None = ABSENT
     rollout: list[Rollout] | None = ABSENT
+    notesMissing: str = ABSENT
     releaseNotes: ReleaseNotes | None = ABSENT
     plan: Plan | None = ABSENT
     pick: Pick | None = ABSENT
@@ -742,6 +743,7 @@ def card_rules(r):
         step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split", "fit", "lint"),
         step != "judge" or (of in ("review", "split") and result in ("ok", "failed")),  # split: depsback() (lib/pick.sh)
         step != "warm" or result in ("ok", "failed"),
+        "notesMissing" not in r or (step == "landed" and bool(g("notesMissing").strip())),
         "releaseNotes" not in r or (step == "relnotes" and result == "ok" and g("releaseNotes") is not None),
         step != "relnotes" or (result == "ok" and "releaseNotes" in r) or (result == "failed" and bool(g("reason").strip())),
         step != "land" or (result == "refused" and g("reason") in REFUSALS and conform(float, g("sec")) and g("sec") >= 0),

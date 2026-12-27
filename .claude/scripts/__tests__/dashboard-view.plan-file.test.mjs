@@ -98,6 +98,10 @@ test('saved points hide check output and a choice refreshes only the remaining i
   $(w, '#plan-point-0-edit').click();
   await settle();
   assert.equal(w.document.activeElement.id, 'plan-edit-body-1');
+  setEdit(w, 'body-1', B2('Revised wording'));
+  $(w, '#plan-save-draft').click();
+  await settle(); await settle();
+  assert.equal(w.document.activeElement.id, 'plan-edit', 'saving a point must not jump to preflight');
 });
 test('Show more appears only while a point is clipped and Show less survives expansion', async () => {
   const w = await page({ ...PLAN, draftPoints: [{ kind: 'planItem', line: 7 }] }, STUB_RO);
@@ -120,6 +124,13 @@ test('Show more appears only while a point is clipped and Show less survives exp
 });
 test('an earlier saved draft does not block retry of a stopped chat', async () => {
   const w = await page({ ...PLAN, run: 2, draftRun: 1, state: 'stopped' });
+  $(w, `#plan-bar #plan-rerun-${ID}`).click();
+  assert.ok($(w, '#plan-confirm'));
+});
+test('a chat that fails to launch after a draft offers retry without a Draft · done warning or paid Re-draft', async () => {
+  const w = await page({ ...PLAN, run: 2, draftRun: 2, state: 'done', unanswered: true, batchFresh: true });
+  assert.doesNotMatch($(w, '#plan-bar').textContent, /Draft ·/);
+  assert.equal($(w, '#plan-rv-draft').disabled, true);
   $(w, `#plan-bar #plan-rerun-${ID}`).click();
   assert.ok($(w, '#plan-confirm'));
 });

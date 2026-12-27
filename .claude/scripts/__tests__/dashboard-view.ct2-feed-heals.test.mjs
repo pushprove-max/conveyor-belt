@@ -396,7 +396,10 @@ test('reconnect preserves loaded Self-heals details on matching run and partRevs
   w.sources[0].onclose();
   advance(w, 3000);
   assert.equal(w.sources.length, 2);
-  const es = w.sources[1];
+  w.sources[1].onclose();
+  advance(w, 3000);
+  assert.equal(w.sources.length, 3, 'a failed reconnect must not delay recovery by 15 seconds');
+  const es = w.sources[2];
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', scopedSnap('sample', 'run-a', { declined: 2 }, { partRevs: { declined: { heals: 1 } } }));
   await settle();
