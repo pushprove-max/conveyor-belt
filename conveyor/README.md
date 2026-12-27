@@ -3163,8 +3163,25 @@ s), as the verdict speed up asks: <after> CPU s now (<why the run on main's code
 fails, has no CPU seconds on record, or its run gives none, the card is blocked too, with the reason. The review is
 shown the result.
 
-A bug card that optimizes one test file is checked in the same way. This is an issue whose title starts "Optimize the
-test file", as the Tests page files it. The card picks the fix: it speeds the file up, splits it, merges it into
+An Optimize issue starts with "Optimize the test file". With a saved plan, the build brief gives the
+per-case profile, root cause, proposed changes, permitted helpers, protected checks and challenger objections.
+Conveyor uses the saved profile without another run. If the profile is missing or unreadable, Conveyor
+runs the file on the card's starting commit to count the cases.
+
+The builder can edit the target and the listed helpers. The review checks the evidence for a split
+and checks that each case still proves the same behaviour. Conveyor runs three pairs on test slots.
+It runs the baseline first in pairs one and three and the change first in pair two. Each run counts
+the target, any split files and the other tests that use the changed helpers.
+
+The change must cut median total CPU time by at least 20% and at least 1 CPU second.
+It must win all three pairs. If it wins two, Conveyor runs two more pairs in alternating order.
+It then needs four wins out of five and the same savings across all five pairs.
+A regression, a smaller saving or no wins at all fails the check. If the runs still disagree without a majority
+of losses, Conveyor reports `inconclusive` and keeps the patch.
+The `bugproof` record gives each pair's CPU saving in `speed.pairs` and the result in `speed.outcome`.
+The medians in `speed.medians` separate CPU time, the sum of case times when available and the sum of file wall times.
+
+Without a plan, the card picks the fix. It speeds the file up, splits it, merges it into
 another test file, or deletes it. No test must fail on main's code. The check follows the judge's verdict in the
 issue: the line "The judge's verdict (...): <verdict>." that the Tests page writes, else the last `VERDICT:` line. An
 issue with no verdict can take any of the changes below, each checked as the list after them says. The change must do
@@ -3210,7 +3227,7 @@ and `into` lists the test files that a split adds or that a merge changes (empty
 removes the file and changes another test file is a merge into that file; one that changes no other test file is a
 delete.
 
-The build of a speed-up or Optimize card is told the target. Before the build, the file runs alone on main's code to
+For a speed-up or Optimize card without a plan, the file runs alone on main's code before the build to
 count its cases. The brief gives the CPU seconds of the file's recent runs (their median, or its median on record),
 its count of cases and their average CPU seconds. A split may take those CPU seconds plus a start-up allowance for
 each file it adds, as above. A change that keeps the file and adds no test file is held to the limit that the lists

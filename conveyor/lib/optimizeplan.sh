@@ -161,7 +161,7 @@ opbuild() ( # build <id>
     and .sha == .profile.sha and .file == .profile.file)' "$path") ||
     { echo "conveyor: no unbuilt Optimize plan $2 is ready" >&2; return 2; }
   jqget "$r" file file sha sha || return
-  body=$(jq -r '"Optimize \(.file) using this measured plan. Address the challenger objections. Keep all checks and limit edits to the target and permitted helpers.\n\n"
+  body=$(jq -r '"Optimize \(.file) using this measured plan. Address the challenger objections. Keep all checks. Edit only the target, permitted helpers and split files justified by the evidence.\n\n"
     + ({sha,profile,rootCause,levers,permittedHelpers,expectedSavings,invariants,challengerNotes} | tojson)
     + "\n\n## Done when\n- The file costs less to run and still proves every protected behaviour in the plan."' <<<"$r") || return
   [ "$sha" = "$(git -C "$MAIN" rev-parse --verify "refs/heads/$BRANCH^{commit}")" ] ||

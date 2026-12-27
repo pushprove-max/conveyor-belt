@@ -208,6 +208,25 @@ SHM_NEED_KB = 2 * 2 * 2048 * 1024
 
 
 class Same(unittest.TestCase):
+    def test_paired_proof_reaches_snapshot(self):
+        """The writer rejected paired timings and the check rejected inconclusive results."""
+        schema = importlib.import_module("pylib.schema")
+        history = importlib.import_module("pylib.snapshot.testhist")
+        base = {"cpu": 5, "wallSec": 8, "caseSec": None}
+        sides = {"base": base, "change": dict(base, cpu=4)}
+        win = dict(sides, delta=1)
+        loss = {"base": sides["change"], "change": base, "delta": -1}
+        speed = {"file": "a", "before": 5, "after": 4, "fix": "split", "into": ["b"], "medians": sides}
+        rows = [line("c1", 1, "bugproof", "08T02:00:00", result=outcome, speed=dict(speed, outcome=outcome, pairs=pairs, wins=3))
+                for outcome, pairs in (("ok", [win] * 3), ("inconclusive", [win, loss, win, loss, win]))]
+        rows.append(line("c1", 1, "bugproof", "08T02:00:00", result="fail",
+                         speed={"file": "a", "before": None, "after": None, "outcome": "fail"}))
+        for row in rows:
+            self.assertIsNone(schema.refused(row))
+            self.assertEqual(schema.check([enc(row)]), [])
+            self.assertEqual(history.testline(enc(row))["speed"], row["speed"])
+        self.assertEqual(schema.check([enc(dict(rows[1], result="ok"))])[0][0], 1)
+
     def test_slow_not_caught_or_unknown(self):
         owners = tests.Owners({}, {})
         step = {"verdicts": [{"case": "a.test: two", "verdict": "slow"}]}

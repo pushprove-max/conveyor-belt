@@ -739,7 +739,9 @@ be lower than the median of its recent runs (its median on record when the issue
 # What the review of an Optimize card (speedproof.sh optproof(), card()) is told before the check's result.
 # shellcheck disable=SC2034 # used in lib/card.sh
 OPTREVIEW='# The Optimize check
-This issue optimizes one test file: the change does what the judge'"'"'s verdict in the issue asks (speed it up, keep it,
+For a paired Optimize proof, use the measured plan in place of the verdict and cost rules below.
+Check that the evidence supports each split and that edits stay within the target, split files and permitted helpers.
+For other Optimize proofs, the change does what the judge'"'"'s verdict in the issue asks (speed it up, keep it,
 stabilise it, split it, merge it into another test file, delete it, or rewrite its proxy parts as the direct checks its
 DIRECT lines name), and keeps what it tests, so no test must fail on
 main'"'"'s code without the change. A file the change keeps, and the
