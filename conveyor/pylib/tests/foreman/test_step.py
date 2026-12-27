@@ -638,7 +638,7 @@ class Turn(unittest.TestCase):
                 mock.patch.object(common, "askrun", side_effect=[(0, ""), (0, ""), (1, ""), (0, "界" * 12000 + " " + link + " " + card)]) as ask:
             self.assertEqual(step.turn(self.driver, "go", self.reader), "a-1", self.err.getvalue())
         self.assertEqual([c.args[0].split('bash "$e" ')[1] for c in ask.call_args_list],
-                         ["foreman status project", "foreman status beta", "snapshot", "retry 7"])
+                         ["foreman status project", "foreman status beta", "snapshot --live", "retry 7"])
         self.assertIn("CONVEYOR_MAIN=" + common.FD + "/beta ", ask.call_args.args[0])
         self.assertEqual(ask.call_args.args[1], 45)
         self.assertEqual(ask.call_args.kwargs["host"], "build.example.com")
