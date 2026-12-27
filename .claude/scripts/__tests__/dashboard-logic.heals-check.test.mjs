@@ -59,6 +59,22 @@ const { estimate, ESTIMATE } = parts['heals-check']({ num, seats });
 const fix = parts['heals-fix']({ num, chk: parts['heals-check']({ num, seats }) });
 const DEFAULTS = { 'check.first': 'claude-haiku-5-5', 'check.second': 'claude-sonnet-5-5', 'fix.fixer': 'claude-haiku-5-5', 'fix.judge': 'claude-haiku-5-5', 'fix.second': 'claude-opus-5-5' };
 
+test('saved work excludes mixed legacy grades and files omitted from the kept branch', () => {
+  const row = { file: 'a.sh', result: 'open', judge: { grade: 'correct' }, proof: { pass: true } };
+  const rec = { landing: [{ step: 'judge', kept: true }], entries: [
+    row, { ...row, judge: { grade: 'partial' } }, { ...row, file: 'b.sh', changed: true, step: 'judge' },
+    { ...row, file: 'c.sh', changed: true }, { ...row, file: 'd.sh', step: null }] };
+  assert.equal(fix.savedCount(rec), 1);
+});
+
+test('Not landed omits git ids and Still open counts changed files once and other entries separately', () => {
+  const rec = { landing: [{ step: 'judge', landed: true, total: 3, changed: ['a.sh', 'b.sh'], sha: 'abcdef123456' }],
+    entries: [...['a.sh', 'a.sh', 'b.sh'].map((file) => ({ file, result: 'open', changed: true })),
+      { result: 'open', second: { verdict: 'NOTCOMMENT' } }] };
+  assert.equal(fix.notLanded(rec).join(), '2 of 3 files changed on main during the run: a.sh, b.sh');
+  assert.equal(fix.tilesOf(rec).find(([key]) => key === 'open')[4], '2 files changed on main, 1 not a comment job');
+});
+
 // Bug it catches: the control record's heals is read in the wrong place (heals.check.first is one step, not a flat
 // key), a setting with no model counts as set, or a step with none loses the pack's or the engine's default.
 test('healsOf: a step set in the control record runs on its cli, model and effort; another on its default', () => {

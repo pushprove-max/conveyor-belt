@@ -573,6 +573,7 @@ def _save_perf(body):
 
 
 _TERM_POST_ROUTES = {
+    '/api/terms/order': ('term-order', lambda s, u, st: _term_state.save_order(s, u, st)),
     '/api/terms/perf': ('term-perf', lambda s, u, st: s.terms_perf(u, st)),
     '/api/terms': ('term-create', lambda s, u, st: s.terms_create(u, st)),
     '/api/terms/kill': ('term-kill', lambda s, u, st: s.terms_kill(u, st)),
@@ -678,17 +679,18 @@ class Terms:
                 return self.json_reply(200, {'mode': state['mode'], 'unlocked': True, **_term_state.term_status_read()},
                                        {'Cache-Control': 'no-store'})
             sessions = self.term_sessions()
+            host_sessions, host_error = _term_host.term_host_status_sessions()
+            ordered = _term_state.ordered_sessions(sessions + host_sessions)
         except _auth.Refused as e:
             self._term_audit('term-status', user, result='refused', status=e.code,
                              reason=_term_refusal_reason(e))
             return self.reply(e.code, str(e), {'Cache-Control': 'no-store'})
-        host_sessions, host_error = _term_host.term_host_status_sessions()
         repo_models, cli_efforts = _term_lane.term_repo_catalog()
         return self.json_reply(200, {
             'mode': state['mode'],
             'enrolled': True,
             'unlocked': True,
-            'sessions': sessions + host_sessions,
+            'sessions': ordered,
             'targets': self.term_targets(),
             **_term_foreman.term_foreman_status_fields(sessions),
             **({'hostError': host_error} if host_error else {}),
@@ -747,7 +749,7 @@ class Terms:
         return (action, self.own_page(), 'own-page', run_fn)
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,research/setup}] and /api/terms/<id>/{image,upload}:
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,order,research/setup}] and /api/terms/<id>/{image,upload}:
         requires own_page() (own_origin() for raw image/file uploads) and authed(); audits every action and
         refusal."""
         upload_sid = _term_subpath_session_id(path, '/upload')

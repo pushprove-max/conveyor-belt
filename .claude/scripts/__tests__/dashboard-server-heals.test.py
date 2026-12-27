@@ -49,6 +49,13 @@ class HealsHarmAgain(unittest.TestCase):
                 self.assertEqual((self.ctl(body), self.ran(), calls().split(' ', 1)[0]), (200, want, f'CONVEYOR_MAIN={HM}'),
                                  f'heals_harm_again_accepted: POST /control {body} answered {self.out!r}')
 
+    def test_saved_fix_reaches_host_only_with_run_id(self):
+        rid = 'abcdef123456'
+        self.assertEqual(self.ctl(act('heals-fix-land', rid)), 200)
+        self.assertEqual(self.ran(), ['heals', 'fix', 'land', rid])
+        self.assertIn(f'CONVEYOR_MAIN={HM}', calls())
+        self.assertEqual(self.ctl(act('heals-fix-land', '../bad')), 400)
+
     def test_again_other_shapes_run_nothing(self):
         # One id alone: none, two, a bad id, or --again given twice or after the id is refused (400), and nothing runs.
         for args in (('harm', '--again'), ('harm', '--again', ID, 'h0123456789ab'), ('harm', '--again', 'h-1;id'),

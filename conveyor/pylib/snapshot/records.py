@@ -391,7 +391,7 @@ def qended(a, rs):
             l = json.loads(r)
         except ValueError:
             l = None
-        if isinstance(l, dict) and (l.get("step") in ENDSTEPS or l.get("followups") is not None or l.get("grown") is not None):
+        if isinstance(l, dict) and (l.get("step") in (*ENDSTEPS, "issue") or l.get("followups") is not None or l.get("grown") is not None):
             add.append(qline(l))
         elif (t := testhist.testline(r)) is not None and t.get("step") in ("test", "bugproof", "review"):
             add.append(qline(t))
@@ -788,16 +788,16 @@ def copy(f, issues, err):
                        ("lines", ["declined"]), ("lines", ["limit"]), ("lines", ["guardlog"])])
         arch = os.path.join(f.st, "archive")
         from . import recent
-        if f.o.get("panel") != "live":
-            k.archat = [archstat(os.path.join(arch, n)) for n in archnames(arch)]
-            if k.archat and f.o.get("panel") == "base" and not os.path.exists(os.path.join(arch, "recent.jsonl")):
-                recent.update(arch)
-        else:
+        k.archat = [archstat(os.path.join(arch, n)) for n in archnames(arch)]
+        if k.archat and f.o.get("panel") == "base" and not os.path.exists(os.path.join(arch, "recent.jsonl")):
+            recent.update(arch)
+        if f.o.get("panel") == "live":
             try:
                 k.recent = recent.read(arch)
             except FileNotFoundError:
-                if os.path.exists(os.path.join(arch, "ended.jsonl")):
-                    print("conveyor: recent.jsonl is missing. Run conveyor.sh snapshot --fresh to include archived cards in live totals.", file=err)
+                if k.archat:
+                    recent.update(arch)
+                    k.recent = recent.read(arch)
         k.ended = readtext(os.path.join(arch, "ended.jsonl"))
         k.cards, k.lineage = keepcopy(f, since)
         k.link = link(f)

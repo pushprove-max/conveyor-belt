@@ -12,6 +12,7 @@ import time
 from collections import deque
 
 import dashboard_server_auth as _auth
+import dashboard_server_base as _base
 import dashboard_server_term as _term
 import dashboard_server_term_file as _file
 import dashboard_server_term_grants as _grants
@@ -191,6 +192,113 @@ def _term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=Tru
     return sessions, observations
 
 
+def _order_path():
+    return os.path.join(os.path.dirname(_base.AUTH), 'dashboard-term-order.json')
+
+
+_RESTARTABLE = ('foreman', 'lane-research')
+
+
+def _order_keys(rows, order):
+    # Prefer the live agent for the restartable slot. Retained exits have their own IDs.
+    keys = {row['id']: (row.get('repo') or 'other', 'id:' + row['id']) for row in rows}
+    claimed = set()
+    for row in sorted(rows, key=lambda r: (bool(r.get('dead')), keys[r['id']] in order, r['id'])):
+        sid = row['id']
+        key = (keys[sid][0], row.get('kind'))
+        if key[1] not in _RESTARTABLE or key in claimed:
+            continue
+        if row.get('dead') and keys[sid] in order:
+            continue
+        keys[sid] = key
+        claimed.add(key)
+    return keys
+
+
+def _read_order():
+    try:
+        data = _grants._term_read_json_strict(_order_path(), None)
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise _grants._term_refuse(f'Cannot read terminal order: {exc.strerror}', 500, 'order-read') from exc
+    order = data and data.get('order')
+    if not isinstance(order, list) or not all(isinstance(pair, list) and len(pair) == 2 and
+            all(isinstance(s, str) and s for s in pair) for pair in order):
+        raise _grants._term_refuse('Invalid terminal order file.', 500, 'order-read')
+    return [tuple(pair) for pair in order]
+
+
+def ordered_sessions(rows):
+    order = _read_order()
+    if not order:
+        return rows
+    places = {pair: i for i, pair in enumerate(order)}
+    keys = _order_keys(rows, places)
+    projects = {}
+    for repo, _ in order:
+        projects.setdefault(repo, len(projects))
+    for repo, _ in keys.values():
+        projects.setdefault(repo, len(projects))
+    return sorted(rows, key=lambda row: (projects[keys[row['id']][0]], places.get(keys[row['id']], len(order))))
+
+
+def _saved_order(rows, ids):
+    previous = _read_order()
+    keys = _order_keys(rows, set(previous))
+    groups = {}
+    for sid in ids:
+        groups.setdefault(keys[sid][0], []).append(keys[sid])
+    projects = list(groups)
+    current = set(keys.values())
+    offsets = {}
+    for repo, kind in previous:
+        if kind not in _RESTARTABLE and (repo, kind) not in current:
+            continue
+        index = offsets.get(repo, 0)
+        offsets[repo] = index + 1
+        if kind not in _RESTARTABLE:
+            continue
+        if repo not in groups:
+            projects.insert(len(offsets) - 1, repo)
+            groups[repo] = []
+        if (repo, kind) not in groups[repo]:
+            groups[repo].insert(index, (repo, kind))
+    return [key for repo in projects for key in groups[repo]]
+
+
+def save_order(handler, user, store):
+    action = 'term-order'
+    body = handler._term_read_json(65536, action, user)
+    if body is None:
+        return None
+    try:
+        _, grant = handler._term_post_grant(store)
+        ids = body.get('order')
+        if (set(body) != {'order'} or not isinstance(ids, list) or not ids or
+                not all(isinstance(s, str) and _term.TERM_SESSION_ID.fullmatch(s) for s in ids) or
+                len(set(ids)) != len(ids)):
+            raise _grants._term_refuse('Invalid terminal order.', 400, 'bad-body')
+        local = handler.term_sessions()
+        remote, error = _host.term_host_status_sessions()
+        if error:
+            raise _grants._term_refuse(error, 503, 'host-error')
+        rows = {row['id']: row for row in local + remote}
+        if set(ids) != rows.keys():
+            raise _grants._term_refuse('The terminal list changed. Refresh it and try again.', 409, 'sessions-changed')
+        _grants._term_write_json_atomic(_order_path(), {'order': _saved_order(rows.values(), ids)})
+    except _auth.Refused as exc:
+        handler._term_audit(action, user, result='refused', status=exc.code, reason=_term._term_refusal_reason(exc))
+        return handler.reply(exc.code, str(exc))
+    except OSError as exc:
+        handler._term_audit(action, user, result='error', status=500, reason=exc.strerror)
+        return handler.reply(500, f'Cannot save terminal order: {exc.strerror}')
+    with _STATE_LOCK:
+        _STATE_CACHE.pop('expires', None)
+    handler._term_audit(action, user, grant['user'], result='ok')
+    return handler.json_reply(200, body, {'Cache-Control': 'no-store'})
+
+
 def term_status_read():
     with _STATE_LOCK:
         if time.monotonic() < _STATE_CACHE.get('expires', 0):
@@ -212,7 +320,7 @@ def term_status_read():
             panes.update((key, state) for key, state in _STATE_CACHE.get('panes', {}).items()
                          if isinstance(key[1], tuple))
         response = {'sessions': [{k: v for k, v in row.items() if k in ('id', 'label', 'dead') or k.startswith('agent')}
-                                 for row in sessions + remote]}
+                                 for row in ordered_sessions(sessions + remote)]}
         if error:
             response['hostError'] = error
         _STATE_CACHE.update(expires=time.monotonic() + 4, response=response, panes=panes)

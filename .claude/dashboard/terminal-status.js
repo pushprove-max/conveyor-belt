@@ -61,7 +61,7 @@
     chip.textContent = waiting ? `${waiting} waiting` : '';
     button.querySelector('.term-place').textContent = place ? place + ' ▾' : '';
     tabList.firstElementChild.disabled = tabList.lastElementChild.disabled = sessions.length < 2;
-    button.setAttribute('aria-expanded', String(state.railSheetOpen));
+    button.setAttribute('aria-expanded', String(state.railOpener === button));
     const title = button.querySelector('b');
     const sub = button.querySelector('small');
     const dot = button.querySelector('.dot');
@@ -86,7 +86,7 @@
     const { state, els } = ctx;
     const phone = state.phoneLayout;
     const key = phone && JSON.stringify([state.unlocked, state.activeId, state.foremen,
-      state.sessions.map(({ id, repo, kind, cli, host, label }) => [id, repo, kind, cli, host, label])]);
+      window.DASH_TERM_STATE.sessionsInRailOrder(state).map(({ id, repo, kind, cli, host, label }) => [id, repo, kind, cli, host, label])]);
     const unchanged = phone && key === ctx.phoneRowsKey;
     ctx.phoneRowsKey = key;
     if (!unchanged) return false;
@@ -97,6 +97,85 @@
       refreshMarker(row, session, state.tabs.get(session.id));
     }
     return true;
+  }
+
+  function railGrip({ state, actions }, repo, session) {
+    const grip = document.createElement('button');
+    const name = session ? session.label || session.id : repo;
+    grip.type = 'button';
+    grip.className = 'rail-grip';
+    grip.dataset.railKey = session ? 'session:' + session.id : 'repo:' + repo;
+    grip.setAttribute('aria-label', `Move ${name}: drag it, or press an arrow key`);
+    grip.addEventListener('click', ev => ev.stopPropagation());
+    const row = () => grip.closest(session ? '.sitem' : '.srail-sec');
+    const peers = () => [...row().parentElement.querySelectorAll(session ? ':scope > .sitem' : ':scope > .srail-sec')];
+
+    async function move(target) {
+      const order = window.DASH_TERM_STATE.moveInRail(state, repo, session?.id, target);
+      if (!order) return actions.renderChrome();
+      const result = document.getElementById('rail-result');
+      result.classList.remove('error');
+      result.textContent = `${name} moved to place ${target + 1} of ${peers().length}.`;
+      state.railSave = order;
+      actions.renderChrome();
+      if (state.railPosting) return;
+      // One writer at a time. Later moves already include the earlier ones.
+      while (state.railSave !== state.railPosting) {
+        const sent = state.railSave;
+        state.railPosting = sent;
+        const current = () => state.railPosting === sent && state.unlocked && !state.unloading;
+        try {
+          await actions.postJson('/api/terms/order', { order: sent });
+          if (!current()) return;
+          actions.invalidate();
+          state.sessions = window.DASH_TERM_STATE.orderedRows(state, sent);
+        } catch (err) {
+          if (!current()) return;
+          result.classList.add('error');
+          result.textContent = 'Could not save terminal order. ' + err.message;
+          actions.showNotice(result.textContent);
+          break;
+        }
+      }
+      state.railSave = state.railPosting = null;
+      actions.renderChrome();
+    }
+
+    grip.addEventListener('keydown', ev => {
+      if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+      ev.preventDefault();
+      if (!state.railDrag) move(peers().indexOf(row()) + (ev.key === 'ArrowUp' ? -1 : 1));
+    });
+    grip.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0 || state.railDrag) return;
+      grip.setPointerCapture(ev.pointerId);
+      state.railDrag = grip;
+      const moving = row();
+      const items = peers();
+      const from = items.indexOf(moving);
+      moving.classList.add('srail-moving');
+      grip.onpointermove = e => {
+        if (e.pointerId === ev.pointerId) moving.style.transform = `translateY(${e.clientY - ev.clientY}px)`;
+      };
+      grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = e => {
+        if (e.pointerId !== ev.pointerId) return;
+        grip.onpointermove = grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = null;
+        moving.classList.remove('srail-moving');
+        moving.style.transform = '';
+        if (state.railDrag !== grip) return;
+        state.railDrag = null;
+        if (e.type !== 'pointerup') return actions.renderChrome();
+        let target = from;
+        items.forEach((item, i) => {
+          const rect = item.getBoundingClientRect();
+          const middle = rect.top + rect.height / 2;
+          if (i < from && e.clientY <= middle) target--;
+          if (i > from && e.clientY >= middle) target++;
+        });
+        move(target);
+      };
+    });
+    return grip;
   }
 
   function phoneRow(sel, close, session, marker, active) {
@@ -230,6 +309,7 @@
         }
         pollError(data.hostError || '');
         if (data.hostError) rules.keepRemoteSessions(rows, state.sessions);
+        if (!data.hostError && !state.railSave && data.sessions.some((s, i) => s.id !== state.sessions[i]?.id)) return loadTerms();
         if (rows.size !== state.sessions.length || state.sessions.some(s =>
           !rows.has(s.id) || Boolean(rows.get(s.id).dead) !== Boolean(s.dead))) return loadTerms();
         updateActivity(rows);
@@ -294,5 +374,5 @@
     return { loadTerms, invalidate, lock, syncPolling };
   }
 
-  window.DASH_TERM_STATUS = Object.freeze({ marker, subtitle, renderSwitcher, refreshPhoneRows, phoneRow, initAlerts, syncActivity, watchTerms });
+  window.DASH_TERM_STATUS = Object.freeze({ marker, subtitle, renderSwitcher, refreshPhoneRows, railGrip, phoneRow, initAlerts, syncActivity, watchTerms });
 })();

@@ -286,7 +286,7 @@ archsince() { # <cards|retried> <YYYY-MM>
 LANDEDTSV=${STATE%/*}/landed.tsv
 landedall() { [ ! -e "$LANDEDTSV" ] || cat -- "$LANDEDTSV"; }
 # The ended list: the end lines of each card whose lines went to the archive (ENDSEL, lib/archive.sh: its picked,
-# landed, relnotes, pushed, closed, blocked, split and amend lines, and those that name follow-ups), and its test lines as the Tests
+# landed, relnotes, pushed, issue, closed, blocked, split and amend lines, and those that name follow-ups), and its test lines as the Tests
 # page reads them (ENDTEST), kept live. endedrecs prints it (nothing when there is none; in a snapshot, the copy
 # snapcopy() took with the records', READ_ENDED). The readers that ask whether a card or an issue ended read it beside
 # the live records: the pick (upnext(), lib/pick.sh), the Tests page's pick and its history (testpick(),

@@ -158,10 +158,13 @@ Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$
     return 0
   fi
   [ "$fre" = 0 ] || standinglog review-followup "#$num, a follow-up of $pn (card $c), $sl" engine >/dev/null 2>&1 || hold=1
-  [ -z "$hold" ] || out=$(locked control hold "$num" 2>&1 >/dev/null) \
-    || { unfile "$n" "$r"; echo "a follow-up that changes a pipeline file could not be held (finding: ${ff[$1]:0:200}): ${out:0:400}"; return 1; }
-  [ "$grp" != rl ] || out=$(CONVEYOR_RELEASEBY=follow-up locked control release "$num" 2>&1 >/dev/null) \
-    || { unfile "$n" "$r"; echo "the follow-up of the finding that blocked the card could not be released (finding: ${ff[$1]:0:200}): ${out:0:400}"; return 1; }
+  if [ -n "$hold" ]; then
+    out=$(locked control hold "$num" 2>&1 >/dev/null) \
+      || { unfile "$n" "$r"; echo "a follow-up that changes a pipeline file could not be held (finding: ${ff[$1]:0:200}): ${out:0:400}"; return 1; }
+  elif [ "$grp" = rl ] || [ -n "${atmax:-}" ]; then
+    out=$(CONVEYOR_RELEASEBY=follow-up locked control release "$num" 2>&1 >/dev/null) \
+      || { unfile "$n" "$r"; echo "the follow-up could not be released (finding: ${ff[$1]:0:200}): ${out:0:400}"; return 1; }
+  fi
 }
 # The end of followups() (it reads that function's n and nums): releases <card id>..., the follow-up cards with no
 # GitHub issue that fufile() started held (tcrel) while the others were filed, at once (one lock, all or none:

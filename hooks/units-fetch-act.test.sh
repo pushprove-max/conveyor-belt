@@ -94,10 +94,12 @@ same '--from with no action is refused, and nothing is asked' \
 # (hooks/sources.ts prCardsOf). Bug it also catches: the 99 pushes of other pull requests (pr 11), which the pane never
 # reads, were kept too; the card the open one carried from a closed one (old1, pr 9) stays.
 printf '%s\n' '#!/usr/bin/env bash' \
-  "jq -cn '{health: {landingPr: {number: 12, merged: null, carried: [\"old1\"]}}, fullTest: {command: true, running: null, runs: [{failed: [1]}], other: 1}, pushedCards: ([range(130) | {card: \"c\(.)\", issue: ., pr: 12, landed: {line: (\"x\" * 35000)}}] + [range(99) | {card: \"u\(.)\", pr: 11}] + [{card: \"old1\", pr: 9}])}'" \
+  '[ "$1 $2" = "snapshot --live" ] || exit 1' \
+  "jq -cn '{metrics: {steps: [{issue: 7}], cards: [1]}, health: {landingPr: {number: 12, merged: null, carried: [\"old1\"]}}, fullTest: {command: true, running: null, runs: [{failed: [1]}], other: 1}, pushedCards: ([range(130) | {card: \"c\(.)\", issue: ., pr: 12, landed: {line: (\"x\" * 35000)}}] + [range(99) | {card: \"u\(.)\", pr: 11}] + [{card: \"old1\", pr: 9}])}'" \
   > "$M/clone/conveyor/conveyor.sh"
 snap=$(cd "$M/bakery" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH \
   bash "$FETCH" 2>/dev/null | sed -n 's/^bakery\t//p')
+same 'a live fetch lost step rows or kept card history' '{"steps":[{"issue":7}]}' "$(jq -c '.metrics' <<<"$snap")" live-steps
 same 'a fetch with no live feed: pushedCards keeps the open pull request rows, cut to card and pr, and stays small' \
   '131 c0 12 null null old1 small' \
   "$(jq -r '[(.pushedCards | length), .pushedCards[0].card, .pushedCards[0].pr, .pushedCards[0].landed, .pushedCards[0].issue, .pushedCards[-1].card] | map(tostring) | join(" ")' <<<"$snap" 2>&1) $([ "${#snap}" -lt 65536 ] && echo small || echo "big: ${#snap} bytes")" pushed-cards-cut

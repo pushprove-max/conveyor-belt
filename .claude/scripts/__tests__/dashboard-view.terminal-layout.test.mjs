@@ -7,13 +7,14 @@ import { bootTerminalPage, installFakeTimers, jsonResp, makeFakeTermAdapter, res
 
 const test = cases(import.meta.url);
 
-function bootLayoutPage({ width = 1280, sessions = [], clipboard = null, setup } = {}) {
+function bootLayoutPage({ width = 1280, sessions = [], clipboard = null, setup, saveOrder } = {}) {
   return bootTerminalPage({
     width,
     clipboard,
     setup,
     fetchHandler: (target, opts) => {
       const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms/order' && method === 'POST') return saveOrder(JSON.parse(opts.body));
       if (target === '/api/terms' && method === 'GET') {
         return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
       }
@@ -309,6 +310,156 @@ test('empty phone switcher opens the list without a false position or enabled ar
   } finally {
     page.close();
   }
+});
+
+test('phone rail distinguishes the side panel from the sheet and restores the right opener', async () => {
+  const page = await bootLayoutPage({ width: 390 });
+  try {
+    const { doc, w } = page;
+    const rail = doc.getElementById('srail');
+    const side = doc.getElementById('btn-rail');
+    const sheet = doc.getElementById('term-switch');
+    for (const opener of [side, sheet]) {
+      for (const close of [opener, doc.getElementById('rail-close'), doc.getElementById('srail-backdrop'), null]) {
+        opener.click();
+        assert.equal(rail.classList.contains('rail-side'), opener === side);
+        assert.equal(rail.classList.contains('rail-bottom'), opener === sheet);
+        for (const button of [side, sheet]) assert.equal(button.getAttribute('aria-expanded'), String(opener === button));
+        if (close) close.click();
+        else doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
+        assert.equal(opener.getAttribute('aria-expanded'), 'false');
+        assert.equal(doc.activeElement, opener);
+      }
+    }
+  } finally { page.close(); }
+});
+
+function orderPage(saveOrder, width = 1200) {
+  const sessions = ['a', 'b', 'c'].map(id => ({ id, label: id, repo: id === 'b' ? 'web' : 'api', kind: 'shell-local' }));
+  return bootLayoutPage({ width, sessions, saveOrder }).then(page => ({
+    ...page, sessions,
+    ids: (selector = '.sitem') => [...page.doc.querySelectorAll(selector)].map(el => el.dataset.sessionId),
+    arrow: (selector, key) => {
+      const grip = page.doc.querySelector(selector + ' .rail-grip');
+      grip.focus();
+      grip.dispatchEvent(new page.w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    },
+  }));
+}
+
+function touchGrip(w, grip) {
+  grip.setPointerCapture = id => assert.equal(id, 9);
+  return (type, clientY) => grip.dispatchEvent(new w.PointerEvent(type, { pointerType: 'touch', pointerId: 9, clientY, bubbles: true }));
+}
+
+test('touch drag survives a session refresh and saves one order for rail, arrows, place and tabs', async () => {
+  const saves = [];
+  const page = await orderPage(body => { saves.push(body); return jsonResp(body); }, 390);
+  try {
+    const { doc, w, ids, sessions } = page;
+    const click = id => doc.getElementById(id).click();
+    click('btn-rail');
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    assert.equal(doc.activeElement.id, 'btn-rail');
+    click('term-switch');
+    const grip = doc.querySelector('.sitem .rail-grip');
+    const touch = touchGrip(w, grip);
+    touch('pointerdown', 20);
+    sessions[2].label = 'updated';
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    assert.ok(grip.isConnected);
+    touch('pointermove', 90);
+    touch('pointerup', 90);
+    const order = ['c', 'a', 'b'];
+    assert.deepEqual(ids(), order);
+    assert.equal(doc.querySelector('.term-place').textContent, '2/3 ▾');
+    await settle();
+    assert.deepEqual(saves, [{ order }]);
+    click('rail-close');
+    click('term-prev');
+    assert.deepEqual(ids('.sitem.active'), ['c']);
+    click('term-next');
+    assert.deepEqual(ids('.sitem.active'), ['a']);
+    resizeWindow(w, 1200, installFakeTimers(w));
+    assert.deepEqual(ids('.gtab'), order);
+  } finally { page.close(); }
+});
+
+test('arrow grips move a row and a whole project without activating a session', async () => {
+  const page = await orderPage(jsonResp);
+  try {
+    const { arrow, ids, doc } = page;
+    assert.equal(doc.querySelectorAll('.sitem .rail-grip').length, 2);
+    arrow('.sitem', 'ArrowDown');
+    await settle();
+    assert.deepEqual(ids(), ['c', 'a', 'b']);
+    assert.equal(doc.activeElement.getAttribute('aria-label'), 'Move a: drag it, or press an arrow key');
+    arrow('.srail-sec:last-child .srail-head', 'ArrowUp');
+    await settle();
+    assert.deepEqual(ids('.gtab'), ['b', 'c', 'a']);
+    assert.match(doc.getElementById('rail-result').textContent, /web.*1 of 2/);
+    assert.deepEqual(ids('.sitem.active'), []);
+  } finally { page.close(); }
+});
+
+test('slow save preserves later arrow and drag moves and rolls back only the refused order', async () => {
+  const first = Promise.withResolvers();
+  const saves = [];
+  const page = await orderPage(({ order }) => {
+    saves.push(order);
+    return saves.length === 1 ? first.promise : jsonResp('Disk full', 500);
+  });
+  try {
+    page.arrow('.sitem', 'ArrowDown');
+    page.arrow('.srail-head', 'ArrowDown');
+    assert.deepEqual(page.ids(), ['b', 'c', 'a']);
+    const touch = touchGrip(page.w, page.doc.querySelector('.sitem .rail-grip'));
+    touch('pointerdown', 10);
+    touch('pointermove', 80);
+    touch('pointerup', 80);
+    assert.deepEqual(page.ids(), ['b', 'a', 'c']);
+    assert.deepEqual(saves, [['c', 'a', 'b']]);
+    first.resolve(jsonResp({}));
+    await settle();
+    assert.deepEqual(saves, [['c', 'a', 'b'], ['b', 'a', 'c']]);
+    assert.deepEqual(page.ids(), ['c', 'a', 'b']);
+    assert.match(page.doc.getElementById('rail-result').textContent, /Disk full/);
+  } finally { page.close(); }
+});
+
+test('late order failure after a tab switch, close and lock cannot expose the old sessions', async () => {
+  const pending = Promise.withResolvers();
+  const page = await orderPage(() => pending.promise);
+  try {
+    const { doc } = page;
+    page.arrow('.sitem', 'ArrowDown');
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    doc.querySelector('.sitem-close').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.deepEqual(page.ids(), ['a', 'b']);
+    doc.getElementById('btn-lock-toggle').click();
+    await settle();
+    pending.resolve(jsonResp('Old order', 500));
+    await settle();
+    assert.deepEqual(page.ids(), []);
+    assert.equal(doc.getElementById('rail-result').textContent, '');
+    assert.doesNotMatch(doc.getElementById('term-notice-text').textContent, /Old order/);
+  } finally { page.close(); }
+});
+
+test('refused terminal order rolls back the visible move and explains why', async () => {
+  const page = await orderPage(() => jsonResp('Disk full', 500));
+  try {
+    page.arrow('.sitem', 'ArrowDown');
+    assert.deepEqual(page.ids(), ['c', 'a', 'b']);
+    await settle();
+    assert.deepEqual(page.ids(), ['a', 'c', 'b']);
+    assert.match(page.doc.getElementById('rail-result').textContent, /Disk full/);
+  } finally { page.close(); }
 });
 
 // Mixed projects used server order for the phone position, arrows and desktop tabs.

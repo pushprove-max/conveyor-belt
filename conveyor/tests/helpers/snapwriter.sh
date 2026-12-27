@@ -2,6 +2,31 @@
 # SPDX-License-Identifier: Apache-2.0
 # Helpers of the kept snapshot's writer cases (snapshot.test.sh) and of other snapshot cases, which source this file.
 
+snapliveprobe() {
+  # Instrument the real CLI build so a forbidden call fails even if it leaves no file.
+  cat > "$STUB/python3" <<'EOF'
+#!/bin/bash
+if [ "${4-}" = pylib.snapshot.__main__ ]; then
+  exec "$REALPY" -S -c '
+import sys
+if sys.path[:1] == [""]: del sys.path[0]
+from pylib.snapshot import assemble as a
+def forbidden(*args, **kwargs):
+    raise AssertionError("live snapshot ran history or panel code")
+a.rowsio.archrows = a.pricecards = a.keptruns = a.testkeys.keys = forbidden
+a.tests.parts = a.suite.parts = a.snaptail.history = forbidden
+def check_read(event, args):
+    if event == "open" and str(args[0]).endswith("/history.json"):
+        forbidden()
+sys.addaudithook(check_read)
+open(sys.argv[2] + "/instrumented", "a").close()
+'"$3" "${@:4}"
+fi
+exec "$REALPY" "$@"
+EOF
+  chmod +x "$STUB/python3"
+}
+
 # The writer cases build a snapshot, then run a reader, whose background writer (snapwriter) finds the kept
 # snapshot due on the clock. writerkept <seconds>: marks the kept snapshot (a field kept, which no build writes), dates
 # every file of the case and the state folder <seconds> ago and the GitHub answers' sum (KEPT.gh) now, as a build that

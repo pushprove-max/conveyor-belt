@@ -205,12 +205,16 @@ def archfold(lines, c):
     return rowsview.rows(parsed, c), groups
 
 
-def archsummary(f, archat, c, live, whole):
-    """Reuse each month's fold. Cards spanning months need their original lines in archive order."""
+def archversion(f, c):
     from . import linesum
 
     code = linesum._code(sys.modules[__name__], rowsview, views, schema).hexdigest()
-    version = [rowskey(f, c), runskept.code(), code]
+    return [rowskey(f, c), runskept.code(), code]
+
+
+def archsummary(f, archat, c, live, whole):
+    """Reuse each month's fold. Cards spanning months need their original lines in archive order."""
+    version = archversion(f, c)
     rows, pushes, judged, selected = {}, [], [], {}
     months, repeated = [], set()
     for entry in archat:

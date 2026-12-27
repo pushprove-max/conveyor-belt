@@ -258,7 +258,12 @@ def queue(s):
     q = alt(cards.waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"], i["fn"]), {})
     nx, ordr = i["next"], q.get("order")
     rules = alt(g(s.ctl, "rules"), {})
-    cs = cards.queuecards(cards.tcqueue(i["tt"]["queued"], s.c, i["iss"], i["cf"], i["cp"], i["shuts"], i["fu"], rules, i["prio"], i["fn"],
+    # Live totals omit older runs. Restore their queue facts without bringing back retried cards.
+    missing = set(i["ended"]).union(i["pickRecords"])
+    missing.difference_update(r["card"] for r in s.all0)
+    missing.difference_update(r["card"] for r in i["old"])
+    rows = upnext.card_rows(r for r in i["history"] if r.get("card") in missing) + s.c if missing else s.c
+    cs = cards.queuecards(cards.tcqueue(i["tt"]["queued"], rows, i["iss"], i["cf"], i["cp"], i["shuts"], i["fu"], rules, i["prio"], i["fn"],
                                         alt(i.get("soff"), []), alt(i.get("rp"), []), alt(i.get("unrec"), ()), i["allowed"]), i["rw"],
                           s.places, alt(i.get("fuch"), {}))
     picks = None

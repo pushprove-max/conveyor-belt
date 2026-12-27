@@ -57,6 +57,27 @@ class Archived(unittest.TestCase):
         if first != second:
             self.fail(asm.snapshot_diff(first, second))
 
+    def test_live_reused_stale_archived_titles_after_rowsview_upgrade(self):
+        self.gz("cards-2026-11.jsonl.gz", ARCHIVE)
+        row = rowsio.rowsview.row
+
+        def old_row(state, consts):
+            result = row(state, consts)
+            if result["card"] == A:
+                result["title"] = "old title"
+            return result
+
+        def live_title():
+            rc, _, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            with open(os.path.join(self.st, "snapparts", "recent.json"), encoding="utf-8") as src:
+                return next(r["title"] for r in json.load(src)[0] if r["card"] == A)
+
+        with mock.patch("time.time", return_value=asm.NOW):
+            with mock.patch.multiple(rowsio.rowsview, __file__=__file__, row=old_row):
+                self.assertEqual(live_title(), "old title")
+            self.assertEqual(live_title(), "café")
+
     def test_live_keeps_both_weeks_after_archive_upgrade(self):
         """A live read lost both reporting weeks and the last review after the cards moved."""
         self.gz("cards-2026-11.jsonl.gz", ARCHIVE[:1] + [
@@ -75,6 +96,82 @@ class Archived(unittest.TestCase):
         self.assertEqual(live["metrics"]["rates"]["d7"], full["metrics"]["rates"]["d7"])
         self.assertEqual(live["cost"]["picks"], full["cost"]["picks"])
         self.assertEqual(live["reviewStops"], full["reviewStops"])
+
+    def test_first_live_read_lost_recent_totals_and_requeued_old_landings(self):
+        direct, renamed, retry, retained = (f"c20261001T0{n}0000-ex-0" for n in range(4))
+        old = [x.replace("2026-11-10", "2026-10-01") for x in (
+            line(direct, 0, "picked", "00:00:00"),
+            line(direct, 0, "landed", "00:01:00", sha="c" * 40),
+            line(renamed, 0, "picked", "01:00:00", entry="other"),
+            line(renamed, 0, "landed", "01:01:00", sha="d" * 40))]
+        self.gz("cards-2026-10.jsonl.gz", old)
+        self.gz("cards-2026-11.jsonl.gz", ARCHIVE)
+        asm.write(os.path.join(self.arch, "ended.jsonl"), "\n".join(old + ARCHIVE) + "\n")
+        # Open follow-up #11 keeps this old landing in current records, where live used to requeue it.
+        current = [x.replace("2026-11-10", "2026-10-01") for x in (
+            line(retained, 0, "picked", "03:00:00"),
+            line(retained, 0, "landed", "03:01:00", sha="e" * 40, filing=True),
+            line(retained, 0, "filed", "03:02:00", followups=[11]),
+            line(retained, 0, "pushed", "03:03:00"))]
+        asm.write(os.path.join(self.st, "cards.jsonl"), "\n".join(current + asm.CARDS) + "\n")
+        asm.write(os.path.join(self.st, "retried.jsonl"), line(retry, 0, "picked", "02:00:00", entry="again") + "\n"
+                  + line(retry, 0, "blocked", "02:01:00") + "\n")
+        entries = [{"id": key, "card": card, "title": key, "released": True, "time": "2026-10-01T00:00:00Z"}
+                   for key, card in (("first", direct), ("other", None), ("again", retry), ("kept", retained))]
+        asm.write(os.path.join(self.st, "testactions", "cards.json"), json.dumps({"cards": entries}))
+        with mock.patch("time.time", return_value=asm.NOW):
+            rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            recent = asm.assemble.recent.read(self.arch).decode().splitlines()
+            self.assertEqual({json.loads(x)["card"] for x in recent}, {A, B})
+            rc, full, err = asm.run_in(self.st, self.args)
+            self.assertEqual(rc, 0, err)
+        live, full = json.loads(live), json.loads(full)
+        self.assertEqual(live["metrics"]["week"], full["metrics"]["week"])
+        q, expected = live["queue"], full["queue"]
+        self.assertEqual([x["card"] for x in expected["cards"]], ["again"])
+        self.assertEqual(q["cards"], expected["cards"])
+        for key in ("ready", "waiting"):
+            self.assertEqual(q["picks"][key], expected["picks"][key])
+
+    def test_live_lost_checked_push_when_pre_upgrade_landing_left_recent(self):
+        card = "c20261001T000000-ex-8"
+        lines = [x.replace("2026-11-10", "2026-10-01") for x in (
+            line(card, 8, "picked", "00:00:00"),
+            line(card, 8, "landed", "00:01:00", sha="d" * 40, open=["D1"]),
+            line(card, 8, "pushed", "00:02:00"),
+            line(card, 8, "issue", "00:03:00"))]
+        name = "cards-2026-10.jsonl.gz"
+        self.gz(name, lines)
+        asm.write(os.path.join(os.path.dirname(self.st), "github", "issues"), json.dumps([dict(asm.ISSUES[0], number=8)]))
+        ended = os.path.join(self.arch, "ended.jsonl")
+        asm.write(ended, "\n".join(lines[:-1]) + "\n")
+        recent = os.path.join(self.arch, "recent.jsonl")
+
+        def live():
+            rc, out, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            snap = json.loads(out)
+            self.assertNotIn(card, [r["card"] for r in snap["belt"]])
+            self.assertIn((8, 1), [(r["issue"], r["landedOpen"]) for r in snap["open"]["held"]])
+
+        def append_after_copy(f, stage):
+            # A concurrent archive append must not expose a partial gzip member to the live reader.
+            if stage == "copied":
+                with open(os.path.join(self.arch, name), "ab") as dst:
+                    dst.write(gzip.compress(b"next")[:5])
+
+        with mock.patch("time.time", return_value=asm.NOW):
+            asm.write(recent, "\n".join(lines) + "\n")
+            live()
+            asm.write(recent, "")
+            with mock.patch.object(asm.assemble.procs, "snaphook", append_after_copy):
+                live()
+            # A new archive move invalidates the fold but should not reread old checks.
+            with open(ended, "a", encoding="utf-8") as dst:
+                dst.write(ARCHIVE[0] + "\n")
+            with mock.patch.object(rowsio, "archived", side_effect=AssertionError("archive reread")):
+                live()
 
     def summary(self):
         name = "cards-2026-11.jsonl.gz"

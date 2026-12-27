@@ -4104,7 +4104,7 @@ test('remote-only repos disable shell-local, default to shell-host, and render s
     doc.getElementById('new-close').click();
 
     // Rail headers render buildbox for remote repo and local for local repo.
-    const heads = [...doc.querySelectorAll('.srail-head')].map((h) => [...h.children].map((c) => c.textContent));
+    const heads = [...doc.querySelectorAll('.srail-head')].map((h) => [...h.querySelectorAll(':scope > span')].map((c) => c.textContent));
     assert.deepEqual(heads, [['remote', 'buildbox'], ['local', 'local']]);
 
     // Activating the shell-host session renders buildbox in status bar and pane head.
@@ -5857,6 +5857,21 @@ function captureActivityTimer(w) {
   };
   w.clearInterval = id => { if (id === 1) w.activityTimer = null; };
 }
+
+test('activity poll picks up another page’s order even when membership is unchanged', async () => {
+  const sessions = [{ id: 'a' }, { id: 'b' }];
+  const full = makeLastSessionFetch(() => [...sessions]);
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler: (url, opts) => url === '/api/terms?state=1' ? jsonResp({ sessions }) : full(url, opts),
+  });
+  try {
+    sessions.reverse();
+    await page.w.activityTimer.fn();
+    assert.equal(page.doc.querySelector('.sitem').dataset.sessionId, 'b');
+    assert.equal(page.doc.querySelector('.gtab').dataset.sessionId, 'b');
+  } finally { page.close(); }
+});
 
 test('a poll that finds terminals disabled stops polling without cancelling the admin policy button', async () => {
   const full = makeLastSessionFetch(() => []);

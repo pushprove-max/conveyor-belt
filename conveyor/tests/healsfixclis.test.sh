@@ -292,56 +292,203 @@ t_healsfixbigdiff() {
     || fail "a run whose diff map is over 200 KB did not write a line for each entry with its diff: $(head -c 600 "$T/$CASE/run.out")"
 }
 
-# Bug it catches: healsfixland() removed a step's branch whether its landing passed or failed, so the change of a failed
-# landing, paid for and graded correct, was in no branch. Run aaaa… lands while its record is not running (land-branch
-# refuses it: the landing fails); run bbbb… lands the same change; run cccc… has it again, which main holds now
-# (land-branch: nothing to land), so its branch goes too and its entry is fixed, with nothing: true.
-# Bug it also catches: run cccc… was recorded with main's tip as its sha, so its entry's why said "landed in" a commit
-# this run did not make, and the Board counted a commit on main; now it has no sha and the mark nothing.
-t_healsfixkeep() {
+# The judge moves main before landing. Only a real run shows whether the last pass reads that text.
+hfc_port() {
+  local f
   setup '[]'
-  mkdir -p "$R/src" && printf '%s\n' '# adds two' 'echo $((1 + 1))' > "$R/src/a.sh" && git -C "$R" add src && git -C "$R" commit -qm 'src' \
-    || fail "main's src could not be committed"
-  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  fx_in '. "$HERE/lib/healsfix.sh" || exit 9
-    export CONVEYOR_CARDS=$T/$CASE/cards; exec {HFLOCK}> /dev/null
-    w=$T/$CASE/w sha=$(git -C "$MAIN" rev-parse HEAD); mkdir -p "$w/j" && echo src/a.sh > "$w/files" && echo src/a.sh > "$w/judgeok" \
-      && git -C "$MAIN" worktree add -q --detach "$w/wt.0" "$sha" && printf "%s\n" "# prints two" "echo \$((1 + 1))" > "$w/wt.0/src/a.sh" \
-      && git -C "$w/wt.0" add src/a.sh || exit 8
-    for id in aaaaaaaaaaaa bbbbbbbbbbbb cccccccccccc; do
-      s=running; [ $id != aaaaaaaaaaaa ] || s=done
-      HFREC=$(jq -cn --arg id $id --arg s $s "{id: \$id, state: \$s, landing: []}") && taput "$HEALSFIX" "$HFREC" || exit 8
-      healsfixland; echo "$id: $? $(jq -c "[.landing[] | [.landed, .reason, (.sha | type), .nothing]]" "$HEALSFIX") $(git -C "$MAIN" for-each-ref --format="%(refname:short)" "refs/heads/heals-fix/$id/")"
-    done
-    echo "{\"id\": \"h-1\", \"file\": \"src/a.sh\"}" | tee "$w/entries" > "$SELFHEALS" && healsfixmark && jq -r "[.result, .why, .nothing] | join(\": \")" "$w/result" \
-      && jq -c .counts "$HEALSFIX" && jq -c "select(.id == \"h-1\") | .fix.nothing" "$HEALSDROPPED"'
-  # Bug it also catches: healsfixmark() counted run cccc…'s entry in judgeLanded, and its mark had no nothing: true, so
-  # the Board's tile, summary and chip said it landed.
-  [ "$(sed 's/ $//' "$T/$CASE/run.out")" = 'aaaaaaaaaaaa: 0 [[false,"land-branch heals-fix/aaaaaaaaaaaa/judge heals-fix: only the running self-heals fix lands its own branch so; nothing landed; its branch heals-fix/aaaaaaaaaaaa/judge is kept","null",null]] heals-fix/aaaaaaaaaaaa/judge
-bbbbbbbbbbbb: 0 [[true,null,"string",null]]
-cccccccccccc: 0 [[true,null,"null",true]]
-fixed: the judge graded the change correct; main held this change already, so this run landed no commit: true
-{"judgeLanded":0,"secondLanded":0,"staleDropped":0,"open":0}
-true' ] \
-    || fail "a failed landing did not keep its branch and name it, a passed one kept it, or one with nothing to land named a commit or counted as landed: $(head -c 2000 "$T/$CASE/run.out")"
+  mkdir -p "$R/src"
+  for f in a b c; do
+    printf '%s\n' '# old' 'echo 1' 'echo 2' 'echo 3' > "$R/src/$f.sh"
+    jq -cn --arg f "$f" '{id:("h-"+$f),finding:("src/"+$f+".sh:1: the comment is wrong"),effect:"cleanup",why:"w",time:"2026-12-01T00:00:00Z"}' >> "$ST/selfheals.jsonl"
+  done
+  git -C "$R" add src && git -C "$R" commit -qm src || fail "no source"
+  echo "$R" > "$STUB/main"
+  echo "$1" > "$STUB/verdict"
+  cat > "$STUB/build" <<'EOF'
+b=$(cat "$STUB/brief")
+i=$(grep -o 'h-[abc]:' <<<"$b" | sed -n 1p | cut -c3)
+f=src/$i.sh
+if [[ $b == *"claims to fix it"* ]]; then
+  if [ "$i" = a ]; then
+    r=$(cat "$STUB/main")
+    printf '%s\n' '# newer' 'echo 1' 'echo 2' 'echo 3' > "$r/src/a.sh"
+    echo 'echo 4' >> "$r/src/b.sh"
+    git -C "$r" commit -qam moved || exit 1
+  fi
+  v=correct
+else
+  v=FIXED
+  if grep -qx '# newer' "$f"; then
+    echo "$i" >> "$STUB/again"; v=$(cat "$STUB/verdict")
+  fi
+  if [ "$v" = FIXED ]; then printf '%s\n' '# prints numbers' 'echo 1' 'echo 2' 'echo 3' > "$f"; fi
+fi
+jq -cn --arg a "h-$i $v: the finding concerns numbers" '{type:"result",is_error:false,result:$a,usage:{input_tokens:10,output_tokens:10}}'
+exit 0
+EOF
+  loop heals fix || fail "fix refused"
+  flock -w 100 "$ST/healscheck.lock" true || fail "fix did not end"
+  [ "$(cat "$STUB/again")" = a ] && jq -e '.state=="done" and .counts.judgeLanded==2 and .landing[0].changed==["src/a.sh"]' "$ST/healsfix.json" >/dev/null \
+    || fail "a conflict discarded clean files or missed the last pass: $(hfc_why)"
+  [ "$(git -C "$R" show main:src/b.sh)" = $'# prints numbers\necho 1\necho 2\necho 3\necho 4' ] &&
+    [ "$(git -C "$R" show main:src/c.sh | sed -n 1p)" = '# prints numbers' ] || fail "clean merge lost the fix or main's edit"
+}
+t_healsfixport() {
+  hfc_port FIXED
+  [ ! -s "$ST/selfheals.jsonl" ] && [ "$(git -C "$R" diff --name-only main^ main)" = src/a.sh ] &&
+    jq -se 'length==3 and all(.[]; .result=="fixed")' "$ST"/healsfix-*.jsonl >/dev/null &&
+    jq -e '.counts.secondLanded==1' "$ST/healsfix.json" >/dev/null || fail "last fix did not land alone: $(hfc_why)"
+}
+t_healsfixportfail() {
+  hfc_port NOTCOMMENT
+  jq -se 'length==1 and .[0].id=="h-a" and .[0].fix.result=="open" and .[0].fix.why=="the finding concerns numbers"' "$ST/selfheals.jsonl" >/dev/null \
+    || fail "the failed pass reopened other entries or lost its reason: $(hfc_why)"
+}
+# A saved branch can merge cleanly yet change code. Only the proved file may leave the list.
+t_healsfixsaved() {
+  setup '[]'
+  local id=abcdef123456 br=heals-fix/abcdef123456/judge sha wt=$T/$CASE/saved f
+  mkdir -p "$R/src"
+  for f in a b; do
+    printf '%s\n' '# old' 'echo 1' 'echo 2' 'echo 3' > "$R/src/$f.sh"
+    jq -cn --arg f "$f" '{id:("h-"+$f),file:("src/"+$f+".sh"),proof:{pass:true},judge:{grade:"correct"},second:null,result:"open",why:"the landing failed"}' >> "$ST/healsfix-$id.jsonl"
+  done
+  jq -c '{id,finding:(.file+":1: wrong comment"),effect:"cleanup"}' "$ST/healsfix-$id.jsonl" > "$ST/selfheals.jsonl"
+  git -C "$R" add src && git -C "$R" commit -qm src && sha=$(git -C "$R" rev-parse HEAD) &&
+    git -C "$R" worktree add -qb "$br" "$wt" && printf '%s\n' '# fixed' 'echo 1' 'echo 2' 'echo 3' > "$wt/src/a.sh" &&
+    echo 'echo 4' >> "$wt/src/b.sh" && git -C "$wt" commit -qam saved && git -C "$R" worktree remove "$wt" &&
+    printf '%s\n' '# newer' 'echo 1' 'echo 2' 'echo 3' > "$R/src/b.sh" && git -C "$R" commit -qam moved || fail "no kept branch"
+  jq -cn --arg id "$id" --arg br "$br" --arg sha "$sha" '{id:$id,sha:$sha,state:"done",models:{},steps:[],usd:1,landing:[{step:"judge",branch:$br,landed:false}]}' > "$ST/healsfix.json"
+  echo 'echo '\''{"type":"result","result":"h-b NOTCOMMENT: code change","is_error":false,"usage":{"input_tokens":10,"output_tokens":10}}'\''; exit 0' > "$STUB/build"
+  loop heals fix land "$id" && flock -w 100 "$ST/healscheck.lock" true || fail "saved fix refused"
+  [ "$(head -1 "$R/src/a.sh")" = '# fixed' ] && [ "$(tail -1 "$R/src/b.sh")" = 'echo 3' ] &&
+    ! git -C "$R" show-ref --verify -q "refs/heads/$br" && jq -e '.state=="done" and .counts.judgeLanded==1 and .counts.open==1' "$ST/healsfix.json" >/dev/null &&
+    jq -se 'length==1 and .[0].id=="h-b" and .[0].fix.why=="code change"' "$ST/selfheals.jsonl" >/dev/null ||
+    fail "saved landing accepted code or lost the clean file: $(hfc_why)"
 }
 
-# Bug it catches: healsfixresult() gave nothing: true only to a fixed entry, so when the judge step had nothing to land
-# and the second step's landing failed, its entry was kept open with no nothing flag: healsfixmark() counted it in
-# judgeLanded, and the Board said it landed. The landing record is staged: land-branch's two outcomes are t_healsfixkeep's.
-t_healsfixnothingopen() {
+# A dead runner left a kept branch. Only b and (for retry) a were in its commit.
+hfc_kept() {
   setup '[]'
-  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  fx_in '. "$HERE/lib/healsfix.sh" || exit 9
-    w=$T/$CASE/w id=dddddddddddd; mkdir -p "$w/j" && echo src/a.sh > "$w/files" && echo src/a.sh > "$w/judgeok" || exit 8
-    HFREC=$(jq -cn --arg id $id "{id: \$id, state: \"running\", landing: [{step: \"judge\", branch: \"heals-fix/\(\$id)/judge\", landed: true, nothing: true},
-      {step: \"second\", branch: \"heals-fix/\(\$id)/second\", landed: false, reason: \"main is red\"}]}") && taput "$HEALSFIX" "$HFREC" || exit 8
-    echo "{\"id\": \"h-1\", \"file\": \"src/a.sh\"}" | tee "$w/entries" > "$SELFHEALS" && healsfixmark && jq -c "[.result, .nothing]" "$w/result" \
-      && jq -c .counts "$HEALSFIX" && jq -c ".fix | [.result, .nothing]" "$SELFHEALS"'
-  [ "$(cat "$T/$CASE/run.out")" = '["open",true]
-{"judgeLanded":0,"secondLanded":0,"staleDropped":0,"open":1}
-["open",true]' ] \
-    || fail "an entry kept open by the second step's failed landing, whose judge step had nothing to land, lost nothing: true or counted as landed: $(head -c 2000 "$T/$CASE/run.out")"
+  local br=heals-fix/$id/$1 wt=$T/$CASE/kept f
+  mkdir -p "$R/src"
+  for f in a b c; do printf '%s\n' '# old' 'echo 1' > "$R/src/$f.sh"; done
+  git -C "$R" add src && git -C "$R" commit -qm src && git -C "$R" worktree add -qb "$br" "$wt" || fail "no branch"
+  printf '%s\n' '# saved' 'echo 1' > "$wt/src/b.sh"
+  if [ "$1" = retry ]; then
+    printf '%s\n' '# saved' 'echo 1' > "$wt/src/a.sh"
+    printf '%s\n' '# newer' 'echo 1' > "$R/src/a.sh" && git -C "$R" commit -qam moved || fail "main did not move"
+  fi
+  git -C "$wt" commit -qam saved && git -C "$R" worktree remove "$wt" || fail "no kept commit"
+  jq -cn --arg id "$id" '{id:$id,state:"running",models:{},steps:[],usd:2,landing:[]}' > "$ST/healsfix.json"
+  jq -cn --arg s "$1" '("a","b","c") as $f | {id:("h-"+$f),file:("src/"+$f+".sh"),result:"open"}
+    | if $s=="retry" then . + {step:$s,second:{usd:(if $f=="c" then 0 else 1 end)},changed:($f=="c")}
+      else . + {judge:{grade:"correct"},proof:{pass:true}} | ., (select($f!="b") | .id+="2" | .judge.grade="partial") end' > "$ST/healsfix-$id.jsonl"
+  jq -c '{id,finding:(.file+":1: wrong comment"),effect:"cleanup"}' "$ST/healsfix-$id.jsonl" > "$ST/selfheals.jsonl"
+}
+t_healsfixmixed() {
+  local id=abcdef112233
+  hfc_kept judge
+  loop heals fix land "$id" && flock -w 100 "$ST/healscheck.lock" true || fail "dead runner blocked saved work"
+  jq -se 'map(.id)==["h-a","h-a2","h-c","h-c2"]' "$ST/selfheals.jsonl" && [ "$(head -1 "$R/src/b.sh")" = '# saved' ] ||
+    fail "a single correct grade dropped an entry from a rejected file: $(hfc_why)"
+}
+hfc_retryrun() {
+  hfc_kept retry
+  if [ "$1" = block ]; then tune '.lint = {commands:[{files:["src/b.sh"],run:"echo src/b.sh:1: E1 blocked; exit 1"}]}'; fi
+  cat > "$STUB/build" <<'EOF'
+grep -qx '# newer' src/a.sh || exit 1
+printf '%s\n' '# final' 'echo 1' > src/a.sh
+echo '{"type":"result","result":"h-a FIXED: new comment","is_error":false,"usage":{"input_tokens":1000,"output_tokens":1000}}'
+exit 0
+EOF
+  loop heals fix land "$id" && flock -w 100 "$ST/healscheck.lock" true || fail "kept retry refused"
+}
+hfc_stillopen() {
+  echo 'echo '\''{"type":"result","result":"h-a NOTCOMMENT: still open","is_error":false,"usage":{"input_tokens":10,"output_tokens":10}}'\''; exit 0' > "$STUB/build"
+  loop heals fix land "$id" && flock -w 100 "$ST/healscheck.lock" true &&
+    jq -se 'map(.id)==["h-a","h-c"] and .[0].fix.why=="still open"' "$ST/selfheals.jsonl" &&
+    ! git -C "$R" show-ref --verify -q "refs/heads/$br" || fail "restart credited the excluded edit: $(hfc_why)"
+}
+
+# Kill the runner from the last model call, after land-branch used only b but before the rows record a's conflict.
+t_healsfixinterrupted() {
+  local id=abcdef112233 br=heals-fix/abcdef112233/retry original
+  hfc_kept retry
+  original=$(git -C "$R" rev-parse "$br") || fail "no saved tip"
+  echo "$ST/healsfix.json" > "$STUB/record"
+  cat > "$STUB/build" <<'EOF'
+kill -KILL "$(jq -er .pid "$(<"$STUB/record")")" || exit 1
+echo '{"type":"result","result":"h-a NOTCOMMENT: interrupted","is_error":false,"usage":{"input_tokens":10,"output_tokens":10}}'
+exit 0
+EOF
+  loop heals fix land "$id" && flock -w 100 "$ST/healscheck.lock" true || fail "runner did not release the lock"
+  [ "$(git -C "$R" rev-parse "$br")" = "$original" ] && git -C "$R" grep -q '^# saved$' main -- src/b.sh &&
+    jq -e '.state=="running"' "$ST/healsfix.json" || fail "the port replaced or deleted the saved tip before marking"
+  hfc_stillopen
+}
+
+# A prior interrupted port left main's own a.sh in the saved tree. Equality alone cannot prove a fix.
+t_healsfixpartialtip() {
+  local id=abcdef112233 br=heals-fix/abcdef112233/retry wt=$T/$CASE/partial
+  hfc_kept retry
+  git -C "$R" worktree add -q --detach "$wt" main &&
+    git -C "$wt" restore --source="$br" -- src/b.sh &&
+    git -C "$wt" commit -qam partial && git -C "$R" update-ref "refs/heads/$br" "$(git -C "$wt" rev-parse HEAD)" &&
+    git -C "$R" worktree remove "$wt" || fail "no partial port"
+  hfc_stillopen
+}
+
+t_healsfixblockedretry() {
+  local id=abcdef112233
+  hfc_retryrun block
+  git -C "$R" grep -q '^# saved$' "heals-fix/$id/retry" -- src/b.sh && git -C "$R" grep -q '^# final$' main -- src/a.sh &&
+    jq -se 'map(.id)==["h-b","h-c"]' "$ST/selfheals.jsonl" || fail "last pass overwrote the lint-blocked retry: $(hfc_why)"
+}
+t_healsfixkeptretry() {
+  local id=abcdef112233
+  hfc_retryrun pass
+  [ "$(head -1 "$R/src/a.sh")" = '# final' ] && [ "$(head -1 "$R/src/b.sh")" = '# saved' ] &&
+    jq -se 'map(.id)==["h-c"] and .[0].fix.result=="open"' "$ST/selfheals.jsonl" &&
+    jq -se '.[0].second.usd>1 and (map(.second.usd) | add | .*10000 | round)==($run[0].usd*10000 | round)' --slurpfile run "$ST/healsfix.json" "$ST/healsfix-$id.jsonl" ||
+    fail "kept retry lost a pass or its cost, or dropped the excluded file: $(hfc_why)"
+}
+t_healsfixstopretry() {
+  local id=abcdef112233 ready
+  hfc_kept retry
+  # Stop through the CLI while the paid session is blocked. Only the runner can release the check lock.
+  mkfifo "$STUB/ready" "$STUB/go" && exec 7<>"$STUB/ready" || fail "no barrier"
+  echo 'echo ready > "$STUB/ready"; read -rt 30 _ <> "$STUB/go"; exit 1' > "$STUB/build"
+  loop heals fix land "$id" && read -rt 30 ready <&7 && loop heals fix stop "$id" &&
+    jq -e '.state=="stopped" and .counts.secondLanded==1 and .counts.open==2' "$ST/healsfix.json" ||
+    fail "stop ignored during the last pass or lost landed work: $(hfc_why)"
+  exec 7>&-
+}
+
+# A second main move during proof must port from the saved tip again, without losing either edit.
+t_healsfixmove() {
+  setup '[]'
+  local id=112233445566 br=heals-fix/112233445566/judge wt=$T/$CASE/kept
+  hfc_entry
+  mkdir -p "$R/src"
+  printf '%s\n' '# old' 'echo 1' 'echo 2' 'echo 3' > "$R/src/a.sh"
+  git -C "$R" add src && git -C "$R" commit -qm src && git -C "$R" worktree add -qb "$br" "$wt" &&
+    printf '%s\n' '# fixed' 'echo 1' 'echo 2' 'echo 3' > "$wt/src/a.sh" &&
+    git -C "$wt" commit -qam saved && git -C "$R" worktree remove "$wt" || fail "no saved fix"
+  jq -cn '{id:"h-a",file:"src/a.sh",proof:{pass:true},judge:{grade:"correct"},second:null,result:"open",why:"the landing failed"}' > "$ST/healsfix-$id.jsonl"
+  echo "$R" > "$STUB/main"
+  cat > "$STUB/move" <<'EOF'
+r=$(cat "$STUB/main")
+if ! grep -qx 'echo 4' "$r/src/a.sh"; then
+  echo 'echo 4' >> "$r/src/a.sh"
+  git -C "$r" commit -qam moved
+fi
+EOF
+  tune '.test.checkCommand = "bash \"$STUB/move\""'
+  loop heals fix land "$id" && flock -w 100 "$ST/healscheck.lock" true || fail "old saved run refused"
+  [ "$(git -C "$R" show main:src/a.sh)" = $'# fixed\necho 1\necho 2\necho 3\necho 4' ] &&
+    [ ! -s "$ST/selfheals.jsonl" ] && jq -e '.counts.judgeLanded==1' "$ST/healsfix.json" >/dev/null ||
+    fail "a second move during proof lost a change: $(hfc_why)"
 }
 
 # Bug it catches: with failed landings' branches kept (healsfixland()), nothing removed old ones, so they grew with each
@@ -355,6 +502,7 @@ t_healsfixprune() {
     git -C "$R" update-ref "refs/heads/heals-fix/$([ $i = 0 ] && echo hand || printf "%012d" $i)/judge" "$c" || fail "no branch of run $i"
   done
   git -C "$R" update-ref refs/heads/heals-fix/000000000001/second heals-fix/000000000001/judge || fail "no second branch of run 1"
+  git -C "$R" update-ref refs/heads/heals-fix/000000000001/retry1 heals-fix/000000000001/judge || fail "no retry branch of run 1"
   # loop: the prune runs at the start of the background runner, which a direct call of healsfixrun() would not hold under the check lock
   hfc_run
   [ "$(git -C "$R" for-each-ref --format='%(refname:short)' refs/heads/heals-fix/ | tr '\n' ' ')" = 'heals-fix/000000000002/judge heals-fix/000000000003/judge heals-fix/hand/judge ' ] \

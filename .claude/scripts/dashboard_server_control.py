@@ -209,8 +209,8 @@ def _loop_ok(a, v):
     # record: the record as it is now; it changes nothing (control_script())
     if a == 'pause':
         return pause_args_ok(v)
-    if a in ('resume', 'stop', 'record', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
-        return n == 0 if a not in ('heals-check-stop', 'heals-fix-stop') else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None
+    if a in ('resume', 'stop', 'record', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop', 'heals-fix-land'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
+        return n == 0 if a not in ('heals-check-stop', 'heals-fix-stop', 'heals-fix-land') else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None
     if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next); cap <n> keep edit <lanes> from <lanes>: the Undo of a lower cap, its lanes in the same write
         six = n == 6 and v[1:3] == ['keep', 'edit'] and v[4] == 'from' and lanes_ok(v[3], edit=True) and lanes_ok(v[5])
         return (n == 1 or (n == 2 and v[1] == 'keep') or six) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
@@ -754,8 +754,8 @@ def _run_script(action, args, conv, user):
                 else f'{conv} declined dismiss --by {q(f"Board user {user}")} {" ".join(q(x) for x in args)}' if action == 'dismiss'
                 else f'{conv} whole dismiss --by {q(f"Board user {user}")} {q(args[0])}' if action == 'whole-dismiss'
                 else f'{conv} push-now')
-    if action in ('heals', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop') and not (action == 'heals' and args[0] in HEALS_STEPS):  # heals check and heals fix run on in the background on the host: each starts its run and returns; a step's model is `control heals`, below
-        sub = {'heals-check': 'check', 'heals-check-stop': 'check stop', 'heals-fix': 'fix', 'heals-fix-stop': 'fix stop'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')
+    if action in ('heals', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop', 'heals-fix-land') and not (action == 'heals' and args[0] in HEALS_STEPS):  # heals check and heals fix run on in the background on the host: each starts its run and returns; a step's model is `control heals`, below
+        sub = {'heals-check': 'check', 'heals-check-stop': 'check stop', 'heals-fix': 'fix', 'heals-fix-stop': 'fix stop', 'heals-fix-land': 'fix land'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')
         return f'{conv} heals {sub}' + ''.join(' ' + q(x) for x in (args if action.startswith('heals-') else args[1:]))
     if action == 'bench':
         return _base.bench_script(args, conv)

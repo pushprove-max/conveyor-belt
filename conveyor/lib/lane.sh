@@ -159,6 +159,10 @@ landbranch() { # <branch> [heals-fix | lint-yes]
     || { echo "conveyor: no branch $br to land" >&2; return 2; }
   # main is read once too: the checks below and the picked line's base are of the same commit.
   m=$(branchtip "$BRANCH") || { echo "conveyor: no branch $BRANCH to land on" >&2; return 2; }
+  local healsbase=''
+  if [ -n "$LANDHEALSFIX" ]; then
+    healsbase=$(git rev-parse "$tip^") && [ "$m" = "$healsbase" ] || { echo "conveyor: main moved before the fix landed" >&2; return 1; }
+  fi
   # The fast lane's change lands on the owner's command alone, under whatever name it is asked for: its branch, or
   # any branch that holds the change of any of its tips (lanetips, lanein), the lane's own branch renamed included.
   ! laneheld "$br" "$tip" || owneronly land || return 2

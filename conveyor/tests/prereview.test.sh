@@ -96,71 +96,53 @@ CEILING=$PREREVIEW'vmode="" rv=$REVIEW pretold="" fixtree="" rounds=2 earlier=""
     [ -z "$go" ] || exit 2
     afterreview || exit 3
 '
-# A rebase, test fix or landing lint fix used to start a review even after the last allowed round.
+# The review limit blocked fresh reviews after a rebase, test fix or landing lint fix.
 t_reviewceiling() {
   ckpt after_build
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in "$CEILING"'
-    [ "$after:$stop" = last:max-reviews ] || { echo "default P1 added a review: $after $stop"; exit 1; }
+    [ "$after" = fix ] || exit 4
     for path in rebased tfix lfix; do
       ( rounds=0 pass=1
         printf -v "$path" 1
         cardreview
-        [ "$go" = end ] || { echo "$path started another review"; exit 1; }
+        [ -z "$go" ] || { echo "$path missed its review"; exit 1; }
       ) || exit 1
     done'
-  [ "$RC" = 0 ] && [ "$(grep -c ^review "$T/$CASE/order")" = 1 ] && [ "$(grep -c "^block: .*reviewsmax" "$T/$CASE/order")" = 3 ] \
+  [ "$RC" = 0 ] && [ "$(grep -c ^review "$T/$CASE/order")" = 4 ] \
     || fail "review limit after rebase, test fix or lint fix: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
 
-# The ceiling blocked the opted-in P1 review, or let a later test fix spend a fifth review.
-t_finalreview() {
-  ckpt after_build
-  tune '.review.extraReview = true'
-  # shellcheck disable=SC2016 # expanded in fx_in
-  fx_in "$CEILING"'
-    [ "$after" = fix ] || exit 4
-    p1fix=1 pass=2
-    cardreview
-    [ -z "$go" ] && afterreview && [ "$after" = last ] || exit 5
-    tfix=1 pass=3
-    cardreview
-    [ "$go" = end ]'
-  [ "$RC" = 0 ] && [ "$(grep -cx review "$T/$CASE/order")" = 2 ] && grep -q "^block: .*after 4 reviews" "$T/$CASE/order" \
-    || fail "wrong P1 review allowance (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
-}
-
-# These fixes used to start after the last review and block only on the changed tree.
+# A spent review count must not stop a required repair at any landing gate.
 t_landingfixlimit() {
   ckpt ready_to_land
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in "$PREREVIEW"'reviewcount=3 go=end tmain="" sec=0 HIDDENFAIL=failed
-    began() { [ "$3" != fix ] || { echo fix >> "$o"; exit 5; }; }
+    began() { [ "$3" != fix ] || { echo fix >> "$o"; exit 0; }; }
     record() { :; }; testrec() { echo "{}"; }; stepwait() { :; }
     pushgate() { :; }; checks() { :; }; hiddenbegin() { :; }; fitpassed() { return 1; }
     contractrun() { CONTRACT_OUT=""; }; cardcheck() { out=failed; return 1; }
-    cardtest
+    (cardtest)
     contractrun() { CONTRACT_OUT="BLOCKED: writer"; return 2; }; contractwaived() { return 1; }
-    cardtest
+    (cardtest)
     parsecheck=1; parses() { echo broken; return 1; }
-    cardtest
+    (cardtest)
     testsigseen() { return 1; }
-    hiddenfailed
-    zerobounce failed
-    [ $? = 1 ] && [ "$go" = end ]'
-  [ "$RC" = 0 ] && [ "$(grep -c '^block: .*reviewsmax' "$T/$CASE/order")" = 5 ] ||
-    fail "a fix ran without a review left: $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+    (hiddenfailed)
+    (zerobounce failed)'
+  [ "$(grep -cx fix "$T/$CASE/order")" = 5 ] ||
+    fail "a required repair stopped at the limit: $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
 }
 
-# A kept patch spent a new build session with all its reviews already used.
+# A retry could not build its kept patch at the review limit.
 t_retrybuildlimit() {
   ckpt after_build
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in "$PREREVIEW"'mode=session from=c1 was=blocked reviewcount=3
     began() { echo "$3" >> "$o"; exit 1; }
     cardbuild'
-  [ "$(head -1 "$T/$CASE/order")" != build ] && grep -q '^block: .*reviewsmax' "$T/$CASE/order" ||
-    fail "retry started a build with no reviews left: $(tail "$T/$CASE/run.out")"
+  [ "$(head -1 "$T/$CASE/order")" = build ] ||
+    fail "retry could not start its build: $(tail "$T/$CASE/run.out")"
 }
 
 # A retry lost both the reviews before a port and the review of the port itself.
@@ -176,8 +158,9 @@ t_portreviewlimit() {
   # shellcheck disable=SC2016 # expanded after resumeplan in the retry worktree
   resumed 7 'FXWT=$wt
     '"$PREREVIEW"'c=c9
+    echo "$reviewcount" >> "$o"
     cardreview'
-  grep -q "^block: .*after 3 reviews" "$T/$CASE/order" || fail "retry reset the review count: $RESUMED $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/order")" = $'3\nreview' ] || fail "retry lost the count or refused review: $RESUMED $(cat "$T/$CASE/run.out")"
 }
 
 # The queue switch used to decide whether the same P3 review reached the fixer.

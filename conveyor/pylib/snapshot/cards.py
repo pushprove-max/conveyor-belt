@@ -406,7 +406,8 @@ def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=(), off=(), rp=(),
          "ended": ended, "entrylanded": {g(r, "x", "entry") for r in rows if isinstance(g(r, "x", "entry"), str) and r.get("card") in ended},
          "unrec": set(unrec)}
     have = {r.get("card") for r in rows}
-    xs = [x for x in d["e"] if x.get("card") is None or x.get("card") not in have]
+    picked = {g(r, "x", "entry") for r in rows if isinstance(g(r, "x", "entry"), str)}
+    xs = [x for x in d["e"] if x.get("id") not in picked and (x.get("card") is None or x.get("card") not in have)]
     out = [tcentry(x, d) for x in xs]
     if allowed is not None:
         for x, item in zip(xs, out):

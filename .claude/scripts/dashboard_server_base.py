@@ -519,7 +519,7 @@ CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, '
                    'suite-plan': 60, 'suite-plan-apply': 60, 'pattern-scan': 60,  # suite-plan, pattern-scan and audit stop wait as testaction stop; apply waits for the control lock
                    'suite-plan-file': 600, 'pattern-scan-file': 600,  # one gh-write of up to 60 s a card filed, one after another in wave order
                    'suite-machine-check': 240,  # an ssh box's check waits for its connect, then its facts; a devbox's, for its login, its list and a box leased and given back
-                   'replay': 60, 'heals-check': 120, 'heals-check-stop': 60, 'heals-fix': 120, 'heals-fix-stop': 960,  # heals-check: a copy of main (git archive); its stop waits for the runner to end. heals-fix reads the list against main's files; its stop waits up to 900 s for the run to land what passed (healsfixstop()). replay: the judge replay's estimate reads every review line of the records
+                   'replay': 60, 'heals-check': 120, 'heals-check-stop': 60, 'heals-fix-land': 120, 'heals-fix': 120, 'heals-fix-stop': 960,  # heals-check: a copy of main (git archive); its stop waits for the runner to end. heals-fix reads the list against main's files; its stop waits up to 900 s for the run to land what passed (healsfixstop()). replay: the judge replay's estimate reads every review line of the records
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
                    'shut': 60, 'stop-card': 60, 'start-over': 120,  # shut ends the card's processes; Start over then retries it
                    'comment-retry': 120,  # gh-write and retry can each take 60 s

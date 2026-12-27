@@ -917,9 +917,11 @@ class OpenCards(unittest.TestCase):
             with open(os.path.join(a, "ended.jsonl"), "w", encoding="utf-8") as h:
                 h.write(rec("c7", "landed") + "\n")
             t6 = rec("c6", "test", result="pass", sec=3, times={"a.test.sh": 3})
+            # Losing a restored issue check from the ended list gives live a false failed close.
+            check = rec("c6", "issue", h="09")
             with open(q, "w", encoding="utf-8") as h:
                 h.write("".join(json.dumps({"line": n, "field": "cardKind", "time": "t", "record": r}) + "\n"
-                                for n, r in ((2, rec("c5", "deps")), (3, t6), (4, rec("c7", "deps")))))
+                                for n, r in ((2, rec("c5", "deps")), (3, t6), (4, rec("c7", "deps")), (5, check))))
             files = {"cards": [], "retried": [rec("c9", h="06"), rec("c5", h="04"), rec("c5", "blocked", h="07")]}
             p10 = os.path.join(a, "cards-2026-10.jsonl.gz")
             with open(p10, "wb") as g:
@@ -936,12 +938,13 @@ class OpenCards(unittest.TestCase):
                 self.assertTrue(records.putback(f, err))
             self.assertEqual(written, [("retried", "".join(l + "\n" for l in (rec("c9", h="06"), rec("c5", h="04"), rec("c5", "deps"),
                                                                                 rec("c5", "blocked", h="07"))))])
+            expected = [rec("c6", h="04"), t6, rec("c6", "landed", h="08"), check]
             with gzip.open(p10, "rt", encoding="utf-8") as g:
-                self.assertEqual(g.read().splitlines(), [rec("c6", h="04"), t6, rec("c6", "landed", h="08")])
-            self.assertEqual(rowsio.archived(noted, files["cards"]), [rec("c6", h="04"), t6, rec("c6", "landed", h="08")])
+                self.assertEqual(g.read().splitlines(), expected)
+            self.assertEqual(rowsio.archived(noted, files["cards"]), expected)
             with open(os.path.join(a, "ended.jsonl"), encoding="utf-8") as h:
                 self.assertEqual([(x["card"], x["step"], x.get("times")) for x in map(json.loads, h)],
-                                 [("c7", "landed", None), ("c6", "test", {"a.test.sh": 3}), ("c6", "landed", None)])
+                                 [("c7", "landed", None), ("c6", "test", {"a.test.sh": 3}), ("c6", "landed", None), ("c6", "issue", None)])
             with gzip.open(os.path.join(a, "cards-2026-11.jsonl.gz"), "rt", encoding="utf-8") as g:
                 self.assertEqual(len(g.read().splitlines()), 1)
             with open(q, encoding="utf-8") as h:

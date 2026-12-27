@@ -87,13 +87,13 @@ t_kindsgate() {
   [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(kgate 3 0)" = "$(printf 'last\tmax-reviews\t\t\t')" ] && [ ! -s "$ST/selfheals.jsonl" ] \
     || fail "the last review swept a self-heals P1: $(jr 8) $(kgate 3 0)"
   JUDGEISSUE=$is judgeone 8 "$STUB/review"
-  [ "$(kgate 3 0)" = "$(printf 'last\tmax-reviews\t\t%s\t' "$f")" ] || fail "the last review's in-scope harm P1 ($f), after its P1 fix round, did not land the card to file it: $(kgate 3 0)"
+  [ "$(kgate 3 0)" = "$(printf 'fix\t\t\t%s\t' "$f")" ] || fail "the last review's in-scope harm P1 ($f), after its P1 fix round, did not get a fix: $(kgate 3 0)"
   JUDGEISSUE=$is judgeone 8 "$STUB/review"
-  [ "$(kgate 3 0)" = "$(printf 'last\tmax-reviews\t\t%s\t' "$f")" ] || fail "the last review's in-scope P1 with no kind ($f), after its P1 fix round, did not land the card to file it: $(kgate 3 0)"
+  [ "$(kgate 3 0)" = "$(printf 'fix\t\t\t%s\t' "$f")" ] || fail "the last review's in-scope P1 with no kind ($f), after its P1 fix round, did not get a fix: $(kgate 3 0)"
   printf '%s\n' "$sec" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 ACCEPT: cleanup: a log line changes nothing. Cost to every card: none' > "$STUB/judge.4"
   JUDGEISSUE=$is judgeone 8 "$STUB/review"
-  [ "$(kgate 3 0)" = "$(printf 'last\tmax-reviews\t\t%s\t' "$sec")" ] || fail "the last review's in-scope security P1 the judge sorted as cleanup ($sec) was not kept as the harm P1 the card files: $(kgate 3 0)"
+  [ "$(kgate 3 0)" = "$(printf 'fix\t\t\t%s\t' "$sec")" ] || fail "the last review's in-scope security P1 the judge sorted as cleanup ($sec) was not kept as the harm P1 the card fixes: $(kgate 3 0)"
   # The finding back after a fix round (E1), on the second review: a repeat.
   mkdir -p "$T/$CASE/cards/c8.rounds" && jq -cn --arg f "$f" '{id: "E1", round: 1, line: $f, mkey: "x"}' > "$T/$CASE/cards/c8.rounds/findings.jsonl"
   printf '%s\n' "$e" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
@@ -147,7 +147,7 @@ kownlast() { # <the judge's lines> <finding>...
   printf '%s\n' "$1" > "$STUB/judge.1"
   JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
   fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=3 rounds=0 \
-      rebased="" tfix="" lfix="" mode="" privfix="" p1fix=1 c=c8 n=8 rline="" fixed=0 sprompt="" br="" go=unset; session() { echo started > "$T/$CASE/fixsession"; }
+      rebased="" tfix="" lfix="" mode="" privfix="" p1fix=1 c=c8 n=8 rline="" fixed=0 sprompt="" br="" vrule=on go=unset; session() { echo started > "$T/$CASE/fixsession"; }
     cardfix; printf "%s\t%s\t%s\n" "$after" "$go" "$res"'
   [ "$RC" = 0 ] && [ ! -e "$T/$CASE/fixsession" ] && [ -z "$(st 'select(.card == "c8" and .step == "blocked")' 2>/dev/null)" ] \
     || fail "cardfix() on the card's last review ($*) failed, started a fix or blocked the card: $(cat "$T/$CASE/run.out") $(st 'select(.card == "c8")' 2>&1)"

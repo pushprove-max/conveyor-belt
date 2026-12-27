@@ -248,7 +248,9 @@
 
   function renderRail(ctx) {
     const { els, state } = ctx;
+    if (state.railDrag) return;
     if (window.DASH_TERM_STATUS.refreshPhoneRows(ctx, refreshMarker)) return;
+    const focused = document.activeElement?.dataset.railKey;
     els.srail.querySelector('strong').textContent = `Terminals (${state.sessions.length})`;
     els.srailList.textContent = '';
     const groups = window.DASH_TERM_STATE.groupSessionsByRepo(state);
@@ -261,7 +263,7 @@
       return;
     }
     for (const [repo, list] of groups.entries()) {
-      els.srailList.appendChild(buildRailSection(ctx, repo, list));
+      els.srailList.appendChild(buildRailSection(ctx, repo, list, groups.size));
     }
     for (const fm of externalForemen) {
       const box = document.createElement('div');
@@ -282,9 +284,14 @@
       box.append(name, note, btn);
       els.srailList.appendChild(box);
     }
+    if (focused) {
+      const grip = [...els.srailList.querySelectorAll('.rail-grip')].find(el => el.dataset.railKey === focused);
+      if (grip) ctx.actions.focusQuiet(grip);
+      else if (state.railOpener) ctx.actions.focusQuiet(els.railClose);
+    }
   }
 
-  function buildRailSection(ctx, repo, list) {
+  function buildRailSection(ctx, repo, list, count) {
     const sec = document.createElement('div');
     sec.className = 'srail-sec';
     const head = document.createElement('div');
@@ -293,10 +300,15 @@
     name.textContent = repo;
     const tag = document.createElement('span');
     tag.textContent = railSectionTag(list);
+    if (count > 1) head.append(window.DASH_TERM_STATUS.railGrip(ctx, repo));
     head.append(name);
     if (!ctx.state.phoneLayout) head.append(tag);
     sec.appendChild(head);
-    for (const session of list) sec.appendChild(buildRailItem(ctx, session));
+    for (const session of list) {
+      const row = buildRailItem(ctx, session);
+      if (list.length > 1) row.prepend(window.DASH_TERM_STATUS.railGrip(ctx, repo, session));
+      sec.appendChild(row);
+    }
     return sec;
   }
 

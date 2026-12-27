@@ -49,10 +49,14 @@ Some pack settings that this site names:
   You can also run `conveyor.sh control rules reviewsmin=2 reviewsmax=4` in the project. These rules
   override the pack. Use whole numbers from 1 to 50, with the minimum at or below the maximum.
   The minimum sets when new minor findings can end the reviews. A clean review always ends them.
-  Every review counts toward the maximum, including reviews after a rebase, port, test fix or lint fix.
-  If the card needs another review at the limit, it blocks.
-- `review.extraReview` defaults to `false`. Set it to `true` to allow one review above the maximum
-  for a final P0, P1 or privacy fix.
+  At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
+  the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
+  unless a filing rule holds them or sends them to the self-heals list.
+  It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+  a test fix, lint fix or merge, still gets the review it needs.
+  The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
+  the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
+  or a session question can still stop the card.
 - `review.wording`: a file with the wording of `/conveyor-belt:review` in place of `conveyor/rules/review.md`.
 - `review.screenshots`: the folder where your project's own run writes screenshots. The Board shows them beside the
   approval of a visible change ([Board](board.md#needs-you)). To capture pages of an app, set
@@ -1194,11 +1198,15 @@ The pack's `fixer`, `judge` and `second` can be any well-formed model of any ins
 catalogue or prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). When a model has no resolvable CLI, `heals fix` does
 not start and names it.
 
-A run lands the passed changes of its judge and of its second model on the branches `heals-fix/<run id>/judge` and
-`heals-fix/<run id>/second`. When a landing passes, Conveyor removes its branch. When a landing fails, the branch stays,
-and the reason of its entries on the Board names it. To land it, rebase the branch on main, then run
-`conveyor.sh land-branch <branch>`. Conveyor does not land it again itself. The branches of the 3 newest runs with a
-failed landing stay: the start of a run removes the older ones.
+The judge and second model each have a branch, `heals-fix/<run id>/judge` and `heals-fix/<run id>/second`.
+Each lands the files that fit main. Conveyor checks each merged file against main again. It never chooses a side
+in a conflict. The second model gets one more pass on the current text of files that did not fit. Only comment
+and doc changes that pass the checks can land in the last commit. The first extra pass uses
+`heals-fix/<run id>/retry`. Later passes use `retry1`, `retry2` and so on. The same dollar
+limit, models and judge apply. A failed commit leaves its entries open without changing the other results.
+
+Conveyor removes a branch after it lands. It keeps failed branches for up to three runs. To land saved work,
+run `conveyor.sh heals fix land <run id>` or click **Land the saved work** twice on the Board. The same checks apply.
 
 ## Dollar limits
 
@@ -2431,8 +2439,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   off, only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules healbatch=on|off`, or **Auto-file self-heals batches** on the Board's Rules tab, sets it,
   and a preset holds it,
-- `rules.p2followups`: what Conveyor does with the follow-ups of a review that has no P0 or P1 finding. A finding
-  with no level counts as P1. It is `queue` at first, and a control record with no `rules.p2followups` reads as
+- `rules.p2followups` sets how Conveyor files findings even at `reviewsmax` when a review has no P0 or P1.
+  A finding with no level counts as P1. The setting starts at `queue`, and a control record with no `rules.p2followups` reads as
   `queue`. With `queue`, each follow-up goes to the queue. With `hold`, Conveyor files each follow-up held, so it
   waits for your release. With `batch`, Conveyor files no follow-up: each finding goes on the self-heals list as a
   `harm` entry for a harm batch card. The entry gets the area of the file that the finding names (when `labels.areaPaths` is set and the finding names a
@@ -2737,8 +2745,8 @@ A `Visible change approved:` line does not release the issue.
 
 Set **Approve visible changes** (`rules.visible`) on the Board. With it off, the reviewer still reports an unmet
 approval condition as a finding. If the reviewer says a change to product files differs from the section or
-its conditions, Conveyor asks the builder to fix the difference once, then reviews the result. It skips this
-fix if the card has reached its review limit. A difference in wording alone does not stop the card.
+its conditions, Conveyor asks the builder to fix the difference once, then reviews the result.
+A difference in wording alone does not stop the card.
 When the card lands, Conveyor posts any difference the last review reports on the issue.
 If the reviewer has no section or condition to check and omits
 `USER-VISIBLE`, Conveyor keeps the verdict and records `unknown`. With approval on, or with a section or

@@ -61,7 +61,6 @@ window.DASH_APP.controlSaid = controlSaid;  // a card's buttons on the belt send
 // Retry. Any other names its reason and what Retry does, and never asks the owner to wait for anything first.
 const RETRY_FIXES = 'Retry: a new session gets the open finding (or the failing tests) and starts from the kept work.';
 const STEPS = [
-  [/: the change needs another review after \d+ reviews\. Raise reviewsmax\b/, 'On the Rules tab, raise Most reviews per card (reviewsmax). Then press Retry.'],
   [/^(the fix for |review \d+ ended without one clear verdict|the review ended without one clear verdict|review: .*NO-GO)/, RETRY_FIXES],
   [/^(tests: )?(the changed tests (failed again|gave no result)|the project's checks failed again|the Done-when check failed again)/, RETRY_FIXES],
   [/^its process ended without a result/, RETRY_FIXES],

@@ -307,8 +307,14 @@ shows the host name, **remote** or **local**.
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
   terminals need input. The arrows and desktop tabs follow the project order in the list.
   Tap **‹** or **›** to move between terminals, or **+** to start one.
-  Tap the switcher or **◧** to see the terminals by project. The list opens from the bottom. Tap a row to switch
+  Tap **◧** to open the side panel from the left. Tap the switcher to open the same list from the bottom. Tap a row to switch
   without opening the keyboard. Tap **×** or outside the list, or press Escape, to close it.
+- On a phone or desktop, drag the grip on the left of a terminal to move it within its project. Drag the grip
+  beside a project name to move the whole project. You can also focus a grip and press ↑ or ↓.
+  A lone project or the only terminal in a project has no grip. **Running in another terminal** rows stay
+  at the end and have no grip. The Board saves the order for all your devices. New projects and new shells
+  go last in their lists. Foreman and Research keep their places when you restart them.
+  If you close shells above them, the next save drops those shells from the order.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
@@ -1808,8 +1814,8 @@ The Board records each successful action in the ruling log.
 - **Retry and Close.** Each blocked card has a **Retry** button (`conveyor.sh retry`) and a **Close** button. Close
   asks once, then closes the card's issue with a comment and shuts the card (`conveyor.sh shut`).
 - **Land it** (`l`) sits beside **Retry** when Conveyor kept the patch and its review. Click twice to land the
-  patch and release the open findings as follow-ups. You can do this at the review limit or when a fix did
-  not hold. Conveyor runs the Test step. If a test fails, the card stays blocked and the row tells you why.
+  patch and release the open findings as follow-ups, for example when a fix did not hold.
+  Conveyor runs the Test step. If a test fails, the card stays blocked and the row tells you why.
 - **Hold.** Each blocked card of an issue has a **Hold** button (`conveyor.sh unblock <issue> --hold`). One click
   holds the issue and takes the card off the belt and out of Needs you. Conveyor keeps the card's work. **Undo**
   releases the issue. A released issue is built in its turn, from the kept work. A main-red fix card has no issue,
@@ -1835,8 +1841,7 @@ The Board records each successful action in the ruling log.
     port with the kept patch". Conveyor cannot use the kept work. Fix runs `conveyor.sh retry <issue> --fresh`: a
     new card builds the issue from nothing.
 
-  A landing conflict ("rebase onto main conflicts") has no Fix button. If the card has reached its review limit,
-  raise **Most reviews per card** (`reviewsmax`) on the Rules tab first. **Retry** brings the kept patch onto
+  A landing conflict ("rebase onto main conflicts") has no Fix button. **Retry** brings the kept patch onto
   main. If the issue's section of what customers or staff will see changed since the review, and the kept patch no
   longer applies to main, Retry builds the issue from nothing. If the kept patch applies, Retry builds on it and
   reviews it again. A push that fails a check needs a fix on main first. When the fix card for it has landed, the card tells you to use **Push now**. A card that waits for your yes to a visible change has
@@ -1848,9 +1853,7 @@ The Board records each successful action in the ruling log.
   - A review that says main does not do what the issue asks, after the card made no change (also after its second
     session, told the reviewer's findings): "Retry: a new session
     gets the reviewer's finding and builds the issue."
-  - A card that needs another review at its limit, even after a landing conflict: "On the Rules tab, raise
-    Most reviews per card (reviewsmax). Then press Retry."
-  - A landing conflict with a review left: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
+  - A landing conflict: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
     of what customers or staff will see changed since the review, and the kept change no longer applies to main, the
     new card builds the issue from nothing." You
     do not have to wait for the conflict to go.
@@ -2556,8 +2559,16 @@ for the capability comparison table.
 2. **Models & AI**
    - **Reviews**: the review rules of `conveyor.sh control rules` ([Commands](commands.md)). A rule that you have not
      set shows the pack's value, or the default, with a line that says which.
-     - **Most reviews per card** (`reviewsmax`): the most reviews a card gets. Click 1, 2, 3, 4, 5, 6, 8 or 10, or
+     - **Most reviews per card** (`reviewsmax`). Click 1, 2, 3, 4, 5, 6, 8 or 10, or
        type a whole number from 1 to 50 in **Custom** and click **Set**. The default is 3.
+       At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
+       the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
+       unless a filing rule holds them or sends them to the self-heals list.
+       It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+       a test fix, lint fix or merge, still gets the review it needs.
+       The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
+       the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
+       or a session question can still stop the card.
      - **Least reviews per card** (`reviewsmin`): the least reviews a card with findings gets, with the same buttons
        and **Custom** field. Until then, minor findings do not end the reviews: the card fixes them and gets another
        review. A clean review always ends the reviews. The default is 1. A value over **Most reviews per card** is
@@ -4910,6 +4921,9 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   run the ask says "no estimate for this model". When the Board cannot read the files on main, the button is off. Click again to start
   the run. While a run is on, the button is **Stop the fix
   run**: click it, then click it again. It stops only the run that the tab shows, and it lands what passed so far.
+  When a run has a saved branch, click **Land the saved work**. The button shows how many entries can land.
+  Click again to start, or run `conveyor.sh heals fix land <run id>`. Conveyor keeps failed branches for up to
+  three runs. The same dollar limit, models and judge apply.
   When no entry is open for it, the button is off and says "No comment or doc entry is open". When the tab shows more
   than one project, the button is off. Under it, the line "N open comment and doc entries" shows before a run, and
   "last fix run <date> <time>: N landed of M" after one. Under the run boxes, **Queued follow-up sort log** shows, for
@@ -4961,9 +4975,11 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   that the proof and the check step read), **3. Haiku judges** (each fixed entry) and **4. Opus takes the rest** (each
   entry that did not pass). The step names give the models that the run uses. When the run is done or stopped, four tiles
   give the result: **Landed after the Haiku judge**, **Landed, fixed by Opus**, **Already fixed, dropped** and **Still
-  open**. **Still open** says why the entries stay open: a landing failed, not a comment job, a check failed, the
-  second model changed nothing, the second model gave no verdict, or the run stopped before the second model took
-  them. Under the tiles come the cost
+  open**. **Still open** counts each reason. **Not landed** names the files that changed on main.
+  Each step lands the files that fit. Conveyor checks merged text against main and never chooses a side in a
+  conflict. The second model takes the files that did not fit once more on the current text. Only comment and doc
+  changes that pass the checks land in the last commit. A failed commit leaves the other results alone.
+  Under the tiles come the cost
   lines: the entries that each model fixed, judged or took with its cost, the cost for each entry, and the commits
   that landed. A landing that failed shows its reason. Under them, the entries that the run took off the list, each
   as the dropped entries show it, with its chips and the comment before and after.

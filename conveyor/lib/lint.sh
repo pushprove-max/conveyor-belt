@@ -896,7 +896,6 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
     if [ "$sessions" = 2 ] || [ "$keys" = repeat ]; then
       rm -f "$o"; block "$c" "$n" "$wt" "lint: $k findings left$after; nothing landed"$'\n'"$t"; return 1
     fi
-    fixroom || { rm -f "$o"; reviewblock "${land:+landing }lint fix"; return 1; }
     sessions=$((sessions + 1))
     if [ -n "$land" ]; then
       rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing

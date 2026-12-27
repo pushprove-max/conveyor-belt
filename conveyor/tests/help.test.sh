@@ -62,6 +62,15 @@ t_helpoutside() {
   hp_assert_clean
 }
 
+# The command table omitted the saved landing even though the handler accepted it.
+t_helpheals() {
+  local HP_NOGIT HP_HOME HP_DATA HP_CFG HP_OUT HP_ERR HP_RC
+  hp_iso
+  hp_run_src help heals
+  [ "$HP_RC" = 0 ] && grep -Fq 'heals fix [land <run id> | stop [<run id>]]' <<<"$HP_OUT" ||
+    fail "help heals omitted the saved landing: $HP_OUT $HP_ERR"
+}
+
 # Bug caught: help <command> or <command> --help dropped exact usage lines (including multi-line setup), missed
 # docs/commands.md, accepted unknown/internal/empty/extra arguments, skipped version/login/help --help, or wrote errors to stdout.
 t_helpcommand() {

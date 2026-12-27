@@ -38,6 +38,31 @@ class TerminalWsprotoAndSessions(TmuxTestCase):
     def setUp(self):
         dh.fresh()
 
+    def test_order_keeps_restarted_agents_and_drops_ended_shell_on_save(self):
+        _, jar = dh.login()
+        path = '/api/terms/order'
+        local = [{'id': 'sh', 'repo': 'api', 'kind': 'shell-local'}, {'id': 'fm', 'repo': 'api', 'kind': 'foreman'}]
+        remote = [{'id': 'host-r', 'repo': 'web', 'kind': 'lane-research'},
+                  {'id': 'host-s', 'repo': 'web', 'kind': 'shell-host'}]
+        with mock.patch.object(ds, 'term_list_sessions', return_value=local), \
+                mock.patch.object(ds._term_host, 'term_host_status_sessions', return_value=(remote, None)):
+            def ids():
+                return [row['id'] for row in dh.get('/api/terms', jar).json()['sessions']]
+
+            order = ['host-s', 'host-r', 'fm', 'sh']
+            self.assertEqual(dh.post(path, {'order': order}, jar).status, 200)
+            self.assertEqual(ids(), order)
+            remote[0]['id'] = 'host-new'
+            local[1]['id'] = 'new'
+            local.insert(0, {'id': 'extra', 'repo': 'api', 'kind': 'shell-local'})
+            local.insert(0, {'id': 'other', 'repo': 'docs', 'kind': 'shell-local'})
+            self.assertEqual(ids(), ['host-s', 'host-new', 'new', 'sh', 'extra', 'other'])
+            ended = remote.pop()
+            self.assertEqual(dh.post(path, {'order': order}, jar).status, 409)
+            self.assertEqual(dh.post(path, {'order': ids()}, jar).status, 200)
+            remote.insert(0, ended)
+            self.assertEqual(ids()[:2], ['host-new', 'host-s'])
+
     def test_wsproto_pinned_and_server_starts_without_wsproto_503_only_on_ws(self):
         # Bug: eager wsproto import crashing Board startup on older venvs, breaking ordinary routes without wsproto,
         # or failing to return 503 on terminal WebSocket upgrades.

@@ -53,6 +53,28 @@ const subTabs = (w) => Array.from(w.document.querySelectorAll('#subribbon [role=
 });
 const activePane = (w) => Array.from(w.document.querySelectorAll('#panel-selfheals .sh-pane')).filter(shown).map((p) => p.dataset.view);
 
+test('Land the saved work needs two clicks and disappears after pruning', async () => {
+  const id = 'ab1234567890', sel = '[data-act="heals-fix-land"]';
+  const fix = { id, state: 'done', ended: AT, counts: { open: 1 }, models: {},
+    landing: [{ step: 'judge', landed: false, kept: true }],
+    entries: [{ result: 'open', judge: { grade: 'correct' }, proof: { pass: true } }] };
+  const w = show('?tab=selfheals&view=tools', { fix });
+  const b = $(w, sel);
+  assert.equal(b.textContent, 'Land the saved work');
+  b.click();
+  assert.match(b.textContent, /1 entry/);
+  assert.equal(w.posts.length, 0);
+  b.click();
+  await settle();
+  assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'heals-fix-land', args: [id], repo: 'sample' }]);
+  const d = full();
+  fix.landing[0].kept = false;
+  d.panels.declined.data.heals = [{ repo: 'sample', fix, entries: [], areas: [], dropped: [] }];
+  refresh(w);
+  deliver(w, d);
+  assert.equal($(w, sel), null);
+});
+
 // Bug it catches (#3667): Self-heals lacked the eight Board v2 .subribbon tabs with live counts, left the old inline
 // 2-tab bar, failed to switch panes cleanly on ribbon clicks, or broke backward-compatible ?list=docs -> ?view=docs routing.
 test('Subribbon: eight tabs with live counts switch panes and preserve ?list=docs -> ?view=docs routing', async () => {

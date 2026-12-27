@@ -152,7 +152,7 @@ sys.exit(rc if rc >= 0 else 128 - rc)
 
 
 def run_snapshot(env, state):
-    """`conveyor.sh snapshot` in a session of its own, led by GUARD. Past SNAPSHOT_LIMIT its whole process group is
+    """`conveyor.sh snapshot --live` in a session of its own, led by GUARD. Past SNAPSHOT_LIMIT its whole process group is
     ended (end_group), what it leaves in the state folder <state> is cleared and recorded (snapshot_timed_out), and
     SnapshotTimeout (a TimeoutExpired) is raised: a child it started (a gh or git read) does not live on and hold its pipes. When this
     process ends first, GUARD ends the group."""

@@ -96,9 +96,14 @@ If Conveyor cannot find a light model, set the seat with the command above.
   `conveyor.sh control rules reviewsmin=2 reviewsmax=4`. Each rule overrides its pack setting,
   `review.minReviews` (default 1) or `review.maxReviews` (default 3). Both take whole numbers from 1 to 50.
   Keep the minimum at or below the maximum. A clean review can end before the minimum.
-  Every review counts toward `reviewsmax`, even after a rebase, port, test fix or lint fix.
-  Only `review.extraReview=true` in `.conveyor/project.json` allows one more review for a final P0, P1
-  or privacy fix. It defaults to `false`.
+  At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
+  the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
+  unless a filing rule holds them or sends them to the self-heals list.
+  It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+  a test fix, lint fix or merge, still gets the review it needs.
+  The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
+  the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
+  or a session question can still stop the card.
 - `followups`: follow-up issues.
 - `<areaPrefix><name>`: an area label; off means issues with that label are never built.
 - `push`: whether a card that lands is pushed (Push on landing). On, the loop pushes each landing.
@@ -112,8 +117,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   not picked without one. Off, the build can start without that line. The reviewer still checks any change the
   section names and any condition on a `Visible change approved:` line. An unmet condition is a finding.
   With approval off, if the reviewer says the product change differs from the section or its conditions,
-  Conveyor asks the builder to fix the difference once and reviews the result. It skips this fix if the card
-  has reached its review limit. A difference alone does not stop the card. When the card lands, Conveyor
+  Conveyor asks the builder to fix the difference once and reviews the result.
+  A difference alone does not stop the card. When the card lands, Conveyor
   posts any difference the last review reports on the issue.
   A follow-up still carries the parent issue's approval in its build brief. If the reviewer omits `USER-VISIBLE`
   with approval off and no section or condition to check, Conveyor records `unknown` and keeps the verdict.
@@ -371,8 +376,11 @@ Cards in flight keep running. On the fifth failure in a row across these steps, 
 
 The loop starts one push worker for the project. A landing, a change to the control record or the end of a push
 wakes it, even during a pick. It checks the files once a second in case it missed a wake. It applies the batch
-and retry rules and writes the reason for a wait to `pushwait`. Push now takes the same lock. When a restart is
-due, the worker starts no more pushes. The loop keeps picking while a push finishes. The new worker reads the last try
+and retry rules and writes the reason for a wait to `pushwait`. Push now takes the same lock.
+
+When the loop ends, it sends `finish` and closes the pipe. The worker checks once more for a push on `finish`
+or at the end of the pipe. For a restart, the loop sends `stop` instead. The worker then starts no more pushes.
+In both cases the loop waits for the worker to finish any push in progress. The new worker reads the last try
 and the batch hold from the project state.
 
 If a pass fails, the worker logs the step that failed and tries again after one second. It starts no push
@@ -537,7 +545,7 @@ It moves at most 2,000 cards in one run, the oldest first. The next run takes th
 The card records' lines go to
 `cards-YYYY-MM.jsonl.gz`, and the card's lines in `retried.jsonl` go to `retried-YYYY-MM.jsonl.gz`. The month is the
 month of the card's last line. A landed card also gets one line in `landed.tsv` in the state folder: the card, the
-issue, the commit and the time. The end lines of each moved card (picked, landed, pushed, closed, blocked) stay in
+issue, the commit and the time. The end lines of each moved card (picked, landed, pushed, issue, closed, blocked) stay in
 `archive/ended.jsonl`, with its test runs. The pick reads these two files, so it does not pick a landed or shut issue
 again. The main-red fix cards and `conveyor.sh land-branch` read the ended list too, and the Tests page keeps the
 card's test runs. The same run moves each line of `dispatch.jsonl` and `overlap.jsonl` that is more than 2 days old to
@@ -741,10 +749,9 @@ of another kind in the change gets one fix round first: at the card's first revi
 give NO-GO, the fix round gets it, and its line of `judge.accepted` holds `round1: true`.
 At a later review, if each accepted finding is P2 or P3 and has a kind other than `harm`, the findings go to
 their lists and the review gives GO. When a P0 or P1, a `harm` finding, or
-a finding with no kind, is beside them, the review gives NO-GO and the fix round fixes all of them, with none on a
-list. A finding that cannot be written to its list has no kind. One still open after the last review goes to its
-list, and at that review no finding blocks the card, except a privacy hit in its own change: a `harm` one (or one with no kind) is filed as a follow-up as
-the card lands, at any level. A line that
+a finding with no kind, is beside them, the review gives NO-GO. A finding that cannot be written to its list
+has no kind. At `reviewsmax`, a P0 or P1 that causes harm or has no kind goes back for a fix.
+The usual filing rules apply to minor findings and findings of other kinds go to their lists. A line that
 the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals batch <area>` (the Board's "File a batch
 card", `-` for the entries with no area) files an area's open entries in batch cards of at most `rules.batchsize` (10 at first) entries each, each
 card with its entries as its scope, and marks each entry with its card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
@@ -2732,13 +2739,7 @@ makes the command check its full list again. Commands without `{files}` still ru
 
 At the landing gate, the card's findings go to one fix session, its reply checked as any fix's
 reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
-`Fix <n>: lint findings`. If a review remains, the card goes to a last review, as after a test fix. When
-`lintgate` returns 2, at the review gate or the landing gate, `card()` sets its local `lintfixed`. A review fix or a
-test fix clears it. While it is set, `afterreview()` takes no `p1`: a P0 or P1 of a last review gets no fix round and is
-filed as a follow-up. The rule `reviewsmax` limits all reviews of the card, including reviews after a rebase,
-port, test fix or lint fix. If the change needs another review at the limit, the card blocks.
-Set `review.extraReview` to `true` in `.conveyor/project.json` to allow one more review only for a final
-privacy, P0 or P1 fix. The
+`Fix <n>: lint findings`. Conveyor reviews the fix even at `reviewsmax`. The
 review gate of that pass does not run on the change the fix left (`lfix`, its `cardpatch`): the landing gate decides
 on it. At the next landing gate, a finding on that same change blocks the card with `lint: <n> findings left after its
 fix session; nothing landed`. A change that a later session changed (a test fix, a check fix) gets one new fix session.
@@ -4249,7 +4250,15 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 ## The snapshot
 
 Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
-The live record counts archived cards in this week's totals and the previous week's totals.
+The live record reads `archive/recent.jsonl` for this week's totals and the previous week's totals.
+If that file is missing, the first live read builds it from the monthly archives. If an older
+archive omitted issue checks from `archive/ended.jsonl`, Conveyor reads them from the monthly
+archives when it first needs them and saves them for later reads.
+For the queue, Conveyor also checks `archive/ended.jsonl` for older cards and
+the entry IDs on their `picked` lines. The `issue` line tells the Board that Conveyor checked the
+issue after the push. If Done-when items kept the issue open, the Board counts it as held.
+Finished cards stay in `testactions/cards.json` but leave
+the queue. Cards given back for another try stay in the queue.
 A live read leaves the history file alone. When the live
 record shows a change to the ledger, the next `conveyor.sh history` updates the file.
 The live record gives the test counts, Card Spine,
