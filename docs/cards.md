@@ -1058,8 +1058,9 @@ has a finding that got no follow-up issue is checked again with the cards after 
 without it, because a push can start after it. A landed card that has no leftover finding, or a follow-up issue for
 each one, is not checked again with the cards after it, because a push does not check that card.
 
-Then the landing gate runs the push checks on the card's change, when the project's pre-push hook names the push-gate
-variable. For the push checks to run before a card lands, add that variable to the project's pre-push hook: its name is
+The landing gate runs the push checks on the card's change when `test.command` is set to a nonempty string
+and the project's pre-push hook names the push-gate variable. With an empty `test.command`, the hook runs
+only at the push. For the push checks to run before a card lands, add that variable to the project's pre-push hook: its name is
 in the engine reference ([Lint](../conveyor/README.md#lint)). The hook runs in the card's worktree, as for a
 push of the card's change alone: its input line gives the card's change as the local commit and the commit before it as
 the remote's. So the checks that the hook selects by changed files are those of the card. The hook gets the push-gate
@@ -1135,8 +1136,10 @@ A card with no GitHub issue, such as a Tests page card or a main-red fix card, h
 approve it, use Approve on the Board: it adds the approval line to the card and gives the card back if it still waits
 for your yes. If you shut the card while the approval line is written, the approval line stays saved and the card is
 not given back. To say no, use Decline on the Board: the card shuts, and nothing of it lands.
-A reason that you give goes on the card. After Approve gives the card back, the next card of a main-red fix card is
-built again, and it lands when it makes the same policy change. A different policy change stops for a new yes.
+A reason that you give goes on the card. After Approve, Conveyor builds a main-red fix again unless you used
+`land-branch` to take over the repair. In that case the next card starts from the kept patch.
+The same policy change keeps your approval.
+A different policy change stops for a new yes.
 
 A yes gives a condition in one form only: `condition:`, in any case, with the condition after it, as in
 `Visible change approved: <owner>, <date>; condition: <text>`. **Approve with this condition** on the Board writes
@@ -1176,7 +1179,8 @@ The rules `reviewsmin` and `minorstop` set when those findings can end the revie
 - P2: a real defect with a limited effect.
 - P3: a real but minor defect with no wrong result that users or the next card meet. By default the card lists
   an accepted P3 as `MINOR:`. With `p3fix` on or when the review skips the judge for P0 or P1, Conveyor
-  handles it as a P2.
+  handles it as a P2. If a Done-when confirmation is missing, an accepted P3 gets a fix round even with
+  `p3fix` off.
 
 The `review.proof` of the pack (the project's settings, `.conveyor/project.json`) sets the proof that a finding
 needs. `any`, the default, takes any proof that can be reproduced. `real` asks for a proof with what the project really
@@ -1514,7 +1518,8 @@ whatever kind the judge gives it.
 - On a card that is not a follow-up, an accepted finding in the card's own change that is `self-heals`, `cleanup`,
   `already guarded` or `docs drift` gets one fix round first. At the card's first review, such a finding makes the
   review give NO-GO even when `new-p2` would end the loop. For P3 this applies only with `p3fix` on.
-  With `p3fix` off, Conveyor lists that P3 as `MINOR:` and skips its fix. The review's record marks a finding
+  With `p3fix` off, Conveyor lists that P3 as `MINOR:` and skips its fix unless a Done-when confirmation
+  is missing. The review's record marks a finding
   sent for this first fix with `round1: true` on its line of the judge's `accepted` list.
 - At a later review, when each accepted finding is P2 or P3 and its kind is
   `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
@@ -1934,8 +1939,9 @@ file, does not wait for main: it goes to the fix path instead (a re-run if main 
 its fix rounds are used up or the failure repeats). When a failed case is a fault of the machine and the card's change repairs that fault (the
 repair lane, `conveyor/README.md`, The test step), the review starts. If not, the card waits until the machine passes
 its checks again. When the repair lane passes the failure, the card goes on as a card whose tests passed. When main
-moved since the card's commit, Conveyor fits the change onto current main once per fix round. If a session changes
-files outside the docs to resolve a conflict, the card goes back to review and tests. Otherwise, a `card` verdict
+moved since the card's commit, Conveyor fits the change onto current main once per fix round. The card goes back
+to review and tests if the fast resolver's merge needs review or a session changes files outside the docs
+to resolve a conflict. Otherwise, a `card` verdict
 sends the failures straight to the fix session. With no `card` verdict, what failed runs again on the newer main,
 even when Conveyor could read no verdicts.
 After the fix, the tests run again under the same rules. The review also starts if main is red after a wait,

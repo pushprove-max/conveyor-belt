@@ -91,7 +91,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
 - `p3fix` (**Fix P3 review findings** under **Rules** → **Models & AI** → **Reviews**):
   `rules.p3fix` defaults to off, including on older records without it, regardless of the queue rule `P3`.
   When on, Conveyor handles accepted P3 review findings like P2 findings. When off, it lists them
-  as `MINOR:` unless the review skips the judge for P0 or P1 (below, The judge).
+  as `MINOR:` unless the review skips the judge for P0 or P1 or a Done-when confirmation is missing (below, The judge).
 - In each project, set **Least reviews per card** and **Most reviews per card** under **Reviews** or run
   `conveyor.sh control rules reviewsmin=2 reviewsmax=4`. Each rule overrides its pack setting,
   `review.minReviews` (default 1) or `review.maxReviews` (default 3). Both take whole numbers from 1 to 50.
@@ -696,7 +696,8 @@ and otherwise makes a NO-GO as a P2 does (a review whose findings are all P2 or 
 unless the card is at the follow-up depth cap and the review is not its last, the review comes before review `reviewsmin`,
 or the rule `minorstop` is off: `new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
 an issue with none counts as P3). A review that skips the judge for P0 or P1 keeps its P3 findings too.
-Otherwise, with `p3fix=off` (the default), a P3 becomes a
+If a Done-when confirmation is missing, accepted P3 findings get a fix round even with `p3fix=off`.
+Otherwise, with `p3fix=off` (the default), an accepted P3 becomes a
 `MINOR:` line of the review: listed and counted on the card's review line, with no fix round and no follow-up, and a
 review left with no other finding is a GO. This holds with the judge off too, where every finding is accepted. A
 line the reviewer itself starts with `MINOR:` is a finding. A declined finding causes no fix round and no
@@ -748,6 +749,8 @@ expire), also `docs drift` on a line that the card changed: it becomes a `SELFHE
 follow-up, and the review's record line holds it in `judge.selfheals`. On a card that is not a follow-up, an accepted finding
 of another kind in the change gets one fix round first: at the card's first review, such a finding makes the review
 give NO-GO, the fix round gets it, and its line of `judge.accepted` holds `round1: true`.
+For P3 this applies only with `p3fix` on. With it off, Conveyor lists the finding as `MINOR:` unless
+a Done-when confirmation is missing.
 At a later review, if each accepted finding is P2 or P3 and has a kind other than `harm`, the findings go to
 their lists and the review gives GO. When a P0 or P1, a `harm` finding, or
 a finding with no kind, is beside them, the review gives NO-GO. A finding that cannot be written to its list
@@ -1642,8 +1645,9 @@ on as after a failed Test step. If the run finishes and each failed case has the
 the review starts at once. The review prompt lists each case and its verdict.
 When a failed case is a fault of the machine, the line is `held`, not `fail`, and the card goes to the repair
 lane. When the lane passes the card, the review starts. If not, the card waits until the machine passes its checks
-again. If main moved, Conveyor fits the change onto current main once per fix round. If a session changes files
-outside the docs to resolve a conflict, the card goes back to review and tests. Otherwise, a `card` verdict sends the
+again. If main moved, Conveyor fits the change onto current main once per fix round. The card goes back to review
+and tests if the fast resolver's merge needs review or a session changes files outside the docs to resolve
+a conflict. Otherwise, a `card` verdict sends the
 failures straight to the fix session. With no `card` verdict, what failed runs again on the newer main.
 The same fix limit and repeat-failure block apply.
 After the fix, the tests run again
@@ -1868,7 +1872,8 @@ failure gets a verdict:
   the other entries' fix cards fix those cases. If no open card still holds one of those failing cases when the card
   reaches landing, the landing is refused and the card runs its tests again. Otherwise, including when a file of its run
   did not run or ran out of time, it does not go on as if it passed. When main moved since its commit, its change first
-  goes onto current main once per fix round. If a session changes files outside the docs to resolve a conflict,
+  goes onto current main once per fix round. If the fast resolver's merge needs review or a session changes
+  files outside the docs to resolve a conflict,
   the card goes back to review and tests. Otherwise, what failed runs again only if no case has a `card` verdict.
   A pass lets the card go on to land. Otherwise the failure goes to a fix round, unless the card has
   had its last test fix round or the run repeats one from before an earlier test-fix round (same base commit, `main`
@@ -1936,8 +1941,9 @@ failure gets a verdict:
 - **flaky**: it failed on the first run and passed on the run again (Flaky tests, below).
 
 When main has moved since the card's commit, Conveyor fits the change onto current main once per fix round.
-If the change no longer applies, a session resolves the conflict. If that session changes files outside the
-docs, the card goes back to review and tests, even with a `card` verdict.
+The fast resolver or a session can resolve a conflict. The card goes back to review and tests even with a
+`card` verdict if the fast resolver's merge needs review or the session changes files outside the docs.
+For example, a fast merge needs review when a file in the pack's `pipelineFiles` conflicts.
 
 Otherwise, if any case has a `card` verdict, the fix session gets the failures from that run without another
 test run first. It sees which cases also failed on main. With no `card` verdict, even when Conveyor could read
@@ -4550,7 +4556,8 @@ Set `CONVEYOR_SH_ACCEL_CACHED_ONLY=1` before you start Conveyor to use only cach
 Without the builtins or `libjq.so.1`, Conveyor runs the external `jq`.
 Cards on the loop's commit can use its server. If the server stops or another user owns the socket,
 the card runs Python directly. Cards on another commit run their own Python code.
-Conveyor does not pass the loop's socket to sessions or test commands.
+Conveyor removes `CONVEYOR_STDB_SOCK` from the environment of sessions it starts through `apirun` and of
+card test commands. Judge calls that the loop starts directly for self-heals can inherit the socket path.
 The server checks the file before each answer. It decodes new lines after an append and reads the lines
 again after a rewrite. A missing file counts as empty. For any other read error or a line it cannot decode,
 the call fails and names the file.

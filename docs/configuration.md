@@ -2372,8 +2372,10 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - the rules: P0 to P3, follow-ups, push, visible changes, split large issues and the dependency guard,
 - **Fix P3 review findings** (`rules.p3fix`) under **Models & AI** → **Reviews**. It starts off,
   including in older projects with no saved value, even when `P3` is on for queue picks.
-  With `p3fix=off`, Conveyor lists P3 findings as `MINOR:` without a fix or follow-up. A review with
-  only these findings gets a GO. Run `conveyor.sh control rules p3fix=on` to handle them like P2 findings.
+  With `p3fix=off`, Conveyor normally lists accepted P3 findings as `MINOR:` without a fix or follow-up.
+  A review with only these findings gets a GO if the reviewer confirms every Done-when item.
+  A missing confirmation gives accepted P3 findings a fix round even with the rule off.
+  Run `conveyor.sh control rules p3fix=on` to handle P3 findings like P2 findings.
 - whether to skip the judge for a whole review with a P0 or P1 finding. With **Skip P0/P1** on the Rules tab's
   Judge row (the default), Conveyor keeps all findings for the fix or for follow-ups after the last review.
   This includes P3 findings even with `p3fix=off`.

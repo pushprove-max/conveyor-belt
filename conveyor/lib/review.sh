@@ -387,7 +387,8 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # a "Follow-up depth: N" line, N 1 or more: followups()) an accepted one, is written to its list (healsadd(),
 # lib/followups.sh: the self-heals list, or the docs list for docs drift) in place of a follow-up or a fix round: it
 # becomes a line `SELFHEALS: <finding> (judge: <kind>: <reason>)` of the review, no finding (NOTFINDING), in the line's
-# selfheals. On a card that is no follow-up, an accepted finding of such a kind inside the change gets one fix round first (issue 3037): at the card's first review (no earlier review line of the card has a verdict) it stays a finding (NO-GO, the fix round gets it), round1: true on its judge.accepted line (and in <worktree>.effects, below), so loopstop() (lib/card.sh) gives it that round and reusable() never reuses that review.
+# selfheals. On a card that is no follow-up, an accepted finding of such a kind inside the change gets one fix round first
+# (P3 only with p3fix on, see minor() below). At the card's first review (no earlier review line of the card has a verdict) it stays a finding (NO-GO, the fix round gets it), round1: true on its judge.accepted line (and in <worktree>.effects, below), so loopstop() (lib/card.sh) gives it that round and reusable() never reuses that review.
 # At each later review, so are the accepted findings of a review whose accepted findings are each of such a kind (HEALSEVERY); with a harm finding, or one with no kind, beside them, each accepted
 # finding of a kind kept off the belt is fixed in the card's fix rounds as before; its effect goes to
 # <worktree>.effects ({finding, effect, reason} a line, with a self-heals ruling's heal and a first review's round1, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no

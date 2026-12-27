@@ -3884,7 +3884,8 @@ On **Tests**, **Benchmarks** and **Cost**, a button that needs an admin is off f
 Point to it to see “Only an admin can do this”. You can still estimate the cost of a judge replay.
 
 When `test.command` in `.conveyor/project.json` is empty, the Tests tab shows **no tests yet**.
-Conveyor records the Test step as skipped and gives the reason. It runs no push check or release suite.
+Conveyor records the Test step as skipped and gives the reason. It skips the push checks at landing and
+the release suite. Git still runs the project's pre-push hook at the push.
 
 The Tests tab splits into seven views in its ribbon:
 
