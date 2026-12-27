@@ -1256,7 +1256,7 @@ PUSHRESTART='the push waits up to five minutes for the loop to restart on new co
 # The worker checks independently of the pick. Keep one deadline across landings and both pin checks.
 pushrestart() {
   restartdue
-  if [ -z "$new" ]; then restartlimit=''; return 0; fi
+  if [ -z "${new:-}" ]; then restartlimit=''; return 0; fi
   restartlimit=${restartlimit:-$((SECONDS + 300))}
   if (( SECONDS >= restartlimit )); then new=''; else deadline=$restartlimit; fi
 }

@@ -3,6 +3,7 @@
 REFRESH seconds while a card is in flight, IDLE_REFRESH while none is (the idle mode: an empty belt sent the whole
 snapshot every 30 s). Run by conveyor/unit/unit.sh when pylib/watch.py changes:
 PYTHONPATH=conveyor python3 -S -m unittest."""
+# unit: conveyor/pylib/watchpoll.py
 import fcntl
 import importlib
 import json
@@ -578,10 +579,10 @@ class InputAsks(Base):
                     except queue.Empty:
                         got = None
                     self.assertEqual(got, 'record', f'{what} written ({path}): run() asked {got!r} in 10 s, not a snapshot')
-                # Bug caught: run() ignored a replaced live snapshot when self.owed was None, so a mode patch never streamed.
+                # A mode patch must stream, but asking for a build here starts a publication loop.
                 with open(os.path.join(self.state, 'snapshot.live.json'), 'w', encoding='utf-8') as f:
                     f.write('{"control":{"mode":"pause"}}\n')
-                self.assertEqual(asked.get(timeout=10), 'control', 'replaced live snapshot with owed=None did not ask control')
+                self.assertEqual(asked.get(timeout=10), 'kept', 'a publication should ask for a read only')
             finally:
                 done.set()
                 t.join(10)
@@ -738,7 +739,7 @@ class IssuesNowFeed(Base):
             order.append('build-end')
             res = snap('2026-12-21T00:00:02Z', 0)
             res['queue'] = {'order': [{'issue': 1}], 'holding': [], 'waiting': [], 'skipped': []}
-            return subprocess.CompletedProcess(['snapshot'], 0, json.dumps(res), '')
+            return subprocess.CompletedProcess(['snapshot'], 0, json.dumps(res), ''), None
 
         def record_send(kind, **kw):
             order.append((kind, kw))
@@ -963,7 +964,7 @@ class IssuesNowFeed(Base):
             release_build.wait(10)
             res = snap('2026-12-21T00:00:03Z', 0)
             res['queue'] = {'order': [], 'holding': [{'issue': 7}], 'waiting': [], 'skipped': []}
-            return subprocess.CompletedProcess(['snapshot'], 0, json.dumps(res), '')
+            return subprocess.CompletedProcess(['snapshot'], 0, json.dumps(res), ''), None
 
         sent.clear()
         s.pending = 'control'

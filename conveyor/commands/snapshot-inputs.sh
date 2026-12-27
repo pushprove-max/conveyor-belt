@@ -53,7 +53,8 @@ snapresting() {
   SNAPWAIT=$((until - EPOCHSECONDS))
   (( SNAPWAIT > 0 && SNAPWAIT <= 300 ))
 }
-# An input can start a waiter during rest. A clock tick alone cannot.
-snapwanted() { snapinputs || { ! snapresting && ! p_newer "$KEPT" "$SNAPOLD"; }; }
-snapdue() { ! snapresting && { snapinputs || ! p_newer "$KEPT" "$SNAPOLD"; }; }
-snaptrailing() { ! snapresting && snapinputs; }
+# A changed feed answer can arrive during a build without touching a local input.
+snapwanted() {
+  snapinputs || { [ "${CONVEYOR_SNAPWHY:-}" = github ] && ! snapghsame; } ||
+    { ! snapresting && ! p_newer "$KEPT" "$SNAPOLD"; }
+}

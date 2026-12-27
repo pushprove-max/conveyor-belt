@@ -4367,7 +4367,7 @@ With those cuts in place, the capped lists do not grow as more cards land. Outsi
 the cards open or blocked, the open issues, and any landed cards held in `pushedCards` for an open landing pull request
 past the 100-entry cut until that pull request merges or closes.
 
-`conveyor.sh snapshot` prints the last snapshot at once. Its first three fields are `snapshotAt`, when that snapshot
+`conveyor.sh snapshot` prints the current snapshot. Its first three fields are `snapshotAt`, when that snapshot
 was made, `snapshotAge`, its age in seconds, and `recordsNewer`. `recordsNewer` is true when the card records changed
 after the snapshot was made, so its belt can leave out a card that started since. The Foreman does not call such a
 snapshot idle. When the card records or `loop.json` changed after the snapshot was made, a fourth field, `recordsNow`,
@@ -4386,14 +4386,15 @@ When no loop runs, the Board counts no card building. The snapshot's `health.loo
 time it is printed: it is true while the process that `loop.json` names runs. So a loop that starts or stops shows in
 /pulse and on the Board before the next snapshot is made. `health.commit` then names the commit that loop runs on. When a
 record line, the control record, a card's answer, the pack, the test map or the release run's record changes,
-one process makes a new snapshot in the background and puts it in place whole. After each build, even one that
-fails, it waits three times the build time, at least 5 seconds and at most 5 minutes. One more build covers
-changes that came in during the build and the wait. A live record or a new issue read time alone does not start
+one reader builds a new snapshot and puts it in place whole. Other readers get the last snapshot at once.
+While the live feed builds a snapshot, it can still show new card steps and a pause at once.
+After each build, even one that fails, Conveyor waits three times the build time, at least 5 seconds and at most
+5 minutes. The live feed asks for one more build if an input changed during the build or the wait.
+When a new snapshot appears, the feed reads it. A live record or a new issue read time alone does not start
 another build. When the snapshot is over 30 seconds old, Conveyor checks the issue lists and other card files.
 While no card runs and nothing changes, it can keep the snapshot for up to 15 minutes after the last build.
 It dates the last one again, and `snapshotAt` and
-`snapshotAge` then count from that time. A reader does
-not wait for it, and it does not get a part of a snapshot. `conveyor.sh snapshot --fresh` makes a new snapshot now,
+`snapshotAge` then count from that time. `conveyor.sh snapshot --fresh` makes a new snapshot now,
 prints it and keeps it. When a snapshot is already being made, it waits until that one is done. Then the calls that
 waited make one new snapshot between them, and each prints it. A project with no snapshot yet gets its first one that way.
 A call without `--fresh` that waits for a snapshot that is being made prints that snapshot and does not make one of its own. The Board's Health panel and

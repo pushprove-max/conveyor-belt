@@ -9,7 +9,7 @@ ends). Every line has `type` and `at` (when it was printed):
             when the snapshot's build began to this line, the kept snapshot's age included: what it read, the control
             record too, is that much older than the line), repoUrl (the checkout's GitHub address, null for none),
             lastPushAt (when the last push that worked was recorded, null for none)}. The first line is one; a new one
-            follows a new kept snapshot put in place by its writer or a control-mode patch (refreshmode_file()), a new record line, a retry, a push, a new guard reading, the
+            follows a snapshot publication or a control-mode patch (refreshmode_file()), a new record line, a retry, a push, a new guard reading, the
             test map's run or map, a change to loop.json, as the loop starts, a Foreman's note (record), a control change (control), the
             loop's process ending, which changes no file (loop), and a new answer from GitHub (github: each issue's
             readAt, when the read began, is not part of the answer; every read has a new one). None is
@@ -86,6 +86,7 @@ from typing import ClassVar
 from .snapshot.cleanup import cleanup
 from .watchissues import IssuesNow
 from .watchloop import UNREAD, LoopLines, read_loop
+from .watchpoll import Poll
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')  # the engine folder: pylib's parent
 SH = os.path.join(HERE, 'conveyor.sh')
@@ -108,7 +109,7 @@ RETRIED_TAIL = 262144  # the end of retried.jsonl the retried line reads: retry 
 RETRIED_KEEP = 50
 PROOF_LIVE = '.unfixed.live'  # mainrun/<card>.unfixed.live: the live record of a bug card's proof run (testrun.sh)
 POLL = 0.5
-SNAPSHOT_LIMIT = 120  # a snapshot that hangs is killed, and the next change tries again
+SNAPSHOT_LIMIT = 120  # bounds the read, including a first build with no kept view
 KILL_GRACE = 5  # after SIGTERM, the seconds a timed-out snapshot's process group has before SIGKILL
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
                'record.error': 'record', 'dispatch.jsonl': 'record',
@@ -123,8 +124,8 @@ STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 're
 # a waiting or finished build record, and the map it makes. Each change asks for a snapshot (record), so the snapshot's
 # testMap, which /units and the Board read from the live feed, follows the run.
 MAP_FILES = ('test-map.build.json', 'test-map.run.json', 'test-map.json')
-# Asked for while another waits, the one that says more is kept: a refresh is the least, then GitHub's.
-RANK = {None: 0, 'refresh': 1, 'github': 2}
+# Only github checks both the local inputs and GitHub's answers.
+RANK = {None: -1, 'kept': 0, 'refresh': 1, 'github': 4}
 
 
 # The leader of a snapshot's session: it runs the snapshot (argv[3:]) and holds the read end of a pipe (argv[1]) whose
@@ -154,10 +155,11 @@ sys.exit(rc if rc >= 0 else 128 - rc)
 
 
 def run_snapshot(env, state):
-    """`conveyor.sh snapshot --live` in a session of its own, led by GUARD. Past SNAPSHOT_LIMIT its whole process group is
+    """`conveyor.sh snapshot --live` in a session of its own, led by GUARD. For a read past SNAPSHOT_LIMIT its process group is
     ended (end_group), what it leaves in the state folder <state> is cleared and recorded (snapshot_timed_out), and
     SnapshotTimeout (a TimeoutExpired) is raised: a child it started (a gh or git read) does not live on and hold its pipes. When this
-    process ends first, GUARD ends the group."""
+    process ends first, GUARD ends the group. Return the process result and any wait the feed owes in seconds
+    (zero to join the build lock)."""
     cmd = ['bash', SH, 'snapshot', '--live']
     before, began = kept_key(state), time.monotonic()
     # The build's stages so far: the shell's in stages (commands/snapshot-times.sh snaptime), the Python build's in
@@ -178,7 +180,13 @@ def run_snapshot(env, state):
         finally:
             os.close(r)
         try:
-            out, err = p.communicate(timeout=SNAPSHOT_LIMIT)
+            # The limit protects the feed's read. A separate refresh can outlive it.
+            out, err = p.communicate(timeout=None if env.get('CONVEYOR_SNAPREFRESH') else SNAPSHOT_LIMIT)
+            try:
+                with open(stages + '.owed', encoding='ascii') as f:
+                    delay = int(f.read())
+            except FileNotFoundError:
+                delay = None
         except subprocess.TimeoutExpired as e:
             end_group(p)
             t = SnapshotTimeout(cmd, e.timeout)  # the feed's error line names the snapshot, not GUARD's text
@@ -189,7 +197,7 @@ def run_snapshot(env, state):
     finally:
         Out.temps.discard(tmp)
         shutil.rmtree(tmp, ignore_errors=True)
-    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err), delay
 
 
 class SnapshotTimeout(subprocess.TimeoutExpired):
@@ -414,51 +422,6 @@ class Out:
                 cls.end()
 
 
-class Poll:
-    """The watched files of each folder, looked at on demand: what changed since the last look."""
-    def __init__(self):
-        self.dirs = []  # (folder, or a function that gives it at each look (None: none), kind, which of its file names count)
-        self.seen = {}
-
-    def add(self, path, kind, names):
-        self.dirs.append((path, kind, names))
-
-    def look(self):
-        now = {}
-        listings = {}
-        for at, kind, names in self.dirs:
-            path = at() if callable(at) else at
-            if not path:
-                continue
-            if names is None:
-                path, name = os.path.split(path)
-                listed = (name,)
-            elif callable(names):
-                folder = os.path.realpath(path)
-                if folder not in listings:
-                    try:
-                        listings[folder] = os.listdir(path)
-                    except OSError:
-                        listings[folder] = []
-                listed = filter(names, listings[folder])
-            else:
-                listed = names
-            for name in listed:
-                try:
-                    st = os.stat(os.path.join(path, name))
-                except OSError:
-                    continue
-                now[(kind, name)] = (st.st_ino, st.st_size, st.st_mtime_ns)
-        return now
-
-    def read(self):
-        """[(kind of folder, file name)] of every watched file made, changed or removed since the last read."""
-        now = self.look()
-        out = [k for k in set(now) | set(self.seen) if now.get(k) != self.seen.get(k)]
-        self.seen = now
-        return out
-
-
 def started(pid):
     """When <pid> started, as ps says it, the way lib/portable.sh's p_started asks: the two must match."""
     try:
@@ -476,7 +439,8 @@ class Stream:
         self.cond = threading.Condition()
         self.emit = threading.RLock()  # a snapshot line and the live line after it go out together
         self.pending = None   # the reason of the snapshot asked for and not yet begun
-        self.owed = None      # the reason of the last snapshot, when the kept one it got was built before it was asked
+        self.owed = None
+        self.refreshing = False
         self.belt = {}        # the last snapshot's belt, by card: what a live line is laid over
         self.models = None  # None until the first snapshot
         self.prices = {}  # the project's own prices (the snapshot's prices.overrides): a running step is priced with them too
@@ -521,7 +485,7 @@ class Stream:
         with self.cond:
             if RANK.get(self.pending, 3) < RANK.get(why, 3):
                 self.pending = why
-            self.cond.notify()
+            self.cond.notify_all()
 
     # ---- the loop's process: the one loop.json names ----
     def loop_runs(self, ask_ps):
@@ -563,17 +527,46 @@ class Stream:
                 Out.send('loop', loopNow=now)
         return asked
 
+    def refreshes(self, why):
+        """Only this worker waits on a build or its rest. Publications stay on the read thread."""
+        while True:
+            delay = None
+            try:
+                run, delay = run_snapshot(dict(self.env, CONVEYOR_SNAPWHY=why, CONVEYOR_SNAPREFRESH='1'), self.state)
+                if run.returncode:
+                    Out.send('error', error=f'the snapshot refresh failed: {run.stderr.strip()[-250:]}')
+                    self.ask('kept')
+                if delay == 0:
+                    with open(os.path.join(self.state, 'snapshot.json.lock'), 'a') as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+            except (OSError, ValueError) as e:
+                delay = None
+                Out.send('error', error=f'cannot refresh the snapshot: {e}')
+            with self.cond:
+                if delay is not None:
+                    self.cond.wait_for(lambda: self.owed is not None, delay)
+                    if RANK.get(self.owed, 3) < RANK.get(why, 3):
+                        self.owed = why
+                why, self.owed = self.owed, None
+                if why is None:
+                    self.refreshing = False
+                    return
+
     def snapshots(self):
         while True:
             with self.cond:
-                while self.pending is None:
-                    self.cond.wait()
+                self.cond.wait_for(lambda: self.pending is not None)
                 why, self.pending = self.pending, None
                 self.snapped = began = time.monotonic()
+                if why != 'kept' and kept_key(self.state):
+                    if not self.refreshing:
+                        self.refreshing = True
+                        threading.Thread(target=self.refreshes, args=(why,), daemon=True).start()
+                    elif RANK.get(self.owed, 3) < RANK.get(why, 3):
+                        self.owed = why
+                        self.cond.notify_all()
             try:
-                # Never --fresh: the reader's print sets health.loop from loop.json and its process (snapprint), so
-                # the loop's process ending, which changes no file, shows without a build of the whole snapshot.
-                run = run_snapshot(self.env, self.state)
+                run, _ = run_snapshot(dict(self.env, CONVEYOR_SNAPWHY='kept'), self.state)
                 snap = json.loads(run.stdout) if run.returncode == 0 else None
             except subprocess.TimeoutExpired as e:
                 # A rebuild past the limit: the reader's board stays the last snapshot it got, and the line says how
@@ -597,7 +590,7 @@ class Stream:
                     err = (run.stderr.strip().splitlines() or ['exit %d' % run.returncode])[-1]
                 Out.send('error', error=('the snapshot failed: %s' % err)[:300])
                 continue
-            self.send_snapshot(why, began, snap)
+            self.send_snapshot('control' if why == 'kept' else why, began, snap)
 
     @staticmethod
     def content(snap, extra):
@@ -613,11 +606,8 @@ class Stream:
         # newer, and the reader drops its live fields with each snapshot. So the live fields as they are now
         # follow it at once, and no live line comes between the two.
         with self.emit:
-            # A kept snapshot is as old as its age (conveyor.sh snapshot): one whose build began before this read
-            # did not read the change asked for, so the next kept one owes it.
             took, age = time.monotonic() - began, snap.get('snapshotAge')
             if isinstance(age, (int, float)) and not isinstance(age, bool) and age >= 0:
-                self.owed = why if age > took else None
                 took = age
             digest = self.content(snap, extra)
             if digest == self.sent_hash:
@@ -915,11 +905,9 @@ class Stream:
                     if name == 'control.json' and self.started:
                         self.send_issues_now()
                     if STATE_FILES[name] == 'kept':
-                        # A new kept snapshot reads the change the last one was too old to read, or a mode patch
-                        # written over snapshot.live.json (refreshmode_file). send_snapshot() emits only a same line when
-                        # content is unchanged.
+                        # A publication or mode patch only asks for a read.
                         if self.started:
-                            self.ask(self.owed or 'control')
+                            self.ask('kept')
                     elif self.started:
                         self.ask(STATE_FILES[name])
                     else:

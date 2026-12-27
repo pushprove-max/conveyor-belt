@@ -27,11 +27,8 @@ EOF
   chmod +x "$STUB/python3"
 }
 
-# The writer cases build a snapshot, then run a reader, whose background writer (snapwriter) finds the kept
-# snapshot due on the clock. writerkept <seconds>: marks the kept snapshot (a field kept, which no build writes), dates
-# every file of the case and the state folder <seconds> ago and the GitHub answers' sum (KEPT.gh) now, as a build that
-# ended now leaves them. writerend: runs the reader, waits for its writer to end (it dated KEPT.checked under the build
-# lock and let go of the lock), and prints true when the kept snapshot is still the one marked: the writer built none.
+# writerkept marks and ages the kept snapshot and its inputs, leaving the GitHub sum current.
+# writerend prints true if the plain reader reused the marked snapshot.
 # writersetup: the case's setup with one open issue: an empty issues list dates ISSUESREAD at each ask of GitHub, an
 # input, so the writer would build every time.
 writersetup() { setup "$(jq -cs . <(issue 1 2026-11-01 P2))"; }
@@ -41,7 +38,7 @@ writerkept() {
     || fail "the kept snapshot could not be marked"
   printf -v t '%(%Y%m%d%H%M.%S)T' $((EPOCHSECONDS - $1))
   find "$T/$CASE" "$ST" -exec touch -h -t "$t" {} + && touch "$ST/snapshot.json.gh" || fail "the case's files could not be dated $1 s ago"
-  # The last writer's look: writerend waits for the next writer's.
+  # Let the next reader check the inputs immediately.
   rm -f "$ST/snapshot.json.checked" "$ST/snapshot.json.rest" || fail "the last writer's check and rest could not be cleared"
 }
 # hourmid: a TZ whose local time now is mid-hour (minute 30), so a time minutes ago and the writer's look share one
@@ -59,8 +56,6 @@ daymid() {
 }
 writerend() {
   loop snapshot > /dev/null || fail "the reader failed"
-  # wait: the writer runs in the background of the reader; its end is seen only from outside, as its lock let go.
-  wait_until "[ -e '$ST/snapshot.json.checked' ] && flock -n '$ST/snapshot.json.lock' true" || fail "the writer did not end"
   jq -r '.kept // false' "$ST/snapshot.json"
 }
 
@@ -74,52 +69,124 @@ snapage() {
   find "$ST" "$T/$CASE/cards" "$R/.conveyor" -maxdepth 1 ! -name 'snapshot.json*' -exec touch -t 200001010000 {} + \
     && touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot or its inputs could not be dated"
 }
-# snapwrote <what changed>: a plain read of the kept snapshot must start the writer, and the writer must build. The
-# build's pause hook at its copy signals the event `built`; the build lock is then taken, so no writer outlives the case.
-# The real reader and its writer, not a call of snapinputs or snapsame: only they show that the change is seen.
+# The real reader must rebuild for a changed input. Its build adds a times line.
 snapwrote() {
-  local h=$T/$CASE/hook evp lk
-  ev_pipe built && printf '#!/bin/sh\n[ "$1" = copied ] || exit 0\necho built > %q\n' "$evp" > "$h" && chmod +x "$h" || fail "the hook could not be written"
-  CONVEYOR_SNAP_HOOK=$h loop snapshot > /dev/null || fail "the read after $1 exited non-zero"
-  ev_wait built 30 || fail "the kept snapshot was not built again after $1"
-  exec {lk}>>"$ST/snapshot.json.lock" && flock -w 120 "$lk"; exec {lk}>&-
+  local times=$ST/snapshot.json.times n
+  n=$(wc -l < "$times")
+  loop snapshot > /dev/null || fail "the read after $1 exited non-zero"
+  [ "$(wc -l < "$times")" -eq "$((n+1))" ] || fail "expected one build after $1"
 }
 
-# The feed asks once after the change. Its writer inherits fd 6, so EOF waits for publication without another read.
+# A publication alone must never build, even when the clock check would see a stale view.
+# A change after the copy must survive contention and the rename before the lock is released.
 writerwaitcase() {
-  writersetup
-  loop snapshot --fresh > /dev/null || fail "no snapshot"
-  local k=$ST/snapshot.json got
-  writerkept 10
-  echo $((EPOCHSECONDS + 240)) > "$k.rest"
-  touch "$T/$CASE/cards/late.answered" || fail "no answer during rest"
-  sleep() {
-    flock -n "$KEPT.lock" true && echo 0 > "$KEPT.rest" || return 1
-    echo waited >&6
-  }
-  export -f sleep
-  got=$(ZYG_LOOP='' CONVEYOR_GITHUB=$ST/snapgh loop snapshot 6>&1 > /dev/null)
-  [ "$got" = waited ] && jq -e '.kept == null' "$k" > /dev/null || fail "one read during rest did not wait and rebuild: $got"
+  local -x CONVEYOR_STDB_DIRECT=1
+  local evp go sp d=$T/$CASE k
+  setup '[]'
+  k=$ST/snapshot.live.json
+  loop snapshot --live > /dev/null || fail "no live view"
+  rm "$k.rest" || fail "cannot end rest"
+  ev_open resume && go=$evp && ev_open copied &&
+    printf '#!/bin/sh\n[ "$1" != copied ] || { echo copied > %q; read -r _ < %q; }\n' "$evp" "$go" > "$d/pause" &&
+    chmod +x "$d/pause" || fail "cannot set the copy barrier"
+  ( CONVEYOR_SNAP_HOOK=$d/pause loop snapshot --live --fresh > "$d/before" || { ev_signal copied; exit 1; } ) & sp=$!
+  ev_wait copied 50 || { kill "$sp"; wait "$sp"; fail "no live copy"; }
+  echo '{"held":[7]}' > "$ST/control.json"
+  # Only the real feed thread and snapshot command exercise the lock handoff and publication together.
+  PYTHONPATH=$SRC timeout 90 python3 -S - "$ST" "$d/cards" "$R" "$go" "$evp" "$d/pause" <<'PY' || { ev_signal resume; wait "$sp"; fail "feed missed the trailing build"; }
+import json, os, queue, shutil, sys, threading
+from pathlib import Path
+from pylib import watch
 
-  # An answer after the rename but before the deadline was lost even when the feed read it immediately.
-  local evp
-  ev_open joining || fail "no writer barrier"
-  export JOINING=$evp
-  mv() {
-    command mv "$@" || return 1
-    # The runs flag moves after the snapshot and after the build closes its stderr pipe.
-    [ -n "$fresh" ] && [ "${!#}" = "$KEPTRUNS" ] || return 0
-    touch "$CARDS/during.answered" || return 1
-    bash "$HERE/conveyor.sh" snapshot 7>&- 8>&- 9>&- > /dev/null || return 1
-    read -r -t 30 _ <> "$JOINING"
-  }
+state, cards, main, go, copied, hook = sys.argv[1:]
+stream = watch.Stream(state, cards, main)
+stream.env['CONVEYOR_SNAP_HOOK'] = hook
+kept = Path(state, 'snapshot.live.json')
+times = Path(state, 'snapshot.json.times')
+refreshes = queue.Queue()
+run = watch.run_snapshot
+def observe(env, state):
+    result, delay = run(env, state)
+    if env.get('CONVEYOR_SNAPREFRESH'):
+        refreshes.put((threading.current_thread(), delay, env['CONVEYOR_SNAPWHY']))
+    return result, delay
+watch.run_snapshot = observe
+
+class Done(Exception):
+    pass
+
+def views():
+    assert (yield) == []
+    worker, delay, reason = refreshes.get(timeout=15)
+    assert delay == 0, 'the feed did not find the other build busy'
+    assert reason == 'github', 'a simultaneous record dropped the GitHub check'
+    stream.ask('record')
+    assert (yield) == []
+    # A lock wait must not block a mode patch on the read thread.
+    stream.ask('kept')
+    assert (yield) == []
+    Path(go).write_text('resume\n')
+    _, delay, reason = refreshes.get(timeout=15)
+    assert delay > 0 and reason == 'github', 'a record displaced the GitHub check owed across the lock'
+    stream.ask('kept')
+    assert (yield) == [] and len(times.read_text().splitlines()) == 2
+    # The feed's own trailing build has copied its inputs and cannot finish until this read.
+    with open(copied) as f:
+        assert f.readline().strip() == 'copied'
+    stream.ask('record')
+    assert (yield) == [], 'a record waited for the feed build'
+    Path(go).write_text('resume\n')
+    worker.join(20)
+    assert not worker.is_alive() and json.loads(kept.read_text())['control']['held'] == [7]
+    # Make a normal read due so the rest deadline cannot mask a publication loop.
+    Path(state, 'snapshot.live.json.rest').unlink()
+    os.utime(kept, (1, 1))
+    stream.ask('kept')
+    assert (yield) == [7]
+    assert not stream.refreshing and len(times.read_text().splitlines()) == 3, 'publication started another build'
+    raise Done
+
+checks = views()
+next(checks)
+stream.send_snapshot = lambda why, began, snap: checks.send(snap['control']['held'])
+Path(stream.github, 'issues').write_text('[]\n')
+stream.ask('github')
+stream.ask('record')
+try:
+    stream.snapshots()
+except Done:
+    pass
+finally:
+    shutil.rmtree(stream.github)
+PY
+  wait "$sp" || fail "the paused build failed"
+  jq -e '.control.held == []' "$d/before" >/dev/null || fail "the paused build saw the later hold"
+}
+
+# Two cold callers used to ask GitHub twice when the second arrived after the first ask began.
+snapsharecase() {
+  local evp sp second rc=0 d=$T/$CASE
+  setup '[]'
+  ev_open asking && ev_open resume && ev_open joining || fail "no ask barriers"
+  printf 'if [ ! -s "$STUB/asks" ]; then echo asking > %q; read -r _ < %q; fi\necho ask >> "$STUB/asks"\n' "$d/ev/asking" "$d/ev/resume" > "$STUB/list-cmd"
+  ( ZYG_LOOP='' loop snapshot --live > "$d/first" ) & sp=$!
+  ev_wait asking 30 || { ev_signal resume; wait "$sp"; fail "no GitHub ask"; }
+  # Observe the second reader joining before letting the first finish its ask.
+  local -x JOINING=$evp
   flock() {
-    if [ "${3:-}" = 8 ] && [ "$1" = -w ]; then echo joining > "$JOINING"; fi
+    if [ "$1" = -w ] && [ "$2" = 600 ]; then echo joining > "$JOINING"; fi
     command flock "$@"
   }
-  export -f mv flock
-  got=$(ZYG_LOOP='' CONVEYOR_GITHUB=$ST/snapgh loop snapshot --fresh 6>&1 > /dev/null) || fail "fresh build did not meet the waiter"
-  [ "$got" = waited ] && [ ! "$T/$CASE/cards/during.answered" -nt "$k" ] || fail "the read during publication lost the answer: $got"
+  export -f flock
+  ( ZYG_LOOP='' loop snapshot --live > "$d/second" ) & second=$!
+  ev_wait joining 30 || { ev_signal resume; wait "$sp" "$second"; fail "second reader never joined"; }
+  ev_signal resume
+  wait "$sp" || rc=1
+  wait "$second" || rc=1
+  [ "$rc" = 0 ] || fail "a cold live read failed"
+  [ "$(wc -l < "$STUB/asks")" -eq 1 ] && [ "$(wc -l < "$ST/snapshot.json.times")" -eq 1 ] &&
+    jq -es 'length == 2 and .[0].snapshotAt == .[1].snapshotAt' "$d/first" "$d/second" >/dev/null ||
+    fail "concurrent live reads did not share one ask and one build"
 }
 
 writerclockrun() {
@@ -127,7 +194,7 @@ writerclockrun() {
     trap writerclock EXIT
     . "$SRC/conveyor.sh" snapshot --times > /dev/null ) 3>&1
 }
-# Use a virtual clock for slow and failed builds. Only the writer can show whether its lock spans the wait.
+# Use a virtual clock for slow and failed builds. A reader during rest must not build.
 writerclock() {
   snaplibs || exit 1
   unset EPOCHSECONDS
@@ -139,19 +206,16 @@ writerclock() {
     EPOCHSECONDS=$((EPOCHSECONDS + 24))
     echo '{}'
   }
-  sleep() {
-    flock -n "$KEPT.lock" true || exit 1
-    snapdue && exit 1
-    # The build advanced its subshell's clock only. The parent sleeps from its own clock to the same deadline.
-    EPOCHSECONDS=$((EPOCHSECONDS + $1))
-    echo "wake $EPOCHSECONDS" >&3
-  }
-  snapwriter
+  snaprefresh
+  cat "$KEPT.rest" >&3
+  snaprefresh
+  EPOCHSECONDS=1096
+  snaprefresh
   cat "$KEPT.rest" >&3
   # A failed long build must also rest, capped at five minutes.
   snapbuild() { EPOCHSECONDS=$((EPOCHSECONDS + 120)); return 1; }
   EPOCHSECONDS=2000
-  snapwriter
+  snaprefresh
   cat "$KEPT.rest" >&3
 }
 

@@ -24,8 +24,7 @@ A wake the watcher puts after the list below (during a record's read, or after t
 here, and a release can have come since its idle line was put: it is not changed here, and pending_run (given the
 list) does not relay it when it has an idle line; the next deliver reads it. `idle-fresh.sh --text` prints the pattern
 of the end of such a line (IDLERE) alone, which waiter.sh reads at its start for pending_run: idle.py holds the one copy.
-fd 7 (the waiter's waiter.lock) is closed first: a read of a kept snapshot that is due starts its rebuild in the
-background (commands/snapshot.sh), which would hold the lock past the waiter's end, and the next stop would wait on it."""
+fd 7 is closed first so the snapshot command cannot inherit the waiter's waiter.lock."""
 import glob
 import locale
 import os

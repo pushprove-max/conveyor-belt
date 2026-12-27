@@ -231,11 +231,11 @@ class SnapOld(unittest.TestCase):
             f.write(text)
         return facts.snapold(p)
 
-    # Bug it catches: the status's period not the one the engine's refresh (snapdue(), commands/snapshot.sh) reads.
+    # Bug it catches: the status uses a different period from the engine's SNAPOLD in commands/snapshot.sh.
     def test_reads_the_engines_file(self):
         self.assertIsInstance(facts.snapold(), int)
         self.assertEqual(self.read('# the kept snapshot is SNAPOLD seconds old\nKEPT=$ST/x SNAPOLD=45 SNAPGAP=5\n'
-                                   'snapdue() { ! p_newer "$KEPT" "$SNAPOLD"; }\n'), 45)
+                                   'snapwanted() { ! p_newer "$KEPT" "$SNAPOLD"; }\n'), 45)
 
     # Bug it catches: a file that sets SNAPOLD in no shape the reader knows read as some number.
     def test_refuses_what_it_does_not_know(self):

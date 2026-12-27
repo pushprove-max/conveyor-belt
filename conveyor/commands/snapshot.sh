@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh snapshot [--live|--part tests|heals|--fresh|--times]`: built by pylib.snapshot (snapbuild), sourced by
 # conveyor.sh.
-# A live reader prints snapshot.live.json at once. A full export adds the panels to snapshot.json.
+# A live reader uses snapshot.live.json. A full export adds the panels to snapshot.json.
 # Its first four fields are
 # snapshotAt (when the build that made it began, UTC), snapshotAge (its age in seconds as it is printed),
 # recordsNewer (the card records changed after that build began: snapprint) and controlNewer (the control record
@@ -12,10 +12,9 @@
 # stream watches beside them (watch.py STATE_FILES, but for foreman-notes: each print reads it), a card's answer,
 # the read time of an empty issue list, ISSUESREAD, the test map or its run's progress (watch.py MAP_FILES),
 # the pack, the map file the project keeps itself, the release run's record: snapinputs) or the kept snapshot is SNAPOLD seconds old
-# (what counts on the clock alone, and an issues list asked of GitHub), the reader starts the writer in the background.
-# One writer builds under SNAPLOCK. It writes beside KEPT, dates the snapshot when its build began and renames
-# it into place, so a reader never reads half a file. One waiter can queue changes during a build or its rest.
-# A writer started on the clock alone builds nothing while the kept snapshot is still what a build would make
+# (what counts on the clock alone, and an issues list asked of GitHub), one reader refreshes it under SNAPLOCK.
+# It dates the snapshot when its build began and renames it into place. Other readers print the kept view.
+# The feed waits for a busy lock or rest deadline and asks again. A clock check can reuse an unchanged view
 # (snapsame): it dates KEPT when it looked, so snapshotAt and snapshotAge then count from that look.
 # With no kept snapshot yet, and with --fresh (a caller that needs the view after its own change, as a test does; the
 # loop's process ending changes no input, and snapprint reads it at each print), the snapshot is built here, under the same lock,
@@ -30,7 +29,7 @@
 # from SNAPGH, asked (github(), lib/github.sh; guardread()) before the lock is taken: a slow GitHub then never holds
 # the lock, and with it every other writer (the stream's, which has its own GitHub folder), until it answers. One
 # call asks at a time (SNAPGH.lock), and a call asks nothing when another one asked after it began (--fresh) or after
-# the kept snapshot's build began (the writer): two calls for one rebuild ask GitHub once.
+# the kept snapshot's build began (a refresh): two calls for one rebuild ask GitHub once.
 KEPT=$ST/snapshot.json SNAPOLD=30 SNAPGAP=5 SNAPIDLE=900 SNAPGH=$ST/snapgh
 SNAPLOCK=$KEPT.lock
 # The stage times of each build that ends (snaptimesadd): one JSON line a build in SNAPTIMES, its last SNAPTIMESKEEP kept.
@@ -206,7 +205,7 @@ snapask() { # <since> [nowait]
 # line of a card aside and keeps its others: when it was counted (the build's own check sets aside a bad line the count
 # took), that card's count is over its lines, and as many of its next lines are read only by their time.
 # A `watch` feed folder (feed) removed while the build ran (#2214) leaves the build with no GitHub answers read from it
-# (ghReached false): that build is not put in place, and fails (a writer then ends). The folder and each file it held
+# (ghReached false): that build is not put in place, and fails. The folder and each file it held
 # when the build began (had: `github` replaces each by a rename) are checked once the build ended. But for issues:
 # `github` removes it when gh did not list them, from a feed still live, and a build that read none has no queue, as a
 # build from that feed then has, so it is kept: watch.py's shutil.rmtree removes the files first and
@@ -244,7 +243,6 @@ snapbuild() {
 }
 snapkeep() {
   local start=$EPOCHSECONDS end rest rc
-  flock 8 || return 1
   snapmake; rc=$?
   end=$EPOCHSECONDS
   rest=$((3 * (end - start)))
@@ -252,7 +250,7 @@ snapkeep() {
   (( rest <= 300 )) || rest=300
   printf '%s\n' "$((end + rest))" > "$KEPT.rest" || return 1
   return "$rc"
-} 8>>"$KEPT.rest"
+}
 snapmake() {
   local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.new g had=() e ep q w=$KEPTRUNS.new
   # SNAPLOCK serializes builds. Discard any unfinished publication before starting another.
@@ -284,10 +282,9 @@ snapmake() {
   # build gives as it runs (that it is made anew, a set-aside record put back, the history not written) is no error:
   # the bash build gives it on fd SNAPSAY, the caller's stderr; pylib.snapshot gives it on stderr, which snapfailed
   # passes over. Either way the caller sees it before the build ends (#282), and a failure never records it.
-  # SNAPQUIET: the caller's stderr is /dev/null, which the build's own (the pipe) cannot show, or the background
-  # writer's log (SNAPWRITER, snapwriter), which no caller reads: no note is marked said.
+  # A refresh writes to SNAPLOG. As with /dev/null, no reader sees its notices.
   # The Python build's snaptimes line (snappytimes) goes to KEPT.err alone, not to the caller's stderr.
-  q=''; [ ! /dev/fd/2 -ef /dev/null ] && [ -z "${SNAPWRITER:-}" ] || q=1
+  q=''; [ ! /dev/fd/2 -ef /dev/null ] && [ -z "${SNAPREFRESH:-}" ] || q=1
   exec {e}> >(tee -- "$KEPT.err" | grep --line-buffered -v '^snaptimes ' >&2) && ep=$! || return 1
   { : > "$KEPT.at" && SNAPQUIET=$q SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapbuild > "$n" && [ -s "$n" ] \
     && { [ -z "$feed" ] || snapfed "$feed" "${had[@]}" || { echo "conveyor: the watch feed folder $feed or a file in it was removed during the snapshot build; it was not kept" >&2; false; }; } \
@@ -304,51 +301,35 @@ snapmake() {
   snaptimesadd "$rc" "${SNAPWHY:-}"
   return "$rc"
 }
-# One waiter per project. Even after the rename a build may still owe its deadline. Join it on KEPT.rest,
-# then release that lock before sleeping so --fresh can build and set a new deadline.
-snapwait() {
-  flock -n 9 || return 1
-  while snapinputs; do
-    flock -w 600 8 8>>"$KEPT.rest" || { echo "conveyor: could not wait for $KEPT.rest" >&2; return 1; }
-    snapresting && snapinputs || break
-    sleep "$SNAPWAIT" || return 1
-  done
-} 9>>"$KEPT.wait.lock"
-# The background writer makes one build when due and at most one trailing build for changed inputs.
-# It asks GitHub before it takes the lock for each build, unless a call asked after the kept snapshot's build began
-# (that call's build is still to come) or one is asking now (it builds next: this writer ends).
-snapwriter() {
-  local due rc SNAPWRITER=1 SNAPWAIT
-  for due in snapdue snaptrailing; do
-    snapwait && $due || break
-    snaptimereset
-    SNAPT0=${EPOCHREALTIME/[.,]/}
-    snapask "$KEPT" nowait || break
-    [ -n "$GITHUB" ] || snaptime github "$SNAPT0"
-    ( t=${EPOCHREALTIME/[.,]/}; flock -n 9 || exit 3
-      snaptime lockWait "$t"
-      $due || exit 4
-      # Still current (snapsame): KEPT and KEPT.at are dated when the look began (KEPT.checked), not built, so an input
-      # that changes after the look is newer than KEPT. KEPTREAD, when it was the kept build's, is dated after them.
-      # Exit 4: the writer ends.
-      if [ "$due" = snapdue ]; then
-        r=; [ ! "$KEPTREAD" -nt "$KEPT" ] || r=1; : > "$KEPT.checked" || exit 1
-        ! snapinputs && snapsame && touch -r "$KEPT.checked" "$KEPT.at" "$KEPT" && { [ -z "$r" ] || touch "$KEPTREAD"; exit 4; }
-      fi
-      # A `watch` feed folder removed since the writer began (#2214): a build from it reads no GitHub answer (ghReached
-      # false), so the writer ends unbuilt; a later call with no feed builds from SNAPGH.
-      [ -z "$GITHUB" ] || [ -d "$GITHUB" ] || exit 4
-      snapkeep ) 9>>"$SNAPLOCK"; rc=$?
-    [ "$rc" = 0 ] || break
-  done
-  snaplogkeep
+# The feed waits outside the snapshot command. Zero means join the build lock, otherwise wait for rest.
+snapdefer() {
+  [ -z "${CONVEYOR_SNAPSTAGES:-}" ] || echo "$1" > "$CONVEYOR_SNAPSTAGES.owed"
 }
-# The background writer's stderr (SNAPLOG, beside KEPT): what its builds and GitHub asks say (an adopt that ran out
-# of time among them), which no caller reads, as the writer keeps none of the caller's descriptors. Only its last
-# SNAPTIMESKEEP lines are kept: cut in place when the writer ends (bash alone, no program a build), and only while it
-# holds the build lock and the GitHub ask's lock, taken with no wait: a build or an ask that holds one writes to the log,
-# and a line it adds between the read and the rewrite here would be lost (an adopt that ran out of time, say). A lock
-# held: nothing is cut; the holder, or a later writer, cuts it as it ends.
+snaprefresh() (
+  local SNAPREFRESH=1 SNAPWAIT r t
+  # Never ask GitHub while another build is running. A slow ask must leave the lock free for the feed.
+  flock -n 9 || { snapdefer 0; return; }
+  SNAPT0=${EPOCHREALTIME/[.,]/}
+  if [ -z "$GITHUB" ]; then
+    snapresting && return 0
+    flock -u 9 || return 1
+    snapask "$KEPT" nowait || return "$?"
+    snaptime github "$SNAPT0"
+    t=${EPOCHREALTIME/[.,]/}
+    flock -n 9 || { snapdefer 0; return; }
+    snaptime lockWait "$t"
+  fi
+  snapwanted || return 0
+  if snapresting; then snapdefer "$SNAPWAIT"; return; fi
+  r=; [ ! "$KEPTREAD" -nt "$KEPT" ] || r=1
+  : > "$KEPT.checked" || return 1
+  if ! snapinputs && snapsame; then
+    touch -r "$KEPT.checked" "$KEPT.at" "$KEPT" && { [ -z "$r" ] || touch "$KEPTREAD"; }
+    return
+  fi
+  snapkeep
+) 9>>"$SNAPLOCK"
+# Trim refresh messages only while neither a build nor a GitHub ask can append to the log.
 SNAPLOG=$KEPT.log
 snaplogkeep() {
   local a=() k g
@@ -890,21 +871,17 @@ recordsnow() { # <snapshotAt> [<counts>]
 # shellcheck source=snapshot-reply.sh
 . "$HERE/commands/snapshot-reply.sh" || exit 1
 if [ -n "$times" ]; then snaptimesprint; exit; fi
+# A second cold reader joins the first before asking GitHub, even if its ask has already finished.
+if [ -z "$fresh" ] && [ ! -s "$KEPT" ]; then
+  exec {cold}>>"$KEPT.wait.lock" && flock -w 600 "$cold" || { echo "conveyor: could not join the first build of $KEPT" >&2; exit 1; }
+fi
+refresh='' keptread=''
 if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
-  if [ "$1" != status ] && snapwanted; then
-    # None of the reader's descriptors stays open in the writer (the engine's own stderr, LOGFD, too): a reader that
-    # reads this one's output to its end (watch.py) would wait for the writer's build.
-    # Nor the feed's stages file (CONVEYOR_SNAPSTAGES, snaptime): the feed does not wait for the writer's build.
-    # Its stderr goes to SNAPLOG (snaplogkeep), not the caller's, which would keep that reader waiting.
-    ( exec {LOGFD}>&-; exec {LOGFD}>/dev/null; unset CONVEYOR_SNAPSTAGES
-      # shellcheck source=/dev/null # the engine's lib files, as below
-      for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done; names && snapwriter ) < /dev/null > /dev/null 2>> "$SNAPLOG" 8>&- &
+  keptread=1
+  # A feed event can precede publication of the input markers. Check those only under the build lock.
+  if [ "$1" != status ] && [ "${CONVEYOR_SNAPWHY:-}" != kept ] && { [ -n "${CONVEYOR_SNAPWHY:-}" ] || snapwanted; }; then refresh=1
+  elif [ "$panel" = live ]; then snapreply; exit
   fi
-  if [ "$panel" != live ]; then
-    for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done
-    names || exit 1
-  fi
-  snapreply; exit
 fi
 # shellcheck source=/dev/null # the engine's lib files SNAPLIBS names, in that order
 for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done
@@ -912,6 +889,19 @@ names || exit 1
 # A `watch` feed folder that does not exist (removed with its watch, #2214) is no feed: this build asks GitHub into
 # SNAPGH and reads it, as a call with no feed does, not a missing ghreach as GitHub not reached.
 [ -z "$GITHUB" ] || [ -d "$GITHUB" ] || GITHUB=
+if [ -n "$keptread" ]; then
+  if [ -n "$refresh" ]; then
+    snaprefresh 2>> "$SNAPLOG"; rc=$?
+    snaplogkeep
+    if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
+      echo "conveyor: snapshot refresh failed, see $SNAPLOG" >&2
+      [ -z "${CONVEYOR_SNAPREFRESH:-}" ] || exit "$rc"
+    fi
+    # The feed reads the view separately, including each publication during the build.
+    [ -z "${CONVEYOR_SNAPREFRESH:-}" ] || exit 0
+  fi
+  snapreply; exit
+fi
 asked=$KEPT.$$.asked SNAPT0=${EPOCHREALTIME/[.,]/}
 : > "$asked" && snapask "$asked" || { rm -f "$asked"; exit 1; }
 [ -n "$GITHUB" ] || snaptime github "$SNAPT0"
