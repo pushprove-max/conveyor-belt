@@ -532,8 +532,8 @@ def writeatomic(path, text, mode=None, mtime_ns=None):
 
 def times_add(state, *add):
     """Appends the lines add (each one JSON object, no newline; one or more) to snapshot.json.times in <state>
-    (commands/snapshot.sh's SNAPTIMES), the one writer of that file: a line that would be SNAPTIMESKEEP + 1 (read from
-    that file, snapint()) cuts the file to its last SNAPTIMESKEEP lines, written whole (writeatomic). The caller holds
+    (SNAPTIMES in commands/snapshot-times.sh). When the next line exceeds SNAPTIMESKEEP (read by snapint() from
+    commands/snapshot.sh), writeatomic keeps the last SNAPTIMESKEEP lines. The caller holds
     the build lock (snapshot.json.lock): the feed's timeout record (snapshot_timed_out, pylib/watch.py) and a build's
     own line (snaptimesadd, as __main__ by PYMOD). False when there is no line, the limit or the file cannot be read, or the
     file cannot be written."""
@@ -633,7 +633,7 @@ STAGE = re.compile(r"[a-z][A-Za-z]*")
 
 def stages_done(path):
     """The stages a killed build finished, from the one line {<stage>: seconds} its shell wrote to <path> (snaptime,
-    commands/snapshot.sh): {} with no file, an empty one, or any other shape, which is said on stderr with its line."""
+    commands/snapshot-times.sh): {} with no file, an empty one, or any other shape, which is said on stderr with its line."""
     try:
         with open(path, encoding="utf-8") as f:
             lines = f.read().splitlines()
@@ -760,5 +760,5 @@ __all__ = ["CODE", "Facts", "JqError", "PackError", "Refused", "jsonlines", "kil
            "read_research_lane", "readjson", "readtext", "research_worktree", "stages_done", "times_add", "times_said",
            "writeatomic"]
 
-if __name__ == "__main__":  # snaptimesadd (commands/snapshot.sh) runs it by PYMOD: times_add of <state> <line>...
+if __name__ == "__main__":  # snaptimesadd (commands/snapshot-times.sh) runs it by PYMOD: times_add of <state> <line>...
     sys.exit(0 if times_add(*sys.argv[1:]) else 1)

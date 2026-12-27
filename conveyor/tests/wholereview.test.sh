@@ -52,7 +52,7 @@ t_wholereviewkept() {
   grep -qF 'PARENT-BODY of 7' "$STUB/wr.brief" && grep -qF 'These parts were built to deliver the parent' "$STUB/wr.brief" \
     && [ "$(grep -oE 'PART-BODY of [89]' "$STUB/wr.brief" | tr '\n' ,)" = 'PART-BODY of 9,PART-BODY of 8,' ] \
     || fail "the brief does not hold the parent's body, both parts' bodies in landing order and the question: $(cat "$STUB/wr.brief")"
-  # Bug it catches: the follow-up's number was only in whole.jsonl, so the pick (upnext.py) never took it, and the
+  # Bug it catches: the follow-up's number was only in whole.jsonl, so the pick (snapshot/upnext/) never took it, and the
   # parent waited for it forever. The parent's card (whole-7: #7 has no card) has a whole line that names it.
   [ "$(jq -c --arg c whole-7 'select(.step == "whole" and .card == $c) | [.result, .followups]' "$ST/cards.jsonl")" = "[\"kept\",[${fu#\#}]]" ] \
     || fail "the card records have no whole line of whole-7 naming the follow-up $fu: $(grep whole "$ST/cards.jsonl")"

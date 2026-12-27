@@ -117,7 +117,7 @@ def revisions(f, k, c, day):
     hs = digest(common, states, [x.get("id") for x in running if str(x.get("action")).endswith("-audit")],
                 (c or {}).get("heals"), ((c or {}).get("rules") or {}).get("healsdays"),
                 stats([*files(f.st, "heals*json*"), *files(f.st, "selfheals.jsonl"),
-                               *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json"), os.path.join(acts, "cards.json")]))
+                       *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json")]))
     return records, common, hs, running
 
 

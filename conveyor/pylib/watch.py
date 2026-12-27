@@ -158,7 +158,7 @@ def run_snapshot(env, state):
     process ends first, GUARD ends the group."""
     cmd = ['bash', SH, 'snapshot', '--live']
     before, began = kept_key(state), time.monotonic()
-    # The build's stages so far: the shell's in stages (commands/snapshot.sh snaptime), the Python build's in
+    # The build's stages so far: the shell's in stages (commands/snapshot-times.sh snaptime), the Python build's in
     # stages.py (procs.stage()), for the times line of a build killed here. Out.end removes the folder too: a stop of
     # the feed ends it with os._exit, which runs no finally. Bug: each stop during a build left the folder behind.
     tmp = tempfile.mkdtemp(prefix='conveyor-snapstages.')
@@ -249,7 +249,7 @@ def snapshot_timed_out(state, group, before, took=None, stages=None):
     finished, from the files of <stages>, then total) goes to snapshot.json.times under the lock, whether or not the
     record is written: a call that took the lock at the kill records its own outcome, not this build's line. While
     another build holds the lock, the line goes whole to snapshot.json.times.<group>.pending, which the next build's
-    snaptimesadd (commands/snapshot.sh) adds under the lock: it is kept if the feed ends before that build does
+    snaptimesadd (commands/snapshot-times.sh) adds under the lock: it is kept if the feed ends before that build does
     (#2865 review: a `snapshot --fresh` waiting at the kill took the lock, and the killed build got no line). The
     build that holds the lock may have looked for pending files before this one was written, so a process that outlives
     the feed (pending_wait), started before the file is written, waits for the lock too and adds the line itself when no

@@ -789,11 +789,8 @@ def _parse_options_args(args: list[str]) -> None:
         raise _UsageError("--json is required")
 
 
-def _parse_gh_auth_status(output: str, host: str) -> tuple[bool, bool, str | None]:
-    """Parse `gh auth status` output for `host`.
-
-    Returns `(saw_any_login, signed_in, account)`.
-    """
+def _parse_gh_auth_status(output: str, host: str) -> tuple[bool, str | None]:
+    """Return (saw_any_login, account) for any login in the output and the selected account on host."""
     target_host = host.lower()
     saw_any_login = False
     matched: list[list[Any]] = []
@@ -809,13 +806,11 @@ def _parse_gh_auth_status(output: str, host: str) -> tuple[bool, bool, str | Non
             in_target = False
         elif in_target and (active_match := _GH_ACTIVE_RE.search(line)):
             matched[-1][1] = active_match.group(1).lower() == "true"
-    if not saw_any_login:
-        return False, True, None
     picked = next(
         (a for want in (True, None) for a, active in matched if active is want),
         None,
     )
-    return (True, True, picked) if picked is not None else (True, False, None)
+    return saw_any_login, picked
 
 
 def _github_options() -> dict[str, Any]:
@@ -833,7 +828,7 @@ def _github_options() -> dict[str, Any]:
     except ForgeError:
         proc = None
     if proc is not None:
-        saw_any, _status_ok, account = _parse_gh_auth_status(f"{proc.stdout}\n{proc.stderr}", host)
+        saw_any, account = _parse_gh_auth_status(f"{proc.stdout}\n{proc.stderr}", host)
         if proc.returncode == 0 and not saw_any:
             try:
                 user_proc = exec_gh(["api", "user", "--jq", ".login"], host=host, timeout=_GH_STATUS_TIMEOUT)

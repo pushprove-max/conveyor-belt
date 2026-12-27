@@ -182,17 +182,17 @@ class ProjectUnitTests(unittest.TestCase):
             "  ✓ Logged in to github.com account activeuser (keyring)\n"
             "  - Active account: true\n"
         )
-        self.assertEqual(project._parse_gh_auth_status(multi, "github.com"), (True, True, "activeuser"))
-        self.assertEqual(project._parse_gh_auth_status(multi, "github.example.com"), (True, False, None))
+        self.assertEqual(project._parse_gh_auth_status(multi, "github.com"), (True, "activeuser"))
+        self.assertEqual(project._parse_gh_auth_status(multi, "github.example.com"), (True, None))
         legacy = "github.com\n  ✓ Logged in to github.com as olduser (/tmp/hosts.yml)\n"
-        self.assertEqual(project._parse_gh_auth_status(legacy, "github.com"), (True, True, "olduser"))
+        self.assertEqual(project._parse_gh_auth_status(legacy, "github.com"), (True, "olduser"))
         inactive_only = (
             "github.com\n"
             "  ✓ Logged in to github.com account onlyinactive (keyring)\n"
             "  - Active account: false\n"
         )
-        self.assertEqual(project._parse_gh_auth_status(inactive_only, "github.com"), (True, False, None))
-        self.assertEqual(project._parse_gh_auth_status("", "github.com"), (False, True, None))
+        self.assertEqual(project._parse_gh_auth_status(inactive_only, "github.com"), (True, None))
+        self.assertEqual(project._parse_gh_auth_status("", "github.com"), (False, None))
 
     def test_github_options_missing_and_timeout(self):
         # Bug caught: missing gh reported installed=true, or auth status failure/timeout flipped a logged-in gh to signed out.

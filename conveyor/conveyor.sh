@@ -34,8 +34,8 @@ envof < <(env -0)
 # with no slash is in the current folder.
 HERE=.; [[ ${BASH_SOURCE[0]} != */* ]] || HERE=${BASH_SOURCE[0]%/*}; HERE=$(cd "$HERE" && pwd -P)
 # bash 5.1 for `wait -n -p`, run again in the bash first on PATH when this one is older; flock, and on macOS the GNU
-# tools and Homebrew's copies first on PATH (lib/portable.sh, plan section 4). The service and the Board are started
-# with this PATH and this bash.
+# tools and Homebrew's copies first on PATH (lib/portable.sh, plan section 4). The Board starts with this PATH and
+# this bash. service_build_path (lib/installsystemd.sh) builds the service's PATH.
 . "$HERE/lib/portable.sh" && p_path && p_bash 5.1 "$HERE/conveyor.sh" "$@" && p_tools || exit 1
 # shellcheck disable=SC2034 # the engine's own stderr, whatever a caller does with its stderr: read by lib/issueform.sh and lib/privmode.sh for their lines
 exec {LOGFD}>&2

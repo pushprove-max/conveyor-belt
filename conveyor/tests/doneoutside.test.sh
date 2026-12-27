@@ -115,7 +115,7 @@ t_doneoutsideholds() {
   is=$(jq -cn --argjson a "$(issue 8 2026-01-01 awaiting-deploy)" --argjson b "$(issue 9 2026-01-01)" --argjson c "$(issue 10 2026-01-01)" --argjson d "$(issue 11 2026-01-01)" \
     '[$a, $b + {body: "Depends on: c20261101T000000-belt-3"}, $c + {body: "Depends on: #11"}, $d]')
   setup "$is"
-  # The force needs the guard off (upnext.py); card c20261101T000000-belt-3 has no line yet, so #9 waits on it.
+  # The force needs the guard off (snapshot/upnext/); card c20261101T000000-belt-3 has no line yet, so #9 waits on it.
   jq -c '.depGuard = false | .forced = [10]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the control record could not be set"
   fx_in 'outsidefacts "DONE-OUTSIDE: filed #8 to #10" 0 0'
   b=$(grep '^Conveyor: ' "$T/$CASE/run.out")

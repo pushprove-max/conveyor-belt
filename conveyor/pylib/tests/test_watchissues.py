@@ -144,7 +144,7 @@ class TestIssuesNow(unittest.TestCase):
         self.assertEqual([(x['issue'], x['held']) for x in got], [(15, False), (18, False)])
 
     def test_heldnew_collaborator_start_seen_and_filedheld(self):
-        # Bug caught: issuesNow disagreed with upnext.py on whether an outside/collaborator issue or filed-held
+        # Bug caught: issuesNow disagreed with snapshot/upnext/ on whether an outside/collaborator issue or filed-held
         # follow-up is held, flashing it in Up Next before the snapshot put it in Held Back.
         self.write_issues([
             issue(1, author_association='NONE'),

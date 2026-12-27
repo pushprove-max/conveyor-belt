@@ -1814,7 +1814,7 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
   while [[ $shown == *"$fence"* ]]; do fence+='`'; done
   [ -z "$shown" ] || body+=$'\n\n'"<details><summary>Last output</summary>"$'\n\n'"$fence"$'\n'"$shown"$'\n'"$fence"$'\n\n'"</details>"
   # A card that waits for the owner (ownerwait(), lib/donewhen.sh) holds its issue. The Board's Queue alone leaves it
-  # blocked, and the picker skips an issue with a blocked card (upnext.py); the owner's Retry gives the card back
+  # blocked, and the picker skips an issue with a blocked card (snapshot/upnext/); the owner's Retry gives the card back
   # and releases the issue (retry.sh). A card a Foreman gave back already is in Held, where its release is enough.
   if [[ $4 == *": $ASKSOWNER"* || $4 == *": $NEEDSOWNER"* ]]; then
     next="Answer in this issue, then click Retry on its card in Needs you on the Board: that gives the card back and releases the issue, which is held until then. When the card is no longer in Needs you, release the issue in Held."

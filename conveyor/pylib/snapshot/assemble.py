@@ -158,7 +158,7 @@ def buildtimes(t):
 
 
 def snaptimes(ts, err):
-    """The build's stage times on one line of err, as the shell reads it (snappytimes, commands/snapshot.sh):
+    """The build's stage times on one line of err, as the shell reads it (snappytimes, commands/snapshot-times.sh):
     `snaptimes <stage>=<seconds, 3 decimals>...`, in STAGES' order, only the stages that ran."""
     print("snaptimes " + " ".join(f"{s}={ts[s]:.3f}" for s in STAGES if s in ts), file=err, flush=True)
 

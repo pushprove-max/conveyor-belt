@@ -471,7 +471,7 @@ t_pickkept() {
   [ "$(jq -c 'map(.number)' <<<"$out")" = '[5]' ] || fail "the order ignored the server's picked card: $out"
 }
 
-# Bugs it catches (self-heals list had4e8cd8bea6, and its review): the split hold (splitwait, upnext.py) read a slice
+# Bugs it catches (self-heals list had4e8cd8bea6, and its review): the split hold (splitwait, snapshot/upnext/) read a slice
 # note that an issue pasted as indented code after a blank line (#6), which GitHub shows as code, and held that issue
 # while the split of #2 filed its slices; then a fix that dropped every indented line lost the note of a real slice whose
 # owner indented it just under a line of text (#5), which GitHub shows as that paragraph's text, and its hold. Then

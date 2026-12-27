@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot build's stage times (pylib/snapshot/assemble.py run() and snaptimes(), procs.stage()): with the fact
-times=1 one `snaptimes` line on stderr, as commands/snapshot.sh (snappytimes) reads it; with none, nothing. And the
+times=1 one `snaptimes` line on stderr, as commands/snapshot-times.sh (snappytimes) reads it; with none, nothing. And the
 feed's line in snapshot.json.times for a build killed at its limit (watch.snapshot_timed_out, facts.times_add). Run by
 conveyor/unit/unit.sh when a module named below changes, or from the repository's root:
 python3 -S -m unittest conveyor/pylib/tests/test_snapshot_times.py."""
@@ -117,7 +117,7 @@ class Times(unittest.TestCase):
                 os.remove(os.path.join(d, "snapshot.live.json.failed"))
 
     def test_build_lines_with_pending_ones_cut_once(self):
-        """A build's line with the pending lines before it (snaptimesadd, commands/snapshot.sh, by PYMOD), one call
+        """A build's line with the pending lines before it (snaptimesadd, commands/snapshot-times.sh, by PYMOD), one call
         of times_add. Bug caught: the lines past SNAPTIMESKEEP counted as one, so 499 lines and two more kept 501; or no
         line given read as written."""
         d = tempfile.mkdtemp()

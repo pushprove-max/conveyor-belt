@@ -507,7 +507,7 @@ class PickList(unittest.TestCase):
 
     def test_filed_held(self):
         # Bug it catches (#3196 F3): the snapshot's hold rule left out filedheld, so the Board showed a follow-up filed
-        # held (its body's HELDLINE line, lib/paths.sh) as free while the pick (upnext.py) held it. Held until the
+        # held (its body's HELDLINE line, lib/paths.sh) as free while the pick (snapshot/upnext/) held it. Held until the
         # owner's release (startSeen); the line without the follow-up label holds nothing. Both are the owner's, so
         # heldnew (an outside author's issue) holds neither.
         body = "Split it\n\nFiled held: it names the path conveyor/lib/. It starts once the owner releases it."
@@ -536,7 +536,7 @@ class PickList(unittest.TestCase):
         self.assertIn(bad, row["rule"])
 
     def test_card_wait(self):
-        # Bug it catches (#2621), as upnext.py: an issue whose `Depends on:` line names a card given back by retry (its
+        # Bug it catches (#2621), as snapshot/upnext/: an issue whose `Depends on:` line names a card given back by retry (its
         # picked line among the retried ones) read as done or as a bad line; it waits on that card, with no rule, until a
         # later card picked with the same entry lands. A card shut by hand is not done; one with no lines waits.
         a, a2, s = "c20261101T000000-ex-0", "c20261101T000003-ex-0", "c20261101T000004-ex-0"
@@ -551,8 +551,8 @@ class PickList(unittest.TestCase):
         self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, O)], [[], [s, "c20261101T000005-ex-0"]])
 
     def test_ownlines_fence_kind(self):
-        # Bug it catches (self-heals list hdc0a3095dccb, its review E1): ownlines (upnext.py, the snapshot's twin of
-        # upnext.py) and bodylines (BODYLINES, lib/grow.sh) read fences with a parser of their own, so a ~~~ line inside a
+        # Bug it catches (self-heals list hdc0a3095dccb, its review E1): ownlines (snapshot/upnext/, the snapshot's twin of
+        # snapshot/upnext/) and bodylines (BODYLINES, lib/grow.sh) read fences with a parser of their own, so a ~~~ line inside a
         # ``` block ended it, and a fence after a list marker (`- ~~~`) opened none: the slice note in that block was
         # read as the issue's own. Both now read the one fence reader (pylib/fences.py), the shell through ownbodied().
         # A body that reader refuses (HTML) is read whole; a body with no slice note has no lines read; an empty or

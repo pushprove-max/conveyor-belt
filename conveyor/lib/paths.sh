@@ -654,7 +654,7 @@ fromtext() { # <issue number>
 # The parent issue N of a slice of a split (a line of its own text, not quoted and not in a code fence, opens
 # "Follow-up of #N: slice <i> of <n>. Conveyor card ", lib/slices.sh, lib/grow.sh), filed as an issue or as a card with
 # no issue; nothing for any other issue. The note is read on any such line, as the pick reads it (bodylines of
-# ownbodied(), lib/grow.sh; splitwait, upnext.py): an owner may write above it. Bug: only the first line was read,
+# ownbodied(), lib/grow.sh; splitwait, snapshot/upnext/): an owner may write above it. Bug: only the first line was read,
 # so a part with a line above its note was picked but lost its parent's text (the lint gate stopped it for a policy
 # file only its parent names). cardmockup() (lib/mockup.sh), lintcalled() (lib/lint.sh) and parentbrief() and
 # inherit() (lib/prompts.sh) call it.

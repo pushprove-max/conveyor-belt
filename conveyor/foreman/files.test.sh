@@ -201,7 +201,7 @@ for c in "curl -s -X POST -H \"a: \$K\" -Hx:y%20-o https://api.github.com/repos/
   jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null \
     || fail "the strict read (foreman.sh filed) did not read a filing; command: $c"
 done
-# The $K makes the command a filing unless unfiled drops it: so this fails if the %20 in the quoted value keeps it.
+# The $K makes the command a filing unless kept_tokens drops it, so this fails if the %20 in the quoted value keeps it.
 allowed "curl -s -H \"x-goog-api-key: a%20\$K\" -d ${q}{}${q} http://127.0.0.1:4000/v1/x"
 # Bug caught: a GET with its data in the query (-G, also in a group of short flags, or --get) was read as a post to
 # the issues list, so a read of open issues set new issues to start held. A -G that is a header's value is no flag:
@@ -303,7 +303,7 @@ allowed 'conveyor.sh foreman check-issue /tmp/iss/$f.md --kind fix'
 allowed 'bash /opt/conveyor/foreman.sh ask alpha foreman check-issue "$f" --kind fix'
 allowed 'foreman check-issue /tmp/iss/$f.md --kind fix'
 # Bug caught (follow-ups of #3981: F1, F2, F3, F4): # comments and $'...' quotes broke quote pairing in qtokens/args_unsafe/scan,
-# bare ( inside ${...} popped P context so # hid the rest of the line, decoded %0a must not end a comment before qtokens,
+# bare ( inside ${...} pushed c above P so # hid the rest of the line, decoded %0a must not end a comment before qtokens,
 # and checkissue_ok ignored commands after the closing `)` of `out=$(...)` or `out="$(...)"`.
 for c in \
   'foreman.sh ask alpha foreman check-issue "$(gh issue create --title x --body-file b.md)"' \

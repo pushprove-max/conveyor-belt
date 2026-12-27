@@ -911,7 +911,7 @@ fixvisible() { # <review file> <its answer> <the last review's answer> <the last
   V=${v:+USER-VISIBLE: $v} I=${4:+INHERITED: $4} awk '
     BEGIN { v = ENVIRON["V"]; i = ENVIRON["I"]; done = 0 }
     /^INHERITED:/ { next }
-    /^USER-VISIBLE:/ { if (!done) { if (i != "") print i; print (v != "" ? v : $0); done = 1 } else if (v == "") print; next }
+    /^USER-VISIBLE:/ { if (!done) { if (i != "") print i; print (v != "" ? v : $0); done = 1 } next }
     /^VERDICT: (GO|NO-GO)[ \t]*$/ && !done && v != "" { if (i != "") print i; print v; done = 1 }
     { print }
     END { if (!done && v != "") { if (i != "") print i; print v } }' "$1" > "$1.new" \
@@ -925,8 +925,8 @@ fixvisible() { # <review file> <its answer> <the last review's answer> <the last
 # (followups.sh), only a decline whose kind is `claim wrong`, `cannot happen` or `fixed` is listed: REREVIEW lets the
 # reviewer raise a listed one again only with a new reason, so a `rare case`, `not this change` or `other` decline, or
 # one with no kind, listed here stayed hidden for the rest of the card although the judge would judge it again.
-rereview() { # <card> <worktree> <round or empty for a post-GO diff> [fix] [last visible answer]
-  local dec ro pv t=$REREVIEWALL
+rereview() { # <card> <worktree> <round or empty for a post-GO diff> <fix or empty> <last visible answer or empty>
+  local dec ro t=$REREVIEWALL
   if [ -n "$3" ]; then
     [ "${4:-}" != fix ] || t=$REREVIEWFIX
     printf '%s\n%s\n\n## The findings the fix was told to fix\n' "$REREVIEW" "$t"
@@ -946,6 +946,5 @@ rereview() { # <card> <worktree> <round or empty for a post-GO diff> [fix] [last
   [ -z "$ro" ] || printf '\n%s\n%s\n' "$REREVIEWROLLOUT" "$ro"
   # A review of the fix alone after a differs answer is shown that text and asked to answer USER-VISIBLE for the whole
   # staged change (REREVIEWDIFFERS); card.sh passes the last answer as $5 so it matches fixvisible().
-  pv=${5:-}; [ $# -ge 5 ] || [ ! -f "$2.review" ] || pv=$(visible "$2.review" any)
-  [[ $pv != 'differs: '* ]] || printf '\n%s\nUSER-VISIBLE: %s\n' "$REREVIEWDIFFERS" "$pv"
+  [[ $5 != 'differs: '* ]] || printf '\n%s\nUSER-VISIBLE: %s\n' "$REREVIEWDIFFERS" "$5"
 }
