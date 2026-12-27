@@ -115,9 +115,15 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     e = dict(os.environ, **(envs or {}))
     infile = e.get("ASK_IN") or None
     lim = _limit(limit if limit is not None else e.get("ASK_LIMIT") or "45")
+
+    def report(result):
+        if result[0] in (124, 137) and err is common.INHERIT and not merge:
+            print(f"foreman: {args[0]} was stopped at its {lim}-second limit", file=sys.stderr)
+        return result
+
     kw = {"merge": merge, "err": None if merge else err, "envs": envs, "infile": infile, "inherit": not capture}
     if e.get("CONVEYOR_FOREMAN_ASK") or not common.files_issue(args):
-        return common.ask(repo, main, *args, limit=lim, files=True, host=host, **kw)
+        return report(common.ask(repo, main, *args, limit=lim, files=True, host=host, **kw))
     if not isinstance(lim, int):
         print(f"foreman: ask: ASK_LIMIT {lim} is not a whole number of seconds", file=sys.stderr)
         return 1, ""
@@ -137,7 +143,7 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
             print(f"foreman: {note}", file=sys.stderr)
     cmd = common.ask_line(repo, main, args, e)
     if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask
-        return common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True)
+        return report(common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True))
     plan = args[0] == "planissues"
     umbrella = False
     if plan:

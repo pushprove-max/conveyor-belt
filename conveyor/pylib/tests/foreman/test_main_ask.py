@@ -39,6 +39,19 @@ class AskPlanMockup(unittest.TestCase):
         self.assertIn(f"the mockup {gone} is not a file that can be read: nothing filed", err)
 
 
+class AskTimeout(unittest.TestCase):
+    def test_retry_stopped_at_limit_was_silent(self):
+        err = io.StringIO()
+        with mock.patch.object(common, "mine", return_value=[("alpha", "/main")]), \
+                mock.patch.object(common, "host_ssh", return_value=""), \
+                mock.patch.object(common, "ask_line", return_value="exec sleep 30"), \
+                mock.patch.dict(os.environ, {"ASK_LIMIT": "0.1", "CONVEYOR_FOREMAN_ASK": ""}), \
+                mock.patch("sys.stderr", err):
+            rc = main.ask_cmd(["alpha", "retry", "7", "--usd", "88"])
+        self.assertEqual(rc, 124)
+        self.assertIn("retry was stopped at its 0.1-second limit", err.getvalue())
+
+
 class AskReleaseSkip(unittest.TestCase):
     """foreman.sh ask <project> release-run skip ... (self-heals he52cc4a0b527): release-run skip waits until the
     detached release finishes, so ask_cmd must run it with no ask time limit rather than the 45-second default."""

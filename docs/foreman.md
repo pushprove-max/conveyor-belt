@@ -957,7 +957,8 @@ any parts it filed so the Foreman does not file them again (or tells the Foreman
 again) and ends with the exit of the stop. `planissues` prints `foreman: the plan's filing ...` in the same way (and
 with `--umbrella` tells the Foreman to attach any missing children) and ends with the exit of the stop. Any other
 `foreman.sh ask` command stopped at its time limit ends with the exit of the stop (`124`, or `137` if killed) and prints
-no timeout line of its own. The base time limit is the `ASK_LIMIT` environment value (45 seconds by default). Filing
+a line on stderr naming the command and its time limit. The base time limit is the `ASK_LIMIT` environment value
+(45 seconds by default). Filing
 asks (`card`, `testissue`, `parts <parent> --new` with bodies and `planissues` with bodies) require a whole number of
 seconds in `ASK_LIMIT` and add 120 seconds per issue (60 seconds to create the issue and 60 seconds to remove its built
 label). They also add 120 seconds per child attached to a parent: each part of `parts --new`, and each issue after the

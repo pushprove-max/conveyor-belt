@@ -579,14 +579,34 @@ partamendon() { # <card id> <items json>, under the record's lock (partamend())
 # sibling), it is left as it is. Prints one line a slice given back, then the lines its retry prints (where its next
 # card starts, and each sibling given back with it). Exit 1 and no line when
 # <issue> is no such umbrella; 2 and a line when its split line is not of the shape read here (the line names it),
-# when the records cannot be read, when no slice is to be given back, or when one could not be (the others are).
+# when the records cannot be read or when no slice could be given back. Exit 3 for partial success.
+# With --usd, a queued or running slice alone sets USDONLY and succeeds without giving a card back.
 umbrellaback() { # <issue> [fresh]
-  local n=$1 l s r tac o i c how x e b off rc=0 f=()
+  local n=$1 l s r tac o i c how x e b off rc=0 gave='' f=()
   [ -z "${2:-}" ] || f=(fresh)
   l=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rc 'fromjson? | objects') || { echo "conveyor: the card records of #$n could not be read; nothing changed" >&2; return 2; }
-  s=$(jq -sc --argjson n "$n" '[.[] | select(.issue == $n)] as $i | [$i[] | select(.step == "split" and (.split.cards // []) != [])] | sort_by(.time) | last
+  s=$(jq -sc --argjson n "$n" '[.[] | select(.issue == $n)] as $i | [$i[] | select(.step == "split" and ((.split.cards // []) != [] or (.split.filed // []) != []))] | sort_by(.time) | last
     | select(. != null) as $s | select(all($i[]; .step != "picked" or .time <= $s.time)) | $s' <<<"$l") || { echo "conveyor: the card records of #$n could not be read; nothing changed" >&2; return 2; }
   [ -n "$s" ] || return 1
+  if jq -e '(.split.cards // []) == []' <<<"$s" >/dev/null; then
+    [ -n "${USDRAISE:-}" ] || return 1
+    jq -e '.split.filed | arrays | all(type == "number" and . > 0 and . == floor)' <<<"$s" >/dev/null \
+      || { echo "conveyor: cannot read the filed slices of #$n: ${s:0:300}" >&2; return 2; }
+    # A filed slice can stay in the saved queue after its card ends.
+    o=$(jq -rcs --argjson s "$s" "$CARDEND"'
+      $s.split.filed as $ids | map(select(.issue | IN($ids[]))) as $parts
+      | [$parts | group_by(.card)[] | cardend] as $ends
+      | if any($ends[]; .step == "blocked") then []
+        elif any($ends[]; . == null) then "active"
+        else $ids - [$parts[].issue] end' <<<"$l") || return 2
+    if [ "$o" != active ]; then
+      [ "$o" != '[]' ] && [ -e "$ISSUES" ] || return 1
+      r=$(issuesopen) || { echo "conveyor: could not read the queue in $ISSUES" >&2; return 2; }
+      jq -e --argjson ids "$o" 'any(.number | IN($ids[]))' <<<"$r" >/dev/null || return 1
+    fi
+    USDONLY=1
+    return 0
+  fi
   r=$(stdb ask lines retried | jq -Rc 'fromjson? | objects') || { echo "conveyor: the retried file of the card records could not be read; nothing changed" >&2; return 2; }
   jq -e '(.split.cards | type) == "array" and all(.split.cards[]; type == "string" and test("^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$"))' <<<"$s" >/dev/null 2>&1 \
     || { echo "conveyor: #$n is the umbrella of a split, but its split line is not of the shape its slices are read from: ${s:0:300}; nothing changed" >&2; return 2; }
@@ -600,7 +620,7 @@ umbrellaback() { # <issue> [fresh]
   o=$(jq -rn --slurpfile sp <(printf '%s' "$s") --slurpfile tac <(printf '%s' "$tac") --slurpfile live <(printf '%s\n' "$l") --slurpfile ret <(printf '%s\n' "$r") --rawfile off <(printf '%s' "$off") \
     --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '$sp[0].split.cards as $ids | $tac[0] as $tac | ($off | split("\n") - [""]) as $off
     | ($live | map(select(.card | type == "string") | select(.step != "landed" or (.sha | IN($off[]) | not)))) as $live
-    | range($ids | length) as $i | $ids[$i] as $e
+    | [range($ids | length) as $i | $ids[$i] as $e
     | ([$e] + [$tac[] | select(.id == $e) | .card, (.was // [])[]] + [($live + $ret)[] | select(.step == "picked" and (.entry // .card) == $e) | .card] | map(strings) | unique) as $m0
     | (def linked($r): . as $s | ($s + [$r[] | select(.step == "picked" and (.branch | strings | IN($s[]))) | .card | strings] | unique) as $n
         | if $n == $s then $s else $n | linked($r) end; $m0 | linked($live + $ret)) as $m
@@ -609,10 +629,16 @@ umbrellaback() { # <issue> [fresh]
     | (if $mine != [] then
         ($mine | group_by(.card) | map({card: .[0].card, t: (map(.time) | max), end: (map(select(.step | IN("landed", "closed", "blocked"))) | . as $x
           | [range(length) as $j | $x[$j] | select(.step != "blocked" or ($x[$j + 1:] | all(.step == "blocked")))] | last)}) | sort_by(.t) | last)
-        | select(.end != null and (.end.waitsOn | type) != "string") | [.card, (if .end.step == "closed" then "shut" else "blocked" end)]
-      elif any($tac[]; .id == $e or (.card | IN($m[]))) then empty
+        | if .end == null then "active" elif (.end.waitsOn | type) == "string" then empty
+          else [.card, (if .end.step == "closed" then "shut" else "blocked" end)] end
+      elif any($tac[]; .id == $e or (.card | IN($m[]))) then "active"
       else [([$ret[] | select(.step == "picked" and (.entry // .card) == $e)] | sort_by(.time) | last | .card // $e), "lost"] end)
-    | "\($i + 1)\t\(.[0])\t\(.[1])"') || { echo "conveyor: the slices of #$n could not be read; nothing changed" >&2; return 2; }
+    | if . == "active" then . else "\($i + 1)\t\(.[0])\t\(.[1])" end]
+    | if . != [] and all(. == "active") then "active" else .[] | select(. != "active") end') || { echo "conveyor: the slices of #$n could not be read; nothing changed" >&2; return 2; }
+  if [ "$o" = active ]; then
+    if [ -n "${USDRAISE:-}" ]; then USDONLY=1; return 0; fi
+    o=''
+  fi
   [ -n "$o" ] || { echo "conveyor: #$n is the umbrella of a split, and none of its slices is blocked, shut or gone from the queue: each landed, is done on main, waits in the queue or is on the belt; nothing changed" >&2; return 2; }
   e=$(mktemp) || { echo "conveyor: no temporary file for the slices of #$n; nothing changed" >&2; return 2; }
   while IFS=$'\t' read -r i c how; do
@@ -624,10 +650,13 @@ umbrellaback() { # <issue> [fresh]
     # owner's question goes back only with a decision kept since, or with --no-decision (ownerdecided(), NODECISION,
     # commands/retry.sh, the one caller), as `retry <card>` of it would.
     x=''
-    if { [ -n "${NODECISION:-}" ] || ownerdecided "$c" 2>"$e"; } && x=$(retry "$c" "${f[@]}" 2>"$e"); then echo "conveyor: slice $i of #$n, card $c, is given back: $how"; [ -z "$x" ] || printf '%s\n' "$x"; cat "$e" >&2
+    if { [ -n "${NODECISION:-}" ] || ownerdecided "$c" 2>"$e"; } && x=$(retry "$c" "${f[@]}" 2>"$e"); then
+      gave=1
+      echo "conveyor: slice $i of #$n, card $c, is given back: $how"; [ -z "$x" ] || printf '%s\n' "$x"; cat "$e" >&2
     else x=$(cat "$e"; printf '%s' "$x"); echo "conveyor: slice $i of #$n, card $c, could not be given back: ${x//$'\n'/ }" >&2; rc=2; fi
   done <<<"$o"
   rm -f "$e"
+  [ "$rc" = 0 ] || [ -z "$gave" ] || return 3
   return "$rc"
 }
 # gh_write()'s GHGATE for umbrellas()' close (lib/slices.sh) of an umbrella with slices plainly shut (CUT, of

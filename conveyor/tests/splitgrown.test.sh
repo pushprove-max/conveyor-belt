@@ -84,6 +84,66 @@ t_grownfiledusd() {
     fail "grown slice escaped the parent limit: $(cat "$T/$CASE/run.out")"
 }
 
+splitlocalusd() {
+  slices on "$SPLIT2" "[$(big 7)]"
+  loop control rules splitissues=off >/dev/null || fail "split rules"
+  fx_in 'splitcheck c1-7 7'
+  [ "$RC" = 1 ] && jq -e '.cards | length == 2' "$ST/testactions/cards.json" >/dev/null || fail "missing queued split"
+}
+
+# A sibling refused for lack of a decision reset the limit for the slice already given back.
+t_splitpartialusd() {
+  local a b c out
+  splitlocalusd
+  read -r a b <<<"$(st 'select(.step == "split") | .split.cards | join(" ")')"
+  for c in "$a" "$b"; do
+    kline "$c" 0 picked ok '{"noIssue":"Split part of #7"}' >> "$ST/cards.jsonl"
+  done
+  kline "$a" 0 blocked blocked >> "$ST/cards.jsonl"
+  kline "$b" 0 blocked blocked '{"reason":"build: the session changed nothing and asks the owner: which file?"}' >> "$ST/cards.jsonl"
+  out=$(loop retry 7 --usd 88 2>&1) && fail "retry ignored the owner's question"
+  [[ $out == *'slice 2'*'--no-decision'*'stays at $88'* ]] &&
+    jq -e '.usdraise["7"] == 88' "$ST/control.json" >/dev/null &&
+    [ "$(st 'select(.step == "blocked") | .card')" = "$b" ] &&
+    jq -se --arg a "$a" 'any(.card == $a and .step == "blocked")' "$ST/retried.jsonl" >/dev/null ||
+    fail "partial retry lost the raise or moved the wrong slice: $out"
+}
+
+splitfiledactive() {
+  local cards out n
+  slices on "$SPLIT2" "[$(big 7)]"
+  fx_in 'splitcheck c1-7 7'
+  [ "$RC" = 1 ] && n=$(st 'select(.step == "split") | .split.filed[0]') && [[ $n =~ ^[1-9][0-9]*$ ]] || fail "missing filed slices"
+  if [ "$1" = queued ]; then
+    st 'select(.step == "split") | .split.filed | map({number:.})' > "$ST/issues.json"
+  else
+    kline "c1-$n" "$n" picked ok >> "$ST/cards.jsonl"
+  fi
+  cards=$(cat "$ST/cards.jsonl")
+  out=$(loop retry 7 --usd 88 2>&1) && [[ $out == *'no card was given back'* ]] &&
+    jq -e '.usdraise["7"] == 88 and (.held | index(7) != null)' "$ST/control.json" >/dev/null &&
+    [ "$cards" = "$(cat "$ST/cards.jsonl")" ] ||
+    fail "retry 7 --usd 88 missed the $1 GitHub slice: $out"
+}
+
+# The closed umbrella hid a queued GitHub slice from retry --usd.
+t_splitfiledqueuedusd() { splitfiledactive queued; }
+
+# Checking only the queue misses a GitHub slice already picked.
+t_splitfiledrunningusd() { splitfiledactive running; }
+
+# A queued split used to refuse the raise because no slice was blocked.
+t_splitqueuedusd() {
+  local cards queue out
+  splitlocalusd
+  cards=$(cat "$ST/cards.jsonl")
+  queue=$(cat "$ST/testactions/cards.json")
+  out=$(loop retry 7 --usd 88 2>&1) && [[ $out == *'no card was given back'* ]] &&
+    jq -e '.usdraise["7"] == 88 and (.held | index(7) != null)' "$ST/control.json" >/dev/null &&
+    [ "$cards" = "$(cat "$ST/cards.jsonl")" ] && [ "$queue" = "$(cat "$ST/testactions/cards.json")" ] ||
+    fail "retry 7 --usd 88 failed to raise the limit in place: $out"
+}
+
 # A part gone from the queue still spent its share before retry moved its lines.
 t_splitlostusd() {
   local a=c20261201T000001-x-0 out

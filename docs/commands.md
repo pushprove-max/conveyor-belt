@@ -186,13 +186,15 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   gives it back. When a `Depends on:` line holds the issue, an empty one too, `retry` first names that line: the pick
   does not take the issue while that line stands. If `retry` then refuses, the reason it refuses is its last line. If
   `retry` gives the card back, it names that line again as its last line of output, which the Board shows.
-  `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
+  With `--usd`, `retry` can raise the limit of a running card. Otherwise it refuses a running card and says
+  to stop it with `shut` first. When `health` lists that
   card as stuck with its own process alive and `alive.shut` true (see `alive` under `health` below), the refusal names
   the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. Once the card has
   recorded a pid, the refusal names the card's pid and, one per line, each running process under it with its pid and
   its command line, cut to 120 characters. Before the card records a pid, it prints `no pid in its lines` for that card.
-  `retry` also refuses an issue that Split large issues cut into GitHub issues, and changes nothing: the issue stays
-  held as their umbrella, and Conveyor closes it when they land. Queue its slices instead.
+  When Split large issues cuts an issue into GitHub issues, retry each blocked slice by its own issue number.
+  The parent stays held as their umbrella until Conveyor closes it when they land. You can use `--usd` on the
+  parent while its slices are queued or running and none is blocked.
 - `conveyor.sh retry <umbrella>` of an issue that Split large issues cut into part cards gives back each part that
   did not land: a part that is blocked, a part that you shut, and a part that is gone from the queue. A part that is
   gone gets its entry back from the split, with its title, its Done-when items and its `Depends on:` lines. Each part
@@ -305,8 +307,12 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   was landing a branch (a land-branch card, or a split part landed by hand) starts again from the tip of that
   branch, not from nothing. Its text then has the commit messages up to that tip, with their `Depends on:` lines.
   `retry` refuses it when the branch is gone, and changes nothing.
-- `conveyor.sh retry <issue> --usd <dollars>` gives a card back that stopped at a dollar limit, and raises the dollar
-  limit of that issue alone. The value is a whole number of dollars from 1 to 100000. It replaces `cardusd` and
+- `conveyor.sh retry <issue> --usd <dollars>` saves the new dollar limit before it gives a blocked card back.
+  If the give-back fails, it restores the previous limit unless at least one slice went back. In that case it
+  keeps the new limit and names the slices it could not give back. You can also raise the limit while a card or
+  slice is in the queue or on the belt, including a slice with its own GitHub issue. If none is blocked,
+  the command saves the limit and says that it gave no card back. The value is a whole number of dollars
+  from 1 to 100000. It replaces `cardusd` and
   `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. The raise stays
   until you give the issue a new value with `--usd`. `retry` refuses a value at or below what the cards of the issue
   spent, says that amount, and changes nothing. See [Dollar limits](configuration.md#dollar-limits).

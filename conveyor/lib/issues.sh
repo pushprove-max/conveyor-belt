@@ -104,6 +104,13 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
       || { echo "conveyor: card $c has no kept review with a verdict; nothing changed" >&2; return 1; }
   fi
   ends=$(retryends "$k" "${a[@]}" <<<"$l") || return 1
+  if [ -n "${USDRAISE:-}" ] && [ "$k" = '.issue == $n' ]; then
+    if [ "$ends" = open ]; then USDONLY=1; return 0; fi
+    if [ "$ends" = none ] && [ -e "$ISSUES" ]; then
+      p=$(issuesopen) || { echo "conveyor: could not read the queue in $ISSUES" >&2; return 1; }
+      if jq -e "${a[@]}" 'any(.number == $n)' <<<"$p" >/dev/null; then USDONLY=1; return 0; fi
+    fi
+  fi
   case $ends in
     none) if [ "$k" != '.issue == $n' ] && [ -n "${TACARDS:-}" ] && p=$(jq -ce --arg c "$1" 'first(.cards[]? | select((.card | type) == "string" and (.id == $c or .card == $c)))' "$TACARDS" 2>/dev/null); then
         f=$(jq -r .card <<<"$p"); [ "$f" = "$1" ] || { retry "$f" "${@:2}"; return; }; l=$(stdb ask lines retried | jq -Rc --arg n "$1" 'fromjson? | objects | select(.card == $n)') || return 1; g=1
