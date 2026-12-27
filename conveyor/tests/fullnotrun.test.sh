@@ -8,6 +8,54 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/packrunners.sh" # packcopy()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh" # ftengine()
+
+# Only the suite and engine together exercise the reservation, the case workers and the file results.
+fnengine() { # <free KB> <first case> <second case>
+  local d=$T/$CASE e=$T/$CASE/eng
+  ftengine "$e" && git init -q "$e" && mkdir -p "$d/log" "$XDG_CONFIG_HOME/conveyor" &&
+    printf '{"testSlots":2,"testSlotsDir":"%s/slots","testTmpMB":4,"testTmpWaitSec":0}\n' "$d" > "$XDG_CONFIG_HOME/conveyor/host.json" &&
+    roomstubs "a=$1; false" && mkfifo "$d/ready" "$d/done" &&
+    printf 't_first() { %s; }\n' "$2" > "$e/conveyor/tests/a.test.sh" &&
+    printf 't_second() { %s; }\n' "$3" > "$e/conveyor/tests/b.test.sh" &&
+    git -C "$e" add -f conveyor/tests/{a,b}.test.sh || fail "could not make the engine batch"
+  (cd "$e" && unset CONVEYOR_SHELL_TEST_FILE CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_SLOT CONVEYOR_TEST_FAILFAST CONVEYOR_TEST_SLOTWAIT &&
+    PATH="$d/bin:$PATH" BATCH_DIR=$d CONVEYOR_TEST_LOG=$d/log bash .conveyor/test-full.sh) > "$d/out" 2>&1
+  RC=$?
+}
+
+# One shared limit stopped two workers whose combined writes exceeded one share.
+t_fullbatchspace() {
+  local d=$T/$CASE
+  fnengine 12288 'dd if=/dev/zero of=data bs=1024 count=3072 && echo ready > "$BATCH_DIR/ready" && read -r _ < "$BATCH_DIR/done"' \
+    'read -r _ < "$BATCH_DIR/ready" && dd if=/dev/zero of=data bs=1024 count=3072 && read -r kb _ < "$BATCH_DIR"/slots/shares/r.* && echo done > "$BATCH_DIR/done" && [ "$kb" = 8192 ]'
+  [ "$RC" = 0 ] && [ "$(grep -c '^-- ok ' "$d/out")" = 2 ] || fail "two 3 MB cases did not fit two 4 MB shares: $(cat "$d/out")"
+}
+
+# Ranking single files hid the largest case. The stop also called the total one share and marked unfinished files failed.
+t_fullbatchstop() {
+  local d=$T/$CASE f
+  fnengine 12288 'read -r _ < "$BATCH_DIR/ready"; for i in {1..24}; do dd if=/dev/zero of="small$i" bs=1024 count=256 || return 1; done; read -r _ <> "$BATCH_DIR/done"' \
+    'for i in {1..5}; do dd if=/dev/zero of="large$i" bs=1024 count=512 || return 1; done; echo ready > "$BATCH_DIR/ready"; read -r _ <> "$BATCH_DIR/done"'
+  [ "$RC" != 0 ] && grep -q '8192 KB (2 workers at 4 MB each' "$d/out" && ! grep -q '^-- FAIL ' "$d/out" "$d/log/test-full.log" ||
+    fail "the batch did not stop at two shares: $(cat "$d/out")"
+  awk '/largest temp entries/ { report = 1; next }
+    report && /^[0-9]+[[:space:]]/ { entry[++n] = $0 }
+    END { exit !(n == 5 && entry[1] ~ /\/first$/ && entry[2] ~ /\/second$/) }' "$d/out" ||
+    fail "the larger case with smaller files did not rank first: $(cat "$d/out")"
+  for f in conveyor/tests/{a,b}.test.sh; do
+    grep -qxF -- "-- notrun $f" "$d/out" && grep -qxF -- "-- notrun $f" "$d/log/test-full.log" ||
+      fail "$f was not reported as unfinished: $(cat "$d/out")"
+  done
+}
+
+# With room for one worker, the next case used to find the failed case's folder still charged.
+t_fullbatchcleanup() {
+  local d=$T/$CASE
+  fnengine 8192 'touch kept && return 1' '[ -e "$T/first.done" ] && [ ! -e "$T/first" ]'
+  [ "$RC" != 0 ] && grep -qxF -- '-- FAIL conveyor/tests/a.test.sh' "$d/out" && grep -qxF -- '-- ok conveyor/tests/b.test.sh' "$d/out" ||
+    fail "the next worker did not see the failed case cleaned up: $(cat "$d/out")"
+}
 
 # Only the suite runner sets the traced child's PATH. A miss in a host folder kept the pass out of the cache.
 # The file list stands in for the tracer library. The child can check its search path without recording reads.

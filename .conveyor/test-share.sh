@@ -274,6 +274,11 @@ share_quotanote() {
   echo "; the room missing is this user's quota on $SPACE ($((q / 1024)) MB left of it), not the space ($((f / 1024)) MB free): the user's own files there fill it"
 }
 
+# The engine makes one run folder under TMPDIR. Count each entry in it, including each whole case folder, before TERM.
+share_largest() {
+  find "$1" -mindepth 2 -maxdepth 2 -exec du -sk {} + | sort -rn | sed -n '1,5p' > "$1.largest"
+}
+
 # share_guard <temp folder> <pid file> <mark>: stops the test file that <pid file> names once its temp folder holds its
 # share or more, as the size limit (ulimit -f, share_run) caps one file but not many: TERM to it and its children,
 # KILL 10 s later. It first stops the file (STOP, a builtin) and lets it go on (CONT) only once the TERM is sent: the
@@ -292,7 +297,9 @@ share_guard() {
         echo "$k" >> "$3" && peak=$k
       fi
       if [ "${k:-0}" -ge "$LIMKB" ]; then
-        kill -STOP "$p"; pkill -TERM -P "$p"; kill -TERM "$p"; kill -CONT "$p"
+        kill -STOP "$p"
+        [ -z "${CONVEYOR_PFR_WORKERS:-}" ] || share_largest "$1"
+        pkill -TERM -P "$p"; kill -TERM "$p"; kill -CONT "$p"
         sleep 10; pkill -KILL -P "$p"; kill -KILL "$p"; return 0
       fi
     fi
@@ -334,6 +341,12 @@ share_run() (
   trap 'rm -rf "$ft"; exit 143' TERM INT HUP
   share_take "$ft" || { echo "$label did not start: $SHARE_WHY"; rm -rf "$ft"; [ -z "$SHARE_NOROOM" ] && return 1
     { echo "$label did not start: $SHARE_WHY" > "$ft.noroom"; } 2>/dev/null && return 1; return "$SHARE_NOSTART"; }
+  # Keep only one belt share in share_take. The batch may write its full reservation.
+  local limit="$LIMKB KB (the host file's testTmpMB, $SHARE MB)"
+  if [ -n "${CONVEYOR_PFR_WORKERS:-}" ]; then
+    LIMKB=$RESERVEKB
+    limit="$LIMKB KB ($CONVEYOR_PFR_WORKERS workers at $SHARE MB each, the host file's testTmpMB)"
+  fi
   trap '[ -z "$c" ] || kill -TERM "$c" 2>/dev/null' TERM INT HUP
   [ -z "$SHARE_WAITED" ] || [ -z "${SHARE_LOG:-}" ] || [ -z "${SHARE_FILE:-}" ] || printf 'TESTRUN start\t%s\n' "$SHARE_FILE" >> "$SHARE_LOG"
   share_guard "$ft" "$ft.pid" "$ft.over" > /dev/null 2>&1 < /dev/null & g=$!
@@ -368,14 +381,19 @@ share_run() (
   # Only find prints absolute paths. du prefixes its lines with the allocated KB.
   while IFS= read -r f; do
     if [[ $f != /* ]]; then o=$f; continue; fi
-    echo "$label wrote a file larger than its share, or one the size limit (ulimit -f) cut at its share of $LIMKB KB (the host file's testTmpMB, $SHARE MB): $f: it fails, or a file run beside it wrote it"; st=1
+    echo "$label wrote a file larger than its share, or one the size limit (ulimit -f) cut at its share of $limit: $f: it fails, or a file run beside it wrote it"; st=1
   done < <(unset CONVEYOR_DEPS_OUT
     "${pr[@]}" -exec du -k {} + -size +$((LIMKB * 1024 - 1))c -print 2>/dev/null |
       awk '/^\// { print; next } { s += $1 } END { print s + 0 }')
   if [ "${k:-0}" -ge "$LIMKB" ]; then
-    echo "$label wrote $k KB in its temp folder, and its share of the space under $SPACE is $LIMKB KB (the host file's testTmpMB, $SHARE MB): it fails"; st=1
+    if [ -n "${CONVEYOR_PFR_WORKERS:-}" ]; then
+      [ -e "$ft.largest" ] || share_largest "$ft"
+      echo "$label: largest temp entries by case (KB)"
+      cat "$ft.largest"
+    fi
+    echo "$label wrote $k KB in its temp folder, and its share of the space under $SPACE is $limit: it fails"; st=1
   elif [ $((${k:-0} + o)) -ge "$LIMKB" ]; then
-    echo "$label wrote $o KB in $PWD, outside its temp folder, and ${k:-0} KB in it, and its share of the space is $LIMKB KB (the host file's testTmpMB, $SHARE MB): it fails, or a file run beside it wrote them"; st=1
+    echo "$label wrote $o KB in $PWD, outside its temp folder, and ${k:-0} KB in it, and its share of the space is $limit: it fails, or a file run beside it wrote them"; st=1
   fi
   # u+w: the folder may hold read-only folders (an install), which rm cannot empty.
   chmod -R u+w "$ft" 2>/dev/null; rm -rf "$ft" "$ft.pid" "$ft.over" ${SHARE_RES:+"$SHARE_RES"}

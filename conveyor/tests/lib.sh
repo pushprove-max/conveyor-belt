@@ -83,6 +83,17 @@ export CONVEYOR_HERE_DIR=$SRC CONVEYOR_HERE_HEAD
 # (CONVEYOR_TEST_SLOT, run_case) and this pool (CONVEYOR_TEST_POOL, read where the case's host file names no pool of
 # its own), and runs its tests on that slot, taking none: never waiting for one of the machine's slots.
 . "$SRC/lib/slots.sh"; slot_pool || exit 1
+if [ -n "${CONVEYOR_PFR_WORKERS:-}" ]; then
+  [[ $CONVEYOR_PFR_WORKERS =~ ^[1-9][0-9]{0,5}$ ]] || { echo "invalid engine worker count: $CONVEYOR_PFR_WORKERS" >&2; exit 1; }
+  # The home slot needs no permit. Keep any tighter session limit.
+  permits=$CONVEYOR_PFR_WORKERS
+  [ -z "$SLOT_HOME" ] || permits=$((permits - 1))
+  if [ -z "$SLOT_CAP" ] || [ "$permits" -lt "$SLOT_CAPN" ]; then
+    SLOT_CAP=${SLOT_CAP:-$T}
+    SLOT_CAPN=$permits
+  fi
+  unset CONVEYOR_PFR_WORKERS
+fi
 export CONVEYOR_TEST_POOL=$SLOT_N:$SLOT_DIR
 # A run kept to one slot (CONVEYOR_TEST_ONESLOT) keeps this runner's cases on its slot, and a full run's budget (CONVEYOR_TEST_BUDGET) to its
 # permits (slot_pool read both): the loops the cases run, on pools of their own too, take slots as any other run does.
@@ -703,6 +714,12 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   echo $(( ${EPOCHREALTIME//[!0-9]/} - t0 )) > "$T/$CASE.sec"; times >> "$T/$CASE.cpu"
   [ -z "$z0" ] || { zyg_ticks && [ -n "$ZYG_T" ] && echo "zygote $(( (ZYG_T - z0) * 1000 / ZYG_HZ ))" >> "$T/$CASE.cpu"; }
   exec {w}>&-
+  # Keep the output and status for pfr_report, but release the scratch space even on failure.
+  chmod -R u+w "$T/$CASE" 2>/dev/null
+  if ! rm -rf "${T:?}/${CASE:?}"; then
+    echo "FAIL [$CASE]: could not remove $T/$CASE" >> "$T/$CASE.out"
+    echo 1 > "$T/$CASE.rc"
+  fi
   # A case that ended is named in cases/ok, cases/failed and cases/timedout before its running mark goes (case_named).
   [ -z "$mark" ] || case_named "$mark"
   # Its record, which the loop reads before the output's lines (testrun.sh testfails()): {file, case, result, sec, cpu},
@@ -714,7 +731,7 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
     mkdir -p "$CONVEYOR_TEST_LOG/results" && caserec "$CASE_RUNFILE" "$CASE" "$end" "$(<"$T/$CASE.sec")" "$CASE_CPU" >"$CONVEYOR_TEST_LOG/results/$CASE"
   fi
   [ -e "$T/$CASE.rc" ] || echo "FAIL [$CASE]: the case's keeper did not start, or was ended before the case was: $(cat "$T/$CASE.keeper" 2>/dev/null)" >> "$T/$CASE.out"
-  [ "$(cat "$T/$CASE.rc" 2>/dev/null)" != 0 ] || { echo "ok $CASE" >> "$T/$CASE.out"; chmod -R u+w "$T/$CASE" 2>/dev/null; rm -rf "${T:?}/${CASE:?}"; } # a passed case's folder goes now: a run of every case file kept thousands until its end, past its temp share (testTmpMB); a failed one's stays to be read
+  [ "$(cat "$T/$CASE.rc" 2>/dev/null)" != 0 ] || echo "ok $CASE" >> "$T/$CASE.out"
   # Told to end from here, it prints the output once, here, and then ends as told: the trap above would print it again
   # once this print had ended. Its flock and cat ignore those signals: a file's timeout sends TERM to the file's whole
   # process group (fileeach.sh), and it would stop them with the output part printed or not at all; its

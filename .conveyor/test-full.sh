@@ -4,7 +4,7 @@
 # engine's runner (below), each run whole, in the checkout it is started in. release-prep, release and
 # the Board's full test suite run it. Exit 1 if any file fails; each file's output begins with a line `== <file>`, and
 # its result is a line `-- ok <file>` or `-- FAIL <file>`, or `-- notrun <file>` for a file not started for want of room
-# in the temp space (notstarted, below): not a failed file, but the run exits 1.
+# in the temp space or unfinished when the engine batch filled its share. The run exits 1 in either case.
 # With the engine's test log folder (CONVEYOR_TEST_LOG), a file whose runner named none of its cases as ended there
 # (cases/ok, cases/failed) is named there itself, its path's slashes as colons, so a whole-suite run's progress (on the
 # Board and in /units) counts it and its failure.
@@ -109,8 +109,7 @@ unset CONVEYOR_SUITE_CACHED CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
 YIELD=${CONVEYOR_TEST_YIELD:-}; unset CONVEYOR_TEST_YIELD
 [ -z "$YIELD" ] || POOL=''
 # The host file's testTmpMB (docs/setup.md) is each test file's share, in MB, of the space its temp files go in (the
-# file system of TMPDIR, else /tmp), 2048 when unset: a file that writes past it fails alone, and the others and the
-# belt keep their space (runone; .conveyor/test-share.sh, which the card's test step uses too).
+# file system of TMPDIR, else /tmp), 2048 when unset. The engine batch gets one share per worker (planfile).
 # With a TMPDIR under $HOME the run's scratch folder is under /tmp: an engine case file makes its cases' folder under
 # /tmp then, not in a TMPDIR under $HOME (conveyor/tests/lib.sh), and nothing removed that folder when the file's run
 # was killed. In a TMPDIR that is under /tmp it makes the folder there, and share_run removes it with the TMPDIR.
@@ -320,26 +319,27 @@ batch() {
   done
   files=("${out[@]}")
 }
-# The run of PFR, as runone's of one file: one share of the temp space, its output cut at OUTKB, its runner's
+# The run of PFR: one temp share per worker, its output cut at OUTKB, its runner's
 # `TESTRUN cases=|files=` lines and the `TESTRUN sec` and `-- ok|FAIL` lines of no file of PFR left out, and what the
 # runner prints on a TERM (a stopped case's output: conveyor/tests/lib.sh) kept. A file the
-# runner printed no result line for is printed failed (a run that was cut or was stopped); when the runner did not
+# runner printed no result line for is printed failed unless the batch filled its share. When the runner did not
 # start (nostart, notstarted), each file is printed `-- notrun <file>`, there and in the run's log. A file whose
 # line says ok is failed in the run's log when the runner failed and no file did, as the pool's are (poolrun). With the
 # engine's test log folder, each file is named there by its result when the runner named no case. The run's log lines
 # of the files go to $tmp/<n>.runlog, for its caller to add (serial loop, reap). Exit 1 when a file failed or did not run.
 runpfr() { # <n>
-  local stamp=$tmp/$1.stamp res=$tmp/$1.res n st=1 a why ef f r none bad=0 ord=() ns=''
+  local stamp=$tmp/$1.stamp res=$tmp/$1.res n st=1 a why ef f r none bad=0 ord=() ns='' full=''
   local -A seen=()
   n=$(marks); touch "$stamp"; : > "$res"; : > "$tmp/$1.runlog"
   if why=$(nostart); then
     echo "test-full: the engine's case files did not start: $why"; ns=1
   else
     ef=2; [ -z "$OUTKB" ] || ef=1
-    share_run "test-full: the engine's case files" "$tmp/$1.tmp" bash conveyor/conveyor.test.sh --per-file-report "${PFR[@]}" < /dev/null 2>&"$ef" \
+    CONVEYOR_PFR_WORKERS=$workers share_run "test-full: the engine's case files" "$tmp/$1.tmp" bash conveyor/conveyor.test.sh --per-file-report "${PFR[@]}" < /dev/null 2>&"$ef" \
       | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; ownlines "$res" "${PFR[@]}"; }
     st=${PIPESTATUS[0]} a=${PIPESTATUS[1]}
     ! notstarted "$tmp/$1.tmp" "$st" || ns=1
+    [ ! -e "$tmp/$1.tmp.largest" ] || full=1
     [ -z "$OUTKB" ] || [ "$a" = 0 ] \
       || { echo "test-full: the engine's case files printed $OUTKB KB or more, or their output could not be written, and their output's share of the space under $SPACE is $OUTKB KB (the host file's testTmpMB, $SHARE MB): their output is cut there, and they fail"; st=1; }
   fi
@@ -349,13 +349,19 @@ runpfr() { # <n>
   mapfile -t ord < <(sed 's/^-- [^ ]* //' "$res"; printf '%s\n' "${PFR[@]}")
   for f in "${ord[@]}"; do
     [[ -z ${seen[$f]} ]] || continue; seen[$f]=1
-    [ -z "$ns" ] || { printf '== %s\n-- notrun %s\n' "$f" "$f"; printf '== %s\n-- notrun %s\n' "$f" "$f" >> "$tmp/$1.runlog"; bad=1; continue; }
-    grep -qxF -e "-- ok $f" -e "-- FAIL $f" "$res" || printf '== %s\n-- FAIL %s\n' "$f" "$f"
-    if grep -qxF -- "-- ok $f" "$res" && { [ "$st" = 0 ] || grep -q '^-- FAIL ' "$res"; }; then r=ok; else r=failed; bad=1; fi
+    if ! grep -qxF -e "-- ok $f" -e "-- FAIL $f" "$res"; then
+      if [ -n "$ns$full" ]; then
+        printf '== %s\n-- notrun %s\n' "$f" "$f"
+        printf '== %s\n-- notrun %s\n' "$f" "$f" >> "$tmp/$1.runlog"
+        bad=1; continue
+      fi
+      printf '== %s\n-- FAIL %s\n' "$f" "$f"
+    fi
+    if grep -qxF -- "-- ok $f" "$res" && { [ "$st" = 0 ] || [ -n "$full" ] || grep -q '^-- FAIL ' "$res"; }; then r=ok; else r=failed; bad=1; fi
     if [ $r = ok ]; then printf '== %s\n-- ok %s\n' "$f" "$f"; else printf '== %s\n-- FAIL %s\n' "$f" "$f"; fi >> "$tmp/$1.runlog"
     [ -z "$none" ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${f//\//:}"; }
   done
-  [ $bad = 0 ]
+  [ $bad = 0 ] && [ "$st" = 0 ]
 }
 # The files of the pool (POOL and PMATCH, above), taken out of the run's list and run through its workers: fileeach()
 # side, each file with its own time limit, its output a file's whole as a file run alone prints it, with the workers'
@@ -460,7 +466,24 @@ yielded() {
 # True while a file this run started (parallel mode's job, below) has not ended.
 filesrun() { local p; for p in "${!job[@]}"; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 planfile() {
-  if [ "$1" = "$PFRT" ]; then share_plan ''; else share_plan "$1"; fi
+  local free other fit cap
+  if [ "$1" != "$PFRT" ]; then share_plan "$1"; return; fi
+  share_plan '' || return 1
+  if [ "$MODE" = serial ] && declare -F slot_pool >/dev/null; then slot_pool || return 1; fi
+  workers=${SLOT_N:-1}
+  if [ -n "${SLOT_CAP:-}" ]; then
+    cap=$SLOT_CAPN
+    [ -z "${SLOT_HOME:-}" ] || cap=$((cap + 1))
+    [ "$workers" -le "$cap" ] || workers=$cap
+  fi
+  [ -z "${SLOT_ONE:-}" ] || workers=1
+  [ "$workers" -le "${#PFR[@]}" ] || workers=${#PFR[@]}
+  free=$(share_free "$tmp") || { echo "test-full: cannot read free space under $SPACE" >&2; return 1; }
+  other=$(share_others "$tmp") || return 1
+  fit=$(((free - other - ${runningkb:-0}) / LIMKB - 1))
+  [ "$workers" -le "$fit" ] || workers=$fit
+  [ "$workers" -gt 0 ] || workers=1
+  RESERVEKB=$((workers * LIMKB))
 }
 if [ "$MODE" = serial ]; then
   poolrun; [ -n "$DEPSDIR$YIELD" ] || batch

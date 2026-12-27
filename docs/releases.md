@@ -121,7 +121,7 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    same way. In serial, the files run in the suite's order. In both modes, the Board's test files run first, one after another through one Board pool, before the other
    files. A run that runs only some files again runs each Board file alone.
 
-   Each test file writes its temp files in a folder of its own. The Board's test files use one folder together,
+   Each file run alone writes its temp files in a folder of its own. The Board's test files use one folder together,
    and one share of its space (below). The suite removes the folder when the file ends,
    also when the run stops at its time limit. A card's test step runs its test files in the same way. All the files
    share the space of that folder's file system with each other and with Conveyor. In the suite, that is `TMPDIR`,
@@ -138,8 +138,12 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    file wrote them also fails, because the suite cannot tell which file wrote them. Before a file starts, the space
    must hold the reservations for running files and the new file, plus one full share for Conveyor.
    Conveyor reserves twice the largest temp folder size it saw in the last 10 runs of the whole file, at least 128 MB and
-   at most `testTmpMB`. It reserves a full share for a file with no measurements or a group that shares one folder.
-   This count includes the
+   at most `testTmpMB`. It reserves a full share for a file with no measurements.
+   The engine test batch reserves and can use `testTmpMB` times its number of workers. If space is short, it
+   uses fewer workers, down to one. Each case releases its folder when it ends, even if it fails.
+   If the batch fills its share, the run fails. The output lists the five largest entries in the temp folder.
+   Each case folder counts as one entry, with its name and total size. Unfinished files show as `-- notrun`.
+   The space check includes the
    files of the other suites and card test steps that run on the machine at the same time, when they use the same
    folder of test slots. When files run at the same time, the file waits until a file that runs
    ends. When no file runs and the space is still too small, the file fails and does not run, and its output gives
