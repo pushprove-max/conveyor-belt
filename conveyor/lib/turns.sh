@@ -79,40 +79,13 @@ turnstats() { # <n>
   local out
   [[ $1 =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: history turns --last takes a whole number over 0, not '$1'" >&2; return 2; }
   out=$(set -o pipefail
-    python3 -I -S -u - "$DISPATCHLOG" <<'PY' | jq -nrR --argjson n "$1" '
-    [limit($n; inputs | select(length > 0) | try (
-      fromjson | if type == "object" and (.action == "start" or .action == "push")
-        and ([.card, .kind] | all(type == "string"))
-        and ([.event, .choice, .started] | all(type == "number"))
-      then . else error("missing or invalid dispatch fields") end
-    ) catch ("conveyor: history turns: skipped a dispatch: \(.)\n" | stderr | empty))] | reverse |
+    python3 -I -S "$CODE/pylib/dispatch.py" "$DISPATCHLOG" "$1" | jq -sr '
+    reverse |
     if length > 0 then
       "action\tcard\tevent\tto choice (s)\tafter choice (s)\twait (s)",
       (.[] | [.action, .card, .kind, ((.choice - .event) / 1000000),
-        ((.started - .choice) / 1000000), ((.started - .event) / 1000000)] | @tsv)
+        ((.started - .choice) / 1000000), .wait] | @tsv)
     else empty end'
-import sys
-
-try:
-    with open(sys.argv[1], "rb") as log:
-        pos = log.seek(0, 2)
-        carry = b""
-        while pos:
-            size = min(pos, 65536)
-            pos -= size
-            log.seek(pos)
-            lines = (log.read(size) + carry).split(b"\n")
-            carry = lines.pop(0)
-            if lines:
-                sys.stdout.buffer.write(b"\n".join(reversed(lines)) + b"\n")
-        sys.stdout.buffer.write(carry + b"\n")
-except FileNotFoundError:
-    pass  # The first start or push creates the log.
-except BrokenPipeError:
-    pass  # jq reached its limit.
-except OSError as exc:
-    sys.exit(str(exc))
-PY
   ) || { echo "conveyor: $DISPATCHLOG does not read" >&2; return 1; }
   [ -n "$out" ] || { echo "conveyor: no dispatch is recorded in $DISPATCHLOG" >&2; return 1; }
   printf '%s\n' "$out"

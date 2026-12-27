@@ -2094,8 +2094,9 @@ An unnamed stop, a Test step timeout
 or a file left untested prevents this landing.
 The same applies if the last allowed review leaves no P0 or P1. The card skips the wait and a second review.
 If changed tests stop early and all the failures also occur on main, the card goes to review
-without another test run when main is red. After GO, if only main's cases failed and early stopping
-left files untested, Conveyor retries once with early stopping off. If the run times out or still leaves files untested,
+without another test run when main is red. After GO or a last review with no P0 or P1 left,
+Conveyor runs the selected tests past the first failure, including later cases in the same file.
+If the run times out or still leaves files untested,
 the card waits for main to change.
 The landed record and the pull request name each case, for example
 `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.

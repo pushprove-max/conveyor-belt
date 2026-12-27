@@ -9,6 +9,7 @@ import os
 import re
 from typing import Any
 
+from .. import dispatch
 from . import acts, health, healthin, hostcli, procs, records, stuck
 from .facts import PackError, readjson, readtext, times_p95, writeatomic
 from .jqv import fromdate_or, isnum, localmidnight, todate
@@ -449,6 +450,8 @@ def body(f, k, c, r, old, v):
                 "machineHold": mh, "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st),
                 "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"]),
                 "trackerType": m.tracker_type, "trackerHealth": m.tracker_health})
+    if waits := dispatch.latest(os.path.join(f.st, "dispatch.jsonl")):
+        out["dispatch"] = waits
     if m.loop and (error := queue_error(f.path("ISSUES"), now, healthin.ghwait(f))):
         out["queueError"] = error
     return timesadd(f, health.withnames(out, health.names(r, old)))

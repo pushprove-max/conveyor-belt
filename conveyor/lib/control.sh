@@ -831,7 +831,7 @@ seatlive() { # <role> <worktree> <step> <cli> <since>
 # subshell (process substitution or pipe) so SEATCARD and SEAT_* changes do not leak.
 # Used by clis(), usedclis() and doctor() so all share one definition of the effective seats.
 # When judgeLight names a model with no CLI that cannot be resolved, emits {"failed": <reason>} as its seat JSON.
-seatseffective() { # [control record] [cards]
+seatseffective() { # [control record] [cards | required (cards without optional notes)]
   local c=${1:-} inc=${2:-} CTL_V r n k s sr judgeon
   [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi; }
   judgeon=$(jq -r 'if type == "object" and .judgeOn == false then "0" else "1" end' <<<"$c" 2>/dev/null) || judgeon=1
@@ -865,7 +865,11 @@ seatseffective() { # [control record] [cards]
   if seat tests "$c" >/dev/null; then
     printf 'tests\tbuilder\t%s\n' "${SEAT_V[tests]}"
   fi
-  if [ "$inc" = cards ] && [ -z "${SEATCARD:-}" ]; then
+  # Doctor includes optional notes. A missing notes CLI must not stop a card.
+  if [ "$inc" = cards ] && s=$(seat relnotes "$c"); then
+    printf 'relnotes\tbuilder\t%s\n' "$s"
+  fi
+  if [[ $inc == cards || $inc == required ]] && [ -z "${SEATCARD:-}" ]; then
     while IFS=$'\t' read -r n k; do
       [ -n "$n" ] && [ -n "$k" ] || continue
       [ "$k" != judge ] || [ "$judgeon" = 1 ] || continue
@@ -877,7 +881,7 @@ seatseffective() { # [control record] [cards]
   fi
 }
 # Unique CLI names used by the effective seats (seatseffective()), one per line.
-usedclis() { # [control record] [cards]
+usedclis() { # [control record] [cards | required]
   seatseffective "${1:-}" "${2:-}" | cut -f3 | jq -r '.agent | strings' 2>/dev/null | sort -u
 }
 # Warnings for builder or reviewer seats in control record $1 (default: read via ctlread) whose model has no CLI

@@ -46,6 +46,17 @@ t_doneoutsideconfirm() {
     || fail "missing targeted issue evidence or close after confirmation: $(st 'select(.step == "blocked") | .reason') $(cat "$T/$CASE/run.out" "$STUB/confirmation")"
 }
 
+# Confirmation of a no-change reply received the builder's test instructions.
+t_nchangereviewbrief() {
+  # shellcheck disable=SC2016 # expanded by fx_in
+  setup '[]'
+  fx_wt ':' sample.txt one
+  fx_in 'c=c7 n=7 wt=$FXWT br="" pass=1 sprompt=build rprompt=review
+    nochange() { echo "$4" > "$STUB/brief"; }
+    cardreview'
+  grep -qx review "$STUB/brief" || fail "confirmation missed the review brief: $(cat "$T/$CASE/run.out")"
+}
+
 # D1 of #3043. Bug it catches: doneoutside() ran `gh issue close 0` for a card with no issue, GitHub refused it, and
 # the finished card was blocked naming issue #0. It closes with its closed line, and no close is asked.
 t_doneoutsidezero() {

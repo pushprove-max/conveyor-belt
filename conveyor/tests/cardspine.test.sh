@@ -32,7 +32,11 @@ t_spinemainretry() {
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in 'cd "$R" || exit 3
     wt=$FXWT c=c7 n=7 br="" res=GO go=end rc=1 own="" sec=1 tmain="" repaired=""
-    listcmd "$wt" && [ "$TEST_FAST" = fast ] || exit 4
+    # A stopped case inside the failed file leaves no notRun entry to trigger a retry.
+    listcmd "$wt" && [ -z "$TEST_FAST" ] || exit 4
+    res=""
+    listcmd "$wt" && [ "$TEST_FAST" = fast ] || exit 8
+    res=GO
     depsblame() { :; }; voidrun() { return 1; }; record() { :; }; failline() { echo "{}"; }; testrulespass() { :; }
     testfails() { echo "{\"notRun\":[\"s2.test.sh\"]}"; }
     verdicts() { echo "{\"verdicts\":[{\"case\":\"s1.test.sh: one\",\"verdict\":\"main\"}]}"; }
@@ -43,7 +47,7 @@ t_spinemainretry() {
       cardfailed; [ "$go" = again ] || exit 6
       listcmd "$wt" && [ -z "$TEST_FAST" ] && grep -qx s2.test.sh <<<"$TEST_FILES" || exit 7
     done
-    nofast=""
+    nofast="" res="" tbefore=""
     jq -cn --arg s "$(git rev-parse HEAD)" "{reds:[{sha:\$s,cases:[{case:\"s1.test.sh: one\"}]}]}" > "$MAINRED"
     listcmd "$wt" && [ -z "$TEST_FAST" ]'
   [ "$RC" = 0 ] || fail "main failure stalled or left failfast on ($RC): $(tail "$T/$CASE/run.out")"

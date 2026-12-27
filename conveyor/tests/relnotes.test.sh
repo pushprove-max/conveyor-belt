@@ -13,6 +13,7 @@ notesland() {
   esac
   NOTES_MODE=$1 fx_in '
     releasewait() { :; }
+    if [ "$NOTES_MODE" = heavy ]; then modelcatalog() { printf -v "$1" "%s" "{\"codex\":[\"gpt-heavy\"]}"; }; fi
     privmode() { echo public; }
     askmodel() {
       echo "$ASKSEAT $3" >> "$STUB/ncalls"
@@ -127,6 +128,14 @@ t_relnotesnosha() {
 
 t_relnotesoff() { notesland off; }
 
+# The timeline lost the reason and the command for a missing light model.
+t_relnotesnoseat() {
+  notesland heavy
+  jq -es 'any(.step == "relnotes" and .result == "failed" and
+    (.reason | contains("No light model found") and contains("control relnotes")))' "$ST/cards.jsonl" >/dev/null ||
+    fail "lost the seat error: $(st 'select(.step=="relnotes")')"
+}
+
 # A single-CLI project must not ask an absent Claude or reuse the heavy builder.
 t_relnoteslight() {
   setup '[]'
@@ -155,6 +164,10 @@ t_relnoteschecks() {
   loop control relnotes antigravity gem-1 >/dev/null || fail "could not set notes seat"
   fx_in '. "$CODE/lib/requires.sh" || exit 3
     req_need_node || exit 4
+    # Doctor missed a notes-only CLI. It must stay out of loop startup.
+    used=$(usedclis "" cards) && grep -qx antigravity <<<"$used" || exit 7
+    seats=$(seatseffective "$(ctl)" | cut -f1) || exit 8
+    if grep -qx relnotes <<<"$seats"; then exit 8; fi
     (unset -f seat; req_need_node) || exit 5
     # The last price check covers models in use, even when also offered in the catalogue.
     NOPRICE_CMD="jq .models > \"$STUB/priced\" && echo []"

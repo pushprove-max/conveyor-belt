@@ -7,6 +7,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_health.py."""
 # unit: conveyor/pylib/snapshot/stuck.py
 # unit: conveyor/pylib/snapshot/healthin.py
 # unit: conveyor/pylib/snapshot/healthrun.py
+# unit: conveyor/pylib/dispatch.py
 # unit: conveyor/pylib/snapshot/assemble.py
 import calendar
 import contextlib
@@ -102,6 +103,21 @@ EXPECT = {
 
 
 class Health(unittest.TestCase):
+    def test_board_missing_start_and_push_waits(self):
+        asmfix = importlib.import_module("pylib.tests.asmfix")
+        panels = importlib.import_module("pylib.snapshot.panels")
+        with tempfile.TemporaryDirectory() as tmp:
+            asmfix.putback(self)
+            st, args = asmfix.fixture(tmp)
+            with open(os.path.join(st, "dispatch.jsonl"), "w", encoding="utf-8") as stream:
+                for action, seconds in (("start", 2), ("push", 5), ("start", 3)):
+                    print(json.dumps({"action": action, "card": "c1", "kind": "end", "event": 1000000,
+                                      "choice": 1500000, "started": (seconds + 1) * 1000000}), file=stream)
+            rc, out, err = asmfix.run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            record = panels._health_record({"snap": json.loads(out)})
+            self.assertEqual(record["dispatch"], {"start": 3, "push": 5})
+
     def test_stale_push_check_does_not_claim_a_loop_step_is_stuck(self):
         at = DAY0 + "11:55:00Z"
         landing = {"card": "ca", "issue": 7, "sha": "abc", "since": at}

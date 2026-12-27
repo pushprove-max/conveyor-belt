@@ -333,6 +333,7 @@ testrec() { # <worktree> <exit> <seconds>
 tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest]
   local prior='' manifest='' prekept='' TEST_LINKS=''
   local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS ws wa t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST='' TEST_SUITE_CORES='' TEST_SUITE_ONE_CMD=''
+  local TEST_STORED=''
   TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; TEST_OWNSKIP=''; TEST_NONE=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult" "$1.zerocase"
   # The files the run before timed (testlist.sh timed()): kept below when this run keeps its passes and so may not run them; not when a pass line holds those times already (<worktree>.timesrec, cardland.sh pretest(): the Tests page would count that run twice).
   mapfile -t l < <(testlogs "$1"); o=''; [ -e "$1.timesrec" ] || o=$({ cat "$1.oldtimes" "$1.times" "$1.reported"; [ ${#l[@]} = 0 ] || grep -h '^TESTRUN sec' "${l[@]}"; } 2>/dev/null)
@@ -505,6 +506,7 @@ testdispatch() {
   if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then
     local shared
     shared=$(sharedtests "$1" "${RERUN_FF:-}") || return 1
+    if [ -s "$1.deps/.stored" ]; then TEST_STORED=$(<"$1.deps/.stored") || return 1; fi
     [ -z "$shared" ] || cw+=${cw:+$'\n'}$shared
   fi
   runfiles "$1"

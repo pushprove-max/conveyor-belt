@@ -658,9 +658,9 @@ test line and the Board name the files that did not run. When the step runs the 
 after the failed one run too. The cases of that file that passed run again too, unless the test command can leave
 out one case of a file. When the rule is off, the card runs every case that it selects. A release's suite runs every
 case with either setting. When main is red, Conveyor keeps running the selected tests after a failure.
-It does the same for a main-red fix card. If a run stops early and all the failures also occur on main,
-the next step depends on when the tests ran. Before review, if main is red, the card goes to review
-without another test run. After GO, Conveyor retries once with the rule off so the remaining files can run.
+It does the same for a main-red fix card, after GO and after a last review that leaves no P0 or P1.
+Before review, if main is red and all the failures also occur on main, the card goes to review
+without another test run.
 It still skips flaky cases and files that passed with the same inputs. The Rules tab's row in
 Capacity sets the rule, as do `conveyor.sh control rules failfast=off` and `failfast=on`.
 
@@ -1055,7 +1055,8 @@ Conveyor uses no other card's pass for a test file the card adds or changes, a f
 again, a selection of cases or a `noCache` file. If the merge is in doubt, Conveyor runs the whole list.
 After a fix or a move of main, Conveyor checks the card's own whole passes once it has a test slot,
 even with `test.changed` set. A file runs again if a recorded input changed during the wait.
-If the card and main stayed the same, a pass with no saved manifest still counts.
+If the card and main stayed the same, a pass the card did not save still counts,
+even when another run saved a manifest for the same file.
 With `test.poolCommand` set, the files run on its workers
 and Conveyor keeps no pass of them.
 
@@ -2967,6 +2968,8 @@ Each project keeps two settings in `control.json`.
   Use `conveyor.sh control rules relnotes=off` to stop these calls or `conveyor.sh control rules relnotes=on` to start them again.
 - `relnotes` sets the seat. Use `conveyor.sh control relnotes <cli> <model> [effort]` to choose the model.
   Use `conveyor.sh control relnotes default` to clear the seat (`null`). Conveyor then looks for a light model on the builder's CLI first.
+  `conveyor.sh doctor` warns if this seat cannot start. The warning does not change build readiness.
+  If Conveyor finds no light model, the card's release notes step tells you how to set one.
 
 ### The rule Serena
 

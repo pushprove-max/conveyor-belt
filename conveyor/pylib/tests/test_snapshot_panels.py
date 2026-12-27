@@ -664,6 +664,7 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         trackerType/trackerHealth from health.records between Python panels.py and jq dashboard_panels.sh."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         conv["records"][0]["snap"]["health"].update({
+            "dispatch": {"start": 0.125, "push": 0},
             "trackerType": "gitlab",
             "trackerHealth": {"type": "gitlab", "ok": True, "reached": True, "why": None, "readAt": "1"},
         })
@@ -687,6 +688,8 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         gl_card = next(c for c in cards.values() if c.get("issueKey") == "ENG-42")
         self.assertEqual(gl_card["url"], "https://gitlab.example.com/grp/proj/-/issues/42")
         rec0 = doc["panels"]["health"]["data"]["records"][0]
+        # The Health panel lost the latest dispatch waits, including an immediate push.
+        self.assertEqual(rec0["dispatch"], {"start": 0.125, "push": 0})
         self.assertEqual(rec0["trackerType"], "gitlab")
         self.assertEqual(rec0["trackerHealth"]["type"], "gitlab")
 

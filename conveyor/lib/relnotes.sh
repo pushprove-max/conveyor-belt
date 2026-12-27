@@ -52,7 +52,8 @@ $prompt"
     prompt+=$'\n\n'"$part (truncated: $cut)"$'\n'$(cat "$1/cut") || return 1
   done
   why="The release notes seat could not be read."
-  s=$(seat relnotes "$control") && jqget "$s" agent agent model model effort effort || return 1
+  s=$(seat relnotes "$control" 2>&1) || { why+=" $s"; return 1; }
+  jqget "$s" agent agent model model effort effort || return 1
   for attempt in draft rewrite; do
     why="Conveyor could not create a folder for the release notes."
     mkdir "$1/$attempt" && cardnotesask "$1/$attempt" "$prompt" || return 1

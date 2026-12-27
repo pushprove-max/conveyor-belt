@@ -86,7 +86,7 @@ cardready() {
 # pass of the review loop), landed or out (its landing did not land: landconflict()). Its own steps say
 # again (this loop again) or '' (on).
 cardlanding() {
-  local testline mainreason
+  local testline
   [ -z "$docpass" ] || restorepass "$c" "$n" "$wt" || return
   away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''

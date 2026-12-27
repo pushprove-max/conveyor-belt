@@ -148,7 +148,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   file, so the cases after the failed one run too; its cases that passed run again too, unless the test command
   leaves out the cases that its `CONVEYOR_TEST_RERUN` list names as passed. Off, the step runs every case that it
   selects. A release's suite runs every case with either setting. Conveyor turns off early stopping while main is
-  red and for main-red fix cards. It still skips flaky cases and files with a cached pass.
+  red, for main-red fix cards, after GO and after a last review that leaves no P0 or P1.
+  It still skips flaky cases and files with a cached pass.
 - `teststeponly`: the rule Only the Test step runs tests, off by default. On, the card rules of each session leave out
   each paragraph that starts with the line `Your own test runs, in a build or fix session:`. In their place, the rules
   say that the Test step runs the tests and that a session reads the last Test step's result. The card's command
@@ -1861,8 +1862,8 @@ failure gets a verdict:
   `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
   Main's fix card still gets the `main` cases. A release still needs every test to pass.
   If changed tests stop early and all the failures also occur on main, the card goes to review
-  without another test run when main is red. After GO, if only main's cases failed and early stopping
-  left files untested, Conveyor retries once with early stopping off.
+  without another test run when main is red. After GO or a last review with no P0 or P1 left,
+  Conveyor runs the selected tests past the first failure, including later cases in the same file.
   With a P0 or P1 left, a timeout or a run that still has untested files, the card gives way and waits for main
   to change. Conveyor then fits the change
   onto main and tests it again.
@@ -4455,7 +4456,8 @@ gives its time to the second. `time` gives the start in UTC for the archive.
 
 `conveyor.sh history turns --last <n>` shows the last `<n>` starts and pushes in the live log, or the last 100
 without `--last`. Each row gives the seconds from the event to the choice, from the choice to the start
-and for the whole wait.
+and for the whole wait. The Board's Telemetry tab and `conveyor.sh doctor` show the last start wait
+and the last push wait in seconds when the live log has them.
 
 ## One card's state
 

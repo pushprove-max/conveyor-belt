@@ -2225,6 +2225,7 @@ doctor() {
   [ "$(git -C "$MAIN" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] \
     || no_build "a working main checkout: $MAIN is not one (core.bare is true), so no card can land" "run git -C $MAIN config core.bare false"
   doctorgraph
+  python3 -I -S "$CODE/pylib/dispatch.py" "$DISPATCHLOG" || echo "warning: cannot read waits from $DISPATCHLOG"
   if [ ! -e "$PACK" ]; then no "the pack $PACK" "run /conveyor-belt:setup"; readiness; return 1; fi
   # A field this engine does not know, in a pack for a newer commit (packnewer(), lib/packread.sh): the pack is right,
   # and the fix is to run the commit it names, not to correct the pack.
@@ -2271,16 +2272,23 @@ doctor() {
   if [ -n "$build_held" ]; then
     echo "not checked: AI CLIs, seats, routes, and judge/reviewer calls (Board-only hold; seats are not configured yet)"
   else
-    local used=''
+    local used='' notes_cli=''
     hostclis due >/dev/null || echo "note: could not read the CLI model report"
-    used=" $(usedclis "" cards 2>/dev/null | tr '\n' ' ') "
+    used=" $(usedclis "" required 2>/dev/null | tr '\n' ' ') "
+    if c=$(seat relnotes 2>&1); then
+      notes_cli=$(jq -r '.agent' <<<"$c")
+      e=$(seatready relnotes "$c" 2>&1) || echo "warning: release notes: $e"
+    elif [ -n "$c" ]; then
+      echo "warning: release notes: $c"
+    fi
     for p in $(progs); do
       # OpenCode's runs start only on 2.x with --standalone and --archived (ocmajor(), lib/paths.sh); a 1.x is refused.
       if [ "$p" = opencode ] && command -v opencode >/dev/null && ! v=$(ocmajor); then
         if [[ $used == *" opencode "* ]]; then
           no_build "OpenCode 2.x, for the seats set to it: $v" "install a 2.x release (npm install -g @opencode/cli), or use another CLI for your seats"
         else
-          echo "warning: no seat runs on opencode now, so OpenCode 2.x is not needed yet: $v"
+          if [ "$notes_cli" = opencode ]; then echo "warning: release notes need OpenCode 2.x: $v"
+          else echo "warning: no seat runs on opencode now, so OpenCode 2.x is not needed yet: $v"; fi
         fi
       elif command -v "$p" >/dev/null; then ok "$p is installed"
       elif [[ $used == *" $p "* ]]; then no_build "$p, for the seats set to it" "install it ($(case $p in claude) echo "npm install -g @anthropic-ai/claude-code" ;;
@@ -2288,18 +2296,18 @@ doctor() {
       fi
     done
     # agy on PATH: every seat can run on antigravity (control model, reviewer, judge, judgeLight, fix, testFix or tests),
-    # so its sign-in is checked (agysignin(), lib/agy.sh). One that is missing is a missing line only while a seat runs on
+    # so its sign-in is checked (agysignin(), lib/agy.sh). One that is missing is a missing line only while a required seat runs on
     # antigravity: else a warning, so setup still offers to start the service on a project whose seats need no agy.
     # While a seat runs on antigravity, agy's global MCP servers, hooks and plugins are warnings (agyglobal(), lib/agy.sh).
     s=''; [[ $used != *" antigravity "* ]] || s=1
     if command -v agy >/dev/null; then
       if e=$(agysignin); then echo "$e"
       elif [ -n "$s" ]; then echo "$e"; bad=1; build_bad=1
+      elif [ "$notes_cli" = antigravity ]; then echo "warning: release notes need ${e#missing: }"
       else echo "warning: no seat runs on antigravity now, so agy needs no sign-in yet: ${e#missing: }"; fi
     fi
     [ -z "$s" ] || agyglobal
-    # All 7 effective seats (and per-card overrides): one whose CLI is not installed or whose local route is invalid
-    # does not start (seatready), and the loop starts no card, so doctor names that seat.
+    # Only required card seats and their overrides affect build readiness.
     local _dr_pr
     while IFS=$'\t' read -r t _dr_pr c; do
       [ -n "$t" ] && [ -n "$c" ] || continue
@@ -2310,7 +2318,7 @@ doctor() {
         e=$(seatready "$t" "$c" 2>/dev/null) || no_build "a $t that can start (${e%%: the $t does not start;*})" \
           "install its CLI or fix its route, or set the $t to a CLI and model this host has (conveyor.sh control, or Rules on the Board)"
       fi
-    done < <(seatseffective "" cards)
+    done < <(seatseffective "" required)
     local sw
     sw=$(seatwarns)
     while IFS= read -r e; do [ -z "$e" ] || echo "warning: $e"; done <<<"$sw"

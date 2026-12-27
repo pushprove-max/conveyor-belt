@@ -131,6 +131,8 @@ window.DASH_APP.panel({
     };
     (d.records || []).forEach((r) => {
       const of = d.records.length > 1 ? ` (${r.repo})` : '';
+      if (Number.isFinite(r.dispatch?.start)) check(`Last start wait${of}`, ctx.chip(`${r.dispatch.start} s`, 'quiet'));
+      if (Number.isFinite(r.dispatch?.push)) check(`Last push wait${of}`, ctx.chip(`${r.dispatch.push} s`, 'quiet'));
       const guard = window.DASH_APP.use('health-snap', {}).guardRow(r.guard);
       if (guard) check(`Usage guard${of}`, ctx.chip(guard.chip, 'quiet'), guard.text);
       // A loop its control record stops is not meant to run: it is off, not a fault. One meant to run with no
