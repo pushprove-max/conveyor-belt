@@ -1175,6 +1175,9 @@ another. The rule applies to each batch card and docs sweep card filed after you
 `conveyor.sh heals batch` and `conveyor.sh heals docs`, and by the rules **Auto-file docs sweeps**, **Auto-file harm batches** and **Auto-file self-heals batches**. A card
 filed before keeps its entries.
 
+For automatic harm and Self-heals batches, Conveyor groups ready entries in each area by file before it applies
+the size limit. It keeps cleanup entries separate and queues the group whose first entry expires soonest.
+
 ## Self-heals fix
 
 The pack's `heals.fix` sets the default models of `conveyor.sh heals fix` ([Commands](commands.md)).
