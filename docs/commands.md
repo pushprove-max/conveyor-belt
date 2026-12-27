@@ -577,7 +577,8 @@ Tests:
   no push, and says how many lines it wrote. In that case, if GitHub does not list the merged pull requests, `push-now`
   refuses and says so. When a commit waits to push, `push-now` starts the push in the background and returns success at
   once. If GitHub does not list the merged pull requests then, no push starts, and the background job writes that
-  refusal to `pushnow.log` and the last-push record. Use it for
+  refusal to `pushnow.log` and the last-push record. If Conveyor cannot write an issue reference in the pull
+  request, the failed push record names the card and gives the error. Use `push-now` for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
   ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge. When no pull

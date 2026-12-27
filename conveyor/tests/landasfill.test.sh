@@ -9,6 +9,32 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltestcases.sh"
+
+# Only the real push-now command exposes a missing closetrailer in its load list.
+t_pushnowpr() {
+  local body why
+  setup "[$(issue 1 2026-01-01),$(issue 2 2026-01-02)]"
+  la_prstub
+  tune '.push.landAs = "pr"'
+  la_land 1
+  ZYG_LOOP='' loop push-now || fail "push-now did not start"
+  ftpushdone
+  jq -e '.ok and .by == "now"' "$ST/pushlast" >/dev/null &&
+    [ "$(st 'select(.card == "c1" and .step == "pushed" and .result == "ok") | .pr')" = 7 ] ||
+    fail "push-now did not record the push to PR 7: $(tail -1 "$ST/cards.jsonl")"
+  body=$(jq -r .body "$STUB/pr.7")
+  grep -Fxq 'Closes #1' <<<"$body" || fail "push-now lost the closing line: $body"
+
+  # A mismatched key must stop the update and keep the formatter's diagnostic.
+  la_land 2
+  la_rec record c2 2 picked ok '{"key":"#3"}' || fail "could not record the bad key"
+  ZYG_LOOP='' loop push-now || fail "second push-now did not start"
+  ftpushdone
+  why=$(st 'select(.step == "push" and .result == "fail") | .reason')
+  [[ $why == *'c2: conveyor: closetrailer: invalid issue reference (2 / #3)'* ]] || fail "lost the trailer error: $why"
+  [ "$(jq -r .body "$STUB/pr.7")" = "$body" ] || fail "the bad key changed the pull request"
+}
 
 # Card 1 lands and is pushed into pull request 7, which is closed unmerged on GitHub, and 8 is opened there from
 # conveyor/landing; cards 2 and 3 land, and their push fails once main is on conveyor/landing (the update of 8 fails:

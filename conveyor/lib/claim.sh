@@ -274,25 +274,6 @@ conflictfiles() { # <why>
   sed -nE -e 's/^error: patch failed: (.+):[0-9]+$/\1/p' -e 's/^error: (.+): patch does not apply$/\1/p' -e 's/^U (.+)$/\1/p' \
     -e "s/^Applied patch to '(.+)' with conflicts\\.\$/\\1/p" -e 's/^CONFLICT \([^)]*\): Merge conflict in (.+)$/\1/p' <<<"${1#rebase onto main conflicts: }" | awk '!s[$0]++'
 }
-# Commits and landing requests must not close an unrelated issue on the code host.
-closetrailer() { # <issue_num> [<issue_key>] [<keyword>]
-  local num=${1:-} key=${2:-} kw=${3:-Closes} same
-  case $kw in
-    Closes | Fixes) ;;
-    *) echo "conveyor: closetrailer: unsupported keyword $kw" >&2; return 1 ;;
-  esac
-  if [[ $key =~ ^${TRACKER_KEY_RE}$ ]]; then
-    printf '%s %s\n' "$kw" "$key"
-  elif [[ $num =~ ^[1-9][0-9]*$ && ( -z $key || $key == "#$num" ) ]]; then
-    if _push_use_forge; then
-      same=$(tracker_call shares_issue_repo) || return 1
-      [ "$same" = true ] || kw=Issue
-    fi
-    printf '%s #%s\n' "$kw" "$num"
-  else
-    echo "conveyor: closetrailer: invalid issue reference ($num / $key)" >&2; return 1
-  fi
-}
 # What a landing conflict hit, as the reason of the start lines of the rebuild or port that follows it (landconflict(),
 # lib/cardland.sh), which the Board shows (track.jq conflictwhy): {reason: "Conflict in <files> with <by>"}, up
 # to three of the files git named in <why> (land()'s "rebase onto main conflicts: ..." text), and from the message of

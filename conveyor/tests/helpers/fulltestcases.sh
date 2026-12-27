@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of fulltest.test.sh alone (its cached templates, barriers, push lock wait and suite stub), kept apart
-# so fulltest.test.sh stays under 600 lines. It sources this file after helpers/fulltest.sh.
+# Case helpers of fulltest.test.sh. landasfill.test.sh also uses the push lock wait.
 
 # Block on the release hold's shared landing lock (taken by pushnow() before forking and held until push() exits after
 # pushlast() clears $ST/pushing) instead of polling every 0.1 s.

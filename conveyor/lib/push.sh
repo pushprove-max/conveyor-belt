@@ -594,7 +594,7 @@ landpr() { # <"card issue sha" of each card this push carries>...
       [ -n "$team" ] && ckey="${team}-${cnum}" \
         || { echo "the pull request's body could not be made: no issue key for card $cid (issue $cnum) and tracker.team is not set"; return 1; }
     fi
-    ctr=$(closetrailer "$cnum" "$ckey") || { echo "the pull request's body could not be made: invalid issue reference for card $cid"; return 1; }
+    ctr=$(closetrailer "$cnum" "$ckey" 2>&1) || { echo "the pull request's body could not be made for card $cid: $ctr"; return 1; }
     entries+=("$cid"$'\t'"${ctr#* }"$'\t'"$ctr")
   done <<<"$rows"
   if [ ${#entries[@]} -gt 0 ]; then
