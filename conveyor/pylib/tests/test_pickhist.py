@@ -237,6 +237,19 @@ class PickHistTest(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM card").fetchone(), (3,))
                 self.assertEqual(fold.call_count, 4)  # Only c2 and c3 need the server's row code.
 
+    def test_foreign_rewrite_does_not_refold_unchanged_cards_awaiting_replay(self):
+        self.assertEqual(run_state(self.folder, ["append", "cards"], jline().encode()), (0, "", ""))
+        other = jline(card="c2")
+        with mock.patch.object(summaries, "version", return_value="new"):
+            self.assertEqual(run_state(self.folder, ["append", "cards"], other.encode()), (0, "", ""))
+            data = (jline(issue=3) + other).encode()
+            with mock.patch.object(summaries.rowsview, "fold", wraps=summaries.rowsview.fold) as fold:
+                self.assertEqual(run_state(self.folder, ["rewrite", "cards"], data), (0, "", ""))
+                fold.assert_called_once()
+                self.assertEqual(fold.call_args.args[1]["card"], "c1")
+        with contextlib.closing(self.db()) as db:
+            self.assertEqual(db.execute("SELECT card FROM foreign_fold ORDER BY card").fetchall(), [("c1",), ("c2",)])
+
     def test_unchanged_window_skips_rows_while_writer_holds_wal(self):
         self.assertEqual(run_state(self.folder, ["append", "cards"], jline().encode()), (0, "", ""))
         with contextlib.closing(self.db()) as writer, self.no_wait():

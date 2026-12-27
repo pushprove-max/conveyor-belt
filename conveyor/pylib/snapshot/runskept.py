@@ -144,11 +144,15 @@ def readkept(path, expected=None):
         return meta, rows
 
 
+def cache_path(f):
+    return f.state + ".cardruns.db"
+
+
 class Cache:
     def __init__(self, f, pricing):
         from .linesum import sha
 
-        self.path = f.state + ".cardruns.db"
+        self.path = cache_path(f)
         self.key = sha(enc([code(), pricing, os.environ.get("TZ"), list(time.tzname), time.timezone]).encode())
         self.groups = {}
         self.prices = {}

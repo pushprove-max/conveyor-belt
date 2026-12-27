@@ -320,6 +320,39 @@ class Archived(unittest.TestCase):
             self.assertIn(A, [x["card"] for x in new.rows["cards"]])
             self.assertGreater(new.revs["live"], first.revs["live"])
 
+    def test_live_prices_do_not_miss_a_session_appended_to_a_lane_transcript(self):
+        home = os.path.dirname(self.st)
+        rw = os.path.join(home, "research")
+        host = {"main": os.path.join(home, "main"), "repo": "example/ex", "lanes": {"research": {"worktree": rw}}}
+        asm.write(os.path.join(home, "host.json"), json.dumps({"records": [host]}))
+        transcript = os.path.join(home, ".claude", "projects", "main", "subagents", "lane.jsonl")
+        row = {"type": "assistant", "cwd": rw, "timestamp": "2026-11-10T10:00:00Z", "message": {"model": "lane-model"}}
+        other = os.path.join(home, ".claude", "projects", "other", "interactive.jsonl")
+        unrelated = {**row, "cwd": os.path.join(home, "other")}
+        asm.write(other, json.dumps(unrelated) + "\n")
+        os.utime(other, (asm.NOW, asm.NOW))
+        asm.write(transcript, "")
+        for count in (1, 2):
+            with open(transcript, "a", encoding="utf-8") as dst:
+                dst.write(json.dumps({**row, "sessionId": str(count)}) + "\n")
+            os.utime(transcript, (asm.NOW, asm.NOW))
+            rc, out, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            seen = json.loads(out)["prices"]["seen"]
+            self.assertEqual([x["sessions"] for x in seen if x["model"] == "lane-model"], [count])
+
+        # An unrelated append must not reprice cards or reread unchanged transcripts.
+        with open(other, "a", encoding="utf-8") as dst:
+            dst.write(json.dumps({**unrelated, "sessionId": "other"}) + "\n")
+        os.utime(other, (asm.NOW, asm.NOW))
+        pricing = sys.modules["dashboard_limit_pricing"]
+        with mock.patch.object(pricing, "lane_hits", wraps=pricing.lane_hits) as reads, \
+                mock.patch.object(asm.assemble.parts, "priced", side_effect=AssertionError("repriced cards")):
+            rc, out, err = asm.run_in(self.st, self.args + ["panel=live"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([call.args[0] for call in reads.call_args_list], [other])
+        self.assertEqual(json.loads(out)["prices"]["seen"], seen)
+
     def test_unchanged_live_request_does_not_reprice_or_rebuild_metrics(self):
         with open(os.path.join(self.st, "cards.jsonl"), "a", encoding="utf-8") as dst:
             dst.write(line(A, 11, "picked", "03:00:00") + "\n")

@@ -517,6 +517,24 @@ def _inputcode(f, pricedok):
     return h.hexdigest()
 
 
+def live_lane_counts(f, k, since):
+    research = parts.research_prices(f)
+    if not research:
+        return {}
+    dashboard = healthin.dashboard(f)
+    projects, worktree = research["projects"], research["worktree"]
+    files = dashboard.lane_transcripts(projects, since)
+    key = worktree, {path: (st.st_size, st.st_mtime_ns, st.st_ctime_ns) for path, st in files}
+
+    def count():
+        kept = runskept.cache_path(f) + ".lanes"
+        with parts.PRICE_LOCK:
+            dashboard.private_mode(kept)
+            return dashboard.lane_models(projects, worktree, since, kept)
+
+    return livepart(k, "lane_counts", key, count)
+
+
 def pricecards(f, al, every, yes):
     codehash = _inputcode(f, True)
     cache = runskept.Cache(f, [codehash, parts.pk(f, "prices", {}), every, yes])
@@ -659,9 +677,10 @@ def inputs(f, err, *, live=False):
                   or r.get("step") == "blocked" and not jqv.g(r, "x", "retried") or r["card"] in keep]
             # The median changes when a step leaves the rolling window. Estimates also name its UTC date.
             since30 = ht - 30 * 86400
-            pricekey = (ht // 86400, al, parts.researchwt(f), parts.pk(f, "prices", {}),
+            lane_counts = live_lane_counts(f, k, since30)
+            pricekey = (ht // 86400, al, lane_counts, parts.pk(f, "prices", {}),
                         sum(fromdate(s["time"]) >= since30 for r in al for s in r.get("steps") or [] if s.get("time")))
-            pc, pr, pricedok = livepart(k, "prices", pricekey, lambda: parts.priced(f, al))
+            pc, pr, pricedok = livepart(k, "prices", pricekey, lambda: parts.priced(f, al, lane_counts=lane_counts))
             if not pricedok:
                 k.livecache.pop("prices")
         else:

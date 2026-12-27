@@ -75,6 +75,7 @@ from dashboard_limit_pricing import (  # noqa: F401
     known,
     lane_hits,
     lane_models,
+    lane_transcripts,
     lanes_keep,
     lanes_kept,
     lanes_key,

@@ -149,10 +149,10 @@ def refresh(db, src, start, touched=None, *, replay=False):
     for (cid,) in touched:
         prior = db.execute("SELECT linesum,archived FROM card WHERE src=? AND card=?", (src, cid)).fetchone()
         # Never extend a fold made with different code. The snapshot owner replays just these cards.
-        if replay or db.execute("SELECT 1 FROM foreign_fold WHERE src=? AND card=?", (src, cid)).fetchone():
+        if replay or (not foreign and db.execute(
+                "SELECT 1 FROM foreign_fold WHERE src=? AND card=?", (src, cid)).fetchone()):
             prior = None
-            if not foreign:
-                db.execute("DELETE FROM foreign_fold WHERE src=? AND card=?", (src, cid))
+            db.execute("DELETE FROM foreign_fold WHERE src=? AND card=?", (src, cid))
             sections.update(SECTIONS)
         partial = start is not None and prior and not prior[1] and not foreign
         lines = [x for x, in db.execute(f"SELECT line FROM {src} WHERE card=? AND n>? AND step!='push' ORDER BY n",
