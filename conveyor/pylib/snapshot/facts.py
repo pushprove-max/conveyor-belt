@@ -46,7 +46,7 @@ The keys, each <key>=<value>, as the shell has them:
                               (snaptail.testsin()); empty or left out for none
   releasestale                RELEASESTALE (lib/spine.sh), the days after which the last whole-suite run is old: the
                               staleDays of tests.releaseTier (tests.releasetier()); left out: null there
-  healsdefault                The resolved defaults of control-defaults.json, the default model of each Self-heals step: {check.first,
+  healsdefault                The default model of each Self-heals step from control-defaults.json: {check.first,
                               check.second, fix.fixer, fix.judge, fix.second}, each a model name; left out: selfheals'
                               stepModels is null (heals.stepmodels())
   privshut                    PRIVSHUT (lib/paths.sh), the start of the reason of a card blocked to be shut at once for a

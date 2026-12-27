@@ -777,7 +777,7 @@ closed files nothing (exit 2).
 `conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries of the self-heals list and of
 the docs list against main with calls of a
 first and a second reader: the defaults in `conveyor/lib/control-defaults.json` (`defaults.heals.check.first` and
-`check.second`, falling back to the first Claude model in the catalogue when the default is missing), or the models that
+`check.second`), even when Claude does not list them, or the models that
 `conveyor.sh control heals check.first|check.second <model> [<effort>]` sets, on Claude, Codex or OpenCode. Each call
 can only read the copy of main. `conveyor.sh heals fix` (the Board's "Fix comments with <fixer>") runs its fixer,
 judge and larger model on the models that `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets, else on the

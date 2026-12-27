@@ -30,7 +30,9 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
 - The GitHub CLI, `gh`, signed in, only when the project uses GitHub as its tracker or forge (or when no project pack
   or tracker file is known yet). For non-GitHub projects with a non-GitHub forge, setup and `conveyor.sh doctor` skip
   `gh` and its sign-in. Before a pack has a `tracker` block, `/conveyor-belt:setup --tracker-file <file>` skips them
-  too. When `gh` is required and the project uses the `gh` login (no `tracker.authRef`, or one with method `cli`),
+  only if neither the tracker nor the forge uses GitHub. For example, with Linear and a GitHub `origin`, setup
+  still needs `gh` unless the file sets `forge` to `none`.
+  When `gh` is required and the project uses the `gh` login (no `tracker.authRef`, or one with method `cli`),
   setup starts `gh auth login` if `gh` is not signed in. For a `token` or `env` `tracker.authRef`, setup keeps `gh`
   installed, skips `gh auth login`, and checks the profile instead (a missing or refused profile fails naming it, with
   no fallback to `gh auth login`). For tracker calls, other providers
@@ -681,7 +683,11 @@ judge or reviewer checks so it can verify the Board without authenticated AI CLI
 
 From a shell, in your project's checkout, the same steps are
 `conveyor.sh setup [--questions --json] [--board-only] [--owner <name>] [--no-tests | --product <path>... --test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
-then `conveyor.sh doctor`. Pass `--questions --json` to print the setup questions as a JSON array with each flag, text, kind (`text`, `choice`, or `list`), choices, detected answer, `required`, and `safeDefault`, without writing files or making model calls; it skips live route probes and uses static text and choices for route questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`, `--claude-key`, `--codex-key`). Run bare `conveyor setup` on an interactive terminal to answer the setup questions at prompts without making model calls; it skips the route and key questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-key`, `--codex-key`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`) and writes no route. When you pass flags or run without a TTY, setup does not prompt; if any required answer is missing, it prints the missing flags and exits 2.
+then `conveyor.sh doctor`. Pass `--questions --json` to print the setup questions as a JSON array with each flag, text, kind (`text`, `choice`, or `list`), choices, detected answer, `required`, and `safeDefault`, without writing files or making model calls; it skips live route probes and uses static text and choices for route questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`).
+When a key is missing, setup asks for `--claude-key`, `--codex-key` or both and leaves out all other route questions.
+Run `conveyor.sh setup --questions --json` again with the key answers to see the other route questions.
+
+Run bare `conveyor setup` on an interactive terminal to answer the setup questions at prompts without making model calls; it skips the route and key questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-key`, `--codex-key`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`) and writes no route. When you pass flags or run without a TTY, setup does not prompt; if any required answer is missing, it prints the missing flags and exits 2.
 
 To sign in to GitHub or an AI CLI (this works outside a Git checkout without creating a state folder), run
 `conveyor login <claude|codex|opencode|agy|gh> [--account <name>]`. It runs that CLI's native interactive login with

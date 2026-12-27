@@ -279,7 +279,8 @@ shows the host name, **remote** or **local**.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
   Click **Alerts** and allow browser notifications to get an alert when a background session needs input.
-  The alert includes the reason, such as **permission** or **question**, when the session reports one.
+  In a separate `/terminal` tab, the alert shows the session label. On the Board, the alert also shows the reason,
+  such as **permission** or **question**, when the session reports one.
   If the connection drops and returns while the session still waits, you get no second alert for that wait.
   Click the alert to open that session. The Board and terminal tabs share this setting.
   If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off.
@@ -2646,8 +2647,8 @@ for the capability comparison table.
      disabled (**Default model** and **Default effort**). When you pick a CLI, the model menu lists only that CLI's
      models and **Other…** for a custom name. When a CLI lists more than 50 models, the model menu is a find field. The
      effort menu lists the efforts for that CLI and model (for Antigravity, the efforts `agy models` lists for that
-     model). A fix step's default uses the pack's model if set. Other steps use the defaults in `control-defaults.json` or the
-     first Claude model in force ([Self-heals fix](configuration.md#self-heals-fix)). Changing a menu marks the row
+     model). A fix step's default uses the pack's model if set. Other steps use the defaults in `control-defaults.json`
+     ([Self-heals fix](configuration.md#self-heals-fix)). Changing a menu marks the row
      **Unsaved** and sends nothing until you click **Save** (`conveyor.sh control heals <step> [<cli>] <model>
      [<effort>]`, or `default`, [Commands](commands.md)). **Cancel** discards the draft and restores the saved menus.
      **Undo** restores the previous step setting with conflict checking. If the build machine names no models yet, each
@@ -3921,7 +3922,8 @@ full-suite run timed yet." When that run is a Board full test run that waited fo
 <time> for card test runs to get a test slot" below it.
 
 Under the latest run, two side-by-side sparklines show **Wall time** and **Recorded CPU** for up to the 20 newest
-eligible full-suite runs (hand runs, partial runs, runs without numeric wall time and runs before `testsFrom` do not
+eligible full-suite runs (hand runs, partial runs, runs without numeric wall time and runs before the time set in
+**Test history starts at** do not
 count). A hollow amber ring marks a run that waited for card test runs. When fewer than two eligible runs exist, the
 box shows a short note instead of sparklines or a comparison. When a metric has fewer than two recorded values, that
 card shows a note instead of an empty chart.
@@ -3945,7 +3947,8 @@ minutes. The chips show whether tmpfs, the worker pool and the manifest cache ar
 shows in its chip at once.
 
 In the Suite speed box, the folded list **Most CPU used by card tests · 7 days** shows up to five tracked test files
-ranked by summed recorded card-test CPU seconds over the last seven days (bounded by `testsFrom` when set). It has three
+ranked by total recorded CPU seconds for card tests over the last seven days. If **Test history starts at** in the
+Test settings gives a later time, the list counts only tests since then. It has three
 columns: **File** (with the **Spine** chip when the file is in the Card Spine), **Recorded CPU** and **Timed card
 runs**. Click a file name to open its row in **File Explorer**. The totals sum recorded card-test CPU only: surveys,
 hand runs, whole-suite runs, reused passes and carried timings are excluded. When card runs in the window had no CPU
@@ -4892,7 +4895,7 @@ never $0.
 ## Self-heals tab
 
 The Self-heals tab shows the Self-heals list ([Harm or self-heals](cards.md#harm-or-self-heals)): real findings
-whose failure heals by itself. A card waits longer, a step runs again, or the Board shows the wrong text until the next check. Conveyor
+whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next check. Conveyor
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
@@ -4982,8 +4985,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open, also the entries that
   left the list since or went to a batch card) and **Unsure**. Under
   them, the entries that the first and second readers read with their cost, and the cost for each entry. The engine's
-  default readers are set in `control-defaults.json` (falling back to the first Claude model in the catalogue when the
-  default is missing): the texts name the models that this check ran on, also when you set other models since. A check
+  default readers are set in `control-defaults.json`. The Board names the models the check used, even if you
+  changed the settings later. A check
   that does not record its models names them "the first reader" and "the second reader".
 - **Fix comments with <fixer>** box: under the check's box, after a run started. It shows the state, main's commit
   ("main" and the commit) and the cost (so far, while it runs). While the run is on, or when it failed, four step

@@ -251,7 +251,7 @@ DECLINED=${STATE%/*}/declined.jsonl
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/heals.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 SELFHEALS=${STATE%/*}/selfheals.jsonl
 # Its mark, a file holding the line HEALSPARKEDAS: the first fix that marks the list's parked findings as harm ran
-# (healsparked(), lib/heals.sh), so later turns run it with no waits. A mark that holds anything else (an empty one, as older code wrote it before a
+# (healsparked(), lib/heals.sh), so later upkeep jobs run it with no waits. A mark that holds anything else (an empty one, as older code wrote it before a
 # `land-branch` card on that code could still write a parked finding) is not one: the fix runs again.
 # shellcheck disable=SC2034 # read by lib/heals.sh, which conveyor.sh sources beside this file
 HEALSPARKED=${STATE%/*}/selfheals.parked HEALSPARKEDAS=2

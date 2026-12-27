@@ -1184,8 +1184,7 @@ model and effort menus; click **Save** to save a row, **Cancel** to discard edit
 step setting. **Default** shows the model the step will use ([Board](board.md)).
 
 For both check readers and each fix step the pack leaves unset, Conveyor reads `defaults.heals` in
-`control-defaults.json`. If the default is absent from the Claude models in force, Conveyor names
-the first Claude model in that list and uses it for the run. This leaves your settings unchanged.
+`control-defaults.json`. Conveyor keeps the default even when Claude does not list that model.
 
 - `fixer`: the model that fixes the entries first.
 - `judge`: the model that grades each fixed entry.

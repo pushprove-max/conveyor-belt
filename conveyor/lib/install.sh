@@ -307,8 +307,9 @@ hooksmissing() { # <folder>
 # For a pack that follows the plugin's main or its releases (docs/setup.md, Following releases or main, or pinning a commit), what keeps the project up
 # to date on this machine, with nobody asked: run by the loop once a minute, beside its cards and never one
 # of them, and by shim.sh (`conveyor.sh take`): first, on a machine that has taken no commit yet, then beside a hook
-# once a minute at most. Once the plugin's pushed main (mainof), or its newest release (releaseof), is a commit this
-# project has not taken, that commit is installed (install()), its own pack check is run on the project's
+# once a minute at most. For releases, _su_release_lookup uses the newest version tag if gh is missing or signed out.
+# When headof (main or releases) returns a commit this project has not taken,
+# that commit is installed (install()), its own pack check is run on the project's
 # pack, and every hook the project's .claude/settings.json runs through shim.sh must be in it. Then it is the
 # project's current engine (ENGINE): the loop restarts on it at its next pick when it changes engine code or the files
 # it changes cannot be read, else goes on as it is (stale(), above), and shim.sh runs
