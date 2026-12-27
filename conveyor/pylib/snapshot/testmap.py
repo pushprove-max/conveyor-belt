@@ -200,7 +200,11 @@ def testacts(st):
     debug = [x for x in old if x.get("action") == "debug" and isinstance(x.get("round"), str) and x["round"] in rs]
     # Each older one queued or running too (a debug one once): the Board counts every queued one ahead of another.
     live = [x for x in old if x.get("state") in ("queued", "running") and not any(x is y for y in debug)]
-    out = sort_by(top + judged + debug + live, lambda x: x.get("start"))[::-1]
+    # Keep the latest cached KEEP or unbuilt OPTIMIZE plan available after newer actions fill the window.
+    plans = [x for x in a if x.get("action") == "optimize" and x.get("state") == "done"]
+    kept = [p for p, *_ in group_by(plans, lambda x: x.get("file")) if p not in top and
+            (p.get("verdict") == "KEEP" or (p.get("verdict") == "OPTIMIZE" and not p.get("built")))]
+    out = sort_by(top + judged + debug + live + kept, lambda x: x.get("start"))[::-1]
     for x in out:
         i = x.get("id")
         x["hasText"] = isinstance(i, str) and len(i) == 12 and all(c in "0123456789abcdef" for c in i) and os.path.isfile(os.path.join(d, i + ".txt"))

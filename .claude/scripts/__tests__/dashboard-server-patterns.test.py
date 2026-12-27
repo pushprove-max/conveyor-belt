@@ -36,6 +36,19 @@ class PatternScan(unittest.TestCase):
         # conveyor-argv: the host's arguments, each ended by a NUL, so an argument that holds a newline is one here.
         return dh.read(os.path.join(F, 'conveyor-argv')).split('\0')[:-1]
 
+    def test_optimize_preserves_one_batch_and_rejects_invalid_builds(self):
+        files = [f'tests/{i}.sh' for i in range(5)]
+        for argv in (['testaction', 'optimize', files[0]], ['testaction', 'optimize-bulk', *files],
+                     ['optimize-plan', 'build', ID]):
+            fresh_control()
+            self.assertEqual(self.ctl(act(*argv)), 200, self.out)
+            self.assertEqual(self.ran(), argv)
+        fresh_control()
+        for argv in (['testaction', 'optimize', '../x'], ['testaction', 'optimize', *files],
+                     ['testaction', 'optimize-bulk', *files, 'extra'], ['optimize-plan', 'build', 'x'],
+                     ['optimize-plan', 'keep', ID]):
+            self.assertEqual((self.ctl(act(*argv)), calls()), (400, ''), argv)
+
     def test_debug_forwards_both_writable_clis_and_rejects_a_fourth(self):
         args = ['debug', 'tests/x.test.sh', 'one', 'antigravity:neon:high', 'opencode:vendor/model:medium', 'codex:m:low']
         self.assertEqual(self.ctl(act('testaction', *args)), 200, self.out)

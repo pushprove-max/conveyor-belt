@@ -1166,7 +1166,7 @@ On the right of the strip:
   confirm button (no push runs on one press), switch project scope, open a Foreman, Fast lane or Research lane
   terminal when terminals are enabled, open **Pulse** in a new tab, toggle the theme or density, or open **Account**.
   Use `↑` and `↓` to move and `↵` to run. `⌘K` or `Ctrl+K` does nothing while a native dialog such as the full-size
-  preview is open or a modal such as Bulk Optimize is busy filing issues.
+  preview is open.
 - **Account** opens **Account & Security**. **Your account** holds your details, **Log out**, your trusted devices,
   the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
   second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. **Turn off
@@ -3031,7 +3031,7 @@ parts**. Each is Off by default. Off, that kind of card files a GitHub issue. On
 GitHub issue ([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). The first switch is described here: Off, an action on the Tests page that makes a card files a GitHub issue, and the belt
 builds that issue as a card. The tab then says "off: an action on the Tests page files a GitHub issue, and the belt
 builds that issue as a card". On, the action files no issue: it starts its card at once. The switch covers each such
-action: Optimize, Rewrite as a direct check, Split it, Fix failures, Fix the waiting, Fix hollow cases, Make it run,
+action: Build on an Optimize plan, Optimize with this verdict, Rewrite as a direct check, Split it, Fix failures, Fix the waiting, Fix hollow cases, Make it run,
 Make it run alone and Delete it. From a shell, `conveyor.sh control rules testissues=off` turns the switch On, and
 `testissues=on` turns it Off. A project that set this switch before it moved keeps its choice.
 
@@ -4205,7 +4205,7 @@ The box stays open when the Board refreshes. It can include output from another 
 was kept for this file alone. Older failures with no kept output show "No output kept" and no toggle.
 
 To fix a file that fails often, open its row and click **Fix failures**. The button shows when the file has a flaky or
-main failure. It opens the same issue preview as Optimize, with the title "Fix the failures of the test file
+main failure. It opens an issue preview, with the title "Fix the failures of the test file
 <file>". The issue lists the failing cases, their kinds and the end of their output (as a quote), and the causes that Judge found.
 When the file failed with no case line, the quote is the end of what that file printed, or the end of the run's
 output when the file printed nothing.
@@ -4339,20 +4339,24 @@ shows the mutation check of the file. A tab's content is never taller than the w
 one scrolls inside its tab.
 
 Judge (Judge this test) and Run (Run this file now) start at once.
-Optimize shows the issue first, with the title "Optimize the test file <file>". Its draft starts with instructions to
-find the real bottleneck first and map each case to its behaviour and real caller. It tells the card to delete or merge
-only redundant cases, and otherwise rebuild around the bottleneck without weakening assertions or copying production
-logic. Next come the file's numbers, its hollow cases, its surviving mutants (so that the card adds the assertions that
-catch them), and the newest verdict of Judge with the end of its text quoted safely. The Board reserves the required
-sections, headings, verdict line, and "## Done when" section inside the 2,500-character printable body limit before
-adding optional evidence. Quoted judge output neutralizes code fences and headings so they cannot break "## Done when".
-The draft ends with a "## Done when" section of three bullets with no run count and no time target. They require the
-change to address the real bottleneck by speeding up, splitting, merging, or deleting the file. Every protected
-behaviour, real caller, and error or concurrency path must stay covered, with no weakened assertions or copied
-production logic. Any deleted or merged case must name the kept test that proves it, and the result must follow the
-repository's isolation, runner, and size limits.
-Keep that section when you edit: Conveyor files no issue without it. Edit it, then click "File this issue". Cancel
-files nothing. More holds Explain the slowdown,
+Click **Optimize** to measure the file and ask for a read-only plan. Overview shows the wait and the
+time used. **Optimize Plan** shows the top five cases by elapsed time and by CPU seconds. It gives the
+file and line of the cause, changes to try, helpers the card may edit, expected savings, checks to keep
+and the challenger's objections. Confidence tells you whether Conveyor measured each case or only the file.
+
+- **Build** queues a card for the proposed change. If main has changed, click **Optimize** again.
+- **Keep** closes the plan in this tab. **Show kept plan** opens it again. Neither files a card.
+- **Mark slow on purpose** opens the reason for you to edit. Click **Save** to stop the CPU rules
+  from filing issues about the file. A plan that says KEEP gives you the reason.
+
+The latest card's paired proof shows the median before and after, and CPU seconds saved in each pair.
+A negative saving means the change cost more. CPU time, the sum of case times and wall clock time
+are separate. Cases can run together. A dash means the measurement is missing. See Timeline for
+earlier cards. Conveyor alternates the order of the runs. The median must fall by at least 20% and
+1 CPU second. All 3 pairs must improve. If 2 improve, Conveyor runs 2 more and requires 4 wins in 5.
+An **inconclusive** result keeps the change for review.
+
+More holds Explain the slowdown,
 Mutation check, Split it, Keep a case off, Close its issue as done and Mark as slow on purpose
 (`conveyor.sh test-settings`). Use the arrow keys to move in the More menu, and Escape to close it.
 
@@ -4360,9 +4364,9 @@ An issue that you file from the Tests page goes to the queue. When the Rules tab
 issue is held. `conveyor.sh testissue <test file> <title> <body>` files the same issue from a shell. A Foreman
 session runs it as `foreman.sh ask <project> testissue`: the issue is held too, and the command says so.
 
-When the Rules tab's **Tests page actions** (under **Foreman acts without asking & Skip GitHub issues**) is On, these buttons show no preview
-and file no issue. A click starts the card at once, with the title and text that the preview would show, and the row
-says "Card queued with no GitHub issue". Optimize on the selected files does the same for each file. The loop picks
+When the Rules tab's **Tests page actions** (under **Foreman acts without asking & Skip GitHub issues**)
+is On, issue buttons start a card without a preview. Optimize still waits for **Build**. The row
+says "Card queued with no GitHub issue". The loop picks
 such a card before the queue. On the belt the card shows as "Tests page: <file>", with its title. `conveyor.sh
 testissue` does the same when the switch is On, also while Your new issues start in is Held: you asked for the card. For a
 Foreman session it files no issue either, but the card starts held, and the command says so. The card waits for your
@@ -4400,10 +4404,9 @@ bar, "Queued, N ahead" and Stop. While it runs, you see its time bar, the time i
 When the action writes a log, select **Show output** to read it. The open log updates with the Tests list.
 Select **Copy** to copy the text. When the action ends, you see its result in the same box. When the build machine refuses the action, the box shows "Not
 started" and the reason. With no model for the test actions, Judge and Explain the slowdown send nothing, and the box
-says "Set the Tests model first.". Optimize and Mutation check show on a line under the buttons in the same way: sent,
-the reason when they are refused, the issue filed, or the state of the check (queued with the files before it, running
-with its mutants and its time, then its result). Optimize on a file that runs other test files tells you why it files
-no issue. The text of Judge and Explain the
+says "Set the Tests model first.". Mutation check shows its place in the queue, its mutants and time
+as it runs, then its result. Optimize leaves out files that run other test files.
+The text of Judge and Explain the
 slowdown shows as formatted text: paragraphs, bold, lists and code. Copy copies the text as the model wrote it. A
 Judge result starts with "Verdict:" and gives keep, delete or stabilise. For delete, or for an earlier verdict of speed up, split or merge, click
 "Optimize with this verdict" to open the Optimize issue with that verdict and its text. When the verdict is
@@ -4480,29 +4483,26 @@ file has no active Explorer row.
 Each row has a checkbox. The checkbox in the heading selects every file that the search and the filter show. With one
 file or more selected, a bar at the bottom of the screen shows how many, with Judge, Optimize, Run, Mutation check and
 Clear. After Mutation check, the rows show
-"queued", and the bar says that a check starts only when no card needs a test slot. Optimize shows one issue for each file, each with a title and a text that
-you can edit, and "File N issues" files them. Remove takes one issue out, and N goes down by one. If the newest
-figures show that a file in the preview now runs other test files, "File N issues" takes its issue out, files nothing
-and says why: if other issues remain, click it again to file them. Cancel files nothing. On the Control Tower v2 page, these issues show
-in a **Bulk Optimize** window in the middle of the screen. Esc or Close closes it and files nothing. While the Board
-files the issues, the window shows a bar, and its buttons, Close, Esc and the command palette (`⌘K` or `Ctrl+K`) do
-not work until the build machine replies. When you click an action, the bar shows a bar and
-"sent to the build machine" until the Board replies. Then it shows the reply for each file, and each file
+"queued", and the bar says that a check starts only when no card needs a test slot.
+For **Bulk Optimize**, click **Optimize** in the bar. The Board sends the first five eligible files
+in table order in one request. The build machine ranks them by CPU cost. Open each file to read
+its plan and click **Build** only for the changes you want.
+
+For Judge and Run, the bar shows the reply for each file, and each file
 that it left out, with the reason: Optimize leaves out a file that runs other test files, and Judge needs a model for
 the test actions. For each Judge and Run that started, the bar shows its state: queued with how many are before it,
 running with its time bar, and then its result (the verdict, or passed or failed). Open "Its text" to read the text.
 For each Mutation check, the bar shows the state of the check of that file.
-The Board sends up to 20 files per wave. It shows "Wave 1 of 3…" and waits for each reply before it sends the
+For Judge, Run and Mutation check, the Board sends up to 20 files per wave. It shows "Wave 1 of 3…" and waits for each reply before it sends the
 next wave. If the build machine refuses a file or a wave, the bar shows how many files it took and why it stopped.
-The files it refused and the files the Board did not send stay selected. The Optimize preview keeps your edits
-for those files. If you switch projects, the Board continues to send waves to the original project.
-When no reply comes back from the Board for Judge, Run or Optimize, the bar marks no file as refused. It says that
+The files it refused and the files the Board did not send stay selected.
+If you switch projects, the Board continues to send waves to the original project.
+When no reply comes back for Judge or Run, the bar marks no file as refused. It says that
 the build machine may have done some of them, and that you must check the row of each file before you click again. When no reply comes back for Mutation check, the bar shows each file as refused.
 
-An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. Row
-Optimize, Bulk Optimize, and "Optimize with this verdict" (for delete or an earlier speed up, split or merge) all use the same
-bottleneck-first, invariant-preserving Optimize draft. Fix failures and a Judge verdict of stabilise stay on the
-separate Fix failures draft. An Optimize card does not need a test that fails on main. The card must do what the
+**Optimize with this verdict** opens an issue draft for a verdict of delete or an earlier verdict
+of speed up, split or merge. Fix failures and a verdict of stabilise use the Fix failures draft.
+An Optimize card without a plan does not need a test that fails on main. The card must do what the
 judge's verdict in the issue asks, address the real bottleneck, and keep every protected behaviour and real caller
 covered without weakening assertions or copying production logic. A file it keeps runs
 alone on main's code and then with the change, in the same step. Other cards can start or end between the two runs, so

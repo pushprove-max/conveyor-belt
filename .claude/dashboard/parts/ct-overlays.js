@@ -103,7 +103,7 @@
     else { el.tabIndex = -1; into(el); }
   }
   const shows = (el) => { const s = current(); return Boolean(s && s.el === el); };
-  // Whether the overlay shown is busy with a request it cannot stop (aria-busy="true": Bulk Optimize filing): it stays
+  // Whether the overlay shown is busy with a request it cannot stop (aria-busy="true"): it stays
   // open, on Esc and on the palette (Ctrl+K or its button), which would close it and hide its progress.
   const busy = () => { const s = current(); return Boolean(s && s.el.getAttribute('aria-busy') === 'true'); };
   // Tab and Shift+Tab go round the controls of the modal or the drawer, and into it from outside.

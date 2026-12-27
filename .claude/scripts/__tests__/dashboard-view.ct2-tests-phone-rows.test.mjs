@@ -2,11 +2,10 @@
 // Control Tower v2's Tests › File Explorer (index.html), its table on a phone (issue 2679): ct-panels.css and ct-board.css hide its head row
 // and show each file as a block, so each figure shows under its heading (data-label), each long Status note is cut at
 // 2 lines with the whole text in its title, and a Sort select over the table sorts in place of the hidden headings.
-// Also the selection bar's Bulk Optimize modal, closed by a redraw.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, act, cases, cssAt, settle, recordFocus, later, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, act, cases, cssAt, settle, later, lostBody, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -182,25 +181,30 @@ test('Mutation check preserves file order when each wave prepends and shows the 
   assert.match(tp(w).querySelector('.tests-said').textContent, /45 files/);
 });
 
-test('Optimize keeps edited unfiled issues and removes filed issues after a second-wave refusal', async () => {
-  const { w } = selectedFiles();
+test('Bulk Optimize sends only five files in one read-only request even across waves', async () => {
+  const { w, ids } = selectedFiles();
+  w.reply = TA.reply(TA.ID1);
   act(tp(w), 'bulk-optimize').click();
-  const modal = w.document.querySelector('.tests-optimize-modal');
-  const items = () => [...modal.querySelectorAll('.tests-preview[data-file]')];
-  const before = items().map((el) => el.dataset.file);
-  TA.type(act(items().at(-1), 'many-title'), 'Edited title');
-  TA.type(act(items().at(-1), 'many-body'), 'Edited body');
-  w.reply = { ok: true, text: async () => {
-    w.reply = { ok: false, status: 409, text: async () => 'queue full' };
-    return 'filed';
-  } };
-  act(modal, 'bulk-file').click();
   await settle();
-  assert.equal(modal.hidden, false);
-  assert.deepEqual(items().map((el) => el.dataset.file), before.slice(20));
-  assert.equal(act(items().at(-1), 'many-title').value, 'Edited title');
-  assert.equal(act(items().at(-1), 'many-body').value, 'Edited body');
-  assert.match(modal.querySelector('.tests-refused').textContent, /queue full/);
+  const posts = w.posts.filter((p) => p.body.action);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.action, 'testaction');
+  const [verb, ...files] = posts[0].body.args;
+  assert.equal(verb, 'optimize-bulk');
+  assert.equal(new Set(files).size, 5);
+  assert.equal(files.length, 5);
+  assert.ok(files.every((file) => ids.includes(file)));
+  assert.match(tp(w).querySelector('.tests-selbar-status').textContent, /Five files per batch/);
+});
+
+test('Bulk Optimize does not report a refusal when a 200 reply loses its body', async () => {
+  const { w } = selectedFiles();
+  w.replies = { control: lostBody() };
+  act(tp(w), 'bulk-optimize').click();
+  await settle();
+  const status = tp(w).querySelector('.tests-selbar-status');
+  assert.match(status.textContent, /the build machine took it/);
+  assert.equal(status.querySelector('.tests-refused'), null);
 });
 
 for (const refuse of [false, true]) {
@@ -284,74 +288,6 @@ test('Tests: a running suite plan in Recent actions names no file', () => {
   const li = tp(w).querySelector(`.tests-results .tests-result-row[data-id="${TA.ID1}"]`);
   assert.equal(li.querySelector('[data-act="stop"]').getAttribute('aria-label'), 'Stop: Suite speed plan', 'its Stop button names the plan alone');
   assert.doesNotMatch(li.textContent, /null/, 'its row shows no "null"');
-});
-
-// Bug it catches: a snapshot that drops the last selected file clears Bulk Optimize's preview, and the redraw closed the
-// modal with the focus back on Optimize with no preventScroll, so the page behind the backdrop jumped to the button.
-test('Tests: a snapshot that drops the last selected file closes Bulk Optimize with no scroll of the page', () => {
-  const d = snap(), w = show(d), doc = w.document;
-  act(rowOf(w, MERGE), 'select').click();
-  act(tp(w), 'bulk-optimize').click();
-  const modal = doc.querySelector('.tests-optimize-modal');
-  assert.equal(modal.hidden, false, 'Optimize opens its preview');
-  const opener = act(tp(w), 'bulk-optimize');
-  const t = d.panels.tests.data.tests;
-  t.files = t.files.filter((f) => f.file !== MERGE);
-  const calls = recordFocus(w, () => next(w, d));
-  assert.equal(modal.hidden, true, 'the redraw closes the preview');
-  assert.deepEqual(calls.filter(([el]) => el === opener).map(([, a]) => a), ['[{"preventScroll":true}]'], 'the focus goes back to Optimize with no scroll');
-});
-
-// Bulk Optimize's modal open on the files of d (each selected), and the issue box of file in it.
-function optimizing(d, files) {
-  const w = show(d);
-  files.forEach((f) => act(rowOf(w, f), 'select').click());
-  act(tp(w), 'bulk-optimize').click();
-  const modal = w.document.querySelector('.tests-optimize-modal');
-  return { w, modal, item: (f) => Array.from(modal.querySelectorAll('.tests-preview[data-file]')).find((x) => x.dataset.file === f), note: () => modal.querySelector('.tests-refused') };
-}
-
-// Bug it catches: Remove drew the preview again but not the note beside it, so after File refused a blank title the
-// modal still asked to fix the title of the issue just removed.
-test('Tests: Remove of the issue whose title File refused takes its error out of Bulk Optimize', () => {
-  const { modal, item, note } = optimizing(snap(), [MERGE, X]);
-  TA.type(act(item(MERGE), 'many-title'), '');
-  act(modal, 'bulk-file').click();
-  const input = `drafts ${MERGE} (title blank) and ${X}, File, then Remove ${MERGE}`;
-  assert.match(note().textContent, new RegExp(`issue about ${MERGE} first`), `${input}: File says to fix ${MERGE}`);
-  act(item(MERGE), 'many-remove').click();
-  assert.equal(note().textContent, '', `${input}: no error is left of the issue removed`);
-  assert.equal(note().hidden, true, `${input}: the error line is hidden`);
-});
-
-// Bug it catches: Ctrl+K while File waited for the build machine opened the command palette, which closed Bulk
-// Optimize and hid its progress while the filing went on.
-test('Tests: Ctrl+K while Bulk Optimize files keeps the modal open and opens no palette', () => {
-  const { w, modal } = optimizing(snap(), [MERGE]);
-  act(modal, 'bulk-file').click();
-  assert.equal(modal.getAttribute('aria-busy'), 'true', 'File waits for the build machine');
-  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
-  assert.equal(modal.hidden, false, 'Ctrl+K while filing: Bulk Optimize stays open');
-  assert.equal(w.document.getElementById('cmdk').hidden, true, 'Ctrl+K while filing: the palette stays closed');
-});
-
-// Bug it catches: when the newest snapshot made the only file of the preview a runner (or the user removed the last
-// draft), File took it out and the note or the preview heading still asked the user to edit and file with nothing left.
-test('Tests: File with its only file now wholeOnly does not ask to file again', () => {
-  const d = snap(), { w, modal, note } = optimizing(d, [MERGE]);
-  d.panels.tests.data.tests.files.find((f) => f.file === MERGE).wholeOnly = true;
-  next(w, d);
-  act(modal, 'bulk-file').click();
-  const input = `preview of ${MERGE}, a snapshot marks it wholeOnly, then File`;
-  assert.match(note().textContent, /Nothing was filed\. No issue is left to file\./, `${input}: the note`);
-  assert.doesNotMatch(note().textContent, /file it/, `${input}: the note asks to file nothing`);
-  const head = modal.querySelector('.tests-selbar-preview > .board-head').textContent;
-  assert.doesNotMatch(head, /Edit them|file them/, `${input}: the preview heading asks to file nothing`);
-  assert.equal(act(modal, 'bulk-file').disabled, true, `${input}: File is disabled`);
-  // Removing the only draft directly leaves no edit/file prompt either.
-  const rm = optimizing(snap(), [MERGE]);
-  act(rm.item(MERGE), 'many-remove').click();
-  assert.doesNotMatch(rm.modal.querySelector('.tests-selbar-preview > .board-head').textContent, /Edit them|file them/);
 });
 
 // The Tests part of a window `width` px wide: index.html's stylesheets' rules at that width (cssAt) in a style element, so

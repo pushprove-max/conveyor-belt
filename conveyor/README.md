@@ -2511,7 +2511,8 @@ and the test files of main's checkout, and holds:
   closed it with no landing), `fix`, `into`, `before` and `after` (from the `speed` of the `bugproof` line of its
   landed card, else of its newest; null and empty with none; for a delete, `into` lists the test files that the last
   review of its landed card named on its `COVERED-BY` lines), `since` (the median CPU seconds of the file's runs after
-  it landed; null before it lands or with no run since) and `sinceRuns` (how many runs that median has). A file that
+  it landed; null before it lands or with no run since) and `sinceRuns` (how many runs that median has).
+  For paired checks, `speed` gives the outcome and the recorded medians and pairs. A file that
   only a Board filing names is listed too. `removed` is true for a file that main's checkout no longer has, when a
   landed Optimize deleted it or merged it. The totals leave such a file out. `hollow` lists the hollow cases that a
   check with no model finds in a JavaScript or TypeScript test file (a name that ends `.test.js`, `.test.ts`, `.test.mjs`,
@@ -3544,7 +3545,10 @@ runs at a time. It takes one of the 3 test action slots. Planning files no issue
 
 `conveyor.sh optimize-plan build <id>` queues one Optimize card with the plan. For `REVISE`, the builder must
 address the objections. The rule `testissues` controls whether the card has a GitHub issue. If main has moved,
-ask for a new plan.
+ask for a new plan. On the Board, **Optimize** and **Bulk Optimize** ask for plans. **Build** runs
+this command. **Keep** closes the plan until you open it again. **Mark slow on purpose** lets you
+edit and save the reason. The CPU rules then leave the file out. The Board shows the paired proof
+with separate CPU, case and wall clock times, including a result of `inconclusive`.
 
 `conveyor.sh testaction suite-plan [--target <minutes>]` asks the Tests seat for a plan that makes the whole test
 suite run in the target time (the default of `suiteaudit.py`, below, when you give none). The target is a whole
@@ -3957,7 +3961,7 @@ that fits the template is refused, and the message names the line of the templat
 issue through the GitHub write path, with the pack's type and its last priority, prints its address, and keeps
 `{time, event: "filed", file, issue}` in `testactions/filed.jsonl`, so the file's row has the issue and its Close its
 issue as done. A file main does not have, a title of more than one line, or an empty body files nothing and exits 2.
-The Tests page files an Optimize issue with it: its title starts "Optimize the test file <file>", and its body holds
+On the Tests page, **Optimize with this verdict** files an Optimize issue with it: its title starts "Optimize the test file <file>", and its body holds
 the file's numbers, its hollow cases and the newest verdict of Judge this test, with its text (above, Bug cards: the new tests fail
 without the fix, for the check of its card). It files a Fix failures issue the same way: its title starts "Fix the
 failures of the test file <file>". The bug-card check does not apply to such a card. The file runs alone 10 times in

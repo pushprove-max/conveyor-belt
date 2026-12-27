@@ -51,8 +51,7 @@
   // snapshot from before id, its card once picked; the time alone with neither.
   const optKey = (o) => o.issue ?? o.id ?? o.card ?? o.time;
   // Whether a test file of the snapshot is a runner (wholeOnly): its time is its files' time, so Optimize leaves it out,
-  // in the row action (panels/tests.js), Optimize with this verdict (parts/tests-mutation.js), and Bulk Optimize at the
-  // open of its preview and at File (parts/tests-actions.js).
+  // in the row action, Optimize with this verdict and Bulk Optimize.
   const runner = (f) => !!f && typeof f === 'object' && f.wholeOnly === true;
   // What a saved auto-file rule's measure means for its row (parts/tests-actions.js autoRule()): ignored when budget
   // (testrules.sh skips it), else whether it is a count rule (flaky, failed: matches at its limit, uses Days, does not
@@ -111,5 +110,16 @@
     });
     return out;
   }
-  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack, spineSet, hollowIndex };
+  const planSeconds = (s) => s == null ? null : Math.round(s * 1000) / 1000;
+  function planFacts(a) {
+    const cases = a.profile.cases;
+    const cpu = cases.filter((c) => c.cpu != null).sort((x, y) => y.cpu - x.cpu);
+    return {
+      hot: [...new Set([...cases.slice(0, 5), ...cpu.slice(0, 5)])],
+      elapsed: cases.length ? planSeconds(cases.reduce((sum, c) => sum + c.sec, 0)) : null,
+      build: a.verdict === 'OPTIMIZE' && !a.built && ['APPROVE', 'REVISE'].includes(a.challengerNotes?.disposition),
+      reason: a.slowOnPurpose || a.rootCause,
+    };
+  }
+  window.DASH_TESTS_RULES = { planFacts, planSeconds, runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack, spineSet, hollowIndex };
 })();

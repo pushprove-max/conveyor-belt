@@ -10,6 +10,29 @@ import vm from 'node:vm';
 const ctx = { window: {} };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/tests-runs.js', import.meta.url), 'utf8'), ctx);
 
+test('a CPU hotspot outside the five longest cases stays visible without counting any case twice', () => {
+  const cases = [9, 8, 7, 6, 5, 4].map((sec) => ({ sec, cpu: sec === 4 ? 4 : 1 }));
+  const facts = ctx.window.DASH_TESTS_RULES.planFacts({ profile: { cases } });
+  assert.equal(facts.hot.length, 6);
+  assert.equal(facts.hot.at(-1), cases[5]);
+  assert.equal(facts.elapsed, 39);
+});
+
+test('the sum of case times hides the floating-point tail of 0.1 + 0.2', () => {
+  const { planFacts } = ctx.window.DASH_TESTS_RULES;
+  assert.equal(planFacts({ profile: { cases: [{ sec: 0.1 }, { sec: 0.2 }] } }).elapsed, 0.3);
+});
+
+test('a file-only KEEP plan has no summed time and cannot build, even with a proposal', () => {
+  const { planFacts } = ctx.window.DASH_TESTS_RULES;
+  const plan = { profile: { cases: [] }, verdict: 'KEEP', slowOnPurpose: 'Required wait', rootCause: 'x:1',
+    challengerNotes: { disposition: 'KEEP' } };
+  assert.equal(planFacts(plan).elapsed, null);
+  assert.equal(planFacts(plan).reason, 'Required wait');
+  assert.equal(planFacts(plan).build, false);
+  assert.equal(planFacts({ ...plan, verdict: 'OPTIMIZE', built: 'now', challengerNotes: { disposition: 'APPROVE' } }).build, false);
+});
+
 // Bug it catches: two Optimize cards of no GitHub issue filed in one second shared a row key in Recent actions (keyed
 // by the filing time, exact to the second only), so the newer took the older's row.
 test('optKey: an issue first, then a card of no issue by its own id, the time only with neither', () => {

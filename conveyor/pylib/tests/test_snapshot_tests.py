@@ -225,6 +225,8 @@ class Same(unittest.TestCase):
             self.assertIsNone(schema.refused(row))
             self.assertEqual(schema.check([enc(row)]), [])
             self.assertEqual(history.testline(enc(row))["speed"], row["speed"])
+            filing = history.optimize({"issue": 1}, [], [history.testline(enc(row))], [])
+            self.assertEqual(filing["speed"], row["speed"], "Tests lost the outcome and pairs before landing")
         self.assertEqual(schema.check([enc(dict(rows[1], result="ok"))])[0][0], 1)
 
     def test_slow_not_caught_or_unknown(self):
@@ -314,6 +316,19 @@ class Same(unittest.TestCase):
 
 
 class LiveActs(unittest.TestCase):
+    def test_cached_keep_id_survives_action_cut(self):
+        """Optimize returned an old KEEP id that the Board could never find."""
+        testmap = importlib.import_module("pylib.snapshot.testmap")
+        with tempfile.TemporaryDirectory() as st, mock.patch.object(testmap, "SHOWN", 1):
+            # A later run also used to push an unbuilt plan out of reach of Build.
+            for i, (file, verdict) in enumerate((("x", "KEEP"), ("y", "OPTIMIZE"), ("y", None))):
+                ident = f"{i:012x}"
+                write(os.path.join(st, "testactions", ident + ".json"), json.dumps(
+                    {"id": ident, "action": "optimize" if verdict else "run", "file": file + ".test.sh",
+                     "state": "done", "start": str(i), "verdict": verdict}))
+            self.assertEqual([(x["action"], x["verdict"]) for x in testmap.testacts(st)],
+                             [("run", None), ("optimize", "OPTIMIZE"), ("optimize", "KEEP")])
+
     def test_queued_past_the_cut_listed_once(self):
         """Bug caught: testacts() listed only the newest SHOWN records, so a queued action past the cut was left out and
         the Board's "Queued, N ahead" counted one too few; or a queued debug round past the cut was listed twice."""
