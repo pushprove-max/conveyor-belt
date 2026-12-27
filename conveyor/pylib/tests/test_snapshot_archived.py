@@ -57,6 +57,27 @@ class Archived(unittest.TestCase):
         if first != second:
             self.fail(asm.snapshot_diff(first, second))
 
+    def test_live_reused_stale_archived_titles_after_rowsview_upgrade(self):
+        self.gz("cards-2026-11.jsonl.gz", ARCHIVE)
+        row = rowsio.rowsview.row
+
+        def old_row(state, consts):
+            result = row(state, consts)
+            if result["card"] == A:
+                result["title"] = "old title"
+            return result
+
+        def live_title():
+            rc, _, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            with open(os.path.join(self.st, "snapparts", "recent.json"), encoding="utf-8") as src:
+                return next(r["title"] for r in json.load(src)[0] if r["card"] == A)
+
+        with mock.patch("time.time", return_value=asm.NOW):
+            with mock.patch.multiple(rowsio.rowsview, __file__=__file__, row=old_row):
+                self.assertEqual(live_title(), "old title")
+            self.assertEqual(live_title(), "café")
+
     def test_live_keeps_both_weeks_after_archive_upgrade(self):
         """A live read lost both reporting weeks and the last review after the cards moved."""
         self.gz("cards-2026-11.jsonl.gz", ARCHIVE[:1] + [

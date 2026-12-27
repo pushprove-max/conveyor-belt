@@ -41,7 +41,7 @@ def update(folder, moved=None):
 
 
 def join(f, k, c, rows, ended, opened):
-    """Reuse the same fold until the archive worker or the open issue set changes."""
+    """Reuse the fold while its inputs and the archive row code stay the same."""
     whole = {r["card"] for r in rows if r.get("step") == "whole"}
     keep = whole | {x["card"] for x in ended if x.get("issue") in opened}
     for x in ended:
@@ -56,7 +56,7 @@ def join(f, k, c, rows, ended, opened):
         selected = {card: groups[card].decode() for card in whole.intersection(groups)}
         return arch, rowsio.archpush(lines), rowsio.judgedline(lines), selected
 
-    key = tabs.digest(linesum.sha(k.recent), k.ended, sorted(keep), sorted(whole), rowsio.rowskey(f, c))
+    key = tabs.digest(linesum.sha(k.recent), k.ended, sorted(keep), sorted(whole), rowsio.archversion(f, c))
     arch, pushes, judged, selected = parts.keyed(f, "recent", key, fold)
     raw = {card: text.encode() for card, text in selected.items()}
     return rowsio.archjoin(arch, k.cards, rows, c, raw), pushes, judged, keep
