@@ -344,8 +344,24 @@ t_pushblockblockedred() {
   # redswapped() writes swapped before signalling at, and at is signalled again as pushred ends: a pushred that never
   # reaches redswapped() wakes ev_wait at once and fails on the missing swapped mark, not at ev_wait's timeout.
   { ( eng "eval \"\$(declare -f line | sed '1s/^line /swapline /')\"; line() { [ \"\${FUNCNAME[1]}\" != redswapped ] || { : > \"\$T/\$CASE/swapped\" && ev_signal at && ev_wait go; }; swapline \"\$@\"; }; pushred $l1 typecheck-web c1 1" ) > "$T/$CASE/red.out" 2>&1; ev_signal at; } & p=$!
-  ev_wait at && [ -e "$T/$CASE/swapped" ] || fail "pushred $l1 typecheck-web c1 1 did not close cx: $(cat "$T/$CASE/red.out")"; ( eng 'locked retry cx' ) > "$T/$CASE/retry.out" 2>&1 & r=$!
-  wait_until 'lockwaits "$r" || ! kill -0 "$r" 2>/dev/null'; ev_signal go; wait "$p"; wait "$r"
+  ev_wait at && [ -e "$T/$CASE/swapped" ] || fail "pushred $l1 typecheck-web c1 1 did not close cx: $(cat "$T/$CASE/red.out")"
+  # A PID namespace can hide the waiter from /proc/locks. Signal from the retry at its first contested lock.
+  { eng 'flock() {
+      if [ "$1" = 9 ] && p_fdis 9 "$STATE"; then
+        command flock -n "$@" && return 0
+        : > "$T/$CASE/contended"
+        ev_signal retry
+      fi
+      command flock "$@"
+    }
+    locked retry cx' > "$T/$CASE/retry.out" 2>&1
+    ev_signal retry
+  } & r=$!
+  ev_wait retry
+  ev_signal go
+  wait "$p"
+  wait "$r"
+  [ -e "$T/$CASE/contended" ] || fail "retry cx did not wait for pushred to release the records lock"
   [[ $(< "$T/$CASE/retry.out") == *'cx closed as replaced'* ]] && [ "$(st 'select(.card == "cx") | "\(.step) \(.reason)"' | tail -n 1 | cut -c1-16)" = 'closed Replaced:' ] \
     || fail "retry cx, run while pushred closed cx as replaced: cx was given back, or retry did not say it was replaced: $(cat "$T/$CASE/retry.out" "$T/$CASE/red.out") $(st 'select(.card == "cx")')"
   fx_in "cd \"\$R\" && locked redpick"; c=$(cat "$T/$CASE/run.out"); c=${c%% *}

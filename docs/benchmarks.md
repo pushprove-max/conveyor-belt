@@ -536,7 +536,8 @@ With `--json`, each group also has `spread`: the standard deviation of each mean
 the number of cards that have a figure for Minutes waited a card.
 
 The Board shows the latest drift watch of a project on the Versions & Drift page of the [Benchmarks tab](board.md#benchmarks-tab),
-under **Drift watch**. Each figure there shows one of these:
+under **Drift watch**. The comparison includes retried cards even if they left the belt more than 30 days ago.
+Each figure there shows one of these:
 
 - **Moved, better** or **Moved, worse**: the two means are more than two standard errors apart. A standard error
   counts only the cards that have the figure: for Minutes waited a card, the cards in `waited`.

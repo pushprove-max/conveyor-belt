@@ -180,7 +180,7 @@ t_askheldquoted() {
 }
 
 # #3233's exception for a wait, from the default host file and pack: split part #12, released-but-held under #7, whose
-# body says `Depends on: #11`. relstop builds the snapshot for real (`snapshot --fresh`), so the wait is the pick's own.
+# body says `Depends on: #11`. relstop builds the snapshot for real (`snapshot --live --fresh`), so the wait is the pick's own.
 # Bugs it catches (review E7, E8): the hook read the waits of the kept snapshot, so a wait taken off on GitHub after that
 # snapshot still hid the part; and it took any closed line of #11's card as the end of the wait, so a shut card whose
 # issue is still open, which the pick still waits on, made the hook refuse.
@@ -198,7 +198,7 @@ t_askheldwaitstop() {
   [ "$RC" = 0 ] || fail "the split line or the shut card of #11 could not be written: $(cat "$T/$CASE/run.out")"
   out=$(relstop 2>&1)
   [ -z "$out" ] || fail "the stop hook refused on #12, which still waits on open #11 after its card was shut: $out"
-  [ -s "$ST/snapshot.json" ] || fail "relstop kept no snapshot, so the next step does not test a stale one"
+  [ -s "$ST/snapshot.live.json" ] || fail "relstop kept no live snapshot, so the next step does not test a stale one"
   # What GitHub holds after `control depends 12 remove 11` (the gh stub reads this file): #12 waits on nothing now,
   # while the kept snapshot still shows it waiting on #11.
   jq -c 'map(if .number == 12 then .body = "b" else . end)' "$STUB/issues.json" > "$STUB/issues.json.new" \

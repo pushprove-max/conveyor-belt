@@ -19,7 +19,7 @@ from .cards import readat
 from .facts import readjson, readtext
 from .jqv import fromdate_or, todate, unique
 from .jqv import loads as jload
-from .release import cksum
+from .release import cksum, drift_engines
 
 
 def _schema():
@@ -612,6 +612,7 @@ class Copy:
         self.export = None
         self.livecache = {}
         self.health = None
+        self.drift = None
 
 
 # A line counts for the card its text begins with (RECCOUNT, lib/snapshot.sh).
@@ -690,7 +691,7 @@ def indexed(f, k, issues, yes, config):
         k.arch = []
         archive = []
         # Older landings can still be waiting for a push or carried by the open PR.
-        for cid, in db.execute("SELECT card FROM cardlast WHERE step IN ('landed','filed','whole')"):
+        for cid, in db.execute("SELECT card FROM cardlast WHERE step IN ('landed','filed','whole','push')"):
             ids.add(("cards", cid))
         if isinstance(pr, dict) and pr.get("number"):
             for cid, line in db.execute("SELECT card,line FROM cards WHERE step='pushed'"):
@@ -727,6 +728,20 @@ def indexed(f, k, issues, yes, config):
                 raw.extend((n, line) for n, cid, line in db.execute("SELECT n,card,line FROM cards WHERE step='push'")
                            if (src, cid) not in ids)
             setattr(k, src, [line for _, line in sorted(raw)])
+        # Only drift needs older runs of the two latest engines. Keep them out of the live rows.
+        if not tests and f.o.get("panel") != "heals":
+            runs: dict[tuple[str, str], dict] = {}
+            for src in summaries.SOURCES:
+                for cid, line in db.execute(f"SELECT card,line FROM {src} WHERE step='worktree' AND card IS NOT NULL ORDER BY time,n"):
+                    work = jload(line)
+                    if isinstance(work.get("engine"), str):
+                        runs.setdefault((src, cid), work)
+            if runs.keys() - ids:
+                engines = drift_engines(runs.values())
+                k.drift = [[line for (source, cid), work in runs.items()
+                            if source == src and work["engine"] in engines
+                            for line, in db.execute(f"SELECT line FROM {src} WHERE card=? ORDER BY n", (cid,))]
+                           for src in summaries.SOURCES]
         k.pushes = loads(state.answer(db, "pushes", []))
         k.yes = [tuple(x.split("\t", 1)) for x in state.answer(db, "yes", [yes, f.st])]
         ended = dict(db.execute("SELECT n,line FROM ended WHERE at>=?", (since,)))
@@ -748,7 +763,7 @@ def indexed(f, k, issues, yes, config):
         k.apushes = rowsio.archpush(archive)
         k.ajudged = rowsio.judgedline(archive)
         if len(k.rows) == len(summaries.SOURCES):
-            names = ("rows", "arch", "cards", "retried", "pushes", "yes", "ended", "apushes", "ajudged", "oldChoices", "livecache", "testhistory")
+            names = ("rows", "arch", "cards", "retried", "drift", "pushes", "yes", "ended", "apushes", "ajudged", "oldChoices", "livecache", "testhistory")
             if tests:
                 names += ("timings",)
             cache[window] = key, k.revs["live"], {name: getattr(k, name) for name in names}

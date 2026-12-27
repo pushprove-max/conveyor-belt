@@ -299,14 +299,14 @@ t_branchretryfreshshut() {
 }
 
 # Review follow-up of #1754. What must stay true: branchmark() reads the retried file and writes it back whole under
-# the lock on $STATE.checked.lock, so the snapshot's copy (snapcopy(), lib/snapshot.sh) reads that file before the
+# the lock on $STATE.checked.lock, so the snapshot's indexed read sees that file before the
 # rewrite or after it, never between. The copy takes that lock and not the records' lock that `retry` holds. Bug it
 # catches: with no lock in branchmark(), a copy taken between its read and its write held the card's lines without
 # the branchPatch mark. Also caught: a lock taken only after that read. A python3 stand-in runs the real read of the
 # retried file by branchmark() (the state database's `ask -o <records>.tag lines retried`). Then it starts the real
 # `conveyor.sh snapshot --fresh`, and does not let branchmark() go on to its write until the snapshot's first wait at
 # that lock has come. The snapshot takes the lock and reads the retried file in its own Python process
-# (snapcopy() of pylib/snapshot/records.py), so the stand-in runs that process through snapwrap.py: at its first take
+# (indexed() of pylib/snapshot/records.py), so the stand-in runs that process through snapwrap.py: at its first take
 # of that lock, the wrapper records whether the lock was free (flock.got: the stand-in then also waits for the snapshot
 # to end) or held (flock.blocked). The snapshot's own read of the retried file under that lock is kept as
 # snapretried.jsonl.
@@ -338,7 +338,7 @@ EOF
 import contextlib, os, sys
 from pylib import locks
 from pylib.snapshot import records
-s, lock, real, ask, inlock = os.environ["BM_S"], os.environ["BM_ST"] + "/cards.jsonl.checked.lock", locks.held, records.ask, []
+s, lock, real, indexed, inlock = os.environ["BM_S"], os.environ["BM_ST"] + "/cards.jsonl.checked.lock", locks.held, records.indexed, []
 @contextlib.contextmanager
 def held(path, shared=False, wait=True):
     with contextlib.ExitStack() as x:
@@ -364,14 +364,12 @@ def held(path, shared=False, wait=True):
             yield fd
         finally:
             inlock.clear()
-def asked(folder, qs):
-    out = ask(folder, qs)
-    for (q, a), r in zip(qs, out):
-        if inlock and q == "lines" and a == ["retried"]:
-            with open(s + "/snapretried.jsonl", "w", encoding="utf-8") as w:
-                w.writelines(l + "\n" for l in r)
-    return out
-locks.held, records.ask = held, asked
+def read_index(f, k, *args):
+    indexed(f, k, *args)
+    if inlock:
+        with open(s + "/snapretried.jsonl", "w", encoding="utf-8") as w:
+            w.writelines(l + "\n" for l in k.retried)
+locks.held, records.indexed = held, read_index
 exec(sys.argv.pop(1), {"__name__": "__main__"})
 EOF
   chmod +x "$s/bin/python3" || fail "the stand-in could not be made runnable"

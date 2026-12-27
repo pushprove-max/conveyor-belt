@@ -416,7 +416,10 @@ t_ovlhistory() {
   for i in $(seq 100 119); do
     printf '{"card":"c-old-%s","issue":%s,"step":"landed","time":"2026-11-01T00:02:%02dZ","tokens":{"claude":0,"codex":0},"result":"ok","sha":"s%s","reason":""}\n' "$i" "$i" "$((i - 100))" "$i" >> "$ST/cards.jsonl"
   done
-  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2'
+  # The picker skips landed work. Give the judge the batch whose duplicates history must exclude.
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && qc="[\"cQ\"]" && bc=$(jq -cs "[.[0]]" "$ST/cards.jsonl") &&
+    h=$(ovlhistory "$(turncards history)" "[7]" "[4]" "$qc" "$bc" "$is") &&
+    overlapcall "[7]" "[4]" "$is" "$c" "$qc" "$bc" "$h"'
   unset CONVEYOR_OVERLAP_CMD
   [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlap failed (exit $RC): $(cat "$T/$CASE/run.out")"
   jq -e '

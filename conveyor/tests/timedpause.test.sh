@@ -86,6 +86,7 @@ t_timedpauseturnopen() {
   local setup_env='nopack=1 pusher="" FOLLOW="" serve="" lim="" base=6 cap=6 htold="" told="" ttook=0 rtried=0 atried=0 mhold=""; pushturn() { :; }; askjob() { :; }'
   setup '[]'
   # Future pauseUntil stays paused and logs nothing.
+  : > "$ST/cards.jsonl"
   jq -cn '{mode: "pause", pauseUntil: "2026-01-01T01:00:00Z", signin: null}' > "$ST/control.json"
   CONVEYOR_NOW=1767225600 fx_in "$setup_env; turnopen 2>\"\$T/\$CASE/err.future\"; echo \"now=\$now\""
   [ "$(jq -c '[.mode, .pauseUntil]' "$ST/control.json")" = '["pause","2026-01-01T01:00:00Z"]' ] \
@@ -206,6 +207,7 @@ t_snapmodeexpire() {
   local setup_env='nopack=1 pusher="" FOLLOW="" serve="" lim="" base=6 cap=6 htold="" told="" ttook=0 rtried=0 atried=0 mhold=""; pushturn() { :; }; askjob() { :; }'
   local m0 m1
   setup '[]'
+  : > "$ST/cards.jsonl"
   jq -cn '{mode: "pause", pauseUntil: "2026-01-01T01:00:00Z", guard: 98, held: [7], order: [3], signin: null}' > "$ST/control.json"
   jq -cn '{control: {mode: "pause", pauseUntil: "2026-01-01T01:00:00Z", guard: 98, held: [7], order: [3], signin: null}, health: {state: "paused", reason: null, time: "2026-01-01T00:00:00Z", guard: null, diskFreeKb: 10000000}, cost: {todayExact: 0}}' > "$ST/snapshot.json"
   touch -d '2026-01-01T00:00:00Z' "$ST/snapshot.json"

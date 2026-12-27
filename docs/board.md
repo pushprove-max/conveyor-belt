@@ -1801,6 +1801,7 @@ The Board records each successful action in the ruling log.
   the green chip **Nothing needs you**, a tile with the count of pushes that fail and are tried again, and, when a fix
   card for one is on the belt, **Fix card** with the issue of each fix card as a link and the chip **on the belt**.
   Only the first three fix cards show. When there are more, a button such as **2 more** shows the others in its place.
+  If a check stops a push, the Board tracks the fix even when the change landed more than 30 days ago.
   When the fix card of a push that fails a check has landed, the blocked card shows the check as code with the chip
   **on main**, and the fix card with the chip **landed**.
 - **The whole test fails on main.** The row shows a tile with the count of failing cases, then the first three
