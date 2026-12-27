@@ -43,10 +43,10 @@ plandraftsave() {
   m=$(planmarked "$3") || return 1
   o=$(jq -r '.draftFrom.of // ""' "$d/plan.json") && v=$(jq -r '.draftFrom.mockup // ""' "$d/plan.json") || return 1
   [ -n "$o" ] || { echo "the record of plan $1 has no draftFrom: what the draft was given is not known"; return 4; }
-  x=$(jq -Rsc --arg v "$v" "$PLANDECJQ"'def one($w): fenceblocks($w) | if length == 0 then {why: "the answer has no \($w) block"}
+  x=$(jq -nc --rawfile answer /dev/stdin --arg v "$v" "$PLANDECJQ"'def one($w): fenceblocks($w) | if length == 0 then {why: "the answer has no \($w) block"}
       elif length > 1 then {why: "the answer has \(length) \($w) blocks, not one"}
       elif .[0] == null then {why: "its \($w) block has no closing line of three backticks"} else {t: .[0]} end;
-    one("plan") as $p | one("issues") as $i
+    $answer | one("plan") as $p | one("issues") as $i
     | if $p.why != null then $p elif $i.why != null then $i elif ($p.t | test("\\S") | not) then {why: "its plan block is empty"}
       else (try {v: ($i.t | fromjson)} catch null) as $j
         | if $j == null then {plan: $p.t, repair: $i.t}

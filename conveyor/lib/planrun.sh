@@ -294,7 +294,7 @@ plandecsave() {
       + (if ($o | type) == "object" and ($o.chosen | type) == "string" and any($x.dec.options[]; .id == $o.chosen) then {chosen: $o.chosen} else {} end)') \
       && prvput "$id" decision "${f##*/}" "$x" > /dev/null \
       && planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg a "decision/${f##*/}" '{run: $n, kind: "saved", time: $now, artifact: $a}')" || return 1
-  done < <(jq -Rsc "$PLANDECJQ"'decblocks[]' <<<"$m")
+  done < <(jq -nc --rawfile answer /dev/stdin "$PLANDECJQ"'$answer | decblocks[]' <<<"$m")
 }
 # <cli> <output file>: the answer of a turn without a mockup.
 plananswer() {
@@ -398,7 +398,7 @@ planwatch() {
       l=$p$l p=''
       [ "$rc" = 0 ] || [ -n "$l" ] || break
       printf '%s\n' "$l" >> "$o"
-      jq -Rc --argjson n "$2" "$PLANTEXT" <<<"$l" >> "$d/events.jsonl" 2> /dev/null
+      jq -nc --rawfile line /dev/stdin --argjson n "$2" '$line | '"$PLANTEXT" <<<"$l" >> "$d/events.jsonl"
     fi
     [ -z "$cut" ] || continue
     if [ "$rc" -le 128 ] && [[ $l == *'"usage"'* || $l == *'"tokens"'* ]]; then :
@@ -607,7 +607,7 @@ planmockups() {
 }
 # <file>: a decision's text read as JSON, or null when it is not JSON or not of the form of a decision (decwhy,
 # jq/plandecision.jq), as plandecisions() lists it and planpick() picks from it.
-plandecread() { jq -Rsc "$PLANDECJQ"'try (fromjson | if decwhy == null then . else null end) catch null' "$1"; }
+plandecread() { jq -nc --rawfile dec "$1" "$PLANDECJQ"'try ($dec | fromjson | if decwhy == null then . else null end) catch null'; }
 # <id>: its decisions as the Board's Decisions stage reads them (parts/plan-decisions.js decisionsOf), a JSON object
 # {decisions, names, shas}: decisions the text of each decision (plandecnames()) by name, read as JSON, or null when it
 # is not JSON or not of the form of a decision (decwhy, jq/plandecision.jq); names each one's <name>, in the same order
@@ -697,7 +697,7 @@ planbatch() {
     heldform t y "${tb[2 * k]}" "${tb[2 * k + 1]}" "$line" "${ns[@]:0:k}"
     ghnamed t "$t"; ghnamed y "$y"; out+=("$t" "$y")
   done
-  x=$(printf '%s\0' "${out[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {at: ($i / 2 + 1), title: .[$i], body: .[$i + 1]}]') \
+  x=$(printf '%s\0' "${out[@]}" | jq -nc --rawfile fields /dev/stdin '$fields | split("\u0000")[:-1] | [range(0; length; 2) as $i | {at: ($i / 2 + 1), title: .[$i], body: .[$i + 1]}]') \
     && x=$(benefitmarked "$x" 2> /dev/null) || return 1
   ui='[]'; [ "$mk" = false ] || { ui=$(pfuilines "$b") && rs=$(pfuiranges "$ui" "$mf"); } || return 1 # a fenced `Mockup lines:` line is an example
   jq -c --argjson mk "$mk" --argjson ui "$ui" --argjson rs "$rs" --arg mn "$mn" --arg ms "$ms" "$SEE$BENEFIT"'(length == 1) as $single

@@ -326,6 +326,39 @@ pd_setup() {
     > "$T/$CASE/issues.json" || fail "issues JSON could not be written"
 }
 
+# jq raw reads split UTF-8 inside long events, review answers, draft bodies and decisions.
+t_planutf8() {
+  local text decision issues review d
+  pd_setup
+  text=$(jq -nr '"a" + ("— “one” " * 1200)')
+  decision=$(jq -cn --arg t "$text" '{id:"D1",title:"Store",summary:$t,options:[{id:"A",name:"a"},{id:"B",name:"b"}]}')
+  issues=$(jq -c --arg t "$text" '.[1].body += $t' "$T/$CASE/issues.json")
+  pl_draft "$issues" "$T/$CASE/draft"
+  printf '```decision\n%s\n```\n' "$decision" > "$T/$CASE/decision"
+  review=$(jq -cn --arg t "$text" '{findings:[{detail:$t}]}')
+  jq -cn --arg t "$review" '{type:"text",part:{text:$t}}' > "$T/$CASE/event"
+  d=$ST/plans/p1
+  mkdir -p "$d/runs" "$d/artifacts/decision" || fail "create plan"
+  echo '{"id":"p1","planRev":1,"run":1,"draftFrom":{"of":"input"}}' > "$d/plan.json"
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && . "$HERE/commands/plan-file.sh" || exit 1
+    kd=$T/$CASE
+    planwatch p1 1 claude < "$kd/event"
+    planmocktext "$PLANS/p1/runs/1.out" > "$kd/mock" &&
+      prvanswer "$kd/event" findings > "$kd/review" &&
+      plandecsave p1 1 "$(<"$kd/decision")" &&
+      plandecisions p1 > "$kd/list" &&
+      plandraftsave p1 1 "$(<"$kd/draft")" 0.1 &&
+      planbatch p1 > "$kd/batch"'
+  [ "$RC" = 0 ] || fail "planner readers failed: $(cat "$T/$CASE/run.out")"
+  [ "$(<"$T/$CASE/mock")" = "$review" ] || fail "mockup text changed"
+  [ "$(jq -r 'select(.kind=="text").text' "$d/events.jsonl")" = "$review" ] || fail "live text changed"
+  [ "$(<"$T/$CASE/review")" = "$review" ] || fail "review text changed"
+  [ "$(jq -r .summary "$d/artifacts/decision/D1")" = "$text" ] || fail "saved decision changed"
+  [ "$(jq -r '.decisions[0].summary' "$T/$CASE/list")" = "$text" ] || fail "listed decision changed"
+  jq -e --arg t "$text" '.issues[1].body | endswith($t)' "$d/artifacts/decision/batch" >/dev/null || fail "saved issue changed"
+  jq -e --arg t "$text" '.[1].body | contains($t)' "$T/$CASE/batch" >/dev/null || fail "listed issue changed"
+}
+
 # Issue 3901. Bug it catches: fenceblocks() matched only three backticks, no space, and lowercase tags, so
 # plandraftsave() failed with "the answer has no plan block" on plans wrapped in four backticks (containing nested
 # triple-backtick code blocks), tilde fences, spaced tags, or mixed-case tags.
