@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Test actions (README.md, Test actions): `conveyor.sh testaction <judge|explain> <test file>` asks the Tests seat
 # (the control record's tests: {cli, model, effort}) about one test file of the project, in one headless session that
-# needs no code review and files no issue: judge (is the file worth its cost: keep, speed up, split, merge or delete;
-# or stabilise, when its failures have a cause in the test; or indirect, when it checks what it protects through a proxy)
+# needs no code review and files no issue: judge (test health, failures and hollow cases)
 # or explain (which card and what cause made it slower). With no Tests seat set it starts nothing and says why (exit 2).
 # The session is given the file, its recorded times from the test lines of the card records (times, clocks, timed) and
 # from the whole-suite runs, as the Tests page shows them, the
@@ -37,7 +36,7 @@ TAHOLLOWASK="name each hollow case of the file, a case that passes without provi
 # What it is asked of the waits (#189): the Tests page marks a file Waits when its last run took more than 2 times its
 # CPU time on the clock (WAITRATIO, lib/testrun.sh).
 TAWAITASK="When its recent runs took more than 2 times their CPU seconds on the clock (clocks against times, or sec against cpu, above), the file waits more than it works: name each wait in it on a line of its own: WAIT: <case> | <kind> | <file:line> | <one-line reason>. The kind is one of: sleep, polling, timeout, lock, network, other. Give no WAIT line when it does not wait."
-TAJUDGE="You judge one test file of this project: is it worth what it costs on every test run? Choose one: keep it, speed it up, split it, merge it with another test file (name that file), delete it, stabilise it, or rewrite it as direct checks (indirect). Give the evidence for your choice: its recorded times below, what it tests, whether another test already proves the same behaviour, and why it failed in its recent failures below. A failure with the verdict card is the test doing its job: the change of that card broke what the test checks. Choose stabilise when its failures with the verdict flaky, slow or main have a cause in the test itself: shared state, timing, order, environment or a fixture. For stabilise, name the cause of each failing case on a line of its own: CAUSE: <case> | <kind> | <one-line reason>. The kind is one of: shared state, timing, order, environment, fixture. Say what the file protects, and whether it checks that directly or through a proxy: running other test files or the suite runner, running the real loop, or waiting on a real process with a poll such as wait_until. Choose indirect when it checks through a proxy, and name each proxy part on a line of its own: DIRECT: <what it protects> | <the direct check that would replace it> | <the cases that must keep passing, comma-separated>. A field of a DIRECT line holds no |, and its cases are the names of cases this test file defines. Before your verdict, report: the ranked bottlenecks driving CPU or wall time; which setup, fixture or process boundaries are required to test the real behaviour versus avoidable overhead; whether local simplification suffices or a structural rebuild (shared fixtures, deterministic sync, narrowest real caller, split or merge) is needed; and the key behavioural invariants that any change must preserve. Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Beside your verdict, $TAHOLLOWASK $TAWAITASK End your answer with one line: VERDICT: <keep | speed up | split | merge | delete | stabilise | indirect>"
+TAJUDGE="You judge one test file of this project: assess test health. Choose keep, delete or stabilise. Give the evidence for your choice: its recorded times below, what it tests, whether another test already proves the same behaviour, and why it failed in its recent failures below. A failure with the verdict card is the test doing its job: the change of that card broke what the test checks. Choose stabilise when its failures with the verdict flaky, slow or main have a cause in the test itself: shared state, timing, order, environment or a fixture. For stabilise, name the cause of each failing case on a line of its own: CAUSE: <case> | <kind> | <one-line reason>. The kind is one of: shared state, timing, order, environment, fixture. Say what the file protects and diagnose flaky cases. Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Beside your verdict, $TAHOLLOWASK $TAWAITASK End your answer with one line: VERDICT: <keep | delete | stabilise>"
 # A judge's lines `<tag>: <case> | <kind> | <reason>`, from its text: each {case, kind, reason}, or false for a line
 # that starts with the tag and does not read as a case, one of the kinds and a reason. A line may start with the marks
 # of a list, quote or emphasis, as the VERDICT line may.
@@ -458,10 +457,12 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
     run:2) tafile "$2"; return ;;
     debug:*) shift; tadebug "$@"; return ;;
     pattern-scan:*) shift; patternscan "$@"; return ;; # lib/patternscan.sh: the Tests seat (taseat()) unless --model
+    optimize:3) [ "$2" = stop ] && spstopok "$3" optimize && tastop "$3"; return ;;
+    optimize:2 | optimize-bulk:*) opask "$@"; return ;;
     judge:2 | explain:2 | suite-plan:*) ;;
-    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction ssot-audit stop <id> | testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction fallback-audit stop <id> | testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction guard-audit stop <id> | testaction stop <id>" >&2; return 2 ;;
+    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction optimize <file> | testaction optimize stop <id> | testaction optimize-bulk <file>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction ssot-audit stop <id> | testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction fallback-audit stop <id> | testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction guard-audit stop <id> | testaction stop <id>" >&2; return 2 ;;
   esac
-  local how=$1 f=${2:-} cli model effort id out sha
+  local how=$1 f=${2:-} cli model effort sha
   taseat || return # lib/testdebug.sh
   [ "$how" != suite-plan ] || { shift; suiteplan "$cli" "$model" "$effort" "$@"; return; } # lib/suiteplan.sh, on the seat read here
   # A path of the repo as main has it now (sha, the commit the session reads, even when it is queued): no absolute
@@ -469,11 +470,18 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
   sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)
   [[ -n $sha && -n $f && $f != /* && /$f/ != */../* && /$f/ != */./* && $f != *$'\n'* ]] && [ "$(git -C "$MAIN" cat-file -t "$sha:$f" 2>/dev/null)" = blob ] \
     || { echo "conveyor: $f is not a file of $BRANCH; no session started" >&2; return 2; }
-  id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+  taenqueue "$how" "$f" "$sha"
+}
+# Record the caller's resolved seat and revision before asking the shared queue.
+taenqueue() { # <action> <file> <sha> [challenger seat]
+  local how=$1 f=$2 sha=$3 id rec
+  id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n') || return
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
-  taput "$TESTACTS/$id.json" "$(jq -cn --arg id "$id" --arg a "$how" --arg f "$f" --arg p "$REPO" --arg t "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson l "$TESTACTION_TIMEOUT" \
-    --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg z "$zone" --arg hr "$hours" '{id: $id, action: $a, file: $f, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, limit: $l, verdict: null}
-      + if $a == "explain" then {zone: (if $z == "" then null else $z end), hours: $hr} else {} end')" \
+  rec=$(jq -cn --arg id "$id" --arg a "$how" --arg f "$f" --arg p "$REPO" --arg t "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson l "$TESTACTION_TIMEOUT" \
+    --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg z "${zone:-}" --arg hr "${hours:-}" --argjson challenger "${4:-null}" '{id: $id, action: $a, file: $f, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, limit: $l, verdict: null}
+      + if $a == "optimize" then {sha:$h, challenger:$challenger}
+        elif $a == "explain" then {zone: (if $z == "" then null else $z end), hours: $hr} else {} end') &&
+    taput "$TESTACTS/$id.json" "$rec" \
     || { echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
   taask "$id"
 }
@@ -493,11 +501,16 @@ taask() { # <id>
   echo "$1"
 }
 taqueue() {
-  local a n p id fs
+  local a n p id fs busy kind
   { exec {TALOCK}>>"$TESTACTS/queue.lock"; } 2>/dev/null && flock "$TALOCK" || { echo "conveyor: the test actions' queue could not be locked; nothing started" >&2; return 1; }
   while fs=("$TESTACTS"/*.json) && [ -e "${fs[0]}" ] && a=$(jq -cs 'map(objects)' "${fs[@]}" 2>/dev/null); do
-    n=0; for p in $(jq -r '.[] | select(.state == "running") | .pid | numbers' <<<"$a"); do ! kill -0 "$p" 2>/dev/null || n=$((n + 1)); done
-    id=$(jq -r '[.[] | select(.state == "queued")] | sort_by(.asked) | first | .id // empty' <<<"$a")
+    n=0 busy=false
+    while read -r p kind; do
+      kill -0 "$p" 2>/dev/null || continue
+      n=$((n + 1))
+      [ "$kind" != optimize ] || busy=true
+    done < <(jq -r '.[] | select(.state == "running") | [(.pid | numbers), .action] | select(length == 2) | @tsv' <<<"$a")
+    id=$(jq -r --argjson busy "$busy" '[.[] | select(.state == "queued" and ($busy and .action == "optimize" | not))] | sort_by(.asked) | first | .id // empty' <<<"$a")
     [ "$n" -lt "$TAMAX" ] && [ -n "$id" ] && tastart "$id" || break
   done
   exec {TALOCK}>&-
@@ -517,23 +530,23 @@ tastart() { # <id>
     ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; tarunfile "$r" "$wt" ) >> "$f.err" 2>&1 < /dev/null 8>&- {TALOCK}>&- &
   elif ! tagh; then tafail "$1" "the test actions' gh could not be made"; return
   elif [ "$how" = debug ]; then tadebugstart "$1" "$r" "$wt" # lib/testdebug.sh
-  elif [[ $how != @(suite-plan|pattern-scan|judge|explain) ]]; then
+  elif [[ $how != @(suite-plan|pattern-scan|judge|explain|optimize) ]]; then
     ca_spec "$how" || { tafail "$1" "unknown test action $how"; return; }
     # ca_run writes its PID before scanning so taqueue can release TALOCK.
     ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; ca_run "$r" "$wt" ) >> "$f.err" 2>&1 < /dev/null 8>&- {TALOCK}>&- &
   else
-    if [ "$how" = suite-plan ]; then facts=''; spcommit "$1" || return; elif [ "$how" = pattern-scan ]; then facts=''; psfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spcommit(), lib/suiteplan.sh: its sha and r
+    if [ "$how" = optimize ]; then facts="" p=""; elif [ "$how" = suite-plan ]; then facts=''; spcommit "$1" || return; elif [ "$how" = pattern-scan ]; then facts=''; psfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spcommit(), lib/suiteplan.sh: its sha and r
     # The facts as the session reads them: an explain's with each time as the Board that asked shows it (tawhen(), in
     # its zone: TZ, read by jq's strflocaltime).
     shown=$facts
     [ "$how" != explain ] || shown=$([ -z "$zone" ] || export TZ=$zone; jq -c "$(tawhen "$hours")"' walk(if type == "object" and has("time") then .time |= when else . end)' <<<"$facts") \
       || { tafail "$1" "the records of $t could not be read"; return; }
-    out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$tc" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
+    out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$tc" != antigravity ] && [ "$(jq -r .challenger.agent <<<"$r")" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
       || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the session reads could not be made: ${out:0:300}"; return; }
     # A suite plan's facts are of that copy, the files its session reads (spfacts(), lib/suiteplan.sh: its r and p).
     [ "$how" != suite-plan ] || spfacts "$1" "$wt" || { tadrop "$wt"; return; }
     if [ "$how" = judge ]; then p=$TAJUDGE; elif [ "$how" = explain ]; then p=$TAEXPLAIN; fi
-    [ "$how" = suite-plan ] || [ "$how" = pattern-scan ] || p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
+    [[ $how = @(suite-plan|pattern-scan|optimize) ]] || p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
       + (if .newest == null then "none recorded" else "\(.newest.run), \(.newest.time): \(.newest.result). When you say how its newest run ended, say it of this run and name it" end)
       + ".\n\nIts recorded times, from the test lines of the card records, the whole-suite runs and the test-speed survey, oldest first (times: its CPU seconds in a card run; clocks: its seconds on the clock in that run; timed: its seconds and CPU seconds in a run of a card that changed it; carried: true, that card step kept it as passed and did not run it, its times are those of an earlier step of that card; whole: true, a whole-suite run, and hand: true, a run of chosen test files by hand, each with its CPU seconds (cpu), seconds on the clock (sec) and result; survey: true, the time the test-speed survey saved for it, with its cpu and sec and no result):\n"
       + (if .runs == [] then "none recorded" else .runs | map(tojson) | join("\n") end)
@@ -736,7 +749,7 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
       wait "$tp" 2>/dev/null; kill "$k" 2>/dev/null; wait "$k" 2>/dev/null
     fi
     exec {tx}>&-; wait "$txp" 2>/dev/null
-    [ -z "$stopped" ] && [ -z "$px" ] && loginfallback "$rc" "$cli" "$ev" "$err" || break
+    [ "$_how" != optimize ] && [ -z "$stopped" ] && [ -z "$px" ] && loginfallback "$rc" "$cli" "$ev" "$err" || break
     px=1
   done
 }
@@ -753,7 +766,12 @@ tarun() { # <the record> <worktree> <prompt>
   f=$TESTACTS/$id
   taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || { tadrop "$wt"; return 1; }
   : > "$f.txt"; acct=$(ctlacct "$(ctl 2>/dev/null)"); [ "$cli" != claude ] || claudedyn # CLAUDE_DYN, CLAUDE_HL, CLAUDE_RESTRICT (lib/control.sh)
-  tasess "$cli" "$model" "$effort" "$acct" "$wt" "$3" "$f.txt" "$f.events" "$f.err" "$lim"
+  if [ "$how" = optimize ]; then
+    oprun || rc=$?
+    if (( EPOCHSECONDS - t0 >= lim )); then rc=124; fi
+  else
+    tasess "$cli" "$model" "$effort" "$acct" "$wt" "$3" "$f.txt" "$f.events" "$f.err" "$lim"
+  fi
   if [[ $how == debug && $cli == @(antigravity|opencode) ]]; then
     rm -rf "$wt.briefs" "$wt.settings" "$wt.trailers" "$wt.guardfail" "$wt.refusals" "$wt.shots.d" "$wt.opencode.json" "$wt.ochome"
   fi

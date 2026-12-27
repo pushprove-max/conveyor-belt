@@ -36,7 +36,8 @@ stuckcard() { # <card> [turn | any | retry] [fresh: with turn, the card's record
     [[ $path != "$anchor" && $f =~ ^[0-9]+$ ]] && [ "$f" -gt "$m" ] && m=$f
   done < <(p_mtimes "$CARDS/$c" "$CARDS/$c".* "$CARDS/mainrun/$c".* "$CARDS/hiddenrun/$c".* 2>/dev/null)
   now=$(p_awake)
-  if [[ -e $CARDS/$c.live || -e $CARDS/mainrun/$c.live || -e $CARDS/mainrun/$c.unfixed.live || -e $CARDS/mainrun/$c.repair.live ]]; then
+  if [[ -e $CARDS/$c.live || -e $CARDS/mainrun/$c.live || -e $CARDS/mainrun/$c.unfixed.live || -e $CARDS/mainrun/$c.repair.live ||
+        -e $CARDS/mainrun/$c.speed.base.live || -e $CARDS/mainrun/$c.speed.change.live ]]; then
     echo "$m $now" > "$anchor"
     return 1
   fi

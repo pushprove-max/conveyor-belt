@@ -1585,9 +1585,10 @@ entry stays, marked `open` or `unsure`. Each entry stays on, or leaves, its own 
 docs sweep card holds is not checked. The check costs about $0.02 for each entry at list price. `conveyor.sh heals check
 stop` stops it, and a stopped check changes nothing on either list ([Commands](commands.md)).
 `conveyor.sh heals fix` fixes the open `cleanup` entries about a comment, a file header or doc text, with no card, in
-four steps. A small model changes the comment and doc text. Two checks with no model follow: the code of the file must
-be the same, and the project's checks must pass. A judge model then grades each change, and a larger model takes each
-entry that did not pass. The changes that passed land with no review and no Test step, and their entries leave the
+four steps. A small model changes the comment and doc text. Conveyor checks the file size and rejects changes to
+code, tool instructions in comments or other files. A judge model then grades each change, and a larger model
+takes each entry that did not pass. Before each landing, Conveyor runs the project's checks on the changes together
+on current main. The changes that pass land with no review and no Test step, and their entries leave the
 list as fixed, along with entries that the larger model calls `STALE`. Each other entry stays, with the mark `fix` and
 its reason. If a commit fails to land, entries from the other commits keep their results. Use **Land the saved work**
 on the Self-heals tab to try a kept branch again. The pack's `heals.fix` sets the default of the

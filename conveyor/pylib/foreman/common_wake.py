@@ -429,8 +429,10 @@ def _unrep(r, repo, seen):
 
 RETRYABLE = r''' | arrays | .[] | objects | select((.issue | numbers) > 0 and .reviewRetried != true and (.reason | strings
     | test("\\Athe fix for \\[P[0-3]\\][\\s\\S]* did not hold after [0-9]+ rounds?( \\[[\\s\\S]*\\])?\\z"))) | "\(.card)\t\(.issue)"'''
-HELDNAMES = r''' | arrays | .[] | objects | (.reason | strings | heldnames($r)) as $n
-    | select($n != []) | "\(.card)\theld\t\($n | join(", ") | gsub("[\t\r\n]+"; " "))"'''
+HELDNAMES = r''' | arrays | .[] | objects | (.reason | strings) as $why
+    | if $why | approvalblock then "\(.card)\theld\ta visible change is not approved (card \(.card))"
+      else ($why | heldnames($r)) as $n
+        | select($n != []) | "\(.card)\theld\tits reason names \($n | join(", ") | gsub("[\t\r\n]+"; " "))" end'''
 _HELDIN = []
 
 
@@ -444,14 +446,10 @@ def heldin():
 
 def retryable(text, path, repo, main, err, seen, *, host=None):
     """The cards of the blocked list at path (".blocked" of a health text, ".health.blocked" of a snapshot's) that the
-    standing kind review-retry gives back, each "<card> TAB <issue>", and of all its review's blocks those that hold a
-    word of auto.reserved or an item of the owner's profile, "<card> TAB held TAB <the words>". Given back: blocked by
-    its review ("the fix for [P1] ... did not hold after <n> rounds", a reason card.sh no longer writes since issue
-    1670, so only a block already in the card records matches; as the Board's reviewWhy reads it, with any notes
-    block() adds after it in brackets, lib/push.sh), with an issue, its reason holding no word of `conveyor.sh auto
-    reserved` (case-insensitive, on word boundaries: HELDIN, lib/standing.sh), and not reported yet (seen). Such a card
-    whose reason holds one is left for the owner: it is given held, reported or not, so its wake and each 30-minute
-    reminder of it say so and name the words. Not a card that came after a review-retry of its issue (health's
+    standing kind review-retry gives back, each "<card> TAB <issue>". A repeated finding that blocks the card
+    (cardfix) waits for the owner if the review marked a visible change as unapproved or the reason names a
+    reserved word or profile item (HELDIN, lib/standing.sh). Return "<card> TAB held TAB <why>" even for a
+    reported card so reminders say why. Retry only unreported cards, once per issue (health's
     reviewRetried, lib/views.sh): review-retry gives an issue back once, and the second block waits for the owner, who
     has it in Needs you (lib/needsask.sh needsask) even with auto on. None unless
     the kind is on in the pack now, as `conveyor.sh auto standing` on the record's host reads it: a kept snapshot's
@@ -476,7 +474,7 @@ def retryable(text, path, repo, main, err, seen, *, host=None):
 
 def rrheld(rr, rows):
     """rows (<key> TAB ... with the wake's text in the fourth field), each of a card retryable() holds for the owner
-    (rr, its lines) ending "; review-retry left it for the owner: its reason names <the words>". Bug (issue 1657): that
+    (rr, its lines) ending "; review-retry left it for the owner: <why>". Bug (issue 1657): that
     wake read as a block review-retry takes, so the Foreman took no step and the owner was never asked."""
     n = {"blocked:" + f[0]: fld(f, 2) for f in (x.split("\t") for x in rr) if fld(f, 1) == "held"}
     out = []
@@ -484,7 +482,7 @@ def rrheld(rr, rows):
         f = r.split("\t")
         if f[0] in n and fld(f, 3) != "":
             f += [""] * (4 - len(f))
-            f[3] += "; review-retry left it for the owner: its reason names " + n[f[0]]
+            f[3] += "; review-retry left it for the owner: " + n[f[0]]
             r = "\t".join(f)
         out.append(r)
     return out

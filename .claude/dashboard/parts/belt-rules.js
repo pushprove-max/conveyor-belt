@@ -167,7 +167,7 @@
   function waitWords(c) {
     const o = c && typeof c === 'object' ? c : {};
     const l = o.track && typeof o.track === 'object' ? o.track.label : null;
-    if (typeof l === 'string' && /^waiting for \S/.test(l)) return l;
+    if (typeof l === 'string' && /^wait(?:ing|s) for \S/.test(l)) return l;
     const w = o.waitsOn && typeof o.waitsOn === 'object' ? o.waitsOn : {};
     return `waiting on ${typeof w.name === 'string' && w.name ? w.name : num(w.issue) ? `#${w.issue}` : 'a card'}${w.state ? ` (${w.state})` : ''}`;
   }

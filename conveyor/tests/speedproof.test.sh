@@ -156,3 +156,215 @@ t_testrunnable() {
   [ "$RC" = 0 ] && [ "$got" = $'tests/a.test.sh\ntests/spec_one.sh' ] \
     || fail "testrunnable with custom tests.patterns gave wrong list (exit $RC): $got"
 }
+
+# Old CPU readings and summed case seconds must never stand in for current file CPU.
+t_pairtimes() {
+  setup '[]'
+  fx_in '
+    w=$STUB/sample
+    mkdir -p "$w.testlog/results"
+    printf "TESTRUN sec\ta\t8\t7\nTESTRUN sec\tb\t4\t3\n" > "$w.reported"
+    printf "TESTRUN sec\tc\t99\t90\n" > "$w.oldtimes"
+    echo "{\"file\":\"a\",\"case\":\"one\",\"sec\":5}" > "$w.testlog/results/a"
+    echo "{\"file\":\"b\",\"case\":\"two\",\"sec\":1}" > "$w.testlog/results/b"
+    if pairtime "$w" a c; then exit 1; fi
+    base=$(pairtime "$w" a b) || exit 1
+    # A 25% saving below one CPU second cannot pass on percentage alone.
+    printf "%s\n" "{\"cpu\":2}" "{\"cpu\":1.5}" "{\"cpu\":2}" "{\"cpu\":1.5}" "{\"cpu\":2}" "{\"cpu\":1.5}" |
+      pairscore | jq -e ".outcome == \"fail\"" >/dev/null || exit 1
+    change=$(jq -c ".cpu = 8.5" <<<"$base")
+    printf "%s\n" "$base" "$change" "$base" "$change" "$base" "$change" | pairscore'
+  [ "$RC" = 0 ] && tail -1 "$T/$CASE/run.out" | jq -e '
+    .outcome == "fail" and .wins == 3 and .medians.base == {cpu:10,wallSec:12,caseSec:6}
+      and .after == 8.5 and [.pairs[].delta] == [1.5,1.5,1.5]' >/dev/null ||
+    fail "stale CPU, mixed timings or a 15% saving passed: $(cat "$T/$CASE/run.out")"
+}
+
+# A measured brief must skip HEAD, but a corrupt profile must still run the target on HEAD.
+t_pairbrief() {
+  sp_setup
+  fx_in '
+    cd "$CONVEYOR_MAIN" || exit 1
+    tests() { cat "$1.rerun" >> "$STUB/runs"; }
+    testfails() { echo "{\"okcases\":[{\"cases\":[\"one\",\"two\"]}]}"; }
+    brief() {
+      local issue
+      issue=$(jq -cn --argjson p "$1" '"'"'{sha:"abc",profile:$p,rootCause:"a:1",levers:["reuse"],
+        permittedHelpers:["a"],invariants:["keep"],challengerNotes:{disposition:"APPROVE",objections:["wait"]}}
+        | {title:"Optimize the test file tests/slow.test.sh",body:("Optimize tests/slow.test.sh using this measured plan.\n\n" + tojson)}'"'"')
+      speedbrief c7 "$CONVEYOR_MAIN" tests/slow.test.sh "$issue"
+    }
+    brief "{\"file\":\"tests/slow.test.sh\",\"sha\":\"abc\",\"caseCount\":1,\"cases\":[{\"case\":\"hot\",\"sec\":7}]}" > "$STUB/measured" &&
+      [ ! -e "$STUB/runs" ] && brief "\"bad\""'
+  [ "$RC" = 0 ] && grep -q '"case":"hot".*"a:1".*"reuse".*"a".*"keep".*"wait"' "$STUB/measured" &&
+    [ "$(cat "$STUB/runs")" = $'fail\ttests/slow.test.sh' ] && grep -q 'HEAD run found 2 cases' "$T/$CASE/run.out" ||
+    fail "lost profile or wrong HEAD fallback: $(cat "$STUB/measured" "$T/$CASE/run.out")"
+}
+
+sp_plan() {
+  local wt=$1
+  sp_setup
+  echo 'source tests/helpers/mod.sh' >> "$R/tests/other.test.sh"
+  git -C "$R" commit -qam reader && git -C "$R" worktree add -q --detach "$wt" || fail "reader fixture"
+  echo changed >> "$wt/tests/helpers/mod.sh"
+  git -C "$wt" add -A || fail "stage planned helper"
+  jq -cn --arg sha "$(git -C "$R" rev-parse HEAD)" '
+    {sha:$sha,profile:{sha:$sha,file:"tests/slow.test.sh",caseCount:1,cases:[{case:"hot",sec:7,cpu:4,result:"ok"}]},
+     rootCause:"mod.sh:1",levers:["share setup"],permittedHelpers:["tests/helpers/mod.sh"],
+     invariants:["real caller"],challengerNotes:{disposition:"REVISE",objections:["check isolation"]}} as $p
+    | {number:7,title:"Optimize the test file tests/slow.test.sh",
+       body:("Optimize tests/slow.test.sh using this measured plan.\n\n" + ($p|tojson) + "\n\nVERDICT: speed up")}' > "$STUB/issue"
+}
+
+sp_plannedproof() {
+  fx_in 'cd "$CONVEYOR_MAIN" && optproof c7 "'"$1"'" "$(<"$STUB/issue")" tests/slow.test.sh'
+}
+
+# A permitted helper does not grant access to a second, unlisted helper.
+t_pairunlisted() {
+  local wt=$T/$CASE/cards/c7
+  sp_plan "$wt"
+  echo changed >> "$wt/tests/helpers/old.sh"
+  git -C "$wt" add -A || fail "stage unlisted helper"
+  sp_plannedproof "$wt"
+  [ "$RC" != 0 ] && grep -qF 'does not permit the change to tests/helpers/old.sh' "$wt.unfixed" ||
+    fail "accepted an unlisted helper: $(cat "$wt.unfixed")"
+}
+
+# Deleting the target cannot claim a speedup from the remaining helper readers.
+t_pairdeleted() {
+  local wt=$T/$CASE/cards/c7
+  sp_plan "$wt"
+  git -C "$wt" rm -q tests/slow.test.sh || fail "remove target"
+  sp_plannedproof "$wt"
+  [ "$RC" != 0 ] && grep -qF 'removes tests/slow.test.sh without a split' "$wt.unfixed" ||
+    fail "accepted an empty split: $(cat "$wt.unfixed")"
+}
+
+# Equal times are a failed saving, not noise. Only the slot runner can
+# show that both readers actually run each time and no previous pass is reused.
+t_pairhelper() {
+  local wt=$T/$CASE/cards/c7 rec
+  sp_plan "$wt"
+  sp_plannedproof "$wt"
+  rec=$(st 'select(.step == "bugproof") | tojson' | tail -n 1)
+  [ "$RC" != 0 ] && grep -q 'proof: fail' "$wt.unfixed" &&
+    [ "$(grep -cx tests/other.test.sh "$STUB/sp-ran")" = 6 ] &&
+    git -C "$wt" diff --cached --name-only | grep -xF tests/helpers/mod.sh >/dev/null &&
+    jq -e '.result == "fail" and .speed.outcome == "fail" and .speed.into == [] and .speed.before == 12 and .speed.after == 12
+      and .speed.wins == 0 and [.speed.pairs[].delta] == [0,0,0]' <<<"$rec" >/dev/null ||
+    fail "helper-only tie lost a reader, proof or patch: $rec $(cat "$wt.unfixed" "$T/$CASE/run.out")"
+}
+
+# A quiet benchmark must remain visible to the watchdog on both sides of a pair.
+t_pairlive() {
+  local wt=$T/$CASE/cards/c7
+  sp_plan "$wt"
+  . "$SRC/tests/helpers/revive.sh"
+  gonecard c7 7 $$ "$(p_started $$)"
+  fx_in '
+    cd "$CONVEYOR_MAIN" || exit 1
+    mkdir -p "$CARDS/mainrun/c7.speed.base"
+    touch "$CARDS/mainrun/c7.speed.base/stale"
+    tests() {
+      local last=$EPOCHSECONDS
+      unset EPOCHSECONDS
+      EPOCHSECONDS=$((last + 3600))
+      STUCK=10 REVIEW_PAUSE=2
+      export awake_clock=100 CONVEYOR_AWAKE_CMD="printenv awake_clock"
+      echo "$last 1" > "$CARDS/c7.awake"
+      [ ! -e "$1/stale" ] || return 1
+      touch "$1.live" || return 1
+      if stuckcard c7; then return 1; fi
+      rm -f "$1.live"
+      awake_clock=120
+      stuckcard c7 | grep -xF "'"$$"' build stuck" >/dev/null || return 1
+      printf "%s\n" "$1" >> "$STUB/live"
+      awk "{print \"TESTRUN sec\\t\" \$2 \"\\t1\\t1\"}" "$1.rerun" > "$1.reported"
+    }
+    optproof c7 "$CARDS/c7" "$(<"$STUB/issue")" tests/slow.test.sh'
+  [ "$(wc -l < "$STUB/live")" -eq 6 ] && [ ! -e "$wt/../mainrun/c7.speed.base" ] ||
+    fail "watchdog missed live proof: $(cat "$wt.unfixed" "$T/$CASE/run.out")"
+}
+
+# Version 10 blocks must be retried once the paired check replaces the old proof.
+t_pairretry() {
+  setup '[]'
+  fx_in '
+    turncards() { echo "{\"card\":\"c7\",\"issue\":7,\"step\":\"blocked\",\"speedcheck\":10}"; }
+    locked() { echo "$*" >> "$STUB/retries"; }
+    speedretry
+    speedretry'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/retries")" = "retry 7 fresh" ] ||
+    fail "expected one retry for the previous proof: $(cat "$T/$CASE/run.out")"
+}
+
+# A split can replace the target. Run the files through the slot runner to catch
+# premature scratch cleanup by its children and attempts to run the deleted file.
+t_pairreplace() {
+  local wt=$T/$CASE/cards/c7 rec
+  sp_plan "$wt"
+  git -C "$wt" rm -q tests/slow.test.sh || fail "remove split target"
+  echo first > "$wt/tests/first.test.sh"
+  echo second > "$wt/tests/second.test.sh"
+  git -C "$wt" add -A || fail "stage replacement tests"
+  sp_plannedproof "$wt"
+  rec=$(st 'select(.step == "bugproof") | tojson' | tail -n 1)
+  [ "$RC" = 0 ] && jq -e '.speed | .before == 12 and .after == 6 and .wins == 3
+    and .into == ["tests/first.test.sh","tests/second.test.sh"]' <<<"$rec" >/dev/null ||
+    fail "replacement split did not run on both trees: $rec $(cat "$wt.unfixed" "$T/$CASE/run.out")"
+}
+
+# A planned split must count the helper's other reader on both sides. Use fixed CPU
+# samples so the decision and the order of the two worktrees do not depend on load.
+sp_pairs() {
+  local wt=$T/$CASE/cards/c7 expected=$1 order=$2 samples=$3 rec
+  sp_plan "$wt"
+  echo fast > "$wt/tests/slow.test.sh"
+  echo split > "$wt/tests/new.test.sh"
+  git -C "$wt" add -A || fail "stage planned split"
+  echo "$samples" > "$STUB/samples"
+  fx_in '
+    cd "$CONVEYOR_MAIN" || exit 1
+    wt="'"$wt"'"
+    issue=$(<"$STUB/issue")
+    tests() {
+      local side=B cpu=4 f
+      if [ -f "$1/tests/new.test.sh" ]; then
+        side=C
+        cpu=$(cut -d" " -f"$((1 + $(tr -cd C < "$STUB/order" | wc -c)))" "$STUB/samples")
+      fi
+      printf %s "$side" >> "$STUB/order"
+      : > "$1.reported"
+      while read -r _ f; do
+        case $f in
+          tests/other.test.sh) printf "TESTRUN sec\t%s\t3\t1\n" "$f" ;;
+          tests/new.test.sh) printf "TESTRUN sec\t%s\t1\t1\n" "$f" ;;
+          tests/slow.test.sh) printf "TESTRUN sec\t%s\t2\t%s\n" "$f" "$cpu" ;;
+          *) return 1 ;;
+        esac
+      done < "$1.rerun" > "$1.reported"
+    }
+    : > "$STUB/order"
+    speedbrief c7 "$wt" tests/slow.test.sh "$issue" > "$STUB/brief" || exit 1
+    optproof c7 "$wt" "$issue" tests/slow.test.sh'
+  rec=$(st 'select(.step == "bugproof") | tojson' | tail -n 1)
+  grep -q '"case":"hot".*"mod.sh:1".*"share setup".*"tests/helpers/mod.sh".*"real caller".*"check isolation"' "$STUB/brief" &&
+    [ "$(cat "$STUB/order")" = "$order" ] &&
+    jq -e --arg want "$expected" --argjson n "$((${#order}/2))" '
+      .result == $want and (.speed | .outcome == $want and .before == 5 and .into == ["tests/new.test.sh"]
+      and (.pairs|length) == $n and .pairs[0].delta == (5 - .pairs[0].change.cpu)
+      and .medians.change.wallSec == 6 and .medians.base.wallSec == 5)' <<<"$rec" >/dev/null &&
+    git -C "$wt" diff --cached --name-only | grep -xF tests/new.test.sh >/dev/null &&
+    { if [ "$expected" = ok ]; then [ "$RC" = 0 ]; else [ "$RC" != 0 ] && grep -q "$expected" "$wt.unfixed"; fi; } ||
+    fail "expected $expected in $order, got $RC $(cat "$STUB/order" "$wt.unfixed" "$T/$CASE/run.out") $rec"
+}
+
+# Exact 20% and 1 s must pass. A consistent half-second saving must fail.
+t_pairboundary() { sp_pairs ok BCCBBC '2 2 2'; }
+t_pairsmall() { sp_pairs fail BCCBBC '2.5 2.5 2.5'; }
+# A majority of slower runs is a regression, not a noisy tie.
+t_pairslower() { sp_pairs fail BCCBBC '4 2 4'; }
+# One loss needs two more wins. A second loss leaves the patch inconclusive.
+t_pairdecider() { sp_pairs ok BCCBBCCBBC '2 4 2 2 2'; }
+t_pairnoise() { sp_pairs inconclusive BCCBBCCBBC '2 4 2 4 2'; }

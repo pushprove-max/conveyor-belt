@@ -731,6 +731,12 @@ Tests:
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
   cause of one case, each in a copy of main that it can change.
+  `testaction judge` checks test health, failures and hollow cases.
+  `testaction optimize <file>` profiles one file at the tip of main and prints the plan ID. The Tests seat reads
+  the profile. Only an `OPTIMIZE` verdict gets a second read. Neither session changes the files or queues a card.
+  If `worktree.setup` fails before profiling starts, the plan records the command and its error.
+  `testaction optimize stop <id>` stops a running or queued plan.
+  `testaction optimize-bulk <file>...` plans up to 5 files by recent total CPU time, one at a time.
   `testaction suite-plan [--target <minutes>]` asks the Tests seat, in a read-only session, for a plan that makes
   the whole test suite run in the target time: settings to change and cards in waves.
   `testaction suite-plan stop <id>` stops a suite plan. `testaction stop <id>` does not stop one.
@@ -804,6 +810,9 @@ Tests:
 - `fallback-audit verify [<pair id>]` checks landed fixes on the default branch. A missing file or symbol gives
   `Could not verify`. A fallback in the same symbol gives `Still present`. A clean scan gives `Verified`.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
+- `optimize-plan build <id>` queues one Optimize card from a plan at the current commit of main. Read
+  `testactions/<id>.json` in the state folder first. If either model says `KEEP`, the record gives the reason.
+  Conveyor reuses that verdict at the same commit. If main has moved, run `testaction optimize <file>` again.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card
   that it needs. `--edit` files card `<n>` with the title and body you give in place of the plan's own
@@ -1056,23 +1065,36 @@ identify a batch or let a card take its findings back on a retry.
   `comment`, `header says`, `doc says`, `docs say` or `describes`. It has four steps:
   1. The fixer model changes the comment and doc text of each file, at most 10 entries to a session, in a worktree of
      main. It calls each entry `FIXED`, `STALE` or `NOTCOMMENT`.
-  2. Three checks with no model: the code of the file must be the same before and after (only comments and docs
-     changed, no other file changed), the file must pass the size entries of the pack's `lint.commands`, and the
-     project's checks (`test.checkCommand`) must pass. A fix that puts a file over its size limit, or makes a file
+  2. Conveyor checks that no other file changed, that only comments or docs changed and that the file passes
+     the size entries of the pack's `lint.commands`. A fix that puts a file over its size limit, or makes a file
      longer that was over it already, is left out, and the file's entries stay open with the size finding as the
      reason. This is because the lint of the landing would find the file too long, and no fix session may change a
      proved fix, so one long file would stop all the files of the run. A file on the size entry's exempt list is not
-     checked.
+     checked. The proof also rejects edits to lines with tool instructions. These include `@ts-`, `eslint-`,
+     `prettier-ignore`, `biome-ignore`, `v8 ignore`, `c8 ignore`, `istanbul ignore`, `shellcheck`, `noqa`,
+     `type: ignore`, `lint-`, `gitleaks:allow` and `SPDX-`. You can change a comment on the next line.
   3. The judge model reads each fixed entry and the change of its file, with no words of the fixer. A file passes only
      when the fixer called each of its entries fixed and the judge graded each one `correct`.
-  4. The second model takes each entry that did not pass, one entry to a session. Its change must pass the checks of
-     step 2 again, or the entry stays open.
+  4. The second model takes each entry that did not pass, one entry to a session. It can start as soon as the
+     file fails, while the fixer or judge still works on other files. Its change must pass step 2 again.
 
   Each of steps 3 and 4 lands the files that fit main in one commit. If main changed a file, Conveyor merges
   the two edits and checks the result against main again. It never chooses a side in a conflict. The second model
   takes the files that did not fit once more on the current text. Changes that pass the same checks land in a last
   commit. A file that main removed or moved stays out. Only comment and doc text can land. Each commit goes through
-  `land-branch` with lint and without review or Test. A lint finding stops that commit. Fixed and stale entries
+  `land-branch` with lint and without review or Test. Before that command, Conveyor takes a test slot and runs
+  `test.checkCommand` once on the files together on current main. If main moves before the fixes land,
+  Conveyor takes the landing turn and reads main again. It repeats the proof only for files that changed
+  and runs the project check once on the new tree. Other cards wait to land until the fix lands or fails.
+  Conveyor gives up the turn before it looks for a file that failed the check.
+
+  If the check fails, Conveyor checks that same
+  commit of main alone. If main fails too, Conveyor keeps the branch and reports the failure on main.
+  If main passes, Conveyor checks each half until it finds the files that fail. Their entries stay open with
+  the reason. If all files fail, Conveyor keeps the branch. The remaining files must pass
+  together to land. If both halves pass but fail together, Conveyor keeps the branch for inspection.
+  Grouping files for the project checks leaves the models, prompts, judge rules and size limits unchanged.
+  A card's own checks stay the same. A lint finding stops that commit. Fixed and stale entries
   leave the list even if another commit fails. Each other entry keeps its reason.
   The models are the ones that `control heals fix.fixer`,
   `fix.judge` and `fix.second` set, else the pack's `heals.fix.fixer`, `heals.fix.judge` and `heals.fix.second`
@@ -1082,17 +1104,21 @@ identify a batch or let a card take its findings back on a retry.
   session that fails or gives no answer is started one more time. A Claude session is not started again when its
   output says a usage limit or a refused login. When the pack's model has no resolvable CLI, the command exits 2 and
   names it. One run at a time, and none while a `heals check`
-  runs: a second start exits 2. A run of more than 600 entries exits 2. Four sessions run at once, and a session ends
-  after 25 minutes. `healsfix.json` in the state folder gives main's commit, the state, the progress of each step, the
+  runs: a second start exits 2. A run of more than 600 entries exits 2. Up to 12 sessions run at once, within
+  the account limits. A session ends after 25 minutes.
+  `healsfix.json` in the state folder gives main's commit, the state, the progress of each step, the
   dollars so far, each landing and, once results are written, `counts` (`judgeLanded`, `secondLanded`, `staleDropped`
   and `open`). `judgeLanded` and `secondLanded` count entries whose step landed a commit (entries where main already
   held the change are not counted). `open` counts every entry that stays open. `healsfix-<run id>.jsonl` gives a line
   for each entry with the result of each step, its model and dollars, and the comment lines before and after.
+  When the run ends, each step that ran has `started`, `ended`, `sessionSec` and `checkSec` in `healsfix.json`.
+  The seconds add up across files. Sessions that ran together can add up to more than the time the run took.
 - `heals fix land <run id>` starts the same landing for the saved branches of an ended run. Use the 12 digits
   (hex) from its run file or click **Land the saved work** twice on the Board. The dollar limit, model settings
   and judge still apply. Each new pass has its own branch, so a failed landing keeps its work.
   Conveyor keeps branches from up to three runs.
-- `heals fix stop` stops the fix that runs. It lands what passed so far and leaves the other entries open. When no fix
+- `heals fix stop` stops the fix that runs. It lands what passed so far and leaves the other entries open.
+  During a split, Conveyor lets the current check finish and keeps the branch if more checks remain. When no fix
   runs, it exits 2. `heals fix stop <run id>` stops the fix only when its `id` in `healsfix.json` is `<run id>`.
 
   On the Board, **Fix comments with <fixer>** on the Self-heals tab runs `heals fix`, and **Stop the fix run** runs

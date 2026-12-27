@@ -229,7 +229,11 @@ cardtest() {
   # The line is marked checks: no test ran, so the card's first run of its tests is still its first (testlist.sh testedbefore()).
   # <worktree>.test, which the session's rules name as the last Test step's result (TESTSTEP, lib/buildprompt.sh), holds
   # this failure, not an earlier run's output and logs (norun(), lib/testrun.sh).
-  if [ -z "$parsing" ] && fitpassed "$wt" "$issue" "$n"; then t=pass
+  # The fix runner already checked this exact tree on the pinned main before land-branch.
+  if [ -n "${LANDHEALSFIX:-}" ] && [ -n "${healsbase:-}" ] &&
+    jq -e --arg base "$healsbase" --arg tree "$(treeof "$wt")" '
+      .state=="running" and .checked.base==$base and .checked.tree==$tree and $tree!=""' "$HEALSFIX" >/dev/null; then t=pass
+  elif [ -z "$parsing" ] && fitpassed "$wt" "$issue" "$n"; then t=pass
   else
     cardcheck "$wt"; t=$(testroute checks $?)
   fi
@@ -749,7 +753,7 @@ cardland() {
     t5=("$c" "$n" "$wt" "$cmsg" "$extra")
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()).
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
-    t=$(locked land "${t5[@]}"); rc=$?
+    t=$(landturn "${t5[@]}"); rc=$?
     [ "$rc" != 0 ] || { landfinish; return; }
     if [ $rc = 3 ] || [ $rc = 4 ]; then
       # The review after a parse fix may have no follow-ups to file.

@@ -85,18 +85,20 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW] [confirm miss
   [ $rc != 0 ] || [ ! -f "$1.review" ] || reviewnotes "$1.review" || { echo "the review could not be read"; return 1; }
   return $rc
 }
-# Strips engine-only prefixes the reviewer wrote (so none can hide a finding) and marks plain opening lines above
-# the first [P0]-[P3] finding as `NOTE: <line>` so readers leave them out while the words stay in the record.
+# Strip reviewer-written engine prefixes. Keep plain openings and explicit non-findings as notes in the record.
 reviewnotes() { # <review file>
   jq -rRn --arg nf "$NOTFINDING" '
     def spoof: "^[[:space:]]*((DECLINED|MINOR|OUTSIDE|SELFHEALS|NOTE):[[:space:]]*)+";
+    def summary:
+      . == "No [P0]-[P3] findings." or
+      test("^The note that (D[0-9]+) cites no test file is not a defect: \\1 is about a check command, not a test case\\.$");
     [inputs | {s: test(spoof), t: sub(spoof; "")}] as $l
     | ($l | map(.t | test("^[[:space:]]*\\[P[0-3]\\]")) | index(true)) as $first
     | range(0; $l | length) as $i | $l[$i]
-    | if ($first != null and $i < $first and (.s | not)
+    | if (.s | not) and ((.t | summary) or ($first != null and $i < $first
           and (.t | test($nf) | not)
           and (.t | test("\\[P[0-3]\\]|\\[E[0-9]+\\]|[A-Za-z0-9_./-]+:[0-9]+|Proof:") | not)
-          and (.t | test("^[[:space:]]*LIMIT CONFLICT:") | not))
+          and (.t | test("^[[:space:]]*LIMIT CONFLICT:") | not)))
       then "NOTE: " + (.t | sub("^[[:space:]]+"; ""))
       else .t end' "$1" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }
 }

@@ -570,7 +570,8 @@ seconds again:
   its benefit (its `Benefit:` or `Guards:` line) is the exception: only the snapshot shows that hold, so its wake
   comes with the next snapshot that works, not from health. With the standing kind
   `review-retry` on, a card that its review blocked gives no wake, unless its retry fails, `review-retry` already
-  retried an earlier card of its issue one time, its reason holds a word of `auto.reserved` or an item of your profile, or the watcher
+  retried an earlier card of its issue one time, the review marks a visible change as unapproved,
+  its reason holds a word of `auto.reserved` or an item of your profile, or the watcher
   cannot read these words on the host ([Standing yes](#standing-yes)).
 - A stopped process: the engine, or the process of a card, is stopped (state T in `ps`). The wake names it. Run
   `kill -CONT` with each process ID of the tree, as the wake gives it, on the machine where the engine runs to resume it.
@@ -1323,8 +1324,8 @@ asks the host about the record over ssh. Open decisions for that record come fro
 - Auto goes on deciding on the build machine (the host that has the card record) while your machine is off or the
   Foreman session is not running. Each time the engine posts a new open decision, the engine decides it by the same
   rules as `auto decide`. It logs each decision in the auto log on that host, then takes the step that the answer
-  names. When `review-retry` is on ([Standing yes](#standing-yes)), the engine also retries a card that its review
-  blocked, and logs that step in the ruling log. When the Foreman runs on your own machine, `/conveyor-belt:auto on`,
+  names. When `review-retry` is on, the engine also retries eligible review blocks ([Standing yes](#standing-yes))
+  and logs that step in the ruling log. When the Foreman runs on your own machine, `/conveyor-belt:auto on`,
   `narrow` and `off` set the same mode on the host, with a log of its own there. `on` and `narrow` first send your
   picker answers from the ruling log on your machine to the host, with the items of `owner-way.md` on your machine,
   and each `auto decide` of the Foreman sends them again. When the items of `owner-way.md` change, the end of the
@@ -1367,7 +1368,10 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
   ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)).
 - `fixed-block`: a fix that landed removed the cause of a blocked card. The Foreman adds `Depends on: #<fix>` to the
   card's issue and runs `conveyor.sh retry <issue> --fresh`.
-- `review-retry`: the review blocks no card on a finding. The card lands, and each open finding becomes a follow-up
+- `review-retry`: if a fix for a serious finding fails to hold at the review limit, the card stops.
+  If any finding has the mark `[visible-unapproved]`, the watcher wakes the Foreman and asks you to check
+  what `Visible change approved:` covers. The card stays blocked even with auto on.
+  When the card lands, each open finding becomes a follow-up
   ([When the fix loop ends](cards.md#when-the-fix-loop-ends)). For an issue at the follow-up depth cap, a P0 or P1 gets a card
   of its own and a P2 or P3 goes on the self-heals list, in place of a follow-up. This kind acts only on a card that the card records
   still show blocked because the fix for a finding did not hold after its fix rounds. The Foreman's watcher runs

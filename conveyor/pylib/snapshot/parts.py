@@ -17,6 +17,7 @@ import time
 from ..control import presets as presetmod
 from ..foreman.context import filed_note
 from ..rowsview import filingfail
+from ..summaries import PRICE_LOCK
 from ..views import Num, enc
 from . import healthin, testfiles
 from .cards import followup as isfollowup
@@ -109,18 +110,25 @@ def reports(f):
     return out
 
 
-def priced(f, rows, cache=None):
+def research_prices(f):
+    rw = researchwt(f)
+    if rw:
+        return {"worktree": rw, "projects": os.path.join(f.home, ".claude", "projects")}
+
+
+def priced(f, rows, cache=None, *, lane_counts=None):
     """The cards priced, the prices part and whether the price table ran."""
     pp = pk(f, "prices", {})
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(f.clock() - 30 * 86400)))
     part = {"prices": pp, "since": since}
-    rw = researchwt(f)
-    if rw:
-        part["research"] = {"worktree": rw, "projects": os.path.join(f.home, ".claude", "projects")}
+    if lane_counts is None and (research := research_prices(f)):
+        part["research"] = research
     try:
         cards = [{**r, "steps": [dict(s) for s in r.get("steps") or []],
                   **({"live": dict(r["live"])} if isinstance(r.get("live"), dict) else {})} for r in rows]
-        out = healthin.dashboard(f).card_costs({**json.loads(enc(part)), "cards": cards}, kept=cache)
+        with PRICE_LOCK:
+            out = healthin.dashboard(f).card_costs({**json.loads(enc(part)), "cards": cards}, kept=cache,
+                                                   lane_counts=lane_counts)
         # Keep the price table's JSON spelling (1.0 versus 1) in HISTORY and its checksum.
         for card in cards:
             for item in (card, *card["steps"], card.get("live")):

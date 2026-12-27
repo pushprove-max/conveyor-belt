@@ -763,6 +763,10 @@ cardfix() {
   local rl=$rline dwh=''; [ -z "$rline" ] || reviewlines "$c" "$n" "$res" "$(jq -c --argjson e "$ended" '. + $e' <<<"$rline")"; rline=''
   [ "$after" != priv ] || { privshut "$c" "$n" "$wt" "$issue" "$priv" "$pass"; return; }
   if [ "$after" = repeat ]; then
+    local marked
+    marked=$(findings "$wt.review" | jq -rs "$HELDIN"'first(.[] | .line | select(unapproved))[:300] // empty') \
+      || { block "$c" "$n" "$wt" "review $pass: could not read the visible approval marks"; return; }
+    if [ -n "$marked" ] && [ "$marked" != "$hard" ]; then hard="$marked; $hard"; fi
     keepbody "$wt" "$issue"
     block "$c" "$n" "$wt" "the fix for $hard did not hold after $hardrounds round$([ "$hardrounds" = 1 ] || echo s)"
     return

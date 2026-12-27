@@ -365,10 +365,13 @@ EOF
       fi
       # In the question, its cut text (the whole text's first 300 characters) is read as the whole text: a word cut in
       # two at the end ("deleted" to "delete") is no word of the reason.
-      t=$(jq -r --argjson r "$RES" --arg w "$wt" "$HELDIN"'[(.question | if $w == "" then . else split($w[0:300]) | join($w) end),
+      t=$(jq -r --argjson r "$RES" --arg w "$wt" "$HELDIN"'
+        if (.id | startswith("blocked-")) and (.question | sub("^Card \\S+ \\(#[0-9]+\\) is blocked with its work kept: "; "") | approvalblock)
+        then "a visible change is not approved"
+        else [(.question | if $w == "" then . else split($w[0:300]) | join($w) end),
         .proposedDefault, $w] + (.options // []) | join("\n")
-        | heldnames($r) | first // ""' <<<"$row")
-      if [ -n "$t" ]; then hold "$id" "$q" "reserved: $t"; continue; fi
+        | heldnames($r) | first | strings | "reserved: " + . end' <<<"$row") || die "could not check the hold on $id"
+      if [ -n "$t" ]; then hold "$id" "$q" "$t"; continue; fi
       # A card blocked again for a reason its issue was already retried for goes to the owner (rules.md "Cards": a repeated
       # block is the owner's), not to a third try that meets the same check.
       bk=$(jq -r --arg rr "$RRAGAIN" --slurpfile th <(printf '%s' "$th") "$bkey"'bkey' <<<"$row")

@@ -28,7 +28,7 @@ export default class ConveyorReporter {
     process.stdout.write(`TESTRUN cases=${n}\n`);
   }
 
-  mark(file, name, ok) {
+  mark(file, name, ok, ms) {
     const id = createHash('sha1').update(`${file}\t${name}`).digest('hex');
     const [to, from] = ok ? ['ok', 'failed'] : ['failed', 'ok'];
     try {
@@ -36,7 +36,11 @@ export default class ConveyorReporter {
       writeFileSync(join(this.log, 'cases', to, id), '');
       // A case marked once and then again the other way (a hook that failed after it) counts once, as its last state.
       rmSync(join(this.log, 'cases', from, id), { force: true });
-    } catch { /* the run goes on */ }
+      if (!Number.isFinite(ms) || ms < 0) throw new Error(`invalid duration for ${file} > ${name}: ${ms}`);
+      const record = { file, case: name, result: ok ? 'ok' : 'fail', sec: ms / 1000 };
+      mkdirSync(join(this.log, 'results'), { recursive: true });
+      writeFileSync(join(this.log, 'results', id), JSON.stringify(record) + '\n');
+    } catch (error) { console.error('conveyor: could not record case:', error.message); }
   }
 
   // Vitest 1-3: each file task, its suites and tests under it (tasks), each test's suite above it (suite).
@@ -66,7 +70,7 @@ export default class ConveyorReporter {
     for (const [id, result] of packs || []) {
       const t = this.tasks.get(id);
       const s = result && result.state;
-      if (t && (s === 'pass' || s === 'fail')) this.mark(t.file, t.name, s === 'pass');
+      if (t && (s === 'pass' || s === 'fail')) this.mark(t.file, t.name, s === 'pass', result.duration);
     }
   }
 
@@ -81,6 +85,8 @@ export default class ConveyorReporter {
   onTestCaseResult(t) {
     if (!this.log) return;
     const s = t.result().state;
-    if (s === 'passed' || s === 'failed') this.mark(relative(process.cwd(), t.module.moduleId), t.fullName, s === 'passed');
+    if (s === 'passed' || s === 'failed') {
+      this.mark(relative(process.cwd(), t.module.moduleId), t.fullName, s === 'passed', t.diagnostic()?.duration);
+    }
   }
 }

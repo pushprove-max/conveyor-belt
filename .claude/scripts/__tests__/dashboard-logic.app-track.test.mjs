@@ -16,6 +16,15 @@ vm.runInNewContext(read('parts/app-sentence.js'), win);
 vm.runInNewContext(read('parts/app-track.js'), { window: win });
 const six = (push) => ({ steps: STEP_NAMES.map((name, i) => ({ name, state: i === 5 ? push : 'done' })) });
 
+test('an unapproved finding keeps its ID and place and does not swallow the repeated finding', () => {
+  const text = '[P2] [visible-unapproved] [E3] a.txt:2 Table omits this. Proof: "; [P1]"; [P1] [E1] b.txt:3 Wrong value.';
+  const rows = win.DASH_TRACK_RULES.blockFindings(text);
+  assert.deepEqual(Array.from(rows, (m) => Array.from(m).slice(1)), [
+    ['P2', '[visible-unapproved] [E3] ', 'a.txt:2', 'Table omits this. Proof: "; [P1]"'],
+    ['P1', '[E1] ', 'b.txt:3', 'Wrong value.'],
+  ]);
+});
+
 test('stepName: preparation must not look like an active Test run', () => {
   const { stepName } = win.DASH_TRACK_RULES;
   for (const name of ['Test', 'Land']) {

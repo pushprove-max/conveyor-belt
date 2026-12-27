@@ -14,6 +14,17 @@ const dashFiles = () => readdirSync(VIEW, { recursive: true })
   .map((f) => f.replaceAll(path.sep, '/'))
   .filter((f) => !f.startsWith('vendor/') && statSync(path.join(VIEW, f)).isFile());
 
+test('a visible approval mark must not hide the title ID chip or leave the place in the claim', () => {
+  const app = { bind: (fn) => fn(), chip: (text) => ({ text, dataset: {} }),
+    h: (tag, cls, text) => ({ cls, text }), fill: (el, text) => ({ ...el, text }) };
+  const window = { EventTarget: class {}, DASH_APP: { core: (fn) => Object.assign(app, fn(app)) } };
+  vm.runInNewContext(read('parts/app-parts.js'), { window, document: { addEventListener() {} } });
+  const title = { textContent: '[P1] [visible-unapproved] [E3] a.txt:2 Table omits this.',
+    children: [], querySelectorAll: () => [], replaceChildren(...nodes) { this.children = nodes; } };
+  app.findingTitle(title);
+  assert.deepEqual(title.children.filter((c) => c.text).map((c) => c.text), ['P1', 'E3', 'Table omits this.', 'a.txt:2']);
+});
+
 // Bug it catches: Board and Rules each duplicated wait/clearWait and the Wait string literal instead of sharing one
 // DASH_APP.waitLine helper, so wording or kept-Undo changes could drift between panels.
 test('app-parts: waitLine shares the Wait text, preserves Undo across repeated waits, and clears via clear(where)', async () => {

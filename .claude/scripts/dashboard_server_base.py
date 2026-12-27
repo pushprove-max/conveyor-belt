@@ -515,7 +515,7 @@ DOCS_ID = re.compile(r'd[0-9a-f]{12}')  # an entry of the docs list, likewise
 HEALS_HARM_MAX = 10  # the most entries one heals harm files (one card each, within the heals call limit)
 # depends reads the open issues and writes the issue's body, each through gh (the write under gh-write's 60 s timeout).
 CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, 'close': 60, 'close-issue': 120, 'start': 90, 'build': 60, 'heals': 60, 'depends': 120,
-                   'testaction': 60, 'testmap': 60, 'test-close': 60, 'test-issue': 60, 'card-issue': 150,  # card-issue files and closes, each under gh-write's 60 s; testaction and testmap stop wait up to 40 s for the end
+                   'testaction': 60, 'optimize-plan': 60, 'testmap': 60, 'test-close': 60, 'test-issue': 60, 'card-issue': 150,  # card-issue files and closes, each under gh-write's 60 s; testaction and testmap stop wait up to 40 s for the end
                    'suite-plan': 60, 'suite-plan-apply': 60, 'pattern-scan': 60,  # suite-plan, pattern-scan and audit stop wait as testaction stop; apply waits for the control lock
                    'suite-plan-file': 600, 'pattern-scan-file': 600,  # one gh-write of up to 60 s a card filed, one after another in wave order
                    'suite-machine-check': 240,  # an ssh box's check waits for its connect, then its facts; a devbox's, for its login, its list and a box leased and given back

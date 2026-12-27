@@ -19,7 +19,7 @@
   const SAID = '.check-next, .state-detail, .rules-what:not(code), .foot, .hint';
   // A card's title that is a review finding: "[P1] <path>:<line> <sentence>", the marks after the level (m[2]) drawn as
   // markChips draws them (as app-text.js FINDING reads them).
-  const TITLE = /^\[(P[0-3])\]\s*((?:\[(?:E\d+|F\d+|cleanup)\]\s*)*)((?:[A-Za-z0-9_.~-]+\/)*[A-Za-z0-9_.~-]+:\d+(?:[-–]\d+)?)[:,]?\s+(\S[\s\S]*)$/;
+  const TITLE = /^\[(P[0-3])\]\s*((?:\[(?:E\d+|F\d+|cleanup|visible-unapproved)\]\s*)*)((?:[A-Za-z0-9_.~-]+\/)*[A-Za-z0-9_.~-]+:\d+(?:[-–]\d+)?)[:,]?\s+(\S[\s\S]*)$/;
   // A finding's level as a chip: P0 and P1 warn, P2 and P3 quiet.
   const levelChip = (p) => chip(p, p === 'P0' || p === 'P1' ? 'warn' : 'quiet');
   // The tags fill draws as chips (tagged): a session's [likely] or [uncertain] (conveyor/rules/card-core.md), in any
@@ -27,7 +27,7 @@
   // donewhen.sh numbered()) in the run of marks that leads a sentence or a line (MARKS), after a label in capitals
   // ("OUTSIDE: [P3]") too, other marks between them ("[P3][cleanup] [E3]"). A "[P1]" a proof quotes inside a sentence stays text, and so does other bracketed text.
   const TAG = /\[(likely|uncertain)\]/gi, MARK = /\[(P[0-3]|E[1-9]\d*)\]/g;
-  const MARKS = /(?:^|(?<=\n))[ \t]*(?:[A-Z]+:[ \t]*)?(?:\[[A-Za-z]+[0-9]*\][ \t]*)+/g;
+  const MARKS = /(?:^|(?<=\n))[ \t]*(?:[A-Z]+:[ \t]*)?(?:\[(?:[A-Za-z]+[0-9]*|visible-unapproved)\][ \t]*)+/g;
   // A tag's chip, its word with no brackets. data-tag is the tag as written, which findingTitle reads back.
   function tagChip(t) {
     const w = t.toLowerCase(), c = t[0] === 'P' ? levelChip(t) : t[0] === 'E' ? chip(t, 'quiet') : chip(w[0].toUpperCase() + w.slice(1), w === 'likely' ? 'info' : 'warn');
@@ -45,7 +45,7 @@
     if (at < s.length) text(s.slice(at));
   }
   // The chips of a finding's run of marks after its level (s: "[E1] ", "[cleanup] [E3]"), as tagged draws them: each
-  // [E<n>] a chip; a "[cleanup]" mark or a "[F<n>]" id is not drawn.
+  // [E<n>] a chip. Other marks and [F<n>] ids are not drawn.
   function markChips(s) {
     const chips = [];
     tagged(s, true, () => {}, (c) => chips.push(c));

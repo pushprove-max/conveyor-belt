@@ -420,7 +420,12 @@ def _settings_ok(a, v):
 
 def _test_ok(a, v):
     n = len(v)
-    if a == 'testaction':  # the Tests page: judge, explain or run one test file or a list of them, or stop one action by
+    if a == 'optimize-plan':
+        return n == 2 and v[0] == 'build' and RUN_ID.fullmatch(v[1]) is not None
+    if a == 'testaction':
+        if v[:1] in (['optimize'], ['optimize-bulk']):
+            return 2 <= n <= (2 if v[0] == 'optimize' else 6) and all(
+                TEST_FILE.fullmatch(f) and not {'', '.', '..'}.intersection(f.split('/')) for f in v[1:])
         # its id; an explain with --time, the zone and Time setting of the browser that asked, which its facts' times are in
         if n >= 5 and v[:2] == ['explain', '--time']:
             return ZONE.fullmatch(v[2]) is not None and v[3] in ('12-hour', '24-hour') and n <= 4 + TEST_FILES_MAX \
@@ -473,7 +478,7 @@ def test_files(action, args):
     """A Tests page action on a list of files (testaction judge, explain or run, test-issue), as (file, the arguments of
     the action on that file alone) for each: control() runs each on its own, as the action on one file, and answers
     each on its own. None for any other action, and for one on a single file, answered as before."""
-    if action == 'testaction' and args[0] not in ('stop', 'debug'):  # a debug run is of one file
+    if action == 'testaction' and args[0] in ('judge', 'explain', 'run'):
         k = 4 if args[1:2] == ['--time'] else 1  # an explain's --time goes with each file
         each = [(f, args[:k] + [f]) for f in args[k:]]
     elif action == 'test-issue':
@@ -812,11 +817,12 @@ def _test_script(action, args, conv, record, user):
         # The engine files the issue from the card's record (its title and body), closes it naming the commit the card
         # landed as, and answers its address.
         return f'cd {q(record)} || exit 1; {conv} cardissue {q(args[0])}'
-    if action == 'test-issue':
+    if action in ('test-issue', 'optimize-plan'):
         # The engine files it (the pack's type and last priority) and keeps it for the file's row: Close its issue as done.
         # The owner pressed the button: the Foreman's mark that a Board started from a Foreman session inherits is
         # dropped, so testissue holds the issue only when the record's new issues start held.
-        return f'cd {q(record)} || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} testissue {shlex.join(args)}'
+        command = 'testissue' if action == 'test-issue' else action
+        return f'cd {q(record)} || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {command} {shlex.join(args)}'
     if action == 'unlabel':
         # CONVEYOR_UNLABELED: the release dates the owner's release though only the label held the issue (control release).
         labels = ' '.join(f'--remove-label {q(x)}' for x in args[1:])

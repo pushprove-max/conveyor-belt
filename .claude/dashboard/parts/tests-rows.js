@@ -9,8 +9,8 @@
     clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, ta, actions, mmss, hollowOf, proxyOf,
     proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, kindSaid, casesSaid, plural,
     failKinds, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
-    caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
-    selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, recent,
+    caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, stepButtons, judged, rowActions, actionsHead,
+    selBar, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, recent,
     removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, placed, viewHas, headChips;
 
   // ---- the figures ----
@@ -851,7 +851,7 @@
   function pruneActiveState(files) {
     const active = new Set(files.map((f) => f.file));
     S.sel.forEach((x) => { if (!active.has(x)) S.sel.delete(x); });
-    if (!S.sel.size) { S.answers = null; if (asking('many')) S.ask = null; }
+    if (!S.sel.size) S.answers = null;
     if (S.ask && S.ask.repo === S.d.repo && typeof S.ask.file === 'string' && !active.has(S.ask.file)) S.ask = null;
     if (S.menu && !active.has(S.menu)) S.menu = null;
     if (S.debugAsk && S.debugAsk.repo === S.d.repo && !active.has(S.debugAsk.file)) S.debugAsk = null;
@@ -883,7 +883,6 @@
     hook(el, 'tests');
     if (S.d.repo === null) {
       el.replaceChildren(S.ctx.state('empty', 'No tests to show', 'Conveyor did not run on this project on the build machine yet. Pick a project under Show, above the tabs.'));
-      manyModal();
       return;
     }
     const has = viewHas(), t = tests(), every = list(t && t.files).filter((f) => obj(f) && typeof f.file === 'string');
@@ -892,7 +891,6 @@
     // read-only under Deleted from main in Edits, Removed & Actions; files a landed Optimize deleted or merged (removed) show under Removed by Optimize.
     const files = every.filter(activeTestFile), deleted = every.filter(historicalTestFile), gone = every.filter((f) => f.removed === true);
     pruneActiveState(files);
-    manyModal();  // on index.html, Optimize's preview: opened, filled or closed (parts/tests-actions.js)
     const wasRecent = el.querySelector('.tests-results');
     if (wasRecent) S.recentOpen = wasRecent.open;
     // The table scrolls sideways when wider than the panel (ct-board.css): a new snapshot keeps its place.
@@ -921,8 +919,8 @@
       clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, ta, actions, mmss, hollowOf, proxyOf,
       proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, kindSaid, casesSaid, plural,
       failKinds, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box,
-      rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
-      actionsHead, selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns,
+      rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, stepButtons, judged, rowActions,
+      actionsHead, selBar, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
       COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, viewHas, headChips } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));

@@ -553,8 +553,8 @@ card's test runs. The same run moves each line of `dispatch.jsonl` and `overlap.
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
-The snapshot keeps a summary for each month of archived cards beside `cards.jsonl`.
-If a whole review arrives after a card went to the archive, the snapshot reads that card's lines from the summary.
+The snapshot reads archived cards from `state.db`. If a whole review arrives after a card went to
+the archive, Conveyor adds the review to that card's summary in the database.
 
 The record check (`conveyor/pylib/schema.py`) reads each new line of the card records before a reader uses it. A line
 that is not a whole record goes to `quarantined.jsonl` in the state folder, and Health names it. This is a line that
@@ -705,7 +705,8 @@ in `declined.jsonl` of the state folder: its time, card, issue, the finding, who
 keeps its one line, which takes the later kind and reason. A line
 the reviewer itself starts with `DECLINED:` is a finding. When a review has a finding that starts with `[P0]` to `[P3]`,
 Conveyor marks each plain opening line above the first one as `NOTE:` so it stays in the record and does not count as a
-finding. A line the reviewer itself starts with `NOTE:` is a finding. Conveyor ignores a line that starts with `Status:` or
+finding. Conveyor also keeps `No [P0]-[P3] findings.` and the note that a check command needs no test file as notes
+when they stand alone. A line the reviewer itself starts with `NOTE:` is a finding. Conveyor ignores a line that starts with `Status:` or
 `STATUS:` unless it contains `[`. The review's record line holds each finding, the judge's
 reason and, for an accepted one, its "Cost to every card". When the judge's answer decides at least one finding, a finding accepted because the answer held no line for it that could be read, or two or more lines for it, has the reason "the judge gave no line for this finding that could be read" and no cost. When the answer decides no finding, the review stands as the reviewer wrote it, and the record line holds no reason for any finding. `conveyor.sh control judge always security data` names
 the finding kinds that are always accepted, whatever the judge says: the reviewer tags a finding of one with its
@@ -1559,10 +1560,21 @@ prints `TESTRUN cases=<n>` (several lines add up), and marks each case when it e
 `cases/ok/` or `cases/failed/` of its test log folder (`CONVEYOR_TEST_LOG`). The reporters in `tools/reporters/` do
 this for node:test (`node-test.mjs`), pytest (`conveyor_pytest.py`), Vitest (`vitest.mjs`) and Jest (`jest.cjs`).
 Each names each mark by the sha1 of `<test file><TAB><case full name>` and writes no mark for a skipped or todo
-case. Without `CONVEYOR_TEST_LOG`, only node:test prints a line, the file's `TESTRUN skip` counts.
+case. Each reporter writes one line of JSON to `results/<sha1>` in the same log folder. It gives the relative
+path (`file`), full name (`case`), result (`ok` or `fail`) and elapsed seconds (`sec`). For pytest the time includes
+setup and teardown. A later result for the same case replaces the first.
+Without `CONVEYOR_TEST_LOG`, only node:test prints a line, the file's `TESTRUN skip` counts.
 `conveyor.sh setup` copies the reporter of each runner it finds to
 `.conveyor/reporters/` and adds it to the pack's `test.fileCommand`, the command that a card runs its test files with.
 `docs/configuration.md`, Test progress, gives the setting for each runner and tells how to take a reporter out.
+
+**Profile one file.** From the checkout root, run `bash conveyor/tools/caseprofile.sh <file>` with the relative
+path of a test file. It runs the pack's `test.fileCommand` once and prints one JSON line with the commit
+(`sha`), elapsed time of the command (`wallSec`), the runner's times (`fileSec` and `fileCpu`) and the case
+count (`caseCount`). The shell runner adds CPU seconds (`cpu`) to each case record. Its file times add up the
+times of cases that can run together. A time the runner does not give is `null`.
+With case records, `confidence` is `per-case` and `cases` lists the longest elapsed time first. Without them,
+`confidence` is `file-only` and `cases` is empty.
 
 Each run of a card's changed tests writes one `test` line to the card records, `pass` or `fail`, holding:
 
@@ -2499,7 +2511,8 @@ and the test files of main's checkout, and holds:
   closed it with no landing), `fix`, `into`, `before` and `after` (from the `speed` of the `bugproof` line of its
   landed card, else of its newest; null and empty with none; for a delete, `into` lists the test files that the last
   review of its landed card named on its `COVERED-BY` lines), `since` (the median CPU seconds of the file's runs after
-  it landed; null before it lands or with no run since) and `sinceRuns` (how many runs that median has). A file that
+  it landed; null before it lands or with no run since) and `sinceRuns` (how many runs that median has).
+  For paired checks, `speed` gives the outcome and the recorded medians and pairs. A file that
   only a Board filing names is listed too. `removed` is true for a file that main's checkout no longer has, when a
   landed Optimize deleted it or merged it. The totals leave such a file out. `hollow` lists the hollow cases that a
   check with no model finds in a JavaScript or TypeScript test file (a name that ends `.test.js`, `.test.ts`, `.test.mjs`,
@@ -3151,8 +3164,25 @@ s), as the verdict speed up asks: <after> CPU s now (<why the run on main's code
 fails, has no CPU seconds on record, or its run gives none, the card is blocked too, with the reason. The review is
 shown the result.
 
-A bug card that optimizes one test file is checked in the same way. This is an issue whose title starts "Optimize the
-test file", as the Tests page files it. The card picks the fix: it speeds the file up, splits it, merges it into
+An Optimize issue starts with "Optimize the test file". With a saved plan, the build brief gives the
+per-case profile, root cause, proposed changes, permitted helpers, protected checks and challenger objections.
+Conveyor uses the saved profile without another run. If the profile is missing or unreadable, Conveyor
+runs the file on the card's starting commit to count the cases.
+
+The builder can edit the target and the listed helpers. The review checks the evidence for a split
+and checks that each case still proves the same behaviour. Conveyor runs three pairs on test slots.
+It runs the baseline first in pairs one and three and the change first in pair two. Each run counts
+the target, any split files and the other tests that use the changed helpers.
+
+The change must cut median total CPU time by at least 20% and at least 1 CPU second.
+It must win all three pairs. If it wins two, Conveyor runs two more pairs in alternating order.
+It then needs four wins out of five and the same savings across all five pairs.
+A regression, a smaller saving or no wins at all fails the check. If the runs still disagree without a majority
+of losses, Conveyor reports `inconclusive` and keeps the patch.
+The `bugproof` record gives each pair's CPU saving in `speed.pairs` and the result in `speed.outcome`.
+The medians in `speed.medians` separate CPU time, the sum of case times when available and the sum of file wall times.
+
+Without a plan, the card picks the fix. It speeds the file up, splits it, merges it into
 another test file, or deletes it. No test must fail on main's code. The check follows the judge's verdict in the
 issue: the line "The judge's verdict (...): <verdict>." that the Tests page writes, else the last `VERDICT:` line. An
 issue with no verdict can take any of the changes below, each checked as the list after them says. The change must do
@@ -3198,7 +3228,7 @@ and `into` lists the test files that a split adds or that a merge changes (empty
 removes the file and changes another test file is a merge into that file; one that changes no other test file is a
 delete.
 
-The build of a speed-up or Optimize card is told the target. Before the build, the file runs alone on main's code to
+For a speed-up or Optimize card without a plan, the file runs alone on main's code before the build to
 count its cases. The brief gives the CPU seconds of the file's recent runs (their median, or its median on record),
 its count of cases and their average CPU seconds. A split may take those CPU seconds plus a start-up allowance for
 each file it adds, as above. A change that keeps the file and adds no test file is held to the limit that the lists
@@ -3432,14 +3462,9 @@ as before: a case that fails its one rerun blocks the release.
 A test action asks a model about one test file of the project, in one headless session that needs no code review
 and files no issue (or runs the file by hand, with no session: `testaction run`, below):
 
-- `conveyor.sh testaction judge <test file>`: is the file worth its cost? The session answers keep, speed up, split,
-  merge with another file (it names that file), delete, stabilise, or indirect, with its evidence, and ends with a line
-  `VERDICT: <keep | speed up | split | merge | delete | stabilise | indirect>`. Before the verdict, the session reports
-  ranked bottlenecks and which setup or process boundaries the test requires. It states whether local simplification or
-  a structural rebuild is needed, and names the key behavioural invariants that a change must keep. Indirect is for a file that checks
-  what it protects through a proxy: it runs other test files or the suite runner, runs the real loop, or waits for a
-  real process with a poll. The session names each proxy part on a line
-  `DIRECT: <what it protects> | <the direct check> | <the cases that must keep passing>`. Stabilise is for a file whose failures with the
+- `conveyor.sh testaction judge <test file>` checks the health of the tests. The session explains failures and ends
+  with `VERDICT: <keep | delete | stabilise>`. Conveyor can still read earlier verdicts, including indirect.
+  Stabilise is for a file whose failures with the
   verdict flaky, slow or main have a cause in the test: shared state, timing, order, environment or a fixture. The session
   names the cause of each failing case on a line `CAUSE: <case> | <kind> | <one-line reason>`. The kind is
   `shared state`, `timing`, `order`, `environment` or `fixture`. Before that line it names each hollow case of the file, a case
@@ -3471,8 +3496,8 @@ read, list and search its worktree and a screened search command (`rg`, `grep`, 
 every call. The command returns the action's id once the session has started, or once it is queued.
 
 At most 3 test actions run at once: sessions and runs by hand (`testaction run`, below) together. The command takes
-each ask. When 3 actions run, it keeps the new ask as `queued`. When an action ends, the oldest queued ask starts.
-`conveyor.sh testaction stop <id>` cancels a queued judge, explain, run or debug action.
+each ask. When 3 actions run, it keeps the new ask as `queued`. The oldest ask that can run starts next.
+`conveyor.sh testaction stop <id>` cancels a queued judge, explain, run, optimize or debug action.
 Its record says stopped. An ask that
 cannot start (its copy of main cannot be made) is failed, with the reason.
 
@@ -3497,6 +3522,33 @@ put `suite-plan`, `pattern-scan`, `ssot-audit`, `fallback-audit` or `guard-audit
 On the Board, only an admin can stop a suite plan. One time
 limit applies to every action: the pack's `tunables.testActionTimeout`, 900 seconds by default. An action that runs
 past it is ended, and its record says timed out.
+
+### Plan a faster test file
+
+`conveyor.sh testaction optimize <file>` prints a plan ID. Conveyor runs `test.fileCommand` from the project pack
+on a copy of the commit at the tip of main when you asked. The profile shows CPU and clock time. It lists the
+slowest cases first when the runner reports case times. Otherwise it marks the profile `file-only`.
+
+The Tests seat reads the profile and the code. It can say `KEEP`, `INCONCLUSIVE` or `OPTIMIZE`. Only `OPTIMIZE`
+gets a second read. A model from another family, when set, checks for weaker tests, deadlocks and simpler changes.
+It gives objections and says `APPROVE`, `REVISE` or `KEEP`. Both sessions are read-only. Either model can say
+`KEEP`. The record gives the reason in `slowOnPurpose`. Another request at that commit returns the same ID.
+
+Read `testactions/<id>.json` in the state folder. Check the commit (`sha`), profile, cause, proposed changes,
+permitted helpers, expected savings, checks to keep and objections. Use `conveyor.sh testaction optimize stop <id>`
+to stop a plan in the queue or while it runs.
+
+The command `conveyor.sh testaction optimize-bulk <file>...` ranks files by total CPU time over the last
+7 days. It prints cached KEEP IDs and starts up to 5 new plans. Files with the same known helper as the
+cause at that commit share one place. The command names the files it skips. Only one plan
+runs at a time. It takes one of the 3 test action slots. Planning files no issues or cards.
+
+`conveyor.sh optimize-plan build <id>` queues one Optimize card with the plan. For `REVISE`, the builder must
+address the objections. The rule `testissues` controls whether the card has a GitHub issue. If main has moved,
+ask for a new plan. On the Board, **Optimize** and **Bulk Optimize** ask for plans. **Build** runs
+this command. **Keep** closes the plan until you open it again. **Mark slow on purpose** lets you
+edit and save the reason. The CPU rules then leave the file out. The Board shows the paired proof
+with separate CPU, case and wall clock times, including a result of `inconclusive`.
 
 `conveyor.sh testaction suite-plan [--target <minutes>]` asks the Tests seat for a plan that makes the whole test
 suite run in the target time (the default of `suiteaudit.py`, below, when you give none). The target is a whole
@@ -3909,7 +3961,7 @@ that fits the template is refused, and the message names the line of the templat
 issue through the GitHub write path, with the pack's type and its last priority, prints its address, and keeps
 `{time, event: "filed", file, issue}` in `testactions/filed.jsonl`, so the file's row has the issue and its Close its
 issue as done. A file main does not have, a title of more than one line, or an empty body files nothing and exits 2.
-The Tests page files an Optimize issue with it: its title starts "Optimize the test file <file>", and its body holds
+On the Tests page, **Optimize with this verdict** files an Optimize issue with it: its title starts "Optimize the test file <file>", and its body holds
 the file's numbers, its hollow cases and the newest verdict of Judge this test, with its text (above, Bug cards: the new tests fail
 without the fix, for the check of its card). It files a Fix failures issue the same way: its title starts "Fix the
 failures of the test file <file>". The bug-card check does not apply to such a card. The file runs alone 10 times in
@@ -4250,11 +4302,11 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 ## The snapshot
 
 Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
-The live record reads `archive/recent.jsonl` for this week's totals and the previous week's totals.
-If that file is missing, the first live read builds it from the monthly archives. If an older
+The live record reads this week's totals and the previous week's totals from `state.db`.
+If you delete the database, Conveyor rebuilds it from the records and monthly archives. If an older
 archive omitted issue checks from `archive/ended.jsonl`, Conveyor reads them from the monthly
-archives when it first needs them and saves them for later reads.
-For the queue, Conveyor also checks `archive/ended.jsonl` for older cards and
+archives and saves them in the database.
+For the queue, Conveyor also checks the index of `archive/ended.jsonl` for older cards and
 the entry IDs on their `picked` lines. The `issue` line tells the Board that Conveyor checked the
 issue after the push. If Done-when items kept the issue open, the Board counts it as held.
 Finished cards stay in `testactions/cards.json` but leave
@@ -4471,6 +4523,14 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 `waiter.lock` is free or when the session process of the waiter that holds it has ended.
 
 ## Python modules
+
+The daemon and the command line share the card summaries in `state.db`. Conveyor builds them again if
+you delete the database while the engine is stopped or the code that reads the cards changes.
+One process builds large summaries in the background. If it stops, the next read resumes the build.
+While it runs, the Board can read the original records. Build errors go to `state.db.build.log`
+in the state folder. To rebuild the summaries by hand, run
+`python3 -S conveyor/pylib/state.py <state folder> --rebuild`. Keep the JSONL files and the monthly
+archives. They hold the original records.
 
 The daemon's record server (`recordserver.py`) keeps decoded card lines in memory for each state folder.
 Ask for a card in the live records (`cards`), the retry history (`retried`) or the archive's ended list (`ended`).

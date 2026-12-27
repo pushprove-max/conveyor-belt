@@ -209,7 +209,8 @@ Some pack settings that this site names:
   change of a card you approved is queued), `release-check` (a failed check in a release you asked for gets its fix
   cards, with the cards of failed test files bundled by area, then the release goes on), `fixed-block` (a card blocked by a cause that a landed fix removed waits on that
   fix and is tried again), `review-retry` (a card blocked by its review is tried again, one time for each issue, with no wake
-  of the Foreman), `shut-on-main` (shut a card whose change is already on main), `push-retry` (retry a safe push once
+  of the Foreman, unless the review marks a visible change as unapproved or another hold applies),
+  `shut-on-main` (shut a card whose change is already on main), `push-retry` (retry a safe push once
   per failed head) and `first-test-retry` (log the failure and
   retry once when tests first block a card). Each kind starts off. See [Standing yes](foreman.md#standing-yes).
 - `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. The loop runs it only while the control rule `rules.nightly` is on, and that rule is off by default ([The control record](#the-control-record)). `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the test-speed survey, `"weekly"` or `"monthly"` (`true` is `"monthly"`); unset or `false`, it is off.
@@ -1197,6 +1198,17 @@ runs at medium effort on Claude and Codex. OpenCode runs with no variant and Ant
 The pack's `fixer`, `judge` and `second` can be any well-formed model of any installed CLI (resolved by the model
 catalogue or prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). When a model has no resolvable CLI, `heals fix` does
 not start and names it.
+
+For each file, `heals fix` checks that only comment or doc text changed and that no other file changed.
+It rejects edits to tool instructions such as `shellcheck` or `@ts-ignore`. It applies the size limits in
+`lint.commands`. The JavaScript and TypeScript proofs look for packages in
+main's `node_modules` first.
+
+Before each landing, Conveyor sets up dependencies in the check worktree and runs `test.checkCommand` once
+on the combined changes on current main. The command holds a test slot. If it fails, Conveyor checks main
+alone. If main passes, Conveyor checks the two halves separately and splits each failing half again.
+If main fails or all files fail, Conveyor keeps the branch. Failed entries stay open with the check's reason.
+The rest must pass together. The models, prompts, judge rules, size limits and card checks stay the same.
 
 The judge and second model each have a branch, `heals-fix/<run id>/judge` and `heals-fix/<run id>/second`.
 Each lands the files that fit main. Conveyor checks each merged file against main again. It never chooses a side

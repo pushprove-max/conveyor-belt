@@ -107,6 +107,7 @@
       # The caller gives the live record's wait as the belt row reads it: a stale one dropped (waitof(), Snap.track()).
       | {turn: "the landing turn", cap: "room under the card cap", release: "the release"} as $waitfor
       | (if $last.step != "start" or ($last.of | IN("test", "land") | not) or $last.before == "review" then null
+         elif $last.waitFor == "turn" and $last.healsFix == true then "waits for the Self-heals fix run to land"
          elif ($last.waitFor | type) == "string" and ($waitfor | has($last.waitFor)) then "waiting for " + $waitfor[$last.waitFor]
          elif $last.waitFor != null then null
          elif ($c.live.waits.on | type == "string" and . != "") and $c.live.step == $last.of then "waiting on a card that changes the same files"

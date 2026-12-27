@@ -401,6 +401,7 @@ LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time",
     # rows.jq before: a test line's, and that of a test or lint start line (the lint's: lintgate(), lib/lint.sh).
     ("before", _when(lambda x: _step(x) == "test" or (_step(x) == "start" and x.get("of") in ("test", "lint")), "before")),
     ("waitFor", _when(_is("start"), "waitFor")),
+    ("healsFix", _when(_is("start"), "healsFix")),
     # The waits a line holds, each {name, sec}, on every line that may hold them (HOLDSWAITS, lib/waits.sh, which the
     # line's record checks): the timeline's "between steps" row, or the row of the step they were in (snapshot/track.py records()).
     ("waits", lambda x, c: x.get("waits")),

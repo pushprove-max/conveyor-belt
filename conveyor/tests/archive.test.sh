@@ -8,6 +8,20 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A writer waiting on the pre-trim inode could run beside a writer on the replacement.
+t_archlock() {
+  setup '[]'
+  fx_in 'flock() {
+      if [[ $1 == 9 && ! -e $STATE.before ]]; then
+        ln "$STATE" "$STATE.before" && : > "$STATE.new" && mv "$STATE.new" "$STATE" || return 1
+      fi
+      command flock "$@"
+    }
+    writer() { ! flock -n "$STATE" true && echo excluded; }
+    locked writer'
+  grep -qx excluded "$T/$CASE/run.out" || fail "a second writer acquired the trimmed records during locked"
+}
+
 # Old closed findings must leave the live lists without losing open, sort or batch entries.
 t_archfindings() {
   setup '[]'

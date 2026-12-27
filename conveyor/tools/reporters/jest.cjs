@@ -33,7 +33,12 @@ class ConveyorReporter {
       writeFileSync(join(this.log, 'cases', to, id), '');
       // A case its file's result names the other way than it ended counts once, as the result says.
       rmSync(join(this.log, 'cases', from, id), { force: true });
-    } catch { /* the run goes on */ }
+      const ms = c.duration;
+      if (!Number.isFinite(ms) || ms < 0) throw new Error(`invalid duration for ${file} > ${name}: ${ms}`);
+      const record = { file, case: name, result: c.status === 'passed' ? 'ok' : 'fail', sec: ms / 1000 };
+      mkdirSync(join(this.log, 'results'), { recursive: true });
+      writeFileSync(join(this.log, 'results', id), JSON.stringify(record) + '\n');
+    } catch (error) { console.error('conveyor: could not record case:', error.message); }
   }
 
   onTestCaseResult(test, c) {

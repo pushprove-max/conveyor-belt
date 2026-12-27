@@ -67,7 +67,7 @@
   }
   // Keep one answer bar across requests. A successful POST can still refuse individual files.
   function bulk(what, action, items, left, args, done, said) {
-    const mutate = action === 'mutate', kind = mutate ? 'mutate' : action === 'testaction' ? 'act' : 'issue';
+    const mutate = action === 'mutate', kind = mutate ? 'mutate' : 'act';
     if (S.busy) { S.answers = { what, kind, lines: [], left, note: WAIT }; draw(); return; }
     const waves = items.length > FILES_MAX ? window.DASH_APP.use('heals-cards').wavesOf(items, FILES_MAX) : [items];
     if (mutate) waves.reverse();  // Each mutate ask prepends its files to the idle queue.
@@ -86,9 +86,6 @@
         if (S.answers === a && taken) {
           const filed = new Set(a.lines.filter((l) => l.ok).map((l) => l.file));
           for (const file of filed) S.sel.delete(file);
-          if (kind === 'issue' && S.ask?.items === items) {
-            S.ask = { ...S.ask, items: items.filter((it) => !filed.has(it.file)) };
-          }
         }
         return a.note;
       };
@@ -103,7 +100,6 @@
         if (i + 1 < waves.length) { go(i + 1); return; }
         a.pending = false;
         if (mutate && waves.length > 1) a.said = said();
-        if (kind === 'issue' && S.ask?.items === items) S.ask = null;
       };
       const summary = said || (() => a.note || `${what}: ${taken} of ${items.length} taken.`);
       send(action, args(wave), summary, accepted, (why, lost, came) => {
@@ -185,7 +181,7 @@
   }
   // The Rules tab's Skip GitHub issues for: Tests page actions (#1330, the control record's rules.testissues): with
   // it On (rules.testissues off), an action that makes a card
-  // (Optimize, Fix failures, Split it and the other fix actions) starts that card at once, with no GitHub issue: its
+  // (Optimize with this verdict, Fix failures, Split it and the other fix actions) starts that card at once, with no GitHub issue: its
   // draft d is sent as it is (test-issue: `conveyor.sh testissue`, which starts the card when the rule is off), in place
   // of the issue preview. With it Off, the preview opens (keep: the field to focus), to be edited and filed.
   // The draft is make(f); the preview keeps make and the test history's start it was made under (history), so a
@@ -251,6 +247,7 @@
     const said = () => `Asked: ${ACTS[how]}, ${file}. ${ASKED}`;
     const begun = (text) => {
       const id = text.split('\n').pop().trim();
+      if (how === 'optimize') S.keptPlans.delete(dk(id));
       S.started.set(k, { id: ID.test(id) ? id : '', action: how, file, start: now(), state: 'asked' });
     };
     // A 200 whose text was lost (came) asked for it: its id comes with the next snapshot.
@@ -641,7 +638,7 @@
     ({ S, num, list, obj, one, pct, dk, say, button, ACTS, FILES_MAX, RUNNER_WHY, ENDED, ID, BODY_MAX, NO_SEAT,
       WAIT, SENDING, actions, mmss, limitOf, used, tmodel, hollowOf, hollowSaid, verdictOf, causeSaid, failsOf,
       fixable, partsOf, kindSaid, casesSaid, runBy, draw, inForce, tests } = shared);
-    return { MUT_WHY, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, mutAsk, bulk, progress, mutNow, actBtn, send, CAME, merge,
+    return { MUT_WHY, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, mutAsk, bulk, progress, mutNow, actBtn, send, CAME, LOST, printableLine, merge,
       copy, actArgs, start, actSaid, stopButton, verdictChip, result, running, queued, live, queuedSaid, actNow, reasonOf, box,
       rowAction, draftIssue, draftFix, drafted, caseHit, shows, neverWhy, draftHollow, draftWaits, draftRun,
       draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete, noIssue, askIssue, redraft };

@@ -87,9 +87,8 @@ t_cardgitreviewhang() {
     || fail "c7's review whose add -A, then whose write-tree, then whose diff, then whose proof check's (optproof()) add -A, then diff hung was not blocked within the stuck limit with a reason that names the git call: $(cat "$STUB/order" "$T/$CASE/run.out" 2>&1)"
 }
 
-# Bug it catches: Optimize build prompts (full or lean), test-file judge prompts (testaction judge) or Optimize review
-# prompts drop the bottleneck-audit, invariant-mapping or anti-weakening guidance, lose the stabilise wording or
-# `Its result:` placement, or drop the rebuild protocol when buildPrompt is lean.
+# Bug it catches: the judge prescribes a rebuild or loses failure diagnosis. Optimize builds and reviews
+# must still keep the bottleneck audit, invariants, anti-weakening guidance and result placement.
 t_optpromptdelivery() {
   local dir=$T/$CASE p
   ckpt after_build
@@ -144,14 +143,12 @@ t_optpromptdelivery() {
     && awk '/Its result:$/ { f = 1; next } f { if ($0 == "passed: a.test.sh took 1.0 CPU s") ok = 1; f = 0 } END { exit !ok }' "$dir/review.prompt" \
     || fail "review.prompt is missing OPTREVIEW guidance or Its result: placement: $(tail -n 25 "$dir/review.prompt")"
 
-  grep -qF "ranked bottlenecks driving CPU or wall time" "$dir/judge.prompt" \
-    && grep -qF "setup, fixture or process boundaries" "$dir/judge.prompt" \
-    && grep -qF "local simplification suffices or a structural rebuild" "$dir/judge.prompt" \
-    && grep -qF "key behavioural invariants" "$dir/judge.prompt" \
+  grep -qF "diagnose flaky cases" "$dir/judge.prompt" \
+    && ! grep -Eq 'speed up|split|merge|indirect|structural rebuild|DIRECT:' "$dir/judge.prompt" \
     && grep -qF "Change nothing: do not write or edit a file, do not file an issue, do not change any state." "$dir/judge.prompt" \
-    && grep -qF "CAUSE:" "$dir/judge.prompt" && grep -qF "DIRECT:" "$dir/judge.prompt" \
+    && grep -qF "CAUSE:" "$dir/judge.prompt" \
     && grep -qF "HOLLOW:" "$dir/judge.prompt" && grep -qF "WAIT:" "$dir/judge.prompt" \
-    && grep -qF "End your answer with one line: VERDICT: <keep | speed up | split | merge | delete | stabilise | indirect>" "$dir/judge.prompt" \
+    && grep -qF "End your answer with one line: VERDICT: <keep | delete | stabilise>" "$dir/judge.prompt" \
     && grep -qF "Test file: a.test.sh" "$dir/judge.prompt" \
     || fail "judge.prompt is missing TAJUDGE guidance, syntax or facts: $(head -c 2500 "$dir/judge.prompt")"
 }

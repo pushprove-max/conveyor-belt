@@ -334,6 +334,9 @@ Proof: <proof>`. The levels:
   name or message, a small inconsistency, or dead code the change left).
 If you cannot read a mockup or visual spec cited by the issue in the worktree or at `<worktree>.mockup.html`
 and the card improvised UI markup without it, report a [P1] finding.
+When a finding says that a visible change or text falls outside what `Visible change approved:` covers,
+including wording outside the approved table, put `[visible-unapproved]` immediately after its level,
+before any other mark or id. Example: `[P1] [visible-unapproved] [E2] a.txt:2 The table does not approve this sentence.`
 A finding whose fix changes no behaviour (a comment, dead code, or a redundant check, never a copy of an existing helper, parser, formatter, style or fact) has the mark `[cleanup]` after
 its level and any other mark, as `[P3][cleanup] file:line what. Proof: <proof>`: its follow-up is a cleanup, with no
 test that must fail. When the issue has a line that starts `Cleanup:`, a change to what the code does is a finding.
@@ -736,7 +739,9 @@ be lower than the median of its recent runs (its median on record when the issue
 # What the review of an Optimize card (speedproof.sh optproof(), card()) is told before the check's result.
 # shellcheck disable=SC2034 # used in lib/card.sh
 OPTREVIEW='# The Optimize check
-This issue optimizes one test file: the change does what the judge'"'"'s verdict in the issue asks (speed it up, keep it,
+For a paired Optimize proof, use the measured plan in place of the verdict and cost rules below.
+Check that the evidence supports each split and that edits stay within the target, split files and permitted helpers.
+For other Optimize proofs, the change does what the judge'"'"'s verdict in the issue asks (speed it up, keep it,
 stabilise it, split it, merge it into another test file, delete it, or rewrite its proxy parts as the direct checks its
 DIRECT lines name), and keeps what it tests, so no test must fail on
 main'"'"'s code without the change. A file the change keeps, and the

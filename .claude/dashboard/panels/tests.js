@@ -27,8 +27,7 @@
 // picked, the rows that need a look (slower than usual, waits, flaky or fails often) come first, then the highest CPU s.
 // Selected files: the header checkbox selects every row the search and filters show. With one file or more selected,
 // a bar fixed at the foot of the screen (aria-live) says how many, with Judge, Optimize, Run and Clear. Judge and Run
-// send waves of files (control {action: testaction, args: [judge | run, file...]}); Optimize opens one
-// preview, an issue a file (title and body editable), and its "File N issues" sends test-issue in waves.
+// send waves of files. Optimize asks for one batch of up to five read-only plans.
 // The bar shows the answer for each file, and each file left out with why: the runner for Optimize, every file for
 // Judge with no Tests model. From the click it shows a bar while the POST waits; then each action started shows its
 // state there (asked until a snapshot lists it, queued, running with its time, then its result and its text to open), and each Mutation check its file's.
@@ -62,7 +61,7 @@
 // Proxy checks (#780): a file whose lines start another test file or the suite runner, or poll a real process (the
 // snapshot's proxy of the file, found by the engine reading it), has the chip "Proxy checks: line N, M" on its row and
 // the filter "Proxy checks N"; beside the chip, each line with what it does and the comment that says why, or that none does.
-// The other fix issues (#189), each a button of an opened row's actions with the preview Optimize opens, and a title
+// The other fix issues (#189), each a button of an opened row's actions with an issue preview, and a title
 // the engine knows its card by: Fix hollow cases on a Hollow file (its HOLLOW lines; a deleted case is named on a
 // COVERED-BY line), Fix the waiting on a file that Waits (the clock and CPU of its recent runs, and the WAIT lines its
 // newest judge named, the snapshot's waits), and Make it run and Delete it on a file Never run, whose row says why
@@ -80,8 +79,8 @@
 // place, running with mutant n of m, paused, failed or done) and surviving mutants (source and line, before and after,
 // "tests still passed"). Mutation check, in More and in the bar, sends POST control {action: mutate, args: [file...]}
 // (`conveyor.sh mutate ask`: the front of the idle queue; no check starts while a card needs a test slot, and the bar
-// says so). Optimize's preview lists the survivors; a landed Optimize shows the mutants caught before and after.
-// Its More menu holds Explain the slowdown, Mutation check, Split it (#768: the preview Optimize opens, of an issue to split
+// says so). The Judge issue preview lists the survivors; a landed Optimize shows the mutants caught before and after.
+// Its More menu holds Explain the slowdown, Mutation check, Split it (#768: an issue preview to split
 // the file; disabled on a runner; a button of the row, primary, when the judge's newest verdict is split), Keep a case off,
 // Close its issue as done and Mark as slow on purpose (it asks for the reason).
 // Test settings, Test limits. Its rows save to the pack file (this project): the files slow on purpose (a
@@ -100,10 +99,8 @@
 // [judge | explain, file]}); Run (Run this file now) is testaction run (no session, no model). Put back a flaky case
 // (its flaky issue closed, test-close: the case runs on cards again) shows beside the file's facts; Keep a case off is
 // flaky-off (`conveyor.sh flaky off`, which files no issue); Close its issue as done is test-close, with the file's
-// before and after numbers as its comment. Optimize shows a preview first (title "Optimize the test file <file>" and
-// body, with the measured numbers, the file's hollow cases and the judge's kept verdict with the end of its text, both editable; no Done-when
-// line), and files (POST control {action: test-issue, args: [file, title, body]}: `conveyor.sh testissue`, which keeps
-// it as the file's issue) only on its second button; Cancel files nothing. With no Tests model, Judge and Explain say
+// before and after numbers as its comment. Optimize starts a read-only plan. Build files its card.
+// With no Tests model, Judge and Explain say
 // "Set the Tests model first." beside them, and a click on one says it again in its box, sending nothing.
 // "Model for Tests actions": CLI, model (with Other… for a typed name) and effort, as the Rules tab's roles; a pick
 // says Unsaved, Save sends POST control {action: tests, args: [cli, model, effort] or [default]}, Cancel puts back the
@@ -181,7 +178,8 @@
     barText: new Set(),  // the ids of the actions whose text is open in the bar
     texts: new Map(),    // each action's text as seen here, by id: the snapshot holds the end of a long one only
     recentOpen: false,   // the Recent actions section is open
-    ask: null,           // a preview open: {kind: issue | close | keep | on | many, file, title, body, case, why; many: items [{file, title, body}]}
+    keptPlans: new Set(),
+    ask: null,           // the open preview of an issue or setting
     stopping: new Set(),    // the ids of the actions a Stop was sent for
     sel: new Set(),      // the files selected, for the bar's actions
     answers: null,       // the bar's last action: {what, kind: act | mutate | issue, pending (sent, no answer yet), lines: [{file, ok, text}], left, note}
@@ -247,10 +245,6 @@
       if (repo !== S.d.repo || !missing.every((id) => S.texts.has(id))) return;
     }
     ready();
-  };
-  S.judgeId = (file) => {
-    const v = verdictOf(file);
-    return v?.hasText && v.id;
   };
   S.showOutput = (a) => {
     const b = button('Show output', 'btn-quiet', 'show-output', 'Show action output', () => {
@@ -408,7 +402,7 @@
   const control = (args) => ['control', { action: 'test-settings', args, repo: S.d.repo }];
 
   // ---- the actions ----
-  const ACTS = { judge: 'Judge this test', explain: 'Explain the slowdown', run: 'Run this file now', debug: 'Debug a case', 'suite-plan': 'Suite speed plan', 'pattern-scan': 'Commit pattern scan' };
+  const ACTS = { optimize: 'Optimize Plan', judge: 'Judge this test', explain: 'Explain the slowdown', run: 'Run this file now', debug: 'Debug a case', 'suite-plan': 'Suite speed plan', 'pattern-scan': 'Commit pattern scan' };
   const FILES_MAX = 20;  // Files per request, as in dashboard_server_control.py's TEST_FILES_MAX.
   const RUNNER_WHY = 'It runs other test files, and each of them is timed on its own.';
   const ENDED = { done: 'Done', stopped: 'Stopped', failed: 'Failed', 'timed out': 'Timed out' };
@@ -683,13 +677,12 @@
     if (noSeat) judge.title = NO_SEAT;
     // A runner (wholeOnly): its time is its files' time, so no issue asks to optimize it.
     const again = optsOf(f).some((o) => o.state === 'landed');
-    const opt = btn('optimize', again ? 'Optimize again' : 'Optimize', 'optimize', `Optimize: ${asks()} ${file}`, () => {
+    const opt = btn('optimize', again ? 'Optimize again' : 'Optimize', 'optimize', `Plan changes to ${file}`, () => {
       if (runner) { S.notes.set(dk(file), { what: 'Optimize', state: 'refused', text: RUNNER_WHY }); draw(); return; }
-      askIssue(draftIssue, f);
+      start('optimize', file);
     });
     if (runner) opt.title = RUNNER_WHY;
-    // Fix failures (#188), on a file with failures no card's change caused: the same preview as Optimize, of a Fix
-    // failures issue (draftFix()).
+    // Fix failures (#188), on a file with failures no card's change caused.
     const fix = fixable(f).length ? btn('fix', 'Fix failures', 'fix-failures', `Fix failures: ${asks()} ${file}`, () => askIssue(draftFix, f)) : null;
     // The other fix issues (#189), each on a file with its status: the same preview, of its own draft.
     const has = (k) => marks(f).some((m) => m[0] === k);
@@ -713,7 +706,10 @@
   function rowActions(f) {
     const h = S.ctx.h, file = f.file, el = h('div', 'tests-acts');
     const a = rowAction(file), n = noteLine(f);
-    if (a && !judged(a)) el.append(box(a, f));
+    if (a && a.action !== 'optimize' && !judged(a)) el.append(box(a, f));
+    // A cached KEEP can predate the file's latest run or judge.
+    const plan = a?.action === 'optimize' ? a : actions().find((x) => x.file === file && x.action === 'optimize');
+    if (plan) el.append(plan.state === 'done' ? planBox(plan, f) : box(plan, f));
     if (n) el.append(n);
     // A flaky case the snapshot marks off (card test steps keep it off) shows, with Put back: that closes its open flaky issue.
     // A case shows on each file it counts for (the snapshot's files: a runner's case on its case file too).
@@ -885,7 +881,7 @@
     causeSaid, failsOf, caughtOf, partsOf, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,
     runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, near, draw, cancelSearch, flushSearch, scheduleSearch };
   ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-patterns', 'tests-reset', 'tests-sort', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { mutDone, mutAsk, progress, mutNow, send, CAME, merge, start, verdictChip, live, box, rowAction, draftIssue,
+  const { mutDone, mutAsk, progress, mutNow, send, CAME, merge, start, verdictChip, live, box, rowAction, planBox,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
     noIssue, askIssue, redraft, optsOf, fromAddress, drawSet, drawTests, debugBtn, debugBox } = shared;
   window.DASH_APP.panel({

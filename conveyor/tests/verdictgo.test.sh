@@ -55,6 +55,23 @@ t_verdictrebuttal() {
     || fail "second ALREADY-DONE review lost findings or evidence: $(cat "$STUB/confirmation" "$T/$CASE/run.out")"
 }
 
+# A check-command note filed a P1 and the closing severity range invented a P0.
+t_verdictsummary() {
+  ckpt after_build
+  fx_in '
+    seat() { echo "{\"model\":\"claude-test\",\"effort\":\"low\",\"agent\":\"claude\"}"; }
+    seatwait() { :; }
+    claudereview() { printf "%s\n" "$note" "$summary" "VERDICT: GO" > "$1.review"; echo "{}"; }
+    note="The note that D4 cites no test file is not a defect: D4 is about a check command, not a test case."
+    summary="No [P0]-[P3] findings."
+    review "$FXWT" brief "$CONFIRM" || exit 1
+    [ "$(verdict "$FXWT.review")" = GO ] && ! fileable "$FXWT.review" && [ "$(grep -c "^NOTE:" "$FXWT.review")" = 2 ] \
+      || { leftovers "$FXWT.review"; exit 1; }
+    summary+=" [P1] a:1 wrong value"
+    review "$FXWT" brief "$CONFIRM" && [ "$(verdict "$FXWT.review")" = NO-GO ]'
+  [ "$RC" = 0 ] || fail "review summaries and findings confused: $(cat "$T/$CASE/run.out")"
+}
+
 # A GO must not hide a tagged finding or a limit conflict.
 t_verdictgofindings() {
   setup '[]'

@@ -208,6 +208,27 @@ SHM_NEED_KB = 2 * 2 * 2048 * 1024
 
 
 class Same(unittest.TestCase):
+    def test_paired_proof_reaches_snapshot(self):
+        """The writer rejected paired timings and the check rejected inconclusive results."""
+        schema = importlib.import_module("pylib.schema")
+        history = importlib.import_module("pylib.snapshot.testhist")
+        base = {"cpu": 5, "wallSec": 8, "caseSec": None}
+        sides = {"base": base, "change": dict(base, cpu=4)}
+        win = dict(sides, delta=1)
+        loss = {"base": sides["change"], "change": base, "delta": -1}
+        speed = {"file": "a", "before": 5, "after": 4, "fix": "split", "into": ["b"], "medians": sides}
+        rows = [line("c1", 1, "bugproof", "08T02:00:00", result=outcome, speed=dict(speed, outcome=outcome, pairs=pairs, wins=3))
+                for outcome, pairs in (("ok", [win] * 3), ("inconclusive", [win, loss, win, loss, win]))]
+        rows.append(line("c1", 1, "bugproof", "08T02:00:00", result="fail",
+                         speed={"file": "a", "before": None, "after": None, "outcome": "fail"}))
+        for row in rows:
+            self.assertIsNone(schema.refused(row))
+            self.assertEqual(schema.check([enc(row)]), [])
+            self.assertEqual(history.testline(enc(row))["speed"], row["speed"])
+            filing = history.optimize({"issue": 1}, [], [history.testline(enc(row))], [])
+            self.assertEqual(filing["speed"], row["speed"], "Tests lost the outcome and pairs before landing")
+        self.assertEqual(schema.check([enc(dict(rows[1], result="ok"))])[0][0], 1)
+
     def test_slow_not_caught_or_unknown(self):
         owners = tests.Owners({}, {})
         step = {"verdicts": [{"case": "a.test: two", "verdict": "slow"}]}
@@ -295,6 +316,19 @@ class Same(unittest.TestCase):
 
 
 class LiveActs(unittest.TestCase):
+    def test_cached_keep_id_survives_action_cut(self):
+        """Optimize returned an old KEEP id that the Board could never find."""
+        testmap = importlib.import_module("pylib.snapshot.testmap")
+        with tempfile.TemporaryDirectory() as st, mock.patch.object(testmap, "SHOWN", 1):
+            # A later run also used to push an unbuilt plan out of reach of Build.
+            for i, (file, verdict) in enumerate((("x", "KEEP"), ("y", "OPTIMIZE"), ("y", None))):
+                ident = f"{i:012x}"
+                write(os.path.join(st, "testactions", ident + ".json"), json.dumps(
+                    {"id": ident, "action": "optimize" if verdict else "run", "file": file + ".test.sh",
+                     "state": "done", "start": str(i), "verdict": verdict}))
+            self.assertEqual([(x["action"], x["verdict"]) for x in testmap.testacts(st)],
+                             [("run", None), ("optimize", "OPTIMIZE"), ("optimize", "KEEP")])
+
     def test_queued_past_the_cut_listed_once(self):
         """Bug caught: testacts() listed only the newest SHOWN records, so a queued action past the cut was left out and
         the Board's "Queued, N ahead" counted one too few; or a queued debug round past the cut was listed twice."""
@@ -410,7 +444,7 @@ class Kept(unittest.TestCase):
             def live(*numbers):
                 issues.return_value = [{"number": n, "title": "Work", "labels": []} for n in numbers]
                 snap = self.panel(main, st, d, "live")
-                write(os.path.join(st, "snapshot.json"), enc(snap))
+                write(os.path.join(st, "snapshot.live.json"), enc(snap))
                 return snap["partRevs"]
 
             def states():
@@ -443,7 +477,7 @@ class Kept(unittest.TestCase):
 
             with mock.patch.object(procs, "kill0", return_value=True) as action, mock.patch.object(procs, "alive", return_value=True) as heal:
                 first = request("live")
-                write(os.path.join(st, "snapshot.json"), enc(first))
+                write(os.path.join(st, "snapshot.live.json"), enc(first))
                 self.assertEqual(request("heals")["selfheals"]["check"]["state"], "running")
                 self.assertEqual(request("tests")["testActions"]["actions"][0]["state"], "running")
                 action.return_value = False
@@ -472,7 +506,7 @@ class Kept(unittest.TestCase):
             self.assertEqual(live["selfheals"]["areas"], [{"area": "docs", "count": 1}])
             self.assertEqual(live["testMap"]["state"], "made")
             self.assertIn("t/a.test.sh", live["flaky"][0]["files"])
-            write(os.path.join(st, "snapshot.json"), enc(live))
+            write(os.path.join(st, "snapshot.live.json"), enc(live))
             self.assertEqual(request("heals")["selfheals"]["entries"][0]["finding"], "a finding")
             part = request("tests")
             rows = part["tests"]["files"]

@@ -251,6 +251,21 @@ def price(row):
     return (i * inp + w5 * write_rate(p) + w1 * inp * 2 + r * read + o * out) / 1e6 + sum(advisors)
 
 
+def lane_transcripts(projects, since):
+    """Yield the same transcript files for session counts and the live price key."""
+    for root, _, files in os.walk(projects):
+        for name in files:
+            if not name.endswith(".jsonl"):
+                continue
+            path = os.path.join(root, name)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            if st.st_mtime >= since:
+                yield path, st
+
+
 def lane_models(projects, worktree, since, kept=None):
     """{model ID: the sessions that ran it} of the Claude Code sessions run in `worktree` (a research lane, whose
     sessions are no card's step) from `since` (epoch) on, read from their transcripts under `projects` (Claude Code's
@@ -273,23 +288,18 @@ def lane_models(projects, worktree, since, kept=None):
     # now: {path: [mtime_ns, size, [[model, session, line time], ...]]} of the transcripts of this call. The line
     # time is kept, not the test against `since`: since moves at each call, so a line drops out when it is too old.
     now, out = {}, {}
-    for root, _, files in os.walk(projects):
-        for name in files:
-            path = os.path.join(root, name)
-            try:
-                st = os.stat(path) if name.endswith(".jsonl") else None
-                if st is None or st.st_mtime < since:
-                    continue
-                old = was.get(path)  # lanes_kept() let in only [mtime_ns, size, hits] entries
-                # A file that can no longer be read counts nothing, as in a full read: chmod keeps its time and size,
-                # so a kept entry is reused only while the file can be read; else lane_hits() raises OSError.
-                same = old is not None and old[:2] == [st.st_mtime_ns, st.st_size] and os.access(path, os.R_OK)
-                now[path] = old if same else [st.st_mtime_ns, st.st_size, lane_hits(path, wt, worktree)]
-            except OSError:
-                continue
-            for m, s, t in now[path][2]:
-                if t >= since:
-                    out.setdefault(m, set()).add(s)
+    for path, st in lane_transcripts(projects, since):
+        try:
+            old = was.get(path)  # lanes_kept() let in only [mtime_ns, size, hits] entries
+            # A file that can no longer be read counts nothing, as in a full read: chmod keeps its time and size,
+            # so a kept entry is reused only while the file can be read; else lane_hits() raises OSError.
+            same = old is not None and old[:2] == [st.st_mtime_ns, st.st_size] and os.access(path, os.R_OK)
+            now[path] = old if same else [st.st_mtime_ns, st.st_size, lane_hits(path, wt, worktree)]
+        except OSError:
+            continue
+        for m, s, t in now[path][2]:
+            if t >= since:
+                out.setdefault(m, set()).add(s)
     if kept and now != was:
         lanes_keep(kept, key, now)
     return {m: len(s) for m, s in out.items()}
@@ -671,7 +681,7 @@ class _CardPricing:
                     seen[x] = (k + 1, ways | ({r} if r else set()))
 
 
-def card_costs(part, kept=None):
+def card_costs(part, kept=None, *, lane_counts=None):
     """Conveyor's cards priced: each finished session (build, fix, rebase), review (Codex too) and judge call (seats,
     judge, and split: the rows view makes a step of a judge or split line only when it has sec) at the list
     price of the model that ran it, from the token split its record line holds. A finished step is priced only at the
@@ -766,8 +776,10 @@ def card_costs(part, kept=None):
         _usage.private_mode(f"{kept}.lanes")
     if isinstance(since, str) and isinstance(research, dict):
         start = _usage.epoch(since)
-        for x, n in lane_models(research.get("projects"), research.get("worktree"), start,
-                                f"{kept}.lanes" if kept else None).items():
+        lane_counts = lane_models(research.get("projects"), research.get("worktree"), start,
+                                  f"{kept}.lanes" if kept else None)
+    if lane_counts:
+        for x, n in lane_counts.items():
             k, ways = seen.get(x, (0, set()))
             seen[x] = (k + n, ways)
     if isinstance(since, str):

@@ -47,14 +47,25 @@ t_pushreadfail() {
   done
 }
 
-ownerlandblock() {
+ownerland_tpl() (
+  CASE=${1#"$T/"}
   ckpt after_build
-  loop control rules reviewsmin=1 reviewsmax=1 p2followups=batch >/dev/null || fail "could not set the review limit"
+  loop control rules reviewsmin=1 reviewsmax=1 p2followups=batch relnotes=off >/dev/null || fail "could not set the review limit"
   printf '%s\n' '[P2] a.txt:2 second line needs a period' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   # shellcheck disable=SC2016
   fx_in 'record c7 7 review NO-GO "$(jq -cn --arg reason "$(head -1 "$FXWT.review")" --argjson counts "$(counts "$FXWT.review")" "{\"reason\":\$reason,\"counts\":\$counts}")" &&
     block c7 7 "$FXWT" "review 2: the change needs another review after 1 reviews"'
   [ "$RC" = 0 ] && [ -s "$ST/kept/c7/c7.patch" ] || fail "no kept review block: $(cat "$T/$CASE/run.out")"
+  ckpt_end
+)
+
+ownerlandblock() {
+  template ownerland_blocked ownerland_tpl || fail "could not make the kept review checkpoint"
+  export R=$T/$CASE/main STUB=$T/$CASE/stub ST=$T/$CASE/main/conveyor/state
+  FXWT=$T/$CASE/cards/c7
+  mkdir -p "$T/$CASE" && cp -a "$FIXTURE.ownerland_blocked/." "$T/$CASE/" || fail "could not copy the kept review checkpoint"
+  caseown
+  PATH=$STUB:$PATH
 }
 
 # A conditional yes sent Land it back to the review limit. Batch would divert the P2 to self-heals.
@@ -62,8 +73,7 @@ t_ownerland() {
   ownerlandblock
   issue 7 2026-01-01 | jq '[.body += "\nVisible change approved: yes; condition: keep the label"]' > "$STUB/issues.json"
   loop retry 7 --land || fail "owner could not land the kept review"
-  # loop: check the pick consumes the retry, lands the patch and releases the finding after landing.
-  loop run >/dev/null
+  rulecard 7
   ownerlanded
 }
 
@@ -92,8 +102,7 @@ t_ownerlandrefile() {
 
 failfiling() {
   echo "echo 'HTTP 502: Bad Gateway' >&2; exit 1" > "$STUB/create-cmd"
-  # loop: only a failure after landing saves both the landed record and the kept review for retry.
-  loop run >/dev/null
+  rulecard 7
   jq -se 'any(.step == "landed") and any(.step == "blocked" and .filing == true)' "$ST/cards.jsonl" >/dev/null ||
     fail "filing did not block after landing"
   rm -f "$STUB/create-cmd"
@@ -106,8 +115,7 @@ t_ownerlandclash() {
   echo '[ -e "$STUB/moved" ] || { : > "$STUB/moved"; echo main >> "$R/a.txt"; git -C "$R" commit -qam "main moves"; }' > "$STUB/test-cmd"
   echo "$GO" > "$STUB/review.1"
   loop retry 7 --land || fail "retry refused the kept review"
-  # loop: only the real landing sees the competing commit made during Test and starts the port.
-  loop run >/dev/null
+  rulecard 7
   jq -se 'map(select(.issue == 7)) | any(.step == "rebase" and .port == true) and
     ([.[] | select(.step == "review")] | length) == 1 and any(.step == "landed")' "$ST/cards.jsonl" >/dev/null &&
     [ "$(git -C "$R" show main:a.txt | tail -2)" = $'main\ntwo' ] ||
@@ -217,8 +225,7 @@ t_ownerlandred() {
   ownerlandblock
   echo 'exit 1' > "$STUB/test-cmd"
   loop retry 7 --land || fail "retry refused the kept patch"
-  # loop: the picked retry must reach Test and stop there before main moves.
-  loop run >/dev/null
+  rulecard 7
   jq -se 'any(.step == "test" and .result == "fail") and any(.step == "blocked" and (.reason | startswith("test:"))) and all(.step != "landed" and .step != "fix")' "$ST/cards.jsonl" &&
     [ "$(git -C "$R" show main:a.txt | tail -1)" != two ] || fail "red test did not stop Land it: $(st '.step,.reason')"
 }
@@ -291,7 +298,7 @@ t_rebuildguidance() {
 onereview() {
   setup "[$(issue 7 2026-01-01)]"
   G=$STUB sandboxstubs
-  loop control rules reviewsmin=1 reviewsmax=1 "$@" >/dev/null || fail "could not set review rules"
+  loop control rules reviewsmin=1 reviewsmax=1 relnotes=off "$@" >/dev/null || fail "could not set review rules"
   printf '%s\n' '[P2] a.txt:2 missing period' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   echo "$GO" > "$STUB/review.2"
 }
@@ -314,8 +321,8 @@ t_limitkept() {
 t_limitrepair() {
   onereview
   echo '[ "$(wc -l < a.txt)" -ge 3 ]' > "$STUB/test-cmd"
-  # loop: the test failure must change the reviewed patch and carry the P2 through landing into the released queue.
-  loop run >/dev/null || fail "run failed"
+  rulecard 7
+  [ "$RC" = 0 ] || fail "card failed: $(tail -n 20 "$T/$CASE/run.out")"
   jq -se 'map(select(.issue == 7)) | all(.step != "blocked") and
     ([.[] | select(.step | IN("review","fix","landed","filed")) | .step] == ["review","fix","review","landed","filed"])
     and any(.step == "test" and .result == "fail") and any(.step == "review" and .result == "GO")' "$ST/cards.jsonl" >/dev/null &&
@@ -333,13 +340,11 @@ t_limitretry() {
   onereview
   mixedreview
   printf '%s\n' '[P1] [E1] a.txt:2 drops the total' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
-  # loop: the block must keep the real round history and the next card must file from it.
-  loop run >/dev/null
+  rulecard 7
   jq -se 'any(.step == "blocked" and (.reason | contains("did not hold")))' "$ST/cards.jsonl" >/dev/null ||
     fail "no repeat block: $(st '[.step,.reason]')"
   loop retry 7 --land || fail "could not land the kept fix"
-  # loop: consume the retry and inspect the actual follow-up.
-  loop run >/dev/null
+  rulecard 7
   grep -qF 'missing period' "$STUB/filed" || fail "retry lost P2: $(st '[.step,.reason]')"
 }
 
@@ -349,8 +354,7 @@ t_limitduplicate() {
   echo '[ "$(wc -l < a.txt)" -ge 3 ]' > "$STUB/test-cmd"
   printf '%s\n' '[P2] a.txt:2 missing period. Proof: ends in a letter' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   printf '%s\n' '[P2] a.txt:2 missing period. Proof: read line 2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
-  # loop: exercise the carried review and the batch writer across the test fix.
-  loop run >/dev/null
+  rulecard 7
   jq -se 'map(.finding) == ["[P2] a.txt:2 missing period. Proof: read line 2"]' "$ST/selfheals.jsonl" >/dev/null ||
     fail "expected only the latest proof: $(cat "$ST/selfheals.jsonl")"
 }
@@ -359,8 +363,8 @@ t_limitduplicate() {
 t_limitserious() {
   onereview p2followups=batch
   mixedreview
-  # loop: verify the prompt, the next verdict and what is actually filed after landing.
-  loop run >/dev/null || fail "run failed"
+  rulecard 7
+  [ "$RC" = 0 ] || fail "card failed: $(tail -n 20 "$T/$CASE/run.out")"
   grep -Fq 'drops the total' "$STUB/brief" && ! grep -Fq 'missing period' "$STUB/brief" &&
     jq -se '[.[] | select(.step | IN("review","fix","blocked","landed")) | .step] == ["review","fix","review","landed"]
       and any(.step == "review" and .result == "GO")' "$ST/cards.jsonl" >/dev/null &&
@@ -376,8 +380,7 @@ t_limitspend() {
   printf '%s\n' '[P1] a.txt:2 drops the total' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   printf '%s\n' '[P1] a.txt:3 loses the next entry' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
   echo 'if [ -s "$STUB/reviews" ]; then echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"done\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1000000}}" > "$STUB/claude-usage"; fi' >> "$STUB/build"
-  # loop: charge the first fix to this card and check the real budget gate on the next fix.
-  loop run >/dev/null
+  rulecard 7
   jq -se '([.[] | select(.step == "review") | .result] == ["NO-GO","NO-GO"]) and
     any(.step == "blocked" and (.reason | contains("stopped at the dollar limit of the card"))) and all(.step != "landed")' "$ST/cards.jsonl" >/dev/null ||
     fail "P1 loop missed the card limit: $(st '[.step,.result,.reason]')"
@@ -388,8 +391,8 @@ t_conflictreviewlimit() {
   onereview
   echo "$GO" > "$STUB/review.1"
   echo "main competing" > "$STUB/move"
-  # loop: main moves during Test, after GO and before the real landing attempt.
-  loop run >/dev/null || fail "run failed"
+  rulecard 7
+  [ "$RC" = 0 ] || fail "card failed: $(tail -n 20 "$T/$CASE/run.out")"
   jq -se '[.[] | select(.step | IN("review","rebase","blocked","landed")) | .step] == ["review","rebase","review","landed"]
     and all(.[] | select(.step == "review"); .result == "GO")' "$ST/cards.jsonl" >/dev/null &&
     [ "$(git -C "$R" show main:a.txt)" = $'main\ntwo' ] ||

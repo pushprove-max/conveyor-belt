@@ -77,16 +77,38 @@ class Wide(Shape):
     given: float
     ran: float
 
+class SpeedTimes(Shape):
+    cpu: float
+    wallSec: float
+    caseSec: float | None
+
+class SpeedSides(Shape):
+    base: SpeedTimes
+    change: SpeedTimes
+
+class SpeedPair(SpeedSides):
+    delta: float
+
 class Speed(Shape):
     file: str
     before: float | None
     after: float | None
     fix: Literal["sped up", "split", "merged", "deleted"] = ABSENT
     into: Strs = ABSENT
+    outcome: Literal["ok", "fail", "inconclusive"] = ABSENT
+    medians: SpeedSides = ABSENT
+    pairs: list[SpeedPair] = ABSENT
+    wins: float = ABSENT
 
     @staticmethod
     def rule(d):
-        return ("fix" in d) == ("into" in d)
+        if ("fix" in d) != ("into" in d):
+            return False
+        if not {"medians", "pairs", "wins"}.intersection(d):
+            return "outcome" not in d or (d["outcome"] == "fail" and d["before"] is None and d["after"] is None)
+        return ({"medians", "pairs", "wins", "outcome"} <= d.keys() and len(d["pairs"]) in (3, 5)
+                and d["wins"] == sum(p["delta"] > 0 for p in d["pairs"]) and d["before"] == d["medians"]["base"]["cpu"]
+                and d["after"] == d["medians"]["change"]["cpu"])
 
 class Counts(Shape):
     P0: float
@@ -670,6 +692,7 @@ class CardRecord(Shape):
     stop: Literal["go", "max-reviews", "rebased", "test-fix", "lint-fix", "land", "repeat", "new-p2"] | None = ABSENT
     flaky: Flaky | None = ABSENT
     waitFor: Literal["release", "turn", "cap"] | None = ABSENT
+    healsFix: bool = ABSENT
     log: AStr = ABSENT
     brokeMain: str | None = ABSENT
     class_: str | None = key("class", ABSENT)
@@ -714,7 +737,7 @@ def card_rules(r):
     return all((step == k) == (g(k) is not None) for k in ("split", "amend", "decision", "lint", "grown")) and all((
         g("wide") is None or (step == "bugproof" and result == "wide"),
         step != "bugproof" or (result == "skipped" and g("speed") is None) or (result == "wide" and g("speed") is None and g("wide") is not None)
-        or (result in ("ok", "fail") and g("speed") is not None),
+        or (g("speed") is not None and (result == g("speed")["outcome"] if "outcome" in g("speed") else result in ("ok", "fail"))),
         g("speed") is None or step == "bugproof",
         step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split", "fit", "lint"),
         step != "judge" or (of in ("review", "split") and result in ("ok", "failed")),  # split: depsback() (lib/pick.sh)
@@ -726,6 +749,7 @@ def card_rules(r):
         g("fitKind") is None or step == "fit",
         g("port") is None or step == "rebase",
         g("waitFor") is None or (step == "start" and ((of == "land" and g("waitFor") in ("release", "turn")) or g("waitFor") == "cap")),
+        "healsFix" not in r or g("waitFor") == "turn",
         # A split part shut as done on main lands with done "main", no commit and no product.
         "passedOn" not in r or (step == "landed" and g("done") is None),
         step != "landed" or (len(g("sha")) > 0 and isinstance(g("product"), bool) and g("done") is None)

@@ -18,7 +18,7 @@ LIMIT = 60                # the seconds one build of the report runs at most
 def build(f):
     """`conveyor.sh tests reset report --board` on the snapshot's main and cards folder (the engine finds main's state
     folder, the snapshot's, from them), LIMIT s at most; its output is not read (the file is)."""
-    env = {k: v for k, v in os.environ.items() if k != "CONVEYOR_STDB_MEM"}
+    env = os.environ.copy()
     env.update(CONVEYOR_MAIN=f.main, CONVEYOR_CARDS=f.cards, PATH=f.binpath)
     if f.now != "":
         env["CONVEYOR_NOW"] = f.now

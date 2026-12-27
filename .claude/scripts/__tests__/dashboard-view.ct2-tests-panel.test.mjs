@@ -13,8 +13,10 @@ const { MERGE, snap, tp, sp, rowOf, said, setSaid, type, reply } = TA;
 
 test('Issue filing keeps the 200 when the reply body is lost and closes the filing form', async () => {
   const w = v2({ query: '?tab=tests&view=explorer' });
-  deliver(w, snap());
-  TA.open(w, MERGE).querySelector('[data-act="optimize"]').click();
+  deliver(w, snap({ acts: [TA.rec({ state: 'done', verdict: 'delete' })] }));
+  const detail = TA.open(w, MERGE);
+  detail.querySelector('[data-act="tab-judge"]').click();
+  detail.querySelector('[data-act="optimize-verdict"]').click();
   w.replies = { control: lostBody() };
   tp(w).querySelector('[data-act="issue-file"]').click();
   await settle();
@@ -451,26 +453,38 @@ test('History view: shows deleted historical files read-only separate from Remov
   assert.ok(rec.querySelector(`[data-item="optimize|402|${DELETED}"]`), 'Recent actions keeps Optimize filing of deleted historical file');
 });
 
-// Bug it catches: if a selected file becomes tracked false on a live refresh while the Bulk Optimize modal is open,
-// clicking File N issues still filed an Optimize issue for that deleted file.
-test('Bulk Optimize: File N issues drops a file that became untracked after the preview opened', async () => {
+test('Bulk Optimize can open a cached KEEP plan behind a newer run without offering Build', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  const acts = [TA.rec({ id: TA.ID2, action: 'run', state: 'done', result: 'ok' }),
+    TA.rec({ action: 'optimize', state: 'done', verdict: 'KEEP', slowOnPurpose: 'Check real deadlines',
+      profile: { cases: [], fileCpu: null, wallSec: 8, confidence: 'file-only' } })];
+  deliver(w, snap({ acts }));
+  w.reply = reply(TA.ID1);
+  rowOf(w, MERGE).querySelector('[data-act="select"]').click();
+  tp(w).querySelector('[data-act="bulk-optimize"]').click();
+  await settle();
+  tp(w).querySelector('.tests-selbar-status [data-act="goto"]').click();
+  const detail = TA.opened(w, MERGE);
+  assert.match(detail.textContent, /No case times reported/);
+  assert.equal(detail.querySelector('[data-act="plan-build"]'), null);
+  detail.querySelector('[data-act="plan-mark"]').click();
+  assert.equal(detail.querySelector('[data-act="slow-mark-field"]').value, 'Check real deadlines');
+});
+
+test('Bulk Optimize excludes a file removed from main before the request', async () => {
   const { d } = splitSnap();
   const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
-  const posted = [];
-  w.replies = { control: (body) => { posted.push(body); return reply('ok'); } };
+  w.reply = reply(TA.ID1);
   rowOf(w, MERGE).querySelector('[data-act="select"]').click();
   rowOf(w, TA.X).querySelector('[data-act="select"]').click();
-  tp(w).querySelector('[data-act="bulk-optimize"]').click();
-  // Live refresh marks X as deleted outside Optimize (tracked false) while MERGE remains active.
   d.panels.tests.data.tests.files.find((f) => f.file === TA.X).tracked = false;
   next(w, d); await settle();
-  const modal = w.document.querySelector('.tests-optimize-modal');
-  assert.ok(modal && !modal.hidden, 'Bulk Optimize modal stays open while MERGE is still selected');
-  modal.querySelector('[data-act="bulk-file"]').click();
+  tp(w).querySelector('[data-act="bulk-optimize"]').click();
   await settle();
-  assert.equal(posted.length, 0, 'nothing is filed when a previewed file became untracked');
-  assert.match(modal.textContent, /no longer an active tracked test file.*x\.test\.mjs/, 'modal explains which untracked file was removed');
-  assert.equal(modal.querySelector(`[data-file="${TA.X}"]`), null, 'untracked file is removed from the preview');
+  const posted = w.posts.filter((p) => p.url === 'control').map((p) => p.body);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].action, 'testaction');
+  assert.deepEqual([...posted[0].args], ['optimize-bulk', MERGE]);
 });
 
 // Track marks() computations per file via slowOnPurpose (read only in marks(); non-enumerable so JSON checks skip it).
@@ -637,9 +651,50 @@ function assertOptimizeDraft(title, body, file, { verdict = null, label = 'Optim
   assert.equal(bullets.length, 3, `${label}: Optimize draft emits three Done-when bullets`);
 }
 
-// Bug it catches: row Optimize, Judge "Optimize with this verdict" (non-stabilise), or Bulk Optimize emitted the old
-// generic draft, dropped bottleneck/invariant/rebuild/constraint guidance, broke engine-parsed lines, or emitted >3 Done-when bullets.
-test('Optimize drafts: row, Judge non-stabilise verdict, and Bulk Optimize emit updated guidance and engine-parsed lines', () => {
+test('Optimize waits for Build, shows live and inconclusive measurements, and keeps the mark editable', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  deliver(w, snap());
+  const detail = TA.open(w, MERGE), find = (name) => detail.querySelector('[data-act="' + name + '"]');
+  const requests = () => w.posts.filter((p) => p.url === 'control').map(({ body }) => [body.action, ...body.args]);
+  w.reply = reply(TA.ID1);
+  find('optimize').click();
+  await settle();
+  assert.deepEqual(requests(), [['testaction', 'optimize', MERGE]]);
+  const plan = TA.rec({ action: 'optimize', hasText: true, text: undefined });
+  next(w, snap({ acts: [plan] }));
+  assert.match(detail.textContent, /Running:/);
+  // A multiline cause longer than the server limit used to prefill a reason Save would reject.
+  const rootCause = 'setup.sh:42\n' + 'x'.repeat(350);
+  Object.assign(plan, { state: 'done', verdict: 'OPTIMIZE', rootCause,
+    profile: { fileCpu: 11, wallSec: 8, confidence: 'per-case', cases: [
+      { case: 'checkout', sec: 7, cpu: 6 }, { case: 'cleanup', sec: 5, cpu: null }] },
+    levers: ['Reuse `setup`'], permittedHelpers: ['setup.sh'], invariants: ['Keep isolation'],
+    expectedSavings: { cpu: '2–3 s', wall: '1–2 s' }, challengerNotes: { disposition: 'REVISE', objections: ['Reset state'] } });
+  const d = snap({ acts: [plan] });
+  // Floating-point sums in paired medians must not spill extra digits into the proof.
+  const base = { cpu: 11, caseSec: 0.1 + 0.2, wallSec: 0.1 + 0.7 }, change = { cpu: 9, caseSec: 0.2, wallSec: 0.6 };
+  d.panels.tests.data.tests.files.find((f) => f.file === MERGE).optimize = [{ issue: 480, state: 'blocked',
+    speed: { outcome: 'inconclusive', medians: { base, change }, pairs: [2, -1, 3, -2, 2].map((delta) => ({ delta })) } }];
+  next(w, d);
+  for (const fact of ['Optimize Plan', '11 CPU s', '12 s sum', '8 s file wall', 'per-case', 'checkout (7 s, 6 CPU s)',
+    'setup.sh:42', 'Reuse', 'Permitted helpers', '2–3 s', '1–2 s', 'Keep isolation', 'REVISE', 'Reset state',
+    'inconclusive', '11 → 9', '0.3 → 0.2', '0.8 → 0.6', '2, -1, 3, -2, 2']) {
+    assert.ok(detail.querySelector('.tests-box').textContent.includes(fact), fact);
+  }
+  find('plan-keep').click();
+  assert.equal(find('plan-build'), null);
+  find('plan-show').click();
+  find('plan-mark').click();
+  assert.equal(find('slow-mark-field').value, 'setup.sh:42 ' + 'x'.repeat(287) + '…');
+  type(find('slow-mark-field'), 'Deliberate isolation');
+  find('slow-mark-save').click();
+  await settle();
+  find('plan-build').click();
+  await settle();
+  assert.deepEqual(requests().slice(1), [['test-settings', 'slow-mark', MERGE, 'Deliberate isolation'], ['optimize-plan', 'build', TA.ID1]]);
+});
+
+test('Optimize drafts: Judge non-stabilise verdict retains guidance and engine-parsed lines', () => {
   const at = (h) => new Date(T0 - h * 3600000).toISOString();
   const d = snap({ acts: [
     TA.rec({ id: TA.ID1, action: 'judge', file: MERGE, state: 'done', start: at(2), end: at(1), verdict: 'speed up',
@@ -647,18 +702,7 @@ test('Optimize drafts: row, Judge non-stabilise verdict, and Bulk Optimize emit 
   ] });
   const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
 
-  // 1. Row Optimize route.
   const detail = TA.open(w, MERGE);
-  detail.querySelector('[data-act="optimize"]').click();
-  assertOptimizeDraft(
-    detail.querySelector('[data-act="issue-title"]').value,
-    detail.querySelector('[data-act="issue-body"]').value,
-    MERGE,
-    { verdict: 'speed up', label: 'row Optimize' },
-  );
-  detail.querySelector('[data-act="issue-cancel"]').click();
-
-  // 2. Judge "Optimize with this verdict" route (non-stabilise).
   detail.querySelector('[data-act="tab-judge"]').click();
   detail.querySelector('[data-act="optimize-verdict"]').click();
   assertOptimizeDraft(
@@ -668,23 +712,6 @@ test('Optimize drafts: row, Judge non-stabilise verdict, and Bulk Optimize emit 
     { verdict: 'speed up', label: 'Judge Optimize with this verdict' },
   );
   detail.querySelector('[data-act="issue-cancel"]').click();
-
-  // 3. Bulk Optimize route.
-  rowOf(w, MERGE).querySelector('[data-act="select"]').click();
-  rowOf(w, TA.X).querySelector('[data-act="select"]').click();
-  tp(w).querySelector('[data-act="bulk-optimize"]').click();
-  const modal = w.document.querySelector('.tests-optimize-modal');
-  assert.ok(modal && !modal.hidden, 'Bulk Optimize modal opens for selected files');
-  for (const [file, verdict] of [[MERGE, 'speed up'], [TA.X, null]]) {
-    const item = modal.querySelector(`[data-file="${file}"]`);
-    assert.ok(item, `Bulk Optimize preview includes ${file}`);
-    assertOptimizeDraft(
-      item.querySelector('[data-act="many-title"]').value,
-      item.querySelector('[data-act="many-body"]').value,
-      file,
-      { verdict, label: `Bulk Optimize (${file})` },
-    );
-  }
 });
 
 // Bug it catches: updating draftIssue affected the separate draftFix stabilise route (row Fix failures or Judge
@@ -770,7 +797,8 @@ test('Optimize drafts: enforces 2500-char printable budget at max evidence and s
   // Scenario A: max runs + hollow cases + surviving mutants + long hostile judge text.
   const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, makeSnap({ heavyLists: true }));
   const detail = TA.open(w, MERGE);
-  detail.querySelector('[data-act="optimize"]').click();
+  detail.querySelector('[data-act="tab-judge"]').click();
+  detail.querySelector('[data-act="optimize-verdict"]').click();
   const titleA = detail.querySelector('[data-act="issue-title"]').value;
   const bodyA = detail.querySelector('[data-act="issue-body"]').value;
   assertOptimizeDraft(titleA, bodyA, MERGE, { verdict: 'merge', label: 'max evidence' });
@@ -778,7 +806,8 @@ test('Optimize drafts: enforces 2500-char printable budget at max evidence and s
 
   // Scenario B: long hostile judge text included and tail-truncated inside the 2500-char cap.
   next(w, makeSnap({ heavyLists: false }));
-  detail.querySelector('[data-act="optimize"]').click();
+  detail.querySelector('[data-act="tab-judge"]').click();
+  detail.querySelector('[data-act="optimize-verdict"]').click();
   const titleB = detail.querySelector('[data-act="issue-title"]').value;
   const bodyB = detail.querySelector('[data-act="issue-body"]').value;
   assertOptimizeDraft(titleB, bodyB, MERGE, { verdict: 'merge', label: 'truncated hostile judge text' });
@@ -923,7 +952,8 @@ test('Expanded row tabs: lazily constructs only the active pane while preserving
   // Initial Overview tab: only overview is constructed; open Optimize draft and edit it.
   assertOnlyActive('overview');
   assert.ok(pane('overview').querySelector('.tests-overview'));
-  detail.querySelector('[data-act="optimize"]').click();
+  detail.querySelector('[data-act="tab-judge"]').click();
+  detail.querySelector('[data-act="optimize-verdict"]').click();
   type(detail.querySelector('[data-act="issue-body"]'), 'Edited custom draft body');
 
   // Click Judge tab: Judge pane builds; overview/timeline/mutation are empty; scroll position survives refresh.
@@ -959,7 +989,8 @@ test('a judge reason and Optimize evidence load without Show output even when th
   const reason = 'Each case rebuilds the same fixture.';
   w.fetch = async () => ({ ok: true, json: async () => ({ text: reason + '\nVERDICT: split' }) });
   const detail = TA.open(w, MERGE);
-  detail.querySelector('[data-act="optimize"]').click();
+  detail.querySelector('[data-act="tab-judge"]').click();
+  detail.querySelector('[data-act="optimize-verdict"]').click();
   await settle();
   assert.equal(detail.querySelector('.tests-diag-why').textContent, reason);
   assert.ok(detail.querySelector('[data-act="issue-body"]').value.includes(reason));

@@ -360,6 +360,8 @@ def optimize(o, r, cr, mu):
            "into": cov if g(p, "fix") == "deleted" else alt(g(p, "into"), []), "before": alt(g(p, "before"), None),
            "after": alt(g(p, "after"), None), "since": None if since is None else r3(median(since)), "sinceRuns": jlen(since),
            "mutantsBefore": mut(False), "mutantsAfter": mut(True)}
+    if "outcome" in p:
+        out["speed"] = p
     if o.get("issue") is None:
         out.update(card=o.get("card"), name="No issue", id=o.get("id"))
     return out

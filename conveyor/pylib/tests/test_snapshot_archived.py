@@ -7,10 +7,13 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_archived.py."""
 # unit: conveyor/pylib/snapshot/parts.py
 # unit: conveyor/pylib/snapshot/rowsio.py
 # unit: conveyor/pylib/snapshot/records.py
-# unit: conveyor/pylib/snapshot/recent.py
+# unit: conveyor/pylib/summaries.py
+# unit: conveyor/pylib/summarybuild.py
+import contextlib
 import gzip
 import importlib
 import json
+import multiprocessing
 import os
 import shutil
 import sys
@@ -23,10 +26,28 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 asm = importlib.import_module("pylib.tests.asmfix")
 rowsio = importlib.import_module("pylib.snapshot.rowsio")
+builder = importlib.import_module("pylib.summarybuild")
+control = importlib.import_module("pylib.control")
+records = asm.assemble.records
 line = asm.line
 A, B = "c20261109T010000-ex-1", "c20261109T010000-ex-2"
 ARCHIVE = [line(A, 1, "picked", "00:01:00", title="café"), line(B, 2, "picked", "00:02:00"),
            line(A, 1, "landed", "00:03:00", sha="a" * 40), line(B, 2, "landed", "00:04:00", sha="b" * 40)]
+
+
+def paused_build(folder, ready, resume):
+    # Only another process can prove the builder leaves the WAL and file locks free for real clients.
+    original = rowsio.rowsview.fold
+    def pause(*args):
+        if not ready.is_set():
+            ready.set()
+            if not resume.wait(30):
+                raise TimeoutError("writer could not finish during the fold")
+        return original(*args)
+
+    with mock.patch.object(rowsio.rowsview, "fold", pause), mock.patch.object(gzip, "open", wraps=gzip.open) as opened:
+        if records.state.main(["state.py", folder, "--rebuild"]) or opened.call_count != 1:
+            raise AssertionError("failed build or repeated archive read")
 
 
 class Archived(unittest.TestCase):
@@ -42,6 +63,190 @@ class Archived(unittest.TestCase):
     def gz(self, name, lines):
         with open(os.path.join(self.arch, name), "wb") as g:
             g.write(gzip.compress("".join(x + "\n" for x in lines).encode("utf-8")))
+
+    def test_large_archive_does_not_lock_out_writers_or_lose_a_concurrent_append(self):
+        name = "cards-2026-11.jsonl.gz"
+        with gzip.open(os.path.join(self.arch, name), "wb") as dst:
+            for n in range(1000):
+                cid = f"c20261109T010000-ex-{n + 100}"
+                for step, count in (("picked", 1), ("build", 98), ("landed", 1)):
+                    dst.write((line(cid, n + 100, step, "01:00:00") + "\n").encode() * count)
+        ctx = multiprocessing.get_context("spawn")
+        ready, resume = ctx.Event(), ctx.Event()
+        worker = ctx.Process(target=paused_build, args=(self.st, ready, resume))
+        worker.start()
+        try:
+            self.assertTrue(ready.wait(30), "archive never reached the fold")
+            with mock.patch.object(builder, "build", side_effect=AssertionError("second builder")):
+                records.append(self.st, "cards", line(asm.OPEN, 5, "landed", "03:00:00"))
+            f = asm.assemble.Facts(self.st, asm.assemble.parse(self.args))
+            opts = dict(records.ctlfacts(f), holdlog=os.path.join(self.st, "holds-dropped.jsonl"), by="control stop")
+            path = os.path.join(self.st, "control.json")
+            control.apply(path, os.path.join(CONVEYOR, "lib", "control-defaults.json"), opts, "stop", [], sys.stderr)
+            with open(path, encoding="utf8") as stream:
+                self.assertEqual(json.load(stream)["mode"], "stop")
+            self.assertTrue(worker.is_alive())
+        finally:
+            resume.set()
+            worker.join(180)
+            if worker.is_alive():
+                worker.terminate()
+                worker.join()
+        self.assertEqual(worker.exitcode, 0)
+        with contextlib.closing(records.tables.connect(self.st)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM archived").fetchone(), (100000,))
+            self.assertEqual(db.execute("SELECT count(*) FROM card WHERE archived=1").fetchone(), (1000,))
+            self.assertEqual(db.execute("SELECT open FROM card WHERE card=?", (asm.OPEN,)).fetchone(), (0,))
+
+    def test_cold_read_hands_off_large_history_without_inheriting_the_callers_locks(self):
+        # Exercise the actual child entry and descriptor handoff. An in-process build misses a broken launch.
+        with open(os.path.join(self.st, "retried.jsonl"), "w", encoding="utf8") as dst:
+            dst.writelines(line(f"c20261109T010000-ex-{n}", n, "picked", "01:00:00") + "\n" for n in range(150))
+        workers = []
+        spawn = builder.subprocess.Popen
+        def start(*args, **kwargs):
+            worker = spawn(*args, **kwargs)
+            workers.append(worker)
+            return worker
+
+        with mock.patch.object(builder.subprocess, "Popen", start), contextlib.closing(records.tables.opened(self.st, ["cards"])) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM cards").fetchone(), (len(asm.CARDS),))
+        self.assertEqual(len(workers), 1)
+        try:
+            self.assertEqual(workers[0].wait(timeout=30), 0)
+        finally:
+            if workers[0].poll() is None:
+                workers[0].terminate()
+                workers[0].wait()
+        with contextlib.closing(records.tables.connect(self.st)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM card WHERE src='retried'").fetchone(), (150,))
+
+    def test_restart_keeps_committed_folds_and_matches_clean_summary(self):
+        self.gz("cards-2026-11.jsonl.gz", [line(f"c20261109T010000-ex-{n}", n, "picked", "01:00:00")
+                                           for n in range(100, 145)])
+        def rebuild():
+            self.assertEqual(records.state.main(["state.py", self.st, "--rebuild"]), 0)
+            with contextlib.closing(records.tables.connect(self.st)) as db:
+                return {t: sorted(db.execute(f"SELECT * FROM {t}")) for t in builder.OUTPUT}
+
+        original = rowsio.rowsview.fold
+        def stop(fold, x, consts):
+            if x["issue"] == 125:
+                raise InterruptedError("stopped during second batch")
+            original(fold, x, consts)
+
+        with mock.patch.object(rowsio.rowsview, "fold", stop), self.assertRaises(InterruptedError):
+            rebuild()
+        with contextlib.closing(records.tables.connect(self.st)) as db:
+            committed = {r[0] for r in db.execute("SELECT card FROM next_card WHERE archived=1")}
+            self.assertTrue(committed)
+        with mock.patch.object(gzip, "open", side_effect=AssertionError("archive replayed")), \
+                mock.patch.object(rowsio.rowsview, "fold", wraps=original) as folded:
+            resumed = rebuild()
+            self.assertFalse(committed.intersection(c.args[1]["card"] for c in folded.call_args_list))
+        os.unlink(os.path.join(self.st, "state.db"))
+        self.assertEqual(resumed, rebuild())
+
+    def check_live_settings(self, stopped, upgrade=False):
+        self.gz("cards-2026-11.jsonl.gz", [ARCHIVE[0], line(A, 1, "blocked", "00:05:00", reason="worktree: no dependencies")])
+        f = asm.assemble.Facts(self.st, asm.assemble.parse(self.args + ["panel=live"]))
+        config = {"consts": rowsio.consts(f, *f.names()[1:]), "prices": {}}
+        original = builder.fold
+
+        def stop(db):
+            original(db)
+            raise RuntimeError("stopped before publication")
+
+        def build():
+            if upgrade:
+                records.append(self.st, "cards", line(asm.OPEN, 5, "landed", "03:00:00"))
+            elif stopped:
+                records.state.main(["state.py", self.st, "--rebuild"])
+            else:
+                records.tables.opened(self.st, ["cards"]).close()
+
+        if upgrade:
+            with mock.patch.object(records.summaries, "SCHEMA_VERSION", "old"), \
+                    mock.patch.object(records.summaries, "version", return_value="old-code"):
+                records.tables.opened(self.st, ["cards"], config=config).close()
+        if stopped:
+            with mock.patch.object(builder, "fold", stop), self.assertRaisesRegex(RuntimeError, "stopped before publication"):
+                build()
+        else:
+            build()
+        with mock.patch.object(gzip, "open", side_effect=AssertionError("archive replayed")), \
+                mock.patch.object(rowsio.rowsview, "fold", side_effect=AssertionError("committed fold replayed")):
+            self.assertTrue(records.copy(f, None, sys.stderr, config)[0].revs)
+        with contextlib.closing(records.tables.connect(self.st)) as db:
+            raw, = db.execute("SELECT fold FROM card WHERE card=?", (A,)).fetchone()
+            self.assertEqual(json.loads(raw)["log"][-1]["stop"], "deps")
+
+    def test_live_settings_resume_unconfigured_folds(self):
+        self.check_live_settings(True)
+
+    def test_live_settings_reuse_published_unconfigured_folds(self):
+        self.check_live_settings(False)
+
+    def test_snapshot_resumes_append_after_schema_upgrade_without_archive_replay(self):
+        self.check_live_settings(True, upgrade=True)
+
+    def test_snapshot_reuses_append_after_schema_upgrade_without_archive_replay(self):
+        self.check_live_settings(False, upgrade=True)
+
+    def test_settings_projection_cannot_overwrite_a_concurrent_landing(self):
+        records.tables.opened(self.st, ["cards"]).close()
+        f = asm.assemble.Facts(self.st, asm.assemble.parse(self.args))
+        config = {"consts": rowsio.consts(f, *f.names()[1:]), "prices": {}}
+        costs = records.summaries.costs
+        landed = False
+
+        def land(db, key, row, ended, settings):
+            nonlocal landed
+            if key[2] == asm.OPEN and not landed:
+                landed = True
+                records.append(self.st, "cards", line(asm.OPEN, 5, "landed", "03:00:00"))
+            costs(db, key, row, ended, settings)
+
+        with mock.patch.object(records.summaries, "costs", land), \
+                mock.patch.object(rowsio.rowsview, "fold", wraps=rowsio.rowsview.fold) as folded, \
+                contextlib.closing(records.tables.opened(self.st, ["cards"], config=config)) as db:
+            self.assertEqual([call.args[1]["step"] for call in folded.call_args_list], ["landed"])
+            raw, = db.execute("SELECT row FROM card WHERE card=?", (asm.OPEN,)).fetchone()
+            self.assertEqual(json.loads(raw)["step"], "landed")
+            self.assertEqual(db.execute("SELECT sum(landed) FROM hour WHERE card=?", (asm.OPEN,)).fetchone(), (1,))
+
+    def test_archive_trim_and_ended_replacement_during_fold_keep_monthly_progress(self):
+        name = "cards-2026-11.jsonl.gz"
+        self.gz(name, ARCHIVE)
+        path = os.path.join(self.arch, name)
+        boundary = os.path.getsize(path)
+        ended = os.path.join(self.arch, "ended.jsonl")
+        asm.write(ended, ARCHIVE[-1] + "\n")
+        original = builder.fold
+        opened = gzip.open
+        offsets = []
+
+        def track(raw, mode):
+            offsets.append(raw.tell())
+            return opened(raw, mode)
+
+        def move(db):
+            original(db)
+            if len(offsets) == 1:
+                with opened(path, "ab") as dst:
+                    dst.write(("".join(x + "\n" for x in asm.CARDS[:2])).encode())
+                asm.write(ended + ".new", asm.CARDS[1] + "\n")
+                os.replace(ended + ".new", ended)
+                kept = "".join(x + "\n" for x in asm.CARDS[2:]).encode()
+                self.assertEqual(records.state.rewrite(self.st, "cards", kept, archive=True), 0)
+
+        with mock.patch.object(builder, "fold", move), mock.patch.object(gzip, "open", track):
+            self.assertEqual(records.state.main(["state.py", self.st, "--rebuild"]), 0)
+        self.assertEqual(offsets, [0, boundary])
+        with contextlib.closing(records.tables.connect(self.st)) as db:
+            self.assertEqual(db.execute("SELECT card FROM ended").fetchall(), [(asm.LANDED,)])
+            self.assertEqual(db.execute("SELECT count(*) FROM archived").fetchone(), (6,))
+            self.assertEqual(db.execute("SELECT sum(landed) FROM hour").fetchone(), (3,))
 
     def test_reuse(self):
         """An unchanged build used to read every archived line again."""
@@ -70,13 +275,166 @@ class Archived(unittest.TestCase):
         def live_title():
             rc, _, err = asm.run_in(self.st, self.args + ["panel=live"])
             self.assertEqual(rc, 0, err)
-            with open(os.path.join(self.st, "snapparts", "recent.json"), encoding="utf-8") as src:
-                return next(r["title"] for r in json.load(src)[0] if r["card"] == A)
+            with contextlib.closing(asm.assemble.records.tables.connect(self.st)) as db:
+                row, = db.execute("SELECT row FROM card WHERE archived=1 AND card=?", (A,)).fetchone()
+                return json.loads(row)["title"]
 
         with mock.patch("time.time", return_value=asm.NOW):
-            with mock.patch.multiple(rowsio.rowsview, __file__=__file__, row=old_row):
+            summaries = asm.assemble.records.summaries
+            with mock.patch.object(summaries, "version", summaries.version.__wrapped__), \
+                    mock.patch.multiple(rowsio.rowsview, __file__=__file__, row=old_row):
                 self.assertEqual(live_title(), "old title")
+            with contextlib.closing(records.tables.connect(self.st)) as db:
+                config = records.summaries.settings(db)
+                original = builder.fold
+                def during_build(conn):
+                    # The old title is still published. A reader using the new code must get the source title.
+                    rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
+                    self.assertEqual(rc, 0, err)
+                    self.assertIn("reading the original records", err)
+                    self.assertNotIn("old title", live)
+                    self.assertIn("café", json.dumps(json.loads(live), ensure_ascii=False))
+                    original(conn)
+
+                with mock.patch.object(builder, "fold", during_build):
+                    self.assertTrue(builder.ensure(db, self.st, config))
             self.assertEqual(live_title(), "café")
+
+    def test_unchanged_live_read_skips_card_rows_but_sees_new_append(self):
+        records = asm.assemble.records
+        f = asm.assemble.Facts(self.st, asm.assemble.parse(self.args + ["panel=live"]))
+        config = {"consts": rowsio.consts(f, *f.names()[1:]), "prices": {}}
+        with mock.patch.dict(records.tables.MEMS, clear=True):
+            first = records.copy(f, None, sys.stderr, config)[0]
+            with mock.patch.object(records, "jload", wraps=records.jload) as decode, \
+                    mock.patch.object(records.state, "answer", side_effect=AssertionError("unchanged samples or logs reread")):
+                again = records.copy(f, None, sys.stderr, config)[0]
+                self.assertIs(first.rows, again.rows)
+                self.assertFalse(any('"startedAt"' in c.args[0] for c in decode.call_args_list))
+            records.append(self.st, "samples", '{"time":"2026-11-10T00:00:00Z","slots":2}')
+            sampled = records.copy(f, None, sys.stderr, config)[0]
+            self.assertEqual(sampled.samples[-1]["slots"], 2)
+            self.assertIs(first.rows, sampled.rows)
+            records.append(self.st, "cards", line(A, 1, "picked", "00:01:00"))
+            new = records.copy(f, None, sys.stderr, config)[0]
+            self.assertIn(A, [x["card"] for x in new.rows["cards"]])
+            self.assertGreater(new.revs["live"], first.revs["live"])
+
+    def test_live_prices_do_not_miss_a_session_appended_to_a_lane_transcript(self):
+        home = os.path.dirname(self.st)
+        rw = os.path.join(home, "research")
+        host = {"main": os.path.join(home, "main"), "repo": "example/ex", "lanes": {"research": {"worktree": rw}}}
+        asm.write(os.path.join(home, "host.json"), json.dumps({"records": [host]}))
+        transcript = os.path.join(home, ".claude", "projects", "main", "subagents", "lane.jsonl")
+        row = {"type": "assistant", "cwd": rw, "timestamp": "2026-11-10T10:00:00Z", "message": {"model": "lane-model"}}
+        other = os.path.join(home, ".claude", "projects", "other", "interactive.jsonl")
+        unrelated = {**row, "cwd": os.path.join(home, "other")}
+        asm.write(other, json.dumps(unrelated) + "\n")
+        os.utime(other, (asm.NOW, asm.NOW))
+        asm.write(transcript, "")
+        for count in (1, 2):
+            with open(transcript, "a", encoding="utf-8") as dst:
+                dst.write(json.dumps({**row, "sessionId": str(count)}) + "\n")
+            os.utime(transcript, (asm.NOW, asm.NOW))
+            rc, out, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            seen = json.loads(out)["prices"]["seen"]
+            self.assertEqual([x["sessions"] for x in seen if x["model"] == "lane-model"], [count])
+
+        # An unrelated append must not reprice cards or reread unchanged transcripts.
+        with open(other, "a", encoding="utf-8") as dst:
+            dst.write(json.dumps({**unrelated, "sessionId": "other"}) + "\n")
+        os.utime(other, (asm.NOW, asm.NOW))
+        pricing = sys.modules["dashboard_limit_pricing"]
+        with mock.patch.object(pricing, "lane_hits", wraps=pricing.lane_hits) as reads, \
+                mock.patch.object(asm.assemble.parts, "priced", side_effect=AssertionError("repriced cards")):
+            rc, out, err = asm.run_in(self.st, self.args + ["panel=live"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([call.args[0] for call in reads.call_args_list], [other])
+        self.assertEqual(json.loads(out)["prices"]["seen"], seen)
+
+    def test_unchanged_live_request_does_not_reprice_or_rebuild_metrics(self):
+        with open(os.path.join(self.st, "cards.jsonl"), "a", encoding="utf-8") as dst:
+            dst.write(line(A, 11, "picked", "03:00:00") + "\n")
+            dst.write(line(A, 11, "blocked", "03:01:00", result="blocked", reason="review: no-go") + "\n")
+        args = [a for a in self.args if not a.startswith("now=")] + ["panel=live"]
+        with mock.patch("time.time", return_value=asm.NOW) as clock, mock.patch.object(asm.assemble.procs, "dfk", return_value=1000) as disk:
+            rc, first, err = asm.run_in(self.st, args)
+            self.assertEqual(rc, 0, err)
+            clock.return_value += 1
+            disk.return_value += 1
+            with mock.patch.object(asm.assemble.parts, "priced", side_effect=AssertionError("repriced")), \
+                    mock.patch.object(asm.assemble.metrics, "cardruns", side_effect=AssertionError("rebuilt runs")), \
+                    mock.patch.object(asm.assemble, "guardwindows", side_effect=AssertionError("read samples again")), \
+                    mock.patch.object(asm.assemble, "projection", side_effect=AssertionError("rebuilt projection")):
+                rc, second, err = asm.run_in(self.st, args)
+            self.assertEqual(rc, 0, err)
+            before, after = json.loads(first), json.loads(second)
+            self.assertNotEqual(before["time"], after["time"])
+            self.assertEqual(after["health"]["diskFreeKb"], 1001)
+            self.assertEqual(after["time"], after["health"]["time"])
+            self.assertEqual(after["metrics"]["today"]["waitMaxSec"], before["metrics"]["today"]["waitMaxSec"] + 1)
+            with mock.patch.dict(asm.assemble.records.tables.MEMS, clear=True):
+                rc, fresh, err = asm.run_in(self.st, args)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(after, json.loads(fresh))
+
+    def test_archived_run_outside_live_window_is_not_never_run(self):
+        old = [x.replace("2026-11-10", "2026-08-01") for x in (
+            line(A, 50, "test", "00:01:00", times={"t/a.test.sh": 2}),
+            line(A, 50, "landed", "00:02:00", sha="a" * 40))]
+        asm.write(os.path.join(self.arch, "ended.jsonl"), "\n".join(old) + "\n")
+        for panel in ("tests", "full"):
+            asm.write(os.path.join(self.st, "snapshot.live.json" if panel == "tests" else "snapshot.json"), "{}")
+            rc, out, err = asm.run_in(self.st, self.args + ["panel=" + panel])
+            self.assertEqual(rc, 0, err)
+            row = next(x for x in json.loads(out)["tests"]["files"] if x["file"] == "t/a.test.sh")
+            self.assertEqual((row["everRun"], row["runsOnRecord"]), (True, 1))
+
+    def test_full_and_heals_read_old_filed_issues_without_copying_all_records(self):
+        old = [x.replace("2026-11-10", "2026-08-01") for x in (
+            line(A, 50, "picked", "00:01:00"),
+            line(A, 50, "bugproof", "00:02:00", speed={"file": "t/a.test.sh", "fix": "deleted"}),
+            line(A, 50, "landed", "00:03:00", sha="a" * 40),
+            line(B, 51, "landed", "00:04:00", sha="b" * 40))]
+        asm.write(os.path.join(self.arch, "ended.jsonl"), "\n".join(old) + "\n")
+        asm.write(os.path.join(self.st, "healsdropped.jsonl"), json.dumps(
+            {"id": "h1", "dropped": {"why": "harm", "filed": 51, "time": "2026-11-09T00:00:00Z"}}) + "\n")
+        asm.write(os.path.join(self.st, "testactions", "filed.jsonl"), json.dumps(
+            {"event": "filed", "issue": 50, "file": "t/a.test.sh", "time": "2026-08-01T00:00:00Z"}) + "\n")
+        with mock.patch.object(asm.assemble.records, "keepcopy", side_effect=AssertionError("full history copy")), \
+                mock.patch("time.time", return_value=asm.NOW):
+            rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            self.assertIn("t/a.test.sh", json.loads(live)["testSummary"]["removed"])
+            for name in ("snapshot.json", "snapshot.live.json"):
+                asm.write(os.path.join(self.st, name), live)
+            for panel in ("heals", "full", "tests"):
+                rc, out, err = asm.run_in(self.st, self.args + ["panel=" + panel])
+                self.assertEqual(rc, 0, err)
+                if panel != "tests":
+                    self.assertEqual(json.loads(out)["selfheals"]["dropped"][0]["dropped"]["state"], "landed")
+                if panel != "heals":
+                    files = json.loads(out)["tests"]["files"]
+                    self.assertTrue(next(x for x in files if x["file"] == "t/a.test.sh")["removed"])
+
+    def test_old_picks_and_branch_landings_survive_the_base_window(self):
+        old = [x.replace("2026-11-10", "2026-08-01") for x in (
+            line(A, 50, "picked", "00:01:00", title="picked"),
+            line(A, 50, "build", "00:01:30", sec=3, model="claude-sonnet-4-5",
+                 usage={"input": 1000000, "output": 0, "read": 0, "write": 0, "write1h": 0}),
+            line(A, 50, "review", "00:02:00", pick={"by": "auto", "choice": {"model": "m", "effort": None}, "group": "ex", "mode": "on"}),
+            line(A, 50, "landed", "00:03:00", sha="a" * 40),
+            line(B, 0, "picked", "01:00:00", branch="feature", title="branch"),
+            line(B, 0, "landed", "01:01:00", sha="b" * 40))]
+        self.gz("cards-2026-08.jsonl.gz", old)
+        with mock.patch("time.time", return_value=asm.NOW):
+            rc, out, err = asm.run_in(self.st, self.args + ["panel=base"])
+        self.assertEqual(rc, 0, err)
+        record = json.loads(out)
+        self.assertIn(B, [x["card"] for x in record["branches"]])
+        pick = next(x for x in record["cost"]["picks"] if x["group"] == "ex")
+        self.assertEqual([pick[k] for k in ("cards", "landed", "firstTry", "usd")], [1, 1, 1, 3])
 
     def test_live_keeps_both_weeks_after_archive_upgrade(self):
         """A live read lost both reporting weeks and the last review after the cards moved."""
@@ -122,8 +480,9 @@ class Archived(unittest.TestCase):
         with mock.patch("time.time", return_value=asm.NOW):
             rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
             self.assertEqual(rc, 0, err)
-            recent = asm.assemble.recent.read(self.arch).decode().splitlines()
-            self.assertEqual({json.loads(x)["card"] for x in recent}, {A, B})
+            with contextlib.closing(asm.assemble.records.tables.connect(self.st)) as db:
+                recent = db.execute("SELECT card FROM card WHERE archived=1 AND ended>=?", (asm.NOW - 14 * 86400,))
+                self.assertEqual({cid for cid, in recent}, {A, B})
             rc, full, err = asm.run_in(self.st, self.args)
             self.assertEqual(rc, 0, err)
         live, full = json.loads(live), json.loads(full)
@@ -165,12 +524,12 @@ class Archived(unittest.TestCase):
             asm.write(recent, "\n".join(lines) + "\n")
             live()
             asm.write(recent, "")
-            with mock.patch.object(asm.assemble.procs, "snaphook", append_after_copy):
-                live()
-            # A new archive move invalidates the fold but should not reread old checks.
+            live()
+            # Updating the ended list should not reread old checks.
             with open(ended, "a", encoding="utf-8") as dst:
                 dst.write(ARCHIVE[0] + "\n")
-            with mock.patch.object(rowsio, "archived", side_effect=AssertionError("archive reread")):
+            with mock.patch.object(gzip, "open", side_effect=AssertionError("archive reread")), \
+                    mock.patch.object(asm.assemble.procs, "snaphook", append_after_copy):
                 live()
 
     def summary(self):

@@ -144,11 +144,15 @@ def readkept(path, expected=None):
         return meta, rows
 
 
+def cache_path(f):
+    return f.state + ".cardruns.db"
+
+
 class Cache:
     def __init__(self, f, pricing):
         from .linesum import sha
 
-        self.path = f.state + ".cardruns.db"
+        self.path = cache_path(f)
         self.key = sha(enc([code(), pricing, os.environ.get("TZ"), list(time.tzname), time.timezone]).encode())
         self.groups = {}
         self.prices = {}
@@ -397,8 +401,17 @@ def cardruns(f, cs, now, smp, every, yes, lineage=None, link=None, env="", live_
 if __name__ == "__main__":
     # swe_pertask uses exact prices before moving median estimates, including finished steps on live cards.
     try:
-        _, rows = readkept(sys.argv[1])
-        print(enc([s for _, _, _, price, _, _ in rows if price for s in loads(price[64:])[1]
-                   if isnum(s["usd"]) and s["usd"] > 0]))
+        if len(sys.argv) == 3 and os.path.exists(sys.argv[1]):
+            with contextlib.closing(sqlite3.connect(sys.argv[1])) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='step'").fetchone():
+                    print("[" + ",".join(x for x, in db.execute("SELECT detail FROM step WHERE usd>0")) + "]")
+                    sys.exit(0)
+        if len(sys.argv) == 3 and not os.path.exists(sys.argv[2]):
+            print("[]")
+        else:
+            print("conveyor: using legacy cardruns.db for benchmark prices", file=sys.stderr)
+            _, rows = readkept(sys.argv[-1])
+            print(enc([s for _, _, _, price, _, _ in rows if price for s in loads(price[64:])[1]
+                       if isnum(s["usd"]) and s["usd"] > 0]))
     except (OSError, ValueError, KeyError, IndexError, sqlite3.Error) as exc:
         sys.exit(f"conveyor: cannot read benchmark session prices: {exc}")

@@ -19,7 +19,7 @@ speedfile() { # <issue json> [title start: SPEEDUP]
   [ -n "$f" ] || { f=${t#"$p"}; f=${f%%[[:space:]]*}; }
   [ -n "$f" ] && printf '%s\n' "$f"
 }
-# The verdict an Optimize card is checked by (speedproof(), optproof()): the one its issue's body names on the Board's
+# The verdict for an Optimize card without a measured plan (speedproof(), optproof()): the one its issue's body names on the Board's
 # line "The judge's verdict (<when, seat>): <verdict>." (draftIssue(), .claude/dashboard/panels/tests.js), else on its
 # last VERDICT: line (TAVERDICTS, lib/testaction.sh), in lower case; <none> ("speed up" when not given) for an issue
 # that names none (a speed-up issue). A Rewrite as a direct check issue (its title starts REWRITE) is indirect, and
@@ -32,7 +32,7 @@ optverdict() { # <issue json> [<none>]
       // ([$l[] | capture("^VERDICT:[\\s*`_]*(?<v>" + $v + ")([^[:alpha:]].*)?$"; "i").v | ascii_downcase] | last) // $n' <<<"$1" 2>/dev/null \
     || echo "${2:-speed up}"
 }
-# The CPU seconds a split of an Optimize or speed-up card's test file is held to, and a file it keeps whole when the
+# Without a plan, the CPU seconds a split of an Optimize or speed-up card's test file is held to, and a file it keeps whole when the
 # file's run on main's code in the check's own step fails or gives none (speedbrief(), speedproof()), printed as
 # `<CPU s><TAB><what they are>`: the median of the recent runs its issue lists (the Board's line "- Last runs, newest
 # first: <n> CPU s (<by>), ...", draftIssue()), else the file's median on record (the Tests page's, testspart()). A
@@ -83,16 +83,42 @@ stabilised() { # <worktree> [<issue json>]
 rechecked() { # <worktree> <its tree at the last check> <pk: the Board fix issue's kind, or empty> <the STABILISED lines then>
   [ "$(cardgit "$1" write-tree)" != "$2" ] || { [ -z "$3" ] && [ "$(stabilised "$1")" != "$4" ]; }
 }
-# The target of a speed-up or Optimize card, for its build brief (card()): the file's CPU seconds on record (its median, testspart()); its cases, as
+# opbuild puts the challenged plan on line three. A missing profile does not change the proof.
+speedplan() { # <issue json> <file> <verdict>
+  [[ $3 != stabilise && $1 == *' using this measured plan.'* ]] || return 1
+  jq -ce --arg f "$2" --arg p "$OPTIMIZE" '
+    def text: type == "string" and test("\\S");
+    def texts: type == "array" and all(.[]; text);
+    select((.title == ($p + $f) or .title == ($p + $f)[:200]) and (.body | startswith("Optimize \($f) using this measured plan.")))
+    | .body | split("\n")[2] | fromjson
+    | select((.sha | text) and (.rootCause | text) and (.levers | texts and length > 0)
+        and (.permittedHelpers | texts) and (.invariants | texts and length > 0)
+        and (.challengerNotes.disposition | IN("APPROVE","REVISE")) and (.challengerNotes.objections | texts))' <<<"$1"
+}
+
+# A planned Optimize brief gives the plan and paired thresholds. Only a missing or unreadable profile needs a HEAD run.
+# For other speed-up or Optimize cards, the build brief gives the file's CPU seconds on record (its median, testspart()); its cases, as
 # its runner names them in a run of the file alone on the commit the card is built on ($CARDS/mainrun/<card>.cases), with their count and their
-# average CPU seconds (no runner reports a case's own CPU seconds to the engine); and what the check passes (speedproof()), with test.splitAllowance
+# average CPU seconds; and what the check passes (speedproof()), with test.splitAllowance
 # for each file's start-up. The CPU seconds are recentcpu()'s figure (its recent runs, else its median on record): a split is held to it, and a file
 # kept whole to its run on main's code in the check's own step, that figure only when that run fails or gives none. What it passes follows the verdict (optverdict()).
 speedbrief() { # <card> <worktree> <test file> <issue json>
-  local mwt=$CARDS/mainrun/$1.cases f=$3 sa before k='' sha rc bw v
-  packget test.splitAllowance sa || return 1
-  v=$(optverdict "$4" any); before=$(recentcpu "$4" "$f"); bw=${before#*$'\t'}; before=${before%%$'\t'*}
-  if sha=$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) && [ "$(git -C "$2" cat-file -t "$sha:$f" 2>/dev/null)" = blob ] \
+  local mwt=$CARDS/mainrun/$1.cases f=$3 sa=0 before='' k='' sha rc bw='' v plan='' measured=''
+  v=$(optverdict "$4" any)
+  if plan=$(speedplan "$4" "$f" "$v"); then
+    if jq -e --arg f "$f" '
+      def seconds: type == "number" and isfinite and . >= 0;
+      .sha as $sha | .profile | objects | select(.file == $f and .sha == $sha)
+      | (.cases | type == "array") and .caseCount == (.cases | length)
+        and (if .caseCount == 0 then (.fileCpu | seconds) or (.fileSec | seconds) or (.wallSec | seconds)
+             else all(.cases[]; (.case | type == "string" and length > 0) and (.sec | seconds)
+               and (.cpu == null or (.cpu | seconds))) end)' <<<"$plan" >/dev/null; then measured=1
+    else plan=$(jq -c 'del(.profile)' <<<"$plan") || return 1; fi
+  else
+    packget test.splitAllowance sa || return 1
+    before=$(recentcpu "$4" "$f"); bw=${before#*$'\t'}; before=${before%%$'\t'*}
+  fi
+  if [ -z "$measured" ] && sha=$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) && [ "$(git -C "$2" cat-file -t "$sha:$f" 2>/dev/null)" = blob ] \
     && { git worktree remove --force "$mwt"; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
       && git worktree add -q --detach "$mwt" "$sha" && deps "$mwt"; } > /dev/null 2>&1 < /dev/null; then
     printf 'fail\t%s\n' "$f" > "$mwt.rerun"; tests "$mwt" test.fileCommand alone; rc=$?
@@ -101,10 +127,17 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
     k=$(testfails "$mwt.test" "$rc" 2>/dev/null | jq -r '[(.passcases + .okcases)[]?.cases[]?, .files[]?.cases[]?.name | select(. != "")] | unique | length | select(. > 0)' 2>/dev/null)
   fi
   git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null
-  jq -rn --arg f "$f" --argjson a "$sa" --arg c "$before" --arg bw "$bw" --arg k "$k" --arg v "$v" --arg sl "$STABLINE" --arg ms "$MAINSLACK" '
+  jq -rn --arg f "$f" --argjson a "$sa" --arg c "$before" --arg bw "$bw" --arg k "$k" --arg v "$v" --arg sl "$STABLINE" --arg ms "$MAINSLACK" --rawfile plan <(printf %s "$plan") '
     def r: . * 100 | round / 100; "it costs on main'"'"'s code, run alone in the same step of the check (the CPU seconds above only when that run fails or gives no CPU seconds)" as $m |
     ($c | tonumber? // null) as $c | ($k | tonumber? // null) as $k
     | "# The target of this card",
+      (if $plan != "" then
+        "Saved Optimize plan for \($f)", $plan,
+        (if ($plan | fromjson | has("profile")) then empty
+         else "The saved profile is missing or unreadable. " +
+           (if $k == null then "The HEAD run gave no case count." else "The HEAD run found \($k) cases." end) end),
+        "Cut median CPU time across all affected files by at least 20% and 1 CPU s. Win all three pairs or four of five after a tiebreak."
+      else
       "The test file \($f) " + (if $c == null then "has no CPU seconds on record."
         elif $bw == "its median on record" then "used \($c) CPU s on record (the median of its runs)."
         else "used \($c) CPU s in its recent runs (the median of those this issue lists)." end),
@@ -120,7 +153,8 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
         split: "The change splits the file: it changes or removes the file and adds test files.",
         merge: "The change merges the file with another test file: it removes one of the two and changes the other, and adds no test file. When the file stays, it and the test files the change keeps must not cost more, run alone with the change, than they and the test files merged into it cost without it.",
         delete: "The change deletes the file and adds or changes no other test file.",
-        indirect: "The change rewrites each proxy part the issue names on a DIRECT line as the direct check it names. It keeps the file and every case those lines name, adds or removes no other test file, and must make the file cost less than \($m)."}[$v] end,
+        indirect: "The change rewrites each proxy part the issue names on a DIRECT line as the direct check it names. It keeps the file and every case those lines name, adds or removes no other test file, and must make the file cost less than \($m)."}[$v] end
+      end),
       "",
       "## Rebuild protocol",
       "1. Diagnose the real bottleneck before editing: locate where CPU and wall time are spent (repeated setup, process spawns, heavy fixtures, polling or sleeps, serialization) instead of guessing.",
@@ -128,6 +162,94 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
       "3. Decide redundancy versus structural rebuild: delete or merge a case only when another test already proves the same behaviour; otherwise rebuild around the bottleneck using shared fixture reuse, eliminated redundant setup, deterministic sync in place of waits, the narrowest real caller that exercises the boundary, full test isolation and the repository'"'"'s file, runner and size limits.",
       "4. Never weaken assertions, skip required process, concurrency or error paths, bypass the real caller or copy production logic into test helpers."'
 }
+# Use milliseconds for both thresholds so an exact one-second saving survives subtraction.
+pairscore() { # one baseline and change sample per pair on stdin, in that order
+  jq -cs '
+    def median: sort | .[length / 2 | floor];
+    def ms: . * 1000 | round;
+    def med($key): map(.[$key]) | if any(.[]; . == null) then null else median end;
+    def side: {cpu:med("cpu"), wallSec:med("wallSec"), caseSec:med("caseSec")};
+    . as $runs | [range(0; length; 2) | {base:$runs[.], change:$runs[.+1]}
+      | .delta = (((.base.cpu | ms) - (.change.cpu | ms)) / 1000)] as $pairs
+    | ($pairs | length) as $n | ($pairs | map(select(.delta > 0)) | length) as $wins
+    | ($pairs | map(.base) | side) as $b | ($pairs | map(.change) | side) as $a
+    | {before:$b.cpu, after:$a.cpu, medians:{base:$b,change:$a}, pairs:$pairs, wins:$wins,
+       outcome:(if $n == 3 and $wins == 2 then "tiebreak"
+         elif $wins < (if $n == 3 then 3 else 4 end) then
+           if $wins == 0 or ([$pairs[] | select(.delta < 0)] | length) > $n / 2 then "fail" else "inconclusive" end
+         elif ($b.cpu | ms) - ($a.cpu | ms) >= 1000 and ($a.cpu | ms) * 5 <= ($b.cpu | ms) * 4 then "ok"
+         else "fail" end)}'
+}
+
+# Take timing data only from the run just made. Old times belong to a different pair.
+pairtime() { # <worktree> <file>...
+  local wt=$1 times row records=(/dev/null)
+  shift
+  times=$(timed "$wt" own) || return 1
+  for row in "$wt.testlog"/results/*; do [ ! -f "$row" ] || records+=("$row"); done
+  jq -cn --argjson t "$times" --slurpfile rows <(cat "${records[@]}") '
+    [$ARGS.positional[] as $f | $t[$f] |
+      if (.cpu | type) != "number" then error("Missing CPU time for \($f)")
+      else . + {cases:[$rows[] | select(.file == $f and .case != null) | .sec]} end] as $files
+    | {cpu:($files | map(.cpu) | add * 1000 | round / 1000), wallSec:($files | map(.sec) | add),
+       caseSec:(if all($files[]; .cases != [] and all(.cases[]; type == "number")) then [$files[].cases[]] | add else null end)}' --args "$@"
+}
+
+# Both sides run whole files on test slots. Keep the staged patch out of the baseline.
+pairruns() { # <card scratch prefix> <worktree> <target> <plan> [<split file>...]
+  local prefix=$1 wt=$2 target=$3 plan=$4 sha changes status file helpers='' selected readers
+  local base=("$target") change=() order side sample b a runs='' score i
+  shift 4
+  changes=$(git -C "$wt" -c core.quotePath=false diff --cached --name-status --no-renames HEAD) || return 1
+  while IFS=$'\t' read -r status file; do
+    if [ "$file" = "$target" ]; then continue
+    elif [ "$status" = A ] && printf '%s\n' "$@" | grep -xF -- "$file" >/dev/null; then continue
+    elif [ "$status" = M ] && jq -e --arg f "$file" '.permittedHelpers | index($f)' <<<"$plan" >/dev/null; then
+      helpers+="$file"$'\n'
+    else echo "The Optimize plan does not permit the change to $file." >&2; return 1; fi
+  done <<<"$changes"
+  sha=$(git -C "$wt" rev-parse --verify 'HEAD^{commit}') || return 1
+  for side in base change; do
+    git -C "$wt" worktree add -q --detach "$prefix.$side" "$sha" && deps "$prefix.$side" >&2 || return 1
+  done
+  git -C "$wt" diff --cached --binary --no-renames HEAD > "$prefix.patch" &&
+    git -C "$prefix.change" apply --index "$prefix.patch" || return 1
+  [ ! -f "$prefix.change/$target" ] || change+=("$target")
+  change+=("$@")
+  [ ${#change[@]} -gt 0 ] || { echo "The change removes $target without a split." >&2; return 1; }
+  if [ -n "$helpers" ]; then
+    selected=$(testsel "$prefix.change" narrow) || { echo "$selected" >&2; return 1; }
+    readers=$(cachereaders "$changes") || return 1
+    while IFS= read -r file; do
+      [ "$file" != "$target" ] && [ -f "$prefix.base/$file" ] && [ -f "$prefix.change/$file" ] || continue
+      base+=("$file")
+      change+=("$file")
+    done < <({ tail -n +2 <<<"$selected"; echo "$readers"
+      while IFS= read -r file; do testreaders "$prefix.base" "$file"; done <<<"${helpers%$'\n'}"
+    } | testrunnable | sort -u)
+  fi
+  for i in 1 2 3 4 5; do
+    order='base change'
+    (( i % 2 )) || order='change base'
+    for side in $order; do
+      if [ "$side" = base ]; then set -- "${base[@]}"; else set -- "${change[@]}"; fi
+      printf 'fail\t%s\n' "$@" > "$prefix.$side.rerun" || return 1
+      tests "$prefix.$side" test.fileCommand alone >&2 || {
+        echo "Pair $i failed on $side." >&2
+        tail -n 10 "$prefix.$side.test" >&2
+        return 1
+      }
+      sample=$(pairtime "$prefix.$side" "$@") || return 1
+      if [ "$side" = base ]; then b=$sample; else a=$sample; fi
+    done
+    runs+="$b"$'\n'"$a"$'\n'
+    if [ "$i" = 3 ] || [ "$i" = 5 ]; then
+      score=$(pairscore <<<"$runs") || return 1
+      if [ "$(jq -r .outcome <<<"$score")" != tiebreak ]; then echo "$score"; return 0; fi
+    fi
+  done
+}
+
 NOCASE=conveyor-no-case
 # The start-up allowance of each file a split adds (speedproof()): the CPU seconds of a run of <file>, the first file
 # the split adds, with no case selected, printed as `<CPU s><TAB>measured: a run of <file> with no case`. A runner of
@@ -184,8 +306,9 @@ splitstart() { # <worktree> <file> <the pack's test.command> <the pack's test.sp
 # recent runs (recentcpu()), not its old median. Version 6 lets a file that must be faster pass below the slowest of its recent runs (slowestrun()),
 # inside their spread (#1140). Version 7 times a merge into the file: the test files it keeps, changes or removes run without the change (#1573).
 # Version 8 holds a file kept whole to its run on main's code in the same step (#1864); version 9 so holds a merge that removes it. Version 10 keeps CPU seconds a later clock-only line erased (#2187).
+# Version 11 uses paired benchmarks for planned Optimize cards.
 # shellcheck disable=SC2034 # read by lib/card.sh and lib/speedretry.sh
-SPEEDCHECK=10
+SPEEDCHECK=11
 # The failures of speedproof()'s run (exit <exit>, read by testfails() from <worktree>.test) of test files other than
 # <file run>...: the run also runs the test files the change selects (a Board test file's links,
 # .conveyor/test-links.json), and a failure of one of them is not the run's own file's (#602). Prints them, each file
@@ -224,7 +347,9 @@ speedothers() { # <worktree> <exit> <file run>...
           else "\($f) fails, " + ($cs | map("case `\(.name)`\(lab(.v)): \(.line)") | join(", ")) end end) | join("; ")' <<<"$o"
   jq -e '[.files[]?.file, .timeout.file?] | any(.[]; IN($ARGS.positional[]))' --args "${@:3}" <<<"$t" > /dev/null
 }
-# The check of a speed-up card (card(): a bug card whose issue speedfile() names a test file), in place of the bug-card check (bugproof.sh bugproof()): a speed-up keeps what the file tests, so its
+# Planned Optimize cards run three or five alternating pairs across the affected files (pairruns).
+# Their bugproof result is ok, fail or inconclusive. The speed object includes both medians and each pair's saving.
+# For other cards the speed-up check replaces the bug-card check (bugproof.sh bugproof()): a speed-up keeps what the file tests, so its
 # tests pass on main's code by design. The file runs alone, on a test slot, through the pack's test.fileCommand, in a worktree of the commit the card was built on with the whole staged change
 # ($CARDS/mainrun/<card>.speed). Before the change is applied there, the file runs alone the same way on main's code (mergecpu(), #1864), in the same step; each run takes its own test slot, so other cards can start or end between them. It must pass, and its CPU seconds with
 # the change (its runner's `TESTRUN sec` line, testlist.sh timed()) must be lower than that run's; under the verdict stabilise or merge, at most MAINSLACK times that run's. When main's run fails or
@@ -244,7 +369,38 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
   rm -f "$2.unfixed"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   cardchange "$2" HEAD ||return 0
-  v=$(optverdict "$3"); before=$(recentcpu "$3" "$f"); bw=${before#*$'\t'}; before=${before%%$'\t'*}
+  local plan score='' outcome summary
+  v=$(optverdict "$3")
+  if plan=$(speedplan "$3" "$f" "$v"); then
+    # Clean up here. An EXIT trap in the benchmark can run in the test runner's children.
+    if { mkdir -p "$CARDS/mainrun" && rm -rf "$mwt".* && git -C "$2" worktree prune; } 2>"$2.unfixed"; then
+      score=$(pairruns "$mwt" "$2" "$f" "$plan" "${@:5}" 2>"$2.unfixed") || score=''
+      tadrop "$mwt.base" defer
+      tadrop "$mwt.change"
+      rm -rf "$mwt".*
+    fi
+    if [ -n "$score" ]; then
+      outcome=$(jq -er .outcome <<<"$score") || return 1
+      summary=$(jq -r '
+        def times: "\(.cpu) CPU s, \(.caseSec // "unreported") case s, \(.wallSec) file wall s";
+        "Paired Optimize proof: \(.outcome). Faster in \(.wins) of \(.pairs | length) pairs. " +
+        "Median totals before: \(.medians.base | times). After: \(.medians.change | times). " +
+        (if .outcome == "inconclusive" then "The runs disagree. Keep the patch for another check."
+         else "The change must cut median CPU time by at least 20% and 1 CPU s." end)' <<<"$score") || return 1
+    else
+      outcome=fail
+      score='{"outcome":"fail","before":null,"after":null}'
+      summary="Paired Optimize proof failed for $f. $(<"$2.unfixed")"
+    fi
+    printf '%s\n' "$summary" > "$2.unfixed" || return 1
+    [ "$outcome" = ok ] || why=$summary
+    record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof "$outcome" \
+      "$(jq -c --arg r "$why" --arg f "$f" '{reason:$r,speed:(. + {file:$f,into:$ARGS.positional,
+        fix:(if $ARGS.positional == [] then "sped up" else "split" end)})}' --args "${@:5}" <<<"$score")" || return 1
+    [ "$outcome" = ok ]
+    return
+  fi
+  before=$(recentcpu "$3" "$f"); bw=${before#*$'\t'}; before=${before%%$'\t'*}
   # A stabilise card's reply names the cause of each flaky case and how the change removes it (stabilised()).
   [ "$v" != stabilise ] || miss=$(stabilised "$2" "$3")
   # A merge into the file (the change removes test files) is timed, not read from records (#1573): without the change the
@@ -332,7 +488,8 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
   git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null # the folder, once no card's run is in it
   [ -z "$why" ]
 }
-# The check of an Optimize card (card(): a bug card whose issue speedfile() names with OPTIMIZE, REWRITE or SPLIT), in place of the
+# A measured Optimize plan goes straight to speedproof(), which checks the permitted edits and times the workload.
+# The verdict rules below apply to other Optimize cards and explicit Rewrite and Split cards. In place of the
 # bug-card check: the card speeds its test file up, splits it, merges it into another test file or deletes it, and
 # keeps what it tests, so no test must fail on main's code. A change that keeps the file, or adds test files (a split),
 # is checked as a speed-up (speedproof(), given the test files it adds). A change that removes the file and adds no
@@ -358,6 +515,7 @@ optproof() { # <card> <worktree> <issue json> <test file>
   # another test file, or changes the file and removes another, and adds none; speed up, keep, stabilise and indirect
   # keep the file and add or remove none. An issue that names no verdict may take any of these shapes.
   v=$(optverdict "$3" any)
+  if speedplan "$3" "$f" "$v" >/dev/null; then speedproof "$@" "${add[@]}"; return; fi
   case $v in
     split) if [ ${#add[@]} = 0 ]; then why="the verdict is split, and the change adds no test file"
       elif ! printf '%s\n' "${into[@]}" "${gone[@]}" | grep -qxF -- "$f"; then why="the verdict is split, and the change does not change the test file $f"; fi ;;

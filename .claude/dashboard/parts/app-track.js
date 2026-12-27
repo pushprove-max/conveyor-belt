@@ -31,7 +31,7 @@
   const reasonRef = (t) => { const six = sixOf(t); return six && six.steps[5].state === 'done' ? undefined : null; };
   // The place of track t's last failed step among its six (failure(), the blocked drawer's failed step), -1 with none.
   const lastFailed = (t) => { const six = sixOf(t); return six ? six.steps.map((s) => s.state).lastIndexOf('failed') : -1; };
-  window.DASH_TRACK_RULES = { stepBefore, reasonRef, lastFailed, stepName };
+  window.DASH_TRACK_RULES = { stepBefore, reasonRef, lastFailed, stepName, blockFindings };
   // "Review 2 of 3", "Fix 2": a step that ran more than once, or the round in progress. Tests that passed only when the
   // cases that had not passed ran again: "Test passed on re-run", never a plain success. A fix the Done-when check on
   // the build's reply started is Build's (track.jq replyFix), never Fix: "Build · reply check fix" while it runs. So is
@@ -681,15 +681,15 @@
   // that already says the whole reason has no block. Code spans and file paths are drawn as fill draws them, linked in
   // the card's repository (repoOf). brief (reviewWhy): only the first finding, with the first sentence of its proof.
   const SHOWN_LINES = 12;
-  // A repeat's block names a new P0 of its review first, joined to the repeated finding, a P0 or P1, by "; " (card.sh
+  // A repeat's block can name an unapproved change or a new P0 first, joined to the repeated P0 or P1 by "; " (card.sh
   // cardfix()): the recorded reason is one line, so that join, like a new line, starts a finding's row (reviewWhy).
   // joinAt(s) gives where the join starts in the reason's findings s, or -1 for none. Only a reason
-  // that starts with the P0 has it, and only its first "; [P0]" or "; [P1]" outside quotes and code spans (a '"', or
+  // that starts with a P0 or an approval mark has it, and only its first "; [P0]" or "; [P1]" outside quotes and code spans (a '"', or
   // a "'" that starts a word, opens a quote that only the same mark closes, a "'" only where it ends a word or ends a
   // quoted name of one word before "s" ('Stop's): a mark inside another quote or a code span, a '\"' inside a '"'
   // quote, or an apostrophe, is text; as in Markdown, a run of backticks opens a span that the next run of as many
   // closes, and a run that none closes is text, unless a join sits at the cut below: then the cut took its closing
-  // run, and its span runs to the cut), or right after the P0's first 300 characters (card.sh keeps no more of it,
+  // run, and its span runs to the cut), or right after the first finding's 300 characters (card.sh keeps no more of it,
   // so a quote or code span it opened may not close), is it: the findings' texts are as the review wrote them. Bugs:
   // a proof that quoted "; [P2]" drew as a second finding, one that quoted "; [P1]" after the join as a third, and a
   // P0 proof that quoted "; [P1]" was cut there, its rest drawn as a false finding that took the repeated P1 in its
@@ -700,7 +700,7 @@
   // span, or a quoted name in the possessive form, was taken as inside a quote.
   function joinAt(s) {
     const atCut = (i) => [...s.slice(0, i)].length === 300;
-    const joins = s.startsWith('[P0]') ? [...s.matchAll(/; \[P[01]\]/g)].map((x) => x.index) : [];
+    const joins = /^\[P0\]|^\[P[1-3]\]\s*\[visible-unapproved\]/.test(s) ? [...s.matchAll(/; \[P[01]\]/g)].map((x) => x.index) : [];
     const cutAt = joins.find(atCut) ?? -1;
     const ticks = [...s.matchAll(/`+/g)], spans = [];
     for (let k = 0; k < ticks.length; k++) {
@@ -755,12 +755,16 @@
     return m ? findingRows(m[1], m[2], repoUrl, known, brief, tidy) : null;
   }
   // The rows of the findings in text, a review block's (cut by card.sh); spaces: those its last finding ended with.
-  function findingRows(text, spaces, repoUrl, known, brief, tidy) {
-    const rows = h('ol', 'output-findings'), join = joinAt(text);
-    (join < 0 ? text : `${text.slice(0, join)}\n${text.slice(join + 2)}`).split(/\n(?=\[P[0-3]\])/).slice(0, brief ? 1 : Infinity).forEach((t, i, parts) => {
+  function blockFindings(text, spaces, brief, tidy) {
+    const join = joinAt(text);
+    return (join < 0 ? text : `${text.slice(0, join)}\n${text.slice(join + 2)}`).split(/\n(?=\[P[0-3]\])/).slice(0, brief ? 1 : Infinity).map((t, i, parts) => {
       // f[2]: the marks after the level, each [E<n>] id drawn as a chip beside it (markChips).
-      const f = /^\[(P[0-3])\]\s*((?:\[(?:E\d+|cleanup)\]\s*)*)(?:(\S+:\d+(?:[-–]\d+)?)[:,]?\s+(?=\S))?([\s\S]*)$/.exec((tidy ? wholeWords(i === parts.length - 1 ? t + spaces : t, tidy) : t).trim());
-      if (!f) return;
+      return /^\[(P[0-3])\]\s*((?:\[(?:E\d+|cleanup|visible-unapproved)\]\s*)*)(?:(\S+:\d+(?:[-–]\d+)?)[:,]?\s+(?=\S))?([\s\S]*)$/.exec((tidy ? wholeWords(i === parts.length - 1 ? t + spaces : t, tidy) : t).trim());
+    }).filter(Boolean);
+  }
+  function findingRows(text, spaces, repoUrl, known, brief, tidy) {
+    const rows = h('ol', 'output-findings');
+    blockFindings(text, spaces, brief, tidy).forEach((f) => {
       const { at: cut, label } = proofAt(f[4]), claim = (cut < 0 ? f[4] : f[4].slice(0, cut)).trim(), proof = cut < 0 ? '' : f[4].slice(cut + label.length).trim();
       const row = h('li', 'output-finding'), head = h('div', 'finding-head'), said = h('p', 'finding-text');
       said.append(fill(h('strong', 'finding-claim'), claim, repoUrl, known, 'finding'));

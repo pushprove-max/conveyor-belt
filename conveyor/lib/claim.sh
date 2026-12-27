@@ -105,6 +105,7 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   # The card records read first: a read that fails stops the claim, never reads as no card picked (none to wait on).
   t=$(stdb ask lines cards) || return 1
   w=$(printf '%s\n' "$t" | jq -cn --slurpfile o <(printf '%s' "$others") --arg me "$1" --argjson ord "$ord" --argjson for "$for" --arg un "$unready" --argjson ms "$ms" --arg rdy "$rdy" --arg af "$af" --slurpfile raw <(printf '%s' "$raw") --argjson ap "$apart" \
+      --arg fixturn "${LANDHEALSFIX:+${CONVEYOR_HEALS_TURN:-}}" \
       --arg patch "$patch" --argjson notready "$notready" -f "$CODE/jq/claim.jq") || return 1
   # w is {"on":…} (the card it waits on) or {"past":[…],"fit":[…]} (the cards it went past, as an ordered card and as
   # a ready one), as jq -c prints them. One an ordered card went past is reviewed again (was, settle()); one only ready

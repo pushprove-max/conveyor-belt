@@ -8,11 +8,14 @@ prints and writes nothing. Loaded by `-p conveyor_pytest`, with .conveyor/report
 """
 
 import hashlib
+import json
 import os
 import sys
 from collections import Counter
+from pathlib import Path
 
 _ended = {}  # nodeid -> "ok" or "failed", from the reports of its setup, call and teardown
+_seconds = Counter()
 
 
 def _log():
@@ -45,6 +48,7 @@ def pytest_collection_finish(session):
 def pytest_runtest_logreport(report):
     if not _log():
         return
+    _seconds[report.nodeid] += report.duration
     if report.failed:
         _ended[report.nodeid] = "failed"
     elif report.skipped:
@@ -56,12 +60,20 @@ def pytest_runtest_logreport(report):
 def pytest_runtest_logfinish(nodeid, location):
     d = _log()
     state = _ended.pop(nodeid, None)
+    sec = _seconds.pop(nodeid, 0)
     if not d or state not in ("ok", "failed"):
         return
     file, name = _split(nodeid)
-    folder = os.path.join(d, "cases", state)
+    key = hashlib.sha1(f"{file}\t{name}".encode()).hexdigest()
+    cases = Path(d) / "cases"
+    results = Path(d) / "results"
     try:
-        os.makedirs(folder, exist_ok=True)
-        open(os.path.join(folder, hashlib.sha1(f"{file}\t{name}".encode()).hexdigest()), "w").close()
-    except OSError:
-        pass
+        (cases / state).mkdir(parents=True, exist_ok=True)
+        (cases / state / key).touch()
+        other = "failed" if state == "ok" else "ok"
+        (cases / other / key).unlink(missing_ok=True)
+        results.mkdir(exist_ok=True)
+        record = {"file": file, "case": name, "result": "ok" if state == "ok" else "fail", "sec": sec}
+        (results / key).write_text(json.dumps(record, allow_nan=False) + "\n", encoding="utf-8")
+    except OSError as error:
+        print(f"conveyor: could not record {nodeid}: {error}", file=sys.stderr)

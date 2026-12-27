@@ -226,7 +226,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    HEAD_RE = new RegExp(String.raw`^(\[P([0-9])\])(\s+|(?=\[))((?:\[(?:[A-Za-z]+[0-9]+|cleanup)\]\s*)*)(${app.findingText.PLACE})(\s+)([\s\S]*)$`);
+    HEAD_RE = new RegExp(String.raw`^(\[P([0-9])\])(\s+|(?=\[))((?:\[(?:[A-Za-z]+[0-9]+|cleanup|visible-unapproved)\]\s*)*)(${app.findingText.PLACE})(\s+)([\s\S]*)$`);
     Object.assign(app.findingText, { termBox, codeBox, alignLines, sideDiff, unifiedDiff, titleEl, findingCard });
     return { codeBox };
   });

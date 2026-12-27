@@ -26,7 +26,24 @@ keepcards() {
 # Every append and every pick holds one flock on the state file itself, so lines never interleave.
 # LOCKHELD tells what runs under it that the lock is held (check(), views.sh): a second flock on the file would wait for ever.
 # shellcheck disable=SC2034 # read by check() in lib/views.sh
-locked() { ( flock 9 && LOCKHELD=1 && "$@" ) 9>>"$STATE"; }
+# The archive may have replaced the locked file while this writer waited on its old inode.
+recordslock() {
+  while flock 9; do
+    p_fdis 9 "$STATE" && return 0
+    exec 9>>"$STATE" || return 1
+  done
+  return 1
+}
+locked() { ( recordslock && LOCKHELD=1 && "$@" ) 9>>"$STATE"; }
+
+# The three issue and merge gates keep the lock until the outside call returns.
+recordsgate() {
+  while { exec {GHGATEFD}>>"$STATE"; } 2>/dev/null && flock "$GHGATEFD"; do
+    p_fdis "$GHGATEFD" "$STATE" && return 0
+    exec {GHGATEFD}>&-
+  done
+  return 1
+}
 # The longest a pick, or a snapshot's hold of new issues (adopt), may hold that lock, in seconds: every card's record
 # writes wait on it, and one jq that did not end there stopped the whole belt, with no word, until it was stopped by hand.
 LOCKLIMIT=120
@@ -46,7 +63,7 @@ ARCHIVE_BATCH=2000
 # shellcheck disable=SC2034 # LOCKHELD: read by check() in lib/views.sh; LOCKAT: read by lockstamp() below
 lockedfor() { # <step> <command> [args]
   local step=$1; shift
-  ( flock 9 || exit 1
+  ( recordslock || exit 1
     LOCKHELD=1; LOCKAT=${EPOCHREALTIME//[!0-9]/}; "$@" & p=$!
     ( exec > /dev/null 9>&- 8>&-; s=''; trap 'kill "$s" 2>/dev/null; exit 0' TERM; sleep "$LOCKLIMIT" 2> /dev/null & s=$!; wait "$s" || exit 0; trap '' TERM
       echo "conveyor: $step ran out of time: it held the card records' lock for over $LOCKLIMIT s; it is stopped and the lock is free" >&2

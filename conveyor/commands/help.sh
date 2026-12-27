@@ -65,6 +65,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [testmap]='Build, update, or stop the test map'
     [flaky]='Add or turn off flaky test entries'
     [mutate]='Run or request mutation checks on a test file'
+    [optimize-plan]='Queue a card from a test file plan'
     [suite-plan]='File or apply results from a suite plan run'
     [suite-machine]='Check the machine used for release test suites'
     [pattern-scan]='File or dismiss pattern scan findings'
@@ -143,7 +144,7 @@ help_summary() {
   help_print_group 'Rules & control' \
     control preset auto pick split-limits prices pitfalls tuning
   help_print_group 'Tests & releases' \
-    tests testaction testissue test-settings testmap flaky mutate suite-plan suite-machine pattern-scan ssot-audit fallback-audit guard-audit \
+    tests testaction testissue test-settings testmap flaky mutate optimize-plan suite-plan suite-machine pattern-scan ssot-audit fallback-audit guard-audit \
     full-test release-prep release release-run release-scan lint precheck size wording
   help_print_group 'Lanes & Foreman' \
     lane foreman gh-write
