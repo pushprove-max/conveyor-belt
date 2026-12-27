@@ -577,9 +577,7 @@ _pa_step_clone() { # <spec_json>
   fi
   if [ -n "$real" ]; then
     _pa_check_empty_dir "$dir" || return 1
-    if [ -n "${PA_W_ID:-}" ]; then
-      _pa_clone_marker_write "$PA_W_ID" "$dir" "$real" || { echo "could not record clone folder $dir"; return 1; }
-    fi
+    _pa_clone_marker_write "$PA_W_ID" "$dir" "$real" || { echo "could not record clone folder $dir"; return 1; }
   fi
   if ! err=$(_pa_git_clone "$source" "$tmp"); then
     rm -rf -- "$tmp" || echo "could not remove partial clone folder $tmp"

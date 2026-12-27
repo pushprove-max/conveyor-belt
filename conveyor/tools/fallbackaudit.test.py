@@ -54,7 +54,7 @@ LABELS = [
     (True, 'conveyor/lib/testcardact.sh', 'umbrellaparts', "|| rec='[]'"),  # held parts missed on release
     (False, 'conveyor/lib/testfiles.sh', 'neverwhy', "|| ld='{}'"),  # parse cache rebuilt
     (True, 'conveyor/lib/testrules.sh', 'testrulesmatches', "|| fl='{}'"),  # flaky counts omitted from filing rules
-    (True, 'conveyor/lib/testrules.sh', 'testrulespass', "|| log='[]'"),  # filing limits lose prior issues
+    (False, 'conveyor/lib/testrules.sh', 'testrulespass', "|| log='[]'"),  # no prior issues before the first log
     (False, 'conveyor/lib/views.sh', 'health', '|| pl=null'),  # status display
     (False, 'conveyor/pylib/foreman/run.py', 'size', 'return 0'),  # absent file
     (False, 'conveyor/tools/suiteaudit.py', 'jsonfile', 'return {}'),  # absent file

@@ -397,7 +397,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   TEST_RUN=$((SECONDS - w))
   # A card's run that passed with a file whose filter ran no case, or a changed test file that ran none (nocases()), failed: its exit is 1 and
   # <worktree>.noresult says why (nocasewhy(), lib/zerotests.sh: no result for voidrun(), or a changed test file's zero cases for a test-fix round).
-  # cardfailed() calls dropfilter() to retry a file in full when its filter ran no case. Nothing in the run counts as a pass on re-run (flakyrun(): f).
+  # cardvoid() calls dropfilter() to retry a file in full when its filter ran no case. Nothing in the run counts as a pass on re-run (flakyrun(): f).
   # In a run that failed, such a file is no pass either: nopass() above.
   [ $rc != 0 ] || [ -n "${2:-}" ] || ! x=$(nocasewhy "$1") || { printf '%s\n' "$x" > "$1.noresult"; printf 'conveyor: %s%s\n' "$([ -s "$1.zerocase" ] || echo 'no result: ')" "$x" >> "$1.test"; rc=1; f=''; }
   # A card's run: the changed lines its coverage report says no test reached (testlist.sh uncovered()), the first run's report
