@@ -43,7 +43,7 @@ LINKRX=$LINKBAD'def linkrx: if linkbad then null else linkparts as $s | ($s | le
 # so does a change of the area rule files' `Core: yes` marks (spinemarks(), read before SPINE: NAMED_CORE).
 NAMED='' NAMED_PJ='' NAMED_CTL='' NAMED_AREAS='' NAMED_CORE=''
 names() {
-  local p x r y t pj='' CTL_V=${CARDCTL:-}
+  local p x r y t fb pj='' CTL_V=${CARDCTL:-}
   packok || return 1
   [ ! -f "$MAIN/package.json" ] || IFS= read -r -d '' pj < "$MAIN/package.json" || :
   [ "$pj" = "$NAMED_PJ" ] || NAMED=''
@@ -73,8 +73,10 @@ names() {
   TESTRUNNERS=$(testpaths <<<"$SUITERUNNERS"); NAMED_PJ=$pj
   # The two stops for the owner's yes (yesforms(), lib/records.sh).
   yesforms "$OWNER"
+  fb=$(fallbackrule) || return 1
   [ "$r" = real ] && r=$REALPROOF || r=''; NAMED_AREAS=$(spineareas) && NAMED_CORE=$(spinemarks <<<"$NAMED_AREAS") && SPINE=$(spinetext) || return 1
   REVIEW=${REVIEWT//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<product paths>'/"$p"}; REVIEW=${REVIEW//'<real proof>'/"$r"}; REVIEW=${REVIEW//'<spine>'/"${SPINE:+ $SPINE}"}
+  REVIEW=${REVIEW//'<fallbacks>'/"$fb"}
   REVIEWOFF=${REVIEW//'<yes>'/"$NOYESREVIEW"}; y=${YESREVIEW//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<yes>'/"${y//'<product paths>'/"$p"}"}
   tunables && NAMED=1
 }
@@ -313,8 +315,14 @@ STE='Write in plain English: short sentences, one idea in each, active voice, th
 each time, no filler and no hedging. Keep the form these instructions give each line: `[P1] file:line what.
 Proof: ...` for a finding, `F<n> ACCEPT: ...` or `F<n> DECLINE: ...` for a decision. Do not change the names of
 files, commands, settings and functions.'
+fallbackrule() {
+  awk 'index($0, "Fallbacks: ") == 1 { n++; l = $0 } END { if (n == 1) print l; else exit 1 }' "$HERE/rules/review.md" 2>/dev/null \
+    || { echo "conveyor: $HERE/rules/review.md has no one line that starts 'Fallbacks: '" >&2; return 2; }
+}
+
 # The review prompt, with the pack's owner, product paths and realistic-proof bar put in their places by names().
 # Its first sentence (REVIEWHEAD) asks for a review of the whole staged change; the review of a fix alone (FIXREVIEW, card()) is given FIXREVIEW in its place. REUSECHECK is its one reuse check, the judge's too (JUDGE's <reuse>, judgeprompt() in lib/review.sh).
+
 REVIEWHEAD='Review the staged change in this worktree (`git diff --cached`) against the issue below.'
 REUSECHECK='Search the repo for existing equivalents before approving new helpers. A change that writes its own copy of a helper, parser, formatter or fact the project already has, in place of using it, is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid).'
 # shellcheck disable=SC2034 # used in lib/card.sh and lib/review.sh
@@ -355,7 +363,7 @@ Read the change from three angles, in this one review:
   redundant internal guards) and put unproven hypotheses on an `UNPROVEN:` line.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue. A missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is not a finding by default: it is one only when you show an input the change gets wrong.<spine>
-Fourteen checks hold on every review:
+Fifteen checks hold on every review:
 - If the issue has `## Out of scope`, report each implemented exclusion as [P1]. Quote the bullet and offending diff line (At <file:line>: `...`). Flag clearly unrequested behaviour or material external contract changes where the diff contradicts the issue. Exempt necessary tests, helpers and sibling fixes.
 - every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none,
   or whose assertion cannot catch the bug it names, is a finding.
@@ -364,6 +372,7 @@ Fourteen checks hold on every review:
   no behaviour can be run (a stylesheet rule in a test with no layout) is not.
 - An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for that test to change or go, is not.
 - '"$REUSECHECK"'
+- <fallbacks>
 - A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
 - unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that
   the issue does not ask for) is a P1 finding.

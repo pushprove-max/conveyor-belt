@@ -4225,7 +4225,7 @@ and confirmed by a second click (`conveyor.sh declined dismiss
 [--by <who>] <id>...`), take lines off the panel: each keeps who dismissed it and when (`dismissed`) and stays in the
 list, so the reviewer is still told not to raise it when its kind allows that (below).
 
-Fourteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
+Fifteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 
 - If a card implements an item under `## Out of scope`, the reviewer reports a P1 and quotes the bullet and the diff line.
   Reviewers also flag clearly unrequested behaviour or material changes to an external contract when the diff contradicts
@@ -4240,6 +4240,8 @@ Fourteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
   finding (a style-only copy is a P2 `harm` finding) that names the canonical file and line and proves it serves the
   same contract. A thin wrapper that delegates to the canonical implementation is valid. Reviewers search the repo for
   existing equivalents before approving new helpers, and leaving a duplicate behind after a fix still fails this check.
+- Fallbacks that hide a failure are P1 findings. The reviewer names the failure and the input that causes it.
+  If the issue asks for a substitute and the change tells the user when it uses one, the reviewer accepts it.
 - A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
 - Unrequested placeholder UI is a P1 finding.
 - A smaller change that fully solves the issue is a finding.

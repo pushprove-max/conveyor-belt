@@ -142,6 +142,30 @@ t_planrepairresume() {
   jq -e '.run == .draftRun' "$ST/plans/$PFID/plan.json" >/dev/null || fail "resume repeated the stale repair"
 }
 
+# A manual item-number warning alone trapped an unanswered repair in repair mode.
+t_planrepairmanual() {
+  pf_generated
+  pl_stubs
+  printf '%s\n' '- Write the schema.' > "$T/$CASE/plan.md"
+  pf_batch_write "$PFB2" "${PFB3N/Benefit:/Gain:}" '.issues[1].planItems=[1,9]'
+  pl_draft "$(jq -c .issues "$T/$CASE/batch.json")"
+  loop plan draft "$PFID" || fail "start draft"
+  # Only the runner saves the points and the unanswered repair turn.
+  pl_wait "$PFID" 'done'
+  touch "$STUB/pl-fail"
+  loop plan repair "$PFID" || fail "start repair"
+  pl_wait "$PFID" failed
+  local d=$ST/plans/$PFID
+  jq --arg b "$PFB3N" '.issues[2].body=$b' "$d/artifacts/decision/batch" |
+    loop plan artifact "$PFID" decision batch - || fail "save corrected benefit"
+  jq -e '[.draftPoints[].kind] == ["planItems"]' "$d/plan.json" >/dev/null || fail "expected only manual points: $(pl_rec "$PFID" .draftPoints)"
+  rm -f "$STUB/pl-fail"
+  pl_draft "$(jq -c .issues "$d/artifacts/decision/batch")"
+  loop plan resume "$PFID" || fail "manual point blocked resume"
+  pl_wait "$PFID" 'done'
+  jq -e '.run == .draftRun' "$ST/plans/$PFID/plan.json" >/dev/null || fail "resume repeated a manual repair"
+}
+
 # A changed pick used to trap resume in a repair of a stale draft.
 t_planrepairpick() {
   local g issues
@@ -262,6 +286,11 @@ pd_editresume() {
   local input
   input=$(loop plan read-draft "$PFID" | jq -c '{markdown,issues} | .issues[0].title += " edited"') &&
     loop plan edit "$PFID" --rev "$(pl_rec "$PFID" .planRev)" - <<<"$input" || fail "edit after failed $1"
+  if [ "$1" = resend ]; then
+    local reason
+    reason=$(loop plan resend "$PFID" 2>&1) && fail "resend reused the edited answer"
+    [[ $reason == *"plan resume $PFID"* ]] || fail "resend directed an unanswered turn to a blocked command: $reason"
+  fi
   loop plan resume "$PFID" || fail "edit after failed $1 blocked retry"
   pl_wait "$PFID" "$2"
   jq -es 'map(select(.role == "user")) | last.mode == "draft"' "$ST/plans/$PFID/messages.jsonl" >/dev/null ||

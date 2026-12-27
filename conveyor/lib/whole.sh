@@ -233,7 +233,7 @@ wrlocked() { # <parent> <parent json> <open issues json> <records>
   l=$(wrlast "$1") \
     || { echo "conveyor: #$1 stays open: $WHOLE has a line that is not a whole-feature review's (${l##*: }); mend or remove it" >&2; return 1; }
   if [ -z "$l" ]; then
-    # issuesend stops the reader and its tree on shutdown or restart. Log outside the reader's per-read error file.
+    # A restart waits for this lock. Shutdown stops the reader and its tree. Log outside the per-read error file.
     wrworker "$1" "$2" "$4" 8>&- </dev/null >/dev/null 2>&"${LOGFD:-2}" &
     wrpid=$!
     return 1

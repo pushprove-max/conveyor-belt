@@ -160,6 +160,7 @@ pinchanged() {
 
 dispatchpick() {
   local hb=1
+  [ -z "${checker:-}" ] || p_jobruns "$checker" || checker=''
   case $eventkind in
     run|timer)
       deadline='' turnstart=$SECONDS
@@ -183,8 +184,10 @@ dispatchpick() {
   case $eventkind in
     run|timer)
       turncount || return 1
-      [ -z "$old" ] || [ -z "$new" ] || turnrestart
-      if pinskips; then
+      if [ -n "$old" ] && [ -n "$new" ]; then
+        # Only a busy whole-feature review returns here. Keep picking until the next check.
+        turnrestart
+      elif pinskips; then
         [ -n "$serve" ] || return 0
         if pinchanged; then deadline=$SECONDS; return 0; fi
       fi
@@ -201,7 +204,11 @@ dispatchpick() {
         return
       fi
       issuesstart "$loopid" "$running"
-      turneligible event || return 1 ;;
+      turneligible event || return 1
+      # A bounded run can end on the first fresh list. Give unblocked cards back before its last pick.
+      if [ -z "$serve${checker:-}" ] && [ "$running" = 0 ] && [ "$asking" = 1 ] && [ -n "$issues" ]; then
+        issuework
+      fi ;;
   esac
   [ ! -e "$recorddir/failed" ] || return 1
   if [ -n "$asking" ]; then

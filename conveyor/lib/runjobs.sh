@@ -64,6 +64,7 @@ recordend() {
   [ "${recordowner:-}" = "$BASHPID" ] && [ -n "${recorddir:-}" ] || return 0
   recordstop
   rm -f "$recorddir/sock" "$recorddir/failed" "$recorddir/overlap" "$recorddir/overlap.new" "$recorddir/stuck"
+  rm -f "$recorddir/pushturn" "$recorddir/pushturn.new"
   rmdir "$recorddir"
   recorddir=''
 }

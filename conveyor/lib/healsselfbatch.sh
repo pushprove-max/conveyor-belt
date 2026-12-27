@@ -5,7 +5,7 @@
 # finds an open one.
 
 # The loop's self-heals batches (dispatchpick(), lib/runwake.sh: after healsharmbatch(), lib/healsharmbatch.sh; at
-# most once a minute: HEALSSELFED, this process's, apart from the harm batches' timer), only while the control
+# most once a minute except at bounded exit: HEALSSELFED, apart from the harm batches' timer), only while the control
 # record's rules.healbatch is true (`control rules healbatch=on`; false at first and in a record with no such key): for
 # each area of the self-heals list with an open entry that harmentry does not accept (no batch card holds it; the harm
 # entries stay with healsharmbatch()) and no open card that holds such an entry of that area (healssweepopen() on the
@@ -16,7 +16,7 @@
 # is said on stderr, and a later check tries again. Exit 0 when it filed a card, else 1: a new card wakes the loop.
 HEALSSELFED=-1000000
 healsselfbatch() {
-  [ -s "$SELFHEALS" ] && [ $((SECONDS - HEALSSELFED)) -ge 60 ] || return 1
+  [ -s "$SELFHEALS" ] && { [ "${1:-}" = final ] || [ $((SECONDS - HEALSSELFED)) -ge 60 ]; } || return 1
   HEALSSELFED=$SECONDS
   [ "$(ctl 2>/dev/null | jq -r '.rules.healbatch' 2>/dev/null)" = true ] || return 1 # the rule is off, or the record cannot be read: no card
   healsbatchareas 'Self-heals batch' 'harmentry | not' self # the filing it shares with healsharmbatch()

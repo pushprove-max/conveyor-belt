@@ -68,6 +68,7 @@ STATUS: [P2] f:1 wrong value' ] || fail "wrong verdict, counts or findings after
 # (joined lines, cut comments) breaks the card rule on file size, so such a change passes the review.
 t_reviewprompt() {
   setup "[$(issue 7 2026-01-01)]"
+  G=$STUB sandboxstubs
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   # The build adds a runnable function and a test that only greps its source.
   printf '%s\n' 'printf "%s\n" "double() { echo \$((\$1 * 2)); }" > f.sh; printf "%s\n" "grep -q \"1 \\* 2\" f.sh" > f.test.sh' > "$STUB/build"
@@ -88,7 +89,9 @@ t_reviewprompt() {
     'Do not write that tests or builds were not run.' \
     "The card rules, under \`# Rules\` above when a card has them, are the builder's standard: hold the change to them. Their lines about how to write a reply are for the builder only." \
     'Each proof ends with `At <file:line>: ` and the text of that line in backticks: the one line of the worktree that makes the proof true.' \
-    'Fourteen checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.' \
+    '- Fallbacks: a change that adds a fallback which hides a failure is a P1 finding' \
+    'Name the failure that it hides and the input that causes it.' \
+    'Fifteen checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.' \
     '- A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.'; do
     grep -qF -- "$l" "$a.flat" || fail "the review prompt lacks: $l"
   done

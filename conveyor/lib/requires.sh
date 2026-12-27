@@ -75,7 +75,7 @@ req_need_node() {
 # True when the active project (or CONVEYOR_TRACKER_FILE before a pack has a tracker block) uses GitHub as its tracker
 # or forge, or when no project pack or tracker file is known yet. Must stay bash 3.2-safe and fail safe to requiring gh.
 req_need_gh() {
-  local main p tf tt fg rem url prov root has_pk=0
+  local main p tf tt fg tracker rem url prov root has_pk=0
   main=${MAIN:-${CONVEYOR_MAIN:-}}
   p=${PACK:-}
   [ -n "$p" ] || [ -z "$main" ] || p=$main/.conveyor/project.json
@@ -95,15 +95,18 @@ req_need_gh() {
   fi
   # Read CONVEYOR_TRACKER_FILE when no pack exists yet or the pack has no tracker block (first setup or switch).
   if [ "$has_pk" = 1 ] && jq -e 'has("tracker")' "$p" >/dev/null 2>&1; then
-    tt=$(jq -r '.tracker.type? // "github"' "$p" 2>/dev/null) || return 0
-    fg=$(jq -r '.tracker.forge? // ""' "$p" 2>/dev/null) || return 0
+    tracker=$(jq -c '.tracker' "$p") || return 0
   elif [ -n "$tf" ]; then
     [ -r "$tf" ] && [ ! -d "$tf" ] || return 0
-    tt=$(jq -r 'if type == "object" then (.type? // "github") else error("not object") end' "$tf" 2>/dev/null) || return 0
-    fg=$(jq -r 'if type == "object" then (.forge? // "") else error("not object") end' "$tf" 2>/dev/null) || return 0
+    tracker=$(jq -ce 'objects' "$tf" 2>/dev/null) || return 0
   else
-    tt=$(jq -r '.tracker.type? // "github"' "$p" 2>/dev/null) || return 0
-    fg=$(jq -r '.tracker.forge? // ""' "$p" 2>/dev/null) || return 0
+    return 0
+  fi
+  tt=$(jq -r '.type? // "github"' <<<"$tracker") || return 0
+  fg=$(jq -r '.forge? // ""' <<<"$tracker") || return 0
+  if [ "${1:-}" = login ] && { [ -z "$tt" ] || [ "$tt" = github ]; }; then
+    req_gh_login "$tracker"
+    return
   fi
   case $tt in
     ''|github) return 0 ;;
@@ -135,39 +138,11 @@ req_need_gh() {
 # tracker block (or CONVEYOR_TRACKER_FILE before the pack has one) sets authRef, that profile uses method "cli".
 # Returns 1 for token, env, or missing/invalid authRef so setup checks the profile instead of starting gh auth login.
 # Must stay bash 3.2-safe.
-req_need_gh_login() {
-  local main p tf tt has_ref=0 ref='' root has_pk=0 m
-  req_need_gh || return 1
-  main=${MAIN:-${CONVEYOR_MAIN:-}}
-  p=${PACK:-}
-  [ -n "$p" ] || [ -z "$main" ] || p=$main/.conveyor/project.json
-  if [ -z "$p" ]; then
-    main=$PWD
-    p=$main/.conveyor/project.json
-  fi
-  tf=${CONVEYOR_TRACKER_FILE:-}
-  [ -n "$p" ] && [ -r "$p" ] && has_pk=1
-  type -P jq >/dev/null || return 0
-  if [ "$has_pk" = 1 ]; then
-    jq -e 'type == "object"' "$p" >/dev/null 2>&1 || return 0
-  fi
-  if [ "$has_pk" = 1 ] && jq -e 'has("tracker")' "$p" >/dev/null 2>&1; then
-    tt=$(jq -r '.tracker.type? // "github"' "$p" 2>/dev/null) || return 0
-    if jq -e '(.tracker | objects | has("authRef")) and .tracker.authRef != null' "$p" >/dev/null 2>&1; then
-      has_ref=1
-      ref=$(jq -r '(.tracker.authRef // "") | tostring' "$p" 2>/dev/null) || ref=''
-    fi
-  elif [ -n "$tf" ] && [ -r "$tf" ] && [ ! -d "$tf" ]; then
-    tt=$(jq -r 'if type == "object" then (.type? // "github") else error("not object") end' "$tf" 2>/dev/null) || return 0
-    if jq -e 'has("authRef") and .authRef != null' "$tf" >/dev/null 2>&1; then
-      has_ref=1
-      ref=$(jq -r '(.authRef // "") | tostring' "$tf" 2>/dev/null) || ref=''
-    fi
-  else
-    return 0
-  fi
-  case $tt in ''|github) ;; *) return 0 ;; esac
-  [ "$has_ref" = 1 ] || return 0
+req_need_gh_login() { req_need_gh login; }
+req_gh_login() {
+  local ref root m
+  jq -e 'objects | .authRef != null' <<<"$1" >/dev/null || return 0
+  ref=$(jq -r '(.authRef // "") | tostring' <<<"$1") || return 1
   [ -n "$ref" ] || return 1
   type -P python3 >/dev/null || return 1
   root=$(cd "$REQ_HERE/.." 2>/dev/null && pwd -P) || return 1

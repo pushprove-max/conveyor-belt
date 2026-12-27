@@ -1427,6 +1427,11 @@ pushworker() {
       if [ -n "$pusher" ]; then
         wait "$pusher" || : # push writes the result, including a refusal, to PUSHLOOP
         pushended
+        if [ -n "${recorddir:-}" ] && [ -f "$recorddir/pushturn" ]; then
+          local busyat
+          read -r busyat < "$recorddir/pushturn" || return 1
+          if (( busyat > pushturnat )); then pushturnat=$busyat; fi
+        fi
         last=''
         [ "$msg" = finish ] || msg=ended
       fi
@@ -1457,7 +1462,7 @@ pushworker() {
   done
 }
 # The worker's decision for health(), kept between checks in heldsha and heldn.
-# PUSHWAIT holds {pid, at: the last `turn` message, sha: the owed commit that no push started (owed), held: <why>,
+# PUSHWAIT holds {pid, at: the last loop turn, sha: the owed commit that no push started (owed), held: <why>,
 # turns: consecutive checks that held that commit}, sha and held null and turns 0 when no push waits.
 pushheld() { # <why, or "" when no push is held>
   local s=''

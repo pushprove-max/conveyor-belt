@@ -4,7 +4,7 @@
 # cards. Sourced by lib/heals.sh, whose healsbatch() files each card and whose healssweepopen() finds an open one.
 
 # The loop's harm batches (dispatchpick(), lib/runwake.sh: after the pick with a slot still free, whether or not the
-# pick started a card, while it runs; at most once a minute: HEALSHARMED, this process's), only while the control record's rules.harmbatch is true
+# pick started a card, while it runs; at most once a minute except at bounded exit: HEALSHARMED), only while the control record's rules.harmbatch is true
 # (`control rules harmbatch=on`; false at first and in a record with no such key): for each area of the self-heals list
 # with a parked harm entry (harmentry, below: effect harm, or a parked cleanup; no batch card holds it) and no open card that holds such an entry of that area
 # (healssweepopen() on the self-heals list), one harm batch card of up to healsbatchmax() (lib/heals.sh) such entries,
@@ -47,7 +47,7 @@ HEALSHARMJQ='def fucapwhy: type == "string" and startswith($capa) and endswith($
 # shellcheck disable=SC2034 # harmargv: a name for the caller's array, which it fills
 harmargs() { local -n harmargv=$1; harmargv=(--arg fulow "$FULOW" --arg p2batch "$P2BATCH" --arg pipeheal "$PIPEHEAL" --arg piperes "$PIPERES" --arg capa "${FUCAPAT%%"%s"*}" --arg capc "${FUCAPAT#*"%s"}"); }
 healsharmbatch() {
-  [ -s "$SELFHEALS" ] && [ $((SECONDS - HEALSHARMED)) -ge 60 ] || return 1
+  [ -s "$SELFHEALS" ] && { [ "${1:-}" = final ] || [ $((SECONDS - HEALSHARMED)) -ge 60 ]; } || return 1
   HEALSHARMED=$SECONDS
   [ "$(ctl 2>/dev/null | jq -r '.rules.harmbatch' 2>/dev/null)" = true ] || return 1 # the rule is off, or the record cannot be read: no card
   healsbatchareas 'Harm batch' harmentry harm

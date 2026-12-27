@@ -17,6 +17,15 @@ AT = "2026-12-09T12:00:00Z"
 
 
 class SnapshotTrackerTest(unittest.TestCase):
+    def test_login_diagnostic_is_not_a_token_without_auth_ref(self):
+        from pylib.snapshot import healthin
+
+        f = mock.Mock(github="", main=HERE)
+        f.get.return_value = None
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch("subprocess.run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout="", stderr="warning")
+            self.assertEqual(healthin.ghok(f)[:2], (False, "gh auth token gave an empty token"))
+
     def test_snapshot_emitters_issue_meta_and_tracker_health(self):
         """Bug caught: snapshot/issues.py, snapshot/healthin.py, and snapshot/snapdefs.py never emitted
         issueKey, issueUrl, trackerType, or trackerHealth into snapshot records."""

@@ -137,6 +137,34 @@ t_healsselfbatchrun() {
   [ "$(sbcards)" = "$c" ] || fail "healsselfbatch filed a second card of area:engine while its first is open: $(sbcards) $(cat "$T/$CASE/run.out")"
 }
 
+# Recent timer checks suppressed both batches after the last card parked its findings.
+lastcardbatch() { # <starts left>
+  sbsetup healbatch=on harmbatch=on
+  sbentries area:engine self-heals 0 3
+  sbentries area:engine harm 3 2
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in "left=$1"'
+    now=running started=1 old="" nopack="" swept=1 batchheld=""
+    askend() { :; }
+    runpushed() { return 0; }
+    mv "$SELFHEALS" "$STUB/last" || exit 1
+    jq -cs ".[0] | .id = \"prior\" | .batched = \"closed\"" "$STUB/last" > "$SELFHEALS" || exit 1
+    healsharmbatch
+    healsselfbatch
+    cat "$STUB/last" >> "$SELFHEALS" || exit 1
+    runfin'
+  [ "$RC" = 0 ] && [ "$(sbcards)" = '[["Self-heals batch: area:engine",false,3]]' ] ||
+    fail "exit with left=$1 missed the last card's batch: $(cat "$T/$CASE/run.out")"
+  jq -es '[.[] | select(.effect == "harm" and .batched != null)] | length == 2' "$ST/selfheals.jsonl" >/dev/null ||
+    fail "exit with left=$1 missed the last card's harm batch: $(cat "$T/$CASE/run.out")"
+}
+# Spending the last start skipped the next pick and its batch checks.
+t_lastcardbatch() { lastcardbatch 0; }
+# A run with unused starts skipped final filing when it ran out of issues.
+t_lastcardbatchunused() { lastcardbatch 4; }
+# Plain run and --only skipped final filing because their counter never reaches zero.
+t_lastcardbatchunlimited() { lastcardbatch -1; }
+
 # Bug it catches: the step filed with the rule off, or read a record with no healbatch key as on.
 t_healsselfbatchoff() {
   sbsetup healbatch=off; sbentries area:engine self-heals 0 12

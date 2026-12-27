@@ -411,6 +411,9 @@ t_pushbusyturns() {
   workerbatch '
     ev_open release
     batchdue() { [[ $owed == c1\ * ]]; }
+    # Start the worker clock in the past so a pre-push timestamp cannot pass.
+    eval "orig_$(declare -f pushread)"
+    pushread() { pushturnat=1; orig_pushread; }
     push() {
       ev_signal pushed
       # Let the fifth pick end the push even under load.
@@ -425,9 +428,13 @@ t_pushbusyturns() {
       elif [ "$picks" = 5 ]; then
         ev_signal release
       fi
+      echo "$recorddir" > "$STUB/busy-recorddir"
       nextcheck 5
     }'
   [ "$(cat "$STUB/pushcalls")" = c1 ] || fail "first push did not span the checks"
+  [ -s "$STUB/busy-recorddir" ] && [ ! -d "$(<"$STUB/busy-recorddir")" ] ||
+    fail "the busy push timestamp kept the record folder after exit"
+  jq -e '(.at | fromdate) > 1' "$ST/pushwait" >/dev/null || fail "a busy push hid later loop turns"
   jq -e --arg sha "$(git -C "$R" rev-parse HEAD)" '.sha == $sha and .turns == 1' "$ST/pushwait" >/dev/null \
     || fail "checks during the push counted against the next batch: $(cat "$ST/pushwait")"
 }
