@@ -96,9 +96,14 @@ If Conveyor cannot find a light model, set the seat with the command above.
   `conveyor.sh control rules reviewsmin=2 reviewsmax=4`. Each rule overrides its pack setting,
   `review.minReviews` (default 1) or `review.maxReviews` (default 3). Both take whole numbers from 1 to 50.
   Keep the minimum at or below the maximum. A clean review can end before the minimum.
-  Every review counts toward `reviewsmax`, even after a rebase, port, test fix or lint fix.
-  Only `review.extraReview=true` in `.conveyor/project.json` allows one more review for a final P0, P1
-  or privacy fix. It defaults to `false`.
+  At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
+  the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
+  unless a filing rule holds them or sends them to the self-heals list.
+  It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+  a test fix, lint fix or merge, still gets the review it needs.
+  The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
+  the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
+  or a session question can still stop the card.
 - `followups`: follow-up issues.
 - `<areaPrefix><name>`: an area label; off means issues with that label are never built.
 - `push`: whether a card that lands is pushed (Push on landing). On, the loop pushes each landing.
@@ -112,8 +117,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   not picked without one. Off, the build can start without that line. The reviewer still checks any change the
   section names and any condition on a `Visible change approved:` line. An unmet condition is a finding.
   With approval off, if the reviewer says the product change differs from the section or its conditions,
-  Conveyor asks the builder to fix the difference once and reviews the result. It skips this fix if the card
-  has reached its review limit. A difference alone does not stop the card. When the card lands, Conveyor
+  Conveyor asks the builder to fix the difference once and reviews the result.
+  A difference alone does not stop the card. When the card lands, Conveyor
   posts any difference the last review reports on the issue.
   A follow-up still carries the parent issue's approval in its build brief. If the reviewer omits `USER-VISIBLE`
   with approval off and no section or condition to check, Conveyor records `unknown` and keeps the verdict.
@@ -744,10 +749,9 @@ of another kind in the change gets one fix round first: at the card's first revi
 give NO-GO, the fix round gets it, and its line of `judge.accepted` holds `round1: true`.
 At a later review, if each accepted finding is P2 or P3 and has a kind other than `harm`, the findings go to
 their lists and the review gives GO. When a P0 or P1, a `harm` finding, or
-a finding with no kind, is beside them, the review gives NO-GO and the fix round fixes all of them, with none on a
-list. A finding that cannot be written to its list has no kind. One still open after the last review goes to its
-list, and at that review no finding blocks the card, except a privacy hit in its own change: a `harm` one (or one with no kind) is filed as a follow-up as
-the card lands, at any level. A line that
+a finding with no kind, is beside them, the review gives NO-GO. A finding that cannot be written to its list
+has no kind. At `reviewsmax`, a P0 or P1 that causes harm or has no kind goes back for a fix.
+The usual filing rules apply to minor findings and findings of other kinds go to their lists. A line that
 the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals batch <area>` (the Board's "File a batch
 card", `-` for the entries with no area) files an area's open entries in batch cards of at most `rules.batchsize` (10 at first) entries each, each
 card with its entries as its scope, and marks each entry with its card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
@@ -2735,13 +2739,7 @@ makes the command check its full list again. Commands without `{files}` still ru
 
 At the landing gate, the card's findings go to one fix session, its reply checked as any fix's
 reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
-`Fix <n>: lint findings`. If a review remains, the card goes to a last review, as after a test fix. When
-`lintgate` returns 2, at the review gate or the landing gate, `card()` sets its local `lintfixed`. A review fix or a
-test fix clears it. While it is set, `afterreview()` takes no `p1`: a P0 or P1 of a last review gets no fix round and is
-filed as a follow-up. The rule `reviewsmax` limits all reviews of the card, including reviews after a rebase,
-port, test fix or lint fix. If the change needs another review at the limit, the card blocks.
-Set `review.extraReview` to `true` in `.conveyor/project.json` to allow one more review only for a final
-privacy, P0 or P1 fix. The
+`Fix <n>: lint findings`. Conveyor reviews the fix even at `reviewsmax`. The
 review gate of that pass does not run on the change the fix left (`lfix`, its `cardpatch`): the landing gate decides
 on it. At the next landing gate, a finding on that same change blocks the card with `lint: <n> findings left after its
 fix session; nothing landed`. A change that a later session changed (a test fix, a check fix) gets one new fix session.

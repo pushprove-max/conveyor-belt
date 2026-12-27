@@ -1,25 +1,57 @@
 # SPDX-License-Identifier: Apache-2.0
 # Review state carried across passes of card() in lib/card.sh.
 
-# A port resets pass and rounds. Keep the total across ports and count only passes that reached review.
-reviewroom() { # <card>
-  local limits mx
+# Count sessions across ports. A later change always gets its review. Keep findings
+# before a full review replaces them, unless a port is carrying them in finrev.
+reviewroom() {
   : "${reviewcount:=$((pass - 1 + ${rounds:-0}))}"
-  limits=$(reviewsnow "$1")
-  mx=${limits%% *}
-  (( reviewcount < mx + ${finalreview:-0} ))
+  if [ "$fin" = NO-GO ]; then
+    # A kept patch may carry deferred findings as well as the review of its last fix.
+    [ -z "$earlier" ] || earlier=$(distinctearlier) || return 1
+    finrev=$(filingreview "$wt.review" "$fin" "$earlier") || return 1
+    earlier=$finrev
+  elif [ -z "$fin" ] && [ -n "${last:-}" ]; then
+    if [ -n "${merged:-}" ]; then keeplast; else keeplast "$earlier"; fi || return 1
+    last=''
+  fi
+  savedeferred
 }
 
-# Before the first review there is no count yet and pass may not be set.
+# A block keeps the rounds even when the new review reads only the fix.
+savedeferred() {
+  if [ -n "${earlier:-}" ]; then
+    mkdir -p "$wt.rounds" && printf '%s\n' "$earlier" > "$wt.rounds/deferred.new" &&
+      mv -f "$wt.rounds/deferred.new" "$wt.rounds/deferred"
+  elif [ -e "$wt.rounds/deferred" ]; then
+    rm -f "$wt.rounds/deferred"
+  fi
+}
+
+resumedeferred() {
+  local dir=$fromk/$from.rounds
+  [ ! -d "$CARDS/$from.rounds" ] || dir=$CARDS/$from.rounds
+  [ -e "$dir/deferred" ] || return 0
+  earlier=$(cat "$dir/deferred") && savedeferred
+}
+
+distinctearlier() {
+  local current old
+  current=$(findings "$wt.review") && old=$(findings <(printf '%s\n' "$earlier")) || return 1
+  jq -nr --slurpfile k <(printf '%s\n' "$current") --slurpfile e <(printf '%s\n' "$old") '
+    [$e[] | select(.key | IN($k[].key) | not) | .line] | select(length > 0) | .[], "VERDICT: NO-GO"'
+}
+
+# At the limit only serious findings go into the fix prompt and its round history.
 fixroom() {
-  [ -z "${reviewcount:-}" ] || reviewroom "$c"
-}
-
-reviewblock() { # <step or landing conflict>
-  # block stores only the first line as the reason. Retry needs the conflict prefix and the reviewed body.
-  local first=${1%%$'\n'*}
-  [[ $first != "rebase onto main conflicts: "* ]] || keepbody "$wt" "$issue"
-  block "$c" "$n" "$wt" "$first: the change needs another review after $reviewcount reviews. Raise reviewsmax with conveyor.sh control rules reviewsmax=<n> and retry${1#"$first"}"
+  [ -n "$atmax" ] && [ -n "$p1" ] || return 0
+  deferred=$(jq -r 'select(.level == "P2" or .level == "P3") | .line' <<<"$ids") || return 1
+  [ -n "$deferred" ] || return 0
+  # A later GO leaves this review as the kept review for retry.
+  earlier=$deferred$'\n'${earlier:-VERDICT: NO-GO}
+  savedeferred || return 1
+  earlyend=$(jq -cn --argjson p "$pass" --argjson r "$rounds" '{stop:"max-reviews", pass:$p, rounds:$r}') || return 1
+  ids=$(jq -c 'select(.level == "P0" or .level == "P1")' <<<"$ids") || return 1
+  rep=$(jq -c 'select(.level == "P0" or .level == "P1")' <<<"$rep")
 }
 
 filingreview() { # <review file> <verdict> <earlier review>

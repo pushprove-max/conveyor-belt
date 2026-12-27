@@ -286,6 +286,7 @@ EOF
 t_filefail() {
   # Under maxReviews=2, review 1 triggers 1 fix round (creating rounds) and review 2 (9 P2s, no P0/P1) is terminal.
   setup "[$(issue 7 2026-01-01)]"; tune '.review.maxReviews = 2'; moved 1 "$NOGO3" > "$STUB/review.1"; head=$(git -C "$R" rev-parse HEAD)
+  G=$STUB sandboxstubs
   # Nine findings, so the ninth (b.txt:22) is a follow-up of its own (FUMAX, 8 a follow-up: #1893), filed after the first eight.
   { for i in 1 2 3 4 5 6 7 8; do printf '[P2] a.txt:%s wrong word %s\n' "$i" "$i"; done; printf '%s\n' '[P2] b.txt:22 no mark here' 'USER-VISIBLE: no' 'VERDICT: NO-GO'; } > "$STUB/review.2"
   echo '[ "$n" != 100102 ] || { echo "could not add label" >&2; exit 1; }' > "$STUB/create-cmd"
@@ -313,28 +314,27 @@ t_filefail() {
 
 # Bugs: in a public repo, a follow-up quoting a home path/escaped path/private key header is refused unmasked (privmask);
 # a privacy hit on the card's own added line is not detected by privown() or another file's is (privfix); afterreview()
-# fails to land a last P0 in a private repo (#2814) or send a public own-line hit to a fix round with fixlines
+# fails to fix a last P0 in a private repo or send a public own-line hit to a fix round with fixlines
 # (privfixrun); a missing or unopenable socket terms file in host.json disables privown()'s built-in hit (#1502).
 t_privmask() {
   benchwt "$HX"
-  tune '.review.extraReview = true'
   [ ! -e "$STUB/visibility" ] || fail "the case's repository is not the gh stub's default, private"
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$T/$CASE/sock" || fail "no socket made"
   # shellcheck disable=SC2016 # expanded inside Zygote-backed fx_in
   KX=$KX rev_in '
     i7=$(jq -c ".[0]" "$STUB/issues.json")
-    # 1. afterreview() private repo lands last P0 (#2814), public repo sends own-line hit to fix round (privfixrun).
+    # Private repositories treat a P0 as harm, public ones enforce privacy fixes.
     printf "%s\n" "[P0] a.txt:3 flags $HX/bench" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$FXWT.review"
     rev_after "$i7" "pass=3 p1fix=1"
-    [ "$(jq -c "[.after, .priv, .last0]" <<<"$AFTER")" = "$(jq -cn --arg p "[P0] a.txt:3 flags $HX/bench" "[\"last\", \"\", \$p]")" ] \
-      || rev_die "in a private repository, the privacy finding on the card'\''s own line on its last review did not land as a last P0: $AFTER"
+    [ "$(jq -r ".after" <<<"$AFTER")" = fix ] && [ -z "$(jq -r ".priv" <<<"$AFTER")" ] \
+      || rev_die "a private P0 did not get a normal fix: $AFTER"
     echo PUBLIC > "$STUB/visibility" # the private read above is kept for an hour: the run clears it (PRIVVIS)
     rev_after "$i7" "rm -f \"\$PRIVVIS\"; pass=3" '\''fixlines "$wt" "$(numbered "$wt")" > "$T/$CASE/fix"'\''
     [ "$AFTER" = "$(jq -cn --arg p "[P0] a.txt:3 flags $HX/bench" "{res: \"NO-GO\", after: \"fix\", last: \"\", stop: \"\", hard: \"\", last0: \"\", isfu: \"\", priv: \$p, why: \"\"}")" ] \
       || rev_die "the privacy finding on the card'\''s own line on its last review did not go to a fix round: $AFTER"
     grep -qxF "E1 [P0] a.txt:3 flags $HX/bench" "$T/$CASE/fix" || rev_die "the fix round is not told the privacy finding: $(cat "$T/$CASE/fix")"
     rev_after "$i7" "pass=4 privfix=1"
-    [ "$(jq -r .after <<<"$AFTER")" = priv ] || rev_die "a second privacy fix ran above reviewsmax: $AFTER"
+    [ "$(jq -r .after <<<"$AFTER")" = fix ] || rev_die "no second privacy fix ran above reviewsmax: $AFTER"
     # 2. Public follow-up masks home path, escaped home path, and private key header (privmask).
     printf "%s\n" "[P2] b.txt:3 reads $HX/notes, and ${HX//\//\\/} and $KX too" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$STUB/r.review"
     out=$(followups c1-7 "$i7" "$STUB/r.review") && [ "$out" = "[100101]" ] || rev_die "the follow-up was not filed: $out"
@@ -361,53 +361,50 @@ t_privmask() {
 t_privshut() {
   local HY=/hom"e"/y # a home path, put together as HX is
   benchwt "$HY"; echo PUBLIC > "$STUB/visibility" # c7's picked line is the checkpoint's
-  tune '.review.maxReviews = 5 | .review.extraReview = true'
+  tune '.review.maxReviews = 3'
   export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   # shellcheck disable=SC2016 # expanded inside Zygote-backed fx_in
   HY=$HY ISSUE=$(issue 7 2026-01-01) rev_in '
     base=$(git -C "$FXWT" write-tree) || rev_die "write-tree failed"
     # 1. Hit removed on second fix session lands on review 5 (privfixagain).
     printf "%s\n" "[P2] a.txt:3 flags $HY/bench" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$FXWT.review"
-    ( wt=$FXWT issue=$ISSUE mode="" rounds=0 fin="" finend="{}" c=c7 n=7 rline="" fixed=0 sprompt="" br="" go=end; eval "$FIRSTPASS"; privfix=0
+    ( wt=$FXWT issue=$ISSUE mode="" rounds=0 fin="" finend="{}" c=c7 n=7 rline="" fixed=0 sprompt="" br="" go=end vrule=on; eval "$FIRSTPASS"; privfix=0
       block() { printf "%s\n" "$4" >> "$T/$CASE/blocked1"; }; checked() { :; }
       session() { [ "$fixed" = 0 ] || sed -i "/bench/d" "$1/a.txt"; }
       for pass in 3 4 5; do
         [ "$pass" != 5 ] || printf "%s\n" "[P2] c.txt:3 a nit" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$wt.review"
         res=$(verdict "$wt.review"); go=end; cardfix; echo "$pass $after [$go] $privfix" >> "$T/$CASE/after1"
-      done ) || rev_die "privfixagain failed"
-    # 2. Reset worktree via Git and verify hit surviving 3 fix rounds shuts the card cleanly (privshut).
+      done ) || rev_die "privfixagain failed: $(tail "$T/$CASE/run.out")"
+    # 2. A repeated P1 must get all three privacy fixes before shutdown, even at the limit.
     rev_resetwt "$base" || rev_die "resetwt failed"
-    printf "%s\n" "[P2] a.txt:3 flags $HY/bench" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$FXWT.review"
+    printf "%s\n" "[P1] a.txt:3 flags $HY/bench" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$FXWT.review"
     ( wt=$FXWT issue=$ISSUE mode="" rounds=0 fin="" finend="{}" c=c7 n=7 rline="" fixed=0 sprompt="" br="" go=end; eval "$FIRSTPASS"; privfix=0
       checked() { :; }; session() { :; }
       eval "real$(declare -f locked)"; locked() { [ "$1" != shut ] || needsask; reallocked "$@"; }
       for pass in 3 4 5 6; do
-        [ "$pass" != 6 ] || printf "%s\n" "[P2] a.txt:3 flags $HY/bench" "[P1] c.txt:9 drops what the issue asks" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$wt.review"
+        [ "$pass" != 6 ] || printf "%s\n" "[P1] a.txt:3 flags $HY/bench" "[P1] c.txt:9 drops what the issue asks" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$wt.review"
         res=$(verdict "$wt.review"); go=end; cardfix; echo "$pass $after [$go] $privfix" >> "$T/$CASE/after2"
       done )'
   [ "$(cat "$T/$CASE/after1" 2>/dev/null)" = $'3 fix [next] 1\n4 fix [next] 2\n5 last [] 2' ] && [ ! -e "$T/$CASE/blocked1" ] \
     || fail "a privacy hit (review: [P2] a.txt:3 flags \$HY/bench) that a second fix session takes out did not get two fix sessions and then land: $(cat "$T/$CASE/after1" "$T/$CASE/blocked1" 2>&1)"
-  pagesays_review docs/cards.md 'one extra review for a privacy hit or a P0 or P1 finding' "the privacy fix got review 6 above the limit of 5"
+  pagesays_review docs/cards.md 'A privacy hit still gets a fix' "the privacy fix got review 6 above the limit of 3"
   [ "$(cat "$T/$CASE/after2" 2>/dev/null)" = $'3 fix [next] 1\n4 fix [next] 2\n5 fix [next] 3\n6 priv [end] 3' ] \
-    || fail "a privacy hit that no fix session takes out (review: [P2] a.txt:3 flags \$HY/bench; review 6 adds [P1] c.txt:9) did not get exactly 3 fix sessions and then shut the card: $(cat "$T/$CASE/after2" 2>&1)"
+    || fail "a privacy hit that no fix session takes out (review: [P1] a.txt:3 flags \$HY/bench; review 6 adds [P1] c.txt:9) did not get exactly 3 fix sessions and then shut the card: $(cat "$T/$CASE/after2" 2>&1)"
   [ "$(st 'select(.card == "c7") | .step' | tail -n 1)" = closed ] && [ "$(st 'select(.card == "c7" and .step == "closed") | .reason')" = 'shut by the engine' ] \
     && grep -qF "is still there: review 6 still holds it, so the card is shut with its work kept" <<<"$(st 'select(.card == "c7" and .step == "blocked") | .reason')" \
-    && grep -qF bench "$ST/kept/c7/c7.patch" || fail "the card (review 6: [P2] a.txt:3 flags \$HY/bench) did not end shut by the engine with its patch kept: $(st 'select(.card == "c7")') $(ls "$ST/kept/c7" 2>&1)"
-  [ "$(jq -c 'select(.card == "c7") | [.issue, .effect, .finding, (.why | startswith("a possible false hit of the privacy check"))]' "$ST/selfheals.jsonl" 2>&1)" = "[7,\"self-heals\",\"[P2] a.txt:3 flags $HY/bench\",true]" ] \
-    || fail "the hit (review 6: [P2] a.txt:3 flags \$HY/bench) is not on the self-heals list as a possible false hit: $(cat "$ST/selfheals.jsonl" 2>&1)"
+    && grep -qF bench "$ST/kept/c7/c7.patch" || fail "the card (review 6: [P1] a.txt:3 flags \$HY/bench) did not end shut by the engine with its patch kept: $(st 'select(.card == "c7")') $(ls "$ST/kept/c7" 2>&1)"
+  [ "$(jq -c 'select(.card == "c7") | [.issue, .effect, .finding, (.why | startswith("a possible false hit of the privacy check"))]' "$ST/selfheals.jsonl" 2>&1)" = "[7,\"self-heals\",\"[P1] a.txt:3 flags $HY/bench\",true]" ] \
+    || fail "the hit (review 6: [P1] a.txt:3 flags \$HY/bench) is not on the self-heals list as a possible false hit: $(cat "$ST/selfheals.jsonl" 2>&1)"
   ! grep -qF '"blocked-c7"' "$CONVEYOR_LEDGER" 2>/dev/null && [ "$(loop snapshot --fresh | jq -c '[.needsYou.blocked[], .needsYou.waiting[]] | map(.issue)')" = '[]' ] \
-    || fail "the shut card (review 6: [P2] a.txt:3 flags \$HY/bench) is in Needs you, or needsask() put it to the owner before the shut: $(cat "$CONVEYOR_LEDGER" 2>&1) $(loop snapshot --fresh | jq -c .needsYou)"
+    || fail "the shut card (review 6: [P1] a.txt:3 flags \$HY/bench) is in Needs you, or needsask() put it to the owner before the shut: $(cat "$CONVEYOR_LEDGER" 2>&1) $(loop snapshot --fresh | jq -c .needsYou)"
   unset CONVEYOR_LEDGER
 }
 
 # Fix-discipline and depth-cap afterreview() checks on one Zygote-backed fx_in:
-# - p1lastnew: new P1 on last review gets 1 fix round; after p1fix=1, P1 or P2 alone lands (#1670).
-# - lastp0: P0 on last review gets 1 fix round (#2902); after p1fix=1, lands and files P0/P2 without declined P1 (#1670).
-# - privfixthenp1: a P1 cannot add another review after a privacy fix used the extra review.
+# New P0 and P1 findings still need fixes above the limit, including after a privacy fix.
 # - deep: depth-3 follow-up repeat lands and parks finding as harm on selfheals.jsonl, never declined.jsonl (#1670).
 t_fixdiscipline() {
   ckpt after_build
-  tune '.review.extraReview = true'
   local i7 deepi
   i7=$(issue 7 2026-01-01)
   deepi=$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 3"')
@@ -419,7 +416,7 @@ t_fixdiscipline() {
     rev_after "$I7" "pass=3"
     [ "$(jq -c "[.after, .stop, .last]" <<<"$AFTER")" = "[\"fix\",\"\",\"\"]" ] || rev_die "a new P1 on the last review did not go to one fix round: $AFTER"
     rev_after "$I7" "pass=4 p1fix=1"
-    [ "$(jq -c "[.after, .stop, .last]" <<<"$AFTER")" = "[\"last\",\"max-reviews\",\"1\"]" ] || rev_die "a new P1 after the P1 fix round (review 4: [P1] a.txt:3 drops what the issue asks) did not land: $AFTER"
+    [ "$(jq -r .after <<<"$AFTER")" = fix ] || rev_die "a new P1 landed above the limit: $AFTER"
     printf "%s\n" "[P2] c.txt:3 a nit" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$FXWT.review"
     rev_after "$I7" "pass=4 p1fix=1"
     [ "$(jq -c "[.after, .stop, .last]" <<<"$AFTER")" = "[\"last\",\"max-reviews\",\"1\"]" ] || rev_die "a last review with only a P2 after the P1 fix round did not land: $AFTER"
@@ -429,17 +426,18 @@ t_fixdiscipline() {
     [ "$AFTER" = "{\"res\":\"NO-GO\",\"after\":\"fix\",\"last\":\"\",\"stop\":\"\",\"hard\":\"\",\"last0\":\"\",\"isfu\":\"\",\"priv\":\"\",\"why\":\"\"}" ] && [ "$(cat "$T/$CASE/go" 2>&1)" = "[next] 1" ] \
       && grep -qF "its last review holds a P0 or P1 finding, so it goes to one fix round and a review of that fix: [P0] a.txt:3 drops the payment" "$T/$CASE/p0.out" \
       || rev_die "a last NO-GO with a P0 (review 3: [P0] a.txt:3 drops the payment) did not go to its one fix round: $AFTER go $(cat "$T/$CASE/go" "$T/$CASE/p0.out" 2>&1)"
-    rm -rf "$FXWT.rounds" # the review after the round finds the P0 again as a new one, not a repeat (stop max-reviews)
-    rev_after "$I7" "pass=4 p1fix=1" '\''c=c7 n=7 rline=""; cardfix; echo "[$go]" > "$T/$CASE/go"; [ "$after" != last ] || [ -n "$isfu" ] || followups c7 "$issue" "$wt.review" > "$T/$CASE/ups"'\''
-    [ "$AFTER" = "{\"res\":\"NO-GO\",\"after\":\"last\",\"last\":\"1\",\"stop\":\"max-reviews\",\"hard\":\"\",\"last0\":\"[P0] a.txt:3 drops the payment\",\"isfu\":\"\",\"priv\":\"\",\"why\":\"\"}" ] \
-      && [ "$(cat "$T/$CASE/go" 2>&1)" = "[]" ] && [ -z "$(st "select(.step == \"blocked\")" 2>/dev/null)" ] \
-      || rev_die "a last NO-GO with a P0 after its one fix round (review 4: [P0] a.txt:3 drops the payment) did not go on to land: $AFTER go $(cat "$T/$CASE/go" 2>&1)"
-    [ "$(cat "$T/$CASE/ups" 2>&1)" = "[100101]" ] && [ "$(jq -r ".body | split(\"\n\")[] | select(startswith(\"Finding: \"))" "$STUB/filed" | tr "\n" "|")" = "Finding: [P0] a.txt:3 drops the payment|Finding: [P2] c.txt:3 a nit|" ] \
-      || rev_die "the last review'\''s P0 and P2 were not filed as follow-ups, or its declined [P1] b.txt:1 was: $(cat "$T/$CASE/ups" "$STUB/filed" 2>&1)"
+    rev_after "$I7" "pass=4 p1fix=1"
+    [ "$(jq -r .after <<<"$AFTER")" = repeat ] || rev_die "a repeated P0 landed above the limit: $AFTER"
+    ( wt=$FXWT issue=$I7 c=c7 n=7 rline="" mode="" rounds=0 fin="" res=NO-GO
+      eval "$FIRSTPASS"; pass=4
+      block() { echo "$4" > "$T/$CASE/repeated"; }
+      cardfix
+      jq -en --arg rb "$REVIEWBLOCK" --rawfile why "$T/$CASE/repeated" '\''$why | rtrimstr("\n") | test($rb) and contains("after 1 round")'\''
+    ) || rev_die "the repeated P0 did not block for automatic retry"
     # 3. privfixthenp1
     printf "%s\n" "[P1] a.txt:3 drops what the issue asks" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$FXWT.review"
     rev_after "$I7" "pass=4 privfix=1"
-    [ "$(jq -c "[.after, .stop, .last]" <<<"$AFTER")" = "[\"last\",\"max-reviews\",\"1\"]" ] || rev_die "a P1 added a fifth review after a privacy fix: $AFTER"
+    [ "$(jq -r .after <<<"$AFTER")" = fix ] || rev_die "a privacy fix prevented a new P1 fix: $AFTER"
     printf "%s\n" "$AFTER" > "$T/$CASE/pp1.4"
     # 4. deep (depth-3 follow-up repeat -> selfheals.jsonl as harm, not declined.jsonl)
     # The second review names a.txt:12, where the one appended line moves a.txt:11 (donewhen.sh rounded()), so it is the
@@ -453,7 +451,7 @@ t_fixdiscipline() {
       || rev_die "a depth-3 card'\''s last review did not land with its findings listed, not filed: $AFTER"
     [ "$(jq -c "[.issue, .finding, .effect, .why]" "$ST/selfheals.jsonl")" = "[7,\"[P2] a.txt:12 wrong word\",\"harm\",\"its issue is a follow-up at the depth cap of 3, so no deeper follow-up is filed\"]" ] \
       && [ ! -e "$ST/declined.jsonl" ] || rev_die "the depth-3 card'\''s leftover finding is not on the self-heals list once, with why, and off the declined list: $(cat "$ST/selfheals.jsonl" "$ST/declined.jsonl" 2>&1)"'
-  pagesays_review docs/cards.md 'These fixes share that one review.' "a P1 after the privacy fix ended the loop: $(cat "$T/$CASE/pp1.4")"
+  pagesays_review docs/cards.md 'A new P0 or P1 gets another fix and review.' "a P1 after the privacy fix got a fix: $(cat "$T/$CASE/pp1.4")"
 }
 
 # Bug: card() ignores capheals()'s failure after the landing: the depth-capped card ends landed and clean, and its review

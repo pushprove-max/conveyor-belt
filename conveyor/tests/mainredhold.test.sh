@@ -158,11 +158,11 @@ t_mainreviewassertion() {
     fail "timeout hid an assertion: $(tail "$T/$CASE/run.out")"
 }
 
-# A NO-GO spent a test fix even though the fix could never get its required review.
+# A NO-GO at the limit blocked the test fix.
 t_testfixlimit() {
   redreview exhausted
-  [ ! -e "$STUB/fix" ] && grep -q '^blocked .*reviewsmax' "$T/$CASE/run.out" ||
-    fail "test fix ran without a review left: $(tail "$T/$CASE/run.out")"
+  [ -s "$STUB/fix" ] && ! grep -q '^blocked' "$T/$CASE/run.out" ||
+    fail "review count stopped test repair: $(tail "$T/$CASE/run.out")"
 }
 
 # A shared failure must not excuse the second, card-only failure or send it to main's fix card.

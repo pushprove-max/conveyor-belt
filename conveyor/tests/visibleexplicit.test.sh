@@ -14,7 +14,7 @@ visiblealignment() {
   tune '.productPaths = ["src/"]' || fail "could not set product paths"
   mkdir -p "$FXWT/src" && echo Buy > "$FXWT/src/button" && git -C "$FXWT" add src/button || fail "could not stage button"
   # shellcheck disable=SC2016 # expanded by landturn_in
-  landturn_in "$PREREVIEW"'first='"${2:-GO}"' cmsg=title vrule=off heldto=1 sect="Show Pay" nyes=0 vl=null ph="" pf="" vmode=held
+  landturn_in "$PREREVIEW"'reviewcount='"${3:-0}"' first='"${2:-GO}"' cmsg=title vrule=off heldto=1 sect="Show Pay" nyes=0 vl=null ph="" pf="" vmode=held
     rv=$REVIEW pretold="" fixtree="" rounds=0 earlier="" merged="" rebased="" tfix="" lfix="" privfix="" p1fix=""
     pretest() { :; }; prereview() { go=""; }
     reviewsnow() { echo "3 1 on"; }
@@ -64,7 +64,7 @@ t_visiblediffersoff() {
 }
 
 t_visiblealigned() {
-  visiblealignment matches
+  visiblealignment matches GO 3
   [ "$(cat "$STUB/order")" = landed ] || fail "posted a stale difference: $(cat "$STUB/order")"
 }
 
@@ -73,7 +73,7 @@ t_visiblelastfile() {
   visiblealignment matches NO-GO
 }
 
-# A broad fix trigger would spend a session on an unheld, matching, gated or non-product change, or exceed the review limit.
+# A broad fix trigger would spend a session on an unheld, matching, gated or non-product change.
 t_visiblenofix() {
   ckpt after_build
   . "$SRC/tests/helpers/prereview.sh"
@@ -85,8 +85,7 @@ t_visiblenofix() {
     heldto="" nofix
     vrule=on nofix
     vis=matches nofix
-    product=no nofix
-    reviewcount=3 nofix'
+    product=no nofix'
   [ "$RC" = 0 ] && [ ! -s "$T/$CASE/order" ] || fail "unexpected visible fix: $(cat "$T/$CASE/run.out" "$T/$CASE/order" 2>&1)"
 }
 

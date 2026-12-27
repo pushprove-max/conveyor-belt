@@ -94,13 +94,14 @@ t_keptmergeland() {
   [ "$(cat "$T/$CASE/m")" = "$(printf '%s\n' 1 TWO 3 4 five 6)" ] || fail "the worktree does not hold the merged change: $(cat "$T/$CASE/m")"
 }
 
-# Land it at the limit must review the merge once, without treating the kept GO as a finding to file.
+# Land it after a failed test must review the merge even when the kept GO spent the last round.
 t_ownerlandmerge() {
   resumesetup 9
+  G=$STUB sandboxstubs
   loop control rules reviewsmin=1 reviewsmax=1 >/dev/null || fail "could not set the review limit"
   printf '%s\n' 1 2 3 4 5 6 > "$R/m.txt"
   git -C "$R" add m.txt && git -C "$R" commit -qm m || fail "could not make the base"
-  portkept 9 c1-9 'review 2: the change needs another review after 1 reviews' "printf '%s\n' 1 2 3 4 five 6 > m.txt" "$GO" "$(kline c1-9 9 review GO)"
+  portkept 9 c1-9 'test: the changed tests failed again' "printf '%s\n' 1 2 3 4 five 6 > m.txt" "$GO" "$(kline c1-9 9 review GO)"
   printf '%s\n' 1 TWO 3 4 5 6 > "$R/m.txt"
   git -C "$R" commit -qam near && git -C "$R" push -q origin main || fail "main could not be moved"
   echo "$GO" > "$STUB/review.1"

@@ -1292,7 +1292,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
     <p>On the Rules tab under <strong>Automation &amp; Foreman</strong>, in <strong>Foreman acts without asking &amp; Skip GitHub issues</strong>, <strong>Skip GitHub issues for</strong> offers five switches so internal work runs without creating GitHub issues: <strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong> and <strong>Split parts</strong>. Held no-issue cards appear in <strong>Held and queued issues</strong> and <strong>Queue forecast</strong>. After a no-issue card lands, its row in <strong>Landed today</strong> keeps its title and <strong>Card text</strong>. A split part links to its parent issue when the repository address is available. Other cards with a saved record and a commit offer <strong>File on GitHub</strong> to file and immediately close a linked issue pointing to the commit. See <a href="#rules-lanes-and-limits">Rules, lanes and cost limits</a> for dollar limits on cards, issues and project days.</p>
 
     <h2 id="reviews-and-judge">Reviews, the judge, declined findings and follow-ups</h2>
-    <p>A second model (Codex by default, or Claude if Codex is not configured) reviews every card for up to three rounds. One extra round runs after fixing a privacy hit on the last review, a P1 on the last review, or a lint finding at the landing gate.</p>
+    <p>A second model reviews each card. At <strong>Most reviews per card</strong>, Conveyor stops fixing P2 and P3 findings and applies the usual filing rules after landing. It keeps fixing P0 and P1 findings and reviewing the fixes. A merge or test fix can still need a review.</p>
 
     <h3>Finding levels and proof rules</h3>
     <div class="table-wrap">
@@ -1332,13 +1332,13 @@ conveyor.sh foreman --cli antigravity</code></pre>
     <p>The review-and-fix loop ends at the first matching condition:</p>
     <ul>
       <li><code>go</code>: the review returns <code>GO</code>.</li>
-      <li><code>max-reviews</code>: the card reached <strong>Most reviews per card</strong> (three by default) plus any allowed final extra round.</li>
+      <li><code>max-reviews</code>: the card reached <strong>Most reviews per card</strong> (three by default) with only minor findings left.</li>
       <li><code>rebased</code>, <code>test-fix</code>, <code>lint-fix</code>, or <code>land</code>: single verification reviews after conflict resolution, test fixes, landing-gate lint fixes, or kept-review landings.</li>
       <li><code>repeat</code>: a finding returns after its fix and every P0/P1 returned, or a <code>harm</code> P0/P1 returned.</li>
       <li><code>new-p2</code>: while <strong>Minor findings end the reviews</strong> is On and the card has reached <strong>Least reviews per card</strong>, every open finding is new and is P2 or P3 (aside from <code>docs drift</code>), with no P0, P1 or repeated finding, while below the follow-up depth cap. Conveyor skips the fix round, lands the card, and files each finding as a follow-up or list entry. When none of the earlier conditions ends the loop, a review with a <code>harm</code> P2 still gets one fix round per card while the build session is warm.</li>
     </ul>
 
-    <p>No review finding blocks a card at its last review, except a privacy hit in the card's own change, which shuts the card with its work kept. Every open <code>harm</code> finding becomes a follow-up card when the card lands, and every non-harm finding goes to the self-heals list or docs list.</p>
+    <p>Dollar limits still apply. A serious fix that does not hold blocks the card for an automatic retry. Failed tests, a request for approval or a session question can still stop the card. A privacy hit in the card's own change cannot land in a public repository.</p>
 
     <h3>The judge</h3>
     <p>The judge is On by default and reads every review with findings before the card acts on them. It runs as its own step (with its own cost line) and classifies each finding as <strong>accepted</strong>, <strong>declined</strong> or <strong>outside</strong>.</p>

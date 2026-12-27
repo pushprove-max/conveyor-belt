@@ -69,7 +69,6 @@ zerobounce() { # [first test failure]
     [ "${tfix:-0}" -lt "$TESTFIXES" ] || { block "$c" "$n" "$wt" "$reason"; return 1; }
     tfix=$((${tfix:-0} + 1))
   fi
-  fixroom || { reviewblock "test fix"; return 1; }
   rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
   redbrief "$c" "$n" "$br"; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$instructions" fix builder "$instructions" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return 1; }
   checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$reason" '. + {reason: $r}' <<<"$t")" || return 1

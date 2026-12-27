@@ -30,6 +30,7 @@ recsteps() { # <what wrote them> <step>...
 # and the loop still picks and lands the card (the loop did not stop for it).
 t_recloop() {
   setup "[$(issue 7 2026-01-01)]"; echo "$NOGO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
+  G=$STUB sandboxstubs
   good='{"card":"c0-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}'
   printf '%s\n' "$good" "${good/\"reason\":\"\"/\"reason\":1}" > "$ST/cards.jsonl"
   # loop: only a whole card of the real loop runs every writer of its lines, and shows the loop goes on past the line set aside.
@@ -389,7 +390,7 @@ t_recblocked() {
 }
 
 # A card whose first test run fails a.test.sh's flaky, as does the run again, and main's run of it passes: its failed test
-# line (cardland.sh cardfailed() / card.sh failline()) with its failures, the end of the run's output, each case's verdict
+# line (cardland.sh cardfailed() / failline.sh failline()) with its failures, the end of the run's output, each case's verdict
 # and main's run, then its passing run after the fix, checks. Bug it catches: no case above wrote a failed test line, so a
 # field only that writer adds (failures, tail, verdicts, mainRun) went unchecked.
 t_recfailed() {

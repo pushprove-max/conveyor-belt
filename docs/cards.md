@@ -1014,10 +1014,8 @@ When a fix changes one file, a command with `{files}` checks only the new or cha
 on this card. It checks its full list again if a trigger changes, the pack's `lint` field changes or main
 changes a file it checked. Commands that check the whole project still run when their files or triggers call for it.
 
-- Each lint fix runs before the tests. Its step is `Fix <n>: lint findings`. If the fix needs
-  a new review and the card has reached `reviewsmax`, Conveyor blocks the card. Otherwise Conveyor reviews the fix.
-  A `NO-GO` lands with follow-ups. A P0 or P1 in it gets no fix round, and
-  becomes a follow-up ([When the fix loop ends](#when-the-fix-loop-ends)). The gate before that review does not
+- Each lint fix runs before the tests. Its step is `Fix <n>: lint findings`. Conveyor reviews the fix
+  even at `reviewsmax` ([When the fix loop ends](#when-the-fix-loop-ends)). The gate before that review does not
   run again on the fixed change.
 - The next landing check uses the same rule as the check before review. Only new findings can get a second
   fix session. Any finding after the second fix blocks the card. If another session changes the code,
@@ -1143,8 +1141,7 @@ this form. All other words in the line are notes, and they change nothing. Even 
 off, the reviewer checks the kept patch against any approval conditions before it lands, with no build.
 With no conditions, your yes lets the kept patch land with no build and no review.
 
-When a kept patch that you approved no longer applies to main, one session brings it onto main. If no review remains,
-Conveyor blocks the card. If a review remains, one review reads
+When a kept patch that you approved no longer applies to main, one session brings it onto main. One review reads
 that port alone, the tests run, and the card lands. The card goes through the full review loop instead when the issue
 text outside its section of what customers or staff will see has changed since the review of the kept patch, or when
 your yes gives a condition. When that section has changed, the kept patch goes, and the card builds from nothing. The
@@ -1165,9 +1162,8 @@ If the card makes that change, the reviewer reports a P1 and quotes the bullet a
 The reviewer also flags unrequested behaviour and changes to an external contract when the diff contradicts the issue.
 The judge treats an accepted exclusion violation or change to a promised contract as harm.
 
-A second model reviews each card, by default at most three times. To allow one extra review for a privacy hit or a P0 or P1 finding,
-set `review.extraReview` to `true` in `.conveyor/project.json`. These fixes share that one review.
-The rule `reviewsmax` sets that most, and the rules `reviewsmin` and `minorstop` set when minor findings end the reviews.
+A second model reviews each card. The rule `reviewsmax` sets when Conveyor stops fixing minor findings.
+The rules `reviewsmin` and `minorstop` set when those findings can end the reviews sooner.
 `conveyor.sh control rules` sets them. Where a rule is not set, the pack's `review.maxReviews`, `review.minReviews` or
 `review.minorStop` holds ([Commands](commands.md#issues)). Each finding has a level:
 
@@ -1357,30 +1353,23 @@ A `NO-GO` with no finding to fix, such as one that holds only an `UNPROVEN` line
 reasons above ends the loop at that review. The reason is
 `review <n> is NO-GO with no finding to fix:` and the reviewer's first `UNPROVEN` line, else its `VERDICT` line.
 
-A review finding never blocks a card, except a privacy hit in the card's own change (below). When the loop
-ends, the card goes on to its tests and its landing gate, and lands. Each `harm` finding that is still open, at any
-level from P0 to P3, becomes a follow-up card, unless a follow-up card, a pipeline file or `rules.p2followups=batch`
-sends it to the self-heals list (below). A finding of
-another kind goes to its list (Harm or self-heals, below). A finding that the judge declined is not filed.
+At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
+the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
+unless a filing rule holds them or sends them to the self-heals list.
+It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+a test fix, lint fix or merge, still gets the review it needs.
+The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
+the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
+or a session question can still stop the card.
 
-If a review remains and the last review is a `NO-GO` that holds a `harm` P0 or P1 finding, the card first gets one fix session, once,
-and one more review of that fix alone. If that review still holds a P0 or P1, the card lands and the finding becomes a
-follow-up. A finding with no kind counts as `harm`, and a finding with no level counts as P1.
-
-A P0 or P1 also gets no extra fix session when the last fix before that review was a fix of lint findings, at the review
-gate or at the landing gate. The card lands, and the finding becomes a follow-up. A fix of review findings or of failed
-tests after the lint fix restores that extra fix session only if the card has not already spent it. A fix of lint findings does not reset the count of
-reviews. A rebase, a port, a test fix and a lint fix all use the same limit. If the change needs another review
-and none remains, Conveyor blocks the card. It checks the limit before it starts a build on a kept patch
-or a fix that needs a new review. This includes lint fixes at both gates, fixes for failed project checks,
-persisted contracts and merge errors that prevent a file from parsing. It also includes fixes for hidden
-tests, missing or failed first tests and test failures after a `NO-GO`. At a landing conflict, Conveyor checks
-the limit before it ports or rebuilds the change, even if only Markdown files conflict.
-You can raise `reviewsmax` and retry the card.
+At the limit, only serious findings go to the fix session. A new P0 or P1 gets another fix and review.
+A finding with no level counts as P1. The automatic retry runs once per issue when the fix does not hold.
+Before the limit, a last review with a serious finding can get one extra fix session unless the last fix
+was for lint. A finding the judge declined is never filed. Findings the judge sends to a list stay on that list.
 
 In a repository that is public on GitHub, a privacy hit in the card's own change never lands. In a private one, the
-privacy check does not stop the card, and such a finding lands as any other. In a public repository, if a finding of the last review is such a hit, the card gets
-another fix session if a review remains. If no review remains or the hit is still there after 3 of these fix sessions,
+privacy check does not stop the card. A privacy hit still gets a fix in a public repository, even at the
+review limit. If the hit is still there after 3 of these fix sessions,
 the card does not land and does not go to Needs
 you: the engine shuts it with its work kept, and the hit goes on the self-heals list as a possible false hit of the privacy
 check. `conveyor.sh retry <issue>` takes the card again. The review that ends the loop and the `filed` step
@@ -1495,7 +1484,8 @@ with no kind is `harm`, so nothing is lost. For `already guarded`, the reason mu
 or one line above or below it. Without that evidence the finding is `harm`. A finding of a kind that the project always accepts is `harm`,
 whatever kind the judge gives it.
 
-- A `harm` finding gets its follow-up at once, except in four cases that send it to the self-heals list instead. On a
+- The same filing rules apply at `reviewsmax`.
+  A `harm` finding gets its follow-up except in four cases. On a
   follow-up card, a `harm` P2 or P3 goes to the self-heals list. Below the follow-up depth cap, a `harm` finding that
   names one of the pack's `pipelineFiles` goes to the self-heals list too. It gets a follow-up instead when
   `review-followup` lets it through, when it comes from a release fix card, or when it is the finding a legacy
@@ -1526,12 +1516,12 @@ whatever kind the judge gives it.
 - At a later review, when each accepted finding is P2 or P3 and its kind is
   `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
   finding goes to its list. When a P0 or P1, a `harm` finding, or a finding with no kind, is beside
-  them, the review gives NO-GO and the fix round fixes all of them; none goes to a list. When that review ends the
+  them, the review gives NO-GO. Before `reviewsmax`, a fix round takes all of them. When that review ends the
   loop with `new-p2`, no fix round follows: a P0 or P1 `docs drift` finding does not stop `new-p2`. A finding that cannot be
   written to its list is a finding with no kind. If such a finding is still open after the last review, it goes to
   its list.
-- At the last review, no finding stops the card, except a privacy hit in the card's own change (above). A `harm` P0 or P1 in the card's own change becomes a follow-up as the
-  card lands. A P0 or P1 of another kind goes to its list with that card. A finding with no kind is `harm`.
+- At `reviewsmax`, a `harm` P0 or P1 in the card's own change goes back for a fix. A finding of another
+  kind goes to its list. A finding with no kind is `harm`.
 
 A follow-up's body has a `Kind:` line, with the kind and the judge's reason. In a card's steps on the Board, each
 review finding that the judge gave a kind shows it, and an accepted one also shows the judge's reason. When a later

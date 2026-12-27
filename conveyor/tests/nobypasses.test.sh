@@ -53,7 +53,7 @@ ownerlandblock() {
   printf '%s\n' '[P2] a.txt:2 second line needs a period' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   # shellcheck disable=SC2016
   fx_in 'record c7 7 review NO-GO "$(jq -cn --arg reason "$(head -1 "$FXWT.review")" --argjson counts "$(counts "$FXWT.review")" "{\"reason\":\$reason,\"counts\":\$counts}")" &&
-    c=c7 n=7 wt=$FXWT reviewcount=1 reviewblock "review 2"'
+    block c7 7 "$FXWT" "review 2: the change needs another review after 1 reviews"'
   [ "$RC" = 0 ] && [ -s "$ST/kept/c7/c7.patch" ] || fail "no kept review block: $(cat "$T/$CASE/run.out")"
 }
 
@@ -68,11 +68,15 @@ t_ownerland() {
 }
 
 ownerlanded() {
-  local fu
-  fu=$(st 'select(.issue == 7 and .step == "filed") | .followups[]')
   [ "$(git -C "$R" show main:a.txt | tail -1)" = two ] &&
     jq -se 'map(select(.issue == 7)) | any(.step == "landed") and any(.step == "test" and .result == "pass") and all(.step != "build" and .step != "review")' "$ST/cards.jsonl" >/dev/null ||
     fail "kept patch did not land directly: $(st 'select(.issue == 7) | [.step,.result,.reason]')"
+  releasedfinding
+}
+
+releasedfinding() {
+  local fu
+  fu=$(st 'select(.issue == 7 and .step == "filed") | .followups[]')
   [[ $fu =~ ^[0-9]+$ ]] && jq -e --argjson n "$fu" '(.startSeen | index($n)) != null and (.held | index($n)) == null' "$ST/control.json" >/dev/null ||
     fail "expected one released follow-up ($fu): $(jq '{startSeen,held}' "$ST/control.json")"
 }
@@ -80,15 +84,19 @@ ownerlanded() {
 # A new filing process lost Land it and sent the P2 to the batch instead of releasing it.
 t_ownerlandrefile() {
   ownerlandblock
-  echo "echo 'HTTP 502: Bad Gateway' >&2; exit 1" > "$STUB/create-cmd"
   loop retry 7 --land || fail "retry refused the kept review"
-  # loop: the landed record must carry the choice across a failed filing into a separate retry.
+  failfiling
+  loop retry 7 || fail "could not retry the failed filing"
+  ownerlanded
+}
+
+failfiling() {
+  echo "echo 'HTTP 502: Bad Gateway' >&2; exit 1" > "$STUB/create-cmd"
+  # loop: only a failure after landing saves both the landed record and the kept review for retry.
   loop run >/dev/null
   jq -se 'any(.step == "landed") and any(.step == "blocked" and .filing == true)' "$ST/cards.jsonl" >/dev/null ||
     fail "filing did not block after landing"
   rm -f "$STUB/create-cmd"
-  loop retry 7 || fail "could not retry the failed filing"
-  ownerlanded
 }
 
 # Main moves after the kept patch applied. The review limit must still allow one port review.
@@ -239,6 +247,19 @@ t_ownerlandfindings() {
     fail "P0 and P1 were grouped, held or duplicated: $(cat "$T/$CASE/run.out")"
 }
 
+# The review limit released a held pipeline finding and split the other findings into separate issues.
+t_limitgroups() {
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Release fix: 1.1.0"')]"
+  tune '.pipelineFiles = ["b.txt"]'
+  printf '%s\n' '[P2] a.txt:1 missing word' '[P3] a.txt:2 missing period' '[P2] b.txt:1 missing check' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
+  # shellcheck disable=SC2016
+  fx_in 'atmax=1 followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
+  [ "$RC" = 0 ] && jq -e --slurpfile ids "$T/$CASE/run.out" '$ids[0] as $f |
+    ($f | length) == 2 and (.startSeen | index($f[0])) != null and (.held | index($f[0])) == null
+    and (.held | index($f[1])) != null' "$ST/control.json" >/dev/null ||
+    fail "expected one released group and one held pipeline follow-up: $(cat "$T/$CASE/run.out")"
+}
+
 # Full auto gave the second review block back to land without review.
 t_noreviewland() {
   setup "[$(issue 7 2026-01-01)]"
@@ -267,38 +288,112 @@ t_rebuildguidance() {
   done
 }
 
-# Code and Markdown conflicts spent a session with no review left or lost the reason and body needed on retry.
-t_conflictreviewlimit() {
+onereview() {
   setup "[$(issue 7 2026-01-01)]"
-  tune '.review.maxReviews = 3 | .review.extraReview = false'
-  # shellcheck disable=SC2016 # expanded in conflicted
-  conflicted 7 '
-    land1 || exit 3
-    t=$(printf "%s\nsecond conflict" "$t")
-    reviewcount=3 pass=3 go=end from=""
-    changed=$(jq -c ".body = \"## What customers or staff will see\\nA new page.\"" <<<"$issue")
-    locked() { :; }
-    caphold() { echo "$res reserved $4"; exit 0; }
-    block() {
-      echo "$res $(keptway "$changed" "$wt.body") $4"
-      if [ -f "$wt.body" ]; then mv "$wt.body" "$wt.$res.body"; fi
-    }
-    (landconflict)
-    (last=1 res=NO-GO; landconflict)
-    git -C "$wt" restore --staged --worktree a.txt || exit 3
-    echo card >> "$wt/b.txt"
-    echo card > "$wt/README.md"
-    echo main > README.md; git add README.md && git commit -qm docs || exit 3
-    land1; t=${t/a.txt/README.md}
-    (landconflict)'
-  local verdict
-  for verdict in GO NO-GO; do
-    grep -q "^$verdict build rebase onto main conflicts: .*a.txt.*after 3 reviews.*reviewsmax" "$T/$CASE/run.out" ||
-      fail "landing conflict after $verdict lost its retry state: $(cat "$T/$CASE/run.out")"
-  done
-  [ "$(grep -cx "second conflict" "$T/$CASE/run.out")" = 2 ] || fail "lost the rest of the conflict output"
-  grep -q "^GO build rebase onto main conflicts: .*README.md.*after 3 reviews.*reviewsmax" "$T/$CASE/run.out" ||
-    fail "Markdown conflict did not stop before rebase with retry state: $(cat "$T/$CASE/run.out")"
+  G=$STUB sandboxstubs
+  loop control rules reviewsmin=1 reviewsmax=1 "$@" >/dev/null || fail "could not set review rules"
+  printf '%s\n' '[P2] a.txt:2 missing period' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  echo "$GO" > "$STUB/review.2"
+}
+
+# A GO after a serious fix left a deferred P2 without a verdict for retry.
+t_limitkept() {
+  onereview
+  mixedreview
+  failfiling
+  local k
+  k=$(st 'select(.step == "blocked" and .filing == true) | .kept')
+  [ -n "$k" ] && grep -qF 'missing period' "$ST/$k"/*.review || fail "missing deferred P2: $k"
+  # shellcheck disable=SC2016
+  KEPT="$ST/$k" fx_in 'verdict "$KEPT"/*.review'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = NO-GO ] ||
+    fail "no kept verdict for the deferred P2: $k"
+}
+
+# A test repair at the limit blocked before review or lost the P2 on GO.
+t_limitrepair() {
+  onereview
+  echo '[ "$(wc -l < a.txt)" -ge 3 ]' > "$STUB/test-cmd"
+  # loop: the test failure must change the reviewed patch and carry the P2 through landing into the released queue.
+  loop run >/dev/null || fail "run failed"
+  jq -se 'map(select(.issue == 7)) | all(.step != "blocked") and
+    ([.[] | select(.step | IN("review","fix","landed","filed")) | .step] == ["review","fix","review","landed","filed"])
+    and any(.step == "test" and .result == "fail") and any(.step == "review" and .result == "GO")' "$ST/cards.jsonl" >/dev/null &&
+    grep -qF "missing period" "$STUB/filed" && [ "$(wc -l < "$R/a.txt")" = 3 ] ||
+    fail "repair lost the released P2: $(st '[.step,.result,.reason]')"
+  releasedfinding
+}
+
+mixedreview() {
+  printf '%s\n' '[P1] a.txt:2 drops the total' '[P2] b.txt:1 missing period' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+}
+
+# A repeated serious finding blocked with only the latest review, losing the deferred P2 on retry.
+t_limitretry() {
+  onereview
+  mixedreview
+  printf '%s\n' '[P1] [E1] a.txt:2 drops the total' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
+  # loop: the block must keep the real round history and the next card must file from it.
+  loop run >/dev/null
+  jq -se 'any(.step == "blocked" and (.reason | contains("did not hold")))' "$ST/cards.jsonl" >/dev/null ||
+    fail "no repeat block: $(st '[.step,.reason]')"
+  loop retry 7 --land || fail "could not land the kept fix"
+  # loop: consume the retry and inspect the actual follow-up.
+  loop run >/dev/null
+  grep -qF 'missing period' "$STUB/filed" || fail "retry lost P2: $(st '[.step,.reason]')"
+}
+
+# Two proofs of one finding used to create two batch entries after a test repair.
+t_limitduplicate() {
+  onereview p2followups=batch
+  echo '[ "$(wc -l < a.txt)" -ge 3 ]' > "$STUB/test-cmd"
+  printf '%s\n' '[P2] a.txt:2 missing period. Proof: ends in a letter' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' '[P2] a.txt:2 missing period. Proof: read line 2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
+  # loop: exercise the carried review and the batch writer across the test fix.
+  loop run >/dev/null
+  jq -se 'map(.finding) == ["[P2] a.txt:2 missing period. Proof: read line 2"]' "$ST/selfheals.jsonl" >/dev/null ||
+    fail "expected only the latest proof: $(cat "$ST/selfheals.jsonl")"
+}
+
+# The first P1 landed unfixed and the deferred P2 bypassed the owner's batch rule.
+t_limitserious() {
+  onereview p2followups=batch
+  mixedreview
+  # loop: verify the prompt, the next verdict and what is actually filed after landing.
+  loop run >/dev/null || fail "run failed"
+  grep -Fq 'drops the total' "$STUB/brief" && ! grep -Fq 'missing period' "$STUB/brief" &&
+    jq -se '[.[] | select(.step | IN("review","fix","blocked","landed")) | .step] == ["review","fix","review","landed"]
+      and any(.step == "review" and .result == "GO")' "$ST/cards.jsonl" >/dev/null &&
+    jq -se 'map(.finding) == ["[P2] b.txt:1 missing period"]' "$ST/selfheals.jsonl" >/dev/null &&
+    [ ! -s "$STUB/filed" ] ||
+    fail "wrong fix or filing for mixed review: $(st '[.step,.result,.reason]')"
+}
+
+# A fresh P1 after a fix must reach the dollar check even above the review count.
+t_limitspend() {
+  onereview cardusd=2 issueusd=off
+  seatset model claude-opus-5-5 && seatset reviewer gpt-6.1-sol || fail "could not price both seats"
+  printf '%s\n' '[P1] a.txt:2 drops the total' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' '[P1] a.txt:3 loses the next entry' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
+  echo 'if [ -s "$STUB/reviews" ]; then echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"done\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1000000}}" > "$STUB/claude-usage"; fi' >> "$STUB/build"
+  # loop: charge the first fix to this card and check the real budget gate on the next fix.
+  loop run >/dev/null
+  jq -se '([.[] | select(.step == "review") | .result] == ["NO-GO","NO-GO"]) and
+    any(.step == "blocked" and (.reason | contains("stopped at the dollar limit of the card"))) and all(.step != "landed")' "$ST/cards.jsonl" >/dev/null ||
+    fail "P1 loop missed the card limit: $(st '[.step,.result,.reason]')"
+}
+
+# A GO at the limit blocked the rebuild before the merged patch could be reviewed.
+t_conflictreviewlimit() {
+  onereview
+  echo "$GO" > "$STUB/review.1"
+  echo "main competing" > "$STUB/move"
+  # loop: main moves during Test, after GO and before the real landing attempt.
+  loop run >/dev/null || fail "run failed"
+  jq -se '[.[] | select(.step | IN("review","rebase","blocked","landed")) | .step] == ["review","rebase","review","landed"]
+    and all(.[] | select(.step == "review"); .result == "GO")' "$ST/cards.jsonl" >/dev/null &&
+    [ "$(git -C "$R" show main:a.txt)" = $'main\ntwo' ] ||
+    fail "merge after GO did not land: $(st '[.step,.result,.reason]')"
 }
 
 # A Markdown resolution needs review even when the rest of the patch is unchanged and the merge is not in doubt.
@@ -306,6 +401,7 @@ t_reviewmarkdown() {
   setup "[$(issue 7 2026-01-01)]"
   # shellcheck disable=SC2016 # expanded in conflicted
   conflicted 7 '
+    reviewcount=3
     git -C "$wt" restore --staged --worktree a.txt || exit 3
     echo card >> "$wt/b.txt"; echo card > "$wt/README.md"
     echo main > README.md; git add README.md && git commit -qm docs || exit 3

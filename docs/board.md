@@ -1814,8 +1814,8 @@ The Board records each successful action in the ruling log.
 - **Retry and Close.** Each blocked card has a **Retry** button (`conveyor.sh retry`) and a **Close** button. Close
   asks once, then closes the card's issue with a comment and shuts the card (`conveyor.sh shut`).
 - **Land it** (`l`) sits beside **Retry** when Conveyor kept the patch and its review. Click twice to land the
-  patch and release the open findings as follow-ups. You can do this at the review limit or when a fix did
-  not hold. Conveyor runs the Test step. If a test fails, the card stays blocked and the row tells you why.
+  patch and release the open findings as follow-ups, for example when a fix did not hold.
+  Conveyor runs the Test step. If a test fails, the card stays blocked and the row tells you why.
 - **Hold.** Each blocked card of an issue has a **Hold** button (`conveyor.sh unblock <issue> --hold`). One click
   holds the issue and takes the card off the belt and out of Needs you. Conveyor keeps the card's work. **Undo**
   releases the issue. A released issue is built in its turn, from the kept work. A main-red fix card has no issue,
@@ -1841,8 +1841,7 @@ The Board records each successful action in the ruling log.
     port with the kept patch". Conveyor cannot use the kept work. Fix runs `conveyor.sh retry <issue> --fresh`: a
     new card builds the issue from nothing.
 
-  A landing conflict ("rebase onto main conflicts") has no Fix button. If the card has reached its review limit,
-  raise **Most reviews per card** (`reviewsmax`) on the Rules tab first. **Retry** brings the kept patch onto
+  A landing conflict ("rebase onto main conflicts") has no Fix button. **Retry** brings the kept patch onto
   main. If the issue's section of what customers or staff will see changed since the review, and the kept patch no
   longer applies to main, Retry builds the issue from nothing. If the kept patch applies, Retry builds on it and
   reviews it again. A push that fails a check needs a fix on main first. When the fix card for it has landed, the card tells you to use **Push now**. A card that waits for your yes to a visible change has
@@ -1854,9 +1853,7 @@ The Board records each successful action in the ruling log.
   - A review that says main does not do what the issue asks, after the card made no change (also after its second
     session, told the reviewer's findings): "Retry: a new session
     gets the reviewer's finding and builds the issue."
-  - A card that needs another review at its limit, even after a landing conflict: "On the Rules tab, raise
-    Most reviews per card (reviewsmax). Then press Retry."
-  - A landing conflict with a review left: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
+  - A landing conflict: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
     of what customers or staff will see changed since the review, and the kept change no longer applies to main, the
     new card builds the issue from nothing." You
     do not have to wait for the conflict to go.
@@ -2562,8 +2559,16 @@ for the capability comparison table.
 2. **Models & AI**
    - **Reviews**: the review rules of `conveyor.sh control rules` ([Commands](commands.md)). A rule that you have not
      set shows the pack's value, or the default, with a line that says which.
-     - **Most reviews per card** (`reviewsmax`): the most reviews a card gets. Click 1, 2, 3, 4, 5, 6, 8 or 10, or
+     - **Most reviews per card** (`reviewsmax`). Click 1, 2, 3, 4, 5, 6, 8 or 10, or
        type a whole number from 1 to 50 in **Custom** and click **Set**. The default is 3.
+       At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
+       the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
+       unless a filing rule holds them or sends them to the self-heals list.
+       It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+       a test fix, lint fix or merge, still gets the review it needs.
+       The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
+       the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
+       or a session question can still stop the card.
      - **Least reviews per card** (`reviewsmin`): the least reviews a card with findings gets, with the same buttons
        and **Custom** field. Until then, minor findings do not end the reviews: the card fixes them and gets another
        review. A clean review always ends the reviews. The default is 1. A value over **Most reviews per card** is
