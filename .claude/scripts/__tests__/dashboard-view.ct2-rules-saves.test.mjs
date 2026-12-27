@@ -53,6 +53,7 @@ test('Rules: an unanswered change cannot leave controls locked or the unsaved va
   assert.equal(note(w).textContent, 'No answer from the Board. The change may not have been made. Look at the value again before you repeat it.');
 });
 
+// Bug it catches: the switch can show the wrong saved value or change on screen without sending the change to the host.
 test('Rules: the overlap switch shows the saved value and sends both changes to the host', async () => {
   const [w, answer] = waiting('queue', twoRules((r) => { r.control.rules = { ...r.control.rules, overlap: false }; }));
   const button = (value) => act(rulesP(w), `overlap-${value}`);

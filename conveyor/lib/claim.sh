@@ -441,7 +441,9 @@ waitlap() { # <card> <worktree> [name] [new]
 # card's change outside documentation (*.md) or when main moved after an ordered card went past the card at its last
 # claim (it needs a review), 3 for a landing conflict left for landconflict(), else 0. Each merge here sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
-settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, waitsec, behind and parsecheck; reads its ph and vl
+# Reads card()'s ph, vl, rland, res and ended and sets caught, waitsec, behind and parsecheck.
+# For owner-land it can also set fin, finend and prv. On NO-GO, mergeearlier() can set merged and rewrite $wt.review.
+settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>
   local me=$BASHPID w waited='' ws wb old err t lc lp moved=0 away mt cf mk before dp onto=refs/heads/$BRANCH fs ff fj='' cl
   cl=$(claimread "$3.claim") || { block "$1" "$2" "$3" "$5: the engine could not read the claim on the files of the card"; return 1; }
   [ -z "$cl" ] || ! jq -e '.away == true and (.to | type) == "number"' <<<"$cl" >/dev/null 2>&1 || caught=''

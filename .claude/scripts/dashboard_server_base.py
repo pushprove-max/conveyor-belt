@@ -823,7 +823,8 @@ def suite_plan_ok(a, v):
 
 
 def suite_file_rest_ok(args, ssot=False, start=0):
-    """Whether v is --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
+    """Check args[start:] and normalize each edited title in args as it is checked.
+    Allow --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
     as a test-issue's, a text of printable lines (tabs allowed) with a character that is not a space. With ssot, also
     allows --batch once, --held or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
     import dashboard_server_control as _control

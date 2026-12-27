@@ -59,6 +59,37 @@ test('openIssues: the control hold of a split must not show as Held by you', () 
   assert.equal(row.plainHold, false);
 });
 
+function issueRows(held, ctl) {
+  const issues = held.map(({ issue }) => ({ issue }));
+  const el = () => ({ dataset: {}, classList: { add() {} }, append(...xs) { this.kids = (this.kids || []).concat(xs); }, setAttribute() {}, addEventListener() {} });
+  const S = {
+    picked: new Set(),
+    d: { open: { issues, held }, skipped: [] },
+    ctx: { text, h: el, chip: (text, tone) => ({ chip: text, tone }), issueLink: (x) => ({ link: x.issue }), submitter: () => null, since: () => '', depRef: (n) => `#${n}` },
+  };
+  return produce({
+    S, ctl, list: (xs) => (Array.isArray(xs) ? xs : []), num: Number,
+    isArea: () => false, areaName: (a) => a, prio: () => 'P2', moveOf: () => null, moveNote: () => null, draw: () => {},
+  });
+}
+
+// Bug it catches: automatic holds lose their warning tone or a plan parent without a split reason shows as a personal hold.
+test('All open issues keeps warning chips for automatic and unknown holds and identifies plan parents without a split reason', () => {
+  const held = [
+    { issue: 1, reasons: [{ kind: 'you', changed: 'editor' }] },
+    { issue: 2, reasons: [{ kind: 'you', new: true }] },
+    { issue: 3, reasons: [{ kind: 'you' }] },
+    { issue: 9, reasons: [{ kind: 'you' }], umbrella: [10, 11] },
+    { issue: 12, reasons: [{ kind: 'you' }] },
+  ];
+  const { openIssues, issueRow } = issueRows(held, () => ({ held: held.map(x => x.issue), planHeld: [9, 12] }));
+  const chips = Array.from(openIssues(), issueRow).flatMap(row => row.kids.filter(k => k?.chip).map(k => [k.chip, k.tone]));
+  assert.deepEqual(chips, [
+    ['Held again after an edit', 'warn'], ['New, not released', 'warn'], ['Held', 'warn'],
+    ['Parents of parts', 'warn'], ['Parents of parts', 'warn'],
+  ]);
+});
+
 // Bug it catches (#4000): openIssues defaulted every unmatched reason to 'rule' ("Skipped by a rule"), so landed
 // issues open for 1 unmet item (#4545, #4461, #4493, #4508) and unknown/other/unnamed reasons showed "Skipped by a rule"
 // in All open issues and were counted as skipped in Queue forecast.
@@ -74,17 +105,7 @@ test('openIssues and issueRow: landedOpen shows Landed, open for N item(s); unkn
     { issue: 15, reasons: [{ kind: 'rule' }] },
     { issue: 16, reasons: [{ kind: 'standing', rule: '   ' }] },
   ];
-  const issues = held.map(({ issue }) => ({ issue }));
-  const el = () => ({ dataset: {}, classList: { add() {} }, append(...xs) { this.kids = (this.kids || []).concat(xs); }, setAttribute() {}, addEventListener() {} });
-  const S = {
-    picked: new Set(),
-    d: { open: { issues, held }, skipped: [] },
-    ctx: { text, h: el, chip: (text, tone) => ({ chip: text, tone }), issueLink: (x) => ({ link: x.issue }), submitter: () => null, since: () => '', depRef: (n) => `#${n}` },
-  };
-  const { openIssues, issueRow, STATES } = produce({
-    S, ctl: () => ({ held: [], order: [] }), list: (xs) => (Array.isArray(xs) ? xs : []), num: Number,
-    isArea: () => false, areaName: (a) => a, prio: () => 'P2', moveOf: () => null, moveNote: () => null, draw: () => {},
-  });
+  const { openIssues, issueRow, STATES } = issueRows(held, () => ({ held: [], order: [] }));
   const rows = new Map(openIssues().map((r) => [r.issue, r]));
   const chipOf = (issue) => issueRow(rows.get(issue)).kids.find((k) => k && k.chip).chip;
   for (const issue of nums4) {
