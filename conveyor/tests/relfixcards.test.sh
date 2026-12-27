@@ -8,6 +8,60 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+relfixreruns() {
+  setup '[]'
+  local run=$T/$CASE/cards/release/run.json
+  mkdir -p "${run%/*}"
+  jq -n --arg s "$(git -C "$R" rev-parse HEAD)" '{kind: "release", step: "release-prep", version: "1.1.0",
+    state: "failed", ended: "2026-11-30T10:00:00Z", sha: $s} + ('"$1"')' > "$run" || fail "cannot write release record"
+}
+
+# Bug: a file that passed its rerun was still bundled with one that failed twice.
+t_relfixcardspassed() {
+  relfixreruns '{files: {failed: ["a.test.sh", "b.test.sh"]}, alone: [
+    {case: "a.test.sh", verdict: "failed", line: null}, {case: "b.test.sh", verdict: "flaky", line: null}]}'
+  local out
+  out=$(loop release-run fixcards 1.1.0 2>&1) || fail "fixcards failed: $out"
+  [[ $out == *"rerun passed: 1"* ]] && jq -se 'length == 1 and (.[0].body |
+    contains("File: a.test.sh") and (contains("b.test.sh") | not))' "$STUB/filed" > /dev/null \
+    || fail "expected one card for a.test.sh and one passed rerun left out: $out"
+}
+
+# Bug: the flaky case supplied the failure line when the failed case had none.
+t_relfixcardsmixed() {
+  relfixreruns '{files: {failed: ["a.test.sh"]}, alone: [
+    {case: "a.test.sh: first", verdict: "flaky", line: "first failed"},
+    {case: "a.test.sh: second", verdict: "failed", line: null}]}'
+  loop release-run fixcards 1.1.0 || fail "fixcards failed"
+  jq -se 'length == 1 and (.[0].body | contains("Failure: a.test.sh: second failed"))' "$STUB/filed" > /dev/null \
+    || fail "the card did not name the case that failed twice"
+}
+
+# Bug: a suite timeout blocked fix cards or lost the failure line saved before the timeout.
+t_relfixcardscut() {
+  relfixreruns '{files: {failed: ["a.test.sh"]}, alone: [
+    {case: "a.test.sh: one", line: "a.test.sh:7: expected 2", runs: [], verdict: "cut"}]}'
+  loop release-run fixcards 1.1.0 || fail "fixcards rejected a cut case"
+  jq -se 'length == 1 and (.[0].body | contains("File: a.test.sh\nFailure: a.test.sh:7: expected 2"))' "$STUB/filed" > /dev/null \
+    || fail "the card lost the failure line saved before the suite timed out"
+}
+
+# Bug: an unreadable verdict let the original failure trigger a card.
+t_relfixcardsinvalid() {
+  relfixreruns '{files: {failed: ["a.test.sh"]}, alone: [{case: "a.test.sh", verdict: "unknown"}]}'
+  local out
+  out=$(loop release-run fixcards 1.1.0 2>&1) && fail "fixcards accepted an unknown verdict"
+  [[ $out == *"verdict"* && ! -s $STUB/filed ]] || fail "expected a verdict error and no cards: $out"
+}
+
+# Bug: a broken run filed batches of cards even with 101 uncovered failures.
+t_relfixcardslimit() {
+  relfixreruns '{files: {failed: [range(101) | "f\(.).test.sh"]}}'
+  local out
+  out=$(loop release-run fixcards 1.1.0 2>&1) && fail "fixcards accepted 101 files"
+  [[ $out == *"broke off"* && $out == *"101"* && ! -s $STUB/filed ]] || fail "expected no cards and the reason: $out"
+}
+
 # Bug it catches: a red release suite got one fix card for each failed test file, so files of one area that share a
 # cause were built as many cards; and a second run filed a second card for a file an open fix card already names.
 # A record with 3 failed files of area:x and 1 of area:y must give 2 cards, each titled with its count and area, its

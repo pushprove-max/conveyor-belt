@@ -66,8 +66,8 @@ relfixheld() { # <issues json> <relfixkept()'s list>
 # files.failed) are grouped by the area of their file at the run's commit (fullarea(), areabatch(): lib/areabatch.sh),
 # and cardnew --release (lib/testaction.sh) files each bundle as one card (an issue, or a card with no GitHub
 # issue under the rule Release fix cards), titled "Release fix: <n> failed test files in <area>
-# (<version>)". Its body names each file with its failure line (the record's alone: a case that failed alone first,
-# else one judged flaky; else the line `release` saved in its reasons, `failed: <file>: <line>` or `failed: <file> (at
+# (<version>)". Skip files that passed their rerun. Stop before filing more than 100 files. The body names each file
+# with its failure line (a failed or cut case, else the line in reasons, `failed: <file>: <line>` or `failed: <file> (at
 # <place>)`; else the first failed case of the file in its cases), has a ## Cause section, as a fix issue needs, and a
 # Done-when line for each file; cardnew() adds the line `Release fix: <version>`. A file that the body of an open fix
 # card of that run names (relfixopen()) gets no card; each issue filed is kept for the next run (relfixkept()). A failed
@@ -79,31 +79,46 @@ relfixcards() { # <version>
   r=$(jq -ce --arg v "$v" 'objects | select(.kind == "release" and .version == $v and .state == "failed" and (.ended | type) == "string")' "$CARDS/release/run.json" 2>/dev/null) \
     || { echo "conveyor: release-run fixcards: $CARDS/release/run.json is not the record of a failed run of $v that has ended: no card filed" >&2; return 1; }
   jq -e '(.files.failed | type) == "array" and all(.files.failed[]; type == "string" and test("^[^\n]+$"))
-    and ((.alone // []) | type) == "array" and ((.cases // []) | type) == "array" and ((.reasons // []) | type) == "array"' <<<"$r" > /dev/null \
+    and (.alone == null or (.alone | type) == "array") and ((.cases // []) | type) == "array" and ((.reasons // []) | type) == "array"' <<<"$r" > /dev/null \
     || { echo "conveyor: release-run fixcards: the record of $v has no list of failed test files (files.failed) it can read, or its alone, cases or reasons are not lists: no card filed" >&2; return 1; }
+  jq -e 'all(.alone[]?; type == "object" and (.case | type == "string" and length > 0)
+    and (.verdict | IN("failed", "flaky", "cut")) and (.line == null or (.line | type) == "string"))' <<<"$r" > /dev/null \
+    || { echo "conveyor: release-run fixcards: invalid case, verdict or failure line in $CARDS/release/run.json (alone). No card filed." >&2; return 1; }
   jq -e '.files.failed != []' <<<"$r" > /dev/null \
     || { echo "conveyor: release-run fixcards: the record of $v names no failed test file: no card filed. A failed check that is no test file (a privacy hit) takes a fix card of its own: conveyor.sh card --release $v <title> <body>" >&2; return 1; }
   sha=$(jq -r '.sha | strings' <<<"$r")
   k=$(relfixkept "$v" "$(jq -r .ended <<<"$r")") || return 1
   fx=$(relfixopen "$v" "$r" "$k") \
     || { echo "conveyor: release-run fixcards: the open fix cards of $v could not be read (gh issue list, an issue this command filed, the control record, the card records or the Tests page's cards): no card filed" >&2; return 1; }
-  # Each failed file once, in the record's order, but those an open fix card's body names (the path, not inside a longer one).
-  todo=$(jq -c --slurpfile o <(printf '%s' "$fx") 'def esc: gsub("(?<c>[\\\\.*+?^$()\\[\\]{}|])"; "\\\(.c)");
-    reduce .files.failed[] as $f ([]; if IN(.[]; $f) then . else . + [$f] end)
-    | map(. as $f | {file: $f, named: any($o[0][]; test("(^|[^A-Za-z0-9._/-])" + ($f | esc) + "($|[^A-Za-z0-9_/-])"))})' <<<"$r") || return 1
-  jq -r --arg v "$v" '.[] | select(.named) | "conveyor: release-run fixcards: \(.file) is named by an open fix card of \($v): no card for it"' <<<"$todo"
-  jq -e 'any(.[]; .named | not)' <<<"$todo" > /dev/null || { echo "conveyor: release-run fixcards: each failed test file of $v has an open fix card: no card filed"; return 0; }
-  # The file of each case the record ran alone (casefile(), lib/flaky.sh), with its line and verdict.
-  own=$(jq -c '(.alone // [])[] | objects | select((.case | type) == "string")' <<<"$r" | while IFS= read -r c; do
-    jq -c --arg f "$(casefile "$(jq -r .case <<<"$c")")" '{file: $f, line: ((.line | strings) // ""), flaky: (.verdict == "flaky")}' <<<"$c"
+  # A cut case failed before the suite timed out and got no rerun (fullcut(), lib/fulllimit.sh).
+  own=$(jq -c '.alone[]?' <<<"$r" | while IFS= read -r c; do
+    jq -c --arg f "$(casefile "$(jq -r .case <<<"$c")")" '{file: $f, case, line, verdict}' <<<"$c"
   done | jq -cs .) || return 1
+  # Keep the suite verdict for files with no rerun. One failed case keeps a mixed file in the list.
+  todo=$(jq -c --slurpfile o <(printf '%s' "$fx") --slurpfile own <(printf '%s' "$own") '
+    def esc: gsub("(?<c>[\\\\.*+?^$()\\[\\]{}|])"; "\\\(.c)");
+    reduce .files.failed[] as $f ([]; if IN(.[]; $f) then . else . + [$f] end)
+    | map(. as $f | ($own[0] | map(select(.file == $f))) as $runs
+      | {file: $f, passed: ($runs != [] and all($runs[]; .verdict == "flaky")),
+         failure: (first($runs[] | select(.verdict != "flaky")
+           | if (.line | length) == 0 then "\(.case) failed"
+             elif ($runs | length) > 1 then "\(.case) failed: \(.line)"
+             else .line end) // null),
+         named: any($o[0][]; test("(^|[^A-Za-z0-9._/-])" + ($f | esc) + "($|[^A-Za-z0-9_/-])"))})' <<<"$r") || return 1
+  jq -r --arg v "$v" 'map(select(.passed)) | select(length > 0) | "conveyor: release-run fixcards: files left out of \($v) because their rerun passed: \(length)"' <<<"$todo"
+  jq -r --arg v "$v" '.[] | select(.passed == false and .named) | "conveyor: release-run fixcards: \(.file) is named by an open fix card of \($v): no card for it"' <<<"$todo"
+  jq -e 'all(.[]; .passed)' <<<"$todo" > /dev/null && return 0
+  todo=$(jq -c 'map(select(.passed or .named | not))' <<<"$todo") || return 1
+  n=$(jq length <<<"$todo") || return 1
+  [ "$n" -gt 0 ] || { echo "conveyor: release-run fixcards: each failed test file of $v has an open fix card: no card filed"; return 0; }
+  [ "$n" -le 100 ] || { echo "conveyor: release-run fixcards: the run of $v broke off. $n files need cards, more than 100. Check release/run.log. No card filed." >&2; return 1; }
   while IFS= read -r f; do
-    e=$(jq -c --arg f "$(jq -r . <<<"$f")" --arg a "$(fullarea "${sha:-HEAD}" "$(jq -r . <<<"$f")")" --arg none "$RELFIXNOLINE" --argjson own "$own" \
-      '{file: $f, area: $a, line: (first(($own | map(select(.file == $f and .line != "")) | sort_by(.flaky))[].line)
+    e=$(jq -c --argjson entry "$f" --arg a "$(fullarea "${sha:-HEAD}" "$(jq -r .file <<<"$f")")" --arg none "$RELFIXNOLINE" \
+      '$entry.file as $f | {file: $f, area: $a, line: ($entry.failure
         // first(.reasons[]? | strings | select(startswith("failed: " + $f + ": ") or startswith("failed: " + $f + " (at ")) | ltrimstr("failed: "))
         // first(.cases[]? | strings | select(startswith($f + ": ")) | "\(.) failed") // $none)}' <<<"$r") || return 1
     ents+=$e$'\n'
-  done < <(jq -c '.[] | select(.named | not) | .file' <<<"$todo")
+  done < <(jq -c '.[]' <<<"$todo")
   while IFS= read -r b; do
     t=$(jq -r --arg v "$v" '"Release fix: \(.cases | length) failed test files in \(.area) (\($v))"' <<<"$b")
     body=$(jq -r --arg v "$v" --arg s "${sha:0:12}" '"The release suite of \($v) (the pack'\''s test.full) failed at \($s). Each test file below failed in it.\n\n"

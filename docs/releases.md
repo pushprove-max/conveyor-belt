@@ -410,8 +410,12 @@ the run fails, when a check stops it, and when you stop it (`conveyor.sh release
 
 ## Fix cards of a failed suite
 
-When the suite of step 4 fails, run `conveyor.sh release-run fixcards <version>`. It files the fix cards of the
-failed test files, bundled by area: one card holds at most 10 failed test files of one area. The card's title is
+When the suite of step 4 fails, run `conveyor.sh release-run fixcards <version>`. It skips files that passed
+their rerun and tells you how many it skipped. If one case still fails, the card names that case.
+If more than 100 files need new cards, the command files none and says the run broke off. Check
+`release/run.log` in the cards folder.
+
+Each card holds at most 10 failed test files of one area. The card's title is
 "Release fix: <n> failed test files in <area> (<version>)". Its body names each file with its failure line, has one
 Done-when line for each file, and has the line `Release fix: <version>`. The command files no card for a file that
 an open fix card of that version names. So you can run it again. A fix card that waits

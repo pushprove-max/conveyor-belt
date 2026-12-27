@@ -1809,7 +1809,8 @@ GitHub and releases:
   `release-run atonce --machine local` prints that number for a run on this machine.
   Add `--machine local` at the end to run that one suite on this machine, whatever `control suite-machine` chose.
   `release-run fixcards <version>` files the fix cards of the failed test files of that version's failed run,
-  bundled by area. It files no card for a file that an open fix card of that version names, unless that
+  bundled by area. It counts and skips files that passed their rerun. If more than 100 files need new cards,
+  it files none and says the run broke off. It skips a file that an open fix card of that version names, unless that
   card waits for your release ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)).
 - `release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>]` marks one
   warning of the last diff scan of `release-prep` as a false hit. It keeps `{id, file, text, why, time}` in `release/scan-dismissed.json`
