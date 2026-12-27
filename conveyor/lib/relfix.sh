@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The release limit's readers of the issues the owner released (sourced by lib/pick.sh): the fix list reads each one
-# with the text the owner said yes to, and relyes() adds the approval lines the owner wrote since the release; ovlrel() gives the pick the text of a release made during the same-file check.
+# with the text the owner said yes to, and relyes() adds the approval lines the owner wrote since the release.
 # relissue <n>: issue <n> of this repository with who opened it, as GitHub gives it to a graphql read (outside
 # gh_write, the engine asks GitHub's API by graphql reads alone: t_ghwrite), {number, body, createdAt, state, authorAssociation, author:
 # {login}}, the login null for an account deleted on GitHub. Returns 2 and prints nothing when GitHub answers that the
@@ -225,7 +225,7 @@ RELVJQ='def rellong($i): ($i.userContentEdits.totalCount? // 0) as $t | ($t | ty
       and all(.[]; if .gone == true then .text == null else .text | type == "string" end)
       and .[-1].text == $now and .[0].by == $i.author.login? then . else null end; '
 # The place (from 0, oldest first) in <issue>'s history (relyes()) of <the text file>, the text the release (relsums(),
-# lib/control.sh) or the same-file check's own Depends on line (relkeep(), lib/pick.sh) is about to keep, or kept with
+# lib/control.sh) or an owner's decision (relkeep(), lib/pick.sh) is about to keep, or kept with
 # no place (later: relrevs(), below), as RELBODIES/<issue>.rev: the newest version, read in the same answer as the
 # issue's body now, which must be that text. That version was saved at or after the one whose text was kept, with the
 # same text, so an older version with that text (a copy saved before the release) is never taken for it, even when
@@ -267,7 +267,7 @@ relrevput() { # <issue> [the file relrevnew() wrote, in place of RELBODIES/<issu
   if [ -e "$n" ]; then mv -f "$n" "$f"; else rm -f "$f"; fi
 }
 # The pick's read again (rehold(), lib/pick.sh) of the place of each kept text (RELBODIES) that has none, as its read at
-# the release (relsums(), lib/control.sh) or at the same-file check's Depends on line (relkeep(), lib/pick.sh) failed:
+# the release (relsums(), lib/control.sh) or at an owner's decision (relkeep(), lib/pick.sh) failed:
 # read for each open issue whose kept text has the sum of its released entry in <the control record>, which does not
 # hold it or mark it changed, also when the body now is another text (relrev() later), so one failed read of GitHub,
 # or a release kept before places were, does not lose the owner's yes added since. A failed read is said on stderr
@@ -310,40 +310,6 @@ queueissues() { # <control values before the read>
   fi
   printf '%s\n' "$list"
 }
-# After the same-file check's call (overlap(), lib/pick.sh): an issue the owner released again while it ran (its entry,
-# not held, has a sum or a time (at: a release of the old text) the record overlap() was given did not have) has in OVL
-# its old text, which the pick holds (edited()), or a text the check did not judge. It gets the text kept at that
-# release (RELBODIES); unless the check judged that text, or the check's record released it unheld with that text (a
-# new time alone), or a run's --only (ONLY) leaves the issue out, the pick
-# from the queue starts no card (OVLN 0; the urgent pick, turnpick(), still can) and waits (run()'s waits: else a `run` ends here, runends()), and the next one judges it (OVL_SEEN),
-# unless this check's answer made it wait (overlap(): OVL_SEEN[<issue>]).
-# shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
-ovlrel() { # <the control record overlap() was given> <the cards on the belt json> <the issues judged json>
-  local c x n s f
-  c=$(ctl 2>/dev/null) && [ -n "$c" ] || return 0
-  x=$(jq -r --argjson c "$c" --argjson o "${1:-null}" '.[] | .number as $n | ($n | tostring) as $k
-      | ($c.released[$k] // null) as $r | ($o.released[$k]? // null) as $p
-      | select(($r | type) == "object" and $r.changed == null and ($r.sum | type) == "string"
-        and ($n | IN(($c.held // [])[]) | not)
-        and (($p | type) != "object" or $p.changed != null or $p.sum != $r.sum or $p.at != $r.at or ($n | IN(($o.held? // [])[]))))
-      | "\($n)\t\($r.sum)\t\(($p | type) == "object" and $p.changed == null and $p.sum == $r.sum and ($n | IN(($o.held? // [])[]) | not))"' <<<"$OVL" 2>/dev/null) || return 0
-  while IFS=$'\t' read -r n s same; do
-    f=$RELBODIES/$n.md; [ -n "$n" ] && [ "$(p_sha256 < "$f" 2>/dev/null)" = "$s" ] || continue
-    # OVL has that text already: the check judged it when it queued the issue (<the issues judged>), or the check's
-    # record released it with that text and did not hold it (same: only the release's time is new), so the check left it
-    # out by the queue's order alone, as the pick does; else (held in the check's record, so not queued) the pick would
-    # start it unjudged. Bug: an issue released again with the same text past the free slots stopped the loop's picks.
-    if [ "$(jq -j --argjson n "$n" '.[] | select(.number == $n) | .body // ""' <<<"$OVL" | p_sha256)" = "$s" ]; then
-      [ "$same" != true ] || continue
-      ! jq -e --argjson n "$n" 'index($n) != null' <<<"${3:-[]}" >/dev/null 2>&1 || continue
-    else OVL=$(jq -c --argjson n "$n" --rawfile b "$f" 'map(if .number == $n then .body = $b else . end)' <<<"$OVL") || return 0; fi
-    unset 'OVL_SEEN[$n $2]'
-    # An issue outside a run's --only (ONLY) gets its text for rehold() alone: the run cannot pick it, so its picks go on.
-    [ -z "${ONLY:-}" ] || jq -e --argjson n "$n" 'index($n) != null' <<<"$ONLY" >/dev/null 2>&1 || continue
-    OVLN=0 waits=1
-    echo "conveyor: you released a new text of #$n while the same-file check ran; the queue starts no card on this pick (a card that a card on the belt waits on still can), and the loop reads the new text on the next pick" >&2
-  done <<<"$x"
-}
 # The notes card a pause lets through: the card release-prep started that the project's release record waits on (state
 # waiting, ended, not started again or stopped, notes.card: a record an older engine left). Prints its id, or nothing
 # when no record is there or it waits on no notes card. A record that is not a JSON object, or that waits on notes with
@@ -362,8 +328,7 @@ pausenotes() {
 # run that failed or a `release` step that was refused and waits on its fix cards (ended, not started again, its wait not stopped), as the release limit
 # reads it (rellimit(), lib/pick.sh); else prints the record as it is. Each reader that would let those cards start
 # judges the lifted record as a running belt's, with every other hold of it: the pick (pick()) and the dry pick
-# (drypick(), lib/pick.sh), the seats' guard (cardheld(), lib/pick.sh), the same-file check's lanes (overlap(),
-# lib/pick.sh: no lane kept for a main-red fix, as pickstate() below) and the loop, which asks for the issues
+# (drypick(), lib/pick.sh), the seats' guard (cardheld(), lib/pick.sh) and the loop, which asks for the issues
 # and a machine slot (turnask(), lib/run.sh). The release limit, which reads the record's mode itself, then takes the
 # fix cards alone (pausefixes(), below), or nothing. A pause after a failed sign-in (signinpause(), lib/control.sh)
 # is never lifted: each card would meet the same failure.
@@ -374,7 +339,7 @@ pauselift() { # <control record>
   else printf '%s\n' "${1:-}"; fi
 }
 # pickask() reads the state of control record c into s. A pause a red release or a refused release step lifts (pauselift(), above) is
-# picked as a running belt, with all its holds, under the release limit (pickrel(), lib/pick.sh), which then takes the
+# picked as a running belt, with all its holds, under the release limit (rellimit(), lib/pick.sh), which then takes the
 # fix cards alone. An empty MAINRED leaves main-red fixes out of the server request. PAUSEONLY limits the cards
 # given back by tcback() in lib/testaction.sh. Not in a `pick retried`.
 # shellcheck disable=SC2034 # pickask() owns s. pick() owns c, MAINRED and PAUSEONLY (lib/pickserver.sh).

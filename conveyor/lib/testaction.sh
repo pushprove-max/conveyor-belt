@@ -351,13 +351,12 @@ testpick() { # <the open issues json> [the first ready issue] [entry index for c
   done <<<"$rows"; exec {lock}>&-
 }
 tctake() { # <the record's cards json> <index> <kind> <lock>
-  local rec=$1 i=$2 k=$3 lock=$4 card l note entry
+  local rec=$1 i=$2 k=$3 lock=$4 card l
   roomwait 0 || { exec {lock}>&-; echo wait; return 0; }
-  entry=$(jq -r --argjson i "$i" '.[$i].id // empty' <<<"$rec") && note=$(ovlnote "$entry") || { exec {lock}>&-; return 1; }
   card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
   if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || [ "$(stdb ask hascard retried "$card")" = true ]; then card=$(tcfree "$rec"); fi
   jq -c --argjson i "$i" --arg c "$card" '{cards: (map(del(.pdeps, .punread)) | .[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
-    && l=$(line "$card" 0 picked ok "$(jq -c --argjson note "$note" --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | $note + {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") && append "$(lockstamp "$l")" \
+    && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") && append "$(lockstamp "$l")" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the Tests page's card about $(jq -r --argjson i "$i" '.[$i] | .file // .title' <<<"$rec") could not be picked" >&2; return 1; }
   exec {lock}>&-; nowpicked "$(jq -c --argjson i "$i" --arg c "$card" '.[$i] | [.id, .card, (.was // [])[], $c] | map(strings)' <<<"$rec")" "$card"; echo "$card 0 false"
 }
@@ -386,12 +385,12 @@ tcback() { # <keep: tcfirst()'s, a json list or null> [entries with parent depen
 }
 # The rows of testpick()'s reading ("<index> <place in the order, or null> <kind>", of <the record's cards json>) that
 # may be picked, as "<index> <kind>" lines: given the order's first ready issue, only a card placed before it in <the
-# order>; with NOWCARDS, only a card whose entry it names; else, in a pick (not a look: TCPROBE) with OVLCARDS, only a card whose entry id it lists (overlap(), lib/pick.sh). False when the issue's place cannot be read.
+# order>; with NOWCARDS, only a card whose entry it names. False when the issue's place cannot be read.
 tcready() { # <rows> <the record's cards json> <the order> [the first ready issue]
   local below=null i pl k
   [ -z "${4:-}" ] || below=$(jq -n --argjson o "$3" --argjson f "$4" '$o | index($f)') || return 1
   while read -r i pl k; do
-    [ -n "$i" ] && { [ "$below" = null ] || { [ "$pl" != null ] && [ "$pl" -lt "$below" ]; }; } || continue; [ -z "${NOWCARDS:-}" ] || jq -e --argjson i "$i" --argjson w "$NOWCARDS" '.[$i] | [.id, .card, (.was // [])[]] | any(.[]; strings | IN($w[]))' <<<"$2" >/dev/null || continue; [ -z "${OVLCARDS:-}" ] || [ -n "${NOWCARDS:-}${TCPROBE:-}" ] || jq -e --argjson i "$i" --argjson w "$OVLCARDS" '.[$i].id | IN($w[])' <<<"$2" >/dev/null || continue; [ -z "${REDFILES:-}" ] || [ -n "${TCPROBE:-}" ] || jq -e --argjson i "$i" --argjson rf "$REDFILES" "$TAREDFIX"'.[$i] | redtest($rf)' <<<"$2" >/dev/null || continue
+    [ -n "$i" ] && { [ "$below" = null ] || { [ "$pl" != null ] && [ "$pl" -lt "$below" ]; }; } || continue; [ -z "${NOWCARDS:-}" ] || jq -e --argjson i "$i" --argjson w "$NOWCARDS" '.[$i] | [.id, .card, (.was // [])[]] | any(.[]; strings | IN($w[]))' <<<"$2" >/dev/null || continue; [ -z "${REDFILES:-}" ] || [ -n "${TCPROBE:-}" ] || jq -e --argjson i "$i" --argjson rf "$REDFILES" "$TAREDFIX"'.[$i] | redtest($rf)' <<<"$2" >/dev/null || continue
     echo "$i $k"
   done <<<"$1"
 }

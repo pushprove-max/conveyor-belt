@@ -13,8 +13,9 @@ checkfit() { # <worktree> <old head> <new head> <command>
 }
 
 # Command substitution would lose TREECHECKAS before the next cardtest.
-cardcheck() { # <worktree> (sets out)
+cardcheck() { # <worktree> [post base] (sets out)
   local log status
+  if [ -n "${2:-}" ]; then local -x CONVEYOR_CHECKS_BASE=$2; fi
   log=$(mktemp) || { out="the engine could not open a log for the checks"; return 2; }
   treecheck "$1" > "$log"; status=$?
   out=$(<"$log")
@@ -35,7 +36,7 @@ treecheck() { # <worktree> [cached: lookup only | post: report a stopped command
   t=$(treeof "$1") || { echo "the worktree's tree could not be read for the checks"; return 2; }
   k=$d/$h-$t
   local normal=''
-  [[ -z ${2:-} && ! -e $1.whole ]] && normal=1
+  [[ -z ${2:-} && -z ${CONVEYOR_CHECKS_BASE:-} && ! -e $1.whole ]] && normal=1
   if [[ -s $k.rc && -f $k.out ]]; then r=$(<"$k.rc"); fi
   # An exact failure still goes to the fix session without spending another retry.
   if [ "${2:-}" = cached ]; then

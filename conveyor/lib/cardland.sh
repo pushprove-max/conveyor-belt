@@ -86,7 +86,7 @@ cardready() {
 # pass of the review loop), landed or out (its landing did not land: landconflict()). Its own steps say
 # again (this loop again) or '' (on).
 cardlanding() {
-  local testline
+  local testline deferred=''
   [ -z "$docpass" ] || restorepass "$c" "$n" "$wt" || return
   away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''
@@ -171,12 +171,12 @@ mergeparse() {
   [ -n "${parsecheck:-}" ] || return 0
   if [ "$#" = 2 ]; then out=$1; t=$2; else out=$(parses "$wt"); t=$?; fi
   [ $t != 0 ] || { parsecheck=''; return 0; }
-  [ $t = 1 ] || { block "$c" "$n" "$wt" "the engine could not check that the files of the merge onto main parse, so nothing landed: $out"; return; }
-  [ -z "$pfix" ] || { block "$c" "$n" "$wt" "a file the card's merge onto main changed still does not parse after its one fix session; nothing landed."$'\n'"$out"; return; }
-  pfix=1; rm -f "$wt.ready" "$wt.rerun"; echo 'merge in doubt: a file of the merge onto main did not parse' > "$wt.whole"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
-  redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt"$'\n\n# A file no longer parses after the card\'s change was merged onto main: fix that and nothing else\nA merge can keep lines of both sides that do not go together. Each file that fails, the check run on it and its output:\n'"$out" fix) \
+  [ $t = 1 ] || { block "$c" "$n" "$wt" "the engine could not check that the changed files parse, so nothing landed: $out"; return; }
+  [ -z "$pfix" ] || { block "$c" "$n" "$wt" "a changed file still does not parse after its one fix session; nothing landed."$'\n'"$out"; return; }
+  pfix=1; rm -f "$wt.ready" "$wt.rerun"; echo 'a changed file did not parse' > "$wt.whole"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
+  redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt"$'\n\n# Fix only the changed files that do not parse\nEach failed file appears below with the check and its output.\n'"$out" fix) \
     || { block "$c" "$n" "$wt" "fix: $t"; return; }
-  checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "a file no longer parses after the merge onto main: $(sed -n 's/: `.*` failed:$//p' <<<"$out" | paste -sd ' ' -)" '. + {reason: $r}' <<<"$t")" || return
+  checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "these changed files do not parse: $(sed -n 's/: `.*` failed:$//p' <<<"$out" | paste -sd ' ' -)" '. + {reason: $r}' <<<"$t")" || return
   go=next
 }
 # Just before each review session (cardreview(), lib/card.sh, beside pretest(), after the review gate's fixes), the checks with no model call, each with its own fix
@@ -206,7 +206,11 @@ prereview() {
 # project's checks; then its changed tests. go: '' (the run ended, its exit in rc), again (the
 # failed product check is its run's result) or next.
 cardtest() {
-  local parsing=${parsecheck:-}
+  local parsing=${parsecheck:-} checkbase=''
+  deferred=''
+  if [ "$n" = 0 ] && [ -e "$MAINRED" ]; then
+    checkbase=$(redbase "$c") || { block "$c" "$n" "$wt" "Could not read the checks for $c."; return; }
+  elif [ "$n" != 0 ] && pushbatch card; then deferred=batch; fi
   mergeparse; sx=$?; [ -z "$parsecheck" ] || return $sx
   # Each landing lint fix goes back to review before lintgate() checks for new or repeated findings.
   # Then the pre-push hook's persisted-contract check (contractgate(), lib/contract.sh): a refusal goes to one fix session and back to review the same way. Then the Test step begins, and main's push checks on the card's change (pushgate(), lib/contract.sh): a failure, or a run past its time limit, blocks it.
@@ -233,9 +237,9 @@ cardtest() {
   if [ -n "${LANDHEALSFIX:-}" ] && [ -n "${healsbase:-}" ] &&
     jq -e --arg base "$healsbase" --arg tree "$(treeof "$wt")" '
       .state=="running" and .checked.base==$base and .checked.tree==$tree and $tree!=""' "$HEALSFIX" >/dev/null; then t=pass
-  elif [ -z "$parsing" ] && fitpassed "$wt" "$issue" "$n"; then t=pass
+  elif [ -n "$deferred" ] || { [ -z "$checkbase" ] && [ -z "$parsing" ] && fitpassed "$wt" "$issue" "$n"; }; then t=pass
   else
-    cardcheck "$wt"; t=$(testroute checks $?)
+    cardcheck "$wt" "$checkbase"; t=$(testroute checks $?)
   fi
   [ "$t" != block ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
   if [ "$t" = checkfix ]; then
@@ -246,7 +250,7 @@ cardtest() {
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
     redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$t" fix builder "$t" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c '. + {reason: "the project'"'"'s checks failed (test.checkCommand)"}' <<<"$t")" || return
-    cardcheck "$wt"; sx=$?
+    cardcheck "$wt" "$checkbase"; sx=$?
     [ "$sx" != 2 ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
     [ "$sx" = 0 ] || { block "$c" "$n" "$wt" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return; }
     go=next; return
@@ -283,7 +287,7 @@ cardtest() {
         return 0
       fi
     else
-      tests "$wt"; rc=$?
+      tests "$wt" '' "$deferred"; rc=$?
     fi
     [ $rc != 0 ] || slowtests "$wt" || :
   fi

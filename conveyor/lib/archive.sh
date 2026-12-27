@@ -118,7 +118,7 @@ dispatchlog() { # <action> <card> <kind> <event: microseconds or landing UTC> <c
      choice: $choice, started: $started, time: ($started / 1000000 | floor | todate)}') &&
     archline "$DISPATCHLOG" "$row" || echo "conveyor: could not log $1 for $2 in $DISPATCHLOG" >&2
 }
-# Moves lines of <file> (DISPATCHLOG; OVLLOG, lib/ovlcards.sh) whose time is over ARCHIVE_DAYS days old, at
+# Moves lines of <file> (DISPATCHLOG; OVLLOG, lib/paths.sh) whose time is over ARCHIVE_DAYS days old, at
 # each archive run, to <prefix>-YYYY-MM.jsonl.gz (the month of the line), the rest kept live, in their order. A line with no time
 # stays live; with none to move, no file changes. The archive is written first: a run stopped before the rewrite leaves
 # lines in both, never in neither.

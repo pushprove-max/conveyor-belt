@@ -246,6 +246,23 @@ t_wakeapproval() {
   grep -qx 7 "$T/$CASE/run.out" || fail "wake pick missed approval for #7: $(cat "$T/$CASE/run.out")"
 }
 
+# A full belt used to start a background overlap check after reading saved issues.
+t_fullpicknoworker() {
+  setup '[]'
+  fx_in 'building=1 cap=1 inuse=1 now=running left=1 ovlfile=$STUB/early
+    nopack="" old="" nocli="" mhold="" bhold="" ctl=$(ctl)
+    declare -A mine=()
+    urgent() { :; }; redfix() { :; }; redtests() { :; }
+    ghwait() { return 1; }; apifresh() { return 1; }
+    issuesaved() { issues="[]" issueseen="{}"; }
+    nowclosed() { echo checked; }; slotturn() { :; }
+    ovlahead() { echo worker; }
+    turneligible || exit 1
+    wait'
+  [ "$RC" = 0 ] && grep -qx checked "$T/$CASE/run.out" && ! grep -qx worker "$T/$CASE/run.out" ||
+    fail "full belt should check closed issues without starting a worker: $(cat "$T/$CASE/run.out")"
+}
+
 # A failed control refresh or slot update at capacity counted toward ending the loop.
 t_fullpickretry() {
   setup '[]'

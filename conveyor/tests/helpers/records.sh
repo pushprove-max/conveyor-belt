@@ -33,6 +33,3 @@ cardrecline() {
     '{card: $c, issue: $n, step: $s, time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "r"} * $x' >> "$ST/cards.jsonl" \
     || fail "the line $3 of $1 could not be written"
 }
-# The same-file check's model for a turn a case runs (CONVEYOR_OVERLAP_CMD): it keeps the prompt in $T/$CASE/asked and
-# answers NONE, so the check holds no issue back.
-asknone() { printf 'cat > %q; echo NONE' "$T/$CASE/asked"; }

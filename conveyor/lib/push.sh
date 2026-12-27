@@ -236,7 +236,7 @@ pushone() { # <card> <issue> [<commit>]
   # and that commit is pushed: one that lands meanwhile waits for the next push. A full run still owes batch checks.
   at=${want:-refs/heads/$BRANCH}
   sha=$want
-  if { [ -n "$want" ] && pushbatch; } || { [ -z "$want" ] && sha=$(mainsha); }; then
+  if [ -n "$want" ] || sha=$(mainsha); then
     pushing "$sha" tests; pushtests "$1" "$2" "$sha" "${before[@]}" || return 1; at=$sha
   fi
   # A pre-push hook that failed naming test files that each pass alone (hookalone()) failed under load, not in the
@@ -1009,7 +1009,7 @@ PUSHMATCH='def pushmatch($p):
     or any(.cases[]?; (.file | strings | if $p.failedChecks then . else .[0:100] end) | IN($keys[]));'
 # The last push failed its check (kind check) on the commit main is at now: the loop does not push again until main
 # moves (a fix lands), for the check fails the same way on the same commit. A failure of the run before the push
-# (pushtests()) holds it only while the push check is on (pushcheck()): turned off, that run does not run again. One of
+# (pushtests()) holds it while the push check is on (pushcheck()) or a landing still owes deferred checks. One of
 # every test file (PUSHALL) holds it only while that run is still the one that runs (pushall()): once the owner picks
 # the linked files, those run. Bug: that failure held the commit, so the run the owner picked never started.
 checkheld() { # [batchcheck: a later tip also waits for every open fix for the failed checks while the failed commit is unpushed]
@@ -1216,7 +1216,9 @@ runpushed() { # [push held for a batch]
 # loop pushes no landing until its run is due (batchdue(), pushturn()); then the landings since the last push go in one
 # push, and the run before it (pushtests(), lib/pushrun.sh) runs on them all whether Test before a push is on or off.
 # Off (the default, and a record that does not read), each landing is pushed as it comes.
-pushbatch() { [ "$(ctl 2>/dev/null | jq -r '.rules.pushbatch' 2>/dev/null)" = true ]; }
+pushbatch() { # [card: only defer work when automatic pushes are on too]
+  ctl | jq -e --arg mode "${1:-}" '.rules | .pushbatch == true and ($mode != "card" or .push == true)' >/dev/null
+}
 PUSHBATCHWAIT='the rule Push after a combined test run holds the push until its run is due (pushbatchwhen)'
 # The run of the rule Push after a combined test run is due, as the control record's rules.pushbatchwhen says: a number
 # of landings, when that many of the landings in main are not at origin (atorigin()); a UTC time of day (HH:MM), when
@@ -1807,7 +1809,7 @@ blockhead() { # <reason>
     'the last review said NO-GO and named no finding to file'*) echo 'the last review said NO-GO but named no finding to file' ;;
     'the session said that main already fixes the issue'*) echo 'the engine could not check that main already fixes the issue' ;;
     'a commit trailer the pack requires is missing'*) echo 'a commit trailer that the pack requires is missing after the fix session' ;;
-    "a file the card's merge onto main changed still does not parse"*) echo 'a file of the merge onto main does not parse after the fix session' ;;
+    "a changed file still does not parse"*) echo 'a changed file does not parse after the fix session' ;;
     'the card landed, but '* | 'the batch of the card landed, but '*) echo 'the card landed, but the engine could not finish its last step' ;;
     # The follow-up filer's failures (followups(), lib/followups.sh), as blocked lines written before cardland.sh filed
     # them after the landing give them (now "the card landed, but ...", above).

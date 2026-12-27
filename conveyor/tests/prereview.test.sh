@@ -196,7 +196,7 @@ t_prereviewparse() {
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in "$PREREVIEW"'parsecheck=1 pretested=1 FIX="echo true > b.sh && git add b.sh"
     go=end; cardreview; echo "go=$go pass=$pass parsecheck=$parsecheck" >> "$o"; pass=$((pass + 1)); go=end; cardreview'
-  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "session: # A file no longer parses after the card's change was merged onto main: fix that and nothing else|go=next pass=0 parsecheck=1|review" ] \
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "session: # Fix only the changed files that do not parse|go=next pass=0 parsecheck=1|review" ] \
     || fail "cardreview() with parsecheck set and its tests run (pretested) did not run the merge's parse fix before the review, as a round with no review: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
 
@@ -208,7 +208,7 @@ t_prereviewparselint() {
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in "$PREREVIEW"'parsecheck=1 kept=1 LINTFIX=1 FIX="echo true > b.sh && git add b.sh"
     go=end; cardreview; echo "go=$go pass=$pass" >> "$o"'
-  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "session: # A file no longer parses after the card's change was merged onto main: fix that and nothing else|go=next pass=0" ] \
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "session: # Fix only the changed files that do not parse|go=next pass=0" ] \
     || fail "cardreview() with parsecheck set and a kept review ran the review gate's lint fix before the merge's parse fix: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
 
@@ -301,7 +301,7 @@ t_pretestfitparse() {
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in "$PRETEST"'FIT="echo if > b.sh && git add b.sh && parsecheck=1 RED=1"; FIX="echo true > b.sh && git add b.sh"
     go=end; pretest; echo "go=$go pass=$pass" >> "$o"'
-  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "tests 1|session: # A file no longer parses after the card's change was merged onto main: fix that and nothing else|go=next pass=0" ] \
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "tests 1|session: # Fix only the changed files that do not parse|go=next pass=0" ] \
     || fail "pretest() sent a card fitted onto a red main to its review with the merge's files not parsed: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
 

@@ -9,7 +9,37 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # utcat(), keptsnap(), keptline(), keptread()
+
+# A stale commit must not close an issue or mark a queued card done for its dependants.
+t_ovlclose() {
+  local id=c20261101T000100-p-0
+  setup "[$(issue 5 2000-01-01T00:00:00Z P1)]"
+  ctlset '.held=[5] | .covered={"5":{sha:"abc"}}'
+  mkdir -p "$ST/testactions" && jq -cn --arg id "$id" '{cards:[{id:$id,title:"Fix",body:"b",held:true,covered:{sha:"abc"}}]}' > "$ST/testactions/cards.json" || fail "queue covered card"
+  loop shut 5 --covered bad && fail "a stale commit closed #5"
+  loop shut "$id" --covered bad && fail "a stale commit closed $id"
+  loop shut "$id" --covered abc &&
+    jq -es --arg id "$id" 'any(.[]; .card==$id and .step=="landed" and .done=="main" and (.reason | contains("abc")))' "$ST/cards.jsonl" >/dev/null &&
+    jq -e --arg id "$id" 'any(.cards[]; .id==$id and .card==$id and (.held | not))' "$ST/testactions/cards.json" >/dev/null ||
+    fail "the queued card was not shut as done on main in abc"
+}
+
+# Closing #5 must leave the records lock free and preserve a concurrent hold on #6.
+t_ovllock() {
+  setup "[$(issue 5 2000-01-01T00:00:00Z P1),$(issue 6 2000-01-02T00:00:00Z P1)]"
+  ctlset '.held=[5] | .covered={"5":{sha:"abc"}}'
+  fx_in 'ghgate() {
+      unset GHGATE
+      flock -n "$STATE" true && locked control hold 6
+    }
+    GHGATE=ghgate; set -- shut 5 --covered abc; . "$CODE/commands/shut.sh"'
+  [ "$RC" = 0 ] && grep -qx 5 "$STUB/closed" &&
+    grep -qx -- '--comment Already done on main in abc.' "$STUB/close-comments" &&
+    jq -e '(.held | sort) == [5,6] and .covered["5"] == null' "$ST/control.json" >/dev/null ||
+    fail "closing #5 blocked or lost the concurrent hold: $(cat "$T/$CASE/run.out")"
+}
 
 # The kept Board offered both actions again after a release or close, even when close kept the issue held.
 t_snapkeptcovered() {

@@ -578,6 +578,7 @@ class CardRecord(Shape):
     yesFrom: ANum = ABSENT
     contractWaived: AStr = ABSENT  # landed: the owner's reason to let it past the persisted-contract check (landone())
     passedOn: Annotated[str, commit] = ABSENT  # landed on a different parent from the one tested
+    batchChecks: Literal[True] = ABSENT  # landed with checks due before push, or their failed push
     zeroTests: Literal[True] = ABSENT  # landed: with no linked test after it went back once for one (lib/zerotests.sh)
     landedDiffers: Literal[True] = ABSENT  # landed: its change is not the one its hidden tests ran on (hiddenlanded(), lib/hidden.sh)
     open: AStrs = ABSENT  # older cards that kept their issues open for unmet items

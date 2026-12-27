@@ -32,8 +32,7 @@
 # hold of the issue takes its entry out, unless a split holds it as its umbrella (control hold, below); a closed issue
 # keeps it, so the release still shows if the issue is reopened.
 # The entry of an issue not the owner's (openedby's role collaborator or outside, lib/paths.sh) is {at, sum: the sha256
-# of its body then}, the body and its title then kept in RELBODIES (relsums(); after the same-file check's own Depends on line, the new
-# body and its sum: relkeep(), lib/pick.sh); changed is added, the login of who changed the body after
+# of its body then}. RELBODIES keeps its body and title (relsums()). The changed field names who edited the body after
 # the release, once the pick holds it again for that (edited(), lib/pick.sh). The owner's own issue keeps the time alone.
 # filing is null, or the newest issue's number when the Foreman's filing hooks began a command that may file an issue
 # (`control filing on`): while it is set, adopt() holds a follow-up opened after it too.
@@ -1729,7 +1728,7 @@ cardpick() { # <issue>
 # from its events, as agyread.jq reads them. A Codex call cut off before its turn completed (the timeout) has its
 # running total read from the session file Codex kept (rollout()), as judgecall() (lib/review.sh) reads a review
 # judge's. The file is kept: the Board reads Codex's session files for its usage reading and API spend. Its callers:
-# pickcall() (below), splitcall() (lib/slices.sh), overlapcall() (lib/ovlcards.sh) and cardnotesask() (lib/relnotes.sh).
+# pickcall() (below), splitcall() (lib/slices.sh) and cardnotesask() (lib/relnotes.sh).
 askuse() { # <agent> <folder> <model> <effort> <seconds>
   local s run u=''
   case $1 in
@@ -2659,17 +2658,15 @@ signinpause() { # <reason>
 # (the dependency would not stop it), and a remove of a number the issue's lines do not name. Runs in the main
 # checkout, so gh reads and writes that project's issues.
 depends() ( # <issue> <add|remove> <issue>...
-  local n=${1:-} how=${2:-} x open body title='' new d cyc fields=number,body
+  local n=${1:-} how=${2:-} x open body new d cyc
   [ $# -ge 3 ] && [ $# -le 22 ] && [[ $how =~ ^(add|remove)$ ]] || { echo "usage: conveyor.sh control depends <issue> <add|remove> <issue>..." >&2; exit 2; }
   for x in "$n" "${@:3}"; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh control depends <issue> <add|remove> <issue>..." >&2; exit 2; }; done
   shift 2
   if [ "$how" = add ]; then for x; do [ "$x" != "$n" ] || { echo "conveyor: #$n cannot depend on itself; nothing changed" >&2; exit 2; }; done; fi
   cd "$MAIN" || exit 1
-  [ -z "${DEPSBODY:-}" ] || fields=number,title,body
-  open=$(openissues "$fields") || { echo "conveyor: the open issues could not be read; nothing changed" >&2; exit 1; }
+  open=$(openissues number,body) || { echo "conveyor: the open issues could not be read; nothing changed" >&2; exit 1; }
   body=$(jq -ec --argjson n "$n" '.[] | select(.number == $n) | .body // ""' <<<"$open") \
     || { echo "conveyor: #$n is not an open issue of this project; nothing changed" >&2; exit 2; }
-  [ -z "${DEPSBODY:-}" ] || title=$(jq -ec --argjson n "$n" '.[] | select(.number == $n) | .title // ""' <<<"$open") || exit 1
   if [ "$how" = add ]; then
     for x; do jq -e --argjson x "$x" 'any(.[]; .number == $x)' <<<"$open" >/dev/null \
       || { echo "conveyor: #$x is not an open issue of this project; #$n cannot depend on it; nothing changed" >&2; exit 2; }; done
@@ -2697,10 +2694,7 @@ depends() ( # <issue> <add|remove> <issue>...
       else [$l[] | if dep then (gsub("(?<r>\(deprepo))#"; "\(.r)\u0001") | reduce $v[] as $k (.; gsub(",\\s*(?<![A-Za-z0-9_./-])#\($k)(?![0-9])"; "")
             | gsub("(?<![A-Za-z0-9_./-])#\($k)(?![0-9])\\s*,?\\s*"; "")) | gsub("\u0001"; "#")) as $d
           | if $d == . then . elif $d | test("#[0-9]") then $d else empty end else . end] | join("\n") end' --args "$@") || exit 1
-  # With DEPSBODY (a file: overlap(), lib/pick.sh), the body read and the body written, {was, now}, go there: here both
-  # the body read, as nothing is written.
-  [ "$new" != "$body" ] || { [ -z "${DEPSBODY:-}" ] || { jq -cn --argjson w "$body" '{was: $w, now: $w}' > "$DEPSBODY" && printf '%s\n' "$title" > "$DEPSBODY.title"; } \
-    || echo "conveyor: #$n: the body read could not be kept in $DEPSBODY" >&2
+  [ "$new" != "$body" ] || {
     echo "conveyor: #$n already depends on $(printf '#%s, ' "$@" | sed 's/, $//'); nothing changed"; exit 0; }
   if [ "$how" = add ]; then
     # A cycle this change makes: one that holds the issue and was not there before it. The cards are read as the pick
@@ -2712,9 +2706,6 @@ depends() ( # <issue> <add|remove> <issue>...
     [ -z "$cyc" ] || { echo "conveyor: #$n depending on $(printf '#%s, ' "$@" | sed 's/, $//') would make a dependency cycle ($cyc): none of them would ever be picked; nothing changed" >&2; exit 2; }
   fi
   jq -j . <<<"$new" | gh_write issue edit "$n" --body-file - >/dev/null || { echo "conveyor: the body of #$n could not be written; nothing changed" >&2; exit 1; }
-  # With DEPSBODY, the body read and the body written, {was, now}, go there, and the issue title in $DEPSBODY.title.
-  [ -z "${DEPSBODY:-}" ] || { jq -cn --argjson w "$body" --argjson b "$new" '{was: $w, now: $b}' > "$DEPSBODY" && printf '%s\n' "$title" > "$DEPSBODY.title"; } \
-    || echo "conveyor: #$n: the body written could not be kept in $DEPSBODY" >&2
   # A first dependency it waits on, added after a release the snapshot has not judged yet (movedsaw(), snaptail.py), is not what held
   # it then. What it waited on before is read as the snapshot reads it (waits(): open and not landed, and its follow-ups,
   # with another repository's issue in its state as asked (far); baddeps: a line that is not a list of #N holds it too).
@@ -3145,8 +3136,7 @@ nowpicked() { # <names, a JSON list> <card>
     || echo "conveyor: card $2 stays in the control record's now list, though it was picked" >&2
 }
 # The sha256 of an issue's or queued card's title and body (compact JSON [title, body]):
-# shared by ovlhold(), ovlsums(), ovlkeep(), tcovl() and testcardact() so every hold, release
-# and Depends-on adjustment hashes the exact same text.
+# ovlsums() and tcovlsums() must hash the same text on release.
 ovlsum() { # stdin: JSON object -> sha256 of [title, body]
   local j s
   j=$(jq -ce '[.title, (.body // "")] | select(all(type == "string"))') || return 1

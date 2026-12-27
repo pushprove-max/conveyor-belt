@@ -11,6 +11,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcsetup: the records of the cards with no GitHub issue
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh" # serveeng()
 
 # A closed fix left new cases on the same commit without a card, even at the next pick.
 t_redafterclose() {
@@ -137,8 +138,11 @@ for minutes in (10, 20):
 t_redcap() {
   local lp t red='select(.step == "picked") | if .mainRed then "red\(.mainRed[0:1])" else .issue end'
   setup "$(jq -cs . <(issue 1 2026-01-01 P1) <(issue 5 2026-01-05 P1))"
+  G=$STUB sandboxstubs
   printf '%s\n' 'DONE-WHEN: D1 holds' "$GO" > "$STUB/review.1"; mkdir -p "$T/$CASE/cards"; loop control cap 1 >/dev/null || fail "cap 1 was refused"
-  tune '.tunables.poll = 1'; watchturns
+  tune '.tunables.poll = 1'
+  local TURNS=$T/$CASE/turns
+  : > "$TURNS"
   # A fix card (its worktree ends -0) is labelled as a P0 bug: the first (its card id in building.0) adds a line to
   # a.txt, and main's red case (the run on main, mainrun-cmd) holds that a.txt has that line, so it fails on main's code
   # without the change and passes with it (bugproof.sh redproof()); the second fails its build at once. Any other build holds until
@@ -153,13 +157,17 @@ t_redcap() {
 while [ -d "$STUB" ] && [ ! -e "$STUB/go$n" ]; do sleep 0.1; done; [ "$n" = 0 ] || exit 1
 echo two >> a.txt
 answer "{\"type\":\"result\",\"is_error\":false,\"result\":\"## Done when\\nD1 met: a.txt holds the line the red case reads\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}"; exit 0' > "$STUB/build"
-  # loop: no direct call shows these checks: the turns' order of picks beyond the cap, the landing and the queued card's start are the loop's own
-  ( loop run > "$STUB/run.out" 2>&1 ) & lp=$!
+  # Count completed turns even when a wake or an expired deadline skips the sleep.
+  # loop: only the loop orders the picks beyond the cap, the landing and the queued card's start.
+  serveeng "$SRC" '
+    eval "saved_$(declare -f runends)"
+    runends() { echo "$R" >> "$TURNS"; saved_runends; }
+    run' > "$STUB/run.out" 2>&1 & lp=$!
   wait_until '[ -e "$STUB/building.1" ]' 'cat "$STUB/run.out"' || fail "#1 did not start: $(cat "$STUB/run.out")"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: null},
     {sha: "2222222222222222222222222222222222222222", cases: [{case: "b.test: two", file: "b.test", by: "c2", files: [], last: ""}], card: null}]}' > "$ST/mainred.json"
   t=$(grep -cxF "$R" "$TURNS")
-  # The next turn: the first that reads the record. A turn counts as it starts its sleep: one already past its read
+  # The next turn: the first that reads the record. A turn counts at runends(): one already past its read
   # when the record was written, and the one after the pick, which may start before the pick is seen here, count too.
   wait_until "jq -e 'select(.step == \"picked\" and .mainRed)' \"\$ST/cards.jsonl\" >/dev/null" 'cat "$STUB/run.out"' \
     || fail "D1: the main-red fix card did not start with the cap reached: $(cat "$STUB/run.out")"
@@ -228,8 +236,7 @@ t_redfixwaiting() {
 # its ordinary pick took the oldest red entry (0000), a fix that does not end the wait, while the loop's fix card cfix
 # waited for main on 2222's case: the last free slot went to 0000's card, and 2222's fix waited until that card ended.
 # Cap 2, cfix waiting in the real mainwait() as in t_redfixwaiting; the turn's ask (turnask(), in run()'s variables as
-# pickplan.test.sh's PPTURN sets them) and its pick (turnpick(); cardrun() only says; the same-file check, not under
-# test, counted done for the turn: OVLTURN) start the fix card of 2222 under the cap.
+# pickplan.test.sh's PPTURN sets them) and its pick start the fix card of 2222 under the cap.
 t_redfixbelowcap() {
   setup "[$(issue 7 2026-01-01)]"
   local s; s=$(git -C "$R" rev-parse HEAD)
@@ -239,7 +246,7 @@ t_redfixbelowcap() {
     {sha: "2222222222222222222222222222222222222222", cases: [{case: "b.test: two", file: "b.test", by: "c2", files: [], last: ""}], card: null}]}' > "$ST/mainred.json"
   fx_in 'cd "$R" || exit 8; append "$(line cfix 0 picked ok "{\"mainRed\": \"1111111111111111111111111111111111111111\"}")" || exit 8
     cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
-    declare -A shuts=() took=() mine=(); asking="" urgent="" building=1 cap=2 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues="" OVLTURN=done
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=1 cap=2 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     mainwait "$CARDS/cfix" '"$s"' "b.test: two" & p=$!; mine[$p]="cfix 0"
     wait_until "[ -s \"\$CARDS/cfix.live\" ]" || echo "mainwait wrote no live record"
     turnask > /dev/null 2>&1; turnpick; kill "$p"; wait'

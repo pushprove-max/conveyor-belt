@@ -65,7 +65,7 @@ recordend() {
   # Keep the direct-read signal until a busy push has finished its last check.
   if [ -e "$recorddir/direct" ]; then pushjoin finish; fi
   recordstop
-  rm -f "$recorddir/sock" "$recorddir/failed" "$recorddir/overlap" "$recorddir/overlap.new" "$recorddir/stuck"
+  rm -f "$recorddir/sock" "$recorddir/failed" "$recorddir/stuck"
   rm -f "$recorddir/pushturn" "$recorddir/pushturn.new" "$recorddir/direct"
   rmdir "$recorddir"
   recorddir=''

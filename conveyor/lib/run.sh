@@ -510,8 +510,8 @@ refusetell() {
 }
 # Picks after a wake, by run(): none when their inputs did not change (pickidle(), lib/turns.sh), else turnpicks()
 # (lib/pick.sh), whose status it returns (1 for none). Once they started a card, what the loop says of itself
-# (turnsay()), counted again whole (cardsbusy()): a card can end or start to wait during the picks (the same-file check
-# can take OVERLAP_TIMEOUT). Bug: only running and cards were counted again, and loop.json said the loop's old building
+# (turnsay()), counted again whole (cardsbusy()): a card can end or start to wait during the picks.
+# Bug: only running and cards were counted again, and loop.json said the loop's old building
 # and waiting counts beside them.
 turnpickstep() {
   local was=$started hb idle=''
@@ -736,10 +736,6 @@ turneligible() {
   fi
   if [ -z "${1:-}" ] && [ -z "$asking$issuewhy" ] && [ "$now" = running ] && [ -z "$nopack" ] && ! ghwait >/dev/null && issuesaved; then
     nowclosed "${ctl:-}" "$issues" "$issueseen"
-    if [ "$cap" -gt 0 ] && [ "$building" -ge "$cap" ] && [ -z "$old$nocli$mhold$bhold" ] &&
-        [ "$left" != 0 ] && ! apifresh && [ -n "${ovlfile:-}" ]; then
-      ( ovlahead "$issues" "$ctl" ) 8>&- </dev/null &
-    fi
   fi
   if [ "$lastwhy" != "$issuewhy" ]; then
     [ -z "$issuewhy" ] || echo "conveyor: $issuewhy" >&2
@@ -797,9 +793,8 @@ issuework() {
 # shellcheck disable=SC2034 # TURNWHY is read by turnpicks() in lib/pick.sh
 turnpick() {
   local pickat=${EPOCHREALTIME/[.,]/}
-  local OVLAHEAD='priority pick'
   local TURNBUILDING=$building TURNOTHER=${others:-} TURNOWN TURNOFF=${landingcards:-} mode='' p
-  local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} OVLREL=- OVLQ='' JUDGED='' RELSEEN=- NOWSEEN LANESEEN=''
+  local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} NOWSEEN
   TURNWHY=none picked=''
   [ "$asking" = 1 ] || return 1
   TURNOWN=${runcards-$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)}
@@ -952,7 +947,6 @@ run() { # [max-cards] [serve]
   runtraps
   local CONVEYOR_STDB_SOCK recordtried='' failures=0
   recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 1
-  local ovlfile=$recorddir/overlap
   export CONVEYOR_STDB_SOCK=$recorddir/sock
   recordstart || recordfault "The record server failed to start. No card picked."
   rm -f "$ST/record.error" || exit 1

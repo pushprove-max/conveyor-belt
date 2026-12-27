@@ -180,9 +180,14 @@ If Conveyor cannot find a light model, set the seat with the command above.
   after their tests pass on main (even with `push.check` off). Lint, the project checks and `test.checkCommand` run
   once on the batch in place of the separate checks after landing. After a failure, the batch waits until main
   moves and all fix cards for the failed checks or test files close or land.
+  With `push` on too, ordinary cards run only their own changed tests before landing. The Card Spine, linked
+  tests and `test.checkCommand` wait for the batch. Main-red fix cards keep their full Test step. A fix for a
+  failed batch check uses the same base as the batch. If Conveyor builds itself, run the loop
+  from an install so it cannot load unchecked changes from the checkout.
   The push line names the landing that broke a test file, or
   says that it failed before those landings. When every fix card of a failed release has landed, the loop pushes
-  them without waiting for the batch. Off, the loop pushes each landing as it comes.
+  them without waiting for the batch. Off, the loop pushes each landing as it comes. It still runs any deferred
+  checks and tests before it pushes cards that landed while batching was on.
 - `pushbatchwhen`: when the run of Push after a combined test run is due: a number of landings not pushed (1 to 100),
   or a UTC time of day, `HH:MM`. The default is in `lib/control-defaults.json`.
 - `pushbatchtests` selects the files. `linked` (the default) runs the Card Spine and the files linked to the landings.
@@ -2110,7 +2115,7 @@ tests it says cover a changed file are its tests, and a file more than half the 
 suite. A card's run never adds to the map; the whole test on main and
 `release-prep` make the map again when it is due (`test.mapAge`, or another test command), from the coverage that the
 run collects (Node and Python), with no second run of the suite.
-In this repository, the Card Spine (`test.cardSpine`) picks the tests of a card: each Spine file and the test files
+In this repository, the Card Spine (`test.cardSpine`) picks the usual tests of a card: each Spine file and the test files
 that the card's change adds or changes, each run alone by `.conveyor/test-file.sh` (`test.fileCommand`).
 The pack's `test.spineHelpers` lists up to 100 files the Spine tests share, by path from the repository root.
 `tests reset` keeps the files in both lists. It leaves `pipelineFiles` unchanged. A review finding on a helper
@@ -3370,7 +3375,7 @@ does not run again. Such a run does not run the whole suite again.
 - **Push anyway** (`full-test anyway <run id>`), beside a red result: after a confirm that names the failed cases, the
   commit that red run tested is pushed with no new suite run, logged (`fulltest.jsonl` in the state folder) as the owner's
   push over a red suite, with the Board user who confirmed it. The Board sends the id of the red run the confirm named;
-  when a later run has ended since, nothing is pushed. With `pushbatch` on, Push landed and Push anyway
+  when a later run has ended since, nothing is pushed. With `pushbatch` on or deferred checks due, Push landed and Push anyway
   both require the batch checks to pass on the selected commit.
 
 A release's suite runs its test files one by one or in parallel. `release-prep` and `release-run` take `--serial` or
@@ -4152,8 +4157,9 @@ After 3 turns with another card waiting or taking the turn, a card keeps its nex
 files while it waits for main or the machine. Those waits do not count toward the limit.
 
 When main moves, Conveyor fits and lands a passed change under one claim lock. The same added and removed
-lines keep their passes for lint, product checks, `test.checkCommand` and tests. A clean three-way merge must
-also pass the parse check. The `landed` line names the base of the pass in `passedOn` when it differs from the
+lines keep their passes for lint, product checks, `test.checkCommand` and tests. A clean three-way merge and
+each card that leaves its checks to the batch must pass the parse check. The `landed` line names the base
+of the pass in `passedOn` when it differs from the
 parent of the commit. A split part must first pass the hidden tests it owes. A card under `CONVEYOR_PUSH_GATE`
 keeps its pass and the hook still runs at push. A change a session had to rework to fit is reviewed and tested
 again. A change confined to the Markdown files that conflicted can keep its test pass. A card

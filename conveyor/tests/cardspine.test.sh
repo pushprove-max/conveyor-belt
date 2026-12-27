@@ -12,6 +12,104 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ownfiles.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+
+# Exercise cardtest with the real check command, file selection, reruns and zero-test decision.
+batchcard() { # <push> <pushbatch> <change> <before> <after> [spine]
+  setup '[]'
+  linkset '{"a.js":["a.test.sh"]}'
+  # shellcheck disable=SC2016 # expanded by the project commands
+  tune --argjson spine "${6-[\"s.test.sh\"]}" '.test.cardSpine = $spine |
+    .test.checkCommand = "echo check-$CONVEYOR_CHECKS_BASE >> \"$STUB/ran\"; test ! -f broken" |
+    .test.fileCommand = "echo $CONVEYOR_TEST_FILE >> \"$STUB/ran\"; :"'
+  loop control rules "push=$1" "pushbatch=$2" >/dev/null || fail "batch rules"
+  fx_wt "$3" s.test.sh : a.js old
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'cd "$R" || exit 2
+    lockfn=$(declare -f locked)
+    '"$PREREVIEW"'
+    eval "$lockfn"
+    away="" tmain="" voids=0 res=GO go=end
+    contractgate() { :; }; pushgate() { :; }; mainredhold() { return 9; }
+    began() { :; }; stepwait() { :; }; slowtests() { :; }; testskip() { return 1; }
+    echo "{}" > "$wt.ready"
+    '"$4"'
+    cardtest
+    [ -z "$go" ] && [ "$rc" = 0 ] && [ ! -e "$wt.zerotests" ] || exit 3
+    '"$5"
+  [ "$RC" = 0 ] || fail "batch card exit $RC: $(cat "$T/$CASE/run.out" "$FXWT.test" "$T/$CASE/order" 2>&1)"
+}
+
+# A pre-review pass must survive the Test step, but a fix to the test must run again without the Spine.
+t_batchcardown() {
+  # shellcheck disable=SC2016 # expanded by fx_in
+  batchcard on on 'echo : > o.test.sh' 'tests "$wt" "" pretest || exit 4
+    ask=$(declare -f slot_ask)
+    slot_ask() { touch "$STUB/asked"; }' '
+    [ ! -e "$STUB/asked" ] && [ "$(cat "$STUB/ran")" = o.test.sh ] || exit 5
+    eval "$ask"
+    echo true >> "$wt/o.test.sh" && git -C "$wt" add -A || exit 6
+    cardtest
+    [ "$rc" = 0 ] && [ -z "$go" ] && [ "$(paste -sd, "$STUB/ran")" = o.test.sh,o.test.sh ]'
+}
+
+# A linked code change must neither bounce nor run its linked file. Unmoved main still needs a parse gate.
+t_batchcardlinked() {
+  # shellcheck disable=SC2016 # expanded by fx_in
+  batchcard on on 'echo "if (" > a.js' '' '
+    [ -z "$TEST_NONE" ] && [ ! -e "$STUB/ran" ] || exit 4
+    failure=$(locked land "$c" "$n" "$wt" "broken (#7)" "{}"); [ $? = 3 ] || exit 5
+    echo "$failure"
+    parsecheck=1
+    mergeparse "$failure" 1
+    mergeparse "$failure" 1' '[]'
+  grep -q 'a.js: .*failed' "$T/$CASE/run.out" && grep -q '^session: .*do not parse' "$T/$CASE/order" &&
+    grep -q '^block: .*still does not parse' "$T/$CASE/order" && ! grep -qi merge "$T/$CASE/order" ||
+    fail "missing parse failure or blamed a nonexistent merge: $(cat "$T/$CASE/run.out" "$T/$CASE/order")"
+}
+
+# A rule change before a second Test step must invalidate the saved own-only pass.
+t_batchcardretest() {
+  # shellcheck disable=SC2016 # expanded by fx_in
+  batchcard on on 'echo fixed > a.js' '' '
+    [ ! -e "$STUB/ran" ] || exit 4
+    bash "$HERE/conveyor.sh" control rules pushbatch=off || exit 5
+    cardtest
+    [ "$rc" = 0 ] && [ -z "$go" ] && [ "$(paste -sd, "$STUB/ran")" = check-,s.test.sh ]'
+}
+
+# Turning batching off after landing must not let a broken change reach origin, even with push.check off.
+t_batchcardowed() {
+  local origin=$T/$CASE/origin before
+  # shellcheck disable=SC2016 # expanded by fx_in
+  batchcard on on 'touch broken' '' '
+    [ ! -e "$STUB/ran" ] && locked land "$c" "$n" "$wt" "broken (#7)" "{}"'
+  before=$(git -C "$origin" rev-parse main) || fail "read origin"
+  loop control rules pushbatch=off >/dev/null || fail "disable batching"
+  fx_in 'cd "$R" && ! push c7 7 && checkheld'
+  [ "$RC" = 0 ] && grep -qx s.test.sh "$STUB/ran" && grep -qx "check-$before" "$STUB/ran" &&
+    [ "$(git -C "$origin" rev-parse main)" = "$before" ] ||
+    fail "deferred checks lost on rule change: $(cat "$T/$CASE/run.out" "$STUB/ran" 2>&1)"
+}
+
+# A main-red fix must check the whole failed range and run the Spine even with both rules on.
+t_batchcardred() {
+  # shellcheck disable=SC2016 # expanded by fx_in
+  batchcard on on 'echo fixed > a.js' 'n=0
+    base=$(git rev-parse HEAD~1)
+    jq -cn --arg b "$base" --arg c "$c" "{reds:[{card:\$c, cases:[], post:{base:\$b}}]}" > "$MAINRED"' '
+    [ "$(paste -sd, "$STUB/ran")" = "check-$base,s.test.sh" ]'
+}
+
+# Either rule alone must leave the per-card check and Spine in place.
+t_batchcardoff() {
+  batchcard on off 'echo fixed > a.js' '' ':'
+  [ "$(paste -sd, "$STUB/ran")" = check-,s.test.sh ] || fail "batch off lost per-card checks"
+}
+t_batchcardlandonly() {
+  batchcard off on 'echo fixed > a.js' '' ':'
+  [ "$(paste -sd, "$STUB/ran")" = check-,s.test.sh ] || fail "push off lost per-card checks"
+}
 
 # Main holds the fixture's a.txt, linked to a.test.sh, and two Spine files, s1.test.sh and s2.test.sh; the pack sets
 # test.cardSpine to <spine json> when given. Card c7's change edits a.txt and adds its own test, o.test.sh.

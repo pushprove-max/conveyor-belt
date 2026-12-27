@@ -19,7 +19,7 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
       if jq -e --arg m "$e" "$MODELCAT"' agylist(.) | index([$m]) != null' <<<"$HOST_R" >/dev/null; then model=$e; fi
     fi
   fi
-  # Record the model askmodel() chose so callers that log usage (overlapcall(), splitcall(), pickcall()) do not repeat this rule.
+  # Record the model askmodel() chose so callers that log usage do not repeat this rule.
   printf '%s\n' "$model" > "$d/model"
   case $agent in
     claude) acct=$(acctenv "$(ctlacct "$4")") || { echo "$acct"; return 1; }; claudebare "$d" || { echo "no settings file for the call"; return 1; } # CLAUDE_ARGS (lib/control.sh)

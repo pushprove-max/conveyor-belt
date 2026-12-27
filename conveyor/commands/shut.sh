@@ -21,6 +21,49 @@
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
+# Drops .covered[$1] on the fresh control record after gh_write closed the issue. Under the records' lock.
+ovlclearcov() { # <issue>
+  local old new
+  old=$(ctl) || return 1
+  new=$(jq -c --arg k "$1" 'del(.covered[$k])' <<<"$old") || return 1
+  # Keep the hold against a pick that already read the open issue list.
+  ctlput "$old" "$new"
+}
+
+# Shuts a held covered queued card as done on main. Under the records' lock.
+ovlclosecard() { # <entry> <covering commit> <why>
+  local lock old new card extra l
+  check || return 1
+  exec {lock}>>"$TACARDS.lock" && flock "$lock" || return 1
+  old=$(jq -ce . "$TACARDS") || { exec {lock}>&-; return 1; }
+  card=$(jq -er --arg k "$1" --arg sha "$2" '.cards[] | select(.id == $k and .held == true and .covered.sha == $sha) | .card // .id' <<<"$old") ||
+    { exec {lock}>&-; echo "conveyor: card $1 is no longer held for $2" >&2; return 1; }
+  new=$(jq -c --arg k "$1" --arg c "$card" '(.cards[] | select(.id == $k)) |= (.card = $c | del(.held, .covered))' <<<"$old") || { exec {lock}>&-; return 1; }
+  extra=$(jq -cn --arg e "$1" --arg r "$3" '{entry:$e, done:"main", reason:$r}') &&
+    l=$(line "$card" 0 landed ok "$extra") && append "$l" ||
+    { exec {lock}>&-; echo "conveyor: could not record card $card as done on main" >&2; return 1; }
+  printf '%s\n' "$new" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" ||
+    { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: card $card is done but its queue entry could not be updated" >&2; return 1; }
+  exec {lock}>&-
+}
+
+# Close only the hold shown on the Board. A queued part needs a card id for its dependants.
+# Runs outside the records' lock so gh_write never blocks the belt; takes the lock only for local state writes.
+ovlclose() { # <issue or entry> <covering commit>
+  local old why="Already done on main in $2."
+  if [[ $1 != c* ]]; then
+    old=$(ctl) || return 1
+    jq -e --arg k "$1" --arg sha "$2" '(.held | index($k | tonumber)) != null and .covered[$k].sha == $sha' <<<"$old" >/dev/null ||
+      { echo "conveyor: issue #$1 is no longer held for $2" >&2; return 1; }
+    gh_write issue close "$1" --comment "$why" || return 1
+    { if [ -n "${LOCKHELD:-}" ]; then ovlclearcov "$1"; else locked ovlclearcov "$1"; fi; } ||
+      { echo "conveyor: issue #$1 closed but its coverage record could not be cleared" >&2; return 1; }
+  else
+    if [ -n "${LOCKHELD:-}" ]; then ovlclosecard "$1" "$2" "$why"; else locked ovlclosecard "$1" "$2" "$why"; fi || return 1
+  fi
+  echo "conveyor: $1 closed. $why"
+}
+
 # --covered <commit>: Close as done from Needs you; ovlclose() closes an issue outside the records' lock and updates local state under it.
 if [ "$#" = 4 ] && [ "$3" = --covered ] && [[ $2 =~ ^([1-9][0-9]*|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ && $4 =~ ^[0-9a-fA-F]{1,64}$ ]]; then
   . "$HERE/lib/testaction.sh" || exit 1

@@ -223,7 +223,6 @@ t_wholereviewpick() {
       echo "VERDICT: GO" > "$1.review"; echo "{}"
     }
     cardrun() { echo "started: issue $2"; }
-    overlap() { OVL=$1; }
     declare -A shuts=() took=() mine=() ranon=()
     building=0 others=0 cap=1 left=1 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve="" pusher="" started=0 waits="" ctl=$(ctl) issues=""
     idles=0 self= why= blockrun=0 rev=0 tst=0 said= issueafter=1

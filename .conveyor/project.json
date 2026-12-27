@@ -243,7 +243,6 @@
     "conveyor/lib/cardlanes.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/relfix.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/turns.sh": ".conveyor/rules/records-state.md",
-    "conveyor/lib/ovlcards.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/lane.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/card.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/cardland.sh": ".conveyor/rules/records-state.md",

@@ -32,7 +32,7 @@ t_h50stalenotice() {
 t_h50nownew() {
   setup "[$(issue 8 2026-01-01), $(issue 9 2026-01-02)]"; loop control cap 3 > /dev/null || fail "cap 3 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"; overlap() { OVL=$1; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
     cardon() { [ -e "$STUB/woke" ] || { c=$(ctl) && ctlput "$c" "$(jq -c ".now = [7]" <<<"$c")" && : > "$STUB/woke"; } || echo "now 7 was not saved" >&2; echo "${RAN:-}"; }
     stdbkeeps() { [ ! -e "$STUB/woke" ] || nudged=1; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
@@ -44,20 +44,18 @@ t_h50nownew() {
     || fail "expected #8 and #9 to start before the turn ended with the wake for missing #7: $out"
 }
 
-# Bug it catches: turnpicks() kept counting #5 after it ended during overlap. Only the new card should
+# Bug it catches: turnpicks() kept counting #5 after it ended during queue preparation. Only the new card should
 # count against the cap and be listed as running. stdbkeeps(), which turnpicks() runs between two picks, reads
 # loop.json after the first pick, then pauses the loop so the turn picks no more.
 t_h50picksaycounts() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; loop control cap 4 > /dev/null || fail "cap 4 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; ev_wait picked; }; cp "$STUB/issues.json" "$ISSUES"
-    overlap() {
-      # The next pick can reach overlap after the only reader of the prior pipe has exited.
+    pickentries() {
       if [ -n "$prior" ]; then
         ev_signal prior && wait "$prior" || exit 8
         prior=""
       fi
-      OVL=$1
     }
     stdbkeeps() { [ -e "$STUB/paused" ] || { echo "loop.json: $(jq -c "[.building, .running, (.cards | length)]" "$SAYS")"; loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
     ev_wait prior & prior=$!
