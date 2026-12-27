@@ -4876,7 +4876,7 @@ never $0.
 ## Self-heals tab
 
 The Self-heals tab shows the Self-heals list ([Harm or self-heals](cards.md#harm-or-self-heals)): real findings
-whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next check. Conveyor
+whose failure heals by itself. A card waits longer, a step runs again, or the Board shows the wrong text until the next check. Conveyor
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).

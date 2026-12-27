@@ -417,7 +417,6 @@
     state.touch.scrolling = false;
     state.touch.tapClear = false;
     state.touch.lastScrollY = 0;
-    state.touch.startCell = null;
   }
 
   function mountTouchSelection(state, term, el) {
@@ -887,7 +886,7 @@
       pendingUserInput: false, inputMode: '',
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       kittyStack: [], modifyOtherKeys: 0,
-      touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0, startCell: null },
+      touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0 },
       touchSelect: null,
       queue: [], disposables: [], domListeners: [],
       inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(), blurListeners: new Set(),

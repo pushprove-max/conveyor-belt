@@ -6,7 +6,7 @@
 #   GET  /api/projects/logins        admin: names and tracker types from `conveyor.sh tracker auth list --json`
 #   POST /api/projects/inspect       admin, own_page: `conveyor.sh project inspect <target> --json`
 #   POST /api/projects/folders       admin, own_page: list folders on the build machine
-#   POST /api/projects/test          admin, own_page: unsaved tracker connection test via `conveyor.sh tracker test`
+#   POST /api/projects/test          admin, own_page: `pylib.project _check-tracker` for authOnly, else `conveyor.sh tracker test`
 #   POST /api/projects/start         admin, own_page: start `project add|create` (202 with job id; 409 if one runs)
 #   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered`)
 #   POST /api/projects/retry         admin, own_page: `conveyor.sh project retry <id>` (202 with job id)

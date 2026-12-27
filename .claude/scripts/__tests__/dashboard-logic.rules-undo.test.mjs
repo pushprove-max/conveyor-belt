@@ -48,6 +48,7 @@ test('All open issues keeps warning chips for automatic and unknown holds and id
   const ctl = () => ({ held: issues.map(x => x.issue), planHeld: [9, 12] });
   const chips = [];
   const ctx = {
+    text: { ruleName: (name) => name },
     h: () => ({ dataset: {}, append() {}, setAttribute() {}, addEventListener() {} }),
     chip: (text, tone) => chips.push([text, tone]), issueLink: () => null, submitter: () => null,
   };

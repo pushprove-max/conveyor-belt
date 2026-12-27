@@ -517,7 +517,6 @@
     const range = wordRangeAt(buffer, state.cols, cell);
     state.touch.active = true;
     state.touch.tapClear = false;
-    state.touch.startCell = cell;
     ts.gen += 1;
     ts.active = true;
     ts.dragging = false;

@@ -17,6 +17,7 @@ vm.runInContext(read('parts/app-followups.js'), ctx);
 vm.runInContext(read('parts/app-reasons.js'), ctx);
 vm.runInContext(read('parts/rules-produce.js'), ctx);
 const { nextPlan } = ctx.DASH_PRODUCE_RULES;
+const text = { ruleName: (name) => name };
 // The plan as text, in an array of this realm (the vm's arrays are not deepEqual to this one's).
 const said = (plan) => Array.from(plan, (p) => (p.cards ? p.cards.map((x) => x.card).join(',') : `#${p.issue.issue}`));
 
@@ -24,7 +25,7 @@ test('openIssues: only a manual hold shows Held by you, even when the start rule
   const held = [{ new: true }, {}, { new: true }, { changed: 'editor' }].map((fields, i) =>
     ({ issue: i + 1, reasons: [{ kind: 'you', ...fields }] }));
   const issues = held.map(({ issue }) => ({ issue }));
-  const S = { d: { open: { issues, held } } };
+  const S = { ctx: { text }, d: { open: { issues, held } } };
   const ctl = () => ({ held: [1, 2, 3, 4], handHeld: [3] });
   const { openIssues, STATES } = produce({ S, ctl, list: (xs) => xs || [], num: Number, isArea: () => false });
   const titles = new Map(STATES);
@@ -35,7 +36,7 @@ test('openIssues: only a manual hold shows Held by you, even when the start rule
 test('openIssues: the control hold of a split must not show as Held by you', () => {
   const cards = ['ca', 'cb'], issue = 7;
   const held = [{ issue, sliceCards: cards.map((card) => ({ card, state: 'waiting' })), reasons: [{ kind: 'split', cards, waiting: 2 }] }];
-  const S = { d: { open: { issues: [{ issue }], held } } };
+  const S = { ctx: { text }, d: { open: { issues: [{ issue }], held } } };
   const { openIssues, STATES } = produce({ S, ctl: () => ({ held: [issue] }), list: (xs) => xs || [], num: Number, isArea: () => false });
   const [row] = openIssues();
   assert.equal(new Map(STATES).get(row.state), 'Split into parts');
@@ -64,7 +65,7 @@ test('openIssues and issueRow: landedOpen shows Landed, open for N item(s); unkn
   const S = {
     picked: new Set(),
     d: { open: { issues, held }, skipped: [] },
-    ctx: { h: el, chip: (text, tone) => ({ chip: text, tone }), issueLink: (x) => ({ link: x.issue }), submitter: () => null, since: () => '', depRef: (n) => `#${n}` },
+    ctx: { text, h: el, chip: (text, tone) => ({ chip: text, tone }), issueLink: (x) => ({ link: x.issue }), submitter: () => null, since: () => '', depRef: (n) => `#${n}` },
   };
   const { openIssues, issueRow, STATES } = produce({
     S, ctl: () => ({ held: [], order: [] }), list: (xs) => (Array.isArray(xs) ? xs : []), num: Number,

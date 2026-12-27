@@ -231,9 +231,8 @@
     el.append(row('nightly', name, "the loop runs the pack's whole test on main beside the cards, once a day at the pack's time or at most once an hour. It is off by default",
       seg(name, nOn, nOff), line));
   }
-  // Stop a card's tests at the first failure: the record's rules.failfast (`control rules failfast=on|off`). On (the
-  // default), a card's test step ends at its first failed case and names the test files it did not run; Off runs every
-  // case it selects. A release runs every case either way. A record without it is drawn disabled.
+  // A missing rules.bugproof leaves "Prove a bug card's tests" Off and editable.
+  // A missing rules.failfast disables "Stop a card's tests at the first failure".
   function rulesTestChecks(el, r) {
     const proof = r.bugproof === true, title = ROWCOPY.bugproof[0];
     el.append(row('bugproof', ...ROWCOPY.bugproof, seg(title,

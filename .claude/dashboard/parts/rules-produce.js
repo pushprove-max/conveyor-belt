@@ -218,7 +218,7 @@
   function skippedIssues() {
     const all = openIssues(), sk = list(S.d.skipped);
     if (!all) return sk;
-    const ruleName = S.ctx && S.ctx.text && S.ctx.text.ruleName;
+    const ruleName = S.ctx.text.ruleName;
     const rule = new Map(sk.map((x) => [x.issue, x.rule]));
     list(S.d.open.held).forEach((x) => {
       const r = list(x.reasons).find((y) => window.DASH_REASONS.isNamedRule(y, ruleName));
@@ -406,7 +406,7 @@
       // only the snapshot's word: bulk() releases one only when the host's last answer still holds it plainly.
       return { split, plainHold: mine.has(issue) && !split && !!you && Object.keys(you).every((key) => key === 'kind') };
     };
-    const R = window.DASH_REASONS, ruleName = S.ctx && S.ctx.text && S.ctx.text.ruleName;
+    const R = window.DASH_REASONS, ruleName = S.ctx.text.ruleName;
     return d.open.issues.filter((x) => x && num(x.issue) !== null).map((x) => {
       const h0 = held.get(x.issue) || {};
       const rs = list(h0.reasons), why = rs.filter((r) => !(r && r.kind === 'you')), k = (kind) => why.find((r) => r && r.kind === kind);
@@ -425,8 +425,7 @@
   const stateWord = (x) => (x.state === 'waits' ? `Waiting on ${x.waitsFor.map(S.ctx.depRef).join(', ')}`
     : x.state === 'landedOpen' ? window.DASH_REASONS.landedOpenText(x.landedOpen)
       : x.state === 'card' ? `Card ${x.cardStep || 'open'}`
-        : x.state === 'rule' ? (x.rule ? `Skipped by a rule: ${x.rule}` : window.DASH_REASONS.UNKNOWN_REASON)
-          : (STATES.find(([k]) => k === x.state) || [null, window.DASH_REASONS.UNKNOWN_REASON])[1]);
+        : (STATES.find(([k]) => k === x.state) || [null, window.DASH_REASONS.UNKNOWN_REASON])[1]);
   function issueChoice() {
     const p = S.ctx.param, sort = ISORTS.some(([k]) => k === p('isort')) ? p('isort') : 'age';
     const dir = p('idir') === 'desc' ? 'desc' : 'asc';
@@ -643,9 +642,8 @@
     if (!Number.isNaN(t0)) age.append(S.ctx.since(x.created, ' old'));
     const tone = Object.hasOwn(window.DASH_REASONS.holdTitles, x.state) ? 'warn'
       : { blocked: 'bad', label: 'warn', next: 'ok', building: 'info' }[x.state] || 'quiet';
-    const stateChip = x.state === 'rule' && x.rule && S.ctx.text && typeof S.ctx.text.named === 'function'
-      ? (() => { const c = S.ctx.chip('Skipped by a rule: ', tone); c.lastChild.append(S.ctx.text.named('rule', x.rule)); return c; })()
-      : S.ctx.chip(stateWord(x), tone);
+    const stateChip = S.ctx.chip(x.state === 'rule' ? 'Skipped by a rule: ' : stateWord(x), tone);
+    if (x.state === 'rule') stateChip.lastChild.append(S.ctx.text.named('rule', x.rule));
     li.append(age, stateChip);
     if (x.state === 'split' && x.waiting) li.append(S.ctx.chip(`waits for ${plural(x.waiting, 'part', 'parts')}`, 'quiet'));
     // Pinned in the order and still in the record's held list: the engine skips it until it is queued.

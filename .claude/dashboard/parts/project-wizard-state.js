@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure state, draft persistence, validation, and request payload helpers for the project wizard
-// (parts/project-wizard.js). Loaded right before parts/project-wizard.js via DASH_PARTS in
-// panels/index.js. Tokens are never persisted in sessionStorage or included in answers JSON.
+// (parts/project-wizard.js). DASH_PARTS in panels/index.js loads state before the other wizard parts.
+// Tokens are never persisted in sessionStorage or included in answers JSON.
 (() => {
   'use strict';
 

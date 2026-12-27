@@ -407,7 +407,7 @@ def _term_research_error_msg(repo, err):
             f'lanes.research in conveyor/host.json for {repo} is invalid. '
             'Fix records[].lanes.research (cli: claude, codex, opencode, or antigravity).'
         )
-    if err in ('invalid-pack', 'invalid'):
+    if err == 'invalid-pack':
         return (
             f'lanes.research in .conveyor/project.json for {repo} is invalid. '
             'Set lanes.research.cli to claude, codex, opencode, or antigravity.'
@@ -435,11 +435,7 @@ def _term_read_research_cli(main_real, repo=None):
     research, err = _term_read_research(main_real, repo=repo)
     if err is not None:
         return None, err
-    raw_cli = research.get('cli')
-    lane_cli = 'claude' if raw_cli is None else raw_cli
-    if not (isinstance(lane_cli, str) and lane_cli in TERM_LANE_RESEARCH_CLIS):
-        return None, 'invalid'
-    return lane_cli, None
+    return research.get('cli', 'claude'), None
 
 
 def _term_read_research_model(main_real, repo=None):
@@ -523,9 +519,9 @@ def term_research_setup():
         _, err = _term_read_research_cli(main_real, repo=repo)
         if err is None:
             continue
-        if err in ('invalid-host', 'invalid-pack', 'invalid'):
+        if err in ('invalid-host', 'invalid-pack'):
             out[repo] = {
-                'status': 'invalid-host' if err == 'invalid-host' else 'invalid-pack',
+                'status': err,
                 'error': _term_research_error_msg(repo, err),
             }
             continue
@@ -738,7 +734,7 @@ def _term_prepare_research_setup(repo, cli, model, effort, new_folder=False):
     _, cli_err = _term_read_research_cli(main_real, repo=repo)
     if cli_err is None:
         raise refuse(f'Research lane for {repo} is already configured.', 409, 'already-configured')
-    if cli_err in ('invalid-host', 'invalid-pack', 'invalid'):
+    if cli_err in ('invalid-host', 'invalid-pack'):
         raise refuse(_term_research_error_msg(repo, cli_err), 409, 'invalid-repo')
     raw_agy = _term_foreman.term_validate_model(
         repo, cli, model, main_real, _term_foreman._term_host_meta(), effort=effort,

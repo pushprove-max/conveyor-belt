@@ -2,8 +2,8 @@
 """End-to-end tests for all five project-wizard flows and five data chains (#3965 slice 4).
 
 Starts the real Board server (dashboard_server.py) and real engine (conveyor/conveyor.sh) in an
-isolated temporary home directory with only GitHub (projectcreate.sh's pc_write_github_stub +
-pc_seed_github_repo) and the tracker host (projectadd.sh's pa_write_azdo_server) stubbed. Verifies:
+isolated temporary home directory. Stubs cover GitHub, the tracker host, systemctl, agy,
+serena and the tools that samplemake puts on PATH, including claude. Verifies:
 - All five flows (existing folder, existing address, new on GitHub, new in empty repository, new on
   this machine only), asserting each new project appears in the Board's project list (GET /data.js).
 - All five Chain items end to end from writer to what the page is given:
