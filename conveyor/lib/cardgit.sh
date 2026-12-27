@@ -1,5 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
+# The worktree, with a branch's tip merged in, before anything asks GitHub for the issue (splitcheck(), modelpick(), cardopen()): a stray staged change blocks the card at once, not when GitHub answers. go: ''.
+cardtree() {
+  err=$(git worktree add -q --detach "$wt" "refs/heads/$BRANCH" 2>&1) || { block "$c" "$n" "$wt" "worktree: $err"; return; }
+  [ -z "$br" ] || err=$(git -C "$wt" merge -q --squash "$tip" 2>&1) \
+    || { block "$c" "$n" "$wt" "worktree: branch $br does not merge into main as it stands; rebase it on main and land it again: ${err:0:400}"; return; }
+  # A staged change in the new worktree of main (a checkout hook's), before a kept patch is applied (resumeplan()), is no work of this card: it stops.
+  [ -n "$br" ] || err=$(git -C "$wt" diff --cached --name-only 2>&1) || { block "$c" "$n" "$wt" "worktree: the engine could not read the staged change of the new worktree: ${err:0:400}"; return; }
+  [ -n "$br" ] || [ -z "$err" ] || { block "$c" "$n" "$wt" "worktree: the new worktree already holds a staged change that is no kept work of this issue: $(paste -sd ' ' - <<<"$err" | cut -c 1-400)"; return; }
+  go=''
+}
+
 # A card's own git calls between its watched steps (`git add -A`, `git write-tree` in card(), lib/card.sh and
 # lib/cardland.sh) under a time limit of STUCK seconds, as a step that makes no progress for that long is ended
 # (watch(), lib/session.sh). Sourced by lib/card.sh.

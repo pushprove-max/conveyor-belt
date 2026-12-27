@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The rule Split large issues (the control record's rules.split: off, shadow or on; on by default). card() asks
-# splitcheck() once, as the card starts, once its worktree is made and holds no stray staged change (cardtree(), lib/card.sh), and before the build, for an issue of its own (not a main-red fix
+# splitcheck() once, after the card takes up any kept patch (resumeplan(), lib/card.sh), and before the build, for an issue of its own (not a main-red fix
 # card, issue 0, nor a branch). Its issue is left out when it is a follow-up (the pack's follow-up label: the slices of
 # a split issue have it too), or when a split line of the card records or the retried lines already holds the same
 # text of it (hash: the git hash of its title, a newline and its body): an issue is checked again only once it has
@@ -23,7 +23,8 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # their work is gone, if `retry --fresh` dropped it after them), and its line holds forced: true. It is made once for each text of the issue, and not when the kept patch of the last
 # blocked card waits only for the owner's yes (yeskept(), lib/issues.sh) or was given back by review-land. Any answer
 # but a valid split builds the issue whole, as the rest of this rule does. One whose card lands a yeskept() patch is not checked.
-# The card's split line records it: result kept or split, and split {mode (the rule: shadow or on), hash, verdict
+# An applied patch skips the check (verdict kept, with no hash or size).
+# The card's split line records a check: result kept or split, and split {mode (the rule: shadow or on), hash, verdict
 # (under: under the thresholds; keep; split; invalid: an answer that broke the rules; failed: the call failed), why,
 # size, slices ({title, doneWhen, covers, dependsOn}, each slice's number from 1), filed (the issues filed, On only),
 # held (On only: whether they started held, as the issue was, or queued), resumed (the card whose plan this card
@@ -233,8 +234,8 @@ splitforce() { # <issue> <hash> <issue json>
   jq -c --argjson dr "$dr" '{reasons: (.[-2:] | map((.reason // "")[0:300])), dropped: $dr}' <<<"$b"
 }
 # <card> <issue>: the split check's start line names the card's process (pid, started) for revive(), `shut`, `retry` (stuckcard()), on disk (RECSYNC). Bug: lost in a power cut, #<issue> stayed taken.
-# splitcheck() writes it after growresume() (which can ask GitHub for open slices) and the read of the plan
-# (splitplan()): with a plan, before splitmade() reads its slices; with none, before the read of the issue
+# cardopen() writes it before the issue read for resumeplan(). When called alone or finishing a plan
+# with the rule off, splitcheck() writes it before splitmade() reads its slices or before the read of the issue
 # (splitread()) and the judge call (SPLIT_TIMEOUT). Bugs: a card that waited or died in the judge
 # call could not be ended; `shut` during the read of the issue found no pid and changed nothing.
 splitpid() { local me=$BASHPID; RECSYNC=1 record "$1" "$2" start ok "$(jq -cn --argjson f "$(pidfields "$me")" '{of: "split"} + $f')"; }
@@ -283,7 +284,7 @@ splitask() { # <control json> <issue json> <size json> <force> <owned json> <ful
   splituseadd "$u1"
   v=$(jq -c --rawfile f <(printf '%s' "$v1") '($f | fromjson) as $f | . + {first: {why: $f.why, answer: $f.answer}}' <<<"$v")
 }
-splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the card has ended (the issue was split, or the card blocked)
+splitcheck() { # <card> <issue> [resume mode] [prior card]: 0 to build, 1 when split or blocked
   local c=${CARDCTL:-} rule issue h size who t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force='' fc='[]' ow='[]'
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
@@ -296,7 +297,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     old=${x%%$'\t'*} x=${x#*$'\t'}
     [ "$(jq -r .cards <<<"$x")" != true ] || sf=splitcards
     # Each rule, before its first GitHub call (splitpid()). Bug: a card stopped here was not revived; #<issue> stayed taken.
-    splitpid "$1" "$2"
+    [ -n "${splitstarted:-}" ] || splitpid "$1" "$2"
     # Slices not read, or not all withdrawn (splitend()), may stay queued: the card is blocked. Bug: built whole beside them.
     made=$(splitmade "$old" "$2" "$sf") || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and $made"; return 1; }
     if [ "$rule" != shadow ] && [ "$rule" != on ]; then
@@ -305,7 +306,17 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     fi
   fi
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
-  [ -n "$x" ] || splitpid "$1" "$2" # with no plan (its start line is above): before the issue's read (splitpid())
+  # A port still needs a session to recover the work. Only an applied patch keeps the issue whole.
+  # Leave out the hash so a later fresh retry can still split the same text.
+  if [[ ${3:-} =~ ^(session|land|review|merge)$ ]]; then
+    if [ -n "$x" ]; then
+      gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#. }"; return 1; }
+    fi
+    RECSYNC=1 record "$1" "$2" split kept "$(jq -cn --arg m "$rule" --arg c "$4" --arg old "${old:-}" --arg g "$gone" \
+      '{split: ({mode: $m, verdict: "kept", why: ("starts from the work of " + $c + $g)} + (if $old == "" then {} else {resumed: $old} end))}')"
+    return 0
+  fi
+  [ -n "$x${splitstarted:-}" ] || splitpid "$1" "$2"
   # An issue that cannot be read is built as it is, with no line (with no plan): its card reads it again (card()). A released issue is split from the body the owner said yes to, or not at all (relbody(), lib/pick.sh). A follow-up is not split.
   # With a plan (x), an issue not read blocks the card; one not split ends the plan (splitend()), as under Off. Bug: built whole beside its slices, and the follow-up label added to the parent, or a failed read of it, left the plan's slices queued beside it.
   splitread "$2" || { p=$?; [ -n "$x" ] || return 0; [ "$p" = 2 ] || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and #$2 could not be read"; return 1; }

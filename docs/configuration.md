@@ -1230,8 +1230,8 @@ Before each build, fix or rebase session, Conveyor adds up the cost of the steps
 the judge in their reviews, the judge's call on a change that grew past its size (a `grown` line) and the fast
 resolver's call that merges conflicts with main (a `fit` line), at the list price of their models (the prices of [The Board](board.md#rules) and the pack's
 `prices`). The card counts its own steps. The
-issue counts the steps of all its cards, also the cards that `conveyor.sh retry` took out of the records. A card of no
-issue has no issue limit.
+issue counts the steps of all its cards and split parts, also the cards that `conveyor.sh retry` took out of the
+records. Other cards with no issue have no issue limit.
 
 At a limit, Conveyor does not start the session. It blocks the card and keeps its work as a patch. The issue limit is
 checked first. The reason names the limit and what was spent, for example `stopped at the dollar limit of the card: it
@@ -1257,8 +1257,10 @@ session gets then count only the steps that have a price.
 
 To let one issue go on without a change to the limits of the other cards, run `conveyor.sh retry <issue> --usd
 <dollars>`. The value is a whole number of dollars from 1 to 100000. For that issue, it replaces both `cardusd` and
-`issueusd`: each card of the issue, and all of its cards together, can spend up to it. The other issues keep the
-project limits. The raise stays until you give the issue a new value with `--usd`. `retry` refuses a value at or below
+`issueusd`: each card of the issue, and all of its cards together, can spend up to it. If you retry a split part
+by its issue number, you raise the shared limit of its parent. This also applies to parts of a change that grew.
+Other issues keep the project limits. The raise stays until you set a new value with `--usd`.
+`retry` refuses a value at or below
 what the cards of the issue spent, says that amount, and does not give the card back. It also refuses when that amount
 is not known. At the raised limit, the reason says so, for example `stopped at the dollar limit of issue #12 (raised
 for this issue): its cards spent $31 of $30`.
@@ -1317,8 +1319,8 @@ own setting. `conveyor.sh control rules split=shadow` sets Shadow, `split=off` s
 
 Conveyor checks an issue one time, when it picks the issue and before the card builds it. It checks the issue again
 only after you edit its title or body, and when two or more cards of the issue have blocked. It does not check follow-ups, the
-slices of a split issue, or fix cards that have no issue. It also does not check an issue when the card will land the kept patch that
-waited for your yes, though the `Visible change approved:` line changed the body.
+slices of a split issue, or fix cards that have no issue. A retry that starts from a kept patch skips the check,
+also when Conveyor applies the patch with a three-way merge.
 
 The check for an issue with two or more blocked cards ignores the limits below and always asks the judge. The judge also gets
 why each of the last two blocked cards stopped, and is told that Conveyor built the issue twice and nothing landed.

@@ -418,6 +418,13 @@ class Split(Shape):
     forced: Literal[True] = ABSENT
     labels: dict[str, Strs] = ABSENT
 
+class KeptSplit(Shape):
+    """An applied patch kept the issue whole without a size or text check."""
+    mode: Mode
+    verdict: Literal["kept"]
+    why: str
+    resumed: AStr = ABSENT
+
 class EndedSplit(Shape):
     """A plan withdrawn without checking the issue again."""
     verdict: Literal["ended"]
@@ -682,7 +689,7 @@ class CardRecord(Shape):
     doneLines: AStrs = ABSENT
     ran: AStrs = ABSENT
     checks: Annotated[Literal[True], ALT] = ABSENT
-    split: Split | EndedSplit | None = ABSENT
+    split: Split | KeptSplit | EndedSplit | None = ABSENT
     grown: Grown | None = ABSENT
     rollout: list[Rollout] | None = ABSENT
     notesMissing: str = ABSENT

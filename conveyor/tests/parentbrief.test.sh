@@ -489,11 +489,9 @@ t_chainfollowup() {
 t_chainblockwhy() {
   setup "[$(issue 5 2026-01-01)]"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'ghissue() { echo "HTTP 502" >&2; return 1; }
+  fx_cardbrief 'ghissue() { echo "HTTP 502" >&2; return 1; }
     cardissueof() { echo "{\"number\": 5, \"title\": \"fu\", \"labels\": [], \"milestone\": null, \"body\": \"Follow-up to #4 (Conveyor card c1-4)\"}"; }
-    visplan() { :; }; slicepre() { :; }; inherit() { :; }; cardmockup() { :; }; resumeplan() { :; }; testlinks() { :; }; deps() { :; }; record() { :; }
-    block() { echo "block: $4"; }
-    c=c1-5 n=5 wt=$T/$CASE/nowt br="" tip="" vrule=on rv="" sf="" ib="" inh="" mline="" yfile="" note=""; cardopen'
+    cardopen'
   grep -qx 'block: brief: issue #4, which this card follows up, could not be read to find its ## Chain section, so no brief is made' "$T/$CASE/run.out" \
     || fail "the follow-up #5 whose parent #4 gh could not read was not blocked with a reason that names #4: $(cat "$T/$CASE/run.out")"
 }
@@ -504,10 +502,7 @@ t_briefblockwhy() {
   setup "[$(issue 5 2026-01-01)]"
   local rl=$T/$CASE/rulings.jsonl
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'visplan() { :; }; slicepre() { :; }; inherit() { :; }; cardmockup() { :; }; resumeplan() { :; }; testlinks() { :; }; deps() { :; }; record() { :; }
-    block() { echo "block: $4"; }
-    c=c1-5 n=5 wt=$T/$CASE/nowt br="" tip="" vrule=on rv="" sf="" ib="" inh="" mline="" yfile="" note=""
-    cardissueof() { printf "HTTP 502: Bad Gateway\r\n\n" >&2; return 1; }
+  fx_cardbrief 'cardissueof() { printf "HTTP 502: Bad Gateway\r\n\n" >&2; return 1; }
     cardopen
     cardissueof() { return 1; }
     cardopen
@@ -522,10 +517,7 @@ t_briefblockwhy() {
   tune ".rulings.log = \"$rl\""
   printf '{bad json\n' > "$rl" || fail "rulings fixture could not be written"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cardissueof() { echo "{\"number\": 5, \"title\": \"t\", \"labels\": [], \"milestone\": null, \"body\": \"b\"}"; }
-    visplan() { :; }; slicepre() { :; }; inherit() { :; }; cardmockup() { :; }; resumeplan() { :; }; testlinks() { :; }; deps() { :; }; record() { :; }
-    block() { echo "block: $4"; }
-    c=c1-5 n=5 wt=$T/$CASE/nowt br="" tip="" vrule=on rv="" sf="" ib="" inh="" mline="" yfile="" note=""
+  fx_cardbrief 'cardissueof() { echo "{\"number\": 5, \"title\": \"t\", \"labels\": [], \"milestone\": null, \"body\": \"b\"}"; }
     cardopen'
   grep -qF 'block: brief: could not make the brief for #5: jq: error (at ' "$T/$CASE/run.out" && grep -qF "$rl:1)" "$T/$CASE/run.out" \
     || fail "cardopen() hid jq parse error on malformed rulings.log behind a generic reason: $(cat "$T/$CASE/run.out")"

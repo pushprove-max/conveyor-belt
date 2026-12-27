@@ -3,7 +3,7 @@
 # ends; nothing waits between a line and the next step, which is how cards() names the step in progress.
 # With a branch and its tip (land-branch) the card skips the build: that commit is merged into the worktree, staged
 # and uncommitted, in place of a session's work. Issue 0 is a branch that names no issue: branchissue() stands in.
-# Once the worktree is made and holds no stray staged change (cardtree()), the rule Split large issues checks the card's issue (splitcheck(), lib/slices.sh): an issue it splits ends its card there, closed, its slices filed, its worktree removed.
+# After resumeplan() applies any kept patch, Split large issues checks the card (splitcheck(), lib/slices.sh). A split ends its card there, closed, its slices filed, its worktree removed.
 # Then the rule Pick settings records the card's group and builder choice on each of its lines from there on, and with the rule On sets the judge's seats (modelpick(), lib/modelpick.sh).
 . "$HERE/lib/slices.sh" && . "$HERE/lib/willcheck.sh" || exit 1 # willcheck(), the section `# What the review will check` of the build's and the fix's prompts
 . "$HERE/lib/modelpick.sh" && . "$HERE/lib/tuningdocs.sh" || exit 1 # tuningdocs.sh: the size of the card's rules and brief, for tuning (tn_briefsize())
@@ -331,11 +331,9 @@ card() { # <card> <issue> [<branch> <tip>]
   # shellcheck disable=SC2034 # SEATCARD is read by seat() in lib/control.sh
   local SEATCARD=$n # every step of this card, its split check too, runs on the seats the control record keeps for its issue (seat(), lib/control.sh)
   trap 'warmoff; trap - RETURN' RETURN; go=end; cardtree; sx=$?; [ "$go" != end ] || return $sx # the trap: no keep-warm ping outlives card(), on any return (it runs in card()'s scope, which its steps do not inherit)
-  [ -n "$br" ] || [ "$n" = 0 ] || splitcheck "$c" "$n" || { clean "$wt"; return 0; }
   # shellcheck disable=SC2034 # PICK and PICKCARD are read by line() in lib/records.sh, PICKSEAT and PICKSEATS by seat() in lib/control.sh
   local PICK='' PICKCARD='' PICKSEAT='' PICKSEATS='' # the card's pick (modelpick(), lib/modelpick.sh), which line() puts on each of its lines, and the judge's seats
-  [ -n "$br" ] || [ "$n" = 0 ] || modelpick "$c" "$n"
-  local slicej=''
+  local slicej='' USDISSUE=$n
   go=end; cardopen; sx=$?; [ "$go" != end ] || return $sx
   local -x CONVEYOR_TEST_LANDING
   slot_cardrank "$br" "$mode" "$rland"
@@ -356,18 +354,8 @@ card() { # <card> <issue> [<branch> <tip>]
   done
   clean "$wt"
 }
-# The worktree, with a branch's tip merged in, before anything asks GitHub for the issue (splitcheck(), modelpick(), cardopen()): a stray staged change blocks the card at once, not when GitHub answers. go: ''.
-cardtree() {
-  err=$(git worktree add -q --detach "$wt" "refs/heads/$BRANCH" 2>&1) || { block "$c" "$n" "$wt" "worktree: $err"; return; }
-  [ -z "$br" ] || err=$(git -C "$wt" merge -q --squash "$tip" 2>&1) \
-    || { block "$c" "$n" "$wt" "worktree: branch $br does not merge into main as it stands; rebase it on main and land it again: ${err:0:400}"; return; }
-  # A staged change in the new worktree of main (a checkout hook's), before a kept patch is applied (resumeplan()), is no work of this card: it stops.
-  [ -n "$br" ] || err=$(git -C "$wt" diff --cached --name-only 2>&1) || { block "$c" "$n" "$wt" "worktree: the engine could not read the staged change of the new worktree: ${err:0:400}"; return; }
-  [ -n "$br" ] || [ -z "$err" ] || { block "$c" "$n" "$wt" "worktree: the new worktree already holds a staged change that is no kept work of this issue: $(paste -sd ' ' - <<<"$err" | cut -c 1-400)"; return; }
-  go=''
-}
 # The issue a card is built and reviewed against, as gh prints it. A card of issue 0 (no GitHub issue): its local record stands in, a branch's (branchissue()), a main-red fix card's (redissue()) or a Tests page card's
-# (testcardissue(), lib/testaction.sh). None is split for its size (splitcheck() above); testpick() picks a Tests page card only once released and the cards it depends on by card id landed, and retries a first block once unless it waits on the owner, a shut sibling, or a dollar limit (tcfirst(), lib/partwait.sh).
+# (testcardissue(), lib/testaction.sh). None is split for its size (splitcheck() below); testpick() picks a Tests page card only once released and the cards it depends on by card id landed, and retries a first block once unless it waits on the owner, a shut sibling, or a dollar limit (tcfirst(), lib/partwait.sh).
 # A branch landed as a split's slice (slicetake(), lib/lane.sh) is held to the slice's own entry, its Done-when items, as the slice's card would be. A GitHub issue's body is the one the owner released, when it changed since, with the `Visible change approved:` lines the owner added since after it (relbody(), lib/pick.sh; relyes(), lib/relfix.sh), and the owner's answers `retry` kept after that (saidbody(), lib/lane.sh).
 # A picked card uses the pick's list when it holds the issue body. Otherwise it asks the tracker.
 # A branch with an issue always asks the tracker because land-branch reads no list.
@@ -399,7 +387,12 @@ brieferrline() { # <ere> <what> <stderr>
 cardopen() {
   # Its issue's retried lines, read by prior() and carried(), kept in this shell (stdb, lib/records.sh).
   # shellcheck disable=SC2034 # GHRETRY is read by ghissue() and ghback() in lib/ghlimit.sh
-  local GHRETRY=$wt.ghretry
+  local GHRETRY=$wt.ghretry splitstarted=''
+  cc=${CARDCTL:-}; [ -n "$cc" ] || cc=$(ctl 2>/dev/null)
+  if [ -z "$br" ] && [ "$n" != 0 ] && jq -e '.rules.split | IN("on","shadow")' <<<"$cc" >/dev/null; then
+    splitpid "$c" "$n"
+    splitstarted=1
+  fi
   [ "$n" = 0 ] || stdb ask issue retried "$n" >/dev/null 2>&1 || :
   local ierr irc; issue=$(cardissueof "$c" "$n" "$br" "$tip" 2>"$wt.issueerr"); irc=$?; ierr=$(cat -- "$wt.issueerr" 2>/dev/null); rm -f -- "$wt.issueerr"; [ -z "$ierr" ] || printf '%s\n' "$ierr" >&2; [ "$irc" = 0 ] && ierr='' || { [ "$irc" != 3 ] || ! ghback "$c" "$n" "$wt" || return 0; issue=''; ierr=$(brieferrline "^conveyor: #$n([: ]|\$)" "could not read $([ "$n" != 0 ] && printf '#%s' "$n" || printf 'the local issue record for card %s' "$c")" "$ierr"); } # 3: GitHub's limit refused the read: the card is given back, not blocked (ghback(), lib/ghlimit.sh)
   # With approval off, the issue's own section and conditions still bind the review (visplan).
@@ -413,9 +406,13 @@ cardopen() {
   local SLICEP SLICEJ=''; slicepre "$issue" "$c"; slicej=$SLICEJ; if [ -n "$issue" ] && [ "$vrule" = off ]; then ib=$(inherit "$issue"); elif [ -n "$issue" ]; then inh=$(inherit "$issue"); fi
   # The issue's approved mockup beside the worktree (lib/mockup.sh), copied once, before the resume: resumeplan() holds a kept patch that would land with no review to the review of this copy, and a mockup stored after it reaches only the next card. 3: GitHub's limit refused a read up the follow-up chain: given back (ghback()), as for the card's own issue.
   mline=$(cardmockup "$wt" "$n" "$issue") || { [ $? != 3 ] || ! ghback "$c" "$n" "$wt" "$mline" || return 0; block "$c" "$n" "$wt" "brief: $mline"; return; }
-  cc=${CARDCTL:-}; [ -n "$cc" ] || cc=$(ctl 2>/dev/null)
   # The resume of a retried card: how it takes up the kept patch of its issue's blocked cards.
   resumeplan || { block "$c" "$n" "$wt" "$err"; return; }
+  if [ -z "$br" ] && [ "$n" != 0 ]; then
+    splitcheck "$c" "$n" "$mode" "$from" || { clean "$wt"; return 0; }
+    modelpick "$c" "$n"
+  fi
+  if [ -n "$SLICEP" ] && slicepart "$SLICEP" "$n" "$c"; then USDISSUE=$SLICEP; fi
   # A main-red fix card commits, with its fix, the links from the files of the landing that broke a case to its test
   # file (issue 598: mainred.sh testlinks()). After the check above that the new worktree holds no staged change.
   testlinks "$c" "$wt" || { block "$c" "$n" "$wt" "the test links of the main-red record could not be staged in .conveyor/test-links.json"; return; }

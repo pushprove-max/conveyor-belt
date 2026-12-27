@@ -699,23 +699,24 @@ spent() { # <card> <issue>
   local c i='' l
   c=$(cardsteps "$1") && c=$(stepsusd <<<"$c") || c=null
   if [[ ${2:-0} =~ ^[1-9][0-9]*$ ]]; then
-    l=$({ stdb ask issue cards "$2" && stdb ask issue retried "$2"; } 2>/dev/null) && i=$(pyview issue "$REPO" <<<"$l${SPENTMORE:+$'\n'$SPENTMORE}" | stepsusd)
+    l=$(usdparts "$2") && l=$(usdlines "$l") || return 1
+    i=$(pyview issue "$REPO" <<<"$l${SPENTMORE:+$'\n'$SPENTMORE}" | stepsusd)
   fi
   jq -cn --argjson c "$c" --argjson i "${i:-null}" 'def cent: if . == null then null else (. * 100 | round) / 100 end; {card: ($c | cent), issue: ($i | cent)}'
 }
 # The dollar limits of a card and of its issue: the rules cardusd and issueusd of the control record (whole dollars,
 # 0 for off), which this is the one place to read. A session (session(), lib/session.sh) whose card (named by its
-# worktree) or issue (SEATCARD, set by card()) has spent the limit or more (spent(): the step lines at list price) does
+# worktree) or issue (USDISSUE, the umbrella for a split part) has spent the limit or more (spent(): the step lines at list price) does
 # not start: this prints why, the issue's limit first, and fails, and the caller blocks the card, which keeps its patch. A
 # running session is never ended by the engine, so a card can pass a limit by one step; a Claude build is capped by its
 # CLI (builder(), lib/session.sh). A total with no price (a step whose model has
-# none) is not checked: the session starts and the loop log says so. Issue 0 has no issue limit. An issue the owner
+# none) is not checked: the session starts and the loop log says so. Issue 0 has no issue limit except for split parts. An issue the owner
 # raised the limit of (`retry <issue> --usd <dollars>`: the control record's usdraise."<issue>", which usdraise(),
 # commands/retry.sh, writes) has that one value in place of both rules, for each card of it and for all of them together.
 # USDBASE, set by each call, is the smaller of what is left under each limit that is on: the card limit less what the
 # card spent (when a step of the card has no price, what its priced steps spent: stepswork's usd), and the issue limit
-# less what its cards spent (the whole issue limit when that total is not known); the smaller whole limit when the
-# card's lines could not be read; empty when no limit is on or the control record could not be read. With less than
+# less what its cards spent (the whole issue limit when that total is not known). It is empty when no limit is on
+# or the control record could not be read. With less than
 # USDFLOOR dollars left, too little for a session to finish its work, the session does not start: this prints why, as
 # at a limit, and fails. usdleft() makes USDLEFT of it, which builder() passes to a Claude session as --max-budget-usd.
 USDFMT='def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);'
@@ -739,16 +740,20 @@ usdleft() { # [dollars]
   return 0
 }
 usdstop() { # <worktree>
-  local c=${1##*/} n=${SEATCARD:-0} cl il r s p=0 rem
+  local c=${1##*/} n=${USDISSUE:-${SEATCARD:-0}} cl il r s p=0 rem
   # shellcheck disable=SC2034 # USDLEFT is read by builder(), lib/session.sh
   USDBASE='' USDLEFT=''
   [[ $n =~ ^[0-9]+$ ]] || n=0
+  if [ "$n" = 0 ]; then
+    n=$(growpart "$c") || { echo "could not read the split parent of card $c"; return 1; }
+    n=${n:-0}
+  fi
   ctlread 2>/dev/null && read -r cl il r <<<"$(jq -r --arg n "$n" '[.rules.cardusd // 0, .rules.issueusd // 0, (.usdraise // {} | .[$n] // 0)] | @tsv' <<<"$CTL_V" 2>/dev/null)" \
     && [[ $cl =~ ^[0-9]+$ && $il =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] || return 0
   [ "$n" != 0 ] || { il=0; r=0; }
   [ "$r" = 0 ] || { cl=$r; il=$r; }
   [ "$cl" != 0 ] || [ "$il" != 0 ] || return 0
-  s=$(spent "$c" "$n") || { USDBASE=$(jq -n --argjson cl "$cl" --argjson il "$il" '[$cl, $il | select(. > 0)] | min'); usdleft; return 0; }
+  s=$(spent "$c" "$n") || { echo "could not read the spend of card $c and the parts of issue #$n"; return 1; }
   if [ "$cl" != 0 ]; then
     p=$(jq -r '.card // empty' <<<"$s" 2>/dev/null)
     [ -n "$p" ] || p=$(cardsteps "$c" | stepswork | jq -r '.usd // empty' 2>/dev/null)

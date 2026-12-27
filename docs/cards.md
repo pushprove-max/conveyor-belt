@@ -75,7 +75,11 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   and its change is in the commit the suite tests, the release suite starts again ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)). The Board
   shows the card as "Release fix".
 - **Split parts**: the parts of an issue that Split large issues cuts into 2 to 6. Each part is a card with no GitHub
-  issue, under the umbrella issue, which stays open and held. If a part has more Done-when items than
+  issue, under the umbrella issue, which stays open and held. All parts and all earlier cards of the issue share
+  its dollar limit (`issueusd` or the limit you set with `retry --usd`). A part that reaches it stops.
+  If a retry can apply the kept patch to main, directly or with a three-way merge, Conveyor keeps the issue
+  whole. The `split` line says `kept` and names the card whose work it uses. If neither works, the usual
+  split rule applies. If a part has more Done-when items than
   `split.doneWhen` in `.conveyor/project.json` allows, Conveyor asks the judge once more. If the second split
   still exceeds the limit and meets the other rules, Conveyor uses it. The `split` line names each part over
   the limit. A part that depends on an earlier part has the line

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The rule Pick settings (the control record's rules.pick: off or on; off by default). card() asks
-# modelpick() once, after the worktree is made (cardtree(), lib/card.sh) and the split check, and before the build, for an issue of its own (not a main-red fix card,
+# modelpick() once, after the worktree is made (cardtree(), lib/cardgit.sh) and the split check, and before the build, for an issue of its own (not a main-red fix card,
 # issue 0, nor a branch); the slices of a split issue are issues of their own, so each gets its own pick. Code
 # decides the group. On uses the judge's seats unless the owner set them for the issue.
 # The group is "<size> <kind>". size is small when the issue is under each of the pack's split thresholds (SPLITSIZE
