@@ -56,7 +56,7 @@ healsharmbatch() {
 # (lib/healsselfbatch.sh) share. For each area of the self-heals list with an open entry (no batched
 # value) that the jq test <entry test> (with HEALSHARMJQ's defs) accepts, and no open card of that area's such entries
 # (healssweepopen() with <kind>: harm or self), one queued card "<title>: <area>" of up to healsbatchmax() of them,
-# read once for the turn and handed to healsgroups() (lib/heals.sh) as HEALSBATCHN. Prints what it filed, says a failed card on stderr; exit 0 when it filed a card, else 1.
+# read once per call and handed to healsgroups() (lib/heals.sh) as HEALSBATCHN. Prints what it filed, says a failed card on stderr; exit 0 when it filed a card, else 1.
 healsbatchareas() {
   local a ids out rc=1 ha m; local -A seen=() # seen: the areas checked in this call (filed, open or failed), each as "x<area>"
   harmargs ha; m=$(healsbatchmax)

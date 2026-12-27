@@ -212,7 +212,7 @@ pushlast() { # <card> <issue>
 mainsha() { locked git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null; }
 # pushone()'s rules, set in its la (Land as), or its pwhy and it fails: the loop's push reads them again, Push when a card
 # lands with Land as, from one read of the control record. pushturn() read the push rule in owed() before it read
-# pushbatch(), so a turn that spans the Board's saves (push off first, then Land as main and Push after a combined test
+# pushbatch(), so a push check that spanned the Board's saves (push off first, then Land as main and Push after a combined test
 # run off) started a push the rule no longer allowed, to the new Land as. Push now and Push landed (PUSHBY) push whether
 # the rule is on or off.
 # PUSHRULEOFF: why a push of the loop did not start when the rule was turned off after the loop read it; the loop's next

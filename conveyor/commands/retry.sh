@@ -562,7 +562,7 @@ retryagain() { # <issue | card id> [fresh]
 # only as a card of the loop (cardrun(), lib/run.sh), whose process and cards hold the run lock ($STATE.run). It ended
 # at its pick, its process gone, when nothing holds that lock, or when the loop's list of its cards (SAYS, turnsay(),
 # lib/run.sh) was written in a later second than the picked line and leaves it out. A list with no cards (sayself(),
-# a loop that has not ended a turn yet) or of that second, or a lock and list that cannot be read, leave it running.
+# a loop that has not reported its first count yet) or of that second, or a lock and list that cannot be read, leave it running.
 # A land-branch card (its picked line names a branch: landbranch(), lib/lane.sh) runs in its own command, and is left.
 # Bug (#2731): such a card was open for good, and retry said its process ran, though none did.
 pickgone() { # <card>

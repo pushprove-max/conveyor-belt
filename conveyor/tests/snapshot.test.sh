@@ -157,7 +157,7 @@ t_snapcliwait() {
 # Bug it catches (issue 1538): the Board and /units took a card in the step "landing" as one the card cap leaves out, but
 # that step also shows a card rebuilt after a landing conflict and one that waits for a release run, which the loop
 # counts, so they showed a free slot the loop did not have. A card is offCap only while the loop's land mark stands
-# (<worktree>.nocap holds land, capmark(), lib/run.sh) and it does not wait (<worktree>.idle).
+# (<worktree>.nocap holds land, capmark(), lib/runwake.sh) and it does not wait (<worktree>.idle).
 t_snapoffcap() {
   local s c=c20261117T100000-r-7
   setup "[]"

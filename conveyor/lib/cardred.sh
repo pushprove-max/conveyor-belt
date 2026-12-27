@@ -3,7 +3,7 @@
 # brief. card() calls this right before each session, review, judge, settle() and land, as a case can come at any time
 # (during a review too, with the fix session straight after it). Sets card()'s issue and both prompts. A case that joined
 # brings its links too (issue 615), staged in card()'s worktree (mainred.sh testlinks()) to land with the fix: each call stages
-# the links not staged before, so one that could not be is tried again, and one a session took out is not put back. Any other card gets the decisions its issue keeps now (askedbrief(), lib/decision.sh: an answer to its build's question). A card with no GitHub issue that is no main-red fix (a review follow-up, a split part: testcardissue()) gets its entry's text as it is now, with the answer its build was given (tcanswer(), lib/testcardact.sh), in place of its issue's head (ISSUEHEAD) in sprompt.
+# the links not staged before, so one that could not be is tried again, and one a session took out is not put back. Any other card gets the decisions its issue keeps now (askedbrief(), lib/decision.sh: an answer to its build's question). A card with no GitHub issue that is no main-red fix (a review follow-up, a split part: testcardissue()) gets its entry's text as it is now, with the answer its build was given (tcanswer(), lib/testcardact.sh), in place of its issue's head (ISSUEHEAD) in sprompt and rprompt.
 redbrief() { # <card> <issue> <branch>
   local red h n
   [ "$2" = 0 ] && [ -z "$3" ] || { askedbrief; return 0; }

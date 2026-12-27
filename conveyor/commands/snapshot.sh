@@ -828,16 +828,16 @@ RECPARTS='([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((
 # <snapshotAt>, stays the closing line); of those, a card stopped for the owner's yes
 # (its reason starts with YES or LINTYES, yesforms() with the pack's owner.name: block(), lib/card.sh) is in waiting
 # instead, as views.sh splits health's, with its sentence: the reason after that start; building, waitingCount and
-# running, the running loop's count at its last turn (loop.json, run(): running is every card of it in progress, in
+# running, the running loop's count at its last write (loop.json, run(): running is every card of it in progress, in
 # review and in its Test step too), building and running each with each card in progress (on the kept belt and not
-# landed, or in started) that loop.json's cards do not name, picked at or after loop.json's last write (turncount()
-# writes it before the turn's pick, and again only when it changes, so a read between two picks of one turn has the
+# landed, or in started) that loop.json's cards do not name, picked at or after loop.json's last write (turnsay()
+# writes it when counts or state change, so a read between a pick and the next write can have the
 # card on the belt but not in the count), building not with one loop.json's others names (a `land-branch` card the
 # loop counted in building already, cardsother(); bug: one picked in the second of that write counted twice, 2/4 slots
 # for one card), null when no process of that loop lives, and left out when there is no
 # loop.json (the loop does not run on this machine, so there is no count of it here to read); landed, the
 # count of landed cards waiting for push on the kept belt plus those snapacts adds from the closing rows,
-# except cards loop.json still names (running counts them until the next turn); started,
+# except cards loop.json still names (running counts them until the next update); started,
 # each card picked since that the kept belt does not hold and still in the records, as a
 # belt card {card, issue, name, title, step (from its last step line, as rows.jq names it, roughly), stepAt, landed
 # false, fromRecords true: it is in no full build yet, so it has no track, model or cost; lane and cardKind: those its
@@ -954,7 +954,7 @@ recordsnow() { # <snapshotAt> [<counts>]
            | unique | map(select($have[.] == null or $replaced[.] != null)))}
       | if $ends == [] then . else .loopCards = ($loop.cards // []) | .pushEnabled = ($push != false)
           | .endClosed = ([$new[] | select(.step == "issue" and .result == "ok") | .issue] | unique) end
-      # loop.json is written before its turn picks, and again only when it changes: a card in progress that its cards
+      # loop.json can lag behind a pick: a card in progress that its cards
       # do not name, picked at or after its last write (its mtime, at), is in progress too, on the kept belt or started,
       # and takes a slot: running counts it, building too unless others names it (cardsother(); bug: 0/4 slots beside it).
       | if (.running | type) == "number" then ([([$s.belt | arrays | .[] | objects | select(.landed != true and (.card | type) == "string" and $have[.card] != null and $ended[.card] == null) | {card, t: .pickedAt}]

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh shut <issue [--closed | --covered <commit>] | card id [--done | --moved | --covered <commit>]>`: the Board's Close (with --closed), once it has closed the issue: its
-# blocked card is shut now (shut(), lib/issues.sh), not at the loop's next turn, which a stopped loop never takes, so it
+# blocked card is shut now (shut(), lib/issues.sh), even when the loop is stopped, so it
 # leaves Needs you at once. Also the owner's stop of an open card or a blocked one. It prints what it did; when an issue
 # has no card for it to shut, it says why and exits 4, a code of its own: a failure (the records not locked, not read or not written) exits 1 or another
 # code, and the Board's Close takes 4 alone as no failure; the Queue page's Close issue takes 4 only with the reasons below that say no card is open (control_script(), dashboard_server_control.py).
@@ -52,7 +52,7 @@ left=0; ended=$(shutopen "$2") || left=1; [ -z "$ended" ] || echo "$ended"
 own=$(sed -n 's/^conveyor: card \([^ ]*\) was open .*/\1/p' <<<"$ended" | jq -Rsc 'split("\n") - [""]') || exit 1
 # A blocked card of an issue, named by the issue or by its card id, is the owner's shut too (#1635): closed as SHUT, the
 # loop would pick the still open issue again and build it on a new card. The Board's Close, which closes the issue on
-# GitHub first, passes --closed: its blocked card is shut as SHUT, so a turn gives it back once the issue is opened
+# GitHub first, passes --closed: its blocked card is shut as SHUT, so the loop gives it back once the issue is opened
 # again. Neither asks GitHub, so a late or missing answer from GitHub cannot change how the card is shut.
 n=$2; [[ $2 =~ ^[0-9]+$ ]] || n=${2##*-}
 [ "$n" = 0 ] || [ "${3:-}" = --closed ] || own=$(stdb ask issue cards "$n" | jq -cs --argjson own "$own" '$own + map(.card) | unique') || exit 1

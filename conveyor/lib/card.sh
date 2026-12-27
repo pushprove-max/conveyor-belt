@@ -908,15 +908,12 @@ resumeplan() {
       && reviewcount=$(jq '[.[] | select(.step == "review" and .scope != "reused")] | length' <<<"$crev") \
       || { err="worktree: the engine could not read the review count or rollout actions of the retried cards of the issue"; return 1; }
   fi
-  # The limit counts review sessions across the kept patch's whole chain, including ports. Only the current
-  # loop's rounds carry over for fix history.
-  # Its fix rounds' findings and diffs come with them, so a finding that comes back is known as one (donewhen.sh repeats()).
-  # Only the reviews of that loop count: those of the cards whose kept patch this card carries (crev, the lines pro
-  # is read from). A card's id is its own, so another project's cards are not in the chain; the lines' repo is not
-  # read, as a project renamed in host.json keeps its chain. Bug (issue 1071): every review line of the issue in the
+  # The limit counts every non-reused review in the kept patch's chain, including reviews of ports.
+  # crev selects the chain by card id, so another project's cards are excluded and a project renamed in host.json
+  # keeps its chain. Bug (issue 1071): every review line of the issue in the
   # retried file was counted, another chain's and another project's too, so a card's first NO-GO could be its last review.
-  # After an automatic port (landconflict() marks its rebase line port), only the reviews after the port's own review count: those before it ended a loop, and the port's review checked
-  # the port alone. Bug (issue 1385): 3 reviews, a port and 2 reviews carried 5 rounds (then 2): a last review.
+  # After an automatic port (landconflict() marks its rebase line port), only the fix history count (rounds)
+  # starts over. It skips the port's own review. The findings and diffs let repeats() detect a returning finding.
   if [ "$mode" = session ] || [ "$mode" = review ] || { [ "$mode" = port ] && [ -z "$fin" ]; }; then
     rounds=$(jq '(to_entries | map(select(.value.step == "rebase")) | last | .key) as $p | if $p == null then length else .[$p + 2:] | length end' <<<"$crev" 2>/dev/null) || rounds=0
     [[ $rounds =~ ^[0-9]+$ ]] || rounds=0

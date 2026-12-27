@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases of the loop's docs sweeps (healssweep(), lib/heals.sh) and of a batch card's merged findings
 # (healsbatchone()): each calls the engine function it tests through fx_in, in one shell, as the loop's own process
-# keeps its state (HEALSSWEPT, HEALSENDED) from turn to turn; healskinds.test.sh's kturn starts a fresh shell each time.
+# keeps its state (HEALSSWEPT, HEALSENDED) between calls. kturn() in helpers/heals.sh starts a fresh shell each time.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \

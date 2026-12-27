@@ -13,7 +13,7 @@ t_declinedtail() {
   setup '[]'
   fx_wt 'echo changed >> a.txt' a.txt first
   jq -cn 'range(2001) | {finding:"a.txt:1 line \(.)",why:"reason-\(.)",kind:(if . == 0 or . == 1 then "fixed" else "other" end)}' > "$ST/declined.jsonl"
-  fx_in "donotraise $(printf %q "$FXWT") '{}'"
+  fx_in "donotraise $(printf %q "$FXWT") ''"
   [ "$RC" = 0 ] && grep -q reason-1 "$T/$CASE/run.out" && ! grep -q reason-0 "$T/$CASE/run.out" \
     || fail "review did not use the last 2,000 declined rows: $(cat "$T/$CASE/run.out")"
 }

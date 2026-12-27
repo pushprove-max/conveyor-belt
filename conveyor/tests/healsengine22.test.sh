@@ -164,7 +164,7 @@ for line in sys.stdin.buffer:
 # prevent reuse. The real tracer records no read under /tmp,
 # where the fixture is: the machine's home here, and a PATH folder first on PATH, are paths outside /tmp that do not
 # exist, so each lookup in them is recorded. The engine is a copy (a link would be read through to this checkout), with
-# one real case file, cardorigin.test.sh: its lib.sh runs git and jq. Node probes CPU and memory limits before
+# one real case file, cardorigin.test.sh: its lib.sh runs git and jq. Node probes the memory limit before
 # the Board file runs. A direct lookup and a missing newline path must both survive in the pass.
 # Only a run through the file runner exercises the tracer in both runtimes.
 t_h22realfile() {
