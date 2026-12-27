@@ -447,11 +447,18 @@ healsfixcommit() { # <step> <files>
   done <<<"$2"
   t=$(GIT_INDEX_FILE=$idx git -C "$MAIN" write-tree) && c=$(git -C "$MAIN" commit-tree "$t" -p "$sha" -m "$m") && git -C "$MAIN" update-ref "refs/heads/heals-fix/$id/$1" "$c" ""
 }
+# Drop the runner's descriptor in each child before it starts tools that can outlive the runner.
+healsfixdropturn() {
+  [ -n "$turn" ] || return 0
+  exec {turn}>&- && turn=''
+}
 healsfixcheck() { # <commit> in the landing's test slot
   local wt rc out
   wt=$(mktemp -d "$w/wt.check.XXXXXXXX") && git -C "$MAIN" worktree add -q --detach "$wt" "$1" || return 2
-  out=$(deps "$wt" 2>&1) || { portwhy="the worktree's dependencies failed: $out"; return 2; }
-  out=$({ slot_mine && healsfixtimed checks treecheck "$wt"; } {HFLOCK}>&- 2>&1); rc=$?
+  out=$(healsfixdropturn && deps "$wt" 2>&1) || { portwhy="the worktree's dependencies failed: $out"; return 2; }
+  out=$(
+    healsfixdropturn && { slot_mine && healsfixtimed checks treecheck "$wt"; } {HFLOCK}>&- 2>&1
+  ); rc=$?
   git -C "$MAIN" worktree remove --force "$wt" || return 2
   if [ "$rc" != 0 ]; then portwhy="the project's checks failed: ${out:0:500}"; fi
   return "$rc"
@@ -469,6 +476,8 @@ healsfixcandidate() { # <file>...
   healsfixcheck "$commit"; rc=$?
   if [ "$rc" = 0 ]; then passed=("$@"); return 0; fi
   [ "$rc" = 1 ] || return 1
+  # A failing check ends the protected attempt. Diagnose it without holding up cards.
+  healsfixdropturn || return 1
   reason=$portwhy
   if [ -z "$baseline" ]; then
     [ -z "$HFSTOP" ] || { portwhy="the fix stopped during the checks"; return 1; }
@@ -477,6 +486,7 @@ healsfixcandidate() { # <file>...
   fi
   if [ "$#" = 1 ]; then
     passed=()
+    rejected[$1]=1
     jq -cn --arg file "$1" --arg why "$reason" '{file:$file,why:$why}' >> "$w/rejected"
     return
   fi
@@ -493,13 +503,21 @@ healsfixcandidate() { # <file>...
 }
 # Port only regular files. Keep main's mode and use its text as the proof baseline.
 healsfixport() { # <original tip> <main> <files>
-  local tip=$1 sha=$2 idx=$w/j/port.index wt=$w/wt.port f mode blob base before tree why
+  local tip=$1 sha=$2 idx=$w/j/port.index wt=$w/wt.port f mode blob base before tree why entry
   base=$(git -C "$MAIN" rev-parse "$tip^") && GIT_INDEX_FILE=$idx git -C "$MAIN" read-tree "$sha" || return 1
   : > "$w/excluded" && : > "$w/same" || return 1
   while IFS= read -r f; do
-    mode=$(git -C "$MAIN" ls-tree "$sha" -- ":(literal)$f" | cut -f1 -d' ') || return 1
+    [ -z "${rejected[$f]:-}" ] || continue
+    entry=$(git -C "$MAIN" ls-tree "$sha" -- ":(literal)$f") || return 1
+    mode=${entry%% *}
     if [[ $mode != 100644 && $mode != 100755 ]]; then
       echo "$f" >> "$w/excluded"; continue
+    fi
+    # ls-tree identifies the path, mode and main blob. The source tip is fixed for this send.
+    if [ -n "${proved[$entry]:-}" ]; then
+      if [ "${proved[$entry]}" = excluded ]; then echo "$f" >> "$w/excluded"; continue; fi
+      GIT_INDEX_FILE=$idx git -C "$MAIN" update-index --cacheinfo "$mode,${proved[$entry]},$f" || return 1
+      continue
     fi
     blob=$(git -C "$MAIN" rev-parse --verify "$tip:$f") || return 1
     # A saved file identical to its parent has no edit to credit, even if it matches main.
@@ -521,11 +539,13 @@ healsfixport() { # <original tip> <main> <files>
       fi
       if cmp -s "$w/main" "$wt/$f"; then echo "$f" >> "$w/same"; continue; fi
       blob=$(git -C "$MAIN" hash-object -w "$wt/$f") || return 1
-      if ! why=$(healsfixtimed checks healsfixproof "$wt" "$f" "$w/main"); then
+      if ! why=$(healsfixdropturn && healsfixtimed checks healsfixproof "$wt" "$f" "$w/main"); then
         echo "healsfix: $f: $why" >&2
+        proved[$entry]=excluded
         echo "$f" >> "$w/excluded"; continue
       fi
     fi
+    proved[$entry]=$blob
     GIT_INDEX_FILE=$idx git -C "$MAIN" update-index --cacheinfo "$mode,$blob,$f" || return 1
   done <<<"$3"
   tree=$(GIT_INDEX_FILE=$idx git -C "$MAIN" write-tree) || return 1
@@ -546,6 +566,10 @@ healsfixport() { # <original tip> <main> <files>
       [ "${#passed[@]}" != 0 ] || return 1
       tree=$checked
       healsfixset --arg base "$sha" --arg tree "$tree" '.checked={base:$base,tree:$tree}' || return 1
+    elif [ -s "$w/rejected" ]; then
+      # Main displaced the passing edits. A no-op landing would delete the rejected fixes.
+      portwhy=$(jq -ser '.[0].why' "$w/rejected") || portwhy="could not read the project check failure from the rejected files"
+      return 1
     fi
   fi
   target=$br
@@ -556,24 +580,39 @@ healsfixport() { # <original tip> <main> <files>
     git -C "$MAIN" update-ref "refs/heads/$target" "$commit" ""
   fi
 }
+# A retry takes the turn before reading main. Only the runner owns it, never the check or land-branch.
+healsfixtry() { # <files>
+  if [ "$attempt" != 1 ]; then
+    portwhy="could not take the landing turn"
+    exec {turn}>>"$HEALSFIX.turn" && flock -x "$turn" || return 1
+  fi
+  portwhy="could not prepare the saved files on main. See the fix log"
+  main=$(git -C "$MAIN" rev-parse --verify "refs/heads/$BRANCH") && healsfixport "$tip" "$main" "$1" || return 1
+  out=$(
+    export CONVEYOR_HEALS_TURN=${turn:+1}
+    healsfixdropturn && cd "$MAIN" && CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" land-branch "$target" heals-fix 2>&1 < /dev/null {HFLOCK}>&-
+  ); rc=$?
+}
 # Keep the source tip for every attempt. landone checks the pinned base under the records lock.
 healsfixsend() { # <step> <files>
-  local s=$1 br=heals-fix/$id/$1 tip target commit main out rc l attempt data portwhy
+  local s=$1 br=heals-fix/$id/$1 tip target commit main out rc l attempt data portwhy turn='' prepared
+  local -A proved=() rejected=()
   # Replace the old result on disk only when we write its successor.
   HFREC=$(jq -c --arg s "$s" '.landing |= map(select(.step!=$s))' <<<"$HFREC") || return 1
   tip=$(git -C "$MAIN" rev-parse --verify "refs/heads/$br") || {
     healsfixset --arg s "$s" '.landing += [{step:$s,landed:false,reason:"the saved branch could not be read"}]'
     return
   }
+  # A move of main must not put a rejected edit back into the protected check.
+  : > "$w/rejected" || return 1
   for attempt in 1 2 3; do
-    : > "$w/rejected" || return 1
-    portwhy="could not prepare the saved files on main. See the fix log"
-    if ! main=$(git -C "$MAIN" rev-parse --verify "refs/heads/$BRANCH") || ! healsfixport "$tip" "$main" "$2"; then
+    healsfixtry "$2"; prepared=$?
+    healsfixdropturn || return 1
+    if [ "$prepared" != 0 ]; then
       healsfixset --arg s "$s" --arg b "$br" --arg why "$portwhy" --slurpfile rejected "$w/rejected" '
         .landing += [{step:$s,branch:$b,landed:false,reason:$why,rejected:$rejected}]'
       return
     fi
-    out=$(cd "$MAIN" && CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" land-branch "$target" heals-fix 2>&1 < /dev/null {HFLOCK}>&-); rc=$?
     if [ "$target" != "$br" ]; then git -C "$MAIN" update-ref -d "refs/heads/$target" "$commit" || return 1; fi
     printf '%s\n' "$out" > "$w/j/land.$s.out"
     [ $rc != 0 ] && [ "$main" != "$(git -C "$MAIN" rev-parse "refs/heads/$BRANCH")" ] || break

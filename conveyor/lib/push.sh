@@ -1107,6 +1107,18 @@ relhold() { # <command name> <version>
   echo "conveyor: $1: a card lands on $BRANCH, or a push runs: the run starts once it ends"
   flock -x "$l" || { echo "conveyor: $1: the release hold could not be taken; nothing run" >&2; return 1; }
 }
+# Wait outside the records lock. The fix runner needs that lock to land its own checked branch.
+landturn() { # <arguments of land>
+  local fd
+  if [ -n "${LANDHEALSFIX:-}" ]; then locked land "$@"; return; fi
+  exec {fd}>>"$HEALSFIX.turn" || { echo "cannot open the landing turn"; return 1; }
+  if ! flock -n -s "$fd"; then
+    record "$1" "$2" start ok '{"of":"land","waitFor":"turn","healsFix":true}' &&
+      flock -s "$fd" && record "$1" "$2" start ok '{"of":"land"}' ||
+      { echo "cannot take the landing turn"; return 1; }
+  fi
+  locked land "$@" {fd}>&-
+}
 # A landing's or a push's share of RELLANDING, with no wait, while no release run holds RELHOLD (both read shared, so
 # landings and pushes never stop each other): its descriptor in RELHOLDFD, for the caller to close as it ends.
 # 1: a release run holds RELHOLD; 2: a file could not be made.

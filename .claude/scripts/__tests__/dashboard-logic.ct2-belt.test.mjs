@@ -18,6 +18,8 @@ const track = (label, land = {}) => ({ label, steps: NAMES.map((name, i) => (i =
 test('waitWords: a landing-turn wait says the track\'s words; a same-file wait names the card it waits on', () => {
   const on = { issue: 12, state: 'landing' };
   assert.equal(R.waitWords({ step: 'waiting', waitsOn: on, track: track('waiting for the landing turn', { ready: true }) }), 'waiting for the landing turn');
+  const fix = 'waits for the Self-heals fix run to land';
+  assert.equal(R.waitWords({ step: 'waiting', track: track(fix, { ready: true }) }), fix, 'a fix wait must not name a missing card');
   assert.equal(R.waitWords({ step: 'waiting', waitsOn: on, track: track('landing') }), 'waiting on #12 (landing)', 'a wait at a claim: its track names the landing');
   assert.equal(R.waitWords({ step: 'waiting', waitsOn: null, track: { label: 'waiting for ' } }), 'waiting on a card', 'a label that names nothing, and no card');
 });

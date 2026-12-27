@@ -74,6 +74,112 @@ EOF
   [ "$RC" = 0 ] && jq -e --arg state "$state" '.state==$state' "$ST/healsfix.json" >/dev/null ||
     fail "run failed: $(cat "$T/$CASE/run.out" "$ST/healsfix.log")"
 }
+# Move main through a card landing at every unprotected check. Only the runner can show which
+# proofs survive a refused land-branch and whether a check child keeps a dead runner's turn.
+hfl_moving() {
+  setup '[]'
+  local f wt=$T/$CASE/saved id=112233445566
+  for f in a b c; do
+    printf '%s\n' '# old' 'echo 1' 'echo 2' 'echo 3' > "$R/$f.sh"
+    jq -cn --arg f "$f" '{id:("h-"+$f),file:($f+".sh"),step:"judge",result:"open",proof:{pass:true},judge:{grade:"correct"}}' >> "$ST/healsfix-$id.jsonl"
+  done
+  jq -c '{id,finding:(.file+":1: wrong comment"),effect:"cleanup"}' "$ST/healsfix-$id.jsonl" > "$ST/selfheals.jsonl"
+  git -C "$R" add a.sh b.sh c.sh && git -C "$R" commit -qm src &&
+    git -C "$R" worktree add -qb "heals-fix/$id/judge" "$wt" || fail "no saved branch"
+  for f in a b c; do printf '%s\n' '# fixed' 'echo 1' 'echo 2' 'echo 3' > "$wt/$f.sh"; done
+  git -C "$wt" commit -qam saved && git -C "$R" worktree remove "$wt" || fail "no saved edits"
+  echo "$1" > "$STUB/mode"
+  if [ "${2:-}" = conflict ]; then touch "$STUB/conflict"; fi
+  mkfifo "$STUB/ready" "$STUB/resume" || fail "no check barrier"
+  tune '.test.checkCommand = "git rev-parse HEAD^{tree} >> \"$STUB/trees\" || exit 1\n" +
+    "if [ \"$(cat \"$STUB/mode\")\" = bad ] && grep -q \"^# fixed\" b.sh; then echo b broke the build; exit 1; fi"'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '. "$HERE/lib/healscheck.sh" && . "$HERE/lib/healsproof.sh" && . "$HERE/lib/healsfix.sh" || exit 9
+    declare -F treecheck >/dev/null || . "$HERE/lib/donewhen.sh"
+    declare -F lintsize >/dev/null || . "$HERE/lib/lint.sh"
+    eval "real$(declare -f healsfixproof)"
+    healsfixproof() { echo "$2" >> "$STUB/proofs"; realhealsfixproof "$@"; }
+    poststart() { :; }
+    othercard() (
+      local other=$CARDS/c$1
+      cd "$MAIN" && git worktree add -q --detach "$other" main || return 1
+      if [ -f "$STUB/conflict" ]; then
+        printf "# card %s\necho 1\necho 2\necho 3\n" "$1" | tee "$other/a.sh" > "$other/c.sh" || return 1
+      else
+        echo "echo $1" >> "$other/a.sh" || return 1
+      fi
+      git -C "$other" add a.sh c.sh && landturn "c$1" 0 "$other" "other $1" "{}"
+    )
+    eval "real$(declare -f treecheck)"
+    treecheck() {
+      local result=0
+      realtreecheck "$1" || result=$?
+      if flock -n -s "$HEALSFIX.turn" true; then
+        othercard "$((40 + $(wc -l < "$STUB/trees")))" || return 1
+      elif [ "$(<"$STUB/mode")" = bad ]; then
+        echo "$result" >> "$STUB/protected"
+      elif [ "$(<"$STUB/mode")" = kill ]; then
+        echo ready > "$STUB/ready"
+        read -rt 30 -u "$resume" || echo timeout > "$STUB/leaked"
+      else
+        # A conflicting claim and the exclusive turn used to wait on each other.
+        record c9-9 9 picked ok "{}" && git -C "$MAIN" worktree add -q --detach "$CARDS/c9-9" main &&
+          printf "# different\necho 1\necho 2\necho 3\n" > "$CARDS/c9-9/b.sh" && git -C "$CARDS/c9-9" add b.sh &&
+          locked claim c9-9 "$CARDS/c9-9" "$(jq -er .pid "$HEALSFIX")" || return 1
+      fi
+      return "$result"
+    }
+    exec {ready}<>"$STUB/ready" {resume}<>"$STUB/resume"
+    healsfixstart 112233445566 || exit 2
+    if [ "$(<"$STUB/mode")" = kill ]; then
+      read -rt 30 -u "$ready" || exit 3
+      eval "real$(declare -f record)"
+      record() {
+        realrecord "$@" || return 1
+        if [[ $5 == *healsFix* ]]; then
+          kill -KILL "$(jq -er .pid "$HEALSFIX")" && echo killed > "$STUB/killed"
+        fi
+      }
+      othercard 8 || exit 4
+      echo resume >&"$resume"
+    fi
+    flock -w 60 "$HEALSCHECKLOCK" true'
+  [ "$RC" = 0 ] || fail "moving landing failed: $(cat "$T/$CASE/run.out" "$ST/healsfix.log")"
+}
+# Repeating all proofs or leaving the second check unprotected lost the whole saved run.
+t_healsfixmoving() {
+  hfl_moving land
+  [ "$(sort "$STUB/proofs")" = $'a.sh\na.sh\nb.sh\nc.sh' ] &&
+    [ "$(wc -l < "$STUB/trees")" -eq 2 ] && [ "$(tail -1 "$STUB/trees")" = "$(git -C "$R" rev-parse 'main^{tree}')" ] &&
+    [ "$(tail -1 "$R/a.sh")" = 'echo 41' ] && [ "$(git -C "$R" grep -l '^# fixed' main -- '*.sh' | wc -l)" -eq 3 ] &&
+    jq -e '.passed' "$T/$CASE/cards/c9-9.claim" >/dev/null &&
+    jq -e '.counts.judgeLanded==3' "$ST/healsfix.json" >/dev/null ||
+    fail "lost edits or repeated unchanged proofs: $(cat "$STUB/proofs" "$ST/healsfix.log")"
+}
+# Restoring a rejected edit on retry repeats the unlocked search and loses every race with cards.
+t_healsfixmovingsplit() {
+  hfl_moving bad
+  [ "$(cat "$STUB/protected")" = 0 ] &&
+    [ "$(git -C "$R" diff --name-only main^ main)" = $'a.sh\nc.sh' ] &&
+    [ "$(tail -1 "$STUB/trees")" = "$(git -C "$R" rev-parse 'main^{tree}')" ] &&
+    jq -se 'length==1 and .[0].id=="h-b" and .[0].fix.result=="open" and (.[0].fix.why|contains("b broke the build"))' "$ST/selfheals.jsonl" ||
+    fail "retry lost clean edits or the rejection: $(cat "$ST/healsfix.json" "$ST/healsfix.log")"
+}
+# A retry with no clean edits left must not delete the branch holding the rejected fix.
+t_healsfixmovingempty() {
+  hfl_moving bad conflict
+  git -C "$R" grep -q "^# card " main -- a.sh &&
+    git -C "$R" grep -q "^# fixed" heals-fix/112233445566/judge -- b.sh &&
+    jq -e '.counts.open==3 and (.landing[0] | .landed==false and (.reason|contains("b broke the build")))' "$ST/healsfix.json" ||
+    fail "empty retry lost the saved branch or its reason: $(cat "$ST/healsfix.json" "$ST/healsfix.log")"
+}
+# A check child that inherits the turn strands the waiting card when the runner dies.
+t_healsfixdeadturn() {
+  hfl_moving kill
+  [ -s "$STUB/killed" ] && [ ! -e "$STUB/leaked" ] && [ "$(tail -1 "$R/a.sh")" = 'echo 8' ] &&
+    git -C "$R" show-ref --verify -q refs/heads/heals-fix/112233445566/judge ||
+    fail "the waiting card could not land or the dead runner lost its branch"
+}
 # An empty passing subset must not discard paid fixes as a successful no-op.
 hfl_kept() {
   local br

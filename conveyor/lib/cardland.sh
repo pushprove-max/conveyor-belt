@@ -753,7 +753,7 @@ cardland() {
     t5=("$c" "$n" "$wt" "$cmsg" "$extra")
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()).
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
-    t=$(locked land "${t5[@]}"); rc=$?
+    t=$(landturn "${t5[@]}"); rc=$?
     [ "$rc" != 0 ] || { landfinish; return; }
     if [ $rc = 3 ] || [ $rc = 4 ]; then
       # The review after a parse fix may have no follow-ups to file.

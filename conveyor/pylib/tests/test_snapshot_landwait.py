@@ -105,6 +105,15 @@ class LandWait(unittest.TestCase):
         t = next(c["track"] for c in json.loads(out)["belt"] if c["card"] == SEAT)
         self.assertEqual((t["at"], t["steps"][4].get("ready")), (4, True))
 
+    def test_fix_wait_names_the_run_instead_of_a_generic_turn(self):
+        wait = line(LANDS, 11, "start", "03:31:00", of="land", waitFor="turn", healsFix=True)
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in asm.CARDS + LINES + [wait]))
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        card = next(c for c in json.loads(out)["belt"] if c["card"] == LANDS)
+        self.assertEqual(card["track"]["label"], "waits for the Self-heals fix run to land")
+        self.assertIsNone(card["done"]["step"])
+
     def test_a_wait_at_the_claim_is_named_on_the_track(self):
         """Bug caught: a card that waits on another card at its claim (settle(), lib/claim.sh: a plain land start line,
         the wait in its live record) drew Land running as "landing", not getting ready with the wait named."""

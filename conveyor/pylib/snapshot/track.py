@@ -280,6 +280,8 @@ def waitlabel(c, last):
     if g(last, "step") != "start" or g(last, "of") not in ("test", "land") or g(last, "before") == "review":
         return None
     w = g(last, "waitFor")
+    if w == "turn" and g(last, "healsFix") is True:
+        return "waits for the Self-heals fix run to land"
     if isinstance(w, str) and w in WAITFOR:
         return "waiting for " + WAITFOR[w]
     if w is not None:

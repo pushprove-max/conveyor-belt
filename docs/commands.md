@@ -1083,7 +1083,12 @@ identify a batch or let a card take its findings back on a retry.
   takes the files that did not fit once more on the current text. Changes that pass the same checks land in a last
   commit. A file that main removed or moved stays out. Only comment and doc text can land. Each commit goes through
   `land-branch` with lint and without review or Test. Before that command, Conveyor takes a test slot and runs
-  `test.checkCommand` once on the files together on current main. If the check fails, Conveyor checks that same
+  `test.checkCommand` once on the files together on current main. If main moves before the fixes land,
+  Conveyor takes the landing turn and reads main again. It repeats the proof only for files that changed
+  and runs the project check once on the new tree. Other cards wait to land until the fix lands or fails.
+  Conveyor gives up the turn before it looks for a file that failed the check.
+
+  If the check fails, Conveyor checks that same
   commit of main alone. If main fails too, Conveyor keeps the branch and reports the failure on main.
   If main passes, Conveyor checks each half until it finds the files that fail. Their entries stay open with
   the reason. If all files fail, Conveyor keeps the branch. The remaining files must pass

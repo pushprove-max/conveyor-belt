@@ -670,6 +670,7 @@ class CardRecord(Shape):
     stop: Literal["go", "max-reviews", "rebased", "test-fix", "lint-fix", "land", "repeat", "new-p2"] | None = ABSENT
     flaky: Flaky | None = ABSENT
     waitFor: Literal["release", "turn", "cap"] | None = ABSENT
+    healsFix: bool = ABSENT
     log: AStr = ABSENT
     brokeMain: str | None = ABSENT
     class_: str | None = key("class", ABSENT)
@@ -726,6 +727,7 @@ def card_rules(r):
         g("fitKind") is None or step == "fit",
         g("port") is None or step == "rebase",
         g("waitFor") is None or (step == "start" and ((of == "land" and g("waitFor") in ("release", "turn")) or g("waitFor") == "cap")),
+        "healsFix" not in r or g("waitFor") == "turn",
         # A split part shut as done on main lands with done "main", no commit and no product.
         "passedOn" not in r or (step == "landed" and g("done") is None),
         step != "landed" or (len(g("sha")) > 0 and isinstance(g("product"), bool) and g("done") is None)
