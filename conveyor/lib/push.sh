@@ -1400,6 +1400,9 @@ pushworker() {
   exec {input}<&0 </dev/null || return 1
   pushread || return 1
   while :; do
+    if [ -n "${recorddir:-}" ] && [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -e "$recorddir/direct" ]; then
+      unset CONVEYOR_STDB_SOCK
+    fi
     pushstep='' turnrc=0
     marks=$(p_mtimens "$STATE" "$CONTROL" "$PACK" "$PUSHLOOP" "$PUSHED" "$MAINRED" "$CARDS/release/run.json")
     # Only a new `turn` message counts toward health's three-check warning.

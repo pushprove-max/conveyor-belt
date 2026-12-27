@@ -64,7 +64,7 @@ recordend() {
   [ "${recordowner:-}" = "$BASHPID" ] && [ -n "${recorddir:-}" ] || return 0
   recordstop
   rm -f "$recorddir/sock" "$recorddir/failed" "$recorddir/overlap" "$recorddir/overlap.new" "$recorddir/stuck"
-  rm -f "$recorddir/pushturn" "$recorddir/pushturn.new"
+  rm -f "$recorddir/pushturn" "$recorddir/pushturn.new" "$recorddir/direct"
   rmdir "$recorddir"
   recorddir=''
 }
@@ -147,7 +147,11 @@ recordretry() {
   recordtried=1
   echo "conveyor: restarting the record server" >&2
   recordstop KILL
-  recordstart || recordfallback
+  if ! recordstart; then
+    recordfallback
+    # A busy worker cannot read its pipe until the push ends.
+    : > "$recorddir/direct" || exit 1
+  fi
   rm -f "$recorddir/failed" || exit 1
 }
 # recordretry handles an unresponsive server with one immediate restart. Other failures share a limit of 5

@@ -134,6 +134,7 @@ t_researchnetwork() {
   mkdir -p "$TMPDIR" || fail "make research folders"
   ver=$XDG_DATA_HOME/conveyor/versions/$pin
   researchver "$ver"
+  researchtimeout
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}'
   git -C "$R" worktree add -q --detach "$w" HEAD || fail "make old research worktree"
   mkdir -p "$w/.claude"

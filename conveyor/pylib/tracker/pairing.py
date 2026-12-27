@@ -11,12 +11,16 @@ from .base import TrackerError
 _SSH_API_HOSTS = {"ssh.github.com": "github.com", "altssh.gitlab.com": "gitlab.com"}
 
 
+class UnrecognizedRemote(TrackerError):
+    """The configured remote exists, but its URL cannot identify a forge."""
+
+
 def parse_paired_forge_url(url: str, remote: str = "origin", *, tracker_type: str = "", tracker_host: str = "") -> RemoteSlug:
     """Identify the remote even when no driver can open a pull request on it."""
     eff_remote = remote or "origin"
     parsed = parse_remote(url)
     if parsed is None:
-        raise TrackerError(f"could not parse git remote {eff_remote!r}; set tracker.forge=none or use a supported remote URL")
+        raise UnrecognizedRemote(f"could not parse git remote {eff_remote!r}; set tracker.forge=none or use a supported remote URL")
     # SSH endpoints can use a different port and hostname from the API.
     if "://" not in url or url.partition("://")[0].strip().lower() in _SSH_SCHEMES:
         host = _host_without_port(parsed.host)

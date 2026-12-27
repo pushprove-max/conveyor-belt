@@ -161,6 +161,7 @@ pinchanged() {
 dispatchpick() {
   local hb=1
   [ -z "${checker:-}" ] || p_jobruns "$checker" || checker=''
+  [ -z "${batcher:-}" ] || p_jobruns "$batcher" || batcher=''
   case $eventkind in
     run|timer)
       deadline='' turnstart=$SECONDS
@@ -200,7 +201,7 @@ dispatchpick() {
       failed=picks
       # Only retried issues may use a slot once a bounded run has spent its starts.
       if [ "$left" = 0 ] && [ ! -s "$RETRIED" ]; then
-        slotturn "$inuse" && [ ! -e "$recorddir/failed" ]
+        slotupdate && [ ! -e "$recorddir/failed" ]
         return
       fi
       issuesstart "$loopid" "$running"
@@ -225,16 +226,13 @@ dispatchpick() {
     archivejob
   fi
   # The first issue list can arrive after startup. A bounded run may end on that wake.
-  if [ "$asking" = 1 ] && [ "$now" = running ] && [ "$building" -lt "$cap" ]; then
-    # A newly filed batch can use a free slot immediately.
-    if healsharmbatch; then
-      healsselfbatch
-      dispatch=1 waits=1
-      return 0
-    elif healsselfbatch; then
-      dispatch=1 waits=1
-      return 0
-    fi
+  if [ "$asking" = 1 ] && [ "$now" = running ] && [ "$building" -lt "$cap" ] && [ -s "$SELFHEALS" ] &&
+      [ -z "${batcher:-}" ] && (( SECONDS - ${btried:--1000000} >= UPKEEPGAP )); then
+    # upkeepend sends TERM and waits so any in-flight filing finishes healsholdnow() and prints its result.
+    btried=$SECONDS
+    ( batchstop=''; trap 'batchstop=1' TERM
+      healsharmbatch
+      [ -n "$batchstop" ] || healsselfbatch ) 8>&- </dev/null & batcher=$!
   fi
   case $eventkind in wake|job) return 0 ;; esac
   [ "$hb" = 1 ] || return 0

@@ -246,6 +246,36 @@ t_wakeapproval() {
   grep -qx 7 "$T/$CASE/run.out" || fail "wake pick missed approval for #7: $(cat "$T/$CASE/run.out")"
 }
 
+# A failed control refresh or slot update at capacity counted toward ending the loop.
+t_fullpickretry() {
+  setup '[]'
+  fx_in 'building=1 cap=1 inuse=1 now=running nopack=1
+    declare -A mine=()
+    urgent() { :; }; redfix() { :; }; redtests() { :; }
+    echo "{\"mode\":\"sideways\"}" > "$CONTROL"
+    slotturn() { echo slot; return 1; }
+    turneligible && [ -z "$asking" ]'
+  [ "$RC" = 0 ] && grep -qx slot "$T/$CASE/run.out" || fail "full belt failed a pick check: $(cat "$T/$CASE/run.out")"
+}
+
+# A slow batch filing must let dispatch return before GitHub answers.
+t_slowbatchpick() {
+  setup '[]'
+  fx_in 'eventkind=wake left=1 serve=1 running=1 scanner="" loopid=$BASHPID building=0 cap=1 recorddir=$STUB
+    declare -A mine=()
+    pushensure() { :; }; packturn() { :; }; pickcontrol() { :; }; turnended() { :; }
+    cardsbusy() { :; }; blockhold() { :; }; turnsay() { :; }; issuesstart() { :; }
+    turneligible() { asking=1 now=running; }
+    turnpickstep() { return 1; }
+    ev_open picked
+    echo "{}" > "$SELFHEALS"
+    healsharmbatch() { ev_wait picked 5 && echo released > "$STUB/checked"; return 1; }
+    healsselfbatch() { return 1; }
+    dispatchpick && ev_signal picked
+    wait'
+  [ -s "$STUB/checked" ] || fail "batch filing blocked dispatch: $(cat "$T/$CASE/run.out")"
+}
+
 # A slow closed-issue read used to hold the next pick in the loop shell.
 t_slowissuepick() {
   setup '[]'

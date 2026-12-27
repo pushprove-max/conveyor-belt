@@ -235,8 +235,10 @@ pa_answers_github() { # <out_file> [target_dir]
 
 # The worker holds the lock from before its start acknowledgement through its final state write.
 pa_wait_terminal() { # <job_id> -> sets PA_ST
-  flock -w "$WAIT_CEILING" "$PA_MACH/project-add.lock" true || fail "project worker $1 did not release its lock"
+  local locked=''
+  flock -w "$(loadlimit 60)" "$PA_MACH/project-add.lock" true || locked=1
   PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$1" --json) || fail "could not read project status for $1"
+  [ -z "$locked" ] || fail "project worker $1 did not release its lock: $PA_ST"
   jq -e '.state == "done" or .state == "failed"' <<<"$PA_ST" >/dev/null \
     || fail "project job $1 did not reach terminal state: $PA_ST"
 }

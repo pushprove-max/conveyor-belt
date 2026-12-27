@@ -298,12 +298,15 @@ def get_tracker(
 
 def shares_issue_repo() -> bool:
     """A numeric closing reference must target the tracker's own repository."""
-    from .pairing import resolve_paired_forge
+    from .pairing import UnrecognizedRemote, resolve_paired_forge
 
     cfg = resolve_tracker_config()
     if cfg["type"] not in ("github", "gitlab") or cfg.get("forge") == "none":
         return False
-    _, parsed = resolve_paired_forge(cfg["remote"], cfg["repoRoot"], tracker_type=cfg["type"], tracker_host=cfg["host"])
+    try:
+        _, parsed = resolve_paired_forge(cfg["remote"], cfg["repoRoot"], tracker_type=cfg["type"], tracker_host=cfg["host"])
+    except UnrecognizedRemote:
+        return False
     return (parsed is not None and parsed.provider == cfg["type"] and parsed.host == cfg["host"]
             and (not cfg.get("repo") or parsed.repo == cfg["repo"].lower()))
 

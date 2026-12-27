@@ -65,8 +65,10 @@ healsbatchareas() {
   # cleanparked) or none, the kind whose entry leaves first (leave, lib/heals.sh) offered first. Bug: a part of both
   # kinds made two cards (healsparts(), lib/heals.sh), so one call queued two cards of one area.
   while IFS=$'\x1f' read -r a ids; do
+    [ -z "${batchstop:-}" ] || break
     [ -z "${seen[x$a]:-}" ] || continue
     ! healssweepopen "$a" "$SELFHEALS" "$3" || { seen[x$a]=1; continue; }
+    [ -z "${batchstop:-}" ] || break
     # shellcheck disable=SC2086 # the ids, one word each (healsbatch() refuses any other shape)
     # HEALSBATCHN: healsgroups() packs the part by this call's read, not a second one the owner may have changed since.
     out=$(HEALSBATCHN=$m healsbatch "${a:--}" '' --queue --title "$1: ${a:-no area}" $ids 2>&1); case $? in

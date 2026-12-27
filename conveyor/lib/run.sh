@@ -208,6 +208,7 @@ turnwait() {
   [ -z "${worker:-}" ] || j+=("$worker")
   [ -z "${reader:-}" ] || j+=("$reader")
   [ -z "${scanner:-}" ] || j+=("$scanner")
+  [ -z "${batcher:-}" ] || j+=("$batcher")
   for p in "$prober" "${sorter:-}" "${keeper:-}"; do [ -z "$p" ] || ! p_jobruns "$p" || j+=("$p"); done
   # A progress record can interrupt wait even when the run has no starts or retries left.
   while [ -z "${dispatch:-}${nudged:-}${issueready:-}" ]; do
@@ -228,6 +229,7 @@ runends() {
   ! upkeeps || RUNWAIT+=("$keeper")
   # Even if the check just ended, dispatch once more with its results before exit.
   [ -z "${checker:-}" ] || RUNWAIT+=("$checker")
+  [ -z "${batcher:-}" ] || RUNWAIT+=("$batcher")
   [ -z "${reviver:-}" ] || ! p_jobruns "$reviver" || RUNWAIT+=("$reviver")
   [ -z "${archiver:-}" ] || ! p_jobruns "$archiver" || RUNWAIT+=("$archiver")
   [ ${#RUNWAIT[@]} = 0 ]
@@ -284,7 +286,7 @@ turnopen() {
   # commit's install, or the checkout's own (its new code); no upkeep job starts then, as the restart would
   # wait for it (the new loop makes the push). turnrestart joins the worker before exec. due: the script (turndue()). A loop from its checkout restarts only once this process has run RESTARTGAP seconds (lib/paths.sh; SECONDS starts again at each exec): till then it picks on, each card on the checkout's new code (cardon()), and pushes, so landings of engine code a few minutes apart make one restart, not one each.
   restartdue
-  if upkeeps || pushbusy || [ -n "${reviver:-}${archiver:-}${checker:-}" ]; then new=''; fi
+  if upkeeps || pushbusy || [ -n "${reviver:-}${archiver:-}${checker:-}${batcher:-}" ]; then new=''; fi
   if [ -n "${worker:-}" ] && [ -z "$firstturn" ]; then
     # A busy worker cannot drain the pipe. Keep the latest turn without counting it against the next batch.
     if pushbusy; then
@@ -443,7 +445,7 @@ pinends() { [ -n "$old" ] && [ "$running" = 0 ] && [ -z "${!mine[*]}" ] && ! pus
 # pinends() with no machine hold's look (prober) and no Self-heals upkeep job (keeper) left to wait for, as runends()
 # waits for them: run() then picks nothing this check (it ends, restarts or waits for the pinned install), and the stale
 # notice (turncount()) says so.
-pinskips() { pinends && [ -z "${reviver:-}${archiver:-}${checker:-}" ] && { [ -z "${prober:-}" ] || ! p_jobruns "$prober"; } && ! upkeeps; }
+pinskips() { pinends && [ -z "${reviver:-}${archiver:-}${checker:-}${batcher:-}" ] && { [ -z "${prober:-}" ] || ! p_jobruns "$prober"; } && ! upkeeps; }
 # The loop's count of the cards, in run()'s own variables (running, idles, building, inuse; others: the cards of
 # `land-branch` in building, cardsother()), the machine hold's look, the
 # loop's notice that its code is stale (old), and what it says of itself (SAYS, loop.json).
@@ -625,19 +627,21 @@ seatissues() { # <control record> <open issues, a json list>
 }
 # Whether the Self-heals upkeep job (keeper, in run()'s own variables) runs.
 upkeeps() { [ -n "${keeper:-}" ] && p_jobruns "$keeper"; }
-# Ends the Self-heals upkeep job and every process under it (endall(), lib/session.sh), when it runs: run()'s TERM
-# trap. A stop that sends TERM to the loop's process alone (machine.sh, a project taken off the machine) reaches no
-# other process of the loop's group, and the job holds no run lock that a next loop would reap (runreap()).
-# It takes the docs list's lock (DOCSDRIFT.lock): the job's only filing is the docs sweep (healssweep(), healsbatch()
-# docs), which holds that lock from before it asks GitHub for the issue until the list keeps its number, so the job is
-# never ended between the two, which left the entries open for a second issue. A lock that cannot be opened is not
-# waited for. The lock is let go once the job has ended.
+# TERM to the loop alone does not reach its jobs. Stop keeper under DOCSDRIFT.lock so docs sweeps save their issue
+# number; signal batcher with TERM and wait so any in-flight filing finishes healsholdnow() and prints its result.
 upkeepend() {
-  upkeeps || return 0
-  local d=''
-  { exec {d}>>"$DOCSDRIFT.lock" && flock "$d"; } 2>/dev/null
-  endall "$keeper"
-  [ -z "$d" ] || exec {d}>&-
+  [ -z "${batcher:-}" ] || ! p_jobruns "$batcher" || kill -TERM "$batcher" 2>/dev/null
+  if upkeeps; then
+    local d=''
+    if exec {d}>>"$DOCSDRIFT.lock" && flock "$d"; then
+      ! upkeeps || endall "$keeper"
+    else
+      echo "conveyor: cannot lock $DOCSDRIFT to stop filing. Waiting for the job to finish." >&2
+      while upkeeps; do wait "$keeper" 2>/dev/null; done
+    fi
+    [ -z "$d" ] || exec {d}>&-
+  fi
+  [ -z "${batcher:-}" ] || while p_jobruns "$batcher"; do wait "$batcher" 2>/dev/null; done
 }
 # The Self-heals upkeep job, started by turnask() in a subshell: the steps that change only the Self-heals list, each
 # under the list's lock for its writes. Wait for the passes healsrejudgeturn() and healsfixedturn()
@@ -707,7 +711,7 @@ turneligible() {
   local ask=$now; [ "$now" != paused ] || ask=$(DAYSPENT=${dayspend:-} state "$(pauselift "${ctl:-}")" "$pct") || ask=$now
   # At capacity a new now entry may be the only reason to ask. Keep ctl for the guard comparison.
   local latest
-  if [ "$building" -ge "$cap" ] && [ "$cap" -gt 0 ]; then latest=$(ctl) || return 1; fi
+  if [ "$building" -ge "$cap" ] && [ "$cap" -gt 0 ]; then latest=$(ctl) || latest=''; fi
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${latest:-}" "$building" "$cap" "${t:-}"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
     if apifresh || ! healsonce; then waits=1
     elif [ "$ask" = running ] && ghwait >/dev/null; then waits=1 ghblocked=1
@@ -747,7 +751,14 @@ turneligible() {
   # machine's cap is over every card that builds, reviews or tests; the waiting ones are left out as here, and no card
   # of it waits for a slot when it asks for none.
   # shellcheck disable=SC2034 # RUNNING is read by room() and slotput, from lib/pick.sh
-  RUNNING=$inuse; slotturn "$inuse" "$([ "$asking" = 1 ] && [ "$ask" = running ] && echo 1)"
+  RUNNING=$inuse
+  slotupdate "$([ "$asking" = 1 ] && [ "$ask" = running ] && echo 1)"
+}
+slotupdate() {
+  if ! slotturn "$inuse" "${1:-}"; then
+    echo "conveyor: could not update the machine slot. The loop will try again." >&2
+    asking='' waits=1
+  fi
 }
 issuework() {
   # A blocked card whose issue was closed leaves the blocked lists (shut), and the issue leaves the open list this
@@ -947,6 +958,7 @@ run() { # [max-cards] [serve]
   fi
   local pushsince=$SECONDS triedat=0 firstturn=1 dispatch='' deadline='' turnstart recordmark='' ruleat='' ghblocked='' pickday=''
   local eventkind=run eventat releases=() waitingland='' failed
+  local batcher='' btried=-1000000
   pushstart || exit 1
   while :; do
     eventat=${EPOCHREALTIME/[.,]/}

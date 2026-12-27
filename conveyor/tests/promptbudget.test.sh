@@ -207,6 +207,7 @@ t_promptcond() {
     printf "%s" "$BUGFIRST" > "$dir/bug-first"
     printf "%s" "$BUGFIRSTSTEP" > "$dir/bug-first-step"
     c=c7 n=7 wt=$FXWT br="" sprompt="Build it." sf="" sk="" pk="" pt="" ps="" mode="" from="" rep="" kept="" grown=1 fin="" pass=1 issue="{}" docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" refix="" vmode="" rv=$REVIEWT prv="" pretold="" fixtree="" ftree="" rtree=""
+    rprompt=$sprompt
     redbrief() { :; }; growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }; began() { :; }
     prereview() { go=""; }; pretest() { go=""; }; warmon() { :; }; warmoff() { :; }; minor() { :; }; reusable() { return 1; }
     judged() { echo "$5"; }; block() { echo "block: $4" >&2; return 1; }

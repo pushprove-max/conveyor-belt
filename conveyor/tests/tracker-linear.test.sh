@@ -325,6 +325,11 @@ t_splitrepoclose() {
   out=$(LIN_GH_ALLOW=1 lin_pair_eng eval 'closetrailer 43 "#43" && pushclosed "c43 43 abc123"') || fail "alias blocked push: $out"
   [[ $out == 'Issue #43' ]] && grep -q '^issue close 43 --repo issues/board ' "$LIN_GH_LOG" \
     || fail "alias lost explicit closure: $out $(cat "$LIN_GH_LOG")"
+  # A local bare remote cannot prove a match either.
+  git -C "$R" remote set-url origin "$T/$CASE/app.git"
+  out=$(LIN_GH_ALLOW=1 lin_pair_eng eval 'closetrailer 44 "#44" && pushclosed "c44 44 abc123"') || fail "local remote blocked push: $out"
+  [[ $out == 'Issue #44' ]] && grep -q '^issue close 44 --repo issues/board ' "$LIN_GH_LOG" \
+    || fail "local remote lost explicit closure: $out $(cat "$LIN_GH_LOG")"
 }
 
 # A non-Linear tracker used to bypass the remote driver and landpr required a Linear team for numeric issues.

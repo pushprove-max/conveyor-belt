@@ -90,6 +90,29 @@ t_recordnostart() {
     || fail "run failed to use external jq and direct reads: $(tail "$STUB/run.out")"
 }
 
+# Fallback waited for a busy push or left its worker asking the dead socket.
+t_recordpushfallback() {
+  setup '[]'
+  serveeng "$SRC" '
+    recorddir=$STUB recordtried="" recordpid="" CONVEYOR_STDB_SOCK=$STUB/dead
+    recordstart() { return 1; }
+    pushread() { :; }; pushsave() { :; }; check() { :; }; packturn() { :; }; restartdue() { :; }
+    pushturn() {
+      if [ ! -e "$STUB/started" ]; then
+        : > "$STUB/started"
+        : > "$PUSHSTATE.busy"
+        ( ev_signal pushing && ev_wait resume 10 && echo pushed > "$STUB/pushed" ) & pusher=$!
+        return 0
+      fi
+      recordask owed > "$STUB/owed" || return $?
+      echo direct > "$STUB/read"
+    }
+    ev_open pushing && ev_open resume && pushstart && ev_wait pushing 10 && pushbusy &&
+      recordretry && ev_signal resume && pushjoin finish &&
+      [ -s "$STUB/pushed" ] && [ -s "$STUB/read" ] && [ ! -e "$recorddir/failed" ]
+  ' > "$STUB/run.out" 2>&1 || fail "record fallback blocked on a push or lost direct reads: $(tail "$STUB/run.out")"
+}
+
 # Startup must replace stale builds only when the owner allows compilation.
 t_machineaccel() {
   shaccel_host || return 0

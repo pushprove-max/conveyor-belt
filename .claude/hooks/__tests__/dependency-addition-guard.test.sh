@@ -40,6 +40,9 @@ done
 
 # A tool subcommand and lockfile options were mistaken for new packages.
 for cmd in 'pnpm exec tool install plugin' 'yarn tool install plugin' \
+  'pnpm -w tool install plugin' 'pnpm -r tool install plugin' 'bun --bun tool install plugin' \
+  'pnpm --ignore-workspace tool install plugin' 'pnpm --if-present tool install plugin' 'bun --smol tool install plugin' \
+  'yarn --offline tool install plugin' 'pnpm install --child-concurrency 1' 'pnpm install --package-import-method copy' \
   'pnpm install --filter web' 'yarn install --cwd sub' 'pnpm install -r' 'pnpm install -w -C sub' \
   'yarn install --network-timeout 100000' 'yarn install --mode skip-build' \
   'pnpm install --reporter append-only' 'pnpm install --loglevel error' 'pnpm install -F web' \
@@ -74,6 +77,7 @@ cmd=$'python3 - <<\'PY\'\nimport subprocess\nsubprocess.run(["npm", "install", "
 check "$cmd" rc=2 "$(run "$cmd")"
 refuses 'bun add left-pad' left-pad
 refuses 'pnpm install --filter web left-pad' left-pad
+refuses 'pnpm -w install --child-concurrency 1 --package-import-method copy left-pad' left-pad
 # A value before install hid the command. After install only the separate value can be skipped.
 refuses 'pnpm -F web install left-pad' left-pad
 refuses 'yarn --network-timeout 100000 install --mode skip-build left-pad' left-pad
@@ -287,6 +291,42 @@ cd $T/linked
 npm ci
 \"\"\")
 PY"
+check "$cmd" rc=2 "$(run "$cmd")"
+# A multiline environment hash split the command from Ruby's system call.
+cmd="ruby <<'END'
+system({
+  \"CI\" => \"1\"
+}, \"npm install left-pad\")
+END"
+check "$cmd" rc=2 "$(run "$cmd")"
+# A wrapper or comment joined printed install instructions to an unrelated subprocess.
+cmd="node - <<'JS'
+(async () => {
+  execSync('git status');
+  console.log('Run npm install left-pad');
+})();
+JS"
+check "$cmd" rc=0 "$(run "$cmd")"
+cmd="node - <<'JS'
+// Users run npm install left-pad.
+execSync('git status')
+JS"
+check "$cmd" rc=0 "$(run "$cmd")"
+# A comment between arguments split npm from install or ci.
+for action in '"install", "left-pad"' '"ci"'; do
+  cmd="node - <<'JS'
+const { spawnSync } = require('child_process');
+spawnSync('npm', [ // arguments
+  $action
+]);
+JS"
+  check "$cmd in linked" rc=2 "$(run "$cmd" "$T/linked")"
+done
+# A hash comment swallowed the remaining arguments after the lines were joined.
+cmd="ruby <<'END'
+system('npm', # package arguments
+  'install', 'left-pad')
+END"
 check "$cmd" rc=2 "$(run "$cmd")"
 # Multiline templates hid both new packages and replacement of linked modules.
 for action in 'install left-pad' ci; do

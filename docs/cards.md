@@ -595,7 +595,8 @@ At landing, Conveyor counts an item as met if the build or a fix verified it, ev
 A later report of `not met` or a failed check of the item's evidence cancels that result.
 When GitHub hosts the issue and the code in the same repository, the commit and the landing pull request both
 say `Closes #N`. GitHub closes the issue when the push reaches the default branch or when you merge the pull request.
-If the issue is elsewhere, [Conveyor closes it through the tracker](configuration.md#land-as).
+If the issue is elsewhere or Conveyor cannot identify the repository from the Git remote URL, the commit says
+`Issue #N` for a GitHub issue. [Conveyor closes it through the tracker](configuration.md#land-as).
 If any items still need a check after landing, Conveyor lists
 them in a comment when it pushes the card. These items do not delay closure. If all items are met or the card has
 no Done-when check, Conveyor sends no such comment.
@@ -1624,6 +1625,7 @@ entries: when the loop has a free slot, it files one Self-heals batch card for e
 are not harm batch entries and no open card holding one of those entries for that area (a card filed by hand with harm
 batch entries alone does not block it). The card holds up to `rules.batchsize` (10 at first) of these entries, and it
 goes to the queue. The rule is off at first.
+The loop can pick another card while it waits for GitHub to file a batch.
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has

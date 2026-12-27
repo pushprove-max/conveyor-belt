@@ -469,6 +469,7 @@ t_researchrecordwt() {
   mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
   local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
   researchver "${engine%/conveyor}"
+  researchtimeout
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
 
   other=$T/$CASE/other; mkdir -p "$other"
