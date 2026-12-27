@@ -874,6 +874,7 @@ def indexed(f, k, issues, yes, config):
         # Tests needs all runs and edits, even for closed issues outside the live window.
         k.testhistory = {}
         if tests:
+            k.timings = testkeys.timings(db)
             for src in ("retried", "ended", "cards"):
                 if src != "ended" and src not in k.rows:
                     continue  # The quarantine path already copied this file in full.
@@ -884,6 +885,8 @@ def indexed(f, k, issues, yes, config):
         k.ajudged = rowsio.judgedline(archive)
         if len(k.rows) == len(summaries.SOURCES):
             names = ("rows", "arch", "cards", "retried", "pushes", "yes", "ended", "apushes", "ajudged", "oldChoices", "livecache", "testhistory")
+            if tests:
+                names += ("timings",)
             cache[window] = key, k.revs["live"], {name: getattr(k, name) for name in names}
 
 

@@ -27,6 +27,7 @@ when it is not there): written again, even to the same size in the same second, 
 import glob
 import os
 
+from .. import summaries
 from . import testhist
 from .facts import PackError, readtext
 from .jqv import enc, fromdate_or, loads
@@ -67,14 +68,42 @@ def signatures(data):
                "rev": sha(enc(x).encode("utf-8", "surrogateescape"))}
 
 
+def timings(db):
+    # A card may run the same file twice in one second. Match the exact step, including across archive moves.
+    out = {}
+    for key, path, timing in db.execute("SELECT linekey,file,timing FROM test"):
+        cpu, sec = loads(timing)
+        times, clocks = out.setdefault(key, ({}, {}))
+        if cpu is not None:
+            times[path] = cpu
+        if sec is not None:
+            clocks[path] = sec
+    return out
+
+
+def indexed(k, ended):
+    for name, source in (("retried", k.retried), ("ended", ended), ("cards", k.cards)):
+        for group in (k.testhistory.get(name, ()), source):
+            for line in group:
+                t = testhist.testline(line)
+                if t is None:
+                    continue
+                if t["step"] == "test" and hasattr(k, "timings") and isinstance(t.get("times"), dict):
+                    runs = k.timings.get(summaries.testkey(t))
+                    if runs is not None:
+                        t["times"], t["clocks"] = runs
+                    # Legacy ended entries without monthly records have no summary rows.
+                    elif name in k.rows and testhist.testruns([t], []):
+                        raise OSError(f"missing indexed test runs for {name} card {t['card']} at {t['time']}")
+                yield enc(t)
+
+
 def lines(f, k, *, compact=False):
     """testlines(): JSON text, parsed only on a miss. The retried lines, the ended list's, then the copy's records from
     their running summaries (linesum.py: retried.jsonl.tests.copy, archive/ended.jsonl.tests.copy, <state>.tests.copy)."""
     ended = [x for x in (k.ended or "").split("\n") if x]
     if hasattr(k, "rows"):
-        return (enc(t) for name, source in (("retried", k.retried), ("ended", ended), ("cards", k.cards))
-                for group in (k.testhistory.get(name, ()), source) for line in group
-                if (t := testhist.testline(line)) is not None)
+        return indexed(k, ended)
     reader = ("testRevs", signatures, TESTS[2]) if compact else TESTS
     suffix = "." + reader[0]
     return (linesum(f.path("RETRIED") + suffix, k.retried, reader, raw=True)

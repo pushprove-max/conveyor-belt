@@ -125,6 +125,8 @@ def live(f, k, c, day):
     records, common, hs, running = revisions(f, k, c, day)
     acts = os.path.join(f.st, "testactions")
     rounds = [{n: x.get(n) for n in ("round", "file", "state")} for x in running if x.get("action") == "debug" and x.get("round")]
+    active = sorted({x["file"] for x in running if x.get("state") == "running" and x.get("action") == "run"
+                     and isinstance(x.get("file"), str)})
     filings = stats([os.path.join(acts, n) for n in ("filed.jsonl", "cards.json")])
     sh = parts.keyed(f, "healSummary", digest(hs, records), lambda: heals.summary(f, k.cards, k.ended))
     testrev = k.revs.get("tests", records)
@@ -144,7 +146,8 @@ def live(f, k, c, day):
     extra = stats([*files(acts, "mutations/*"), *files(acts, "*.txt"), *files(f.st, "testrules.*"),
                    *files(f.st, "suite*.json"), *files(f.st, "testsreset.json"), *files(f.st, "slow.json"),
                    *files(f.st, "survey.json"), *files(acts, "patterns/*")])
-    return {"testSummary": {**t, "debug": rounds, "survey": suite.surveystate(f)} if t else None, "testMap": tm, "selfheals": sh,
+    return {"testSummary": {**t, "debug": rounds, "running": active, "survey": suite.surveystate(f)} if t else None,
+            "testMap": tm, "selfheals": sh,
             "partRevs": {"tests": digest(base, key, common, extra, tm, running, testkeys.flakynow(f)),
                          "heals": digest(hs, records)}}, defs, refs
 

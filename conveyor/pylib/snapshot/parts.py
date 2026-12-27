@@ -587,17 +587,22 @@ def keptpart(f, name, key, make):
     return v
 
 
-def keyed(f, name, key, make):
+def keyed(f, name, key, make, *, previous=None):
     """Keep the Tests parts and pick lists in snapparts. Bind the key to the exact JSON so a damaged part or a
     concurrent writer's part never passes under another key."""
     d = os.path.join(f.st, PARTS)
     pj, pk_ = os.path.join(d, f"{name}.json"), os.path.join(d, f"{name}.key")
     stamp = readtext(pk_) if key else None
-    if stamp and stamp.startswith(key + "\n"):
+    if stamp and (previous is not None or stamp.startswith(key + "\n")):
+        old, _, checksum = stamp.rpartition("\n")
         t = readtext(pj)
-        if t is not None and stamp == key + "\n" + sha(t.encode("utf-8", "surrogateescape")):
+        if t is not None and checksum == sha(t.encode("utf-8", "surrogateescape")):
             with contextlib.suppress(ValueError):
-                return loads(t)
+                value = loads(t)
+                if old == key:
+                    return value
+                if previous is not None:
+                    previous.update(value)
     v = make()
     if key and v is not None:
         # UnicodeError: a key or part with a name that is no UTF-8 is not kept (made again next time).

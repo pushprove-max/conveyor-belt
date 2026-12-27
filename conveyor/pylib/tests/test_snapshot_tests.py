@@ -420,6 +420,55 @@ class Kept(unittest.TestCase):
         self.assertEqual(rc, 0, err.getvalue()[-2000:])
         return jqv.loads(out.getvalue())
 
+    def test_run_during_publication_rebuilds_only_its_row_and_live_runs_do_not_stick(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            live = os.path.join(st, "snapshot.live.json")
+            with mock.patch.object(procs, "kill0", return_value=True):
+                write(live, enc(self.panel(main, st, d, "live")))
+
+            def rows():
+                return {x["file"]: x for x in self.panel(main, st, d, "tests")["tests"]["files"]}
+
+            def append(f, point):
+                if point == "tests":
+                    with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as log:
+                        log.write(jl(line("cNext-80", 80, "test", "10T02:00:00", times={"t/a.test.sh": 17},
+                                          clocks={"t/a.test.sh": 23})))
+
+            with mock.patch.object(procs, "snaphook", append):
+                first = rows()
+            self.assertTrue(first["t/b.test.mjs"]["running"])
+            write(live, enc(self.panel(main, st, d, "live")))
+            with mock.patch.object(tests.Part, "row", autospec=True, side_effect=tests.Part.row) as made, \
+                    mock.patch.object(testkeys, "timings", wraps=testkeys.timings) as indexed:
+                after = rows()
+            indexed.assert_called_once()
+            self.assertEqual([call.args[1][0]["file"] for call in made.call_args_list], ["t/a.test.sh"])
+            self.assertNotIn("running", after["t/b.test.mjs"])
+            runs = after["t/a.test.sh"]["runs"]
+            self.assertEqual([(x["cpu"], x["sec"]) for x in runs if x["card"] == "cNext-80"], [(17, 23)])
+
+    def test_kept_rows_match_cold_after_main_edits_adds_and_deletes_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            write(os.path.join(st, "snapshot.live.json"), "{}")
+
+            def rows():
+                return self.panel(main, st, d, "tests")["tests"]["files"]
+
+            rows()
+            os.unlink(os.path.join(main, "t/bad.test.sh"))
+            os.unlink(os.path.join(main, "t/whole.test.sh"))
+            commit(main, "change tests", {"t/a.test.sh": "t_changed() { true; }\n", "t/new.test.sh": "t_new() { true; }\n"})
+            kept = rows()
+            os.unlink(os.path.join(st, "snapparts", "tests.json"))
+            self.assertEqual(kept, rows())
+            tracked = {x["file"]: x["tracked"] for x in kept}
+            self.assertTrue(tracked["t/new.test.sh"])
+            self.assertFalse(tracked["t/whole.test.sh"])
+            self.assertNotIn("t/bad.test.sh", tracked)
+
     def test_live_tests_panel_lost_open_ids_and_hid_both_pattern_actions(self):
         from pylib.snapshot.panels_views import _tests_of
 

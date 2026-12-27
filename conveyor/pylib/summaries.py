@@ -31,6 +31,7 @@ CREATE TABLE hour(src TEXT,issue INTEGER,card TEXT,hour INTEGER,usd REAL,runsec 
  PRIMARY KEY(src,card,hour)) WITHOUT ROWID;
 CREATE INDEX hour_at ON hour(hour);
 CREATE TABLE test(src TEXT,issue INTEGER,card TEXT,seq INTEGER,at INTEGER,file TEXT,ok INTEGER,sec REAL,
+ linekey BLOB,timing TEXT,
  PRIMARY KEY(src,card,seq,file)) WITHOUT ROWID;
 CREATE INDEX test_file ON test(file,at);
 CREATE INDEX test_at ON test(at);
@@ -59,6 +60,12 @@ def version():
         with open(path, "rb") as f:
             h.update(f.read())
     return h.hexdigest()
+
+
+def testkey(step):
+    """Match a step even after the archive has dropped fields or reordered keys."""
+    data = [step.get(k) for k in ("card", "time", "times", "clocks")]
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).digest()
 
 
 def revisions(db):
@@ -227,11 +234,13 @@ def materialize(db, src, cid, fold, lines, digest, archive, config, sections):
             owners = Owners({}, {})
             failure = owners.failedrun(x)
             failed = owners.failedfiles(failure) if failure else []
+            linekey = testkey(x)
             for run in testruns([x], []):
-                db.execute("INSERT INTO test VALUES (?,?,?,?,?,?,?,?)",
+                db.execute("INSERT INTO test VALUES (?,?,?,?,?,?,?,?,?,?)",
                            (src, x.get("issue"), cid, seq, cardruns.epoch(run["time"]), run["file"],
                             run["file"] not in failed if failed else x.get("result") in ("ok", "pass"),
-                            run["sec"] if run["sec"] is not None else run["cpu"]))
+                            run["sec"] if run["sec"] is not None else run["cpu"], linekey,
+                            views.enc([run["cpu"], run["sec"]])))
         rowsview.fold(fold, x, consts)
     row = rowsview.row(fold, consts)
     data = row["x"]

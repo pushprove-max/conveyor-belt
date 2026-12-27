@@ -607,6 +607,10 @@ def requested(f, err):
         snaptail.testsin(f, r, tp, sp)
         if panel == "tests":
             tabs.details(f, r["tests"])
+            running = set((snap.get("testSummary") or {}).get("running", ()))
+            for row in (r["tests"] or {}).get("files", []):
+                if row["file"] in running:
+                    row["running"] = True
             opened = (snap.get("open") or {}).get("issues")
             if isinstance(opened, list):
                 r["open"] = {"issues": [{"issue": x.get("issue")} for x in opened]}
