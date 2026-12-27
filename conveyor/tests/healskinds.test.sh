@@ -147,7 +147,7 @@ kownlast() { # <the judge's lines> <finding>...
   printf '%s\n' "$1" > "$STUB/judge.1"
   JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
   fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=3 rounds=0 \
-      rebased="" tfix="" lfix="" mode="" privfix="" p1fix=1 c=c8 n=8 rline="" fixed=0 sprompt="" br="" go=unset; session() { echo started > "$T/$CASE/fixsession"; }
+      rebased="" tfix="" lfix="" mode="" privfix="" p1fix=1 c=c8 n=8 rline="" fixed=0 sprompt="" br="" vrule=on go=unset; session() { echo started > "$T/$CASE/fixsession"; }
     cardfix; printf "%s\t%s\t%s\n" "$after" "$go" "$res"'
   [ "$RC" = 0 ] && [ ! -e "$T/$CASE/fixsession" ] && [ -z "$(st 'select(.card == "c8" and .step == "blocked")' 2>/dev/null)" ] \
     || fail "cardfix() on the card's last review ($*) failed, started a fix or blocked the card: $(cat "$T/$CASE/run.out") $(st 'select(.card == "c8")' 2>&1)"
