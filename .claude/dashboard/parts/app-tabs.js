@@ -332,6 +332,15 @@
   // details being refreshed in the background (partStale), and live watchers of extra [serverTab, repo] scopes shown
   // on screen outside activeTabs()'s own project (Plan's picker, open Card Inspector, Push & Checks multi-project view).
   const partOut = new Map(), partFailed = new Map(), partStale = new Set(), partWatchers = new Set();
+  const testsRetry = new Map();
+  // A revision can change during the cooldown and then stay still. Only a visible page asks again.
+  function retryTests(now) {
+    for (const [repo, due] of testsRetry) {
+      if (due > now || !needRepo('tests', repo)) continue;
+      testsRetry.delete(repo);
+      askOne('tests', repo);
+    }
+  }
   function watchParts(fn) { partWatchers.add(fn); }
   function extraAsks() {
     if (!app.last || !app.last.cut) return [];
@@ -390,6 +399,10 @@
   }
   // One ask: the server's tab's parts of project repo, once while its token stays current.
   function askOne(tab, repo) {
+    if (tab === 'tests' && window.document?.hidden) {
+      testsRetry.set(repo, 0);
+      return;
+    }
     const k = `${tab} ${repo}`;
     if (partOut.has(k)) return;
     const token = {};
@@ -407,8 +420,22 @@
       projectThen.delete(k);
       if (then) then();
     };
-    window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=${tab}`).then((r) => (r.ok ? r.json() : r.text().then((t) => { throw new Error(String(t).trim() || `the Board answered ${r.status}`); })))
-      .then((x) => done(partOut.get(k) === token ? keepPart(x, tab, repo) : ''), (e) => done(String((e && e.message) || e)));
+    window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=${tab}`).then(async (r) => {
+      if (partOut.get(k) !== token) return;
+      if (tab === 'tests') {
+        const delay = Number(r.headers?.get?.('Retry-After'));
+        if (delay > 0) testsRetry.set(repo, app.now() + delay * 1000);
+        else testsRetry.delete(repo);
+        if (r.status === 202) {
+          partOut.delete(k);
+          return;
+        }
+      }
+      if (!r.ok) throw new Error(String(await r.text()).trim() || `the Board answered ${r.status}`);
+      const x = await r.json();
+      if (partOut.get(k) !== token) return;
+      done(keepPart(x, tab, repo));
+    }).catch((e) => done(String((e && e.message) || e)));
   }
   // The Board's and Rules' parts of project repo, for a card of it that a panel shows while another project is steered
   // (the Card Inspector, through the Board's cardFoot): asked for as askParts() asks, whatever tab is in view, once a
@@ -455,6 +482,11 @@
       if (!p || typeof p !== 'object') return `the Board sent no ${id} part`;
       if (p.error) return String(p.error);
       if (!p.data || typeof p.data !== 'object') return `the Board sent no ${id} data`;
+      if (id === 'tests') {
+        p.data.testsReadAt = x.updatedAt;
+        p.data.refreshError = x.refreshError;
+        p.data.testsStale = testsRetry.has(repo);
+      }
       const why = keepOne(id, p.data, repo, true);
       if (why) return why;
     }
@@ -470,9 +502,11 @@
       return '';
     }
     if (p.repo !== repo) return `the Board sent the ${id} part of another project`;
-    if (id === 'tests' && d?.repo === repo && d.testsRev) {
+    if (id === 'tests' && d?.repo === repo) {
       if (p.testsRev || !own(p, 'tests')) return 'the Board sent no Tests list';
-      put({ tests: p.tests, testMap: p.testMap, testActions: p.testActions, testsRev: null });
+      put({ tests: p.tests, testMap: p.testMap, testActions: p.testActions, testsReadAt: p.testsReadAt,
+        testsSource: p.testsSource, testsStale: d.testsRev ? p.testsSource !== d.testsRev : p.testsStale,
+        refreshError: p.refreshError, testsRev: null });
       return '';
     }
     const v = Object.assign({}, p);
@@ -867,7 +901,7 @@
     return { params, setParams, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, patched, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, byProject, healsSummary, healsSummaryCount, healsBadgeNeedsFetch, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
-      setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, askProject, waiting, keepAsked, panelUpdated, lacks, feedAsk, refollow, watchParts, pruneStale,
+      setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, retryTests, askProject, waiting, keepAsked, panelUpdated, lacks, feedAsk, refollow, watchParts, pruneStale,
       askRules(repo, retry) {
         const why = partFailed.get(`rules ${repo}`);
         if (why && !retry) return why;

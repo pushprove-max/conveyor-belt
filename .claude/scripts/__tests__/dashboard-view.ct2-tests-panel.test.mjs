@@ -5,11 +5,53 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, lostBody, cases, measures, P, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, tick, lostBody, cases, measures, P, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, snap, tp, sp, rowOf, said, setSaid, type, reply } = TA;
+
+test('Tests feed replaces a dated read without losing the open row, scroll or filter', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer', feed: true });
+  const d = snap(), kept = d.panels.tests;
+  kept.data.testsSource = 'a';
+  d.panels.tests = { error: null, data: { repo: 'sample', repos: ['sample'], others: {}, testsRev: 'b', tests: null } };
+  d.revsRun = 'run';
+  d.revs = { tests: 1 };
+  d.partRevs = { tests: { sample: 1 } };
+  let answer = { updatedAt: new Date(T0 - 120000).toISOString(), panels: { tests: kept }, refreshError: 'timeout' };
+  w.partBody = () => answer;
+  const feed = w.sources[0];
+  feed.readyState = 1;
+  feed.emit('open');
+  feed.emit('snapshot', d);
+  assert.match(tp(w).textContent, /Reading the tests/);
+  w.document.querySelector('#subribbon [data-sub="settings"]').click();
+  assert.match(sp(w).textContent, /Reading the tests/, 'Test Settings must explain the same pending read');
+  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+  await settle();
+  tick(w, 0);
+  assert.match(tp(w).textContent, /could not refresh the tests/, 'a failed refresh must explain why kept rows remain');
+  assert.match(w.document.getElementById('updated-at').textContent, /Tests read 2 min ago/);
+  const filter = () => tp(w).querySelector('[data-filter="slower"]');
+  filter().click();
+  TA.open(w, MERGE);
+  const pane = () => tp(w).querySelector('.tests-open [data-pane="overview"]');
+  pane().scrollTop = 76;
+  answer = snap();
+  // A later snapshot with the same Tests revision must not date current rows as stale.
+  answer.updatedAt = new Date(T0 - 60000).toISOString();
+  answer.panels.tests.data.testsSource = 'b';
+  answer.panels.tests.data.tests.files.push({ ...kept.data.tests.files[1], file: 'new.test.sh' });
+  feed.emit('panel', { id: 'tests', rev: 2, partRevs: { sample: 2 }, part: d.panels.tests, updatedAt: d.updatedAt });
+  await settle();
+  tick(w, 0);
+  assert.ok(rowOf(w, 'new.test.sh'));
+  assert.doesNotMatch(tp(w).textContent, /could not refresh the tests/);
+  assert.equal(filter().getAttribute('aria-pressed'), 'true');
+  assert.equal(pane().scrollTop, 76);
+  assert.doesNotMatch(w.document.getElementById('updated-at').textContent, /Tests read/);
+});
 
 test('Issue filing keeps the 200 when the reply body is lost and closes the filing form', async () => {
   const w = v2({ query: '?tab=tests&view=explorer' });

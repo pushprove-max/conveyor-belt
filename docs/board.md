@@ -3875,6 +3875,11 @@ issue number, as a link, and the issue title.
 
 ## Tests page
 
+The Tests page shows the rows from the last read while Conveyor reads new ones.
+If the tests have changed since that read, the top row tells you how old the rows are.
+If the read fails, the Board shows the reason and tries again after a minute while you keep the page open.
+If Conveyor has no rows to show yet, the page says **Reading the tests**.
+
 On **Tests**, **Benchmarks** and **Cost**, a button that needs an admin is off for other users.
 Point to it to see “Only an admin can do this”. You can still estimate the cost of a judge replay.
 

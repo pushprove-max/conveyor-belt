@@ -140,6 +140,47 @@ const okJson = (body) => Promise.resolve({ ok: true, status: 200, json: () => Pr
 const errResp = (code, msg) => Promise.resolve({ ok: false, status: code, text: () => Promise.resolve(msg) });
 const tick = () => new Promise((r) => setImmediate(r));
 
+test('a quiet revision after a cold read retries only when Tests is visible and the cooldown ends', async () => {
+  const data = { repo: 'sample', repos: ['sample'] };
+  const { core, asks } = tabsHarness({ tab: 'tests', fetchImpl: async () => ({
+    ...await okJson({ panels: { tests: { data: asks.length === 1 ? { ...data, testsRev: 'a', tests: null }
+      : { ...data, tests: { files: ['fresh'] } } } } }),
+    status: asks.length === 1 ? 202 : 200,
+    headers: { get: () => asks.length === 1 ? '60' : null },
+  }) });
+  core.now = () => 100;
+  core.last = { cut: true, panels: { tests: { data: { ...data, testsRev: 'a', tests: null } } } };
+  core.askParts();
+  await tick();
+  assert.ok(core.waiting({ id: 'tests' }));
+  core.retryTests(60099);
+  core.tab = 'overview';
+  core.retryTests(60100);
+  assert.equal(asks.length, 1);
+  core.tab = 'tests';
+  core.retryTests(60101);
+  await tick();
+  assert.equal(core.last.panels.tests.data.tests.files[0], 'fresh');
+});
+
+test('a failed Tests read retries without another feed event and reports the error beside kept rows', async () => {
+  const data = { repo: 'sample', repos: ['sample'] };
+  const { core, asks } = tabsHarness({ tab: 'tests', fetchImpl: async () => ({
+    ...await (asks.length === 1 ? errResp(502, 'timeout') : okJson({ refreshError: 'refresh timed out',
+      panels: { tests: { data: { ...data, testsSource: 'a', tests: { files: ['old'] } } } } })),
+    headers: { get: () => '60' },
+  }) });
+  core.now = () => 0;
+  core.last = { cut: true, panels: { tests: { data: { ...data, testsRev: 'b', tests: null } } } };
+  core.askParts();
+  await tick();
+  assert.equal(core.waiting({ id: 'tests' }).failed, 'timeout');
+  core.retryTests(60000);
+  await tick();
+  assert.equal(core.last.panels.tests.data.tests.files[0], 'old');
+  assert.equal(core.last.panels.tests.data.refreshError, 'refresh timed out');
+});
+
 test('overlapping Tests updates keep selected rows visible and ignore the superseded reply', async () => {
   const pending = [];
   const { core, asks } = tabsHarness({ tab: 'tests', fetchImpl: () => new Promise((resolve) => pending.push(resolve)) });
