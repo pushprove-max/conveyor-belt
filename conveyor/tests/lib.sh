@@ -580,14 +580,20 @@ fixture() { # <folder>
 FIXTURE=$T/fixture; fixture "$FIXTURE" || { echo "the engine cases' fixture could not be made in $FIXTURE" >&2; exit 1; }
 # A fixture only some cases copy (install.test.sh's code repo, setup.test.sh's sample), made once per run by the first
 # case that asks for it, in $FIXTURE.<name> (a link to the folder <make> <folder> filled), and copied by every case
-# after it. Two cases that ask at once may each make one: the first to link its folder wins, the other's is dropped,
-# so each case copies a whole one, never one still being made. Not made in a run that has no case asking.
+# after it. Some callers already hold "$t.lock", so builders wait on a separate lock until the link is ready.
 template() { # <name> <make>
   local t=$FIXTURE.$1 b=$FIXTURE.$1.$BASHPID
   [ ! -e "$t" ] || return 0
-  rm -rf "$b"; "$2" "$b" || { rm -rf "$b"; return 1; }
-  ln -s "${b##*/}" "$t" 2>/dev/null || rm -rf "$b"
-  [ -e "$t" ]
+  {
+    flock 9 || return 1
+    [ ! -e "$t" ] || return 0
+    rm -rf "$b" || return 1
+    if ! "$2" "$b" 9>&- || ! ln -s "${b##*/}" "$t"; then
+      rm -rf "$b"
+      return 1
+    fi
+    [ -e "$t" ]
+  } 9>"$t.build.lock"
 }
 # The stage checkpoints (ckpt_after_build, ckpt_after_nogo, ckpt_ready_to_land, ckpt_blocked_kept), templates made by
 # the first case that copies one (ckpt): a run with no such case makes none.
