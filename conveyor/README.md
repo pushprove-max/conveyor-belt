@@ -178,8 +178,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   is due (`pushbatchwhen`). The run starts early if no card is running and the loop can pick no queued card, or if
   a release waits for an unpushed commit in the batch. The loop pushes all the landings since the last push together,
   after their tests pass on main (even with `push.check` off). Lint, the project checks and `test.checkCommand` run
-  once on the batch in place of the separate checks after landing. A failed check holds the batch until its fix card
-  lands or closes after it confirms a fix on a newer main. Other landings alone do not start the check again.
+  once on the batch in place of the separate checks after landing. After a failure, the batch waits until main
+  moves and all fix cards for the failed checks or test files close or land.
   The push line names the landing that broke a test file, or
   says that it failed before those landings. When every fix card of a failed release has landed, the loop pushes
   them without waiting for the batch. Off, the loop pushes each landing as it comes.

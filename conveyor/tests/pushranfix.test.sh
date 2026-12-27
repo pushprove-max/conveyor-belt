@@ -255,6 +255,106 @@ t_pushranfixowed() {
   assertfixowed good
 }
 
+redbatch() {
+  pushfix true
+  loop control rules push=on pushbatch=on pushbatchwhen=2 >/dev/null || fail "batch rules"
+  failbatch
+}
+
+batchlanding() { # <card> <issue>
+  git -C "$R" commit -qam "$1" --allow-empty && tip=$(git -C "$R" rev-parse HEAD) || fail "commit $1"
+  fx_in "append \"\$(line $1 $2 landed ok '{\"sha\":\"$tip\",\"product\":true}')\""
+  [ "$RC" = 0 ] || fail "landing $1: $(cat "$T/$CASE/run.out")"
+}
+
+expectfixhold() {
+  pushnow "$STUBPUSH$PUSHTURN"
+  [ ! -e "$STUB/pushcalls" ] && grep -q 'fix card' "$T/$CASE/push.out" ||
+    fail "open fix did not hold the due batch: $(cat "$T/$CASE/push.out")"
+}
+
+# A second failure without its own entry could hold a repair by another card forever.
+t_batchrepeatclose() {
+  local c tip
+  redbatch
+  pickbatchfix
+  batchlanding other 3
+  pushnow
+  [ "$(st 'select(.step == "push" and .kind == "check") | .sha')" = "$l2"$'\n'"$tip" ] &&
+    jq -e --arg s "$l2" '[.reds[].sha] == [$s]' "$ST/mainred.json" >/dev/null || fail "second failure did not share the first fix"
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 4
+  expectfixhold
+  fx_in "cd \"\$R\" && bash lib/cart.test.js && REDRAN=\$(redcases $c) &&
+    locked redclosed $c \"\$(line $c 0 closed ok '{\"reason\":\"Not needed: the session made no change.\"}')\" $tip"
+  [ "$RC" = 0 ] || fail "close after repair: $(cat "$T/$CASE/run.out")"
+  pushnow "$STUBPUSH$PUSHTURN"
+  [ "$(cat "$STUB/pushcalls")" = 'repair 4' ] || fail "closed earlier fix still held the repair"
+}
+
+# Looking only at the last matching entry let landed G hide open F for the same file.
+t_batchtwofixes() {
+  local c tip
+  redbatch
+  pickbatchfix
+  echo good > "$R/lib/cart.js"
+  batchlanding G 0
+  jq --arg s "$l1" '.reds += [(.reds[0] | .card = "G" | .sha = $s)]' "$ST/mainred.json" > "$ST/extra" &&
+    mv "$ST/extra" "$ST/mainred.json" || fail "second fix entry"
+  expectfixhold
+  fx_in "record $c 0 closed ok"
+  [ "$RC" = 0 ] || fail "close first fix"
+  batchlanding next 3
+  pushnow "$STUBPUSH$PUSHTURN"
+  [ "$(cat "$STUB/pushcalls")" = 'next 3' ] || fail "closed first fix still held the batch"
+}
+
+# A hand repair leaves the last landing unchanged. A shut fix must release it without pushRetry.
+t_batchhandshut() {
+  local c turn
+  redbatch
+  echo good > "$R/lib/cart.js" && git -C "$R" commit -qam hand || fail "hand repair"
+  expectfixhold
+  pickbatchfix
+  fx_in "record $c 0 blocked fail"
+  [ "$RC" = 0 ] || fail "block fix"
+  expectfixhold
+  fx_in "record $c 0 closed ok \"\$(jq -cn --arg r \"\$OWNSHUT\" '{reason:\$r}')\""
+  [ "$RC" = 0 ] || fail "shut fix"
+  turn=${PUSHTURN/tried=\"\" triedat=0/tried=\"c2 2 $l2\" triedat=\$SECONDS}
+  pushnow "$STUBPUSH$turn"
+  [ "$(cat "$STUB/pushcalls")" = 'c2 2' ] || fail "shut fix still held the hand repair: $(cat "$T/$CASE/push.out")"
+}
+
+# The first file on the push line hid a waiting fix for the second failure.
+t_batchsecondfile() {
+  local tip first
+  pushfix true
+  echo 'exit 1' > "$R/lib/other.test.js"
+  git -C "$R" add lib && git -C "$R" commit -qm other || fail "second file"
+  loop control rules push=on pushbatch=on pushbatchwhen=2 pushbatchtests=all >/dev/null || fail "batch rules"
+  pushnow
+  first=$(st 'select(.step == "push" and .kind == "check") | .check')
+  jq -e --arg first "$first" '.reds[0].cases |= map(select(.file != $first)) |
+    select(.reds[0].cases | length == 1)' "$ST/mainred.json" > "$ST/remaining" &&
+    mv "$ST/remaining" "$ST/mainred.json" || fail "could not leave only the second failure"
+  batchlanding other 3
+  expectfixhold
+}
+
+# Each unrelated landing used to start the failed batch check again while its fix was open.
+t_batchopenfix() {
+  local c tip n
+  batchfixture on 'exit 1'
+  loop control rules pushbatchwhen=2 >/dev/null || fail "batch threshold"
+  pushnow
+  pickbatchfix
+  for n in 3 4 5; do
+    batchlanding "other$n" "$n"
+    expectfixhold
+  done
+}
+
 assertfixowed() {
   local l3 c other
   pickbatchfix

@@ -382,7 +382,7 @@ window.DASH_APP.panel({
     // whole explanation, what Retry does, its output (outputOf, drawn at each refresh), where it stopped, its track,
     // every step and its reviews. The row is kept through a redraw (ctx.list), so that <details> stays as the owner
     // left it; a row drawn anew for the same card (retried) opens it when the old one was open (opened). A push that keeps failing is not a card to retry (its card has landed): the loop pushes again by itself;
-    // one that failed its check (c.check names it) is pushed again only once a fix lands on main, and by the loop only
+    // one that failed its check waits for main to move and, for a batch, for all matching fix cards to close or land. The loop pushes only
     // while Push on landing is on (owed(), conveyor/lib/push.sh): the hint says both, as the row does not read the rule. Once its
     // fix card landed (c.fix.state; listed then only while the rule is off or no loop runs), it says Push now.
     // A landed fix: the check as code with the chip "on main", and its fix card with the chip "landed", then the step to take.
@@ -390,7 +390,9 @@ window.DASH_APP.panel({
     const retryHint = (c, n, again) => {
       const landed = c.push && c.check && c.fix && typeof c.fix === 'object' && c.fix.state === 'landed';
       const does = h('p', 'hint retry-does');
-      does.append(...(landed ? [fixedFacts(c), ' Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.'] : [c.push && c.check ? `Land a fix for ${c.check} on main. A batch waits for its fix card to land or confirm the fix on main. Conveyor retries automatically if Auto-push landed cards is on. If it is off, use Push now.`
+      const batch = 'A batch waits until all fix cards for its failed checks or test files have closed or landed.';
+      does.append(...(landed ? [fixedFacts(c), ` ${batch} Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.`]
+        : [c.push && c.check ? ['Fix ', ctx.text.named('test', String(c.check)), ` on main. ${batch} Main must also move before Conveyor tries again. Conveyor retries automatically if Auto-push landed cards is on. If it is off, use Push now.`]
         : c.push ? 'Conveyor pushes again by itself when the cause has a fix. You do not need to retry.'
           : again ? [n(), ' is back in the queue. A new card builds it in its turn.'] : ['Retry puts ', n(), ' back in the queue, and a new card builds it in its turn.']].flat()));
       return does;

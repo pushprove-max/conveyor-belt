@@ -735,10 +735,10 @@ running and the loop can pick no queued card, or if a release waits for a commit
 of a failed release has landed, Conveyor pushes those fixes so `release-prep` can start again.
 
 If a check fails, Conveyor holds the batch. The push line names the landing that broke the file, or says that the
-file failed before those landings. Other landings do not start the check again. When the fix card lands, Conveyor
-tries the batch again. If another card or a manual commit fixed main, the fix card checks main and closes.
-Conveyor then retries the batch when it is due. In `/pulse`, a successful push stays green while main is ahead
-of the remote between batches.
+file failed before those landings. The batch waits until main moves and all fix cards for the failed checks
+or test files close or land. If another card or a manual commit fixed main, you can shut the remaining fix cards.
+Conveyor retries the batch when it is due. In `/pulse`, a successful push stays green while main is ahead of the remote
+between batches.
 
 After the files pass, Conveyor runs lint if enabled, the project checks and `test.checkCommand` once on the batch.
 This run replaces the separate checks after landing. The checks use the last pushed commit as their base.

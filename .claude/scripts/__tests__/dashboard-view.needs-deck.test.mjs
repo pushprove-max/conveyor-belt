@@ -223,6 +223,15 @@ test('Push and Dependencies keep light-theme links and focus visible on the card
   assert.match(cssBlock('& .dock-body {'), /background: var\(--bg\)/);
 });
 
+test('Needs you does not promise a batch retry on a new commit while another fix is open', () => {
+  const d = full(), card = d.panels.needs.data.cards.blocked[0];
+  Object.assign(card, { push: true, check: 'lib/cart.test.js' });
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  const hint = $(w, '[data-group="pushes"] .retry-does').textContent;
+  assert.match(hint, /lib\/cart\.test\.js.*all fix cards.*closed or landed/);
+  assert.match(hint, /main must also move/i);
+});
+
 test('Ops targets the row’s project and waits for removal before releasing or marking the issue handled', async () => {
   const d = full(), { cards, entries } = d.panels.needs.data;
   const repo = 'bookshop';

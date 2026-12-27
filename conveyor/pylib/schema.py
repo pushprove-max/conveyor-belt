@@ -648,6 +648,7 @@ class CardRecord(Shape):
     # reader, where a kind it does not know (a push failure's kind) is bad.
     fitKind: Annotated[Fit, ALT] = ABSENT
     check: AStr = ABSENT
+    failedChecks: AStrs = ABSENT
     excerpt: AStr = ABSENT
     why: Annotated[dict[str, Strs], ALT] = ABSENT
     wholeSuite: Annotated[Literal[True], ALT] = ABSENT

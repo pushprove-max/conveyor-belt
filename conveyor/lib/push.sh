@@ -1001,24 +1001,45 @@ hookfailed() { # <trace2 event file>
   local c
   c=$(hookcode "$1") && [ -n "$c" ]
 }
+# The push line displays only the first failure. Older lines have only that name, cut at 100 for files.
+PUSHMATCH='def pushmatch($p):
+  ($p.failedChecks // [$p.check | strings]) as $keys
+  | (.push.check | IN($keys[]))
+    or any(.post.checks[]?; ("batch " + .) | IN($keys[]))
+    or any(.cases[]?; (.file | strings | if $p.failedChecks then . else .[0:100] end) | IN($keys[]));'
 # The last push failed its check (kind check) on the commit main is at now: the loop does not push again until main
 # moves (a fix lands), for the check fails the same way on the same commit. A failure of the run before the push
 # (pushtests()) holds it only while the push check is on (pushcheck()): turned off, that run does not run again. One of
 # every test file (PUSHALL) holds it only while that run is still the one that runs (pushall()): once the owner picks
 # the linked files, those run. Bug: that failure held the commit, so the run the owner picked never started.
-checkheld() { # [batchcheck: a later tip also waits until it includes the fix]
+checkheld() { # [batchcheck: a later tip also waits for every open fix for the failed checks while the failed commit is unpushed]
   local tip on=true all=true
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
   pushcheck || on=false
   pushall || all=false
-  local held disabled=''
+  local held disabled='' cards c
   pushbatch || disabled=$PUSHBATCHFAIL
   held=$(recordask "${1:-checkheld}" "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" "$disabled" </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
-  if [ "$held" != true ] && [ "$held" != false ]; then
-    git merge-base --is-ancestor "$held" "$tip" && ! atorigin "$held" && ! pushfixowed "$held"
+  if [ "${1:-checkheld}" != batchcheck ] || [ "$held" = true ] || [ "$held" = false ]; then
+    [ "$held" = true ]
     return
   fi
-  [ "$held" = true ]
+  local sha
+  sha=$(jq -r '.sha // ""' <<<"$held") || return 2
+  if [ -n "$sha" ]; then
+    git merge-base --is-ancestor "$sha" "$tip" && ! atorigin "$sha" || return 1
+  fi
+  # A later failure may share an earlier entry, even when it has no entry of its own.
+  if [ -e "$MAINRED" ]; then
+    # Keep an unpicked entry (empty card id) distinct from no matching entry.
+    cards=$(jq -r --argjson p "$held" "$PUSHMATCH"'.reds[] | select(pushmatch($p)) | "card:" + (.card // "")' "$MAINRED") || return 2
+    while IFS= read -r c; do
+      [ -n "$c" ] && redopen "${c#card:}" </dev/null && return 0
+    done <<<"$cards"
+  fi
+  # A hand commit changes the tip without changing the last landing (the retry key).
+  [ -n "${triedwhy:-}" ] || batchretry=1
+  return 1
 }
 # Has the pack's remote this commit? Yes when the last push that worked to its branch, or that branch as last seen
 # here, holds it.
@@ -1270,7 +1291,7 @@ pushrestart() {
   if (( SECONDS >= restartlimit )); then new=''; else deadline=$restartlimit; fi
 }
 pushturn() {
-  local why='' c n failed='' batchdelay='' attempt='' status push_event check=checkheld
+  local why='' c n batchdelay='' attempt='' status push_event check=checkheld batchretry=''
   batchheld=''
   if [ -n "$pusher" ] || [ -n "$nopack" ]; then pushheld ""; return; fi
   readowed || { status=$?; pushstep=owed; return "$status"; }
@@ -1279,12 +1300,17 @@ pushturn() {
     elif pushbatch && check=batchcheck && ! batchdue && ! pushfixowed; then
       [ -z "$batchdelay" ] || deadline=$((SECONDS + batchdelay))
       why="$PUSHBATCHWAIT"
-    elif [ "$owed" = "$tried" ] && [ $((SECONDS - triedat)) -lt "$PUSH_RETRY" ]; then
+    elif checkheld "$check"; then
+      why="its last push failed its check on main's commit; no push starts until main moves"
+      [ "$check" != batchcheck ] || why="the batch waits for main to move and for each fix card of the failed checks to close or land"
+    elif status=$? && [ "$status" != 1 ]; then
+      pushstep=checkheld
+      return "$status"
+    elif [ -z "$batchretry" ] && [ "$owed" = "$tried" ] && [ $((SECONDS - triedat)) -lt "$PUSH_RETRY" ]; then
       deadline=$((triedat + PUSH_RETRY))
       if [ -n "${triedwhy:-}" ]; then why="its last push did not start: $triedwhy; the next try waits for the pack's pushRetry time"
       else why="its last push failed; the next try waits for the pack's pushRetry time"; fi
     else
-      if checkheld "$check"; then failed=1; else status=$?; [ "$status" = 1 ] || { pushstep=checkheld; return "$status"; }; fi
       # Both modes skip turn messages during a push. Publish before serve's last pin check.
       : > "$PUSHSTATE.busy" || { pushstep=busy; return 1; }
       if [ -n "${serve:-}" ]; then
@@ -1293,14 +1319,9 @@ pushturn() {
       fi
       attempt=$owed
       fillat=''
-      if [ -n "$failed" ]; then
-        why="its last push failed its check on main's commit; no push starts until main moves"
-        [ "$check" != batchcheck ] || why="the batch failed its push check and waits for its fix card to land or confirm the fix on main"
-      else
-        read -r c n _ <<<"$owed"
-        rm -f "$PUSHLOOP" || { pushstep=busy; return 1; }
-        push_choice=${EPOCHREALTIME/[.,]/} push "$c" "$n" & pusher=$!
-      fi
+      read -r c n _ <<<"$owed"
+      rm -f "$PUSHLOOP" || { pushstep=busy; return 1; }
+      push_choice=${EPOCHREALTIME/[.,]/} push "$c" "$n" & pusher=$!
     fi
     if [ -n "$why" ] && [ -z "$new" ] && pushfillturn; then
       readowed || { status=$?; pushstep=owed; return "$status"; }
@@ -1318,31 +1339,23 @@ pushturn() {
 # from run.json.fixes and live $TACARDS no-issue release fix cards via relfixlist() all landed), is in main and not at
 # origin (atorigin()), for pushturn(). A push
 # block's fix card: a card a push entry of $MAINRED names (redfix.sh pushred()), or one an entry names that holds a
-# case of the file the last push line names as its failed check (the run before the push files each failed file
-# through mainred(): pushtests(), lib/pushrun.sh; its record's check is the first, cut at 100 characters). Bug: that
+# failed check or file of the last push (the run before the push files each failed file
+# through mainred(): pushtests(), lib/pushrun.sh). Bug: that
 # second kind waited for the batch rule. A transport failure (the remote could not be reached) is no line of that
 # choice: it says nothing of the check, so the fix's landing is tried again after the pack's pushRetry time, not held
 # for the batch. Bug: an immediate push of the fix that met no remote put it back on the batch schedule.
 # When $CARDS/release/run.json is missing or unreadable (or non-empty $TACARDS is unreadable), the release branch falls
 # back to $MAINRED alone.
-pushfixowed() { # [failed batch commit: only its own later fix clears the hold]
+pushfixowed() {
   local s rel=$CARDS/release/run.json r tc='[]'
   while read -r s; do
-    # mainredadd can reuse an earlier card for the same check. It can confirm a repair without landing.
-    if [[ $s == card:* ]]; then
-      redconfirmed "${s#card:}" && return 0
-      continue
-    fi
-    [ -z "${1:-}" ] || ! git merge-base --is-ancestor "$s" "$1" || continue
     [ -n "$s" ] && git merge-base --is-ancestor "$s" "refs/heads/$BRANCH" 2>/dev/null && ! atorigin "$s" && return 0
   done < <(
-    stdb ask lines cards 2>/dev/null | jq -rs --arg failed "${1:-}" --slurpfile r <(jq -c '[.reds[]? | objects]' "$MAINRED" 2>/dev/null || echo '[]') '
-      (map(select(.step == "push" and .kind != "transport")) | last // {} | if .result == "fail" and .kind == "check" then (.check | strings) // null else null end) as $k
-      | [($r[0] // [])[] | select((.push != null and ($failed == "" or .push.check == $k)) or ($k != null and
-          (any(.cases[]?; (.file // "" | tostring | .[0:100]) == $k) or any(.post.checks[]?; "batch " + . == $k)))) | .card] as $c
-      | (if $failed != "" then ($c[-1] | strings | "card:" + .) else empty end),
-        (.[] | select(.step == "landed" and (.card | IN($c[])) and (.sha | type) == "string") | .sha)' 2>/dev/null
-    if [ -z "${1:-}" ] && [ -e "$rel" ] && r=$(jq -ce 'objects
+    stdb ask lines cards 2>/dev/null | jq -rs --slurpfile r <(jq -c '[.reds[]? | objects]' "$MAINRED" 2>/dev/null || echo '[]') "$PUSHMATCH"'
+      ((map(select(.step == "push" and .kind != "transport")) | last | select(.result == "fail" and .kind == "check")) // {}) as $p
+      | [($r[0] // [])[] | select(.push != null or pushmatch($p)) | .card | strings] as $c
+      | .[] | select(.step == "landed" and (.card | IN($c[])) and (.sha | type) == "string") | .sha' 2>/dev/null
+    if [ -e "$rel" ] && r=$(jq -ce 'objects
       | select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
         and (.version | type) == "string" and .version != ""
         and (.ended | type) == "string" and .restarted == null and .waitStopped == null

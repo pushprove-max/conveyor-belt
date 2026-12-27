@@ -2263,10 +2263,10 @@ reads changed since that pass. With Push after a combined test run on, `linked` 
 With `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
 This run never runs a test runner or the whole suite. If a file fails, Conveyor runs that file on each landing
 in turn to find the landing that broke it. Then it files a main-fix card that names that landing, and it holds the
-push until main changes. With Push after a combined test run on, the batch waits for that fix card. If another
-card or a manual commit fixed main, the fix card checks main and closes. The loop retries the batch when it is
-due. When that main-fix card lands, the loop pushes at once, also while the rule Push after a
-combined test run holds other landings, and the Health panel and Needs you name the card as they do for a "Push
+push until main changes. With Push after a combined test run on, the batch also waits while any fix card for a
+failed check or test file is open. Once all those fix cards have closed or landed, Conveyor checks the changed
+main when the batch is due, even if you fixed it by hand. If the last open fix card lands, the loop pushes at once,
+even if the batch is not due. The Health panel and Needs you name the main-fix card as they do for a "Push
 blocked" card. When a run of every file failed and you then set `pushbatchtests` to `linked`, the next push runs the
 linked files on the same commit. Push landed and Push anyway skip the file run. With batching on, both still run
 the batch checks on the commit the full suite tested. The file run
@@ -2298,11 +2298,11 @@ pull request on GitHub), the push worker or Push now marks those cards pushed wi
 A push that fails is one of three kinds:
 
 - `check`: the pre-push hook failed (typecheck, tests, lint), or a test file failed in the run before the push. A retry fails the same way,
-  so the loop waits for main's commit to change. A batch waits for its fix card to land or close after it confirms
-  a fix on a newer main. When the pre-push hook failed, Conveyor makes
+  so the loop waits for main's commit to change. A batch also waits until all fix cards for the failed checks
+  or test files close or land. When the pre-push hook failed, Conveyor makes
   a fix card with no issue, titled "Push blocked: <check> fails on main". The loop starts it before the queued cards,
-  and also when the cap is reached, as it starts a "Main is red" card. When that card lands, the loop pushes at once,
-  also while the rule Push after a combined test run holds other landings. If origin has the blocked commit before
+  and also when the cap is reached, as it starts a "Main is red" card. When that card lands and no other matching
+  fix card is open, the loop pushes at once, even if the batch is not due. If origin has the blocked commit before
   the loop starts the card (you pushed it yourself), the loop does not start the card. When Push now fails the same
   check on the same commit and the fix card is blocked, Conveyor keeps that card and makes no second one: retry it.
   When main is red at that commit and its "Main is red" card is blocked, the new fix card takes its place, and the

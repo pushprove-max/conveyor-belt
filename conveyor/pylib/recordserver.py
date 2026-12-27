@@ -119,7 +119,7 @@ def pushes(q, lines, args):
         not disabled or not reason.startswith(disabled)) and (
         not reason.startswith(ran) or (on == "true" and (allchecks == "true" or prefix not in reason)))
     if q == "batchcheck" and held and p.get("sha") != tip:
-        print(p["sha"])
+        print(views.enc({k: p[k] for k in ("sha", "check", "failedChecks") if k in p}))
     else:
         print(views.enc(held and p.get("sha") == tip))
 

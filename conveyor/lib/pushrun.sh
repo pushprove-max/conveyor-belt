@@ -22,7 +22,7 @@
 # and the push is held: a push line, result fail, kind check, its check the first file, its reason naming each file
 # with the landing that broke it and the first place its stack traces say it failed, or the scaled time limit it ran
 # past (pushfile()), and its excerpt the failed files' output (failexcerpt()), so the loop pushes again only
-# after main moves and, for a batch, its fix card lands or confirms the fix (checkheld()). It fails then, and when
+# after main moves and, for a batch, all matching fix cards close or land (checkheld()). It fails then, and when
 # its worktree or the test slots cannot be had (kind transport, tried again later). With the push check off
 # (pushcheck()), it runs nothing and the push goes on.
 # The start of the reason of a push the run before it failed (checkheld() reads it).
@@ -173,7 +173,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   if [ "$rc" = 1 ]; then
     record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) \
       --arg r "$PUSHBATCHFAIL${POSTFAIL[*]}" --arg f "batch ${POSTFAIL[0]}" \
-      '{sha: $s, reason: $r, sec: $t, kind: "check", check: $f}')"
+      '{sha: $s, reason: $r, sec: $t, kind: "check", check: $f, failedChecks: ($ARGS.positional | map("batch " + .))}' --args "${POSTFAIL[@]}")"
     return 1
   elif [ "$rc" -ge 2 ]; then
     why="could not run or record the batch checks on $sha (exit $rc)"
@@ -186,8 +186,9 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   x=$(failexcerpt "$(sed 's/\x1b\[[0-9;]*m//g' "$wt.log" 2>/dev/null | tr -d '\000\r')" \
     "$(jq -cn --args '{all: $ARGS.positional}' "${fs[@]}" | jq -c --args '. + {failed: $ARGS.positional}' "${bad[@]}")") || x=''
   record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) --arg f "${bad[0]}" --arg x "$x" \
-    --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. A batch waits for its fix card to land or confirm the fix on main" \
-    '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100])} + (if $x == "" then {} else {excerpt: $x} end)')"
+    --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Main must move before the next try. A batch also waits for its fix cards to close or land" \
+    '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100]), failedChecks: $ARGS.positional}
+      + (if $x == "" then {} else {excerpt: $x} end)' --args "${bad[@]}")"
   return 1
 }
 # Whether the run before a push (pushtests()) runs: always while the rule Push after a combined test run is on
