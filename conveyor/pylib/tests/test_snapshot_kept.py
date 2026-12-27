@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Snapshot rows and running summaries of the card records."""
 # unit: conveyor/pylib/snapshot/assemble.py
-# unit: conveyor/pylib/snapshot/linesum.py
 # unit: conveyor/pylib/snapshot/records.py
 import contextlib
 import importlib
@@ -11,14 +10,12 @@ import os
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 from unittest import mock
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
-linesum = importlib.import_module("pylib.snapshot.linesum")
 records = importlib.import_module("pylib.snapshot.records")
 
 
@@ -195,8 +192,10 @@ class SnapshotRows(unittest.TestCase):
             pending = self.build()
             before = prices()
         self.assertEqual([s["usd"] for s in before], [3])
-        with mock.patch.object(self.asm.assemble.rowsio, "keptrows", return_value=[]):
-            published = self.build()
+        self.asm.write(self.path + ".rows", "stale")
+        published = self.build()
+        with open(self.path + ".rows", encoding="utf-8") as old:
+            self.assertEqual(old.read(), "stale")
         self.assertEqual(before, prices())
         self.assertEqual(json.loads(pending)["landedCount"], 1)
         if pending != published:
@@ -219,7 +218,7 @@ class SnapshotRows(unittest.TestCase):
             def trigger(*args, **kwargs):
                 nonlocal appended
                 out = real(*args, **kwargs)
-                if not appended and (hook_name != "since" or args[2][:1] == ["cards"]):
+                if not appended and (hook_name != "answer" or args[1:] == ("lines", ["cards"])):
                     appended = True
                     with mock.patch.object(records.state, "stdin", return_value=(record_line + "\n").encode()):
                         self.assertEqual(records.state.append(self.st, "cards"), 0)
@@ -241,9 +240,9 @@ class SnapshotRows(unittest.TestCase):
         )
         # Sync the build line into state.db so the next copy opens a clean WAL read transaction.
         self.build()
-        # Weak point 2: concurrent append after state.since() (split transaction after ask()).
+        # Weak point 2: concurrent append after reading the card lines.
         landed = self.asm.line(self.asm.OPEN, 5, "landed", "03:30:00", sha="c" * 40, product=True)
-        k2 = copy_with_append(records.state, "since", landed)
+        k2 = copy_with_append(records.state, "answer", landed)
         cards_landed = any(json.loads(l).get("card") == self.asm.OPEN and json.loads(l).get("step") == "landed" for l in k2.cards)
         export_landed = any(r["card"] == self.asm.OPEN and r["step"] == "landed" for r in k2.export[0] + k2.export[1])
         self.assertEqual((cards_landed, export_landed), (False, False))
@@ -276,161 +275,6 @@ class SnapshotRows(unittest.TestCase):
         with mock.patch.object(snapdefs, "__file__", __file__), mock.patch.object(snapcost, "usd", return_value=7):
             cards = json.loads(self.build())["cost"]["cards"]
         self.assertEqual(cards[0]["today"], 7)
-
-class KeepCopy(unittest.TestCase):
-    def test_reader_link_keeps_old_bytes_on_append(self):
-        with tempfile.TemporaryDirectory() as d:
-            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"))
-            records.keepcopy(f, ["0 1 m 3", "{}"])
-            reader = os.path.join(d, "reader")
-            os.link(records.link(f), reader)
-            os.unlink(records.link(f))
-            lines, _ = records.keepcopy(f, ["1 2 m 3", "{}"])
-            self.assertEqual(lines, ["{}", "{}"])
-            with open(reader) as old:
-                self.assertEqual(old.read(), "{}\n")
-
-    def test_keepcopy_does_not_reread_kept_copy_on_incremental_builds(self):
-        """Self-heals entry hb09c7c44818b. Bug caught: keepcopy() read and decoded the whole kept copy from disk on
-        every incremental build even when `since cards` returned only the newly appended line (or none)."""
-        with tempfile.TemporaryDirectory() as d:
-            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"))
-            l1 = json.dumps({"card": "c1", "issue": 1, "step": "picked", "time": "2026-11-17T10:00:00Z"}, separators=(",", ":"))
-            l2 = json.dumps({"card": "c1", "issue": 1, "step": "build", "time": "2026-11-17T10:01:00Z"}, separators=(",", ":"))
-            l3 = json.dumps({"card": "c2", "issue": 2, "step": "picked", "time": "2026-11-17T10:02:00Z"}, separators=(",", ":"))
-            b12 = len((l1 + "\n" + l2 + "\n").encode("utf-8"))
-            b3 = len((l3 + "\n").encode("utf-8"))
-            reads = []
-            real_open = open
-
-            def spy_open(path, *a, **kw):
-                if isinstance(path, str) and path.startswith(f.state + ".copy.r"):
-                    reads.append(path)
-                return real_open(path, *a, **kw)
-
-            with mock.patch("builtins.open", spy_open):
-                got1, lin1 = records.keepcopy(f, [f"0 {b12} m1 {b12}", l1, l2])
-                kp = f.state + ".copy"
-                os.unlink(records.link(f))
-                inode = os.stat(kp).st_ino
-                got2, lin2 = records.keepcopy(f, [f"{b12} {b12 + b3} m2 {b3}", l3])
-                self.assertEqual(inode, os.stat(kp).st_ino, "an unlinked append copied the whole file")
-                got3, lin3 = records.keepcopy(f, [f"{b12 + b3} {b12 + b3} m2 0"])
-            self.assertEqual(reads, [], f"keepcopy() read the whole copy from disk on initial/incremental builds: {reads}")
-            self.assertEqual((got1, lin1[1]), ([l1, l2], b12))
-            self.assertEqual((got2, lin2), ([l1, l2, l3], (lin1[0], b12 + b3)))
-            self.assertEqual((got3, lin3), ([l1, l2, l3], (lin1[0], b12 + b3)))
-            # Out-of-band replacement of the copy invalidates the cache (different inode) and falls back to reading disk.
-            alt = json.dumps({"card": "c9", "issue": 9, "step": "picked", "time": "2026-11-17T10:09:00Z"}, separators=(",", ":"))
-            with open(f.state + ".copy.tmp", "wb") as fh:
-                fh.write((l1 + "\n" + l2 + "\n" + alt + "\n").encode("utf-8"))
-            os.replace(f.state + ".copy.tmp", f.state + ".copy")
-            with mock.patch("builtins.open", spy_open):
-                got4, _ = records.keepcopy(f, [f"{b12 + b3} {b12 + b3} m2 0"])
-            self.assertEqual(len(reads), 1, "out-of-band replacement of the copy did not fall back to disk read")
-            self.assertEqual(got4, [l1, l2, alt])
-
-    def test_assemble_append_skips_copy_read(self):
-        """An incremental snapshot must include the new card without rereading the kept copy."""
-        asm = importlib.import_module("pylib.tests.asmfix")
-        asm.putback(self)
-        with tempfile.TemporaryDirectory() as d:
-            st, args = asm.fixture(d)
-            rc, _, err1 = asm.run_in(st, args)
-            self.assertEqual(rc, 0, err1)
-            c9 = "c20261110T033000-ex-9"
-            more = [asm.line(c9, 9, "picked", "03:30:00", title="nine"),
-                    asm.line(c9, 9, "build", "03:31:00"),
-                    asm.line(c9, 9, "landed", "03:32:00", sha="b" * 40, product=True)]
-            with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as fh:
-                fh.write("".join(x + "\n" for x in more))
-            with mock.patch.object(records, "readcopy", wraps=records.readcopy) as readcopy:
-                rc, out2, err2 = asm.run_in(st, args)
-            self.assertEqual(rc, 0, err2)
-            readcopy.assert_not_called()
-            self.assertIn(c9, [c["card"] for c in json.loads(out2)["metrics"]["cards"]])
-
-
-class Lines(unittest.TestCase):
-    """Bug: health and the Tests part read every line of the records on each build, and grew with the history. A
-    summary read on from its offset in a file `retry` rewrote (its lines moved out of the card records): past the end
-    of a shorter file, or, grown past the offset again, from the middle of a line, with the moved card's lines kept.
-    Each summary is read again from the start then, and the lines appended to a file that was not rewritten are the
-    only ones read."""
-
-    def setUp(self):
-        self.d = tempfile.TemporaryDirectory()
-        self.kept = os.path.join(self.d.name, "rec.tests")
-        self.read = []
-
-        def reads(data):
-            self.read.append(len([y for y in data.split(b"\n") if y]))
-            return linesum.testvals(data)
-        self.reader = ("tests", reads, linesum.TESTS[2])
-
-    def tearDown(self):
-        self.d.cleanup()
-
-    @staticmethod
-    def line(c, issue, step, minute, **x):
-        return json.dumps({"card": c, "issue": issue, "step": step, "time": f"2026-11-17T10:{minute}:00Z", "tokens": {"claude": 1, "codex": 0},
-                           "result": "pass" if step == "test" else "ok", "sha": "", "reason": "", "repo": "r", **x}, separators=(",", ":"))
-
-    def sum(self, lines, **kw):
-        self.read.clear()
-        return linesum.linesum(self.kept, lines, self.reader, **kw)
-
-    def test_reads_only_new_lines(self):
-        ls = [y for c in (1, 2, 3) for y in (self.line(f"c{c}", c, "picked", f"0{c}"), self.line(f"c{c}", c, "test", f"1{c}", times={"a.test.sh": 1}))]
-        # A shell reader's summary of the same file (`history test`), of its own key: the snapshot's is kept apart
-        # (<kept>.copy), so neither makes the other's anew from the whole file.
-        with open(self.kept, "w", encoding="utf-8") as fh:
-            fh.write("0 0 shell-key\n")
-        self.sum(ls)
-        self.assertEqual(self.read, [6], "the first summary did not read the whole file")
-        with open(self.kept, encoding="utf-8") as fh:
-            self.assertEqual(fh.read(), "0 0 shell-key\n", "the snapshot wrote over the shell reader's summary")
-        ls.append(self.line("c3", 3, "landed", "20"))
-        self.sum(ls)
-        self.assertEqual(self.read, [1], "the summary of a grown file read other than the one line appended")
-        self.assertEqual(self.sum(ls), linesum.testvals("".join(y + "\n" for y in ls).encode()), "the summary differs from the reading of the whole file")
-        self.assertEqual(self.read, [], "a file not grown since was read")
-        # Rewritten shorter (c1 moved out): read from the start, c1 gone.
-        ls = [y for y in ls if '"card":"c1"' not in y]
-        got = self.sum(ls)
-        self.assertEqual((self.read, [x["card"] for x in got if x["card"] == "c1"]), ([5], []), "a file rewritten shorter was not read from the start")
-        # Rewritten again (c2 moved out) and grown past the offset since: read from the start again.
-        ls = [y for y in ls if '"card":"c2"' not in y] + [self.line(f"c{c}", c, "test", f"3{c}", times={"a.test.sh": 2}) for c in (4, 5, 6)]
-        got = self.sum(ls)
-        self.assertEqual(self.read, [6], "a file rewritten and grown past its offset was not read from the start")
-        self.assertEqual(got, linesum.testvals("".join(y + "\n" for y in ls).encode()), "the summary differs from the reading of the whole file")
-
-    def test_empty_file_and_bad_summary(self):
-        self.assertEqual(self.sum([]), [], "an empty file gave lines")
-        self.assertFalse(os.path.exists(self.kept + ".copy"), "an empty file wrote a summary")
-        ls = [self.line("c1", 1, "test", "01", times={"a.test.sh": 1})]
-        self.sum(ls)
-        with open(self.kept + ".copy", "a", encoding="utf-8") as fh:
-            fh.write("not json\n")
-        self.assertEqual(self.sum(ls), linesum.testvals((ls[0] + "\n").encode()), "a summary line that does not read was used")
-        self.assertEqual(self.read, [1], "a summary with a line that does not read was not made anew")
-
-    def test_copy_by_lineage(self):
-        # The snapshot's copy is summed by its lineage, its bytes read from the link only past the offset; another
-        # lineage makes it anew.
-        ls = [self.line("c1", 1, "test", "01", times={"a.test.sh": 1}), self.line("c2", 2, "test", "02", times={"a.test.sh": 2})]
-        link = os.path.join(self.d.name, "link")
-        data = "".join(y + "\n" for y in ls).encode()
-        with open(link, "wb") as fh:
-            fh.write(data + b"partial line past the copy's bytes")
-        self.sum([], lineage=("g1", len(data) - len(ls[1]) - 1), link=link)
-        with open(self.kept + ".copy", encoding="utf-8") as fh:
-            self.assertEqual(fh.readline().split(" ")[1], "g1", "the copy's summary is not summed by its lineage")
-        got = self.sum([], lineage=("g1", len(data)), link=link)
-        self.assertEqual((self.read, [x["card"] for x in got]), ([1], ["c1", "c2"]), "the copy's summary did not read only the line past its offset")
-        self.sum([], lineage=("g2", len(data)), link=link)
-        self.assertEqual(self.read, [2], "a copy of another lineage was not read from the start")
-
 
 if __name__ == "__main__":
     unittest.main()

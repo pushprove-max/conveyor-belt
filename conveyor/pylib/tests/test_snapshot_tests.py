@@ -532,7 +532,6 @@ class Kept(unittest.TestCase):
         from pylib.snapshot.panels_views import _tests_of
 
         with tempfile.TemporaryDirectory() as d, mock.patch.object(assemble.issues, "snapissues") as issues:
-            # A nonempty card log keeps its lineage across snapshots.
             main, st = fixture(d, True)
             write(os.path.join(st, "healsdropped.jsonl"), jl({
                 "id": "a", "dropped": {"why": "harm", "filed": 91, "time": "2026-11-09T00:00:00Z"}}))
@@ -631,16 +630,16 @@ class Kept(unittest.TestCase):
             original = testkeys.lines
             extra = [enc(line("other", 99, step, "09T00:00:00")) for step in ("picked", "review")]
             with mock.patch.object(assemble.issues, "snapissues", return_value=[{"number": 99, "title": "Edited", "labels": []}]), \
-                    mock.patch.object(testkeys, "lines", lambda f, k: original(f, k) + extra):
+                    mock.patch.object(testkeys, "lines", lambda f, k: [*original(f, k), *extra]):
                 _, made, _ = self.build(main, st, d)
             self.assertEqual(made["tests"], 0)
 
     def build(self, main, st, d):
         """One real build of the snapshot on the fixture, with each maker of a Tests part (testspart(), mapboard(),
-        testowners()) and the test line reader of the records' running summaries (testkeys' TESTS) counted. Gives
+        testowners()) and the test line reader counted. Gives
         (the record, {maker: calls}, the record lines the reader parsed)."""
         calls, parsed = {"tests": 0, "testMap": 0, "owners": 0}, []
-        name, fn, path = testkeys.TESTS
+        fn = testkeys.testhist.testline
 
         def counted(part, real):
             def go(*a, **kw):
@@ -649,13 +648,13 @@ class Kept(unittest.TestCase):
             return go
 
         def reader(b):
-            parsed.extend(x for x in b.split(b"\n") if x)
+            parsed.append(b)
             return fn(b)
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(procs, "ncpu", lambda: 16), mock.patch.object(tests, "testspart", counted("tests", tests.testspart)), \
                 mock.patch.object(tests, "mapboard", counted("testMap", tests.mapboard)), \
                 mock.patch.object(assemble, "testowners", counted("owners", assemble.testowners)), \
-                mock.patch.object(testkeys, "TESTS", (name, reader, path)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                mock.patch.object(testkeys.testhist, "testline", reader), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
         self.assertEqual(rc, 0, err.getvalue()[-2000:])
         return jqv.loads(out.getvalue()), calls, parsed
@@ -663,10 +662,7 @@ class Kept(unittest.TestCase):
     def test_second_build_reads_nothing_again(self):
         """Bug caught: a second build with no input changed computes the tests, testMap or owners part again (the parts
         kept in a form the build does not take, or a key that changes from build to build), or parses the card
-        records' test lines again for the tests part's key. Unchanged inodes of the summaries could not show that read.
-        The first build keeps each part as <part>.json with its key in <part>.key (keyed()). Out of scope by the
-        owner's choice: records.keepcopy() still reads the whole kept copy on each build, as every other page reads its
-        lines; this test holds only the Tests parts and their test-line reader to reading nothing again."""
+        records' test lines again for the tests part's key."""
         with tempfile.TemporaryDirectory() as d:
             main, st = fixture(d, True)
             # A build record that names a pid keeps no testMap part (mapkey()): without one, all three are kept.
@@ -703,7 +699,7 @@ class Kept(unittest.TestCase):
             self.assertEqual(made["tests"], 1)
             self.assertNotEqual(changed["tests"], a["tests"])
             os.unlink(path)
-            os.unlink(record + ".tests.copy")
+            self.assertFalse(os.path.exists(record + ".tests.copy"))
             cold, _, _ = self.build(main, st, d)
             self.assertEqual(changed["tests"], cold["tests"])
 

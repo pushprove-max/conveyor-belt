@@ -46,7 +46,7 @@ t_recloop() {
 }
 
 # Self-heals entry hda47b0b9cd40. Bug it catches: a snapshot build that set a bad line aside and then failed recorded
-# the set-aside notice as its error (snapfailed(), commands/snapshot.sh, kept its first stderr line), so the Board and
+# the set-aside notice as its error (snapfailed(), commands/snapshot-failure.sh, kept its first stderr line), so the Board and
 # `foreman status` showed the notice, not why the build failed. The build's pause hook (CONVEYOR_SNAP_HOOK, at health,
 # after the line is set aside) removes the build's `watch` feed folder, which fails the build.
 t_recsetasidefail() {
@@ -533,9 +533,12 @@ t_recunknown() {
       || die "the pick on open #6, whose only line is c0-6 of zzzNew, did not queue #6: $pick"
     printf "%s\n%s\n" "$(head -n 1 "$ST/cards.jsonl.checked")" "{\"check\":\"1 1\",\"unknown\":{\"count\":0,\"newest\":null,\"lines\":[]}}" > "$ST/cards.jsonl.checked"
     read_as "a check of other record check rules that counted none"
-    printf "%s\n%s\n" "0 0 g1" "{\"check\":\"1 1\",\"unknown\":{\"count\":0,\"newest\":null,\"lines\":[]}}" > "$ST/cards.jsonl.copy.checked" \
-      && touch -t 209901010000 "$ST/cards.jsonl.copy.checked" || die "the snapshot'\''s checked file"
-    read_as "a newer snapshot'\''s check of other record check rules that counted none"
+    # Even a stale snapshot from this engine must not hide unknown records.
+    for version in "1 1" "$(checkver)"; do
+      printf "%s\n%s\n" "0 0 g1" "{\"check\":\"$version\",\"unknown\":{\"count\":0,\"newest\":null,\"lines\":[]}}" > "$ST/cards.jsonl.copy.checked" \
+        && touch -t 209901010000 "$ST/cards.jsonl.copy.checked" || die "the stale check"
+      read_as "a newer snapshot check with version $version that counted none"
+    done
     echo "{\"card\":\"c0-7\",\"iss" >> "$ST/cards.jsonl"
     out=$( ( check ) 2>&1 ) || die "the check stopped on a line that is not JSON: $out"
     [ "$(jq -sc "map([.line, .field, .record])" "$ST/quarantined.jsonl" 2>&1)" = "[[4,\"(not JSON)\",\"{\\\"card\\\":\\\"c0-7\\\",\\\"iss\"]]" ] \

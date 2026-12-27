@@ -197,8 +197,7 @@ snapask() { # <since> [nowait]
 # place as the build reads it (no program more): once that file is newer than KEPT, snapprint gives only those notes
 # whose lines it still holds.
 # KEPTREAD holds how many lines each card had in the copy of the card records the kept snapshot's build took
-# (`<count>\t<card>`, one card a line: snapcopy keeps them with its copy, so a build never reads the whole records to
-# count them), put in place after the rename and dated then, so it is newer than the snapshot it goes with
+# (`<count>\t<card>`, one card a line), put in place after the rename and dated then, so it is newer than the snapshot
 # (recordsnow reads it): a card's line past its count came after that build's copy, whatever time it was stamped with.
 # A line that waited for the records' lock was stamped before the build began and appended after the build copied the
 # records, so its time alone left it out of both. Counts, not the records' size: a rewrite (retry or stop, moveout();
@@ -215,33 +214,8 @@ snapask() { # <since> [nowait]
 # there for each read (the build is then whole, put in place even when the removal ends before the rename).
 # snapfed <feed> [<file>...] -- true when the feed folder and each file named are still there (builtins only).
 snapfed() { local f; [ -d "$1" ] || return 1; for f in "${@:2}"; do [ -e "$f" ] || return 1; done; }
-# A build that fails is recorded in SNAPFAIL, one line {since, error}: since, when the kept snapshot's build began
-# (KEPT's time, as snapshotAt gives it; null with no kept snapshot), and error, the first line the build wrote to
-# stderr that is not blank and is no notice (KEPT.err, snapkeep; none: that the build exited <rc> with no message).
-# The notices are pylib.snapshot's, which it gives on stderr, where the bash build gives them on SNAPSAY: that it is
-# made from the whole card records (keptrows(), pylib/snapshot/rowsio.py), a set-aside record put back (qnote(),
-# records.py), and the history not written (snaptail.py). A bad record line set aside (quarantine(), lib/views.sh, and
-# records.py) is a notice of both builds, on stderr. snapprint gives it
-# as snapshotFailed while it is newer than KEPT, so the Board and `foreman status` say why the snapshot they show is
-# old (#2609: every build failed for an hour, and the Board showed the belt paused, as the last good snapshot said).
-# A build that is kept removes it. Written whole and renamed into place: a reader never reads half a line.
-SNAPFAIL=$KEPT.failed
-snapfailed() { # <rc>
-  local l e='' k since=''
-  { while IFS= read -r l; do
-      case $l in *[![:space:]]*) ;; *) continue ;; esac
-      case $l in 'conveyor: the snapshot is being made '*'from the whole card records '*'; this one takes longer' \
-        | 'conveyor: a set-aside record of card '* | 'conveyor: '*' is not a whole record of a known step (the check refused '*'); it is set aside in '* \
-        | 'conveyor: cannot write '*'; the history the Board reads is the last one written' \
-        | 'snaptimes '*) continue ;; esac
-      e=$l; break
-    done < "$KEPT.err"; } 2>/dev/null
-  [ -n "$e" ] || e="the snapshot build exited $1 with no error message"
-  SNAPWHY=$e
-  [ ! -s "$KEPT" ] || { read -r k _ < <(p_mtimes "$KEPT") && since=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${k%%[.,]*}"); }
-  jq -nc --arg s "$since" --arg e "$e" '{since: (if $s == "" then null else $s end), error: $e}' > "$SNAPFAIL.new" \
-    && mv -f "$SNAPFAIL.new" "$SNAPFAIL" || rm -f "$SNAPFAIL.new"
-}
+# shellcheck source=snapshot-failure.sh
+. "$HERE/commands/snapshot-failure.sh" || exit 1
 # shellcheck source=snapshot-times.sh
 . "$HERE/commands/snapshot-times.sh"
 # pylib.snapshot's build (pylib/snapshot/assemble.py) on SNAPARGS (snapfacts(), lib/snapshot.sh): the daemon's (its
@@ -280,7 +254,9 @@ snapkeep() {
   return "$rc"
 } 8>>"$KEPT.rest"
 snapmake() {
-  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep q w=$KEPTRUNS.$BASHPID
+  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.new g had=() e ep q w=$KEPTRUNS.new
+  # SNAPLOCK serializes builds. Discard any unfinished publication before starting another.
+  rm -f -- "$c" "$w" || return 1
   [ -z "$feed" ] || for a in "$feed"/*; do [[ $a = *.new ]] || [ "$a" = "$feed/issues" ] || [ ! -e "$a" ] || had+=("$a"); done
   for a in "$KEPT".*.asked "$KEPTREAD".* "$KEPTRUNS".*; do
     case $a in

@@ -442,12 +442,12 @@ histstart() { ctl 2>/dev/null | jq -r '.testsFrom // ""' 2>/dev/null || :; }
 SPTIMED=$(<"${BASH_SOURCE[0]%/*}/../jq/suitelast.jq")'
 def suitetimed: suitelast | if . == null then null else {time, wall, yieldSec: ((.yieldSec | numbers | select(. >= 0 and . == floor)) // null), cpu: ([.files | objects | .[] | objects | .cpu | numbers] | if . == [] then null else add * 1000 | round / 1000 end), files: (.files | if type == "object" then length else null end)} end;'
 # The retried lines, the ended list's (endedrecs(), lib/records.sh: archived cards'), then the card records, as the Tests part reads them (TESTLINE),
-# each from its summary (linesum()); nothing when they cannot be read. The snapshot's copy (READG, snapcopy()) is summed in place: copied, it was read whole.
-testlines() { # in a snapshot, the lines its Tests part key was made from (SK_LINES, snapkeys(), lib/snapshot.sh): no program starts
-  local td rec; [ -z "${SK_LINES+x}" ] || { printf '%s\n' "$SK_LINES"; return 0; }
-  td=$(mktemp -d) || return 1; if [ -n "${READG:-}" ]; then rec=$READ; else rec=$td/rec; fi
-  { olds > "$td/old" && endedrecs > "$td/ended" && { [ "$rec" = "$READ" ] || recs > "$rec"; } && linesum "$td/old" "$RETRIED.tests" "$td/o" "$TESTLINE" \
-      && linesum "$td/ended" "$ENDED.tests" "$td/e" "$TESTLINE" && linesum "$rec" "$STATE.tests" "$td/r" "$TESTLINE" && cat "$td/o" "$td/e" "$td/r"; } 2>/dev/null
+# each from its summary (linesum()).
+testlines() {
+  local td
+  td=$(mktemp -d) || return 1
+  { olds > "$td/old" && endedrecs > "$td/ended" && recs > "$td/rec" && linesum "$td/old" "$RETRIED.tests" "$td/o" "$TESTLINE" \
+      && linesum "$td/ended" "$ENDED.tests" "$td/e" "$TESTLINE" && linesum "$td/rec" "$STATE.tests" "$td/r" "$TESTLINE" && cat "$td/o" "$td/e" "$td/r"; } 2>/dev/null
   rm -rf "$td"
 }
 # The runs of the test files on record, in no order, as the Tests part and testolder() read them: each card test

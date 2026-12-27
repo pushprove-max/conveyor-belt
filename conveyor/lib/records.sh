@@ -395,8 +395,7 @@ rulingtrees() { # <worktree> <the review's fields> <tree> [<existing>]
 # written to <to>: the output of <filter> for each line, in the file's order, from a running summary of the file kept
 # beside the history (<kept>): only the lines added since the last call are parsed. Health, the Tests part and the
 # slow-test list read every line of the records whole on each call, and grew with the history. The summary's reader
-# is the snapshot's (pylib/snapshot/linesum.py, which says its format), so the two keep one format, each in files of
-# its own (the snapshot's are <kept>.copy, as retried.jsonl.health.copy): health's filter (HEALTHLINE, lib/views.sh) is its form health
+# is pylib/snapshot/linesum.py. Health's filter (HEALTHLINE, lib/views.sh) is its form health
 # (the view health of pylib.views), the Tests part's (TESTLINE, lib/testfiles.sh) its form tests, any other filter is
 # run as jq -cR.
 linesum() { # <records file> <kept> <to> <filter>

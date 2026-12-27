@@ -19,7 +19,6 @@ import hashlib
 import json
 import os
 import re
-import signal
 import sys
 import threading
 import time
@@ -95,23 +94,8 @@ def zone(tz):
             time.tzset()
 
 
-def stoppable(f):
-    """Run alone (main()): a stop (TERM or HUP, as `timeout` sends) ends the process with no finally run, so build()'s
-    link to the kept copy would stay in the state folder until the next copy's records.dropended() finds its process
-    gone. The link goes first, then the process ends by that
-    signal, as the shell's trap removes its own (lib/snapshot.sh)."""
-    def stop(s, _frame):
-        with contextlib.suppress(OSError):
-            os.unlink(records.link(f))
-        signal.signal(s, signal.SIG_DFL)
-        os.kill(os.getpid(), s)
-    for s in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(s, stop)
-
-
-def run(folder, args, mine=lambda p: p, alone=False):
-    """The record of the state folder, printed; the exit (see the usage). alone: run as its own process (main()), not
-    in the daemon's thread, so a stop removes the build's link (stoppable())."""
+def run(folder, args, mine=lambda p: p):
+    """Print the snapshot of the state folder and return the exit status."""
     try:
         o = parse(args)
     except Refused as e:
@@ -121,8 +105,6 @@ def run(folder, args, mine=lambda p: p, alone=False):
         if o.get(k):
             mine(o[k])
     f = Facts(mine(folder), o)
-    if alone:
-        stoppable(f)
     with LOCK, zone(o.get("tz", "")):
         procs.TIMES.clear()
         procs.STAGESFILE = o.get("stages") or ""
@@ -167,7 +149,7 @@ def main(argv):
     if not argv or "=" in argv[0]:
         print(USAGE, file=sys.stderr)
         return 2
-    return run(argv[0], argv[1:], alone=True)
+    return run(argv[0], argv[1:])
 
 
 def build(f, err):
@@ -200,9 +182,6 @@ def build(f, err):
             return None
     finally:
         cardruns.record_objects.reset(token)
-        # This build's link to the kept copy (records.copy()) goes when it ends, as the shell's trap removes its own.
-        with contextlib.suppress(OSError):
-            os.unlink(records.link(f))
 
 
 def projection(i):
@@ -656,17 +635,12 @@ def inputs(f, err, *, live=False):
         if hasattr(k, "rows"):
             rows = k.rows["cards"] if "cards" in k.rows else rowsio.rows(k.cards, cst)
             old = k.rows["retried"] if "retried" in k.rows else rowsio.rows(k.retried, cst)
+        elif k.export is None:
+            arch, rows, archive = rowsio.from_records(k.archat, k.cards, cst)
+            older, recent, _ = rowsio.from_records(k.retryat, k.retried, cst)
+            old = older + recent
         else:
-            # Maintain the legacy files without taking snapshot inputs from them.
-            rowsio.keptrows(f, k, cst, err)
-            if k.retried:
-                rowsio.keptrows(f, k, cst, err, retried=True)
-            if k.export is None:
-                arch, rows, archive = rowsio.from_records(k.archat, k.cards, cst)
-                older, recent, _ = rowsio.from_records(k.retryat, k.retried, cst)
-                old = older + recent
-            else:
-                arch, rows, old, archive = k.export
+            arch, rows, old, archive = k.export
     pool, ts = machine(f)
     host = snapshot_host(f, c, err)
     if host is None:
@@ -687,8 +661,6 @@ def inputs(f, err, *, live=False):
         with procs.stage("archive"):
             allrows = arch + rows
             apushes, ajudged = rowsio.archpush(archive), rowsio.judgedline(archive)
-            if k.archat:
-                rowsio.archrows(f, k.archat, cst, k.cards, rows)
             keep = {r["card"] for r in allrows if r.get("issue") in opened}
     aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
     redtitles = livefiles.redtitles(k.reds)

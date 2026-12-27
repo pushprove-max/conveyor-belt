@@ -208,7 +208,7 @@ archiverun() {
 # as moveout() changes them: the copy, and the archive files' sizes it notes, are of one time, before the move or
 # after it, so the snapshot never counts a card in both or in neither.
 archwrite() { # <scratch folder> <inode read> <bytes read> <cksum of the last 4 KB of them>
-  local d=$1 k size ino from=1 n=$3 m f
+  local d=$1 k size ino from=1 n=$3 f
   k=$(p_filekey "$STATE") && read -r size _ _ ino _ <<<"$k" || return 1
   [ "$3" -le 4096 ] || { from=$(($3 - 4095)); n=4096; }
   [ "$ino" = "$2" ] && [ "$size" -ge "$3" ] && [ "$(tail -c +"$from" "$STATE" | head -c "$n" | cksum)" = "$4" ] || return 3
@@ -225,13 +225,9 @@ archwrite() { # <scratch folder> <inode read> <bytes read> <cksum of the last 4 
     archappend "$LANDEDTSV" jq -r '.landed[]' "$d/pick" && { [ ! -s "$d/ended" ] || { archappend "$ENDED" cat -- "$d/ended" && { stdb pickindex ended append < "$d/ended" || echo "conveyor: the archive run could not update the ended pick index in state.db" >&2; }; }; } || exit 1
     stdb sync "$LANDEDTSV" && { [ ! -s "$d/ended" ] || stdb sync "$ENDED"; } || exit 1
     stdb rewrite retried archive < "$d/r/-" && stdb rewrite cards archive < "$d/c/-" || exit 1
-    # The summaries kept of the records are made anew from them by their next reader, and the links of snapshots
-    # that ended are removed (the copy of one still running is its own).
-    rm -f -- "$STATE.cardruns" "$STATE".{rows,priced,health,tests,driftlines,driftin,drift,judged}* "$RETRIED".{rows,health,tests,judged}* \
-      "$STATE.copy" "$STATE.copy".{at,counts,checked} "$STATE.rest"
-    for f in "$STATE.copy".r*; do
-      m=${f##*.r}; m=${m%.kept}; [[ $m =~ ^[0-9]+$ ]] && ! kill -0 "$m" 2>/dev/null && rm -f -- "$f"
-    done; exit 0 ) 5>>"$STATE.checked.lock" || return 1
+    # Invalidate shell summaries. The vacuum step retires snapshot files under the reader locks.
+    rm -f -- "$STATE".{priced,health,tests,driftlines,driftin,drift,judged} "$RETRIED".{health,tests,judged} "$STATE.rest"
+  ) 5>>"$STATE.checked.lock" || return 1
   stdb vacuum || echo "conveyor: the archive run could not vacuum state.db" >&2
   echo "conveyor: the archive run moved $(jq '.cards | length' "$d/pick") finished cards' lines to $ARCHIVE"
 }

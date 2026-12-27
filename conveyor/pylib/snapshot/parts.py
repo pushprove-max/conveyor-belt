@@ -117,7 +117,8 @@ def research_prices(f):
 
 
 def lane_path(f):
-    return f.state + ".cardruns.db.lanes"
+    # Research sessions have no card steps in state.db.
+    return os.path.join(f.st, "lane-transcripts.json")
 
 
 def priced(f, rows, *, lane_counts=None):

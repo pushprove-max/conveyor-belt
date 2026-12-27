@@ -568,6 +568,8 @@ def main(argv):
     if cmd == "last" and not args:
         return lastlines(folder)
     if cmd == "vacuum" and not args:
+        from .snapshot.cleanup import cleanup
+        cleanup(folder)
         connect(folder).execute("VACUUM")
         return 0
     if cmd == "ask":

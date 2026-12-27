@@ -967,7 +967,7 @@ class OpenCards(unittest.TestCase):
             p = os.path.join(d, "cards-2026-11.jsonl.gz")
             with open(p, "wb") as g:
                 g.write(gzip.compress((c1 + "\n").encode()))
-            noted = [rowsio.archstat(p)]
+            noted = [records.archstat(p)]
             with open(p, "ab") as g:
                 g.write(gzip.compress((c2 + "\n").encode()))
             self.assertEqual(rowsio.archived(noted, [c2]), [c1], "an appended member was read past the noted size")

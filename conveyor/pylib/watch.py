@@ -83,6 +83,7 @@ import threading
 import time
 from typing import ClassVar
 
+from .snapshot.cleanup import cleanup
 from .watchissues import IssuesNow
 from .watchloop import UNREAD, LoopLines, read_loop
 
@@ -196,8 +197,7 @@ class SnapshotTimeout(subprocess.TimeoutExpired):
     failed = None
 
 
-# A build's files beside the kept snapshot, named by the pid of the shell that builds (commands/snapshot.sh snapkeep:
-# the snapshot, its records' counts, and the map and runs inputs it keeps for snapinputs).
+# Include counts and run flags left by older writers.
 SNAP_TEMP = re.compile(r'snapshot(?:\.live)?\.json\.(?:records\.|map\.|runs\.)?([0-9]+)')
 
 
@@ -958,6 +958,7 @@ def main(argv):
     state, cards, main, host = argv[1:]
     if not os.path.isdir(state):
         sys.exit('conveyor: no state folder at %s' % state)
+    cleanup(state)
     s = Stream(state, cards, main, host)
     Out.temps.add(s.github)
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):

@@ -4313,7 +4313,11 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 ## The snapshot
 
 Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
-The live record reads this week's totals and the previous week's totals from `state.db`.
+Conveyor updates the card, step, test and hourly totals in the SQLite database `state.db`
+as the records change. The live record reads this week's totals and the previous week's totals
+from that database. The Board asks for details when you open a list or read the history.
+When you start `watch` or finish an archive run, Conveyor removes old snapshot copies and
+row files if no reader holds them.
 If you delete the database, Conveyor rebuilds it from the records and monthly archives. If an older
 archive omitted issue checks from `archive/ended.jsonl`, Conveyor reads them from the monthly
 archives and saves them in the database.

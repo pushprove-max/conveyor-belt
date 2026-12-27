@@ -106,7 +106,7 @@ def summary(f, ctl, paths, owners, lines):
 
 def revisions(f, k, c, day):
     acts = os.path.join(f.st, "testactions")
-    records = str(k.revs["selfheals"]) if k.revs else digest(k.lineage or k.cards, k.retried, k.ended)
+    records = str(k.revs["selfheals"]) if k.revs else digest(k.cards, k.retried, k.ended)
     common = digest(stats([f.pack, f.host, *testkeys.engine(f), *files(acts, "*.json"),
                            *files(os.path.dirname(f.pack), "test-map*.json")]), day)
     active = parts.keyed(f, "activeActions", common, lambda: [

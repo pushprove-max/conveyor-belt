@@ -189,8 +189,7 @@ class Rows(unittest.TestCase):
                 {"status": "failed", "reason": "No result."}]
         self.assertEqual([r["x"]["releaseNotes"] for r in rows], want)
         ended = jq("map(select(" + snapfix.quoted("lib/archive.sh", "ENDSEL") + "))", records)
-        folded, _ = rowsio.archfold(list(map(json.dumps, json.loads(ended))), c)
-        arch = rowsio.archjoin(folded, [], [], c, {})
+        arch = rowsio.rows(list(map(json.dumps, json.loads(ended))), c)
         metrics = importlib.import_module("pylib.snapshot.metrics")
         snap = snapdefs.Snap(snapfix.inputs(*metrics.cardruns(arch, snapfix.NOW, [], 60, c["yes"])))
         self.assertEqual([snap.landedrow(r)["releaseNotes"] for r in snap.c], want)
@@ -210,8 +209,9 @@ class Rows(unittest.TestCase):
             return json.loads(out)
 
         c = dict(zip(("max", "nodeps", "yes", "lintyes", "shut"), (3, *ROWARGS[1:4], ROWARGS[4:])))
-        folded, groups = rowsio.archfold(arch, c)
-        self.assertEqual(json.loads(jqv.enc(rowsio.archjoin(folded, live, read(live), c, groups))), read(arch + live))
+        with mock.patch.object(rowsio, "archived", return_value=arch):
+            older, current, _ = rowsio.from_records(["month"], live, c)
+        self.assertEqual(json.loads(jqv.enc(older + current)), read(arch + live))
 
     LINES = (line("picked", time="2026-11-01T06:00:00Z", title="t"),
              line("build", time="2026-11-01T06:01:00Z", tokens={"claude": 2.5, "codex": 0}).replace('"claude":2.5', '"claude":2.50'),

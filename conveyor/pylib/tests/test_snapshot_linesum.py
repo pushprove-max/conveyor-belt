@@ -38,7 +38,7 @@ class Kept(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, True)
         self.kp, self.made, self.parts = os.path.join(d, "cards.jsonl.health"), [], []
 
-    def call(self, lines, form="health", sig=None):
+    def call(self, lines, form="health"):
         data = "".join(x + "\n" for x in lines).encode()
 
         def part(a, b):
@@ -50,7 +50,7 @@ class Kept(unittest.TestCase):
             return linesum.FORMS[form][0](b)
         self.made.clear()
         self.parts.clear()
-        return linesum.kept(self.kp, linesum.key(form), make, len(data), part, sig)
+        return linesum.kept(self.kp, linesum.key(form), make, len(data), part)
 
     def whole(self, lines, form="health"):
         os.remove(self.kp)
@@ -99,17 +99,6 @@ class Kept(unittest.TestCase):
                 with open(self.kp, "w", encoding="utf-8") as fh:
                     fh.write(bad)
                 self.assertEqual((self.call(recs), self.made), (good, [2]))
-
-    def test_lineage_is_the_sum(self):
-        """Bug caught: the snapshot's copy read whole to check its summary. With the copy's lineage the record's
-        first bytes are not read; another lineage is a copy made anew, read from the start."""
-        recs = [line("c1", 1, "picked", 1)]
-        self.call(recs, sig="g1")
-        recs.append(line("c1", 1, "worktree", 2, pid=1, started="x"))
-        self.call(recs, sig="g1")
-        self.assertEqual((self.made, [a for a, _ in self.parts]), ([1], [len(recs[0]) + 1]), "the copy's first bytes were read with its lineage the same")
-        self.call(recs, sig="g2")
-        self.assertEqual(self.made, [2], "a copy of another lineage was not read from the start")
 
     def test_empty_record(self):
         """An empty record makes no line, and leaves the summary of the one before as it is."""
