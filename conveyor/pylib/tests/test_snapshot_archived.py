@@ -147,7 +147,7 @@ class Archived(unittest.TestCase):
         os.unlink(os.path.join(self.st, "state.db"))
         self.assertEqual(resumed, rebuild())
 
-    def check_live_settings(self, stopped):
+    def check_live_settings(self, stopped, upgrade=False):
         self.gz("cards-2026-11.jsonl.gz", [ARCHIVE[0], line(A, 1, "blocked", "00:05:00", reason="worktree: no dependencies")])
         f = asm.assemble.Facts(self.st, asm.assemble.parse(self.args + ["panel=live"]))
         config = {"consts": rowsio.consts(f, *f.names()[1:]), "prices": {}}
@@ -155,13 +155,25 @@ class Archived(unittest.TestCase):
 
         def stop(db):
             original(db)
-            raise InterruptedError("stopped before publication")
+            raise RuntimeError("stopped before publication")
 
-        if stopped:
-            with mock.patch.object(builder, "fold", stop), self.assertRaises(InterruptedError):
+        def build():
+            if upgrade:
+                records.append(self.st, "cards", line(asm.OPEN, 5, "landed", "03:00:00"))
+            elif stopped:
                 records.state.main(["state.py", self.st, "--rebuild"])
+            else:
+                records.tables.opened(self.st, ["cards"]).close()
+
+        if upgrade:
+            with mock.patch.object(records.summaries, "SCHEMA_VERSION", "old"), \
+                    mock.patch.object(records.summaries, "version", return_value="old-code"):
+                records.tables.opened(self.st, ["cards"], config=config).close()
+        if stopped:
+            with mock.patch.object(builder, "fold", stop), self.assertRaisesRegex(RuntimeError, "stopped before publication"):
+                build()
         else:
-            records.tables.opened(self.st, ["cards"]).close()
+            build()
         with mock.patch.object(gzip, "open", side_effect=AssertionError("archive replayed")), \
                 mock.patch.object(rowsio.rowsview, "fold", side_effect=AssertionError("committed fold replayed")):
             self.assertTrue(records.copy(f, None, sys.stderr, config)[0].revs)
@@ -174,6 +186,12 @@ class Archived(unittest.TestCase):
 
     def test_live_settings_reuse_published_unconfigured_folds(self):
         self.check_live_settings(False)
+
+    def test_snapshot_resumes_append_after_schema_upgrade_without_archive_replay(self):
+        self.check_live_settings(True, upgrade=True)
+
+    def test_snapshot_reuses_append_after_schema_upgrade_without_archive_replay(self):
+        self.check_live_settings(False, upgrade=True)
 
     def test_settings_projection_cannot_overwrite_a_concurrent_landing(self):
         records.tables.opened(self.st, ["cards"]).close()

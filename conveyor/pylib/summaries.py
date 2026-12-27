@@ -123,7 +123,8 @@ def endlog(db, path, before, stamp):
 
 
 def target(folder, old, config):
-    return {"version": SCHEMA_VERSION, "code": version() if config or not old else old["code"],
+    code = version() if config or old.get("version") != SCHEMA_VERSION else old["code"]
+    return {"version": SCHEMA_VERSION, "code": code,
             "settings": json.dumps(config, sort_keys=True) if config else old.get("settings"),
             "months": json.dumps(months(folder), sort_keys=True),
             "ended": json.dumps(pickhist.stat_key(os.path.join(folder, pickhist.SOURCES["ended"])))}
