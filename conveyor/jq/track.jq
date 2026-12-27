@@ -141,7 +141,7 @@
       | ($t.nrev + 1) as $r
       # The fix in progress is the next one of the card, counted like the reviews: over every fix, a fix after failed tests too.
       | ([$log[] | select(.step == "fix")] | length + 1) as $f
-      | (if $after == "wait" then "Landed, waiting for Push landed" elif $between then "between steps" elif $at == null then "" elif $after then {push: "pushing", pushfail: "push failed; it is tried again", pushheld: "push failed its check; tried again once main moves",issue: "waiting for GitHub to close the issue", issuefail: "GitHub did not close the issue"}[$after]
+      | (if $after == "wait" then "Landed, waiting for Push landed" elif $between then "between steps" elif $at == null then "" elif $after then {push: "pushing", pushfail: "push failed; it is tried again", pushheld: "push failed its check and waits for a fix",issue: "waiting for GitHub to close the issue", issuefail: "GitHub did not close the issue"}[$after]
          elif $dec then "waiting for your decision" elif $lw then "Lint: fix starts"
          elif $kind == null then ["making the worktree", "linking dependencies", "writing the brief"][$at - 2]
          elif $kind == "file" then "filing follow-ups" elif $kind == "rebase" then "rebuilding after a conflict" elif $kind == "land" then "landing" elif $kind == "build" then "building" elif $kind == "proof" then "proof run"

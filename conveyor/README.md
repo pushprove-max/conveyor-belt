@@ -175,12 +175,14 @@ If Conveyor cannot find a light model, set the seat with the command above.
   it started, and when it started with `teststeponly` on. A main-red fix card keeps its Test step always. `teststep=solo` with `teststeponly` on is refused, in either order: no
   test would run before a card lands.
 - `pushbatch`: the rule Push after a combined test run, off by default. On, the loop pushes no landing until the run
-  is due (`pushbatchwhen`). Then it pushes all the landings since the last push together, after their tests pass on
-  main, even with `push.check` off. Lint, the project checks and `test.checkCommand` run once on the batch
-  in place of the separate checks after landing. A file that fails holds them all, and the
-  push line names the landing that broke it, or says that it failed before those landings. Landed fix cards of a failed
-  release push without waiting for the batch once every fix card has landed. Off, the loop pushes each
-  landing as it comes.
+  is due (`pushbatchwhen`). The run starts early if no card is running and the loop can pick no queued card, or if
+  a release waits for an unpushed commit in the batch. The loop pushes all the landings since the last push together,
+  after their tests pass on main (even with `push.check` off). Lint, the project checks and `test.checkCommand` run
+  once on the batch in place of the separate checks after landing. A failed check holds the batch until its fix card
+  lands or closes after it confirms a fix on a newer main. Other landings alone do not start the check again.
+  The push line names the landing that broke a test file, or
+  says that it failed before those landings. When every fix card of a failed release has landed, the loop pushes
+  them without waiting for the batch. Off, the loop pushes each landing as it comes.
 - `pushbatchwhen`: when the run of Push after a combined test run is due: a number of landings not pushed (1 to 100),
   or a UTC time of day, `HH:MM`. The default is in `lib/control-defaults.json`.
 - `pushbatchtests` selects the files. `linked` (the default) runs the Card Spine and the files linked to the landings.

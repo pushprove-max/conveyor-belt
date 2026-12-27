@@ -730,11 +730,16 @@ or `off`, or the Rules tab's **Test before a push**, sets it in the control reco
 pack's. `conveyor.sh control push-check default` clears it, so the pack's holds again.
 
 The rule **Push after a combined test run** is off in a new project. When it is off, the loop pushes each card when
-it lands. When it is on, the loop does not push a card when it lands. It waits until the combined run is due, then
-pushes all the cards that landed since the last push, in one push. Before that push, Conveyor runs the tests on main,
-also when Test before a push is off. If a file fails, no card is pushed. The push line names the landing that broke
-the file, or says that the file failed before those landings. The push waits until main moves. When every fix card of a
-failed release has landed, Conveyor pushes those fixes without waiting for the batch so `release-prep` can start again.
+it lands. When it is on, the loop pushes all the cards that landed since the last push together. It runs the tests
+on main first, even when Test before a push is off. The run starts before the set count or time if no card is
+running and the loop can pick no queued card, or if a release waits for a commit in the batch. When every fix card
+of a failed release has landed, Conveyor pushes those fixes so `release-prep` can start again.
+
+If a check fails, Conveyor holds the batch. The push line names the landing that broke the file, or says that the
+file failed before those landings. Other landings do not start the check again. When the fix card lands, Conveyor
+tries the batch again. If another card or a manual commit fixed main, the fix card checks main and closes.
+Conveyor then retries the batch when it is due. In `/pulse`, a successful push stays green while main is ahead
+of the remote between batches.
 
 After the files pass, Conveyor runs lint if enabled, the project checks and `test.checkCommand` once on the batch.
 This run replaces the separate checks after landing. The checks use the last pushed commit as their base.

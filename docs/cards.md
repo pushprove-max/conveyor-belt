@@ -2263,7 +2263,9 @@ reads changed since that pass. With Push after a combined test run on, `linked` 
 With `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
 This run never runs a test runner or the whole suite. If a file fails, Conveyor runs that file on each landing
 in turn to find the landing that broke it. Then it files a main-fix card that names that landing, and it holds the
-push until main changes. When that main-fix card lands, the loop pushes at once, also while the rule Push after a
+push until main changes. With Push after a combined test run on, the batch waits for that fix card. If another
+card or a manual commit fixed main, the fix card checks main and closes. The loop retries the batch when it is
+due. When that main-fix card lands, the loop pushes at once, also while the rule Push after a
 combined test run holds other landings, and the Health panel and Needs you name the card as they do for a "Push
 blocked" card. When a run of every file failed and you then set `pushbatchtests` to `linked`, the next push runs the
 linked files on the same commit. Push landed and Push anyway skip the file run. With batching on, both still run
@@ -2296,7 +2298,8 @@ pull request on GitHub), the push worker or Push now marks those cards pushed wi
 A push that fails is one of three kinds:
 
 - `check`: the pre-push hook failed (typecheck, tests, lint), or a test file failed in the run before the push. A retry fails the same way,
-  so the loop does not run the checks again until main's commit changes. When the pre-push hook failed, Conveyor makes
+  so the loop waits for main's commit to change. A batch waits for its fix card to land or close after it confirms
+  a fix on a newer main. When the pre-push hook failed, Conveyor makes
   a fix card with no issue, titled "Push blocked: <check> fails on main". The loop starts it before the queued cards,
   and also when the cap is reached, as it starts a "Main is red" card. When that card lands, the loop pushes at once,
   also while the rule Push after a combined test run holds other landings. If origin has the blocked commit before

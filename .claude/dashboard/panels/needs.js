@@ -390,7 +390,7 @@ window.DASH_APP.panel({
     const retryHint = (c, n, again) => {
       const landed = c.push && c.check && c.fix && typeof c.fix === 'object' && c.fix.state === 'landed';
       const does = h('p', 'hint retry-does');
-      does.append(...(landed ? [fixedFacts(c), ' Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.'] : [c.push && c.check ? `Land a fix for ${c.check} on main. It does not retry until main moves. Then Conveyor pushes again by itself if Auto-push landed cards is on. If it is off, use Push now.`
+      does.append(...(landed ? [fixedFacts(c), ' Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.'] : [c.push && c.check ? `Land a fix for ${c.check} on main. A batch waits for its fix card to land or confirm the fix on main. Conveyor retries automatically if Auto-push landed cards is on. If it is off, use Push now.`
         : c.push ? 'Conveyor pushes again by itself when the cause has a fix. You do not need to retry.'
           : again ? [n(), ' is back in the queue. A new card builds it in its turn.'] : ['Retry puts ', n(), ' back in the queue, and a new card builds it in its turn.']].flat()));
       return does;

@@ -6,7 +6,7 @@ import './units-load.helpers.mjs'
 import { fetchedOf } from './units-fetch-lines.mjs'
 
 const { activityModel, boardOf, boardOfFeed, landedModel, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, parseStream, pickModel, queueModel, tableText } = await import('./sources.ts')
-const { cols, plain } = await import('./elements.ts')
+const { C, cols, plain } = await import('./elements.ts')
 
 const NOW = Date.UTC(2026, 11, 8, 18, 0, 0)
 const ago = min => new Date(NOW - min * 60_000).toISOString()
@@ -351,6 +351,14 @@ test('two-project push lines name the session project and the other project for 
       }
       assert.doesNotMatch(out, /(?:^|[✗✓\s]): [Pp]ush/m, `${kind} ${view} drew empty project prefix:\n${out}`)
     }
+  }
+})
+test('a successful push ahead of the remote warns only outside a batch', () => {
+  const health = { pushLast: { time: ago(1), ok: true, ahead: 2 } }
+  for (const pushbatch of [true, false]) {
+    const s = state({ health, control: { rules: { pushbatch } } })
+    const line = paneParts(s, 160, 0, true).rest.find(l => plain(l).includes('2 commits ahead of the remote'))
+    assert.equal(line?.find(seg => seg.t.includes('passed'))?.c, pushbatch ? C.ok : C.you)
   }
 })
 test('a one-project push line shows no project name and no colon before Push', () => {

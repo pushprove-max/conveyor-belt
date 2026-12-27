@@ -373,6 +373,7 @@ workerbatch() {
   loop control rules pushbatch=on pushbatchwhen=5 >/dev/null || fail "batch rule"
   workerturn '
     stubland 1 || exit 2
+    record c2 2 picked ok || exit 2 # Keep the batch open while the worker counts turns.
     pushfillturn() { return 1; }
     # Keep the finite run open for the next maintenance check without waiting on wall time.
     nextcheck() {

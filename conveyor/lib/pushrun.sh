@@ -18,13 +18,13 @@
 # the landings after that one, as a file that failed, passed, then failed again was broken by the last change, else
 # none (mainred() of lib/mainred.sh looks for it then: brokeby() there). When the oldest landing fails it too, the file
 # is run on the commit before that landing: when it fails there as well, it failed before these landings, and the
-# reason names no landing for it. Each such file goes to the main-fix card of
-# the commit (mainred(), naming that landing),
+# reason names no landing for it. Each such file goes to a main-fix card (mainred() can reuse an open card),
 # and the push is held: a push line, result fail, kind check, its check the first file, its reason naming each file
 # with the landing that broke it and the first place its stack traces say it failed, or the scaled time limit it ran
 # past (pushfile()), and its excerpt the failed files' output (failexcerpt()), so the loop pushes again only
-# once main moves (checkheld()). It fails then, and when its worktree or the test slots cannot be had (kind
-# transport, tried again later). With the push check off (pushcheck()), it runs nothing and the push goes on.
+# after main moves and, for a batch, its fix card lands or confirms the fix (checkheld()). It fails then, and when
+# its worktree or the test slots cannot be had (kind transport, tried again later). With the push check off
+# (pushcheck()), it runs nothing and the push goes on.
 # The start of the reason of a push the run before it failed (checkheld() reads it).
 PUSHRAN='the run before the push failed'
 PUSHBATCHFAIL='Batch checks failed: '
@@ -186,7 +186,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   x=$(failexcerpt "$(sed 's/\x1b\[[0-9;]*m//g' "$wt.log" 2>/dev/null | tr -d '\000\r')" \
     "$(jq -cn --args '{all: $ARGS.positional}' "${fs[@]}" | jq -c --args '. + {failed: $ARGS.positional}' "${bad[@]}")") || x=''
   record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) --arg f "${bad[0]}" --arg x "$x" \
-    --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Each goes to the main-fix card of ${sha:0:12}, and main is pushed again once it moves" \
+    --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. A batch waits for its fix card to land or confirm the fix on main" \
     '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100])} + (if $x == "" then {} else {excerpt: $x} end)')"
   return 1
 }
