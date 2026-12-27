@@ -110,13 +110,18 @@ class Health(unittest.TestCase):
             asmfix.putback(self)
             st, args = asmfix.fixture(tmp)
             with open(os.path.join(st, "dispatch.jsonl"), "w", encoding="utf-8") as stream:
-                for action, seconds in (("start", 2), ("push", 5), ("start", 3)):
+                for action, seconds in [("start", 2), ("push", 1)] + [("start", 0.5)] * 95 + [("start", 3)] * 5:
                     print(json.dumps({"action": action, "card": "c1", "kind": "end", "event": 1000000,
                                       "choice": 1500000, "started": (seconds + 1) * 1000000}), file=stream)
+            with open(os.path.join(st, "record.error"), "w") as stream:
+                stream.write("The record server failed to start.")
             rc, out, err = asmfix.run_in(st, args)
             self.assertEqual(rc, 0, err)
             record = panels._health_record({"snap": json.loads(out)})
-            self.assertEqual(record["dispatch"], {"start": 3, "push": 5})
+            # Last waits hid the 95th percentile and a dead server looked healthy.
+            self.assertEqual(record["dispatch"], {"start": 3, "push": 1, "startP95": 0.5, "pushP95": 1,
+                                                  "startCount": 100, "pushCount": 1})
+            self.assertIn("failed to start", record["recordError"])
 
     def test_stale_push_check_does_not_claim_a_loop_step_is_stuck(self):
         at = DAY0 + "11:55:00Z"

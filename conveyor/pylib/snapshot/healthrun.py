@@ -452,6 +452,8 @@ def body(f, k, c, r, old, v):
                 "trackerType": m.tracker_type, "trackerHealth": m.tracker_health})
     if waits := dispatch.latest(os.path.join(f.st, "dispatch.jsonl")):
         out["dispatch"] = waits
+    if error := readtext(os.path.join(f.st, "record.error")):
+        out["recordError"] = error
     if m.loop and (error := queue_error(f.path("ISSUES"), now, healthin.ghwait(f))):
         out["queueError"] = error
     return timesadd(f, health.withnames(out, health.names(r, old)))

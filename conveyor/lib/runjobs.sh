@@ -55,13 +55,16 @@ recordstop() {
   wait "$recordpid" 2>/dev/null
   recordpid=''
 }
-recordfallback() {
+recordfault() {
   recordstop KILL
-  unset CONVEYOR_STDB_SOCK
-  echo "conveyor: the record server is unavailable. The loop runs Python directly." >&2
+  echo "conveyor: $1" >&2
+  printf '%s\n' "$1" > "$ST/record.error"
+  exit 1
 }
 recordend() {
   [ "${recordowner:-}" = "$BASHPID" ] && [ -n "${recorddir:-}" ] || return 0
+  # Keep the direct-read signal until a busy push has finished its last check.
+  if [ -e "$recorddir/direct" ]; then pushjoin finish; fi
   recordstop
   rm -f "$recorddir/sock" "$recorddir/failed" "$recorddir/overlap" "$recorddir/overlap.new" "$recorddir/stuck"
   rm -f "$recorddir/pushturn" "$recorddir/pushturn.new" "$recorddir/direct"
@@ -143,14 +146,14 @@ jobtimer() { # <last clock check> <deadline and job pid> ...
   done
 }
 recordretry() {
-  [ -z "$recordtried" ] || { echo "conveyor: the record server failed after restart. No card picked." >&2; exit 1; }
+  [ -z "$recordtried" ] || recordfault "The record server failed after restart. No card picked."
   recordtried=1
   echo "conveyor: restarting the record server" >&2
   recordstop KILL
   if ! recordstart; then
-    recordfallback
     # A busy worker cannot read its pipe until the push ends.
     : > "$recorddir/direct" || exit 1
+    recordfault "The record server could not restart. No card picked."
   fi
   rm -f "$recorddir/failed" || exit 1
 }

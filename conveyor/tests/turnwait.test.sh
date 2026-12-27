@@ -48,11 +48,14 @@ t_sleepdefault() {
 
 t_sleepunavailable() {
   setup "[$(issue 7 2026-01-01)]"; tune '.tunables.preventSleep = true'
-  G=$STUB sandboxstubs
-  echo "$GO" > "$STUB/review.1"
+  # Stage the edit directly so build and review cannot exhaust the inhibitor test's deadline.
   # loop: a failed inhibitor must warn only once across card updates and still allow a real landing.
   serveeng "$SRC" 'nojobs; stubissues
     turnupkeep() { :; }
+    card() {
+      rulewt "$1" "echo two >> a.txt"
+      locked land "$1" "$2" "$CARDS/$1" "title $2 (#$2)" "{}"
+    }
     CONVEYOR_INHIBIT_CMD=false run 1' > "$STUB/run.out" 2>&1 &&
     [ "$(grep -c 'cannot prevent idle sleep' "$STUB/run.out")" = 1 ] && # sleep: count the notice about idle sleep
     [ -n "$(st 'select(.issue == 7 and .step == "landed" and .result == "ok")')" ] \
@@ -375,7 +378,12 @@ dispatchidle() (
     turnwait() {
       if [ -n "$serve" ]; then
         [ "$started" = 0 ] || exit 1
-        serve=""
+        # Clearing serve hid a cached empty pick after the issue seat reset.
+        if [ "$event" = seat ]; then
+          [ -s "$PICKINPUTS" ] || { echo "no cached empty pick" >&2; exit 2; }
+          [ -z "${advanced:-}" ] || { echo "second wait after reset" >&2; exit 2; }
+          advanced=1
+        else serve=""; fi
         case $event in
           issues|lost)
             asked >/dev/null || exit 1
@@ -400,6 +408,10 @@ dispatchidle() (
       orig_turnopen
     }
     card() { echo "$2" > "$STUB/picked"; record "$1" "$2" closed ok; }
+    if [ "$event" = seat ]; then
+      eval "orig_$(declare -f turnpickstep)"
+      turnpickstep() { local rc; orig_turnpickstep; rc=$?; [ "$started" = 0 ] || serve=""; return "$rc"; }
+    fi
     run 1 serve && [ ! -e "$STUB/late" ] || exit 1
     case $event in
       machine) grep -Fxq "conveyor: timed pause ended at 2026-01-01T00:01:00Z; resuming" "$STUB/run.out" ;;

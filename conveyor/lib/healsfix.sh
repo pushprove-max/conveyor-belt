@@ -658,7 +658,7 @@ healsfixresolve() {
 }
 # Use fresh jobs so the first verdict, worktree and cost cannot stand in for a second pass.
 healsfixagain() {
-  local retry=retry root=$w w=$w/again sha files prior saved='' n k f
+  local retry=retry refs root=$w w=$w/again sha files prior saved='' n k f
   mkdir -p "$w/j" && : > "$w/judgeok" && sha=$(git -C "$MAIN" rev-parse "refs/heads/$BRANCH") || return 1
   jq -c --slurpfile r "$root/result" 'select(.id | IN($r[] | select(.changed) | .id))' "$root/entries" > "$w/entries" || return 1
   [ -s "$w/entries" ] || return 0
@@ -677,7 +677,9 @@ healsfixagain() {
   files=$(healsfixfiles second)
   if [ -n "$files" ]; then
     # Each pass owns its ref and its rows, even when an earlier pass still awaits landing.
-    retry=$(jq -r '[.landing[].step | select(startswith("retry")) | ltrimstr("retry") | if .=="" then 0 else tonumber end]
+    refs=$(git -C "$MAIN" for-each-ref --format='%(refname:strip=4)' "refs/heads/heals-fix/$id/") || return 1
+    retry=$(jq -r --arg refs "$refs" '[(.landing[].step, ($refs | split("\n")[] | select(test("^retry[0-9]*$"))))
+      | select(startswith("retry")) | ltrimstr("retry") | if .=="" then 0 else tonumber end]
       | if length==0 then "retry" else "retry\(max+1)" end' <<<"$HFREC") || return 1
     healsfixcommit "$retry" "$files" && healsfixsend "$retry" "$files" || return 1
   fi

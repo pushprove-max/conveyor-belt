@@ -131,8 +131,20 @@ window.DASH_APP.panel({
     };
     (d.records || []).forEach((r) => {
       const of = d.records.length > 1 ? ` (${r.repo})` : '';
-      if (Number.isFinite(r.dispatch?.start)) check(`Last start wait${of}`, ctx.chip(`${r.dispatch.start} s`, 'quiet'));
-      if (Number.isFinite(r.dispatch?.push)) check(`Last push wait${of}`, ctx.chip(`${r.dispatch.push} s`, 'quiet'));
+      for (const action of ['start', 'push']) {
+        const wait = r.dispatch?.[action];
+        if (!Number.isFinite(wait)) continue;
+        const p95 = r.dispatch[action + 'P95'];
+        const count = r.dispatch[action + 'Count'];
+        check(`Last ${action} wait${of}`, ctx.chip(`${wait} s`, 'quiet'));
+        if (Number.isFinite(p95)) check(`95th percentile of ${action} waits${of}`, ctx.chip(`${p95} s`, p95 < 1 ? 'ok' : 'warn'),
+          `Target under 1 s. Sample size ${count}.`);
+      }
+      if (r.recordError) {
+        check(`Record server${of}`, ctx.chip('Stopped', 'bad'),
+          ctx.text.fill(h('span', 'detail'), r.recordError, r.repoUrl || null, new Set(), 'why')).next =
+          'Check the service log and restart the loop.';
+      }
       const guard = window.DASH_APP.use('health-snap', {}).guardRow(r.guard);
       if (guard) check(`Usage guard${of}`, ctx.chip(guard.chip, 'quiet'), guard.text);
       // A loop its control record stops is not meant to run: it is off, not a fault. One meant to run with no

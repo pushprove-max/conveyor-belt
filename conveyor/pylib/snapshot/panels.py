@@ -381,6 +381,7 @@ def _health_record(r):
         "snapshotEvery": g(r, "snap", "snapshotEvery"), "snapshotFailed": g(r, "snap", "snapshotFailed"),
         "fullTest": g(r, "snap", "fullTest"),
         **({"dispatch": h["dispatch"]} if g(h, "dispatch") else {}),
+        **({"recordError": h["recordError"]} if g(h, "recordError") else {}),
         "loop": g(h, "loop"), "guard": g(h, "guard"), "state": g(h, "state"),
         "newest": g(h, "newest"), "stuck": g(h, "stuck"), "unpushed": g(h, "unpushed"),
         "pushing": {"stale": pg.get("stale") is True} if isinstance(pg, dict) else None,

@@ -10,7 +10,7 @@ pickidle() {
   PICKIN=$(pickinputs "${issues:-}") || { PICKIN=''; return 1; }
   pickfresh "$PICKIN"
 }
-# The pick inputs, one sha256: GitHub's answer for the open issues (the one the pick reads) less each issue's readAt,
+# The pick inputs, one sha256: the day and next rule deadline, GitHub's answer less each issue's readAt,
 # then the size and the modification time (to the nanosecond, p_filekey()) of the card records, the control record and
 # the record of the cards with no GitHub issue, `none` for one that is not there. readAt (when the read began,
 # openissues(), lib/issues.sh) is new at each read of the same answer, so it stays out of the hash. A pick weighs it
@@ -27,7 +27,7 @@ pickinputs() { # <open issues json>
   l=$(ISSUESREADAT=$(issuesreadat) jq -ce --argjson m "$m" 'if type != "array" or any(.[]; type != "object") then error("not a list of issues")
       elif any(if length == 0 then $ENV.ISSUESREADAT // "" | select(. != "") else .[].readAt end; type == "string" and fromdateiso8601 <= $m) then error("read in the second of the card records last write")
       else map(del(.readAt)) end' <<<"$1" 2>/dev/null) || return 1
-  { printf '%s\n' "$l"; for f in "$STATE" "$CONTROL" "$TACARDS"; do p_filekey "$f" || echo "none $f"; done; } | p_sha256
+  { printf '%s\n' "${pickday:-}" "${ruleat:-}" "$l"; for f in "$STATE" "$CONTROL" "$TACARDS"; do p_filekey "$f" || echo "none $f"; done; } | p_sha256
 }
 # 0 when an entry of TACARDS that testpick() (lib/testaction.sh) can take may wait on an issue of another repository:
 # one not held whose card is none yet or has no line (in the card records or the ended list; a card started, blocked

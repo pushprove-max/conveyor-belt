@@ -915,7 +915,7 @@ runaccel() {
   [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --startup
 }
 run() { # [max-cards] [serve]
-  # Otherwise cardrun and recordfallback can unset our local and expose the socket inherited across exec.
+  # Otherwise cardrun can unset our local and expose the socket inherited across exec.
   unset CONVEYOR_STDB_SOCK
   runaccel
   local inhibitor='' inhibitfailed=''
@@ -948,7 +948,8 @@ run() { # [max-cards] [serve]
   recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 1
   local ovlfile=$recorddir/overlap
   export CONVEYOR_STDB_SOCK=$recorddir/sock
-  recordstart || recordfallback
+  recordstart || recordfault "The record server failed to start. No card picked."
+  rm -f "$ST/record.error" || exit 1
   speedretry
   [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; for p in judgelines.jq ranlines.jq linkslive.jq mutants.jq misses.jq; do jqran p "$p" || exit 1; done # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
   if [ -n "$ONLY" ] && [ -z "$serve" ]; then

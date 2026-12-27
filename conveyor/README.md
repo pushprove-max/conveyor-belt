@@ -459,7 +459,7 @@ The event or clock tells the loop which work to do.
   again, with those cards counted.
   An idle `serve` skips the pick when none of its cards are in progress and
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
-  GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
+  GitHub gives, the day, the next rule deadline, and the size and change time of the card records, the control record and the record of the cards with
   no GitHub issue. The loop keeps them as one line, `pickinputs`, in the state folder. A full pick still runs every
   300 seconds, and at the first check after one of the inputs changes. While a card with no GitHub issue that has not
   started waits on an issue of another repository, the loop always makes a full pick: the inputs do not show when that issue
@@ -4457,7 +4457,9 @@ gives its time to the second. `time` gives the start in UTC for the archive.
 `conveyor.sh history turns --last <n>` shows the last `<n>` starts and pushes in the live log, or the last 100
 without `--last`. Each row gives the seconds from the event to the choice, from the choice to the start
 and for the whole wait. The Board's Telemetry tab and `conveyor.sh doctor` show the last start wait
-and the last push wait in seconds when the live log has them.
+and the last push wait in seconds when the live log has them. Each also shows the 95th percentile for
+the last 100 starts and the last 100 pushes, or all available waits if fewer. The target for each is
+under one second.
 
 ## One card's state
 
@@ -4549,8 +4551,9 @@ The daemon's record server (`recordserver.py`) keeps decoded card lines in memor
 Ask for a card in the live records (`cards`), the retry history (`retried`) or the archive's ended list (`ended`).
 The loop starts its own server and asks it for open cards and their last steps, unfinished filings, occupied
 lanes, today's spend, pushes and holds, urgent issues, main repairs and dependencies to remove. When the
-loop restarts on new code, it starts a new server too. If the server cannot start, the loop reports the
-fault and runs Python directly. If the loop gets no answer, the loop restarts the server once.
+loop restarts on new code, it starts a new server too. If the loop gets no answer, it restarts the server once.
+If the server cannot start or fails again, the loop stops. The Board shows the fault until the next
+successful start. Check the service log and restart the loop.
 
 On Linux, the machine and each loop use `gcc` to build and cache the Bash builtins at first start.
 When a loop restarts on new code, it checks the source again and builds any missing version.

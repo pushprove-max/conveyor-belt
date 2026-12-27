@@ -42,11 +42,19 @@ def dispatches(path):
 
 
 def latest(path):
-    waits = {}
+    samples = {"start": [], "push": []}
     for row in dispatches(path):
-        waits.setdefault(row["action"], row["wait"])
-        if len(waits) == 2:
+        values = samples[row["action"]]
+        if len(values) < 100:
+            values.append(row["wait"])
+        if all(len(v) == 100 for v in samples.values()):
             break
+    waits = {}
+    for action, values in samples.items():
+        if values:
+            waits[action] = values[0]
+            waits[action + "Count"] = len(values)
+            waits[action + "P95"] = sorted(values)[math.ceil(len(values) * 0.95) - 1]
     return waits
 
 
@@ -59,7 +67,14 @@ if __name__ == "__main__":
                 if index == limit:
                     break
         else:
-            for action, wait in latest(sys.argv[1]).items():
+            waits = latest(sys.argv[1])
+            for action in ("start", "push"):
+                if action not in waits:
+                    continue
+                wait = waits[action]
                 print(f"Last {action} wait: {wait:.6f}".rstrip("0").rstrip(".") + " s")
+                p95 = waits[action + "P95"]
+                status = "pass" if p95 < 1 else "warning"
+                print(f"{action} wait p95 ({waits[action + 'Count']} samples): {p95} s (target < 1 s, {status})")
     except OSError as error:
         sys.exit(str(error))

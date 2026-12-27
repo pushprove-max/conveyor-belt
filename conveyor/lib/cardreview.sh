@@ -31,7 +31,12 @@ resumedeferred() {
   local dir=$fromk/$from.rounds
   [ ! -d "$CARDS/$from.rounds" ] || dir=$CARDS/$from.rounds
   [ -e "$dir/deferred" ] || return 0
-  earlier=$(cat "$dir/deferred") && savedeferred
+  earlier=$(cat "$dir/deferred") || return 1
+  # A lint repair can replace the kept NO-GO before afterreview sees it.
+  if [ -n "${rlrev:-}" ]; then
+    earlier=$(distinctearlier) && earlier=$(filingreview "$wt.review" NO-GO "$earlier") || return 1
+  fi
+  savedeferred
 }
 
 distinctearlier() {

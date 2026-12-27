@@ -351,6 +351,14 @@ t_healsfixportfail() {
   jq -se 'length==1 and .[0].id=="h-a" and .[0].fix.result=="open" and .[0].fix.why=="the finding concerns numbers"' "$ST/selfheals.jsonl" >/dev/null \
     || fail "the failed pass reopened other entries or lost its reason: $(hfc_why)"
 }
+# A fixed lock timeout reported a refused start while the saved landing was still running.
+hfc_land() {
+  local limit
+  limit=$(loadlimit 100)
+  loop heals fix land "$1" || fail "saved fix $1 refused"
+  flock -w "$limit" "$ST/healscheck.lock" true ||
+    fail "saved fix $1 still running after $limit s (100 s times load $CASE_LOAD): $(hfc_why)"
+}
 # A saved branch can merge cleanly yet change code. Only the proved file may leave the list.
 t_healsfixsaved() {
   setup '[]'
@@ -367,7 +375,7 @@ t_healsfixsaved() {
     printf '%s\n' '# newer' 'echo 1' 'echo 2' 'echo 3' > "$R/src/b.sh" && git -C "$R" commit -qam moved || fail "no kept branch"
   jq -cn --arg id "$id" --arg br "$br" --arg sha "$sha" '{id:$id,sha:$sha,state:"done",models:{},steps:[],usd:1,landing:[{step:"judge",branch:$br,landed:false}]}' > "$ST/healsfix.json"
   echo 'echo '\''{"type":"result","result":"h-b NOTCOMMENT: code change","is_error":false,"usage":{"input_tokens":10,"output_tokens":10}}'\''; exit 0' > "$STUB/build"
-  loop heals fix land "$id" && flock -w 100 "$ST/healscheck.lock" true || fail "saved fix refused"
+  hfc_land "$id"
   [ "$(head -1 "$R/src/a.sh")" = '# fixed' ] && [ "$(tail -1 "$R/src/b.sh")" = 'echo 3' ] &&
     ! git -C "$R" show-ref --verify -q "refs/heads/$br" && jq -e '.state=="done" and .counts.judgeLanded==1 and .counts.open==1' "$ST/healsfix.json" >/dev/null &&
     jq -se 'length==1 and .[0].id=="h-b" and .[0].fix.why=="code change"' "$ST/selfheals.jsonl" >/dev/null ||
@@ -402,6 +410,10 @@ t_healsfixmixed() {
 }
 hfc_retryrun() {
   hfc_kept retry
+  # A restart before recording retry1 left its branch in the next pass's way.
+  if [ "$1" = pass ]; then
+    git -C "$R" branch "heals-fix/$id/retry1" "heals-fix/$id/retry" || fail "no interrupted pass"
+  fi
   if [ "$1" = block ]; then tune '.lint = {commands:[{files:["src/b.sh"],run:"echo src/b.sh:1: E1 blocked; exit 1"}]}'; fi
   cat > "$STUB/build" <<'EOF'
 grep -qx '# newer' src/a.sh || exit 1
@@ -409,7 +421,7 @@ printf '%s\n' '# final' 'echo 1' > src/a.sh
 echo '{"type":"result","result":"h-a FIXED: new comment","is_error":false,"usage":{"input_tokens":1000,"output_tokens":1000}}'
 exit 0
 EOF
-  loop heals fix land "$id" && flock -w 100 "$ST/healscheck.lock" true || fail "kept retry refused"
+  hfc_land "$id"
 }
 hfc_stillopen() {
   echo 'echo '\''{"type":"result","result":"h-a NOTCOMMENT: still open","is_error":false,"usage":{"input_tokens":10,"output_tokens":10}}'\''; exit 0' > "$STUB/build"

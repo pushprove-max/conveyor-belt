@@ -286,12 +286,22 @@ t_snapkeptinputs() {
   echo '{}' > "$R/.conveyor/own-map.json" && echo '{}' > "$R/.conveyor/test-map.json" && mkdir -p "$T/$CASE/cards/release" \
     && echo '{}' > "$T/$CASE/cards/release/run.json" || fail "the maps or the release run's record could not be written"
   loop snapshot --fresh > /dev/null || fail "no snapshot"
-  for f in "$R/.conveyor/project.json" "$R/.conveyor/own-map.json" "$R/.conveyor/test-map.json" "$T/$CASE/cards/release/run.json"; do
+  # An idle writer kept stale Health when only dispatch.jsonl or record.error changed.
+  touch "$ST/dispatch.jsonl" || fail "no dispatch log"
+  for f in "$ST/dispatch.jsonl" "$R/.conveyor/project.json" "$R/.conveyor/own-map.json" "$R/.conveyor/test-map.json" "$T/$CASE/cards/release/run.json"; do
     # snapage dates no file under cards/release: left newer than the kept snapshot, the release run made each pass due.
     snapage 20; touch -t 200001010000 "$T/$CASE/cards/release/run.json" || fail "the release run's record could not be dated"
     cat "$f" > "$T/$CASE/was" && cat "$T/$CASE/was" > "$f" || fail "$f could not be written in place"
     snapwrote "$f was written in place"
   done
+  snapage 20
+  ( . "$SRC/lib/runjobs.sh" && recordfault "server failed" ) 2>"$T/$CASE/fault"
+  snapwrote "the record server failed"
+  jq -e '.health.recordError | contains("server failed")' "$ST/snapshot.json" >/dev/null || fail "missing fault"
+  snapage 20
+  rm "$ST/record.error" || fail "no fault to clear"
+  snapwrote "the record server recovered"
+  jq -e '.health.recordError == null' "$ST/snapshot.json" >/dev/null || fail "stale fault"
 }
 
 # Bug it catches: the writer of a snapshot due on the clock alone kept it (snapsame) while GitHub's answers, but for
