@@ -11,7 +11,7 @@
     fixable, partsOf, kindSaid, casesSaid, runBy, draw, inForce, tests;
 
   // ---- mutation checks (#79): the snapshot's mutation (a file's newest check) and mutationPlace (its place in the asked list) ----
-  const MUT_WHY = 'A check starts only when no card needs a test slot.';
+  const MUT_WHY = 'Checks wait until no card is building or testing and no test run needs a slot.';
   const mutOf = (f) => obj(f.mutation);
   // Its newest check, when it ended done with a mutant or more.
   const mutDone = (f) => { const m = mutOf(f); return m && m.state === 'done' && num(m.killed) !== null && num(m.of) ? m : null; };
@@ -37,9 +37,9 @@
     const m = mutOf(f), q = mutQueued(f), of = m ? num(m.of) || 0 : 0, tried = m ? num(m.tried) || 0 : 0;
     const why = m && typeof m.reason === 'string' ? m.reason : '';
     if (m && m.state === 'running') return of ? `Running: mutant ${Math.min(tried + 1, of)} of ${of}.` : 'Running: it makes its mutants.';
-    if (q !== null) return `Queued${q ? `: place ${q} in the idle queue, ${q - 1} ahead` : ''}. ${MUT_WHY}`;
-    if (!m) return 'No check yet. Mutation check, in More, puts it at the front of the idle queue.';
-    if (m.state === 'stopped') return `Paused${/\bcard\b|test slot/.test(why) ? ' for a card' : ''}: ${why || 'no reason recorded'}. It goes on from mutant ${Math.min(tried + 1, of)} of ${of} later.`;
+    if (q !== null) return `Queued${q ? `: place ${q} in the queue, ${q - 1} ahead` : ''}. ${MUT_WHY}`;
+    if (!m) return 'No check yet. Choose Mutation check in More to queue this file.';
+    if (m.state === 'stopped') return `Paused${/\bcard\b|test slot/.test(why) ? ' for a card' : ''}: ${why || 'no reason recorded'}. Choose Mutation check again to resume at mutant ${Math.min(tried + 1, of)} of ${of}.`;
     if (m.state === 'failed') return `Failed: ${why || 'no reason recorded'}.`;
     return `Done ${S.ctx.when(m.end || m.at)}: ${num(m.killed) || 0} of ${of} mutants caught.`;
   }
@@ -70,7 +70,7 @@
     const mutate = action === 'mutate', kind = mutate ? 'mutate' : 'act';
     if (S.busy) { S.answers = { what, kind, lines: [], left, note: WAIT }; draw(); return; }
     const waves = items.length > FILES_MAX ? window.DASH_APP.use('heals-cards').wavesOf(items, FILES_MAX) : [items];
-    if (mutate) waves.reverse();  // Each mutate ask prepends its files to the idle queue.
+    if (mutate) waves.reverse();  // Each mutate ask prepends its files to the queue.
     const repo = S.d.repo;
     const a = S.answers = { what, kind, pending: true, lines: [], left, note: null };
     let taken = 0;
@@ -115,7 +115,7 @@
   // Keep each row queued until its check changes (mutQueued).
   function mutAsk(rows, inBar) {
     const what = 'Mutation check', files = rows.map((f) => f.file), seen = new Map(rows.map((f) => [f.file, mutSeen(f)]));
-    const said = () => `Mutation check queued: ${files.length} ${files.length === 1 ? 'file' : 'files'} at the front of the idle queue. ${MUT_WHY}`;
+    const said = () => `Mutation check queued for ${files.length} ${files.length === 1 ? 'file' : 'files'}. ${MUT_WHY}`;
     const queued = (file) => S.mutAsked.set(dk(file), seen.get(file));
     if (inBar) {
       bulk(what, 'mutate', rows, [], (wave) => wave.map((f) => f.file), (lines) => lines.forEach((l) => queued(l.file)), said);

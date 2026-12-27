@@ -2741,15 +2741,7 @@ for the capability comparison table.
      is set and **Run the Test step** is Off (the rule Skip the Test step is on), no card runs the Spine, and the row
      shows the warning chip "The Spine is set, but cards do not run it: Skip the Test step is on". Click it to go to
      **Run the Test step**. A project whose Conveyor does not give the Spine to the Board shows no Card Spine row.
-   - **Mutation testing**: **Mutation checks** sets the rule Mutation
-     checks ([Mutation checks](../conveyor/README.md#mutation-checks)): **Off**, **Test step**, **Builder and fixer**
-     or **Both**. Each choice adds mutation runs of a card's changed test files to those steps. When the choice is not
-     **Off**, the row also shows the minimum score: **50%**, **60%**, **70%**, **80%** or **90%**, and the project's
-     own minimum when it is another. A click sends `conveyor.sh control rules mutwhen=<off|test|build|both>` or
-     `conveyor.sh control rules mutmin=<1-100>`, and Undo puts the last setting back. A project whose Conveyor does
-     not have the rule shows no row.
-     **Automatic idle mutation checks** lets Conveyor choose files on main when the machine is idle. It is off by
-     default. Checks you ask for on the Tests page still run.
+   - **Mutation testing**: The mutation settings have no effect on card steps or idle time. Choose files on the Tests page to run a [mutation check](../conveyor/README.md#mutation-checks).
    - **Release test suite**: **Test files at once** is the most test files a parallel release suite runs together. The
      default is 2, and the next parallel run reads it. A **Run full test suite** or **Push landed** run holds at most
      this many test slots, its test files and their test cases together. If the number is above the machine's test
@@ -4316,7 +4308,7 @@ The Mutants caught column shows the newest mutation check of a file, as "14 / 20
 the file finishes with at least one mutant. It also shows a dash after a failed check or a check that ends with no
 mutants. Point at the count to see when the check ran and on which commit. A check that runs, waits in the
 queue or is paused also shows "running", "queued" or "paused". The Mutation tab of an open row shows the state of its check: queued, with
-its place in the idle queue; running, with the mutant it runs ("mutant 4 of 20"); paused for a card; or done. Once a check
+its place in the queue; running, with the mutant it runs ("mutant 4 of 20"); paused for a card; or done. Once a check
 has generated mutants and is not queued, the tab shows the generated and no-result counts beside the state (such as
 "20 generated · 3 gave no result"). Older snapshots without `noresult` show only the generated count. When the check could not mutate one or more source files, the tab shows them
 in a folded **Sources that could not be mutated (N)** list. It lists each mutant that survived: the source file and
@@ -4417,12 +4409,9 @@ a card only because that card's run was the first slower one. The model cannot r
 the model gets their start and a note that says which lines and files are left out. All times are in the time zone
 of your browser, on the clock that is set in **Time** in Preferences when you click Explain the slowdown.
 
-Mutation check puts the file at the front of the idle queue (`conveyor.sh mutate ask`). It does not start a check.
-`conveyor.sh serve` runs the checks of the queue one at a time, and only while no card needs a test slot. When a card
-asks for a test slot, the check pauses, and it goes on from its next mutant later. By default, Conveyor checks only
-the files you ask for. Turn on **Automatic idle mutation checks** in Rules to check more files after those.
-Conveyor checks the files that the page flags (Never caught anything, or Hollow) first, then the files checked
-longest ago (`conveyor/README.md`, Mutation checks).
+Mutation check queues the files you choose (`conveyor.sh mutate ask`). Each file waits until no card is building
+or testing and no test run needs a slot. Conveyor checks one file at a time. If a running check pauses for a card,
+choose Mutation check again to resume at the next mutant.
 
 An open row also shows its newest action, in a box under its buttons. When Judge ends, its result moves to the Judge tab. When you click Judge, Run or Explain the
 slowdown, the box shows at once, with a bar and "Starting", until the build machine answers. When the build machine

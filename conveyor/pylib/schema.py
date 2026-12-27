@@ -258,7 +258,7 @@ class MutantRec(Shape):
     after: str
 
 class MutationFile(Shape):
-    """A file of a Test step's mutation check (mutgate(), lib/mutate.sh): score null with why, else no why."""
+    """A legacy card mutation result has a reason only when the score is null."""
     file: str
     seed: float
     tried: float

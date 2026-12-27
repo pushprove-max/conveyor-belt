@@ -41,9 +41,16 @@ landrecoverrun() { # <failure and recovery steps>
 t_landrecover() {
   # shellcheck disable=SC2016 # expanded in fx_in
   landrecoverrun '
-    tests() { runs=$((runs + 1)); [ "$runs" -le 2 ] || exit 10; }
-    # The mutation step can fail after tested() has already published a pass.
-    mutstep() { [ "$runs" != 1 ]; }
+    # Simulate a failed run with a pass already published, before the machine hold clears it.
+    tests() {
+      runs=$((runs + 1))
+      [ "$runs" -le 2 ] || exit 10
+      if [ "$runs" = 1 ]; then
+        marktested "$c" "$n" "$wt" || exit 17
+        return 1
+      fi
+    }
+    mutstep() { exit 18; }
     verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"machine\"}]}"; }
     repairlane() {
       readysince "$wt" >/dev/null || exit 11

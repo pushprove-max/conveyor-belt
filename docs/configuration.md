@@ -710,38 +710,12 @@ Cards at once is 1: the card's own tests did not run`. The run before a push has
 linked test file. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
 `teststep=on`.
 
-**Automatic idle mutation checks** is off by default. Run `conveyor.sh control rules mutidle=on` to let Conveyor
-choose test files on main while the machine is idle. `conveyor.sh control rules mutidle=off` stops automatic
-selection and leaves automatic checks that stopped on hold. Checks you ask for with `conveyor.sh mutate ask`
-still run and resume. This rule is independent of the checks on a card.
+Use **Mutation check** on the Tests page to [check a file](../conveyor/README.md#mutation-checks).
+Card steps and idle loops run no mutation checks.
 
-The rule **Mutation checks** is off in a new project. `conveyor.sh control rules mutwhen=<off|test|build|both>` sets
-it. A mutation check looks at each test file that the card adds or changes. It makes small changes (mutants) to the
-source files that the test file covers, and runs the test file on each one
-([Mutation checks](../conveyor/README.md#mutation-checks)). A file's score is the percent of mutants that it caught.
-Mutants that gave no result do not count. The minimum score is 70 at first, and
-`conveyor.sh control rules mutmin=<1-100>` sets it. A file gets no score and passes when it does not pass with no
-mutant, or when it covers no shell, JavaScript or TypeScript source. Its entry in the line's `mutation` field says
-why. Each check adds up to 21 runs of each changed test file. A card that changes no test file gets no check.
-
-- `off`: no step runs a check. This costs nothing. A card's Done-when item that asks for a mutation target is
-  withdrawn. Such an item names mutants or mutation and sets a level, as a percent, a score, a kill rate, `at least`
-  a number, or all mutants. The build brief and the review brief list it under `Withdrawn`, and the Done-when check
-  counts it as met with the reason `withdrawn: the rule Mutation checks is off`. An item that the card's
-  `## Owner decisions` section names is not withdrawn. If Conveyor withdraws every item, it blocks the card before
-  the build and leaves the issue open. Turn on mutation checks with `conveyor.sh control rules mutwhen=test` and
-  retry the card, or close the issue.
-- `test`: the Test step runs the check after the card's selected tests pass. When a file scores under the minimum, the Test step fails. Its reason
-  names the file, its score and each mutant that the file did not catch, as `source:line: before -> after`. The
-  card's test fix round gets that reason. This costs one check in each Test step. With **Skip the Test step** on, the
-  check does not run, and the skipped test line says so.
-- `build`: the check runs after each build session, and after each review fix or test fix session that changed the
-  card. When a file scores under the minimum, the session is resumed with the mutants that its tests did not catch,
-  and the check runs again, at most 2 times. A score that is still under the minimum does not fail the step. The
-  build or fix line keeps the last check as `mutation` and the number of resumes as `mutationResumes`. This costs up
-  to 3 checks and 2 more sessions for each session.
-- `both`: the `build` and the `test` checks both run, and the Test step fails under the minimum. This costs the two
-  together.
+With `mutwhen=off`, Conveyor withdraws a Done-when item that sets a mutation target unless the owner's decisions
+name it. The build and review briefs list the item under `Withdrawn`. If Conveyor withdraws every item, it blocks
+the card before the build and leaves the issue open. To keep the target, name the item in the owner's decisions.
 
 When a run fails, the card runs again only the files that did not pass. After a fix, Conveyor also checks
 [saved passes](#the-test-cache-of-the-full-test-suite) when the pack sets `test.cache` to `"manifest"`.

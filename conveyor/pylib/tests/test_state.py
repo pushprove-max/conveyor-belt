@@ -193,7 +193,7 @@ EXTRA = ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future"))
          *PORTBAD, json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
          json.dumps(line("picked", time="2026-02-30T00:00:00Z")), json.dumps(line("picked", time="2026-03-01T00:00:00.5Z")),
          json.dumps(line("picked", lane=1.5)),
-         # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
+         # Legacy mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole.
          json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
          json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
          # A hidden run (hiddentest(), lib/hidden.sh) off a test or blocked line, with no file, or with no pass.

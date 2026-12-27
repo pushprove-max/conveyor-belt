@@ -407,6 +407,54 @@ t_taliveacts() {
   [ "$out" = '["dd0000000001","dd0000000002","dd0000000003"]' ] \
     || fail "with TATEXT_SHOWN=1, testacts does not list each queued action past the cut, once: $out"
 }
+
+# A Board request used to depend on serve. It must start on its own and save progress when a card needs a slot.
+t_tamutation() {
+  local rec id
+  setup "[]"
+  mkdir -p "$R/t"
+  printf '%s\n' 'export A=10' 'export B=20' 'export C=30' > "$R/t/p.sh"
+  printf '%s\n' '#!/usr/bin/env bash' '. ./t/p.sh' \
+    'if [ "$A" != 10 ] || [ "$B" != 20 ] || [ "$C" != 30 ]; then' \
+    '  n=0; [ ! -f "$STUB/mutn" ] || read -r n < "$STUB/mutn"; n=$((n + 1)); printf "%s\n" "$n" > "$STUB/mutn"' \
+    '  if [ "$n" = 2 ] && [ -e "$STUB/preempt" ]; then : > "$STUB/in_m2"; read -r < "$STUB/hold.fifo"; fi' \
+    'fi' \
+    '[ "$A" = 10 ] || { echo "FAIL [t_a]: expected A=10"; exit 1; }' \
+    '[ "$B" = 20 ] || { echo "FAIL: file-only error"; exit 1; }' \
+    'exit 0' > "$R/t/p.test.sh"
+  git -C "$R" add t/ && git -C "$R" commit -qm "add preempt/resume fixture" || fail "commit"
+  tune '.test.fileCommand = "bash"'
+  mkfifo "$STUB/hold.fifo" && : > "$STUB/preempt" || fail "preempt setup"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    mutheld() { [ "${1:-}" = test ] && [ -e "$STUB/in_m2" ] || return 1; echo "card c9 is in its test step"; return 0; }
+    mutate ask t/p.test.sh > /dev/null && wait "$!" || exit 1
+  '
+  [ "$RC" = 0 ] || fail "preempted mutate failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  rec=$(jq -cs '.[0]' "$ST"/testactions/mutations/*.json)
+  jq -e '.state == "stopped" and .reason == "card c9 is in its test step" and .base == "pass" and .next == 1 and .tried == 1 and .end == null' <<<"$rec" >/dev/null \
+    || fail "preempted check record unexpected: $rec"
+  id=$(jq -r .id <<<"$rec")
+  rm -f "$STUB/preempt" "$STUB/in_m2"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    # A busy machine used to drain the request. End a real build hold at the worker wait.
+    echo "{\"step\":\"build\"}" > "$CARDS/c9.live"
+    slot_asked() { return 1; }
+    sleep() {
+      unset -f sleep
+      grep -Fxq t/p.test.sh "$MUTS/asked" || exit 2
+      rm "$CARDS/c9.live"
+    }
+    mutate ask t/p.test.sh > /dev/null && wait "$!" || exit 1
+    [ ! -e "$CARDS/c9.live" ] && [ ! -s "$MUTS/asked" ]
+  '
+  [ "$RC" = 0 ] || fail "resumed mutate failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  rec=$(jq -c . "$ST/testactions/mutations/$id.json")
+  jq -e '.state == "done" and .runs == 2 and .next == 3 and .tried == 3 and .killed == 1 and (.survived | length) == 1 and .noresult == 1 and .end != null' <<<"$rec" >/dev/null \
+    || fail "resumed check record unexpected: $rec"
+}
+
 # What the Tests page's Judge is told of a test file (testfacts(), lib/testaction.sh) after one run of it by hand
 # (`tests record`, how "hand"). Bug it catches: the brief named that run "the full test suite's run" and marked it
 # whole: true, as a run of every file.

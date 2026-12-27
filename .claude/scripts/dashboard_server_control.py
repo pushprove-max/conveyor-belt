@@ -440,7 +440,7 @@ def _test_ok(a, v):
         return v in (['build'], ['update'], ['stop'])
     if a == 'bench':  # `bench swe`: Start (n, then --solo, or arms and a version, then the shared settings), Stop, List versions, an arm's preflight, an arm saved, Compare (two versions or results keys); the Benchmarks tab sends Start with n and arms, Stop, preflights, the runs' Archive, Restore and Delete, and Compare
         return _base.bench_args_ok(v)
-    if a == 'mutate':  # the Tests page's Mutation check: one test file or a list of them, to the front of the idle queue
+    if a == 'mutate':  # The Tests page requests one test file or a list of them.
         return 1 <= n <= TEST_FILES_MAX and all(TEST_FILE.fullmatch(x) for x in v)
     if a == 'testrules':  # the Tests page's Auto-file: the switch, a guard, or one setting of a rule
         return (v in (['on'], ['off']) or (n == 3 and v[0] == 'guard' and v[1] in RULE_GUARDS and RULE_VALUE.fullmatch(v[2]) is not None)
@@ -802,7 +802,7 @@ def _test_script(action, args, conv, record, user):
         # a build or update of the test map starts on the host and returns (conveyor.sh testmap build | update), or is stopped.
         return '%s %s %s' % (conv, action, ' '.join(q(x) for x in args))
     if action == 'mutate':
-        # One ask for all the files (conveyor.sh mutate ask): it starts no check; the idle job does, when no card needs a slot.
+        # One worker checks the requested files in order when the machine is free.
         return '%s mutate ask %s' % (conv, ' '.join(q(x) for x in args))
     if action == 'flaky-off':
         # An entry of the flaky-test record keeps the case off card test steps; its source names the Board user. flaky

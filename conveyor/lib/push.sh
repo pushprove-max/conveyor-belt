@@ -1507,10 +1507,7 @@ pushended() {
 # (claudepurge(), on the account its worktree line names), first, while the worktree's real path can still be read,
 # its OpenCode sessions (ocpurge(): the ids in <worktree>.ocids, deleted best-effort) and its agy conversations
 # (agypurge(): the ids in <worktree>.agyids, cleaned best-effort).
-# Its Test step's mutation check's copy (<worktree>.mut, mutgate(), lib/mutate.sh) and the files beside it, which the
-# check removes as it ends: a card shut during the check (`conveyor.sh shut`) is killed before that. block() removes it
-# too where it keeps the worktree. And the reply a session gave before its mutation resume (<worktree>.mutreply, mutsession()),
-# which only a review fix round reads and removes (cardfix(), lib/card.sh): a build's or test fix's resume leaves it.
+# Remove any old mutation worktree and its files, including a saved reply from a previous engine version.
 # It also removes the temporary checkout of the Before screenshots (<worktree>.shotbase, beforeshots()) and its mark,
 # and the pictures of `conveyor.sh shots` with its run count and start/capture marks (<worktree>.shots.d/:
 # commands/shots.sh, lib/mockup.sh; a killed run's scratch folder is removed by shots()'s trap).

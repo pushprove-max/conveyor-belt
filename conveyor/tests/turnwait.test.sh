@@ -199,7 +199,7 @@ t_jobclocks() {
     gtried=-1000 atried=-1000 rtried=-1000 ttook=-1000 keeper= merger= asker= fixer= taker=
     running=1 POLL=7200
     turnwait() { echo "$t" >> "$STUB/timers"; }
-    maintest() { :; }; mutnext() { :; }; noprice() { :; }
+    maintest() { :; }; mutnext() { touch "$STUB/idle-mutation"; }; noprice() { :; }
     survey() { echo "$SECONDS" >> "$STUB/side"; }
     revive() { echo "$SECONDS" >> "$STUB/lost"; }
     archiverun() { echo "$SECONDS" >> "$STUB/archive"; }
@@ -223,6 +223,7 @@ t_jobclocks() {
     echo done > "$STUB/survey"
     wait "$surveyor" || exit 1
     runpause'
+  [ ! -e "$STUB/idle-mutation" ] || fail "turnside started an idle mutation check"
   [ "$RC" = 0 ] && [ "$(head -2 "$STUB/timers" | xargs)" = "30 15" ] &&
     [ "$(tail -3 "$STUB/timers" | xargs)" = "0 27 0" ] &&
     [ "$(xargs < "$STUB/lost")" = "0 30 60 3599" ] &&

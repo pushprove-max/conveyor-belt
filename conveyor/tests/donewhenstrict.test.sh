@@ -13,7 +13,7 @@ t_dwmutblock() {
     block() { echo "$4"; }
     keptrep() { exit 2; }
     cardbuild'
-  [ "$RC" = 0 ] && [ ! -s "$STUB/closed" ] && grep -q "Mutation checks.*mutwhen=test.*close the issue" "$T/$CASE/run.out" \
+  [ "$RC" = 0 ] && [ ! -s "$STUB/closed" ] && grep -q "Mutation checks.*## Owner decisions.*retry.*close the issue" "$T/$CASE/run.out" \
     || fail "expected a block before build with both choices, no issue close (exit $RC): $(cat "$T/$CASE/run.out" "$STUB/closed" 2>/dev/null)"
 }
 

@@ -164,7 +164,7 @@
       });
     });
     if (!chosen(picked, 'optimize').files.length) opt.title = RUNNER_WHY;
-    const mut = actBtn('Mutation check', 'bulk-mutate', `Mutation check of the ${n} selected files: at the front of the idle queue. ${MUT_WHY}`,
+    const mut = actBtn('Mutation check', 'bulk-mutate', `Queue a mutation check for the ${n} selected files. ${MUT_WHY}`,
       () => mutAsk(picked, true));
     mut.title = MUT_WHY;
     btns.append(judge, opt, actBtn('Run', 'bulk-run', `Run the ${n} selected files now`, () => startMany('run', picked)), mut,

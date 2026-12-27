@@ -379,8 +379,7 @@ perf_hookms() { # <since> <now>
 # aiWait (the session steps' time with the model: a Claude line's apiSec, else its seconds), hooksTools (the rest of a
 # Claude session's seconds that has an apiSec: its tools and hooks, less the seconds of its tries with no API time,
 # stats.apiLessSec, which go to neither; Codex gives no API time, so a Codex session's seconds all count as AI wait), tests (the
-# test lines' seconds less their wait for a slot and their records-lock wait before a mutation check, which is in their
-# seconds: their waits named records, mutstep() in lib/mutate.sh), gitWorktree (the worktree and deps lines, each from the card's line
+# test lines' seconds less their slot and records waits), gitWorktree (the worktree and deps lines, each from the card's line
 # before it, and the pushes' seconds: a push that carried several cards wrote the same head on each one's pushed line,
 # and counts once, as jq/metrics.jq counts it) and slotLockWait (test and lint waits for a slot and the waits of the
 # step lines, less the judge's, which is a session, and the slot's, which line() of lib/records.sh writes from a test

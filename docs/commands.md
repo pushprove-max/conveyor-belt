@@ -941,9 +941,8 @@ Tests:
   when there is no map, when the map was made with another test command, when the commit of the map is not in the
   history, or when the language of your project changed ([The test map](configuration.md#the-test-map)).
 - `mutate <test file>` runs a mutation check of one test file now: it changes a line of the code the file tests, up
-  to 20 times, and records which changes the file caught. With `rules.mutidle` on, `serve` runs checks automatically when no card is in
-  its build or test step and no test of another project runs on the machine (`conveyor/README.md`, Mutation checks).
-  `mutate ask <test file>...` puts files at the front of that queue and starts no check (the Board's Mutation check).
+  to 20 times, and records which changes the file caught. The Board's Mutation check uses
+  `mutate ask <test file>...` to run the files you choose in the background, one at a time.
 - `test-settings` saves a test setting in the pack: a "slow on purpose" mark,
   whether slow files file issues, the test-speed survey (`survey off|weekly|monthly`, off by default) and its hour (`survey-hour <0-23>`), the time the test history starts at (saved in the control record), and the test command that records a Wall only file's CPU time (`conveyor/README.md`, The test files in the snapshot).
 - `preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] |
