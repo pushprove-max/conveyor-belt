@@ -485,7 +485,15 @@ DEPSON='[needs[], farneeds[], carddeps[], cardbaddeps[]]'
 depsback() { # <card> <issue> <worktree> [<judge line fields>]
   # shellcheck disable=SC2034 # GHRETRY is read by ghissue() and ghback() in lib/ghlimit.sh
   local p v e rc nw why='' how=block GHRETRY=$3.ghretry
-  if ! { p=$(stdb ask card "$1" 2>&1) && p=$(jq -cn --arg c "$1" 'first(inputs | objects | select(.card == $c and .step == "picked")) | select(has("dependsOn")) | .dependsOn' 2>&1 <<<"$p"); }; then
+  if e=$(mktemp 2>&1); then
+    rc=0
+    p=$(stdb ask card "$1" 2>"$e") || rc=$?
+    if [ "$rc" = 0 ]; then cat "$e" >&2; else p=$(<"$e"); fi
+    rm -f "$e"
+  else
+    rc=1 p="$e"
+  fi
+  if [ "$rc" != 0 ] || ! p=$(jq -cn --arg c "$1" 'first(inputs | objects | select(.card == $c and .step == "picked")) | select(has("dependsOn")) | .dependsOn' 2>&1 <<<"$p"); then
     why="the engine could not read the picked line of card $1 to check for a dependency added after the pick: ${p:0:300}"
   elif [ -z "$p" ]; then return 0
   elif ! jq -e 'type == "array" and all(.[]; type == "number" or type == "string")' <<<"$p" >/dev/null 2>&1; then
