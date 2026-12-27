@@ -1421,10 +1421,11 @@ waiting, in this order.
 
 1. A push. Both a landed card's push and Push landed run `git push` and the project's pre-push hook on the slot's
    core. The push's time limit starts when it has its slot.
-2. A landing card's lint and tests, including each test file. This includes cards that land kept work without a
-   build (`owner-land`, `review-land` and `land-branch`) and every other card during its landing step.
-3. All other work.
+2. A landing card's lint and the first slot for its Test step. This includes cards that land kept work
+   without a build (`owner-land`, `review-land` and `land-branch`).
+3. All other work, including extra slots for parallel test files and nested test runs.
 
+The Test step frees its slot after the last attempt, before it checks coverage and saves results.
 Two landing cards share slots as other cards do. This order leaves the slot count, the share limit for each run,
 the cores kept free and the slots for a whole-suite release run unchanged.
 
