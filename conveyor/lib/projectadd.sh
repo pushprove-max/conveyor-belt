@@ -153,7 +153,7 @@ _pa_initial_state() { # <job_id> <spec_json>
       {name: "first-commit", state: "waiting", lastLine: "", reason: null},
       {name: "repository", state: "waiting", lastLine: "", reason: null},
       {name: "push", state: "waiting", lastLine: "", reason: null},
-      (if .home == "url" and .authRef != null then {name: "credential", state: "waiting", lastLine: "", reason: null} else empty end),
+      (if .authRef != null then {name: "credential", state: "waiting", lastLine: "", reason: null} else empty end),
       {name: "setup", state: "waiting", lastLine: "", reason: null},
       (if .preset != null then {name: "preset", state: "waiting", lastLine: "", reason: null} else empty end),
       {name: "commit", state: "waiting", lastLine: "", reason: null},
@@ -173,6 +173,7 @@ _pa_initial_state() { # <job_id> <spec_json>
     {
       id: $id,
       source: $sp.safeSource,
+      repository: $sp.repository,
       kind: $sp.kind,
       name: $sp.name,
       targetDir: $sp.targetDir,

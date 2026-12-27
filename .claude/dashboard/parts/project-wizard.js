@@ -168,9 +168,16 @@
   };
 
   const currentName = () => (W.flow === 'create' ? W.createName : W.projectName);
-  const currentRemoteUrl = () => (W.flow === 'create'
-    ? (W.homeChoice === 'url' && W.homeUrl.trim() ? W.homeUrl.trim() : null)
-    : (W.inspectResult && W.inspectResult.remoteUrl ? W.inspectResult.remoteUrl : null));
+  const plannedGithubRepo = () => W.github?.account && W.createName.trim()
+    ? `${W.github.account}/${W.createName.trim()}` : '';
+
+  function currentRemoteUrl(st) {
+    if (W.flow !== 'create') return W.inspectResult?.remoteUrl || null;
+    if (W.homeChoice === 'url') return W.homeUrl.trim() || null;
+    if (W.homeChoice !== 'github' || st.draft.type !== 'linear') return null;
+    const repo = plannedGithubRepo();
+    return repo ? `https://github.com/${repo}.git` : null;
+  }
 
   function ensureTracker() {
     if (!W.tracker) W.tracker = freshTrackerState();
@@ -179,24 +186,19 @@
 
   const apiCall = (url, opts) => trackerForm().apiJson(url, opts);
 
-  function isPlannedGithubRepo(st) {
+  function testAuthOnly(st) {
     if (W.flow !== 'create' || W.homeChoice !== 'github' || !st || !st.draft || st.draft.type !== 'github') return false;
     const host = (st.draft.host || '').trim().toLowerCase();
     if (host && host !== 'github.com') return false;
     const repo = (st.draft.repo || '').trim().toLowerCase();
-    const planned = W.github && W.github.account && W.createName.trim()
-      ? `${W.github.account}/${W.createName.trim()}`.toLowerCase()
-      : '';
-    return !repo || (Boolean(planned) && repo === planned);
+    return !repo || repo === plannedGithubRepo().toLowerCase();
   }
-
-  const testAuthOnly = (st) => isPlannedGithubRepo(st) && st.authMethod === 'cli';
 
   function trackerTestKey(st, tf) {
     return JSON.stringify({
       tracker: tf.toPackTracker(st.draft),
       auth: tf.buildAuthPayload(st),
-      remoteUrl: currentRemoteUrl(),
+      remoteUrl: currentRemoteUrl(st),
       authOnly: testAuthOnly(st),
     });
   }
@@ -227,6 +229,7 @@
         if (gen !== pollGen) return;
         pollInFlight = false;
         if (!r.ok) {
+          if (r.status === 404) W.job = { id: W.jobId, state: 'missing' };
           W.jobError = r.data.error || `Could not read job status (HTTP ${r.status}).`;
           render();
           if (isWizardView() && isAdmin() && shouldPollJob(W.job) && ![401, 403, 404].includes(r.status)) {
@@ -363,7 +366,7 @@
     render();
     const body = { tracker: tf.toPackTracker(st.draft) };
     const auth = tf.buildAuthPayload(st);
-    const remoteUrl = currentRemoteUrl();
+    const remoteUrl = currentRemoteUrl(st);
     if (auth) body.auth = auth;
     if (remoteUrl) body.remoteUrl = remoteUrl;
     if (authOnly) body.authOnly = true;
@@ -463,7 +466,7 @@
   }
 
   function resetIfJob() {
-    if (W.step >= 5 && isJobDone()) {
+    if (W.step >= 5 && !W.retrying && (isJobDone() || ['failed', 'missing'].includes(W.job?.state))) {
       clearState();
       return true;
     }
@@ -492,7 +495,7 @@
         else finishRepository(W.createOptions, 'empty');
       } else runInspect();
     } else if (W.step === 2) {
-      if (!ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W, trackerForm())) { render(); return; }
+      if (!ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W)) { render(); return; }
       W.step = 3; W.maxStep = Math.max(W.maxStep, 3); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
     } else if (W.step === 3) {
       if (!ps.validateProject(currentName(), W.qAnswers, W.inspectResult, W.fieldErrors, W)) { render(); return; }
@@ -515,7 +518,7 @@
       for (let s = W.step; s < idx; s += 1) {
         if (s === 1 && !canLeaveRepo()) { W.step = 1; render(); return; }
         if (s === 1 && W.flow === 'create') pc.syncCreateTracker();
-        if (s === 2 && !ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W, trackerForm())) { W.step = 2; render(); return; }
+        if (s === 2 && !ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors, W)) { W.step = 2; render(); return; }
         if (s === 3 && !ps.validateProject(currentName(), W.qAnswers, W.inspectResult, W.fieldErrors, W)) { W.step = 3; render(); return; }
       }
     }
@@ -630,33 +633,6 @@
     return W.flow === 'create' ? pc.bodyCreateRepo() : folders.bodyRepo();
   }
 
-  function ghTrackerAuthBlock(tf, st) {
-    const p = tf.provOf(st.draft.type);
-    if (!p.cliLabel) {
-      const msg = `${p.name} needs a token or environment variable, which cannot be saved with Create on GitHub. Go back to Repository and choose Use an empty repository.`;
-      const note = hEl('div', 'tracker-banner tracker-banner-warn', msg);
-      note.setAttribute('role', 'status');
-      return note;
-    }
-    const msg = st.draft.type === 'github'
-      ? 'Uses the GitHub CLI login (`conveyor login gh`). Token and environment-variable profiles are not supported here; choose Use an empty repository in Repository to save one.'
-      : `Uses the host CLI login (${p.cliLabel}). Token and environment-variable profiles are not supported here; choose Use an empty repository in Repository to save one.`;
-    const box = hEl('div', 'pw-section');
-    const note = fillText(hEl('div', 'tracker-banner tracker-banner-warn'), msg);
-    note.setAttribute('role', 'status');
-    box.append(note);
-    if (st.authMethod !== 'cli') {
-      box.append(mkBtn('Use host CLI login', 'btn-quiet', 'pw-use-cli', 'Switch back to host CLI login', () => {
-        st.authMethod = 'cli'; st.tokenDraft = ''; st.authRef = ''; delete st.draft.authRef;
-        W.needsToken = false; W.fieldErrors.delete('tracker');
-        invalidateTest(st);
-        ps.saveDraft(W, st);
-        render();
-      }));
-    }
-    return box;
-  }
-
   function bodyTracker() {
     const tf = trackerForm(), st = ensureTracker();
     const out = [hEl('h3', 'board-head', 'Issue tracker')];
@@ -669,7 +645,6 @@
       note.setAttribute('role', 'status'); out.push(note);
     }
     const localHome = W.flow === 'create' && W.homeChoice === 'local';
-    const ghHome = W.flow === 'create' && W.homeChoice === 'github';
     if (localHome) {
       const note = hEl('div', 'tracker-banner tracker-banner-warn', 'Projects kept on this machine only must use the Local Markdown tracker. Go back to Repository and choose Create on GitHub or Use an empty repository to use another tracker.');
       note.setAttribute('role', 'status'); out.push(note);
@@ -681,15 +656,10 @@
       if (localHome && p.id !== 'local') {
         card.disabled = true;
         card.title = 'Not available with Keep on this machine only';
-      } else if (ghHome && !p.cliLabel && p.id !== 'local') {
-        card.disabled = true;
-        card.title = 'Not available with Create on GitHub';
       }
       grid.append(card);
     });
-    const authBlock = ghHome && st.draft.type !== 'local'
-      ? ghTrackerAuthBlock(tf, st)
-      : login.controls(tf, st);
+    const authBlock = login.controls(tf, st);
     out.push(grid, tf.renderConnection(hEl, '', st), errLine('tracker'), authBlock, errLine('token'), tf.renderAdvanced(hEl, '', st), tf.renderTestBox(hEl, '', st));
     return out.filter(Boolean);
   }

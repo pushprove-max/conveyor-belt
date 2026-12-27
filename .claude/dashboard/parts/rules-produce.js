@@ -34,10 +34,15 @@
   function waitingAll() {
     const d = S.d, c = ctl(), mine = new Set(c ? list(c.held) : []);
     const skip = new Map(list(d.skipped).map((x) => [x.issue, x.rule]));
+    const manual = new Set(list(c?.handHeld));
+    const origins = new Map(list(d.open?.held).map((x) => [x.issue, list(x.reasons).find((r) => r?.kind === 'you')]));
     const held = new Map(list(d.open && d.open.held).map((x) => [x.issue, list(x.reasons).find((r) => r && r.kind !== 'waits' && r.kind !== 'you')]));
     const also = (x) => {
       if (held.get(x.issue)?.kind === 'split') return 'also held by its split';
-      if (mine.has(x.issue)) return 'also held by you';
+      if (mine.has(x.issue)) {
+        const { holdTitles, holdOrigin } = window.DASH_REASONS;
+        return `also ${holdTitles[holdOrigin(origins.get(x.issue), manual.has(x.issue))].toLowerCase()}`;
+      }
       if (skip.has(x.issue)) return `also skipped: ${why(skip.get(x.issue))}`;
       const R = window.DASH_REASONS, r = held.get(x.issue);
       if (!r) return null;
@@ -367,8 +372,8 @@
   // The open issues' filters as the address holds them, with the Time and Date set in Customize (a time written in
   // the old form is drawn again), as one text (S.shown keeps the ones each panel shows).
   const filtersOf = (ctx) => JSON.stringify([...IFILTERS.map((k) => ctx.param(k) || ''), window.DASH_APP.form()]);
-  const queueState = (why, at, hadYou) => (why.length ? 'other' : at >= 0 ? (at < NEXT ? 'next' : 'queued') : hadYou ? 'queued' : 'other');
-  const issueStateOf = (issue, sets, why, k, card, cardOpen, at, you, hasRule, split) => {
+  const queueState = (why, at, released) => (why.length ? 'other' : at >= 0 ? (at < NEXT ? 'next' : 'queued') : released ? 'queued' : 'other');
+  const issueStateOf = (issue, sets, why, k, card, cardOpen, at, you, hasRule, split, hasReasons) => {
     // Only a reason that names a rule is Skipped by a rule; an unknown reason shows Held: reason not known.
     if (k('split')) return 'split';
     if (sets.belt.has(issue)) return 'building';
@@ -387,8 +392,8 @@
     if (cardOpen !== null) return 'landedOpen';
     if (card) return 'card';
     if (k('parent')) return 'parent';
-    // A held issue released since the snapshot (only you in held, not in mine, not in d.queue yet) waits for the next snapshot.
-    return queueState(why, at, Boolean(you));
+    // A release can clear the last reason before the queue refreshes.
+    return queueState(why, at, hasReasons);
   };
   function openIssues() {
     const d = S.d, c = ctl();
@@ -414,7 +419,7 @@
       const at = q.indexOf(x.issue), card = k('card'), cardOpen = R.landedOpenCount(h0) || R.landedOpenCount(null, card);
       const ruleHit = why.find((r) => R.isNamedRule(r, ruleName)), rule = ruleHit ? R.namedRule(ruleHit, ruleName) : null;
       const hold = holdOf(x.issue, you);
-      const state = issueStateOf(x.issue, sets, why, k, card, cardOpen, at, you, Boolean(ruleHit), hold.split);
+      const state = issueStateOf(x.issue, sets, why, k, card, cardOpen, at, you, Boolean(ruleHit), hold.split, Array.isArray(h0.reasons));
       const cardStep = state === 'card' ? (card && typeof card.step === 'string' && card.step ? card.step : 'open') : null;
       // A split umbrella (as held(): its held entry names slices in umbrella or sliceCards; or its card, still on the
       // belt, has filed its slices and holds it before it closes: splitting) is held by the split: a release would
@@ -736,7 +741,7 @@
   window.DASH_APP.part('rules-produce', function (shared) {
     ({ RELEASE_MAX, DEPENDS_MAX, PART, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
       moveOf, moveNote, keptPhrase, say, run, send, guarded, button, HELD, IFILTERS, draw, relength } = shared);
-    return { produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
+    return { produce, waitingAll, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
       bulk, orderBack, orderUndoOld, issueRow, issuesSection };
   });
 })();

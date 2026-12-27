@@ -766,6 +766,10 @@ def _cmd_validate_add(args: list[str]) -> int:
         "commitPack": commit_pack,
         "reviewed": reviewed,
     }
+    if kind == "folder":
+        origin = _read_optional_git(["-C", source, "remote", "get-url", "--", "origin"])
+        if origin:
+            payload["repository"] = redact_remote_url(origin)
     sys.stdout.write(json.dumps(payload) + "\n")
     return 0
 

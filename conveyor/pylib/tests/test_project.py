@@ -508,7 +508,7 @@ class ProjectUnitTests(unittest.TestCase):
 
     def test_validate_create_github_home(self):
         # Bug caught: _validate-create rejected --home github, dropped --public, or accepted --public on non-github
-        # homes or --token-stdin/authRef with --home github.
+        # homes or accepted a token without a login or a login without a tracker.
         import sys
 
         with tempfile.TemporaryDirectory() as tmp:

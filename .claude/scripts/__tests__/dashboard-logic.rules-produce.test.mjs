@@ -21,6 +21,20 @@ const text = { ruleName: (name) => name };
 // The plan as text, in an array of this realm (the vm's arrays are not deepEqual to this one's).
 const said = (plan) => Array.from(plan, (p) => (p.cards ? p.cards.map((x) => x.card).join(',') : `#${p.issue.issue}`));
 
+test('openIssues: a release that cleared the last reason queues the issue before the queue refresh', () => {
+  const S = { ctx: { text }, d: { open: { issues: [{ issue: 1 }], held: [{ issue: 1, reasons: [] }] } } };
+  const { openIssues } = produce({ S, ctl: () => ({}), list: (xs) => xs || [], num: Number, isArea: () => false });
+  assert.equal(openIssues()[0].state, 'queued');
+});
+
+test('waitingAll: the start rule must not look like a manual hold', () => {
+  const held = [1, 2].map((issue) => ({ issue, reasons: [{ kind: 'you', new: true }] }));
+  const S = { d: { open: { held }, waits: held.map(({ issue }) => ({ issue, waitsFor: [3] })) } };
+  const ctl = () => ({ held: [1, 2], handHeld: [2] });
+  const { waitingAll } = produce({ S, ctl, list: (xs) => xs || [] });
+  assert.deepEqual(Array.from(waitingAll(), (row) => row.also), ['also new, not released', 'also held by you']);
+});
+
 test('openIssues: only a manual hold shows Held by you, even when the start rule held it first', () => {
   const held = [{ new: true }, {}, { new: true }, { changed: 'editor' }].map((fields, i) =>
     ({ issue: i + 1, reasons: [{ kind: 'you', ...fields }] }));

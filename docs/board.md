@@ -2216,8 +2216,9 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    If that name is in use, it tries `github-demo-2`, then `github-demo-3`, until it finds a free name.
    If you enter a name that is in use, choose the saved login or enter another name.
    If the Board cannot load saved logins, choose **Try again** to reload the list.
-   **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
-   **Local Markdown**. Changes nothing.
+   **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** uses `gh` to create the
+   repository. You can choose any tracker and use a separate login for it. If the tracker uses the GitHub
+   repository you plan to create, **Test connection** checks the login only.
 4. **Project**: confirm the project name and answer the required setup questions. The Board fills in answers it
    detects. For a new project, enter the owner's name.
    Open **Advanced** to change the defaults, including whether to make fast and research lanes.
@@ -2244,7 +2245,7 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
-     `credential` (only for an empty repository address with a new login), `setup`, `commit`, and `doctor`.
+     `credential` (when you save a new login), `setup`, `commit`, and `doctor`.
 
 The Board wizard has no control for a starting preset or skipping the pack commit. When you run
 `conveyor.sh project add` or `conveyor.sh project create` from a terminal, the `--answers` file can set `preset` (which
@@ -2253,6 +2254,7 @@ adds a `preset` step) and `commitPack: false` (which skips the commit in `commit
 Only one project job runs at a time on a machine. If a step fails, the project folder and any repository created so far
 stay in place. Click **Try again** to resume from the first unfinished step without repeating finished steps. If the
 `credential` step is not done, you can enter a token again before retrying.
+To change your answers after a failure, click **Add project** to start again. **Back** returns to the failed job.
 
 When the job finishes (or when `doctor` fails), the finish page shows:
 
@@ -3300,7 +3302,8 @@ In **Queue forecast** on **Queue** (**Queue Forecast**), "waiting on another car
 on, as "waits on #12 (testing), #13 (landed)". A review follow-up waits on its parent's `Depends on:` lines when
 Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
 each waiting GitHub issue that nothing else holds or skips has **Queue anyway**, which asks once and then sends `control force`.
-Waiting cards with no GitHub issue have no **Queue anyway**.
+If another hold applies, the waiting list shows it too. For example, a new issue that still needs its first release
+shows "also new, not released". Waiting cards with no GitHub issue have no **Queue anyway**.
 
 Select a card in **Up Next (build order)** or **Held Back** to open its **Issue Inspector**, which has **Depends on…**: type or pick open issues, or remove one (×). The host
 writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends`). It refuses a self-dependency, an

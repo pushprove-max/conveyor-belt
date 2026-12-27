@@ -718,8 +718,9 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    still copy a repository to an empty repository or keep the copy on this machine. This step changes nothing.
 3. **Issue tracker**: choose a tracker, enter connection details and authentication, and run **Test connection** if you
    want to check access. Tokens are not saved during the test or kept in browser session storage. **Keep on this
-   machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
-   **Local Markdown**. This step changes nothing.
+   machine only** allows only **Local Markdown**. **Create on GitHub** uses `gh` to create the repository.
+   You can choose any tracker and use a separate login for it. If the tracker uses the GitHub repository you
+   plan to create, **Test connection** checks the login only.
 4. **Project**: confirm the project name and answer the required setup questions. The Board fills in answers it
    detects. For a new project, enter the owner's name.
    Open **Advanced** to change the defaults. If you enter a test command, you can choose whether Conveyor uses it
@@ -745,7 +746,7 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
      validated files without `.git`), `first-commit` (initializes `main` and commits the files), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
-     `credential` (only for an empty repository address with `authRef`), `setup`, `commit`, and `doctor`.
+     `credential` (when you save a new login), `setup`, `commit`, and `doctor`.
 
 The Board wizard has no control for a starting preset or skipping the pack commit. Only the `--answers` file of
 `conveyor.sh project add` and `conveyor.sh project create` can set `preset` (adding a `preset` step) or

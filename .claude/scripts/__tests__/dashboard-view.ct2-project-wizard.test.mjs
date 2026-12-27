@@ -632,6 +632,31 @@ test('D9 & D10: Set up polls within 2s until done, stops polling after done, and
   assert.equal(calls.filter((c) => c.url.startsWith('/api/projects/job')).length, jobCallsAfterDone, 'must stop polling after job ends');
 });
 
+test('Add project must escape a failed job and a missing job after Back', async () => {
+  let missing = false;
+  const { w } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-501',
+    handlers: { 'GET /api/projects/job': () => missing ? jsonRes(404, { error: 'Job not found' })
+      : jsonRes(200, { id: 'job-501', state: 'failed', steps: [] }) },
+  });
+  assert.ok(act(wiz(w), 'pw-retry'));
+  async function startOver() {
+    $(w, '#pill-scope').click();
+    await settle();
+    act($(w, '#scope-pop'), 'add-project').click();
+    await settle();
+    assert.equal(new URL(w.location.href).searchParams.get('job'), null);
+    assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Start');
+  }
+  await startOver();
+  missing = true;
+  w.history.back();
+  await settle();
+  await settle();
+  assert.match(wiz(w).textContent, /Job not found/);
+  await startOver();
+});
+
 // Bug caught: Try again failing to retry the failed job or dropping done status on earlier steps.
 test('D11: Try again retries failed job from failed step while keeping earlier steps done', async () => {
   let retried = false;

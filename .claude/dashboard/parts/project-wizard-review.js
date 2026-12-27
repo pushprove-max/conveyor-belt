@@ -8,7 +8,7 @@
 
   function reviewAuthSummary(W, st) {
     if (st.draft.type === 'local') return 'No account needed.';
-    if (W.flow === 'create' && W.homeChoice === 'github' && st.draft.type === 'github') return 'GitHub CLI login (conveyor login gh)';
+    if (st.authMethod === 'cli' && W.flow === 'create' && W.homeChoice === 'github' && st.draft.type === 'github') return 'GitHub CLI login (conveyor login gh)';
     if (st.authMethod === 'cli') return 'Host CLI login';
     if (st.authMethod === 'saved') return `Saved login (${st.authRef})`;
     if (st.authMethod === 'env') return `Environment variable ${st.envVar || ''}`;

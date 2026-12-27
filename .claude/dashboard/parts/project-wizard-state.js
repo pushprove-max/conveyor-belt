@@ -50,7 +50,7 @@
   };
   const usesAuthPayload = (W, st) => Boolean(
     st && st.draft && st.draft.type !== 'local'
-    && !(W && W.flow === 'create' && (W.homeChoice === 'github' || W.homeChoice === 'local'))
+    && !(W && W.flow === 'create' && W.homeChoice === 'local')
   );
   const hasCtrl = (raw) => {
     for (let i = 0; i < raw.length; i += 1) {
@@ -205,7 +205,7 @@
       return true;
     }
     if (W.homeChoice === 'github') {
-      if (W.githubLoading) { fieldErrors.set('home', 'Checking GitHub sign-in…'); return false; }
+      if (W.githubLoading || W.optionsLoading) { fieldErrors.set('home', 'Checking GitHub sign-in…'); return false; }
       if (W.optionsError) { fieldErrors.set('home', W.optionsError); return false; }
       if (!W.github || W.github.signedIn !== true) {
         fieldErrors.set('home', W.github && W.github.installed === false
@@ -258,23 +258,6 @@
     return req[d.type] ? req[d.type]() : null;
   }
 
-  function createHomeTrackerError(d, st, W, tf) {
-    if (!W || W.flow !== 'create') return null;
-    if (W.homeChoice === 'local' && d.type !== 'local') {
-      return 'Projects kept on this machine only must use the Local Markdown tracker. Go back to Repository and choose Create on GitHub or Use an empty repository to use another tracker.';
-    }
-    if (W.homeChoice === 'github' && d.type !== 'local') {
-      const hasCli = tf ? Boolean(tf.provOf(d.type).cliLabel) : d.type !== 'linear';
-      if (!hasCli) {
-        const name = tf ? tf.provOf(d.type).name : d.type;
-        return `${name} needs a token or environment variable, which cannot be saved with Create on GitHub. Go back to Repository and choose Use an empty repository.`;
-      }
-      if (st.authMethod !== 'cli') {
-        return 'Token and environment-variable credentials cannot be saved with Create on GitHub. Use the host CLI login, or go back to Repository and choose Use an empty repository.';
-      }
-    }
-    return null;
-  }
 
   function loginOptions(st, project) {
     if (!st.logins) return { saved: [], proposal: '' };
@@ -306,12 +289,14 @@
     return found ? 'A login with this name exists. Use it, or choose another name.' : '';
   }
 
-  function validateTracker(st, inspectResult, fieldErrors, W, tf) {
+  function validateTracker(st, inspectResult, fieldErrors, W) {
     fieldErrors.delete('tracker');
     fieldErrors.delete('token');
     const d = st.draft;
-    const homeErr = createHomeTrackerError(d, st, W, tf);
-    if (homeErr) { fieldErrors.set('tracker', homeErr); return false; }
+    if (W?.flow === 'create' && W.homeChoice === 'local' && d.type !== 'local') {
+      fieldErrors.set('tracker', 'Projects kept on this machine only must use the Local Markdown tracker. Go back to Repository and choose Create on GitHub or Use an empty repository to use another tracker.');
+      return false;
+    }
     const hasRemote = Boolean(inspectResult && inspectResult.remoteUrl)
       || Boolean(W && W.flow === 'create' && (W.homeChoice === 'github' || (W.homeChoice === 'url' && strOr(W.homeUrl).trim())));
     const coordErr = trackerCoordError(d, hasRemote);
@@ -367,7 +352,7 @@
       fieldErrors.set('name', 'Project name may only use letters, numbers, dots, underscores, and hyphens.');
       ok = false;
     }
-    if (W && W.flow === 'create' && !validateCreateFolder(W, fieldErrors, 'Go back to Repository. ')) {
+    if (W?.flow === 'create' && (ok || W.createFolderTouched) && !validateCreateFolder(W, fieldErrors, 'Go back to Repository. ')) {
       ok = false;
     }
     questionsOf(inspectResult, qAnswers).forEach((q) => {
@@ -411,7 +396,7 @@
 
   function buildStartPayload(W, st, tf) {
     const packTracker = tf ? tf.toPackTracker(st.draft) : { type: st.draft.type };
-    const allowAuth = W.flow !== 'create' || W.homeChoice === 'url';
+    const allowAuth = usesAuthPayload(W, st);
     const auth = allowAuth && tf && typeof tf.buildAuthPayload === 'function' ? tf.buildAuthPayload(st) : null;
     let authRef = null;
     let token = null;
