@@ -470,13 +470,17 @@ class Actions(Base):
         self.assertEqual(self.rec("rules", "minorstop=on", keys=["prefix=area:"])["rules"]["minorstop"], True)
 
     def test_retired_rule_cannot_be_set_or_copied_to_the_next_record(self):
-        self.put({"rules": {"hiddenauthor": True, "P2": False}})
+        self.put({"rules": {"hiddenauthor": True, "overlap": False, "P2": False}})
         rc, _, err = self.act("rules", "hiddenauthor=on", keys=["prefix=area:"])
         self.assertEqual(rc, 2, err)
         self.assertIn("is not a rule", err)
-        self.assertNotIn("hiddenauthor", self.rec("pause")["rules"])
+        self.assertEqual(self.act("rules", "overlap=on", keys=["prefix=area:"])[0], 2)
+        saved = self.rec("pause")["rules"]
+        self.assertNotIn("hiddenauthor", saved)
+        self.assertNotIn("overlap", saved)
         rules = json.loads(self.file())["rules"]
         self.assertNotIn("hiddenauthor", rules)
+        self.assertNotIn("overlap", rules)
         self.assertIs(rules["P2"], False)
 
 

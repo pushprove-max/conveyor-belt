@@ -20,7 +20,6 @@ own), each for what the shared stub cannot do:
 - `clis.test.sh`: each CLI in a folder of its own, put on `PATH` or left off, and a `codex` that lists models.
 - `codex.test.sh`: a Codex build that keeps its arguments, folder and prompt, runs the case's command, and can be a
   Codex whose help names no `--dangerously-bypass-hook-trust`.
-- `deps.test.sh` (`t_overlapseat`): a same-file check that keeps its prompt and arguments.
 - `doctorchecks.test.sh` (`t_doctoraskempty`): a `claude` judge call that returns a 2-turn empty JSON result (`num_turns: 2`).
 - `donewhen.test.sh`, `merge.test.sh`: a session that answers `reply.<n>`, a different result for each session.
 - `failapi.test.sh`: reviews that fail with an API error, then answer.

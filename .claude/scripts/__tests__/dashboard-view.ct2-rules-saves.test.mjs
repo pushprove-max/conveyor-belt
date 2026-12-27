@@ -37,9 +37,10 @@ async function answeredAway(w, answer) {
 }
 
 test('Rules: an unanswered change cannot leave controls locked or the unsaved value showing', async () => {
-  const [w] = waiting('queue', twoRules((r) => { r.control.rules = { ...r.control.rules, overlap: false }; }));
+  const [w] = waiting('queue', twoRules((r) => { r.control.rules = { ...r.control.rules, flakyheld: false, overlap: false }; }));
+  assert.equal(act(rulesP(w), 'overlap-on'), null, 'a legacy record must not bring back the retired switch');
   w.DASH_LIMITS.rules = 7;
-  const button = (value) => act(rulesP(w), `overlap-${value}`);
+  const button = (value) => act(rulesP(w), `noissue-flaky-${value}`);
   button('on').click();
   advance(w, 16999);
   await settle();
@@ -51,19 +52,6 @@ test('Rules: an unanswered change cannot leave controls locked or the unsaved va
   assert.equal(rulesP(w).querySelector('.rules-refused'), null, 'a lost answer is not a refusal');
   assert.equal(button('off').getAttribute('aria-pressed'), 'true');
   assert.equal(note(w).textContent, 'No answer from the Board. The change may not have been made. Look at the value again before you repeat it.');
-});
-
-// Bug it catches: the switch can show the wrong saved value or change on screen without sending the change to the host.
-test('Rules: the overlap switch shows the saved value and sends both changes to the host', async () => {
-  const [w, answer] = waiting('queue', twoRules((r) => { r.control.rules = { ...r.control.rules, overlap: false }; }));
-  const button = (value) => act(rulesP(w), `overlap-${value}`);
-  assert.equal(button('off').getAttribute('aria-pressed'), 'true');
-  button('on').click();
-  answer(); await settle(); await settle();
-  assert.equal(button('on').getAttribute('aria-pressed'), 'true');
-  button('off').click(); await settle(); await settle();
-  assert.equal(button('off').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(w.posts.filter((p) => p.body.action === 'rules').map((p) => p.body.args), [['overlap=on'], ['overlap=off']]);
 });
 
 // Bug it catches: a standing choice whose answer came after another project was picked was kept only for the project

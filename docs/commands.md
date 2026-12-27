@@ -29,7 +29,7 @@
 If a setting changes or another card lands before a card starts, Conveyor checks the queue again.
 If the same card is still first and can start, Conveyor starts it at that pick.
 If another card comes first or the slot closes, Conveyor logs the card it dropped and why.
-It tries again in the same pick. It repeats the same-file check if the new issue needs it or the release limit changed.
+It tries again in the same pick.
 Each pick gets three tries in all, including the first choice, checks of the queue and retries for changes to lanes
 or `now`. If all three fail, Conveyor logs that it stopped the pick.
 
@@ -53,7 +53,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
-  ready issue of `now` before the queue order, with no lane or same-file check. If you press **Start now** during
+  ready issue of `now` before the queue order, with no lane. If you press **Start now** during
   a pick, the loop checks the new list before it waits. If the current issue list lacks a `now` issue, the loop
   keeps picking other ready issues. The usual `now` order applies when the issue appears.
   A main-red fix goes first only if
@@ -100,40 +100,10 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   `*` or `+` list mark or with bold (`Depends on #N`, `Depends  on: #N`, `Depends on : #N`, `- Depends on: #N`,
   `**Depends on:** #N`). `control release` does not release this hold. Conveyor does not read a line that has other
   text before those words, such as `1. Depends on: #N`, so that issue does not wait.
+- To remove a wrong dependency, use the Board's **Depends on…** × or `conveyor.sh control depends <issue> remove <N>`.
 - The dependency guard is on by default. It keeps a waiting issue from being picked, whatever you do to it.
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
-- `conveyor.sh control rules overlap=on|off` sets the same-file check. It is off by default.
-  With the check off, the pick uses the latest lanes and cap. With it on, if a lane edit changes
-  which cards can start, the loop checks again within the same three tries before it waits.
-  A ready issue or card in `now` does not wait for this check.
-  With it on, before a pick the loop asks the builder's CLI whether an issue and a card on the belt change
-  the same part of the same file. Claude Code chooses the model for `haiku`. The check records the model ID
-  from the answer for pricing. Other CLIs use the builder's model. For Antigravity, the check uses the low
-  effort variant if Antigravity lists it. When all slots are full, the loop checks the next opening in advance.
-  It adds no wait or comment until a slot opens. It checks again if the queue, card texts, control record or
-  check changes, if another card starts, or if a card lands with changes to a file the next card names.
-  The picked line records `overlapAhead` as `used` or gives the reason the loop did not use the answer.
-  The first check after a wake covers every free slot: it asks about the queued issues
-  that the free slots can take, in queue order, against the cards on the belt and against the issues before them in
-  that list. A card with no GitHub issue can take a lane and make another issue eligible. After the loop starts such a
-  card or the last issue that the check looked at, the loop continues if a slot is still free (for example, when
-  `control cap` opens another slot). The check runs again only when the next card to start is an
-  issue. While a release run is under way, the check runs again before the next pick even when that pick starts a card
-  with no GitHub issue and no issue is next.
-  If an issue and card or issue #N change the same part of the same file, it adds `Depends on: #N` to the issue, with a
-  comment. The issue then waits on
-  #N. If you released the issue, the line does not take your yes away. If you release a new text of the issue while
-  the check runs, your yes stays on that text with the line added. Until its next check, the loop then starts only an
-  issue that a card on the belt waits on. To remove a wrong
-  dependency, use the Board's **Depends on…** ×, or `conveyor.sh control depends <issue> remove <N>`.
-- The same check also covers cards with no GitHub issue, such as split parts and review follow-ups. It sees each such
-  card on the belt by its card id, and it asks about the ready cards with no GitHub issue that the free slots can
-  start. Such a card waits only on a card on the belt. The check then adds `Depends on: <card id>` or
-  `Depends on: #N` to the card's entry, with no comment, and the card waits until that card lands. The
-  loop starts only the cards that the check asked about, and the next check asks about the others first. If that card
-  or issue ends blocked, closed or shut, the next check removes the line, also after a `retry` of that card, and the
-  card is picked as before. An issue does not wait on a card with no GitHub issue.
 - Just before the build, a card reads its issue on GitHub again. If the issue has a `Depends on:` line that its pick did
   not read, the card goes back to the queue with no block. The card's log names the new dependencies, and the issue
   waits on them like any other.

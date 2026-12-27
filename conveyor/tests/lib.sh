@@ -365,7 +365,7 @@ tuned() { # <jq filter> <command...>
 # issues is off (its default is on): a card's lines are those of today's cards; its cases (slices.test.sh) turn it on.
 seed() {
   mkdir -p "$ST"
-  echo '{"mode":"run","cap":5,"guard":null,"held":[],"order":[],"rules":{"P0":true,"P1":true,"P2":true,"followups":true,"push":true,"visible":true,"split":"off","overlap":true,"never":[]},"model":{"cli":"claude","model":"m","effort":"medium"},"reviewer":{"cli":"codex","model":"x","effort":"medium"},"judge":null,"judgeOn":false,"start":"queue","startHeld":[],"startSeen":[]}' \
+  echo '{"mode":"run","cap":5,"guard":null,"held":[],"order":[],"rules":{"P0":true,"P1":true,"P2":true,"followups":true,"push":true,"visible":true,"split":"off","never":[]},"model":{"cli":"claude","model":"m","effort":"medium"},"reviewer":{"cli":"codex","model":"x","effort":"medium"},"judge":null,"judgeOn":false,"start":"queue","startHeld":[],"startSeen":[]}' \
     > "$ST/control.json"
   # The sort of the work filed before the self-heals list, logged as run: a loop picks nothing before one is
   # (healsonce(), lib/heals.sh); and the pass that fills heal, marked as run (healsrejudge()), so it takes no stub judge answer. Their cases remove them.

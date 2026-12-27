@@ -2422,11 +2422,6 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
   (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
   it, as does `conveyor.sh control rules flakyheld=on|off`,
-- `rules.overlap` (**Check for overlapping work** in **Rules**, under **Queue & intake**) is off by default.
-  A control record without this setting also reads as off. Set it with `conveyor.sh control rules overlap=on|off`.
-  When it is on, a model checks before a pick whether cards change the same files or another card already
-  did the work. When it is off, Conveyor skips that call. Existing dependencies still apply, and Conveyor
-  still checks how the changes fit when the card lands.
 - `rules.docsweeps`: whether the loop files docs sweep cards. It is off at first, and a control record with no
   `rules.docsweeps` reads as off. When it is on, the loop files docs sweep cards of at most `rules.batchsize` entries each for each area of the docs list that
   has entries and no open docs sweep card, at most one sweep for each area in 24 hours. When it is off, only
@@ -2686,13 +2681,7 @@ If someone else changed the text or GitHub cannot confirm who edited it, Conveyo
 reason "Changed by @<login> after your yes: read it again to build it". If the editor is unknown, Conveyor shows
 the author's login or `ghost` if the author is unknown too. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
-new text. If you release it while the same-file check runs, Conveyor does not hold it again: it starts no card from
-the queue at that pick. A card that a card on the belt waits on can still start. A `run --only` that does not name
-the issue starts its cards as usual. When the issue is ready to start on a later check, the same-file check judges the new text first, unless
-the check that ran during your release made the issue wait on another issue: the issue then keeps that `Depends on:
-#N` line, and the check does not judge it again. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
-check adds is not a change by someone else: if no one else changed the text, Conveyor keeps the text with that line
-as the text you released, and does not hold the issue again. A card that is on the belt already is not
+new text. Conveyor does not hold your own issue again after you edit it. A card that is on the belt already is not
 stopped, but its builder gets the text that you released, not the changed text. The builder also gets the title that
 you released, not a changed title. A changed title does not hold the issue again. If Conveyor kept no title when you
 released the issue, the card cannot read the issue: release it again. If you hold the issue after Conveyor takes it
@@ -2706,11 +2695,11 @@ any closed umbrella (because `control release` saves a checksum only for open is
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count. No line counts when GitHub does not give the whole edit history
 of the issue. A version deleted from the history has no text, and Conveyor still counts lines around it as below. At
-your release, and when the same-file check adds its `Depends on: #N` line, Conveyor reads the edit
+your release, Conveyor reads the edit
 history and keeps the place of its newest version, which must have the text that Conveyor keeps. It counts lines
 only from that place, also when that version or an earlier one is deleted from the history. It does not use a clock, so a clock
 on your host that is slow or fast does not change the result. When Conveyor cannot read the whole edit history, or
-the text changed before Conveyor read it, your release and the `Depends on: #N` line still keep the text, but no
+the text changed before Conveyor read it, Conveyor keeps the text you released, but no
 place. The issue reader tries again when it updates the queue, also after you add your yes. The place is the newest version with the
 kept text, and no place when a version after it was deleted. Until Conveyor has a place, no line counts. If the
 place stays unknown, release the issue again. When the edit history has more than 100 versions, Conveyor keeps no place and does not read it again, and no

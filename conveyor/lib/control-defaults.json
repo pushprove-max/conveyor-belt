@@ -58,7 +58,6 @@
     "pushbatchwhen": 2,
     "pushbatchtests": "linked",
     "flakyheld": false,
-    "overlap": false,
     "docsweeps": false,
     "harmbatch": false,
     "healbatch": false,

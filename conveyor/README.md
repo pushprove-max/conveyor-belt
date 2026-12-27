@@ -316,7 +316,7 @@ follow-up of an issue with no split part is picked as before. The Board's queue 
 `conveyor.sh control now <issue>` adds the issue to `now` in the record (an empty list in a new record, 3 issues at
 most). It releases the issue as `control release` does and wakes the loop. At the loop's next check, after a card that
 a card on the belt waits on and a main-red fix card that a free lane starts, the pick takes a ready issue of `now`. It goes ahead of the order
-list and the queue, with no lane and no same-file check. When no slot under the cap is free, the card takes a slot
+list and the queue, with no lane. When no slot under the cap is free, the card takes a slot
 beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 3 cards
 of `now` run beyond the cap. A main-red fix card beyond the cap does not count. An issue leaves `now` when a card of it is picked, by this pick, another pick or `land-branch`.
 The loop also removes it if a list of open issues read after the latest `control now` for that issue
@@ -483,53 +483,6 @@ free again. The loop counts the pick as failed, and the next check picks again. 
 `conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows
 `conveyor: the snapshot's adopt ran out of time`. The picked line of a card that a pick started has `lockSec`, the
 seconds that the pick held the lock. The pick writes that line last, just before it frees the lock.
-
-The same-file check is off by default. Set **Check for overlapping work** in **Rules** under
-**Queue & intake**, or run `conveyor.sh control rules overlap=on|off`. With `rules.overlap` on,
-a model checks before a pick whether cards change the same files or another card already did the work.
-With it off, the loop skips the model call and writes no new line to `overlap.jsonl`.
-Cards still wait for their dependencies. The landing check (`fit`) still runs.
-
-The same-file check also covers cards with no GitHub issue. It reads the ready cards
-of the card queue that the free slots can start, beside the cards on the belt, with or without a queued issue. Such a
-card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, or a
-`Depends on: #N` line to a queued issue, the loop starts only the cards the check read. It checks the
-others first. For a queued card with no GitHub issue, the next check removes that line from its entry
-when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card (it does not edit GitHub issue bodies). A split part never
-waits on its own parent issue: the check adds no such line, and the next check removes one that an
-entry has, while the parent is still open. The check reads two queued issues together before they start side by
-side. If a hold or `control order` puts an issue first that the check did not read, the loop checks the queue
-again within the same three tries. It also checks again if the release limit changes.
-
-The same-file check writes one line per judged batch to `overlap.jsonl` in the state folder. Its prompt
-includes a bounded list of recently finished work: landed cards and verified already-done closures. Each line records
-the batch, its `admission` result (`NONE` or `DEPENDS`), latency and model usage. For each valid `OUTCOME` line,
-`verdicts` lists the result (`none`, `marginal`, `large` or `complete`). For a match, it names the covering work
-and gives the evidence.
-Only a card on the belt or a card that landed a commit can cover other work. A queued issue or card cannot.
-The prompt names each split part's parent. A parent and its parts cannot cover each other. One part can cover
-another if it is on the belt or landed a commit.
-
-If a card on the belt covers the whole change (`complete`), the queued issue or card waits for it.
-The verdict's `did` field says `waits`. Conveyor checks the work again after that card lands.
-If the card ends without landing, the wait ends.
-If a landed commit covers the whole change, Conveyor holds the issue or card and records `held` in `did`.
-**Needs you** shows the evidence and the commit under **Already done**.
-The **Needs you** tile, the **Overview** count and the Foreman's idle message count each held card once.
-**Build it anyway** releases
-the item. The same check can hold it again if its title or body changes.
-**Close as done** closes the issue or shuts the card as done on main and names the commit.
-For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
-Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
-repeating that work. If the other card ends without landing before the pick, the brief omits that note.
-The verdict's `did` field says `told` even if a `DEPENDS` line delays the start.
-For other verdicts, it says `waits` if the check made the item wait, or `started` if it let the item start.
-An issue or card you start with `control now` skips the check.
-
-The check records unreadable answers and invalid references to covering work in `refused`.
-These answers alone never stop a card. For each refused line,
-the loop logs `conveyor: overlap outcome line <n> refused (<reason>): <text>`. A refused `OUTCOME` line leaves a valid
-`NONE` or `DEPENDS` result in effect. If that result is missing or invalid, the check fails and stops no card.
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
