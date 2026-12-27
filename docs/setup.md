@@ -78,7 +78,10 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
   calls, from the file `.agents/hooks.json` that Conveyor writes in the folder where the session runs: the card's
   worktree, a copy of main for a test action or a scratch folder for a judge call. A project that tracks its own
   `.agents/hooks.json` cannot run an `agy` session. Neither can a folder whose `.agents` or `.agents/hooks.json` is a
-  symbolic link.
+  symbolic link. The guard checks paths in commands, including commands in interpreter strings. A builder can
+  search for text such as `\.agents/.*json` with `grep --max-count=1` or `rg --max-depth 2`. The guard still
+  refuses searches in the worktree's `.agents` folder. It also refuses a shell or interpreter command if
+  it cannot tell where the Docker or Podman options end.
 - `tmux` 3.2 or newer (with `-D` and `-N` support), for standalone terminals on
   `/terminal` (enabled by default in `local` mode on loopback when `dashboard-term.json` is absent, or when set to `local`
   or `admin-mfa` in `dashboard-term.json` beside the Board's login store). Setup installs `tmux` and

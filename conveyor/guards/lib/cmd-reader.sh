@@ -79,11 +79,12 @@ sub emit {
         next unless $s =~ /[\s<>;&|]/;
         # Probe interpreter strings as shell, but syntax errors here can be prose.
         local @RECORDS;
-        # Keep paths from nested commands even when Bash ends a heredoc at EOF.
+        # Analyze even incomplete heredocs before classifying probe diagnostics. Bash can run them at EOF.
         run_text($s, $shell_depth + 1, 1);
         my @errors = grep { $_->[0] eq "raw" } @RECORDS;
         for my $error (@errors) {
-          die "$error->[1]\n" unless $error->[1] =~ /^(?:unclosed |trailing backslash )/;
+          die "$error->[1]\n" unless $error->[1] =~
+            /^(?:unclosed |trailing backslash |non-plain heredoc delimiter |unknown (?:docker|podman) option )/;
         }
         emit_paths("path", split /[\s<>;&|]+/, $s) if @errors;
       }

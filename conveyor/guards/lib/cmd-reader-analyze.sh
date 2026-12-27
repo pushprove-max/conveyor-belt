@@ -192,12 +192,17 @@ sub analyze_cmd {
   return @cmd_outs;
 }
 
+sub is_launcher {
+  my ($prog) = @_;
+  return $SHELLS{$prog} || $prog =~ /^(?:ssh|su|eval)$/;
+}
+
 # A script or unfamiliar launcher can pass quoted commands to a shell or ssh.
 sub analyze_launcher {
   my ($args, $subs, $start, $depth, $stdin) = @_;
   for my $i ($start .. $#$args) {
     my $prog = basename_of($args->[$i]);
-    next unless $SHELLS{$prog} || $prog =~ /^(?:ssh|su|eval)$/;
+    next unless is_launcher($prog);
     analyze_argv([@$args[$i..$#$args]], [@$subs[$i..$#$args]], $depth, $stdin);
     last;
   }
@@ -353,11 +358,15 @@ sub analyze_argv {
           -[ditPTq]+|--(?:rm|detach|interactive|tty|init|privileged|read-only|no-deps|service-ports|quiet)|
           --[^=]+=.*|-[euwvpfHhlm].+
         )$/x) {
-        emit("raw", "unknown $head option $o at line $cmd_line", join(" ", @argv));
+        my $reason = "unknown $head option $o at line $cmd_line";
+        emit("raw", $reason, join(" ", @argv));
         # The option obscures the command boundary. Check possible interpreter input too.
         for my $arg (@argv) {
           my $prog = basename_of($arg =~ s/^--entrypoint=//r);
-          next unless is_interp($prog);
+          # A probe cannot treat an unparsed nested command as prose.
+          my $interp = is_interp($prog);
+          die "$reason\n" if $paths && (is_launcher($prog) || $interp);
+          next unless $interp;
           emit("code", $prog, $_) for @$stdin;
           last;
         }
