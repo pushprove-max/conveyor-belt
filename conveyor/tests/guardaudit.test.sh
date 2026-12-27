@@ -12,8 +12,8 @@ guard_seed() {
   echo 'Keep the reader boundary.' > "$R/.conveyor/rules/guards.md"
   echo '{"allowed_tools":["Read"]}' > "$R/src/tools.json"
   echo '{"matcher":"Write"}' > "$R/src/event.json"
-  echo '{"route":"/view","required_csp":"default-src self","required_origin":"https://app.example.com"}' > "$R/src/policy.json"
-  echo '{"route":"/view","csp":"default-src data:","origin":"https://example.com"}' > "$R/src/headers.json"
+  echo '{"route":"/view","required_csp":"default-src self","required_origin":"https://app.example.com","allowed_sandbox":["read"],"allowed_tool":["Read"]}' > "$R/src/policy.json"
+  echo '{"route":"/view","csp":"default-src data:","origin":"https://example.com","sandbox":"append","tool":"Write"}' > "$R/src/headers.json"
   echo '{"max_wait_ms":10,"max_load_ms":1}' > "$R/src/limits.json"
   echo '{"wait_ms":20,"load_ms":2}' > "$R/src/request.json"
   git -C "$R" add -f src .conveyor/rules/guards.md && git -C "$R" commit -qm 'seed guard conflicts' || fail "seed guards"
@@ -67,6 +67,12 @@ t_guardlifecycle() {
     guard_block "$cap" wait_ms Limit/timeout ALIGN-CONTRACT limits request
     guard_block "$csp" /view:csp Validator/allowlist ADD-ESCAPE policy headers
     guard_block "$origin" /view:origin Validator/allowlist RELAX-GUARD policy headers
+    # A wrong judge kind let sandbox and tool relaxations queue without review.
+    local field pair
+    for field in sandbox tool; do
+      pair=$(jq -er --arg k "/view:$field" '.candidates[] | select(.key==$k).id' <<<"$facts") || fail "missing $field"
+      guard_block "$pair" "/view:$field" Validator/allowlist RELAX-GUARD policy headers
+    done
     printf 'SKIP: %s | Expected restriction\n' "$skip"
   } > "$STUB/ta-last"
   : > "$STUB/ta-go"
@@ -74,7 +80,7 @@ t_guardlifecycle() {
   # wait_until: the background judge publishes the store before marking the action done.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "judge not done"
   grep -Fq 'Keep the reader boundary.' "$STUB"/ta-prompt.* || fail "missing pinned rule"
-  jq -e 'any(.skipped[]; .line > 0 and (.why | contains("CONFLICT"))) and (.cards | length == 4)
+  jq -e 'any(.skipped[]; .line > 0 and (.why | contains("CONFLICT"))) and (.cards | length == 6)
     and all(.cards[]; .forceHeld == (.fix != "ALIGN-CONTRACT"))' "$ta/$id.json" >/dev/null \
     || fail "unrelated conflict accepted: $(cat "$ta/$id.json")"
   jq -e --arg p "$skip" '.skippedLedger[$p].reason == "Expected restriction" and

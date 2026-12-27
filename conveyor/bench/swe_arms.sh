@@ -455,7 +455,9 @@ swe_trialrun() { # <task json> <sb> <arm json> <engine's conveyor.sh, conveyor k
     if [ "$rc" != 0 ] && [ "$rc" != 124 ] && [ "$kind" != conveyor ]; then
       lw=$(tail -n 20 "$h/err" 2>/dev/null; jq -rRn "$NOSTARTSAID" "$h/out" 2>/dev/null)
       why="its command failed (exit $rc): $(cliwords "$lw" | tail -n 3 | paste -sd ' ' -)"
-      ! grep -Eqi "$LOGINSAID" <<<"$lw" || lf=true
+      if grep -Eqi "$LOGINSAID" <<<"$lw" || { [[ ${lw,,} =~ $CODEXREFRESH ]] && jq -e '.login | index("codex")' <<<"$a" >/dev/null; }; then
+        lf=true
+      fi
     fi
   fi
   # What the arm left in the sandbox is read in its container, never by the host: the arm could write every file

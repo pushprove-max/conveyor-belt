@@ -24,12 +24,14 @@ onlyparts() { # <the named issues json>
 # The loop forwards wakes to this job. A wake during a read asks for one more read.
 # WINCH wakes the loop without sending its own notification back to the reader.
 issuereader() { # <loop pid>
-  local timer='' pending='' gap err=$ISSUES.err msg until began
+  local timer='' pending='' gap err=$ISSUES.err msg until began nopack told=''
   [ -e "$ISSUES" ] || touch "$ISSUES.waiting" || return 1
   trap 'pending=1; [ -z "$timer" ] || kill "$timer" 2>/dev/null' URG
   while kill -0 "$1" 2>/dev/null; do
-    pending='' gap=$POLL
-    if ! ghwait >/dev/null; then
+    pending=''
+    packturn
+    gap=$POLL
+    if [ -z "$nopack" ] && ! ghwait >/dev/null; then
       began=$SECONDS
       # Keep the last failure visible to the Board while the next read waits for GitHub.
       if asked >/dev/null 2>"$err.new"; then

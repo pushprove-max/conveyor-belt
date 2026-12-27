@@ -614,6 +614,9 @@ def pickanswer(lines, old, o, reds, priority):
                        ctl.get("rules"), o["prio"], filingnow(lines, readat(iss) if iss else o.get("readAt")), o["off"],
                        replaced(lines + old, iss, o["ow"]), unrecorded(lines + old), allowed)
     pause = pickpause(ctl, o["release"], o.get("releaseRun"), lambda: time.strftime("%H:%M", time.gmtime(o["now"])))
-    return pickorder(issues, tc, reds, ctl, o["fu"], o["release"], o["cap0"], o["lmax"],
+    answer = pickorder(issues, tc, reds, ctl, o["fu"], o["release"], o["cap0"], o["lmax"],
                        nobenefit=o["nobenefit"], retried=o["mode"] == "retried", pause=pause, batch=o.get("batch", 0),
                        judgedCards=o.get("judgedCards"), **priority)
+    if o.get("queueChanged"):
+        answer["onlyWait"] = True
+    return answer

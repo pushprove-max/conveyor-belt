@@ -339,7 +339,14 @@ ovlhold() {
     else (.cards[] | select(.id == $r.target)) |=
       (if .ovlBuild == $s or .held then . else .held = true | .covered = $h | del(.ovlBuild) end)
     end' <<<"$old") || { [ -z "$lock" ] || exec {lock}>&-; return 1; }
-  if [ "$new" = "$old" ]; then [ -z "$lock" ] || exec {lock}>&-; return 0; fi
+  if [ "$new" = "$old" ]; then
+    [ -z "$lock" ] || exec {lock}>&-
+    if jq -e --arg s "$sum" --arg t "$target" '
+      (if $t | startswith("#") then .ovlBuild[$t[1:]] else (.cards[] | select(.id == $t)).ovlBuild end) == $s' <<<"$old" >/dev/null; then
+      echo released
+    fi
+    return 0
+  fi
   if [[ $target == \#* ]]; then ctlput "$old" "$new" || return 1
   else printf '%s\n' "$new" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; }; exec {lock}>&-; fi
   echo held
@@ -410,9 +417,9 @@ ovlholds() {
   [ -n "$rows" ] || return 0
   while IFS= read -r row; do
     target=$(jq -r .target <<<"$row") || return 1
-    landed+=" $target "
     if [ -n "${LOCKHELD:-}" ]; then result=$(ovlhold "$row" "$target") || return 1
     else result=$(locked ovlhold "$row" "$target") || return 1; fi
+    [ "$result" = released ] || landed+=" $target "
     if [ "$result" = held ]; then
       held+=" $target"
       OVLARGS[5]=$(jq -c --arg t "$target" '(.verdicts[] | select(.target == $t)).did = "held"' <<<"${OVLARGS[5]}") || return 1

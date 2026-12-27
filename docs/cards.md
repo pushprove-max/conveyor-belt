@@ -7,6 +7,8 @@ its work kept, until you retry or close it.
 The queue is the list of open issues that Conveyor saves on the build machine. A reader asks GitHub for
 the open issues at intervals set by `tunables.poll` and `tunables.idle` in the project pack.
 A release, `control now` or an issue filed through Conveyor wakes the reader.
+The reader checks the pack again before each read.
+If the reader saves new labels or a new body during a pick, Conveyor checks that issue on the next turn.
 A pick and the start of a card use the saved copy without asking GitHub,
 even if GitHub does not answer. An issue that you edited or closed since the last read can still start
 from that copy. The card's `picked` line shows when the reader began that read in `queueReadAt`.
@@ -157,6 +159,7 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   Conveyor checks it again when that card lands. If the card ends without landing, the wait ends.
   If a landed commit covers the whole change, Conveyor holds the issue or card and takes the next ready item.
   In **Needs you**, **Build it anyway** releases it for its current title and body.
+  A wait for a free slot alone does not start another check of the same work.
   **Close as done** names the commit in an issue comment or in the card record.
   For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
   Its brief names the work that covers part of the change and gives the evidence so the builder can avoid

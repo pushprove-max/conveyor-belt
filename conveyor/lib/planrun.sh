@@ -145,8 +145,8 @@ planmsg() {
 planline() {
   local x=${4:-}
   [ -n "$x" ] || x='{}'
-  printf '%s' "$3" | jq -Rsc --argjson n "$1" --arg r "$2" --arg now "$(clock)" --argjson x "$x" \
-    '{run: $n, role: $r, text: ., time: $now} + (if $r == "assistant" then {mockup: null} else {} end) + $x'
+  printf '%s' "$3" | jq -nc --rawfile text /dev/stdin --argjson n "$1" --arg r "$2" --arg now "$(clock)" --argjson x "$x" \
+    '{run: $n, role: $r, text: $text, time: $now} + (if $r == "assistant" then {mockup: null} else {} end) + $x'
 }
 # The Claude account a plan's run uses, "" for the default login, else why there is none (exit 1). Through a proxy
 # (proxyroute(), the builder's route), which spends no usage limit, the builder's account; on the subscription the
@@ -298,8 +298,10 @@ plandecsave() {
 }
 # <cli> <output file>: the answer of a turn without a mockup.
 plananswer() {
-  if [ "$1" = antigravity ]; then jq -Rnrj "$AGYPLAN" "$2"
-  else jq -Rrj "$TATEXT" "$2"; fi
+  # jq -R can split UTF-8 characters even when reading one event per line.
+  local read="inputs | $TATEXT"
+  [ "$1" != antigravity ] || read=$AGYPLAN
+  jq -nrj --rawfile events "$2" 'def inputs: $events | split("\n")[]; '"$read"
 }
 # Why a run whose answer could not be saved failed (planfinish()).
 PLANNOSAVE="its answer could not be saved in the plan's folder"

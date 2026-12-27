@@ -3,6 +3,7 @@
 import json
 import os
 import select
+import shutil
 import socket
 import subprocess
 import unittest
@@ -21,7 +22,13 @@ class DeliveryRelay(Interactive):
         hooks = Path(common.FHERE).parents[1] / "hooks"
         sock = self.t + "/tmux.sock"
         with socket.socket(socket.AF_UNIX) as server:
-            server.bind(sock)
+            # A card's absolute TMPDIR can exceed the Unix socket address limit.
+            cwd = os.getcwd()
+            try:
+                os.chdir(self.t)
+                server.bind("tmux.sock")
+            finally:
+                os.chdir(cwd)
         os.environ.update(TMUX=sock + ",1,0", TMUX_PANE="%1", CONVEYOR_TERM_SOCKET=sock,
                           CONVEYOR_TERM_TMUX_BIN=str(hooks / "term-state-tmux.helpers.sh"),
                           TERM_STATE_TEST_OPTS=self.t, TERM_STATE_TEST_LOG=self.t + "/tmux.log")
@@ -58,6 +65,17 @@ printf '%s\\n' "$@" >> "$HOME/calls"
 exit "$RESULT"
 """)
         cli.chmod(0o755)
+        # Both hooks and the relay discard timed-out pane writes before the outer wait can see them.
+        real_timeout = shutil.which("timeout")
+        assert real_timeout is not None, "relay test requires timeout"
+        timer = Path(self.t, "timeout")
+        timer.write_text("""#!/bin/bash
+if [[ $5 == */term-state.sh ]]; then
+  set -- "$1" "$2" "$PANE_LIMIT" "${@:4}"
+fi
+exec "$REAL_TIMEOUT" "$@"
+""")
+        timer.chmod(0o755)
         # A virtual retry clock signals the restart boundary after delivery or requeue.
         clock = Path(self.t, "sleep")
         clock.write_text("""#!/bin/bash
@@ -68,7 +86,7 @@ if read -r relay _ < "$HOME/fd/$RELAY.pid" && [ "$PPID" = "$relay" ]; then
       # Cross one restart with a live chat, then hold the relay through the prompt.
       [ -e "$HOME/restarted" ] || { touch "$HOME/restarted"; exit 0; }
       echo done > "$HOME/done"
-      read -r -t 15 _ <> "$HOME/resume"
+      read -r -t "$RESUME_LIMIT" _ <> "$HOME/resume"
       : > "$HOME/fd/session"
     else
       : > "$HOME/fd/session"
@@ -82,6 +100,7 @@ fi
         clock.chmod(0o755)
         os.environ.pop("CONVEYOR_CODEX_CMD", None)
         os.environ.update(RELAY=name, RESULT=str(int(fail)),
+                          REAL_TIMEOUT=real_timeout, PANE_LIMIT=str(limit(2)), RESUME_LIMIT=str(limit(15)),
                           PATH=self.t + os.pathsep + os.environ["PATH"])
         done = Path(self.t, "done")
         os.mkfifo(done)
@@ -98,7 +117,7 @@ fi
             out = subprocess.check_output(["bash", bridge, "PostToolUse"],
                                           input=payload, text=True, timeout=limit(10))
             self.assertEqual(out, "{}\n")
-        self.assertTrue(select.select([fd], [], [], 15)[0])
+        self.assertTrue(select.select([fd], [], [], limit(15))[0])
         # Two PostToolUse hooks, then one working write only if queue accepted the wake.
         writes = Path(self.t, "tmux.log").read_text().splitlines()
         self.assertEqual(writes.count("ARG:working"), 2 if fail else 3)

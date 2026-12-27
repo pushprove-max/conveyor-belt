@@ -36,6 +36,7 @@ from pathlib import Path
 
 from pylib.foreman import common, common_claim
 from pylib.tests.foreman.common_fixture import Base
+from pylib.tests.foreman.interactive_fixture import limit
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 WRAPPERS = ("watch-alerts", "flaky-fresh", "watch-idle", "watch-limit", "note", "tell", "idle-fresh", "stop",
@@ -72,7 +73,7 @@ class AntigravityLauncher(Base):
         self.assertFalse(error)
         # Only the installed wrapper selects a script from the checkout named on stdin.
         payload = json.dumps({"cwd": str(main), "conversationId": "s1"})
-        out = subprocess.check_output([launcher, "SessionStart"], cwd=self.t, input=payload, text=True, timeout=10)
+        out = subprocess.check_output([launcher, "SessionStart"], cwd=self.t, input=payload, text=True, timeout=limit(10))
         self.assertFalse(Path(f"{hook}.ran").exists())
         self.assertEqual(json.loads(out), {})
 

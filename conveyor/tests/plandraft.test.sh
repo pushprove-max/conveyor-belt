@@ -109,10 +109,14 @@ t_planrepair() {
   [[ $(pl_rec "$PFID" .reason) == *"changed issues only"* ]] &&
     [ "$(loop plan read-draft "$PFID" | jq -c '{markdown,issues}')" = "$broken" ] || fail "unrelated replacement changed draft"
   # A fenced answer with commentary used to lose a valid repair.
+  # A multi-buffer repair used to replace split UTF-8 characters in the saved body.
+  before=$(jq '.issues[1].body |= sub("## Cause\n"; "## Cause\n" + ("Step — “one” " * 500) + "\n")' <<<"$before")
   printf 'Updated issue:\n```json\n%s\n```\n' "$(jq '[.issues[1] + {at:2}]' <<<"$before")" > "$STUB/pl-answer"
   loop plan resume "$PFID" || fail "retry repair"
   # The saved points change only at the end of the background run.
   pl_wait "$PFID" 'done'
+  jq -es --rawfile reply "$STUB/pl-answer" 'last.text == ($reply | rtrimstr("\n"))' "$d/messages.jsonl" >/dev/null ||
+    fail "the saved repair message lost UTF-8 characters"
   jq -es 'length == 2 and .[0] == .[1]' <<<"$request $(tail -1 "$STUB/pl-prompt")" >/dev/null &&
     [[ $(<"$STUB/pl-prompt") != *"Plan stepper"* && $(<"$STUB/pl-prompt") != *"Start button"* ]] ||
     fail "repair did not isolate the named issue"

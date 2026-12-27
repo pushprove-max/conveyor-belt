@@ -203,7 +203,7 @@ class Delivery(Interactive):
         first = invoke()
         pid, _, host, sid = first
         self.assertEqual(sid, "s1")
-        self.assertTrue(select.select([fd], [], [], 5)[0])
+        self.assertTrue(select.select([fd], [], [], limit(5))[0])
         watcher, parent = os.read(fd, 128).decode().split()
         self.assertEqual(parent, host)
         self.assertEqual(invoke(), first)
@@ -720,14 +720,14 @@ class Delivery(Interactive):
         def prompt(sid, ready):
             nonlocal pipe
             self.assertTrue(common.pending_put("Message from the fast lane: ready\n"))
-            self.assertTrue(select.select([ready], [], [], 5)[0])
+            self.assertTrue(select.select([ready], [], [], limit(5))[0])
             self.assertTrue(terminal._signal(ready))
             self.assertTrue(common.holds(sid))
             pipe = ready.fileno()
 
         def reply(*args):
             pin.write_text(json.dumps({"commit": new.name}))
-            self.assertTrue(select.select([pipe], [], [], 5)[0])
+            self.assertTrue(select.select([pipe], [], [], limit(5))[0])
             return self.event(reply="Idle")
 
         def reload_hold(_bash, argv, env):
@@ -765,7 +765,7 @@ class Delivery(Interactive):
         with common_claim.terminal_claim("codex", "") as sid, \
                 mock.patch.object(common, "FHERE", str(old / "conveyor/foreman")), delivery.listen(sid) as ready:
             Path(common.CONVEYOR_MAIN, ".git/conveyor-engine.json").write_text(json.dumps({"commit": "c" * 40}))
-            self.assertTrue(select.select([ready], [], [], 5)[0])
+            self.assertTrue(select.select([ready], [], [], limit(5))[0])
             self.assertTrue(common.pending_put("Message from the fast lane: waiting\n"))
             with self.assertRaisesRegex(terminal._Reload, "c" * 40):
                 terminal._signal(ready)
@@ -785,7 +785,7 @@ class Delivery(Interactive):
 
         def restart(status):
             os.write(send, status)
-            self.assertTrue(select.select([started], [], [], 5)[0], "watcher did not restart")
+            self.assertTrue(select.select([started], [], [], limit(5))[0], "watcher did not restart")
             self.assertEqual(os.read(started, 3), b"up\n")
 
         with common_claim.terminal_claim("codex", "") as sid:
@@ -805,7 +805,7 @@ class Delivery(Interactive):
                 self.assertFalse(select.select([ready], [], [], 0)[0])
                 self.assertTrue(common.pending_put("Message from the fast lane: back\n"))
                 os.write(send, b"0\n")
-                self.assertTrue(select.select([ready], [], [], 5)[0])
+                self.assertTrue(select.select([ready], [], [], limit(5))[0])
                 self.assertEqual(ready.readline(), b"ready\n")
 
     @mock.patch.object(step, "_run")

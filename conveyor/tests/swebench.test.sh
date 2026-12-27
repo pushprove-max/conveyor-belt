@@ -8,6 +8,27 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/swebench.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
+# A Codex refresh failure with zero tokens was graded as a failed task.
+t_swecodexrefresh() {
+  swe
+  # shellcheck disable=SC2016 # expanded in the trial shell
+  fx_in 'export HERE=$SRC RTAG=x
+    . "$SRC/lib/install.sh" && . "$SRC/bench/swe.sh" || exit 9
+    swe_settings || exit 8
+    arm=$(jq -c ".name = \"codex-sol\"" "$SRC/bench/arms/codex-sol.json")
+    mkdir -p "$STUB/trial/$SWE_MAIN/.git/info"
+    swe_box() { :; }
+    swe_boxstop() { :; }
+    swe_watch() { :; }
+    swe_in() {
+      [[ $4 == "codex exec "* ]] || return 0
+      echo "{\"type\":\"turn.failed\",\"error\":{\"message\":\"Your access token could not be refreshed. Please sign in again.\"}}"
+      return 1
+    }
+    swe_trialrun "{\"id\":\"demo\"}" "$STUB/trial" "$arm" "" | jq -e ".loginFailed and .tokens == 0"'
+  [ "$RC" = 0 ] || fail "Codex refresh failure was graded: $(cat "$T/$CASE/run.out")"
+}
+
 # An Antigravity revision could neither be saved nor receive its login, model and effort in the trial.
 t_sweagy() {
   swe; agystub
