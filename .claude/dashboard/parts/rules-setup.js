@@ -53,7 +53,7 @@
     'heals-fix-second': 'each Self-heals step starts on its default model',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
-  const DEFAULT_OFF = new Set(['push', 'visible', 'flakyheld', 'overlap', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'mutidle', 'p3fix']);
+  const DEFAULT_OFF = new Set(['push', 'visible', 'flakyheld', 'overlap', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'p3fix']);
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
   // The record c has key k of control-defaults.json (rules.<key>: a key of its rules).
   const hasKey = (c, k) => (k.startsWith('rules.') ? own(c.rules, k.slice(6)) : own(c, k));

@@ -47,7 +47,7 @@
   // The rules a preset can set, as lib/preset.sh's PRESETRULES (under the record's rules) and PRESETTOP.
   const UNDER = new Set(['P0', 'P1', 'P2', 'P3', 'followups', 'push', 'visible', 'lint', 'bugproof', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch',
     'pushbatchwhen', 'pushbatchtests', 'split', 'pick', 'cardusd', 'issueusd', 'dayusd', 'healsdays', 'batchsize', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
-    'blockrun', 'followupdepth', 'docsweeps', 'harmbatch', 'healbatch', 'flakyheld', 'mutwhen', 'mutmin', 'never', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop']);
+    'blockrun', 'followupdepth', 'docsweeps', 'harmbatch', 'healbatch', 'flakyheld', 'never', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop']);
   // The fix seats: a seat as the others, but one that names a model alone is kept by a save (presetrules(), lib/preset.sh).
   const FIXSEATS = ['fix', 'testFix'], ANYSEAT = SEATS.concat(FIXSEATS);
   const ON = [[true, 'On'], [false, 'Off']], PACK = "Pack's setting";
@@ -58,7 +58,7 @@
   // area labels (labels), Serena's roles (roles), the lanes (lanes), an account (account), the suite machine (machine)
   // or the daily dollar limit (usd) have a control of their own (of those, labels, lanes, account, machine and usd are
   // the Rules tab's own), and Combined run is due a UTC time of day too, as on the Rules tab. The choices of
-  // Mutation checks and its minimum score, and of the card and issue dollar limits (Off and USD_STEPS, rules-moves.js), are the Rules tab's own, filled when rules.js asks for the part.
+  // the card and issue dollar limits (Off and USD_STEPS, rules-moves.js), are the Rules tab's own, filled when rules.js asks for the part.
   // A rule with no row on the Rules tab (the fix seats, Blocked cards in a row) has its name from the docs, in the
   // group of what it sets.
   const RULES = [
@@ -66,8 +66,7 @@
     ['laneLend', 'A lane with nothing of its kinds queued', 'A lane with kinds stays free until a card of its kinds is queued, or lends itself to any card.', 'belt', [[false, 'Stays free for them'], [true, 'Lends itself to any card']]],
     ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'spend', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
     ['suiteAtOnce', 'Test files at once', 'Test files a parallel release suite runs together, and the slot limit for Run full test suite and Push landed.', 'testing', { step: [1, 999], from: 2 }], ['suiteMode', null, null, 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
-    ['suiteMachine', 'Release suite runs on', "The machine a release's full suite runs on.", 'testing', 'machine'], ['mutwhen', 'Mutation checks', "Each choice adds mutation runs of a card's changed test files to those steps.", 'testing', []],
-    ['mutmin', 'Mutation checks: minimum score', 'Each changed test file must score at least the minimum. Used only when Mutation checks is not Off.', 'testing', []], ['teststep', null, null, 'testing', [['solo', 'On', 'Off with 1 card'], ['on', 'Off', 'On']]],
+    ['suiteMachine', 'Release suite runs on', "The machine a release's full suite runs on.", 'testing', 'machine'],
     ['bugproof', null, null, 'testing', ON],
     ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case.', 'testing', ON], ['teststeponly', null, null, 'testing', ON],
     // The record keeps rules.testskip (true skips the step), shown the other way round, as on the Rules tab.
@@ -152,7 +151,7 @@
     return m.kind === 'local' ? name : JSON.stringify(v);
   }
   const SAID = { guard: (v) => `${v}%`, cardusd: usd, issueusd: usd, dayusd: usd, healsdays: (v) => `${v} days`, batchsize: (v) => SH.batchEntries(v),
-    pushbatchwhen: (v) => (typeof v === 'number' ? `${v} landings` : `at ${v} UTC`), mutmin: (v) => `${v}%`,
+    pushbatchwhen: (v) => (typeof v === 'number' ? `${v} landings` : `at ${v} UTC`),
     blockrun: (v) => (v === 0 ? 'Off' : plural(v, 'card', 'cards')), lanes: lanesSaid,
     serena: (v) => (list(v).length ? list(v).map((x) => nameIn(SERENA_ROLES, x)).join(', ') : 'Off') };
   // The words of a rule a record or a preset does not set, where they are not the pack's setting.
@@ -839,7 +838,7 @@
     Object.keys(shared.ROWCOPY).forEach((r) => { const k = (ROWS[r] || [])[0]; if (RULE.has(k)) [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[r]; });
     window.DASH_APP.control.hear(heard);
     RULE.get('batchsize')[4] = shared.BATCH_SIZES.map((n) => [n, shared.batchEntries(n)]);
-    RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]); ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
+    ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
     return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights, countOf, seatOffer, presetHeard, goneSaid };  // the setup's Step 0 cards show the chips too; its rail, countOf
   });
 })();

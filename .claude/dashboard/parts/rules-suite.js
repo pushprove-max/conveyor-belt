@@ -303,32 +303,6 @@
     el.append(row('teststep', name, ROWCOPY.teststep[1],
       seg(name, tSolo, tOn), note, onlyBy));
   }
-  // Mutation checks: the record's rules.mutwhen (`control rules mutwhen=<off|test|build|both>`), the steps that add a
-  // mutation check of a card's changed test files: the Test step, the builder's and fixer's sessions, or both. Not Off,
-  // the row also shows the minimum score, rules.mutmin (`control rules mutmin=<1-100>`), as presets, with the record's
-  // own value added when it is another. A record without both fields, or with a value the host would refuse, gets no row.
-  const MUT_WHEN = [['off', 'Off'], ['test', 'Test step'], ['build', 'Builder and fixer'], ['both', 'Both']];
-  const MUT_MIN = [50, 60, 70, 80, 90];
-  function rulesMutation(el, r) {
-    const when = r.mutwhen, min = r.mutmin, name = 'Mutation checks';
-    if (!MUT_WHEN.some(([k]) => k === when) || !Number.isInteger(min) || min < 1 || min > 100) return;
-    const whens = MUT_WHEN.map(([k, label]) => choice(label, `mutwhen-${k}`, `${name}: ${label}`, when === k,
-      () => { if (when !== k) send('rules', [`mutwhen=${k}`], null, ['rules', [`mutwhen=${when}`]]); }));
-    const ns = MUT_MIN.concat(MUT_MIN.includes(min) ? [] : [min]).sort((a, b) => a - b);
-    const mins = when === 'off' ? null : seg(`${name}: minimum score`, ...ns.map((n) => choice(`${n}%`, `mutmin-${n}`,
-      `${name}: minimum score ${n}%`, min === n, () => { if (min !== n) send('rules', [`mutmin=${n}`], null, ['rules', [`mutmin=${min}`]]); })));
-    el.append(row('mutation', name, "each choice adds mutation runs of a card's changed test files to those steps; each file must score at least the minimum",
-      seg(name, ...whens), mins));
-    if (typeof r.mutidle !== 'boolean') return;
-    const idle = 'Automatic idle mutation checks';
-    const choices = ['On', 'Off'].map((label) => {
-      const value = label.toLowerCase(), selected = r.mutidle === (value === 'on');
-      return choice(label, `mutidle-${value}`, `${idle}: ${label}`, selected, () => {
-        if (!selected) send('rules', [`mutidle=${value}`], null, ['rules', [`mutidle=${r.mutidle ? 'on' : 'off'}`]]);
-      });
-    });
-    el.append(row('mutidle', idle, 'check test files on main when the machine is idle. Checks you ask for still run when this is off', seg(idle, ...choices)));
-  }
   // Serena (Models): the record's rules.serena (`control rules serena=<role,...|off>`), the card sessions that start
   // with Serena, one checkbox a role; under them the snapshot's serena, what the build machine found. With serena not
   // installed there, a box that is off is disabled (a box that is on can still turn its role off), and a rule that names
@@ -558,8 +532,8 @@
   }
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, suiteDefault } = shared);
-    // MUT_WHEN, MUT_MIN, SERENA_ROLES, the suite machine's kinds and its control: the Presets editor's rows and preview.
-    return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
-      MUT_WHEN, MUT_MIN, SERENA_ROLES, SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
+    // SERENA_ROLES, the suite machine's kinds and its control: the Presets editor's rows and preview.
+    return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
+      SERENA_ROLES, SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
   });
 })();

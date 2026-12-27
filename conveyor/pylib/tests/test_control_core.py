@@ -574,39 +574,14 @@ class RuleBoundaries(Base):
                                                    (1.5, "its rules (blockrun) is not"), ("3", "field rules"),
                                                    (None, "field rules"), (True, "field rules")))
 
-    def test_mutation_rule_boundaries(self):
-        """Bug caught: mutwhen lost its default off, refused build or both, or accepted wrong words or casing; mutmin
-        lost its default 70, refused 1 or 100, or accepted 0, >100, leading zeros, fractions, off or negative values
-        (via `control rules` or a stored file); or a refusal changed the record."""
-        bad_when = ("all", "Build", "on", "")
-        bad_min = ("0", "101", "07", "70.5", "off", "-1", "")
-        r = self.read_current()
-        self.assertEqual((r["rules"]["mutwhen"], r["rules"]["mutmin"]), ("off", 70))
-        self.assert_rule_bad_values("mutwhen", bad_when)
-        self.assert_rule_bad_values("mutmin", bad_min)
-        r = self.rec("rules", "mutwhen=test", "mutmin=1", keys=["prefix=area:"])
-        self.assertEqual((r["rules"]["mutwhen"], type(r["rules"]["mutmin"]), r["rules"]["mutmin"]), ("test", int, 1))
-        self.assertEqual(self.rec("rules", "mutmin=100", keys=["prefix=area:"])["rules"]["mutmin"], 100)
-        r = self.rec("rules", "mutwhen=off", keys=["prefix=area:"])
-        self.assertEqual((r["rules"]["mutwhen"], r["rules"]["mutmin"]), ("off", 100))
-        for w in ("build", "both"):
-            with self.subTest(mutwhen=w):
-                self.assertEqual(self.rec("rules", f"mutwhen={w}", keys=["prefix=area:"])["rules"]["mutwhen"], w)
-        self.assert_rule_bad_values("mutwhen", bad_when)
-        self.assert_rule_bad_values("mutmin", bad_min)
-        r = self.read_current()
-        self.assertEqual((r["rules"]["mutwhen"], r["rules"]["mutmin"]), ("both", 100))
-        for w in ("off", "test", "build", "both"):
-            self.put({"rules": {"mutwhen": w}})
-            self.assertEqual(self.read_current()["rules"]["mutwhen"], w)
-        for m in (1, 100):
-            self.put({"rules": {"mutmin": m}})
-            self.assertEqual(self.read_current()["rules"]["mutmin"], m)
-        self.assert_stored_bad_values("mutwhen", (("all", "field rules"), ("Build", "field rules"),
-                                                  (True, "field rules"), (None, "field rules")))
-        self.assert_stored_bad_values("mutmin", ((0, "its rules (mutmin) is not"), (101, "its rules (mutmin) is not"),
-                                                 (70.5, "its rules (mutmin) is not"), (-1, "its rules (mutmin) is not"),
-                                                 ("70", "field rules"), (None, "field rules"), (True, "field rules")))
+    def test_legacy_mutation_rules_load_but_cannot_be_set(self):
+        legacy = {"mutidle": True, "mutwhen": "both", "mutmin": 80}
+        self.assertTrue(legacy.keys().isdisjoint(self.read_current()["rules"]))
+        self.put({"rules": legacy})
+        rules = self.read_current()["rules"]
+        self.assertEqual({k: rules[k] for k in legacy}, legacy)
+        for arg in ("mutidle=off", "mutwhen=test", "mutmin=70"):
+            self.assert_rule_refused((arg,), arg, keys=("prefix=area:",))
 
     def test_usd_limit_boundaries(self):
         """Bug caught: cardusd or issueusd lost its default (10, 25), failed to store off as 0, refused 1 or 100000,
@@ -770,7 +745,7 @@ class RuleBoundaries(Base):
         self.rec("rules", "cardusd=7", keys=["prefix=area:"])
         cases = (
             (("issueusd=5", "cardusd=-1"), ("prefix=area:",), "cardusd=-1", None),
-            (("blockrun=10", "mutwhen=all"), ("prefix=area:",), "mutwhen=all", None),
+            (("blockrun=10", "mutwhen=both"), ("prefix=area:",), "mutwhen=both", None),
             (("push=on", "visible=shadow"), ("prefix=area:",), "visible=shadow", None),
             (("cardusd=5", "teststeponly=on", "testskip=on"), ("prefix=area:",), None,
              "control rules: testskip=on with teststeponly=on is refused"),
@@ -782,9 +757,9 @@ class RuleBoundaries(Base):
         for args, keys, bad_arg, expect in cases:
             with self.subTest(args=args):
                 r = self.assert_rule_refused(args, bad_arg, keys=keys, expect=expect)
-                self.assertEqual([r["rules"][k] for k in ("cardusd", "issueusd", "blockrun", "mutwhen", "push",
+                self.assertEqual([r["rules"][k] for k in ("cardusd", "issueusd", "blockrun", "push",
                                                           "teststeponly", "testskip", "teststep")],
-                                 [7, 25, 3, "off", False, False, False, "on"])
+                                 [7, 25, 3, False, False, False, "on"])
 
     def test_unknown_nested_rule_keys_preserved_with_defaults_and_top_level_unknowns(self):
         """Bug caught: a newer engine's unknown nested rule keys or top-level unknown keys were refused on read,

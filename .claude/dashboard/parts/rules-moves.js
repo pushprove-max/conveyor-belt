@@ -73,7 +73,7 @@
   // The words of each action's change (words), from its args a.
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : action === 'relnotes' ? 'Release notes' : action} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'card account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { relnotes: 'Release notes', followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', grown: 'Split grown changes', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', overlap: 'Check for overlapping work', docsweeps: 'Auto-file docs sweeps',mutidle: 'Automatic idle mutation checks', nightly: 'Nightly whole-suite test', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit', reviewsmax: 'Most reviews per card', reviewsmin: 'Least reviews per card', minorstop: 'Minor findings end the reviews', quiet: 'Quiet hours (UTC)' };
+  const RULE_WORDS = { relnotes: 'Release notes', followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', grown: 'Split grown changes', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', overlap: 'Check for overlapping work', docsweeps: 'Auto-file docs sweeps', nightly: 'Nightly whole-suite test', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit', reviewsmax: 'Most reviews per card', reviewsmin: 'Least reviews per card', minorstop: 'Minor findings end the reviews', quiet: 'Quiet hours (UTC)' };
   // The five switches of Skip GitHub issues for (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
@@ -235,15 +235,14 @@
       if (['healsdays', 'batchsize', 'followupdepth', 'reviewsmax', 'reviewsmin'].includes(key)) { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen; Batch card size; the follow-up depth cap; the most and least reviews per card
       if (key === 'cardusd' || key === 'issueusd' || key === 'dayusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
       if (key === 'pushbatchwhen') { r.rules[key] = /^\d+$/.test(o) ? Number(o) : o; return; } // a number of landings, or a UTC time HH:MM
-      if (key === 'pushbatchtests' || key === 'teststep' || key === 'mutwhen') { r.rules[key] = o; return; } // linked or all; on or solo; off, test, build or both
-      if (key === 'mutmin') { r.rules[key] = Number(o); return; } // the minimum score of Mutation checks, 1 to 100
+      if (key === 'pushbatchtests' || key === 'teststep') { r.rules[key] = o; return; } // linked or all; on or solo
       if (key === 'serena') { r.rules[key] = o === 'off' ? [] : o.split(',').sort(); return; } // the roles, sorted as the record keeps them
       if (key === 'quiet') { r.rules[key] = o === 'off' ? null : o; return; }
       if (!isArea(key)) { r.rules[key] = o === 'on'; return; }
       const never = list(r.rules.never).filter((y) => y !== key);
       r.rules.never = o === 'off' ? never.concat([key]) : never;
     });
-    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : k === 'mutwhen' || k === 'mutmin' ? 'mutation' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'willcheck', 'bugproof', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'grown', 'pick', 'healsdays', 'batchsize', 'followupdepth', 'overlap', 'relnotes', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'mutidle', 'cardusd', 'issueusd', 'dayusd', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop', 'p3fix', 'quiet'].includes(k) ? k : 'build'];
+    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'willcheck', 'bugproof', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'grown', 'pick', 'healsdays', 'batchsize', 'followupdepth', 'overlap', 'relnotes', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'cardusd', 'issueusd', 'dayusd', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop', 'p3fix', 'quiet'].includes(k) ? k : 'build'];
   }
   // A setting as the record would hold it once the host takes it, and the row it is in; null for an action that is
   // not one setting (release, order, unpin...): those show when the host answers.
@@ -388,11 +387,11 @@
   const ROWKEYS = {
     build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], quiet: R('quiet'), guard: ['guard'], guard5h: ['guard5h'],
     atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], 'fix-session': ['fixSession'], suite: ['suiteMachine'], p3fix: R('p3fix'), bugproof: R('bugproof'), failfast: R('failfast'), teststep: R('teststep'),
-    teststeponly: R('teststeponly'), testskip: R('testskip'), mutation: R('mutwhen', 'mutmin'), cores: [], builder: ['model'], reviewer: ['reviewer'],
+    teststeponly: R('teststeponly'), testskip: R('testskip'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeSkipP01', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
     relnotes: ['relnotes', 'rules.relnotes'],
     'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
-    split: R('split'), grown: R('grown'), pick: R('pick'), healsdays: R('healsdays'), batchsize: R('batchsize'), followupdepth: R('followupdepth'), overlap: R('overlap'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), healbatch: R('healbatch'), nightly: R('nightly'), mutidle: R('mutidle'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
+    split: R('split'), grown: R('grown'), pick: R('pick'), healsdays: R('healsdays'), batchsize: R('batchsize'), followupdepth: R('followupdepth'), overlap: R('overlap'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), healbatch: R('healbatch'), nightly: R('nightly'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
     push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), willcheck: R('willcheck'), visible: R('visible'),
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),

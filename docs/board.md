@@ -2317,7 +2317,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 3. **Belt & lanes**: Cards at once, Lanes and Quiet hours (UTC).
 4. **Testing & checks**: Lint check, What the review will check, Prove a bug card's tests, Run the Test step,
    Skip Test step at 1 card at once,
-   Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure, Mutation checks,
+   Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure,
    Release suite mode, Test files at once, Release suite runs on and Nightly whole-suite test.
 5. **Landing & push**: Approve visible changes, Auto-push landed cards, Send landed cards to, Merge pull request, Test before a push
    and Batch pushes after combined tests.
@@ -2741,7 +2741,6 @@ for the capability comparison table.
      is set and **Run the Test step** is Off (the rule Skip the Test step is on), no card runs the Spine, and the row
      shows the warning chip "The Spine is set, but cards do not run it: Skip the Test step is on". Click it to go to
      **Run the Test step**. A project whose Conveyor does not give the Spine to the Board shows no Card Spine row.
-   - **Mutation testing**: The mutation settings have no effect on card steps or idle time. Choose files on the Tests page to run a [mutation check](../conveyor/README.md#mutation-checks).
    - **Release test suite**: **Test files at once** is the most test files a parallel release suite runs together. The
      default is 2, and the next parallel run reads it. A **Run full test suite** or **Push landed** run holds at most
      this many test slots, its test files and their test cases together. If the number is above the machine's test

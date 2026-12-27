@@ -1670,8 +1670,7 @@ Reading the belt:
   no sign-in, so `gh` is true and `ghReached` reports whether Conveyor can use the issue folder.
   The `stuck` list of the health record names an open card
   with no new step and no output for longer than the pack's `tunables.stuck`, or `tunables.sessionStuck` for a build,
-  fix or rebase session. The files of a card's mutation check, `<card>.mut` and `<card>.mut.*` in the cards folder,
-  count as its output in each step. CPU use by a program under the card's process stops the card from going on the list
+  fix or rebase session. CPU use by a program under the card's process stops the card from going on the list
   for this reason: the card's live record keeps the time of that use as `treeCpuAt`. A process stopped by a signal does
   not count. A card can still go on the list for other reasons, for example a stopped process or a test case that runs
   too long. A listed session says what runs in `process`. `gone` means that the card's process ended. `idle` means that

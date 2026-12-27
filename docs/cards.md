@@ -495,7 +495,7 @@ any card whose issue names a path in `pipelineFiles`, and any retried card. The 
 [Pick settings](configuration.md#pick-settings), also when that rule is Off. Conveyor gives such a session
 `CONVEYOR_PLAN_REQUIRED=1`, and its brief tells it where to write the plan. Each other session gets
 `CONVEYOR_PLAN_REQUIRED=0`, so the guard is off: the build of a `small docs` card on its first try, every fix, test fix
-and rebase session, and the repair after a weak mutation score. The guard changes no tool of the session. Each new
+and rebase session. The guard changes no tool of the session. Each new
 build session starts with no plan, and so does a try that starts again from nothing after an API refusal or a stall:
 Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan. When it is on, it refuses other Edit,
 Write and MultiEdit calls until a complete plan is in the file `plan` in the card's briefs folder. The plan
@@ -1267,8 +1267,8 @@ either value of Fix session. These
 are the fixes for docs lines, the project's checks, lint, the persisted-contract check, a change with no linked test,
 a change split for its size, and missing commit trailers. Some of these checks run before the review, some in the
 Test step, and the trailer check runs before the card lands. When the card's brief is still in that session, the fix
-gets only its own part of the prompt. A session that the mutation check continues also gets only the mutants and its
-fix instructions. A Claude fix continues the last session only when the fix has the same
+gets only its own part of the prompt.
+A Claude fix continues the last session only when the fix has the same
 tools, Serena and route as that session had. A continued Claude fix that gets only its own part of the prompt does
 not get the Serena line again. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new

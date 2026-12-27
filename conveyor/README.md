@@ -257,7 +257,6 @@ If Conveyor cannot find a light model, set the seat with the command above.
   Start and end must differ. Overnight wrap windows such as `22:00-06:00` are supported. While UTC time is inside the
   window (from start up to end, excluding end), Conveyor starts no new cards and reports
   `paused by quiet hours (until <HH:MM> UTC)`. Running cards finish, and picks resume when the window ends.
-- `mutidle`, `mutwhen` and `mutmin` no longer start [mutation checks](#mutation-checks) or set a passing score.
 - `cardusd` and `issueusd`: the dollars a card, and all the cards of one issue together, can spend before a session
   does not start and the card is blocked, a whole number from 1 to 100000, or `off`
   (`conveyor.sh control rules cardusd=<dollars|off>`; [Dollar limits](../docs/configuration.md#dollar-limits)). When
@@ -265,7 +264,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   rebase session gets the smaller of the dollars left under the active limits as its `--max-budget-usd`. With less
   than $1 left under any active limit, the session does not start and the card is blocked.
 
-Every rule is on by default, except `mutidle`, `p3fix`, `push` and `visible`, which are off, `pick` and `grown`, which are `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
+Every rule is on by default, except `p3fix`, `push` and `visible`, which are off, `pick` and `grown`, which are `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
@@ -4020,7 +4019,7 @@ in the state folder. The full `snapshot` command includes `text`, the last 16,00
 
 A mutation check asks: does a test file fail when the code it tests is wrong? It makes small changes (mutants) to
 the source files the test file covers, runs the test file on each one, and records which mutants the test file
-caught. You choose the files to check. Cards and idle loops run no mutation checks.
+caught. You choose the files to check.
 
 `conveyor.sh mutate <test file>` checks one test file of main now. A path that is not a test file of main (a file
 whose own name has `.test.` or `.spec.` in it, or a file the pack's own `tests.patterns` match) is refused (exit 2), and so is a second check while one runs. One
@@ -4041,7 +4040,7 @@ check:
   `test.fileCommand` on a test slot, and puts the line back from `HEAD`. No other test file runs with it, so only that
   file can catch the mutant. If putting the mutated source back from `HEAD` fails, the check ends at once and runs no
   later mutant on the changed source.
-- Each mutant run ends as `killed`, `survived`, `noresult` or `stopped` (when another card's test run preempts an idle
+- Each mutant run ends as `killed`, `survived`, `noresult` or `stopped` (when another card's test run interrupts a
   check). A mutant counts as `killed` only on a completed non-zero run where `testfails()` reports a non-empty named
   failed test case in the target test file. An exit `0` completed run counts as `survived`. Every other non-zero or
   incomplete run counts as `noresult`. That includes a file-level failure with no named case (such as a syntax or import

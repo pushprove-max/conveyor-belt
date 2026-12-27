@@ -711,9 +711,8 @@ linked test file. The Rules tab's row in Capacity sets the rule, as do `conveyor
 `teststep=on`.
 
 Use **Mutation check** on the Tests page to [check a file](../conveyor/README.md#mutation-checks).
-Card steps and idle loops run no mutation checks.
 
-With `mutwhen=off`, Conveyor withdraws a Done-when item that sets a mutation target unless the owner's decisions
+Conveyor withdraws a Done-when item that sets a mutation target unless the owner's decisions
 name it. The build and review briefs list the item under `Withdrawn`. If Conveyor withdraws every item, it blocks
 the card before the build and leaves the issue open. To keep the target, name the item in the owner's decisions.
 
@@ -2401,7 +2400,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - `fixSession`: where a review fix or a test fix runs. With `resume`, the default, the fix resumes the card's build
   session within the time limit for its CLI. With `fresh`, each such fix starts a new session with the same prompt, as
   it does when no session can be resumed. The fixes of the checks that run before a card lands (docs, lint, project
-  checks and the others) and the Mutation checks resume the build session with either value. With `fresh`, the one
+  checks and the others) resume the build session with either value. With `fresh`, the one
   fix round of a review's `harm` P2 findings does not run, as when the session goes cold: Conveyor files those
   findings ([Cards](cards.md)).
   `conveyor.sh control fix-session resume|fresh` sets it, as does Fix session on the Rules tab. Each fix line in the
@@ -2796,7 +2795,7 @@ off, Split large issues on, Pick settings off, lint on, Prove a bug card's tests
 tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, linked tests). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
-`harmbatch` and `healbatch` are off, `mutwhen` is `off` with `mutmin` 70, `serena` and Never build are empty, and
+`harmbatch` and `healbatch` are off, `serena` and Never build are empty, and
 reviews are 3 to 4. Factory default sets no seat, model, CLI or account. A rule that a control record does not hold
 keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you confirm its values in the Board's Setup with
 **Factory defaults** picked on Step 0 (clicking **Keep this value** on a row saves that rule's preset value at once,
@@ -2811,7 +2810,7 @@ issue. It can also set the lanes (`lanes`) and whether they lend themselves (`la
 Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), Fix session
 (`fixSession`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
-`batchsize` (Batch card size), `docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build),
+`batchsize` (Batch card size), `docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `never` (Never build),
 `serena`, `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
 A preset never holds the per-card settings
 (`cards`), `filing`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.

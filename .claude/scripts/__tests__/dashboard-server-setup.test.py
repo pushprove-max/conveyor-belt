@@ -109,7 +109,6 @@ class Setup(unittest.TestCase):
         self.assertEqual(dh.ds.setup_rules('rules', [f'{prefix}engine=off']), ['never'])
         self.assertEqual(dh.ds.setup_rules('rules', ['P0=on', 'P3=off', 'followups=on']), ['build'])
         self.assertEqual(dh.ds.setup_rules('rules', ['pushbatchwhen=2', 'pushbatchtests=all']), ['pushbatch'])
-        self.assertEqual(dh.ds.setup_rules('rules', ['mutwhen=test', 'mutmin=80']), ['mutation'])
         self.assertEqual(dh.ds.setup_rules('rules', ['reviewsmax=5', 'reviewsmin=2', 'minorstop=on']),
                          ['reviewsmax', 'reviewsmin', 'minorstop'])
 

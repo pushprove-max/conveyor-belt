@@ -3,12 +3,13 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# With mutation checks off, a card with only mutation targets closed its issue before build.
+# A retired mutation setting must not send a card with only mutation targets to build or close its issue.
 t_dwmutblock() {
   setup '[]'
   fx_wt : page.md old
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'c=c7 n=7 wt=$FXWT br="" mode=""
+    CARDCTL="{\"rules\":{\"mutwhen\":\"both\"}}"
     issue="{\"body\":\"## Done when\\n- Mutation score 90%\\n- Kill all mutants\"}"
     block() { echo "$4"; }
     keptrep() { exit 2; }

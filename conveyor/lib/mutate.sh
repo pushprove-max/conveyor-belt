@@ -142,8 +142,6 @@ mutapply() { # <worktree> <file> <mutant json>
   fi
   rm -f "$1.mutsrc"
 }
-# Done-when withdrawal still reads the card's rule (dwgoneargs()).
-mutwhen() { jq -r '.rules.mutwhen' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null; }
 mutrecs() { # every check's record, a JSON list
   local fs=()
   [ ! -d "$MUTS" ] || fs=("$MUTS"/*.json)

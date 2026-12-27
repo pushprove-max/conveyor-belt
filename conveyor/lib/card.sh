@@ -8,7 +8,7 @@
 . "$HERE/lib/slices.sh" && . "$HERE/lib/willcheck.sh" || exit 1 # willcheck(), the section `# What the review will check` of the build's and the fix's prompts
 . "$HERE/lib/modelpick.sh" && . "$HERE/lib/tuningdocs.sh" || exit 1 # tuningdocs.sh: the size of the card's rules and brief, for tuning (tn_briefsize())
 . "$HERE/lib/lint.sh" || exit 1
-. "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" && . "$HERE/lib/mockup.sh" && . "$HERE/lib/mutate.sh" && . "$HERE/lib/cardgit.sh" || exit 1 # cardgit.sh: the card's git calls between its steps under STUCK (cardgit(), cardhung()); decision.sh: a build session's question to the owner (askowner()); mockup.sh: the issue's approved mockup (cardmockup()); mutate.sh: mutwhen() for dwgoneargs()
+. "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" && . "$HERE/lib/mockup.sh" && . "$HERE/lib/mutate.sh" && . "$HERE/lib/cardgit.sh" || exit 1 # cardgit.sh: the card's git calls between its steps under STUCK (cardgit(), cardhung()); decision.sh: a build session's question to the owner (askowner()); mockup.sh: the issue's approved mockup (cardmockup())
 began() { # <card> <issue> <what begins> [<more fields of the start line, a JSON object>]
   local e=''; [ -n "${4:-}" ] || [ "$3" != test ] || [ -z "${tbefore:-}" ] || set -- "$1" "$2" "$3" "$(jq -cn --arg b "$tbefore" '{before: $b}')" # a test step's start line in pretest() (lib/cardland.sh: tbefore), as settle()'s in its fit onto main there, is marked before: "review", so the Board draws no landing (track.jq)
   case $3 in build | fix | rebase) [ -z "${kwp:-}" ] || warmoff "$1" ;; esac; [ "$3" != fix ] || rm -f "$CARDS/$1.shots.d/count"; switchcode "$1" "$3"; rm -f "$CARDS/$1.firsttry" "$CARDS/$1.firsttry.new" "$CARDS/$1.reviewed"; capmark "$1" "$3"; [ "$3" != review ] || reviewclock # <worktree>.shots.d/count: each fix round gets its own SHOTS_MAX runs of `conveyor.sh shots` (commands/shots.sh), for the pictures its review asks for; warmoff(): the card's keep-warm ping (kwp, lib/claudelast.sh) ends and is joined before a session of the card writes <worktree>.claudelast; capmark(): lib/runwake.sh; reviewclock(): the review step's clock, for its line's bookSec (lib/records.sh)
@@ -512,7 +512,7 @@ greenclose() { # <card> <issue number> <worktree>
 cardbuild() {
   if [ -z "$br" ] && [ "$mode" != land ] && [ "$mode" != review ] && [ "$mode" != merge ]; then
     if dwallgone "$issue"; then
-      block "$c" "$n" "$wt" "build: $GONECLOSE. Copy the items you want to keep under $DECIDEHEAD in the issue and retry, or close the issue."
+      block "$c" "$n" "$wt" "build: every Done-when item asks for a mutation result. Mutation checks run only on request. Copy the items you want to keep under $DECIDEHEAD in the issue and retry, or close the issue."
       return
     fi
     more=''
