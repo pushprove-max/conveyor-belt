@@ -134,6 +134,45 @@ class Archived(unittest.TestCase):
         for key in ("ready", "waiting"):
             self.assertEqual(q["picks"][key], expected["picks"][key])
 
+    def test_live_lost_checked_push_when_pre_upgrade_landing_left_recent(self):
+        card = "c20261001T000000-ex-8"
+        lines = [x.replace("2026-11-10", "2026-10-01") for x in (
+            line(card, 8, "picked", "00:00:00"),
+            line(card, 8, "landed", "00:01:00", sha="d" * 40, open=["D1"]),
+            line(card, 8, "pushed", "00:02:00"),
+            line(card, 8, "issue", "00:03:00"))]
+        name = "cards-2026-10.jsonl.gz"
+        self.gz(name, lines)
+        asm.write(os.path.join(os.path.dirname(self.st), "github", "issues"), json.dumps([dict(asm.ISSUES[0], number=8)]))
+        ended = os.path.join(self.arch, "ended.jsonl")
+        asm.write(ended, "\n".join(lines[:-1]) + "\n")
+        recent = os.path.join(self.arch, "recent.jsonl")
+
+        def live():
+            rc, out, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            snap = json.loads(out)
+            self.assertNotIn(card, [r["card"] for r in snap["belt"]])
+            self.assertIn((8, 1), [(r["issue"], r["landedOpen"]) for r in snap["open"]["held"]])
+
+        def append_after_copy(f, stage):
+            # A concurrent archive append must not expose a partial gzip member to the live reader.
+            if stage == "copied":
+                with open(os.path.join(self.arch, name), "ab") as dst:
+                    dst.write(gzip.compress(b"next")[:5])
+
+        with mock.patch("time.time", return_value=asm.NOW):
+            asm.write(recent, "\n".join(lines) + "\n")
+            live()
+            asm.write(recent, "")
+            with mock.patch.object(asm.assemble.procs, "snaphook", append_after_copy):
+                live()
+            # A new archive move invalidates the fold but should not reread old checks.
+            with open(ended, "a", encoding="utf-8") as dst:
+                dst.write(ARCHIVE[0] + "\n")
+            with mock.patch.object(rowsio, "archived", side_effect=AssertionError("archive reread")):
+                live()
+
     def summary(self):
         name = "cards-2026-11.jsonl.gz"
         self.gz(name, ARCHIVE)

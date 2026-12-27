@@ -44,6 +44,23 @@ t_snaplivearchive() {
   ' <<<"$s" >/dev/null || fail "live lost archived cards: $(jq -c '{week:.metrics.week,cost:.cost.week,reviewStops,held:.open.held}' <<<"$s")"
 }
 
+# Live mistook a checked push for a failed close once the landing left recent.jsonl.
+t_snapoldlandedopen() {
+  local -x CONVEYOR_STDB_DIRECT=1
+  local tm s
+  setup "$(issue 8 2026-11-01 P2 | jq -cs .)"
+  tm=$(utcat "$((EPOCHSECONDS - 30*86400))")
+  keptline c0-8 8 picked "$tm"
+  keptline c0-8 8 landed "$tm" '{"sha":"dddddddddddddddddddddddddddddddddddddddd","open":["D1"]}'
+  keptline c0-8 8 pushed "$tm"
+  keptline c0-8 8 issue "$tm"
+  fx_in 'archiverun'
+  [ -s "$ST/archive/ended.jsonl" ] && [ ! -s "$ST/archive/recent.jsonl" ] || fail "expected only an old landing"
+  s=$(loop snapshot --live --fresh) && jq -e '
+    all(.belt[]; .card != "c0-8") and any(.open.held[]; .issue == 8 and .landedOpen == 1)
+  ' <<<"$s" >/dev/null || fail "live lost the unmet item on #8: $(jq -c '{belt:[.belt[].card],held:.open.held}' <<<"$s")"
+}
+
 # Only the history command joins the component the snapshot writes for the Board.
 t_snaphistoryrest() {
   setup '[]'

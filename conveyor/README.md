@@ -537,7 +537,7 @@ It moves at most 2,000 cards in one run, the oldest first. The next run takes th
 The card records' lines go to
 `cards-YYYY-MM.jsonl.gz`, and the card's lines in `retried.jsonl` go to `retried-YYYY-MM.jsonl.gz`. The month is the
 month of the card's last line. A landed card also gets one line in `landed.tsv` in the state folder: the card, the
-issue, the commit and the time. The end lines of each moved card (picked, landed, pushed, closed, blocked) stay in
+issue, the commit and the time. The end lines of each moved card (picked, landed, pushed, issue, closed, blocked) stay in
 `archive/ended.jsonl`, with its test runs. The pick reads these two files, so it does not pick a landed or shut issue
 again. The main-red fix cards and `conveyor.sh land-branch` read the ended list too, and the Tests page keeps the
 card's test runs. The same run moves each line of `dispatch.jsonl` and `overlap.jsonl` that is more than 2 days old to
@@ -4250,9 +4250,13 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 
 Use `conveyor.sh snapshot --live` for the Board's live record. Add `--fresh` to build it now.
 The live record reads `archive/recent.jsonl` for this week's totals and the previous week's totals.
-If that file is missing, the first live read builds it from the monthly archives. Later live reads
-skip those archives. For the queue, Conveyor also checks `archive/ended.jsonl` for older cards and
-the entry IDs on their `picked` lines. Finished cards stay in `testactions/cards.json` but leave
+If that file is missing, the first live read builds it from the monthly archives. If an older
+archive omitted issue checks from `archive/ended.jsonl`, Conveyor reads them from the monthly
+archives when it first needs them and saves them for later reads.
+For the queue, Conveyor also checks `archive/ended.jsonl` for older cards and
+the entry IDs on their `picked` lines. The `issue` line tells the Board that Conveyor checked the
+issue after the push. If Done-when items kept the issue open, the Board counts it as held.
+Finished cards stay in `testactions/cards.json` but leave
 the queue. Cards given back for another try stay in the queue.
 A live read leaves the history file alone. When the live
 record shows a change to the ledger, the next `conveyor.sh history` updates the file.

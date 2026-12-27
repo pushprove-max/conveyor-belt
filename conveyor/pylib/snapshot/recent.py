@@ -52,11 +52,21 @@ def join(f, k, c, rows, ended, opened):
         lines = k.recent.decode().splitlines()
         missing = keep - records.qcards(lines)
         lines.extend(enc(x) for x in ended if x["card"] in missing)
+        # Older ended lists omitted issue checks. Cache them across changes to the reporting weeks.
+        unchecked = {x["card"] for x in ended if x.get("step") == "pushed" and x.get("issue") and x.get("pr") is None}
+        unchecked.difference_update(x["card"] for x in ended if x.get("step") == "issue")
+        if missing & unchecked:
+            def checks():
+                return [x for month in k.archat for x in records.loads(rowsio.archived([month], k.cards))
+                        if x.get("step") == "issue" and x.get("card") in unchecked]
+
+            saved = parts.keyed(f, "archivechecks", tabs.digest(sorted(unchecked)), checks)
+            lines.extend(enc(x) for x in saved if x["card"] in missing)
         arch, groups = rowsio.archfold(lines, c)
         selected = {card: groups[card].decode() for card in whole.intersection(groups)}
         return arch, rowsio.archpush(lines), rowsio.judgedline(lines), selected
 
-    key = tabs.digest(linesum.sha(k.recent), k.ended, sorted(keep), sorted(whole), rowsio.archversion(f, c))
+    key = tabs.digest("archivechecks", linesum.sha(k.recent), k.ended, sorted(keep), sorted(whole), rowsio.archversion(f, c))
     arch, pushes, judged, selected = parts.keyed(f, "recent", key, fold)
     raw = {card: text.encode() for card, text in selected.items()}
     return rowsio.archjoin(arch, k.cards, rows, c, raw), pushes, judged, keep
