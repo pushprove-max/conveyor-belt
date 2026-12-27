@@ -171,7 +171,7 @@ t_fixcontext() {
     priv="" p1="" rep="" ended="{}" rline=$(<"$T/$CASE/line")
     mkdir -p "$wt/.claude" && printf "%s\n" "$BUGLOCK" a.txt owner.test.sh still.test.sh > "$wt/$BUGLOCK" || exit 1
     echo unstaged >> "$wt/b.txt"
-    afterreview() { after=fix; }
+    afterreview() { atmax=""; after=fix; }
     reviewlines() { :; }
     bugdecided() { bugunlock "$1" "{\"at\":\"owner.test.sh:2\"}"; }
     willcheck() { :; }

@@ -326,9 +326,8 @@ fallbackrule() {
 REVIEWHEAD='Review the staged change in this worktree (`git diff --cached`) against the issue below.'
 REUSECHECK='Search the repo for existing equivalents before approving new helpers. A change that writes its own copy of a helper, parser, formatter or fact the project already has, in place of using it, is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid).'
 # shellcheck disable=SC2034 # used in lib/card.sh and lib/review.sh
-FIXREVIEW='Review the fix of the last review'"'"'s findings, not the whole staged change: the rest of the change passed
-its earlier review. The fix'"'"'s diff and the findings it was told to fix are under `# This review follows a fix`
-below. The staged change (`git diff --cached`) and the issue below are context for the fix only. Leaving a duplicate
+FIXREVIEW='Review the fix of the last review'"'"'s findings, not the whole staged change. See `# This review follows a fix`
+for the diff and findings. Use `git diff --cached` and the issue only for context. Leaving a duplicate
 helper, parser, formatter, style or fact behind still fails the reuse check below.'
 REVIEWT=$REVIEWHEAD' Do not run tests or
 builds. Do not write that tests or builds were not run. The card rules, under `# Rules` above when a card has them,
@@ -342,9 +341,8 @@ Proof: <proof>`. The levels:
   name or message, a small inconsistency, or dead code the change left).
 If you cannot read a mockup or visual spec cited by the issue in the worktree or at `<worktree>.mockup.html`
 and the card improvised UI markup without it, report a [P1] finding.
-When a finding says that a visible change or text falls outside what `Visible change approved:` covers,
-including wording outside the approved table, put `[visible-unapproved]` immediately after its level,
-before any other mark or id. Example: `[P1] [visible-unapproved] [E2] a.txt:2 The table does not approve this sentence.`
+For visible changes beyond `Visible change approved:`, including wording outside the approved table,
+put `[visible-unapproved]` right after the level, before other marks or ids.
 A finding whose fix changes no behaviour (a comment, dead code, or a redundant check, never a copy of an existing helper, parser, formatter, style or fact) has the mark `[cleanup]` after
 its level and any other mark, as `[P3][cleanup] file:line what. Proof: <proof>`: its follow-up is a cleanup, with no
 test that must fail. When the issue has a line that starts `Cleanup:`, a change to what the code does is a finding.
@@ -374,10 +372,8 @@ Fifteen checks hold on every review:
 - '"$REUSECHECK"'
 - <fallbacks>
 - A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
-- unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that
-  the issue does not ask for) is a P1 finding.
-- a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is
-  never a reason to cut scope the issue needs.
+- unrequested placeholder UI (always disabled controls, stub screens, "coming soon") is a P1 finding.
+- a smaller change that fully solves the issue is a finding. Name it and explain why it covers the full scope.
 - An `Assumed:` line the issue does not support is a finding.
 - a change to some values of a fixed set (a status, an enum, a flag) where an unchanged value now gets a wrong result is a finding.
 - an id or handle the code held, used again after a call that can make it invalid, is a finding.
