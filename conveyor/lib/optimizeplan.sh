@@ -90,10 +90,13 @@ oprun() {
   sleep "$lim" & timer=$!
   ( unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
     export PATH=$CARDS/testactions/bin:$PATH CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh
-    git -C "$MAIN" worktree add -q --detach "$work" "$sha" && deps "$work" && slot_pool &&
-      { [ -n "$SLOT_HOME" ] || { slot_take && slot_mine; }; } && cd "$work" || exit 1
-    exec bash "$HERE/tools/caseprofile.sh" "$file"
-  ) > "$f.profile" & tp=$!
+    # Keep the setup command with its output in tarun's five-line error tail.
+    local setup
+    setup=$({ git -C "$MAIN" worktree add -q --detach "$work" "$sha" && deps "$work"; } 2>&1) ||
+      { printf 'the copy of %s it runs in could not be made: %s\n' "$BRANCH" "${setup//$'\n'/ }" >&2; exit 1; }
+    slot_pool && { [ -n "$SLOT_HOME" ] || { slot_take && slot_mine; }; } && cd "$work" || exit 1
+    exec bash "$HERE/tools/caseprofile.sh" "$file" > "$f.profile"
+  ) & tp=$!
   [ -n "$stopped" ] || { wait -n -p ended "$tp" "$timer"; rc=$?; }
   if [ "${ended:-}" != "$tp" ]; then
     taend "$tp"; wait "$tp" 2>/dev/null
@@ -103,7 +106,10 @@ oprun() {
   wait "$timer" 2>/dev/null
   tadrop "$work"
   [ -z "$stopped" ] || return 0
-  [ "$rc" = 0 ] || { echo "caseprofile failed for $file (exit $rc)" >&2; return "$rc"; }
+  if [ "$rc" != 0 ]; then
+    [ ! -f "$f.profile" ] || echo "caseprofile failed for $file (exit $rc)" >&2
+    return "$rc"
+  fi
   profile=$(jq -ce --arg f "$file" --arg h "$sha" 'select(.file == $f and .sha == $h)' "$f.profile") ||
     { echo "caseprofile did not report $file at $sha" >&2; return 1; }
   hv=$(jq -c '{profile:.}' <<<"$profile") || return

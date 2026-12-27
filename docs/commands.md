@@ -734,6 +734,7 @@ Tests:
   `testaction judge` checks test health, failures and hollow cases.
   `testaction optimize <file>` profiles one file at the tip of main and prints the plan ID. The Tests seat reads
   the profile. Only an `OPTIMIZE` verdict gets a second read. Neither session changes the files or queues a card.
+  If `worktree.setup` fails before profiling starts, the plan records the command and its error.
   `testaction optimize stop <id>` stops a running or queued plan.
   `testaction optimize-bulk <file>...` plans up to 5 files by recent total CPU time, one at a time.
   `testaction suite-plan [--target <minutes>]` asks the Tests seat, in a read-only session, for a plan that makes

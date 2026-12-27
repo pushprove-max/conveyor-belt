@@ -88,6 +88,20 @@ t_opseat() {
     grep -q "gave 1 parts, not 5" "$STUB/why"'
 }
 
+# A multiline setup failure must keep the command and npm error in the action reason.
+t_opsetupreason() {
+  opfixture
+  tune '.worktree.setup = "npm ci"'
+  opfixture_run 'npm() { printf "%s\n" one two three four five "npm error offline" >&2; return 1; }
+    export -f npm
+    testaction optimize f.test.sh || exit 1; wait'
+  local record
+  record=$ST/testactions/$(cat "$T/$CASE/run.out").json
+  jq -e '.state == "failed" and (.reason | contains("worktree.setup (npm ci)") and contains("npm error offline")
+    and (contains("caseprofile failed") | not))' "$record" ||
+    fail "lost setup failure: $(jq .reason "$record")"
+}
+
 # A proposer that uses the rest of the action budget must not start a fresh challenger budget.
 t_opdeadline() {
   opfixture
