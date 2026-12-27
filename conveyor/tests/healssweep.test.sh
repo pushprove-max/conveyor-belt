@@ -160,6 +160,7 @@ t_sweeprunend() {
   loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
   swentry d00000000000e area:board > "$ST/docsdrift.jsonl"
   fx_in 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=0 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said= runcards= bhold=
     serve= pusher= prober= keeper= new= ktried=$SECONDS; turnask >/dev/null; echo "keeper [$keeper]"'
   [ "$(swcards)" = '["Docs sweep: 1 finding of area:board"]' ] && grep -qxF 'keeper []' "$T/$CASE/run.out" \
     || fail "the last turn of a run, in the upkeep job's 60 s, did not file the ready area:board sweep in the turn, or started a job: $(swcards) $(cat "$T/$CASE/run.out")"
