@@ -23,7 +23,7 @@ t_portearlierfixed() {
   fx_in 'port() { wt=$T/$CASE/cards/$1 issue="{}" res=NO-GO fin=NO-GO finrev=$(printf "%s\n" "[P2] a.txt:1 wrong word" "[P2] c.txt:3 a nit" "NEW CARD: b.txt is stale" "USER-VISIBLE: no" "VERDICT: NO-GO") \
       finend="" earlier="" earlyend="" pass=1 rounds=0 rebased="" tfix="" lfix="" mode="" privfix="" p1fix=""; afterreview; printf "%s after=%s earlier=[%s]\n" "$1" "$after" "${earlier//$'"'"'\n'"'"'/|}"; }
     port one; port both'
-  grep -qxF 'one after=fix earlier=[[P2] c.txt:3 a nit|NEW CARD: b.txt is stale|USER-VISIBLE: no|VERDICT: NO-GO]' "$T/$CASE/run.out" \
+  grep -qxF 'one after=fix earlier=[[P2] c.txt:3 a nit|VERDICT: NO-GO]' "$T/$CASE/run.out" \
     || fail "afterreview() on a port's review naming a.txt:1 again did not give a fix round and keep in earlier only what no round was told: $(cat "$T/$CASE/run.out")"
   grep -qxF 'both after=fix earlier=[]' "$T/$CASE/run.out" \
     || fail "afterreview() on a port's review naming each finding of earlier did not leave earlier empty: $(cat "$T/$CASE/run.out")"

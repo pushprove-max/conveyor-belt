@@ -285,7 +285,7 @@ t_shotscmdpageinert() {
   rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/board/index.html" 2>&1) || rc=$?
   [ "$rc" = 0 ] || fail "shots on the installed Board outside the checkout took no pictures (exit $rc): $out"
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
-  jq -e 'length == 6 and (.[3:6] | all(.url | startswith("file://") and endswith("/board/index.html?dock=closed"))
+  jq -e 'length == 6 and (.[3:6] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/index\\.html\\?dock=closed$"))
     and map(.widths) == [[1280,1280],[660,660],[390,390]]
     and all(.off == null and .fetch == null and .evals == 1))' <<<"$tabs" >/dev/null \
     || fail "the installed Board outside the checkout was not shot with its scripts on: $tabs"

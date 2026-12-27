@@ -311,6 +311,11 @@ t_oldcardsweep() {
 t_cardcurrent() {
   local out
   setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
+  # The card archive needs tracked pricing modules for build summaries. Git does not follow coderepo's symlink.
+  rm "$D/.claude" && mkdir -p "$D/.claude/scripts" &&
+    cp "$SRC"/../.claude/scripts/dashboard_limit*.py "$D/.claude/scripts/" &&
+    git -C "$D" add .claude && git -C "$D" commit -qm "Include pricing" && B=$(git -C "$D" rev-parse HEAD) ||
+    fail "the code repo could not include the pricing modules"
   # loop: run() itself must set the copy up before its first pick (a caller that sets RANCOPY for it hides a run() that does not)
   out=$(serveeng "$D/conveyor" 'RAN=$B FOLLOW="" issue=5 vrule=""; unset RANCOPY; nojobs
     # The independent push worker checks schema.py even while the landing has it moved.
@@ -320,7 +325,15 @@ t_cardcurrent() {
     cardon() { realcardon; git -C "$D" mv conveyor/pylib/state.py conveyor/pylib/moved.py && git -C "$D" mv conveyor/pylib/schema.py conveyor/pylib/movedschema.py; }
     # The loop needs schema.py for its next record read. Let the card restore the checkout first.
     eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
-    turnpick() { realturnpick || return; wait "${!mine[@]}" || exit 9; }
+    turnpick() {
+      local ended rc
+      realturnpick || return
+      # A record wake interrupts wait before the card restores the checkout.
+      until wait -p ended "${!mine[@]}"; do
+        rc=$?
+        [[ -z ${ended:-} && $rc -gt 128 ]] || exit 9
+      done
+    }
     card() { began "$1" "$2" build || exit 9; echo "code $CODE"; git -C "$D" commit -qm D || exit 9
       record "$1" "$2" build ok && recs | jq -r "select(.issue == 5) | .step" | paste -sd, | sed "s/^/steps /"
       git -C "$D" reset -q --hard "$B"; } # the checkout back on $B, the code of the loop, so that run() reads its records and ends

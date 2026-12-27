@@ -124,7 +124,15 @@ t_patternstoreroute() {
   out=$("$py" -I -c 'import json, os, sys; sys.path.insert(0, sys.argv[1]); import dashboard_handlers as dh
 dh.fresh(); jar = dh.login(trust=True, label="chain")[1]; dh.ds.FEED[0] = dh.ds.Feed(sys.argv[2])
 os.environ["CONVEYOR_MAIN"] = sys.argv[3]
-r = dh.get("/part?repo=p0&tab=tests", jar)
+feed = dh.ds.FEED[0]
+feed.look()
+version = feed.version
+path = "/part?repo=p0&tab=tests"
+r = dh.get(path, jar)
+if r.status == 202:
+    if feed.wait(version, 30)[0] <= version:
+        sys.exit("Tests part did not finish")
+    r = dh.get(path, jar)
 if r.status != 200: sys.exit(f"{r.status} {r.body}")
 ps = r.json()["panels"]["tests"]["data"]
 print(r.status, json.dumps([x for x in ps.get("tests", {}).get("patternScan", {}).get("patterns", []) if x.get("id") == "g1"]))' "$web/__tests__" "$board" "$R" 2>&1)
