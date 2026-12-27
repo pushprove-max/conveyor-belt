@@ -53,6 +53,17 @@ const subTabs = (w) => Array.from(w.document.querySelectorAll('#subribbon [role=
 });
 const activePane = (w) => Array.from(w.document.querySelectorAll('#panel-selfheals .sh-pane')).filter(shown).map((p) => p.dataset.view);
 
+test('finishing a fix run keeps the step times visible beside the results', () => {
+  const steps = ['fixer', 'checks', 'judge', 'second'].map((name, i) => ({
+    name, started: new Date(T0 - MIN).toISOString(), ended: AT, sessionSec: 10 + i, checkSec: 5 + i,
+  }));
+  const w = show('?tab=selfheals&view=tools', { fix: { state: 'done', ended: AT, steps, counts: {}, models: {}, entries: [] } });
+  steps.forEach(({ name, sessionSec, checkSec }) => {
+    const line = $(w, `.sh-fixrun-steps [data-step="${name}"] .sh-row-meta`).textContent;
+    assert.match(line, new RegExp(`.+ – .+ · Sessions ${sessionSec} s · Checks ${checkSec} s`));
+  });
+});
+
 test('Land the saved work needs two clicks and disappears after pruning', async () => {
   const id = 'ab1234567890', sel = '[data-act="heals-fix-land"]';
   const fix = { id, state: 'done', ended: AT, counts: { open: 1 }, models: {},

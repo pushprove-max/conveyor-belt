@@ -23,10 +23,10 @@
 . "$HERE/lib/redfix.sh" || exit 1 # redissue(): the parent of an entry a main-red fix card listed (healsred())
 . "$HERE/lib/heals.sh" || exit 1
 . "$HERE/lib/healscheck.sh" || exit 1 # healscheck(), healscheckfixed(): `heals check [stop [<run id>] | keep <id>...]`, `heals fixed <id>...`
-declare -F treecheck > /dev/null || . "$HERE/lib/donewhen.sh" || exit 1 # treecheck(): the project's checks, step 2 of `heals fix`
+declare -F treecheck > /dev/null || . "$HERE/lib/donewhen.sh" || exit 1 # treecheck(): before each fix landing
 . "$HERE/lib/healsproof.sh" || exit 1 # healsproof(): step 2 of `heals fix`
 declare -F lintsize > /dev/null || . "$HERE/lib/lint.sh" || exit 1 # lintsizeentries(), lintsizefiles(), lintsize(): the size check of step 2 of `heals fix`
-declare -F deps > /dev/null || . "$HERE/lib/push.sh" || exit 1 # deps(): worktree links and setup, steps 1 and 4 of `heals fix`
+declare -F deps > /dev/null || . "$HERE/lib/push.sh" || exit 1 # deps(): setup for the landing checks
 . "$HERE/lib/healsfix.sh" || exit 1 # healsfix(): `heals fix [land <run id> | stop [<run id>]]`
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1

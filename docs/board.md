@@ -4972,8 +4972,17 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - **Fix comments with <fixer>** box: under the check's box, after a run started. It shows the state, main's commit
   ("main" and the commit) and the cost (so far, while it runs). While the run is on, or when it failed, four step
   cards show "done / of" and a bar: **1. Haiku fixes** (a session for each file), **2. No code changed?** (the files
-  that the proof and the check step read), **3. Haiku judges** (each fixed entry) and **4. Opus takes the rest** (each
-  entry that did not pass). The step names give the models that the run uses. When the run is done or stopped, four tiles
+  that the proof and size checks read), **3. Haiku judges** (each fixed entry) and **4. Opus takes the rest** (each
+  entry that did not pass). The step names give the models that the run uses. Step 2 rejects a change to another
+  file, to code or to a tool instruction in a comment. It checks the file size. Step 4 can start on one file
+  while the fixer or judge works on another.
+  Before each landing, Conveyor runs the project checks once on the changes together on current main. If they
+  fail, Conveyor checks main alone. If main passes, Conveyor checks smaller groups to find the files that fail.
+  Their entries stay open with the reason. If main fails or all files fail, Conveyor keeps the branch.
+  The other files land if they pass together. The models, prompts, judge rules, size limits and card checks
+  stay the same.
+  When the run ends, each step that ran shows its start and end times and how long its sessions and checks took.
+  When the run is done or stopped, four tiles
   give the result: **Landed after the Haiku judge**, **Landed, fixed by Opus**, **Already fixed, dropped** and **Still
   open**. **Still open** counts each reason. **Not landed** names the files that changed on main.
   Each step lands the files that fit. Conveyor checks merged text against main and never chooses a side in a

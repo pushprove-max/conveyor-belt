@@ -1199,6 +1199,17 @@ The pack's `fixer`, `judge` and `second` can be any well-formed model of any ins
 catalogue or prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). When a model has no resolvable CLI, `heals fix` does
 not start and names it.
 
+For each file, `heals fix` checks that only comment or doc text changed and that no other file changed.
+It rejects edits to tool instructions such as `shellcheck` or `@ts-ignore`. It applies the size limits in
+`lint.commands`. The JavaScript and TypeScript proofs look for packages in
+main's `node_modules` first.
+
+Before each landing, Conveyor sets up dependencies in the check worktree and runs `test.checkCommand` once
+on the combined changes on current main. The command holds a test slot. If it fails, Conveyor checks main
+alone. If main passes, Conveyor checks the two halves separately and splits each failing half again.
+If main fails or all files fail, Conveyor keeps the branch. Failed entries stay open with the check's reason.
+The rest must pass together. The models, prompts, judge rules, size limits and card checks stay the same.
+
 The judge and second model each have a branch, `heals-fix/<run id>/judge` and `heals-fix/<run id>/second`.
 Each lands the files that fit main. Conveyor checks each merged file against main again. It never chooses a side
 in a conflict. The second model gets one more pass on the current text of files that did not fit. Only comment

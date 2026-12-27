@@ -9,8 +9,8 @@
 //     While a run is on it is Stop the fix run (heals-fix-stop of its run id). With no entry to take it is off and
 //     says "No comment or doc entry is open"; with more than one project shown, or with no ids to count, it is off.
 //     Under it, the last run's line, or the count of the entries it takes;
-//   the run box under the check's box in Checks & Auto-Fix: a state chip, main's commit and the usd; four step cards while it runs (or
-//     failed), its four result tiles, the cost lines and the rows of the entries it dropped once done or stopped; not
+//   the run box under the check's box in Checks & Auto-Fix: a state chip, main's commit and the usd; four step cards
+//     with times once recorded, its four result tiles, the cost lines and the rows of the entries it dropped once done or stopped; not
 //     drawn with no run;
 //   the chip of an entry the run left open (rowChips) and its Last fix run in the detail panel (detailEls), and the
 //     chips of an entry it dropped, with the comment before and after (gone).
@@ -123,7 +123,7 @@
   const logic = { fixable, short, estimate, chipsOf, tilesOf, costsOf, commitsOf, notLanded, savedCount };
 
   const STEPS = [['fixer', (m) => `1. ${short(m.fixer)} fixes`, 'One session for each file, comment and doc text only', ''],
-    ['checks', () => '2. No code changed?', 'A parser proof and the check step, with no model', ' files'],
+    ['checks', () => '2. No code changed?', 'Only comment or doc text changed in one file, within the size limit', ' files'],
     ['judge', (m) => `3. ${short(m.judge)} judges`, 'A second session reads each new comment against the code', ''],
     ['second', (m) => `4. ${short(m.second)} takes the rest`, 'Each entry a check or the judge did not pass', '']];
   let S, h, said, plural, patch, audit, num, chk, goneEl;
@@ -209,7 +209,9 @@
     head.append(ctx.chip(`${ctx.money(rec.usd)}${rec.state === 'running' ? ' so far' : ''}`, 'quiet'));
     const out = [head];
     if (rec.state === 'failed' && rec.reason) out.push(said(h('p', 'sh-hint'), `Why it failed: ${rec.reason}`, x));
-    out.push(...(rec.state === 'done' || rec.state === 'stopped' ? doneEls(rec, x) : [stepsEl(rec)]));
+    const finished = rec.state === 'done' || rec.state === 'stopped';
+    if (!finished || (Array.isArray(rec.steps) && rec.steps.some((s) => s?.started))) out.push(stepsEl(rec));
+    if (finished) out.push(...doneEls(rec, x));
     patch(box, out);
   }
   function stepsEl(rec) {
@@ -220,11 +222,14 @@
       fill.style.transform = `scaleX(${of ? Math.min(1, done / of) : 0})`;
       bar.append(fill);
       const top = h('p', 'sh-chk-step-name');
-      // Step 4's of is set when it starts, after the judge: while the run is on it may grow, so it says "so far".
+      // Files can reach step 4 while others are still with the fixer or judge.
       const more = k === 'second' && rec.state === 'running' ? ' so far' : '';
       top.append(h('strong', null, name(models)), S.ctx.chip(`${done} / ${of}${unit}${more}`, of && done >= of ? 'ok' : 'info'));
       card.dataset.step = k;
       card.append(top, bar, h('p', 'sh-chk-step-what', what));
+      if (s.started && s.ended) {
+        card.append(h('p', 'sh-row-meta', `${chk.day(s.started, true)} – ${chk.day(s.ended, true)} · Sessions ${S.ctx.took(s.sessionSec)} · Checks ${S.ctx.took(s.checkSec)}`));
+      }
       box.append(card);
     });
     return box;

@@ -31,6 +31,13 @@ healsproof() {
   [ -f "$old" ] && [ -f "$new" ] || { echo "$path: the text before or after the change cannot be read"; return 1; }
   l1=$(head -n 1 "$old") l2=$(head -n 1 "$new")
   if [[ $l1 == '#!'* || $l2 == '#!'* ]] && [ "$l1" != "$l2" ]; then echo "$path: the #! first line changed"; return 1; fi
+  # Parsers discard comments that change what a tool checks. Compare only edited lines.
+  why=$(diff -a -U0 "$old" "$new"); rc=$?
+  [ "$rc" -le 1 ] || { echo "$path: could not compare tool comments"; return 1; }
+  if tail -n +3 <<<"$why" | grep -Ei '^[+-].*(@ts-|eslint-|prettier-ignore|biome-ignore|(v8|c8|istanbul)[[:space:]]+ignore|shellcheck|noqa|type:[[:space:]]*ignore|lint-|gitleaks:allow|SPDX-)' >/dev/null; then
+    echo "$path: a tool instruction changed"
+    return 1
+  fi
   case $path in
     *.md) return 0 ;;
     *.sh | *.bash)

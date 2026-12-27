@@ -164,6 +164,11 @@ t_healsfixclis() {
     || fail "the run did not end done with the three models and a known cost: $(hfc_why)"
   [ "$(jq -c '[.fixer.verdict, .proof.pass, .judge.grade, .second.verdict, .result]' "$ST"/healsfix-*.jsonl)" = '["FIXED",true,"missed","STALE","stale"]' ] \
     || fail "the run's file does not give each step's answer: $(hfc_why)"
+  # A run total hides which step took the time and whether the wait was in checks or sessions.
+  jq -e '.steps | length==4 and all(.[];
+    (.started|fromdate) <= (.ended|fromdate) and
+    (if .name=="checks" then .checkSec>0 and .sessionSec==0 else .sessionSec>0 and .checkSec==0 end))' "$ST/healsfix.json" >/dev/null \
+    || fail "missing or misattributed step time: $(hfc_why)"
   grep -q -- '--agent conveyor-edit .*-m prov/mod-1' "$STUB/oc-args" && [[ $(cat "$STUB/oc-dirs") == */wt.0 ]] \
     && grep -q '^wrote .*/wt\.0/src/a\.sh$' "$STUB/oc-writes" && grep -q '^refused .*/wt\.0\.rv/notes$' "$STUB/oc-writes" && ! grep -q '\.rv/notes$' <(grep '^wrote' "$STUB/oc-writes") \
     || fail "the fixer did not run on opencode with prov/mod-1 in its worktree, able to write there and nowhere else: $(cat "$STUB"/oc-* 2>&1)"
@@ -302,32 +307,34 @@ hfc_port() {
     jq -cn --arg f "$f" '{id:("h-"+$f),finding:("src/"+$f+".sh:1: the comment is wrong"),effect:"cleanup",why:"w",time:"2026-12-01T00:00:00Z"}' >> "$ST/selfheals.jsonl"
   done
   git -C "$R" add src && git -C "$R" commit -qm src || fail "no source"
-  echo "$R" > "$STUB/main"
   echo "$1" > "$STUB/verdict"
-  cat > "$STUB/build" <<'EOF'
-b=$(cat "$STUB/brief")
-i=$(grep -o 'h-[abc]:' <<<"$b" | sed -n 1p | cut -c3)
-f=src/$i.sh
-if [[ $b == *"claims to fix it"* ]]; then
-  if [ "$i" = a ]; then
-    r=$(cat "$STUB/main")
-    printf '%s\n' '# newer' 'echo 1' 'echo 2' 'echo 3' > "$r/src/a.sh"
-    echo 'echo 4' >> "$r/src/b.sh"
-    git -C "$r" commit -qam moved || exit 1
-  fi
-  v=correct
-else
-  v=FIXED
-  if grep -qx '# newer' "$f"; then
-    echo "$i" >> "$STUB/again"; v=$(cat "$STUB/verdict")
-  fi
-  if [ "$v" = FIXED ]; then printf '%s\n' '# prints numbers' 'echo 1' 'echo 2' 'echo 3' > "$f"; fi
-fi
-jq -cn --arg a "h-$i $v: the finding concerns numbers" '{type:"result",is_error:false,result:$a,usage:{input_tokens:10,output_tokens:10}}'
-exit 0
-EOF
-  loop heals fix || fail "fix refused"
-  flock -w 100 "$ST/healscheck.lock" true || fail "fix did not end"
+  # Stub model answers in process so the timeout covers the two real landings.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '. "$HERE/lib/healscheck.sh" && . "$HERE/lib/healsproof.sh" && . "$HERE/lib/healsfix.sh" || exit 9
+    declare -F treecheck >/dev/null || . "$HERE/lib/donewhen.sh"
+    declare -F lintsize >/dev/null || . "$HERE/lib/lint.sh"
+    healsrun() {
+      local id file v=FIXED
+      id=$(jq -r .id "$3.in") || exit 1
+      file=$2/src/${id#h-}.sh
+      if [[ $3 == */judge.* ]]; then
+        if [ "$id" = h-a ]; then
+          printf "# newer\necho 1\necho 2\necho 3\n" > "$MAIN/src/a.sh"
+          echo "echo 4" >> "$MAIN/src/b.sh"
+          git -C "$MAIN" commit -qam moved || exit 1
+        fi
+        v=correct
+      else
+        if grep -qx "# newer" "$file"; then
+          echo "${id#h-}" >> "$STUB/again"
+          v=$(<"$STUB/verdict")
+        fi
+        if [ "$v" = FIXED ]; then printf "# prints numbers\necho 1\necho 2\necho 3\n" > "$file"; fi
+      fi
+      echo "$id $v: the finding concerns numbers" > "$3.ans"
+    }
+    healsfixstart && flock -w 100 "$HEALSCHECKLOCK" true'
+  [ "$RC" = 0 ] || fail "fix did not finish (exit $RC): $(cat "$T/$CASE/run.out") $(hfc_why)"
   [ "$(cat "$STUB/again")" = a ] && jq -e '.state=="done" and .counts.judgeLanded==2 and .landing[0].changed==["src/a.sh"]' "$ST/healsfix.json" >/dev/null \
     || fail "a conflict discarded clean files or missed the last pass: $(hfc_why)"
   [ "$(git -C "$R" show main:src/b.sh)" = $'# prints numbers\necho 1\necho 2\necho 3\necho 4' ] &&
@@ -459,7 +466,9 @@ t_healsfixstopretry() {
   # Stop through the CLI while the paid session is blocked. Only the runner can release the check lock.
   mkfifo "$STUB/ready" "$STUB/go" && exec 7<>"$STUB/ready" || fail "no barrier"
   echo 'echo ready > "$STUB/ready"; read -rt 30 _ <> "$STUB/go"; exit 1' > "$STUB/build"
-  loop heals fix land "$id" && read -rt 30 ready <&7 && loop heals fix stop "$id" &&
+  # The saved landing must finish before the session can signal, even on a busy test host.
+  loop heals fix land "$id" && read -rt 90 ready <&7 || fail "last pass did not start: $(hfc_why)"
+  loop heals fix stop "$id" &&
     jq -e '.state=="stopped" and .counts.secondLanded==1 and .counts.open==2' "$ST/healsfix.json" ||
     fail "stop ignored during the last pass or lost landed work: $(hfc_why)"
   exec 7>&-
@@ -509,35 +518,26 @@ t_healsfixprune() {
     || fail "the fourth run's start did not remove the oldest run's branches alone: $(git -C "$R" for-each-ref refs/heads/heals-fix/) $(hfc_why)"
 }
 
-# Bug it catches: healsfixfile() and healsfixsecond() created detached worktrees without calling deps "$wt" (and
-# commands/heals.sh did not load lib/push.sh), so treecheck() failed without linkFromMain/worktree.setup deps and
-# reverted every fix.
-t_healsfixdeps() {
-  local sha
+hfc_deps() {
   hfc_setup
-  printf '%s\n' 'node_modules' '.venv' > "$R/.gitignore" && git -C "$R" add .gitignore && git -C "$R" commit -qm 'ignore deps' \
-    && mkdir -p "$R/node_modules" && : > "$R/node_modules/ok" || fail "main deps could not be set up"
-  tune '.linkFromMain = ["node_modules"] | .worktree.setup = "mkdir -p .venv && : > .venv/ready" | .test.checkCommand = "test -f node_modules/ok && test -f .venv/ready"'
-  sha=$(git -C "$R" rev-parse main)
   # shellcheck disable=SC2016 # expanded where the stub runs it
-  printf '%s\n' 'b=$(cat "$STUB/brief")' \
+  printf '%s\n' 'if [ -e .venv/ready ]; then echo early > "$STUB/early"; fi' 'b=$(cat "$STUB/brief")' \
     'case $b in *"claims to fix it"*) a="h-a correct: the comment says what the line does" ;;' \
     '  *) printf "%s\n" "#!/usr/bin/env bash" "# prints two" "echo \$((1 + 1))" > src/a.sh; a="h-a FIXED: the comment says prints two" ;; esac' \
     'jq -cn --arg a "$a" '\''{type: "result", is_error: false, result: $a, usage: {input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100}}'\''' \
     'exit 0' > "$STUB/build"
+}
+# Only the landing needs the dependency links and setup.
+t_healsfixdeps() {
+  hfc_deps
+  printf '%s\n' 'node_modules' '.venv' > "$R/.gitignore" && git -C "$R" add .gitignore && git -C "$R" commit -qm 'ignore deps' \
+    && mkdir -p "$R/node_modules" && : > "$R/node_modules/ok" || fail "main deps could not be set up"
+  tune '.linkFromMain = ["node_modules"] | .worktree.setup = "mkdir -p .venv && : > .venv/ready" | .test.checkCommand = "test -f node_modules/ok && test -f .venv/ready"'
   # loop: exercises the real commands/heals.sh entrypoint so a missing lib/push.sh source is caught too
   hfc_run
   jq -e '.proof.pass == true and .judge.grade == "correct" and .result == "fixed"' "$ST"/healsfix-*.jsonl > /dev/null \
-    || fail "healsfixfile did not install worktree deps before treecheck: $(hfc_why)"
-  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  fx_in '. "$HERE/lib/healscheck.sh" && { declare -F treecheck > /dev/null || . "$HERE/lib/donewhen.sh"; } && . "$HERE/lib/healsproof.sh" && . "$HERE/lib/healsfix.sh" || exit 9
-    w=$T/$CASE/w2 sha='"$sha"' HEALSFIXLIMIT=60 HEALSCHECKAGAIN=0; exec {HFLOCK}> /dev/null; mkdir -p "$w/j"
-    echo src/a.sh > "$w/files"
-    jq -cn "{id: \"h-a\", file: \"src/a.sh\", finding: \"src/a.sh:2: wrong\"}" > "$w/entries"
-    declare -gA HFSTEP=([second]="{\"agent\":\"claude\",\"model\":\"claude-haiku-5-5\",\"effort\":\"low\"}")
-    (healsfixsecond 0)
-    jq -e ".pass == true" "$w/j/second.h-a.r" > /dev/null && cat "$w/j/second.h-a.r" || { cat "$w/j/second.h-a.r" "$w/j/second.h-a.err" 2>&1; exit 1; }'
-  [ "$RC" = 0 ] || fail "healsfixsecond without an existing worktree did not install deps before treecheck: $(cat "$T/$CASE/run.out")"
+    || fail "landing check lacked dependencies: $(hfc_why)"
+  [ ! -e "$STUB/early" ] || fail "a model worktree ran setup"
 }
 
 # Bug it catches: healsrun() passed Claude's --restricted flag to write sessions, blocking writes to settings, git and
@@ -560,26 +560,13 @@ t_healsrestrict() {
     || fail "write healsrun kept --restricted or lost acceptEdits: $wr"
 }
 
-# Bug it catches: when deps() failed in healsfixfile() or healsfixsecond(), the failure went only to HEALSFIXLOG and
-# healsfixresult() blamed a stop ("the run was stopped before the second model took it").
+# A setup failure must leave the paid change open with the setup error.
 t_healsfixdepsfail() {
-  local sha
-  hfc_setup
-  tune '.worktree.setup = "echo network down >&2; exit 7"'
-  sha=$(git -C "$R" rev-parse main)
-  # loop: verifies the full heals fix run writes the deps failure reason to both the run file and selfheals.jsonl
+  hfc_deps
+  tune '.worktree.setup = "echo network down >&2; exit 7" | .test.checkCommand = "true"'
   hfc_run
   jq -e '.result == "open" and .second == null and (.why | contains("worktree.setup") and contains("network down") and (contains("run was stopped") | not))' "$ST"/healsfix-*.jsonl > /dev/null \
     || fail "heals fix recorded the wrong reason when deps failed: $(hfc_why)"
   jq -e '.fix.result == "open" and (.fix.why | contains("worktree.setup") and contains("network down"))' "$ST/selfheals.jsonl" > /dev/null \
-    || fail "selfheals.jsonl did not record the deps failure reason: $(cat "$ST/selfheals.jsonl")"
-  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  fx_in '. "$HERE/lib/healscheck.sh" && { declare -F treecheck > /dev/null || . "$HERE/lib/donewhen.sh"; } && . "$HERE/lib/healsproof.sh" && . "$HERE/lib/healsfix.sh" || exit 9
-    w=$T/$CASE/w2 sha='"$sha"' HEALSFIXLIMIT=60 HEALSCHECKAGAIN=0; exec {HFLOCK}> /dev/null; mkdir -p "$w/j"
-    echo src/a.sh > "$w/files"; : > "$w/judgeok"; HFREC="{\"landing\":[]}"
-    jq -cn "{id: \"h-a\", file: \"src/a.sh\", finding: \"src/a.sh:2: wrong\"}" > "$w/entries"
-    (healsfixsecond 0) && exit 2
-    healsfixresult && jq -e ".result == \"open\" and .second == null and (.why | contains(\"worktree.setup\") and contains(\"network down\") and (contains(\"run was stopped\") | not))" "$w/result" > /dev/null \
-      && cat "$w/result" || { cat "$w/j/deps.0.r" "$w/result" 2>&1; exit 1; }'
-  [ "$RC" = 0 ] || fail "healsfixsecond did not record the deps failure reason for healsfixresult: $(cat "$T/$CASE/run.out")"
+    || fail "selfheals.jsonl lost the setup error: $(cat "$ST/selfheals.jsonl")"
 }
