@@ -161,7 +161,11 @@ answer "{\"type\":\"result\",\"is_error\":false,\"result\":\"## Done when\\nD1 m
   # loop: only the loop orders the picks beyond the cap, the landing and the queued card's start.
   serveeng "$SRC" '
     eval "saved_$(declare -f runends)"
-    runends() { echo "$R" >> "$TURNS"; saved_runends; }
+    runends() {
+      # turnask also checks runends before the pick on timer turns.
+      if [ "${FUNCNAME[1]}" = run ]; then echo "$R" >> "$TURNS"; fi
+      saved_runends
+    }
     run' > "$STUB/run.out" 2>&1 & lp=$!
   wait_until '[ -e "$STUB/building.1" ]' 'cat "$STUB/run.out"' || fail "#1 did not start: $(cat "$STUB/run.out")"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: null},
