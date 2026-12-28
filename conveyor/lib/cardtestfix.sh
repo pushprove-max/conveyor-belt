@@ -1,4 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
+# A repair needs its own pass, even when the failed run had no batch check base.
+cardtestplan() {
+  local kind
+  deferred=''
+  if [ "$n" = 0 ] && [ -e "$MAINRED" ]; then
+    checkbase=$(redbase "$c") || return 1
+    if capred "$c" "$n"; then return 0; fi
+  fi
+  if pushbatch card; then
+    kind=$(unfencedkind "$issue") || return 1
+    if [ "$kind" != release ]; then deferred=batch; fi
+  fi
+}
 tfixroute() {
   tfixseen "$wt" && { go=next; return; }
   [ $? = 2 ] || { block "$c" "$n" "$wt" "fix: could not compare the test fix with its starting tree"; return; }

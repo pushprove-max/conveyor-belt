@@ -177,8 +177,9 @@ If Conveyor cannot find a light model, set the seat with the command above.
   once on the batch in place of the separate checks after landing. After a failure, the batch waits until main
   moves and each fix card closes or lands. A blocked card releases its hold if a later landing changes
   a failed test file or a file the record links to that test.
-  With `push` on too, ordinary cards run only their own changed tests before landing. The batch runs the test files the
-  landings changed, those that failed in the last push, and `test.checkCommand`. Main-red fix cards keep their full Test step. A fix for a
+  With `push` on too, cards with or without an issue run only their own changed tests before landing.
+  Cards that repair a red main or fix a release keep their full Test step. The batch runs the files
+  that `pushbatchtests` selects and `test.checkCommand`. A fix for a
   failed batch check uses the same base as the batch. If Conveyor builds itself, run the loop
   from an install so it cannot load unchecked changes from the checkout.
   The push line names the landing that broke a test file, or
@@ -188,7 +189,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
 - `pushbatchwhen`: when the run of Push after a combined test run is due: a number of landings not pushed (1 to 100),
   or a UTC time of day, `HH:MM`. The default is in `lib/control-defaults.json`.
 - `pushbatchtests` selects the files. `linked` (the default) runs the test files the landings changed and those that
-  failed in the last push.
+  failed in the last push. For cards without an issue that left their tests to the push, it also runs
+  the test files linked to their changes.
   `all` runs every test file of main except the pack's runners of the whole suite.
 - `serena`: the rule Serena, the card sessions that start with Serena, a code search tool: a list of `build`, `fix`,
   `testfix`, `review` and `judge`, empty (off) by default (`conveyor.sh control rules serena=<role,...|off>`). A
@@ -2046,7 +2048,9 @@ reason it is on the list. The reason is `own` (a test file of the change), `spin
 `rerun:<case>` (its case `<case>` failed in the last run). When more than one holds, the first in this order is
 given. The Board shows it with the test step (`changed: 7 files (map)
 · map 12 commits old`, `changed: 7 files (by name)`); `/pulse` shows `changed: 7 files`. Before each push, the loop
-runs the test files changed by the landings since the last push and those that failed in that push, each in its own process,
+runs the test files changed by the landings since the last push and those that failed in that push.
+For cards without an issue that left their tests to the push, it also runs the test files linked to their changes.
+Each file runs in its own process,
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
 `conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. It
 skips a file when the pack sets `test.cache` to `"manifest"` and sets `test.fileCommand`, and a pass from a card,

@@ -715,7 +715,8 @@ When a run fails, the card runs again only the files that did not pass. After a 
 [saved passes](#the-test-cache-of-the-full-test-suite) when the pack sets `test.cache` to `"manifest"`.
 
 Before each push, Conveyor runs the test files changed by the landings since the last push and those that
-failed in that push. Each file runs alone. If a file fails, Conveyor finds the landing that broke it, files
+failed in that push. For cards without an issue that left their tests to the push, it also runs the test files
+linked to their changes. Each file runs alone. If a file fails, Conveyor finds the landing that broke it, files
 a main-fix card, and holds the push ([Push](cards.md#push)).
 
 `push.check` in `.conveyor/project.json` turns this run on or off. It is on in a new project. Set it to `false`, and
@@ -729,9 +730,10 @@ on main first, even when Test before a push is off. The run starts before the se
 running and the loop can pick no queued card, or if a release waits for a commit in the batch. When every fix card
 of a failed release has landed, Conveyor pushes those fixes so `release-prep` can start again.
 
-With both `rules.push` and `rules.pushbatch` on, an ordinary card runs only its own changed test files before
-landing. The test files that the landings changed and `test.checkCommand` run on the batch before the push. A main-red fix
-card still runs the usual Test step and checks before landing. Turn either rule off to restore the usual checks
+With both `rules.push` and `rules.pushbatch` on, cards with or without an issue run only their own changed test
+files before landing. Follow-ups and self-heals also leave the batch tests and `test.checkCommand` to the push.
+Cards that repair a red main or fix a release still run the usual Test step and checks before landing.
+Turn either rule off to restore the usual checks
 on each card. If Conveyor builds itself, run the loop from an install so it cannot load unchecked changes from main.
 
 If a check fails, Conveyor holds the batch. The push line names the landing that broke the file, or says that the
@@ -756,13 +758,15 @@ Two settings in the control record change the run:
   pushed. A UTC time of day, `HH:MM`, makes it due once that time has come after a landing that is not pushed.
   `conveyor.sh control rules pushbatchwhen=<1-100|HH:MM>` sets it.
 - `pushbatchtests` sets which tests run. `linked` runs the test files that the landings
-  changed. After a failed push it also runs the files that failed. The other files run at a release.
+  changed. For a card without an issue that left its tests to the push, it also runs the files linked to
+  the card's changes. After a failed push it also runs the files that failed. The other files run at a release.
   Each file runs once unless it already passed with the same inputs. `all` runs
   every test file of main, each one alone, but not the pack's runners of the whole suite (`test.wholeCommands`).
   `conveyor.sh control rules pushbatchtests=<linked|all>` sets it.
 
 After a push test fails, both settings start from that run. Conveyor selects failed and unfinished files
-and the test files changed by newer landings. A second try that passed counts
+and the test files changed by newer landings. For newer cards without an issue that left their tests to the push,
+it also selects the files linked to their changes. A second try that passed counts
 as a pass. With `linked`, kept passes can reduce the list further. If the tested commit is outside the new
 commit's history or the push test settings, test commands or tools changed, Conveyor logs why and makes
 the usual selection. It does the same if any newer commit has no landing record, such as a commit you
@@ -2740,7 +2744,7 @@ collaborator's new issues start in the queue. Test before a push, push, the judg
 judge can decline as rare (`judgeRare`) and the kinds it always accepts (`judgeAlways`). Land
 as is `pr` and Merge PR is `release`. Fix session is `resume`. The rules: P0 to P3 and follow-ups on, visible changes
 off, Split large issues on, Pick settings off, lint on, Test step on, Stop a card's tests at the first failure off, Only the Test step runs
-tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, changed and failed tests). Of the rules of
+tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, `pushbatchtests` set to `linked`). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
 `harmbatch` and `healbatch` are off, `serena` and Never build are empty, and
