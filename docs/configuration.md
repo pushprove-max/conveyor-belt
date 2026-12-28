@@ -1025,14 +1025,16 @@ package files in each parent folder up to the checkout root. The test runs again
 Conveyor keeps no pass if any linked folder the test reads has no matching file or is absent from the table.
 Keep the linked dependencies in sync with the package files. Conveyor does not check each file inside the link.
 
-Conveyor keeps the eight most recent passes of each current test file, or all its passes if it has fewer.
+Before it applies the store limit (`TC_KEEP`), Conveyor reserves the eight passes it used most recently for each
+current test file. If a file has fewer than eight passes, Conveyor keeps them all.
 A file counts while it exists on main or in any linked worktree.
 Passes for removed files and older cache formats count toward the store limit without a reserved place.
 It fills the space left in the store with the passes it used most recently. The store can exceed
 5,000 passes to keep each file's share.
 
 For a test that starts Bubblewrap (`bwrap`), Conveyor checks the files that the test read in the
-sandbox at their paths outside it. For a bind that copies a file, the whole source file counts.
+sandbox at their paths outside it. When a bind copies a file, the copy cannot identify the original.
+Conveyor counts the whole source file as an input.
 
 These test files always run:
 
@@ -1098,8 +1100,10 @@ result of the suite.
 
 ## Git settings of a test run
 
-Each test file runs with its own home, cache, data, runtime and settings folders. A test that needs a list of
-worktrees must make its own repository. Conveyor ignores the main checkout's list of worktrees.
+Each test file that runs in its own process gets private home, cache, data, runtime and settings folders.
+Conveyor writes the file's Git settings before the test starts. Files that run in a pool share a home.
+A test that needs a list of worktrees must make its own repository.
+Conveyor ignores the main checkout's list of worktrees.
 The test's `GIT_CONFIG_GLOBAL` gives it a fixed test identity and sets `core.fsync=none`, `gc.auto=0`, `commit.gpgsign=false` and
 `advice.detachedHead=false`. A test that makes many commits does not wait for the disk or for git's automatic
 cleanup, and it needs no signing key. Your global git config does not change.

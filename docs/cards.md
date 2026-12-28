@@ -2241,11 +2241,15 @@ its tests to the push, Conveyor also runs the test files linked to its changes. 
 the pack sets `test.fileCommand` and more than one test slot is free, the
 files run side by side, each in its own process on its own test slot. With `test.cache` set to `"manifest"` and
 `test.fileCommand` set in the pack, Conveyor skips a file that passed on a card, in the full suite or before a push
-if the command and inputs still match. It keeps each file that passed on the first try even if another file failed.
-If Conveyor cannot keep a pass, the run lists the file and the reason. The Tests page shows how many passes
-Conveyor could not keep. If an input changed during the run, Conveyor queues one more run of that file.
-It waits for a free test slot outside the push. Cards and pushes take priority.
+if the command and inputs still match. Conveyor can keep a pass on the first try even if another file failed.
 A file with `noCache` set to `true` cannot use a kept pass.
+
+At the end of the run, Conveyor lists each file whose pass it could not keep and gives the reason.
+On the Tests page, **Passes Not Kept** shows the count for the last run with the cache.
+Each new kind of fault goes on the [self-heals list](#harm-or-self-heals).
+If an input changed during the run and Conveyor could not keep the pass, it queues the file for one more try.
+The loop retries it outside the push, only when a test slot is free and no card or push waits for one.
+
 With batching on and `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file
 once more, alone, on the same commit. A file that passes the second time counts as passed. Conveyor adds it to
