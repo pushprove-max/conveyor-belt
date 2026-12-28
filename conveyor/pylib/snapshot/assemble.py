@@ -174,6 +174,11 @@ def build(f, err):
                 out = snaptail.tail(f, record, k, saw, pr, aj, err, tp, sp)
             if out is None:
                 return None
+            # Only the build host has the plan and self-heal ledgers for this checkout.
+            try:
+                out["cost"]["outside"] = healthin.dashboard(f).build_host_cost(f.st, f.clock())
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                print(f"conveyor: cannot read plan and self-heal costs: {exc}", file=err)
             live = readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"),
                                records.ctlfacts(f))
             return healthin.refreshmode(f, out, live)

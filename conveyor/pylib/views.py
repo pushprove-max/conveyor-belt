@@ -7,7 +7,7 @@ Usage: python3 -S -m pylib.views <view> [<arg>...]    (the card lines on stdin; 
        lib/records.sh, and the daemon serves it as its module views: pylib/daemon.py)
   steps                 the steps spent() prices (SPENTSTEPS, lib/records.sh): each seats, build, review, fix, rebase or whole
                         line whole, each warm line with usage (a ping without it reached no model and costs nothing),
-                        and each grown, fit, relnotes or past call (schema.PAST_CALLS) with usage or unread
+                        and each split with sec and each grown, fit, relnotes or past call (schema.PAST_CALLS) with usage or unread
                         (unread means the call has no price); of a blocked line, its spent object, with the line's time first ({time} + spent);
                         and after each of those that holds a judge with sec, the judge call {step: "judge", model,
                         usage, tokens, time: the line's time, or of a review line the time of the card's judge line
@@ -37,7 +37,7 @@ from . import progress, rowsview, schema
 from .cardruns import MISS, Memo, epoch, record_objects
 from .jsontype import ABSENT
 
-SPEND = ("seats", "build", "review", "fix", "rebase", "whole")
+SPEND = ("split", "seats", "build", "review", "fix", "rebase", "whole")
 SPEND_UNREAD = ("grown", "fit", "relnotes", *schema.PAST_CALLS)
 SPEND_USAGE = ("warm", *SPEND_UNREAD)
 SPEND_JUDGE = "judge"
@@ -227,7 +227,7 @@ def _judgestep(obj, t):
 
 def _spendstep(line, t):
     rec = line.rec
-    if rec.step in SPEND:
+    if rec.step in SPEND and (rec.step != "split" or "sec" in line):
         return line, got(rec.judge)
     if (rec.step in SPEND_USAGE and isinstance(got(rec.usage), dict)) or (rec.step in SPEND_UNREAD and isinstance(got(rec.unread), str)):
         return line, None

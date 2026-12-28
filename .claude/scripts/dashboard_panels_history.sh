@@ -79,7 +79,7 @@ _PANELS_HISTORY_DEFS_JQ='
   def panel_cost($R; $cerr; $lim): if $R == null and $lim.limit == null then {error: "Nothing could be read. Cards: \($cerr). Usage: \($lim.error).", data: null}
      else {error: null, data: {
        cards: (if $R == null then null else
-         {day: $R[0].snap.day, todayUsd: ([$R[].snap.cost.today] | total), weekUsd: ([$R[].snap.cost.week] | total),
+         {day: $R[0].snap.day, todayTokens: ([$R[].snap.cost.todayTokens] | total), todayUsd: ([$R[].snap.cost.today] | total), weekUsd: ([$R[].snap.cost.week] | total),
           landedAfter: ([$R[].snap.cost.landedAfter | to_entries[]] | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries),
           perLandedUsd: ($R | perlanded),
           # firstGoCount: every project'"'"'s GOs of first reviews (gocount) added, the count the page'"'"'s percent is of, as a share to 3 places is not exact (125 of 1004 is 0.125); firstGo: their share of all reviewed landings, to 3 places; null with none.
@@ -94,7 +94,7 @@ _PANELS_HISTORY_DEFS_JQ='
           todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), weekEstimate: ([$R[].snap.cost.weekEstimate | numbers] | add // 0),
           perLandedEstimate: ($R | perlandedest),
           # The figures of each project on its own, shown in place of the sums when the page is filtered to one project.
-          byRepo: ($R | map({key: .repo, value: (.snap.cost | {todayUsd: .today, weekUsd: .week, perLandedUsd: .perLanded, landedAfter, firstGo: (.firstGo | numbers // null), firstGoCount: gocount, firstGoOf: (.firstGoOf | numbers // 0), unpricedSteps,
+          byRepo: ($R | map({key: .repo, value: (.snap.cost | {todayUsd: .today, todayTokens, weekUsd: .week, perLandedUsd: .perLanded, landedAfter, firstGo: (.firstGo | numbers // null), firstGoCount: gocount, firstGoOf: (.firstGoOf | numbers // 0), unpricedSteps,
             todayLeftOut: (.todayLeftOut | numbers // 0), weekLeftOut: (.weekLeftOut | numbers // 0), perLandedLeftOut: (.perLandedLeftOut | numbers // 0),
             todayEstimate: (.todayEstimate | numbers // 0), weekEstimate: (.weekEstimate | numbers // 0), perLandedEstimate: (.perLandedEstimate | numbers // 0)})}) | from_entries),
           unpriced: (if any($R[]; .snap.cost.unpriced | type != "array") then null
@@ -111,7 +111,8 @@ _PANELS_HISTORY_DEFS_JQ='
           # where the two differ with its issue url, link) and its judge settings, whose models the replay can be asked on.
           replays: [$R[] as $r | select($r.snap.cost | has("replay")) | {repo: $r.repo, repoUrl: ($r.repoUrl // null), last: ($r.snap.cost.replay | if type == "object" and (.differ | type) == "array" then .differ |= map(if type == "object" then . + {url: link($r)} else . end) else . end), judge: ($r.snap.modelSettings.judge // null)}]} end),
        cardsError: $cerr,
-       sessions: (if $lim.limit == null then null else {todayUsd: $lim.limit.today.spentUsd, todayComplete: ($lim.limit.today.complete // false), weekUsd: ($lim.limit.cost.week // null)} end),
+       sessions: (if $lim.limit == null then null else {todayUsd: $lim.limit.today.spentUsd, todayComplete: ($lim.limit.today.complete // false), outside: $lim.limit.outside, outsidePartial: $lim.limit.outsidePartial,
+         buildCosts: [$R[]?.snap.cost.outside], weekUsd: ($lim.limit.cost.week // null)} end),
        sessionsError: $lim.error}} end;
   # What Conveyor measured: the totals of each record for today, the 7 days and the 7 before them, each of the 7
   # days and the slots of today by hour, and every card of the 7 days with its own measurements; cards null when the

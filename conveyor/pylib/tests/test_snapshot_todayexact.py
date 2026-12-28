@@ -61,19 +61,18 @@ class TodayExact(unittest.TestCase):
             r = snapmain.out(snapfix.inputs([c], []))["cost"]
         self.assertEqual([r["today"], r["todayEstimate"], r["todayExact"]], [451, 1, 450], "yesterday's $7 in neither")
 
-    def test_today_exact_leaves_out_split_calls_not_in_daily_limit(self):
-        """Self-heals entry hcd676666e4ca. Bug caught: cost.todayExact summed priced split calls from rowsview.py even
-        though views.steps() / dayspent() excludes split from the daily limit, so the Board kept the warning colour
-        after the engine resumed."""
+    def test_today_exact_counts_split_calls_in_daily_limit(self):
+        """Bug caught: split checks counted on the Board but were missing from the daily limit."""
         steps = [{"step": "build", "time": "2026-11-10T12:00:00Z", "usd": 450},
-                 {"step": "split", "time": "2026-11-10T12:05:00Z", "usd": 1},
+                 {"step": "split", "time": "2026-11-10T12:05:00Z", "usd": 1, "tokens": {"codex": 27}},
                  {"step": "grown", "time": "2026-11-10T12:06:00Z", "usd": 2},
                  {"step": "fit", "time": "2026-11-10T12:07:00Z", "usd": 3},
                  {"step": "judge", "time": "2026-11-10T12:08:00Z", "usd": 4}]
         c = snapfix.card("e2", 8, "landed", "2026-11-10T12:00:00Z", "2026-11-10T12:20:00Z", steps=steps)
         with snapfix.awayzone():
             r = snapmain.out(snapfix.inputs([c], []))["cost"]
-        self.assertEqual([r["today"], r["todayExact"]], [460, 459], "split is in today but not in todayExact")
+        self.assertEqual([r["today"], r["todayExact"]], [460, 460], "split counts in both totals")
+        self.assertEqual(r["todayTokens"], 27)
 
     def test_today_exact_follows_views_steps_source(self):
         """Bug caught (E2 / hcd676666e4ca): snapcost.py kept a hand-made copy of the daily-limit steps instead of
@@ -91,8 +90,8 @@ class TodayExact(unittest.TestCase):
                              "views.steps() must include a step added to SPEND_USAGE")
             with snapfix.awayzone():
                 r = snapmain.out(snapfix.inputs([c], []))["cost"]
-        self.assertEqual([r["today"], r["todayExact"]], [458, 457],
-                         "todayExact must include a step added to views.SPEND_USAGE while leaving out split")
+        self.assertEqual([r["today"], r["todayExact"]], [458, 458],
+                         "todayExact must include a step added to views.SPEND_USAGE alongside split")
 
 
 if __name__ == "__main__":

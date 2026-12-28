@@ -1247,9 +1247,10 @@ together. Each is a whole number of dollars from 1 to 100000, or `off`. At first
 `conveyor.sh control rules cardusd=<dollars|off>` and `conveyor.sh control rules issueusd=<dollars|off>` set them.
 
 Before each build, fix or rebase session, Conveyor adds up the cost of the steps in the card records, with the calls of
-the judge in their reviews and the fast
+the judge in their reviews, the split check and the fast
 resolver's call that merges conflicts with main (a `fit` line), at the list price of their models (the prices of [The Board](board.md#rules) and the pack's
-`prices`). The card counts its own steps. The
+`prices`). The limits for a card, an issue and a day exclude Foreman, lane, plan and self-heal sessions.
+The card counts its own steps. The
 issue counts the steps of all its cards and split parts, also the cards that `conveyor.sh retry` took out of the
 records. Other cards with no issue have no issue limit.
 

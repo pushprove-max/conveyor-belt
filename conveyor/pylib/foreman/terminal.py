@@ -53,6 +53,13 @@ def _previous(cli, root, new):
 def _save(record, native):
     if not common.holds(record["mark"]):
         return 1
+    # The Cost panel still needs the thread after /clear, takeover or off replaces client.json.
+    if record["cli"] == "codex" and native and native != record["nativeId"]:
+        try:
+            with open(common.FD + "/threads", "a", encoding="utf-8") as f:
+                f.write(native + "\n")
+        except OSError as exc:
+            raise step.Pause(f"Could not record the Foreman thread for Cost: {exc}") from exc
     record["nativeId"] = native
     if not common_claim._rewrite(common.FD + "/client.json", [json.dumps(record)]):
         raise step.Pause("Could not save the Foreman conversation.")

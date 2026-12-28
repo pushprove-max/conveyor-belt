@@ -533,6 +533,7 @@ judgecall1() { # <worktree> <instructions> <the brief and the findings>: judgeca
   done
   [ -z "$mid" ] || model=$mid
   f=$(jq -c --arg m "$model" --arg e "$effort" --argjson s "$sec" --arg a "$agent" '(. // {model: $m, effort: $e, sec: $s}) | if (.usage | type) == "object" or (.unread | type) == "string" then . else . + {unread: "the judge output holds no token usage"} end | if $a == "" then . else . + {cli: $a} end' <<<"${f:-null}" 2>/dev/null || printf '%s\n' "$f") # f, else {model, effort, sec}, with unread when no usage was read, as a review's: spent() (lib/records.sh) and jq/rows.jq count a fit line with neither as no call (fitrec(), lib/claim.sh); cli: the CLI its seat ran it on (the Card Inspector's model pill)
+  [ "${CALLSTEP:-}" != sort ] || healsspend "$f" || return 1
   # A second stall fails it, with when its progress stopped (stalled), which card() blocks the card on.
   [ ! -e "$1.stalled" ] || { d=$(<"$1.stalled"); rm -f "$1.stalled"; jq -c --arg t "$d" --arg s "${CALLSTEP:-review}" '. + {failed: "the judge stalled twice at \($s): no progress since \($t)", stalled: $t}' <<<"$f"; return 1; }
   [ $rc = 0 ] && [ -s "$1.judge" ] && { printf '%s\n' "$f"; return 0; }

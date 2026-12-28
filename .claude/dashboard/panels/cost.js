@@ -121,6 +121,21 @@ function replayBox(r, ctx) {
   box.append(note);
   return box;
 }
+function sessionCosts(cards, sessions) {
+  const groups = Object.entries(sessions.outside);
+  const card = { tokens: cards?.todayTokens, usd: cards?.todayLeftOut > 0 ? null : cards?.todayUsd, estimate: cards?.todayEstimate > 0 };
+  const rows = [['Cards only', card], ...groups];
+  const total = (key, parts) => parts.length && parts.every(r => Number.isFinite(r?.[key]))
+    ? parts.reduce((sum, r) => sum + r[key], 0) : null;
+  for (const name of ['Plans', 'Self-heals']) {
+    const parts = sessions.buildCosts.map(cost => cost?.[name]);
+    rows.push([name, { tokens: total('tokens', parts), usd: total('usd', parts), missing: !parts.length || parts.some(r => !r) }]);
+  }
+  const parts = rows.map(([, r]) => r);
+  return [...rows, ['Cards and outside sessions', {
+    tokens: total('tokens', parts), usd: total('usd', parts), estimate: parts.some(r => r.estimate),
+  }]];
+}
 window.DASH_APP.panel({
   id: 'cost',
   title: 'Cost',
@@ -149,7 +164,7 @@ window.DASH_APP.panel({
     // Empty only when both readings came back and both say nothing was spent: a reading that failed is said, by
     // render, never passed off as "no spend".
     const none = (s) => Boolean(s) && s.todayUsd === 0 && s.weekUsd === 0;
-    return none(d.cards) && Boolean(d.cards.perCard) && d.cards.perCard.length === 0 && none(d.sessions);
+    return !d.sessions?.outside && none(d.cards) && Boolean(d.cards.perCard) && d.cards.perCard.length === 0 && none(d.sessions);
   },
   empty(el, ctx) { el.append(ctx.state('empty', 'No spend in the last 7 days', 'Card costs show here as soon as a card runs.')); },
   error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read Cost', message)); },
@@ -264,6 +279,21 @@ window.DASH_APP.panel({
     } else out.push(ctx.unread(`The Board could not read the card costs, so it shows none. ${ctx.retry}`, d.cardsError), ctx.restartButton());
     if (d.sessions) {
       const s = d.sessions, p = h('p', 'foot');
+      if (s.outside) {
+        const table = h('table', 'tests-table'), head = h('tr');
+        for (const name of ['Today', 'Tokens', 'Cost']) head.append(h('th', null, name));
+        table.append(head);
+        const costs = sessionCosts(d.cards, s);
+        for (const [name, row] of costs) {
+          const tr = h('tr');
+          tr.append(h('th', null, name), h('td', null, Number.isFinite(row.tokens) ? row.tokens.toLocaleString() : 'unknown'),
+            h('td', null, Number.isFinite(row.usd) ? ctx.money(row.usd, row.estimate) : 'no price'));
+          table.append(tr);
+        }
+        out.push(h('h3', 'group-title', 'Cards and sessions outside cards'), table);
+        if (costs.some(([, row]) => row.missing)) out.push(h('p', 'warn-note', 'The build snapshots lack plan or self-heal costs.'));
+        if (s.outsidePartial) out.push(h('p', 'warn-note', 'The Board could not read all Claude or Codex sessions. The figures include only the sessions it read.'));
+      }
       p.append(h('span', null, 'Every session on this machine: '), ctx.number('s-today', s.todayUsd, ctx.money),
         h('span', null, s.todayComplete ? ' today, ' : ' today (the Board did not read every request), '), ctx.number('s-week', s.weekUsd, ctx.money), h('span', null, ' this limit week.'));
       out.push(p);

@@ -37,7 +37,7 @@ def event(text='{"reply":"done"}', **changes):
 
 class Turn(unittest.TestCase):
     def setUp(self):
-        self.driver = mock.Mock()
+        self.driver = mock.Mock(model=None)
         self.driver.cli = "codex"
         self.policy = {"authenticated": True, "deny_all": True, "tools": []}
         self.driver.inspect.side_effect = lambda argv, cwd, env: {"cwd": cwd, "env": env, **self.policy}

@@ -382,7 +382,7 @@ limit() {
   acc=$(accounts) || acc=null
   # The pack's model prices, added models and aliases win over the built-in table here too (use_prices); a pack that
   # does not read has none.
-  if out=$(PP_SCRATCH=$PP_SCRATCH PP_PRICES=$(jq -c '.prices // {}' "$PP_MAIN/.conveyor/project.json" 2>/dev/null) python3 "$HERE/dashboard_limit.py" build "$st" "$CACHE/claude-usage" "$NOW" "$CACHE" "$HOME/.claude/projects" "$cx" "$PP_MAIN" ${PP_WORKSPACES:+"$PP_WORKSPACES"} 2>"$RUN/err-limit") \
+  if out=$(PP_HOST="$HOST_FILE" PP_SCRATCH=$PP_SCRATCH PP_PRICES=$(jq -c '.prices // {}' "$PP_MAIN/.conveyor/project.json" 2>/dev/null) python3 "$HERE/dashboard_limit.py" build "$st" "$CACHE/claude-usage" "$NOW" "$CACHE" "$HOME/.claude/projects" "$cx" "$PP_MAIN" ${PP_WORKSPACES:+"$PP_WORKSPACES"} 2>"$RUN/err-limit") \
       && jq -e 'objects' >/dev/null 2>&1 <<<"$out"; then
     jq -c --arg st "$st" --rawfile why "$RUN/why-claude-usage" --argjson acc "$acc" '(.codex | objects) |= del(.history)
       | {limit: (. + {reading: $st}), error: (if $st == "fresh" then null elif $st == "stale" then "the usage read failed (\($why)); showing the last reading" else "the usage limit was not read: \($why)" end), accounts: $acc}' <<<"$out"

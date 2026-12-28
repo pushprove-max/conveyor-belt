@@ -377,12 +377,13 @@ healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
         + if .tokens != null then {usage, tokens} else {unread: "the call output holds no token usage"} end' "$3.out" > "$3.use" ;;
     antigravity) jq -Rcn --arg m "$model" --arg e "$effort" --argjson s 0 --arg now "$(clock)" "$AGYREAD"' | . + {step: "judge", time: $now, cli: "antigravity"}' "$3.out" > "$3.use" || exit 1
       if [ "$rc" = 0 ]; then
-        jq -e .ok "$3.use" >/dev/null && jq -Rrn "$AGYANSWER" "$3.out" > "$3.ans" || exit 1
+        jq -e .ok "$3.use" >/dev/null && jq -Rrn "$AGYANSWER" "$3.out" > "$3.ans" || rc=1
       fi ;;
     opencode) [ "$rc" != 0 ] || jq -Rrn "$OPENCODEANSWER" "$3.out" > "$3.ans" || rm -f "$3.ans"
       jq -Rcn --arg m "$model" --argjson s 0 --arg now "$(clock)" "$OPENCODEREAD"' | {step: "judge", model, time: $now, cli: "opencode"}
         + (if .tokens != null then {usage, tokens} else {} end) + (if (.unread | type) == "string" then {unread} else {} end)' "$3.out" > "$3.use" ;;
   esac
+  healsspend "$(<"$3.use")" || exit 1
   [ ! -f "$3.ans" ] || grep -q '[^[:space:]]' "$3.ans" || rm -f "$3.ans" # an answer with no text is no answer
   exit "$rc"
 }

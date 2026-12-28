@@ -893,6 +893,15 @@ healsonce() {
     || { HEALSTRIED=$SECONDS; ( healssort ) 8>&- < /dev/null & sorter=$!; }
   return 1
 }
+# Keep each call's usage and price after its temporary worktree goes away.
+healsspend() { # <step JSON>
+  local step usd
+  step=$(jq -ce --arg now "$(clock)" '{step: "judge", time: $now, model, cli, usage, tokens, stats, unread} | del(.[] | nulls)' <<<"$1") &&
+    usd=$(stepsusd <<<"[$step]") &&
+    jq -c --argjson usd "$usd" '{time, step: ., usd: $usd}' <<<"$step" >> "$ST/heals-spend.jsonl" ||
+    { echo "conveyor: cannot record self-heals usage in $ST/heals-spend.jsonl" >&2; return 1; }
+}
+
 # `conveyor.sh heals sort`: the sort of the work filed before the self-heals list existed, by the same rule. The loop
 # runs it by itself before its first pick, until HEALSSORT logs one (healsonce()); the command runs it again by hand.
 # The queued follow-up cards and the open finding issues (healsitems()) go to the judge in one call (healsjudge()), and

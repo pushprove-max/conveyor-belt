@@ -566,6 +566,9 @@ t_healsrestrict() {
     (healsrun "$s" "$R" "$T/$CASE/ro" 60 0)
     (healsrun "$s" "$R" "$T/$CASE/wr" 60 0 write)'
   [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] || fail "healsrun did not run both Claude sessions: $(cat "$T/$CASE/run.out" "$STUB/sessions" 2>&1)"
+  # Without a transcript both calls disappeared from Cost when their worktree was removed.
+  jq -se 'length == 2 and all(.[]; .step.usage.input == 1000 and .step.usage.output == 100 and .usd > 0)' "$ST/heals-spend.jsonl" >/dev/null \
+    || fail "healsrun lost Claude usage or dollars: $(cat "$ST/heals-spend.jsonl")"
   ro=$(sed -n 1p "$STUB/sessions") wr=$(sed -n 2p "$STUB/sessions")
   grep -q -- '--restricted' <<<"$ro" || fail "read-only healsrun dropped --restricted: $ro"
   grep -q -- '--permission-mode acceptEdits' <<<"$wr" && ! grep -q -- '--restricted' <<<"$wr" \

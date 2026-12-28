@@ -124,7 +124,7 @@ def _load_claude_state(cache_path, since, now):
 
 
 def _load_codex_state(cache_path, since, now):
-    """Load or reuse the Codex request cache: `(True, (seen, where))` on reuse, else `(False, state)`."""
+    """Load or reuse the Codex request cache: `(True, (seen, where, sess))` on reuse, else `(False, state)`."""
     cache, from_memo = _load_cache(cache_path, _valid_codex_cache)
     if cache is None:
         return False, ({}, {}, {}, {}, set(), None)
@@ -133,10 +133,17 @@ def _load_codex_state(cache_path, since, now):
     if reuses(cache, since, now):
         if _BUILD_CACHES is not None and not from_memo:
             _BUILD_CACHES[os.path.abspath(cache_path)] = cache
-        return True, (seen, where)
+        return True, (seen, where, sess)
     if from_memo:
         seen, where, sess = dict(seen), dict(where), dict(sess)
     return False, (files, seen, where, sess, missing, held)
+
+
+def picked(seen, where, sess, since, now, roots, places):
+    keys = [k for k, v in seen.items() if since <= v[0] <= now and under(where.get(k), roots)]
+    if places is not None:
+        places[:] = [(where.get(k), sess.get(k)) for k in keys]
+    return [seen[k] for k in keys]
 
 
 def requests(projects, cache_path, since, now, roots=None, places=None):
@@ -149,11 +156,6 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
     given as `places` is filled with each returned row's (working folder,
     session id), in the same order.
     """
-    def picked(seen, where, sess):
-        keys = [k for k, v in seen.items() if since <= v[0] <= now and under(where.get(k), roots)]
-        if places is not None:
-            places[:] = [(where.get(k), sess.get(k)) for k in keys]
-        return [seen[k] for k in keys]
     # A call that returns the cache unchanged writes no file: an older one left readable by others is narrowed here.
     _usage.private_mode(cache_path)
     if not os.path.isdir(projects):
@@ -163,7 +165,7 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
     # under its own uuid, which version 7 skipped at an offset it never reads again); an older cache is read again.
     reused, state = _load_claude_state(cache_path, since, now)
     if reused:
-        return picked(*state)
+        return picked(*state, since, now, roots, places)
     offsets, seen, where, sess, side, missing, held = state
     # A file or folder deleted since it was listed is gone, and its cached rows stay. One that is there
     # and cannot be read leaves the totals unknown: a smaller number would read as measured.
@@ -228,7 +230,7 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
     if unread:
         print(f"dashboard_limit: {len(unread)} transcript path(s) could not be read, so requests and cost are unknown: {unread[0]}", file=sys.stderr)
         return None
-    return picked(seen, where, sess)
+    return picked(seen, where, sess, since, now, roots, places)
 
 
 CODEX_TAIL = 262144  # a session file is read 256 KB at a time from its end: token_count events are frequent
@@ -409,7 +411,7 @@ def codex_row(r, model, tier):
             None if inp is None else max(0, inp - (read or 0) - (write or 0)), write, 0, read, n(u, "output_tokens")]
 
 
-def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=None):
+def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=None, places=None):
     """Each Codex response's row, in request_row's shape, from the session files since `since`.
 
     A `token_usage_record` holds one response's counts. Its input count includes the cached and
@@ -440,8 +442,7 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
     # standard and would never re-read it, so it is read again.
     reused, state = _load_codex_state(cache_path, since, now)
     if reused:
-        seen, where = state
-        return [v for k, v in seen.items() if since <= v[0] <= now and under(where.get(k), roots)]
+        return picked(*state, since, now, roots, places)
     files, seen, where, sess, missing, held = state
     live = {}
 
@@ -520,7 +521,7 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
     _save_cache(cache_path, {"version": 6, "files": live, "requests": seen, "cwd": {k: where.get(k) for k in seen},
                              "session": {k: sess.get(k) for k in seen},
                              "unread": sorted(missing), "complete": not missing, "covered": covered(held, since, now), "cycle": now})
-    return [v for k, v in seen.items() if since <= v[0] <= now and under(where.get(k), roots)]
+    return picked(seen, where, sess, since, now, roots, places)
 
 
 def api_week(limit, rows, now, codex_rows=None, codex_partial=False, since=None):
@@ -577,6 +578,72 @@ def api_week(limit, rows, now, codex_rows=None, codex_partial=False, since=None)
 def model_calls(rows):
     """Each request row and the advisor calls inside it (request_row), as rows of their own."""
     return [x for r in rows for x in [r] + r[7:]]
+
+
+def ledger_cost(states, path, midnight, now, previous=None):
+    tokens, costs, estimate = [], [], False
+    if previous:
+        tokens.append(previous["tokens"])
+        costs.append(previous["usd"])
+        estimate = previous["estimate"]
+    for state in states:
+        file = os.path.join(state, path)
+        # The ledger starts with the project's first call.
+        with contextlib.suppress(FileNotFoundError), open(file) as stream:
+            for line, raw in enumerate(stream, 1):
+                entry = json.loads(raw)
+                at = _usage.epoch(entry["time"])
+                if at is None:
+                    raise ValueError(f"{file}:{line}: invalid spend time")
+                if not midnight <= at <= now:
+                    continue
+                step = entry["step"]
+                if step is None and entry["usd"] == 0:  # No event reached a model.
+                    continue
+                usage = step.get("usage")
+                if step.get("unread"):
+                    tokens.append(None)
+                elif step.get("tokens"):
+                    tokens.extend(step["tokens"].values())
+                elif usage:  # Claude plan and check records keep the usage split alone.
+                    tokens.extend(usage[key] for key in ("input", "write", "write1h", "output"))
+                else:
+                    tokens.append(None)
+                if path == "foreman/antigravity-spend.jsonl" and usage:
+                    row = [at, step["model"], *(usage[k] for k in ("input", "write", "write1h", "read", "output"))]
+                    costs.append(_pricing.price(row))
+                    estimate |= _pricing.estimated(row)
+                else:
+                    costs.append(entry["usd"])
+    return {"tokens": None if None in tokens else sum(tokens), "usd": None if None in costs else sum(costs),
+            "estimate": estimate}
+
+
+def outside_cost(sources, host, checkout, midnight, now, holders, fm):
+    """Today's Conveyor sessions outside cards, across the machine. Keep unrelated CLI use out."""
+    foremen = _usage.foreman_sessions(host, checkout, history=True)
+    lanes = [os.path.expanduser(lane["worktree"]) for record in host.get("records") or []
+             for lane in (record.get("lanes") or {}).values() if isinstance(lane, dict) and lane.get("worktree")]
+    groups = {"Foreman": fm or [], "Lanes": []}
+    for rows, places in sources:
+        for row, (folder, sid) in zip(rows or [], places):
+            if card_of(folder):
+                continue
+            if isinstance(sid, str) and (sid in foremen or (sid.startswith("rollout-") and sid[-36:] in foremen)):
+                groups["Foreman"].append(row)
+            elif lanes and under(folder, lanes):
+                groups["Lanes"].append(row)
+
+    def summary(rows):
+        counts = [r[i] for r in model_calls(rows) for i in (2, 3, 4, 6)]
+        costs = [_pricing.price(r) for r in rows]
+        return {"tokens": None if None in counts else sum(counts), "usd": None if None in costs else sum(costs),
+                "estimate": any(_pricing.estimated(r) for r in rows)}
+
+    foreman = summary(groups["Foreman"])
+    for cli in ("opencode", "antigravity"):
+        foreman = ledger_cost(holders, f"foreman/{cli}-spend.jsonl", midnight, now, foreman)
+    return {"Foreman": foreman, "Lanes": summary(groups["Lanes"])}
 
 
 def cache_day(rows, now):

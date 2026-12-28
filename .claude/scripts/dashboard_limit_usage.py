@@ -229,6 +229,70 @@ def usage(folder):
     return body, None
 
 
+def project_states(host, checkout):
+    engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
+    if engine not in sys.path:
+        sys.path.insert(0, engine)
+    from pylib import local_checkout as lc
+
+    # This machine's Foreman sessions (conveyor/pylib/foreman/common_filing.py's mark, one a project or group): each is `foreman/session`
+    # in its project's state folder, which is the host file's stateDir for the host file's own checkout and the
+    # checkout's conveyor/state for any other (conveyor.sh's ST). The projects are the host file's records and the
+    # main checkout of the one this script is in (a linked worktree's Foreman is its main checkout's). A group's mark
+    # is in its first-named project's folder only (lib.sh's FD): one a grouped project kept from before is no
+    # Foreman's. The folder holding a marked session's transcript ran it.
+    host = host if isinstance(host, dict) else {}
+    recs = host.get("records")
+    recs = [r for r in recs if isinstance(r, dict) and isinstance(r.get("main"), str) and r["main"]] if isinstance(recs, list) else []
+    hmain = host.get("main") or (recs[0]["main"] if recs else None)
+    groups = host["foreman"].get("groups") if isinstance(host.get("foreman"), dict) else None
+    groups = groups if isinstance(groups, list) and all(isinstance(g, list) and all(isinstance(n, str) for n in g) for g in groups) else []
+    # A name in two groups, or twice in one, is not understood: no claim is made then, and each project's own folder is read.
+    groups = groups if len({n for g in groups for n in g}) == sum(len(g) for g in groups) else []
+    holders = set()
+    remote = lc.is_remote_host(host)
+    for m in [checkout, hmain] + [r["main"] for r in recs]:
+        if not isinstance(m, str) or not m:
+            continue
+        rec = lc.find_record(host, main=m)
+        if rec is not None:
+            group = next((g for g in groups if rec.get("repo") in g), [rec.get("repo")])
+            first = next((r for n in group for r in recs if r.get("repo") == n), rec)
+            m = lc.local_checkout(first.get("repo"), recs, host, fallback_main=checkout) if remote else first["main"]
+        elif remote and m != checkout:
+            continue
+        if m:
+            holders.add(lc.state_dir_for_main(m, host))
+    return holders
+
+
+def foreman_sessions(host, checkout, *, history=False):
+    sids = set()
+    for state in project_states(host, checkout):
+        folder = os.path.join(state, "foreman")
+        marks = set()
+        for name in ("session", "former", "threads") if history else ("session",):
+            try:
+                with open(os.path.join(folder, name)) as f:
+                    for line in f:
+                        sid = (line.split() or [""])[0]
+                        if re.fullmatch(r"[A-Za-z0-9-]+", sid):
+                            marks.add(sid)
+            except FileNotFoundError:
+                continue
+        sids.update(marks)
+        if not history:
+            continue
+        try:
+            with open(os.path.join(folder, "client.json")) as f:
+                client = json.load(f)
+        except FileNotFoundError:
+            continue
+        if client.get("mark") in marks and client.get("cli") == "codex" and client.get("nativeId"):
+            sids.add(client["nativeId"])
+    return sids
+
+
 def accounts(cache_dir, now, usage_file=None):
     """Every Claude account this machine can read, each with its own usage: config_folders() (the folder in use,
     ~/.claude, the extra profile folders) and the accounts of this machine's Conveyor host file, each folder once.
@@ -266,44 +330,12 @@ def accounts(cache_dir, now, usage_file=None):
             found.append((d, metadata(d)))
     # The folder in use is the one written last among all of them, the host file's too.
     in_use = active_folder(found)["folder"]
-    # This machine's Foreman sessions (conveyor/pylib/foreman/common_filing.py's mark, one a project or group): each is `foreman/session`
-    # in its project's state folder, which is the host file's stateDir for the host file's own checkout and the
-    # checkout's conveyor/state for any other (conveyor.sh's ST). The projects are the host file's records and the
-    # main checkout of the one this script is in (a linked worktree's Foreman is its main checkout's). A group's mark
-    # is in its first-named project's folder only (lib.sh's FD): one a grouped project kept from before is no
-    # Foreman's. The folder holding a marked session's transcript ran it.
-    host = host if isinstance(host, dict) else {}
-    recs = host.get("records")
-    recs = [r for r in recs if isinstance(r, dict) and isinstance(r.get("main"), str) and r["main"]] if isinstance(recs, list) else []
-    hmain = host.get("main") or (recs[0]["main"] if recs else None)
-    groups = host["foreman"].get("groups") if isinstance(host.get("foreman"), dict) else None
-    groups = groups if isinstance(groups, list) and all(isinstance(g, list) and all(isinstance(n, str) for n in g) for g in groups) else []
-    # A name in two groups, or twice in one, is not understood: no claim is made then, and each project's own folder is read.
-    groups = groups if len({n for g in groups for n in g}) == sum(len(g) for g in groups) else []
     here = os.path.dirname(os.path.abspath(__file__))
     try:
         common = subprocess.run(["git", "-C", here, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, check=False).stdout.strip()
     except OSError:
         common = ""
-    holders = set()
-    for m in [os.path.dirname(common) if common else os.path.dirname(os.path.dirname(here)), hmain] + [r["main"] for r in recs]:
-        if not isinstance(m, str) or not m:
-            continue
-        rec = next((r for r in recs if os.path.realpath(r["main"]) == os.path.realpath(m)), None)
-        if rec is not None:
-            group = next((g for g in groups if rec.get("repo") in g), [rec.get("repo")])
-            m = next((r["main"] for n in group for r in recs if r.get("repo") == n), m)
-        holders.add(m)
-    sids = set()
-    for m in holders:
-        st = host.get("stateDir") if not isinstance(hmain, str) or os.path.realpath(hmain) == os.path.realpath(m) else None
-        try:
-            with open(os.path.join(st if isinstance(st, str) and st else os.path.join(m, "conveyor", "state"), "foreman", "session")) as f:
-                sid = (f.read().split() or [""])[0]
-        except OSError:
-            continue
-        if re.fullmatch(r"[A-Za-z0-9-]+", sid):
-            sids.add(sid)
+    sids = foreman_sessions(host, os.path.dirname(common) if common else os.path.dirname(os.path.dirname(here)))
     # The folder fetch() reads (active_folder() over config_folders(), as `dashboard_limit.py account` names it).
     shared = active_folder()["folder"] if usage_file else None
     out = []
