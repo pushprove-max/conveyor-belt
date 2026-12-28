@@ -84,9 +84,9 @@
     // The choices of Batch card size are the Rules tab's own (BATCH_SIZES, panels/rules.js), filled when rules.js asks for the part.
     ['batchsize', null, null, 'automation', []], ['harmbatch', null, null, 'automation', ON], ['healbatch', null, null, 'automation', ON],
     ['push', null, null, 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
-    ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]], ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
+    ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]], ['pushCheck', 'Test before a push', 'Changed and failed test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
     ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON], ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
-    ['pushbatchtests', 'Combined run tests', 'The linked test files, or all of them.', 'landing', [['linked', 'Linked'], ['all', 'All']]], ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
+    ['pushbatchtests', 'Combined run tests', 'Changed and failed test files, or all of them.', 'landing', [['linked', 'Changed'], ['all', 'All']]], ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
     ['visible', 'Approve visible changes', 'A visible change waits for your yes.', 'landing', ON], ['model', 'Builder', 'The CLI, model and effort that build each card.', 'models', 'seat'], ['reviewer', 'Reviewer', 'The CLI, model and effort that review each card.', 'models', 'seat'],
     ['judge', 'Judge seat', 'The CLI, model and effort of the judge.', 'models', 'seat'], ['tests', 'Tests seat', "The CLI, model and effort of the Tests page's actions.", 'models', 'seat'],
     ['fix', 'Fix seat', "The CLI, model and effort that fix a card's review findings. Default: the card's builder.", 'models', 'seat'], ['testFix', 'Test fix seat', "The CLI, model and effort that fix a card's failed tests. Default: the card's builder.", 'models', 'seat'],
@@ -532,7 +532,7 @@
     // before a push is said only while Test before a push is On after it (not a row cleared, nor the pack's setting).
     const after = (k) => { const x = on.find((y) => y.key === k); return x ? x.after : at(rec, k); };
     const solo = "After this, a card has no Test step, but the fix card of a red main keeps its own. A card lands on its session's own test runs";
-    if (after('teststep') === 'solo') el.append(h('p', 'rules-would', after('cap') === 1 ? `${solo}${after('pushCheck') === true ? ', and the linked test files run on main before a push.' : '.'}` : `After this, ${OVERLAP}`));
+    if (after('teststep') === 'solo') el.append(h('p', 'rules-would', after('cap') === 1 ? `${solo}${after('pushCheck') === true ? ', and changed and failed test files run on main before a push.' : '.'}` : `After this, ${OVERLAP}`));
     el.append(applyActs(p, on.length, d), usedLine(p));
     return el;
   }

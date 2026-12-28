@@ -28,8 +28,8 @@ listcmd() { # <worktree> [report args] [batch: defer linked files]
   # document; no shared helper, which testsel() does not run as a test either) are the card's tests (#384); with
   # none, the CARDLINKED test files the test map and the links give the change (testsel() narrow), those that failed
   # most recently first, after those the pack's changed-tests command selects (selfirst(), testcap()), each of which runs past the cap too, a cap choosing up to 3 times test.cardFiles of them, when the command narrows the list (it leaves out a linked file or says so: SELALL), and each it adds that is not linked (bug: the cap left out files of the cases the coverage map selects), and its output says so (LINKED).
-  # Either way each test file .conveyor/test-links.json links to a changed file runs (changelinks()). The run before the push runs the files the map
-  # links to every landing (pushtests(), lib/pushrun.sh).
+  # Either way each test file .conveyor/test-links.json links to a changed file runs (changelinks()).
+  # The push selects changed and failed tests separately (pushtests(), lib/pushrun.sh).
   # The run before the first review (tests() pretest: OWNONLY) is given the card's own files alone (listown()), and with
   # none it runs nothing: the map's files, the links, main's links and the command's files are the Test step's. With test.cardSpine, the Test step's list is the own files and the Spine alone (spinelist(); not for release-prep's draft, NOSPINE).
   mapfile -t fs < <(owntests "$1")

@@ -487,8 +487,8 @@ export function createTimeline(wallStart = Date.now()) {
       reason: 'Pre-push check timed out waiting for remote lock; branch is clean and ready.',
       triage: {
         safe: true, guardrail: null,
-        diag: '2 landed commits on conveyor/landing passed linked tests. Remote lock cleared; ready to push or merge PR #48.',
-        recommended: { label: 'Push now', action: 'push-now', args: [], why: 'Linked tests passed; safe to push.' },
+        diag: 'The changed tests and the tests that failed in the last push passed on conveyor/landing. The remote lock cleared. Ready to push 2 commits or merge PR #48.',
+        recommended: { label: 'Push now', action: 'push-now', args: [], why: 'The push tests passed.' },
       },
     };
     const blocked = blockedPrimary.concat([blockedOnMain, blockedPush]);

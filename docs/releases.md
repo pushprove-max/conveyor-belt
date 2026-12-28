@@ -281,7 +281,7 @@ With Land as `pr` and [Merge PR](configuration.md#merge-pr) set to `idle` or `bu
 pull request from `conveyor/landing` holds commits that `main` lacks. If it cannot read the pull request or
 either branch, it names what it could not read and stops before the suite.
 
-- With `idle`, Conveyor runs the linked test files if the push check calls for them, then tries to merge the pull
+- With `idle`, Conveyor runs the changed test files if the push check calls for them, then tries to merge the pull
   request. It holds the merge while a ready card with no GitHub issue waits to start, or when the queue or those cards
   cannot be read. It reads `main` from GitHub again and starts the suite only when `main` holds those commits.
 - With `button`, Conveyor leaves the merge to you.

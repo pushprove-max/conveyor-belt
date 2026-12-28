@@ -451,13 +451,13 @@
     const push = guarded(key('push-landed'), 'spend', 'Push landed', 'Click again to run the full suite, then push', 'push-landed','Run the full test suite on main. When it is green, Conveyor pushes what landed', go('full-test', ['push']));
     const nothing = pushBlocked(un, at ? at.pushing : rec().pushing);
     push.disabled = !!(off || nothing);
-    // Push now: what landed, pushed as Conveyor pushes a card when the push rule is on (the test files linked to the
-    // landings first, when Test before a push or Batch pushes after combined tests is on, or every test file but the
+    // Push now: what landed, pushed as Conveyor pushes a card when the push rule is on (the test files changed by the
+    // landings and those that failed in the last push first, when Test before a push or Batch pushes after combined tests is on, or every test file but the
     // suite runners when pushbatchtests is all (pushtests(), lib/pushrun.sh), then the project's pre-push hook), with
     // no full test run. It needs no suite in the pack, so only a run under way, a push under way
     // or nothing to push stops it.
     const nowOff = f && f.command !== true ? null : off;
-    const pushNow = guarded(key('push-now'), 'final', 'Push now', 'Click again to push now, with no full suite run', 'push-now', 'Push what landed now, with no full test run. When Test before a push or Batch pushes after combined tests is on, the test files linked to the landings run first. When Batch pushes after combined tests has pushbatchtests set to all, every test file of the commit runs in their place, except the runners of the whole suite. Then the push goes through the project\'s pre-push hook', go('push-now', []));
+    const pushNow = guarded(key('push-now'), 'final', 'Push now', 'Click again to push now, with no full suite run', 'push-now', 'Push what landed now, with no full test run. When Test before a push or Batch pushes after combined tests is on, the test files changed by the landings and those that failed in the last push run first. When Batch pushes after combined tests has pushbatchtests set to all, every test file of the commit runs in their place, except the runners of the whole suite. Then the push goes through the project\'s pre-push hook', go('push-now', []));
     pushNow.disabled = !!(nowOff || nothing);
     return { push, pushNow, whyNot: [...new Set([off, nothing, nowOff].filter(Boolean))] };
   }

@@ -127,7 +127,8 @@ EOF
     fail "mixed push misclassified failures: $(cat "$STUB/ran" "$T/$CASE/push.out" "$ST/mainred.json" 2>&1)"
 }
 
-# A linked-only pass skipped the Spine and the combined checks, or ran them once per landing.
+# A batch runs the test files its landings changed and the combined checks once: no Spine file and no file that only links
+# to a change (owner, 2026-12-28: 593 files ran for 30 landings).
 t_batchspine() {
   local tip
   batchfixture on 'echo "$CONVEYOR_CHECKS_BASE $(git rev-parse HEAD) $PWD" >> "$STUB/checked"'
@@ -137,7 +138,7 @@ t_batchspine() {
     echo "$tip" > "$PUSHED.tested"
     push c2 2'
   [ ! -e "$ST/postcheck.base" ] &&
-    [ "$(sort "$STUB/ran")" = "$(printf '%s lib/cart.test.js\n%s lib/core.test.js' "$tip" "$tip")" ] &&
+    [ "$(sort "$STUB/ran")" = "$tip lib/cart.test.js" ] &&
     [ "$(cat "$STUB/checked")" = "$base $tip $T/$CASE/cards/pushtest" ] &&
     [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||
     fail "wrong batch files, worker, base or push: $(cat "$STUB/ran" "$STUB/checked" "$T/$CASE/push.out" 2>&1)"
@@ -541,7 +542,8 @@ t_pushsearchnotrace() {
   printf '%s\n' 'echo "$(git rev-parse HEAD) $1 ${CONVEYOR_TEST_NOTRACE:-}" >> "$STUB/ran"; [ "$1" != lib/cart.test.js ] && bash "$1"' > "$STUB/one"
   local c1 c0
   c1=$(git -C "$R" rev-parse HEAD^) && c0=$(git -C "$R" rev-parse HEAD~2) || fail "c1 and c0, the commits before c2, could not be read"
-  pushnow
+  # The file is older than the landings, as one that failed in the last push can be.
+  pushnow 'pushchanged() { echo lib/cart.test.js; }; push c2 2'
   grep -qxF "$c1 lib/cart.test.js 1" "$STUB/ran" \
     || fail "the run at c1 ($c1) that looked for the landing that broke lib/cart.test.js was traced (want CONVEYOR_TEST_NOTRACE 1): $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
   grep -qxF "$c0 lib/cart.test.js 1" "$STUB/ran" \

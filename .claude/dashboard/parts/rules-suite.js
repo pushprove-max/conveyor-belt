@@ -330,7 +330,7 @@
   // Off (the default), each card is pushed when it lands; On, the cards that land wait until the run is due, then the
   // tests run on main and they are pushed together once those pass. When it starts is rules.pushbatchwhen: a number
   // of landings (After N landings) or a UTC time of day (At, HH:MM); which tests is rules.pushbatchtests: the files
-  // linked to the landings (Linked files) or every test file (All files). A record without them is drawn disabled.
+  // changed by the landings or failed in the last push (Changed files) or every test file (All files). A record without them is drawn disabled.
   const BATCH_N = [2, 3, 5, 10];
   const BATCH_AT = /^([01]\d|2[0-3]):[0-5]\d$/;
   function rulesPushBatch(el, r) {
@@ -364,7 +364,7 @@
       : on ? h('span', 'board-from', 'on: the tests run even when Test before a push is Off, and a file that fails holds every card') : null;
     // When the run starts and which tests it runs sit under the switch, dimmed while it is Off, and still on.
     const sub = h('div', 'rules-sub');
-    sub.append(seg(`${name}: starts`, ...counts), atBox, seg(`${name}: tests`, testsBtn('linked', 'Linked files'), testsBtn('all', 'All files')));
+    sub.append(seg(`${name}: starts`, ...counts), atBox, seg(`${name}: tests`, testsBtn('linked', 'Changed files'), testsBtn('all', 'All files')));
     if (known && !on) { sub.dataset.dim = 'true'; sub.prepend(h('p', 'rules-dep-note', `${name} is Off: these choices apply once it is On.`)); }
     el.append(row('pushbatch', name, 'cards that land are not pushed one by one: when the run is due, the tests run on main, and the cards are pushed together when they pass',
       seg(name, bOn, bOff), sub, note));

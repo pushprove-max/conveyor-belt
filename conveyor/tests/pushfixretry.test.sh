@@ -16,7 +16,8 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 
-# Fixing cart alone repeated unrelated passes and could miss a previously green test linked to cart.
+# After a failed push only the failed file and the test files a later landing changed run: a file that just links to the
+# fix is not run again (owner, 2026-12-28).
 t_pushfixlinks() {
   local tip
   pushfix true
@@ -28,9 +29,38 @@ t_pushfixlinks() {
   echo good > "$R/lib/cart.js"
   batchlanding repair 4
   pushnow 'push repair 4' &&
-    [ "$(awk -v tip="$tip" '$1 == tip {print $2}' "$STUB/ran" | LC_ALL=C sort)" = $'lib/cart-extra.test.js\nlib/cart.test.js' ] &&
-    grep -qF '1 file that failed and 1 linked to 1 landing since' "$T/$CASE/push.out" ||
-    fail "fix missed a linked test or reran an unrelated pass: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+    [ "$(awk -v tip="$tip" '$1 == tip {print $2}' "$STUB/ran" | LC_ALL=C sort)" = lib/cart.test.js ] &&
+    grep -qF '1 file that failed and 0 changed by 1 landing since' "$T/$CASE/push.out" ||
+    fail "the fix did not run the failed file alone: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# A folder pattern made the push run an imported helper and a fixture as tests.
+t_pushchangedhelpers() {
+  local tip
+  pushfix true early
+  tune '.tests.patterns = ["tests/"]'
+  mkdir -p "$R/tests/helpers"
+  echo 'exit 1' > "$R/tests/helpers/db.ts"
+  echo '{}' > "$R/tests/data.json"
+  echo '# imports helpers/db' > "$R/tests/read.test.sh"
+  git -C "$R" add tests || fail "add test and helpers"
+  batchlanding tests 3
+  pushnow 'cd "$R" && pushtests tests 3 "$tip" "$base"' &&
+    [ "$(cat "$STUB/ran")" = "$tip tests/read.test.sh" ] ||
+    fail "push selected helpers or missed the test: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# Switching from all to linked dropped a failed test that predates the landings.
+t_pushretrymode() {
+  pushfix true early
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  failbatch
+  loop control rules pushbatchtests=linked >/dev/null || fail "change push selection"
+  : > "$STUB/ran"
+  pushnow 'cd "$R" && ! pushtests c2 2 "$l2" "$base"' &&
+    grep -qxF "$l2 lib/cart.test.js" "$STUB/ran" &&
+    ! grep -qF 'a.test.sh' "$STUB/ran" ||
+    fail "mode change lost the failure or reran all files: $(cat "$T/$CASE/push.out" "$STUB/ran")"
 }
 
 # A hand commit between the failure and a fix landing left a broken test marked as passed.

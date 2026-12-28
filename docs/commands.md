@@ -539,9 +539,9 @@ Tests:
   stopped by the owner. The run's log then names the processes it ended (`told to end: ending <pids>`, or
   `told to end: no child found`) and says when they have ended.
 - `push-now` pushes what landed as Conveyor pushes each card when the rule is On, with no `test.full` run: the test
-  files linked to the landings run first when `push.check` or Push after a combined test run is on, then the project's
+  files changed by the landings and those that failed in the last push run first when `push.check` or Push after a combined test run is on, then the project's
   pre-push hook. When Push after a combined test run is on (`pushbatch`) and `pushbatchtests` is `all`, every test file of
-  the commit runs in place of the linked ones,
+  the commit runs instead,
   except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. When
   nothing waits for a push but landed cards whose commits are on the remote's default branch have no pushed line (a
   push failed after the commit reached the remote, then the pull request was merged), it marks those cards pushed, with

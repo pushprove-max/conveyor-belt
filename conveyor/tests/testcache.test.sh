@@ -328,7 +328,7 @@ t_cachepushfs() {
     cachesums() { tee -a "$STUB/hashed" | sums0 "$@"; }
     cd "$R" && pushtests c2 2 "$l2" "$base"' &&
     grep -qxF lib/cart.test.js "$STUB/hashed" && ! grep -qF lib/cart-all.test.js "$STUB/hashed" &&
-    grep -qF '1 test file(s) linked to the landings since the last push passed before' "$T/$CASE/push.out" &&
+    grep -qF '1 test file(s) changed by the landings since the last push passed before' "$T/$CASE/push.out" &&
     [ ! -s "$STUB/ran" ] || fail "push missed the card pass or hashed unrelated files: $(cat "$STUB/hashed" "$T/$CASE/push.out" 2>&1)"
 }
 
@@ -425,7 +425,7 @@ t_pushpartialcache() {
     : > "$STUB/ran"
     pushtests c5 5 "$(git rev-parse HEAD)" "$base" &&
       [ "$(cut -d" " -f2 "$STUB/ran")" = lib/read.test.js ]' &&
-    grep -qF '2 test file(s) linked to the landings since the last push passed before' "$T/$CASE/push.out" ||
+    grep -qF '2 test file(s) changed by the landings since the last push or failed in the last push passed before' "$T/$CASE/push.out" ||
     fail "push lost good passes, counted skipped files or missed a changed read ($?): $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
 }
 

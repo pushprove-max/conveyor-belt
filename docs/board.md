@@ -3007,11 +3007,11 @@ cards; merge it to close their issues" ([Land as](configuration.md#land-as)).
 leaves the merge to you, with **Merge the pull request** in **Push and tests** on **Live Floor** (**Push & Checks**). Release merges the pull request when you make a release.
 Idle merges it when no card is on the belt and no issue or card with no GitHub issue can be picked. When **Test before a push** or **Batch pushes
 after combined tests** is on, the test files
-linked to its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
+changed by its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
 Beside the choices, the measure **Merged** shows the choice in force, such as "when Conveyor is idle".
 
-**Test before a push** is a switch per project. On, before each push Conveyor runs the test files linked to the
-landings since the last push, and a file that fails holds the push. Off, a push runs no test first, and the tab says
+**Test before a push** is a switch per project. On, before each push Conveyor runs the test files changed by the
+landings since the last push and those that failed in that push. A file that fails holds the push. Off, a push runs no test first, and the tab says
 "off: a push runs no test first". While **Batch pushes after combined tests** is on, its tests still run before each
 push, and the tab says "off: Batch pushes after combined tests is On, so its tests still run before each push". The switch shows the pack's `push.check` (on in a new project) until you change it
 here. Your change goes in the control record and wins over the pack
@@ -3023,8 +3023,8 @@ lands. On, the cards that land wait until the combined run is due. Then Conveyor
 and the push line names the landing that broke it. If the file failed before those landings too, the push line says
 that and names no landing. While the switch is on, the tab says "on: the tests run even when
 Test before a push is Off, and a file that fails holds every card". Below the switch, **After N landings** makes the
-run due when that many landings are not pushed, and **At (UTC)** makes it due at a time of day. **Linked files** runs
-the test files linked to the landings, and **All files** runs every test file of main
+run due when that many landings are not pushed, and **At (UTC)** makes it due at a time of day. **Changed files** runs
+the test files changed by the landings and those that failed in the last push, and **All files** runs every test file of main
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
 
 **Lint check** is a switch per project, On by default. On, the pack's lint commands run on each card's change before
@@ -3541,8 +3541,8 @@ commands name, runs the whole suite ([Releases](releases.md)).
 
 **Push now**, beside Push landed, pushes the landed commits at once, with no full test run. Click it, then click again.
 It pushes main as Conveyor does after each card when the rule is On. When **Test before a push** or **Batch pushes
-after combined tests** is On, the test files linked to the landings since the last push run first, as before each push.
-With Batch pushes after combined tests On, `linked` adds the Card Spine. With `pushbatchtests` set to `all`,
+after combined tests** is On, the test files changed by the landings and those that failed in the last push run first.
+With batching on and `pushbatchtests` set to `all`,
 every test file of the commit runs except the runners of the whole suite. The batch checks follow the tests.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
