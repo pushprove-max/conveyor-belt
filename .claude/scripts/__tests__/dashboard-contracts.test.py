@@ -136,6 +136,8 @@ process.stdout.write(JSON.stringify(out));
         inputs['tt']['tid'] = {'e1': {'card': p1, 'all': ['e1', p1]}, 'e4': {'card': p4, 'all': ['e4', p4]}}
         inputs['hs']['pushFails'] = 2
         inputs['hs']['pushFailingSince'] = END
+        # The failed push names the landings it held; only those are blocked by it.
+        inputs['hs']['pushError'] = {'time': END, 'kind': 'transport', 'reason': 'the push failed', 'cards': [{'card': c99, 'issue': 99}]}
         inputs['hs']['unpushed'] = [{'card': c99, 'issue': 99}]
 
         snap = snapmain.out(inputs)
