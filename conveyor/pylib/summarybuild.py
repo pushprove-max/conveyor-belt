@@ -320,7 +320,13 @@ def ensure(db, folder, config, *, strict=True, force=False):
     try:
         with locks.held(os.path.join(folder, "state.db.build.lock"), wait=False) as fd:
             old = s.meta(db)
+            # Both the snapshot and its raw-record read must leave an incompatible layout to the loop.
+            if old and old.get("version") != s.SCHEMA_VERSION and s.otherloop(folder):
+                return False
             goal = s.target(folder, old, config)
+            # A snapshot may read the loop's summaries, but only the owner can replay or rebuild them.
+            if config and goal["code"] != s.version():
+                return False
             if not force and old and "project" not in old and all(old.get(k) == v for k, v in goal.items() if k != "ended"):
                 if old.get("ended") != goal["ended"]:
                     path = os.path.join(folder, pickhist.SOURCES["ended"])

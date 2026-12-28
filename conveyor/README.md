@@ -4403,7 +4403,10 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 
 The daemon and the command line share the card summaries in `state.db`. Conveyor builds them again if
 you delete the database while the engine is stopped, the table layout changes or the rules for the
-stored values change. Edits to comments leave the summaries in use.
+stored values change. While an installed loop runs, even when paused, a Board on another copy
+uses the loop's summaries. If the Board cannot read that table layout, it reads the original
+records and leaves the summaries to the loop.
+Edits to comments leave the summaries in use.
 One process builds large summaries in the background. If it stops, the next read resumes the build.
 The next pick uses the live records and a separate index of retries and ended cards. If a file has
 changed since Conveyor indexed it, the pick reads that file. The Board, the full snapshot and the SWE
