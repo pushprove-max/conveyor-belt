@@ -862,6 +862,7 @@
   const PLACE = { ids: ['item', 'file', 'limit', 'rule', 'figure', 'filter', 'id', 'issue', 'pane', 'act'],
     nest: ['section, ul, ol, li, table, thead, tbody, tr, th, td, details, summary, .tests-scroll, .tests-filters, .rules-stats',
       '.rules-row, .rules-key, .rules-marks, .tests-result-line, .tests-more, .tests-tabs, .tests-overview, .tests-latest',
+      '.vfy-head, .vfy-scan-row, .vfy-filters, .vfy-tools, .vfy-meta, .vfy-footer, .vfy-pair',
       '.vfy-kpis, .vfy-tabs, .vfy-scanbar, .vfy-selbar, .vfy-dismiss-bar, .vfy-quotes, .vfy-dock',
       '.tests-timeline, .tests-auto-guards, .tests-auto-rules, .tests-rule, .tests-failures, .tests-acts'].join(', '),
     stay: 'button.btn, .vfy-search, [data-act="search"], [data-act="select"], [data-act="select-all"], [data-act^="figure-"], a[href], details, summary' };
@@ -903,10 +904,11 @@
   }
   // Build the Tests panel's child sections for the active view (called inside placed() so kept fields take fresh handlers).
   function testsParts(has, t, every, files, deleted, gone) {
-    const parts = headChips();  // the nightly and Release-Tier notices head each view (parts/tests-suite.js)
+    const chips = headChips(), parts = has('patterns') ? [] : chips;
     // The Suite speed box, beside the Test map (ct-board.css): parts/tests-suite.js
     if (has('map')) parts.push(...suitePart(obj(S.d.testMap) ? mapPart(S.d.testMap) : null));
-    parts.push(...(has('patterns') ? [patternsPart()] : []), ...(has('reset') && !has('table') ? [resetPart()] : []));  // Commit patterns: parts/tests-patterns.js; Suite reset (its own view alone): parts/tests-reset.js
+    if (has('patterns')) parts.push(patternsPart(chips));
+    if (has('reset') && !has('table')) parts.push(resetPart());
     if (!t) {
       // index.html's Commit Patterns view draws its box alone: it reads no test figures.
       if (has('table') || has('map') || has('history')) parts.push(S.ctx.h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));

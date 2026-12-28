@@ -638,8 +638,8 @@
   .tests:has(> .tests-map + .tests-speed) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tests:has(> .tests-map + .tests-speed) > :not(.tests-map):not(.tests-speed) { grid-column: 1 / -1; }
 }
-.tests-speed, .tests-speed-plan, .tests-speed-cards, .tests-patterns, .tests-patterns-drawer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
-.tests-speed-edit, .tests-patterns-edit, .tests-patterns-cards, .tests-patterns-also, .tests-patterns-dismiss { margin-left: var(--sp-3); }
+.tests-speed, .tests-speed-plan, .tests-speed-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.tests-speed-edit, .tests-patterns-also { margin-left: var(--sp-3); }
 .tests-figs { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin: 0; }
 /* The nightly run's notice, the Card Spine's warning and the Release Tier's line (parts/tests-suite.js headChips): each
    a row of its own at the head of each view of the Tests tab, in a grid body or a block one (Diff Scan's). */
@@ -727,7 +727,7 @@
 }
 /* The bar of the files selected stays at the foot of the screen; the page leaves room under the table for it. */
 :root { --tests-dock-max: 70vh; }
-.tests-selbar, .vfy-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: var(--sp-1); max-height: var(--tests-dock-max); overflow: auto;
+.tests-selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: var(--sp-1); max-height: var(--tests-dock-max); overflow: auto;
   padding: var(--sp-2) var(--sp-3); background: var(--surface); border-top: 1px solid var(--border); box-shadow: var(--shadow); }
 .tests-selbar { flex-direction: column; }
 /* A contained panel (.panel) would hold fixed bars and anchored popovers inside the panel: drop containment there. */

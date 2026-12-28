@@ -112,7 +112,7 @@ test('Tests page head: the Release Tier line warns for a last whole run 20 days 
   deliver(w, tier(20));
   const old = tp(w).querySelector('.tests-release');
   assert.ok(old, `no Release Tier line in the Tests page head: ${tp(w).outerHTML.slice(0, 600)}`);
-  assert.match(old.textContent, /^Release Tier: 5 files, last whole run \d\d\/\d\d\/2026$/);
+  assert.match(old.textContent, /^Release Tier: 5 files · last whole run \d\d\/\d\d\/2026$/);
   assert.ok(old.classList.contains('chip-warn'), `a run 20 days ago is not drawn in the warning colour: ${old.outerHTML}`);
   next(w, tier(2));
   const fresh = tp(w).querySelector('.tests-release');

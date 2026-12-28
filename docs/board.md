@@ -3997,7 +3997,9 @@ with all the cards in it. A run that started before the last card landed does no
 The times after show once a full-suite run tests a commit that contains all the landed cards. With no full-suite run before the plan, the drawer says that there
 are no times to compare.
 
-The Commit patterns box (Commit Pattern Scan) finds the kinds of bugs that come back in your git history, and proposes cards to stop them.
+**Commit Patterns** finds bugs that come back in your git history and proposes cards to stop them.
+The heading shows the saved commit and how many commits came after it. If your project has a Release Tier,
+its chip shows the file count and the date of the last whole run.
 Four tiles sit above the scan controls. **Pending Review** opens **Proposals** and shows how many cards you can file,
 how many are P0 or P1 and how many tiers have cards. **Self-Heal Triage** shows how many entries you can promote
 or drop, or the number of clusters. **Landed Impact** shows how many measured patterns recur less often. Click
@@ -4029,11 +4031,14 @@ after it started, **Run scan** comes back with a line that gives the time the bu
 bar of the time used. Select **Show output** to read the scan log. Only an admin can start or stop a
 scan.
 
-The line below the controls gives the last scan time and the day the scan read the counts. The counts can change
-after that day. The line leaves out closed and landed patterns.
+The scan box gives the last scan time and the pattern and card counts. It leaves out closed and landed patterns.
+Each tab shows its count. The line under the active tab marks your place. The date beside the tabs tells you
+when the scan read the counts. They can change after that day.
 
-**Proposals** shows the newest scan. Pick a tier to see its cards. The Board lists empty tiers together.
-Press `/` to search. Sort by **Highest recurrence**, **Severity** or **Card #**. **Reset filters** restores the
+**Proposals** shows the newest scan. Each tier shows its pattern count. Pick a tier to see its cards.
+The Board lists empty tiers together.
+Press `/` to search. Sort by **Highest recurrence**, **Severity** or **Card #**.
+When you filter or search, **Reset filters** appears. It restores the
 full list and the original order. Each pattern shows its severity, how often it comes back in a week and its
 status when filed or dismissed. A dismissed pattern also shows the reason. You
 cannot choose or edit a card of a dismissed or closed pattern. A `LINT` pattern with no
@@ -4046,7 +4051,9 @@ folder, lines of a moved file, and test files (unless the glob fits only test fi
 match passes shows `Matches <n> of <m> proof commits`. A match that does not pass is in the scan's skipped lines, with
 the reason, and its pattern stays.
 
-Each card shows a checkbox and the proof commits. Each commit links to GitHub when the project's origin is on
+The chips and path come first. Below the title, the card explains the problem and shows the rule it guards.
+The proof commits and the **Also fits** count, when available, sit beside the card buttons.
+Each commit links to GitHub when the project's origin is on
 GitHub. The card text starts folded. Click **Preview spec** to read the formatted text and any **Also fits**
 samples, or **Expand all specs** to read every visible card. **Edit** opens the title and text on that card.
 The card shows **Edited** until you restore both the original title and the original text.
@@ -4057,15 +4064,15 @@ and list item of your rule files: the core card rules, your project's card rules
 card's target is that file or a proof commit changed a file of that area. The scan counts content words. It leaves out
 common words such as "the" and "a", keeps "not", "never" and "without", cuts plural and tense endings (and a trailing
 "e") so forms such as "write" and "writing" count as one word, and counts each different word once. When 60%
-or more of the sentence's content words are in one rule, the card shows a note under its title:
+or more of the sentence's content words are in one rule, the card shows a **Rule overlap** note below **Guards**:
 `Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. When that cut ends in a code span, the note stops before the span. For a `LINT`, `TEST-INVARIANT` or
 `REFACTOR` card, the note also says "If this check replaces that rule, say so in the card's text before you file it."
 The note changes nothing: you decide. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a
 `RULE-AUDIT` card get no note.
 
 **Select all visible** checks the cards you can file in the current list. **Invert** reverses those checks.
-**Clear** clears all checks. When you check a card, a bar stays at the bottom of the page. It tells you how many
-checked cards the filters hide. **File N selected cards** files all checked cards with your edits, including
+**Clear** clears all checks. A checked card has a blue border. The bar at the foot of the page shows the
+count and numbers of the checked cards and how many the filters hide. **File N selected cards** files all checked cards with your edits, including
 those hidden by filters (`conveyor.sh pattern-scan file`). The Board sends
 up to 15 cards per request, in wave order. It waits for each request to finish before it sends the next.
 You can still search, sort and read cards while the Board files them. Changes to your selection apply to the next filing.
@@ -4075,7 +4082,7 @@ before you try again. Cards already filed stay filed. A card that is filed shows
 its issue or card. You cannot check it or edit it again. Click **Dismiss** to show a reason field on the pattern.
 Type one line and click **Confirm dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
-cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Confirm dismiss**, **File N selected
+cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop scan**, **Confirm dismiss**, **File N selected
 cards** and the buttons of the self-heal parts below send to the build machine.
 
 A closed pattern is a proposed pattern that no longer applies. The build machine does not file its cards. A scan closes
@@ -4178,7 +4185,7 @@ nightly run is off (rules.nightly): the whole test on main runs only when you st
 **Nightly whole-suite test** on the Rules tab. When the Spine is set and **Run the Test step** is Off on the Rules
 tab, the next warning chip says "The Spine is set, but cards do not run it: Skip the Test step is on". Click it to
 open that rule. When the pack sets a Card Spine (`test.cardSpine`), a chip below them, in each Tests view too,
-says, for example, "Release Tier: 40 files, last whole run 11/16/2026": the number of test files that the Spine does
+says, for example, "Release Tier: 40 files · last whole run 11/16/2026": the number of test files that the Spine does
 not list, and the date of the last whole-suite run. The chip is a warning when that run is more than 14 days old or there is none. The date
 is the last time that every file ran together in Run full test suite, Push landed or a release (without reusing
 cached passes). A card, a run of chosen files by hand or a nightly whole run can have run files since then without

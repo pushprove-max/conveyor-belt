@@ -6,7 +6,7 @@
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, advance, tick, lostBody, cases, measures, P, TA, T0, key, act } from './dashboard-view.helpers.mjs';
-import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
+import { coreOf, v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, snap, tp, sp, rowOf, said, setSaid, type, reply } = TA;
@@ -209,8 +209,68 @@ test('Test settings: a Measure saved as flaky shows the count help of Limit befo
   assert.equal(help('runs'), 'This rule does not use this setting.', `${input}: the Runs in a row help`);
 });
 
-const workspace = (w, name) => Array.from(tp(w).querySelectorAll('.vfy-tabs button')).find((b) => b.textContent === name).click();
+const workspace = (w, name) => Array.from(tp(w).querySelectorAll('.vfy-tabs button')).find((b) => b.firstChild.textContent === name).click();
 const patternAct = (w, act) => tp(w).querySelector(`[data-act="pattern-${act}"]`);
+
+test('Commit patterns: shared parts lost counts, card order and the selected or running state', async () => {
+  const d = snap(), t = d.panels.tests.data.tests;
+  t.releaseTier = { files: 4, lastWhole: new Date(T0).toISOString() };
+  t.patternScan = { watermarkSha: '123456789', commitsSinceWatermark: 3, latest: {
+    id: 'scan', start: new Date(T0).toISOString(),
+    patterns: [{ id: 'p1', tier: 'LINT', severity: 'P1', target: 'a.js', summary: 'Broken check',
+      alsoFits: { hits: 2, commits: 500, days: 19 } }],
+    cards: [{ ...filingCards(1)[0], proof: ['1234567'], rule: 'Keep the check.', note: 'See `a.js`.' }],
+  } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  deliver(w, d);
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const get = (s) => tp(w).querySelector(s);
+  assert.match(get('.vfy-head').textContent, /Commit Patterns.*Release Tier.*3 commits.*1234567/);
+  assert.match(get('.vfy-kpi.active').textContent, /Pending Review.*1 P1.*1 card.*1 active tier/);
+  assert.ok(get('.vfy-scan-row + .vfy-scan-note .tests-patterns-mark'));
+  assert.deepEqual(Array.from(tp(w).querySelectorAll('.vfy-tabs .vfy-count'), (x) => x.textContent), ['1', '0', '0', '0']);
+  assert.equal(get('.vfy-filters .active .vfy-count').textContent, '1');
+  assert.ok(get('.vfy-tools select + input'));
+  // Reset used to show even with no filter. A search or tier choice must bring it back.
+  assert.equal(patternAct(w, 'reset'), null);
+  type(patternAct(w, 'search'), 'Broken');
+  patternAct(w, 'reset').click();
+  assert.equal(patternAct(w, 'search').value, '');
+  get('[data-item="tier:LINT"]').click();
+  patternAct(w, 'reset').click();
+  assert.equal(patternAct(w, 'reset'), null);
+  assert.ok(get('.vfy-selbar .vfy-utility button'));
+  assert.match(get('.vfy-card.selected').textContent, /P1.*Lint checks.*a\.js.*Dismiss.*#1.*Check.*Broken check.*Guards:.*Proof:.*Preview spec.*Edit.*Copy/);
+  // Folding the spec hid the detector count and the rule note lost its label.
+  assert.equal(get('.tests-patterns-note strong').textContent.trim(), 'Rule overlap:');
+  assert.match(get('.vfy-proofs').textContent, /1234567.*Also fits 2\/500 \(19d\)$/);
+  assert.match(get('.vfy-dock').textContent, /1 of 1 cards selected.*#1.*Clear.*File 1/);
+  patternAct(w, 'preview').click();
+  assert.ok(get('.vfy-footer + .tests-patterns-body .tests-md'));
+  patternAct(w, 'dismiss').click();
+  assert.ok(get('.vfy-card .vfy-dismiss-bar input + button'));
+  const ui = w.DASH_APP.use('verify-ui', coreOf(w));
+  const q = { file: 'a.js', line: 2, text: '  a()' };
+  const pair = ui.quotePairEl(q, { ...q, file: 'b.js' });
+  assert.deepEqual(Array.from(pair.querySelectorAll('.vfy-quote-head + pre'), (x) => x.textContent), [q.text, q.text]);
+  assert.match(pair.textContent, /a\.js:2.*Copy.*b\.js:2.*Copy/);
+  assert.equal(ui.radarBarsEl([{ label: 'A', count: 3 }]).querySelector('strong + progress').value, 3);
+  workspace(w, 'Landed Impact');
+  assert.equal(patternAct(w, 'reset'), null);
+  get('[data-item^="outcome:"]:not([data-item="outcome:"])').click();
+  patternAct(w, 'reset').click();
+  workspace(w, 'History');
+  assert.equal(patternAct(w, 'reset'), null);
+  get('[data-item="closed"]').click();
+  patternAct(w, 'reset').click();
+  assert.ok(get('.vfy-table thead th[scope="col"]'));
+  assert.equal(get('.vfy-table tbody td').colSpan, 5);
+  t.patternScan.running = { id: 'run', action: 'pattern-scan', state: 'running', start: T0 };
+  next(w, d); await settle();
+  assert.ok(get('.vfy-scanlive .tests-box-head progress'));
+  assert.ok(get('.vfy-scanlive [data-act="pattern-stop"]'));
+  assert.ok(get('.vfy-scanlive .tests-out'));
+});
 
 test('Commit patterns: a second scan must not inherit an open spec or draft for the same card number', async () => {
   const d = snap(), at = (n) => ({ id: `scan-${n}`, start: new Date(T0 - 3600000 * (3 - n)).toISOString(), end: new Date(T0 - 3500000 * (3 - n)).toISOString(), patterns: [], cards: [] });
@@ -263,6 +323,7 @@ test('Commit patterns: filing 22 cards lost the first-wave prerequisite of the s
   const { w, answer, requests } = await startFiling(cards.reverse(), families);
   // Filing used to lock local controls, so a collapsed spec could not be read until the request ended.
   assert.equal(patternAct(w, 'file').disabled, true);
+  type(patternAct(w, 'search'), 'Check'); // Show Reset while keeping all 22 cards visible.
   for (const act of ['search', 'sort', 'reset', 'expand-specs', 'spec-copy', 'card', 'clear']) {
     assert.equal(patternAct(w, act).disabled, false, act);
   }
@@ -356,6 +417,8 @@ test('Commit patterns: a refresh hid the armed batch question and a family sampl
   deliver(w, d);
   workspace(w, 'Self-Heal Triage');
   const bars = () => tp(w).querySelectorAll('.vfy-radar progress');
+  // The radar called past moves generic hits.
+  assert.match(tp(w).querySelector('.tests-patterns-radar .chip').textContent, /28 moved to harm/);
   assert.equal(bars().length, 6);
   assert.equal(bars()[0].value, 7);
   patternAct(w, 'radar').click();
@@ -399,10 +462,10 @@ test('Commit patterns: a closed pattern leaves Proposals but keeps its reason in
   const tier = Array.from(dr.querySelectorAll('.tests-patterns-pattern')).map((x) => x.dataset.item);
   assert.deepEqual(tier, ['pattern:p1'], `${input}: the Lint tier`);
   const sum = tp(w).querySelector('.tests-patterns-mark').textContent;
-  assert.match(sum, /: 1 pattern, 0 cards\./, `${input}: the drawer's summary counts the closed pattern: ${sum}`);
+  assert.match(sum, /· 1 pattern, 0 cards\./, `${input}: the drawer's summary counts the closed pattern: ${sum}`);
   const day = (t) => w.DASH_APP.stamp(t, { date: true, time: false });
   assert.notEqual(day(T0 - 90000000), day(T0 - 3500000), `${input}: the fixture's scan starts and ends on one day`);
-  assert.ok(sum.endsWith(`The counts in each pattern are of ${day(T0 - 90000000)}.`), `${input}: the summary does not give the day the scan started: ${sum}`);
+  assert.equal(tp(w).querySelector('.vfy-tabs .vfy-utility').textContent, `Counts as of ${day(T0 - 90000000)}`, input);
   workspace(w, 'History');
   const row = tp(w).querySelector('[data-item="closed:c1"]');
   assert.match(row.textContent, /Closed.*its target lib\/a\.sh is no longer in the project/);
@@ -768,7 +831,7 @@ test('Commit patterns: a snapshot must not close specs, reset filters, or lose a
   act('expand-specs').click();
   editor().open = true;
   // The title and Edited chip lagged behind typing, and reverting both fields left a false Edited chip.
-  const edited = () => tp(w).querySelector('.tests-patterns-card').textContent.includes('Edited');
+  const edited = () => tp(w).querySelector('.vfy-meta').textContent.includes('Edited');
   act('card-title').focus();
   type(act('card-title'), 'Draft');
   assert.match(tp(w).querySelector('.tests-patterns-title').textContent, /Draft/);
@@ -1477,7 +1540,7 @@ test('Suite plan selection across waves skips filed cards and keeps the filing c
     cards: [1, 2, 3].map((n) => ({ n, wave: n, title: `Card ${n}`, body: 'Speed up tests' })) };
   deliver(w, d);
   const bar = () => tp(w).querySelector('.tests-speed-cards .vfy-selbar');
-  assert.equal(bar().firstChild.textContent, 'Select all visible (2)');
+  assert.equal(bar().firstChild.textContent, 'All 2 visible selected ✓');
   bar().children[1].click();
   assert.ok(act(tp(w), 'suite-file').disabled);
   bar().firstChild.click();

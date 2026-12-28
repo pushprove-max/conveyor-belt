@@ -505,14 +505,14 @@
     const words = window.DASH_TESTS_RULES.spineOff(t && t.spine);
     return words ? window.DASH_APP.ruleChip(ctx, words, 'testskip', 'tests-spine-off', 'spine-rule', repo) : null;
   }
-  // The Tests page head's Release-Tier chip, with a Card Spine (tests.releaseTier): "Release Tier: <n> files, last whole
+  // The Tests page head's Release-Tier chip, with a Card Spine (tests.releaseTier): "Release Tier: <n> files · last whole
   // run <date>", a warning when that run is old or there is none (releaseLine(), parts/tests-runs.js); else none.
   // t and ctx: as nightlyChip's.
   function releaseChip(t = tests(), ctx = S.ctx) {
     const rt = t && t.releaseTier, r = window.DASH_TESTS_RULES.releaseLine(rt, ctx.parse(rt && rt.lastWhole), ctx.now());
     if (!r) return null;
     const run = r.at === null ? 'no whole run on record' : `last whole run ${ctx.stamp(r.at, { date: true, time: false })}`;
-    const el = ctx.chip(`Release Tier: ${plural(r.files, 'file', 'files')}, ${run}`, r.warn ? 'warn' : 'quiet');
+    const el = ctx.chip(`Release Tier: ${plural(r.files, 'file', 'files')} · ${run}`, r.warn ? 'warn' : 'quiet');
     el.classList.add('tests-release');
     return el;
   }

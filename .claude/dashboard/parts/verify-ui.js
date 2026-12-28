@@ -36,10 +36,18 @@ window.DASH_APP.part('verify-ui', (ctx) => {
   function selToolbarEl(visibleIds, selectedSet, onChange, utility, pickAll) {
     const { visible, picked, selected } = selectionCounts(visibleIds, selectedSet);
     const bar = ctx.h('div', 'vfy-selbar');
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selection controls');
     const all = pickAll || button(`Select all visible (${visible})`, () => onChange(new Set([...selectedSet, ...visibleIds])));
     const invert = button('Invert', () => onChange(invertVisible(visibleIds, selectedSet)));
-    const clear = button(`Clear (${selected})`, () => onChange(new Set()));
-    if (!pickAll) all.disabled = picked === visible;
+    const clear = button(selected ? `Clear (${selected})` : 'Clear', () => onChange(new Set()));
+    if (!pickAll && picked === visible) {
+      all.disabled = true;
+      if (visible) {
+        all.textContent = `All ${visible} visible selected ✓`;
+        all.classList.replace('btn-quiet', 'btn-primary');
+      }
+    }
     invert.disabled = !visible;
     clear.disabled = !selected;
     for (const b of [all, invert, clear]) b.dataset.local = '';
@@ -52,13 +60,49 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return bar;
   }
 
-  function kpiTileEl({ label, value, sub, active = false, onClick }) {
+  function kpiTileEl({ label, value, sub, status, tone, active = false, onClick }) {
     const tile = onClick ? button('', onClick) : ctx.h('div');
     tile.className = active ? 'vfy-kpi active' : 'vfy-kpi';
     if (onClick) tile.setAttribute('aria-pressed', String(active));
-    tile.append(filled('span', '', label), filled('strong', 'vfy-kpi-val', String(value)));
+    const top = ctx.h('span', 'vfy-kpi-top');
+    top.append(filled('span', 'vfy-label', label));
+    if (status) top.append(ctx.chip(status, tone));
+    tile.append(top, filled('strong', 'vfy-kpi-val', String(value)));
     if (sub) tile.append(filled('span', 'vfy-kpi-sub', sub));
     return tile;
+  }
+
+  function panelHeadEl(title, chips, facts) {
+    const head = ctx.h('header', 'vfy-head');
+    head.append(ctx.h('h3', '', title), ...chips, filled('span', 'vfy-utility', facts));
+    return head;
+  }
+
+  function scanBarEl(row, note, last) {
+    const bar = ctx.h('section', 'vfy-scanbar'), notes = ctx.h('div', 'vfy-scan-note');
+    notes.append(note, last);
+    bar.append(row, notes);
+    return bar;
+  }
+
+  function countEl(n, urgent = false) {
+    return ctx.h('span', urgent ? 'vfy-count urgent' : 'vfy-count', String(n));
+  }
+
+  function table(box, labels, rows, empty) {
+    const h = ctx.h, wrap = h('div', 'tests-scroll vfy-table'), tbl = h('table', 'tests-table');
+    const head = h('tr'), thead = h('thead'), body = h('tbody');
+    labels.forEach((x) => { const th = h('th', null, x); th.scope = 'col'; head.append(th); });
+    if (!rows.length) {
+      const td = h('td', 'board-from', empty);
+      td.colSpan = labels.length;
+      body.appendChild(h('tr')).append(td);
+    }
+    body.append(...rows);
+    thead.append(head);
+    tbl.append(thead, body);
+    wrap.append(tbl);
+    box.append(wrap);
   }
 
   function pillsEl(labels, current, change, labelOf = (key) => key) {
@@ -118,5 +162,6 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return pair;
   }
 
-  return { selectionCounts, invertVisible, radarBars, selToolbarEl, kpiTileEl, searchEl, pillsEl, inlineDismissEl, radarBarsEl, quotePairEl };
+  return { selectionCounts, invertVisible, radarBars, selToolbarEl, kpiTileEl, panelHeadEl, scanBarEl, countEl,
+    table, searchEl, pillsEl, inlineDismissEl, radarBarsEl, quotePairEl };
 });
