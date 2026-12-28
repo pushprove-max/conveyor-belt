@@ -244,7 +244,7 @@ PUSHL = re.compile(r"^[\s*_>-]*(?:push blocked: (?:[^;.!?]|\.\S)+; cleared by (?
 PUSHOK = re.compile(r"^[\s*_>-]*push went through(?:: (?:[^;.!?]|\.\S)+)?[.\s*_]*$", re.IGNORECASE)
 PUSHOK_WAKE = re.compile(
     r"(?m)(?:Conveyor:[^\n]*?(?:: |; )push went through(?=[;|\n]|$)"
-    r"|^[^\n]+: (?:the push went through:|push went on: the pre-push hook failed))"
+    r"|^[^\n]+: (?:the push went through:|push went on: failed tests:))"
 )
 WAKEHIT = re.compile(r"still (?:running|working|in progress)|not done yet|\b[0-9]+ ?(?:of|/) ?[0-9]+\b[^.]*"
                      r"\b(?:done|passed|landed|tests?)\b|nothing (?:needs|for) you|no action (?:needed|required)",
@@ -613,7 +613,7 @@ def check_reply(hook, turn, w):
     if is_wake and PUSHOK_WAKE.search(turn["opening"]) and not any(PUSHOK.search(x) for x in turn["reply"].split("\n")):
         refuse(hook, turn["uuid"], "This wake confirms that the push went through, so do not leave it unconfirmed or "
                "reply Idle. Include one line \"Push went through: <check> passes.\" (or \"Push went through: the "
-               "pre-push hook was skipped, as its failing tests passed alone.\" for a skipped hook).")
+               "failed tests passed alone.\" for a flaky push).")
     hit = wake_hit(rest) if is_wake and len(rest.split()) > pushw else ""
     if hit:
         form = f"{FORM[:-1]}, filed as #<n>' (this is the plugin's own repository: file it here first)" \

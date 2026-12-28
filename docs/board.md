@@ -3052,7 +3052,7 @@ for **Tests page actions**, `off` turns the kind On, and `on` turns it Off.
 
 Under them, the group has the switch **Flaky-test issues start held**. It is Off by default: the loop can pick a
 flaky-test issue that Conveyor files or opens again. On, Conveyor holds the flaky-test issue that it files or opens again
-after a push, when the pre-push hook failed on test files that pass alone, until you release it. A flaky-test issue
+for files that fail before a push or in its hook and then pass alone, until you release it. A flaky-test issue
 that Conveyor files for a case that failed in several places is not held by this switch, but while new issues start
 held (`conveyor.sh control start held`), it starts held as any new issue does. From a shell,
 `conveyor.sh control rules flakyheld=on` turns the switch On, and `flakyheld=off` turns it Off.

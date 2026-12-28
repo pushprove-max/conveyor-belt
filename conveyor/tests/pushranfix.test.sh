@@ -25,6 +25,85 @@ batchfixture() { # <on|off> <check command>
   loop control rules push=on "pushbatch=$1" pushbatchwhen=5 >/dev/null || fail "could not set pushbatch=$1"
 }
 
+# A transient failure held the push and started a main-fix card without a second run on the tip.
+t_pushretryalone() {
+  pushfix true
+  cat > "$STUB/one" <<'EOF'
+echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"
+if [ ! -f "$STUB/first" ]; then
+  touch "$STUB/first"
+  echo first-failure
+  printf 'TESTRUN inputs\t%s\tlib/cart-all.test.js\n-- FAIL %s\n' "$1" "$1" > "$CONVEYOR_TEST_LOG/first-run"
+  exit 1
+fi
+echo second-pass
+printf 'TESTRUN inputs\t%s\tlib/cart.js\n-- ok %s\n' "$1" "$1" > "$CONVEYOR_TEST_LOG/second-run"
+EOF
+  pushnow
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$l2" ] &&
+    [ "$(cat "$STUB/ran")" = "$(printf '%s lib/cart.test.js\n' "$l2" "$l2")" ] &&
+    [ ! -e "$ST/mainred.json" ] &&
+    jq -es 'map(select(.step == "pushed")) | length == 2 and all(.flaky.files == ["lib/cart.test.js"])' "$ST/cards.jsonl" >/dev/null &&
+    jq -e --arg s "push ${l2:0:12}" 'any(.entries[]; .case == "lib/cart.test.js" and .source == $s)' "$ST/flaky.json" >/dev/null &&
+    [ "$(grep -E 'first-failure|second-pass' "$T/$CASE/cards/pushtest.log")" = $'first-failure\nsecond-pass' ] &&
+    [ "$(cut -f2- "$ST/testpasses.tsv")" = "$l2"$'\tlib/cart.test.js\tlib/cart.js' ] ||
+    fail "wrong push, attempts, flaky record or cached inputs: $(cat "$STUB/ran" "$T/$CASE/push.out" "$ST/testpasses.tsv" 2>&1)"
+}
+
+# Reusing the pass after a transport failure used to lose the flaky files on the pushed lines.
+t_pushretrycached() {
+  pushfix true
+  cat > "$STUB/one" <<'EOF'
+echo "$1" >> "$STUB/ran"
+[ "$(wc -l < "$STUB/ran")" -eq 2 ]
+EOF
+  # Stop after the checks so the next push finds a tested but unpushed commit.
+  pushnow 'cd "$R" && pushtests c2 2 "$l2" "$base" && push c2 2'
+  [ "$(wc -l < "$STUB/ran")" -eq 2 ] &&
+    jq -es 'any(.step == "pushed" and .flaky.files == ["lib/cart.test.js"])' "$ST/cards.jsonl" >/dev/null ||
+    fail "cached push repeated the tests or lost the flaky file: $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
+}
+
+# Checking the merge after origin rejects the push must not erase the first tip's flaky file.
+t_pushretrymerge() {
+  local hand
+  pushfix true
+  hand=$(git -C "$T/$CASE/origin" commit-tree main^{tree} -p main -m remote) || fail "remote commit"
+  cat > "$STUB/one" <<'EOF'
+echo "$(git rev-parse HEAD)" >> "$STUB/ran"
+[ -e "$STUB/first" ] || { touch "$STUB/first"; exit 1; }
+# Advance origin during the retry so git rejects the tested tip.
+git -C "$ORIGIN" update-ref refs/heads/main "$HAND"
+EOF
+  ORIGIN="$T/$CASE/origin" HAND="$hand" pushnow
+  [ "$(git -C "$T/$CASE/origin" rev-parse main^2)" = "$hand" ] &&
+    [ "$(grep -cx "$l2" "$STUB/ran")" = 2 ] &&
+    jq -es 'any(.step == "pushed" and .flaky.files == ["lib/cart.test.js"])' "$ST/cards.jsonl" >/dev/null ||
+    fail "merge lost the first flaky file: $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
+}
+
+# A recovered file alongside a persistent failure must not get a fix or hold the batch.
+t_pushretrymixed() {
+  pushfix true
+  tune '.test.cardSpine = ["lib/cart-all.test.js"] | .test.wholeCommands = []'
+  loop control rules push=on pushbatch=on >/dev/null || fail "batch rules"
+  cat > "$STUB/one" <<'EOF'
+echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"
+if [ "$1" = lib/cart-all.test.js ]; then
+  [ -e "$STUB/first" ] && exit 0
+  touch "$STUB/first"
+  exit 1
+fi
+bash "$1"
+EOF
+  pushnow
+  jq -es 'any(.step == "push" and .failedChecks == ["lib/cart.test.js"])' "$ST/cards.jsonl" >/dev/null &&
+    [ "$(grep -cF ' lib/cart-all.test.js' "$STUB/ran")" = 2 ] &&
+    jq -e '[.reds[].cases[].file] == ["lib/cart.test.js"]' "$ST/mainred.json" >/dev/null &&
+    jq -e '[.entries[].case] == ["lib/cart-all.test.js"]' "$ST/flaky.json" >/dev/null ||
+    fail "mixed push misclassified failures: $(cat "$STUB/ran" "$T/$CASE/push.out" "$ST/mainred.json" 2>&1)"
+}
+
 # A linked-only pass skipped the Spine and the combined checks, or ran them once per landing.
 t_batchspine() {
   local tip
@@ -480,6 +559,11 @@ t_pushtestsexcerpt() {
   # shellcheck disable=SC2016 # expanded by the stand-in runner
   printf '%s\n' 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; bash "$1" || { echo "cart.js does not hold good"; exit 1; }' > "$STUB/one"
   pushnow
+  # A repeat failure must still stop the push and identify c2 after exactly two tries there.
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$base" ] &&
+    [ "$(cat "$STUB/ran")" = "$(printf '%s lib/cart.test.js\n' "$l2" "$l2" "$l1")" ] &&
+    jq -e --arg s "$l2" 'any(.reds[].cases[]; .landing.sha == $s and .landing.card == "c2")' "$ST/mainred.json" >/dev/null ||
+    fail "wrong retry count or breaking landing: $(cat "$STUB/ran" "$ST/mainred.json" "$T/$CASE/push.out" 2>&1)"
   [ "$(jq -r 'select(.step == "push" and .result == "fail" and .kind == "check") | .excerpt' "$ST/cards.jsonl" 2>/dev/null)" \
     = "$(printf '%s\n' '== lib/cart.test.js' 'cart.js does not hold good')" ] \
     || fail "the push record of the failed run before the push has no excerpt of lib/cart.test.js's output: $(grep '"step":"push"' "$ST/cards.jsonl") $(cat "$T/$CASE/push.out")"

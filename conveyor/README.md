@@ -2040,11 +2040,14 @@ reason it is on the list. The reason is `own` (a test file of the change), `spin
 `rerun:<case>` (its case `<case>` failed in the last run). When more than one holds, the first in this order is
 given. The Board shows it with the test step (`changed: 7 files (map)
 · map 12 commits old`, `changed: 7 files (by name)`); `/pulse` shows `changed: 7 files`. Before each push, the loop
-runs the test files the test map and the links give each landing since the last push, each alone, once a commit,
+runs the test files the test map and the links give each landing since the last push, each in its own process,
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
 `conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. It
 does not run a file whose kept pass in the test results cache has the inputs that main has (a card's Test step keeps
-one), unless the rule Push after a combined test run is on and its `pushbatchtests` is `all`, which runs every file. A file that fails is run on the landings in turn, goes to the main-fix card of main's commit naming the landing that
+one), unless the rule Push after a combined test run is on and its `pushbatchtests` is `all`, which runs every file.
+After all files finish, Conveyor runs each failed file once more, alone, on the same commit. A file that passes
+then counts as passed and appears as flaky on the pushed line. Only a file that fails twice runs on the earlier
+landings in turn, goes to the main-fix card of main's commit naming the landing that
 broke it, and holds the push (`lib/push.sh` `pushtests`, [Push](../docs/cards.md#push)), unless the push check is off
 (`push.check`, `conveyor.sh control push-check`). A run that reports more test files than it was given is stopped,
 and the card is blocked with a reason that names the file that ran the rest.
@@ -2891,7 +2894,7 @@ same way and files no issue for it (the Board's Keep a case off, which files non
 counts it. A call with no case name or no source adds nothing and exits 2. `conveyor.sh flaky closed <issue>` keeps
 the time the issue closed for each case it was filed for, so the snapshot's `off` agrees with card test steps (the
 Board's Put back runs it after it closes the issue).
-A push whose pre-push hook failed naming test files that each pass alone adds one entry for each whole file, its
+When files fail before the push or in its hook and then pass alone, Conveyor adds one entry for each whole file, its
 source `push <commit>`, and files one issue for them (held only when the control record's rule `rules.flakyheld` is on), or opens again the issue of a file that is flaky again, or adds a comment to the issue of a file when that issue is still open
 ([docs/cards.md](../docs/cards.md#push)).
 Entries older than 30 days are dropped.
@@ -2920,7 +2923,7 @@ another case of that area is open and holds fewer than 10 cases, the case goes o
 before the next heading, and a comment lists its entries. Card test steps keep each case of the issue off while it is
 open. When GitHub does not take the body or the comment, the case is not added, and the next entry tries again. Else
 the case gets a new issue, titled "Flaky tests: <area>" when a case of that area had an issue before. When GitHub does
-not say whether the area's issue is open, nothing is filed until the next entry. The pre-push hook's flaky issue
+not say whether the area's issue is open, nothing is filed until the next entry. The push's flaky issue
 (above) is not bundled, and takes no other case.
 
 A card whose run again still failed adds an entry for each case that passed in it (its file passed, or the case

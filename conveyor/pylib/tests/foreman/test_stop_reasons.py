@@ -175,14 +175,14 @@ class PushConfirm(unittest.TestCase):
         push_ok = ("Conveyor: acme: push went through\n"
                    "acme: the push went through: the push block of lint failed after #2 (since 2026-12-01T00:00:00Z) is cleared")
         push_flaky = ("Conveyor: acme: push flaky\n"
-                      "acme: push went on: the pre-push hook failed naming a.test.sh, flaky: passed alone")
+                      "acme: push went on: failed tests: a.test.sh, flaky: passed alone")
         self.assertIn("Push went through", self.run_reply("u1", push_ok, "Idle"))
         self.assertIn("Push went through", self.run_reply("u2", "Conveyor: acme: push went through", "Idle"))
         self.assertIn("Push went through", self.run_reply("u3", push_flaky, "Idle"))
         self.assertIn("Push went through", self.run_reply("u4", push_ok, "Push blocked: lint failed after #2; cleared by c1."))
         self.assertEqual(self.run_reply("u5", push_ok, "Push went through: lint passes."), "")
         self.assertEqual(self.run_reply("u6", push_flaky,
-                                        "Push went through: the pre-push hook was skipped, as its failing tests passed alone."), "")
+                                        "Push went through: the failed tests passed alone."), "")
         # A normal non-push-confirm wake still accepts Idle.
         self.assertEqual(self.run_reply("u7", "Conveyor: acme: idle", "Idle"), "")
 

@@ -4,7 +4,8 @@
 # The run before a push of main (pushone(); the owner, 2026-11-18: a card runs only its own test files, listcmd() in
 # lib/cardlist.sh, and the files the test map links to its change run here): the test files the test map and the
 # links give each landing since the last push (testsel() narrow, of the landing's own change: the union, in order),
-# each run alone, once: a commit whose run passed ($PUSHED.tested; PUSHTESTED names another such file) is not run again,
+# each failed file run once more alone after the others end. A commit whose run passed ($PUSHED.tested;
+# PUSHTESTED names another such file) is not run again,
 # nor a file whose pass in the test results cache holds with the commit's inputs (cachehits(), lib/testcache.sh).
 # With the rule Push after a combined test run on and its pushbatchtests all, every test file of the commit in their
 # place (testtracked(), less the pack's runners); the pass includes the batch mode and base, so a pass of linked files
@@ -55,7 +56,8 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local -A fat=() hit=() # fat: why each failed file failed (pushfile()), which the reason gives after the landing that broke it; hit: cachehits()
   shift 3
   local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() TEST_SPINE own=()
-  local rows owed=''
+  local rows owed='' saved=() retry=() recovered=() start
+  PUSHFLAKY=''
   pushlands "$sha" "$@" || { pushreadfail; return 1; }
   # A pass without batch checks, or against a different set of origin commits, cannot clear this batch.
   if [ -n "$owed" ] || pushbatch; then
@@ -77,7 +79,18 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     tc=''
   fi
   [ -n "$tc" ] || pass+=" checks"
-  [ "$(cat "$tested" 2>/dev/null)" != "$pass" ] || return 0
+  # A transport retry reuses both the pass and its flaky files for the pushed lines.
+  [ ! -f "$tested" ] || mapfile -t saved < "$tested"
+  if [ "${saved[0]:-}" = "$pass" ]; then
+    [ ${#saved[@]} = 1 ] && return 0
+    if [ ${#saved[@]} = 2 ] && jq -es 'length == 1 and (.[0] |
+      keys == ["files","issues"] and (.files | type == "array" and all(type == "string"))
+      and (.issues | type == "array" and all(type == "number")))' <<<"${saved[1]}" >/dev/null; then
+      PUSHFLAKY=${saved[1]}
+      return 0
+    fi
+    echo "conveyor: $tested line 2: invalid flaky record or extra lines; running the push checks again" >&2
+  fi
   rm -f "$wt.log" "$wt.at.log"
   # When batch checks are due, a push the run cannot test is not made: it fails, kind transport,
   # and is tried again later, once the pack can run one test file.
@@ -139,7 +152,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       echo "conveyor: before the push of ${sha:0:12}, ${#fs[@]} test file(s) $what run, each alone (${#lands[@]} landing(s) since the last push)" >&2
       i=0
       for f in "${fs[@]}"; do
-        pushfile "$wt" "$f" "${hit[$f]:-}" || { bad+=("$f"); fat[$f]=$(head -n 1 "$wt.failat" 2>/dev/null); }
+        pushfile "$wt" "$f" "${hit[$f]:-}" || bad+=("$f")
         i=$((i + 1)); pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]:0:i}")" "$(printf '%s\n' "${bad[@]}")"
       done
     fi
@@ -148,6 +161,26 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     # command's exit status decides, and a step of the command beside the tests (before or after them) can fail the file alone.
     { [ ${#bad[@]} = 0 ] || printf 'fail\t%s\n' "${bad[@]}"; } > "$wt.rerun"
     cachekeep "$wt" "$wt.log" 2>/dev/null || :
+    if [ ${#bad[@]} != 0 ]; then
+      # cachekeep rejects a pass if it also sees the first run's -- FAIL line.
+      mv "$wt.testlog" "$wt.firstlog" && mkdir "$wt.testlog" || {
+        why='cannot separate the first test logs from the retry before the push'
+        [ -n "$SLOT_HOME" ] || slot_free
+        pushwt "$wt"
+        pushreadfail
+        return 1
+      }
+      retry=("${bad[@]}")
+      bad=()
+      start=$(wc -l < "$wt.log")
+      for f in "${retry[@]}"; do
+        if pushfile "$wt" "$f"; then recovered+=("$f")
+        else bad+=("$f"); fat[$f]=$(head -n 1 "$wt.failat" 2>/dev/null); fi
+      done
+      pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${bad[@]}")"
+      { [ ${#bad[@]} = 0 ] || printf 'fail\t%s\n' "${bad[@]}"; } > "$wt.rerun"
+      cachekeep "$wt" "$wt.log" 2>/dev/null || :
+    fi
     # The runs that look for the landing that broke a file go untraced (<fresh> 1): no cachekeep() reads <worktree>.at's.
     for f in "${bad[@]}"; do
       by=''
@@ -167,6 +200,9 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       why+="${fat[$f]:+; ${fat[$f]}})"
     done
     [ -n "$SLOT_HOME" ] || slot_free
+    if [ ${#recovered[@]} != 0 ]; then
+      PUSHFLAKY=$(flakypush "$sha" '' 'run before the push' "${recovered[@]}") || echo "conveyor: could not finish recording flaky files for $sha" >&2
+    fi
   fi
   if [ ${#bad[@]} = 0 ] && [ -n "$batch" ]; then
     CONVEYOR_CHECKS_BASE=$base postreport "$base" "$base" "$sha" "$wt" "$wt.testlog" pushtest "$rows" || rc=$?
@@ -184,10 +220,10 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     pushreadfail
     return 1
   fi
-  [ ${#bad[@]} != 0 ] || { echo "$pass" > "$tested"; return 0; }
+  [ ${#bad[@]} != 0 ] || { printf '%s\n' "$pass" ${PUSHFLAKY:+"$PUSHFLAKY"} > "$tested"; return 0; }
   # Its excerpt is the failed files' output in the run's log (failexcerpt()), which the Foreman's push blocked wake and
   # status show, as for a failed pre-push hook. Bug: the record had none, so they showed no output of the failure.
-  x=$(failexcerpt "$(sed 's/\x1b\[[0-9;]*m//g' "$wt.log" 2>/dev/null | tr -d '\000\r')" \
+  x=$(failexcerpt "$(tail -n "+$((start + 1))" "$wt.log" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r')" \
     "$(jq -cn --args '{all: $ARGS.positional}' "${fs[@]}" | jq -c --args '. + {failed: $ARGS.positional}' "${bad[@]}")") || x=''
   record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) --arg f "${bad[0]}" --arg x "$x" \
     --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Main must move before the next try. A batch also waits for its fix cards to close or land" \
@@ -209,7 +245,7 @@ pushcheck() {
 # A worktree of the run before the push (pushtests()), or of a run alone on main's history (blamed(), lib/redfix.sh), with main's dependency links, made anew at <commit>; with no
 # commit, removed.
 pushwt() { # <worktree> [<commit>]
-  git worktree remove --force "$1" 2>/dev/null; rm -rf "$1" "$1.testlog" "$1.failat" "$1.rerun"; git worktree prune 2>/dev/null
+  git worktree remove --force "$1" 2>/dev/null; rm -rf "$1" "$1.testlog" "$1.firstlog" "$1.failat" "$1.rerun"; git worktree prune 2>/dev/null
   [ -n "${2:-}" ] || return 0
   git worktree add -q --detach "$1" "$2" > /dev/null 2>&1 && deps "$1" > /dev/null && mkdir -p "$1.testlog"
 }
@@ -241,8 +277,8 @@ pushfile() { # <worktree> <test file> [<fresh>]
 # pool free beside the run's own), through fileeach() side (lib/fileeach.sh): each file in its own process, on a test
 # slot of its own (the slot the run holds, then slots of the pool as they come free), with the pack's <test.fileCommand>
 # and what pushfile() gives one file: its time limit too, testTimeout times the load factor. Their output is added to
-# <worktree>.log, in the files' order. Each file with no `-- ok` line in the run's log is added to the caller's bad, and
-# why it failed (the line pushfile() puts first in <worktree>.failat) to the caller's fat; the caller's hit names the
+# <worktree>.log, in the files' order. Each file with no `-- ok` line is added to the caller's bad for a retry.
+# The caller's hit names the
 # files whose list of inputs is fresh, each run with CONVEYOR_TEST_NOTRACE=1. While they run, and at their end, the
 # push record names the files done and failed (pushprog()).
 pushside() { # <worktree> <test.fileCommand> <file>...
@@ -267,12 +303,6 @@ pushside() { # <worktree> <test.fileCommand> <file>...
   for f; do
     ! grep -qxF -- "-- ok $f" "$l" 2>/dev/null || continue
     bad+=("$f")
-    if grep -qxF -- "-- timeout $f" "$l" 2>/dev/null; then
-      fat[$f]="it ran past its time limit, $s s (testTimeout's ${TEST_TIMEOUT:-3600} s times the load factor $lf), and was stopped there"
-    else # its output: the lines after its `== <file>` line, up to the next file's
-      fat[$f]=$(awk -v f="$f" 'FNR == NR { h["== " $0] = 1; next } $0 == "== " f { on = 1; next } on && ($0 in h) { exit } on' \
-        <(printf '%s\n' "$@") "$w.log" | failat "$w" | sed 's/^/it failed at /' | head -n 1)
-    fi
   done
   pushprog "$(printf '%s\n' "$@")" "$(printf '%s\n' "$@")" "$(printf '%s\n' "${bad[@]}")"
 }

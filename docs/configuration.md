@@ -2337,8 +2337,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - `buildPrompt`: the card rules each builder gets, `full` (all rules) or `lean` (short rules).
   A record without it reads as `full`. `conveyor.sh control build-prompt full|lean`
   sets it, as does Build prompt on the Rules tab ([The lean build start](cards.md#the-lean-build-start)),
-- `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again for test files that failed in a
-  push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
+- `rules.flakyheld`: whether Conveyor holds a flaky-test issue it files or opens again for files that failed
+  before a push or in its hook and then passed alone. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
   files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
   (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
   it, as does `conveyor.sh control rules flakyheld=on|off`,
