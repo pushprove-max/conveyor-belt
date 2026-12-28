@@ -46,12 +46,11 @@ cachesums() { # <worktree>
 tc_testfiles() { # <worktree>
   git -C "$1" -c core.quotePath=false ls-files | testpaths
 }
+# tc_key() of each path, in one process: a process or more per path took 11 s of a Test step's start with 877 test files.
 tc_testkeys() { # test paths on stdin
-  local f k
-  while IFS= read -r f; do
-    k=$(tc_key "$f") || exit 1
-    printf '%s\t%s\n' "$k" "$f"
-  done
+  python3 -ISc 'import hashlib, os, sys
+for f in sys.stdin.buffer.read().splitlines():
+    sys.stdout.buffer.write(hashlib.sha256(os.fsencode(sys.argv[1]) + b"\t" + f).hexdigest()[:16].encode() + b"\t" + f + b"\n")' "$TC_SCHEMA"
 }
 # Latest repository inputs by test. Only tc_check can establish a hit.
 tc_allreads() ( # <worktree>

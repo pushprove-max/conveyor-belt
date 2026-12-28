@@ -20,7 +20,8 @@ JSON=''; [ "${1:-}" != --json ] || { JSON=1; shift; }
 [ $# -ge 1 ] && [ $# -le 2 ] || { echo "usage: drift.sh [--json] <records file> [<engine commit>]" >&2; exit 2; }
 WANT=${2:-}
 [ -z "$WANT" ] || [[ $WANT =~ ^[0-9a-f]{4,40}$ ]] || { echo "drift: $WANT is no engine commit (4 to 40 hex digits)" >&2; exit 2; }
-OUT=$(jq -nc --arg want "$WANT" '
+OUT=$(jq -nc -L "$(dirname "${BASH_SOURCE[0]}")/../jq" --arg want "$WANT" '
+  include "codexusage";
   [inputs | objects | select((.card | type) == "string")] | group_by(.card)
   | map(sort_by(.time) as $l
       | ($l | map(select(.step == "worktree" and (.engine | type) == "string")) | first) as $w
@@ -29,7 +30,7 @@ OUT=$(jq -nc --arg want "$WANT" '
       | {engine: $w.engine, at: $w.time, ended: ($end != null)}
         + if $end == null then {} else
           {landed: ($end.step == "landed"), blocked: ($end.step == "blocked"),
-           tokens: ([$l[] | (.tokens.claude // 0) + (.tokens.codex // 0)] | add),
+           tokens: ([$l[] | cardlinetokens] | add),
            minutes: ((($end.time | fromdate) - ($l[0].time | fromdate)) / 60),
            reviews: ([$l[] | select(.step == "review")] | length), fixes: ([$l[] | select(.step == "fix")] | length),
            wait: ($end.waitSec | if type == "number" then . / 60 else null end)} end) as $all

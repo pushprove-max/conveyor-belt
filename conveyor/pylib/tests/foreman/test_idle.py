@@ -148,6 +148,7 @@ PROBLEM = (
     ("testRules\t", snap(needsYou={"testRules": {"matched": 5, "cap": 3}})),
     (f"nightly:{T}\t", snap(needsYou={"nightly": {"title": "t", "reason": "r", "since": T, "time": T}})),
     ("prices:m\t", snap(needsYou={"prices": {"models": ["m"]}})),
+    ("costAlerts:c1\tcostAlerts", snap(cost={"alerts": [{"card": "c1", "title": "codex build guardian"}]})),
     ("unserved:x\t", snap(queue={"next": [], "unserved": [{"kind": "x", "count": 1}]})),
     ("pipeline:7\t", snap(needsYou={"pipeline": [{"issue": 7, "title": "t"}]})),
     ("heldCards:c1\theld card, not released", snap(needsYou={"heldCards": [{"card": "c1", "title": "t"}]})),
