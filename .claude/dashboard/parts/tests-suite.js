@@ -21,7 +21,7 @@
 (function () {
   'use strict';
   let S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
-    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto, NAME;
+    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto, fileEl, NAME;
   const TARGET = '10';  // the target's minutes until one is typed: suiteaudit.py's default (--target)
   const MINUTES = /^[1-9][0-9]{0,3}$/, MINUTES_MAX = 1440;  // a target, as dashboard_server.py's suite_plan_ok and lib/suiteplan.sh take it
   const FILE_MAX = 4 * 8192;  // the most a filing's texts may be, as dashboard_server.py's SUITE_FILE_BODY
@@ -185,6 +185,12 @@
     const h = S.ctx.h, el = h('div', 'tests-speed-cards'), cs = cardsOf(p);
     el.append(h('h4', 'board-head', 'Cards'));
     if (!cs.length) { el.append(h('p', 'board-from', 'The plan has no card.')); return el; }
+    const ids = cs.filter((c) => !filedOf(p, c.n)).map((c) => c.n);
+    pk.cards = new Set(ids.filter((id) => pk.cards.has(id)));
+    el.append(window.DASH_APP.use('verify-ui', S.ctx).selToolbarEl(ids, pk.cards, (next) => {
+      pk.cards = next;
+      draw();
+    }));
     [...new Set(cs.map((c) => num(c.wave)))].sort((a, b) => (a ?? Infinity) - (b ?? Infinity)).forEach((w) => {
       const ul = h('ul', 'tests-list tests-speed-wave');
       ul.dataset.item = `wave:${w}`;
@@ -283,7 +289,7 @@
       rows.forEach((x) => {
         const tr = h('tr'), fileTd = h('td'), fileWrap = h('div', 'tests-speed-weekly-file');
         tr.dataset.item = `weekly:${x.file}`;
-        fileWrap.append(button(x.file, 'btn-quiet tests-result-file', 'goto', `Open the row of ${x.file}`, () => goto(x.file)));
+        fileWrap.append(button(`${x.file} · Inspect →`, 'btn-quiet tests-result-file', 'goto', `Inspect the row of ${x.file}`, () => goto(x.file)));
         if (x.spine === true) fileWrap.append(S.ctx.chip('Spine', 'info'));
         fileTd.append(fileWrap);
         tr.append(fileTd, h('td', 'tests-speed-weekly-num', `${one(x.cpu)} CPU s`), h('td', 'tests-speed-weekly-num', String(x.runs)));
@@ -397,11 +403,6 @@
   const activeFiles = () => new Set(list(tests() && tests().files)
     .filter((f) => window.CT_SHELL.activeTestFile(f) && typeof f.file === 'string')
     .map((f) => f.file));
-  // Match recent() (parts/tests-actions.js): only active File Explorer rows get a goto button; deleted or untracked
-  // files render as plain text.
-  const fileEl = (file, rows) => (rows.has(file)
-    ? button(file, 'btn-quiet tests-result-file', 'goto', `Open the row of ${file}`, () => goto(file))
-    : S.ctx.h('span', 'tests-result-file', file));
   function bucketPart(k, label, counts, preview, rows) {
     const h = S.ctx.h, items = list(preview[k]).filter((f) => typeof f === 'string'), total = cnt(counts[k]);
     if ((total === null || total === 0) && !items.length) return null;
@@ -463,8 +464,17 @@
     return d;
   }
 
-  function suitePart() {
+  function suitePart(map) {
     const h = S.ctx.h, el = h('section', 'tests-speed'), a = running(), p = plan(), wc = weeklyCostPart();
+    const m = S.d.testMap, run = suite(), acc = now()?.accelerators;
+    const on = CHIPS.filter(([key]) => acc?.[key]?.on === true).length;
+    const known = CHIPS.every(([key]) => typeof acc?.[key]?.on === 'boolean');
+    const tiles = h('div', 'vfy-kpis'), ui = window.DASH_APP.use('verify-ui', S.ctx);
+    tiles.append(ui.kpiTileEl({ label: 'Test Map Coverage', value: m?.state === 'made' && num(m.tests) !== null
+      ? `${m.tests} mapped` : m?.state || '—', sub: m?.state === 'made' ? `${list(m.notMapped).length} not mapped` : '' }),
+      ui.kpiTileEl({ label: 'Whole Suite Wall', value: clockTook(run?.wall) }),
+      ui.kpiTileEl({ label: 'Whole Suite CPU', value: num(run?.cpu) === null ? '—' : `${one(run.cpu)} s` }),
+      ui.kpiTileEl({ label: 'Accelerators', value: known ? `${on} of ${CHIPS.length} on` : 'Not known' }));
     const tr = trendPart(), cmp = comparison();
     el.append(h('h3', 'board-head', 'Suite speed'), runLine());
     const waited = yieldLine();
@@ -475,7 +485,7 @@
     el.append(a ? runBox(a) : planRow());
     if (wc) el.append(wc);
     if (p) el.append(drawer(p));
-    return el;
+    return map ? [tiles, map, el] : [tiles, el];
   }
 
   // The Tests page head's chip while the pack names test.main and the rule nightly is off (tests.nightlyOff, the
@@ -524,7 +534,7 @@
 
   window.DASH_APP.part('tests-suite', function (shared) {
     ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
-      clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto } = shared);
+      clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto, fileEl } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
     return { suitePart, editor, editOf, fileCards, filedOf, headChips, folded };

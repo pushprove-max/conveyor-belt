@@ -282,7 +282,6 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .code-lines.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .code-lines .code-line::before { content: attr(data-n); display: inline-block; min-width: 3ch; margin-right: var(--sp-2); text-align: right; color: var(--muted); user-select: none; }
 .tests-verdict { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
-.tests-results > summary { cursor: pointer; }
 /* The run where a landed Optimize took effect (issue 74). */
 .tests-bar-opt { background: var(--warn); box-shadow: 0 -3px 0 var(--text); }
 .tests-run-mark { font-weight: 600; }
@@ -437,7 +436,8 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
   background: var(--surface); color: var(--text); overflow-wrap: anywhere;
 }
 .vfy-kpi { display: grid; gap: var(--sp-1); font: inherit; text-align: start; cursor: pointer; }
-.vfy-kpi:hover, .vfy-kpi.active { border-color: var(--accent); }
+.vfy-kpi:not(button) { cursor: default; }
+button.vfy-kpi:hover, .vfy-kpi.active { border-color: var(--accent); }
 .vfy-kpi.active { box-shadow: inset 0 -3px var(--accent); background: var(--surface-2); }
 .vfy-kpi-val { font-size: 1.5em; font-variant-numeric: tabular-nums; }
 .vfy-kpi-sub, .vfy-tab-pill { font-size: var(--fs-sm); }
@@ -457,6 +457,24 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .vfy-tab-pill { padding: 2px var(--sp-2); border-radius: 1rem; color: var(--quiet); background: var(--quiet-bg); }
 .vfy-tab-pill.urgent { color: var(--bad); background: var(--bad-bg); }
 .vfy-selbar, .vfy-dismiss-bar { padding-block: var(--sp-2); }
+.tests-set > .section-box {
+  min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); margin: 0;
+}
+.tests-set .tests-purpose { display: inline-flex; white-space: normal; overflow-wrap: anywhere; }
+.tests-set .rules-ctl select { max-width: 100%; }
+@container test-settings (min-width: 900px) {
+  .tests.tests-set { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tests-set > :not(.section-box), .tests-set > .tests-auto { grid-column: 1 / -1; }
+  .tests-set > :is(.tests-actions, .tests-limits) .rules-row { grid-template-columns: minmax(0, 1fr); }
+}
+.tests-reset:has(.vfy-dock), .rows:has(+ .vfy-dock) { padding-bottom: var(--tests-dock-max); }
+.release-scan-view .vfy-kpis { margin-block: var(--sp-2); }
+.release-scan-table { border-collapse: separate; border-spacing: 0 var(--sp-2); }
+.release-scan-table .vfy-card > td:first-child { border-left: inherit; }
+.release-scan-table .release-scan-acts { white-space: normal; }
+.release-scan-acts .output-acts { display: inline-flex; }
+.vfy-search { max-width: 100%; }
 .vfy-dismiss-bar input { flex: 1; }
 
 .vfy-card { border-left: 4px solid var(--quiet); }

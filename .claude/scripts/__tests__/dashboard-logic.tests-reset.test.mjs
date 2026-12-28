@@ -20,6 +20,14 @@ const ROWS = [row('k.test.sh', 'spine candidate', { med: 4 }), row('r.test.sh', 
   row('none.test.sh', 'no run on record', { runs: 0, med: null }), row('few.test.sh', 'too few runs')];
 const lists = (d) => plain(d.lists);
 
+test('Bulk Remove skips direct and transitive locks even when the loader is in the selection', () => {
+  const d = api.draftOf(ROWS, null);
+  const files = (key) => api.bulkTargets(ROWS, d, key).map((r) => r.file);
+  assert.deepEqual(files('remove'), ['k.test.sh', 'r.test.sh', 'n.test.sh', 'none.test.sh', 'few.test.sh']);
+  assert.equal(files('keep').length, ROWS.length);
+  assert.equal(files('spine').length, ROWS.length);
+});
+
 // Bug it catches: a snapshot with no report, or one of another shape, drawn as a report (a page error, or tiles of
 // nothing), or a plan file that is not the four lists taken as a plan.
 test('resetOf: the report checked, null for none or another shape, plan null unless four lists', () => {

@@ -5,7 +5,7 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, tick, lostBody, cases, measures, P, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, tick, lostBody, cases, measures, P, TA, T0, key, act } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -152,6 +152,27 @@ test('Commit patterns: Run scan\'s Started box stays after a switch to another p
 // Test Settings as a snapshot d shows it.
 const settingsOf = (d) => { const w = v2({ query: '?tab=tests&view=settings' }); deliver(w, d); return w; };
 const ruleBox = (w, name) => Array.from(sp(w).querySelectorAll('.tests-rule')).find((r) => r.dataset.rule === name);
+
+test('Settings keeps rule changes and slow file chip edits local until Save and sends the chosen file', async () => {
+  const w = settingsOf(snap());
+  const rule = () => ruleBox(w, 'over usual');
+  act(rule(), 'rule-on-field').click();
+  assert.equal(act(rule(), 'rule-on-field').textContent, 'Paused');
+  assert.equal(w.posts.length, 0);
+  act(rule(), 'rule-on-save').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.pop().body.args, ['set', 'over usual', 'on', 'false']);
+  TA.pick(act(sp(w), 'slow-add'), MERGE);
+  type(act(sp(w), 'slow-mark-field'), 'Checks a timeout');
+  act(sp(w), 'slow-mark-save').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.pop().body.args, ['slow-mark', MERGE, 'Checks a timeout']);
+  const chip = sp(w).querySelector(`.tests-purpose[data-file="${MERGE}"]`);
+  act(chip, 'slow-remove').click();
+  act(sp(w), 'slow-mark-save').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.pop().body.args, ['slow-mark-clear', MERGE]);
+});
 
 // Bug it catches: the CLI menu listed only the host's CLIs, so a saved seat whose CLI is not installed showed
 // "Default (none)", and In force, shown only while a change was unsaved, was hidden: the saved seat showed nowhere.
@@ -502,18 +523,39 @@ test('File Explorer & Tests badge: exclude deleted historical files from active 
   assert.equal(tp(w).querySelector('[data-figure="files"] .rules-big').textContent, '3', 'Timed files excludes active files with timedRuns 0 (clock time only)');
 });
 
+test('Explorer toolbar follows the header after filtering and clears hidden selections', () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  deliver(w, snap());
+  const bar = () => tp(w).querySelector('.vfy-selbar');
+  key(w, w.document.body, '/');
+  assert.equal(w.document.activeElement, act(tp(w), 'search'));
+  bar().children[0].click();
+  assert.ok(act(tp(w), 'select-all').checked);
+  act(tp(w), 'figure-slower').click();
+  bar().children[1].click();
+  assert.equal(act(tp(w), 'select-all').checked, false);
+  act(tp(w), 'reset-filters').click();
+  assert.ok(act(tp(w), 'select-all').indeterminate);
+  bar().children[2].click();
+  assert.equal(tp(w).querySelector('.tests-selbar'), null);
+  assert.equal(TA.open(w, MERGE).querySelector('.output-copy').textContent, 'Copy path');
+});
+
 // Bug it catches: deleted historical files were either mixed into Removed by Optimize or dropped from History, or
 // exposed selection checkboxes and active-file mutation buttons when inspected.
 test('History view: shows deleted historical files read-only separate from Removed by Optimize, preserves edits and Recent actions', () => {
   const { d, DELETED, OPT_GONE } = splitSnap();
   const w = v2({ query: '?tab=tests&view=history' }); deliver(w, d);
   // Removed by Optimize preserves Optimize-removed files only.
+  act(tp(w), 'tab-history-removed').click();
   const removedFiles = Array.from(tp(w).querySelectorAll('.tests-removed .tests-gone'), (el) => el.dataset.file);
   assert.deepEqual(removedFiles, [OPT_GONE], 'Removed by Optimize keeps only Optimize-removed files');
   // Test edits by cards preserves edits of deleted historical files.
+  act(tp(w), 'tab-history-edits').click();
   const editFiles = Array.from(tp(w).querySelectorAll('.tests-edits .tests-edit'), (el) => el.dataset.file);
   assert.equal(editFiles.includes(DELETED), true, 'Test edits by cards keeps edits of deleted historical files');
   // Deleted from main shows tracked === false non-removed files with no checkboxes.
+  act(tp(w), 'tab-history-deleted').click();
   const hist = tp(w).querySelector('.tests-historical');
   assert.ok(hist, 'History shows Deleted from main section');
   const histRows = Array.from(hist.querySelectorAll('.tests-historical-row'), (r) => r.dataset.file);
@@ -539,11 +581,21 @@ test('History view: shows deleted historical files read-only separate from Remov
   assert.ok(jp.querySelector('[data-act="copy"]'), 'historical Judge tab keeps read-only Copy');
   assert.equal(jp.querySelector('[data-act="optimize-verdict"]'), null, 'historical Judge tab omits Optimize with this verdict');
   // Recent actions keeps the Optimize filing for the deleted file and renders its name as plain text, not an Explorer goto button.
+  act(tp(w), 'tab-history-actions').click();
   const rec = tp(w).querySelector('.tests-results');
   const gotoFiles = Array.from(rec.querySelectorAll('[data-act="goto"]'), (b) => b.textContent);
   assert.equal(gotoFiles.includes(MERGE), true, 'active file in Recent actions keeps goto button');
   assert.equal(gotoFiles.includes(DELETED), false, 'deleted historical file in Recent actions has no Explorer goto button');
   assert.ok(rec.querySelector(`[data-item="optimize|402|${DELETED}"]`), 'Recent actions keeps Optimize filing of deleted historical file');
+  type(tp(w).querySelector('.vfy-search'), MERGE);
+  const judge = () => [...tp(w).querySelectorAll('.tests-filters button')].find((b) => b.textContent === 'Judge');
+  judge().click();
+  act(tp(w), 'tab-history-edits').click();
+  assert.deepEqual(Array.from(tp(w).querySelectorAll('.tests-edit'), (li) => li.dataset.file), [MERGE]);
+  tp(w).querySelector('.vfy-kpis').lastChild.click();
+  assert.equal(judge().getAttribute('aria-pressed'), 'true');
+  assert.equal(tp(w).querySelector('.vfy-search').value, MERGE);
+  assert.equal(tp(w).querySelector('[data-item^="optimize|"]'), null);
 });
 
 test('Bulk Optimize can open a cached KEEP plan behind a newer run without offering Build', async () => {
@@ -1271,6 +1323,7 @@ test('History view: deleted historical file shows read-only failure output witho
   const del = d.panels.tests.data.tests.files.find((x) => x.file === DELETED);
   del.failures[0].tail = 'old fail line\n<b>not bold</b>';
   const w = v2({ query: '?tab=tests&view=history' }); deliver(w, d);
+  act(tp(w), 'tab-history-deleted').click();
   const hist = tp(w).querySelector('.tests-historical');
   hist.querySelector('[data-act="open"]').click();
   const detail = hist.querySelector('.tests-historical-open');
@@ -1407,6 +1460,7 @@ test('Timeline & historical row: label legacy Optimize mutants as (of generated)
 
   // Historical deleted file keeps its Mutation tab read-only with counts, fold, and commit-pinned survivor link.
   const w2 = v2({ query: '?tab=tests&view=history' }); deliver(w2, d);
+  act(tp(w2), 'tab-history-deleted').click();
   const hist = tp(w2).querySelector('.tests-historical');
   hist.querySelector('[data-act="open"]').click();
   hist.querySelector('[data-act="tab-mutation"]').click();
@@ -1415,6 +1469,19 @@ test('Timeline & historical row: label legacy Optimize mutants as (of generated)
   assert.equal(hMut.querySelector('.tests-mut-not summary').textContent, 'Sources that could not be mutated (1)');
   assert.equal(hMut.querySelector('.tests-survivor a.tests-survivor-at').getAttribute('href'), `${REPO}/blob/${SHA}/lib/old.sh#L12`);
   ['judge', 'optimize', 'run', 'more', 'mutate'].forEach((act) => assert.equal(hMut.querySelector(`[data-act="${act}"]`), null));
+});
+
+test('Suite plan selection across waves skips filed cards and keeps the filing count in sync', () => {
+  const d = snap(), w = v2({ query: '?tab=tests&view=map' });
+  d.panels.tests.data.tests.suitePlan = { id: TA.ID1, end: new Date(T0).toISOString(), filed: { 2: '42' },
+    cards: [1, 2, 3].map((n) => ({ n, wave: n, title: `Card ${n}`, body: 'Speed up tests' })) };
+  deliver(w, d);
+  const bar = () => tp(w).querySelector('.tests-speed-cards .vfy-selbar');
+  assert.equal(bar().firstChild.textContent, 'Select all visible (2)');
+  bar().children[1].click();
+  assert.ok(act(tp(w), 'suite-file').disabled);
+  bar().firstChild.click();
+  assert.deepEqual(Array.from(tp(w).querySelectorAll('[data-act="suite-card"]'), (b) => b.checked), [true, false, true]);
 });
 
 // Bug it catches: Suite speed's weekly card-test CPU list opened by default, hid the Spine chip, exclusions note or

@@ -39,8 +39,8 @@
 /* The diff scan's warnings above the version and Release (parts/release-scan.js): a reason block with the warn rule. */
 .why-block.release-scan { --why: var(--warn); margin: var(--sp-2) 0; }
 .release-scan-items { margin: var(--sp-1) 0 0 var(--sp-4); padding: 0; overflow-wrap: anywhere; }
-/* The Diff Scan's table (parts/release-scan.js): the Id a quiet chip that never breaks inside its word; Dismiss's reason
-   field beside its button; under the table, "N dismissed ›" with each dismissed warning's reason and Keep. The Id's
+/* Diff Scan (parts/release-scan.js): each warning card has an Id chip and an inline Dismiss form.
+   Dismissed Warnings shows each reason and Keep. The Id's
    rule outranks .row .chip, which lets a chip in a row wrap anywhere. */
 .row .chip.release-scan-id { white-space: nowrap; overflow-wrap: normal; }
 .release-scan-acts { white-space: nowrap; }
@@ -51,7 +51,7 @@
 .release-scan-gone { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-1) 0; border-top: 1px solid var(--surface-2); }
 .release-scan-reason { flex: 1 1 20ch; overflow-wrap: anywhere; }
 /* Above the table, what the warnings mean and the legend of the kinds it holds; each row's check box (sh-pick) or the
-   chip of the card that holds the warning, and the selection bar (sh-bar) above the table. */
+   chip of the card that holds the warning, and the selection bar (sh-bar) in the dock. */
 .release-scan-legend { margin: 0 0 var(--sp-2); padding: 0; list-style: none; font-size: var(--fs-sm); }
 .release-scan-legend > li { margin-top: var(--sp-1); }
 .release-scan-pick .sh-pick { margin: 0; }
@@ -726,7 +726,8 @@
   .tests-files .tests-table .tests-fail-kinds { order: 1; flex: 0 0 100%; }
 }
 /* The bar of the files selected stays at the foot of the screen; the page leaves room under the table for it. */
-.tests-selbar, .vfy-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: var(--sp-1); max-height: 70vh; overflow: auto;
+:root { --tests-dock-max: 70vh; }
+.tests-selbar, .vfy-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: var(--sp-1); max-height: var(--tests-dock-max); overflow: auto;
   padding: var(--sp-2) var(--sp-3); background: var(--surface); border-top: 1px solid var(--border); box-shadow: var(--shadow); }
 .tests-selbar { flex-direction: column; }
 /* A contained panel (.panel) would hold fixed bars and anchored popovers inside the panel: drop containment there. */

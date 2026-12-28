@@ -117,6 +117,10 @@
     state.forEach((k, f) => lists[k].push(f));
     return { lists, state, blocked };
   }
+  // Freeze the locks at the time of the click, even when the same click removes a loader.
+  function bulkTargets(rows, draft, key) {
+    return key === 'remove' ? rows.filter((r) => !draft.blocked.has(r.file)) : rows;
+  }
   // The totals of draft d over rows: spine (files), sec (their medians' sum), keep (keep and undecided), remove, and
   // share (remove of all the test files, a whole percent).
   function totalsOf(d, rows) {
@@ -177,7 +181,7 @@
     return el;
   }
   function tile(t, on) {
-    const b = button('', 'tests-tile tests-reset-tile', 'reset-tile', `${t.label}: ${plural(t.rows.length, 'file')}`, () => {
+    const b = button('', 'tests-tile tests-reset-tile vfy-kpi', 'reset-tile', `${t.label}: ${plural(t.rows.length, 'file')}`, () => {
       S.rsTile.set(dk('tile'), on ? null : t.key); draw();
     });
     b.dataset.tile = t.key; b.setAttribute('aria-pressed', String(on));
@@ -309,12 +313,35 @@
     if (S.rsArm.has(dk('arm')) && !armedFor(S.rsArm.get(dk('arm')), rep)) S.rsArm.delete(dk('arm'));
     const res = S.rsResult.get(dk('result')), armed = S.rsArm.has(dk('arm'));
     el.append(steps(armed || res ? 3 : rep.plan || picksOf(rep.rows).size ? 2 : 1));
-    const tiles = h('div', 'tests-tiles tests-reset-tiles'), on = S.rsTile.get(dk('tile')) || null;
+    const tiles = h('div', 'vfy-kpis tests-reset-tiles'), on = S.rsTile.get(dk('tile')) || null;
     const ts = tilesOf(rep.rows);
     tiles.append(...ts.map((t) => tile(t, t.key === on)));
     el.append(tiles, missedPart(rep, d));
-    const t = ts.find((x) => x.key === on);
-    if (t && t.rows.length) {
+    const tileRows = ts.find((x) => x.key === on);
+    const query = S.rsQuery.trim().toLowerCase();
+    const rows = (tileRows ? tileRows.rows : rep.rows).filter((r) => r.file.toLowerCase().includes(query));
+    const bar = h('div', 'vfy-selbar');
+    const ui = window.DASH_APP.use('verify-ui', S.ctx);
+    bar.append(ui.searchEl('Search reset files', S.rsQuery, (q) => { S.rsQuery = q; draw(); }),
+      h('strong', '', `Bulk assign (${rows.length})`));
+    for (const [k, label] of [['spine', 'All → Spine'], ['keep', 'All → Keep'], ['remove', 'All unlocked → Remove']]) {
+      const targets = bulkTargets(rows, d, k);
+      const b = button(label, 'btn-quiet', `reset-all-${k}`, label, () => {
+        if (k === 'remove') d.blocked.forEach((by, file) => S.rsPicks.set(dk(file), d.state.get(file)));
+        targets.forEach((r) => S.rsPicks.set(dk(r.file), k));
+        S.rsArm.delete(dk('arm'));
+        draw();
+      });
+      b.disabled = !targets.length;
+      bar.append(b);
+    }
+    bar.append(button('Reset draft to defaults', 'btn-quiet', 'reset-defaults', null, () => {
+      rep.rows.forEach((r) => S.rsPicks.delete(dk(r.file)));
+      S.rsArm.delete(dk('arm'));
+      draw();
+    }));
+    el.append(bar);
+    if ((tileRows || query) && rows.length) {
       // As the Explorer's table does (parts/tests-rows.js): placed() keeps the Show more box on the page, so its buttons
       // act through the kept box, which this draw's more() sets to its items; a press draws the view again, from the
       // page's state, as this draw's list is off the page by then. The box is placed by its tile (data-item): placed()
@@ -322,23 +349,24 @@
       const ul = h('ul', 'tests-reset-files'), kept = S.el && S.el.querySelector('section.tests-reset > .show-more');
       ul.dataset.item = 'reset-tile-files';
       let drawn = false;
-      const more = S.ctx.more(`reset-${on}`, t.rows, (items) => { if (drawn) { draw(); return; } drawn = true; ul.replaceChildren(...items.map((r) => fileRow(r, rep, d))); }, PAGE, kept);
+      const more = S.ctx.more(`reset-${on}`, rows, (items) => { if (drawn) { draw(); return; } drawn = true; ul.replaceChildren(...items.map((r) => fileRow(r, rep, d))); }, PAGE, kept);
       more.dataset.item = `reset-more:${on}`;
       el.append(ul, more === kept ? more.cloneNode(true) : more);
-    } else if (t) el.append(h('p', 'tests-fact', 'No test file is in this class.'));
+    } else if (tileRows || query) el.append(h('p', 'tests-fact', query ? 'No test file matches.' : 'No test file is in this class.'));
     const off = reviewWhy(d, rep);
-    el.append(totalsRow(d, tot, off, rep.committedId));
-    if (armed && !off) el.append(review(rep, tot));
-    if (res) el.append(result(res));
+    const dock = totalsRow(d, tot, off, rep.committedId);
+    if (armed && !off) dock.append(review(rep, tot));
+    if (res) dock.append(result(res));
+    el.append(dock);
     return el;
   }
   // The plan's totals, Save plan and Review and apply: off, with its reason (off, from reviewWhy()), while draft d is not the
   // plan file saved and committed on main.
   // The first press of Review and apply keeps id, the blob id of the committed plan it reviews (armedFor()).
   function totalsRow(d, tot, off, id) {
-    const sum = h('div', 'tests-act-row tests-reset-totals'), line = h('span', 'tests-fact');
-    line.append('Plan: ', h('b', null, String(tot.spine)), ` Spine (${secs(tot.sec)}) · `, h('b', null, String(tot.keep)), ' keep · ',
-      h('b', null, String(tot.remove)), ` remove (${tot.share}%)`);
+    const sum = h('div', 'vfy-dock tests-act-row tests-reset-totals'), line = h('span', 'tests-fact');
+    line.append('Draft Plan · ', h('b', null, String(tot.spine)), ` Spine (${secs(tot.sec)}) · `, h('b', null, String(tot.keep)), ' Keep · ',
+      h('b', null, String(tot.remove)), ` Remove (${tot.share}%)`);
     const go = button('Review and apply', 'btn-primary', 'reset-review', 'Review and apply: see what the apply does', () => {
       S.rsArm.set(dk('arm'), id); S.rsResult.delete(dk('result')); S.keep = { act: 'reset-apply' }; draw();
     });
@@ -359,8 +387,8 @@
     ({ S, button, send, dk, near, draw } = shared);
     if (S) {
       h = (...a) => S.ctx.h(...a);
-      Object.assign(S, { rsTile: new Map(), rsPicks: new Map(), rsArm: new Map(), rsResult: new Map(), rsBugs: new Map() });
+      Object.assign(S, { rsQuery: '', rsTile: new Map(), rsPicks: new Map(), rsArm: new Map(), rsResult: new Map(), rsBugs: new Map() });
     }
-    return { resetPart, resetOf, tilesOf, draftOf, totalsOf, applyOf, unsaved, reviewWhy, armedFor, missedOf, shownOf };
+    return { resetPart, resetOf, tilesOf, draftOf, bulkTargets, totalsOf, applyOf, unsaved, reviewWhy, armedFor, missedOf, shownOf };
   });
 })();

@@ -866,7 +866,7 @@ Keys on the page:
 
 - `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks.
 - `n` shows or hides the Needs you dock.
-- `/` goes to the Queue filter.
+- In **File Explorer**, `/` goes to the test file search. Elsewhere, it goes to the Queue filter.
 - `⌘K` (or `Ctrl+K`) opens the command palette. On an installed Board, it lists **Open Conveyor Update details**,
   **Auto-update settings (Rules › All projects)**, and **Open Telemetry › Health** for all users. Admins also get
   rollback, pin, unpin, sync, check, update, cancel, and retry entries. **Open Conveyor Update details** opens the
@@ -1192,7 +1192,8 @@ On the right of the strip:
   shows a warning: click it again to turn it off.
 - **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
-- **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
+- **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock),
+  `/` (test file search in **File Explorer**, the Queue filter elsewhere), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note says what `t` or `d` changed.
   It appears at the top right while the decision dock is visible and at the bottom right otherwise.
 
@@ -3896,6 +3897,11 @@ The Tests tab splits into seven views in its ribbon:
 - **Suite Reset**: the [Suite reset](#suite-reset) view.
 - **Test Settings & Auto-file**: the Test settings panel.
 
+**Test Map & Suite Speed** shows map coverage, wall time and CPU time for the last whole run, and how many
+accelerators are on. In the list of files that used the most CPU in seven days, click **Inspect** to open a file
+in File Explorer. Above the cards in a speed plan, **Select all visible** checks the cards in all waves.
+**Invert** reverses the checks and **Clear** removes them. These buttons skip cards already filed.
+
 The Test map part shows the state of the [test map](configuration.md#the-test-map). A made map shows how many source
 files and test files it maps, how many commits it is behind main, when it was made and how long its run took. It
 also shows how many test files the map could not map. A folded list gives each of these files with the reason. The
@@ -4161,6 +4167,10 @@ is the last time that every file ran together in Run full test suite, Push lande
 cached passes). A card, a run of chosen files by hand or a nightly whole run can have run files since then without
 moving that date, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
 ([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
+
+In **File Explorer**, press `/` to search. **Reset filters** clears the search and shows all statuses.
+**Select all visible** checks all files that match, including those past the first page. **Invert** reverses
+those checks. **Clear** also clears checks on files the filters hide. Open a row and click **Copy path** to copy its file name and path.
 
 The File Explorer table shows only the active tracked test files on `main`: each file's CPU seconds, its median, its last runs, the clock time of
 its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,
@@ -4501,8 +4511,13 @@ figures or the Tests tab badge, and it has no selection checkbox. It appears und
 the edits, separate from **Removed by Optimize**. Click its name to open its read-only history. You can inspect its
 runs, Timeline, test edits, past Judge reports, mutation records and kept failure output, with no action buttons that run or change the file.
 
-Recent actions is closed until you open it. Its heading shows how many actions run and how many are queued. It lists
-the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A test
+In the view of the edits, click a count or its tab to open **Test Edits**, **Removed by Optimize**,
+**Historical Deleted** or **Recent actions**. All except Historical Deleted share a search box. The tabs keep
+your search and filters. Click a tracked file in an edit or a merge to open it in File Explorer.
+
+In **Recent actions**, choose **Judge**, **Run**, **Mutation** or **Debug** to see one kind of action.
+**All** shows the test actions, the latest mutation check for each file, the Optimize issues and the cards
+with no GitHub issue, newest first. The heading counts running and queued actions. A test
 action that runs shows the measures CLI, Model and Effort, and the measure Runs: the time it used of its time limit,
 with a bar. Run this file now uses an engine command and no model, so it shows "engine command, no session" in place of
 CLI, Model and Effort. A card
@@ -4551,10 +4566,9 @@ test that still covers each case of the file. Each file of an action on many fil
 its own answer. At most 3 test actions run at once. The others wait as queued and start in the order asked. Stop
 takes a queued one off before it starts.
 
-The Test settings panel, in the **Test Settings & Auto-file** view of the Tests tab, has five sections. Each section says once where its
-settings are saved:
+The three boxes in **Test Settings & Auto-file** show where each setting is saved.
 
-- **Test actions**: "Model for Tests actions", the CLI, model and effort that Judge and Explain the slowdown use. It
+- **Tests Model Seat** shows the CLI, model and effort that Judge and Explain the slowdown use. It
   is saved in the control record. "In force" shows the saved model, as the measures CLI, Model and Effort, only while
   you have a change that is not saved, or while the saved CLI is not on this machine. Then the CLI menu shows it as
   "<cli> (not installed)".
@@ -4562,13 +4576,15 @@ settings are saved:
   `node --test` or pytest from the checkout's root, and `test.poolCommand` is not set, the plan gives the built-in worker of that runner as a
   `test.poolCommand` toggle. For files that a card runs with Vitest, Jest, Go or Rust, it gives a card instead
   ([configuration.md](configuration.md#which-tests-a-card-runs)).
-- **Test limits**: the files slow on purpose. They are saved in the pack file.
+- In **Test Limits & Survey**, pick **Add a file** under **Slow on purpose**, type the reason and click **Save**.
+  To remove a mark, click **×** on the file and then **Save**. The pack file holds these marks.
 - **Test history**: "Test history starts at", saved in the control record (see [Tests page](#tests-page)).
 - **Test-speed survey**: Off, Weekly or Monthly, and the survey hour, 00 to 23 on the build machine's clock, saved in
   the pack file as `test.survey` and `test.surveyHour`. The survey is off by default: pick Weekly or Monthly and
   Save to turn it on. A line shows the last survey issue filed and the day the next one is due, or "Off: no survey is
   filed" (`conveyor/README.md`, The test-speed survey).
-- **Auto-file**: the switch for the test rules (`conveyor.sh testrules`), their guards and their fields, saved in the
+- **Auto-File Rules** has a switch for each rule. Click **Enabled** or **Paused** to change it, then **Save**.
+  The main switch for the test rules (`conveyor.sh testrules`), their guards and their fields are saved in the
   pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
   A rule with the measure `budget` shows no fields, only a line that says it is ignored: no test file has a CPU budget.
   Each log line shows its time, the chip "Filed" with the issue link or the chip "Stopped" with the measure By (the
@@ -4591,6 +4607,11 @@ Four tiles count the test files of each class: **Spine candidates** (with their 
 **Never failed** and **No run on record**. A file with too few runs counts with no run on record, and the plan keeps
 it. Press a tile to see its files, 100 at a time, with **Show 100 more** and **Show all**. Press it again to close the
 list. Each file shows its run time, its runs and failures, the cards that changed it and the date of its last change.
+
+**Bulk assign** changes all files in the open class, or all classes if none is open. Search by path to narrow
+the list first. Choose **Spine**, **Keep** or **Remove**. Remove skips files that a kept file loads.
+**Reset draft to defaults** restores the saved plan, or the choices from the report if you have no saved plan.
+The totals, **Save plan** and **Review and apply** stay at the foot of the screen.
 
 Under the tiles, the view shows the result of the replay of past bugs: "<n> of <m> past bugs would be missed by this
 plan". The count follows the switches: when you move the test file of a missed bug to Keep, the count goes down. A
@@ -4646,8 +4667,11 @@ dismiss the false ones." Under that line, a legend explains each kind that the t
 built into `commitaudit.py`, a **Pattern** is one of the patterns file, and a **Cascade** is a file whose review
 findings came in a burst.
 
-When a warning is a real bug, check the box in its row. The box in the table head checks or clears all the rows. With a
-row checked, a bar above the table shows "N selected", **File a fix card** and **Clear**. Click **File a fix card**
+The tiles show the range of commits and the counts of active and dismissed warnings. Choose a kind or search
+the warnings. **Reset** clears both filters. **Copy ref** copies the file path and line number when there is one.
+**Select all visible** and the box in the table head check the warnings in view that can go in a card.
+**Invert** reverses those checks. With a row checked, a bar at the foot of the screen shows the project,
+"N selected", **File a fix card** and **Clear**. Click **File a fix card**
 twice: the first click asks "Click again to file 1 fix card", and the second sends `conveyor.sh release-scan file` with
 the checked warnings ([Commands](commands.md)). It files one card for all of them, and the row says the card and
 names each warning it left out because a card already holds it. When the new card is held, the row also shows why it
@@ -4659,7 +4683,7 @@ When a warning is a false hit, click **Dismiss** in its row. A field opens in th
 row: type why the warning is a false hit, on one line of at most 200 characters, and click **Dismiss** beside it. With
 an empty field, nothing is sent. The Board sends `conveyor.sh release-scan dismiss` ([Commands](commands.md)), and the
 row leaves the table at once. The next diff scan leaves the warning out while its line stays the same. A cascade
-warning has no line, so it has no **Dismiss**. Under the table, **N dismissed ›** lists the dismissed warnings, each
+warning has no line, so it has no **Dismiss**. Under the table, **Dismissed Warnings** lists the dismissed warnings, each
 with its reason and a **Keep** button. **Keep** sends `conveyor.sh release-scan keep`, and the warning goes back in the
 table until the next refresh shows the updated record (when more than 20 active warnings remain, a kept warning past
 the first 20 moves into `more` and counts under the last line instead of the table). When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why. Each

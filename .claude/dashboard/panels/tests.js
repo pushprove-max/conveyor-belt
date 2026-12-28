@@ -116,7 +116,7 @@
 // up, split, merge, delete or stabilise, "Optimize with this verdict", which opens the Optimize preview (for stabilise,
 // the Fix failures preview, #188) with that verdict and its
 // text, on Overview, scrolled to, with the cursor at the start of its body; the preview shows the verdict. The text of a judge or explain is formatted (md(): paragraphs, bold, lists, inline code and code blocks; any
-// other markup as typed), a run's output as typed; Copy copies the raw text. Recent actions, collapsed until opened,
+// other markup as typed), a run's output as typed; Copy copies the raw text. The Recent Actions tab
 // counts the running and queued actions in its heading and lists each kept action and each Optimize issue, newest
 // first, each with its file (a click opens its row), and Stop on a running or queued action, else Copy.
 // Auto-file: the one switch (Off by default; "Turn on" shows the preview, the matches of the rules' last run, each
@@ -177,7 +177,7 @@
     notes: new Map(),    // the row's line of an Optimize or a Mutation check asked here, by dk(file): {what, state: sending | asked | done | refused, text}
     barText: new Set(),  // the ids of the actions whose text is open in the bar
     texts: new Map(),    // each action's text as seen here, by id: the snapshot holds the end of a long one only
-    recentOpen: false,   // the Recent actions section is open
+    historyTab: 'edits', historyQuery: '', actionType: 'All', slowFile: '',
     keptPlans: new Set(),
     ask: null,           // the open preview of an issue or setting
     stopping: new Set(),    // the ids of the actions a Stop was sent for
@@ -352,7 +352,14 @@
   function setting(key, o) {
     const h = S.ctx.h, k = dk(key), set = shown(key);
     let input;
-    if (o.choices) {
+    if (o.toggle) {
+      input = button('', 'rules-tog', `${o.act}-field`, o.label, () => {
+        S.drafts.set(k, input.value === 'true' ? 'false' : 'true');
+        draw();
+      });
+      input.setAttribute('role', 'switch');
+      input.disabled = !['true', 'false'].includes(set);
+    } else if (o.choices) {
       input = h('select', 'field rules-field tests-field');
       o.choices.forEach(([v, t]) => { const op = h('option', null, t); op.value = v; input.append(op); });
     } else {
@@ -362,6 +369,10 @@
       input.placeholder = o.placeholder || '';
     }
     input.value = S.drafts.has(k) ? S.drafts.get(k) : set;
+    if (o.toggle) {
+      input.setAttribute('aria-checked', String(input.value === 'true'));
+      input.textContent = input.disabled ? 'Status unknown' : input.value === 'true' ? 'Enabled' : 'Paused';
+    }
     input.dataset.act = `${o.act}-field`; input.setAttribute('aria-label', o.label);
     const flag = S.ctx.chip('Unsaved', 'warn');
     const unsaved = () => S.drafts.has(k) && (S.drafts.get(k).trim() !== set || (!!o.ask && set === ''));
@@ -387,7 +398,7 @@
     });
     const cancel = button('Cancel', 'btn-quiet', `${o.act}-cancel`, `Cancel: ${o.label}`, () => { S.drafts.delete(k); draw(); });
     function mark() { const on = unsaved(); [flag, save, cancel].forEach((x) => { x.hidden = !on; }); }
-    input.addEventListener(o.choices ? 'change' : 'input', () => { S.drafts.set(k, input.value); mark(); });
+    if (!o.toggle) input.addEventListener(o.choices ? 'change' : 'input', () => { S.drafts.set(k, input.value); mark(); });
     const clear = o.clear && (set !== '' || S.drafts.has(k)) ? button(o.clear, 'btn-quiet', `${o.act}-clear`, `${o.clear}: ${o.label}`, () => { S.drafts.set(k, ''); draw(); }) : null;
     mark();
     const out = [input, clear, flag, save, cancel];
@@ -822,6 +833,7 @@
       reading.clear();
       following.clear();
       S.open.clear(); S.filter = 'all'; S.query = ''; S.refused = null; S.ask = null;
+      Object.assign(S, { historyTab: 'edits', historyQuery: '', actionType: 'All', slowFile: '', rsQuery: '' });
       S.sel.clear(); S.answers = null; S.menu = null; S.edit.clear(); S.mapSent = null; S.mapRefused = null;
       // Run scan's state (S.psSent, parts/tests-patterns.js) is kept: each project's shows on that one alone.
     }
