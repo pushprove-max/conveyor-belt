@@ -252,6 +252,7 @@
       text = progress + ' test files · ' + failed + ' to check again';
       if (files.skipped) text += ' · ' + files.skipped + ' skipped, passed before';
     }
+    if (files.resume) text += ' · ' + files.resume;
     if (retry || search) for (const file of files.failed) facts.push(['Failed again', file]);
     return { tag, text, facts, file: files.now, fileStarted: files.started,
       bar: done < chosen ? { done, chosen, progress: text } : null };

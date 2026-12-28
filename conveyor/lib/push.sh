@@ -310,6 +310,7 @@ pushone() { # <card> <issue> [<commit>]
     --arg x "$([ $a != check ] || hookexcerpt "$out")" --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
       + (if $tmo then {timedOut: true} else {} end) + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
   rm -f "$wt.trace"
+  rm -f "$PUSHED.tested.failed" || echo "conveyor: cannot clear failed push results after pushing $sha" >&2
   # The run before the push and the hook can both find flaky files.
   if [ ${#ff[@]} != 0 ]; then
     fl=$(flakypush "$sha" "$ho" 'pre-push hook' "${ff[@]}") || echo "conveyor: could not finish recording flaky hook files for $sha" >&2
@@ -712,6 +713,9 @@ prstate() { # <number> <jq filter, with $t the time> [jq arguments]
     '(if $x.number == $n then $x else {number: $n, url: null, merge: null, merged: null} end) | '"$f" > "$LANDPR.new" 2>/dev/null \
     && mv -f "$LANDPR.new" "$LANDPR"
 }
+prtestedclear() {
+  rm -f "$PUSHED.prtested.failed" || echo "conveyor: cannot clear failed pull request tests after the merge" >&2
+}
 # $LANDPR brought to GitHub's state (health() reads it, else `github` for `watch`): the pull request GitHub has open
 # from LANDING is named there, with its link (one opened before $LANDPR was kept too), and with none open, the one it
 # names as open is closed (merged or closed on GitHub, not here), so the Board shows no Merge for it, and merged, with
@@ -737,6 +741,7 @@ prsync() {
       # sync that saw the close.
       elif n=$(jq -er 'objects | select(.merged == null) | .number | numbers' "$LANDPR" 2>/dev/null); then
         prclosed "$n"
+        [ -z "$merged" ] || prtestedclear
         if [ -n "$merged" ] && ! relheld; then
           out=$(prmain {lk}>&-) || echo "conveyor: $BRANCH here was not brought to $REMOTE/$BRANCH after the merge: $out" >&2
         fi
@@ -862,6 +867,7 @@ mergeone() { # <who> [<n> [<zone>]]
     prstate "$n" '.merge = {time: $t, by: $w, sha: $s, result: "refused", reason: $r}' --arg w "$1" --arg s "$sha" --arg r "$(tail -c 1200 <<<"${out:-gh gave no reason}")"
     echo "conveyor: GitHub refused the merge of pull request #$n, which stays open: ${out:0:600}" >&2; return 1
   fi
+  prtestedclear
   prstate "$n" '.merged = $t | .merge = {time: $t, by: $w, sha: $s, result: "merged", reason: null}' --arg w "$1" --arg s "$sha"
   echo "conveyor: pull request #$n is merged into $REMOTE/$BRANCH"
   m=$(prmain) || { rc=3; echo "conveyor: $BRANCH here was not brought to $REMOTE/$BRANCH after the merge: $m" >&2; }

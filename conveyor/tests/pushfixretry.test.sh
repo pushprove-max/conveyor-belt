@@ -16,6 +16,96 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 
+# Fixing cart alone repeated unrelated passes and could miss a previously green test linked to cart.
+t_pushfixlinks() {
+  local tip
+  pushfix true
+  echo : > "$R/lib/cart-extra.test.js"
+  echo : > "$R/lib/unrelated.test.js"
+  git -C "$R" add lib || fail "add linked and unrelated tests"
+  batchlanding first 3
+  failbatch
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 4
+  pushnow 'push repair 4' &&
+    [ "$(awk -v tip="$tip" '$1 == tip {print $2}' "$STUB/ran" | LC_ALL=C sort)" = $'lib/cart-extra.test.js\nlib/cart.test.js' ] &&
+    grep -qF '1 file that failed and 1 linked to 1 landing since' "$T/$CASE/push.out" ||
+    fail "fix missed a linked test or reran an unrelated pass: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# A hand commit between the failure and a fix landing left a broken test marked as passed.
+t_pushresumehand() {
+  local tip
+  pushfix true
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  echo good > "$R/lib/other.js"
+  echo 'grep -qx good lib/other.js' > "$R/lib/other.test.js"
+  git -C "$R" add lib || fail "add second test"
+  batchlanding first 3
+  failbatch
+  echo bad > "$R/lib/other.js"
+  git -C "$R" commit -qam hand || fail "hand commit"
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 4
+  pushnow
+  grep -qxF "$tip lib/other.test.js" "$STUB/ran" &&
+    jq -e '.failed == ["lib/other.test.js"]' "$ST/pushed.tested.failed" >/dev/null &&
+    grep -qF 'has no recorded landing' "$T/$CASE/push.out" ||
+    fail "fix landing hid the hand commit: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# A failed push used to repeat even unrelated passes. The second failure must keep the first fix.
+t_pushresume() {
+  local tip
+  pushfix true
+  tune '.test.cardSpine = ["lib/steady.test.js", "lib/changed.test.js"]'
+  loop control rules push=on pushbatch=on pushbatchtests=linked >/dev/null || fail "batch rules"
+  echo '[ -e "$STUB/tried" ] || { touch "$STUB/tried"; exit 1; }' > "$R/lib/steady.test.js"
+  echo : > "$R/lib/changed.test.js"
+  git -C "$R" add lib || fail "add tests"
+  batchlanding first 3
+  failbatch
+  echo good > "$R/lib/cart.js"
+  echo 'exit 1' > "$R/lib/changed.test.js"
+  batchlanding second 4
+  pushnow
+  jq -e '.failed == ["lib/changed.test.js"] and (.passed | sort) == ["lib/cart.test.js","lib/steady.test.js"]' \
+    "$ST/pushed.tested.failed" >/dev/null && ! grep -qxF "$tip lib/steady.test.js" "$STUB/ran" ||
+    fail "second failure lost a pass or repeated the flaky file: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+  echo : > "$R/lib/changed.test.js"
+  batchlanding repair 5
+  pushnow 'push repair 5' &&
+    [ "$(grep "^$tip " "$STUB/ran")" = "$tip lib/changed.test.js" ] &&
+    grep -qF '2 passed there and do not run again' "$T/$CASE/push.out" &&
+    [ ! -e "$ST/pushed.tested.failed" ] ||
+    fail "fix repeated an unrelated pass or kept the record: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# All must narrow too, but a changed command or an unrelated history must restore the normal selection.
+t_pushresumekey() {
+  local tip
+  pushfix true
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  failbatch
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 3
+  # shellcheck disable=SC2016 # expanded inside pushnow
+  pushnow 'cd "$R" && pushtests repair 3 "$tip" "$base" &&
+    [ "$(grep "^$tip " "$STUB/ran")" = "$tip lib/cart.test.js" ] || exit 1
+    jq --arg sha "$tip" ".sha = \$sha" "$PUSHED.tested.failed" > "$STUB/new" &&
+      mv "$STUB/new" "$PUSHED.tested.failed" || exit 2
+    : > "$STUB/ran"
+    ! pushtests c2 2 "$l2" "$base" && grep -qxF "$l2 a.test.sh" "$STUB/ran"' &&
+    grep -qF 'not in the history' "$T/$CASE/push.out" ||
+    fail "wrong selection for all or unrelated history: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+  tune '.test.fileCommand += " "'
+  batchlanding settings 4
+  pushnow 'cd "$R" && pushtests settings 4 "$tip" "$base"' &&
+    grep -qF 'settings, commands or tools changed' "$T/$CASE/push.out" &&
+    grep -qxF "$tip a.test.sh" "$STUB/ran" ||
+    fail "changed settings reused passes: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
 # A pick during the second landing search used to give the fix session only the first file.
 t_pushredtogether() {
   pushfix true

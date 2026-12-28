@@ -752,6 +752,13 @@ Two settings in the control record change the run:
   every test file of main, each one alone, but not the pack's runners of the whole suite (`test.wholeCommands`).
   `conveyor.sh control rules pushbatchtests=<linked|all>` sets it.
 
+After a push test fails, both settings start from that run. Conveyor selects failed and unfinished files
+and the files linked to newer landings, including linked Card Spine files. A second try that passed counts
+as a pass. With `linked`, kept passes can reduce the list further. If the tested commit is outside the new
+commit's history or the push test settings, test commands or tools changed, Conveyor logs why and makes
+the usual selection. It does the same if any newer commit has no landing record, such as a commit you
+made by hand on main. This rule does not change the release suite.
+
 The rule needs a pack that can run one test file at a time: `test.fileCommand`, or a `test.list` form that gives the
 test command one file. If the pack cannot, Conveyor does not push, and the push line says why. The rule Push on
 landing must also be on. A `conveyor.sh run` that ends while the rule holds a push exits 1 and says so. The Rules

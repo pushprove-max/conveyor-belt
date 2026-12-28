@@ -101,6 +101,73 @@ pushfilter() {
   rm -rf "$dir"
   [ -z "$why" ]
 }
+# Keep the command files and tool versions in the key, never their environment values in the record.
+pushresultkey() {
+  local inputs settings
+  inputs=$(fullcmdkey "$wt" "test.fileCommand: $fc $tc" noreport) &&
+    settings=$(jq -ceS '[.push.check, .test, .tests, .linkFromMain]' "$PACK") &&
+    resultkey=$(printf '%s\n' "$batch$all" "${TEST_TIMEOUT:-}" "$inputs" "$settings" | p_sha256)
+}
+
+pushlinks() {
+  local l s
+  for l; do
+    if ! s=$(testsel "$wt" narrow "${l%% *}^" "${l%% *}"); then
+      echo "conveyor: cannot read links for ${l%% *}: $s" >&2
+      return 1
+    fi
+    [[ $s != *$'\n'* ]] || printf '%s\n' "${s#*$'\n'}"
+  done
+}
+
+# Only the selection moves forward. The failure search and batch checks still need all landings.
+pushresume() {
+  local prev commits l links selected tracked newer=()
+  if ! prev=$(jq -esr '
+    def files: type == "array" and all(type == "string" and length > 0 and (test("[\\n\\r]|(^|/)\\.\\.(/|$)|^/") | not));
+    select(length == 1) | .[0] | select(keys == ["chosen","failed","key","passed","sha"]
+      and (.sha | test("^[0-9a-f]{40}([0-9a-f]{24})?$")) and (.key | test("^[0-9a-f]{64}$"))
+      and (.chosen | files) and (.failed | files) and (.passed | files)
+      and (.failed - .chosen == []) and (.failed - .passed == .failed))
+    | .sha' "$failedrun"); then
+    echo "conveyor: $failedrun line 1: invalid failed push results" >&2
+    return 1
+  fi
+  if ! git merge-base --is-ancestor "$prev" "$sha"; then
+    echo "conveyor: failed push $prev is not in the history of $sha" >&2
+    return 1
+  fi
+  if [ -z "$resultkey" ] || [ "$resultkey" != "$(jq -r .key "$failedrun")" ]; then
+    echo "conveyor: push test settings, commands or tools changed or could not be read since $prev" >&2
+    return 1
+  fi
+  commits=$(git rev-list "$prev..$sha") || return 1
+  for l in "${lands[@]}"; do
+    [[ $'\n'$commits$'\n' != *$'\n'"${l%% *}"$'\n'* ]] || newer+=("$l")
+  done
+  if [ -n "$commits" ] && [ "${#newer[@]}" -ne "$(wc -l <<<"$commits")" ]; then
+    echo "conveyor: a commit since $prev has no recorded landing. Using the usual push tests." >&2
+    return 1
+  fi
+  links=$(pushlinks "${newer[@]}") || return 1
+  # A fix can remove or rename a test. Only replay paths still tracked on the new commit.
+  tracked=$(git -C "$wt" -c core.quotePath=false ls-files) || return 1
+  selected=$(jq -c --rawfile links /dev/fd/3 --rawfile tracked /dev/fd/4 '
+    ($tracked | split("\n") | INDEX(.)) as $have |
+    ($links | split("\n") | map(select(length > 0)) | unique) as $links |
+    (.chosen - .passed | map(select($have[.]))) as $due |
+    (.passed - $links | map(select($have[.]))) as $keep |
+    def count($n; $word): "\($n) \($word)" + (if $n == 1 then "" else "s" end);
+    {keep:$keep, run:(($due + $links) | unique),
+     note:("after the failed push of \(.sha[:9]): \(count(.failed|length; "file")) that failed" +
+       " and \(($links - $due)|length) linked to \(count($n; "landing")) since; \($keep|length) passed there and do not run again")}' \
+    --argjson n "${#newer[@]}" "$failedrun" 3<<<"$links" 4<<<"$tracked") || return 1
+  resume=$(jq -r .note <<<"$selected") || return 1
+  carried=$(jq -c .keep <<<"$selected") || return 1
+  mapfile -t fs < <(jq -r '.run[]' <<<"$selected")
+  echo "conveyor: $resume" >&2
+}
+
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
   local -A fat=() # why each failed file failed (pushfile()), which the reason gives after the landing that broke it
@@ -109,6 +176,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   shift 3
   local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() TEST_SPINE own=()
   local rows owed='' saved=() retry=() recovered=() start
+  local failedrun=$tested.failed resultkey='' resume='' carried='[]'
   PUSHPASS='[]'
   PUSHFLAKY=''
   pushlands "$sha" "$@" || { pushreadfail; return 1; }
@@ -167,17 +235,27 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     || { pushwt "$wt"; record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) '{sha: $s, reason: "the worktree or the test slots of the run before the push could not be had", sec: $t, kind: "transport"}')"; return 1; }
   pushupdate choosing
   names > /dev/null 2>&1 || :
+  if [ -n "$tc" ] && ! pushresultkey; then
+    echo 'conveyor: cannot read push test inputs to keep failed run results' >&2
+  fi
   # With the rule Push after a combined test run on and its pushbatchtests all, every test file of the commit
   # (testtracked()) but the pack's runners of the whole suite (SUITERUNNERS); else the files linked to the landings.
   if [ -z "$tc" ]; then
     fs=()
+  elif [ -f "$failedrun" ] && pushresume; then
+    what='due after the failed push'
+    [ -z "$all" ] || what+=" $PUSHALL"
   elif [ -n "$all" ]; then
     mapfile -t fs < <(testtracked "$wt" | grep -vxF -f <(printf '%s\n' "${SUITERUNNERS:-}"))
     what="of ${sha:0:12} $PUSHALL"
   else
-    mapfile -t fs < <(for l in "${lands[@]}"; do
-        s=$(testsel "$wt" narrow "${l%% *}^" "${l%% *}" 2>/dev/null) && [[ $s == *$'\n'* ]] && printf '%s\n' "${s#*$'\n'}"
-      done | awk 'NF && !seen[$0]++')
+    if ! s=$(pushlinks "${lands[@]}"); then
+      why='cannot select test files linked to the landings before the push'
+      pushwt "$wt"
+      pushreadfail
+      return 1
+    fi
+    mapfile -t fs < <(awk 'NF && !seen[$0]++' <<<"$s")
     what='linked to the landings since the last push'
     if [ -n "$batch" ]; then
       if ! spinelist "$wt"; then
@@ -300,6 +378,17 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     CONVEYOR_CHECKS_BASE=$base postreport "$base" "$base" "$sha" "$wt" "$wt.testlog" pushtest "$rows" || rc=$?
     rm -rf "$wt.checks" "$wt.lint"
   fi
+  if [ ${#bad[@]} != 0 ]; then
+    if [ -n "$resultkey" ] &&
+      printf '%s\n' "${fs[@]}" | jq -Rnc --arg sha "$sha" --arg key "$resultkey" --argjson prior "$carried" '
+        [inputs] as $chosen | $ARGS.positional as $failed |
+        {$sha, $key, $chosen, $failed, passed:($prior + ($chosen - $failed))}' --args "${bad[@]}" > "$failedrun.tmp" &&
+      mv -f "$failedrun.tmp" "$failedrun"; then :
+    else
+      echo "conveyor: cannot save the failed push results in $failedrun" >&2
+      rm -f "$failedrun.tmp" "$failedrun"
+    fi
+  fi
   pushwt "$wt"; pushwt "$wt.at"
   if [ "$rc" = 1 ]; then
     record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) \
@@ -313,7 +402,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     return 1
   fi
   [ ${#bad[@]} != 0 ] || {
-    PUSHPASS=$(printf '%s\n' "${fs[@]}" | jq -Rnc '[inputs | select(length > 0)]') &&
+    PUSHPASS=$(printf '%s\n' "${fs[@]}" | jq -Rnc --argjson prior "$carried" '$prior + [inputs | select(length > 0)]') &&
       { printf '%s\n' "$pass" && jq -c --argjson flaky "${PUSHFLAKY:-null}" '{passed:., $flaky}' <<<"$PUSHPASS"; } > "$tested" ||
       { why="cannot save the push checks in $tested"; pushreadfail; return 1; }
     return 0
@@ -411,7 +500,7 @@ pushprog() { # <chosen, a line each> <done, a line each> <failed, a line each>
 pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> | <file> | "" <result>]
   local t=$PUSHING.$BASHPID # this shell's own: the watcher's write never meets the run's
   [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" = "${pproc:-$BASHPID}" ] || return 0
-  jq -c --arg stage "$1" --arg c "${2:-}" --arg d "${3:-}" --arg f "${4:-}" --argjson skipped "${skipped:-0}" '
+  jq -c --arg stage "$1" --arg c "${2:-}" --arg d "${3:-}" --arg f "${4:-}" --argjson skipped "${skipped:-0}" --arg resume "${resume:-}" '
     def l: split("\n") | map(select(. != ""));
     (.stage != $stage) as $new |
     if $new then .since = (now | todate) | .stage = $stage else . end |
@@ -422,7 +511,8 @@ pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> | <file> 
         else .done += [.now] | if $d == "failed" then .failed += [.now] else . end | del(.now, .started) end)
     elif $c == "" and $skipped == 0 then del(.files)
     elif $stage == "checking" then .files = {checked: ($c | tonumber), total: ($d | tonumber)}
-    else .files = {chosen: ($c | l), done: ($d | l), failed: ($f | l), skipped: $skipped} end' "$PUSHING" > "$t" &&
+    else .files = {chosen: ($c | l), done: ($d | l), failed: ($f | l), skipped: $skipped} end |
+    if $resume != "" then .files.resume = $resume else . end' "$PUSHING" > "$t" &&
     mv -f "$t" "$PUSHING" || { echo "conveyor: could not update $PUSHING for $1" >&2; rm -f "$t"; }
 }
 # The test files a failed pre-push hook names as failing (hookalone()), one a line: each test file of <commit>

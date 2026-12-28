@@ -218,10 +218,12 @@ t_prsyncff() {
   la_relpr; tune '.push.prMerge = "button"'
   la_eng prstate 7 '.closed = null | .url = "https://github.com/o/r/pull/7"' || fail "could not seed landingPr"
   # Closed unmerged with no replacement merge must not move local main.
+  touch "$ST/pushed.prtested.failed"
   la_prset 7 CLOSED '2026-01-02T00:00:00Z'
   out=$(loop health | jq -c '[.landingPr, .landingMerged]') && [ "$out" = '[null,null]' ] \
     && [ "$(git -C "$R" rev-parse main)" = "$O" ] || fail "closed unmerged PR moved main or reported merged: $out"
   # Reopen and merge #7 on GitHub (not via Conveyor), leaving local main at O.
+  [ -f "$ST/pushed.prtested.failed" ] || fail "closing without merging lost the failed PR run"
   la_prset 7 OPEN
   la_eng prstate 7 '.closed = null | .merged = null | .url = "https://github.com/o/r/pull/7"' || fail "could not reopen landingPr"
   "$STUB/gh" pr merge 7 --merge || fail "stub GitHub merge failed"
@@ -231,6 +233,7 @@ t_prsyncff() {
   out=$(loop health | jq -c '[.landingPr, .landingMerged.number]') && [ "$out" = '[null,7]' ] \
     && [ "$(git -C "$R" rev-parse main)" = "$O" ] || { exec {h}>&-; fail "prsync() moved main while RELHOLD was held: $out"; }
   exec {h}>&-
+  [ ! -e "$ST/pushed.prtested.failed" ] || fail "GitHub merge left failed tests for the next PR"
   # Fresh merge observed with no release hold: loop health (real caller of prsync()) fast-forwards local main to M.
   la_eng prstate 7 '.closed = null | .merged = null | .url = "https://github.com/o/r/pull/7"' || fail "could not reset landingPr"
   out=$(loop health | jq -c '[.landingPr, .landingMerged.number]') && [ "$out" = '[null,7]' ] \
@@ -291,7 +294,9 @@ t_idlemergewhole() {
   [ "$(la_prst 7)" = OPEN ] && ! grep -q '^pr merge' "$STUB/pr-calls" \
     || fail "idlemerge merged #7 while card c2 had only a picked line: $(cat "$STUB/pr-calls")"
   la_rec eval 'l=$(line c2 2 closed ok "{}") && locked append "$l"' || fail "could not close c2"
+  touch "$ST/pushed.prtested.failed"
   out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge failed with only ended cards and whole-10: $out"
+  [ ! -e "$ST/pushed.prtested.failed" ] || fail "idle merge left failed tests for the next PR"
   [ "$(la_prst 7)" = MERGED ] && grep -qx 'pr merge 7 --merge' "$STUB/pr-calls" \
     || fail "idlemerge did not merge #7 when only ended cards and whole-10 were in the records: $(cat "$STUB/pr-calls"); $out"
 }

@@ -229,6 +229,8 @@ test('Pulse and Live Floor never split five landings by one stale track or carry
     assert.equal(p.text, '1 of 2 test files · 1 to check again · 1 skipped, passed before');
     assert.deepEqual([p.bar.done, p.bar.chosen], [1, 2]);
   }
+  pushing.files.resume = 'after the failed push of abc123456: 2 files that failed and 1 linked to 2 landings since';
+  for (const p of both()) assert.ok(p.text.endsWith(pushing.files.resume));
 });
 
 test('a long retry only warns on a lost heartbeat or a gone process, never on a lost Board connection', () => {

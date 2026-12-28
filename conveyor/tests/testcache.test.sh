@@ -298,7 +298,8 @@ t_tcbatch() {
       tc_store "$wt" "$f" "$STUB/manifest" 0 && [ -n "$TC_STORED" ] && tc_check "$wt" "$f" || exit 11
     done
     echo changed > "$wt/dep"
-    ! tc_check "$wt" b.test.sh || exit 12
+    # A changed read used to refuse a pass without naming the input.
+    ! tc_check "$wt" b.test.sh 2>"$STUB/miss" && grep -F "b.test.sh: digest differs: F dep" "$STUB/miss" || exit 12
     echo data > "$wt/dep"
     pass=$dir/$TC_STORED
     old=$(printf %s b.test.sh | p_sha256)

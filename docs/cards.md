@@ -2223,12 +2223,17 @@ the pack sets `test.fileCommand` and more than one test slot is free, the
 files run side by side, each in its own process on its own test slot. With `test.cache` set to `"manifest"` and
 `test.fileCommand` set in the pack, Conveyor skips a file that passed on a card, in the full suite or before a push
 if the command and inputs still match. It keeps each file that passed on the first try even if another file failed.
-A file with `noCache` set to `true` always runs. With Push after a combined test run on, `linked` adds the Card Spine.
+A file with `noCache` set to `true` cannot use a kept pass. With Push after a combined test run on, `linked` adds the Card Spine.
 With `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file
 once more, alone, on the same commit. A file that passes the second time counts as passed. Conveyor adds it to
 the flaky-test record, handles its flaky issue as for the pre-push hook below and names it on the pushed line.
 For each file that fails twice, Conveyor checks earlier landings in turn to find the one that broke it.
+The next push runs the failed and unfinished files and the files linked to later landings. This includes
+linked Card Spine files. Other files that passed stay out, even if they passed on the second try or the run
+used `all`. The push panel and log show the counts. A second failure keeps the passes that still apply.
+When the push reaches the remote, Conveyor clears this record. For tests before a pull request merge,
+Conveyor clears the separate record when the pull request merges.
 After all searches finish, Conveyor files one main-fix card that names the failed tests and the landings
 it found. If Conveyor refuses a file, such as a shared helper, it reports why and records the other tests.
 If the search stops early, the next push tests the files again.
