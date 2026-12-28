@@ -455,7 +455,16 @@ def keptacts(cs):
 def endedrows(changed, st, kept, now, args):
     """Run the build's belt rules on just the changed cards, without asking the tracker or building history."""
     from .. import rowsview
-    from . import control, health, healthrun, records, rowsio, snapbelt, snapopen
+    from . import (
+        control,
+        health,
+        healthin,
+        healthrun,
+        records,
+        rowsio,
+        snapbelt,
+        snapopen,
+    )
     from .assemble import closewait
     from .facts import Facts, parse
     from .issues import snapissues
@@ -471,8 +480,10 @@ def endedrows(changed, st, kept, now, args):
     consts = rowsio.consts(f, yes, lintyes)
     changed = [x for x in changed if x["card"] in now["ended"]]
     rows = [r for r in rowsview.rows(changed, consts) if r["result"] != ""]
-    ahead, _, _ = healthrun.pushes(f, ctl, None, None)
-    hs = {"time": f.clockstr(), "unpushed": health.unpushed(changed, set(ahead)), "pushError": g(kept, "health", "pushError")}
+    ahead, nt, _ = healthrun.pushes(f, ctl, None)
+    hs = {"time": f.clockstr(), "unpushed": health.unpushed(changed, set(ahead)),
+          "pushError": healthrun.pushcards(f, changed, g(kept, "health", "pushError"), nt),
+          "pushing": healthrun.pushcards(f, changed, healthin.pushing(f, f.clock()), nt)}
     op = g(kept, "open", "issues")
     iss = None if op is None else [{"number": x["issue"]} for x in op if x["issue"] not in now["endClosed"]]
     s = Snap({"hs": hs, "control": ctl, "all": [rows, []], "max": consts["max"], "iss": iss, "wait": wait,

@@ -113,6 +113,15 @@ test('a missing project cannot steer the primary record and a live push cannot s
   assert.equal(read().canPush, false);
 });
 
+test('Pulse shows no Push failed on a retry and leaves later landings out of the running push', () => {
+  const repo = 'one';
+  const cards = ['now', 'todo'].map((state, i) => ({ repo, card: 'c' + i, pushed: false,
+    track: { steps: [...Array(5), { state }] } }));
+  const board = { repo, unpushed: cards, pushing: { sha: 'abc' } };
+  const view = window.UNITS.read({ board: { data: board }, landed: { data: { cards } } });
+  assert.deepEqual(Array.from(view.landed, c => c.push), ['pushing', 'unpushed']);
+});
+
 test('the compact list excludes Foreman-owned blocks, forced waits and split parents from owner and landing totals', () => {
   const repo = 'one';
   const board = { repo, waits: [{ issue: 9, forced: true }, { issue: 8, waitsFor: [7] }],

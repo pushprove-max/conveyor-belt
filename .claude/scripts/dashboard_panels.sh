@@ -331,7 +331,8 @@ _PANELS_JQ='
        # Its track and reviews too: the card leads with why it failed (the tests that failed, the NO-GO reviews), as in Needs you, and the note of the Foreman on it (foreman: {note, ask, since}, conveyor.sh snapshot), none on a card given back (given).
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, reason, tail, since,
          foreman: (if given($r) then null else .foreman // null end), track: (.track // null), reviews: (.reviews // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, start: (.start // null), tookSec: took, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), sliced: sliced, seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
+       landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, start: (.start // null), tookSec: took,
+         pushed, track: {steps: .track.steps}, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), sliced: sliced, seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
        unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), sha: (.sha // null), since}) | few($r) end), fullTest: ($s.fullTest // null),

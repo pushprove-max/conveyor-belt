@@ -116,7 +116,7 @@ def pushitem(s):
     fx = g(pe, "fix") if isinstance(g(pe, "fix"), dict) else None
     if not (jcmp(h.get("pushFails"), 2) >= 0 or chk) or (chk and fx is not None and fx.get("needsYou") is not True):
         return []
-    u = each(h.get("unpushed"))
+    u = [y for y in each(h.get("unpushed")) if y.get("card") in s.failed_push]
     last = g(u[-1], "card") if u else None
     out = []
     for c in s.c:

@@ -175,18 +175,17 @@
     const landed = source
       .filter(c => !window.DASH_SPLIT.splitUmbrella(c)).map(c => {
         const review = rows(c.rounds).at(-1);
-        const pending = rows(b.unpushed).some(x => keyOf(x) === keyOf(c));
         return { ...c, repo, verdict: [review?.verdict, review?.round && 'r' + review.round].filter(Boolean).join(' '),
-          push: pushState(c, pending, b.pushing) };
+          push: pushState(c) };
       });
     return { landed, total: day?.byRepo?.[repo]?.count ?? b.today?.landed ?? p?.landedToday ?? landed.length };
   }
-  function pushState(c, pending, pushing) {
+  function pushState(c) {
     if (c.pushed) return '';
     const state = c.track?.steps?.[5]?.state;
     if (state === 'failed') return 'Push failed';
-    if (state === 'now' || (pending && pushing && !pushing.stale)) return 'pushing';
-    return pending ? 'unpushed' : '';
+    if (state === 'now') return 'pushing';
+    return c.pushed === false ? 'unpushed' : '';
   }
   function pushInfo(b) {
     const last = b.pushLast;

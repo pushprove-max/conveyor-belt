@@ -44,7 +44,7 @@ class TodayExact(unittest.TestCase):
             self.assertEqual(cost.cost(s)["perLanded"], 20.5)
         self.assertEqual(list(s.rowof), [str(n) for n in range(1, 40)])
         self.assertEqual([c["issue"] for c in s.c if not c["x"]["shut"]], [4, 5, 11, 0])
-        self.assertEqual([c["issue"] for c in s.c if c["x"]["after"] == "push"], [4])
+        self.assertEqual([c["issue"] for c in s.c if c["x"]["after"] == "unpushed"], [4])
         self.assertLess(len(comparisons), 10 * len(cards))
 
     def test_today_exact_leaves_out_the_estimated_steps(self):

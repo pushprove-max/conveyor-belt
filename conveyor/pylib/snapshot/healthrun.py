@@ -250,8 +250,8 @@ def gitlist(f, *args):
     return [y for y in (healthin.git(f, *args) or "").split("\n") if y]
 
 
-def pushes(f, c, pl, pu):
-    """(ahead, carry, pushLast): the commits main has that the remote lacks, those the push in progress carries."""
+def pushes(f, c, pl):
+    """The commits ahead of the remote, the refs excluded from that walk and pushLast."""
     remote, branch = f.o.get("remote") or lab(f, "remote") or "", f.o.get("branch") or lab(f, "defaultBranch") or ""
     # Assigned, not setdefault(): the facts' remote= and branch= are empty to read them from the pack, and an empty
     # value kept here sends the later readers (assemble.pushedto(), healthin) to refs/remotes//.
@@ -262,10 +262,22 @@ def pushes(f, c, pl, pu):
         n = healthin.git(f, "rev-list", "--count", pl["main"], "--not", *nt)
         if n is not None and n.strip().isdigit():
             pl = {**pl, "ahead": int(n)}
-    carry = []
-    if pu is not None and isinstance(pu.get("sha"), str) and pu["sha"]:
-        carry = gitlist(f, "rev-list", pu["sha"], "--not", *(pu["base"] or nt))
-    return gitlist(f, "rev-list", f"refs/heads/{branch}", "--not", *nt), carry, pl
+    return gitlist(f, "rev-list", f"refs/heads/{branch}", "--not", *nt), nt, pl
+
+
+def pushcards(f, records, push, nt):
+    """A push can end at a merge or other commit with no landing of its own."""
+    if push is None:
+        return None
+    sha = push.get("sha")
+    carry = set()
+    if isinstance(sha, str) and re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", sha):
+        carry.update(gitlist(f, "rev-list", sha, "--not", *(push.get("base") or nt)))
+    by = {}
+    for y in records:
+        if y.get("step") == "landed" and y.get("sha") in carry:
+            by.setdefault(y.get("card"), {"card": y.get("card"), "issue": y.get("issue")})
+    return {**push, "cards": [by[q] for q in sorted(by, key=lambda q: (q is not None, q or ""))]}
 
 
 def landprs(f):
@@ -380,7 +392,7 @@ def health_(f, k, c, issues, host, files, pool):
     m = Machine(f, c, guard, k.daily, now)
     n = int(f.now) if re.fullmatch("[0-9]+", f.now or "") else int(now)
     st = stoppednow(f, wt, m.loop, m.says, n)
-    ahead, carry, pl = pushes(f, c, m.pushlast, m.pushing)
+    ahead, nt, pl = pushes(f, c, m.pushlast)
     if not f.github:
         healthin.prsync(f, c)
     lp, lm = landprs(f)
@@ -396,14 +408,7 @@ def body(f, k, c, r, old, v):
     x = stuck.Ctx(cs, old, lv["live"], v["gone"], m.loop, v["st"], t, now)
     un = health.unpushed(r, set(v["ahead"]))
     fail = health.fails(r, un)
-    pu = m.pushing
-    carried = None
-    if pu is not None:
-        cr, by = set(v["carry"]), {}
-        for y in r:
-            if y.get("step") == "landed" and y.get("sha") in cr:
-                by.setdefault(y.get("card"), {"card": y.get("card"), "issue": y.get("issue")})
-        carried = [by[q] for q in sorted(by, key=lambda q: (q is not None, q or ""))]
+    pu = pushcards(f, r, m.pushing, v["nt"])
     sk = stuck.stuck(x)
     lw = stuck.waitlong(x, sk)
     own = v["own"]
@@ -419,6 +424,7 @@ def body(f, k, c, r, old, v):
         tr = None
     mh = jsonfile(os.path.join(f.st, "machinehold.json"), lambda y: {q: y.get(q) for q in ("since", "card", "sha", "controls", "cases")})
     red = k.redpush or []
+    error = health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only})
     out = {"time": todate(now), "dayEnds": dayends(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
            "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
            "only": m.says["only"] if m.only else None,
@@ -430,9 +436,9 @@ def body(f, k, c, r, old, v):
            "start": c.get("start") if isinstance(c, dict) else None, "newest": r[-1].get("time") if r else None,
            "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": sk, "longWait": lw,
            "engineStopped": v["st"]["engine"], "waitingOnCard": stuck.waitingoncard(x), "unpushed": lp_["unpushed"],
-           "pushError": health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only}),
+           "pushError": pushcards(f, r, error, v["nt"]),
            "pushFailingSince": lp_["pushFailingSince"], "pushFails": lp_["pushFails"],
-           "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "cards": carried, "ahead": len(v["ahead"])},
+           "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "ahead": len(v["ahead"])},
            "pushLast": v["pl"],
            "pushWaits": stuck.pushwaits(pushwait(f), un, fail, m.loop, c, pu, t["turn"], now),
            "pushFlaky": lp_["pushFlaky"], "gh": m.gh, "ghReached": m.ghr, "ghWhy": None if m.gh else m.ghwhy, "ghRead": m.ghread,

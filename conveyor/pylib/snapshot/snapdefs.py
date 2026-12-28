@@ -118,7 +118,18 @@ class Snap:
         self.tac, self.tid = i["tt"]["tac"], i["tt"]["tid"]
         self.runsOf = runsof(self.all0)
         self.laterk = {tostring(k["card"]): True for r in self.runsOf.values() for k in r[:-1]}
-        self.un = {jkey(g(u, "sha")) for u in each(self.h.get("unpushed"))}
+        running = self.h.get("pushing")
+        if g(running, "stale"):
+            running = None
+        push = running or self.h.get("pushError")
+        carried = {g(y, "card") for y in each(g(push, "cards"), True)}
+        # Turning off automatic pushes changes the track, but the failed batch still needs attention.
+        self.failed_push = set() if running else carried
+        waiting = "wait" if pushoff(self.ctl) else "unpushed"
+        state = "push" if running else "pushheld" if g(push, "kind") == "check" else "pushfail"
+        if not running and waiting == "wait":
+            state = waiting
+        self.un = {jkey(g(u, "sha")): state if g(u, "card") in carried else waiting for u in each(self.h.get("unpushed"))}
         self.open_numbers = {jkey(y.get("number")) for y in self.iss or []}
         self.c = [self.after(dict(c)) for c in self.all0 if not truth(g(c, "x", "retried"))]
         self.bycard = {c.get("card"): {"s": c.get("startedAt"), "e": g(c, "x", "endAt"), "from": g(c, "x", "from")} for c in self.all0}
@@ -155,13 +166,9 @@ class Snap:
         if c.get("step") != "landed":
             return None
         h = self.h
-        if jkey(c.get("sha")) in self.un:
-            pe = h.get("pushError")
-            if pushoff(self.ctl):
-                return "wait"
-            if pe is not None and jcmp(pe.get("time"), g(c, "x", "endAt")) >= 0:
-                return "pushheld" if pe.get("kind") == "check" else "pushfail"
-            return "push"
+        sha = jkey(c.get("sha"))
+        if sha in self.un:
+            return self.un[sha]
         log = each(g(c, "x", "log"))
         p = ([y for y in log if y.get("step") == "pushed"] or [None])[-1]
         il = ([y for y in log if y.get("step") == "issue"] or [None])[-1]

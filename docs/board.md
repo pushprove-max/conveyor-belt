@@ -720,6 +720,8 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
+  - **Landed today** and Pulse show **Pushing** for each landing in the current push. If the push fails, only
+    those landings show **Push failed**. Later landings wait for the next push.
   - In **Landed today**, **What it built** lists what the commit changed. **Decisions & other changes** lists
     choices and changes outside the request, if any. If Conveyor could not write the notes, **Release notes not
     written** tells you why. If a card stops after it lands, the row tells you that Conveyor has
@@ -3416,7 +3418,8 @@ today shows it as "Landed, waiting for Push landed", and Push and tests counts i
 step stays to come until you press Push landed or Push now. A card that landed on an earlier day and is not pushed
 yet stays in the count "N landed, not pushed". When its GitHub issue is still open, the Held column of Held and
 queued issues shows that issue as **Landed, not pushed**. With the rule On, a landed card stays
-on the belt as "pushing" until Conveyor pushes it.
+on the belt until Conveyor pushes it. It shows "Landed, not pushed yet" while it waits and "Pushing" when
+the push that includes it runs.
 
 **Push landed** and **Run full test suite** are in **Push and tests** on **Live Floor** (**Push & Checks**), which shows "N landed, not pushed".
 On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
