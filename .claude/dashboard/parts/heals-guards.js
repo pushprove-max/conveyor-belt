@@ -5,7 +5,6 @@
     key: 'guards', prefix: 'guard', title: 'Guard Conflicts', name: 'guard', subject: 'guard conflict',
     lede: 'Find guards that block a feature or contradict another guard.',
     first: 'Scan tracked files at one commit and compare each guard with the code it blocks.',
-    pick: 'Pick a conflict to review the trigger, compare the code and edit the card.',
     judge: 'A read-only model reviews possible conflicts and drafts cards.',
     finding: 'conflict', left: 'Guard', right: 'Conflicting feature / guard', leftKey: 'guard', rightKey: 'conflict',
     callouts: true,

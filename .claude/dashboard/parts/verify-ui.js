@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+// Shared controls for Tests and Self-Heals. The panel owns selection and redraws on change.
+window.DASH_APP.part('verify-ui', (ctx) => {
+  'use strict';
+  function selectionCounts(visibleIds, selectedSet) {
+    const ids = new Set(visibleIds);
+    let picked = 0;
+    for (const id of ids) if (selectedSet.has(id)) picked++;
+    return { visible: ids.size, picked, selected: selectedSet.size };
+  }
+
+  function radarBars(rows) {
+    const ranked = [...rows].sort((a, b) => b.count - a.count);
+    // A progress element requires a positive maximum even when all counts are zero.
+    return ranked.map(({ label, count }) => ({ label, count, max: Math.max(1, ranked[0].count) }));
+  }
+
+  function filled(tag, cls, text) {
+    return window.DASH_APP.text.fill(ctx.h(tag, cls), text, null, new Set(), 'why');
+  }
+  function button(label, click) {
+    const b = ctx.h('button', 'btn btn-quiet', label);
+    b.type = 'button';
+    b.onclick = click;
+    return b;
+  }
+
+  function selToolbarEl(visibleIds, selectedSet, onChange, utility, pickAll) {
+    const { visible, picked, selected } = selectionCounts(visibleIds, selectedSet);
+    const bar = ctx.h('div', 'vfy-selbar');
+    const all = pickAll || button(`Select all visible (${visible})`, () => onChange(new Set([...selectedSet, ...visibleIds])));
+    const invert = button('Invert', () => {
+      const next = new Set(selectedSet);
+      for (const id of new Set(visibleIds)) {
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+      }
+      onChange(next);
+    });
+    const clear = button(`Clear (${selected})`, () => onChange(new Set()));
+    if (!pickAll) all.disabled = picked === visible;
+    invert.disabled = !visible;
+    clear.disabled = !selected;
+    bar.append(all, invert, clear);
+    if (utility) {
+      const slot = ctx.h('div', 'vfy-utility');
+      slot.append(utility);
+      bar.append(slot);
+    }
+    return bar;
+  }
+
+  function kpiTileEl({ label, value, sub, active = false, onClick }) {
+    const tile = button('', onClick);
+    tile.className = active ? 'vfy-kpi active' : 'vfy-kpi';
+    tile.setAttribute('aria-pressed', String(active));
+    tile.append(filled('span', '', label), filled('strong', 'vfy-kpi-val', String(value)));
+    if (sub) tile.append(filled('span', 'vfy-kpi-sub', sub));
+    return tile;
+  }
+
+  function inlineDismissEl(onDismiss, onCancel) {
+    const bar = ctx.h('div', 'vfy-dismiss-bar');
+    const reason = ctx.h('input', 'field');
+    reason.placeholder = 'Reason for dismissal';
+    reason.setAttribute('aria-label', reason.placeholder);
+    bar.append(reason, button('Dismiss', () => onDismiss(reason.value)), button('Cancel', onCancel));
+    return bar;
+  }
+
+  // One ranked list per column of .vfy-radar.
+  function radarBarsEl(rows) {
+    const list = ctx.h('ol', 'vfy-bars');
+    for (const { label, count, max } of radarBars(rows)) {
+      const row = ctx.h('li'), bar = ctx.h('progress');
+      bar.max = max;
+      bar.value = count;
+      bar.setAttribute('aria-hidden', 'true');
+      row.append(filled('span', '', label), ctx.h('strong', '', count), bar);
+      list.append(row);
+    }
+    return list;
+  }
+
+  function quotePairEl(left, right) {
+    const pair = ctx.h('div', 'vfy-quotes');
+    for (const { file, line, text } of [left, right]) {
+      const box = ctx.h('div'), head = ctx.h('div', 'vfy-quote-head');
+      head.append(filled('code', 'vfy-tab-pill', `${file}:${line}`), window.DASH_APP.text.rawButton(text, 'Copy', 'btn-xs'));
+      // Keep source whitespace and literal backticks intact.
+      box.append(head, ctx.h('pre', '', text));
+      pair.append(box);
+    }
+    return pair;
+  }
+
+  return { selectionCounts, radarBars, selToolbarEl, kpiTileEl, inlineDismissEl, radarBarsEl, quotePairEl };
+});

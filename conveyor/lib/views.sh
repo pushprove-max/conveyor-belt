@@ -526,7 +526,7 @@ stopsince() { # <now>
 
 # <command> run under the main-red record's lock, shared, with the record's push entries ({check, card} each, as one
 # JSON array; [] when none can be read) written to <file> first: each push entry's check (pushred(), lib/redfix.sh),
-# and the file of each case of every entry, cut at 100 characters as a push line's check is, as the check of a failed
+# each post check as "batch <check>" and each case file cut to 100 characters for a failed
 # run before the push (pushtests(), lib/pushrun.sh, files those through mainred()). Bug: a fix card of that run's
 # failure was not named (pushError.fix null). The snapshot's redpush() (pylib/snapshot/records.py) reads them alike.
 # What must stay true: the push entries health reads

@@ -50,22 +50,29 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   const verified = { ...finding(5, 'guard-blocks-feature', 'Breaks feature'), status: 'Verified', filedIssue: 42 };
   snap(w, snapshot('done', [a, d, b, c], [verified]));
   assert.equal(badge(), '4');
+  $(w, '.vfy-kpi:nth-child(2)').click();
   assert.match($(w, '[data-fold="filed"]').textContent, /Verified/);
+  $(w, '.vfy-tabs button').click();
   resizeTo(w, 375, 700);
   $(w, '[data-cond="Breaks feature"]').click();
   assert.match($(w, '.sh-ssot-detail').textContent, /Trigger: Save a draft.*Broken functionality: The draft is lost.*Guard.*Conflicting feature \/ guard/s);
-  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-ssot-src'), el => el.textContent), [a.guard.quote, a.conflict.quote]);
+  assert.deepEqual(Array.from($(w, '.vfy-card').querySelectorAll('.sh-ssot-src'), el => el.textContent), [a.guard.quote, a.conflict.quote]);
+  assert.match($(w, '.vfy-card.sev-P1').textContent, /Files held/);
+  act('open').click();
   assert.equal(act('file-queue').disabled, true);
   assert.match($(w, '.sh-ssot-editor').textContent, /held for owner approval/);
   await send('file-held', 'guard-file', [id, '--cards', '1', '--prio', 'P1', '--held'], 'Card 1, wave 1: #43');
 
   $(w, '[data-cond="False positive"]').click();
   assert.equal($(w, '.sh-ssot-row').dataset.pair, c.pairId);
+  $(w, '.vfy-card summary').click();
   act('dismiss-why').value = 'Read only';
   act('dismiss-why').dispatchEvent(new w.Event('input'));
   await send('dismiss', 'guard-dismiss', [c.pairId, '--why', 'Read only']);
-  $(w, '[data-fold="dismissed"] summary').click();
+  $(w, '.vfy-tabs button:last-child').click();
   await send('restore', 'guard-restore', [c.pairId]);
+  $(w, '.vfy-tabs button').click();
+  act('open').click();
   act('edit-title').value = 'Save drafts';
   act('edit-title').dispatchEvent(new w.Event('input'));
   await send('file-queue', 'guard-file', [id, '--cards', '3', '--prio', 'P2', '--queue',

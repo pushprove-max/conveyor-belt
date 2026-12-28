@@ -523,7 +523,7 @@ class LiveStaleWait(Base):
 
 class InputAsks(Base):
     # Bug caught (self-heals): the feed watched only its state files, the live records and the test map, so a change to
-    # another input of the kept snapshot (snapinputs(), commands/snapshot.sh) asked for no snapshot: a suite plan, a
+    # another input (snapinputs() in commands/snapshot-inputs.sh) asked for no snapshot: a suite plan, a
     # suite run's times, the host file (the tmpfs chip), an answered decision, the pack, the release run or the map the
     # project keeps showed only at the next refresh. The real run() loop runs here, in a thread: a direct call cannot
     # show which files its poll watches.

@@ -881,7 +881,7 @@ labelled() {
 # while the kept time is after the second of the card records' last write: a read time counts only against a filed
 # line at or after it (filingnow, lib/prompts.sh; pickinputs, lib/turns.sh), and no filed line is newer than that
 # write, so a newer time frees no more. Bug: each empty read wrote a new time, and the Board's feed (watch.py
-# github_files) and the kept snapshot's inputs (snapinputs, commands/snapshot.sh) built the snapshot again at each poll.
+# github_files) and snapinputs() in commands/snapshot-inputs.sh triggered a new snapshot at each poll.
 issuesreadput() {
   local k m
   k=$(issuesreadat) && m=$(p_stat "$STATE") && m=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${m#* }") && [[ $k > $m ]] && return 0

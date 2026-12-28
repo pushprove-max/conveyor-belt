@@ -116,7 +116,7 @@ flakyreopened() { # <file of the open issues>
           elif any($e[]; .case == $f.case and (.card == null or .note == null) and ((.time | strings) // "") > ($f.closedAt | tostring)) then {case}
           else empty end)' <<<"$rec") && e=$(jq -c 'map(objects)' <<<"$u") && u=$(jq -c 'map(arrays)' <<<"$u"); then
     # r0: the record as read. One that reads the same again (a case kept off since its issue closed, whose closing is
-    # read at each ask) is not written: flaky.json is an input of the kept snapshot (snapinputs(), commands/snapshot.sh),
+    # read at each ask) is not written: flaky.json feeds snapinputs() in commands/snapshot-inputs.sh,
     # and a write of the same record would make each ask's snapshot due.
     FLAKYGH=(); r0=$rec
     { [ "$u" = '[]' ] || rec=$(flakysetat "$rec" "$u"); } && { [ "$e" = '[]' ] || { flakyclosed "$rec" "$e" && rec=$FLAKYREC; }; } \

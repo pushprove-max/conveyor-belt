@@ -62,7 +62,7 @@ t_recsetasidefail() {
 }
 
 # Bug it catches (self-heals, review E1): on a belt with no open issue, each poll of the feed (`conveyor.sh github`)
-# wrote [] to its issues file again, newer than the kept snapshot (snapinputs, commands/snapshot.sh), so each poll
+# wrote [] to its issues file again, newer than the kept snapshot (snapinputs, commands/snapshot-inputs.sh), so each poll
 # made a build due. The file of the first poll is dated back; a second poll of the same empty list leaves it so.
 t_recghsame() {
   local f=$T/$CASE/feed

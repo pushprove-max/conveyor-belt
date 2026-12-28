@@ -37,7 +37,7 @@ case "\$*" in
       rm -f "$d/mid-card"
     fi
     uf=\${XDG_CONFIG_HOME:-\$HOME/.config}/systemd/user/conveyor-machine.service
-    c=\$(grep -oE 'versions/[0-9a-f]{40}/' "\$uf" 2>/dev/null | sed -n '1p' | cut -c10-49)
+    c=\$(grep '^ExecStart=' "\$uf" | grep -oE 'versions/[0-9a-f]{40}/' | cut -c10-49)
     [ -z "\$c" ] || jq -cn --argjson p "$$" --arg s "$started" --arg c "\$c" '{pid:\$p,started:\$s,commit:\$c}' > "$mach/loop.json"
     exit 0 ;;
 esac

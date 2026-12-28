@@ -246,6 +246,9 @@ checkedunknown() { # <checked file> [<sum>]: without a sum, just the line number
     [ "${BASH_REMATCH[1]}" = "$2" ] && echo "${BASH_REMATCH[2]} ${BASH_REMATCH[3]} ${BASH_REMATCH[4]}"
   fi
 }
+# Group only card steps. A whole review can have its own whole-<issue> key.
+CARDGROUPS='map(select(.step | IN("push", "pushed", "issue", "bugproof", "whole") | not)) | group_by(.card)'
+
 # The card records on stdin (a reader of $STATE itself: recs(), turncards history), less the lines the last check of them
 # ($STATE.checked) refused only for a name it does not know, as a reader of a copy drops them (check(), lib/views.sh).
 # A line it names is dropped only while this check still calls it unknown: a rewrite since (`retry`, a put-back) moves

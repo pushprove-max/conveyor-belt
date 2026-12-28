@@ -56,19 +56,24 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   const verified = { ...finding('error-coerced', 'Hides failure', 4), status: 'Verified', filedIssue: 42 };
   snap(w, snapshot({ run: { id, state: 'done' }, open: [a, b, c], filed: [verified] }));
   assert.equal(badge(), '3');
+  get('.vfy-kpi:nth-child(2)').click();
   assert.match(get('[data-fold="filed"]').textContent, /Verified/);
+  get('.vfy-tabs button').click();
   const detail = () => get('.sh-pane-fallbacks .sh-ssot-detail').textContent;
   assert.match(detail(), /Trigger: Reading config fails.*Hidden effect: The caller overwrites settings.*Fallback site.*Caller \/ impact/s);
-  const quotes = () => Array.from(w.document.querySelectorAll('.sh-ssot-src'), el => el.textContent);
+  const quotes = () => Array.from(get('.vfy-card').querySelectorAll('.sh-ssot-src'), el => el.textContent);
   assert.deepEqual(quotes(), [a.site.quote, a.caller.quote]);
   get('[data-cond="Masks missing"]').click();
   assert.deepEqual(quotes(), [b.site.quote]);
   assert.doesNotMatch(detail(), /Caller \/ impact|Quote not read/);
   assert.equal(w.document.querySelectorAll('.sh-ssot-row').length, 1);
+  get('.vfy-card summary').click();
   input('dismiss-why', 'Optional settings');
   await post('dismiss', 'fallback-dismiss', [b.pairId, '--why', 'Optional settings']);
-  get('[data-fold="dismissed"] summary').click();
+  get('.vfy-tabs button:last-child').click();
   await post('restore', 'fallback-restore', [b.pairId]);
+  get('.vfy-tabs button').click();
+  act('open').click();
   assert.equal(get('.sh-ssot-row').dataset.pair, b.pairId);
 
   input('edit-title', 'Keep settings');

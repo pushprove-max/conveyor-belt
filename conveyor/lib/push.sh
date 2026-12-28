@@ -954,7 +954,7 @@ idlenow() {
 # The rule, Land as and the card records of idlenow(), with no call to GitHub.
 idlerule() {
   [ "$(prmergerule 2>/dev/null)" = idle ] && [ "$(landas 2>/dev/null)" = pr ] || return 1
-  stdb ask lines cards 2>/dev/null | jq -se 'map(select(.step | IN("push", "pushed", "issue", "bugproof", "whole") | not)) | group_by(.card)
+  stdb ask lines cards 2>/dev/null | jq -se "$CARDGROUPS"'
     | all(.[]; any(.[]; .step | IN("filed", "landed", "closed", "blocked")))' > /dev/null
 }
 # No issue of IDLEOPEN or unheld no-issue card of TACARDS waits to be picked under the dry release limit (when
@@ -1350,10 +1350,10 @@ pushturn() {
 # ($CARDS/release/run.json: failed release-prep or release, ended, restarted null, waitStopped null, with non-empty fixes
 # from run.json.fixes and live $TACARDS no-issue release fix cards via relfixlist() all landed), is in main and not at
 # origin (atorigin()), for pushturn(). A push
-# block's fix card: a card a push entry of $MAINRED names (redfix.sh pushred()), or one an entry names that holds a
-# failed check or file of the last push (the run before the push files each failed file
-# through mainred(): pushtests(), lib/pushrun.sh). Bug: that
-# second kind waited for the batch rule. A transport failure (the remote could not be reached) is no line of that
+# block's fix card is named by a push entry of $MAINRED (redfix.sh pushred()) or by an entry matching a failure
+# of the last push. PUSHMATCH checks push checks, post checks as "batch <check>" and case files.
+# Bug: fixes for failed files reported by pushtests() through mainred() waited for the batch rule.
+# A transport failure (the remote could not be reached) is no line of that
 # choice: it says nothing of the check, so the fix's landing is tried again after the pack's pushRetry time, not held
 # for the batch. Bug: an immediate push of the fix that met no remote put it back on the batch schedule.
 # When $CARDS/release/run.json is missing or unreadable (or non-empty $TACARDS is unreadable), the release branch falls

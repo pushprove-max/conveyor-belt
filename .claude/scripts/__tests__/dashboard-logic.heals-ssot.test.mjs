@@ -86,6 +86,16 @@ test('normalizeSsot, sortOpen, and filterOpen handle malformed payloads and orde
   assert.equal(norm.filed.length, 1);
 });
 
+test('search respects the condition and finds caller code even when other findings have no caller', () => {
+  const audit = parts['heals-fallbacks']();
+  const rows = [
+    { pairId: P1, condition: 'Hides failure', caller: { quote: 'save(data)' } },
+    { pairId: P2, condition: 'Hides failure' },
+    { pairId: P3, condition: 'Masks missing', summary: 'Save settings' },
+  ];
+  assert.deepEqual(plain(audit.filterOpen(rows, 'Hides failure', ' SAVE ')), [rows[0]]);
+});
+
 // Bug it catches: side-by-side quote diffing falsely highlighted identical lines on Exact copy or missed shifted
 // differing lines on Diverged quotes.
 test('diffQuotes highlights differing lines with real line numbers and leaves exact copies unmarked', () => {

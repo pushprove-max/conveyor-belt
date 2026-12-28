@@ -299,6 +299,10 @@ t_selfupdatewait() {
   chmod -R u+w "$V" 2>/dev/null || :
 }
 
+_su_whole() {
+  jq -cn '{card:"whole-2",issue:2,step:"whole",time:"2026-12-19T00:00:00Z",result:"ok"}' >> "$R/conveyor/state/cards.jsonl" || fail "could not record umbrella review"
+}
+
 # Bug caught: self-update status made network calls, misreported launcher state, missed machineCommit/defaultVersion,
 # dropped active cards or release-run flags, or crashed on empty records or missing remote project checkouts.
 t_selfupdatestatus() {
@@ -317,8 +321,8 @@ t_selfupdatestatus() {
   jq -n --arg b "$B" '{commit: $b, release: "v1.2.3", refused: {commit: $b, reason: "bad pack", since: "2026-12-20T00:00:00Z"}}' \
     > "$R/.git/conveyor-engine.json"
   jq 'del(.plugin.commit) | .plugin.follow = "releases"' "$R/.conveyor/project.json" > "$d/p" && mv -f "$d/p" "$R/.conveyor/project.json"
-  # Seed one open card in $R and hold a release lock in $R's cards folder.
-  jq -cn '{card:"c1",issue:1,step:"picked",time:"2026-12-20T00:00:00Z"}' > "$R/conveyor/state/cards.jsonl"
+  # A finished umbrella used to make an idle belt look busy.
+  _su_whole
   mkdir -p "$D/.claude-plugin" && printf '{"version":"1.61.0"}\n' > "$D/.claude-plugin/plugin.json"
   mkdir -p "$(dirname "$R")/conveyor-cards-main/release"
   exec {lfd}>>"$(dirname "$R")/conveyor-cards-main/release/lock" && flock -n "$lfd" || fail "could not lock release/lock"
@@ -327,7 +331,7 @@ t_selfupdatestatus() {
   [ "$rc" = 0 ] && [ ! -e "$d/net.log" ] \
     && [ "$(jq -r '.launcher.state' <<<"$out")" = absent ] \
     && [ "$(jq -r '.running.version + " " + .running.commit + " " + .running.machineCommit + " " + .running.defaultVersion' <<<"$out")" = "1.61.0 $B $A $A" ] \
-    && [ "$(jq -r '.activity.activeCards | tostring' <<<"$out")" = 1 ] \
+    && jq -e '.activity.activeCards == 0' <<<"$out" >/dev/null \
     && [ "$(jq -r '.activity.releaseRunning' <<<"$out")" = true ] \
     && [ "$(jq -r '.projects | length' <<<"$out")" = 3 ] \
     && [ "$(jq -r '.projects[0] | "\(.follow)|\(.release)|\(.refused.reason)"' <<<"$out")" = 'releases|v1.2.3|bad pack' ] \
@@ -336,9 +340,11 @@ t_selfupdatestatus() {
     || fail "status check failed (rc=$rc): $out"
   exec {lfd}>&-
   # 2. user-managed regular file launcher
+  jq -cn '{card:"c1",issue:1,step:"picked",time:"2026-12-20T00:00:00Z"}' >> "$R/conveyor/state/cards.jsonl"
   printf '#!/bin/sh\n' > "$d/home/.local/bin/conveyor" && chmod +x "$d/home/.local/bin/conveyor"
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update status --json 2>&1) || fail "status regular launcher failed: $out"
   [ "$(jq -r '.launcher.state' <<<"$out")" = user-managed ] || fail "expected user-managed launcher: $out"
+  jq -e '.activity.activeCards == 1' <<<"$out" >/dev/null || fail "expected only the picked card: $out"
   # 3. homebrew symlink launcher
   rm -f "$d/home/.local/bin/conveyor" && ln -s /opt/homebrew/bin/conveyor "$d/home/.local/bin/conveyor"
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update status --json 2>&1) || fail "status symlink launcher failed: $out"
@@ -365,6 +371,8 @@ t_selfupdateapply() {
   jq -n --arg c "$SU_OLD" '{plugin:{commit:$c}}' > "$ppin/.conveyor/project.json"
   jq --arg m "$ppin" '.records += [{repo:"pinned",main:$m}]' "$host" > "$d/h" && mv -f "$d/h" "$host"
   jq -n --arg c "$SU_OLD" '{commit:$c,taken:[$c],head:{commit:$c,name:"main"}}' > "$R/.git/conveyor-engine.json"
+  # restartnowput used to list a finished umbrella alongside the card picked during the stop.
+  _su_whole
   printf '%s\n' "$R/conveyor/state/cards.jsonl" > "$d/mid-card"
   # 1. Regular-file launcher differing from target is replaced atomically; default-version and history update.
   printf '#!/bin/sh\n# old user launcher\n' > "$lp" && chmod 755 "$lp"
@@ -374,7 +382,7 @@ t_selfupdateapply() {
   [ "$(jq -r '[.state, .step, .kind, .target.commit, .autoPin] | join("|")' "$sf")" = "done|5|update|$SU_NEW|false" ] \
     && [ "$(cat "$dv")" = "versions/$SU_NEW/" ] \
     && [ "$(jq -r '.commit + "|" + .head.commit' "$R/.git/conveyor-engine.json")" = "$SU_NEW|$SU_OLD" ] \
-    && [ "$(jq -r '[.[] | select(.card == "c-mid") | .card] | join(",")' "$rn" 2>/dev/null)" = "c-mid" ] \
+    && jq -e 'map(.card) == ["c-mid"]' "$rn" >/dev/null \
     && { [ "$(uname -s)" = Darwin ] && grep -qF "<string>$R</string>" "$d/home/Library/LaunchAgents/conveyor-machine.plist" \
       || grep -qF "WorkingDirectory=$R" "$d/config/systemd/user/conveyor-machine.service"; } \
     && [ -f "$lp" ] && [ ! -L "$lp" ] && cmp -s "$V/$SU_NEW/bin/conveyor" "$lp" \

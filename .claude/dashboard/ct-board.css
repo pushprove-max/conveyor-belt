@@ -726,10 +726,11 @@
   .tests-files .tests-table .tests-fail-kinds { order: 1; flex: 0 0 100%; }
 }
 /* The bar of the files selected stays at the foot of the screen; the page leaves room under the table for it. */
-.tests-selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; flex-direction: column; gap: var(--sp-1); max-height: 70vh; overflow: auto;
+.tests-selbar, .vfy-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: var(--sp-1); max-height: 70vh; overflow: auto;
   padding: var(--sp-2) var(--sp-3); background: var(--surface); border-top: 1px solid var(--border); box-shadow: var(--shadow); }
+.tests-selbar { flex-direction: column; }
 /* A contained panel (.panel) would hold fixed bars and anchored popovers inside the panel: drop containment there. */
-.panel:has(.plan-studio), .panel:has(.tests-selbar), .panel:has(.board-studio) { contain: none; }
+.panel:has(.plan-studio), .panel:has(.tests-selbar), .panel:has(.vfy-dock), .panel:has(.board-studio) { contain: none; }
 .tests-has-selbar { padding-bottom: 10rem; }
 
 /* Inline Local Markdown issue link, composer, and viewer drawer (parts/local-issues.js) */

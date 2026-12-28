@@ -613,7 +613,7 @@ chmod +x "$SC/bin/systemctl"
 sc_restarts() { if [ -f "$SC/restarts" ]; then wc -l < "$SC/restarts" | tr -d ' '; else echo 0; fi; }
 sc_run() {
   rm -f "$SC/out/cache/update-fetched" "$SC/restarts" "$SC/upd.err"
-  env -u CONVEYOR_HOOK_FIRE_LOG HOME="$SC/home" XDG_CONFIG_HOME="$SC/home/.config" XDG_CACHE_HOME="$SC/home/.cache" \
+  env -u CONVEYOR_HOOK_FIRE_LOG -u XDG_DATA_HOME HOME="$SC/home" XDG_CONFIG_HOME="$SC/home/.config" XDG_CACHE_HOME="$SC/home/.cache" \
     PATH="$SC/bin:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$SC/main" CONVEYOR_DASHBOARD_DIR="$SC/out" \
     "$@" bash "$SC/main/.claude/scripts/dashboard.sh" --update 2>"$SC/upd.err"
 }
@@ -647,7 +647,12 @@ sc_run || fail "#3956 case 3 --update failed: $(cat "$SC/upd.err")"
 [ "$(sc_restarts)" = 0 ] || fail "#3956 case 3: restarted on non-restart file change"
 sc_rec '.error == null and .moved == null' "#3956 case 3: wrote moved record when no restart file changed"
 
-# 4. Main ahead of origin/main with dashboard_server_testsreset.py changed since started-commit restarts and keeps ahead + error.
+# 4. An installed version must not suppress restart, retries or the ahead report after an external move.
+mkdir -p "$SC/home/.local/share/conveyor/versions/$SC_A" "$SC/home/.config/conveyor" "$SC/out/cache"
+cp "$HERE/hostfile.sh" "$SC/main/.claude/scripts/"
+cp "$HERE/../../conveyor/lib/selfupdate.sh" "$SC/main/conveyor/lib/"
+echo '{}' > "$SC/home/.config/conveyor/host.json"
+date +%s > "$SC/out/cache/cli-versions-failed-at"
 printf '%s\n' "$SC_C" > "$SC/out/started-commit"
 printf '# v2\n' > "$SC/main/.claude/scripts/dashboard_server_testsreset.py"
 scg commit -qam ahead-testsreset
@@ -708,6 +713,8 @@ printf '%s\n' "$SC_A" > "$SC/started-target" && ln -sf "$SC/started-target" "$SC
 sc_run || fail "#3956 case 8e (symlink) --update failed: $(cat "$SC/upd.err")"
 [ "$(sc_restarts)" = 0 ] || fail "#3956 case 8e: symlinked started-commit caused restart"
 rm -f "$SC/out/started-commit" "$SC/started-target"
+# An SSH Board with a local install must still fast-forward and restart on new Board code.
+echo '{"host":"remote-build","ssh":"remote-build","main":"/remote/project"}' > "$SC/home/.config/conveyor/host.json"
 printf '# v3\n' > "$SC/other/.claude/scripts/dashboard_server_notes.py"
 sc_other commit -qam notes-v3 && sc_other push -q origin main
 SC_E=$(sc_other rev-parse HEAD)
@@ -731,7 +738,7 @@ date +%s > "$UM/out/cache/cli-versions-failed-at"
 # stub: prevent self-update check from querying GitHub if cache misses
 printf '#!/usr/bin/env bash\nexit 1\n' > "$UM/bin/gh" && chmod +x "$UM/bin/gh"
 umrun() {
-  env -u CONVEYOR_HOOK_FIRE_LOG HOME="$UM/userhome" XDG_CONFIG_HOME="$UM/userhome/.config" XDG_CACHE_HOME="$UM/userhome/.cache" \
+  env -u CONVEYOR_HOOK_FIRE_LOG -u XDG_DATA_HOME HOME="$UM/userhome" XDG_CONFIG_HOME="$UM/userhome/.config" XDG_CACHE_HOME="$UM/userhome/.cache" \
     PATH="$UM/bin:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$UM/main" CONVEYOR_DASHBOARD_DIR="$UM/out" \
     timeout "$(loadlimit 30)" bash "$HERE/dashboard.sh" --update || fail "--update exited non-zero (line ${BASH_LINENO[0]})"
   rm -f "$UM/out/cache/update-fetched"

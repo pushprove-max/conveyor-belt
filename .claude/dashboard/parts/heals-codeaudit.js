@@ -71,9 +71,17 @@
     });
   }
 
-  function filterOpen(inst, items, cond = 'all') {
-    const sorted = sortOpen(inst, items);
-    return !cond || cond === 'all' ? sorted : sorted.filter((x) => x.condition === cond);
+  function filterOpen(inst, items, cond = 'all', query = '') {
+    const q = query.trim().toLowerCase();
+    return sortOpen(inst, items).filter((f) => (!cond || cond === 'all' || f.condition === cond) &&
+      (!q || [f.summary, f.pairId, f.condition, f.kind, f.trigger, f.impact, f.hiddenEffect, f.fix,
+        ...[f[inst.leftKey], f[inst.rightKey]].flatMap((loc) => [loc?.path, loc?.symbol, loc?.quote])]
+        .some((s) => str(s).toLowerCase().includes(q))));
+  }
+
+  function resetFilters(inst) {
+    inst.ui.cond = 'all';
+    inst.ui.query = '';
   }
 
   function validateCardEdit(title, body) {
@@ -285,7 +293,6 @@
     if (!inst.ui.local.has(repo)) inst.ui.local.set(repo, { dismissed: new Map(), restored: new Set(), filed: new Map() });
     return inst.ui.local.get(repo);
   }
-  const foldKey = (repo, name) => `${repo}|${name}`;
   const draftKey = (repo, pairId) => `${repo}|${pairId}`;
   function draftOf(inst, repo, item, info) {
     const k = draftKey(repo, item.pairId);
@@ -462,7 +469,6 @@
         localFor(inst, repo).restored.delete(pairId);
         inst.ui.checked.delete(pairId);
         inst.ui.reasons.delete(k);
-        if (inst.ui.sel === pairId) inst.ui.sel = null;
         setNote(inst, repo, res.text);
       } else setNote(inst, repo, res.localError || `Not dismissed: ${S.ctx.refusal(res.text)}`);
       inst.ui.busy = false;
@@ -533,12 +539,14 @@
     return S.ctx.twice(b, running ? 'final' : 'spend', ask, () => runOrStop(inst, repo, running ? run.id : null));
   }
 
-  function topBarEl(inst, x, data) {
+  function topBarEl(inst, x, data, now) {
     const { S, h, chk } = inst.deps;
-    const bar = h('div', 'sh-tools-bar sh-ssot-top'), left = h('div', 'sh-ssot-top-main'), right = h('div', 'sh-ssot-top-acts');
+    const bar = h('div', isRunning(data.run) ? 'vfy-scanlive' : 'vfy-scanbar');
+    const left = h('div', 'sh-ssot-top sh-ssot-meta');
     bar.dataset.key = 'top';
     const run = data.run, sha = (run && run.commit) || (data.open[0] && data.open[0].scanSha) || null;
-    left.append(h('h3', 'sh-sub', inst.cfg.title), h('p', 'sh-lede', inst.cfg.lede));
+    left.append(h('h3', 'sh-sub', inst.cfg.title));
+    left.title = inst.cfg.lede;
     const meta = h('div', 'sh-ssot-meta');
     const badge = shaBadge(inst, sha, x.repoUrl);
     if (badge) meta.append(badge);
@@ -547,8 +555,8 @@
     if (run && run.modelSkipped === true) meta.append(S.ctx.chip('0 model calls', 'quiet'));
     if (run && run.end) meta.append(h('span', 'sh-hint', `Last audit ${chk.day(run.end, true)}`));
     if (meta.childNodes.length) left.append(meta);
-    right.append(makeAreaInput(inst, x.repo, run), makeRunButton(inst, x.repo, run));
-    bar.append(left, right);
+    bar.append(left, makeAreaInput(inst, x.repo, run), makeRunButton(inst, x.repo, run));
+    if (isRunning(run)) bar.append(runningBoxEl(inst, run, x, now));
     return bar;
   }
 
@@ -608,14 +616,24 @@
       b.addEventListener('click', () => { inst.ui.cond = k; redrawNow(inst); });
       bar.append(b);
     });
+    const search = h('input', 'sh-search'), reset = h('button', 'btn btn-quiet', 'Reset');
+    search.type = 'search';
+    search.placeholder = 'Search findings, files or code';
+    search.setAttribute('aria-label', search.placeholder);
+    search.dataset.focus = `${inst.cfg.prefix}-search`;
+    search.value = inst.ui.query;
+    search.addEventListener('input', () => { inst.ui.query = search.value; redrawNow(inst); });
+    reset.type = 'button';
+    reset.addEventListener('click', () => { resetFilters(inst); redrawNow(inst); });
+    bar.append(search, reset);
     return bar;
   }
 
   function batchBarEl(inst, repo, open) {
-    const { S, h, cards } = inst.deps;
+    const { S, h } = inst.deps;
     const sel = open.filter((f) => inst.ui.checked.has(f.pairId));
     if (!sel.length) return null;
-    const bar = h('div', 'sh-bar sh-ssot-bar');
+    const bar = h('div', 'sh-bar sh-ssot-bar vfy-dock');
     bar.dataset.key = 'batch-bar';
     bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', `Selected ${inst.cfg.name} findings`);
     const multi = sel.length >= 2;
@@ -627,7 +645,7 @@
     S.ctx.twice(btn, 'spend', ask, () => fileBatch(inst, repo));
     const clear = h('button', 'btn btn-quiet', 'Clear');
     clear.type = 'button'; clear.dataset.act = `${inst.cfg.prefix}-clear`; clear.disabled = inst.ui.busy;
-    clear.addEventListener('click', () => { inst.ui.checked = cards.pickKeys(inst.ui.checked, [], [], 'clear'); redrawNow(inst); });
+    clear.addEventListener('click', () => { inst.ui.checked.clear(); redrawNow(inst); });
     bar.append(h('strong', 'sh-bar-n', `${sel.length} selected`), btn, clear);
     return bar;
   }
@@ -636,26 +654,34 @@
     const { h, cards } = inst.deps;
     if (!shown.length) return null;
     const ids = shown.map((f) => f.pairId), st = cards.visiblePageState(inst.ui.checked, ids);
-    const bar = h('div', 'sh-pick-bar sh-ssot-pick-bar'), lab = h('label', 'rules-check sh-pick'), all = h('input', 'sh-check');
-    bar.dataset.key = 'pick-bar';
+    // The retained Invert listener reads this same Set on each click.
+    const select = next => {
+      inst.ui.checked.clear();
+      next.forEach(id => inst.ui.checked.add(id));
+      redrawNow(inst);
+    };
+    const lab = h('label', 'rules-check sh-pick'), all = h('input', 'sh-check');
     all.type = 'checkbox'; all.checked = st.checked; all.indeterminate = st.indeterminate; all.disabled = inst.ui.busy;
     all.dataset.act = `${inst.cfg.prefix}-pick-all`; all.dataset.focus = `${inst.cfg.prefix}-pick-all`;
     all.addEventListener('change', (ev) => {
       if (!inst.ui.cur || inst.ui.busy) return;
-      const vis = filterOpen(inst, inst.ui.cur.data.open, inst.ui.cond).map((f) => f.pairId);
-      inst.ui.checked = cards.pickKeys(inst.ui.checked, vis, vis, ev.currentTarget.checked ? 'page-on' : 'page-off');
+      select(cards.pickKeys(inst.ui.checked, ids, ids, ev.currentTarget.checked ? 'page-on' : 'page-off'));
+    });
+    lab.append(all, h('span', null, `Select all visible (${st.count})`));
+    const specs = h('button', 'btn btn-quiet', ids.every(id => inst.ui.expanded.has(id)) ? 'Collapse all specs' : 'Expand all specs');
+    specs.type = 'button';
+    specs.addEventListener('click', () => {
+      const collapse = ids.every(id => inst.ui.expanded.has(id));
+      ids.forEach(id => collapse ? inst.ui.expanded.delete(id) : inst.ui.expanded.add(id));
       redrawNow(inst);
     });
-    lab.append(all, h('span', null, `Select all (${st.count})`));
-    const clear = h('button', 'btn btn-quiet', 'Clear');
-    clear.type = 'button'; clear.dataset.act = `${inst.cfg.prefix}-pick-clear`; clear.dataset.focus = `${inst.cfg.prefix}-pick-clear`;
-    clear.disabled = inst.ui.checked.size === 0 || inst.ui.busy;
-    clear.addEventListener('click', () => {
-      if (inst.ui.busy) return;
-      inst.ui.checked = cards.pickKeys(inst.ui.checked, [], [], 'clear');
-      redrawNow(inst);
-    });
-    bar.append(lab, clear);
+    const bar = inst.verify.selToolbarEl(ids, inst.ui.checked, select, specs, lab);
+    bar.classList.add('sh-ssot-pick-bar');
+    bar.dataset.key = JSON.stringify(ids);
+    const [, invert, clear] = bar.children;
+    clear.dataset.act = `${inst.cfg.prefix}-pick-clear`;
+    clear.dataset.focus = clear.dataset.act;
+    if (inst.ui.busy) invert.disabled = clear.disabled = true;
     return bar;
   }
 
@@ -666,63 +692,19 @@
     return `${loc.path}${span}`;
   }
 
-  function rowEl(inst, f, x, readOnly) {
+  function readOnlyRowEl(inst, f, x) {
     const { S, h, said, NOT_READ } = inst.deps;
-    const on = !readOnly && inst.ui.sel === f.pairId, li = h('li', `sh-row sh-ssot-row${on ? ' is-selected' : ''}`);
+    const li = h('li', 'sh-row sh-ssot-row'), main = h('div', 'sh-row-main'), head = h('div', 'sh-open sh-ssot-open');
     li.dataset.key = f.pairId; li.dataset.pair = f.pairId;
-    if (!readOnly) {
-      const box = h('input', 'sh-check');
-      box.type = 'checkbox'; box.checked = inst.ui.checked.has(f.pairId); box.disabled = inst.ui.busy;
-      box.dataset.act = `${inst.cfg.prefix}-check`; box.dataset.focus = `${inst.cfg.prefix}-check:${f.pairId}`;
-      box.setAttribute('aria-label', `Select: ${f.summary || f.pairId}`);
-      box.addEventListener('change', () => { if (box.checked) inst.ui.checked.add(f.pairId); else inst.ui.checked.delete(f.pairId); redrawNow(inst); });
-      li.append(box);
-    }
-    const main = h('div', 'sh-row-main'), head = h(readOnly ? 'div' : 'button', 'sh-open sh-ssot-open');
-    if (!readOnly) {
-      head.type = 'button'; head.dataset.act = `${inst.cfg.prefix}-open`; head.dataset.focus = `${inst.cfg.prefix}-open:${f.pairId}`;
-      if (on) head.setAttribute('aria-current', 'true');
-      head.addEventListener('click', () => { inst.ui.sel = f.pairId; redrawNow(inst); });
-    }
     head.append(S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)), S.ctx.chip(f.kind || NOT_READ, 'quiet'),
-      said(h('span', 'sh-row-title'), f.summary || f.pairId, x, !readOnly));
+      said(h('span', 'sh-row-title'), f.summary || f.pairId, x, false));
     const meta = h('p', 'sh-row-meta');
     meta.append(h('code', 'sh-at', locText(inst, f[inst.leftKey])));
     if (inst.cfg.right && f[inst.rightKey]) meta.append(' → ', h('code', 'sh-at', locText(inst, f[inst.rightKey])));
     if (f.fix) meta.append(S.ctx.chip(f.lintGuard ? `${f.fix} + LINT-GUARD` : f.fix, 'info'));
     main.append(head, meta);
     li.append(main);
-    if (!readOnly) {
-      li.addEventListener('click', (ev) => {
-        if (ev.target.closest('input, button, a')) return;
-        inst.ui.sel = f.pairId; redrawNow(inst);
-      });
-    }
     return li;
-  }
-
-  function quotePaneEl(inst, label, loc, lines, x, sha) {
-    const { S, h } = inst.deps;
-    const pane = h('div', 'sh-ssot-quote-pane'), head = h('div', 'sh-ssot-quote-head');
-    pane.dataset.side = label.toLowerCase();
-    const locStr = locText(inst, loc);
-    const placeEl = isObj(loc) && loc.path && x.repoUrl
-      ? S.ctx.text.codeEl(x.repoUrl, locStr, new Set([loc.path]), 'sh-file', sha || undefined).el
-      : h('code', 'sh-at', locStr);
-    head.append(h('strong', null, label), ...(isObj(loc) && loc.symbol ? [h('code', 'sh-key', loc.symbol)] : []), placeEl);
-    const pre = h('ol', 'sh-ssot-code');
-    if (!lines.length) {
-      pre.append(h('li', 'sh-ssot-code-empty', 'Quote not read.'));
-    } else {
-      lines.forEach((ln) => {
-        const li = h('li', `sh-ssot-code-line${inst.cfg.compare && ln.diff ? ' is-diff' : ''}`);
-        if (inst.cfg.compare && ln.diff) li.dataset.diff = 'true';
-        li.append(h('span', 'sh-ssot-ln', String(ln.line)), h('code', 'sh-ssot-src', ln.text || ' '));
-        pre.append(li);
-      });
-    }
-    pane.append(head, pre);
-    return pane;
   }
 
   function editorEl(inst, x, f, run) {
@@ -765,7 +747,7 @@
 
   function dismissEl(inst, x, f) {
     const { h } = inst.deps;
-    const box = h('div', 'sh-ssot-dismiss'), k = draftKey(x.repo, f.pairId);
+    const box = h('details', 'vfy-drawer'), bar = h('div', 'vfy-dismiss-bar'), k = draftKey(x.repo, f.pairId);
     const inp = h('input', 'sh-search sh-ssot-why-in');
     inp.type = 'text'; inp.maxLength = whyMax(); inp.value = inst.ui.reasons.get(k) || '';
     inp.placeholder = `Why this ${inst.cfg.finding} is intentional (one line)`;
@@ -775,19 +757,29 @@
     const btn = h('button', 'btn btn-quiet', 'Dismiss as intentional');
     btn.type = 'button'; btn.dataset.act = `${inst.cfg.prefix}-dismiss`; btn.dataset.focus = `${inst.cfg.prefix}-dismiss:${f.pairId}`; btn.disabled = inst.ui.busy;
     btn.addEventListener('click', () => dismissFinding(inst, x.repo, f.pairId));
-    box.append(h('p', 'sh-label', 'Dismiss as intentional'), inp, btn);
+    const cancel = h('button', 'btn btn-quiet', 'Cancel');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => { box.open = false; });
+    bar.append(inp, btn, cancel);
+    box.append(h('summary', null, 'Dismiss'), bar);
     return box;
   }
 
-  function detailEl(inst, x, f, run) {
+  function cardEl(inst, x, f, run) {
     const { S, h, said, NOT_READ } = inst.deps;
-    const det = h('aside', 'sh-detail sh-ssot-detail');
-    det.dataset.key = f ? `det:${x.repo}:${f.pairId}` : 'det:none';
-    det.setAttribute('aria-label', `${inst.cfg.name} finding detail`);
-    if (!f) { det.append(h('p', 'sh-detail-none', inst.cfg.pick)); return det; }
+    const id = f.pairId, severity = defaultPrio(inst, f.condition);
+    const det = h('li', `vfy-card sev-${severity} sh-ssot-row sh-ssot-detail`);
+    det.dataset.key = draftKey(x.repo, id);
+    det.dataset.pair = id;
+    const box = h('input', 'sh-check');
+    box.type = 'checkbox'; box.checked = inst.ui.checked.has(f.pairId); box.disabled = inst.ui.busy;
+    box.dataset.act = `${inst.cfg.prefix}-check`; box.dataset.focus = `${inst.cfg.prefix}-check:${f.pairId}`;
+    box.setAttribute('aria-label', `Select: ${f.summary || f.pairId}`);
+    box.addEventListener('change', () => { if (box.checked) inst.ui.checked.add(f.pairId); else inst.ui.checked.delete(f.pairId); redrawNow(inst); });
     const top = h('div', 'sh-detail-top'), sha = f.scanSha || (run && run.commit) || '';
-    top.append(S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)), S.ctx.chip(f.kind || NOT_READ, 'quiet'));
+    top.append(box, S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)), S.ctx.chip(f.kind || NOT_READ, 'quiet'));
     if (f.fix) top.append(S.ctx.chip(f.lintGuard ? `${f.fix} + LINT-GUARD` : f.fix, 'info'));
+    if (f.forceHeld) top.append(S.ctx.chip('Files held', 'warn'));
     top.append(h('code', 'sh-key', f.pairId));
     det.append(top, said(h('h4', 'sh-detail-title'), f.summary || f.pairId, x));
     if (inst.cfg.callouts) {
@@ -796,32 +788,19 @@
       if (f.hiddenEffect) det.append(said(h('p', 'why-block'), `Hidden effect: ${f.hiddenEffect}`, x));
       if (f.effect) det.append(said(h('p', 'why-block'), `Effect: ${f.effect}`, x));
     }
-    det.append(quotesEl(inst, f, x, sha), editorEl(inst, x, f, run), dismissEl(inst, x, f));
+    const toggle = h('button', 'btn btn-quiet', 'Card spec');
+    toggle.type = 'button';
+    toggle.dataset.act = `${inst.cfg.prefix}-open`;
+    toggle.dataset.focus = `${inst.cfg.prefix}-open:${id}`;
+    toggle.setAttribute('aria-expanded', String(inst.ui.expanded.has(id)));
+    toggle.addEventListener('click', () => {
+      if (!inst.ui.expanded.delete(id)) inst.ui.expanded.add(id);
+      redrawNow(inst);
+    });
+    det.append(inst.quotesEl(inst, f, x, sha), toggle);
+    if (inst.ui.expanded.has(id)) det.append(editorEl(inst, x, f, run));
+    det.append(dismissEl(inst, x, f));
     return det;
-  }
-
-  function quotesEl(inst, f, x, sha) {
-    const { h } = inst.deps;
-    const left = f[inst.leftKey], right = inst.cfg.right && f[inst.rightKey];
-    const dq = inst.diffQuotes(left?.quote, right?.quote, left?.startLine, right?.startLine);
-    const quotes = h('div', right ? 'sh-ssot-quotes' : null);
-    quotes.append(quotePaneEl(inst, inst.cfg.left, left, dq.canonical, x, sha));
-    if (right) quotes.append(quotePaneEl(inst, inst.cfg.right, right, dq.copy, x, sha));
-    return quotes;
-  }
-
-  function foldEl(inst, repo, name, title, data, renderItem) {
-    const items = data[name];
-    const { h } = inst.deps;
-    if (!items.length) return null;
-    const d = h('details', 'sh-ssot-fold'), fk = foldKey(repo, name);
-    d.dataset.fold = name; d.dataset.key = `fold:${repo}:${name}`;
-    d.open = Boolean(inst.ui.folds.get(fk));
-    d.addEventListener('toggle', () => { inst.ui.folds.set(fk, d.open); });
-    const ul = h('ul', 'sh-dropped sh-ssot-fold-list');
-    items.forEach((item) => ul.append(renderItem(item)));
-    d.append(h('summary', 'sh-ssot-fold-sum', `${title} (${auditLabel(data, name)})`), ul);
-    return d;
   }
 
   function locations(inst, f) {
@@ -875,19 +854,20 @@
 
   function workEl(inst, x, data) {
     const { h } = inst.deps;
-    const shown = filterOpen(inst, data.open, inst.ui.cond);
-    if (!shown.some((f) => f.pairId === inst.ui.sel)) inst.ui.sel = shown[0] ? shown[0].pairId : null;
-    const work = h('div', 'sh-ssot-work'), split = h('div', 'sh-split sh-ssot-split'), side = h('div', 'sh-list'), ul = h('ul', 'sh-rows sh-ssot-rows');
+    const shown = filterOpen(inst, data.open, inst.ui.cond, inst.ui.query);
+    const work = h('div', 'sh-ssot-work'), ul = h('ul', 'sh-rows sh-ssot-rows');
     work.dataset.key = 'work';
-    const bar = batchBarEl(inst, x.repo, data.open);
-    if (bar) side.append(bar);
+    work.append(filterBarEl(inst, data));
     const pick = pickBarEl(inst, shown);
-    if (pick) side.append(pick);
-    if (shown.length) shown.forEach((f) => ul.append(rowEl(inst, f, x, false)));
-    else ul.append(h('li', 'sh-none', `No open ${inst.cfg.name} finding matches this condition filter.`));
-    side.append(ul);
-    split.append(side, detailEl(inst, x, shown.find((f) => f.pairId === inst.ui.sel) || null, data.run));
-    work.append(filterBarEl(inst, data), split);
+    if (pick) work.append(pick);
+    if (shown.length) shown.forEach((f) => ul.append(cardEl(inst, x, f, data.run)));
+    else ul.append(h('li', 'sh-none', 'No open findings match these filters.'));
+    work.append(ul);
+    const bar = batchBarEl(inst, x.repo, data.open);
+    if (bar) {
+      work.classList.add('tests-has-selbar');
+      work.append(bar);
+    }
     return work;
   }
 
@@ -913,7 +893,7 @@
       const open = sortOpen(inst, data.open);
       if (open.length) {
         const ul = h('ul', 'sh-rows sh-ssot-rows');
-        open.forEach((f) => ul.append(rowEl(inst, f, x, true)));
+        open.forEach((f) => ul.append(readOnlyRowEl(inst, f, x)));
         grp.append(ul);
       } else grp.append(h('p', 'sh-none', data.run ? `No open ${inst.cfg.subject} findings.` : `No ${inst.cfg.subject} audit run yet.`));
       if (data.dismissed.length || data.filed.length) grp.append(h('p', 'sh-hint', `${auditLabel(data, 'dismissed')} dismissed · ${auditLabel(data, 'filed')} filed or landed`));
@@ -926,14 +906,26 @@
     const { h, patch, said } = inst.deps;
     const data = applyLocal(normalizeSsot(x[inst.cfg.key]), localFor(inst, x.repo));
     inst.ui.cur = { repo: x.repo, data };
-    if (inst.ui.repo !== x.repo) { inst.ui.repo = x.repo; inst.ui.cond = 'all'; inst.ui.sel = null; inst.ui.checked.clear(); inst.ui.note = ''; inst.ui.started = null; }
+    if (inst.ui.repo !== x.repo) { inst.ui.repo = x.repo; resetFilters(inst); inst.ui.tab = 'open'; inst.ui.expanded.clear(); inst.ui.checked.clear(); inst.ui.note = ''; inst.ui.started = null; }
     if (inst.ui.started && inst.ui.started.repo === x.repo && shouldClearStartNote(inst.ui.started, data.run)) {
       if (inst.ui.note === inst.START_NOTE) inst.ui.note = '';
       inst.ui.started = null;
     }
     const openIds = new Set(data.open.map((f) => f.pairId));
     inst.ui.checked.forEach((id) => { if (!openIds.has(id)) inst.ui.checked.delete(id); });
-    const out = [topBarEl(inst, x, data)], note = h('p', 'sh-note sh-ssot-note');
+    inst.verify = window.DASH_APP.use('verify-ui', { h });
+    const tiles = h('div', 'vfy-kpis cols-3'), tabs = h('div', 'vfy-tabs');
+    for (const [key, label, title] of [['open', 'Open', 'Open Verified'], ['filed', 'Filed & Landed', 'Filed & Verified'], ['dismissed', 'Dismissed', 'Dismissed']]) {
+      const active = inst.ui.tab === key, value = auditLabel(data, key);
+      const onClick = () => { inst.ui.tab = key; redrawNow(inst); };
+      tiles.append(inst.verify.kpiTileEl({ label: title, value, active, onClick }));
+      const tab = h('button', active ? 'active' : '', `${label} (${value})`);
+      tab.type = 'button';
+      tab.setAttribute('aria-pressed', String(active));
+      tab.addEventListener('click', onClick);
+      tabs.append(tab);
+    }
+    const out = [tiles, topBarEl(inst, x, data, m.now)], note = h('p', 'sh-note sh-ssot-note');
     note.dataset.key = 'note'; note.setAttribute('aria-live', 'polite');
     noteTo(inst, note, inst.ui.note);
     out.push(note);
@@ -944,13 +936,18 @@
     }
     const trunc = truncBannerEl(inst, data.coverage);
     if (trunc) out.push(trunc);
-    if (isRunning(data.run)) out.push(runningBoxEl(inst, data.run, x, m.now));
-    if (data.open.length) out.push(workEl(inst, x, data));
-    else if (!isRunning(data.run) || (!data.dismissed.length && !data.filed.length)) out.push(firstAuditEl(inst, data));
-    const disFold = foldEl(inst, x.repo, 'dismissed', 'Dismissed', data, (f) => dismissedRowEl(inst, x, f));
-    if (disFold) out.push(disFold);
-    const filedFold = foldEl(inst, x.repo, 'filed', 'Filed and landed', data, (f) => filedRowEl(inst, x, f));
-    if (filedFold) out.push(filedFold);
+    out.push(tabs);
+    const key = inst.ui.tab;
+    if (key !== 'open') {
+      const list = h('ul', 'sh-dropped sh-ssot-fold-list');
+      list.dataset.key = key;
+      list.dataset.fold = key;
+      const row = key === 'filed' ? filedRowEl : dismissedRowEl;
+      data[key].forEach(f => list.append(row(inst, x, f)));
+      if (!data[key].length) list.append(h('li', 'sh-none', `No ${key} findings.`));
+      out.push(list);
+    } else if (data.open.length) out.push(workEl(inst, x, data));
+    else if (!isRunning(data.run)) out.push(firstAuditEl(inst, data));
     patch(sec, out);
   }
 
@@ -974,14 +971,14 @@
   }
 
   window.DASH_APP.part('heals-codeaudit', ({ cfg, deps }) => {
-    const diffQuotes = window.DASH_APP.use('heals-quotes');
+    const { diffQuotes, quotesEl } = window.DASH_APP.use('heals-quotes');
     const ui = {
-      repo: null, cond: 'all', sel: null, checked: new Set(), busy: false, note: '', started: null,
-      areas: new Map(), drafts: new Map(), reasons: new Map(), folds: new Map(), local: new Map(), cur: null,
+      repo: null, cond: 'all', query: '', tab: 'open', checked: new Set(), busy: false, note: '', started: null,
+      areas: new Map(), drafts: new Map(), reasons: new Map(), expanded: new Set(), local: new Map(), cur: null,
     };
     const chips = cfg.conditions.map((c, order) => ({ ...c, key: c.label, order }));
     const inst = {
-      cfg, ui, deps, diffQuotes,
+      cfg, ui, deps, quotesEl, locText,
       leftKey: cfg.leftKey || 'canonical', rightKey: cfg.rightKey || 'copy',
       conditions: new Map(chips.map((c) => [c.key, c])),
       chips: [{ key: 'all', label: 'All', chip: 'all' }, ...chips],

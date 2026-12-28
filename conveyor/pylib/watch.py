@@ -116,7 +116,7 @@ STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 're
                'issues.json': 'record', 'loop.json': 'record', 'declined.jsonl': 'record', 'snapshot.live.json': 'kept',
                # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.
                'foreman-notes': 'record',
-               # The suite's timings (SUITERUNS, lib/testlist.sh), an input of the kept snapshot (commands/snapshot.sh snapinputs).
+               # Suite timings (SUITERUNS, lib/testlist.sh) feed snapinputs() in commands/snapshot-inputs.sh.
                'suiteruns.jsonl': 'record',
                # The loop's wake file (waketouch(), wakeloop(), lib/control.sh): wakes githubs() without asking for a snapshot.
                'loop.wake': 'wake'}
@@ -857,7 +857,7 @@ class Stream:
         files.add(self.cards, 'cards', lambda n: n.endswith('.live'))
         files.add(os.path.join(self.cards, 'mainrun'), 'proof', lambda n: n.endswith(PROOF_LIVE))
         files.add(os.path.join(self.main, '.conveyor'), 'map', MAP_FILES)
-        # The other inputs of the kept snapshot (commands/snapshot.sh snapinputs), each a change that asks for one (as a
+        # Other kept snapshot inputs (snapinputs in commands/snapshot-inputs.sh) each ask for a snapshot (as a
         # record): a reader's print alone does not see them. Bug: they showed only at the next refresh (IDLE_REFRESH on
         # an idle belt). The test actions' records (TESTACTS, lib/testaction.sh: a suite plan's progress), but for
         # neverloads, which the build itself writes; the host file (testTmpfs); a card's answered mark (decideanswer(),

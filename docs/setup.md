@@ -865,6 +865,13 @@ For projects using `plugin.follow`, the machine-wide `updates` object in `~/.con
 automatic updates across the machine (`mode`, `channel`, `when`, `windowUtc`, `checkMinutes`, `keepVersions`, and
 `pin`). See [Machine-wide updates](configuration.md#machine-wide-updates) for every key and where to change it.
 
+On the build machine, both an installed Board and a Board that runs from a checkout check for updates.
+With `updates.mode` set to `auto`, the Board starts the update when the policy allows it and all projects are idle.
+A checkout Board uses the newest installed version of Conveyor. It leaves the checkout and any service that runs
+from a checkout alone. The Board still restarts when a pull or a landing changes its server code.
+If `host.json` points to another machine over SSH, the Board skips the service check and update.
+On an SSH client or without an installed engine, a checkout Board still fast-forwards `main` to `origin/main`.
+
 - When `updates.pin` is set or `updates.mode` is `notify` or `off`, background `take` only records the remote head and
   leaves running commits unchanged. `take wait` still installs a missing first commit (using `updates.pin.commit` when
   pinned) without switching an existing commit.

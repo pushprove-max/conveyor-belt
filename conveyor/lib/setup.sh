@@ -2273,7 +2273,7 @@ doctor() {
   else
     local used='' notes_cli=''
     hostclis due >/dev/null || echo "note: could not read the CLI model report"
-    used=" $(usedclis "" required 2>/dev/null | tr '\n' ' ') "
+    used=" $(usedclis "" cards 2>/dev/null | tr '\n' ' ') "
     if c=$(seat relnotes 2>&1); then
       notes_cli=$(jq -r '.agent' <<<"$c")
       e=$(seatready relnotes "$c" 2>&1) || echo "warning: release notes: $e"
@@ -2317,7 +2317,7 @@ doctor() {
         e=$(seatready "$t" "$c" 2>/dev/null) || no_build "a $t that can start (${e%%: the $t does not start;*})" \
           "install its CLI or fix its route, or set the $t to a CLI and model this host has (conveyor.sh control, or Rules on the Board)"
       fi
-    done < <(seatseffective "" required)
+    done < <(seatseffective "" cards)
     local sw
     sw=$(seatwarns)
     while IFS= read -r e; do [ -z "$e" ] || echo "warning: $e"; done <<<"$sw"

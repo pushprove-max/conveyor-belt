@@ -164,8 +164,7 @@ t_relnoteschecks() {
   loop control relnotes antigravity gem-1 >/dev/null || fail "could not set notes seat"
   fx_in '. "$CODE/lib/requires.sh" || exit 3
     req_need_node || exit 4
-    # Doctor missed a notes-only CLI. It must stay out of loop startup.
-    used=$(usedclis "" cards) && grep -qx antigravity <<<"$used" || exit 7
+    # A notes-only CLI must stay out of loop startup.
     seats=$(seatseffective "$(ctl)" | cut -f1) || exit 8
     if grep -qx relnotes <<<"$seats"; then exit 8; fi
     (unset -f seat; req_need_node) || exit 5

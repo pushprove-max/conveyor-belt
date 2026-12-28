@@ -200,6 +200,7 @@ esac
     def _run_env(self, now=None, extra_env=None):
         env = dict(os.environ)
         env.pop('CONVEYOR_HOOK_FIRE_LOG', None)
+        env.pop('XDG_DATA_HOME', None)
         env.update({
             'HOME': self.home, 'XDG_CONFIG_HOME': self.xdg_cfg, 'XDG_CACHE_HOME': self.xdg_cache,
             'PATH': f'{self.bin}:{env.get("PATH", "")}', 'CONVEYOR_HOST_OS': 'Linux',
