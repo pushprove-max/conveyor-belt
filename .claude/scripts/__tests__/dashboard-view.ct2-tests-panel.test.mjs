@@ -5,7 +5,7 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, tick, lostBody, cases, measures, P, TA, T0, key, act } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, tick, lostBody, cases, cssRule, measures, P, TA, T0, key, act } from './dashboard-view.helpers.mjs';
 import { coreOf, v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -212,6 +212,29 @@ test('Test settings: a Measure saved as flaky shows the count help of Limit befo
 const workspace = (w, name) => Array.from(tp(w).querySelectorAll('.vfy-tabs button')).find((b) => b.firstChild.textContent === name).click();
 const patternAct = (w, act) => tp(w).querySelector(`[data-act="pattern-${act}"]`);
 
+test('Commit patterns: all projects repeated the project and filed chips and styled paths and proofs as prose', () => {
+  const d = snap(), data = d.panels.tests.data;
+  data.repoUrl = P.replace(/\/issues$/, '');
+  data.tests.patternScan = { patterns: [{ id: 'p1', status: 'filed', filedIssue: 12 }],
+    latest: { id: 'scan', filed: { 1: '#12' }, cards: [{ ...filingCards(1)[0], proof: ['1234567'] }],
+      patterns: [{ id: 'p1', tier: 'LINT', severity: 'P1', target: 'a.js', summary: 'Repeat' }] } };
+  const w = v2({ query: '?tab=tests&view=patterns' });
+  deliver(w, d);
+  const meta = tp(w).querySelector('.vfy-meta');
+  assert.equal(meta.querySelector('.why-code').textContent, 'a.js');
+  assert.ok(tp(w).querySelector('.vfy-proofs a.tests-patterns-proof[href$="/commit/1234567"]'));
+  const chips = Array.from(meta.querySelectorAll('.chip'), (c) => c.textContent);
+  assert.ok(!chips.includes('sample'));
+  assert.deepEqual(chips.filter((s) => s.startsWith('Filed')), ['Filed as #12']);
+  assert.equal(cssRule('.tests-patterns .chip svg').display, 'none');
+  const path = cssRule('.vfy-meta .why-code');
+  assert.equal(path['font-style'], 'normal');
+  assert.equal(path.color, 'var(--text)');
+  assert.match(path.border, /solid/);
+  assert.equal(cssRule('.vfy-proofs .why-code')['font-style'], 'normal');
+  assert.equal(cssRule('.vfy-proofs .tests-patterns-proof')['text-decoration'], 'none');
+});
+
 test('Commit patterns: shared parts lost counts, card order and the selected or running state', async () => {
   const d = snap(), t = d.panels.tests.data.tests;
   t.releaseTier = { files: 4, lastWhole: new Date(T0).toISOString() };
@@ -268,7 +291,7 @@ test('Commit patterns: shared parts lost counts, card order and the selected or 
   t.patternScan.running = { id: 'run', action: 'pattern-scan', state: 'running', start: T0 };
   next(w, d); await settle();
   assert.ok(get('.vfy-scanlive .tests-box-head progress'));
-  assert.ok(get('.vfy-scanlive [data-act="pattern-stop"]'));
+  assert.ok(get('.vfy-scanlive [data-act="pattern-stop"].btn-armed'), 'Stop scan looked quiet');
   assert.ok(get('.vfy-scanlive .tests-out'));
 });
 
@@ -387,6 +410,7 @@ test('Commit patterns: Drop sent departed ids and hid refusals away from the but
     patternAct(w, kind + '-clear').click();
     assert.equal(row(kind).querySelector('button').disabled, true);
     patternAct(w, kind + '-all').click();
+    if (kind === 'harm') assert.equal(row(kind).querySelector('.btn-primary')?.textContent, 'Move 1 up to harm', 'Move looked quiet');
     press(kind);
     assert.equal(w.posts.length, before, 'first click sent ' + kind);
     assert.match(row(kind).textContent, /Click again/);
@@ -412,11 +436,25 @@ test('Commit patterns: a refresh hid the armed batch question and a family sampl
   data.tests.patternScan = { latest: { id: 'scan', patterns: [], cards: [],
     clusterBatches: [{ id: 'group1', area: 'lib', ids: ['first'] }, { id: 'group2', area: 'multi', ids: ['second'] }],
     selfHeals: { clusters: [{ id: 'race', sampleIds: ['first', 'sample'], count: 2, areaCount: 1 }],
-      escalationRadar: { count: 28, areas: Array.from({ length: 7 }, (_, i) => ({ area: 'dir' + i, count: i + 1 })) } } } };
+      escalationRadar: { count: 28, files: [{ file: 'a.js', count: 28 }], families: [{ family: 'race', count: 28 }],
+        areas: Array.from({ length: 7 }, (_, i) => ({ area: 'dir' + i, count: i + 1 })) } } } };
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
   deliver(w, d);
   workspace(w, 'Self-Heal Triage');
-  const bars = () => tp(w).querySelectorAll('.vfy-radar progress');
+  const bars = () => tp(w).querySelectorAll('[data-item="radar:areas"] progress');
+  // The loose red lists lost the column boxes, total row counts and distinct colours.
+  const box = cssRule('.tests-patterns-radar-row');
+  assert.equal(box.background, 'var(--surface-2)');
+  assert.equal(box.padding, '12px');
+  assert.equal(box['border-radius'], '8px');
+  assert.match(box.border, /solid/);
+  for (const [kind, count, tone] of [['areas', 7, 'accent'], ['files', 1, 'bad'], ['families', 1, 'warn']]) {
+    const sel = `[data-item="radar:${kind}"]`;
+    const col = tp(w).querySelector(sel);
+    assert.equal(col.querySelector('.board-label span').textContent, String(count));
+    assert.ok(col.querySelector('progress'));
+    assert.equal(cssRule(sel + ' progress')['accent-color'], `var(--${tone})`);
+  }
   // The radar called past moves generic hits.
   assert.match(tp(w).querySelector('.tests-patterns-radar .chip').textContent, /28 moved to harm/);
   assert.equal(bars().length, 6);
@@ -447,6 +485,7 @@ test('Commit patterns: File prevention card was active for members despite requi
   patternAct(w, 'entries').click();
   assert.match(tp(w).querySelector('.vfy-drawer').textContent, /entry1.*Copy IDs/);
   const file = () => tp(w).querySelector('[data-act="pattern-cluster-file"]');
+  assert.ok(file().classList.contains('btn-primary'), 'File prevention card looked quiet');
   w.DASH_APP.update.setMe({ role: 'member' });
   assert.equal(file().disabled, true);
   assert.equal(file().title, 'Only an admin can do this');

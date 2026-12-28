@@ -4141,6 +4141,7 @@ Open **Self-Heal Triage** after a scan that read the self-heals. Each queue has 
   **Batch cards filed** even after a reload. Otherwise, **Batch-fix cluster** files batch cards of the remaining entries
   (`conveyor.sh heals batch`). Click it, then click it again. A large group gets more than one batch card.
 - **Escalation Radar** ranks areas, files and families by how many self-heals moved up to harm before.
+  The number beside each column title counts all rows, including those hidden until you choose **Show all**.
   Use **Show all** to see more than six per list. The scan puts these patterns before P3 cleanup.
 
 For **Promote to Harm**, only the open entries that the model names are checked at first. A change

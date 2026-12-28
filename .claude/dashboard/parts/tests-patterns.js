@@ -279,7 +279,7 @@
     const out = a.hasText && !text ? S.showOutput(a) : h('pre', 'tests-out', text || 'Started. No output yet.');
     out.setAttribute('aria-live', 'polite');
     if (text) btns.append(button('Copy log', 'btn-quiet', 'pattern-copy', `Copy the text: ${NAME}`, () => copy(text)));
-    btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop scan', 'btn-quiet', 'pattern-stop', `Stop: ${NAME}`,
+    btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop scan', 'btn-armed', 'pattern-stop', `Stop: ${NAME}`,
       () => send('pattern-scan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id))));
     head.append(btns);
     el.append(head, out);
@@ -340,9 +340,13 @@
   }
   // A pattern's state in the store, as a chip: filed (with its issue or card), dismissed or closed (with the
   // reason, as fill draws it: its code spans as code).
-  function statusEls(p, repo) {
+  function statusEls(p, repo, filed) {
     const s = stored(p.id), st = s ? s.status : 'proposed';
-    if (st === 'filed') return [S.ctx.chip(s.filedIssue === null || s.filedIssue === undefined ? 'Filed' : `Filed as ${typeof s.filedIssue === 'number' ? `#${s.filedIssue}` : s.filedIssue}`, 'info')];
+    if (st === 'filed') {
+      const issue = typeof s.filedIssue === 'number' ? `#${s.filedIssue}` : s.filedIssue;
+      if (issue == null ? filed?.size : filed?.has(issue)) return [];
+      return [S.ctx.chip(issue == null ? 'Filed' : `Filed as ${issue}`, 'info')];
+    }
     if (st !== 'dismissed' && st !== 'closed') return [];
     const r = st === 'closed' ? s.closedReason : s.dismissReason;
     const why = typeof r === 'string' && r.trim() ? S.ctx.text.fill(S.ctx.h('span', 'tests-patterns-why'), r, repo, new Set(), 'notes') : null;
@@ -421,13 +425,14 @@
     meta.append(S.ctx.chip(per === null ? 'Recurs: not known' : `Recurs ${per}/wk`, 'quiet'), filled('span', '', `\`${p.target}\``, repo));
     const m = matchText(p);
     if (m) meta.append(S.ctx.chip(m, 'ok'));
-    if (S.d?.repo && !S.ctx.only()) meta.append(S.ctx.chip(S.d.repo, 'quiet'));
+    const issues = new Set();
     for (const c of mine) {
       const filed = filedOf(l, c.n);
       if (editOf(c, pk)) meta.append(S.ctx.chip('Edited', 'info'));
-      if (filed) meta.append(S.ctx.chip(`Filed as ${filed}`, 'ok'));
+      if (filed) issues.add(filed);
     }
-    meta.append(...statusEls(p, repo));
+    for (const issue of issues) meta.append(S.ctx.chip(`Filed as ${issue}`, 'ok'));
+    meta.append(...statusEls(p, repo, issues));
     const dismissing = pk.why.has(p.id) && pk.why.get(p.id).n === mine[0]?.n;
     const dismiss = !gone(p.id) && dismissRow(l, p, pk, mine[0]?.n);
     if (dismiss && !dismissing) meta.append(dismiss);
@@ -452,7 +457,8 @@
   // PLACE keeps the live button and its ctx.twice timer for the same IDs. Give its copy the live question too.
   // A different selection gets a new key and must start again, even if the first selection later comes back.
   function act2(text, act, label, go, ask, tier, slot, ids = '') {
-    const b = S.ctx.text.fill(button('', 'btn-quiet', act, label, ask ? null : go), text, null, new Set(), 'notes');
+    const cls = act === 'pattern-harm-move' || act === 'pattern-cluster-file' ? 'btn-primary' : 'btn-quiet';
+    const b = S.ctx.text.fill(button('', cls, act, label, ask ? null : go), text, null, new Set(), 'notes');
     if (!ask) return b;
     const arm = `${slot}:${ids}`, was = S.psArmed.get(slot);
     if (was?.isConnected && was.dataset.arm === arm && was.dataset.armed !== undefined) {
@@ -622,7 +628,9 @@
       const bars = verify().radarBarsEl(xs.map((x) => ({ label: `\`${x[f]}\``, count: x.count })));
       if (xs.length > 6) long = true;
       if (!pk.radarAll) Array.from(bars.children).slice(6).forEach((row) => row.remove());
-      col.append(h('span', 'board-label', `Top ${words}`), bars);
+      const title = h('span', 'board-label', `Top ${words}`);
+      title.append(h('span', 'vfy-utility', String(xs.length)));
+      col.append(title, bars);
       grid.append(col);
     });
     if (long) head.append(' ', button(pk.radarAll ? 'Show top 6' : 'Show all', 'btn-quiet', 'pattern-radar', null, () => {
