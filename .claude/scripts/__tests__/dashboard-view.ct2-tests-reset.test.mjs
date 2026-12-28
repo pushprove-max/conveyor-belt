@@ -6,7 +6,7 @@
 // shows the branch and the leftover lines, or the refusal; with too few whole runs the view gives the reason and no plan.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { act as findAct, deliver, next, settle, cases, TA } from './dashboard-view.helpers.mjs';
+import { act as findAct, deliver, next, settle, cases, TA, key } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -148,6 +148,9 @@ test('Suite Reset: Show 50 more after a direct tile switch pages the tile now sh
   view(w).querySelector('[data-act="list-more"]').click();
   assert.equal(w.document.activeElement, view(w).querySelectorAll('.tests-reset-file')[50], 'the heading must not shift focus to the last old file');
   assert.equal(view(w).querySelector('.vfy-search').placeholder, 'Filter test file path (/)');
+  const localSearch = view(w).querySelector('.vfy-search');
+  key(w, w.document.body, '/');
+  assert.equal(w.document.activeElement, localSearch, 'slash left Suite Reset for the Board');
   assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 100, 'Show 50 more draws the next page of Never failed');
 });
 

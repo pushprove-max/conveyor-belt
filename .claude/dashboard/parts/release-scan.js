@@ -260,7 +260,7 @@
     const more = scanPage(ctx, `dismissed-${repo}`, rows, (page) => {
       page.forEach(({ p, why }) => {
         const li = h('li', 'release-scan-gone');
-        li.append(h('span', 'release-scan-kind', kindChip(ctx, p.kind)), ' ', idChip(ctx, p.id), ' ', fill(ctx, h('span', 'release-scan-at'), `\`${p.at}\``, repoUrl, pw),
+        li.append(kindChip(ctx, p.kind), ' ', idChip(ctx, p.id), ' ', fill(ctx, h('span', 'release-scan-at'), `\`${p.at}\``, repoUrl, pw),
           fill(ctx, h('span', 'release-scan-reason'), why ? `Reason: ${why}` : 'No reason kept.', repoUrl, pw), keepEl(ctx, repo, pw, p));
         ul.append(li);
       });

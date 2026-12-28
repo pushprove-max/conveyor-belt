@@ -1168,7 +1168,7 @@ panel, with no tab bar of the panel's own. AI CLIs, Performance and Machine Tuni
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
 own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Commit Patterns** the
 [Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
-view of the edits shows Test edits by cards, Removed by Optimize, Deleted from main and Recent actions. **Suite Reset** shows the
+view of the edits shows Test edits by cards, Removed by Optimize, Historical Deleted and Recent actions. **Suite Reset** shows the
 [Suite reset](#suite-reset) view alone. The **Diff Scan** view shows the
 [Diff Scan](#diff-scan) panel, and **Test Settings & Auto-file** shows the Test settings panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
@@ -3922,7 +3922,7 @@ The Tests tab splits into seven views in its ribbon:
 - **Commit Patterns**: the Commit patterns box.
 - **Diff Scan**: the [Diff Scan](#diff-scan) panel.
 - **Test Map & Suite Speed**: the Test map with the Suite speed box beside it.
-- The view of the edits: Test edits by cards, Removed by Optimize, Deleted from main, and Recent actions.
+- The view of the edits: Test edits by cards, Removed by Optimize, Historical Deleted, and Recent actions.
 - **Suite Reset**: the [Suite reset](#suite-reset) view.
 - **Test Settings & Auto-file**: the Test settings panel.
 
@@ -3971,7 +3971,7 @@ Open **Changes since previous run** to list the bounded preview of files in each
 `Showing X of Y.` when truncated) and **Largest timing increases** (up to five files with valid timings in both runs).
 A note explains that suite outcomes are recorded before isolated reruns, so they differ from causal verdicts. Click an
 active tracked file name to open its row in **File Explorer**. Files no longer tracked there (such as deleted or renamed
-tests) show as plain text; deleted tests appear under **Deleted from main**, or **Removed by Optimize** if a landed
+tests) show as plain text. Deleted tests appear under **Historical Deleted**, or **Removed by Optimize** if a landed
 Optimize card deleted or merged them, in the view of the edits.
 
 Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
@@ -4205,7 +4205,8 @@ cached passes). A card, a run of chosen files by hand or a nightly whole run can
 moving that date, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
 ([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
 
-In **File Explorer**, press `/` to search. **Reset filters** clears the search and shows all statuses.
+When the search box is visible in **File Explorer**, **Diff Scan**, the view of the edits or **Suite Reset**,
+press `/` to search. In **File Explorer**, **Reset filters** clears the search and shows all statuses.
 **Timed Files** clears the status filter and keeps your search. **7d Card Test Steps** shows run time and
 slot wait. The work percentage is the share of that time spent running tests.
 **Select all visible** checks all files that match, including those past the first page. **Invert** reverses

@@ -5,7 +5,7 @@
 // check boxes with the bar's File a fix card (release-scan-file). The nightly chip at its head: ct2-tests-nightly.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, cases, panel, cssAt, act, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, cases, panel, cssAt, act, TA, key } from './dashboard-view.helpers.mjs';
 import { v2, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -58,6 +58,7 @@ test('Diff Scan: Dismiss asks a reason, sends release-scan-dismiss, and the row 
   assert.ok(det, `no dismissed list: ${view(w).innerHTML.slice(0, 800)}`);
   assert.equal(det.querySelector('summary').textContent, 'Dismissed Warnings (1)');
   const li = det.querySelector('li.release-scan-gone');
+  assert.equal(li.querySelector('.chip-info')?.textContent, 'Pattern', 'Dismiss stringified the kind chip');
   assert.match(flat(li), /test-sleep.*conveyor\/tests\/a\.test\.sh:12.*Reason: it waits on purpose/);
   const keep = act(li, 'release-scan-keep');
   assert.ok(keep && keep.textContent === 'Keep', `no Keep: ${li.outerHTML}`);
@@ -91,6 +92,9 @@ test('Diff Scan at 390 px: the rows are stacked rows and the Id chip does not wr
   const w = page(scan([SLEEP, REAL]), 390);
   const t = view(w).querySelector('table.release-scan-table');
   assert.ok(t, `no Diff Scan table: ${view(w).innerHTML.slice(0, 600)}`);
+  const localSearch = view(w).querySelector('.vfy-search');
+  key(w, w.document.body, '/');
+  assert.equal(w.document.activeElement, localSearch, 'slash left Diff Scan for the Board');
   assert.equal(rows(w).length, 2);
   rows(w).forEach((r) => {
     const chip = r.querySelector('.release-scan-idcell > span');

@@ -692,6 +692,9 @@ test('History view: shows deleted historical files read-only separate from Remov
   // History must distinguish review, savings and running work, and label each filter for its tab.
   const filter = () => tp(w).querySelector('.vfy-search').placeholder;
   assert.equal(filter(), 'Filter file or issue (/)');
+  const localSearch = tp(w).querySelector('.vfy-search');
+  key(w, w.document.body, '/');
+  assert.equal(w.document.activeElement, localSearch, 'slash left Edits for the Board');
   assert.deepEqual(Array.from(tp(w).querySelectorAll('.vfy-kpi-top .chip'), (c) => c.className),
     ['chip chip-warn', 'chip chip-ok', 'chip chip-quiet', 'chip chip-info']);
   assert.equal(tp(w).querySelector('.vfy-kpi-top .chip-ok').textContent, 'Saved CPU');
