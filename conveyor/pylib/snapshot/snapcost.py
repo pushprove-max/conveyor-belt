@@ -27,7 +27,7 @@ from .jqv import (
     truth,
     unique,
 )
-from .metrics import blockedspend, landed, r3, share, splitoutcome, totals
+from .metrics import blockedspend, landed, r3, share, splitoutcome, tok, totals
 from .snapdefs import day, estimated, leftout, priced, usd
 from .timerates import rates
 
@@ -158,7 +158,7 @@ def cost(s):
     fr = [v for v in (g(c, "metrics", "firstReview") for c in wk) if isinstance(v, str)]
     ds = daysteps()
     # todayExact: today's dollars of the steps priced exactly that the daily limits count (dayspent(), views.steps()).
-    return {"today": priced(td) if ok else None, "todayLeftOut": leftout(td), "todayEstimate": estimated(td),
+    return {"todayTokens": sum(map(tok, td)), "today": priced(td) if ok else None, "todayLeftOut": leftout(td), "todayEstimate": estimated(td),
             "todayExact": priced([x for x in td if x.get("estimate") is None and x.get("step") in ds]) if ok else None, "week": priced(st) if ok else None,
             "weekLeftOut": leftout(st), "weekEstimate": estimated(st),
             "perLanded": None if not wk or not ok else r4(priced(ws) / len(wk)), "perLandedLeftOut": leftout(ws), "perLandedEstimate": estimated(ws),

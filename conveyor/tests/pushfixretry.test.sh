@@ -73,8 +73,7 @@ t_pushnowenv() {
   [ "$(sort -u "$STUB/ran")" = 'lib/cart.test.js unset' ] || fail "push-now gave its own variables to the test file: $(cat "$STUB/ran" 2>&1)"
 }
 
-# After a failed push only the failed file and the test files a later landing changed run: a file that just links to the
-# fix is not run again (owner, 2026-12-28).
+# A later numbered fix must not add tests that only link to its change or count them in the push note.
 t_pushfixlinks() {
   local tip
   pushfix true
@@ -87,7 +86,7 @@ t_pushfixlinks() {
   batchlanding repair 4
   pushnow 'push repair 4' &&
     [ "$(awk -v tip="$tip" '$1 == tip {print $2}' "$STUB/ran" | LC_ALL=C sort)" = lib/cart.test.js ] &&
-    grep -qF '1 file that failed and 0 changed by 1 landing since' "$T/$CASE/push.out" ||
+    grep -qF '1 file that failed and 0 selected for 1 landing since' "$T/$CASE/push.out" ||
     fail "the fix did not run the failed file alone: $(cat "$T/$CASE/push.out" "$STUB/ran")"
 }
 

@@ -170,7 +170,7 @@ def need_item($k; $title):
      reason: (("the whole test fails on main (\((.issue | numbers | select(. > 0) | "#\(.)") // "no issue filed")): \((.cases | arrays | map(tostring) | select(. != []) | join(", ")) // "no case named")") | squeeze)}
   elif $k == "engines" then
     {kind: $k, card: null, issue: null, name: null,
-     reason: (("the plugin commit \(.commit // "") was not taken: \(.reason // "")") | squeeze)}
+     reason: ((if .packNotice then .reason else "the plugin commit \(.commit // "") was not taken: \(.reason // "")" end) | squeeze)}
   elif $k == "testRules" then
     {kind: $k, card: null, issue: null, name: null,
      reason: (("the test rules matched \(.matched // "?") files, over the cap of \(.cap // "?") a day, so they filed none") | squeeze)}

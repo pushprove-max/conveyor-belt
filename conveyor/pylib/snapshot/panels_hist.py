@@ -461,7 +461,7 @@ def _cost_by_repo(records):
         c = g(r, "snap", "cost")
         fg = g(c, "firstGo")
         by_repo[g(r, "repo")] = {
-            "todayUsd": g(c, "today"),
+            "todayUsd": g(c, "today"), "todayTokens": g(c, "todayTokens"),
             "weekUsd": g(c, "week"),
             "perLandedUsd": g(c, "perLanded"),
             "landedAfter": g(c, "landedAfter"),
@@ -506,6 +506,7 @@ def _cost_cards(records):
     up_steps = [g(r, "snap", "cost", "unpricedSteps") for r in records]
     return {
         "day": g(records[0], "snap", "day") if records else None,
+        "todayTokens": _total([g(r, "snap", "cost", "todayTokens") for r in records]),
         "todayUsd": _total([g(r, "snap", "cost", "today") for r in records]),
         "weekUsd": _total([g(r, "snap", "cost", "week") for r in records]),
         "landedAfter": landed_after,
@@ -538,6 +539,8 @@ def _panel_cost(records, cerr, lim):
         sessions = {
             "todayUsd": g(lim_obj, "today", "spentUsd"),
             "todayComplete": bool(tc),
+            "outside": g(lim_obj, "outside"), "outsidePartial": g(lim_obj, "outsidePartial"),
+            "buildCosts": [g(r, "snap", "cost", "outside") for r in records or []],
             "weekUsd": g(lim_obj, "cost", "week"),
         }
     return {

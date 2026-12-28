@@ -400,6 +400,41 @@ t_pushpreparing() {
   ' "$SRC/../.claude/dashboard" "$STUB/first" < "$STUB/stages" || fail "push stages: $(cat "$T/$CASE/push.out" "$STUB/stages")"
 }
 
+# A second push of the same commit used to rerun the passing file.
+t_pushsamepass() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  pushfix true
+  tune '.test.cache = "manifest"'
+  echo 'cat "$1" >> "$STUB/ran"' > "$STUB/one"
+  # A new push has no retry marker from the first one. Only a verified manifest can skip the file.
+  pushnow 'cd "$R" && pushtests c2 2 "$l2" "$base" &&
+    [ -s "$STUB/ran" ] && : > "$STUB/ran" && PUSHTESTED=$STUB/second pushtests c2 2 "$l2" "$base"' &&
+    [ ! -s "$STUB/ran" ] && grep -q "1 test file(s).*passed before" "$T/$CASE/push.out" ||
+    fail "the second push did not reuse the pass: $(cat "$T/$CASE/push.out")"
+}
+
+# A changed input lost the pass silently, or retried it in a push or ahead of a card.
+t_pushidlepass() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  pushfix true
+  tune '.test.cache = "manifest"'
+  local input
+  input=$(mktemp /var/tmp/conveyor.XXXXXXXX) || fail "cannot make outside input"
+  printf '%s\n' 'cat "$1" "$input" >/dev/null' 'echo ran >> "$STUB/ran"' 'echo edit >> "$input"' > "$STUB/one"
+  # shellcheck disable=SC2016 # expanded in the push shell
+  pushnow "export input=${input@Q}"'
+    cd "$R" && pushtests c2 2 "$l2" "$base" && [ "$(cat "$ST/unkept")" = 1 ] || exit 2
+    # The outer runner can hold every slot. Only this claim should delay the retry.
+    export CONVEYOR_TEST_POOL=1:$STUB/pool
+    slot_pool && slot_claim && tc_idle && [ "$(wc -l < "$STUB/ran")" = 1 ] || exit 2
+    slot_unclaim
+    tc_idle && tc_idle && [ "$(wc -l < "$STUB/ran")" = 2 ] &&
+      [ "$(grep -c "an input changed during the run" "$SELFHEALS")" = 1 ]' &&
+    grep -q 'did not keep lib/cart.test.js: .*input changed' "$T/$CASE/push.out" ||
+    fail "missing reason, duplicate finding or wrong retry count: $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
+  rm -f "$input"
+}
+
 # A failed push lost its two good passes. A later edit to one input must expire just its reader.
 t_pushpartialcache() {
   [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
@@ -432,7 +467,11 @@ t_pushpartialcache() {
 retryfixture() {
   pushfix true
   tune '.test.cache = "manifest"'
-  printf '%s\n' 'echo "$1" >> "$STUB/ran"' '[ "$(wc -l < "$STUB/ran")" -gt 1 ]' > "$STUB/one"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -n '{testSlots:1, testTmpMB:512}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "retry limits"
+  # A failed file used to retry with the live home or lose the machine's slot and space limits.
+  printf '%s\n' '[[ $XDG_CACHE_HOME == "$HOME/.cache" && $GIT_CONFIG_GLOBAL == "$HOME/.gitconfig" ]] || exit 1' \
+    'jq -e ".testSlots == 1 and .testTmpMB == 512" "$XDG_CONFIG_HOME/conveyor/host.json" || exit 1' \
+    'echo "$1" >> "$STUB/ran"' '[ "$(wc -l < "$STUB/ran")" -gt 1 ]' > "$STUB/one"
 }
 
 # A retry pass must not suppress the next push at a new commit with identical test inputs.

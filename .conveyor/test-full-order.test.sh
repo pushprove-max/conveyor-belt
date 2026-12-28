@@ -43,7 +43,7 @@ py=$tmp/py po=$tmp/pyout
 mkdir -p "$po" "$py/.conveyor" "$py/conveyor/tools" "$py/conveyor/pylib/tests/foreman" "$py/conveyor/pylib/foreman/tests" "$py/pylib"
 cp "$here/test-full.sh" "$here/test-file.sh" "$here/test-share.sh" "$py/.conveyor/"
 mkdir -p "$py/conveyor/lib"
-cp "$here/../conveyor/lib/portable.sh" "$py/conveyor/lib/"
+cp "$here/../conveyor/lib/portable.sh" "$here/../conveyor/lib/testgit.sh" "$py/conveyor/lib/"
 cp "$here/../conveyor/tools/testtime.sh" "$py/conveyor/tools/"
 cd "$py"
 git init -q
@@ -156,7 +156,7 @@ echo "ok - broken Python unit module without __main__ fails non-zero in test-fil
 bp=$tmp/board bpo=$tmp/bpout
 mkdir -p "$bpo" "$bp/.conveyor" "$bp/conveyor/lib" "$bp/conveyor/tools/reporters" "$bp/.claude/scripts/__tests__" "$bp/xdg/conveyor" "$bp/slots"
 cp "$here/test-full.sh" "$here/test-share.sh" "$bp/.conveyor/"
-cp "$here/../conveyor/lib/fileeach.sh" "$here/../conveyor/lib/slots.sh" "$here/../conveyor/lib/portable.sh" "$bp/conveyor/lib/"
+cp "$here/../conveyor/lib/fileeach.sh" "$here/../conveyor/lib/slots.sh" "$here/../conveyor/lib/portable.sh" "$here/../conveyor/lib/testgit.sh" "$bp/conveyor/lib/"
 cp "$here/../conveyor/tools/reporters/node-test.mjs" "$bp/conveyor/tools/reporters/"
 cat > "$bp/.claude/scripts/__tests__/run-board-pool.mjs" <<'EOF'
 import fs from 'node:fs';
@@ -245,7 +245,7 @@ if command -v taskset >/dev/null; then
 
   # Missing taskset (as on macOS): only CONVEYOR_WORKER_THREADS is set, with no warning line.
   mkdir -p "$bpo/notaskset"
-  for tool in bash git jq awk sed grep sort wc mktemp rm chmod mkdir cp cat node timeout mkfifo touch find df du stat tr dirname env flock sleep ls readlink printf head tail; do
+  for tool in bash git jq awk sed grep sort wc mktemp rm chmod mkdir cp ln cat node timeout mkfifo touch find df du stat tr dirname env flock sleep ls readlink printf head tail perl; do
     p=$(type -P "$tool" 2>/dev/null || true)
     [ -n "$p" ] && [[ $p == /* ]] && ln -sf "$p" "$bpo/notaskset/$tool"
   done

@@ -413,6 +413,14 @@ class HandRuns(unittest.TestCase):
 
 
 class Kept(unittest.TestCase):
+    def test_cached_tests_panel_does_not_hide_new_unkept_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            write(os.path.join(st, "snapshot.live.json"), enc(self.panel(main, st, d, "live")))
+            for count in (2, 0):
+                write(os.path.join(st, "unkept"), str(count))
+                self.assertEqual(self.panel(main, st, d, "tests")["tests"]["unkept"], count)
+
     def panel(self, main, st, d, mode):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

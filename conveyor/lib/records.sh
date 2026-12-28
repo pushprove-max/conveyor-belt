@@ -644,7 +644,7 @@ stepsusd() {
 }
 # What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions, reviews
 # and keep-warm pings (warm lines: warmstop(), lib/claudelast.sh; one with no usage reached no model and costs
-# nothing, so it leaves no total unpriced), the judge calls of a grown change (grown lines: legacy records)
+# nothing, so it leaves no total unpriced), split checks with sec, the judge calls of a grown change (grown lines: legacy records)
 # and of the fast resolver (fit lines: fitrec(), lib/claim.sh), hidden tests and release notes, each with usage or unread (a call
 # whose usage could not be read, so the total is unpriced), their step lines hold (stepsusd), a failed one a blocked line keeps (spent) too, and each judge call a review line (or that failed session) holds in its judge, a step of its own as the Board's trial cost prices it (swe_cost(),
 # bench/swe.sh): a judge with no sec (judgecall() writes it once a call ran) ran no call and costs nothing. Each is at
@@ -680,7 +680,7 @@ SPENTSTEPS='reduce (.[] | objects) as $x ({j: {}, out: []}; ($x.card | tostring)
   | (if $p != null and ($pair | not) and ($p | has("sec")) then .out += [{step: "judge", model: $p.model, usage: $p.usage, tokens: $p.tokens, time: $p.time}] else . end)
   | .j |= (del(.[$c]) | if $x.step == "judge" and $x.of == "review" then .[$c] = $x else . end)
   | ([$x | .time as $t
-    | (if (.step | IN("seats", "build", "review", "fix", "rebase", "whole")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor", "relnotes")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor", "relnotes")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
+    | (if (.step == "split" and has("sec")) or (.step | IN("seats", "build", "review", "fix", "rebase", "whole")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor", "relnotes")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor", "relnotes")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
     | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: (if $pair and $p != null then $p.time else $t end)})]) as $em
   | .out += $em) | .out + [.j[] | select(has("sec")) | {step: "judge", model, usage, tokens, time}]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the

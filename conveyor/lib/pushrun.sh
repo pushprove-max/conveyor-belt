@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The test files run before a push (pushtests()) and those a failed pre-push hook names, run alone (hookalone()).
 # lib/push.sh sources it.
-# The run before a push of main (pushone()): the test files changed by landings since the last push and
-# those that failed in the last run (pushchanged(), pushresume()),
+# The run before a push of main (pushone()): changed and failed tests plus files linked to changes
+# from deferred cards without issues (pushchanged(), pushresume()),
 # each failed file run once more alone after the others end. A commit whose run passed ($PUSHED.tested;
 # PUSHTESTED names another such file) is not run again,
 # nor a file whose pass in the test cache holds with the commit's inputs (tc_check(), lib/testcache.sh).
@@ -41,9 +41,15 @@ pushlands() { # <the commit to push> [<a commit origin holds>...]
   rows=$(stdb ask lines cards | jq -rs --rawfile in /dev/fd/3 '
     (map(select(.step == "landed" and (.sha | type) == "string" and .sha != "")) | INDEX(.sha)) as $l
     | [$in | split("\n")[] | $l[.] // empty]
-    | (if any(.batchChecks) then "batch" else empty end), (.[] | "\(.sha) \(.card) \(.issue)")' 3<<<"$commits") \
+    | (if any(.batchChecks) then "batch " + (map(select(.batchChecks and .issue == 0) | .sha) | join(" ")) else empty end),
+      (.[] | "\(.sha) \(.card) \(.issue)")' 3<<<"$commits") \
     || { why='stdb or jq failed to read landings before the push'; return 1; }
-  if [[ $rows == batch$'\n'* ]]; then owed=1; rows=${rows#*$'\n'}; fi
+  if [[ $rows == 'batch '* ]]; then
+    owed=1
+    linkcommits=${rows%%$'\n'*}
+    linkcommits=${linkcommits#batch }
+    rows=${rows#*$'\n'}
+  fi
 }
 # record() exits if stdb cannot append either. Keep that exit inside the failed push check.
 pushreadfail() {
@@ -108,21 +114,23 @@ pushresultkey() {
     resultkey=$(printf '%s\n' "$batch$all" "${TEST_TIMEOUT:-}" "$inputs" "$settings" | p_sha256)
 }
 
-# The test files of <worktree> that the landings <"commit card issue">... added or changed, plus tracked failures, each once. The files that only
-# link to a change run at a release (owner, 2026-12-28: "only changed and failed tests"): a shared file links to most of
-# them, and a push of 30 landings ran 593 files again.
+# Changed and failed tests, plus links only for deferred landings with no issue.
 pushchanged() { # <worktree> <failed files> <landing>...
-  local wt=$1 failed=$2 l have out=''
+  local wt=$1 failed=$2 l have out='' paths='' changed
   shift 2
   declare -F testonly >/dev/null || . "$HERE/lib/cardlist.sh" || return 1
   have=$(git -C "$wt" -c core.quotePath=false ls-files) || return 1
   for l; do
-    if ! l=$(git -C "$wt" -c core.quotePath=false diff --name-only --no-renames --diff-filter=d "${l%% *}^" "${l%% *}" --); then
+    if ! changed=$(git -C "$wt" -c core.quotePath=false diff --name-only --no-renames "${l%% *}^" "${l%% *}" --); then
       echo "conveyor: cannot read the files a landing changed" >&2
       return 1
     fi
-    out+=$l$'\n'
+    out+=$changed$'\n'
+    if [[ " ${linkcommits:-} " == *" ${l%% *} "* ]]; then paths+=$changed$'\n'; fi
   done
+  if [ -n "$paths" ]; then
+    out+=$(linksto "$wt" all <<<"$paths" | cut -d'#' -f1) || return 1
+  fi
   out=$(testonly <<<"$out" | nothelpers "$wt") || return 1
   printf '%s\n' "$out" "$failed" |
     awk 'NR == FNR { have[$0]; next } NF && $0 in have && !seen[$0]++' <(printf '%s\n' "$have") -
@@ -171,7 +179,7 @@ pushresume() {
     def count($n; $word): "\($n) \($word)" + (if $n == 1 then "" else "s" end);
     {keep:$keep, run:(($due + $links) | unique),
      note:("after the failed push of \(.sha[:9]): \(count(.failed|length; "file")) that failed" +
-       " and \(($links - $due)|length) changed by \(count($n; "landing")) since; \($keep|length) passed there and do not run again")}' \
+       " and \(($links - $due)|length) selected for \(count($n; "landing")) since; \($keep|length) passed there and do not run again")}' \
     --argjson n "${#newer[@]}" "$failedrun" 3<<<"$links" 4<<<"$tracked") || return 1
   resume=$(jq -r .note <<<"$selected") || return 1
   carried=$(jq -c .keep <<<"$selected") || return 1
@@ -186,7 +194,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local -x CONVEYOR_DEPS_LINKS
   shift 3
   local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() own=()
-  local rows owed='' saved=() retry=() recovered=() start
+  local rows owed='' linkcommits='' saved=() retry=() recovered=() start
   local failedrun=$tested.failed resultkey='' resume='' carried='[]' priorfailed=''
   PUSHPASS='[]'
   PUSHFLAKY=''
@@ -250,7 +258,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     echo 'conveyor: cannot read push test inputs to keep failed run results' >&2
   fi
   # With the rule Push after a combined test run on and its pushbatchtests all, every test file of the commit
-  # (testtracked()) but the pack's runners of the whole suite (SUITERUNNERS); else the test files the landings changed.
+  # (testtracked()) but the pack's runners of the whole suite (SUITERUNNERS); else use pushchanged().
   if [ -z "$tc" ]; then
     fs=()
   elif [ -f "$failedrun" ] && pushresume; then
@@ -261,13 +269,14 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     what="of ${sha:0:12} $PUSHALL"
   else
     if ! s=$(pushchanged "$wt" "$priorfailed" "${lands[@]}"); then
-      why='cannot select the test files changed by the landings before the push'
+      why='cannot select the test files for the landings before the push'
       pushwt "$wt"
       pushreadfail
       return 1
     fi
     mapfile -t fs < <(awk 'NF && !seen[$0]++' <<<"$s")
     what='changed by the landings since the last push'
+    [ -z "$linkcommits" ] || what+=' or linked to a deferred card with no issue'
     [ -z "$priorfailed" ] || what+=' or failed in the last push'
   fi
   if [ ${#fs[@]} != 0 ] && [ "$mode" = manifest ] && [ -n "$fc" ]; then
@@ -451,8 +460,14 @@ pushfile() { # <worktree> <test file> [<fresh>]
   [ ! -f "$1.log" ] || n=$(wc -l < "$1.log") || n=0
   # Its time limit is testTimeout times the load factor (LOADSCALE, lib/testrun.sh), which a timeout's line names.
   f=$(loadfactor); s=$(awk -v n="${TEST_TIMEOUT:-3600}" -v f="$f" "$LOADSCALE")
-  { echo "== $2"; ( cd "$1" && unset CONVEYOR_STDB_SOCK && { [ -n "$SLOT_HOME" ] || slot_mine; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog \
-      CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_FACTOR=$f CONVEYOR_TEST_NOTRACE=${3:+1} exec timeout --kill-after=30 "$s" bash -c "$cmd" < /dev/null 8>&- ); } >> "$1.log" 2>&1
+  { echo "== $2"; (
+      local home
+      home=$(mktemp -d /tmp/conveyor-home.XXXXXXXX) || exit 1
+      trap 'rm -rf "$home"' EXIT
+      cd "$1" && unset CONVEYOR_STDB_SOCK && { [ -n "$SLOT_HOME" ] || slot_mine; } && testhome "$home" &&
+        CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh \
+        CONVEYOR_LOAD_FACTOR=$f CONVEYOR_TEST_NOTRACE=${3:+1} timeout --kill-after=30 "$s" bash -c "$cmd" < /dev/null 8>&-
+    ); } >> "$1.log" 2>&1
   rc=$?
   if [ $rc = 124 ]; then
     echo "it ran past its time limit, $s s (testTimeout's ${TEST_TIMEOUT:-3600} s times the load factor $f), and was stopped there" > "$1.failat"
@@ -479,8 +494,7 @@ pushside() { # <worktree> <test.fileCommand> <file>...
   # fileeach()'s own limit of a file is the number its FILELIMIT program prints: here testTimeout, for every file. It
   # never grows (CONVEYOR_LOAD_LIVE empty: fe_grow(), lib/fileeach.sh), as pushfile()'s run of one file and the line
   # below that names the limit ($s) keep it.
-  ( { [ -z "$trace" ] || [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$w.gitconfig"; } &&
-    cd "$w" && unset CONVEYOR_STDB_SOCK && { [ -n "$SLOT_HOME" ] || slot_mine; } && export CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$w.testlog \
+  ( cd "$w" && unset CONVEYOR_STDB_SOCK && { [ -n "$SLOT_HOME" ] || slot_mine; } && export CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$w.testlog \
       CONVEYOR_DEPS_DIR=${trace:+$w.deps} CONVEYOR_DEPS_LIB=$trace \
       CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_LIVE='' CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_NOTRACE='' CONVEYOR_TEST_FAILFAST='' \
     && fileeach "$how" "$fc" \

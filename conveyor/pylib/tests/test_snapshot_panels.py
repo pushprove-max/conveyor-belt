@@ -526,6 +526,22 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         # Both projections used to drop a split part's title when no landed row supplied it.
         snap = conv["records"][0]["snap"]
         part = snap["health"]["unpushed"][0]
+        # Dropping the outside breakdown here made it invisible to the Cost panel.
+        lim["limit"]["outside"] = {"Foreman": {"tokens": 131, "usd": 0.5}}
+        # Remote plans and self-heals vanished when the Board looked for ledgers in its own checkout.
+        from pylib.tests import asmfix
+        asmfix.putback(self)
+        with tempfile.TemporaryDirectory() as host:
+            st, args = asmfix.fixture(host)
+            step = {"cli": "claude", "usage": {"input": 7, "write": 3, "write1h": 2, "read": 900, "output": 5}}
+            entry = {"time": "2026-11-10T11:00:00Z", "step": step, "usd": 0.25}
+            asmfix.write(os.path.join(st, "plans/spend.jsonl"), json.dumps(entry) + "\n"
+                         + json.dumps(dict(entry, time="2026-11-09T11:00:00Z")) + "\n")
+            asmfix.write(os.path.join(st, "heals-spend.jsonl"), json.dumps(dict(entry, usd=0.5)) + "\n")
+            rc, out, err = asmfix.run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            snap["cost"]["outside"] = json.loads(out)["cost"]["outside"]
+        snap["cost"]["todayTokens"] = 49
         part.update(issue=0, name="Split part of #1", title="Update the Board")
         snap["pushLandings"] = {part["card"]: {"title": "", "usd": 2}}
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
@@ -533,6 +549,13 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self._assert_parity("limit", paths, fnt=fnt_s, inst="bbbbbbbbbbbb", idle="600")
         full = self._assert_parity("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
         panels = json.loads(full)["panels"]
+        cost = panels["cost"]["data"]
+        self.assertEqual(cost["sessions"]["outside"], lim["limit"]["outside"])
+        host_cost, missing = cost["sessions"]["buildCosts"]
+        self.assertIsNone(missing)
+        self.assertEqual({k: (v["tokens"], v["usd"]) for k, v in host_cost.items()},
+                         {"Plans": (17, 0.25), "Self-heals": (17, 0.5)})
+        self.assertEqual(cost["cards"]["byRepo"][conv["records"][0]["repo"]]["todayTokens"], 49)
         # A cycle read has no record.live. It must not hide a gone push behind a connection error.
         self.assertFalse(panels["board"]["data"]["unreachable"])
         self.assertFalse(panels["belt"]["data"]["pushes"][0]["unreachable"])

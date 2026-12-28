@@ -164,6 +164,94 @@ def _count_cache_parses(*paths):
 
 
 class RequestCacheAndRows(unittest.TestCase):
+    def test_foreman_streams_survive_scratch_cleanup_without_recounting_agy_resumes(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "path", sys.path.copy()):
+            holders = limit._usage.project_states({}, tmp)
+            from pylib.foreman import common, step
+            folder = Path(next(iter(holders)), "foreman")
+            folder.mkdir(parents=True)
+            driver = mock.Mock(cli="opencode", model="example")
+            driver.inspect.side_effect = lambda argv, cwd, env: {
+                "authenticated": True, "deny_all": True, "tools": [], "cwd": cwd, "env": env}
+            events = [{"type": "step_finish", "part": {"tokens": {"input": 4, "output": 6}, "cost": 0.2}}]
+            # A base holding only the last delta overcharges the third turn.
+            for count in (100, 150, 200):
+                events.append({"event": "result", "result": {"status": "SUCCESS", "conversation_id": "abc",
+                               "usage": {"input_tokens": count, "cache_read_tokens": 30, "output_tokens": 5}}})
+            with mock.patch.object(common, "FD", str(folder)), mock.patch.object(step.client, "profile", return_value={}), \
+                    mock.patch.object(step.client, "scratch_root", return_value=tmp), mock.patch.object(step, "_child") as child:
+                for event in events:
+                    child.return_value = json.dumps(event).encode()
+                    step._run(driver, [], "prompt")
+                    driver.cli, driver.model = "antigravity", "gemini-4-neon"
+            row = limit._requests.outside_cost([], {}, tmp, 0, float("inf"), holders, None)["Foreman"]
+            self.assertEqual(row["tokens"], 185)
+            self.assertAlmostEqual(row["usd"], 0.2 + limit.price([0, "gemini-4-neon", 170, 0, 0, 30, 5]))
+
+    def test_codex_sort_judge_uses_recorded_tokens_without_a_one_hour_write_field(self):
+        # The review reader records tokens and a four-part split. Requiring Claude's write1h loses the judge.
+        with tempfile.TemporaryDirectory() as tmp:
+            step = {"cli": "codex", "tokens": {"codex": 19},
+                    "usage": {"input": 10, "write": 2, "read": 500, "output": 7}}
+            entry = {"time": limit.iso(MIDWEEK_NOW), "step": step, "usd": 0.1}
+            Path(tmp, "heals-spend.jsonl").write_text(json.dumps(entry) + "\n")
+            row = limit._requests.ledger_cost([tmp], "heals-spend.jsonl", MIDWEEK_NOW, MIDWEEK_NOW)
+            self.assertEqual((row["tokens"], row["usd"]), (19, 0.1))
+
+    def test_remote_foreman_uses_local_session_without_opening_build_host_main(self):
+        # Bug: reading the SSH host's stateDir locally can charge an unrelated session to the Foreman.
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_DATA_HOME": tmp}):
+            root = Path(tmp)
+            for state, sid in (("local/conveyor/state", "here"), ("remote-state", "away")):
+                mark = root / state / "foreman/session"
+                mark.parent.mkdir(parents=True)
+                mark.write_text(sid)
+            host = {"local": False, "ssh": "builder", "stateDir": str(root / "remote-state"),
+                    "records": [{"repo": "sample", "main": str(root / "missing")}]}
+            self.assertEqual(limit._usage.foreman_sessions(host, str(root / "local")), {"here"})
+
+    def test_outside_sessions_are_priced_separately_from_cards_and_personal_work(self):
+        # Bug: the project filter lost lanes and temporary worktrees, and the machine total included personal work.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, projects, sessions = root / "repo", root / "projects", root / "sessions"
+            mark = repo / "conveyor/state/foreman/session"
+            for folder in (mark.parent, projects, sessions):
+                folder.mkdir(parents=True)
+            # A takeover dropped former sessions, and Codex rollouts use the native ID, not the mark.
+            sid = "fm-codex-" + "a" * 32
+            native = "01234567-89ab-cdef-0123-456789abcdef"
+            mark.write_text(sid)
+            mark.with_name("former").write_text("foreman-1 off told\n")
+            mark.with_name("client.json").write_text(json.dumps({"cli": "codex", "mark": sid, "nativeId": native, "root": str(repo)}))
+            host = root / "host.json"
+            host.write_text(json.dumps({"records": [{"main": str(repo), "lanes": {"fast": {"worktree": str(root / "lane")}}}]}))
+            now = MIDWEEK_NOW
+            log = projects / "sessions.jsonl"
+            log.write_text(_claude_line(now, "fm", str(repo), "foreman-1")
+                           + _claude_line(now, "lane", str(root / "lane/src"))
+                           + _claude_line(now, "personal", str(repo))
+                           + _claude_line(now, "card", str(root / "lane/c20260101T000000-r-1")))
+            request = json.loads(_codex_usage_line(now, "fm-codex"))
+            request["payload"]["usage"]["cache_write_input_tokens"] = 10
+            # The Foreman has a private CODEX_HOME. The normal account folder stays empty.
+            private = mark.parent / "clients/codex/.codex/sessions"
+            private.mkdir(parents=True)
+            cx = private / f"rollout-2026-01-01T00-00-00-{native}.jsonl"
+            cx.write_text(json.dumps({"type": "session_meta", "payload": {"cwd": str(root / "plans/abcdef123456.review1")}}) + "\n"
+                          + json.dumps({"type": "event_msg", "payload": {"type": "thread_settings_applied",
+                                        "thread_settings": {"model": "gpt-6.1-sol", "service_tier": "default"}}}) + "\n"
+                          + json.dumps(request) + "\n")
+            for path in (cx, log):
+                os.utime(path, (now, now))
+            _, out = _run_build("missing", root / "usage", now, root, projects, sessions, [str(repo)],
+                                {"PP_HOST": str(host), "CONVEYOR_SCRATCH": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp + "/review"})
+            self.assertEqual(out["today"]["requests"], 2)
+            self.assertEqual({k: v["tokens"] for k, v in out["outside"].items()},
+                             {"Foreman": 340, "Lanes": 150})
+            for group in out["outside"].values():
+                self.assertGreater(group["usd"], 0)
+
     def test_build_parses_request_caches_and_codex_rows_once_and_keeps_codex_history(self):
         # Bug: one build() call re-parsed limit-requests.json and codex-requests.json for each helper call
         # and evaluated codex_row() twice per valid token_usage_record line.

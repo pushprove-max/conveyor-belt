@@ -314,6 +314,7 @@ setup() { # as SETUP_USAGE
   [ "$qmode" = "$qjson" ] || set -- x
   [ $# = 0 ] || { echo "usage: conveyor.sh $SETUP_USAGE" >&2; return 2; }
   [ -z "$alone" ] || { { declare -F leanset >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { [ -z "$lns" ] || leanset "$lns"; } && { [ -z "$aa" ] || autoallow "$aa"; }; return; }
+  [ ! -e "$PACK" ] || packok || return 1
   if [ -n "$tf" ]; then
     [ -r "$tf" ] && [ ! -d "$tf" ] || { echo "conveyor: --tracker-file $tf cannot be read" >&2; return 1; }
     tjson=$(jq -ce 'objects' "$tf" 2>/dev/null) \
@@ -2226,9 +2227,12 @@ doctor() {
   doctorgraph
   python3 -I -S "$CODE/pylib/dispatch.py" "$DISPATCHLOG" || echo "warning: cannot read waits from $DISPATCHLOG"
   if [ ! -e "$PACK" ]; then no "the pack $PACK" "run /conveyor-belt:setup"; readiness; return 1; fi
-  # A field this engine does not know, in a pack for a newer commit (packnewer(), lib/packread.sh): the pack is right,
-  # and the fix is to run the commit it names, not to correct the pack.
-  if ! e=$("$HERE/lib/pack.sh" check "$PACK" 2>&1); then
+  # Name ignored fields and the project's commit when it differs from the running engine.
+  if packok 2>/dev/null && [ -n "$PACK_NOTICE" ]; then
+    t=$(packruns)
+    [ "$t" != "$OWN" ] || t=''
+    echo "note: Conveyor ignores $(packfields "$PACK_NOTICE") in $PACK.${t:+ The project uses Conveyor commit $t.}"
+  elif ! e=$("$HERE/lib/pack.sh" check "$PACK" 2>&1); then
     t=$(packnewer "$e"); t=${t#"conveyor pack: $PACK: "}
     if [ -n "$t" ]; then no "a pack this Conveyor reads: ${t%%; run conveyor.sh install-service *}" "run ${t#*; run }"
     else no "a valid pack" "correct what the check names: ${e//$'\n'/; }"; fi

@@ -207,10 +207,7 @@ prereview() {
 # failed product check is its run's result) or next.
 cardtest() {
   local parsing=${parsecheck:-} checkbase=''
-  deferred=''
-  if [ "$n" = 0 ] && [ -e "$MAINRED" ]; then
-    checkbase=$(redbase "$c") || { block "$c" "$n" "$wt" "Could not read the checks for $c."; return; }
-  elif [ "$n" != 0 ] && pushbatch card; then deferred=batch; fi
+  cardtestplan || { block "$c" "$n" "$wt" "Could not read the test plan for $c."; return; }
   mergeparse; sx=$?; [ -z "$parsecheck" ] || return $sx
   # Each landing lint fix goes back to review before lintgate() checks for new or repeated findings.
   # Then the pre-push hook's persisted-contract check (contractgate(), lib/contract.sh): a refusal goes to one fix session and back to review the same way. Then the Test step begins, and main's push checks on the card's change (pushgate(), lib/contract.sh): a failure, or a run past its time limit, blocks it.

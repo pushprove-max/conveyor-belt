@@ -277,9 +277,13 @@ class Facts:
                 v = loads(t)
             except ValueError:
                 raise PackError(f"conveyor pack: {self.pack}: not JSON") from None
-            bad = packcheck(v, s)
+            ignored = []
+            bad = packcheck(v, s, ignored)
             if bad:
                 raise PackError("\n".join(f"conveyor pack: {self.pack}: {b}" for b in bad))
+            for obj, key, _ in ignored:
+                del obj[key]
+            self.ignored = [path for _, _, path in ignored]
             self._pack = (v, s)
         return self._pack
 
@@ -351,19 +355,22 @@ def _pattern(v, s, p, out):
         out.append(f"{p}: {enc(v)} does not match {s['pattern']}")
 
 
-def _fields(v, s, p, out):
+def _fields(v, s, p, out, ignored):
     out += [f"{p}.{k}: missing (required)" for k in s.get("required") or [] if k not in v]
     props, ap = s.get("properties") or {}, s.get("additionalProperties")
     for k, x in v.items():
         if props.get(k) is not None:
-            _errs(x, props[k], f"{p}.{k}", out)
+            _errs(x, props[k], f"{p}.{k}", out, ignored)
         elif p == "" and k in packgone():
             continue
         elif ap is False:
             path = f"{p}.{k}"
-            out.append(f"{path}: {MOVED.get(path) or TRACKER_SECRETS.get(path) or 'not a field of the schema'}")
+            if ignored is not None and path not in MOVED and path not in TRACKER_SECRETS:
+                ignored.append((v, k, path))
+            else:
+                out.append(f"{path}: {MOVED.get(path) or TRACKER_SECRETS.get(path) or 'not a field of the schema'}")
         elif isinstance(ap, dict):
-            _errs(x, ap, f"{p}.{k}", out)
+            _errs(x, ap, f"{p}.{k}", out, ignored)
 
 
 def _bounds(v, s, p, out):
@@ -383,7 +390,7 @@ def _conditional(v, s, p, out):
             _errs(v, s["then"], p, out)
 
 
-def _errs(v, s, p, out):
+def _errs(v, s, p, out, ignored=None):
     if not _typed(v, s, p, out):
         return
     _conditional(v, s, p, out)
@@ -399,9 +406,9 @@ def _errs(v, s, p, out):
         out.append(f"{p}: more than {s['maxItems']} items")
     if isinstance(v, list) and s.get("items") is not None:
         for i, x in enumerate(v):
-            _errs(x, s["items"], f"{p}[{i}]", out)
+            _errs(x, s["items"], f"{p}[{i}]", out, ignored)
     if isinstance(v, dict):
-        _fields(v, s, p, out)
+        _fields(v, s, p, out, ignored)
 
 
 def _picks(v, s, out):
@@ -436,13 +443,13 @@ def _reviews(v, s, out):
                    "screenshots into dir, or set before to false")
 
 
-def packcheck(v, s):
+def packcheck(v, s, ignored=None):
     """jq/packcheck.jq's check of the pack v against the schema s: each mismatch, [] when it passes."""
     out = []
     _unknown(s, "", out)
     if out:
         return out
-    _errs(v, s, "", out)
+    _errs(v, s, "", out, ignored)
     if not isinstance(v, dict):
         return out
     pl = v.get("plugin")

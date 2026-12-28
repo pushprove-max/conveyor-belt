@@ -22,7 +22,8 @@
       The panel's JSON. <status> is dashboard.sh's record for the usage file.
       With the Codex sessions folder it adds `codex`: Codex's own 7-day
       reading, never summed with Claude's. With project folders, `today`
-      counts only the sessions run in them; every other figure is the account's. The env PP_PRICES holds
+      counts only the sessions run in them. `outside` groups today's non-card Conveyor sessions on this machine
+      using the host file PP_HOST. The env PP_PRICES holds
       the pack's model prices, added models and aliases (its `prices`, as JSON), put over the built-in table (use_prices).
   dashboard_limit.py cards  < {cards: [...], prices, since, research}
       Conveyor's cards with each finished session, review and test run priced at list price.
@@ -202,6 +203,16 @@ def cached_usage(status, usage_path):
     return None, None
 
 
+def day_start(now):
+    return datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def build_host_cost(state, now):
+    midnight = day_start(now)
+    return {"Plans": _requests.ledger_cost([state], "plans/spend.jsonl", midnight, now),
+            "Self-heals": _requests.ledger_cost([state], "heals-spend.jsonl", midnight, now)}
+
+
 def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None):
     with _requests.request_cache_scope():
         return _build(status, usage_path, now, cache_dir, projects, sessions, roots)
@@ -272,11 +283,31 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     # Read from midnight itself, which is over 24 h back on the day the clocks go back.
     # The project's closing review copies are its own sessions too.
     roots = [*roots, _usage.closing_root()] if roots else roots
-    midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    midnight = day_start(now)
     lost = []
-    today = _requests.api_week(None, _requests.requests(projects, os.path.join(cache_dir, "limit-requests.json"), midnight, now, roots), now,
-                               _requests.codex_requests(codex_dirs, os.path.join(cache_dir, "codex-requests.json"), midnight, now, lost, roots),
-                               bool(lost), midnight)
+    places, cx_places = [], []
+    rows = _requests.requests(projects, os.path.join(cache_dir, "limit-requests.json"), midnight, now, places=places)
+    cx = _requests.codex_requests(codex_dirs, os.path.join(cache_dir, "codex-requests.json"), midnight, now, lost, places=cx_places)
+
+    def local(source, locations):
+        return None if source is None else [r for r, (cwd, _) in zip(source, locations) if _requests.under(cwd, roots)]
+
+    today = _requests.api_week(None, local(rows, places), now, local(cx, cx_places), bool(lost), midnight)
+    host = {}
+    if os.environ.get("PP_HOST"):
+        try:
+            with open(os.environ["PP_HOST"]) as f:
+                host = json.load(f)
+        except FileNotFoundError:
+            pass  # A checkout without a host file has no configured lanes.
+    checkout = roots[0] if roots else None
+    holders = _usage.project_states(host, checkout)
+    # Each terminal profile belongs exclusively to the Foreman, even before it saves a thread ID.
+    private = {os.path.join(state, "foreman/clients/codex/.codex/sessions") for state in holders}
+    private = {os.path.realpath(d) for d in private} - {os.path.realpath(d) for d in codex_dirs}
+    fm = _requests.codex_requests(private, os.path.join(cache_dir, "foreman-requests.json"), midnight, now, lost)
+    out["outside"] = _requests.outside_cost(((rows, places), (cx, cx_places)), host, checkout, midnight, now, holders, fm)
+    out["outsidePartial"] = rows is None or cx is None or bool(lost)
     out["today"] = {k: today[k] for k in ("windowStart", "spentUsd", "claudeUsd", "codexUsd", "estimatedUsd", "requests",
                                           "unpricedRequests", "unpricedModels", "complete")}
     json.dump(out, sys.stdout)

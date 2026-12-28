@@ -154,6 +154,32 @@ def _exchange(child, prompt, deadline):
     return bytes(data)
 
 
+def _spend(driver, output):
+    # These clients return usage on stdout. Keep only the counts, never the conversation.
+    path = os.path.join(common.FD, driver.cli + "-spend.jsonl")
+    script = r'''
+CODE=$1
+if [[ $2 == antigravity ]]; then
+    source "$CODE/lib/agy.sh"
+    base=null
+    if [[ -s $4 ]]; then
+        base=$(tail -n 1 "$4" | jq -c '.base')
+    fi
+    reader=$AGYREAD' | . + {base: {id: $cid, total: ([$b, .usage | objects] | agysum)}}'
+else
+    base=null
+    reader=$(<"$CODE/jq/opencoderead.jq")
+fi
+jq -Rcen --arg m "$3" --arg e '' --argjson s 0 --argjson agyb "$base" "$reader"' |
+    {time: (now | todateiso8601), base, step: {model, usage, tokens, unread}, usd: .usage.cost}' >> "$4"
+'''
+    try:
+        subprocess.run(["bash", "-eo", "pipefail", "-c", script, "foreman", common.CODE, driver.cli,
+                        driver.model or "", path], input=output, check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise Pause(f"Could not record {driver.cli} usage in {path}") from exc
+
+
 def _run(driver, argv, prompt, image=None):
     env = client.profile(getattr(driver, "cli", None))
     with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
@@ -174,7 +200,10 @@ def _run(driver, argv, prompt, image=None):
             argv, prompt = driver.attach(argv, prompt, path)
         if hasattr(type(driver), "envelope"):
             prompt = driver.envelope(argv, prompt)
-        return _child(argv, prompt, cwd, env)
+        output = _child(argv, prompt, cwd, env)
+        if driver.cli in ("opencode", "antigravity"):
+            _spend(driver, output)
+        return output
 
 
 def _child(argv, prompt, cwd, env):

@@ -21,7 +21,7 @@ batchcard() { # <push> <pushbatch> <change> <before> <after> [spine]
   # shellcheck disable=SC2016 # expanded by the project commands
   tune --argjson spine "${6-[\"s.test.sh\"]}" '.test.cardSpine = $spine |
     .test.checkCommand = "echo check-$CONVEYOR_CHECKS_BASE >> \"$STUB/ran\"; test ! -f broken" |
-    .test.fileCommand = "echo $CONVEYOR_TEST_FILE >> \"$STUB/ran\"; :"'
+    .test.fileCommand = "echo $CONVEYOR_TEST_FILE >> \"$STUB/ran\"; bash \"$CONVEYOR_TEST_FILE\""'
   loop control rules "push=$1" "pushbatch=$2" >/dev/null || fail "batch rules"
   fx_wt "$3" s.test.sh : a.js old "${BATCHMAIN[@]}"
   # shellcheck disable=SC2016 # expanded by fx_in
@@ -87,7 +87,7 @@ t_batchcardowed() {
   before=$(git -C "$origin" rev-parse main) || fail "read origin"
   loop control rules pushbatch=off >/dev/null || fail "disable batching"
   fx_in 'cd "$R" && ! push c7 7 && checkheld'
-  [ "$RC" = 0 ] && grep -qx s.test.sh "$STUB/ran" && grep -qx "check-$before" "$STUB/ran" &&
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/ran")" = "check-$before" ] &&
     [ "$(git -C "$origin" rev-parse main)" = "$before" ] ||
     fail "deferred checks lost on rule change: $(cat "$T/$CASE/run.out" "$STUB/ran" 2>&1)"
 }
@@ -145,6 +145,29 @@ t_batchowedreason() {
     fail "wrong hold for owed checks: $reason $(cat "$T/$CASE/run.out")"
 }
 
+# An unrelated red record must not force a follow-up to run the Spine or lose its linked failure at push.
+t_batchfollowup() {
+  local BATCHMAIN=(a.test.sh 'grep -qx old a.js') tip
+  # shellcheck disable=SC2016 # expanded by fx_in
+  batchcard on on 'echo broken > a.js' 'n=0
+    echo "{\"reds\":[]}" > "$MAINRED"' '
+    [ ! -e "$STUB/ran" ] && locked land "$c" "$n" "$wt" "follow-up" "{}"'
+  tip=$(git -C "$R" rev-parse HEAD) || fail "read follow-up landing"
+  fx_in 'cd "$R" && ! push c7 0'
+  [ "$RC" = 0 ] && grep -qx a.test.sh "$STUB/ran" &&
+    st 'select(.step == "push" and .result == "fail") | .reason' |
+      grep -Fq "a.test.sh (broken by the landing ${tip:0:12} of c7" ||
+    fail "push missed the follow-up landing: $(cat "$T/$CASE/run.out" "$STUB/ran" 2>&1)"
+}
+
+# A release fix with no issue must prove the repair before it lands.
+t_batchreleasefix() {
+  # shellcheck disable=SC2016 # expanded by fx_in
+  batchcard on on 'echo fixed > a.js' 'n=0
+    issue="{\"body\":\"Release fix: 1.2.3\"}"' ':'
+  [ "$(paste -sd, "$STUB/ran")" = check-,s.test.sh ] || fail "release fix deferred its tests"
+}
+
 # A main-red fix must check the whole failed range and run the Spine even with both rules on.
 t_batchcardred() {
   # shellcheck disable=SC2016 # expanded by fx_in
@@ -154,10 +177,25 @@ t_batchcardred() {
     [ "$(paste -sd, "$STUB/ran")" = "check-$base,s.test.sh" ]'
 }
 
+# A Foreman repair must run its full Test step even when another card owns the red entry.
+t_batchforemanrepair() {
+  # shellcheck disable=SC2016 # expanded by fx_in
+  batchcard on on 'echo fixed > a.js' 'n=0
+    mkdir -p "$TESTACTS" &&
+    jq -cn "{reds:[{card:\"cfix\", cases:[{case:\"a.test.sh: one\"}]}]}" > "$MAINRED" &&
+    jq -cn --arg c "$c" "{cards:[{card:\$c, file:\"a.test.sh\", title:\"Fix a.test.sh on main\", foreman:true}]}" > "$TACARDS" || exit 4' ':'
+  [ "$(paste -sd, "$STUB/ran")" = check-,s.test.sh ] || fail "Foreman repair deferred its tests"
+}
+
 # Either rule alone must leave the per-card check and Spine in place.
 t_batchcardoff() {
   batchcard on off 'echo fixed > a.js' '' ':'
   [ "$(paste -sd, "$STUB/ran")" = check-,s.test.sh ] || fail "batch off lost per-card checks"
+}
+# A follow-up must keep its checks and Spine when batching is off.
+t_batchfollowoff() {
+  batchcard on off 'echo fixed > a.js' 'n=0' ':'
+  [ "$(paste -sd, "$STUB/ran")" = check-,s.test.sh ] || fail "follow-up deferred with batching off"
 }
 t_batchcardlandonly() {
   batchcard off on 'echo fixed > a.js' '' ':'

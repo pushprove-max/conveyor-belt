@@ -140,7 +140,8 @@ def _needs_extras(records):
         if isinstance(eng, dict):
             t = _tag(eng, r)
             engines.append({"repo": t.get("repo"), "triage": t.get("triage"), "commit": t.get("commit"),
-                            "reason": t.get("reason"), "since": t.get("since")})
+                            "reason": t.get("reason"), "since": t.get("since"),
+                            **({"packNotice": True} if t.get("packNotice") else {})})
         tr = g(r, "snap", "needsYou", "testRules")
         if isinstance(tr, dict):
             t = _tag(tr, r)

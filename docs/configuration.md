@@ -17,9 +17,17 @@ gets each area rule file whose glob matches a path named in the issue's title or
 trailing path segments (when the path's first folder is not at the repository root and the full path exists in the
 checkout), in the pack's order and each file once.
 
-If an upgrade or another card adds a field to both the pack and its schema, a card already running ignores
-that field. It still checks the fields it knows and rejects names that neither schema lists.
-`conveyor.sh check` checks the whole pack against the schema of the engine it runs.
+Conveyor ignores pack fields it does not know. **Needs you** and `conveyor doctor` list those fields.
+Conveyor still rejects a wrong value for a field it knows. Run `conveyor.sh check` to find a misspelled
+field. Setup also checks field names.
+
+If a card adds a field to the schema and uses it in the pack, the running engine checks the pack before
+the card lands. If the engine does not know the field yet, the schema lands first. Conveyor keeps the
+setting in `.conveyor/pack-pending.json`. When an engine that knows the field runs, Conveyor adds the
+setting to the pack automatically.
+
+If Conveyor cannot read the pack, it starts no new cards. A push already in progress uses the last
+valid pack. Correct the file to let Conveyor start cards again.
 
 Some pack settings that this site names:
 
@@ -707,7 +715,8 @@ When a run fails, the card runs again only the files that did not pass. After a 
 [saved passes](#the-test-cache-of-the-full-test-suite) when the pack sets `test.cache` to `"manifest"`.
 
 Before each push, Conveyor runs the test files changed by the landings since the last push and those that
-failed in that push. Each file runs alone. If a file fails, Conveyor finds the landing that broke it, files
+failed in that push. For cards without an issue that left their tests to the push, it also runs the test files
+linked to their changes. Each file runs alone. If a file fails, Conveyor finds the landing that broke it, files
 a main-fix card, and holds the push ([Push](cards.md#push)).
 
 `push.check` in `.conveyor/project.json` turns this run on or off. It is on in a new project. Set it to `false`, and
@@ -721,9 +730,10 @@ on main first, even when Test before a push is off. The run starts before the se
 running and the loop can pick no queued card, or if a release waits for a commit in the batch. When every fix card
 of a failed release has landed, Conveyor pushes those fixes so `release-prep` can start again.
 
-With both `rules.push` and `rules.pushbatch` on, an ordinary card runs only its own changed test files before
-landing. The test files that the landings changed and `test.checkCommand` run on the batch before the push. A main-red fix
-card still runs the usual Test step and checks before landing. Turn either rule off to restore the usual checks
+With both `rules.push` and `rules.pushbatch` on, cards with or without an issue run only their own changed test
+files before landing. Follow-ups and self-heals also leave the batch tests and `test.checkCommand` to the push.
+Cards that repair a red main or fix a release still run the usual Test step and checks before landing.
+Turn either rule off to restore the usual checks
 on each card. If Conveyor builds itself, run the loop from an install so it cannot load unchecked changes from main.
 
 If a check fails, Conveyor holds the batch. The push line names the landing that broke the file, or says that the
@@ -748,13 +758,15 @@ Two settings in the control record change the run:
   pushed. A UTC time of day, `HH:MM`, makes it due once that time has come after a landing that is not pushed.
   `conveyor.sh control rules pushbatchwhen=<1-100|HH:MM>` sets it.
 - `pushbatchtests` sets which tests run. `linked` runs the test files that the landings
-  changed. After a failed push it also runs the files that failed. The other files run at a release.
+  changed. For a card without an issue that left its tests to the push, it also runs the files linked to
+  the card's changes. After a failed push it also runs the files that failed. The other files run at a release.
   Each file runs once unless it already passed with the same inputs. `all` runs
   every test file of main, each one alone, but not the pack's runners of the whole suite (`test.wholeCommands`).
   `conveyor.sh control rules pushbatchtests=<linked|all>` sets it.
 
 After a push test fails, both settings start from that run. Conveyor selects failed and unfinished files
-and the test files changed by newer landings. A second try that passed counts
+and the test files changed by newer landings. For newer cards without an issue that left their tests to the push,
+it also selects the files linked to their changes. A second try that passed counts
 as a pass. With `linked`, kept passes can reduce the list further. If the tested commit is outside the new
 commit's history or the push test settings, test commands or tools changed, Conveyor logs why and makes
 the usual selection. It does the same if any newer commit has no landing record, such as a commit you
@@ -978,6 +990,11 @@ file, starting with the one it used last. It ignores passes from earlier version
 matches, Conveyor skips the file, prints `-- ok <file> (cached)` and counts it as passed. If only an older pass
 matches, Conveyor runs the file again.
 
+Conveyor keeps a pass only if it can check what the file read and the inputs stayed the same. The run names
+each pass it could not keep and gives the reason. The Tests page shows the count for the last run with the
+cache. Each new kind of fault goes on the self-heals list. If an input changed during the run, the loop tries
+the file once more on a free slot when no card or push waits for one.
+
 When a test loads a Bash file or imports a Python module, Conveyor can keep the pass after you change the body of
 a function the test did not call. It checks the functions the test called, the names and order of all functions,
 and the code outside them. If the test also reads the file as text or prints a function, Conveyor checks the whole
@@ -1014,15 +1031,15 @@ The tracer skips `$TMPDIR`, `/usr`, `/lib`, `/proc`, `/dev`, `/tmp`, `/etc/ld.so
 `/etc/ubuntu-fips` and `/var/lib/crypto-config`.
   The run's own log folder does not count: Conveyor empties it for each run. The Git folders of a card's own
   worktree also do not count: its folder under the common Git folder's `worktrees/`, and the common Git folder
-  outside `worktrees/`. A read in the folder of another worktree still counts. The machine's host file and the shell
+  including the list in `worktrees/`. A read in the folder of another worktree still counts. The machine's host file and the shell
   test accelerator's build in your cache folder also do not count: they set where and how a test runs, not its
   result. The card runner also reads its case list and slot timer. For files run through `test.fileCommand`,
   Node can load its own program without losing the pass. Node's clock check and initial heap sizing do not
   count. A test that reads CPU or memory limits directly still records those paths.
   A program that you start by its name looks for itself in each `PATH` folder. A test file that runs through
   `test.fileCommand` under the tracer gets a `PATH` that finds the same programs with no lookup in your home folder,
-  and an empty `HOME` of its own. Your config, cache and data folders (`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and
-  `XDG_DATA_HOME`) stay the same. With `test.fullPerFile: true`, if a `PATH` folder is in your home folder,
+  and a private `HOME`. The runner sets `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` and
+  `XDG_DATA_HOME` under that home. With `test.fullPerFile: true`, if a `PATH` folder is in your home folder,
   start the program by its full path.
 
 With `"manifest"`, a suite run does not use the passes of an earlier suite run. Thus a file that always runs is not
@@ -1062,8 +1079,9 @@ result of the suite.
 
 ## Git settings of a test run
 
-Each test run gets its own git config in `GIT_CONFIG_GLOBAL`. This config includes your global git config, so a test
-keeps your name and email. It then sets `core.fsync=none`, `gc.auto=0`, `commit.gpgsign=false` and
+Each test file runs with its own home, cache, data, runtime and settings folders. A test that needs a list of
+worktrees must make its own repository. Conveyor ignores the main checkout's list of worktrees.
+The test's `GIT_CONFIG_GLOBAL` gives it a fixed test identity and sets `core.fsync=none`, `gc.auto=0`, `commit.gpgsign=false` and
 `advice.detachedHead=false`. A test that makes many commits does not wait for the disk or for git's automatic
 cleanup, and it needs no signing key. Your global git config does not change.
 
@@ -1229,9 +1247,10 @@ together. Each is a whole number of dollars from 1 to 100000, or `off`. At first
 `conveyor.sh control rules cardusd=<dollars|off>` and `conveyor.sh control rules issueusd=<dollars|off>` set them.
 
 Before each build, fix or rebase session, Conveyor adds up the cost of the steps in the card records, with the calls of
-the judge in their reviews and the fast
+the judge in their reviews, the split check and the fast
 resolver's call that merges conflicts with main (a `fit` line), at the list price of their models (the prices of [The Board](board.md#rules) and the pack's
-`prices`). The card counts its own steps. The
+`prices`). The limits for a card, an issue and a day exclude Foreman, lane, plan and self-heal sessions.
+The card counts its own steps. The
 issue counts the steps of all its cards and split parts, also the cards that `conveyor.sh retry` took out of the
 records. Other cards with no issue have no issue limit.
 
@@ -2726,7 +2745,7 @@ collaborator's new issues start in the queue. Test before a push, push, the judg
 judge can decline as rare (`judgeRare`) and the kinds it always accepts (`judgeAlways`). Land
 as is `pr` and Merge PR is `release`. Fix session is `resume`. The rules: P0 to P3 and follow-ups on, visible changes
 off, Split large issues on, Pick settings off, lint on, Test step on, Stop a card's tests at the first failure off, Only the Test step runs
-tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, changed and failed tests). Of the rules of
+tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, `pushbatchtests` set to `linked`). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
 `harmbatch` and `healbatch` are off, `serena` and Never build are empty, and

@@ -57,13 +57,16 @@ t_fullbatchcleanup() {
     fail "the next worker did not see the failed case cleaned up: $(cat "$d/out")"
 }
 
-# Only the suite runner sets the traced child's PATH. A miss in a host folder kept the pass out of the cache.
+# Only the suite runner sets the traced child's environment. A live home or PATH miss lost the pass.
 # The file list stands in for the tracer library. The child can check its search path without recording reads.
 t_packfulltracepath() {
   local d=$T/$CASE out
   setup '[]'
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -n '{testSlots:1, reserveCores:2}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "suite limits"
   mkdir -p "$d/bin" "$d/deps" && echo a.test.sh > "$d/files" &&
-    printf '%s\n' 'echo "child=$PATH"' > "$R/a.test.sh" || fail "cannot prepare the traced file"
+    printf '%s\n' '[[ $HOME == "$TMPDIR/home" && $GIT_CONFIG_GLOBAL == "$HOME/.gitconfig" &&
+      $XDG_CACHE_HOME == "$HOME/.cache" && -d $XDG_RUNTIME_DIR ]] &&
+      jq -e ".testSlots == 1 and .reserveCores == 2" "$XDG_CONFIG_HOME/conveyor/host.json" && echo "child=$PATH"' > "$R/a.test.sh" || fail "cannot prepare the traced file"
   out=$(cd "$R" && PATH="$d/bin:$PATH" CONVEYOR_SUITE_FILES=$d/files CONVEYOR_DEPS_DIR=$d/deps \
     CONVEYOR_DEPS_LIB=$d/files bash "$SRC/../.conveyor/test-full.sh" 2>&1) || fail "suite failed: $out"
   [[ $out == *child=* && $out != *"$d/bin:"* ]] || fail "the traced file still searches the host folder: $out"

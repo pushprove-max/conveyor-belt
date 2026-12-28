@@ -1897,10 +1897,11 @@ flaky entry. The card's Test step also runs the cases of that file that the flak
 running when the Test step's time limit stopped it is not flaky: it runs once more, and a pass then adds no flaky
 entry. A case that failed in it before the stop and then passed on the re-run still goes on the record.
 
-With `rules.push` and `rules.pushbatch` both on, an ordinary card runs only its own changed test files before
-landing. It keeps passes from before review and tests changes from a fix again. Before the push, Conveyor runs
-the batch tests and `test.checkCommand`. A main-red fix card still runs its usual checks and tests before
-landing. A fix for a failed batch check must pass the check from the start of that batch.
+With `rules.push` and `rules.pushbatch` both on, cards with or without an issue run only their own changed
+test files before landing. This includes follow-ups and self-heals. Conveyor keeps passes from before review
+and tests changes from a fix again. Before the push, it runs the batch tests and `test.checkCommand`.
+Cards that repair a red main or fix a release run their usual checks and tests before landing.
+A fix for a failed batch check must pass the check from the start of that batch.
 Turning off batching does not cancel checks that a landing still needs before the push.
 If Conveyor builds itself, run the loop from an install so it cannot load unchecked changes from the checkout.
 
@@ -2218,11 +2219,15 @@ is closed or landed on main, and it removes the hold on it. A part that landed w
 the parent open while the part is open.
 
 Before the loop pushes main, and before Push now, Conveyor runs the test files changed by the
-landings since the last push and those that failed in that push. When more than one file must run,
+landings since the last push and those that failed in that push. For each card without an issue that left
+its tests to the push, Conveyor also runs the test files linked to its changes. When more than one file must run,
 the pack sets `test.fileCommand` and more than one test slot is free, the
 files run side by side, each in its own process on its own test slot. With `test.cache` set to `"manifest"` and
 `test.fileCommand` set in the pack, Conveyor skips a file that passed on a card, in the full suite or before a push
 if the command and inputs still match. It keeps each file that passed on the first try even if another file failed.
+If Conveyor cannot keep a pass, the run lists the file and the reason. The Tests page shows how many passes
+Conveyor could not keep. If an input changed during the run, Conveyor queues one more run of that file.
+It waits for a free test slot outside the push. Cards and pushes take priority.
 A file with `noCache` set to `true` cannot use a kept pass.
 With batching on and `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file
@@ -2230,6 +2235,7 @@ once more, alone, on the same commit. A file that passes the second time counts 
 the flaky-test record, handles its flaky issue as for the pre-push hook below and names it on the pushed line.
 For each file that fails twice, Conveyor checks earlier landings in turn to find the one that broke it.
 The next push runs the failed and unfinished files and the test files that later landings changed.
+For each later card without an issue that left its tests to the push, it also runs the files linked to its changes.
 Other files that passed stay out, even if they passed on the second try or the run
 used `all`. The push panel and log show the counts. A second failure keeps the passes that still apply.
 When the push reaches the remote, Conveyor clears this record. For tests before a pull request merge,
@@ -2247,7 +2253,7 @@ It closes the card if each test file passed in that run or has a kept pass valid
 If the last open fix card lands, the loop pushes at once, even if the batch is not due.
 The Health panel and Needs you name the main-fix card as they do for a "Push
 blocked" card. When a run of every file failed and you then set `pushbatchtests` to `linked`, the next push runs the
-changed and failed test files on the same commit. Push landed and Push anyway skip the file run. With batching on or deferred
+files that `linked` selects on the same commit. Push landed and Push anyway skip the file run. With batching on or deferred
 checks due, both still run the batch checks on the commit the full suite tested. The file run
 needs `test.fileCommand`, or a `test.list` form that can give the test command one file. Without them, the push goes
 on without the run. With `push.check` off, or the Rules tab's **Test before a push** Off, the push goes on without

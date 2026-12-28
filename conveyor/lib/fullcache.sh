@@ -119,8 +119,8 @@ fullresult() { fullresults "$1" | grep -xF -- "$2"$'\tok' > /dev/null; } # <work
 # <worktree>.testlog (CONVEYOR_TEST_LOG, made empty for each run: the runner reads back what it wrote there, such as
 # .conveyor/test-changed.sh's kept selection), and of a path in it, go first: they are not an input of the test. So do
 # the reads of the worktree's own Git folders (#3157, the owner's answer): its Git folder (a linked worktree's
-# <common>/worktrees/<name>) and the common Git folder that git reads for it (its config and refs), but not the
-# common folder's worktrees/, which holds the other worktrees' folders. Both are git's absolute paths (rev-parse); when
+# <common>/worktrees/<name>) and the common Git folder, including its worktree list.
+# Tests that need a worktree list make their own repository. When
 # git gives none, no line goes. So do, by the owner's choice, the reads of the machine's host file
 # (${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json: the test runner reads where and how a file runs from it, not
 # its result) and of a sh-accel builtins library in its cache folder (conveyor/builtins-*.so under
@@ -130,27 +130,104 @@ fullresult() { fullresults "$1" | grep -xF -- "$2"$'\tok' > /dev/null; } # <work
 # tc_store() kept its pass under>", a line for each pass kept. The cache is pruned (tc_prune()) once, after the last
 # file, when any pass was kept, not after each one.
 fullstore() { # <worktree> <card's case list or empty> [<file never kept>...]
-  local f r m g='' c=''; local -A no=()
+  local f r m g='' c='' reason count=0 tmp retry_sha=''; local -A no=()
   FS_STORED=''
   for f in "${@:3}"; do no[$f]=1; done
   { read -r g; read -r c; } < <(git -C "$1" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null)
   [[ $g == /* && $c == /* ]] || { g=''; c=''; }
-  [ "$g" != "$c" ] || g='' # not a linked worktree: its Git folder is the common one, whose worktrees/ is not its own
+  [ "$g" != "$c" ] || g=''
   while IFS=$'\t' read -r f r; do
     m=$1.deps/${f//\//:}
-    [ "$r" = ok ] && [ -e "$m" ] && [ -z "${no[$f]:-}" ] && tc_complete "$m" || continue
-    L=$2 P=$1.testlog G=$g C=$c H=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json B=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins- awk 'function at(d) { return d != "" && (p == d || substr(p, 1, length(d) + 1) == d "/") }
+    [ "$r" = ok ] && [ -z "${no[$f]:-}" ] || continue
+    TC_STORED=''
+    {
+      tc_complete "$m" &&
+      L=$2 P=$1.testlog G=$g C=$c H=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json B=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins- awk 'function at(d) { return d != "" && (p == d || substr(p, 1, length(d) + 1) == d "/") }
       function so(b, n) { n = substr(p, length(b) + 1); return substr(p, 1, length(b)) == b && n ~ /^[^\/]+\.so$/ }
       { p = substr($0, 3); sub(/\t.*/, "", p) }
-      /^[fmd] / && (at(ENVIRON["P"]) || at(ENVIRON["G"]) || at(ENVIRON["C"]) && !at(ENVIRON["C"] "/worktrees") \
+      /^[DM] \.git\/worktrees$/ { next }
+      /^[fmd] / && (at(ENVIRON["P"]) || at(ENVIRON["G"]) || at(ENVIRON["C"]) && index(p, ENVIRON["C"] "/worktrees/") != 1 \
         || p == ENVIRON["H"] || so(ENVIRON["B"]) || (p != "" && p == ENVIRON["L"])) { next }
       { print }' "$m" > "$m.own" \
-      && mv -f "$m.own" "$m" || { rm -f "$m.own"; echo "conveyor: the pass of $f is not kept in the test cache"; continue; }
-    TC_NOPRUNE=1 tc_store "$1" "$f" "$m" 0 2>&1 || echo "conveyor: the pass of $f is not kept in the test cache"
-    [ -z "$TC_STORED" ] || FS_STORED+=$f$'\t'$TC_STORED$'\n'
+      && mv -f "$m.own" "$m" && TC_NOPRUNE=1 tc_store "$1" "$f" "$m" 0
+    } 2> "$1.deps/.reason" || rm -f "$m.own"
+    if [ -n "$TC_STORED" ]; then
+      FS_STORED+=$f$'\t'$TC_STORED$'\n'
+    else
+      count=$((count + 1))
+      reason=$(< "$1.deps/.reason")
+      tc_unkept "$1" "$f" "${reason:-the cache store failed without a diagnostic}" || echo "conveyor: could not record the unkept pass of $f" >&2
+    fi
   done < <(fullresults "$1")
+  if [ -z "${TC_RETRY:-}" ]; then
+    tmp=$(mktemp "$ST/.unkept.XXXXXXXX") && echo "$count" > "$tmp" && mv -f "$tmp" "$ST/unkept" || echo "conveyor: cannot save the unkept count for Tests" >&2
+  fi
   [ -z "$FS_STORED" ] || tc_prune "${ST:?}/testcache/v1"
 }
+
+tc_unkept() { # <worktree> <file> <reason>
+  local kind rc=0 sha tree base key tmp q=$ST/testcache/retry
+  printf 'conveyor: the test cache did not keep %s: %s\n' "$2" "$3" | tee -a "$1.test" >&2 || rc=1
+  case $3 in
+    *'sandbox can hide reads'*) kind='a sandbox can hide reads' ;;
+    *'complete manifest'*) kind='the trace is incomplete' ;;
+    *'cannot be read'*) kind='the manifest cannot be read' ;;
+    *': the input changed after the test read it'|*': the input changed while computing the digest'|*': conflicting observations'|*': the missing path now exists'|*': [Errno 2] No such file or directory:'*) kind='an input changed during the run' ;;
+    *'no lockfile or package manifest'*) kind='a linked folder has no package file' ;;
+    *) kind='the cache could not verify or write the pass' ;;
+  esac
+  healsadd test-cache 0 '' "$3" "[P2] conveyor/lib/testcache.sh did not keep a pass because $kind" review >/dev/null || rc=1
+  if [ "$kind" = 'an input changed during the run' ] && [ -z "${TC_RETRY:-}" ]; then
+    # A card's staged tree can disappear before the idle slot opens. Snapshot it once per run.
+    if [ -z "$retry_sha" ]; then
+      sha=$(git -C "$1" rev-parse --verify HEAD) && base=$(git -C "$1" rev-parse "$sha^{tree}") &&
+        tree=$(git -C "$1" write-tree) || return 1
+      if [ "$tree" != "$base" ]; then
+        sha=$(git -C "$1" commit-tree "$tree" -p "$sha" -m "Conveyor test cache retry") || return 1
+      fi
+      retry_sha=$sha
+    fi
+    key=$(tc_key "$2") &&
+      mkdir -p "$q" && tmp=$(mktemp "$q/.new.XXXXXXXX") && printf '%s\n' "$2" > "$tmp" &&
+      mv -f "$tmp" "$q/$retry_sha-$key" || return 1
+  fi
+  return "$rc"
+}
+
+# serve takes at most one queued file per maintenance turn. Removing the request before
+# starting the file and setting TC_RETRY keep a second changed input from looping.
+tc_idle() (
+  local job f sha wt fc mode key TC_CMD TC_SOURCE TC_RETRY=1 FS_STORED
+  local -x CONVEYOR_DEPS_LINKS CONVEYOR_DEPS_LIB CONVEYOR_DEPS_DIR
+  local SLOT_FIRST=idle CONVEYOR_TEST_LANDING=''
+  for job in "$ST"/testcache/retry/*; do
+    [ -f "$job" ] || return 0
+    pushbusy && return 0
+    cd "$MAIN" || return 1
+    sha=${job##*/}; sha=${sha%-*}
+    read -r f < "$job" && key=$(tc_key "$f") &&
+      [[ $sha =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ && ${job##*/} == "$sha-$key" ]] &&
+      git ls-tree -r --name-only "$sha" | testpaths | grep -Fx -- "$f" >/dev/null &&
+      packget test.cache mode test.fileCommand fc && [ "$mode" = manifest ] && [ -n "$fc" ] ||
+      { echo "conveyor: cannot verify the test or command for $job" >&2; continue; }
+    slot_pool || return 1
+    slot_try || return 0
+    wt=$(mktemp -d "$CARDS/cache-retry.XXXXXXXX") || return 1
+    trap 'pushwt "$wt"' EXIT
+    pushwt "$wt" "$sha" && CONVEYOR_DEPS_LIB=$(cardtrace "$wt") &&
+      CONVEYOR_DEPS_LINKS=$(tc_links "$wt") && TC_CMD=$(fullcmdkey "$wt" "test.fileCommand: $fc" noreport) ||
+      { echo "conveyor: cannot prepare the cache retry of $f" >&2; return 1; }
+    if pushbusy || slot_yield; then return 0; fi
+    TC_SOURCE=$sha CONVEYOR_DEPS_DIR=$wt.deps
+    ( cd "$wt" && slot_mine && export CONVEYOR_TEST_LOG=$wt.testlog CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_ONESLOT=1 &&
+      CONVEYOR_LOAD_FACTOR=$(loadfactor) && export CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_FACTOR &&
+      rm "$job" &&
+      fileeach one "$fc" "BEGIN { print ${TEST_TIMEOUT:-3600}; exit }" "$LOADSCALE" "$wt.testlog/files" "$f" ) ||
+      { echo "conveyor: cache retry failed for $f" >&2; return 1; }
+    fullstore "$wt" ''
+    return
+  done
+)
 # A card's run (tests(), lib/testrun.sh) under the read-manifest tracer: with the pack's test.cache "manifest" and
 # test.fileCommand set, and the tracer there (cachedeps()), prints the tracer and makes <worktree>.deps empty: tests()
 # gives both to the run (CONVEYOR_DEPS_LIB, CONVEYOR_DEPS_DIR), and fileeach() runs each file under it, its read

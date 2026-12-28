@@ -510,6 +510,9 @@ def parts(f, ks, ctl, since, defs, refs):
         return t
     t = keyed(f, "tests", ks.tests, made, previous=previous)
     if t is not None:
+        count = readtext(os.path.join(f.st, "unkept"))
+        if count is not None:
+            t["unkept"] = int(count)
         del t["_rowKeys"]
         del t["_scans"]
         if callable(ks.lines):

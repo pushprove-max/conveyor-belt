@@ -3064,7 +3064,17 @@ changes" beside them. **Save** sends each seat that changed, and no other. **Can
 leave the tab, the changes stay until you save or cancel them. A seat with no model in its table shows **All models, any
 effort**, and **Save** removes its list
 ([The judge's choice of seats](configuration.md#the-judges-choice-of-seats)). A
-card shows its seats in one list ([Settings for one card](#settings-for-one-card)). Under its figures, the **Cost** panel shows how
+card shows its seats in one list ([Settings for one card](#settings-for-one-card)). The **Cost** panel counts the split check in the cost of a card.
+For today it shows tokens and dollars for **Cards only** and for **Foreman**, **Lanes**, **Plans** and **Self-heals**.
+The last row adds those sessions to the cards in view. Only cards count toward the dollar limits.
+The Board reads Foreman and lane sessions on this machine. It gets plan and self-heal costs from each
+project's snapshot on the build machine. If a snapshot lacks these costs, the Board shows a warning.
+The token counts include cache writes and exclude cache reads. The Board reads the Claude and Codex logs for
+current and former Foreman sessions and lane work folders. This includes the Foreman's own Codex folder.
+Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan or self-heal call.
+Calls with no record stay out of these rows.
+
+Under its figures, the **Cost** panel shows how
 many cards landed in the last 7 days after 1, 2, 3 or more reviews: green count tiles after the label **Landed in the
 last 7 days**. Then it shows "First review GO: 50% of 4 reviewed cards that
 landed in the last 7 days": the share of those cards with a review whose first review was `GO`. With no such card, that line does not

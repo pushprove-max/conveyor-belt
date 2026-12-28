@@ -434,7 +434,7 @@ _PANELS_JQ='
   # The whole test on main of each record, while its last run fails (the mainTest of the snapshot): the issue it filed.
   | ($R // [] | map(. as $r | .snap.mainTest | objects | tag($r) | {repo, issue, url, cases, from, to, since})) as $tests
   # The commit of the plugin main a record that follows it did not take (needsYou.engine): the commit and why.
-  | ($R // [] | map(. as $r | .snap.needsYou.engine | objects | tag($r) | {repo, triage, commit, reason, since})) as $engines
+  | ($R // [] | map(. as $r | .snap.needsYou.engine | objects | tag($r) | {repo, triage, commit, reason, since} + (if .packNotice then {packNotice:true} else {} end))) as $engines
   # The last run of the test rules of a record, when it matched more files than the cap of one day and so filed none (needsYou.testRules).
   | ($R // [] | map(. as $r | .snap.needsYou.testRules | objects | tag($r) | {repo, triage, time, matched, cap})) as $testRules
   # The models the loop of a record runs or offers with no price (needsYou.prices), which Model prices lists.

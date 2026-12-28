@@ -939,14 +939,14 @@ servicerenew() {
   (cd "$MAIN" && CONVEYOR_MAIN=$MAIN "$BASH" "$e" install-service </dev/null)
 }
 # What the machine's Conveyor makes of this project's pack, when it serves the project on another commit than this
-# one: that commit's own check of the pack (its install's pack.sh). When it refuses the pack, "<its commit> TAB <the
+# one: that commit's runtime reader. When it refuses the pack, "<its commit> TAB <the
 # fields its schema does not name, or its check's lines> TAB <the project's commit (enginepin)>"; nothing when it
 # reads it. For doctor and health.
 machinerefuses() {
   local c o f p=''
   servedhere && c=$(machinecommit) && [ "$c" != "$OWN" ] && [ -f "$VERSIONS/$c/conveyor/lib/pack.sh" ] || return 0
-  o=$(bash "$VERSIONS/$c/conveyor/lib/pack.sh" check "$PACK" 2>&1) && return 0
-  f=$(sed -n 's/^conveyor pack: .*: \(\.[^:]*\): not a field of the schema$/\1/p' <<<"$o" | paste -sd, - | sed 's/,/, /g')
+  o=$(bash "$HERE/lib/servicepack.sh" "$VERSIONS" "$c" "$MAIN" 2>&1) && return 0
+  f=$(packfields "$o")
   enginepin p 2>/dev/null || p=''
   printf '%s\t%s\t%s\n' "$c" "${f:-${o//$'\n'/; }}" "$p"
 }

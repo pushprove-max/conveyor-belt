@@ -151,6 +151,7 @@ PUSHSTATE=$PUSHLAST.worker
 # written between the push's end and that read hid the push's own why, so the card's old push failure was given.
 PUSHFULL=$PUSHLAST.full
 push() { # <card> <issue> [<commit>]
+  local activepush=1
   local lk rc hk=$RELKEPT plog logs pwhy='' pcheck='' pproc=$BASHPID pstart=''
   local requested=${EPOCHREALTIME/[.,]/}
   plog=$PUSHLOGS/$(date -u +%Y%m%dT%H%M%SZ)-$BASHPID.log
@@ -1228,6 +1229,8 @@ landturn() { # <arguments of land>
   if [ -n "${LANDHEALSFIX:-}" ]; then locked land "$@"; return; fi
   exec {fd}>>"$HEALSFIX.turn" || { echo "cannot open the landing turn"; return 1; }
   if ! flock -n -s "$fd"; then
+    # The next pick retries pending settings. No card exists yet to record a wait against.
+    [ "$1" != pack-follow ] || return 0
     record "$1" "$2" start ok '{"of":"land","waitFor":"turn","healsFix":true}' &&
       flock -s "$fd" && record "$1" "$2" start ok '{"of":"land"}' ||
       { echo "cannot take the landing turn"; return 1; }

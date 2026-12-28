@@ -811,11 +811,19 @@ orderfix() { # <card>
 # The landing holds its share of RELLANDING (holdtake(), lib/push.sh) throughout, so a release run that begins
 # meanwhile waits for it to end before its suite reads main.
 land() { # <card> <issue> <worktree> <commit message> [extra json for the landed line]
-  local hk rc postargs=()
+  local hk rc postargs=() followlock
   holdtake; rc=$?
   [ $rc = 0 ] || { if [ $rc = 1 ]; then echo "$RELHELD"; else echo "the release hold could not be made; nothing was landed"; fi; return 1; }
   hk=$RELHOLDFD
+  if [ "$1" = pack-follow ]; then
+    local id rec='[]'
+    mkdir -p "$TESTACTS" && exec {followlock}>>"$TACARDS.lock" && flock "$followlock" || return 1
+    [ ! -e "$TACARDS" ] || rec=$(jq -ce '.cards | arrays' "$TACARDS") || return 1
+    id=$(tcfree "$rec") || return 1
+    set -- "$id" "${@:2}"
+  fi
   landone "$@" {hk}>&-; rc=$?; exec {hk}>&-
+  if [ -n "${followlock:-}" ]; then exec {followlock}>&-; fi
   if [ "${#postargs[@]}" != 0 ]; then
     wakeloop # the worker can push while the card finishes its follow-ups
     poststart "${postargs[@]}"
@@ -891,6 +899,12 @@ landone() { # <the arguments of land()>
   if [ "${kind:-}" = threeway ] || [ -n "${deferred:-}" ]; then
     parses "$3" || return $(($? + 2))
   fi
+  for h in "${paths[@]}"; do
+    [ "$h" = .conveyor/project.json ] || continue
+    GIT_INDEX_FILE="$3.index" packfit "$want" 2>&1 || { echo "the running engine refused the proposed pack"; return 1; }
+    want=$(GIT_INDEX_FILE="$3.index" git write-tree) || return 1
+    break
+  done
   # Exit 1 with nothing on stderr is a change; any other failure is git's own error, never read as a change.
   err=$(git diff --quiet "$base" -- "${paths[@]}" 2>&1); h=$?
   [ $h = 0 ] || { if [ $h = 1 ] && [ -z "$err" ]; then echo "main checkout has changes of its own to the card's files"

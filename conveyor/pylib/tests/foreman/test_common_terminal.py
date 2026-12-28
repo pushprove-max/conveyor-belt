@@ -405,6 +405,8 @@ class Terminal(Base):
             self.assertEqual(json.loads(common._read(self.path))["nativeId"], "two")
             self.assertEqual(self.launch("/foreman off\n"), 0)
             self.assertFalse(os.path.exists(self.path))
+            # Clearing or turning off the Foreman lost the threads needed for today's cost.
+            self.assertEqual(common._read(common.FD + "/threads").splitlines(), ["one", "two"])
             self.assertEqual(common.marked(), "")
             self.assertEqual(self.launch("fresh\n"), 0)
         self.assertEqual([native for _, native, _ in seen], [None, "one", None, None])

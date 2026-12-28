@@ -231,6 +231,9 @@ slot_yield() {
   for f in "$SLOT_DIR"/first/[0-9]*; do slot_held "$f" && return 0; done
   [ -z "${CONVEYOR_TEST_LANDING:-}" ] || return 1
   for f in "$SLOT_DIR"/first/land/[0-9]*; do slot_held "$f" && return 0; done
+  if [ "${SLOT_FIRST:-}" = idle ]; then
+    for f in "$SLOT_DIR"/first/card/[0-9]*; do slot_held "$f" && return 0; done
+  fi
   return 1
 }
 
@@ -238,8 +241,7 @@ slot_yield() {
 slot_claim() {
   local d=$SLOT_DIR/first f
   if [ "${SLOT_FIRST:-}" != push ]; then
-    [ -n "${CONVEYOR_TEST_LANDING:-}" ] || return 0
-    d+=/land
+    if [ -n "${CONVEYOR_TEST_LANDING:-}" ]; then d+=/land; else d+=/card; fi
   fi
   SLOT_CLAIM_FILE=$d/$BASHPID
   { mkdir -p "$d" && exec {SLOT_CLAIM}>>"$d/.$BASHPID" && flock "$SLOT_CLAIM" && mv -f "$d/.$BASHPID" "$SLOT_CLAIM_FILE"; } \
