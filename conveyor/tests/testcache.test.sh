@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the test results cache's lookup (cachehits(), lib/testcache.sh) scoped to the files a run selected, in a
-# card's run (cacheoff()) and in the run before a push (pushtests(), lib/pushrun.sh), the reused-pass test record
+# Engine cases: the test cache lookups scoped to the files a run selected, in a card's run (cacheoff())
+# and in the run before a push (pushtests(), lib/pushrun.sh), the reused-pass test record
 # (reusedrec()), and non-run cleanup and void-run precedence (norun() and voidrun(), lib/testrun.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -350,22 +350,98 @@ t_cacheoffpicked() {
     || fail "cacheoff with no TEST_FILES did not keep off the unchanged pass of b.test.sh: $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
 
-# The run before the push of c2 (pushtests()) selects lib/cart.test.js, the file linked to the landings, and $TESTCACHE
-# also holds a pass of lib/other.test.js, which no landing links. Bug it catches: pushtests() looked up every row of
-# $TESTCACHE, so each push hashed the inputs of every file ever kept, not only of the files it was to run. The
-# lookup must hash lib/cart.test.js's row and not lib/other.test.js's. The row of lib/cart.test.js holds its hash on
-# c2's inputs, so the push must still find that hit and not run the file again (a filter that drops every hit of a
-# selection would run it).
+# The push used to hash every pass, even files no landing selected, and missed the card's actual pass.
 t_cachepushfs() {
   pushfix true
+  tune '.test.cache = "manifest" | .test.report = {runner:"jest", format:"jest-json", env:{FORCE_COLOR:"0"}, args:"--json --outputFile=<file>"}'
   # shellcheck disable=SC2016 # expanded in the loop's shell
-  pushnow 'mkdir -p "${TESTCACHE%/*}" && { printf "lib/cart.test.js\tlib/cart.js\n" | cachesums "$CONVEYOR_MAIN" | awk -F"\t" -v OFS="\t" "{ \$1 = \$1 OFS \"c0\"; print }"
-      printf "h2\tc0\tlib/other.test.js\tlib/other.js\n"; } > "$TESTCACHE" || exit 1
-    eval "sums0 ()$(declare -f cachesums | tail -n +2)"; cachesums() { tee -a "$T/$CASE/hashed" | sums0 "$@"; }; push c2 2'
-  grep -qxF $'lib/cart.test.js\tlib/cart.js' "$T/$CASE/hashed" 2>/dev/null && ! grep -qF lib/other.test.js "$T/$CASE/hashed" \
-    || fail "the run before the push of c2 did not hash lib/cart.test.js's row alone: $(cat "$T/$CASE/hashed" "$T/$CASE/push.out" 2>&1)"
-  grep -qF '1 test file(s) linked to the landings since the last push passed before' "$T/$CASE/push.out" && ! grep -qF lib/cart.test.js "$STUB/ran" 2>/dev/null \
-    || fail "the run before the push of c2 ran lib/cart.test.js again though its pass on c2's inputs is in \$TESTCACHE: $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
+  pushnow 'pushcardpass lib/cart.test.js lib/cart-all.test.js || exit 1
+    eval "sums0 ()$(declare -f cachesums | tail -n +2)"
+    cachesums() { tee -a "$STUB/hashed" | sums0 "$@"; }
+    cd "$R" && pushtests c2 2 "$l2" "$base"' &&
+    grep -qxF lib/cart.test.js "$STUB/hashed" && ! grep -qF lib/cart-all.test.js "$STUB/hashed" &&
+    grep -qF '1 test file(s) linked to the landings since the last push passed before' "$T/$CASE/push.out" &&
+    [ ! -s "$STUB/ran" ] || fail "push missed the card pass or hashed unrelated files: $(cat "$STUB/hashed" "$T/$CASE/push.out" 2>&1)"
+}
+
+# A push looked only under test.fileCommand and missed the full suite's per-file pass.
+t_pushsuitecache() {
+  pushfix true
+  tune '.test.cache = "manifest" | .test.fullPerFile = true'
+  pushnow 'cd "$R" && pushpasslogs lib/cart.test.js &&
+    packget test.full full && TC_CMD=$(fullcmdkey "$R" "test.full: $full") &&
+    fullstore "$R" "" && unset TC_CMD &&
+    pushtests c2 2 "$l2" "$base"' &&
+    grep -qF "passed before with the same inputs" "$T/$CASE/push.out" &&
+    [ ! -s "$STUB/ran" ] || fail "push missed the suite pass: $(cat "$T/$CASE/push.out" 2>&1)"
+}
+
+# A push hid the tracer's failure reason when it ran without the cache.
+t_pushcachewhy() {
+  pushfix true
+  tune '.test.cache = "manifest"'
+  pushnow 'cachedeps() { echo "tracer build failed" >&2; return 1; }
+    cd "$R" && pushtests c2 2 "$l2" "$base"'
+  grep -qF "tracer build failed" "$T/$CASE/push.out" && grep -qxF "$l2 lib/cart.test.js" "$STUB/ran" ||
+    fail "missing tracer error or test run: $(cat "$T/$CASE/push.out" 2>&1)"
+}
+
+# A failed push lost its two good passes. A later edit to one input must expire just its reader.
+t_pushpartialcache() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
+  pushfix true
+  tune '.test.cache = "manifest"'
+  echo first > "$R/dep"
+  echo 'cat dep' > "$R/lib/read.test.js"
+  echo : > "$R/lib/plain.test.js"
+  git -C "$R" add lib dep && git -C "$R" commit -qm tests || fail "add linked files"
+  pushnow 'cd "$R" && tip=$(git rev-parse HEAD) &&
+    record c3 3 landed ok "$(jq -cn --arg sha "$tip" "{sha: \$sha, product:false}")" || exit 1
+    echo "{\"pid\":$BASHPID}" > "$PUSHING"
+    pushtests c3 3 "$tip" "$base" && exit 2
+    jq -e ".files | (.chosen | length) == 3 and .failed == [\"lib/cart.test.js\"]" "$PUSHING" || exit 3
+    echo : > lib/cart.test.js && git commit -qam fix || exit 4
+    : > "$STUB/ran"
+    pushtests c4 4 "$(git rev-parse HEAD)" "$base" &&
+      jq -e ".files | .chosen == [\"lib/cart.test.js\"] and .done == .chosen" "$PUSHING" &&
+      [ "$(cut -d" " -f2 "$STUB/ran")" = lib/cart.test.js ] || exit 5
+    echo second > dep && git commit -qam input || exit 6
+    : > "$STUB/ran"
+    pushtests c5 5 "$(git rev-parse HEAD)" "$base" &&
+      [ "$(cut -d" " -f2 "$STUB/ran")" = lib/read.test.js ]' &&
+    grep -qF '2 test file(s) linked to the landings since the last push passed before' "$T/$CASE/push.out" ||
+    fail "push lost good passes, counted skipped files or missed a changed read ($?): $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
+}
+
+# A retry pass must not suppress the next push at a new commit with identical test inputs.
+t_pushretryuncached() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
+  pushfix true
+  tune '.test.cache = "manifest"'
+  printf '%s\n' 'echo "$1" >> "$STUB/ran"' '[ "$(wc -l < "$STUB/ran")" -gt 1 ]' > "$STUB/one"
+  pushnow 'cd "$R" && pushtests c2 2 "$l2" "$base" &&
+    [ "$(wc -l < "$STUB/ran")" -eq 2 ] && git commit --allow-empty -qm next &&
+    pushtests c3 3 "$(git rev-parse HEAD)" "$base"' &&
+    [ "$(wc -l < "$STUB/ran")" -eq 3 ] || fail "push reused a retry: $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
+}
+
+# All must run and count even a cached file, and save new passes except those marked noCache.
+t_pushallcache() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
+  pushfix true
+  tune '.test.cache = "manifest" | .test.wholeCommands = [] | .test.files["a.test.sh"].noCache = true'
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  echo good > "$R/lib/cart.js"
+  echo : > "$R/lib/cart-all.test.js"
+  git -C "$R" commit -qam fix || fail "fix cart"
+  pushnow 'cd "$R" && pushcardpass lib/cart.test.js || exit 1
+    echo "{\"pid\":$BASHPID}" > "$PUSHING"
+    pushtests c3 3 "$(git rev-parse HEAD)" "$base" &&
+      jq -e ".files | (.chosen | sort) == [\"a.test.sh\",\"lib/cart-all.test.js\",\"lib/cart.test.js\"] and .done == .chosen" "$PUSHING" &&
+      compgen -G "$ST/testcache/v1/$(tc_key lib/cart-all.test.js)-*" &&
+      ! compgen -G "$ST/testcache/v1/$(tc_key a.test.sh)-*"' &&
+    [ "$(cut -d" " -f2 "$STUB/ran" | sort)" = $'a.test.sh\nlib/cart-all.test.js\nlib/cart.test.js' ] ||
+    fail "all skipped a cached file or miscounted progress: $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
 }
 
 # reusedrec() (lib/testcache.sh) writes the extra fields of a test pass that reuses an earlier pass (cardlanding(),

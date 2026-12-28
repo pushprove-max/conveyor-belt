@@ -6,7 +6,7 @@
 # links give each landing since the last push (testsel() narrow, of the landing's own change: the union, in order),
 # each failed file run once more alone after the others end. A commit whose run passed ($PUSHED.tested;
 # PUSHTESTED names another such file) is not run again,
-# nor a file whose pass in the test results cache holds with the commit's inputs (cachehits(), lib/testcache.sh).
+# nor a file whose pass in the test cache holds with the commit's inputs (tc_check(), lib/testcache.sh).
 # With the rule Push after a combined test run on and its pushbatchtests all, every test file of the commit in their
 # place (testtracked(), less the pack's runners); the pass includes the batch mode and base, so a pass of linked files
 # does not clear a push that the owner then asked all the files for. Never a test runner or the whole
@@ -53,7 +53,9 @@ pushreadfail() {
 }
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
-  local -A fat=() hit=() # fat: why each failed file failed (pushfile()), which the reason gives after the landing that broke it; hit: cachehits()
+  local -A fat=() # why each failed file failed (pushfile()), which the reason gives after the landing that broke it
+  local mode trace='' skip run=() how=one TC_CMD TC_BATCH FS_STORED
+  local -x CONVEYOR_DEPS_LINKS
   shift 3
   local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() TEST_SPINE own=()
   local rows owed='' saved=() retry=() recovered=() start
@@ -71,7 +73,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     [ "${PUSHBY:-}" != full ] && [ ! -f "$ST/push.check.off" ] || return 0
     pushcheck || { echo "conveyor: the push check is off (push.check, control push-check): no test file runs before the push" >&2; return 0; }
   fi
-  packget test.command tc test.fileCommand fc test.list lm || { why='packget failed before the push'; pushreadfail; return 1; }
+  packget test.command tc test.fileCommand fc test.list lm test.cache mode || { why='packget failed before the push'; pushreadfail; return 1; }
   if [ -z "$tc" ]; then
     echo "conveyor: before the push: $TESTNOTYET" >&2
     [ -n "$batch" ] || return 0
@@ -133,13 +135,36 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       [ -z "$TEST_SPINE" ] || what="in the Card Spine or $what"
     fi
   fi
-  # The files whose last pass in the test results cache read the same inputs as the commit has (cachehits(),
-  # lib/testcache.sh): a linked one does not run again, as that pass (a card's Test step, most often) holds on the
-  # commit. With pushbatchtests all every file still runs, but such a file runs untraced: its list of inputs is fresh.
-  [ ${#fs[@]} = 0 ] || while IFS= read -r f; do [ -z "$f" ] || hit[$f]=1; done < <(cachehits "$wt" '' "$(printf '%s\n' "${fs[@]}")" 2>/dev/null)
-  if [ -z "$all" ] && [ ${#hit[@]} != 0 ]; then
-    l=${#fs[@]}; mapfile -t fs < <(for f in "${fs[@]}"; do [ -n "${hit[$f]:-}" ] || printf '%s\n' "$f"; done)
-    echo "conveyor: before the push of ${sha:0:12}, $((l - ${#fs[@]})) test file(s) $what passed before with the same inputs and do not run again" >&2
+  if [ ${#fs[@]} != 0 ] && [ "$mode" = manifest ] && [ -n "$fc" ]; then
+    local per full cardkey suitekey='' cachewhy=''
+    if ! trace=$(cardtrace "$wt"); then cachewhy='cannot start the read tracer'
+    elif ! CONVEYOR_DEPS_LINKS=$(tc_links "$wt"); then cachewhy='cannot read linkFromMain'
+    elif ! skip=$(tc_nocache); then cachewhy='cannot read test.files'
+    elif ! TC_CMD=$(fullcmdkey "$wt" "test.fileCommand: $fc" noreport); then cachewhy='cannot read the push command inputs'
+    elif ! cardkey=$(fullcmdkey "$wt" "test.fileCommand: $fc"); then cachewhy='cannot read the card command inputs'
+    elif ! packget test.fullPerFile per test.full full; then cachewhy='cannot read the full suite settings'
+    elif [ "$per" = true ] && ! suitekey=$(fullcmdkey "$wt" "test.full: $full"); then cachewhy='cannot read the full suite inputs'
+    elif ! TC_BATCH=$(mktemp); then cachewhy='cannot make the file for input checks'
+    fi
+    if [ -n "$cachewhy" ]; then
+      echo "conveyor: before the push, Conveyor $cachewhy. All selected files run without the test cache." >&2
+      trace=''
+    else
+      for f in "${fs[@]}"; do
+        if [[ -z $all && $'\n'$skip$'\n' != *$'\n'"$f"$'\n'* ]]; then
+          tc_check "$wt" "$f" && continue
+          [ "$cardkey" != "$TC_CMD" ] && TC_CMD=$cardkey tc_check "$wt" "$f" && continue
+          [ -n "$suitekey" ] && TC_CMD=$suitekey tc_check "$wt" "$f" && continue
+        fi
+        run+=("$f")
+      done
+      rm -f "$TC_BATCH"
+      l=${#fs[@]}
+      fs=("${run[@]}")
+      if [ "$l" != "${#fs[@]}" ]; then
+        echo "conveyor: before the push of ${sha:0:12}, $((l - ${#fs[@]})) test file(s) $what passed before with the same inputs and do not run again" >&2
+      fi
+    fi
   fi
   if [ ${#fs[@]} != 0 ]; then
     [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
@@ -147,22 +172,26 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     # More than one file, and a slot of the pool free beside the run's own: side by side (pushside()); else one at a time.
     if [ ${#fs[@]} -gt 1 ] && [ -n "$fc" ] && [ $((SLOT_N - $(slot_used))) -gt 0 ]; then
       echo "conveyor: before the push of ${sha:0:12}, ${#fs[@]} test file(s) $what run, each alone, side by side on the free test slots (${#lands[@]} landing(s) since the last push)" >&2
-      pushside "$wt" "$fc" "${fs[@]}"
+      how=side
     else
       echo "conveyor: before the push of ${sha:0:12}, ${#fs[@]} test file(s) $what run, each alone (${#lands[@]} landing(s) since the last push)" >&2
+    fi
+    if [ "$how" = side ] || [ -n "$trace" ]; then
+      pushside "$wt" "$fc" "${fs[@]}"
+    else
       i=0
       for f in "${fs[@]}"; do
-        pushfile "$wt" "$f" "${hit[$f]:-}" || bad+=("$f")
+        pushfile "$wt" "$f" || bad+=("$f")
         i=$((i + 1)); pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]:0:i}")" "$(printf '%s\n' "${bad[@]}")"
       done
     fi
-    # The passes those runs traced are kept (cachekeep()), so a later push or card takes them while their inputs hold;
-    # never of a file whose run failed (a `fail` line in <worktree>.rerun), though its log has `-- ok` for it: the
-    # command's exit status decides, and a step of the command beside the tests (before or after them) can fail the file alone.
-    { [ ${#bad[@]} = 0 ] || printf 'fail\t%s\n' "${bad[@]}"; } > "$wt.rerun"
-    cachekeep "$wt" "$wt.log" 2>/dev/null || :
+    # Save first attempts only, even when another file failed. A retry can clear the push but earns no pass.
+    if [ -n "$trace" ]; then
+      local no=()
+      [ -z "$skip" ] || mapfile -t no <<<"$skip"
+      fullstore "$wt" '' "${no[@]}" "${bad[@]}" >&2
+    fi
     if [ ${#bad[@]} != 0 ]; then
-      # cachekeep rejects a pass if it also sees the first run's -- FAIL line.
       mv "$wt.testlog" "$wt.firstlog" && mkdir "$wt.testlog" || {
         why='cannot separate the first test logs from the retry before the push'
         [ -n "$SLOT_HOME" ] || slot_free
@@ -178,10 +207,8 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
         else bad+=("$f"); fat[$f]=$(head -n 1 "$wt.failat" 2>/dev/null); fi
       done
       pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${bad[@]}")"
-      { [ ${#bad[@]} = 0 ] || printf 'fail\t%s\n' "${bad[@]}"; } > "$wt.rerun"
-      cachekeep "$wt" "$wt.log" 2>/dev/null || :
     fi
-    # The runs that look for the landing that broke a file go untraced (<fresh> 1): no cachekeep() reads <worktree>.at's.
+    # The runs that look for the landing that broke a file go untraced (<fresh> 1).
     for f in "${bad[@]}"; do
       by=''
       for ((i = ${#lands[@]} - 1; i >= 0; i--)); do
@@ -245,7 +272,7 @@ pushcheck() {
 # A worktree of the run before the push (pushtests()), or of a run alone on main's history (blamed(), lib/redfix.sh), with main's dependency links, made anew at <commit>; with no
 # commit, removed.
 pushwt() { # <worktree> [<commit>]
-  git worktree remove --force "$1" 2>/dev/null; rm -rf "$1" "$1.testlog" "$1.firstlog" "$1.failat" "$1.rerun"; git worktree prune 2>/dev/null
+  git worktree remove --force "$1" 2>/dev/null; rm -rf "$1" "$1.testlog" "$1.firstlog" "$1.failat" "$1.deps" "$1.gitconfig" "$1.test"; git worktree prune 2>/dev/null
   [ -n "${2:-}" ] || return 0
   git worktree add -q --detach "$1" "$2" > /dev/null 2>&1 && deps "$1" > /dev/null && mkdir -p "$1.testlog"
 }
@@ -254,10 +281,8 @@ pushwt() { # <worktree> [<commit>]
 # folder, the load factor (CONVEYOR_LOAD_FACTOR: loadfactor()) and CONVEYOR_TEST_TIME, which a test.fileCommand the
 # Board's Record CPU time wrapped calls (cputwrap()). When it fails, <worktree>.failat says why, a line each: `it
 # failed at <place>` for each place its output's stack traces say it failed (failat(), lib/failat.sh), or, when it ran
-# past its time limit, that limit with the load factor it was scaled by. With <fresh> set (the test results cache holds
-# a pass of the file with the inputs it has here: pushtests(); or no cachekeep() reads the trace: the landing search
-# in <worktree>.at), CONVEYOR_TEST_NOTRACE=1 tells the command that its list
-# of inputs is fresh, so it need not trace the file's reads (`TESTRUN inputs`).
+# past its time limit, that limit with the load factor it was scaled by. With <fresh> set, the landing search
+# in <worktree>.at tells the command to skip tracing.
 pushfile() { # <worktree> <test file> [<fresh>]
   local cmd n=0 rc f s
   rm -f "$1.failat"; cmd=$(mapone "$1" "$2" '') || return 1
@@ -273,17 +298,15 @@ pushfile() { # <worktree> <test file> [<fresh>]
   elif [ $rc != 0 ]; then tail -n "+$((n + 2))" "$1.log" 2>/dev/null | failat "$1" | sed 's/^/it failed at /' > "$1.failat"; fi
   return $rc
 }
-# The test files <file>... run side by side in <worktree> (pushtests(), with more than one to run and a slot of the
-# pool free beside the run's own), through fileeach() side (lib/fileeach.sh): each file in its own process, on a test
+# The test files <file>... run through fileeach() side or, for a traced serial run, one (lib/fileeach.sh):
+# each file in its own process, on a test
 # slot of its own (the slot the run holds, then slots of the pool as they come free), with the pack's <test.fileCommand>
 # and what pushfile() gives one file: its time limit too, testTimeout times the load factor. Their output is added to
 # <worktree>.log, in the files' order. Each file with no `-- ok` line is added to the caller's bad for a retry.
-# The caller's hit names the
-# files whose list of inputs is fresh, each run with CONVEYOR_TEST_NOTRACE=1. While they run, and at their end, the
+# While they run, and at their end, the
 # push record names the files done and failed (pushprog()).
 pushside() { # <worktree> <test.fileCommand> <file>...
   local w=$1 fc=$2 f s lf l=$1.testlog/files wp me=$BASHPID; shift 2
-  rm -f "$w.fresh"; [ ${#hit[@]} = 0 ] || printf '%s\n' "${!hit[@]}" > "$w.fresh"
   lf=$(loadfactor); s=$(awk -v n="${TEST_TIMEOUT:-3600}" -v f="$lf" "$LOADSCALE")
   # While the files run, the push record names those whose end line the run's log has (pushprog()), each second.
   # sleep: the run's log has no event to wait on, and the watcher is ended as the run ends. It holds none of the
@@ -294,12 +317,13 @@ pushside() { # <worktree> <test.fileCommand> <file>...
   # fileeach()'s own limit of a file is the number its FILELIMIT program prints: here testTimeout, for every file. It
   # never grows (CONVEYOR_LOAD_LIVE empty: fe_grow(), lib/fileeach.sh), as pushfile()'s run of one file and the line
   # below that names the limit ($s) keep it.
-  ( cd "$w" && unset CONVEYOR_STDB_SOCK && { [ -n "$SLOT_HOME" ] || slot_mine; } && export CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$w.testlog \
+  ( { [ -z "$trace" ] || [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$w.gitconfig"; } &&
+    cd "$w" && unset CONVEYOR_STDB_SOCK && { [ -n "$SLOT_HOME" ] || slot_mine; } && export CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$w.testlog \
+      CONVEYOR_DEPS_DIR=${trace:+$w.deps} CONVEYOR_DEPS_LIB=$trace \
       CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_LIVE='' CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_NOTRACE='' CONVEYOR_TEST_FAILFAST='' \
-    && fileeach side "{ ! grep -qxF -- \"\$CONVEYOR_TEST_FILE\" $(printf %q "$w.fresh") 2>/dev/null || export CONVEYOR_TEST_NOTRACE=1; }; $fc" \
+    && fileeach "$how" "$fc" \
       "BEGIN { print ${TEST_TIMEOUT:-3600}; exit }" "$LOADSCALE" "$l" "$@" < /dev/null 8>&- ) >> "$w.log" 2>&1
   kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
-  rm -f "$w.fresh"
   for f; do
     ! grep -qxF -- "-- ok $f" "$l" 2>/dev/null || continue
     bad+=("$f")

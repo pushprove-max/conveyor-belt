@@ -696,8 +696,8 @@ card is still on the belt, when another card landed after it started, or when it
 runs tests** was on. A main-red fix card keeps its Test step always. The rule is refused while **Only the Test
 step runs tests** is on, and that rule is refused while this one is Off with 1 card: no test would run before a card
 lands. The card's test line has the result `skipped`, and its reason is `the rule Test step is Off with 1 card and
-Cards at once is 1: the card's own tests did not run`. The run before a push has no pass to reuse, so it runs each
-linked test file. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
+Cards at once is 1: the card's own tests did not run`. The run before a push has no pass from that step. It can
+still reuse a pass with the same inputs from an earlier run. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
 `teststep=on`.
 
 Use **Mutation check** on the Tests page to [check a file](../conveyor/README.md#mutation-checks).

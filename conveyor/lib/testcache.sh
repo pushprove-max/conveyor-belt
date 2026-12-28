@@ -104,7 +104,7 @@ cachekeep() { # <worktree> [<log>]
 # has there (cacheoff(); mainred.sh verdicts(): its inputs did not change since that pass). A reads line (`-` before
 # its hash, cachekeep()) matches no hash, so its files are not hashed. Given at, each as
 # `<file>\t<the commit of the run that passed it>`. Given files (one a line) that name one or more, only their rows are
-# hashed and named (cacheoff(): the card's TEST_FILES; pushtests(): the files it is to run); with none, every row.
+# hashed and named (cacheoff(): the card's TEST_FILES); with none, every row.
 cachehits() { # <worktree> [at] [files]
   [ -s "$TESTCACHE" ] || return 0
   F=${3:-} awk -F'\t' 'BEGIN { n = split(ENVIRON["F"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { s[a[i]] = 1; k++ } }

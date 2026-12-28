@@ -28,16 +28,17 @@ batchfixture() { # <on|off> <check command>
 # A transient failure held the push and started a main-fix card without a second run on the tip.
 t_pushretryalone() {
   pushfix true
+  tune '.test.cache = "manifest"'
   cat > "$STUB/one" <<'EOF'
 echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"
 if [ ! -f "$STUB/first" ]; then
   touch "$STUB/first"
   echo first-failure
-  printf 'TESTRUN inputs\t%s\tlib/cart-all.test.js\n-- FAIL %s\n' "$1" "$1" > "$CONVEYOR_TEST_LOG/first-run"
+  echo "-- FAIL $1" > "$CONVEYOR_TEST_LOG/first-run"
   exit 1
 fi
 echo second-pass
-printf 'TESTRUN inputs\t%s\tlib/cart.js\n-- ok %s\n' "$1" "$1" > "$CONVEYOR_TEST_LOG/second-run"
+echo "-- ok $1" > "$CONVEYOR_TEST_LOG/second-run"
 EOF
   pushnow
   [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$l2" ] &&
@@ -46,8 +47,8 @@ EOF
     jq -es 'map(select(.step == "pushed")) | length == 2 and all(.flaky.files == ["lib/cart.test.js"])' "$ST/cards.jsonl" >/dev/null &&
     jq -e --arg s "push ${l2:0:12}" 'any(.entries[]; .case == "lib/cart.test.js" and .source == $s)' "$ST/flaky.json" >/dev/null &&
     [ "$(grep -E 'first-failure|second-pass' "$T/$CASE/cards/pushtest.log")" = $'first-failure\nsecond-pass' ] &&
-    [ "$(cut -f2- "$ST/testpasses.tsv")" = "$l2"$'\tlib/cart.test.js\tlib/cart.js' ] ||
-    fail "wrong push, attempts, flaky record or cached inputs: $(cat "$STUB/ran" "$T/$CASE/push.out" "$ST/testpasses.tsv" 2>&1)"
+    ! compgen -G "$ST/testcache/v1/*" ||
+    fail "wrong push, attempts, flaky record or cached retry: $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
 }
 
 # Reusing the pass after a transport failure used to lose the flaky files on the pushed lines.
@@ -108,9 +109,9 @@ EOF
 t_batchspine() {
   local tip
   batchfixture on 'echo "$CONVEYOR_CHECKS_BASE $(git rev-parse HEAD) $PWD" >> "$STUB/checked"'
+  tune '.test.cache = "manifest"'
   pushnow 'poststart "$base" "$l1" "$l2"
-    mkdir -p "${TESTCACHE%/*}" && printf "lib/cached.test.js\tlib/cart.js\n" | cachesums "$CONVEYOR_MAIN" |
-      awk -F"\t" -v OFS="\t" "{ \$1 = \$1 OFS \"c0\"; print }" > "$TESTCACHE" || exit 1
+    pushcardpass lib/cached.test.js || exit 1
     echo "$tip" > "$PUSHED.tested"
     push c2 2'
   [ ! -e "$ST/postcheck.base" ] &&

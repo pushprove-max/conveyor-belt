@@ -158,7 +158,7 @@ fullstore() { # <worktree> <card's case list or empty> [<file never kept>...]
 cardtrace() { # <worktree>
   local mode fc
   packget test.cache mode test.fileCommand fc 2>/dev/null && [ "$mode" = manifest ] && [ -n "$fc" ] || return 1
-  rm -rf "$1.deps" && mkdir -p "$1.deps" && cachedeps 2>/dev/null
+  rm -rf "$1.deps" && mkdir -p "$1.deps" && cachedeps
 }
 # Only after the slot wait and runfiles: a dependency may have changed since selection.
 # Replace cacheoff's miss reason with the source of each verified whole pass.

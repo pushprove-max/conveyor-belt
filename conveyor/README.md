@@ -2046,8 +2046,9 @@ given. The Board shows it with the test step (`changed: 7 files (map)
 runs the test files the test map and the links give each landing since the last push, each in its own process,
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
 `conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. It
-does not run a file whose kept pass in the test results cache has the inputs that main has (a card's Test step keeps
-one), unless the rule Push after a combined test run is on and its `pushbatchtests` is `all`, which runs every file.
+skips a file when the pack sets `test.cache` to `"manifest"` and sets `test.fileCommand`, and a pass from a card,
+the full suite or a push still matches the command and inputs. A file with `noCache` always runs.
+With Push after a combined test run on and `pushbatchtests` set to `all`, every file runs.
 After all files finish, Conveyor runs each failed file once more, alone, on the same commit. A file that passes
 then counts as passed and appears as flaky on the pushed line. Only a file that fails twice runs on the earlier
 landings in turn, goes to the main-fix card of main's commit naming the landing that
@@ -2378,15 +2379,15 @@ file and read the changed file still gets on the list, unless the changed file i
 `tests.patterns` in `.conveyor/project.json` match, other than documents `.md`, `.txt`, `.rst` and suite runners): a change to one test file adds no other test file through the cache. The test
 map and the test links give a card the tests of a test file. A kept pass that names more inputs than half the files
 that the repository tracks (and more than `TESTCACHE_WHOLE` in `lib/testcache.sh`) adds no test file at all: such a
-test file reads most of the repository, and it would get on every card's list. The card's test log, and the log of the test run
-before a push, name such a pass with a `conveyor: <file> read <n> paths` line. A file that the change adds or deletes changes only the folder
+test file reads most of the repository, and it would get on every card's list. The card's test log names such a pass
+with a `conveyor: <file> read <n> paths` line. A file that the change adds or deletes changes only the folder
 that holds it, not the folders above it. The test map and the test
 links still give the tests that have no kept pass. Each
 other file on the card's list gets a `TESTRUN why` line that tells why it runs: its inputs changed since its last
 pass, or no pass of it is kept with its inputs.
 The full test suite does not use the cache. A path that is absolute or contains `..` is not kept.
-The run before a push keeps passes the same way. When it runs a file whose kept pass has the same inputs (with
-`pushbatchtests` set to `all`), it gives the runner `CONVEYOR_TEST_NOTRACE=1`: the runner need not find the inputs again.
+The run before a push uses the [manifest cache](../docs/configuration.md#the-test-cache-of-the-full-test-suite).
+It keeps first-try passes even if another file fails. A pass on a retry does not go in the cache.
 
 A slow test file never sends a card to its review, a fix or another test step, and nothing is filed for it as a
 follow-up. Conveyor files an issue about a test file only by a test
