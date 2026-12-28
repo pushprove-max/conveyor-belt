@@ -2215,9 +2215,11 @@ With `pushbatchtests` set to `all`, every test file runs. After the files pass, 
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file
 once more, alone, on the same commit. A file that passes the second time counts as passed. Conveyor adds it to
 the flaky-test record, handles its flaky issue as for the pre-push hook below and names it on the pushed line.
-If it fails twice, Conveyor runs it on each earlier landing
-in turn to find the landing that broke it. Then it files a main-fix card that names that landing, and it holds the
-push until main changes. With Push after a combined test run on, the batch also waits while any fix card for a
+For each file that fails twice, Conveyor checks earlier landings in turn to find the one that broke it.
+After all searches finish, Conveyor files one main-fix card that names the failed tests and the landings
+it found. If Conveyor refuses a file, such as a shared helper, it reports why and records the other tests.
+If the search stops early, the next push tests the files again.
+After it files the card, Conveyor holds the push until main changes. With Push after a combined test run on, the batch also waits while any fix card for a
 failed check or test file is open. Once all those fix cards have closed or landed, Conveyor checks the changed
 main when the batch is due, even if you fixed it by hand. If the last open fix card lands, the loop pushes at once,
 even if the batch is not due. The Health panel and Needs you name the main-fix card as they do for a "Push

@@ -17,9 +17,9 @@
 # that broke a file that fails is found by running the file on the landings in turn, newest first (the pushed commit,
 # when it is a landing, fails it; one that lacks the file passes it), up to the first that passes it: the oldest of
 # the landings after that one, as a file that failed, passed, then failed again was broken by the last change, else
-# none (mainred() of lib/mainred.sh looks for it then: brokeby() there). When the oldest landing fails it too, the file
+# none (mainredbatch() of lib/mainred.sh looks for it then: brokeby() there). When the oldest landing fails it too, the file
 # is run on the commit before that landing: when it fails there as well, it failed before these landings, and the
-# reason names no landing for it. Each such file goes to a main-fix card (mainred() can reuse an open card),
+# reason names no landing for it. The failed files go to main-red together (mainredbatch() can reuse an open card),
 # and the push is held: a push line, result fail, kind check, its check the first file, its reason naming each file
 # with the landing that broke it and the first place its stack traces say it failed, or the scaled time limit it ran
 # past (pushfile()), and its excerpt the failed files' output (failexcerpt()), so the loop pushes again only
@@ -209,6 +209,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${bad[@]}")"
     fi
     # The runs that look for the landing that broke a file go untraced (<fresh> 1).
+    local failures=()
     for f in "${bad[@]}"; do
       by=''
       for ((i = ${#lands[@]} - 1; i >= 0; i--)); do
@@ -219,13 +220,16 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       # The oldest landing fails it too: when the commit before that landing fails it as well, no landing broke it.
       old=''; s=${by%% *}
       if [ -n "$by" ] && [ "$by" = "${lands[0]}" ] && git cat-file -e "$s^:$f" 2>/dev/null && pushwt "$wt.at" "$s^" && ! pushfile "$wt.at" "$f" 1; then old=1; by=''; fi
-      mainred "$c" "$f" "$f" "$sha" "$by" || :
+      failures+=("$f" "$f" "$by")
       read -r s l _ <<<"$by"
       if [ -n "$s" ]; then why+="${why:+, }$f (broken by the landing ${s:0:12} of $l"
       elif [ -n "$old" ]; then why+="${why:+, }$f (it failed before the landings since the last push too"
       else why+="${why:+, }$f (the landing that broke it is not known"; fi
       why+="${fat[$f]:+; ${fat[$f]}})"
     done
+    if [ ${#failures[@]} != 0 ] && ! mainredbatch "$c" "$sha" "${failures[@]}"; then
+      why+="; could not record one or more failed files for the main-fix card"
+    fi
     [ -n "$SLOT_HOME" ] || slot_free
     if [ ${#recovered[@]} != 0 ]; then
       PUSHFLAKY=$(flakypush "$sha" '' 'run before the push' "${recovered[@]}") || echo "conveyor: could not finish recording flaky files for $sha" >&2

@@ -16,6 +16,52 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 
+# A pick during the second landing search used to give the fix session only the first file.
+t_pushredtogether() {
+  pushfix true
+  tune '.test.wholeCommands = []'
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  printf '%s\n' '{"reds":[]}' > "$ST/mainred.json"
+  # Both files fail twice at the tip and pass on its parent. Stop inside the second parent run.
+  printf '%s\n' 'grep -qx good lib/cart.js' > "$STUB/one"
+  pushnow '
+    eval "orig_$(declare -f pushfile)"
+    first=""
+    pushfile() {
+      if [ "${3:-}" = 1 ]; then
+        if [ -n "$first" ] && [ "$first" != "$2" ]; then
+          jq -e ".reds == []" "$MAINRED" > /dev/null || exit 72
+          exit 73
+        fi
+        first=$2
+      fi
+      orig_pushfile "$@"
+    }
+    cd "$R" && pushtests c2 2 "$l2" "$base"
+  '
+  [ "$?" = 73 ] && jq -e '.reds == []' "$ST/mainred.json" >/dev/null ||
+    fail "interrupted search exposed a partial fix or missed the second file: $(cat "$ST/mainred.json" "$T/$CASE/push.out")"
+  pushnow
+  fx_in "redissue $l2"
+  jq -e '.body | contains("lib/cart.test.js") and contains("lib/cart-all.test.js")' "$T/$CASE/run.out" >/dev/null ||
+    fail "retry lost a failed file in the fix brief: $(cat "$T/$CASE/run.out" "$T/$CASE/push.out")"
+}
+
+# Refusing a shared helper used to drop the real test failure from the same push.
+t_pushredhelper() {
+  pushfix true
+  tune '.tests.patterns = ["tests/"]'
+  mkdir -p "$R/tests/helpers" &&
+    echo 'grep -qx good lib/cart.js' > "$R/tests/helpers/cart.js" &&
+    echo 'bash tests/helpers/cart.js' > "$R/tests/cart.test.js" &&
+    git -C "$R" add tests && git -C "$R" commit -qm tests || fail "shared helper fixture"
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  pushnow
+  grep -qF 'tests/helpers/cart.js is a shared test helper' "$T/$CASE/push.out" &&
+    jq -e '[.reds[].cases[].file] | index("tests/cart.test.js") != null and index("tests/helpers/cart.js") == null' "$ST/mainred.json" >/dev/null ||
+    fail "helper refusal lost or misfiled a push failure: $(cat "$T/$CASE/push.out" "$ST/mainred.json")"
+}
+
 # A lost answer after the fetch left the worker busy, preventing the loop from sending another turn.
 t_pushbusyretry() {
   setup '[]'
