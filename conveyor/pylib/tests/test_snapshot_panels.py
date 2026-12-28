@@ -485,6 +485,16 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertIs(row["pushed"], False)
         self.assertEqual(row["track"]["steps"][5]["state"], "now")
 
+    def test_belt_keeps_push_progress_and_only_its_own_landing_details(self):
+        """A commit reference alone lost the title, cost and batch state on Live Floor."""
+        snap = _snap(landed=[{"card": "c1", "title": "First", "usd": 2}, {"card": "c2"}])
+        snap["health"].update(unpushed=[{"card": "c1"}], pushing={"files": {"done": ["a"]}})
+        records = [{"repo": "one", "snap": snap}]
+        data = snapshot_panels._panel_belt(records, None, [], snapshot_panels._landed_cards(records), [])["data"]
+        push, = data["pushes"]
+        self.assertEqual([(c["title"], c["usd"]) for c in push["landed"]], [("First", 2)])
+        self.assertEqual(push["pushing"]["files"]["done"], ["a"])
+
     def test_rich_fixture_full_limit_and_history_parity(self):
         """Bug caught: Python panel assembly drifting from jq fallback across any of the 15 panels or --limit header."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()

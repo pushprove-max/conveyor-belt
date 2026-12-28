@@ -459,7 +459,7 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # linesum() runs it as the view health of pylib.views (the form health of pylib/snapshot/linesum.py), which makes the
 # same lines; this jq names that form to linesum().
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
-    elif .step == "blocked" then {reason, retriedAt, retriedBy, filing} elif .step == "landed" then {sha, filing} elif .step == "push" then {sha, reason, kind, timedOut, check, failedChecks, log, excerpt} elif .step == "pushed" then {pr, flaky}
+    elif .step == "blocked" then {reason, retriedAt, retriedBy, filing} elif .step == "landed" then {sha, filing} elif .step == "push" then {sha, reason, kind, timedOut, check, failedChecks, log, excerpt, started} elif .step == "pushed" then {pr, flaky}
     elif .step == "picked" then {mainRed, testFile, noIssue, entry} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
@@ -841,6 +841,7 @@ health() {
        waitingOnCard: [$c[] | select(.end == null and atclaim) | $live[.card] as $v | {card, issue, since: $v.at, waitsOn: holder($v.waits.on)}],
        unpushed: $un, pushError: ($fail | last | if . then {time, sha, reason, kind: (if .timedOut == true then "timeout" else .kind // null end), check: (.check // null), card, issue} + (if .log then {log} else {} end) + (if .excerpt then {excerpt} else {} end)
          + (if .timedOut == true then .sha as $s | {timeouts: ($fail | reverse | map(.timedOut == true and .sha == $s) | index(false) // length)} else {} end)
+         + (if .started then {started} else {} end)
          + (if .kind == "check" and .failedChecks then {failedChecks} else {} end)
          + (if .kind == "check" then .check as $k | {fix: ([$rd[0][]? | select(.check == $k)] | last | if . == null then null elif .card == null then {card: null, state: "queued"} else holder(.card) end
            # A queued one under a loop limited by --only (only: true) is never picked by it either.

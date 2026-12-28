@@ -190,7 +190,7 @@
   function pushState(c) {
     if (c.pushed) return { push: 'pushed', pushTone: 'ok' };
     const state = c.track?.steps?.[5]?.state;
-    if (state === 'failed' || state === 'now') return { push: 'in this push', pushTone: state === 'now' ? 'info' : 'subdued' };
+    if (c.inPush || state === 'failed' || state === 'now') return { push: 'in this push', pushTone: state === 'now' ? 'info' : 'subdued' };
     return { push: c.pushed === false ? 'waits for push' : unknown, pushTone: 'subdued' };
   }
   function starts(rules) {
@@ -223,8 +223,9 @@
       const done = files?.done?.length, chosen = files?.chosen?.length;
       const progress = (done ?? unknown) + ' of ' + (chosen ?? unknown) + ' test files';
       return { ...info, head: size + ' in one push', tag: testing ? 'Testing' : 'Pushing', tone: 'info',
+        commit: run.sha?.slice(0, 7), testing: Boolean(testing),
         text: testing ? progress + ' · ' + (files?.failed?.length ?? unknown) + ' failed' : run.stage || unknown,
-        at: run.started, running: true, bar: chosen && done != null ? { done, chosen, progress } : null };
+        at: run.started, started: run.started, running: true, bar: chosen && done != null ? { done, chosen, progress } : null };
     }
     if (error) {
       const fix = error.fix, failed = error.failedChecks;
@@ -238,7 +239,8 @@
         ['Next', fix?.needsYou ? 'Check Needs you' :
           manual ? starts(b.control.rules) + (needsFix ? ' when the fix lands' : '') :
           needsFix ? 'The push runs again when the fix lands' : state === 'landed' ? 'The push runs again' : 'Conveyor tries again']);
-      return { ...info, head: size + ' in this push', tag: 'Push failed', tone: 'bad', at: error.time,
+      return { ...info, head: size + ' in this push', tag: 'Push failed', tone: 'bad', at: error.time, started: error.started,
+        commit, testing: error.kind === 'check',
         text: failed ? failed.length + ' ' + unit + (failed.length === 1 ? '' : 's') + ' failed' : unknown };
     }
     if (waiting.length) {
@@ -342,5 +344,27 @@
       action: mode === 'run' ? 'pause' : ['pause', 'stop'].includes(mode) ? 'resume' : null,
     };
   }
-  window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn };
+  function beltRows(d) {
+    const pushes = [];
+    const grouped = new Set();
+    for (const b of rows(d.pushes)) {
+      const details = new Map(rows(b.landed).map(c => [c.card, c]));
+      const landed = rows(b.unpushed).filter(item => details.has(item.card)).map(item => {
+        const c = details.get(item.card);
+        return { ...item, ...c, name: fixedName(c.name || item.name), ...pushState(c) };
+      });
+      const push = pushInfo(b, b.pushError, landed, b.unpushed);
+      if (!push.running && !push.current.length && !push.waiting.length) continue;
+      for (const item of rows(b.unpushed)) grouped.add(b.repo + ':' + item.card);
+      const waiting = !push.running && !b.pushError;
+      const active = push.testing ? 0 : 1;
+      const track = { at: push.running ? active : null, since: push.started,
+        steps: ['Tests', 'Push to GitHub'].map((name, i) => ({ name,
+          state: waiting || i > active ? 'todo' : i < active ? 'done' : push.running ? 'now' : 'failed' })) };
+      pushes.push({ repo: b.repo, batchPush: { b, push, waiting, track } });
+    }
+    return d.cards.filter(c => !c.landed || !grouped.has(c.repo + ':' + c.card) ||
+      c.track?.reason?.startsWith('GitHub did not close the issue')).concat(pushes);
+  }
+  window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn, beltRows, fixedName, pushState };
 })();

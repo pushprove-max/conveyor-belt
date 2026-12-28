@@ -274,6 +274,8 @@ def pusherror(rec, old, ahead, red, ctx):
     tmo = x.get("timedOut") is True
     o = {"time": x.get("time"), "sha": x.get("sha"), "reason": x.get("reason"), "kind": "timeout" if tmo else alt(x.get("kind"), None),
          "check": alt(x.get("check"), None), "card": x.get("card"), "issue": x.get("issue")}
+    if truth(x.get("started")):
+        o["started"] = x["started"]
     if truth(x.get("log")):
         o["log"] = x["log"]
     if truth(x.get("excerpt")):

@@ -281,6 +281,9 @@ class Snap:
              "pushed": None if c.get("step") == "closed" or c.get("sha") == "" else jkey(c.get("sha")) not in self.un, "metrics": c.get("metrics"),
              "doneWhen": x.get("doneWhen"), "split": x.get("split"), "seats": seatsof(c), "stalls": x.get("stalls"), "batch": x.get("batch"),
              "rollout": x.get("rollout"), "releaseNotes": x.get("releaseNotes"), **self.times(c), **self.issmeta(c)}
+        # With auto-push off the Push step stays pending even in the failed batch.
+        if c.get("card") in self.failed_push:
+            r["inPush"] = True
         # What the owner's FILE answers filed (the row's asked: an issue number or a follow-up card's id), only when any.
         if x.get("asked"):
             r["asked"] = x["asked"]

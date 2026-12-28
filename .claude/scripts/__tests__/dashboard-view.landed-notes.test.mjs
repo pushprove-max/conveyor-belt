@@ -78,7 +78,7 @@ test('Landed today keeps notes and rollout visible and preserves diagnostics, ca
   assert.equal(details.open, false);
   assert.match(details.firstChild.textContent, /^Build details/);
   assert.match(details.previousElementSibling.textContent, /Before deploy: Run migration/);
-  assert.match(row.querySelector('.row-main').textContent, /Pushing/);
+  assert.match(row.querySelector('.row-main').textContent, /In this push/);
   details.firstChild.click();
   assert.ok(details.open);
   assert.ok(details.querySelector('.reviews > li'));

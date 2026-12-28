@@ -123,6 +123,16 @@ test('Pulse shows no Push failed on a retry and leaves later landings out of the
   assert.equal(view.groups[0].push.waiting[0].card, 'c1');
 });
 
+test('Pulse dates a failed push from failure even when the start was earlier or unrecorded', () => {
+  const repo = 'one', pushError = { time: '2026-01-01T00:39:00Z' };
+  const board = { data: { repo, unpushed: [{ card: 'c1' }] } };
+  const health = { data: { records: [{ repo, pushError }] } };
+  const push = () => window.UNITS.read({ board, health }).groups[0].push;
+  assert.equal(push().at, pushError.time);
+  pushError.started = '2026-01-01T00:00:00Z';
+  assert.equal(push().at, pushError.time);
+});
+
 test('Pulse keeps later landings out of a failed push and clears its failure on retry', () => {
   const repo = 'one';
   const cards = Array.from({ length: 7 }, (_, i) => ({ repo, card: 'c' + i, pushed: false, usd: 2,

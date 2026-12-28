@@ -504,10 +504,11 @@ line() { # <card> <issue> <step> <result> [extra json]
   # The waits noted since the card's last line (lib/waits.sh: of a wait open, its ended seconds); a line that holds none (HOLDSWAITS) leaves them for the next line.
   # A start line has reloadSec: the seconds its code reload took (began(), lib/card.sh), 0 from a writer with no reload.
   { [ ! -s "$CARDS/$1.waits" ] && [ ! -s "$CARDS/$1.waits.cap" ]; } || w=$({ cat "$CARDS/$1.waits" "$CARDS/$1.waits.cap" 2>/dev/null || :; } | jq -cRn '[inputs | fromjson? | objects | select((.name | type == "string") and (.sec | type == "number")) | {name, sec}]' 2>/dev/null) || w='[]'
-  printf '%s' "$x" | jq -c --arg c "$1" --argjson i "$2" --arg s "$3" --arg r "$4" --arg repo "$REPO" --argjson p "$p" --argjson w "$w" \
+  printf '%s' "$x" | jq -c --arg c "$1" --argjson i "$2" --arg s "$3" --arg r "$4" --arg repo "$REPO" --argjson p "$p" --argjson w "$w" --arg pstart "${pstart:-}" \
     '. as $x | {card:$c,issue:$i,step:$s,time:(now|todate),tokens:{claude:0,codex:0},result:$r,sha:"",reason:"",repo:$repo} * $x | .reason |= .[0:1500]
      | if $p != null then .pick = $p else . end
      | if $s == "start" then .reloadSec //= 0 else . end
+     | if $s == "push" and $r == "fail" and $pstart != "" then .started = $pstart else . end
      | if ('"$HOLDSWAITS"' | not) then . else
          ($w + (if $s == "test" and (.wait | type == "number") then [{name: "slot", sec: .wait}] else [] end)
           + (if $s == "review" and (.judge | type == "object") and (.judge.sec | type == "number") then [{name: "judge", sec: .judge.sec}] else [] end)

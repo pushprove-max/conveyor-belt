@@ -726,8 +726,9 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
-  - **Landed today** shows **Pushing** for each landing in the current push. If the push fails, only
-    those landings show **Push failed**. Later landings wait for the next push.
+  - **Landed today** shows **In this push** for each landing in a running or failed push. Later landings show
+    **Waits for the next push**. After a push succeeds, its landings show **Landed and pushed**.
+    If GitHub did not close the issue, the card shows **Issue still open**.
   - In **Landed today**, **What it built** lists what the commit changed. **Decisions & other changes** lists
     choices and changes outside the request, if any. If Conveyor could not write the notes, **Release notes not
     written** tells you why. If a card stops after it lands, the row tells you that Conveyor has
@@ -1709,6 +1710,14 @@ A follow-up on the belt is not counted. The view opens at **List**. The count an
   the row is the size of the title or smaller. The row does not show the reviews, **now:**, the time since the last
   output, "Review 3 passed", "Back to Build" or the card's notes: open **Inspect** to see them. With no card, the list
   says "The belt is empty".
+- A card's steps in **List** end at **Land**. One push takes all the landings that wait for that project.
+  The push has its own row and does not add to the count of cards building. Open **In this push** or
+  **Waiting for the next push** to see each landing's time, name, title and cost. Both lists start open.
+  A fix for a red main shows as **Fixed main** with the commit after it lands.
+- **Next push** shows how many landings wait, when the oldest landed and when the project's rule starts the push.
+  Press **Push now** twice to start it. During a push, the row shows the commit, start time, test progress and
+  failed file count. If the push fails, the row shows the first failure, the fix card and what happens next.
+  **Open Push & Checks** opens that project's checks.
 - **Stages** shows a column for each step: Build, Review, Fix, Test, Land and Push. A card is in the column of its
   step in work. It shows its time in the step, its cost and tokens, its model and effort, and **now:**. Click a card
   or its **Inspect** to open its Card Inspector. A column with no card says "Idle".
@@ -3419,13 +3428,10 @@ The Rules tab's **Auto-push landed cards** rule is Off by default. Conveyor land
 press **Push landed** or **Push now**. Turn the rule On, and Conveyor pushes each card on its own after it lands.
 With **Batch pushes after combined tests** On too, it pushes the cards together after their combined test run passes.
 
-With the rule Off, a card that landed leaves the belt. It is not in On the belt, Belt 3D or `/pulse` ON THE BELT. Landed
-today shows it as "Landed, waiting for Push landed", and Push and tests counts it in "N landed, not pushed". Its Push
-step stays to come until you press Push landed or Push now. A card that landed on an earlier day and is not pushed
-yet stays in the count "N landed, not pushed". When its GitHub issue is still open, the Held column of Held and
-queued issues shows that issue as **Landed, not pushed**. With the rule On, a landed card stays
-on the belt until Conveyor pushes it. It shows "Landed, not pushed yet" while it waits and "Pushing" when
-the push that includes it runs.
+With the rule Off, a card that landed leaves Belt 3D and `/pulse` ON THE BELT. In **Live Floor**, the project's
+push row lists the landings that wait with the rule On or Off. **Push and tests** counts them in "N landed, not
+pushed", including cards that landed on an earlier day. When a GitHub issue is still open, the Held column of
+Held and queued issues shows it as **Landed, not pushed**.
 
 **Push landed** and **Run full test suite** are in **Push and tests** on **Live Floor** (**Push & Checks**), which shows "N landed, not pushed".
 On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each

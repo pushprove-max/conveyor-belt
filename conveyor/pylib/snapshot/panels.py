@@ -245,7 +245,7 @@ def _panel_needs(records, cerr, dec, kinds, belt, waiting, blocked, behind):
 def _panel_belt(records, cerr, belt, landed, behind):
     if records is None:
         return {"error": cerr, "data": None}
-    landed_keys = {(g(x, "repo"), g(x, "card")) for x in landed}
+    landed_keys = {(g(x, "repo"), g(x, "card")): x for x in landed}
     belt_cards = [c for c in belt if not (_push_failed(c) and (g(c, "repo"), g(c, "card")) in landed_keys)]
     behind_map = {b["repo"]: b["building"] for b in behind}
     bld_count = (
@@ -258,11 +258,20 @@ def _panel_belt(records, cerr, belt, landed, behind):
     for r in records:
         s, p = g(r, "snap"), g(r, "repo")
         unp, ft, lp, cr = g(s, "health", "unpushed"), g(s, "fullTest"), g(s, "health", "landingPr"), g(s, "checkRun")
+        details = []
+        for x in unp or []:
+            c = landed_keys.get((p, g(x, "card")))
+            if c:
+                details.append({**{k: g(c, k) for k in ("card", "name", "title", "time", "usd", "estimate")},
+                                "track": {"steps": g(c, "track", "steps")}})
         pushes.append({
+            "landed": details, "pushing": g(s, "health", "pushing"), "pushError": g(s, "health", "pushError"),
+            "control": {"rules": g(s, "control", "rules")}, "fullTest": g(s, "fullTest"),
             "repo": p, "lastPushAt": g(r, "lastPushAt"),
             "unpushed": None if unp is None else _few(
                 [{"card": g(x, "card"), "issue": g(x, "issue"), "name": g(x, "name"),
-                  "sha": g(x, "sha"), "since": g(x, "since")} for x in unp], r),
+                  "sha": g(x, "sha"), "since": g(x, "since"), **(g(s, "pushLandings", g(x, "card")) or {})}
+                 for x in unp], r),
             "suite": None if ft is None else ("running" if g(ft, "running") is not None else g(ft, "last", "state")),
             "landingPr": {"number": g(lp, "number"), "url": g(lp, "url")} if isnum(g(lp, "number")) else None,
             "checkRun": {"name": g(cr, "name"), "done": g(cr, "done"), "all": g(cr, "all"),

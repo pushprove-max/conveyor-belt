@@ -82,13 +82,14 @@ class PushBatch(unittest.TestCase):
                 lines.extend([asmfix.line(card, n, "picked", "01:00:00"),
                               asmfix.line(card, n, "landed", "02:00:00", sha=sha, product=True)])
             lines.append(asmfix.line(asmfix.OPEN, 5, "push", "03:00:00", sha=tip, result="fail", kind="check",
-                                     check="a.test", failedChecks=["a.test", "b.test"]))
+                                     started="2026-11-09T02:45:00Z", check="a.test", failedChecks=["a.test", "b.test"]))
             asmfix.write(os.path.join(st, "cards.jsonl"), "\n".join(lines) + "\n")
             rc, out, err = asmfix.run_in(st, args)
             self.assertEqual(rc, 0, err)
             record = json.loads(out)
             # Pulse lost the file count when health kept only the first check.
             self.assertEqual(record["health"]["pushError"]["failedChecks"], ["a.test", "b.test"])
+            self.assertEqual(record["health"]["pushError"]["started"], "2026-11-09T02:45:00Z")
             self.assertEqual({r["issue"]: r["track"]["steps"][5]["state"] for r in record["landed"]},
                              {4: "failed", 5: "failed", 6: "todo"})
             self.assertEqual([c["issue"] for c in record["needsYou"]["blocked"][0]["unpushed"]], [4, 5])
@@ -99,6 +100,28 @@ class PushBatch(unittest.TestCase):
                              {asmfix.LANDED: "now", asmfix.OPEN: "now", asmfix.UNPUSHED: "todo"})
             # An empty label makes On the belt and /units call the later landing a push in progress.
             self.assertEqual(belt[asmfix.UNPUSHED]["track"]["label"], "Landed, not pushed yet")
+
+    def test_manual_failed_push_keeps_yesterdays_cost_and_todays_batch(self):
+        """The day cut lost older costs and a pending Push step hid a failed manual batch."""
+        assemble = importlib.import_module("pylib.snapshot.assemble")
+        snapfix = importlib.import_module("pylib.tests.snapfix")
+        panels = importlib.import_module("pylib.snapshot.panels")
+        cards = [snapfix.card(f"c{n}", n, "landed", at, at, sha=str(n), usd=n)
+                 for n, at in enumerate(["2026-11-09T11:00:00Z", "2026-11-10T11:00:00Z"], 1)]
+        i = snapfix.inputs(cards, [])
+        i["foreman"] = None
+        i["control"]["rules"] = {"push": False}
+        un = [{k: c[k] for k in ("card", "issue", "sha")} for c in cards]
+        i["hs"].update(unpushed=un, blocked=[], waiting=[],
+                       pushError={"cards": un, "time": i["hs"]["time"], "kind": "check", "check": "lint", "issue": 2})
+        cache = types.SimpleNamespace(revs={}, livecache={}, runs_at=assemble.fromdate(i["hs"]["time"]))
+        with snapfix.awayzone():
+            snap = assemble.liveprojection(i, cache)
+        records = [{"repo": "one", "snap": snap}]
+        day = panels._landed_cards(records)
+        self.assertEqual([(c["issue"], c["inPush"]) for c in day], [(2, True)])
+        push, = panels._panel_belt(records, None, [], day, [])["data"]["pushes"]
+        self.assertEqual([(c["title"], c["usd"]) for c in push["unpushed"]], [("c1", 1), ("c2", 2)])
 
     def test_late_landings_escape_failure_and_retry_clears_it_on_landed_today_and_belt(self):
         assemble = importlib.import_module("pylib.snapshot.assemble")

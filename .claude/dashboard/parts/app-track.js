@@ -81,10 +81,14 @@
   // (the snapshot's testSkip, which the panels carry on each card): only true leaves the Test step out (five steps),
   // but a Test step that failed or is in work stays, so the step a card stopped in is never hidden; false, null or
   // missing (an older engine) draws all six.
-  function track(ol, t, testSkip) {
+  function track(ol, t, testSkip, throughLand = false) {
     const six = sixOf(t);
     if (!six) { ol.replaceChildren(); return null; }
-    const shown = six.steps.map((s, i) => ({ s, i })).filter((x) => !(testSkip === true && x.i === 3 && x.s.state !== 'failed' && x.s.state !== 'now'));
+    return drawTrack(ol, six, testSkip, throughLand);
+  }
+  function drawTrack(ol, six, testSkip, throughLand) {
+    const steps = throughLand ? six.steps.slice(0, 5) : six.steps;
+    const shown = steps.map((s, i) => ({ s, i })).filter((x) => !(testSkip === true && x.i === 3 && x.s.state !== 'failed' && x.s.state !== 'now'));
     list(ol, shown, (x) => x.i, () => {
       const li = h('li', 'step6'), box = h('span', 'step-chip'), mark = h('span', 'step-mark');
       mark.setAttribute('aria-hidden', 'true');
@@ -832,7 +836,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { track, fixNow, testProgress, earlierTip, trackDetail, trackShell, filedOf, failure, failureLine, failureShort,
+    return { track, drawTrack, fixNow, testProgress, earlierTip, trackDetail, trackShell, filedOf, failure, failureLine, failureShort,
       splitUmbrella, splitNotBuilt, fresh };
   });
 })();
