@@ -650,8 +650,9 @@ in `declined.jsonl` of the state folder: its time, card, issue, the finding, who
 keeps its one line, which takes the later kind and reason. A line
 the reviewer itself starts with `DECLINED:` is a finding. When a review has a finding that starts with `[P0]` to `[P3]`,
 Conveyor marks each plain opening line above the first one as `NOTE:` so it stays in the record and does not count as a
-finding. Conveyor also keeps `No [P0]-[P3] findings.` and the note that a check command needs no test file as notes
-when they stand alone. A line the reviewer itself starts with `NOTE:` is a finding. Conveyor ignores a line that starts with `Status:` or
+finding. Conveyor keeps `No [P0]-[P3] findings.` as a note on a line of its own. The line can name a Done-when item,
+as in `No [P0]-[P3] findings on D4.` The note that a check command needs no test file must also stand alone.
+A line the reviewer itself starts with `NOTE:` is a finding. Conveyor ignores a line that starts with `Status:` or
 `STATUS:` unless it contains `[`. The review's record line holds each finding, the judge's
 reason and, for an accepted one, its "Cost to every card". When the judge's answer decides at least one finding, a finding accepted because the answer held no line for it that could be read, or two or more lines for it, has the reason "the judge gave no line for this finding that could be read" and no cost. When the answer decides no finding, the review stands as the reviewer wrote it, and the record line holds no reason for any finding. `conveyor.sh control judge always security data` names
 the finding kinds that are always accepted, whatever the judge says: the reviewer tags a finding of one with its

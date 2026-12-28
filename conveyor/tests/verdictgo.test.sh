@@ -63,9 +63,10 @@ t_verdictsummary() {
     seatwait() { :; }
     claudereview() { printf "%s\n" "$note" "$summary" "VERDICT: GO" > "$1.review"; echo "{}"; }
     note="The note that D4 cites no test file is not a defect: D4 is about a check command, not a test case."
-    summary="No [P0]-[P3] findings."
+    summary="No [P0]-[P3] findings.
+No [P0]-[P3] findings on D4."
     review "$FXWT" brief "$CONFIRM" || exit 1
-    [ "$(verdict "$FXWT.review")" = GO ] && ! fileable "$FXWT.review" && [ "$(grep -c "^NOTE:" "$FXWT.review")" = 2 ] \
+    [ "$(verdict "$FXWT.review")" = GO ] && ! fileable "$FXWT.review" && [ "$(grep -c "^NOTE:" "$FXWT.review")" = 3 ] \
       || { leftovers "$FXWT.review"; exit 1; }
     summary+=" [P1] a:1 wrong value"
     review "$FXWT" brief "$CONFIRM" && [ "$(verdict "$FXWT.review")" = NO-GO ]'
