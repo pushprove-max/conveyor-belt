@@ -198,7 +198,10 @@ async function shoot(b, url, name, width, { wait = false, inert = false } = {}) 
     });
     await b.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, s);
   }
-  if (wait) await b.send('Page.addScriptToEvaluateOnNewDocument', { source: NOFEED }, s);
+  if (wait) {
+    await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, s);
+    await b.send('Page.addScriptToEvaluateOnNewDocument', { source: NOFEED }, s);
+  }
   await b.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }, s);
   const loaded = b.once('Page.loadEventFired', s);
   const nav = await b.send('Page.navigate', { url }, s);

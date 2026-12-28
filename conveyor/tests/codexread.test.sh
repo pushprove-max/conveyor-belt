@@ -3,6 +3,85 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
+
+# A completed fix used to charge every earlier turn again. These are the token_count totals at three
+# successive task_complete events in a Codex exec 0.179.0 rollout, with the thread id replaced.
+t_codexrounds() {
+  cxroundsetup
+  cat > "$STUB/cx-cmd" <<'EOF'
+echo "$*" >> "$STUB/cx-calls"
+case $(wc -l < "$STUB/cx-calls") in
+  *1) set -- 111549 87414 3874 ;;
+  *2) set -- 154936 119729 11527 ;;
+  *3) set -- 1306051 1229830 16534 ;;
+esac
+cxstart th-1 "$@"
+echo '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":5000}}}}' >> "$(cxrollof th-1)"
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
+echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":$1,\"cached_input_tokens\":$2,\"cache_write_input_tokens\":0,\"output_tokens\":$3}}"
+EOF
+  fx_wt : a.txt base
+  fx_in 'w=$CONVEYOR_CARDS/c7; echo "{}" > "$w.settings"
+    for step in build fix fix; do
+      linefields=$(session1 "$w" brief "$step" "${step/build/builder}") || { echo "$linefields"; head -c 500 "$w.spent" "$w.err" "$w.out"; exit 2; }
+      record c7 7 "$step" ok "$linefields" || exit 3
+      rm -f "$(cxrollof th-1)"
+    done
+    jq -e ".cxTotal.input_tokens == 1306051" "$w.claudelast" &&
+      jq -e ".total.input_tokens == 154936" "$w.out.cxbase"'
+  [ "$RC" = 0 ] && jq -se 'map(select(.card == "c7")) |
+    map(.resumedFix) == [null,true,true] and (map(.usage.input) | add) == 76221 and
+    (map(.usage.read) | add) == 1229830 and (map(.usage.output) | add) == 16534' "$ST/cards.jsonl" >/dev/null ||
+    fail "resumed card lines did not sum to the last thread total: $(cat "$T/$CASE/run.out"); $(st .usage)"
+}
+
+# Turn-only versions must keep a smaller part and a larger turn proved by the running count.
+t_codexturnonly() {
+  local base='{"id":"th","total":{"input_tokens":100,"cached_input_tokens":50,"cache_write_input_tokens":10,"output_tokens":5}}' run
+  for run in null '{"input_tokens":300,"cached_input_tokens":150,"cache_write_input_tokens":30,"output_tokens":15}'; do
+    printf '%s\n' '{"type":"thread.started","thread_id":"th"}' \
+      "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":200,\"cached_input_tokens\":100,\"cache_write_input_tokens\":20,\"output_tokens\":$([ "$run" = null ] && echo 4 || echo 10)}}" |
+      jq -Rne --arg m cx --arg e low --argjson s 0 --argjson cxb "$base" --argjson run "$run" \
+        "$CPDEFS$CODEXUSAGE$(<"$SRC/jq/codexread.jq")"' | .usage == {input:80,read:100,write:20,write1h:0,output:(if $run == null then 4 else 10 end)}' >/dev/null ||
+      fail "turn usage reduced with running total $run"
+  done
+}
+
+# A cut-off turn with a stale rollout must not subtract tokens from the card or rewind the saved total.
+t_codexstaletotal() {
+  echo '{"type":"thread.started","thread_id":"th"}' |
+    jq -Rne --arg m cx --arg e low --argjson s 0 --argjson cxb '{"id":"th","total":{"input_tokens":100}}' \
+      --argjson run '{"input_tokens":90}' "$CPDEFS$CODEXUSAGE$(<"$SRC/jq/codexread.jq")"' |
+        .usage == null and .cxThread.total.input_tokens == 100 and (.unread | contains("below"))' >/dev/null ||
+    fail "stale rollout reduced the thread total"
+}
+
+# The retry used to bill the stalled try twice and leave impossible per-call counts off self-heals.
+t_codexstallcount() {
+  local tune_stall='watch() {
+    WAITLOST="" WAITSAID=""
+    wait "$1"
+    if [ -e "$w.stalled" ]; then rm -f "$w.stalled"; else echo now > "$w.stalled"; fi
+  }
+  REVIEW_PAUSE=0
+  fixrun() {
+    session1 "$@" || return 1
+    jq -e ".finding | contains(\"Codex counting fault\")" "$SELFHEALS" >/dev/null
+  }'
+  cxwarm "$tune_stall"'
+    cat > "$STUB/cx-resume" <<EOF
+if [ -e "$w.stalled" ]; then i=22000; else i=10000; fi
+cxstart th-1 \$i 4000 100
+echo "{\\"type\\":\\"event_msg\\",\\"payload\\":{\\"type\\":\\"token_count\\",\\"info\\":{\\"model_context_window\\":11000}}}" >> "$(cxrollof th-1)"
+echo "{\\"type\\":\\"item.completed\\",\\"item\\":{\\"type\\":\\"agent_message\\"}}"
+echo "{\\"type\\":\\"turn.completed\\",\\"usage\\":{\\"input_tokens\\":\$i,\\"cached_input_tokens\\":4000,\\"output_tokens\\":100}}"
+exit 0
+EOF'
+  jq -e '.resumed == 1 and .usage.input == 13000 and .usage.read == 0' "$T/$CASE/fix" >/dev/null ||
+    fail "stalled try counted twice: $(cat "$T/$CASE/fix")"
+}
+
 codexreadok() {
   local want=$1 got
   shift
@@ -104,7 +183,7 @@ t_codexreadwrites() {
 
 # Self-heals entry hf1f9d740291d. Bug it catches: watch() subtracted only cached_input_tokens and hardcoded write: 0 for
 # both Codex turn.completed events and rollout running totals, disagreeing with CODEXREAD when cache_write_input_tokens
-# is reported.
+# is reported. A resumed turn must also exclude the base from both live sources.
 t_codexwatchwrites() {
   setup '[]'
   local d=$T/$CASE
@@ -113,18 +192,20 @@ t_codexwatchwrites() {
     mkfifo "$d/go" || exit 3
     sleep() { if [ -e "$d/stop" ]; then rm -f "$d/stop"; echo ok > "$d/go"; else : > "$d/stop"; fi; }
     cat > "$d/roll.jsonl" <<EOF
-{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":13,"cached_input_tokens":6,"cache_write_input_tokens":2,"output_tokens":3}}}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":23,"cached_input_tokens":10,"cache_write_input_tokens":3,"output_tokens":5}}}}
 EOF
     rollout() { echo "$d/roll.jsonl"; }
-    : > "$d/out"; rm -f "$d/stop"
+    echo "{\"type\":\"thread.started\",\"thread_id\":\"th\"}" > "$d/out"
+    echo "{\"id\":\"th\",\"total\":{\"input_tokens\":10,\"cached_input_tokens\":4,\"cache_write_input_tokens\":1,\"output_tokens\":2}}" > "$d/out.cxbase"
+    rm -f "$d/stop"
     ( read -r _ < "$d/go" ) & p=$!
     watch "$p" "$d/out" "$d/live1" build cx-1 codex low codex
     u1=$(jq -c ".usage" <<<"$WATCHED")
     rollout() { :; }
-    printf "%s\n" "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":13,\"cached_input_tokens\":6,\"cache_write_input_tokens\":2,\"output_tokens\":3}}" > "$d/out2"
+    echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":23,\"cached_input_tokens\":10,\"cache_write_input_tokens\":3,\"output_tokens\":5}}" >> "$d/out"
     rm -f "$d/stop"
     ( read -r _ < "$d/go" ) & p=$!
-    watch "$p" "$d/out2" "$d/live2" build cx-1 codex low codex
+    watch "$p" "$d/out" "$d/live2" build cx-1 codex low codex
     u2=$(jq -c ".usage" <<<"$WATCHED")
     u3=$(liveusage | jq -c "$CODEXUSAGE[.] | codexusage | {input, write, write1h: 0, read, output}")
     printf "%s\n%s\n%s\n" "$u1" "$u2" "$u3"'

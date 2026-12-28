@@ -83,13 +83,30 @@ t_plancodexwire() {
   jq -e '.args | index("model_provider=proxy")' "$STUB/server" >/dev/null && [ -s "$STUB/thread-start" ] || fail "lost proxy or thread start"
 }
 
-pl_serverrun() {
+pl_serverstart() {
   pl_server "$1"
   touch "$STUB/pl-cxlive"
   echo 100 > "$STUB/pl-tokens"
   id=$(loop plan start --cli codex --model gpt-6.1-sol --effort low "$STUB/pl-msg") || fail "start"
   pl_wait "$id" 'done'
   d=$ST/plans/$id
+}
+
+# A saved count alone cannot resume a missing thread. Only the next launch shows the arguments and talk sent.
+t_plancodexgone() {
+  local id d
+  pl_serverstart live
+  rm "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-th-live.jsonl" || fail "missing first rollout"
+  echo 'next turn' > "$STUB/pl-msg"
+  loop plan step "$id" "$STUB/pl-msg" || fail "plan step"
+  pl_wait "$id" done
+  [ ! -e "$d/runs/2.out.cxbase" ] && ! grep -q 'resume th-live' "$STUB/pl-args" &&
+    grep -qF 'what next?' "$STUB/pl-prompt" && grep -qF 'next turn' "$STUB/pl-prompt" ||
+    fail "missing rollout did not start a fresh turn with both messages: $(cat "$STUB/pl-args")"
+}
+
+pl_serverrun() {
+  pl_serverstart "$1"
   base=$d/runs/2.preview
   case $1 in
     live) mkfifo "$STUB/gate0" "$STUB/gate25" ;;

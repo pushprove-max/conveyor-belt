@@ -670,7 +670,7 @@ NONELINKED='no test file is linked to the files the change touches, so no test r
 # shellcheck disable=SC2034 # used in lib/cardlist.sh
 CARDLINKED=5
 # shellcheck disable=SC2034 # used in lib/cardlist.sh
-LINKED='the change adds or changes no test file, so the cap chose <n> of the <all> test files linked to it, those that failed most recently first. The run before the push runs all of them, except each one that passed before with the same inputs; with the rule Push after a combined test run on and its pushbatchtests set to all, it runs each of them.'
+LINKED='the change adds or changes no test file, so the cap chose <n> of the <all> test files linked to it, those that failed most recently first. The release suite covers the rest.'
 # Added to LINKED when the pack's changed-tests command selects <k> of those <n> (testlist.sh selfirst()), which ran first; SELCAPPED after it when the cap of <max> (3 times test.cardFiles) did not choose <k> more files of its narrowed list: what the cap chose, never how many ran, as a later step can run one of them (the list's left counts those that did not run).
 # shellcheck disable=SC2034 # used in lib/cardlist.sh
 SELLINKED=' The test command selects <k> of the files that ran for the change, and they ran first.' SELCAPPED=' It selects <k> more files that the cap of <max> (3 times test.cardFiles) did not choose: the cap chose first those that failed most recently, then the linked files.'

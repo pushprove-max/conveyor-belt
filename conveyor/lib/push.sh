@@ -223,7 +223,7 @@ pushlast() { # <card> <issue>
 }
 # Main's commit, read under the card records' lock (locked(), lib/records.sh). land() (lib/claim.sh), always run under
 # that lock, moves main before it writes each landed line: read outside it, main can be a landing that has no landed
-# line yet, so pushtests() runs none of that landing's linked test files and pushone() pushes it.
+# line yet, so pushtests() runs none of the test files that landing changed and pushone() pushes it.
 mainsha() { locked git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null; }
 # pushone()'s rules, set in its la (Land as), or its pwhy and it fails: the loop's push reads them again, Push when a card
 # lands with Land as, from one read of the control record. pushturn() read the push rule in owed() before it read
@@ -248,7 +248,7 @@ pushone() { # <card> <issue> [<commit>]
   # nb: what the pushed lines leave out: pushed() alone when it names a commit, else before (issue 3153).
   a=$(pushed) && a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) && before=("$a") && nb=("$a")
   a=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) && before+=("$a") && [ ${#nb[@]} != 0 ] || nb=("${before[@]}")
-  # Main as it is now, with its landed lines (mainsha()), runs the test files linked to its landings first (pushtests()),
+  # Main as it is now, with its landed lines (mainsha()), runs the test files changed by its landings or failed in the last push first (pushtests()),
   # and that commit is pushed: one that lands meanwhile waits for the next push. A full run still owes batch checks.
   at=${want:-refs/heads/$BRANCH}
   sha=$want
@@ -952,7 +952,7 @@ prff() { # <origin's default branch, fetched>
 # Merge PR idle (prmergerule()): the loop calls it after an idle check that picked nothing, with no card of its own running.
 # Under the push lock, it merges the open pull request (mergeone()) when no card in the card records is
 # open, no push is owed (owed()), and the push run (pushtests()) passes on the commit LANDING holds: the test files
-# linked to every landing in it (those since origin's default branch, fetched now), each alone, once a commit
+# changed by its landings (those since origin's default branch, fetched now) and those that failed before the last merge attempt, each alone, once a commit
 # ($PUSHED.prtested). A run that fails goes to the main-fix card as a push's does and holds the merge until main moves
 # (checkheld()); a merge GitHub refused is not asked again of the same commit. The rule and the belt are read again
 # after that run, which takes minutes, and once more just before GitHub's merge (mergecall()): a card the loop picked
@@ -1051,7 +1051,7 @@ PUSHMATCH='def pushmatch($p):
 # moves (a fix lands), for the check fails the same way on the same commit. A failure of the run before the push
 # (pushtests()) holds it while the push check is on (pushcheck()) or a landing still owes deferred checks. One of
 # every test file (PUSHALL) holds it only while that run is still the one that runs (pushall()): once the owner picks
-# the linked files, those run. Bug: that failure held the commit, so the run the owner picked never started.
+# changed and failed files, those run. Bug: that failure held the commit, so the run the owner picked never started.
 checkheld() { # [batchcheck: a later tip also waits for open fixes while the failed commit is unpushed]
   local tip on=true all=true
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1

@@ -16,11 +16,13 @@ relpreprun() {
   ln -s "$STUB/issues.json" "$T/$CASE/issues" && CONVEYOR_GITHUB=$T/$CASE loop release-prep 1.1.0
 }
 
-# Bug: idle tested the old main without running the linked file and merging the fixes first.
+# Bug: idle tested the old main without running the changed test and merging the fixes first.
 t_relprepidle() {
   local out m
   la_relpr; tune '.push.prMerge = "idle" | .push.check = true'
-  echo fix >> "$R/a.txt"; la_land 1
+  echo fix >> "$R/a.txt"
+  echo '# fix' >> "$R/a.test.sh"
+  la_land 1
   git -C "$R" push -q origin HEAD:refs/heads/conveyor/landing || fail "the fix did not reach landing"
   echo 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/linked"' > "$STUB/test-cmd"
   echo 'grep -qx a.test.sh "$STUB/linked" || exit 1' > "$STUB/merge-first"

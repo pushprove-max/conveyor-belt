@@ -83,7 +83,7 @@
   // When the run of Batch pushes after combined tests starts (rules.pushbatchwhen), and which tests it runs (rules.pushbatchtests).
   const BATCH_WORDS = {
     pushbatchwhen: (o) => `combined test run ${/^\d+$/.test(o) ? `after ${o} landings` : `at ${o} UTC`}`,
-    pushbatchtests: (o) => `combined test run on ${o === 'all' ? 'every test file' : 'the linked test files'}`,
+    pushbatchtests: (o) => `combined test run on ${o === 'all' ? 'every test file' : 'changed and failed test files'}`,
   };
   // The rule Serena (rules.serena): the roles whose card sessions start with Serena, or off.
   const serenaWords = (o) => (o === 'off' ? 'Serena off' : `Serena in ${o.split(',').join(', ')} sessions`);

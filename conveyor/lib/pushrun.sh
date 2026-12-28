@@ -1,16 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # The test files run before a push (pushtests()) and those a failed pre-push hook names, run alone (hookalone()).
 # lib/push.sh sources it.
-# The run before a push of main (pushone(); the owner, 2026-11-18: a card runs only its own test files, listcmd() in
-# lib/cardlist.sh, and the files the test map links to its change run here): the test files the test map and the
-# links give each landing since the last push (testsel() narrow, of the landing's own change: the union, in order),
+# The run before a push of main (pushone()): the test files changed by landings since the last push and
+# those that failed in the last run (pushchanged(), pushresume()),
 # each failed file run once more alone after the others end. A commit whose run passed ($PUSHED.tested;
 # PUSHTESTED names another such file) is not run again,
 # nor a file whose pass in the test cache holds with the commit's inputs (tc_check(), lib/testcache.sh).
 # With the rule Push after a combined test run on and its pushbatchtests all, every test file of the commit in their
-# place (testtracked(), less the pack's runners); the pass includes the batch mode and base, so a pass of linked files
+# place (testtracked(), less the pack's runners); the pass includes the batch mode and base, so a pass of changed files
 # does not clear a push that the owner then asked all the files for. Never a test runner or the whole
-# suite: testsel() narrow selects neither, and each file runs through a command that runs one file (mapone(),
+# suite: each file runs through a command that runs one file (mapone(),
 # lib/testmap.sh: test.fileCommand, else test.command given it as test.list says); a pack with neither runs none and
 # says so (PUSHNOFILE). The files run in a worktree of the commit ($CARDS/pushtest) on one test slot, or,
 # with more than one to run, test.fileCommand and another slot free, side by side on the free slots (pushside()). The landing
@@ -34,7 +33,7 @@ PUSHALL='(pushbatchtests all)'
 # Whether the run before the push runs every test file: the rule Push after a combined test run on, with its
 # pushbatchtests all.
 pushall() { pushbatch && [ "$(ctl 2>/dev/null | jq -r '.rules.pushbatchtests' 2>/dev/null)" = all ]; }
-PUSHNOFILE='the test files linked to the landings did not run before the push: the test command cannot be given one test file; set test.fileCommand in .conveyor/project.json'
+PUSHNOFILE='the test files did not run before the push: the test command cannot be given one test file; set test.fileCommand in .conveyor/project.json'
 # The landings since the last push, oldest first: "<sha> <card> <issue>" in pushtests()'s rows, or the error in why.
 pushlands() { # <the commit to push> [<a commit origin holds>...]
   local commits
@@ -109,34 +108,46 @@ pushresultkey() {
     resultkey=$(printf '%s\n' "$batch$all" "${TEST_TIMEOUT:-}" "$inputs" "$settings" | p_sha256)
 }
 
-pushlinks() {
-  local l s
+# The test files of <worktree> that the landings <"commit card issue">... added or changed, plus tracked failures, each once. The files that only
+# link to a change run at a release (owner, 2026-12-28: "only changed and failed tests"): a shared file links to most of
+# them, and a push of 30 landings ran 593 files again.
+pushchanged() { # <worktree> <failed files> <landing>...
+  local wt=$1 failed=$2 l have out=''
+  shift 2
+  declare -F testonly >/dev/null || . "$HERE/lib/cardlist.sh" || return 1
+  have=$(git -C "$wt" -c core.quotePath=false ls-files) || return 1
   for l; do
-    if ! s=$(testsel "$wt" narrow "${l%% *}^" "${l%% *}"); then
-      echo "conveyor: cannot read links for ${l%% *}: $s" >&2
+    if ! l=$(git -C "$wt" -c core.quotePath=false diff --name-only --no-renames --diff-filter=d "${l%% *}^" "${l%% *}" --); then
+      echo "conveyor: cannot read the files a landing changed" >&2
       return 1
     fi
-    [[ $s != *$'\n'* ]] || printf '%s\n' "${s#*$'\n'}"
+    out+=$l$'\n'
   done
+  out=$(testonly <<<"$out" | nothelpers "$wt") || return 1
+  printf '%s\n' "$out" "$failed" |
+    awk 'NR == FNR { have[$0]; next } NF && $0 in have && !seen[$0]++' <(printf '%s\n' "$have") -
 }
 
 # Only the selection moves forward. The failure search and batch checks still need all landings.
 pushresume() {
-  local prev commits l links selected tracked newer=()
-  if ! prev=$(jq -esr '
+  local prev commits l links selected tracked newer=() results
+  if ! results=$(jq -esr '
     def files: type == "array" and all(type == "string" and length > 0 and (test("[\\n\\r]|(^|/)\\.\\.(/|$)|^/") | not));
     select(length == 1) | .[0] | select(keys == ["chosen","failed","key","passed","sha"]
       and (.sha | test("^[0-9a-f]{40}([0-9a-f]{24})?$")) and (.key | test("^[0-9a-f]{64}$"))
       and (.chosen | files) and (.failed | files) and (.passed | files)
       and (.failed - .chosen == []) and (.failed - .passed == .failed))
-    | .sha' "$failedrun"); then
+    | .sha, .failed[]' "$failedrun"); then
     echo "conveyor: $failedrun line 1: invalid failed push results" >&2
     return 1
   fi
+  prev=${results%%$'\n'*}
   if ! git merge-base --is-ancestor "$prev" "$sha"; then
     echo "conveyor: failed push $prev is not in the history of $sha" >&2
     return 1
   fi
+  # Settings or a hand commit can invalidate passes, but a tracked failure still needs a retry.
+  priorfailed=$(jq -r '.failed[]?' "$failedrun") || return 1
   if [ -z "$resultkey" ] || [ "$resultkey" != "$(jq -r .key "$failedrun")" ]; then
     echo "conveyor: push test settings, commands or tools changed or could not be read since $prev" >&2
     return 1
@@ -149,7 +160,7 @@ pushresume() {
     echo "conveyor: a commit since $prev has no recorded landing. Using the usual push tests." >&2
     return 1
   fi
-  links=$(pushlinks "${newer[@]}") || return 1
+  links=$(pushchanged "$wt" '' "${newer[@]}") || return 1
   # A fix can remove or rename a test. Only replay paths still tracked on the new commit.
   tracked=$(git -C "$wt" -c core.quotePath=false ls-files) || return 1
   selected=$(jq -c --rawfile links /dev/fd/3 --rawfile tracked /dev/fd/4 '
@@ -160,7 +171,7 @@ pushresume() {
     def count($n; $word): "\($n) \($word)" + (if $n == 1 then "" else "s" end);
     {keep:$keep, run:(($due + $links) | unique),
      note:("after the failed push of \(.sha[:9]): \(count(.failed|length; "file")) that failed" +
-       " and \(($links - $due)|length) linked to \(count($n; "landing")) since; \($keep|length) passed there and do not run again")}' \
+       " and \(($links - $due)|length) changed by \(count($n; "landing")) since; \($keep|length) passed there and do not run again")}' \
     --argjson n "${#newer[@]}" "$failedrun" 3<<<"$links" 4<<<"$tracked") || return 1
   resume=$(jq -r .note <<<"$selected") || return 1
   carried=$(jq -c .keep <<<"$selected") || return 1
@@ -174,9 +185,9 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local mode trace='' skip run=() how=one TC_CMD skipped=0 FS_STORED
   local -x CONVEYOR_DEPS_LINKS
   shift 3
-  local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() TEST_SPINE own=()
+  local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() own=()
   local rows owed='' saved=() retry=() recovered=() start
-  local failedrun=$tested.failed resultkey='' resume='' carried='[]'
+  local failedrun=$tested.failed resultkey='' resume='' carried='[]' priorfailed=''
   PUSHPASS='[]'
   PUSHFLAKY=''
   pushlands "$sha" "$@" || { pushreadfail; return 1; }
@@ -239,7 +250,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     echo 'conveyor: cannot read push test inputs to keep failed run results' >&2
   fi
   # With the rule Push after a combined test run on and its pushbatchtests all, every test file of the commit
-  # (testtracked()) but the pack's runners of the whole suite (SUITERUNNERS); else the files linked to the landings.
+  # (testtracked()) but the pack's runners of the whole suite (SUITERUNNERS); else the test files the landings changed.
   if [ -z "$tc" ]; then
     fs=()
   elif [ -f "$failedrun" ] && pushresume; then
@@ -249,23 +260,15 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     mapfile -t fs < <(testtracked "$wt" | grep -vxF -f <(printf '%s\n' "${SUITERUNNERS:-}"))
     what="of ${sha:0:12} $PUSHALL"
   else
-    if ! s=$(pushlinks "${lands[@]}"); then
-      why='cannot select test files linked to the landings before the push'
+    if ! s=$(pushchanged "$wt" "$priorfailed" "${lands[@]}"); then
+      why='cannot select the test files changed by the landings before the push'
       pushwt "$wt"
       pushreadfail
       return 1
     fi
     mapfile -t fs < <(awk 'NF && !seen[$0]++' <<<"$s")
-    what='linked to the landings since the last push'
-    if [ -n "$batch" ]; then
-      if ! spinelist "$wt"; then
-        why="cannot list test.cardSpine before the push: $(cat "$wt.stop" 2>/dev/null)"
-        pushwt "$wt"
-        pushreadfail
-        return 1
-      fi
-      [ -z "$TEST_SPINE" ] || what="in the Card Spine or $what"
-    fi
+    what='changed by the landings since the last push'
+    [ -z "$priorfailed" ] || what+=' or failed in the last push'
   fi
   if [ ${#fs[@]} != 0 ] && [ "$mode" = manifest ] && [ -n "$fc" ]; then
     local cardkey suitekey='' cachewhy=''

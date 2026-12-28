@@ -54,7 +54,7 @@ t_h35readfrom() {
   LASTPASS=$'linked.test.sh\ta.txt\nv.test.sh\ta.txt' \
     cachelistrun 'JQRAN["$RAN:linkslive.jq"]=$(<"$CODE/jq/linkslive.jq") &&
       testsel "$wt" narrow > "$wt.push" && listcmd "$wt" > /dev/null'
-  [ "$(tail -n +2 "$w.push")" = linked.test.sh ] || fail "push should select only the linked reader: $(cat "$w.push")"
+  [ "$(tail -n +2 "$w.push")" = linked.test.sh ] || fail "narrow selection should select only the linked reader: $(cat "$w.push")"
   jq -e '.files == 1 and (.reasons | keys) == ["linked.test.sh"]' "$w.testlist" >/dev/null \
     || fail "card should select only the linked reader: $(cat "$w.testlist")"
 }

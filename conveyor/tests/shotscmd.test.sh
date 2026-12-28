@@ -61,7 +61,7 @@ shotsstubrun() { # <case folder> <stub mode or ''> [snapshot]
   if shotsnojsdom; then printf '<h1>Plan</h1>' > "$d/mock.html" || fail "static mockup"; fi
   # shellcheck disable=SC2034 # HERE is read by shotsbrowse, in the sourced file.
   ( HERE=$SRC; . "$SRC/commands/shots.sh" || exit 1
-    STUB_LOG=$d/cdp.log STUB_FAIL=$2 shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/mock.html" "$b/index.html?tab=rules" "${3:-$d/snap.json}" 1 2>&1 )
+    STUB_LOG=$d/cdp.log STUB_FAIL=$2 shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/mock.html" "$b/index.html?tab=tests&view=settings" "${3:-$d/snap.json}" 1 2>&1 )
 }
 # The stub browser at <program path>, and in <case folder> the mockup (mock.html, with a script payload) and an
 # other.html beside it: see shotsstubrun.
@@ -81,6 +81,8 @@ shotstabs() { # <cdp.log>
       off: ($a | [to_entries[] | select(.value.method == "Emulation.setScriptExecutionDisabled" and .value.session == $s
         and .value.params.value == true) | .key] | first),
       fetch: ($a | pos("Fetch.enable"; $s)), nav: ($a | pos("Page.navigate"; $s)),
+      reduced: ($a | [to_entries[] | select(.value.method == "Emulation.setEmulatedMedia" and .value.session == $s
+        and any(.value.params.features[]; .name == "prefers-reduced-motion" and .value == "reduce")) | .key] | first),
       widths: [$a[] | select(.session == $s and .method == "Emulation.setDeviceMetricsOverride") | .params.width],
       evals: ([$a[] | select(.method == "Runtime.evaluate" and .session == $s)] | length),
       go: [$a[] | select(.method == "Fetch.continueRequest" and .session == $s) | .params.requestId],
@@ -115,7 +117,10 @@ t_shotscmdmockupsafe() {
     and (.[0:3] | all(.off != null and .fetch != null and .off < .nav and .fetch < .nav and .evals == 0
       and .go == ["own"] and .stop == ["away"]))' <<<"$tabs" >/dev/null \
     || fail "a mockup tab was not opened over 127.0.0.1 with scripts off and other hosts blocked before it loaded: $tabs"
-  jq -e '.[3:6] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/index\\.html\\?tab=rules&dock=closed$"))
+  # Two frames can catch the Tests settings panel halfway through its fade.
+  jq -e '.[3:6] | all(.reduced != null and .reduced < .nav)' <<<"$tabs" >/dev/null \
+    || fail "the Board could fade in during capture without reduced motion before navigation: $tabs"
+  jq -e '.[3:6] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/index\\.html\\?tab=tests&view=settings&dock=closed$"))
     and map(.widths) == [[1280,1280],[660,660],[390,390]]
     and all(.off == null and .fetch == null and .evals == 1)' <<<"$tabs" >/dev/null \
     || fail "the Board's page tab did not run its scripts as before: $tabs"

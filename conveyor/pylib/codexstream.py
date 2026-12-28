@@ -42,7 +42,7 @@ def notifications(lines, thread, turn):
             yield msg.get("method"), p
 
 
-def events(lines, thread, turn, before):
+def events(lines, thread, turn):
     usage = answer = None
     for method, p in notifications(lines, thread, turn):
         if method == "item/agentMessage/delta":
@@ -60,8 +60,6 @@ def events(lines, thread, turn, before):
             total = p["tokenUsage"]["total"]
             usage = {"input_tokens": total["inputTokens"], "cached_input_tokens": total["cachedInputTokens"],
                      "output_tokens": total["outputTokens"]}
-            # App-server reports the thread total, exec reports just this turn.
-            usage = {k: v - before.get(k, 0) for k, v in usage.items()}
         elif method == "turn/completed" and p["turn"]["id"] == turn:
             if p["turn"]["status"] != "completed":
                 raise ValueError(p["turn"].get("error") or p["turn"]["status"])
@@ -115,7 +113,6 @@ def session(server, base, model, effort, resume):
     try:
         signal.signal(signal.SIGALRM, timeout)
         signal.alarm(30)
-        before = (json.loads(Path(base + ".out.cxbase").read_text())["total"] or {}) if resume else {}
         rpc.call(1, "initialize", clientInfo={"name": "conveyor", "version": "1"})
         rpc.send("initialized", {})
         params = {"model": model, "cwd": os.getcwd(), "sandbox": "read-only", "approvalPolicy": "never",
@@ -132,7 +129,7 @@ def session(server, base, model, effort, resume):
         turn = rpc.call(3, "turn/start", threadId=thread, effort=effort,
                         input=[{"type": "text", "text": sys.stdin.read()}])["turn"]["id"]
         emit("turn.started")
-        events(server.stdout, thread, turn, before)
+        events(server.stdout, thread, turn)
         return 0
     except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print("codex app-server:", exc, file=sys.stderr)

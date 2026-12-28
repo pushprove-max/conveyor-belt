@@ -9,6 +9,16 @@ def codexusage:
     else {input: (map(.input) | add), write: (map(.write) | add),
           read: (map(.read) | add), output: (map(.output) | add)}
     end;
+# A completed turn can report either its own usage or the whole thread. A rollout is always cumulative.
+def codexround($b; $end):
+  . as $turn
+  | if $b == null then $turn // $end
+    elif $turn == null and $end == null then null
+    elif $turn != null and (any($b | keys[]; . as $key | $turn[$key] < $b[$key])
+         or all($b | keys[]; . as $key | $turn[$key] + $b[$key] == $end[$key])) then $turn
+    else ($turn // $end) | with_entries(.value -= $b[.key])
+      | if any(.[]; . < 0) then null else . end
+    end;
 def codextokens: {codex: (.input + .write + .output)};
 def codexhit:
   (.input + .write + .read) as $total

@@ -539,9 +539,9 @@ Tests:
   stopped by the owner. The run's log then names the processes it ended (`told to end: ending <pids>`, or
   `told to end: no child found`) and says when they have ended.
 - `push-now` pushes what landed as Conveyor pushes each card when the rule is On, with no `test.full` run: the test
-  files linked to the landings run first when `push.check` or Push after a combined test run is on, then the project's
+  files changed by the landings and those that failed in the last push run first when `push.check` or Push after a combined test run is on, then the project's
   pre-push hook. When Push after a combined test run is on (`pushbatch`) and `pushbatchtests` is `all`, every test file of
-  the commit runs in place of the linked ones,
+  the commit runs instead,
   except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. When
   nothing waits for a push but landed cards whose commits are on the remote's default branch have no pushed line (a
   push failed after the commit reached the remote, then the pull request was merged), it marks those cards pushed, with
@@ -869,7 +869,8 @@ Tests:
   For a mockup with scripts, it names the missing `jsdom` and exits 1.
   The page can have an address part (`index.html?tab=rules`). On the Board, when that part has no
   `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
-  Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address. For a page that runs
+  Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address.
+  For Board pictures, `shots` turns on reduced motion so panels appear at full contrast as soon as they open. For a page that runs
   scripts, `--data` gives the page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. For Tests, include `panels.tests.data.tests` with its `files` list.
   Suite Reset also needs the report in `panels.tests.data.tests.reset`. For Self-heals, include the

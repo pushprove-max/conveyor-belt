@@ -177,8 +177,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   once on the batch in place of the separate checks after landing. After a failure, the batch waits until main
   moves and each fix card closes or lands. A blocked card releases its hold if a later landing changes
   a failed test file or a file the record links to that test.
-  With `push` on too, ordinary cards run only their own changed tests before landing. The Card Spine, linked
-  tests and `test.checkCommand` wait for the batch. Main-red fix cards keep their full Test step. A fix for a
+  With `push` on too, ordinary cards run only their own changed tests before landing. The batch runs the test files the
+  landings changed, those that failed in the last push, and `test.checkCommand`. Main-red fix cards keep their full Test step. A fix for a
   failed batch check uses the same base as the batch. If Conveyor builds itself, run the loop
   from an install so it cannot load unchecked changes from the checkout.
   The push line names the landing that broke a test file, or
@@ -187,7 +187,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   checks and tests before it pushes cards that landed while batching was on.
 - `pushbatchwhen`: when the run of Push after a combined test run is due: a number of landings not pushed (1 to 100),
   or a UTC time of day, `HH:MM`. The default is in `lib/control-defaults.json`.
-- `pushbatchtests` selects the files. `linked` (the default) runs the Card Spine and the files linked to the landings.
+- `pushbatchtests` selects the files. `linked` (the default) runs the test files the landings changed and those that
+  failed in the last push.
   `all` runs every test file of main except the pack's runners of the whole suite.
 - `serena`: the rule Serena, the card sessions that start with Serena, a code search tool: a list of `build`, `fix`,
   `testfix`, `review` and `judge`, empty (off) by default (`conveyor.sh control rules serena=<role,...|off>`). A
@@ -334,8 +335,8 @@ that names no waiting card, a card already picked (running or ended), a card tha
 in its `Depends on:` lines, and a card that a rule keeps out (a label set to never build, or the rule followups off for
 a review follow-up). The message says which.
 
-`conveyor.sh control push-check on|off|default` (the Rules tab's Test before a push; `default` clears it) sets whether the test files linked to the
-landings since the last push run before a push (`pushCheck` in the record). A record that does not set it, as a new
+`conveyor.sh control push-check on|off|default` (the Rules tab's Test before a push; `default` clears it) sets whether the test files changed by the
+landings since the last push and those that failed in that push run before a push (`pushCheck` in the record). A record that does not set it, as a new
 one does not, takes the pack's `push.check` (on by default). Off, a push runs no test first, unless the rule Push
 after a combined test run (`pushbatch`) is on: then the run before the push still runs.
 
@@ -2005,7 +2006,7 @@ files that the test map gives and no link gives, so a file that it lists for the
 gives only the card's own files. A change with none runs at most 5 of the test files the test map and the links give its files, and its output says so. Either
 way, each entry that `.conveyor/test-links.json` links to a changed file also runs, and the note says how
 many of them ran past the 5 (a link without `#<case>` runs the file whole; a `<test file>#<case>` link runs only that
-case together with any changed cases of the file). On a card and before a push, Conveyor keeps a link if the
+case together with any changed cases of the file). On a card, Conveyor keeps a link if the
 test has no saved pass or its latest pass read the linked file. Otherwise it skips the link, with these exceptions.
 A link between two engine files is always
 used. A link from a test file to another test file, and a link to a test file whose last pass names more inputs than
@@ -2033,8 +2034,7 @@ reads the first line of each file. A line of another shape, or a line of a file 
 gives an error that names the line, and then no file gets a function as its reason.
 Then the files that failed most recently run. A change with no linked test file runs nothing and passes, its list
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
-says the run before the push runs them all, except each one that passed before with the same inputs (with the rule Push
-after a combined test run on and its `pushbatchtests` set to `all`, it runs each of them). The Board shows this note with the step. The live record and the test
+says the release suite covers the rest. The Board shows this note with the step. The live record and the test
 line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map", "name" or "spine", "age": <commits>}` (`spine`: the pack sets
 `test.cardSpine`, [docs/configuration.md](../docs/configuration.md#the-card-spine); `age`, the
 commits the made test map is behind, only with one). A list with files also has `reasons`: for each test file, one
@@ -2046,7 +2046,7 @@ reason it is on the list. The reason is `own` (a test file of the change), `spin
 `rerun:<case>` (its case `<case>` failed in the last run). When more than one holds, the first in this order is
 given. The Board shows it with the test step (`changed: 7 files (map)
 · map 12 commits old`, `changed: 7 files (by name)`); `/pulse` shows `changed: 7 files`. Before each push, the loop
-runs the test files the test map and the links give each landing since the last push, each in its own process,
+runs the test files changed by the landings since the last push and those that failed in that push, each in its own process,
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
 `conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. It
 skips a file when the pack sets `test.cache` to `"manifest"` and sets `test.fileCommand`, and a pass from a card,

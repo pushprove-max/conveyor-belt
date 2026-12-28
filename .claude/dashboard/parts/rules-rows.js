@@ -541,7 +541,7 @@
       seg('Send landed cards to', lMain, lPr), landK ? (land === 'pr' ? h('span', 'board-from', 'one pull request from conveyor/landing collects the cards; merge it to close their issues') : null) : newer(landK)));
     // Merge pull request: who merges that pull request. Button (the default): only you, with Merge the pull request on the Overview tab; Release:
     // the release merges it before it tags; Idle: Conveyor merges it when nothing is on the belt and nothing can be
-    // picked, once the test files linked to its cards succeed. The record's value, else the pack's (prNow).
+    // picked, once the test files changed by its cards succeed. The record's value, else the pack's (prNow).
     const pm = prNow(c), pmK = prKnown();
     const pms = [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle']].map(([v, t]) =>
       choice(t, `pr-merge-${v}`, `Merge pull request: ${PRMERGE[v]}`, pm === v, () => { if (pm !== v) send('pr-merge', [v], null, ['pr-merge', [pm]]); }));
@@ -550,14 +550,14 @@
       seg('Merge pull request', ...pms), pmK ? S.ctx.text.measure('Merged', PRMERGE[pm]) : newer(pmK)));
   }
   function rulesCheck(el, c, r) {
-    // Test before a push: On (the default of a new pack) runs the test files linked to the landings since the last
-    // push before each push, and a file that fails holds it; Off pushes with no test first, but not while Batch pushes after combined tests is On,
+    // Test before a push: On (the default of a new pack) runs the test files changed by the landings since the last
+    // push and those that failed in that push before each push, and a file that fails holds it; Off pushes with no test first, but not while Batch pushes after combined tests is On,
     // whose run still comes first (and the line says so). The pack's push.check sets it until a change here, which the control record keeps over the pack.
     const checkOn = pushCheckOn(c), checkKnown = typeof S.d.pushCheck === 'boolean';
     const cOn = choice('On', 'push-check-on', 'Test before a push: on', checkOn, () => { if (!checkOn) send('push-check', ['on']); });
     const cOff = choice('Off', 'push-check-off', 'Test before a push: off', !checkOn, () => { if (checkOn) send('push-check', ['off']); });
     cOn.disabled = cOff.disabled = !checkKnown;
-    el.append(row('push-check', 'Test before a push', 'the test files linked to the landings run before each push, and one that fails holds the push',
+    el.append(row('push-check', 'Test before a push', 'the test files changed by the landings and those that failed in the last push run before each push, and one that fails holds the push',
       seg('Test before a push', cOn, cOff), checkKnown ? offLine(checkOn, r.pushbatch === true ? 'Batch pushes after combined tests is On, so its tests still run before each push' : 'a push runs no test first') : newer(checkKnown)));
     // Off still holds the review to the issue's visible change and approval conditions.
     const yesOn = r.visible !== false, yesKnown = typeof r.visible === 'boolean';

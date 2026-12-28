@@ -356,7 +356,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
     OWNONLY=${selection:+1} FAILSLEFT=$([ -n "$selection" ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" "$selection" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
     cmd=$LISTCMD
     if [ "$LISTNONE" = batch ]; then
-      norun "$1" "The linked tests will run before the push."
+      norun "$1" "This card changed no test files. The batch checks run before the push."
       return 0
     fi
     # shellcheck disable=SC2034 # No test file linked to the change: nothing runs, and its output says so; TEST_NONE tells cardtest() (zerobounce(), lib/zerotests.sh).
@@ -435,7 +435,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # the cases of a run again that failed which passed in it (f: its failures).
   if [ -e "$1.first" ]; then if [ $rc = 0 ]; then flakyrun "$1"; else flakyrun "$1" "${f:-}"; fi; fi
   # A change with no test file of its own ran linked test files (listcmd(), testcap()): its output says how many, and
-  # that the run before the push runs them all. One that ran only the changed cases of its own says how many (OWNCASES).
+  # that the release suite covers the rest. One that ran only the changed cases of its own says how many (OWNCASES).
   [ -z "$CAPNOTE" ] || printf 'conveyor: %s\n' "$CAPNOTE" >> "$1.test"
   return $rc
 }
@@ -578,7 +578,7 @@ failfast() { [ "$(jq -r '.rules.failfast' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>
 # off, so its sessions ran their own tests; and no other card is open on the belt or landed since the card started
 # (soloalone(): a cap lowered to 1 stops no card, so two cards can still overlap until one lands, and a card that
 # landed moved the main this one lands on). Else the step runs. A main-red fix card (named in $MAINRED) keeps its Test step always: its tests on main are its proof. With
-# no Test step there is no pass for the run before a push to reuse, so that run runs each linked file (pushrun.sh).
+# no Test step there is no pass from that step for the run before a push to reuse (pushrun.sh).
 # TESTSKIPPED says why the step did not run, including when the project has no tests yet.
 testskip() { # <card>
   local tc
