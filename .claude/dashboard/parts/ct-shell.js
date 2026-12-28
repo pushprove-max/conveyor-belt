@@ -47,6 +47,7 @@
   // The panels of the view in view show; the tab's others are marked data-ct-off (ct-shell.css hides them) and
   // aria-hidden, and the page root carries the active destination and sub-view.
   function markView() {
+    byId('main-col')?.removeAttribute('data-drawn');
     const tab = destOf(cur.dest)[2], ids = idsOn(tab), on = new Set(shownPanels(cur.dest, cur.sub, ids));
     ids.forEach((id) => {
       const p = app.panels.get(id);
@@ -472,6 +473,7 @@
     drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawSteer(); drawAlerts(); TOP.place(app); tileLinks();
     if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
     upd.renderIfOpen();
+    window.CT_MARK_DRAWN(app, cur, shownPanels(cur.dest, cur.sub, idsOn(app.tab)));
   }
   // ---- the popovers: Scope, Machine Pulse and Menu, and app.js's Preferences, in the overlay slot ----
   const POPS = { 'pill-scope': ['scope-pop', () => drawScopePop()], 'pill-pulse': ['pulse-pop', () => drawPulseMore()], 'btn-mobile-menu': ['menu-pop', () => drawMenu()] };

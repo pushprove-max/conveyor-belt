@@ -871,7 +871,17 @@ Tests:
   `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
   Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address. For a page that runs
   scripts, `--data` gives the page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
-  with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
+  with a `panels` object. For Tests, include `panels.tests.data.tests` with its `files` list.
+  Suite Reset also needs the report in `panels.tests.data.tests.reset`. For Self-heals, include the
+  list of projects and their rows in `panels.declined.data.heals`.
+  You can also give either command the installed Board's `data.js` with `--data`. Both commands
+  read the Tests and Self-heals rows it refers to from the projects on that host.
+  If the Board asks for rows with `/part?repo=sample&tab=tests`, put the full JSON reply in the
+  snapshot's `api` object under `api/part/tests/sample`. Use `api/part/heals/sample` for Self-heals.
+  Replace `sample` with the project name. Both tools use `api/part/<tab>/<repo>` for each such read.
+  A Tests reply has `panels.tests.data.repo`, `testsSource` and `tests` in the same data object.
+  Set `testsSource` to the snapshot's `testsRev`. A Self-heals reply has `panels.declined.data.heals`.
+  Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
   that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. `shots` refuses that
   page with no `--data` only when no `data.js` file is in the same folder. With a `data.js` file there, as with the
@@ -887,7 +897,11 @@ Tests:
   scripts still gets its `--data` file checked, and a file with no `panels` object stops the run, but `shots` serves
   only the page's HTML and no `data.js`. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
-  it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
+  it runs. The card goes on if the run fails. These exit codes tell why:
+  - 1: The Board did not draw the view within 20 seconds, its code failed or the rows were missing.
+    `shots` prints the view, the text on the page and the addresses that failed. It keeps the other pictures.
+    Missing rows, a wait for rows that times out and a browser that fails to start cost no try.
+    A script that fails counts as a try.
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
   - 4: the browser ran past 120 seconds, and the command stopped it and all its processes.
   - 5: the card already ran `shots` 3 times in this round. Each fix round starts a new count.

@@ -133,6 +133,16 @@ async function toTrackerStep(w) {
   await settle(); await settle();
 }
 
+test('shots must recognize Setup and Add project even though neither has a panel', async () => {
+  const { w } = await bootWizard({ query: '?tab=rules&view=setup' });
+  const main = w.document.querySelector('main');
+  assert.equal(main.dataset.drawn, 'rules/setup');
+  w.DASH_APP.openAddProject();
+  await settle();
+  assert.equal(wiz(w).hidden, false);
+  assert.equal(main.dataset.drawn, 'rules/add-project');
+});
+
 // Bug caught: Add project button missing from project picker or Rules All projects, or failing to open Start at ?tab=rules&view=add-project.
 test('D1: clicking Add project in project picker and in Rules opens Start at wizard address', async () => {
   const { w } = await bootWizard({ query: '?tab=rules&view=projects' });

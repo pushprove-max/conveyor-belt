@@ -45,7 +45,7 @@ t_shotscmdbriefdata() {
   [ "$rc" = 6 ] || fail "shots on the Board's page as the brief's line says was refused (exit $rc, not 6): $out"
 }
 
-# The browser step (shotsbrowse) run on a stub browser in <case folder>, with <stub's refused method or ''>: a mockup
+# The browser step (shotsbrowse) run on a stub browser in <case folder>, with <stub mode or ''>: a mockup
 # with a script payload and an other.html beside it, and the Board's page (it loads app.js) with a snapshot. The stub
 # is a DevTools endpoint that logs each call to cdp.log, answers it, fetches each http page asked for (and /other.html
 # of its origin) and, in a tab with Fetch on, pauses one request to that page and one to example.com, each only where
@@ -53,7 +53,7 @@ t_shotscmdbriefdata() {
 # unseen, and the case fails. A stub, not a
 # browser: the owner's order of 2026-11-14 keeps every real browser out of the tests, and the DevTools calls are what
 # decides whether the mockup's code can run. Prints the step's stderr; returns its exit code.
-shotsstubrun() { # <case folder> <refused method or ''>
+shotsstubrun() { # <case folder> <stub mode or ''> [snapshot]
   local d=$1 b=$1/dashboard
   mkdir -p "$b" "$d/out" && printf '<script src="data.js"></script><script src="app.js"></script>\n' > "$b/index.html" \
     && printf '{"panels": {}}\n' > "$d/snap.json" || fail "the case's pages"
@@ -61,7 +61,7 @@ shotsstubrun() { # <case folder> <refused method or ''>
   if shotsnojsdom; then printf '<h1>Plan</h1>' > "$d/mock.html" || fail "static mockup"; fi
   # shellcheck disable=SC2034 # HERE is read by shotsbrowse, in the sourced file.
   ( HERE=$SRC; . "$SRC/commands/shots.sh" || exit 1
-    STUB_LOG=$d/cdp.log STUB_FAIL=$2 shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/mock.html" "$b/index.html?tab=rules" "$d/snap.json" 1 2>&1 )
+    STUB_LOG=$d/cdp.log STUB_FAIL=$2 shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/mock.html" "$b/index.html?tab=rules" "${3:-$d/snap.json}" 1 2>&1 )
 }
 # The stub browser at <program path>, and in <case folder> the mockup (mock.html, with a script payload) and an
 # other.html beside it: see shotsstubrun.
@@ -70,64 +70,7 @@ shotsstub() { # <case folder> <program path>
   mkdir -p "${2%/*}" && printf '<html><body onload="x()"><h1>Plan</h1><script>alert(1)</script></body></html>' > "$d/mock.html" \
     && printf '<p>other</p>\n' > "$d/other.html" || fail "the case's pages"
   # stub: a DevTools endpoint in place of the browser, which no test may start (see above).
-  cat > "$2" <<'EOF' || fail "the stub browser"
-#!/usr/bin/env node
-const http = require('http'); const crypto = require('crypto'); const fs = require('fs');
-const log = (o) => fs.appendFileSync(process.env.STUB_LOG, JSON.stringify(o) + '\n');
-const refused = process.env.STUB_FAIL || ''; const fetchOn = new Map(); const widthOf = new Map(); let n = 0;
-// As the browser does, a request pauses only when a urlPattern of Fetch.enable matches it (* any text, ? one
-// character, \ escapes); no patterns pause every request.
-const glob = (p) => new RegExp(`^${p.replace(/\\(.)|([*?])|([^\\*?]+)/g, (_, e, w, t) => (w ? (w === '*' ? '.*' : '.') : (e ?? t).replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')))}$`);
-const pauses = (s, url) => { const ps = fetchOn.get(s); return !ps || ps.some((p) => glob(p.urlPattern ?? '*').test(url)); };
-const srv = http.createServer();
-srv.on('upgrade', (req, sock) => {
-  const key = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-  sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
-  const send = (o) => {
-    const p = Buffer.from(JSON.stringify(o)); const h = Buffer.alloc(p.length < 126 ? 2 : 4);
-    h[0] = 0x81; if (p.length < 126) h[1] = p.length; else { h[1] = 126; h.writeUInt16BE(p.length, 2); }
-    sock.write(Buffer.concat([h, p]));
-  };
-  const handle = async (m) => {
-    const s = m.sessionId; const reply = (result) => send({ id: m.id, result, sessionId: s });
-    log({ method: m.method, params: m.params, session: s || '' });
-    if (m.method === refused) return send({ id: m.id, error: { code: -32000, message: 'refused by the stub' }, sessionId: s });
-    if (m.method === 'Target.createTarget') { n += 1; return reply({ targetId: `t${n}` }); }
-    if (m.method === 'Target.attachToTarget') return reply({ sessionId: `s${m.params.targetId}` });
-    if (m.method === 'Fetch.enable') { fetchOn.set(s, m.params.patterns); return reply({}); }
-    if (m.method === 'Emulation.setDeviceMetricsOverride') { widthOf.set(s, m.params.width); return reply({}); }
-    if (m.method === 'Page.getLayoutMetrics') return reply({ cssContentSize: { x: 0, y: 0, width: 100, height: 500 } });
-    if (m.method === 'Runtime.evaluate') return reply({ result: { type: 'number', value: 500 } });
-    if (m.method === 'Page.captureScreenshot') return reply({ data: Buffer.from(`png:${widthOf.get(s) ?? ''}`).toString('base64') });
-    if (m.method !== 'Page.navigate') return reply({});
-    const u = m.params.url;
-    if (u.startsWith('http:')) {
-      const r = await fetch(u); log({ fetched: u, status: r.status, csp: r.headers.get('content-security-policy'), body: await r.text() });
-      const o = `${new URL(u).origin}/other.html`; const r2 = await fetch(o); log({ fetched: o, status: r2.status });
-    }
-    reply({ frameId: 'f' });
-    if (fetchOn.has(s)) for (const [requestId, url] of [['own', u], ['away', 'https://example.com/x.png']]) if (pauses(s, url)) send({ method: 'Fetch.requestPaused', params: { requestId, request: { url } }, sessionId: s });
-    send({ method: 'Page.loadEventFired', params: {}, sessionId: s });
-  };
-  let buf = Buffer.alloc(0);
-  sock.on('error', () => {});
-  sock.on('data', (d) => {
-    buf = Buffer.concat([buf, d]);
-    for (;;) {
-      if (buf.length < 2) return;
-      let len = buf[1] & 127; let off = 2;
-      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; } else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
-      if (buf.length < off + 4 + len) return;
-      const mask = buf.subarray(off, off + 4); const p = Buffer.from(buf.subarray(off + 4, off + 4 + len)); const op = buf[0] & 15;
-      for (let i = 0; i < len; i += 1) p[i] ^= mask[i & 3];
-      buf = buf.subarray(off + 4 + len);
-      if (op === 1) handle(JSON.parse(p.toString()));
-    }
-  });
-});
-srv.listen(0, '127.0.0.1', () => process.stderr.write(`DevTools listening on ws://127.0.0.1:${srv.address().port}/devtools/browser/stub\n`));
-EOF
-  chmod +x "$2" || fail "the stub browser"
+  install -m 755 "$SRC/tests/shotsstub.cjs" "$2" || fail "the stub browser"
 }
 # Each tab of <cdp.log>, in the order it was asked to load a page: its address, the log positions of its script
 # switch (off), Fetch.enable (fetch) and Page.navigate (nav), its viewport widths (widths), its Runtime.evaluate count,
@@ -176,8 +119,8 @@ t_shotscmdmockupsafe() {
     and map(.widths) == [[1280,1280],[660,660],[390,390]]
     and all(.off == null and .fetch == null and .evals == 1)' <<<"$tabs" >/dev/null \
     || fail "the Board's page tab did not run its scripts as before: $tabs"
-  jq -se '[.[] | select(.method == "Runtime.evaluate") | .params.expression] | all(contains("while (true && window.DASH"))' "$d/cdp.log" >/dev/null \
-    || fail "Board snapshot did not wait for its data"
+  jq -se '[.[] | select(.waited)] | length == 3' "$d/cdp.log" >/dev/null \
+    || fail "Board snapshot did not wait for the drawn rows"
   # A live WebSocket delays the picture until the shots server refuses the feed.
   node -e 'const log = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(JSON.parse);
     const scripts = log.filter(m => m.method === "Page.addScriptToEvaluateOnNewDocument");
@@ -394,8 +337,52 @@ t_shotscmdexternal() {
   out=$(. "$SRC/commands/shots.sh" || exit 9
     HERE=$SRC STUB_LOG=$d/cdp.log shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/other.html" "$d/other.html?q=1#top" "$d/snap.json" 1 2>&1) || fail "$out"
   jq -se '([.[] | select(.method == "Page.navigate") | .params.url][-3:] | all(endswith("/other.html?q=1#top")))
-    and ([.[] | select(.method == "Runtime.evaluate") | .params.expression] | length == 3 and all(contains("while (true && window.DASH") | not))' "$d/cdp.log" >/dev/null \
+    and ([.[] | select(.method == "Runtime.evaluate")] | length == 3) and all(.waited | not)' "$d/cdp.log" >/dev/null \
     || fail "external page got a dock or DASH wait"
+}
+
+# Only the command publishes the good widths and charges the round. The stub fails just the phone view.
+shotsfailedview() {
+  local d=$T/$CASE out rc=0
+  setup '[]'
+  shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "stub browser"
+  printf '<script src="app.js"></script>\n' > "$R/index.html" || fail "Board page"
+  echo '{"panels":{},"api":{"api/part/tests/sample":{"panels":{"tests":{"data":{"tests":{"files":["a"]}}}}}}}' > "$d/snap.json"
+  if shotsnojsdom; then printf '<h1>Plan</h1>' > "$d/mock.html" || fail "static mockup"; fi
+  out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log STUB_FAIL=$1 loop shots "$d/mock.html" 'index.html?tab=tests&view=explorer' --data "$d/snap.json" 2>&1) || rc=$?
+  [ "$rc" = 1 ] && [[ $out == *'view=explorer'*"$2"* && $out == *"$3"* ]] \
+    && [[ $1 == rows || $out != *'Check snapshot keys'* ]] \
+    && [ -s "$R.shots.d/shots/page-1280.png" ] && [ -s "$R.shots.d/shots/page-660.png" ] \
+    && [ ! -e "$R.shots.d/shots/page-390.png" ] && [ "$(cat "$R.shots.d/count")" = "$4" ] \
+    || fail "shots did not report $1, keep only drawn views or count the run correctly (exit $rc): $out"
+}
+# Missing rows used to produce a loading picture and use a try.
+t_shotscmdmissingrows() {
+  shotsfailedview rows 'api/part/tests/absent' 'Reading the tests' 0
+}
+# A failed script must name its address and cost a try even when the shell drew.
+t_shotscmdbrokencode() {
+  shotsfailedview script '/broken.js' 'Rows' 1
+}
+# An exception caught by drawBody used to refund a try and blame a successful /part reply.
+t_shotscmdrendererror() {
+  shotsfailedview render 'The Board could not draw Tests' '' 1
+}
+
+# Explicit --data used to skip the published Board's row export.
+t_shotscmdpublished() {
+  local d=$T/$CASE out
+  mkdir -p "$d/bin" || fail "stub folder"
+  echo 'window.DASH = {"panels":{"tests":{"data":{"repo":"sample","testsRev":"a"}}}};' > "$d/data.js"
+  cat > "$d/bin/bash" <<'EOF'
+#!/bin/sh
+[ "$2 $3 $4" = "--part sample export" ] || exit 1
+echo '{"tests":{"tests":{"files":["sample.js"]}}}'
+EOF
+  chmod +x "$d/bin/bash" || fail "stub export"
+  out=$(PATH="$d/bin:$PATH" shotsstubrun "$d" published "$d/data.js") || fail "published Board: $out"
+  jq -se 'any(.[].data | strings; contains("sample.js") and (contains("testsRev") | not))' "$d/cdp.log" >/dev/null \
+    || fail "the served data.js still lacks the exported rows"
 }
 
 # Bug it catches: mockup-diff.mjs loaded jsdom on import, so the check before a run (SHOTS_CHECK, which reads only

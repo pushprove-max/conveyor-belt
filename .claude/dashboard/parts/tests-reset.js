@@ -304,7 +304,11 @@
     ask(S.d.repo);
     el.dataset.repo = S.d.repo;
     const rep = resetOf(S.d.tests);
-    if (!rep) { el.append(h('p', 'tests-fact', 'Reading the report of the test files. It shows here with the next update.')); return el; }
+    if (!rep) {
+      el.dataset.missing = 'panels.tests.data.tests.reset';
+      el.append(h('p', 'tests-fact', 'Reading the report of the test files. It shows here with the next update.'));
+      return el;
+    }
     el.append(h('p', 'tests-fact', `${plural(rep.rows.length, 'test file')} · ${plural(rep.whole, 'whole run')} on record`));
     if (rep.whole < rep.need) {
       const few = rep.few.charAt(0).toUpperCase() + rep.few.slice(1);

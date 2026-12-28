@@ -92,6 +92,7 @@ test('v2 page: a panel that throws shows its own error and takes no other panel 
   deliver(w, data);
   const boom = shown(w, 'boom');
   assert.equal(boom.dataset.state, 'error');
+  assert.equal(boom.querySelector('[data-draw-error]')?.dataset.drawError, 'boom', 'shots must distinguish a render failure from missing rows');
   // Issue 415 (UX5): what to try in words; the thrown error on tap only.
   assert.match(boom.textContent, /The Board could not draw BoomReload the page to draw it again\./);
   assert.equal(boom.querySelector('.state-detail').dataset.tip, 'Details: kaput');

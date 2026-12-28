@@ -193,6 +193,24 @@ test('limitOf reads valid mockup-max.json and rejects invalid shapes', () => {
   }
 });
 
+test('a cut snapshot supplies its own Tests rows instead of reading the host project', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-part-'));
+  try {
+    const snap = path.join(dir, 'rows.json');
+    const tests = { data: { repo: 'sample', testsRev: 'a' } };
+    const answer = { panels: { tests: { data: { repo: 'sample', testsSource: 'a', tests: { files: [{ file: 'row.test.sh' }] } } } } };
+    fs.writeFileSync(snap, JSON.stringify({ panels: { tests }, api: { 'api/part/tests/sample': answer } }));
+    const { text, api } = snapshotOf(snap);
+    const page = path.join(dir, 'page.html');
+    fs.writeFileSync(page, `<script>
+      const s = document.createElement('script'); s.src = 'data.js';
+      s.onload = () => { s.remove(); window.rows = fetch('/part?repo=sample&tab=tests').then(r => r.json()); };
+      document.head.append(s);</script>`);
+    const dom = await load(page, text, 5000, api);
+    try { assert.deepEqual(await dom.window.rows, answer); } finally { dom.window.close(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // Bug it catches (review E1 of the plan/mockup snapshot key): the snapshot's plan/mockup was one text, served for every
 // digest, so the Mockup lab's two versions read the same source and its Control diff showed no change. Each version's
 // read now gets its own text by its sha256 (a digest the snapshot lacks a 404), and one text is refused once the

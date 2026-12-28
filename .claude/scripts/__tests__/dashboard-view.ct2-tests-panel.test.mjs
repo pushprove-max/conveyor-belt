@@ -11,6 +11,23 @@ import { coreOf, v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 const { MERGE, snap, tp, sp, rowOf, said, setSaid, type, reply } = TA;
 
+test('shots must wait for the active Tests rows and lose readiness on a missing Suite Reset report', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  const d = snap(), tests = d.panels.tests;
+  tests.data.testsSource = 'a';
+  d.panels.tests = { data: { repo: 'sample', repos: ['sample'], testsRev: 'a' } };
+  w.partBody = () => ({ panels: { tests } });
+  deliver(w, d);
+  const main = w.document.querySelector('main');
+  assert.equal(main.dataset.drawn, undefined);
+  await settle();
+  assert.ok(rowOf(w, MERGE));
+  assert.equal(main.dataset.drawn, 'tests/explorer');
+  w.document.querySelector('#subribbon [data-sub="reset"]').click();
+  assert.equal(main.dataset.drawn, undefined);
+  assert.equal(tp(w).querySelector('.tests-reset').dataset.missing, 'panels.tests.data.tests.reset');
+});
+
 test('Tests feed replaces a dated read without losing the open row, scroll or filter', async () => {
   const w = v2({ query: '?tab=tests&view=explorer', feed: true });
   const d = snap(), kept = d.panels.tests;

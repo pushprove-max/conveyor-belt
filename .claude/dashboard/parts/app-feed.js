@@ -225,7 +225,9 @@
       state = 'error';
       p.ctx.headActs();
       // The page's own fault: what to try, and the error itself on tap.
-      p.body.replaceChildren(stateBlock('error', `The Board could not draw ${mod.title}`,'Reload the page to draw it again.'));
+      const error = stateBlock('error', `The Board could not draw ${mod.title}`, 'Reload the page to draw it again.');
+      error.dataset.drawError = mod.id;
+      p.body.replaceChildren(error);
       tip(p.body.querySelector('.state-detail'), details(String((e && e.message) || e)));
     }
     return state;
