@@ -284,7 +284,7 @@ splitask() { # <control json> <issue json> <size json> <force> <owned json> <ful
   v=$(jq -c --rawfile f <(printf '%s' "$v1") '($f | fromjson) as $f | . + {first: {why: $f.why, answer: $f.answer}}' <<<"$v")
 }
 splitcheck() { # <card> <issue> [resume mode] [prior card]: 0 to build, 1 when split or blocked
-  local completed='' splitpicker=$1
+  local completed=''
   local c=${CARDCTL:-} rule issue h size who t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force='' fc='[]' ow='[]'
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
@@ -517,12 +517,13 @@ SPLITUNNOW='def unnow($s): .now -= $s
 # slice that an earlier card held to withdraw it (splitback()), with a close GitHub did not confirm, stayed held after
 # the split was filed whole, so its umbrella waited on a slice the loop could not pick; and a kept slice the owner held
 # was queued.
-# The plan keeps its original card ID. Either its retried pick or splitcheck's current pick can request now.
+# Retry moves each stopped card to retried in turn. Read those before the live card so even a middle pick keeps now.
 splitplace() { # <issue> <order: 1 or 0> <made json> <card> <slices json> <completed issues json> <slice>...
   local n=$1 o=$2 k=$3 card=$4 sl=$5 doneids=$6 c new h d urgent held='[]'; shift 6
   c=$(ctl) && h=$(jq -r --argjson n "$n" '.held | index($n) != null' <<<"$c") \
-    && urgent=$(stdb ask issue cards "$n" -- issue retried "$n" | jq -s --arg plan "$card" --arg picked "${splitpicker:-$card}" \
-      'any(.[]; (.card | IN($plan, $picked)) and .step == "picked" and .now == true)') || return 1
+    && urgent=$(stdb ask issue retried "$n" -- issue cards "$n" | jq -s --arg plan "$card" \
+      '(map(.card) | index($plan)) as $start
+       | $start != null and any(.[$start:][]; .step == "picked" and .now == true)') || return 1
   if [[ $1 == c* ]]; then
     if [ "$h" = true ]; then
       . "$HERE/lib/testcardact.sh" && testcardact filedhold "$@" || return 1

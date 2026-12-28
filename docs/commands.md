@@ -74,7 +74,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
   If Conveyor splits a card that you started with `control now`, it adds the parts that can start to `now`
   in order until the list has 3 entries. Parts that wait for another part or do not fit go first in the
-  pick order. If you hold the parent before the split ends, Conveyor holds all its parts instead.
+  pick order. If you use `control now` to resume a split, the parts keep that priority even if the loop
+  stops again. If you hold the parent before the split ends, Conveyor holds all its parts instead.
 - `conveyor.sh control now <card id>` does the same for a card with no GitHub issue, such as a review follow-up. Name
   the card as `control release <card id>` does. It releases a held card, adds the card id to `now` and wakes the loop.
   The next pick starts the card before the pinned cards and the queue order, beyond the cap when all slots are full. A

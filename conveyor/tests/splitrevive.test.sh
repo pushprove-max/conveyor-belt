@@ -97,17 +97,37 @@ t_splitnowresume() {
     || fail "recovery left a held issue in now: $(cat "$T/$CASE/run.out")"
 }
 
-# A normal plan lost the owner's now request when a new card finished filing it.
-t_splitnowrepick() {
+splitnowretry() {
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
   fx_in 'record c6 7 picked ok'
   stopfiling
   loop control now 7 >/dev/null || fail "could not start #7 now after restart"
-  fx_in 'read -r c n _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && [ "$n" = 7 ] || exit 8
+}
+splitnowpick() {
+  fx_in "${1:-}"'
+    read -r c n _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && [ "$n" = 7 ] || exit 8
     splitcheck "$c" 7'
+}
+splitnowfinish() {
+  splitnowpick
   [ "$RC" = 1 ] && [ "$(st 'select(.step == "split") | .split.resumed')" = c6 ] \
     && jq -e '.now == [100101] and .order == [100102]' "$ST/control.json" >/dev/null \
-    || fail "the new pick lost now on resuming c6: $(cat "$T/$CASE/run.out")"
+    || fail "the new pick lost now on resuming c6 (exit $RC): $(cat "$T/$CASE/run.out") $(st '[.card,.step,.reason,.split.resumed] | @json') $(jq -c '{now,order}' "$ST/control.json")"
+}
+
+# A normal plan lost the owner's now request when a new card finished filing it.
+t_splitnowrepick() {
+  splitnowretry
+  splitnowfinish
+}
+
+# A second stop lost now when only the middle pick was marked.
+t_splitnowmiddle() {
+  splitnowretry
+  splitnowpick 'parent=$BASHPID; splitfile() { kill -9 "$parent"; }'
+  [ "$RC" = 137 ] || fail "marked retry did not stop before placement: $(cat "$T/$CASE/run.out")"
+  restart "$(st 'select(.step == "picked" and .now == true) | .card')"
+  splitnowfinish
 }
 
 # A completed issue must give its slot to its successor when the original pick is in retried.
