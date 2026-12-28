@@ -48,7 +48,7 @@
     cols.forEach(({ name, cards: cs }, i) => {
       const col = box.children[i], [head, list, idle] = col.children, push = name === 'Push';
       // The Push column counts the landed commits origin lacks, of every project in scope; another, its cards.
-      const n = push ? boxes.reduce((t, b) => t + b.unpushed.length, 0) : cs.length;
+      const n = !push ? cs.length : boxes.some(b => b.unknown) ? '?' : boxes.reduce((t, b) => t + b.unpushed.length, 0);
       head.lastChild.textContent = String(n);
       col.setAttribute('aria-label', push ? `Push: ${n} unpushed` : `${name}: ${n} ${n === 1 ? 'card' : 'cards'}`);
       if (push) ctx.list(list, boxes, (b) => b.repo, (b) => pushBox(ctx, b.repo), (el, b) => drawPushBox(ctx, el, b));
@@ -109,12 +109,12 @@
     if (el.json === json && !ctx.whole) return;
     el.json = json;
     const h = ctx.h, [top, refs, last, chips, run] = el.children, n = b.unpushed.length;
-    top.replaceChildren(ctx.tag(b.repo), ctx.chip(n ? `${n} unpushed` : 'All pushed', n ? 'warn' : 'ok'));
+    top.replaceChildren(ctx.tag(b.repo), ctx.chip(b.unknown || (n ? `${n} unpushed` : 'All pushed'), b.unknown || n ? 'warn' : 'ok'));
     refs.replaceChildren(...b.unpushed.flatMap((u, i) => [...(i ? [h('span', null, ', ')] : []), h('span', 'pcard-ref', u.ref), ...(u.sha ? [' ', h('code', null, u.sha)] : [])]));
     refs.hidden = !n;
     // The time ticks by itself (ctx.since), so an unchanged box is not drawn again for it.
     last.replaceChildren(...(n ? [] : b.lastPushAt ? ['Last push ', ctx.since(b.lastPushAt, ' ago')] : ['No push recorded']));
-    last.hidden = Boolean(n);
+    last.hidden = Boolean(n || b.unknown);
     chips.replaceChildren(...(b.suite ? [ctx.chip(b.suite[0], b.suite[1])] : []), ...(b.pr !== null ? [ctx.chip(`PR #${b.pr}`, 'info')] : []));
     run.hidden = !b.run;
     if (!b.run) { run.replaceChildren(); return; }

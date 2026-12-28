@@ -293,6 +293,12 @@ test('a closed Last push Show output holds no output rows until it is opened', (
   assert.equal(box().open, true, 'the box stays open after its draw');
 });
 
+test('Last push shows the read error instead of crashing on a null landing list', () => {
+  const d = full();
+  Object.assign(health(d).records[0], { unpushed: null, pushing: { unknown: 'Cannot read push records' } });
+  assert.match(dd(page(d), 'Last push').textContent, /Cannot read push records/);
+});
+
 // Bug it catches: Health's Last push pair skipped the rule of a push in progress (pushPair read it for the Board's
 // own pair only, and Health's records had no pushing), so its Push landed and Push now stayed on during a live push.
 // Its Dashboard code row then still said to click the greyed pair twice.

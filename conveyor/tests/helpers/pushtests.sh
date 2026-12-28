@@ -22,6 +22,18 @@ pushfix() { # <push.check> [<early>]
   printf '%s\n' "{\"card\":\"c1\",\"issue\":1,\"step\":\"landed\",\"time\":\"2026-11-18T10:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"$l1\",\"reason\":\"\",\"product\":false}" \
     "{\"card\":\"c2\",\"issue\":2,\"step\":\"landed\",\"time\":\"2026-11-18T11:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"$l2\",\"reason\":\"\",\"product\":false}" >> "$ST/cards.jsonl"
 }
+# Seed whole-file results and manifests for cardstore or fullstore.
+pushpasslogs() { # <file>...
+  local f
+  mkdir "$R.deps" "$R.testlog" || return 1
+  for f; do
+    echo "-- ok $f" >> "$R.testlog/files"
+    echo "F lib/cart.js" > "$R.deps/${f//\//:}"
+  done
+}
+pushcardpass() { # <file>...
+  pushpasslogs "$@" && cardstore "$R" 1 && [ "$(wc -l < "$R.deps/.stored")" -eq "$#" ]
+}
 pushnow() { # [<what the loop's shell runs>]
   # The loop's shell, as `conveyor.sh run` starts it.
   # shellcheck disable=SC2034 # HERE is read by the lines of conveyor.sh and commands/run.sh run by the eval

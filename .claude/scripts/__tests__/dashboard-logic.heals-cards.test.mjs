@@ -14,6 +14,22 @@ const parts = {}, win = { DASH_APP: { part: (name, fn) => { parts[name] = fn; } 
 vm.runInContext(load('heals-audit.js'), cx);
 vm.runInContext(load('heals-cards.js'), cx);
 const { upLabel, sheetOf } = parts['heals-cards']();
+test('area search keeps matching groups and real-bug sort ignores larger groups of waits', () => {
+  const { filterAreas } = parts['heals-cards']();
+  const groups = [{ area: 'Zebra', rs: [{ kind: 'wait' }, { kind: 'again' }] }, { area: 'Alpha', rs: [{ kind: 'harm' }] }];
+  assert.deepEqual(filterAreas(groups, ' BR ', 'Most entries', String), [groups[0]]);
+  for (const order of ['Area name', 'Most real bugs']) assert.deepEqual(filterAreas(groups, '', order, String), [groups[1], groups[0]]);
+});
+
+test('project sort totals cannot distinguish docs from harm or other entries', () => {
+  const { logProject } = parts['heals-cards']();
+  const project = { sorted: { items: 3, moved: 2 }, entries: [{ effect: 'harm' }], docs: { entries: [{}] } };
+  assert.equal(logProject(project, 'heals'), false);
+  assert.equal(logProject(project, 'docs'), true);
+  assert.equal(logProject(project, 'harm'), true);
+  assert.equal(logProject({ entries: [{ effect: 'self-heals' }] }, 'harm'), false);
+});
+
 // The page's count formatter (heals-page.js plural), which the page gives upLabel.
 const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
 

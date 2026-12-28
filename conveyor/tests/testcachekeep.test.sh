@@ -145,7 +145,8 @@ t_tckeep() {
     slot_served() { echo changed > "$next/dep"; TEST_CASES=$(printf "part.test.sh\tone"); }
     tests "$next" && testrec "$next" 0 0 > "$STUB/record"'
   [ "$RC" = 0 ] && [ "$(sort "$STUB/starts" | paste -sd,)" = bad.test.sh,fail.test.sh,new.test.sh,no.test.sh,out.test.sh,own.test.sh,part.test.sh,race.test.sh ] &&
-    jq -e --arg h "$sha" '.why["hit.test.sh"] == ["kept from the run at " + $h]' "$STUB/record" >/dev/null &&
+    jq -e --arg h "$sha" '.why["hit.test.sh"] == ["kept from the run at " + $h] and
+      .why["race.test.sh"] == ["no saved pass matches the current inputs, so the test runs again"]' "$STUB/record" >/dev/null &&
     jq -e --arg h "$sha" '.kept["hit.test.sh"] == ["kept from the run at " + $h]' "$next.passed" >/dev/null ||
     fail "wrong starts or passing commit: $(cat "$T/$CASE/run.out" "$STUB/starts" "$STUB/record" "$next.passed" "$next.test" 2>&1)"
 }
@@ -174,6 +175,17 @@ t_tckeepall() {
   [ "$RC" = 0 ] && [ ! -s "$STUB/starts" ] &&
     jq -e '.units == ["spine.test.sh"] and (.kept["spine.test.sh"] | length == 1)' "$FXWT.passed" >/dev/null ||
     fail "all-hit Spine ran or lost its pass: $(cat "$T/$CASE/run.out" "$FXWT.passed" "$FXWT.test" 2>&1)"
+}
+
+# A borrowed pass hid a changed input on the next run with the same staged diff.
+t_tcborrowedpass() {
+  # Only consecutive dispatches exercise both borrowing and rechecking the saved pass.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  tcspinepass ': > "$FXWT.deps/.stored"
+    tests "$FXWT" && [ ! -s "$STUB/starts" ] && grep -qx "pass[[:space:]]spine.test.sh" "$FXWT.rerun" || exit 10
+    echo changed > "$FXWT/spine.test.sh" && tests "$FXWT"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/starts")" = spine.test.sh ] ||
+    fail "borrowed pass hid a changed input ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test")"
 }
 
 # An inherited change to the runner's report flags must invalidate the stored pass.

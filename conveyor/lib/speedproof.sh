@@ -219,7 +219,9 @@ pairruns() { # <card scratch prefix> <worktree> <target> <plan> [<split file>...
   [ ${#change[@]} -gt 0 ] || { echo "The change removes $target without a split." >&2; return 1; }
   if [ -n "$helpers" ]; then
     selected=$(testsel "$prefix.change" narrow) || { echo "$selected" >&2; return 1; }
-    readers=$(cachereaders "$changes") || return 1
+    readers=$(set -o pipefail; tc_allreads "$prefix.base" | H=$helpers awk -F'\t' '
+      BEGIN { n = split(ENVIRON["H"], h, "\n"); for (i = 1; i <= n; i++) helper[h[i]] = 1 }
+      { for (i = 4; i <= NF; i++) if ($i in helper) { print $3; break } }') || return 1
     while IFS= read -r file; do
       [ "$file" != "$target" ] && [ -f "$prefix.base/$file" ] && [ -f "$prefix.change/$file" ] || continue
       base+=("$file")

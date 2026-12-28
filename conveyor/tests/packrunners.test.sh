@@ -533,7 +533,7 @@ t_packloadlive() {
   setup '[]'; mkdir -p "$d/wt" "$d/c1" "$d/c2" || fail "the run's folders could not be made"
   # shellcheck disable=SC2016 # expanded by the run's own shell
   fx_in "(unset CONVEYOR_LOAD_FACTOR; cleanrun '$d/c1' 'echo \"live=\$CONVEYOR_LOAD_LIVE\"') && CONVEYOR_LOAD_FACTOR=1 cleanrun '$d/c2' 'echo \"live=\$CONVEYOR_LOAD_LIVE\"' && {
-    fileeach() { echo \"live=\${CONVEYOR_LOAD_LIVE-unset}\" > '$d/push'; }; pushprog() { :; }; bad=(); declare -A hit=() fat=(); (unset CONVEYOR_LOAD_FACTOR; pushside '$d/wt' bash a.test.sh); }"
+    fileeach() { echo \"live=\${CONVEYOR_LOAD_LIVE-unset}\" > '$d/push'; }; pushprog() { :; }; bad=(); how=side trace=''; declare -A hit=() fat=(); (unset CONVEYOR_LOAD_FACTOR; pushside '$d/wt' bash a.test.sh); }"
   [ "$RC" = 0 ] && [ ! -s "$d/run.out" ] && [ "$(cat "$d/c1.test")" = live=1 ] && [ "$(cat "$d/c2.test")" = live= ] && [ "$(cat "$d/push")" = live= ] \
     || fail "the clean run with no factor did not get CONVEYOR_LOAD_LIVE=1, or one with a factor or the push check got it (exit $RC): $(cat "$d/c1.test" "$d/c2.test" "$d/push" "$d/run.out" 2>&1)"
 }

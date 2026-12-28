@@ -9,6 +9,33 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh" # snapsamenow()
 
+# Bug it catches: remote Boards lost the machine policy and last failed check in transit.
+t_snapmachineupdate() {
+  setup '[]'
+  local config=$T/$CASE/xdg cache=$T/$CASE/cache
+  mkdir -p "$config/conveyor" "$cache/conveyor"
+  jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}], updates: {mode:"notify", channel:"main"}}' \
+    > "$config/conveyor/host.json" || fail "no host"
+  echo '{"channel":"main","checkedAt":"2026-12-28T09:20:00Z","error":"check failed"}' > "$cache/conveyor/update-check.json"
+  XDG_CONFIG_HOME=$config XDG_CACHE_HOME=$cache snapfresh | jq -e '.health.machineUpdate |
+    .policy.mode == "notify" and .policy.channel == "main" and .channel == "main" and
+    .checkedAt == "2026-12-28T09:20:00Z" and .error == "check failed"' >/dev/null || fail "snapshot lost the machine update"
+}
+
+# Bug it catches: an idle snapshot kept the old check after self-update published a new one.
+t_snapcheckrefresh() {
+  setup '[]'
+  export XDG_CACHE_HOME=$T/$CASE/cache
+  . "$SRC/lib/selfupdate.sh" || fail "no self-update cache writer"
+  loop snapshot --fresh >/dev/null || fail "no kept snapshot"
+  echo 1 > "$ST/snapshot.json.rest" || fail "could not expire the build rest"
+  _su_cache_write "$(_su_cache_path)" '{"channel":"main","checkedAt":"2026-12-28T09:20:00Z","error":"check failed"}' \
+    || fail "could not publish the first check"
+  loop snapshot >/dev/null && jq -e '.health.machineUpdate |
+    .checkedAt == "2026-12-28T09:20:00Z" and .error == "check failed"' "$ST/snapshot.json" >/dev/null \
+    || fail "the kept snapshot missed the first update check"
+}
+
 # Bug it catches: the shell serves the compact writer's record for full and single-panel requests too.
 t_snapparts() {
   setup "$(issue 8 2026-11-01 P2 | jq -cs .)"

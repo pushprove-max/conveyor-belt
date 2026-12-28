@@ -41,7 +41,7 @@
       const pr = p.landingPr && Number.isInteger(p.landingPr.number) ? p.landingPr.number : null;
       const r = p.checkRun, run = r && num(r.done) && num(r.all) ? { name: typeof r.name === 'string' && r.name ? r.name : 'Check run', done: r.done, all: r.all, failed: num(r.failed) ? r.failed : 0 } : null;
       const lastPushAt = typeof p.lastPushAt === 'string' && !Number.isNaN(Date.parse(p.lastPushAt)) ? p.lastPushAt : null;
-      return { repo: p.repo, unpushed, suite, pr, run, lastPushAt };
+      return { repo: p.repo, unpushed, unknown: p.pushing?.unknown, suite, pr, run, lastPushAt };
     });
   }
   // How many follow-ups are queued and held in scope (followups: the belt part's, one a project, dashboard_panels.sh;

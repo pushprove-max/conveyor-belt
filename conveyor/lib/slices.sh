@@ -284,6 +284,7 @@ splitask() { # <control json> <issue json> <size json> <force> <owned json> <ful
   v=$(jq -c --rawfile f <(printf '%s' "$v1") '($f | fromjson) as $f | . + {first: {why: $f.why, answer: $f.answer}}' <<<"$v")
 }
 splitcheck() { # <card> <issue> [resume mode] [prior card]: 0 to build, 1 when split or blocked
+  local completed=''
   local c=${CARDCTL:-} rule issue h size who t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force='' fc='[]' ow='[]'
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
@@ -299,6 +300,7 @@ splitcheck() { # <card> <issue> [resume mode] [prior card]: 0 to build, 1 when s
     [ -n "${splitstarted:-}" ] || splitpid "$1" "$2"
     # Slices not read, or not all withdrawn (splitend()), may stay queued: the card is blocked. Bug: built whole beside them.
     made=$(splitmade "$old" "$2" "$sf") || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and $made"; return 1; }
+    IFS=$'\t' read -r made completed <<<"$made"
     if [ "$rule" != shadow ] && [ "$rule" != on ]; then
       splitretire "$1" "$2" "$old" "$sf" "$made" "the rule Split large issues is Off"
       return
@@ -329,7 +331,7 @@ splitcheck() { # <card> <issue> [resume mode] [prior card]: 0 to build, 1 when s
       # Shadow, or an edited issue (the plan's slices cover its old items): the plan is ended (splitend()), and the issue
       # checked anew. Bug: the next card filed the plan's missing slices under Shadow, or with an edited issue's new items.
       gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#. }"; return 1; }
-      made='[]' sf=splitfile
+      made='[]' completed='' sf=splitfile
     fi
   fi
   [ -n "$res$gone" ] || force=$(splitforce "$2" "$h" "$issue") || { [ $? = 2 ] && return 0; force=''; } # a forced check passes over the hash check and the limits; 2: no check
@@ -367,7 +369,7 @@ splitcheck() { # <card> <issue> [resume mode] [prior card]: 0 to build, 1 when s
       w=''; [ -z "$use" ] || w=$(jq -c --arg m "$model" '{of: "split"} + del(.model) + (if $m != "" then {model: $m} else {} end)' <<<"$use") || w=''; depsback "$1" "$2" "$CARDS/$1" "$w" || return 1; x=''; [ -n "$res" ] || x=$(jq -c --arg sf "$sf" '{plan: {split: ., cards: ($sf == "splitcards")}}' <<<"$split")
       RECSYNC=1 began "$1" "$2" file "$x" || { made='' nums='the plan of the split could not be recorded'; }
       if [ -z "$made" ]; then :
-      elif nums=$($sf "$by" "$issue" "$(jq -c .slices <<<"$split")" 1 "$made"); then split=$(jq -c --argjson f "$nums" '. + $f' <<<"$split") nums=''
+      elif nums=$($sf "$by" "$issue" "$(jq -c .slices <<<"$split")" 1 "$made" "$completed"); then split=$(jq -c --argjson f "$nums" '. + $f' <<<"$split") nums=''
       elif [ $? = 2 ]; then splitstop "$1" "$2" "the slices of the split could not be filed whole: $nums"; return 1; fi # some may stay in the queue
       [ -z "$nums" ] || split=$(jq -c --arg r "$nums" '.why += "; the slices could not be filed, so the issue is built whole: \($r)"' <<<"$split"); ! jq -e '.filed' <<<"$split" >/dev/null || depsback "$1" "$2" "$CARDS/$1" "$w" || return 1
     fi
@@ -417,7 +419,7 @@ splitfrom() { # <parent number>
 # waits on each slice now in a place it depends on that its `Depends on:` does not name (`control depends`: filed for a
 # withdrawn one, by this card or one that stopped first); else it prints why, nothing withdrawn, and the exit is 2. Bug:
 # a kept slice that named only the closed one could start before the one in that place landed, also after a restart.
-splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent's place in the pick order; 0: not> [<made json>]
+splitfile() { # <card> <issue json> <slices json> <1: take the parent's place in order; 0: not> [<made json> [<completed issues json>]]
   local n k i out num nums=() add open='' more=() body held w r=1 pa sa t lost from
   n=$(jq -r .number <<<"$2") && k=$(jq length <<<"$3") || { echo "the slices could not be read"; return 1; }
   from=$(splitfrom "$n") || return 1
@@ -461,7 +463,7 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
            t=$(splitback "$n" 'filed before it' "${nums[@]}" $lost $t) || r=2; echo "slice $((i + 1)) was not filed: ${out:0:300}$w$t"; return "$r"; }
     nums+=("$num")
   done
-  held=$(locked splitplace "$n" "$4" "${5:-[]}" "${nums[@]}") && [[ $held =~ ^(true|false)$ ]] \
+  held=$(locked splitplace "$n" "$4" "${5:-[]}" "$1" "$3" "${6:-[]}" "${nums[@]}") && [[ $held =~ ^(true|false)$ ]] \
     || { w=$(splitback "$n" filed "${nums[@]}") || r=2
          echo "the control record could not be read or written, so the slices could not be held or queued as their issue is$w"; return "$r"; }
   jq -cn --argjson h "$held" '{filed: ($ARGS.positional | map(tonumber)), held: $h}' --args "${nums[@]}"
@@ -475,11 +477,10 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
 # why and fails, the ones made before it and the kept ones of <made> after it taken out again (splitdrop(): when one
 # stays, the exit is 2). <made>: as
 # splitfile()'s.
-splitcards() { # <card> <issue json> <slices json> <unused: 1 or 0, as splitfile()> [<made json>]
+splitcards() { # <card> <issue json> <slices json> <order: 1 or 0, as splitfile()> [<made json>]
   local n k i body held ids=() id x labels later=() from
   n=$(jq -r .number <<<"$2") && k=$(jq length <<<"$3") || { echo "the slices could not be read"; return 1; }
   from=$(splitfrom "$n") || return 1
-  held=$(jq -r --argjson n "$n" 'if .held | index($n) != null then "held" else "" end' <<<"$(ctl 2>/dev/null)") || held=''
   labels=$(jq -c --arg a "$AREA" --arg t "$TYPE" --arg f "$FOLLOWUP" --argjson p "$PRIOS" '(.labels // [] | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f]' <<<"$2") \
     || { echo "the labels of #$n could not be read"; return 1; }
   for ((i = 0; i < k; i++)); do
@@ -491,17 +492,22 @@ splitcards() { # <card> <issue json> <slices json> <unused: 1 or 0, as splitfile
         + $from + "## The Done-when items of #\($n) this slice covers\n" + ($s.covers | map("- D\(.): \($dw[. - 1])") | join("\n"))
         + (if $s.dependsOn == [] then "" else "\n\n" + ($s.dependsOn | map("Depends on: \($ids[. - 1])") | join("\n")) end)
         + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))' <<<"$2") \
-      && id=$(tcadd "" "$(jq -r --argjson i "$i" '.[$i].title' <<<"$3")" "$body" "$held" "Split part of #$n" "$labels" "$n") \
+      && id=$(tcadd "" "$(jq -r --argjson i "$i" '.[$i].title' <<<"$3")" "$body" "" "Split part of #$n" "$labels" "$n") \
       || { # The kept cards at later places of <made> too. Bug: one not reached yet stayed queued beside the whole issue.
            mapfile -t later < <(jq -r --argjson i "$i" '.[$i + 1:][] | values' <<<"${5:-[]}") && jq -e . <<<"${5:-[]}" >/dev/null \
              || { echo "slice $((i + 1)) was not made a card, and the cards made before could not be read, so they may stay in the queue"; return 2; }
-           x=$(splitdrop "${ids[@]}" "${later[@]}") || { echo "slice $((i + 1)) was not made a card, and of the cards made before it, $x"; return 2; }
+           x=$(splitdrop "$n" "${ids[@]}" "${later[@]}") || { echo "slice $((i + 1)) was not made a card, and of the cards made before it, $x"; return 2; }
            echo "slice $((i + 1)) was not made a card"; return 1; }
     ids+=("$id")
   done
+  held=$(locked splitplace "$n" "$4" "${5:-[]}" "$1" "$3" '[]' "${ids[@]}") && [[ $held =~ ^(true|false)$ ]] \
+    || { echo "the parts of #$n could not be held or queued as their issue is"; return 2; }
   x=$(jq -c '[.cards[]? | select((.id | IN($ARGS.positional[])) and (.labels | type == "array" and all(type == "string"))) | {(.id): .labels}] | add // {}' "$TACARDS" --args "${ids[@]}" 2>/dev/null) || x='{}'
-  jq -cn --argjson h "$([ -n "$held" ] && echo true || echo false)" --argjson l "$x" '{filed: [], cards: $ARGS.positional, held: $h, labels: $l}' --args "${ids[@]}"
+  jq -cn --argjson h "$held" --argjson l "$x" '{filed: [], cards: $ARGS.positional, held: $h, labels: $l}' --args "${ids[@]}"
 }
+# A resumed plan can already have placed its parts. Clear their old requests before placement or withdrawal.
+SPLITUNNOW='def unnow($s): .now -= $s
+  | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($s[]) | not)) end; '
 # Under the lock: the slices of <issue> start where it is now. The control record is read here, not taken from the
 # card: the card's copy is the one the loop read before the pick, and an owner's release of the issue just
 # before its pick is not in it (#782). Held when the record holds <issue>, dated as `control hold` dates them; and
@@ -511,13 +517,38 @@ splitcards() { # <card> <issue json> <slices json> <unused: 1 or 0, as splitfile
 # slice that an earlier card held to withdraw it (splitback()), with a close GitHub did not confirm, stayed held after
 # the split was filed whole, so its umbrella waited on a slice the loop could not pick; and a kept slice the owner held
 # was queued.
-splitplace() { # <issue> <order: 1 or 0> <made json> <slice>...
-  local n=$1 o=$2 k=$3 c new h d; shift 3
-  k=$(splitmine "$k" "$@") && c=$(ctl) && new=$(jq -c --argjson n "$n" --argjson o "$o" --argjson k "$k" '($ARGS.positional | map(tonumber)) as $s
-    | (if .held | index($n) != null then .held = (.held + $s | unique) else .held -= $k end)
-    | if $o == 1 and (.order | index($n) != null) then .order |= (index($n) as $i | .[:$i] + $s + (.[$i + 1:] - $s)) else . end' --args "$@" <<<"$c") \
-    && h=$(jq -r --argjson n "$n" '.held | index($n) != null' <<<"$new") && d=$(jq -r --argjson c "$c" '$c.held - .held | .[]' <<<"$new") \
+# Retry moves each stopped card to retried in turn. Read those before the live card so even a middle pick keeps now.
+splitplace() { # <issue> <order: 1 or 0> <made json> <card> <slices json> <completed issues json> <slice>...
+  local n=$1 o=$2 k=$3 card=$4 sl=$5 doneids=$6 c new h d urgent held='[]'; shift 6
+  c=$(ctl) && h=$(jq -r --argjson n "$n" '.held | index($n) != null' <<<"$c") \
+    && urgent=$(stdb ask issue retried "$n" -- issue cards "$n" | jq -s --arg plan "$card" \
+      '(map(.card) | index($plan)) as $start
+       | $start != null and any(.[$start:][]; .step == "picked" and .now == true)') || return 1
+  if [[ $1 == c* ]]; then
+    if [ "$h" = true ]; then
+      . "$HERE/lib/testcardact.sh" && testcardact filedhold "$@" || return 1
+    fi
+    held=$(jq -c '[.cards[] | select(.held or .card != null) | .id]' "$TACARDS") || return 1
+  else
+    k=$(splitmine "$k" "$@") || return 1
+  fi
+  new=$(jq -c --argjson n "$n" --argjson o "$o" --argjson k "$k" --argjson sl "$sl" --argjson urgent "$urgent" --argjson done "$doneids" \
+    --argjson held "$held" --argjson max "$NOWMAX" "$SPLITUNNOW"'($ARGS.positional | map(tonumber? // .)) as $s
+    | (.held | index($n) != null) as $hold
+    | (if $s[0] | type == "string" then . elif $hold then .held = (.held + $s | unique) else .held -= $k end)
+    | if $urgent or $hold then unnow($s) else . end
+    | if $urgent and ($hold | not) then
+        (.held + $held) as $skip
+        | ([$sl | to_entries[] | select(all(.value.dependsOn[]?; $s[. - 1] | IN($done[]))) | $s[.key]] - $skip - $done)[:($max - (.now | length))] as $add
+        | .now += $add | .order = ($s - $add - $done) + (.order - $s - [$n])
+        | if $add == [] then . else .nowAsked = ((.nowAsked // 0) + 1)
+          | reduce ($add[] | numbers) as $id (. ; .nowAt[$id | tostring] = .nowAsked) end
+      elif $o == 1 and (.order | index($n) != null) then .order |= (. - $s | index($n) as $i | .[:$i] + $s + .[$i + 1:])
+      else . end' --args "$@" <<<"$c") \
+    && d=$(jq -r --argjson c "$c" '$c.held - .held | .[]' <<<"$new") \
     && ctlput "$c" "$new" || return 1
+  [ "$(nowof "$new")" = "$(nowof "$c")" ] || wakeloop
+  if [[ $1 == c* ]]; then echo "$h"; return; fi
   # shellcheck disable=SC2086 # one issue number a word
   if [ "$h" = true ]; then movedlocked movedhold hold "$new" "$@"; elif [ -n "$d" ]; then movedlocked movedhold release "$new" $d; fi
   # Filed whole, the slices' holds are no longer a withdrawal's: their notes go (splitunnote(), lib/control.sh).
@@ -529,19 +560,20 @@ splitplace() { # <issue> <order: 1 or 0> <made json> <slice>...
 # splitplace() left the slices' place to closed issues, so the slices of the next split could not take #<issue>'s place.
 splitslot() { # <issue> <slice>...
   local n=$1 c new; shift
-  c=$(ctl) && new=$(jq -c --argjson n "$n" '($ARGS.positional | map(tonumber)) as $s
-    | if .order | index($n) != null then . else ([.order // [] | to_entries[] | select(.value | IN($s[])) | .key] | first) as $i
+  c=$(ctl) && new=$(jq -c --argjson n "$n" "$SPLITUNNOW"'($ARGS.positional | map(tonumber? // .)) as $s | unnow($s)
+    | if .order | index($n) != null then .order -= $s else ([.order // [] | to_entries[] | select(.value | IN($s[])) | .key] | first) as $i
       | if $i == null then . else .order |= .[:$i] + [$n] + (.[$i:] - $s) end end' --args "$@" <<<"$c") && ctlput "$c" "$new"
 }
 # Takes each card <id> out of the queue (tcdrop()). When one stays in it (a card picked it first, or it could not be taken out), or the queue cannot be read
 # after, prints which (or that) and fails; so too, with none taken out, when one (a landed part an older engine trimmed: splitgone(), lib/splithelpers.sh) or the queue is not there before. Bug: Off built the issue whole beside it.
-splitdrop() { # <id>...
-  local x; [ $# != 0 ] || return 0
+splitdrop() { # <issue> <id>...
+  local n=$1 x; shift; [ $# != 0 ] || return 0
   x=$(jq -r --argjson s "$(jq -cn '$ARGS.positional' --args "$@")" '[.cards[].id] as $q | $s - $q | join(", ")' "$TACARDS" 2>/dev/null) || { echo "the queue could not be read before, so none is taken out"; return 1; }
   [ -z "$x" ] || { echo "$x left it before: a card picked it, so the split's work has started, and none is taken out"; return 1; }; for x; do tcdrop "$x"; done
   x=$(jq -r --argjson s "$(jq -cn '$ARGS.positional' --args "$@")" '[.cards[] | select(.id | IN($s[])) | .id] | join(", ")' "$TACARDS" 2>/dev/null) \
     || { echo "the queue could not be read after, so they may still be in it"; return 1; }
   [ -z "$x" ] || { echo "$x stays in it: a card picked it first, or it could not be taken out"; return 1; }
+  locked splitslot "$n" "$@" || { echo "the parts could not be removed from now and the pick order"; return 1; }
 }
 # Blocks card <card> of <issue> with no split line, as slices of a split may stay in the queue (<why>): built whole
 # beside them, the issue could build their work twice. The plan stays unrecorded, so the next card reads it again.
@@ -566,7 +598,7 @@ splitend() { # <card> <issue> <splitfile or splitcards> <made json>
     printf -v x '#%s, ' "${s[@]}"; w+=", so its slices ${x%, } are withdrawn$f"
     x=$(splitwithdraw "$2" "${s[@]}") || { w+=". Conveyor could not confirm that GitHub closed $x: they may still be open"; r=1; }
   else
-    printf -v f '%s, ' "${s[@]}"; if x=$(splitdrop "${s[@]}"); then w+=", so its cards ${f%, } are taken out of the queue"
+    printf -v f '%s, ' "${s[@]}"; if x=$(splitdrop "$2" "${s[@]}"); then w+=", so its cards ${f%, } are taken out of the queue"
     else w+=", so its cards ${f%, } were to be taken out of the queue, but $x"; r=1; fi # Bug: "are taken out" beside "none is".
   fi
   echo "$w"; return "$r"
@@ -603,8 +635,9 @@ splitplan() { # <issue>
 # filed, so the umbrella closed once the others landed, and its work was never built; the list stopped at the newest
 # 1000 follow-ups, and a slice older than them was filed again; an owner's edit (the label taken off, a heading above
 # that line) hid a slice, and it was filed again, or left in the queue. When they cannot be read, prints why and fails.
+# For issues, a second, tab-separated list gives the completed ones. They no longer block later parts.
 splitmade() { # <card> <issue> <splitfile or splitcards>
-  local l s x d=()
+  local l s x d=() completed=()
   if [ "$3" = splitcards ]; then
     l='[]'; [ ! -s "${TACARDS:-}" ] || l=$(jq -ce '.cards | arrays | map({number: .id, body})' "$TACARDS") \
       || { echo "the queue of cards with no GitHub issue could not be read, so the slices that card $1 made for #$2 are not known"; return 1; }
@@ -619,10 +652,12 @@ splitmade() { # <card> <issue> <splitfile or splitcards>
     s=$(gh_run api graphql -F owner='{owner}' -F repo='{repo}' -F number="$x" -f query='query($owner: String!, $repo: String!, $number: Int!) {
       repository(owner: $owner, name: $repo) { issue(number: $number) { stateReason } } }' 2>/dev/null | jq -er '.data.repository.issue.stateReason | strings' 2>/dev/null) \
       || { echo "why #$x was closed could not be read, so whether card $1 withdrew it is not known"; return 1; }
-    [ "$s" != NOT_PLANNED ] || d+=("$x")
+    if [ "$s" = NOT_PLANNED ]; then d+=("$x"); else completed+=("$x"); fi
   done
   l=$(jq -c --argjson d "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${d[@]}")" 'reduce (.[] | select(.v | IN($d[]) | not)) as $s ([]; .[$s.i - 1] = $s.v)' <<<"$l") \
-    || { echo "the slices that card $1 filed for #$2 could not be read"; return 1; }; [ "$3" != splitcards ] || l=$(splitgone "$1" "$2" "$l") || { echo "$l"; return 1; }; echo "$l" # with the picked parts gone from the queue (splitgone(), lib/splithelpers.sh)
+    || { echo "the slices that card $1 filed for #$2 could not be read"; return 1; }
+  if [ "$3" = splitcards ]; then splitgone "$1" "$2" "$l"
+  else jq -rn --arg l "$l" '$l + "\t" + ($ARGS.positional | map(tonumber) | tojson)' --args "${completed[@]}"; fi
 }
 JUDGELINE='{($k): .} + (if $m != "" and .verdict != "under" then {model: $m} else {} end) + ($u // {} | del(.model))' # a split line ($k) with splitcall()'s model ($m) and use ($u); an under split asked no judge
 . "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1 # by its own path: a test sources this file alone, with no HERE

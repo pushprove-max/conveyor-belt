@@ -33,7 +33,7 @@ import re
 import sys
 import time
 
-from . import rowsview, schema
+from . import progress, rowsview, schema
 from .cardruns import MISS, Memo, epoch, record_objects
 from .jsontype import ABSENT
 
@@ -213,6 +213,7 @@ def records(data, first=1, required=()):
                 if k not in o:
                     raise schema.SchemaError(k, f"missing {k}")
             out.append(Line(rec, list(o)))
+            progress()
         except schema.SchemaError as e:
             raise Refused(f"line {n} of the card lines: {e}") from e
         except ValueError as e:
@@ -306,7 +307,7 @@ def rows(lines, maxr, nodeps, yes, lintyes, shut, ownshut, engshut, kept=None):
 
 
 HEALTHBY = {"worktree": ("pid", "started"), "blocked": ("reason", "retriedAt", "retriedBy", "filing"), "landed": ("sha", "filing"),
-            "push": ("sha", "reason", "kind", "timedOut", "check", "failedChecks", "log", "excerpt", "started"), "pushed": ("pr", "flaky"), "picked": ("mainRed", "testFile", "noIssue", "entry"),
+            "push": ("sha", "reason", "kind", "timedOut", "check", "failedChecks", "log", "excerpt", "started"), "pushed": ("pr", "flaky"), "picked": ("mainRed", "testFile", "noIssue", "entry", "title"),
             "test": ("refused", "reused", "ended", "selected")}
 
 

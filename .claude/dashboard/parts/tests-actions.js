@@ -88,7 +88,7 @@
     });
   }
   function actionsHead() {
-    const el = section('tests-actions', 'Test actions', CONTROL);
+    const el = section('tests-actions section-box', 'Tests Model Seat', CONTROL);
     el.append(row('tmodel', 'Model for Tests actions', 'Judge and Explain the slowdown use this CLI, model and effort. Run uses none.', null, ...seatCtl()));
     return el;
   }
@@ -271,11 +271,11 @@
     return o.state === 'closed' ? 'closed without landing' : String(o.state || 'open');
   }
   // The files that took its cases, each as code, joined with ", " (lead before them); null when none is on record.
-  function intoEl(o, lead) {
+  function intoEl(o, lead, rows) {
     const files = list(o.into).filter((x) => typeof x === 'string');
     if (!files.length) return null;
     const el = S.ctx.h('span', 'tests-into', lead || null);
-    files.forEach((x, i) => el.append(...(i ? [', '] : []), S.ctx.text.named('file', x)));
+    files.forEach((x, i) => el.append(...(i ? [', '] : []), rows?.has(x) ? fileEl(x, rows) : S.ctx.text.named('file', x)));
     return el;
   }
   // The fix its card made: sped up, split into <files>, merged into <files> or deleted.
@@ -326,7 +326,7 @@
   }
   const optRunSaid = (o) => `first run after ${num(o.issue) !== null ? `Optimize #${o.issue}` : 'the Optimize card of no issue'} landed`;
 
-  // ---- Recent actions: each kept action and each Optimize issue, newest first, collapsed until opened ----
+  // ---- Recent actions: each kept action, mutation check and Optimize issue, newest first ----
   // A file named there opens its row: the search and the filter let it show.
   function reveal(file) {
     const f = list(tests() && tests().files).find((x) => obj(x) && x.file === file), q = S.query.trim().toLowerCase();
@@ -349,22 +349,56 @@
     if (tr && typeof tr.scrollIntoView === 'function') tr.scrollIntoView({ block: 'nearest' });
     say(`Opened: ${file}`);
   }
-  function recent(files, gone) {
-    const h = S.ctx.h, el = h('details', 'tests-results'), all = actions(), rows = new Set(files.map((f) => f.file));
-    el.open = S.recentOpen;
-    el.addEventListener('toggle', () => { S.recentOpen = el.open; });
-    el.append(h('summary', 'board-head', `Recent actions: ${all.filter(running).length} running, ${all.filter(queued).length} queued`));
+  const fileEl = (file, rows) => (rows.has(file)
+    ? button(file, 'btn-quiet tests-result-file', 'goto', `Open the row of ${file}`, () => goto(file))
+    : S.ctx.h('span', 'tests-result-file', file));
+  function historyParts(every, files, deleted, gone, historicalSection) {
+    const h = S.ctx.h, ui = window.DASH_APP.use('verify-ui', S.ctx);
+    const all = actions(), edits = editsOf(), rows = new Set(files.map((f) => f.file));
     // An action of no file (a suite plan, a pattern scan: file null) has an empty file and no file part in its row.
     const items = all.map((a) => ({ t: a.start || a.asked, a, file: typeof a.file === 'string' ? a.file : '' }))
-      .concat(files.concat(gone).flatMap((f) => optsOf(f).map((o) => ({ t: o.time, o, file: f.file }))))
+      .concat(every.flatMap((f) => optsOf(f).map((o) => ({ t: o.time, o, file: f.file }))),
+        every.filter((f) => obj(f.mutation)).map((f) => ({ t: f.mutation.end || f.mutation.at, f, file: f.file })))
       .sort((x, y) => (Date.parse(y.t) || 0) - (Date.parse(x.t) || 0));
-    if (!items.length) { el.append(h('p', 'board-from', 'No action ran yet. An action that you start on a row shows here.')); return el; }
+    const tiles = h('div', 'vfy-kpis'), tabs = h('div', 'vfy-tabs');
+    for (const [key, label, value] of [['edits', 'Test Edits', edits.length], ['removed', 'Removed by Optimize', gone.length],
+      ['deleted', 'Historical Deleted', deleted.length], ['actions', 'Recent Actions', items.length]]) {
+      const active = S.historyTab === key, onClick = () => { S.historyTab = key; draw(); };
+      tiles.append(ui.kpiTileEl({ label, value, active, onClick }));
+      const tab = button(label, active ? 'active' : '', `tab-history-${key}`, label, onClick);
+      tab.setAttribute('aria-pressed', String(active));
+      tabs.append(tab);
+    }
+    const parts = [tiles, tabs];
+    if (S.historyTab === 'deleted') return [...parts, deleted.length ? historicalSection(deleted, every) : h('p', 'board-from', 'No deleted files.')];
+    parts.push(ui.searchEl('Search test history', S.historyQuery, (q) => { S.historyQuery = q; draw(); }));
+    const query = S.historyQuery.trim().toLowerCase();
+    const matches = (...fields) => fields.join(' ').toLowerCase().includes(query);
+    if (S.historyTab === 'edits') parts.push(editsSection(every, rows, edits.filter((e) => matches(e.file, e.card, e.issue, editSaid(e)))));
+    if (S.historyTab === 'removed') parts.push(removed(gone.filter((f) => matches(f.file, ...optsOf(f).flatMap((o) => [o.issue, o.fix, ...list(o.into)]))), rows));
+    if (S.historyTab === 'actions') {
+      parts.push(ui.pillsEl(['All', 'Judge', 'Run', 'Mutation', 'Debug'], S.actionType, (type) => { S.actionType = type; draw(); }));
+      parts.push(recent(all, rows, items.filter(({ a, f, o, file }) => {
+        const kind = f ? 'mutation' : a?.action || 'optimize';
+        return (S.actionType === 'All' || S.actionType.toLowerCase() === kind)
+          && matches(file, ACTS[kind] || kind, a?.state, f?.mutation.state, o?.state, o?.issue);
+      })));
+    }
+    return parts;
+  }
+  function recent(all, rows, items) {
+    const h = S.ctx.h, el = h('section', 'tests-results');
+    el.append(h('h3', 'board-head', `Recent actions: ${all.filter(running).length} running, ${all.filter(queued).length} queued`));
+    if (!items.length) { el.append(h('p', 'board-from', 'No actions to show.')); return el; }
     const ul = h('ul', 'tests-results-list');
-    items.forEach(({ t, a, o, file }) => {
-      const li = h('li', 'tests-result-row'), line = h('div', 'tests-result-line'), name = a ? ACTS[a.action] || String(a.action) : 'Optimize';
-      const ref = !file ? [] : [rows.has(file) ? button(file, 'btn-quiet tests-result-file', 'goto', `Open the row of ${file}`, () => goto(file)) : h('span', 'tests-result-file', file)];
+    items.forEach(({ t, a, o, f, file }) => {
+      const li = h('li', 'tests-result-row'), line = h('div', 'tests-result-line'), name = a ? ACTS[a.action] || String(a.action) : f ? 'Mutation' : 'Optimize';
+      const ref = file ? [fileEl(file, rows)] : [];
       line.append(h('span', 'board-from', S.ctx.when(t)), h('span', 'board-label', name), ...ref);
-      if (o) {
+      if (f) {
+        li.dataset.item = `mutation|${file}`;
+        line.append(...mutNow(f));
+      } else if (o) {
         li.dataset.issue = String(o.issue);
         li.dataset.item = `optimize|${window.DASH_TESTS_RULES.optKey(o)}|${file}`;  // its key (tests-rows.js PLACE)
         line.append(S.ctx.issueLink(o), ...optParts(o, false));
@@ -389,9 +423,10 @@
     return el;
   }
   // ---- Removed by Optimize: each file a landed Optimize deleted or merged, with its last numbers ----
-  function removed(gone) {
+  function removed(gone, rows) {
     const h = S.ctx.h, el = h('section', 'tests-removed'), ul = h('ul', 'tests-list');
     el.append(h('h3', 'board-head', 'Removed by Optimize'));
+    if (!gone.length) el.append(h('p', 'board-from', 'No removed files to show.'));
     gone.forEach((f) => {
       const o = optsOf(f).find((x) => x.state === 'landed' && (x.fix === 'deleted' || x.fix === 'merged')) || {}, li = h('li', 'tests-gone fact-row'), T = S.ctx.text;
       li.dataset.file = f.file;
@@ -399,7 +434,7 @@
       if (num(o.issue) !== null || typeof o.name === 'string') li.append(S.ctx.issueLink(o));
       li.append(T.measure('Fix', o.fix || 'removed'));
       if (o.landed) li.append(T.measure('Landed', S.ctx.when(o.landed)));
-      const into = intoEl(o);
+      const into = intoEl(o, '', rows);
       li.append(into ? T.measure('Its cases are now in', into) : h('span', 'board-from', 'No test file is on record for its cases.'));
       ul.append(li);
     });
@@ -435,26 +470,26 @@
     const repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl, url: any });
     return S.ctx.issueLink({ issue: e.issue, url: repo ? `${repo}/issues/${e.issue}` : null });
   }
-  // One edit: its card's issue, the file (withFile), its time and its counts.
-  function editLine(e, withFile, any) {
+  // One edit: its card's issue, the file, its time and its counts.
+  function editLine(e, rows, any) {
     const h = S.ctx.h, li = h('li', 'tests-edit fact-row'), counts = h('span', 'tests-edit-counts fact-row');
     li.dataset.file = e.file;
     // Its key (tests-rows.js PLACE): its card and file, as two cards can edit one file.
     li.dataset.item = `${e.card ?? e.issue ?? e.time}|${e.file}`;
     li.append(editIssue(e, any));
-    if (withFile) li.append(S.ctx.text.named('file', e.file));
+    li.append(rows.has(e.file) ? fileEl(e.file, rows) : S.ctx.text.named('file', e.file));
     counts.append(...editParts(e));
     li.append(h('span', 'board-from', S.ctx.when(e.time)), counts);
     return li;
   }
-  function editsList(edits, label, withFile, any) {
+  function editsList(edits, label, rows, any) {
     const ul = S.ctx.h('ul', 'tests-runs tests-edits-list');
     ul.setAttribute('aria-label', label);
-    edits.forEach((e) => ul.append(editLine(e, withFile, any)));
+    edits.forEach((e) => ul.append(editLine(e, rows, any)));
     return ul;
   }
-  function editsSection(files) {
-    const h = S.ctx.h, el = h('section', 'tests-edits'), all = editsOf(), weak = all.filter(weakened), any = anyIssueUrl(files);
+  function editsSection(files, rows, all) {
+    const h = S.ctx.h, el = h('section', 'tests-edits'), weak = all.filter(weakened), any = anyIssueUrl(files);
     el.append(h('h3', 'board-head', 'Test edits by cards'));
     const bar = h('div', 'tests-filters');
     bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'Show the test edits');
@@ -464,7 +499,8 @@
       bar.append(b);
     });
     const shown = S.edits === 'all' ? all : weak;
-    el.append(bar, shown.length ? editsList(shown, 'Test edits by cards, newest first', true, any)
+    el.append(bar, shown.length ? editsList(shown, 'Test edits by cards, newest first', rows, any)
+      : S.historyQuery.trim() ? h('p', 'board-from', 'No edits match.')
       : h('p', 'board-from', S.edits === 'all' ? 'No landed card changed a test file that main had.' : 'No landed card weakened a test file that main had.'));
     return el;
   }
@@ -537,7 +573,7 @@
     return el;
   }
   function autofile() {
-    const h = S.ctx.h, r = rules(), named = obj(tests() && tests().rules), el = section('tests-auto', 'Auto-file', named ? PACK : null);
+    const h = S.ctx.h, r = rules(), named = obj(tests() && tests().rules), el = section('tests-auto section-box', 'Auto-File Rules', named ? PACK : null);
     if (!named) { el.append(h('p', 'board-from', 'The build machine names no auto-file rules. It runs an older Conveyor.')); return el; }
     const on = shown('rules-on') === 'true', confirm = asking('on');
     const sw = on
@@ -589,7 +625,7 @@
     if (rule.ignored) { box2.append(h('p', 'board-from', rule.note)); return box2; }
     const fld =(k, words, help, o) => box2.append(row(`rule-${k}`, words, help, null, ...setting(`rule:${k}:${name}`, Object.assign({ act: `rule-${k}`, label: `${words} of rule ${name}`,
       send: (v) => rulesCmd(['set', name, k, v]), said: (v) => `rule ${name}: ${k} now ${v}` }, o))));
-    fld('on', 'On', 'On: this rule files issues. Off: it files none.', { choices: ONOFF, check: () => null });
+    fld('on', 'Rule status', 'A paused rule files no issues.', { toggle: true, check: () => null });
     fld('measure', 'Measure', 'What the rule measures in the test runs of each file.', { choices: MEASURES, check: () => null });
     fld('limit', 'Limit (times, or a count)', rule.limitHelp, { type: 'number', check: checkBy(LIMIT, 'The limit is a number of 0 or more, as 1 or 1.5.') });
     fld('runs', 'Runs in a row', rule.runsHelp, { type: 'number', check: checkBy(WHOLE1, 'Runs in a row is a whole number of 1 or more.') });
@@ -659,6 +695,6 @@
       copy, actArgs, actSaid, stopButton, result, running, queued, live, queuedSaid, actNow, shows, asking, field,
       anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control } = shared);
     return { actionsHead, selBar, planBox, optsOf, gainOf, helpedChip, optParts, optRuns,
-      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress, seatSelect, viewHas, goto };
+      optRunSaid, historyParts, fileEl, weakened, editsOf, editSaid, editIssue, surveyPart, autofile, fromAddress, seatSelect, viewHas, goto };
   });
 })();

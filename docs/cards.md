@@ -2207,8 +2207,10 @@ the parent open while the part is open.
 Before the loop pushes main, and before Push now, Conveyor runs the test files that the test map and
 `.conveyor/test-links.json` link to the landings since the last push. When more than one file must run,
 the pack sets `test.fileCommand` and more than one test slot is free, the
-files run side by side, each in its own process on its own test slot. A file does not run again when it passed before, for example in a card's Test step, and none of the files that it
-reads changed since that pass. With Push after a combined test run on, `linked` adds the Card Spine.
+files run side by side, each in its own process on its own test slot. With `test.cache` set to `"manifest"` and
+`test.fileCommand` set in the pack, Conveyor skips a file that passed on a card, in the full suite or before a push
+if the command and inputs still match. It keeps each file that passed on the first try even if another file failed.
+A file with `noCache` set to `true` always runs. With Push after a combined test run on, `linked` adds the Card Spine.
 With `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file
 once more, alone, on the same commit. A file that passes the second time counts as passed. Conveyor adds it to

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Diff Scan view (index.html, parts/release-scan.js): each warning's Dismiss, which asks a reason
-// and sends release-scan-dismiss, the "N dismissed ›" list with each reason and Keep (release-scan-keep), and the
+// and sends release-scan-dismiss, the Dismissed Warnings list with each reason and Keep (release-scan-keep), and the
 // phone layout (stacked rows, the Id a no-wrap chip), the line on what the warnings mean with the kinds legend, and the
 // check boxes with the bar's File a fix card (release-scan-file). The nightly chip at its head: ct2-tests-nightly.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
@@ -34,8 +34,8 @@ const fold = (w) => view(w).querySelector('details.release-scan-dismissed');
 
 // Bug it catches: Dismiss that sends with no reason (the host refuses it, or a warning is dismissed with no why); one
 // that sends another action, or drops the id, file, line or reason; a row that stays in the table once it is sent;
-// no "1 dismissed ›" list, or one without the reason or Keep; a Keep that sends nothing or leaves the row out.
-test('Diff Scan: Dismiss asks a reason, sends release-scan-dismiss, and the row moves to "1 dismissed" with Keep', async () => {
+// no dismissed list, or one without the reason or Keep; a Keep that sends nothing or leaves the row out.
+test('Diff Scan: Dismiss asks a reason, sends release-scan-dismiss, and the row moves to Dismissed Warnings with Keep', async () => {
   const w = page(scan([SLEEP, REAL]));
   assert.deepEqual(ids(w), ['test-sleep', 'raw-realpath'], `the table: ${view(w).innerHTML.slice(0, 600)}`);
   rows(w).forEach((r) => assert.ok(act(r, 'release-scan-dismiss-open').classList.contains('btn-quiet'), `no quiet Dismiss: ${r.outerHTML}`));
@@ -56,7 +56,7 @@ test('Diff Scan: Dismiss asks a reason, sends release-scan-dismiss, and the row 
   assert.deepEqual(ids(w), ['raw-realpath'], 'the dismissed row stayed in the table');
   const det = fold(w);
   assert.ok(det, `no dismissed list: ${view(w).innerHTML.slice(0, 800)}`);
-  assert.equal(det.querySelector('summary').textContent, '1 dismissed ›');
+  assert.equal(det.querySelector('summary').textContent, 'Dismissed Warnings (1)');
   const li = det.querySelector('li.release-scan-gone');
   assert.match(flat(li), /test-sleep.*conveyor\/tests\/a\.test\.sh:12.*Reason: it waits on purpose/);
   const keep = act(li, 'release-scan-keep');
@@ -71,7 +71,7 @@ test('Diff Scan: Dismiss asks a reason, sends release-scan-dismiss, and the row 
 test('Diff Scan: a refused Dismiss puts the row back; the scan\'s dismissed warnings show their reason', async () => {
   const w = page(scan([SLEEP], [{ ...REAL, why: 'portable here' }]));
   assert.deepEqual(ids(w), ['test-sleep']);
-  assert.equal(fold(w).querySelector('summary').textContent, '1 dismissed ›');
+  assert.equal(fold(w).querySelector('summary').textContent, 'Dismissed Warnings (1)');
   assert.match(flat(fold(w)), /raw-realpath.*bin\/x\.sh:3.*Reason: portable here.*Keep/);
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: release-scan: the last diff scan holds no warning test-sleep at conveyor/tests/a.test.sh:12; nothing changed') };
   act(rows(w)[0], 'release-scan-dismiss-open').click();
@@ -81,7 +81,7 @@ test('Diff Scan: a refused Dismiss puts the row back; the scan\'s dismissed warn
   assert.deepEqual(ids(w), ['test-sleep'], 'a refused dismiss left the row out');
   assert.equal(rows(w)[0].querySelector('input.release-scan-why').value, 'on purpose', 'the reason typed was lost');
   assert.match(flat(view(w)), /Not done: .*holds no warning/);
-  assert.equal(fold(w).querySelector('summary').textContent, '1 dismissed ›');
+  assert.equal(fold(w).querySelector('summary').textContent, 'Dismissed Warnings (1)');
 });
 
 // Bug it catches: on a phone the table kept five columns and broke an id such as test-sleep inside its word: the rows
@@ -157,7 +157,7 @@ test('Diff Scan: File a fix card says what the command filed and what it left ou
 });
 
 // Bug it catches (review E2): Keep on a row dismissed here, after a scan of the same commit moved it to
-// dismissedItems, left it under "1 dismissed ›" once the command succeeded.
+// dismissedItems, left it under Dismissed Warnings once the command succeeded.
 test('Diff Scan: Keep after a scan of the same commit lists the dismissed warning puts it back in the table', async () => {
   const w = page(scan([SLEEP, REAL]));
   act(rows(w)[0], 'release-scan-dismiss-open').click();
@@ -404,6 +404,38 @@ test('Diff Scan: the "do not stop a release" line stays while warnings not shown
   const t = flat(view(page(d)));
   assert.match(t, /1 more not shown here/);
   assert.ok(t.includes(MEANS), `no "do not stop a release" line with a warning not shown: ${t}`);
+});
+
+test('Diff Scan bulk picks skip filed warnings, invert only matches and keep hidden picks in the dock', () => {
+  const w = page(scan([SLEEP, { ...REAL, severity: 'P1' }, { ...REAL, line: 8, filed: 42 }]));
+  const bar = () => view(w).querySelector('.vfy-selbar');
+  assert.equal(bar().firstChild.textContent, 'Select all visible (2)');
+  bar().firstChild.click();
+  TA.type(view(w).querySelector('.vfy-search'), 'REALPATH');
+  assert.equal(rows(w).length, 2);
+  assert.ok(rows(w)[0].matches('.vfy-card.sev-P1'));
+  bar().children[1].click();
+  assert.equal(view(w).querySelector('.vfy-dock .sh-bar-n').textContent, '1 selected');
+  act(view(w), 'release-scan-reset').click();
+  assert.equal(rows(w).length, 3);
+  [...view(w).querySelectorAll('.rules-tog')].find((b) => b.textContent === 'Pattern').click();
+  assert.deepEqual(ids(w), ['test-sleep']);
+  assert.ok(act(rows(w)[0], 'release-scan-pick').checked);
+  bar().lastChild.click();
+  assert.equal(view(w).querySelector('.vfy-dock'), null);
+});
+
+test('Diff Scan files the hidden selection and leaves out a warning filed during the search', async () => {
+  const w = page(scan([SLEEP, REAL]));
+  view(w).querySelector('.vfy-selbar button').click();
+  TA.type(view(w).querySelector('.vfy-search'), 'realpath');
+  next(w, scan([SLEEP, { ...REAL, filed: 42 }]));
+  await settle();
+  const posts = await sent(w, () => {
+    act(view(w), 'release-scan-file').click();
+    act(view(w), 'release-scan-file').click();
+  });
+  assert.deepEqual(posts.map(([, body]) => body.args), [['test-sleep:conveyor/tests/a.test.sh:12']]);
 });
 
 // Bug it catches (#3054): no bar or a wrong count with rows checked; File a fix card that files on the first click

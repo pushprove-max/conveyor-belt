@@ -2,7 +2,7 @@
 // The Self-heals tab's Docs subribbon pane (parts/heals-page.js asks for it by name, DASH_APP.use): its lede, its
 // areas and their rows, whose entries never expire (no days-left ring). The Docs pane renders lazily only when the
 // Docs view is active, and hides when switching away so its nodes are kept; each area paginates its rows at ROWS
-// (ctx.more), while whole-area selection and filing act on all entries of the area.
+// (ctx.more), while whole-area selection and filing act on all matching entries of the area.
 // Part 4: each Docs row has a check box and each area head one that checks or clears all rows of its area; with a row
 // checked, a selection bar (sh-bar, as the Entries view's) files a docs sweep card of the checked entries only.
 // Check which are fixed reads the docs list too: a row shows its check chip, and a row marked fixed-unchanged its Last
@@ -12,11 +12,13 @@
   const ROWS = 50;  // the Docs rows drawn at first per area, and added by each Show more (drawDocs)
   // The Docs entries checked, by key: a set of their own, as the page keeps S.checked to the Self-heals list's entries.
   const picks = new Set(), shownByArea = new Map();
-  let S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar;
+  let S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar, matches, filterTools;
+  const filters = { kind: 'all', q: '' };
+  let filtered = [];
   let pickBar = null, areaOrder = [], allKeys = [], visibleKeys = [];
   const syncPick = () => {
     visibleKeys = areaOrder.flatMap((k) => shownByArea.get(k) || []);
-    if (pickBar) pickBar.update(visibleKeys, allKeys, picks.size);
+    if (pickBar) pickBar.update(visibleKeys, allKeys);
   };
   const clearFiled = (keys) => { (keys || []).forEach((k) => picks.delete(k)); };
   function draw(m, active) {
@@ -55,7 +57,7 @@
       ...(many ?[h('span', 'sh-hint', 'A docs sweep card is for one project. Check the entries of one project only.')] : [])];
   }
   function docsBoxEl() {
-    const box = h('section', 'sh-docs'), sel = h('div', 'sh-bar');
+    const box = h('section', 'sh-docs'), sel = h('div', 'sh-bar vfy-dock');
     box.dataset.part = 'docs';
     sel.setAttribute('role', 'region'); sel.setAttribute('aria-label', 'The docs entries checked');
     pickBar = makePickBar('docs-', {
@@ -65,24 +67,26 @@
       setSet: (next) => { picks.clear(); next.forEach((k) => picks.add(k)); },
       onChange: again,
     });
-    box.append(h('h3', 'sh-sub'), h('p', 'sh-lede', 'Guides and READMEs that leave out or misdescribe what the code does. No entry expires.'), sel, pickBar.el, h('div', 'sh-docs-areas'));
+    const tools = filterTools(filters, { all: 'All docs', fixed: 'Fixed-unchanged' }, 'Search docs by finding, file or card', again);
+    box.append(h('h3', 'sh-sub'), h('p', 'sh-lede', 'Guides and READMEs that leave out or misdescribe what the code does. No entry expires.'), tools, sel, pickBar.el, h('p', 'sh-none', 'No docs entry matches these filters.'), h('div', 'sh-docs-areas'));
     return box;
   }
   function areaEl(m, a) {
     const place = areaOf(a.area), sec = h('div', 'sh-docs-area'), head = h('p', 'sh-docs-head');
     sec.dataset.area = a.area || '';
-    const all = pickEl((on) => areaRows(S.m.docs, a.repo, a.area).forEach((r) => (on ? picks.add(r.key) : picks.delete(r.key))));
+    const all = pickEl((on) => areaRows(filtered, a.repo, a.area).forEach((r) => (on ? picks.add(r.key) : picks.delete(r.key))));
     all.firstChild.setAttribute('aria-label', `Select all of ${place.name}`);
     head.append(all, ...areaHead(place), h('span', 'sh-area-n'), ...(m.many ? [S.ctx.tag(a.repo)] : []));
     const sweep = h('button', 'btn sh-docs-sweep', 'File docs sweep card');
     sweep.type = 'button'; sweep.dataset.act = 'heals-docs';
-    sweep.addEventListener('click', () => openSheet('docs', a.repo, a.area, areaRows(S.m.docs, a.repo, a.area).sort((x, y) => y.time - x.time).map((r) => r.key)));
+    sweep.addEventListener('click', () => openSheet('docs', a.repo, a.area, areaRows(filtered, a.repo, a.area).sort((x, y) => y.time - x.time).map((r) => r.key)));
     head.append(sweep);
     sec.append(head, h('ul', 'sh-rows'));
     return sec;
   }
   function fillArea(sec, a) {
     const ctx = S.ctx, all = sec.querySelector('.sh-docs-head .sh-check');
+    ctx.setText(sec.querySelector('.sh-docs-sweep'), `File docs sweep card (${a.rs.length})`);
     ctx.setText(sec.querySelector('.sh-area-n'), String(a.rs.length));
     let n = 0;
     for (const r of a.rs) if (picks.has(r.key)) n += 1;
@@ -105,6 +109,7 @@
   // (by key) are kept; a row's text is put in anew only when it changed.
   function drawDocs(m, pane) {
     const ctx = S.ctx, was = pane.querySelector(':scope > .sh-docs'), none = pane.querySelector(':scope > .sh-docs-none');
+    ctx.toggle(pane, 'tests-has-selbar', picks.size > 0);
     if (!m.docs.length) {
       if (was) was.remove();
       pickBar = null; shownByArea.clear(); areaOrder = []; allKeys = []; visibleKeys = [];
@@ -118,7 +123,9 @@
     const sel = box.querySelector(':scope > .sh-bar'), rs = checkedNow();
     patch(sel, barOf(rs));
     sel.hidden = !rs.length;
-    const areas = areasOf(m.docs), liveAreas = new Set();
+    filtered = m.docs.filter((r) => matches(r, filters.q) && (filters.kind === 'all' || chk.marked(r.e)));
+    box.querySelector(':scope > .sh-none').hidden = filtered.length > 0;
+    const areas = areasOf(filtered), liveAreas = new Set();
     areaOrder = []; allKeys = [];
     areas.forEach((a) => {
       const ak = `${a.repo}|${a.area || ''}`;
@@ -156,7 +163,7 @@
     li.dataset.rowSig = sig;
   }
   window.DASH_APP.part('heals-docs', (shared) => {
-    ({ S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar } = shared);
+    ({ S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar, matches, filterTools } = shared);
     return { draw, clearFiled };
   });
 })();

@@ -568,20 +568,16 @@ NOTESNOW=' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [
 # it now, as shutopen() decides (lib/stuck.sh, stuckstep() and shutends()). test: its last start or closing line is its
 # Test step's start (testbegun(), skiprun()'s records part). begun: the step its last line began, or file once it
 # filed its slices (begun(), pylib/snapshot/snapbelt.py). ACTSNOW sets them on the card's belt row.
-# Fails, printing nothing, when there are none to read.
+# Include landings and push failures even when no card has a new line.
 snapacts() { # <r>
-  local ids
-  ids=$(jq -r '.lines | arrays | .[] | strings | "{\"card\":\"\(.)\","' <<<"$1" 2>/dev/null) && [ -n "$ids" ] || return 1
-  local a l args=()
-  if [[ $1 == *'"ended":{"'* ]]; then
-    # Only a closing line needs the build's push and issue rules.
-    # shellcheck source=/dev/null # the engine's lib files SNAPLIBS names, in build order
-    for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || return 1; done
-    local GITHUB=${GITHUB:-$SNAPGH}
-    names && snapfacts || return 1
-    args=("$ST" "$KEPT" "${SNAPARGS[@]}")
-  fi
-  a=$(LC_ALL=C grep -F -- "$ids" "$STATE" | PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.snapshot.acts "${args[@]}" 3<<<"$1") && [ -n "$a" ] || return 1
+  local ids a l GITHUB=${GITHUB:-$SNAPGH}
+  ids=$(jq -r '"\"step\":\"landed\"", "\"step\":\"push\"", "\"issue\":0,", (.lines[]? | "{\"card\":\"\(.)\",")' <<<"$1") || return 1
+  # shellcheck source=/dev/null # the engine's lib files SNAPLIBS names, in build order
+  for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || return 1; done
+  names && snapfacts || return 1
+  a=$(set -o pipefail
+    { LC_ALL=C grep -F -- "$ids" "$STATE" || [ "$?" = 1 ]; } |
+      PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.snapshot.acts "$ST" "$KEPT" "${SNAPARGS[@]}" 3<<<"$1") || return 1
   jq -c --slurpfile a <(printf '%s' "$a") '. + $a[0]
     | if .endBelt then . as $r
         | .landed += ([$r.endBelt | to_entries[] | select(.value.step == "push" and $r.ended[.key] and (.key | IN($r.loopCards[]) | not))] | length)
@@ -593,6 +589,7 @@ snapupdate() {
   if rr=$(snapacts "$r") && [ -n "$rr" ]; then r=$rr
   else
     echo "conveyor: cannot update the kept snapshot from the card records" >&2
+    [ "$r" != null ] || return 0
     # Keep the records-only counts and active picks when the build's closing rows are unavailable.
     rr=$(jq -c '. as $r | .started |= map(select($r.ended[.card] == null))
       | if .pushEnabled then .landed += ([.ended | to_entries[] | select(.value.step == "landed" and (.key | IN($r.loopCards[]) | not))] | length)
@@ -627,9 +624,14 @@ snapprint() {
   if [ "$newer" = true ] || [ "$SAYS" -nt "$KEPT" ]; then
     local ra; ra=${EPOCHREALTIME/[.,]/}; ra=$((10#$ra / 1000))
     r=$(recordsnow "$at" "$off" 2>/dev/null) && [ -n "$r" ] || r=null
-    [[ $r != *'"lines":["'* ]] || snapupdate
+  fi
+  local readrows=$r
+  r=${r:-null}
+  snapupdate
+  if [ -n "$readrows" ]; then
     [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$na$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
-    printf -v rn '"recordsNow":%s,"recordsReadAt":%d.%03d,' "$r" $((ra / 1000)) $((ra % 1000))
+    if [ "$readrows" != null ]; then readrows=$(jq -c 'del(.pushNow)' <<<"$r"); fi
+    printf -v rn '"recordsNow":%s,"recordsReadAt":%d.%03d,' "$readrows" $((ra / 1000)) $((ra % 1000))
   fi
   local sf; now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0)); snapfailjson
   printf '{"snapshotAt":"%s","snapshotAge":%d.%03d,"recordsNewer":%s,"controlNewer":%s,%s%s' "$at" $((m / 1000)) $((m % 1000)) "$newer" "$ctl" "$sf" "$rn"
@@ -684,6 +686,8 @@ snapprint() {
       | ([$r.blocked, $r.waiting | arrays | .[].card | strings]) as $now
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
   [[ $r != *'"endBelt":{'* ]] || jf+="$kb$ENDEDNOW"
+  jf+=' | (.health | objects) += ($r.pushNow // {pushing: {unknown: "Cannot read push records"}, pushLast: null,
+    pushError: null, pushFails: null, pushFailingSince: null, unpushed: null})'
   [[ $r != *'"redPicks":[{'* ]] || jf+=' | $r.redPicks as $z'"$PUSHFIXNOW"
   [[ $r != *'"holds":{"'* ]] || jf+=$FIXHOLDNOW; [ -z "$am" ] || jf+=$ANSNOW; [[ $r != *'"acts":{"'* ]] || jf+=$ACTSNOW
   # Release and Shut change the waiting cards before the next build replaces the Board's snapshot.

@@ -13,6 +13,132 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
+
+# A split lost the parent's now request. Leave older #6 ready throughout both picks.
+splitpriority() { # <issues true/false> <answer> <now|order|full|hold>
+  slices on "$2" "[$(issue 6 2026-01-01),$(big 7)]"
+  ctlset ".rules.splitissues = $1 | .order = [6]"
+  if [ "$3" = order ]; then ctlset '.order = [7,6]'
+  else loop control now 7 >/dev/null || fail "could not start #7 now"; fi
+  # The owner changes the queue after the pick, before the last part is saved.
+  local change=''
+  case $3 in
+    full) change='locked control now 6 >/dev/null || exit 9' ;;
+    hold) change='eval "orig_$(declare -f tcadd)"; tcadd() { orig_tcadd "$@" && locked control hold 7 >/dev/null; }' ;;
+  esac
+  fx_in 'read -r c n _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && [ "$n" = 7 ] || exit 8
+    '"$change"'
+    splitcheck "$c" 7'
+  parts=$(st 'select(.step == "split") | (.split.cards // .split.filed) | @json')
+  [ "$RC" = 1 ] && jq -e 'length >= 2' <<<"$parts" >/dev/null || fail "split of #7 ($3, exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+splitfirst() {
+  local parts answer
+  answer=$(jq -c 'del(.slices[1].dependsOn)' <<<"$SPLIT2")
+  splitpriority "$1" "$answer" now
+  jq -e --argjson p "$parts" '.now == $p' "$ST/control.json" >/dev/null || fail "parts $parts lost now"
+  if [ "$1" = true ]; then
+    jq -sc 'map(.authorAssociation = "OWNER")' "$STUB/filed" > "$STUB/children"
+  else echo '[]' > "$STUB/children"; fi
+  fx_in 'issues=$(jq -sc add "$STUB/issues.json" "$STUB/children")
+    locked pick "" "" "$issues" && locked pick "" "" "$issues"'
+  [ "$RC" = 0 ] && jq -se --argjson p "$parts" '[.[] | select(.step == "picked" and .now) | (.entry // .issue)] == [7] + $p' "$ST/cards.jsonl" >/dev/null \
+    || fail "expected #7 then both parts $parts before #6: $(st 'select(.step == "picked") | [.issue,.entry,.now]') $(cat "$T/$CASE/run.out")"
+}
+t_splitnowcards() { splitfirst false; }
+t_splitnowissues() { splitfirst true; }
+
+# A dependent part must wait outside now. Withdrawal must remove both priority entries.
+t_splitnowwait() {
+  local parts
+  splitpriority false "$SPLIT2" now
+  jq -e --argjson p "$parts" '.now == [$p[0]] and .order == [$p[1],6]' "$ST/control.json" >/dev/null || fail "wrong placement for dependent parts $parts"
+  fx_in "splitend c7 7 splitcards '$parts'"
+  [ "$RC" = 0 ] && jq -e '.now == [] and .order == [7,6]' "$ST/control.json" >/dev/null || fail "withdrew $parts but kept their priority"
+}
+
+# Another request took one slot while the split was in progress.
+t_splitnowfull() {
+  local parts answer
+  answer=$(jq -c 'del(.slices[1].dependsOn) | .slices[0].covers = [1] | .slices += [{title:"third",files:["src/c"],doneWhen:["third done"],covers:[2]}]' <<<"$SPLIT2")
+  splitpriority true "$answer" full
+  jq -e --argjson p "$parts" '.now == [6] + $p[:2] and .order[0] == $p[2] and .nowAt[($p[0]|tostring)] == .nowAsked' "$ST/control.json" >/dev/null || fail "now overflow misplaced $parts"
+}
+
+# Without now, card parts used to lose the parent's pin.
+t_splitcardorder() {
+  local parts
+  splitpriority false "$SPLIT2" order
+  jq -e --argjson p "$parts" '.now == [] and .order == $p + [6]' "$ST/control.json" >/dev/null || fail "lost #7's place for $parts"
+}
+
+# A hold during filing must reach even the first part, and release with the umbrella.
+t_splitnowheld() {
+  local parts
+  splitpriority false "$SPLIT2" hold
+  jq -e '.now == []' "$ST/control.json" >/dev/null && jq -e 'all(.cards[]; .held and .filedheld)' "$ST/testactions/cards.json" >/dev/null || fail "parent hold missed $parts"
+}
+
+splitnowstop() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  fx_in 'record c6 7 picked ok "{\"now\":true}"'
+  stopline
+  jq -e '.now == [100101]' "$ST/control.json" >/dev/null || fail "the first placement lost now"
+}
+
+# After a stop at the split line, a hold before recovery must cancel the first placement.
+t_splitnowresume() {
+  splitnowstop
+  loop control hold 7 >/dev/null || fail "could not hold #7 during recovery"
+  fx_in 'splitcheck c7-7 7'
+  [ "$RC" = 1 ] && jq -e '.now == [] and .nowAt == {} and (.held | contains([7,100101,100102]))' "$ST/control.json" >/dev/null \
+    || fail "recovery left a held issue in now: $(cat "$T/$CASE/run.out")"
+}
+
+splitnowretry() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  fx_in 'record c6 7 picked ok'
+  stopfiling
+  loop control now 7 >/dev/null || fail "could not start #7 now after restart"
+}
+splitnowpick() {
+  fx_in "${1:-}"'
+    read -r c n _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && [ "$n" = 7 ] || exit 8
+    splitcheck "$c" 7'
+}
+splitnowfinish() {
+  splitnowpick
+  [ "$RC" = 1 ] && [ "$(st 'select(.step == "split") | .split.resumed')" = c6 ] \
+    && jq -e '.now == [100101] and .order == [100102]' "$ST/control.json" >/dev/null \
+    || fail "the new pick lost now on resuming c6 (exit $RC): $(cat "$T/$CASE/run.out") $(st '[.card,.step,.reason,.split.resumed] | @json') $(jq -c '{now,order}' "$ST/control.json")"
+}
+
+# A normal plan lost the owner's now request when a new card finished filing it.
+t_splitnowrepick() {
+  splitnowretry
+  splitnowfinish
+}
+
+# A second stop lost now when only the middle pick was marked.
+t_splitnowmiddle() {
+  splitnowretry
+  splitnowpick 'parent=$BASHPID; splitfile() { kill -9 "$parent"; }'
+  [ "$RC" = 137 ] || fail "marked retry did not stop before placement: $(cat "$T/$CASE/run.out")"
+  restart "$(st 'select(.step == "picked" and .now == true) | .card')"
+  splitnowfinish
+}
+
+# A completed issue must give its slot to its successor when the original pick is in retried.
+t_splitnowdone() {
+  splitnowstop
+  echo 100101 >> "$STUB/closed"
+  echo 100101 >> "$STUB/completed"
+  fx_in 'splitcheck c7-7 7'
+  [ "$RC" = 1 ] && jq -e '.now == [100102] and .order == []' "$ST/control.json" >/dev/null \
+    || fail "recovery did not start the unblocked part: $(cat "$T/$CASE/run.out")"
+}
 
 # Bug caught: even with splitting off, each issue read both full histories to find an unfinished plan.
 t_splitoffhistory() {

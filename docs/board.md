@@ -38,7 +38,11 @@ Test, Land and Push. **Belt** shows each open card and marks steps that have run
 **Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
 Each row shows the cost and a tag for its push. A landed fix card reads **Fixed main** with the commit.
 Choose **Push** in the top strip to see each project's push above Pick order. Open **In this push** or
-**Waiting for the next push** to see the landings. While tests run, the bar shows how many files have finished.
+**Waiting for the next push** to see the landings. Pulse and Live Floor show each split part with its own title.
+They show the elapsed time and update the bar,
+the count of test files and the failures as files finish. When tests finish, look for **Push to GitHub**.
+After 30 seconds without news, the push shows the age of its data.
+If Conveyor cannot read the push records, Health, Push & Checks and `/units` show the error.
 If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
 the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
 When nothing waits and the last push succeeded, **Pushed** shows the commit and how long ago the push ended.
@@ -866,7 +870,10 @@ Keys on the page:
 
 - `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks.
 - `n` shows or hides the Needs you dock.
-- `/` goes to the Queue filter.
+- In **File Explorer**, `/` goes to the test file search.
+  On Self-heals, `/` puts the cursor in the search field of the open view when it has one.
+  In **Entries**, press `j` for the next row or `k` for the previous row. These keys leave you in a field while you type.
+  Elsewhere, `/` goes to the Queue filter.
 - `⌘K` (or `Ctrl+K`) opens the command palette. On an installed Board, it lists **Open Conveyor Update details**,
   **Auto-update settings (Rules › All projects)**, and **Open Telemetry › Health** for all users. Admins also get
   rollback, pin, unpin, sync, check, update, cancel, and retry entries. **Open Conveyor Update details** opens the
@@ -1192,7 +1199,9 @@ On the right of the strip:
   shows a warning: click it again to turn it off.
 - **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
-- **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
+- **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock),
+  `/` (search test files in **File Explorer**, search Self-heals, or filter the Queue elsewhere),
+  `j` and `k` (step through Entries), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note says what `t` or `d` changed.
   It appears at the top right while the decision dock is visible and at the bottom right otherwise.
 
@@ -2076,7 +2085,9 @@ The Board records each successful action in the ruling log.
   `/api/update` endpoints ([Board update endpoints](configuration.md#board-update-endpoints)). When an installed Board
   reports Conveyor update status, Health replaces **Dashboard code** with these rows:
   - **Conveyor version**: shows the running version (or build host and Board versions), the machine-wide channel, and
-    any active pin, drain, apply step, or block reason. Everyone gets **Versions / Rollback** (or **View details**
+    any active pin, drain, apply step, or block reason. If the Board has no update record, it shows the build
+    machine's policy and last check. If the policy is missing, you see **Update policy not known**.
+    Everyone gets **Versions / Rollback** (or **View details**
     when blocked). Admins also get **Unpin** (when pinned) and **Check now**. Members see **Admin only**.
   - **Host / Board drift**: appears only when the Board and build host differ in version or commit. Admins get
     **Sync Board** to match the build host. Members see **Admin only**.
@@ -3896,6 +3907,11 @@ The Tests tab splits into seven views in its ribbon:
 - **Suite Reset**: the [Suite reset](#suite-reset) view.
 - **Test Settings & Auto-file**: the Test settings panel.
 
+**Test Map & Suite Speed** shows map coverage, wall time and CPU time for the last whole run, and how many
+accelerators are on. In the list of files that used the most CPU in seven days, click **Inspect** to open a file
+in File Explorer. Above the cards in a speed plan, **Select all visible** checks the cards in all waves.
+**Invert** reverses the checks and **Clear** removes them. These buttons skip cards already filed.
+
 The Test map part shows the state of the [test map](configuration.md#the-test-map). A made map shows how many source
 files and test files it maps, how many commits it is behind main, when it was made and how long its run took. It
 also shows how many test files the map could not map. A folded list gives each of these files with the reason. The
@@ -3975,8 +3991,11 @@ The times after show once a full-suite run tests a commit that contains all the 
 are no times to compare.
 
 The Commit patterns box (Commit Pattern Scan) finds the kinds of bugs that come back in your git history, and proposes cards to stop them.
-The box shows how many commits main has had since the last scan, or "Not scanned yet". It also shows how many of the
-counted landed patterns have the state "Lower after", as "Lower after: X of Y counted landed patterns".
+Four tiles sit above the scan controls. **Pending Review** opens **Proposals** and shows how many cards you can file,
+how many are P0 or P1 and how many tiers have cards. **Self-Heal Triage** shows how many entries you can promote
+or drop, or the number of clusters. **Landed Impact** shows how many measured patterns recur less often. Click
+either tile to open its tab. **Scan Freshness** shows the commits since the saved watermark. Click it to go to
+the scan controls. The fourth tab, **History**, lists earlier and closed patterns.
 
 Pick the commits to scan in **Scan**:
 
@@ -4003,12 +4022,13 @@ after it started, **Run scan** comes back with a line that gives the time the bu
 bar of the time used. Select **Show output** to read the scan log. Only an admin can start or stop a
 scan.
 
-When a scan is done, its drawer opens in the box. When you close the drawer, it stays closed when you go to another
-view and come back. The summary line of the drawer gives the day the scan started: "The counts in each pattern are of
-<date>." The scan read the counts in each pattern on that day. They are not counts of today. The patterns are in groups by tier: Lint checks, Test invariants,
-Area rules, Brief hints, Refactors and Ignored rules. Each tier shows, and a tier with no pattern says "No patterns in
-this tier." A closed or landed pattern is not in a tier, and the summary line does not count it. When each pattern of the scan is closed or landed, the drawer says so. The **Landed patterns** table lists a landed pattern. Each pattern shows its severity, how many times a week it comes
-back, and its status when it is filed or dismissed, with the reason of a dismissal. You
+The line below the controls gives the last scan time and the day the scan read the counts. The counts can change
+after that day. The line leaves out closed and landed patterns.
+
+**Proposals** shows the newest scan. Pick a tier to see its cards. The Board lists empty tiers together.
+Press `/` to search. Sort by **Highest recurrence**, **Severity** or **Card #**. **Reset filters** restores the
+full list and the original order. Each pattern shows its severity, how often it comes back in a week and its
+status when filed or dismissed. A dismissed pattern also shows the reason. You
 cannot choose or edit a card of a dismissed or closed pattern. A `LINT` pattern with no
 signature can have a match: a line `MATCH: <glob> | <regular expression>` under its PATTERN line, which the scan
 tests on the commits that the pattern's cards cite. A fix shows the pattern when the match finds a line that the fix
@@ -4017,9 +4037,14 @@ line that it removed. The match must show in 2 or more of these commits, and fin
 files now. Lines under a `fixtures`
 folder, lines of a moved file, and test files (unless the glob fits only test files) do not count. A pattern whose
 match passes shows `Matches <n> of <m> proof commits`. A match that does not pass is in the scan's skipped lines, with
-the reason, and its pattern stays. Under each pattern are its
-cards. Each card has a checkbox, the commits that prove it (each a link to the commit on GitHub, when the project's
-origin is on GitHub), its text, and a fold where you can edit its title and text. Each card can have a line
+the reason, and its pattern stays.
+
+Each card shows a checkbox and the proof commits. Each commit links to GitHub when the project's origin is on
+GitHub. The card text starts folded. Click **Preview spec** to read the formatted text and any **Also fits**
+samples, or **Expand all specs** to read every visible card. **Edit** opens the title and text on that card.
+The card shows **Edited** until you restore both the original title and the original text.
+While you type, the card stays in view even if you remove the last word that matched your search.
+**Copy** copies its text. **Guards** shows the rule the card proposes. Each card can have a line
 `RULE: <one sentence>`: what the card makes sessions do or not do. The scan compares that sentence with each paragraph
 and list item of your rule files: the core card rules, your project's card rules, and an area rule file when the
 card's target is that file or a proof commit changed a file of that area. The scan counts content words. It leaves out
@@ -4029,15 +4054,21 @@ or more of the sentence's content words are in one rule, the card shows a note u
 `Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. When that cut ends in a code span, the note stops before the span. For a `LINT`, `TEST-INVARIANT` or
 `REFACTOR` card, the note also says "If this check replaces that rule, say so in the card's text before you file it."
 The note changes nothing: you decide. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a
-`RULE-AUDIT` card get no note. **File N selected cards** files the
-cards that you checked and that show in a tier, with your edits (`conveyor.sh pattern-scan file`). The Board sends
+`RULE-AUDIT` card get no note.
+
+**Select all visible** checks the cards you can file in the current list. **Invert** reverses those checks.
+**Clear** clears all checks. When you check a card, a bar stays at the bottom of the page. It tells you how many
+checked cards the filters hide. **File N selected cards** files all checked cards with your edits, including
+those hidden by filters (`conveyor.sh pattern-scan file`). The Board sends
 up to 15 cards per request, in wave order. It waits for each request to finish before it sends the next.
+You can still search, sort and read cards while the Board files them. Changes to your selection apply to the next filing.
 If you switch projects, the Board continues filing in the original project. If a request fails, the Board stops
 and shows the earlier results with the reason. If the Board gets no answer, check which cards were filed
 before you try again. Cards already filed stay filed. A card that is filed shows "Filed as" and
-its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**
+its issue or card. You cannot check it or edit it again. Click **Dismiss** to show a reason field on the pattern.
+Type one line and click **Confirm dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
-cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss**, **File N selected
+cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Confirm dismiss**, **File N selected
 cards** and the buttons of the self-heal parts below send to the build machine.
 
 A closed pattern is a proposed pattern that no longer applies. The build machine does not file its cards. A scan closes
@@ -4053,21 +4084,14 @@ a proposed pattern in four ways:
 A scan does not close a pattern that it also finds again. The pattern stays proposed, also when the scan gives a `GONE`
 line for it or its target file is gone.
 
-A later scan that finds the pattern again proposes it again. Under the drawer of the scan, the fold **Closed patterns
-(N)** lists all the closed patterns of all scans, the newest first. The fold is closed at the start. When you open it, it
-stays open when the page shows new data. It does not show when no pattern is closed. Each row shows the pattern's id, its tier and severity, its summary, and "Closed <date>:
-<reason>". A row has no checkbox and no button. A dismissed pattern stays in its tier with its reason while the
-newest scan gives it, and moves to **Earlier patterns** when the newest scan omits it. A landed pattern stays in the
-list of landed patterns.
+A later scan that finds a closed pattern again proposes it again. In **History**, choose **Closed** for closed
+patterns, newest closure first. **Earlier** lists proposed, filed and dismissed patterns that the newest scan
+omits, newest first. **All** shows both lists. Filter by tier or search the rows. Use **Show more** or **Show all**
+to read a long list. Each row gives the pattern, tier, severity, summary, status and date. A closed pattern
+shows the date and reason it closed. Other dates are when the scan last wrote the pattern. A dismissed pattern
+stays in **Proposals** until the newest scan omits it. Landed patterns appear in **Landed Impact**.
 
-Above it, the fold **Earlier patterns (N)** lists each proposed, filed or dismissed pattern of an earlier scan that the
-newest scan does not give, the newest first. Each row shows the pattern's id, its tier, severity and status, its
-summary, and one more line. For a proposed pattern, the line is "Last given by a scan of <date>. The newest scan does
-not give it." For a filed pattern, it is "Filed as <issue>". For a dismissed pattern, it is "Dismissed: <reason>". A row
-has no checkbox and no button. The fold opens and closes as the Closed patterns fold does. It does not show when there
-is no such pattern.
-
-When the scan counted recent commits for a pattern with a match or a signature, a line under its cards says how many
+When the scan counted recent commits for a pattern with a match or a signature, a line in the preview says how many
 it also fits: `Also fits <hits> of the <commits> commits through <short head> (<days> days)`. The scan reads up to
 the newest 500 commits of its head commit. It does not read merges or the proof commits of the pattern. With no hit,
 the line is `Fits no other commit of the <commits> through <short head> (<days> days)`. When the time limit stopped
@@ -4078,40 +4102,46 @@ are a link to that line in that commit. No line shows when a pattern has no matc
 could not run or failed, when the pass read no commit, or on a scan saved before this count was recorded. Many hits
 in commits that fixed nothing can show that its match or signature is wrong.
 
-When the scan read the self-heals, its drawer has four more parts:
+Open **Self-Heal Triage** after a scan that read the self-heals. Each queue has its own **Select all** and
+**Clear** buttons. An empty queue shows **All clear**.
 
-- **Promote to harm**: the self-heals that the scan finds to be real bugs, then the open P0 and P1 harm entries and
+- **Promote to Harm**: the self-heals that the scan finds to be real bugs, then the open P0 and P1 harm entries and
   the entries on a file or of a kind that often moved up to harm before. Each shows its id, its severity and why.
   **Move N up to harm** moves the entries that you checked up to harm (`conveyor.sh heals harm`). Click it, then
   click it again. Each entry gets its own follow-up card at once and leaves the list.
-- **Drop stale / duplicate**: the self-heals whose file is gone, whose quoted line is gone, or that repeat a newer
+- **Drop Stale / Duplicate**: the self-heals whose file is gone, whose quoted line is gone, or that repeat a newer
   entry on the same file and line. A duplicate names the newer entry that stays. The Board checks all the open
   entries in this group, even when the scan gives the model only the first 50. Clear any that you want to keep.
   Click **Drop N stale/duplicate**, then click it again. Conveyor drops the checked entries that are still open
   (`conveyor.sh heals drop`). It skips entries that left the list or that a batch card holds.
-- **Root-cause clusters** shows each group of open self-heals and the number of entries and areas in it.
+- **Root-Cause Clusters** shows the number of entries and areas in each family. Click a family to filter the
+  proposed batches by name or sample entry. Click it again to clear the filter. Click **N entries** to see a
+  batch's IDs and **Copy IDs**, or use **Expand all IDs**.
   Below the counts are the batches that the scan proposes, with their area (or
   many areas), their ids and the cause. When a card of a pattern in a tier cites an entry of the group in its proof, **File
   prevention card** files that card. When batch cards already hold or fixed every entry of the group, the row shows
   **Batch cards filed** even after a reload. Otherwise, **Batch-fix cluster** files batch cards of the remaining entries
   (`conveyor.sh heals batch`). Click it, then click it again. A large group gets more than one batch card.
-- **Escalation radar**: how many self-heals were moved up to harm before, by area, by file and by kind of defect. The
-  scan puts the patterns of these places before P3 cleanup.
+- **Escalation Radar** ranks areas, files and families by how many self-heals moved up to harm before.
+  Use **Show all** to see more than six per list. The scan puts these patterns before P3 cleanup.
 
-For **Promote to harm**, only the open entries that the model names are checked at first. A change
+For **Promote to Harm**, only the open entries that the model names are checked at first. A change
 of the entries that a button acts on ends its first click, and so does a wait of 5 s. Other changes on the page keep
 its question. For a large selection the Board sends one request at a time, with up to 400 entries per drop.
 The Board shows progress, the result or a refusal beside the button for each move or drop.
 To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
 ([Self-heals tab](#self-heals-tab)).
 
-The **Landed patterns** table has a row for each landed pattern: its id, its summary, its recurrence and its outcome.
+**Landed Impact** shows the share of each outcome in a bar. Filter by outcome, search the table or click
+**Reset** to see all landed patterns. Each row gives the pattern, summary, counts and outcome.
 When no pattern has landed, the table says "No landed patterns measured yet." A scan counts the commits after the
 landing commit, and the same number of commits before it (or fewer when the history is shorter). The landing commit is
 on neither side. When the card was filed from a scan of one area, the scan counts only the commits and lines of that
 area. On each side, an exposed commit is one that adds or removes a line in a file that the pattern's signature or
-match reads, and a hit is an exposed commit with a line that the signature or match finds. For a match, only an added line is a hit: a removed line is not. The recurrence shows `<hits> of <exposed> commits before, <hits> of <exposed> after`. The outcome is a
-chip with one state:
+match reads, and a hit is an exposed commit with a line that the signature or match finds. For a match, only an
+added line counts as a hit. **Before → After** shows hits out of exposed commits on each side. The percentage
+is the relative change in the share of hits. It needs exposed commits on both sides and at least one hit before
+landing. The outcome chip shows one state:
 
 - "Not enough commits": a side has fewer than 30 exposed commits.
 - "No hits before or after": both sides have 0 hits.
@@ -4147,6 +4177,10 @@ is the last time that every file ran together in Run full test suite, Push lande
 cached passes). A card, a run of chosen files by hand or a nightly whole run can have run files since then without
 moving that date, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
 ([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
+
+In **File Explorer**, press `/` to search. **Reset filters** clears the search and shows all statuses.
+**Select all visible** checks all files that match, including those past the first page. **Invert** reverses
+those checks. **Clear** also clears checks on files the filters hide. Open a row and click **Copy path** to copy its file name and path.
 
 The File Explorer table shows only the active tracked test files on `main`: each file's CPU seconds, its median, its last runs, the clock time of
 its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,
@@ -4487,8 +4521,13 @@ figures or the Tests tab badge, and it has no selection checkbox. It appears und
 the edits, separate from **Removed by Optimize**. Click its name to open its read-only history. You can inspect its
 runs, Timeline, test edits, past Judge reports, mutation records and kept failure output, with no action buttons that run or change the file.
 
-Recent actions is closed until you open it. Its heading shows how many actions run and how many are queued. It lists
-the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A test
+In the view of the edits, click a count or its tab to open **Test Edits**, **Removed by Optimize**,
+**Historical Deleted** or **Recent actions**. All except Historical Deleted share a search box. The tabs keep
+your search and filters. Click a tracked file in an edit or a merge to open it in File Explorer.
+
+In **Recent actions**, choose **Judge**, **Run**, **Mutation** or **Debug** to see one kind of action.
+**All** shows the test actions, the latest mutation check for each file, the Optimize issues and the cards
+with no GitHub issue, newest first. The heading counts running and queued actions. A test
 action that runs shows the measures CLI, Model and Effort, and the measure Runs: the time it used of its time limit,
 with a bar. Run this file now uses an engine command and no model, so it shows "engine command, no session" in place of
 CLI, Model and Effort. A card
@@ -4537,10 +4576,9 @@ test that still covers each case of the file. Each file of an action on many fil
 its own answer. At most 3 test actions run at once. The others wait as queued and start in the order asked. Stop
 takes a queued one off before it starts.
 
-The Test settings panel, in the **Test Settings & Auto-file** view of the Tests tab, has five sections. Each section says once where its
-settings are saved:
+The three boxes in **Test Settings & Auto-file** show where each setting is saved.
 
-- **Test actions**: "Model for Tests actions", the CLI, model and effort that Judge and Explain the slowdown use. It
+- **Tests Model Seat** shows the CLI, model and effort that Judge and Explain the slowdown use. It
   is saved in the control record. "In force" shows the saved model, as the measures CLI, Model and Effort, only while
   you have a change that is not saved, or while the saved CLI is not on this machine. Then the CLI menu shows it as
   "<cli> (not installed)".
@@ -4548,13 +4586,15 @@ settings are saved:
   `node --test` or pytest from the checkout's root, and `test.poolCommand` is not set, the plan gives the built-in worker of that runner as a
   `test.poolCommand` toggle. For files that a card runs with Vitest, Jest, Go or Rust, it gives a card instead
   ([configuration.md](configuration.md#which-tests-a-card-runs)).
-- **Test limits**: the files slow on purpose. They are saved in the pack file.
+- In **Test Limits & Survey**, pick **Add a file** under **Slow on purpose**, type the reason and click **Save**.
+  To remove a mark, click **×** on the file and then **Save**. The pack file holds these marks.
 - **Test history**: "Test history starts at", saved in the control record (see [Tests page](#tests-page)).
 - **Test-speed survey**: Off, Weekly or Monthly, and the survey hour, 00 to 23 on the build machine's clock, saved in
   the pack file as `test.survey` and `test.surveyHour`. The survey is off by default: pick Weekly or Monthly and
   Save to turn it on. A line shows the last survey issue filed and the day the next one is due, or "Off: no survey is
   filed" (`conveyor/README.md`, The test-speed survey).
-- **Auto-file**: the switch for the test rules (`conveyor.sh testrules`), their guards and their fields, saved in the
+- **Auto-File Rules** has a switch for each rule. Click **Enabled** or **Paused** to change it, then **Save**.
+  The main switch for the test rules (`conveyor.sh testrules`), their guards and their fields are saved in the
   pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
   A rule with the measure `budget` shows no fields, only a line that says it is ignored: no test file has a CPU budget.
   Each log line shows its time, the chip "Filed" with the issue link or the chip "Stopped" with the measure By (the
@@ -4577,6 +4617,11 @@ Four tiles count the test files of each class: **Spine candidates** (with their 
 **Never failed** and **No run on record**. A file with too few runs counts with no run on record, and the plan keeps
 it. Press a tile to see its files, 100 at a time, with **Show 100 more** and **Show all**. Press it again to close the
 list. Each file shows its run time, its runs and failures, the cards that changed it and the date of its last change.
+
+**Bulk assign** changes all files in the open class, or all classes if none is open. Search by path to narrow
+the list first. Choose **Spine**, **Keep** or **Remove**. Remove skips files that a kept file loads.
+**Reset draft to defaults** restores the saved plan, or the choices from the report if you have no saved plan.
+The totals, **Save plan** and **Review and apply** stay at the foot of the screen.
 
 Under the tiles, the view shows the result of the replay of past bugs: "<n> of <m> past bugs would be missed by this
 plan". The count follows the switches: when you move the test file of a missed bug to Keep, the count goes down. A
@@ -4632,8 +4677,11 @@ dismiss the false ones." Under that line, a legend explains each kind that the t
 built into `commitaudit.py`, a **Pattern** is one of the patterns file, and a **Cascade** is a file whose review
 findings came in a burst.
 
-When a warning is a real bug, check the box in its row. The box in the table head checks or clears all the rows. With a
-row checked, a bar above the table shows "N selected", **File a fix card** and **Clear**. Click **File a fix card**
+The tiles show the range of commits and the counts of active and dismissed warnings. Choose a kind or search
+the warnings. **Reset** clears both filters. **Copy ref** copies the file path and line number when there is one.
+**Select all visible** and the box in the table head check the warnings in view that can go in a card.
+**Invert** reverses those checks. With a row checked, a bar at the foot of the screen shows the project,
+"N selected", **File a fix card** and **Clear**. Click **File a fix card**
 twice: the first click asks "Click again to file 1 fix card", and the second sends `conveyor.sh release-scan file` with
 the checked warnings ([Commands](commands.md)). It files one card for all of them, and the row says the card and
 names each warning it left out because a card already holds it. When the new card is held, the row also shows why it
@@ -4645,7 +4693,7 @@ When a warning is a false hit, click **Dismiss** in its row. A field opens in th
 row: type why the warning is a false hit, on one line of at most 200 characters, and click **Dismiss** beside it. With
 an empty field, nothing is sent. The Board sends `conveyor.sh release-scan dismiss` ([Commands](commands.md)), and the
 row leaves the table at once. The next diff scan leaves the warning out while its line stays the same. A cascade
-warning has no line, so it has no **Dismiss**. Under the table, **N dismissed ›** lists the dismissed warnings, each
+warning has no line, so it has no **Dismiss**. Under the table, **Dismissed Warnings** lists the dismissed warnings, each
 with its reason and a **Keep** button. **Keep** sends `conveyor.sh release-scan keep`, and the warning goes back in the
 table until the next refresh shows the updated record (when more than 20 active warnings remain, a kept warning past
 the first 20 moves into `more` and counts under the last line instead of the table). When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why. Each
@@ -4944,7 +4992,9 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   than one project, the button is off. Under it, the line "N open comment and doc entries" shows before a run, and
   "last fix run <date> <time>: N landed of M" after one. Under the run boxes, **Queued follow-up sort log** shows, for
   each project, when the sort of the queued follow-ups last ran and how many findings it moved to the lists, or that it
-  has not run yet.
+  has not run yet. The three tools sit side by side in a wide window. Search the log by project or message.
+  **Harm**, **Self-heals** and **Docs** show projects with entries of that kind now. **All** shows every project.
+  The figures cover the whole sort. They do not give a count for each kind.
 - **What is a self-heal?**: under the title, closed until you click it. It says what a self-heal is, which kinds go
   to a follow-up card and which come to this list, why an entry gets no fix round, when an entry leaves the list, and
   why a finding seen in real logs is harm. On Control Tower v2, **Harm or self-heals** opens a help dialog with these
@@ -5014,6 +5064,9 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   kinds of its entries with their counts, "Ready to batch" at 10 entries or more, else "N more to batch", and
   **Review batch**, which opens the batch sheet for the area. An entry has the area of the file that its finding names
   ([Harm or self-heals](cards.md#harm-or-self-heals)). The **No area** card shows only when an entry has no area.
+  Search by area name or group. Sort each group by **Most entries**, **Most real bugs** or **Area name**.
+  The bar above the kind buttons shows the share of each kind. Click the **Ready to batch** tile to clear the
+  search and go to the first area ready for a batch.
   Click a kind pill on an area card to jump to **Entries** filtered to that area and kind. The line above the rows names
   the area and the kind, and the toolbar's area menu and kind chip match them. A pill and a tile do not filter together:
   a click on one ends the other. Click **× clear** on that line to show all entries. The filter works with the search
@@ -5030,6 +5083,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - **Dropped & Harm** (`view=dropped`): promotes **Moved up to harm (30d)** with blocked and no-record harm cards
   (**Queue again**) first, above a searchable, reason-filterable **Dropped history** list (**All**, **Moved up to harm**,
   **Fixed on main**, **Expired**, **Dropped by you**), newest first.
+  The stripe on each harm card shows its level. **Stuck only** hides cards that need no action.
+  In **Dropped history**, **Reset filters** clears the search and reason. **Copy** copies the file, line and title.
   When there are more than 50 matching dropped entries, it shows the newest 50 rows first. A line at the bottom shows
   "Showing N of M" and **Show 50 more** (or the remaining count) to load the next page. Live refreshes keep your open
   rows and page size. When you change the filter or pick another project in **Show**, the list returns to the first 50
@@ -5059,7 +5114,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   your place in the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, **The judge's reason**, the guard for an Already guarded entry (**Guarded by**),
-  the **Proof** and the entry's history. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
+  the **Proof**, the **Suggested Fix** if the review gives one, and the entry's history.
+  In the **Inspector**, **Copy** copies `file:line — title`. **Reset filters** clears the search and all entry filters. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
   then Sonnet" or "Haiku" with the default readers; "the first reader" and "the second reader" when no model of
   that check is on record; the date and main's commit), why, and for a fixed entry its file with "no change since the
   entry". For an entry that a fix run left open, **Last fix run** gives its chips, the reason and, when there is one,
@@ -5072,23 +5128,25 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   detail panel the button reads **Queue harm card**: click it, then click it again, and it runs `conveyor.sh heals
   harm <id>` as **Move up to harm** does. **Drop now** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
-  **File a batch card**, **Move up to harm**, **Drop selected** and **Clear**. With only Real bug rows checked,
+  **Batch fix**, **Move up to harm**, **Drop selected** and **Clear**. With only Real bug rows checked,
   **Move up to harm** reads **Queue N harm cards**. The second click confirms the full count. The Board sends up
   to 10 entries per wave and waits for each reply. If a wave fails, the Board shows how many entries it moved and
   why it stopped. The remaining entries stay selected. **Drop selected** asks
-  for a second click and drops checked entries in waves of up to 400. Above the rows, **Select visible page (N)**
+  for a second click and drops checked entries in waves of up to 400. Above the rows, **Select all visible (N)**
   checks or unchecks the rows drawn on the current page while keeping off-page checks. Beside it, **First 400
   (1 wave)** picks the first 400 matching entries, **All matching (M)** picks every matching entry across pages, and
-  **Clear** unchecks all rows.
-- **Docs**: on the **Docs** view, with none of the list's controls: its lede, then the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
+  **Clear (M)** unchecks all rows. **Invert** switches each visible check box and leaves other pages alone.
+  The actions for checked rows stay at the foot of the window in **Entries** and **Docs**.
+- **Docs** lists entries by area. Search by finding, file or card. Pick **Fixed-unchanged** to see only entries
+  marked fixed whose file did not change. **All docs** keeps your search. **Reset filters** clears both filters. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. A checked row has
   the same check chip as a Self-heals row. A **Fixed, file unchanged** row also shows **Last check** and its two
   buttons, **Drop as fixed** and **Keep (clear the mark)**, as the detail panel does. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. Each row has a check box, and each area's head has
-  one that checks or clears all rows of that area. Above the areas, **Select visible page (N)**, **First 400
-  (1 wave)**, **All matching (M)** and **Clear** pick rows across areas in the same way as on **Entries**. When an area has more than 50 rows, a line above its rows shows
-  "Showing N of M", **Show 50 more** and **Show all (M)**; the area's check box and **File docs sweep card** still act
-  on all M entries of that area. With one row or more checked, a bar shows "N selected", **File docs
+  one that checks or clears all matching rows of that area. Above the areas, **Select all visible (N)**, **First 400
+  (1 wave)**, **All matching (M)**, **Invert** and **Clear (M)** pick rows across areas in the same way as on **Entries**. When an area has more than 50 rows, a line above its rows shows
+  "Showing N of M", **Show 50 more** and **Show all (M)**; the area's check box and **File docs sweep card (M)** still act
+  on all M matching entries of that area. With one row or more checked, a bar shows "N selected", **File docs
   sweep card** and **Clear**. Its **File docs sweep card** opens the batch sheet with the checked entries only, named
   after the area with the most of them; the checked entries of other areas go in too. Rows checked in two projects
   turn the button off, as a docs sweep card is for one project. **Clear** unchecks every row. On a phone the bar wraps, and each check box and button is 44 px high or more. The Rules setting **Auto-file docs sweeps**, in
@@ -5148,13 +5206,13 @@ evidence or could not finish. A finding stays open if a later scan leaves it out
 ### Batch sheet
 
 The batch sheet files the entries you keep in batch cards or docs sweep cards of at most `rules.batchsize` (10 at first) entries each. It opens from an area card's
-**Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
+**Review batch**, from **Batch fix** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
 the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
 **Forward** or a reload opens it again with the same entries, and an entry you left out stays out. A link to it opens it with the entries of its area. When you leave out or add an entry there, a reload keeps that too. When **Show** picks another project, the sheet closes. On the other Board it opens in place of the page. From the bar, the sheet holds the rows you checked. It
 has the label of the area with most of them, and the card you file gets that area. When No area has the most of them,
 the sheet shows No area, and the card gets the area of the file that its first entry names, else the map's
-`other` area. When you check rows of two projects, **File a batch card** is off, and
+`other` area. When you check rows of two projects, **Batch fix** is off, and
 the bar says to check the entries of one project only.
 
 - **Top**: the path **Self-heals list › group › area** and the title.

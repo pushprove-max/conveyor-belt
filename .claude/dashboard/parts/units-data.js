@@ -98,6 +98,7 @@
   const seconds = iso => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
   const duration = n => Number.isFinite(n) ? took(n) : '—';
   const stepWarn = iso => seconds(iso) >= STEP_WARN_SEC;
+  const pushAge = iso => seconds(iso) >= 30 ? 'Data ' + formatAge(iso) + ' old' : '';
   function formatAge(iso, { offset = 0, mode = 'took', suffix = '' } = {}) {
     if (mode === 'left') {
       const ms = Date.parse(iso);
@@ -202,6 +203,8 @@
     return 'At ' + at + ', or when the belt is empty';
   }
   function pushInfo(b, error, landed, unpushed) {
+    if (b.pushing?.unknown) return { current: [], waiting: [], facts: [], head: unknown,
+      tag: unknown, tone: 'warn', text: b.pushing.unknown, unknown: true };
     const run = b.pushing?.stale ? null : b.pushing;
     const manual = b.control?.rules?.push === false;
     const carried = new Set(rows((run || error)?.cards).map(c => c.card));
@@ -209,23 +212,29 @@
     const current = [], waiting = [], facts = [];
     for (const item of rows(unpushed)) {
       const c = byCard.get(item.card);
-      // With automatic pushes off, even a failed push's landings have a pending Push step.
-      if (c && manual && !run && carried.has(item.card)) c.push = 'in this push';
+      // The kept track may predate this batch or still describe its predecessor.
+      if (c && Array.isArray((run || error)?.cards)) {
+        c.push = carried.has(item.card) ? 'in this push' : 'waits for push';
+        c.pushTone = run && carried.has(item.card) ? 'info' : 'subdued';
+      }
       const inside = c ? c.push === 'in this push' : carried.has(item.card);
-      (inside ? current : waiting).push(c || { ...item, name: fixedName(item.name), time: item.since });
+      const row = c ? { ...c, title: c.title || item.title } : { ...item, name: fixedName(item.name), time: item.since };
+      (inside ? current : waiting).push(row);
     }
     const n = unpushed ? current.length : unknown;
     const size = n + (n === 1 ? ' landing' : ' landings');
     const info = { current: current.reverse(), waiting: waiting.reverse(), facts };
     if (run) {
       const files = run.files;
-      const testing = files || run.stage === 'tests';
+      const testing = run.stage ? run.stage === 'tests' : !!files;
       const done = files?.done?.length, chosen = files?.chosen?.length;
       const progress = (done ?? unknown) + ' of ' + (chosen ?? unknown) + ' test files';
       return { ...info, head: size + ' in one push', tag: testing ? 'Testing' : 'Pushing', tone: 'info',
         commit: run.sha?.slice(0, 7), testing: Boolean(testing),
-        text: testing ? progress + ' · ' + (files?.failed?.length ?? unknown) + ' failed' : run.stage || unknown,
-        at: run.started, started: run.started, running: true, bar: chosen && done != null ? { done, chosen, progress } : null };
+        text: testing ? progress + ' · ' + (files?.failed?.length ?? unknown) + ' failed' :
+          ['ready', 'hook', 'pushed', 'ended', 'push'].includes(run.stage) ? 'Push to GitHub' : run.stage || unknown,
+        updated: run.updated, at: run.started, started: run.started, running: true,
+        bar: testing && chosen && done != null ? { done, chosen, progress } : null };
     }
     if (error) {
       const fix = error.fix, failed = error.failedChecks;
@@ -354,17 +363,17 @@
         return { ...item, ...c, name: fixedName(c.name || item.name), ...pushState(c) };
       });
       const push = pushInfo(b, b.pushError, landed, b.unpushed);
-      if (!push.running && !push.current.length && !push.waiting.length) continue;
+      if (!push.unknown && !push.running && !push.current.length && !push.waiting.length) continue;
       for (const item of rows(b.unpushed)) grouped.add(b.repo + ':' + item.card);
-      const waiting = !push.running && !b.pushError;
+      const waiting = !push.unknown && !push.running && !b.pushError;
       const active = push.testing ? 0 : 1;
       const track = { at: push.running ? active : null, since: push.started,
         steps: ['Tests', 'Push to GitHub'].map((name, i) => ({ name,
-          state: waiting || i > active ? 'todo' : i < active ? 'done' : push.running ? 'now' : 'failed' })) };
+          state: push.unknown || waiting || i > active ? 'todo' : i < active ? 'done' : push.running ? 'now' : 'failed' })) };
       pushes.push({ repo: b.repo, batchPush: { b, push, waiting, track } });
     }
     return d.cards.filter(c => !c.landed || !grouped.has(c.repo + ':' + c.card) ||
       c.track?.reason?.startsWith('GitHub did not close the issue')).concat(pushes);
   }
-  window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn, beltRows, fixedName, pushState };
+  window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn, pushAge, beltRows, fixedName, pushState };
 })();

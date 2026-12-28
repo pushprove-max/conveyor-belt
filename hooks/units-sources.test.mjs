@@ -353,6 +353,14 @@ test('two-project push lines name the session project and the other project for 
     }
   }
 })
+test('an unreadable push reports the error instead of a running hook or zero landings', async () => {
+  const { actionsOf } = await import('./actions.ts')
+  const s = state({ control: { mode: 'run' }, health: { pushing: { unknown: 'Cannot read push records' }, unpushed: null } })
+  for (const [view, out] of viewsOf(s)) assert.match(out, /Cannot read push records/, view)
+  const row = actionsOf(s.snap, NOW).flatMap(section => section.rows).find(r => r.addr === 'push')
+  assert.equal(row.lead, 'Cannot read push records')
+  assert.deepEqual(row.acts, [])
+})
 test('a successful push ahead of the remote warns only outside a batch', () => {
   const health = { pushLast: { time: ago(1), ok: true, ahead: 2 } }
   for (const pushbatch of [true, false]) {

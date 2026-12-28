@@ -32,7 +32,7 @@ LATER = ("ON CONFLICT (card) DO UPDATE SET n = excluded.n, issue = excluded.issu
          "time = excluded.time, line = excluded.line WHERE excluded.n > cardlast.n")
 # Per-folder request state [idle WAL connection, lock, requests, record cache],
 # the folder used least lately first. MEMLOCK guards it and NEWLOCK makes each folder's lock: Free in a call of its
-# own, which runs in one thread; threading.Lock in the daemon (pylib/daemon.py, its state module's setup).
+# own, which runs in one thread; FolderTurn in the daemon (pylib/daemon.py, its state module's setup).
 MEMMAX = 32
 MEMS: "dict[str, list]" = {}
 

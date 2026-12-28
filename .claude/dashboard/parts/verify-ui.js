@@ -25,22 +25,24 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return b;
   }
 
+  function invertVisible(visibleIds, selectedSet) {
+    const next = new Set(selectedSet);
+    for (const id of new Set(visibleIds)) {
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+    }
+    return next;
+  }
   function selToolbarEl(visibleIds, selectedSet, onChange, utility, pickAll) {
     const { visible, picked, selected } = selectionCounts(visibleIds, selectedSet);
     const bar = ctx.h('div', 'vfy-selbar');
     const all = pickAll || button(`Select all visible (${visible})`, () => onChange(new Set([...selectedSet, ...visibleIds])));
-    const invert = button('Invert', () => {
-      const next = new Set(selectedSet);
-      for (const id of new Set(visibleIds)) {
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-      }
-      onChange(next);
-    });
+    const invert = button('Invert', () => onChange(invertVisible(visibleIds, selectedSet)));
     const clear = button(`Clear (${selected})`, () => onChange(new Set()));
     if (!pickAll) all.disabled = picked === visible;
     invert.disabled = !visible;
     clear.disabled = !selected;
+    for (const b of [all, invert, clear]) b.dataset.local = '';
     bar.append(all, invert, clear);
     if (utility) {
       const slot = ctx.h('div', 'vfy-utility');
@@ -51,12 +53,34 @@ window.DASH_APP.part('verify-ui', (ctx) => {
   }
 
   function kpiTileEl({ label, value, sub, active = false, onClick }) {
-    const tile = button('', onClick);
+    const tile = onClick ? button('', onClick) : ctx.h('div');
     tile.className = active ? 'vfy-kpi active' : 'vfy-kpi';
-    tile.setAttribute('aria-pressed', String(active));
+    if (onClick) tile.setAttribute('aria-pressed', String(active));
     tile.append(filled('span', '', label), filled('strong', 'vfy-kpi-val', String(value)));
     if (sub) tile.append(filled('span', 'vfy-kpi-sub', sub));
     return tile;
+  }
+
+  function pillsEl(labels, current, change, labelOf = (key) => key) {
+    const bar = ctx.h('div', 'tests-filters');
+    for (const label of labels) {
+      const b = button(labelOf(label), () => change(label));
+      b.classList.add('rules-tog');
+      b.dataset.local = '';
+      b.setAttribute('aria-pressed', String(label === current));
+      bar.append(b);
+    }
+    return bar;
+  }
+
+  function searchEl(label, value, change) {
+    const field = ctx.h('input', 'field vfy-search');
+    field.type = 'search';
+    field.placeholder = label;
+    field.setAttribute('aria-label', label);
+    field.value = value;
+    field.addEventListener('input', (e) => change(e.currentTarget.value));
+    return field;
   }
 
   function inlineDismissEl(onDismiss, onCancel) {
@@ -94,5 +118,5 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return pair;
   }
 
-  return { selectionCounts, radarBars, selToolbarEl, kpiTileEl, inlineDismissEl, radarBarsEl, quotePairEl };
+  return { selectionCounts, invertVisible, radarBars, selToolbarEl, kpiTileEl, searchEl, pillsEl, inlineDismissEl, radarBarsEl, quotePairEl };
 });

@@ -78,8 +78,8 @@ test('Docs multi-select: 412 entries auto-chunk into 2 sequential waves and offe
   const w = v2({ query: '?tab=selfheals&list=docs' }), d = full();
   d.panels.declined.data.heals = [LIST('sample', Array.from({ length: 412 }, (_, i) => ENTRY('sample', `d${i}`, 'area:docs')))];
   deliver(w, d);
-  // Docs smart selection bar: Select visible page (50), First 400 (1 wave), All matching (412), Clear.
-  assert.match($(w, '.sh-docs .sh-pick-bar .sh-pick').textContent, /Select visible page \(50\)/);
+  // Docs smart selection bar: Select all visible (50), First 400 (1 wave), All matching (412), Clear.
+  assert.match($(w, '.sh-docs .sh-pick-bar .sh-pick').textContent, /Select all visible \(50\)/);
   await click($(w, '.sh-docs .sh-pick-bar [data-act="pick-400"]'));
   assert.equal(bar(w).querySelector('.sh-bar-n').textContent, '400 selected', 'First 400 picks one wave');
   await click($(w, '.sh-docs .sh-pick-bar [data-act="pick-matching"]'));

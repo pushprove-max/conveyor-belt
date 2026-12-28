@@ -6,7 +6,7 @@
 // shows the branch and the leftover lines, or the refusal; with too few whole runs the view gives the reason and no plan.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, cases, TA } from './dashboard-view.helpers.mjs';
+import { act as findAct, deliver, next, settle, cases, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -37,6 +37,57 @@ const fileRow = (w, f) => Array.from(view(w).querySelectorAll('.tests-reset-file
 const sw = (w, f, k) => fileRow(w, f).querySelector(`[data-act="reset-${k}"]`);
 const act = (w, a) => view(w).querySelector(`[data-act="${a}"]`);
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => [p.url, p.body]); };
+
+test('A pending plan save must not lock local searches, filters or selections across Tests views', async () => {
+  const w = show();
+  await settle();
+  let finish;
+  w.replies = { control: new Promise((resolve) => { finish = resolve; }) };
+  act(w, 'reset-save').click();
+  await settle();
+  try {
+    assert.ok(act(w, 'reset-save').disabled);
+    assert.ok(act(w, 'reset-all-spine').disabled);
+    const search = () => tp(w).querySelector('.vfy-search');
+    assert.equal(search().disabled, false);
+    TA.type(search(), 't/h.');
+    assert.ok(fileRow(w, 't/h.test.sh'));
+    w.document.querySelector('#subribbon [data-sub="history"]').click();
+    tp(w).querySelector('.vfy-kpis').lastChild.click();
+    assert.equal(search().disabled, false);
+    const judge = () => [...tp(w).querySelectorAll('.tests-filters button')].find((b) => b.textContent === 'Judge');
+    judge().click();
+    assert.equal(judge().getAttribute('aria-pressed'), 'true');
+    w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+    const explorer = (name) => findAct(tp(w), name);
+    explorer('figure-slower').click();
+    explorer('reset-filters').click();
+    assert.equal(explorer('reset-filters'), null);
+    tp(w).querySelector('.vfy-selbar').firstChild.click();
+    assert.ok(explorer('select-all').checked);
+  } finally {
+    finish(TA.reply('saved'));
+    await settle();
+  }
+});
+
+test('Suite Reset bulk changes leave locked helpers kept and search limits assignment without losing the draft', async () => {
+  const w = show();
+  await settle();
+  w.posts.length = 0;
+  assert.ok(act(w, 'reset-save').closest('.vfy-dock'));
+  assert.ok(act(w, 'reset-review').closest('.vfy-dock'));
+  act(w, 'reset-all-remove').click();
+  TA.type(view(w).querySelector('.vfy-search'), 't/h.');
+  assert.equal(sw(w, 't/h.test.sh', 'keep').getAttribute('aria-pressed'), 'true');
+  act(w, 'reset-all-spine').click();
+  const [[, body]] = await sent(w, () => act(w, 'reset-save').click());
+  const plan = JSON.parse(body.args[1]);
+  assert.deepEqual(plan.spine, ['t/h.test.sh']);
+  assert.ok(plan.remove.includes('t/r.test.sh'));
+  act(w, 'reset-defaults').click();
+  assert.ok(sw(w, 't/h.test.sh', 'remove').disabled);
+});
 
 // Bug it catches: the view's open asks no new report (it would show one up to an hour old), the tiles count the wrong
 // class or are plain text in place of the site's tile buttons, a press lists another class's files or all at once
@@ -152,8 +203,10 @@ test('Suite Reset: the result shows the branch, the files removed and the leftov
     'Lines of the branch that still name a removed file (2): correct each on the branch', 'docs/a.md:3:run n001.test.sh', 'run.sh:9:. t/n002.test.sh',
     'conveyor: tests reset apply: nothing landed and main is unchanged: land the branch with conveyor.sh land-branch tests-reset'].join('\n')) };
   act(w, 'reset-review').click();
+  // A long file list must not push the second click or its answer below the dock.
+  for (const name of ['reset-back', 'reset-apply']) assert.ok(act(w, name).closest('.vfy-dock'), name);
   await sent(w, () => act(w, 'reset-apply').click());
-  const res = view(w).querySelector('.tests-reset-result');
+  const res = view(w).querySelector('.vfy-dock .tests-reset-result');
   assert.ok(res.querySelector('.chip.chip-ok').textContent.includes('Branch made'), res.innerHTML);
   assert.ok(res.textContent.includes('tests-reset · 149 test files removed'), res.textContent);
   assert.deepEqual(Array.from(res.querySelectorAll('.tests-reset-lines code'), (c) => c.textContent), ['docs/a.md:3:run n001.test.sh', 'run.sh:9:. t/n002.test.sh']);

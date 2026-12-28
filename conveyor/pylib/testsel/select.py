@@ -9,8 +9,7 @@
   readers: readers.py
   links (.conveyor/test-links.json: lib/testlist.sh linkslive(), jq/linkslive.jq, linksto(), changelinks(),
     changecases(), mainlinks()): links_live, links_to, change_links, change_cases, main_links
-  caps (test.cardFiles: lib/testrun.sh testcap(), lib/cardlist.sh readcap(), lib/testlist.sh selfirst()): cap,
-    read_cap, sel_first
+  caps (test.cardFiles: lib/testrun.sh testcap(), lib/testlist.sh selfirst()): cap, sel_first
 
 read_map refuses a line of a shape it does not know with Refused, which names the line; so does cov_units a line
 whose numbers cannot be trusted (a number named twice, or one the map does not name). NotHeld
@@ -239,14 +238,14 @@ def line_units(rows: Rows, path: str, q: dict, guards: dict[str, list[int]]) -> 
     return out
 
 
-def links_live(links: dict, passed: Iterable[str], tests: Iterable[str]) -> dict:
-    """jq/linkslive.jq: the links less each to a test file with a pass on record (<passed>), but a `main:` key's, an
+def links_live(links: dict, passed: dict[str, list[str]], tests: Iterable[str]) -> dict:
+    """jq/linkslive.jq: omit links whose test passed without reading the linked path, except a `main:` key's, an
     engine case or library file's to an engine case file, a test file's (one of <tests>: the project's,
     testpaths()) to another test file, and a key's with a * that link_rx() reads (src/x/**), as a file added under it
     is one no pass read."""
-    p, t = set(passed), set(tests)
+    t = set(tests)
     return {k: v if k.startswith("main:") or not isinstance(v, list) else [
-        x for x in v if isinstance(x, str) and (x not in p or ("*" in k and link_rx(k) is not None)
+        x for x in v if isinstance(x, str) and (x not in passed or k in passed[x] or ("*" in k and link_rx(k) is not None)
                                                 or (eng(x) and src(k)) or (x in t and k in t and x != k))]
         for k, v in links.items()}
 
@@ -340,18 +339,6 @@ def cap(files: list[str], n: int, failed: list[str], first: int = 0) -> list[str
     fs = set(f)
     got = (files[:first] + f + [x for x in rest if x not in fs])[:n]
     return got if len(got) == n else files[:n]
-
-
-def read_cap(files: list[str], runners: Iterable[str], n: int, failed: list[str], linked: Iterable[str]) -> dict:
-    """readcap(): of the readers to add, each suite runner (runners: no place of the cap) and up to <n> of the rest
-    (cap()): {runners, add, out, links: how many of add are <linked>, all: how many the cap chose from}."""
-    rn = set(runners)
-    run = [f for f in files if f.removeprefix("./") in rn]
-    rs = [f for f in files if f.removeprefix("./") not in rn]
-    add = cap(rs, n, failed) if rs else []
-    lk = set(linked)
-    return {"runners": run, "add": add, "out": [f for f in rs if f not in add] if len(add) < len(rs) else [],
-            "links": sum(f in lk for f in add), "all": len(rs)}
 
 
 def sel_first(fs: list[str], sel: list[str] | None, narrowed: bool, own: Iterable[str], off: Iterable[str],

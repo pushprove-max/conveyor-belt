@@ -270,7 +270,8 @@ def _panel_belt(records, cerr, belt, landed, behind):
             "repo": p, "lastPushAt": g(r, "lastPushAt"),
             "unpushed": None if unp is None else _few(
                 [{"card": g(x, "card"), "issue": g(x, "issue"), "name": g(x, "name"),
-                  "sha": g(x, "sha"), "since": g(x, "since"), **(g(s, "pushLandings", g(x, "card")) or {})}
+                  "sha": g(x, "sha"), "since": g(x, "since"), **(g(s, "pushLandings", g(x, "card")) or {}),
+                  "title": g(s, "pushLandings", g(x, "card"), "title") or g(x, "title")}
                  for x in unp], r),
             "suite": None if ft is None else ("running" if g(ft, "running") is not None else g(ft, "last", "state")),
             "landingPr": {"number": g(lp, "number"), "url": g(lp, "url")} if isnum(g(lp, "number")) else None,
@@ -382,6 +383,8 @@ def _panel_belt3d(records, cerr, host_name, belt, waiting, blocked, landed):
 def _health_record(r):
     h = g(r, "snap", "health")
     pg = g(h, "pushing")
+    if isinstance(pg, dict):
+        pg = {"unknown": pg["unknown"]} if pg.get("unknown") else {"stale": pg.get("stale") is True}
     fl = g(r, "snap", "flaky")
     return {
         "repo": g(r, "repo"), "repoUrl": g(r, "repoUrl"), "lastPushAt": g(r, "lastPushAt"),
@@ -393,7 +396,7 @@ def _health_record(r):
         **({"recordError": h["recordError"]} if g(h, "recordError") else {}),
         "loop": g(h, "loop"), "guard": g(h, "guard"), "state": g(h, "state"),
         "newest": g(h, "newest"), "stuck": g(h, "stuck"), "unpushed": g(h, "unpushed"),
-        "pushing": {"stale": pg.get("stale") is True} if isinstance(pg, dict) else None,
+        "pushing": pg if isinstance(pg, dict) else None,
         "pushError": g(h, "pushError"), "pushFailingSince": g(h, "pushFailingSince"),
         "gh": g(h, "gh"), "ghReached": g(h, "ghReached"), "diskFreeKb": g(h, "diskFreeKb"),
         "builderCap": g(h, "builderCap"), "models": g(h, "models"), "cycles": g(h, "cycles"),
@@ -695,6 +698,12 @@ def _conveyor_update(conv, records, inst, cupd, skipped, board_ver, board_root):
     hc = _hex_commit(host_commit)
     bc = _hex_commit(board_commit)
     commit_drift = hc is not None and bc is not None and not (hc.startswith(bc) or bc.startswith(hc))
+    if cupd is None:
+        for record in records or []:
+            update = g(record, "snap", "health", "machineUpdate")
+            if isinstance(update, dict):
+                cupd = {key: update.get(key) for key in ("policy", "channel", "checkedAt", "error")}
+                break
     return {
         **(cupd if isinstance(cupd, dict) else {}),
         "skipped": skipped,

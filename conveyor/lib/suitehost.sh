@@ -457,7 +457,7 @@ hosttests() { # <worktree> <field> [alone]
 # `release-run stop` stops it there (HOSTKILL). The map <file> is then brought back to <worktree>/<file>, whole or not
 # at all. Its exit is the command's (on a devbox, 1 for any but 0), and 124 when it runs past the time limit of a run
 # here (testTimeout). With <inputs> (issue 2073: the test results cache, relcov()), that file is first sent to
-# $D/in/testpasses.tsv there, as the suite's files reach $D/in (hostin()), and the command gets
+# $D/in/coverage-inputs there, as the suite's files reach $D/in (hostin()), and the command gets
 # CONVEYOR_COVERAGE_INPUTS=<that path>; a send that fails is said in the output, and the command runs with none.
 hostmap() { # <worktree> <command> <file> <out> [inputs]
   local rc lim=${TEST_TIMEOUT:-} q m=$$.$RANDOM.$RANDOM e='' o
@@ -465,7 +465,7 @@ hostmap() { # <worktree> <command> <file> <out> [inputs]
   hoststep map
   q=$(hostq "$3")
   if [ -n "${5:-}" ]; then
-    if o=$(hostin "$SH_D"'; mkdir -p "$D/in" && cat > "$D/in/testpasses.tsv"' 60 < "$5" 2>&1); then e='export CONVEYOR_COVERAGE_INPUTS="$D/in/testpasses.tsv" && '
+    if o=$(hostin "$SH_D"'; mkdir -p "$D/in" && cat > "$D/in/coverage-inputs"' 60 < "$5" 2>&1); then e='export CONVEYOR_COVERAGE_INPUTS="$D/in/coverage-inputs" && '
     else echo "conveyor: the test results cache could not be sent to $SH_NAME, so the map is made with no inputs record: $(grep . <<<"$o" | tail -n 1)"; fi
   fi
   hostssh "$SH_D"'; cd "$D/wt" && rm -f -- '"$q"' && echo '"$m"' > ../wt.map-ran && '"$e"'{ S=$(command -v setsid || :); $S bash -c '"$(hostq "$2")"' < /dev/null 2>&1 & echo $! > ../wt.pid; wait $!; }' "$lim" < /dev/null > "$4" 2>&1; rc=$?

@@ -883,6 +883,15 @@
     const frame = byId('term-frame');
     if (cur.dest === 'terminal' && frame && (e.target === frame || document.activeElement === frame)) { e.stopPropagation(); return; }
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    if (e.key === '/' && cur.dest === 'tests' && cur.sub === 'explorer') {
+      const search = document.querySelector('.tests-files .tests-search');
+      if (search && !search.closest('[hidden]')) { e.preventDefault(); DASH_FOCUS.focusInto(search); }
+      return;
+    }
+    if (cur.dest === 'selfheals' && !OV.kind() && ['/', 'j', 'k'].includes(e.key)) {
+      window.CT_HEALS_KEY(e);
+      if (e.key === '/') return;
+    }
     // n hides or shows the Action Dock; app.js's own n (a jump to the panel) then does nothing.
     if (e.key === 'n') { e.preventDefault(); showDock(!dock.open); return; }
     const d = CT.destByKey(e.key);

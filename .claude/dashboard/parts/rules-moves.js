@@ -561,7 +561,7 @@
     const hOff = choice('Off', 'harmbatch-off', `${hb}: off`, hbKnown && !hbOn, () => { if (hbOn) send('rules', ['harmbatch=off'], null, ['rules', ['harmbatch=on']]); });
     hOn.disabled = hOff.disabled = !hbKnown;
     const hbLine = !hbKnown ? S.ctx.h('span', 'board-from', 'needs a newer Conveyor')
-      : hbOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and File a batch card on the Self-heals tab still files one');
+      : hbOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and Batch fix on the Self-heals tab still files one');
     el.append(row('harmbatch', hb, hbWhat(upTo),
       seg(hb, hOn, hOff), hbLine));
     const [sb, sbWhat] = ROWCOPY.healbatch, sbOn = r.healbatch === true, sbKnown = typeof r.healbatch === 'boolean';
@@ -569,7 +569,7 @@
     const sOff = choice('Off', 'healbatch-off', `${sb}: off`, sbKnown && !sbOn, () => { if (sbOn) send('rules', ['healbatch=off'], null, ['rules', ['healbatch=on']]); });
     sOn.disabled = sOff.disabled = !sbKnown;
     const sbLine = !sbKnown ? S.ctx.h('span', 'board-from', 'needs a newer Conveyor')
-      : sbOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and File a batch card on the Self-heals tab still files one');
+      : sbOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and Batch fix on the Self-heals tab still files one');
     el.append(row('healbatch', sb, sbWhat(upTo),
       seg(sb, sOn, sOff), sbLine));
   }

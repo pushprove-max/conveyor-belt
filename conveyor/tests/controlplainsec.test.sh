@@ -33,7 +33,5 @@ t_controlplainsecond() {
 }
 
 # Bug it catches: the case above reads the real clock, but the pack's test.files had no noCache entry for this file,
-# so a card's run (cacheoff(), lib/testcache.sh) could keep off this file on a kept pass and skip the clock check. The
-# real cacheoff() runs with this repository's pack (in $SRC/..) and a kept pass of this file at commit abc (cachehits(),
-# as the cache gives one): it runs the file, saying why, and writes no line to keep it off.
+# so a card could reuse its pass and skip the clock check.
 t_controlplainsecnocache() { nocachecheck conveyor/tests/controlplainsec.test.sh; }

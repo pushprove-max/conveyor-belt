@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   const STACK_MAX = 900, SPLIT_MAX = 820;
-  let S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ;
+  let S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, fixOf, copyRef, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ;
   let detailDrawer = null, detailKey = null, restoreScroll = null, resizeWired = false, splitObs = null, resizeQueued = false;
   const detailShown = () => Boolean(detailDrawer && OV() && OV().shows(detailDrawer));
   function isStacked() {
@@ -98,7 +98,7 @@
   function detailEl(r) {
     if (!r) return [h('p', 'sh-detail-none', 'Pick an entry to see the judge\'s reason, its proof and its history.')];
     const ctx = S.ctx, e = r.e, out = [], top = h('div', 'sh-detail-top');
-    top.append(pTag(r.level), kindPill(r.kind), h('span', `sh-leaves${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`, leavesIn(r)));
+    top.append(h('strong', null, 'Inspector'), copyRef(r.place, r.title), pTag(r.level), kindPill(r.kind), h('span', `sh-leaves${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`, leavesIn(r)));
     out.push(top, said(h('h4', 'sh-detail-title'), r.title, e));
     const dl = h('dl', 'sh-facts'), fact = (k, ...v) => { dl.append(h('dt', null, k)); const dd = h('dd', null); dd.append(...v); dl.append(dd); };
     fact('Area', e.area || 'No area');
@@ -120,6 +120,8 @@
     }
     const proof = proofOf(e);
     out.push(h('p', 'sh-label', 'Proof'), said(h('div', 'sh-proof'), proof || `Proof ${NOT_READ}`, e));
+    const suggested = fixOf(e);
+    if (suggested) out.push(h('p', 'sh-label', 'Suggested Fix'), said(h('div', 'sh-proof sh-suggested'), suggested, e));
     const hist = h('ol', 'sh-history'), step = (s, t) => { const li = h('li', null, s); if (t) li.append(' ', ctx.since(t, ' ago')); hist.append(li); };
     step(`Found in the review of ${fromOf(e)}`, e.time);
     step(`Judged ${r.kind ? NAMES[r.kind].toLowerCase() : e.effect || 'self-heals'}`);
@@ -165,7 +167,7 @@
     redo(p.detail, inline ? inline.key : '', () => detailEl(inline));
   }
   window.DASH_APP.part('heals-detail', (shared) => {
-    ({ S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ } = shared);
+    ({ S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, fixOf, copyRef, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ } = shared);
     return { isStacked, detailShown, closeDetail, putBackScroll, watchSplit, unwatchSplit, wireResize, drawDetail };
   });
 })();

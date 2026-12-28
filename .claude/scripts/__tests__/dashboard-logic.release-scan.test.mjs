@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Diff Scan's rule that uses no page (parts/release-scan.js split()): which warnings its table shows and which
-// "N dismissed ›" lists, from a scan's patternWarnings and what the page last sent. The part is run in a bare context
+// Dismissed Warnings lists, from a scan's patternWarnings and what the page last sent. The part is run in a bare context
 // that gives it only DASH_APP.part, so no page is built.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,8 +25,17 @@ test('split: items in the table, dismissedItems in the dismissed list with their
   assert.deepEqual(where({ items: [A], dismissedItems: [{ ...B, why: 'portable' }] }), { shown: ['test-sleep'], gone: [['raw-realpath', 'portable']] });
 });
 
+test('Scan filters leave hidden checks eligible but exclude cascades and filed hits from bulk actions', () => {
+  const items = [A, B, { ...A, line: 5, filed: 12 }, { kind: 'cascade', file: 'a.test.sh' }];
+  const { shown } = api.split({ items }, new Map(), key);
+  const { visible, eligible, selectable } = api.scanChoices(shown, 'Pattern', 'A.TEST');
+  assert.deepEqual(Array.from(visible, (p) => p.x.line), [2, 5]);
+  assert.deepEqual(Array.from(eligible, (p) => p.x), [A, B]);
+  assert.deepEqual(Array.from(selectable, (p) => p.x), [A]);
+});
+
 // Bug it catches (review E2): Keep on a warning that a scan of the same commit moved to dismissedItems after the page
-// dismissed it: the page dropped its own dismissal but did not mark it kept, so it stayed in "1 dismissed ›".
+// dismissed it: the page dropped its own dismissal but did not mark it kept, so it stayed in the dismissed list.
 test('split: a Keep sent wins over a scan that lists the warning as dismissed', () => {
   const pw = { items: [], dismissedItems: [{ ...A, why: 'on purpose' }] };
   assert.deepEqual(where(pw, new Map([[key(A), { gone: false }]])), { shown: ['test-sleep'], gone: [] });

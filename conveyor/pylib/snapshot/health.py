@@ -125,6 +125,16 @@ def names(rec, old):
     return out
 
 
+def pushtitles(out, rec, old, kept=()):
+    """A kept refresh reads landing lines even for cards whose pick it did not reread."""
+    titles = {x["card"]: x["title"] for x in kept if x.get("title")}
+    titles.update((x["card"], x["title"]) for x in rec + old if x.get("step") == "picked" and x.get("title"))
+    for group in (out["unpushed"], g(out, "pushing", "cards"), g(out, "pushError", "cards")):
+        for row in group or []:
+            if row["card"] in titles:
+                row["title"] = titles[row["card"]]
+
+
 def withnames(v, nm):
     """walk(if type == "object" and (.card | type) == "string" and $names[.card] then .name = $names[.card] end)."""
     if isinstance(v, list):
@@ -226,13 +236,17 @@ def privshut(x, priv):
     return priv != "" and isinstance(x.get("reason"), str) and x["reason"].startswith(priv)
 
 
+def pushfailures(rec, un):
+    f = fails(rec, un)
+    return {"pushFailingSince": f[0].get("time") if f else None, "pushFails": len(f)}
+
+
 def lineparts(rec, old, ahead, now, ctl, yes, lintyes, priv=""):
     """The parts of health made of the card lines alone, by their health names, in health's order. priv: the fact
     privshut; a block whose reason starts with it is in neither blocked nor waiting (privshut())."""
     b, un = [x for x in blocks(cards(rec), rec, old) if not privshut(x, priv)], unpushed(rec, ahead)
-    f = fails(rec, un)
     return {"blocked": [x for x in b if not foryes(x, yes, lintyes)], "waiting": [x for x in b if foryes(x, yes, lintyes)],
-            "unpushed": un, "pushFailingSince": f[0].get("time") if f else None, "pushFails": len(f),
+            "unpushed": un, **pushfailures(rec, un),
             "pushFlaky": flaky(rec, now, ctl),
             "refused": [{"card": x.get("card"), "issue": x.get("issue"), "reason": x["refused"], "since": x.get("time")}
                         for x in recent(rec, "test", now, lambda x: isinstance(x.get("refused"), str))],

@@ -56,7 +56,7 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   const verified = { ...finding('error-coerced', 'Hides failure', 4), status: 'Verified', filedIssue: 42 };
   snap(w, snapshot({ run: { id, state: 'done' }, open: [a, b, c], filed: [verified] }));
   assert.equal(badge(), '3');
-  get('.vfy-kpi:nth-child(2)').click();
+  get('.sh-pane-fallbacks .vfy-kpi:nth-child(2)').click();
   assert.match(get('[data-fold="filed"]').textContent, /Verified/);
   get('.vfy-tabs button').click();
   const detail = () => get('.sh-pane-fallbacks .sh-ssot-detail').textContent;

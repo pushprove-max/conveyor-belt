@@ -222,9 +222,9 @@ norun() { rm -rf "$1.testlog" "$1.first" "$1.testlist" "$1.noresult" "$1.zerocas
 # any (a first run and a run again alike), and of each file the run did not run that an earlier run of the card passed (<worktree>.keptat, keptadd(): its list kept the pass),
 # that run's whys that start "kept from the run at <sha>" (the whole why, such as sharedtests()'s "kept from the run at <sha>: <its reason>"), in place of log reasons that name no kept run (testagain() copies the first run's "the test runs"); wholeSuite (true), when a log says the runner ran every case file of the
 # engine (`TESTRUN whole-suite`); ran, the files the logs name as begun (`== <file>`), sorted: the files it ran (why
-# also names files it kept off, such as those the test cache skipped: testcache.sh cacheoff()); ranCases, the cases it selected of each file it ran only part of, {file: [cases]},
+# also names files it kept off, such as those the test cache skipped: fullcache.sh cardkeep()); ranCases, the cases it selected of each file it ran only part of, {file: [cases]},
 # from its log lines `TESTRUN case<TAB><file><TAB><case>` (mainred.sh brokeby()); ranWhole, those files whose case lines name each `t_<case>() {` case the file holds in the worktree
-# (as cachekeep() reads them), so run whole (track.jq); refused, "refused full run: <why>", when tests() refused the whole selection (TEST_REFUSED); and list, the list of tests the
+# , so run whole (track.jq); refused, "refused full run: <why>", when tests() refused the whole selection (TEST_REFUSED); and list, the list of tests the
 # command was given (listcmd(): {mode: "changed", files} or {mode: "whole", why}), when the pack sets test.list; and coverage, the changed lines no test reached
 # ({uncovered: [{file, lines}], count, checked} or {unknown: why}: testlist.sh uncovered()), when the pack sets test.coverage.
 CASENAME='def casename: gsub("\\\\(?<e>.|$)"; ({"t":"\t","r":"\r","n":"\n","\\":"\\"}[.e] // error("invalid case escape: \(.e)")));'
@@ -300,9 +300,7 @@ testrec() { # <worktree> <exit> <seconds>
 # on re-run adds its cases to the flaky-test record (flakyrun()) as it ends; a run again
 # that failed adds the cases that passed in it. A card's run that passed leaves what it passed in <worktree>.passed
 # (testlist.sh passlist()). A card's run is told to keep the cases the flaky-test record keeps off card runs as passed (flakyoff()),
-# and its run again is told the same. Any run but the full
-# test suite and a run alone is told to keep off the files that passed before with the same inputs (testcache.sh cacheoff()), its
-# log saying so; each run's files that passed whole go to that cache (testcache.sh cachekeep()). With test.cache
+# and its run again is told the same. With test.cache
 # "manifest", a card checks earlier passes of this card (sharedtests) and newly selected files (cardkeep) at dispatch,
 # traces runs (cardtrace), and saves whole passes (cardstore).
 # With alone, the command is told what to run by <worktree>.rerun as the caller wrote it (fulltest()'s run of one
@@ -313,7 +311,7 @@ testrec() { # <worktree> <exit> <seconds>
 # since is a first run too) or a merge in doubt (<worktree>.whole, written by card() and settle(), or rerunsince()'s
 # 2); the full test suite and the whole test on main (test.full, test.main) keep no list and run whole. Any other is
 # refused: its kept rerun list goes (no pass of a list it cannot compare is kept, #2892) and the card's selection
-# runs (still excluding flaky cases via flakyoff() and valid test-cache hits via cacheoff()), and TEST_REFUSED, "refused full run: <why>", goes on its test line as refused (testrec()), which health lists
+# runs (still excluding flaky cases via flakyoff() and valid test-cache hits via cardkeep()), and TEST_REFUSED, "refused full run: <why>", goes on its test line as refused (testrec()), which health lists
 # for the Foreman's watcher (views.sh).
 # The field test.fileCommand runs one test file: the run (filecmd()) gives it each file its list names `fail`, each
 # in a process of its own. A card never runs the suite command (test.command) to run tests (runfiles() runs it only to list the
@@ -397,7 +395,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   testdispatch "$@" || { [ -n "$SLOT_HOME" ] || slot_free; slot_unask; return 1; }
   # Scope the tracer to this run and its retry (testagain).
   [ -z "$TEST_DEPS" ] || local -x CONVEYOR_DEPS_DIR=$1.deps CONVEYOR_DEPS_LIB=$TEST_DEPS CONVEYOR_DEPS_LINKS=$TEST_LINKS
-  testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; cardstore "$1" "$TEST_DEPS"; runnernote "$RUNOFF" >> "$1.test"
+  testonce "$1" "$cmd"; rc=$?; cardstore "$1" "$TEST_DEPS"; runnernote "$RUNOFF" >> "$1.test"
   # What a card's run passed, by the run that passed it (testlist.sh keptadd()), before a run again clears its logs.
   [ -z "$p" ] || keptadd "$1" "$rc" "$b"
   ownskip "$1" "$rc" "${2:-}${3:-}"; [ -n "$TEST_OWNSKIP" ] || { testagain "$1"; ownskip "$1" "$rc" "${2:-}${3:-}"; } # the owner's skip-tests ended the run (lib/skiptests.sh): it does not run again
@@ -504,17 +502,14 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
     [ -n "${2:-}" ] || flakyoff "$1"
     if [ "${3:-}" = pretest ] && [ -n "${BUGPASS[0]:-}" ]; then proofkeep "$1" || return 1; fi
     [ "$r" != 2 ] || manifest=''
-    [ "${2:-}" = test.full ] || cw=$(cacheoff "$1")
     return 0
 }
 # Final selection after the slot wait. TEST_DEPS holds the tracer path only for a traced card run.
 testdispatch() {
   # Check earlier passes after the wait, before runfiles narrows the list and cardtrace clears the last manifests.
   if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then
-    local shared
-    shared=$(sharedtests "$1" "${RERUN_FF:-}") || return 1
+    cw=$(sharedtests "$1" "${RERUN_FF:-}") || return 1
     if [ -s "$1.deps/.stored" ]; then TEST_STORED=$(<"$1.deps/.stored") || return 1; fi
-    [ -z "$shared" ] || cw+=${cw:+$'\n'}$shared
   fi
   runfiles "$1"
   if [ -z "${2:-}" ] && TEST_DEPS=$(cardtrace "$1"); then
@@ -558,7 +553,7 @@ testagain() { # <worktree>
       # So do the lines the changed-tests command logged as it chose the files (runfiles()), as it is not asked again.
       checkskept "$1"; [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; [ -z "$rl" ] || printf '%s\n' "$rl" > "$1.testlog/runfiles"
       # shellcheck disable=SC2034 # TEST_BEFORE is read by watch() in lib/session.sh
-      TEST_BEFORE=$((SECONDS - w)); testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; cardstore "$1" "$TEST_DEPS"; runnernote "$RUNOFF" >> "$1.test"; keptadd "$1" "$rc" "$b"
+      TEST_BEFORE=$((SECONDS - w)); testonce "$1" "$cmd"; rc=$?; cardstore "$1" "$TEST_DEPS"; runnernote "$RUNOFF" >> "$1.test"; keptadd "$1" "$rc" "$b"
     else rc=1; fi
     [ $rc = 0 ] || { f=$(testfails "$1.test" "$rc") && f=$(nopass "$1" "$f") && rerunlist "$1" "$p" "$f" "$b" "$t"; } || rm -f "$1.rerun"
   fi
@@ -762,7 +757,7 @@ NOTPASSED='def notpassed: [.failures.files[] | .file as $f | if .cases == [] the
 # line (a file that passed before and failed since keeps its `pass` line beside the `fail` lines of its cases): a run
 # again after a failure runs only the files that did not pass. A list with a `changed` or `main` line (rerunsince(): a fix or main
 # changed code since those passes) keeps none: every file it is given runs, as any of them may test that code, but one
-# kept off whole (a `pass` and an `off<TAB><file>` line: its inputs are the same as at a kept pass, testcache.sh cacheoff(),
+# kept off whole (a `pass` and an `off<TAB><file>` line: its inputs are the same as at a kept pass, fullcache.sh cardkeep(),
 # or flaky.sh keeps it off) that no `fail` line names (bug: a file whose inputs main did not change ran again); tests() gives it
 # the files of the card's list but those the list keeps something of (a `pass`, `ok` or `off` line) and that the pack's test.changed
 # command selects nothing of (testlist.sh runfiles()).
@@ -821,7 +816,7 @@ voidrun() { # <worktree> <exit>
   [ "$2" != 0 ] || return 1
   [ "$2" -le 128 ] || { echo "exit $2: the run was killed by a signal"; return 0; }
   [ ! -s "$1.zerocase" ] || return 1; [ ! -s "$1.noresult" ] || { cat "$1.noresult"; return 0; }
-  mapfile -t l < <(testlogs "$1" | grep -v '/cache$') # the loop's own file there (cacheoff()) is none of the runner's
+  mapfile -t l < <(testlogs "$1" | grep -v '/cache$') # the loop's own file there is none of the runner's
   if [ "$2" = 124 ]; then
     f=$(testfails "$1.test" 124 | jq -r '.timeout.file // ([.files[].file | select(. != "")] | first) // empty' 2>/dev/null)
     [ -n "$f" ] && [ ${#l[@]} -gt 0 ] && grep -qxF -- "== $f" "${l[@]}" 2>/dev/null \

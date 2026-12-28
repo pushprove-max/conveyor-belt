@@ -379,6 +379,7 @@ t_snapkeptskipfu() {
 t_snapkeptfixblocked() {
   local s
   setup '[]'
+  keptpushfailure c20261117T100000-r-0
   keptsnap '{"belt": [{"card": "c20261117T100000-r-0", "issue": 0, "name": "Main is red (aaaa)", "step": "build"}],
     "health": {"loop": true, "pushError": {"kind": "check", "check": "x", "sha": "aaaa", "fix": {"card": "c20261117T100000-r-0", "issue": 0, "state": "build", "name": "Main is red (aaaa)", "needsYou": false}}}}'
   keptline c20261117T100000-r-0 0 picked 2026-11-17T10:00:00Z '{"mainRed": "aaaa"}'
@@ -392,6 +393,7 @@ t_snapkeptfixblocked() {
 t_snapkeptfixstep() {
   local s now
   setup '[]'; now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  keptpushfailure
   keptsnap '{"belt": [], "health": {"loop": true, "pushError": {"kind": "check", "check": "x", "sha": "aaaa", "fix": {"card": null, "state": "queued", "needsYou": false}}}}'
   keptline c20261117T100000-r-0 0 picked "$now" '{"mainRed": "aaaa"}'
   keptline c20261117T100000-r-0 0 brief "$now"

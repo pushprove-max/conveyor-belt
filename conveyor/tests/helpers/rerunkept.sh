@@ -195,7 +195,7 @@ rk_usefail1() { # [<later plan line>...]
   [ $# = 0 ] || printf '%s\n' "$@" >> "$STUB/plan"
 }
 
-# Copies rk_cache template for rerunsince / codesame / cachehits / testsig cases.
+# Copies rk_cache template for rerunsince / codesame / testsig cases.
 rk_cacheuse() { rk_copy rk_cache rk_cache_make; }
 
 # Narrow loader for rerunsince() cases: state-dir plus prompts, control, issues, testmap, testlist, testcache, and names.
@@ -206,8 +206,7 @@ rk_cacherun() { # <commands>
     . "$SRC/conveyor.sh" state-dir > /dev/null \
       && . "$HERE/lib/prompts.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/issues.sh" \
       && . "$HERE/lib/testmap.sh" && . "$HERE/lib/testlist.sh" && . "$HERE/lib/testcache.sh" \
-      && names && mkdir -p "${TESTCACHE%/*}" \
-      && awk '{ print "h" NR "\tc0\t" $0 }' <<<"$LASTPASS" > "$TESTCACHE" || exit 1
+      && names && cachemanifests || exit 1
     eval "$1" ) > "$T/$CASE/run.out" 2>&1 \
     || fail "the engine's code could not be run: $(cat "$T/$CASE/run.out")"
 }

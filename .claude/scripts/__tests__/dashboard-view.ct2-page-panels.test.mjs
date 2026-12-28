@@ -223,11 +223,9 @@ test('v2 page: a panel whose only ctx.more list is inside a row counts its rows,
   assert.ok(p.querySelector('.scrolls'));
 });
 
-// ---- the lines a file's cases ran (CONVEYOR_TEST_LINES): what the engine lists a test file by ----
-// A test file of one case, run as the Test step runs it: the one direct way to check what a run writes (a child node
-// --test with the env set). The case draws v2's page and no more, so the record holds some lines of app.js and not all
-// of them; the panel list, which the helpers run wrapped in a function, has none (null: every change to it lists the
-// file). Bug it catches: with no record, a change to any line of a page script listed every test file that draws the page.
+// ---- Page script coverage (CONVEYOR_TEST_LINES) ----
+// A child node --test with the env set checks what the worker writes after one case draws v2's page.
+// The record covers some of app.js. The helpers wrap the panel list in a function, so its coverage is null.
 test('v2 page: a test file run with CONVEYOR_TEST_LINES succeeds and writes the lines of each page script its cases ran', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-lines-'));
   try {

@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 
 # Bug it catches: a key matched within one folder only, so src/x/** gave a file 7 folders deep no linked test, in the
 # card's list and before the push (testsel() read only the key that is the path), and main went red. Bug it catches
@@ -52,7 +53,7 @@ t_linkglobpass() {
   # The program on disk, as jqran() (lib/paths.sh) reads linkslive.jq at this checkout's commit (RAN), not the change.
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'JQRAN["$RAN:linkslive.jq"]=$(<"$CODE/jq/linkslive.jq") || exit 1
-    mkdir -p "${TESTCACHE%/*}" && printf "h1\tc0\tt/deep.test.sh\tt/deep.test.sh\n" > "$TESTCACHE" || exit 1
+    LASTPASS=$(printf "t/deep.test.sh\tt/deep.test.sh") && cachemanifests || exit 1
     printf "%s\n" src/x/a/b/c/d/e/f/g/probe.ts | linksto "$FXWT" > "$T/$CASE/glob"; echo src/y.ts | linksto "$FXWT" > "$T/$CASE/lit"'
   grep -qx t/deep.test.sh "$T/$CASE/glob" || fail "linksto() left out t/deep.test.sh for a new file under src/x/** after its pass: $(cat "$T/$CASE/glob" "$T/$CASE/run.out")"
   [ ! -s "$T/$CASE/lit" ] || fail "the literal key src/y.ts kept its link to a test whose pass did not read it: $(cat "$T/$CASE/lit")"

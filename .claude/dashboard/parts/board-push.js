@@ -240,6 +240,10 @@
   function pushState() {
     const d = rec(), h = S.ctx.h, r = d.pushing && typeof d.pushing === 'object' ? d.pushing : null, l = d.pushLast && typeof d.pushLast === 'object' ? d.pushLast : null;
     const box = h('div', 'board-push-state');
+    if (r?.unknown) {
+      box.append(h('span', 'board-push-bad', r.unknown));
+      return box;
+    }
     if (r) { pushRunning(box, r); box.append(...pushAhead(r)); return box; }
     if (!l) return null;
     return pushEnded(box, l);

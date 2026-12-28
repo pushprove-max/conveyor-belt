@@ -79,7 +79,7 @@
 #           record's readAt; null from a snapshot without it), snapshotEvery (the stream's seconds to its next read, else null), snapshotFailed ({since, error} while the builds since it fail, else null), snapshotBuildP95 (health's p95 of a snapshot build's seconds, else null), loop, state (running, paused, stopped, as
 #           its control record says; a loop not meant to run is off, not a fault), newest line, stuck cards, pushes,
 #           fullTest (the snapshot's, as the Board part has it: Health's Push landed and Push now read it), pushing
-#           ({stale} while a push is in progress, else null: a live one greys Health's Push landed and Push now),
+#           ({unknown} on a read error, {stale} while a push is in progress, else null),
 #           cycles: the dependency cycles, flaky: the snapshot's flaky cases {case, count, issue, files, url}, null from a snapshot
 #           without them, untimed: how many of the last card test runs recorded no test times, null from a snapshot
 #           without it, unchecked: how many landed cards skipped a lint command for a missing tool, null likewise, report: the pack's test.report (the test runner setup found and how its times are read), null
@@ -95,7 +95,7 @@
 #           last heard from as of the last change; the page takes how long ago from alive.js), update (--update's last word: {checkedAt, head, error, ahead (main's commits origin/main lacks, else null), moved:
 #           {from, to, at, restart, restartFailed?} | null, install? (the plugin's install an installed Board runs from:
 #           board_install; head, error, ahead and moved are then null)}; null before its first run, or when its install
-#           is not this Board's), conveyorUpdate (conveyor-update.json for this install when present, plus skipped from
+#           is not this Board's), conveyorUpdate (conveyor-update.json for this install or health.machineUpdate, plus skipped from
 #           update-dismissed.json, drift, host {name, version, commit}, and board {version, commit}), cliVersions
 #           (cli-versions.json object when regular and valid, else null).
 #   lanes   records: for each record of the host file, its repo, fast (branch, commits ahead of main, landing: the
@@ -335,7 +335,7 @@ _PANELS_JQ='
          pushed, track: {steps: .track.steps}, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), sliced: sliced, seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
-       unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), sha: (.sha // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
+       unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), title, sha: (.sha // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
        releaseRun: ([($s.suites // [])[]? | objects | select(.kind == "release")][0] // null), landingPr: ($s.health.landingPr // null), pushing: ($s.health.pushing // null), pushLast: ($s.health.pushLast // null),
        open: openOf($r), readAt: ($r.readAt // null),
        streamLive: ($r.live == true),
@@ -376,7 +376,8 @@ _PANELS_JQ='
        else $cc end) as $bc
     | (($hv | type) == "string" and ($bv | type) == "string" and $hv != $bv) as $vd
     | (($hc | ishex) and ($bc | ishex) and (($hc | startswith($bc)) or ($bc | startswith($hc)) | not)) as $cd
-    | ($cu // {}) + {skipped: $sk, drift: ($vd or $cd),
+    | ($cu // first($R // [] | .[] | .snap.health? | objects | .machineUpdate | objects
+        | {policy, channel, checkedAt, error}) // {}) + {skipped: $sk, drift: ($vd or $cd),
         host: {name: ($conv.host // null), version: $hv, commit: $hc},
         board: {version: $bv, commit: $bc}};
   $conv.records as $R | $conv.error as $cerr
@@ -490,7 +491,7 @@ _PANELS_JQ='
         behind: [$behind[] | {repo, at}], pushes: [$R[] | . as $r | .snap as $s | (INDEX($landed[] | select(.repo == $r.repo); .card)) as $day
           | {landed: [($s.health.unpushed // [])[] | $day[.card] | objects | {card, name, title, time, usd, estimate, track: {steps: .track.steps}}],
              pushing: $s.health.pushing, pushError: $s.health.pushError, control: {rules: $s.control.rules}, fullTest: $s.fullTest,
-             repo, lastPushAt: ($r.lastPushAt // null), unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), sha: (.sha // null), since} + ($s.pushLandings[.card] // {})) | few($r) end), suite: ($s.fullTest // null | if . == null then null elif .running != null then "running" else (.last.state // null) end), landingPr: ($s.health.landingPr // null | if (.number | type) == "number" then {number, url: (.url // null)} else null end), checkRun: ($s.checkRun // null | if (.done | type) == "number" and (.all | type) == "number" then {name: (.name // null), done, all, failed: (.counts.failed // 0)} else null end)}], followups: [$R[] | .snap as $s | {repo, cards: [($s.queue.cards // []) | arrays | .[] | objects | select(.cardKind == "followup") | {card, cardKind, held: (.held == true), rule: (.rule // null), waitsFor: (.waitsFor // []), release: (.release // null)}], queue: [(($s.queue.order // []) + ($s.queue.holding // [])) | arrays | .[] | objects | select(.followup == true) | {issue, followup}]}],
+             repo, lastPushAt: ($r.lastPushAt // null), unpushed: ($s.health.unpushed // null | if . == null then null else map(.title as $picked | {card, issue, name: (.name // null), sha: (.sha // null), since} + ($s.pushLandings[.card] // {}) | .title = (if (.title // "") == "" then $picked else .title end)) | few($r) end), suite: ($s.fullTest // null | if . == null then null elif .running != null then "running" else (.last.state // null) end), landingPr: ($s.health.landingPr // null | if (.number | type) == "number" then {number, url: (.url // null)} else null end), checkRun: ($s.checkRun // null | if (.done | type) == "number" and (.all | type) == "number" then {name: (.name // null), done, all, failed: (.counts.failed // 0)} else null end)}], followups: [$R[] | .snap as $s | {repo, cards: [($s.queue.cards // []) | arrays | .[] | objects | select(.cardKind == "followup") | {card, cardKind, held: (.held == true), rule: (.rule // null), waitsFor: (.waitsFor // []), release: (.release // null)}], queue: [(($s.queue.order // []) + ($s.queue.holding // [])) | arrays | .[] | objects | select(.followup == true) | {issue, followup}]}],
         byRepo: ($R | map(.repo as $p | {key: .repo, value: {cap: (.snap.health.builderCap | if type == "number" then . else null end),
           building: (first($behind[] | select(.repo == $p) | .building | numbers) // null)}}) | from_entries)}} end),
    landed: panel_landed($R; $cerr; $landed),
@@ -532,7 +533,7 @@ _PANELS_JQ='
           cap: ($R | slots)}}} end),
    health: {error: null, data: {
         host: {name: $conv.host, local: ($conv.local == true), reachable: $conv.reachable, error: $cerr}, stream: ($conv.stream // null),
-        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (if (.snap.snapshotAt | type) == "string" then .readAt // null else null end), snapshotEvery: (.snap.snapshotEvery // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | (if .dispatch then {dispatch} else {} end) + (if .recordError then {recordError} else {} end) + {loop, guard, state: (.state // null), newest, stuck, unpushed, pushing: (.pushing | if type == "object" then {stale: (.stale == true)} else null end), pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null), postCheckError, snapshotBuildP95: (.snapshotBuildP95 // null)} + (if .queueError then {queueError} else {} end) + (if .restartWait then {restartWait} else {} end) + (if has("trackerType") then {trackerType} else {} end) + (if has("trackerHealth") then {trackerHealth} else {} end)) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
+        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (if (.snap.snapshotAt | type) == "string" then .readAt // null else null end), snapshotEvery: (.snap.snapshotEvery // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | (if .dispatch then {dispatch} else {} end) + (if .recordError then {recordError} else {} end) + {loop, guard, state: (.state // null), newest, stuck, unpushed, pushing: (.pushing | if .unknown? then {unknown} elif type == "object" then {stale: (.stale == true)} else null end), pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null), postCheckError, snapshotBuildP95: (.snapshotBuildP95 // null)} + (if .queueError then {queueError} else {} end) + (if .restartWait then {restartWait} else {} end) + (if has("trackerType") then {trackerType} else {} end) + (if has("trackerHealth") then {trackerHealth} else {} end)) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
         # The limit'"'"'s readings since the reset are the Metrics part'"'"'s (limitHistory), not sent twice.
         limit: ($lim.limit | if type == "object" then del(.history) else . end), limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd, conveyorUpdate: $conveyorUpdate, cliVersions: (((try ($cliv | fromjson) catch null) | objects) // null),
         # The plugin problems each Foreman noted, once under each of its projects (repo, as the project filter reads

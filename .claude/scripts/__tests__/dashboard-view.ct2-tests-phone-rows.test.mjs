@@ -276,6 +276,7 @@ test('Tests: two Optimize cards of no issue filed in one second have their own R
   d.panels.tests.data.tests.files.find((x) => x.file === MERGE).optimize = [opt('c2'), opt('c1')];
   const w = v2({ query: '?tab=tests&view=history' });
   deliver(w, d);
+  act(tp(w), 'tab-history-actions').click();
   const keys = Array.from(tp(w).querySelectorAll('.tests-results .tests-result-row[data-item^="optimize|"]'), (li) => li.dataset.item);
   assert.deepEqual(keys, [`optimize|c2|${MERGE}`, `optimize|c1|${MERGE}`], `the Recent actions keys of the two Optimize cards of ${MERGE}`);
 });
@@ -285,6 +286,7 @@ test('Tests: two Optimize cards of no issue filed in one second have their own R
 test('Tests: a running suite plan in Recent actions names no file', () => {
   const w = v2({ query: '?tab=tests&view=history' });
   deliver(w, snap({ acts: [TA.rec({ action: 'suite-plan', file: null })] }));
+  act(tp(w), 'tab-history-actions').click();
   const li = tp(w).querySelector(`.tests-results .tests-result-row[data-id="${TA.ID1}"]`);
   assert.equal(li.querySelector('[data-act="stop"]').getAttribute('aria-label'), 'Stop: Suite speed plan', 'its Stop button names the plan alone');
   assert.doesNotMatch(li.textContent, /null/, 'its row shows no "null"');

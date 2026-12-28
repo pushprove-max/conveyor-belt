@@ -8,6 +8,34 @@ import { v2, live, two, shown, inspectSteps, key, $ } from './dashboard-view.ct2
 
 const test = cases(import.meta.url);
 
+test('Live Floor updates the open push as test files finish and leaves Tests at the hook', () => {
+  const d = two(), part = d.panels.belt;
+  const files = { done: [], chosen: ['a', 'b'], failed: [] };
+  const pushing = { stage: 'tests', started: iso(T0), updated: iso(T0 - 31000), files };
+  part.data.pushes = [{ repo: 'sample', pushing, landed: [{ card: 'c1', title: null }],
+    unpushed: [{ card: 'c1', issue: 1, since: iso(T0) }, { card: 'c2', issue: 2, since: iso(T0) }] }];
+  pushing.cards = [{ card: 'c1' }, { card: 'c2' }];
+  const w = live({ query: '?tab=overview', open: ['belt'] }, d);
+  const row = shown(w, 'belt').querySelector('.pb-card'), bar = row.querySelector('progress');
+  const fold = row.querySelector('details');
+  assert.equal(bar.position, 0);
+  assert.equal(fold.querySelector('.title').textContent, 'not known');
+  part.data.pushes[0].unpushed[0].title = 'Update the Board';
+  files.done.push('a');
+  files.failed.push('a');
+  w.sources[0].emit('panel', { id: 'belt', rev: 2, part, updatedAt: d.updatedAt });
+  assert.equal(row.querySelector('progress'), bar);
+  assert.equal(bar.position, 0.5);
+  assert.match(row.textContent, /1 of 2 test files.*1 failed/);
+  assert.match(row.textContent, /Data .* old/);
+  assert.equal(row.querySelector('details[open]'), fold);
+  assert.deepEqual(Array.from(fold.querySelectorAll('.title'), el => el.textContent), ['not known', 'Update the Board']);
+  pushing.stage = 'hook';
+  w.sources[0].emit('panel', { id: 'belt', rev: 3, part, updatedAt: d.updatedAt });
+  assert.match(row.querySelector('.row-meta').textContent, /Push to GitHub/);
+  assert.equal(row.querySelector('progress'), null);
+});
+
 // A refresh used to leave one card for a landing and lose the rest of the push.
 test('Live Floor keeps one push per project and sends Push now for the waiting project', async () => {
   const d = two(), belt = d.panels.belt.data;
@@ -120,6 +148,14 @@ test('Stages: Escape gives the focus back to Inspect after the card moved to ano
   key(w, 'Escape');
   assert.equal(w.document.activeElement, go, 'the focus is not on the Inspect button the Inspector was opened from');
   assert.ok(go.isConnected, 'the Inspect button left the page');
+});
+
+test('Stages does not claim all landed cards were pushed when the push is unreadable', () => {
+  const w = v2({ query: '?tab=overview', open: ['belt'] }), d = full();
+  d.panels.belt.data.pushes = [{ repo: d.panels.belt.data.cards[0].repo, unpushed: null, pushing: { unknown: 'Cannot read push records' } }];
+  deliver(w, d);
+  shown(w, 'belt').querySelector('[data-belt-view="stages"]').click();
+  assert.match(shown(w, 'belt').querySelector('.stage-push').textContent, /Cannot read push records/);
 });
 
 test('Stages moves a landed card out of Test and Land on the next refresh', () => {

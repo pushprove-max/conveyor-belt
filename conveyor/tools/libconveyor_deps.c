@@ -8,6 +8,8 @@
 //   D <relpath>  a folder in the repository that was opened or listed (opendir, open of a folder): a file added to it
 //                can change the run
 //   F <link>     a read under a CONVEYOR_DEPS_LINKS target. tc_store adds the package inputs.
+//   L <relpath>  a code load. S is a metadata probe, counted whole unless paired with L.
+//   N <offset>   end of an append to .calls (B Bash bindings, P Python module, C call, I inspection).
 //   f,m,d <abspath>  the same three kinds outside the repository. f and d append a tab and the observed version.
 // Paths escape newline as \n and backslash as \\.
 // Paths in .git/objects are ignored. Linked targets are recorded even in $TMPDIR. For other paths, the deeper of
@@ -44,6 +46,7 @@ static int ready;
 static __thread int busy;
 enum { STATUS_SIZE = 160 };
 static char *failed;
+static void functions_init(void);
 
 static void trace_error(const char *reason, int error) {
   if (failed && __atomic_exchange_n(failed, '1', __ATOMIC_RELAXED) != ' ') return;
@@ -126,6 +129,7 @@ __attribute__((constructor)) static void deps_init(void) {
     for (char *s = links; *s; s++) if (*s == '\t' || *s == '\n') *s = 0;
   }
   ready = 1;
+  functions_init();
 }
 
 // The absolute path of <p> as seen from <dirfd>, cut of ., .. and repeated slashes; 0 when it cannot be made.
@@ -254,10 +258,238 @@ static void emit(char kind, const char *p, const struct stat *st) {
   } else trace_error("open manifest", errno);
 }
 
+// Keep call records separate. The read manifest carries the end offset of each
+// append so even a truncation on a line boundary loses all fine-grained hits.
+static void mark(const char *event) {
+  char path[sizeof out + 8], line[2 * PATH_MAX], end[32];
+  int n = snprintf(line, sizeof line, "%s\n", event);
+  if (n >= sizeof line || strchr(event, '\n')) { trace_error("invalid function mark", 0); return; }
+  if (repeated(line, n)) return;
+  snprintf(path, sizeof path, "%s.calls", out);
+  int fd = syscall(SYS_openat, AT_FDCWD, path, O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC, 0600);
+  if (fd < 0) { trace_error("open function marks", errno); return; }
+  off_t pos = syscall(SYS_write, fd, line, n) == n ? lseek(fd, 0, SEEK_CUR) : -1;
+  if (syscall(SYS_close, fd) || pos < 0) { trace_error("append function mark", errno); return; }
+  snprintf(end, sizeof end, "%lld", (long long)pos);
+  emit('N', end, NULL);
+}
+
+// Bash 5 loadable builtin ABI. Only a successful source with all definitions
+// accounted for can narrow a read. The mark precedes even exit, exec and forks.
+typedef struct word { char *text; int flags; } Word;
+typedef struct words { struct words *next; Word *word; } Words;
+typedef int Builtin(Words *);
+enum { cm_simple = 4, cm_connection = 6, cm_function_def = 7, CMD_IGNORE_RETURN = 8 };
+struct builtin { char *name; Builtin *run; int flags; void *doc, *help, *handle; };
+typedef struct command { int type, flags, line; void *redirects; union {
+  struct { int flags, line; Words *words; } *simple;
+  struct { int flags, line; Word *name; struct command *body; char *source; } *def;
+  struct { int flags; struct command *first, *second; int connector; } *pair;
+}; } Command;
+typedef struct { char *name; Command *body; } Variable;
+#define BASH_API __attribute__((weak))
+extern struct builtin static_shell_builtins[] BASH_API;
+extern char *shell_version_string(void) BASH_API;
+extern int last_command_exit_value BASH_API;
+extern Variable **all_shell_functions(void) BASH_API;
+typedef struct bucket { struct bucket *next; char *name; void *value; } Bucket;
+extern struct { Bucket **buckets; int size; } *shell_function_defs BASH_API;
+extern Variable *find_function(char *) BASH_API;
+extern Command *make_bare_simple_command(void) BASH_API;
+extern Words *make_word_list(Word *, Words *) BASH_API;
+extern Word *make_bare_word(const char *) BASH_API;
+extern Command *command_connect(Command *, Command *, int) BASH_API;
+extern void dispose_command(Command *) BASH_API;
+// tcparse runs in a disposable Bash. Read commands without evaluating any.
+extern int parse_command(void) BASH_API;
+extern int line_number BASH_API, EOF_Reached BASH_API;
+extern Command *global_command BASH_API;
+extern void with_input_from_string(char *, const char *) BASH_API;
+static int parse_files(Words *args) {
+  char *buf = NULL;
+  size_t cap = 0;
+  while (getdelim(&buf, &cap, 0, stdin) > 0) {
+    with_input_from_string(buf, "test cache");
+    line_number = EOF_Reached = 0;
+    while (!EOF_Reached) {
+      if (parse_command()) _exit(1);
+      Command *cmd = global_command;
+      if (!cmd) continue;
+      if (cmd->type == cm_function_def && !cmd->redirects && !cmd->def->body->redirects)
+        printf("%d %d %s\n", cmd->def->line, line_number, cmd->def->name->text);
+      else puts("-");
+      dispose_command(cmd);
+      global_command = NULL;
+    }
+    puts(".");
+  }
+  _exit(ferror(stdin) || fflush(stdout));
+}
+struct builtin tcparse_struct = {"tcparse", parse_files, 1, NULL, "tcparse", NULL};
+static Builtin *source_run, *colon_run, *declare_run, *type_run, *set_run, *export_run;
+static const char prefix[] = "__conveyor_call__";
+static char *loading;
+static int shell, python;
+
+static int colon(Words *args) {
+  if (args && !strncmp(args->word->text, prefix, sizeof prefix - 1)) {
+    mark(args->word->text + sizeof prefix - 1);
+    return last_command_exit_value;
+  }
+  return colon_run(args);
+}
+
+static int source(Words *args) {
+  char path[PATH_MAX] = "", *previous = loading;
+  loading = path;
+  int rc = source_run(args);
+  loading = previous;
+  if (!*path) return rc;
+  // The label becomes a literal Bash word. Leave paths with expansions alone.
+  if (rc || strpbrk(path, "$\x60*?[]{}!~'\"")) { emit('F', path, NULL); return rc; }
+  char event[2 * PATH_MAX];
+  int used = snprintf(event, sizeof event, "B %s", path);
+  // all_shell_functions sorts every previously loaded name on every source.
+  for (int i = 0; shell_function_defs && i < shell_function_defs->size; i++) {
+    for (Bucket *b = shell_function_defs->buckets[i]; b; b = b->next) {
+      Command tmp = {.def = b->value};
+      if (!tmp.def || !tmp.def->source || !args || strcmp(tmp.def->source, args->word->text)) continue;
+      Variable *v = find_function(b->name);
+      if (!v || !v->body || v->name[strspn(v->name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")]) continue;
+      char label[2 * PATH_MAX];
+      if (snprintf(label, sizeof label, "%sC %s\t%s", prefix, path, v->name) >= sizeof label) continue;
+      Command *first = make_bare_simple_command();
+      // Preserve $? at entry without firing errexit on the previous status.
+      first->flags |= CMD_IGNORE_RETURN;
+      first->simple->words = make_word_list(make_bare_word(":"), make_word_list(make_bare_word(label), NULL));
+      v->body = command_connect(first, v->body, ';');
+      used += snprintf(event + used, sizeof event - used, "\t%s", v->name);
+      if (used >= sizeof event) { emit('F', path, NULL); return rc; }
+    }
+  }
+  mark(event);
+  return rc;
+}
+
+// Return the original body to Bash before it prints or exports a definition.
+static void inspect(Words *names) {
+  Variable **vars = all_shell_functions();
+  for (Variable **v = vars; v && *v; v++) {
+    Command *body = (*v)->body;
+    if (!body || body->type != cm_connection || body->pair->first->type != cm_simple) continue;
+    Words *w = body->pair->first->simple->words;
+    if (!w || strcmp(w->word->text, ":") || !w->next ||
+        strncmp(w->next->word->text, prefix, sizeof prefix - 1)) continue;
+    char *event = w->next->word->text + sizeof prefix - 1;
+    if (strncmp(event, "C ", 2) || !strchr(event, '\t')) continue;
+    Words *n = names;
+    while (n && strcmp(n->word->text, (*v)->name)) n = n->next;
+    if (names && !n) continue;
+    *event = 'I';
+    mark(event);
+    (*v)->body = body->pair->second;
+    body->pair->second = NULL;
+    dispose_command(body);
+  }
+  free(vars);
+}
+static void inspect_functions(Words *args) {
+  Words *w = args;
+  int funcs = 0;
+  for (; w && *w->word->text && strchr("-+", w->word->text[0]); w = w->next)
+    if (strchr(w->word->text, 'f')) funcs = 1;
+  if (funcs) inspect(w);
+}
+static int declaration(Words *args) {
+  inspect_functions(args);
+  return declare_run(args);
+}
+static int exporting(Words *args) {
+  inspect_functions(args);
+  return export_run(args);
+}
+static int describe(Words *args) {
+  Words *w = args;
+  for (; w && *w->word->text == '-'; w = w->next)
+    if (strpbrk(w->word->text, "tpP")) return type_run(args);
+  if (w) inspect(w);
+  return type_run(args);
+}
+static int settings(Words *args) {
+  if (!args) inspect(NULL);
+  return set_run(args);
+}
+
+// Install before the script, including python -S. The import loader's open
+// alone is a code read. inspect, open() and native readers retain their F.
+extern int PySys_AddAuditHook(int (*)(const char *, void *, void *), void *) BASH_API;
+extern int PyRun_SimpleString(const char *) BASH_API;
+extern int PyArg_ParseTuple(void *, const char *, ...) BASH_API;
+static __thread char importing[PATH_MAX];
+static int audit(const char *event, void *args, void *data) {
+  if (!python && !strncmp(event, "cpython.run_", 12)) {
+    python = 1;
+    if (PyRun_SimpleString(
+      "exec('''import sys\n"
+      "def start(code, offset):\n"
+      "    path = code.co_filename\n"
+      "    if path.endswith('.py'):\n"
+      "        sys.audit('conveyor.start', path, code.co_name)\n"
+      "    return sys.monitoring.DISABLE\n"
+      "def opened(event, args):\n"
+      "    if event == 'open' and isinstance(args[0], str) and args[0].endswith('.py'):\n"
+      "        caller = sys._getframe().f_back\n"
+      "        if caller and caller.f_code.co_name == 'get_data' and caller.f_code.co_filename == '<frozen importlib._bootstrap_external>':\n"
+      "            sys.audit('conveyor.import', args[0])\n"
+      "if hasattr(sys, 'monitoring') and sys.monitoring.get_tool(4) is None:\n"
+      "    sys.monitoring.use_tool_id(4, 'conveyor')\n"
+      "    sys.monitoring.register_callback(4, sys.monitoring.events.PY_START, start)\n"
+      "    sys.monitoring.set_events(4, sys.monitoring.events.PY_START)\n"
+      "    sys.addaudithook(opened)\n"
+      "''', {})")) trace_error("install Python function monitor", 0);
+  } else if (!strcmp(event, "conveyor.import")) {
+    const char *path;
+    if (!PyArg_ParseTuple(args, "s", &path)) return -1;
+    if (!absolute(AT_FDCWD, path, importing)) *importing = 0;
+  } else if (!strcmp(event, "conveyor.start")) {
+    const char *path, *name;
+    if (!PyArg_ParseTuple(args, "ss", &path, &name)) return -1;
+    char normalized[PATH_MAX];
+    if (strstr(path, "/.") && absolute(AT_FDCWD, path, normalized)) path = normalized;
+    size_t r = under(path, root);
+    if (r && path[r] && !strpbrk(path, "\n\t\\")) {
+      char line[2 * PATH_MAX];
+      if (!strcmp(name, "<module>")) {
+        emit('L', path + r + 1, NULL);
+        snprintf(line, sizeof line, "P %s", path + r + 1);
+      } else snprintf(line, sizeof line, "C %s\t%s", path + r + 1, name);
+      mark(line);
+    }
+  }
+  return 0;
+}
+static void functions_init(void) {
+  if (PySys_AddAuditHook && PyRun_SimpleString && PyArg_ParseTuple)
+    PySys_AddAuditHook(audit, NULL);
+  if (!static_shell_builtins || !shell_version_string || !&shell_function_defs || !find_function ||
+      !&last_command_exit_value || !all_shell_functions || !make_bare_simple_command ||
+      !make_bare_word || !make_word_list || !command_connect || !dispose_command ||
+      strncmp(shell_version_string(), "5.", 2)) return;
+  shell = 1;
+  for (struct builtin *b = static_shell_builtins; b->name; b++) {
+    if (!strcmp(b->name, ".") || !strcmp(b->name, "source")) { source_run = b->run; b->run = source; }
+    if (!strcmp(b->name, ":")) { colon_run = b->run; b->run = colon; }
+    if (!strcmp(b->name, "declare") || !strcmp(b->name, "typeset")) { declare_run = b->run; b->run = declaration; }
+    if (!strcmp(b->name, "type")) { type_run = b->run; b->run = describe; }
+    if (!strcmp(b->name, "set")) { set_run = b->run; b->run = settings; }
+    if (!strcmp(b->name, "export")) { export_run = b->run; b->run = exporting; }
+  }
+}
+
 // Records the absolute path <a> after a call that succeeded (<ok>) or failed with errno <err>; busy is set. <listed>:
 // the call opens a folder to list it, so a folder there is a D line; else a folder is none. A link is looked at itself
 // (no follow): a link to a folder is a file, F.
-static void record_abs(const char *a, int ok, int err, int listed) {
+static void record_abs(const char *a, int ok, int err, int listed, int follow) {
   struct stat st;
   static const char objects[] = "/.git/objects";
   size_t alen = strlen(a), olen = sizeof objects - 1;
@@ -280,7 +512,18 @@ static void record_abs(const char *a, int ok, int err, int listed) {
   if (r) {
     const char *rel = a[r] ? a + r + 1 : ".";
     if (r == 1) rel = a[1] ? a + 1 : ".";
-    emit(!ok ? 'M' : dir ? 'D' : 'F', rel, NULL);
+    char kind = !ok ? 'M' : dir ? 'D' : 'F';
+    if (found && S_ISREG(st.st_mode) && alen > 3 && !strpbrk(rel, "\n\t\\")) {
+      if (shell && !strcmp(a + alen - 3, ".sh")) {
+        if (!follow) kind = 'S';
+        else if (loading && !*loading) { strcpy(loading, rel); kind = 'L'; }
+      }
+      if (python && !strcmp(a + alen - 3, ".py")) {
+        if (!follow) kind = 'S';
+        else if (!strcmp(importing, a)) { *importing = 0; kind = 'L'; }
+      }
+    }
+    emit(kind, rel, NULL);
   } else if (!allowed(a)) emit(!ok ? 'm' : dir ? 'd' : 'f', a, found ? &st : NULL);
 }
 
@@ -292,9 +535,9 @@ static void record(int dirfd, const char *p, int ok, int err, int listed, int fo
   if (!ready || busy) return;
   busy = 1;
   if (absolute(dirfd, p, a)) {
-    record_abs(a, ok, err, listed);
+    record_abs(a, ok, err, listed, follow);
     if (ok && follow && realpath(a, target) && strcmp(target, a) != 0)
-      record_abs(target, 1, 0, listed);
+      record_abs(target, 1, 0, listed, follow);
   }
   busy = 0;
 }

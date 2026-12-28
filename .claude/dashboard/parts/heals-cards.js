@@ -279,6 +279,24 @@
     return all.filter((e) => (why === 'all' || e.dropped.why === why)
       && (!q || [e.finding, e.card, e.issue ? String(e.issue) : ''].some((s) => String(s || '').toLowerCase().includes(q))));
   }
+  // The last sort has project totals only. Match projects against their current lists.
+  function logProject(x, kind) {
+    if (kind === 'docs') return !!x.docs?.entries?.length;
+    if (kind === 'harm') return !!x.entries?.some((e) => e?.effect === 'harm')
+      || !!x.dropped?.some((e) => e?.dropped?.why === 'harm' && !e.dropped.ended);
+    if (kind === 'heals') return !!x.entries?.some((e) => e && e.effect !== 'harm');
+    return true;
+  }
+  function filterAreas(areas, query, sort, label) {
+    const q = query.trim().toLowerCase();
+    const groups = areas.filter((a) => label(a.area).toLowerCase().includes(q));
+    if (sort === 'Area name') groups.sort((a, b) => label(a.area).localeCompare(label(b.area)));
+    if (sort === 'Most real bugs') {
+      const bugs = (a) => a.rs.filter((r) => r.kind === 'harm').length;
+      groups.sort((a, b) => bugs(b) - bugs(a));
+    }
+    return groups;
+  }
   // Split sorted area groups into Ready to batch (at or above threshold) and Below threshold.
   function splitAreas(areas, ready = 10) {
     const out = { ready: [], below: [] };
@@ -291,6 +309,6 @@
     fileOf, primaryFileOf, partitionWaves, countOf, retainUnfiled, runWaves, waveTitle, quickKeep,
     visiblePageState, pickKeys, wavesOf, actionWaves, upLabel, sheetOf,
     MOST: most(), most, overBy, ageParts, activeCount, DROPPED_PAGE, droppedPage,
-    isStuckHarm, sortHarms, filterDropped, splitAreas,
+    isStuckHarm, sortHarms, filterDropped, logProject, filterAreas, splitAreas,
   }));
 })();

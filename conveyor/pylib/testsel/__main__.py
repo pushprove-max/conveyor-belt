@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""python3 -S -m pylib.testsel <select | rerun | cov | narrow | readers | move>, run in conveyor/, one JSON request object on
+"""python3 -S -m pylib.testsel <select | rerun | cov | narrow>, run in conveyor/, one JSON request object on
 stdin.
 
 select prints the <worktree>.testlist object (lib/cardlist.sh listcmd(), listown()): its mode, files, by, age,
-reasons, left, why, cases, notTests, noCase and sharedRead; why's sentences are lib/prompts.sh's texts, read from
+reasons, left, why, cases, notTests and noCase; why's sentences are lib/prompts.sh's texts, read from
 there. Its request:
   worktree: the card's worktree (a test file is one only while it is there);
   changes: [[status, file]] of the staged change; fs: testsel()'s narrow list; by: {by, age}, used only with no own; own: the card's own
@@ -15,27 +15,19 @@ there. Its request:
   coverage: {map: <coverage.jsonl>, files: [{file, fns, ranges: {fn: [s, e]}, hunks: [[start, count]], main:
   [[old start, old count, new start, new count, changes code]], guards: {line: [line]}}]}: the files the map
   selects go after selected, and the list is narrowed; a file it selects only by cases runs those cases;
-  links: <.conveyor/test-links.json>; passes: <$TESTCACHE>;
-  testlines: <$TESTLINES>; hunks: <ranlines.jq's $d>; whole: cachewhole(); tests: of the changes' files, the passes'
-  test files and the links' keys, the project's test files (testpaths(): lib/testlines.sh cachetests(), a list the
-  request must hold); shared: the test map's shared files;
+  links: <.conveyor/test-links.json>; passes: <manifest export>;
+  whole: cachewhole(); tests: the project test files among the changes, passes and links' keys;
   sources: the test map's sources; testPaths: the changed files that are test files; mainChanged: the files main
   changed since the list was tested (MAINFROM).
 rerun prints the list for a run again (rerunsince()): its request names rerun: <worktree>.rerun, change, head,
-tree, and the Facts of rerun.py by their names, with passes, testlines, hunks, whole and tests as above; exit 1 or 2 as
+tree, and the Facts of rerun.py by their names, with
+passes, whole and tests as above; exit 1 or 2 as
 rerunsince() fails, its why on stderr. lib/testlist.sh rerunsince() runs it.
 cov prints covof's math of one changed shell file (cov(), below; .conveyor/test-changed.sh covpy runs it): its request
 names map, file, fns (the functions the map stands on), old (the changed functions TXFROM has) with their sums there,
 and ranges, hunks, main and guards as a coverage file of select's.
 narrow prints the narrowing decisions of .conveyor/test-changed.sh (narrow(), below; its narrowpy runs it): which
 linked engine case files run whole, cnarrow, and the runner cases of a file main changed.
-readers prints readersin()'s math (readers(), below; lib/testlist.sh readersin() runs it): the test files whose last
-pass read a changed file that the list adds, those on it that run whole, the changed files most tests read, and from,
-the first changed file each added one read.
-move prints, a line for each row of the file its request names as rows (`<test>\t<source>\t<blob>\t<lines>\t<gaps>`),
-the row's `<lines>\t<gaps>` moved by the hunks of the file it names as hunks (ranlines.jq's $d of each source and
-blob against the new blob: readers.py moved_lines()), or an empty line for a row with no hunks on record, which stays as it is
-(lib/testlines.sh linesmove() runs it).
 A request or file of a shape it does not know: exit 3, naming the line.
 """
 import json
@@ -51,8 +43,8 @@ from .readers import Refused
 
 PROMPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "lib",
                        "prompts.sh")
-NOTE = ("NONELINKED", "LINKED", "SELLINKED", "SELCAPPED", "LINKKEPT", "READLINKED", "OWNCASES", "OWNWHOLE", "MAPOWN",
-        "MAPLEFT", "MAPREAD", "ALSONAMED", "ALSOCHOSE", "READCHOSE", "SHAREDREAD", "RUNNERFIX")
+NOTE = ("NONELINKED", "LINKED", "SELLINKED", "SELCAPPED", "LINKKEPT", "OWNCASES", "OWNWHOLE", "MAPOWN",
+        "MAPLEFT", "ALSONAMED", "ALSOCHOSE", "RUNNERFIX")
 SETS = re.compile(f"({'|'.join(NOTE)})='")
 
 
@@ -94,13 +86,9 @@ def _s(n: int) -> str:
     return "" if n == 1 else "s"
 
 
-def _readers(req: dict):
-    last = rd.passes(_text(req.get("passes")), "testpasses.tsv")
-    rec = rd.testlines(_text(req.get("testlines")), "testlines.tsv") or None
-    hs = rd.hunks(_text(req.get("hunks")), "the ranlines hunks")
-    whole = int(req.get("whole", 50))
-    tests = set(_strs(req.get("tests"), "tests"))
-    return last, whole, lambda ch, ls=last: set(rd.readers(ch, ls, whole, tests, rec, hs)), tests
+def _passes(req: dict):
+    last = rd.passes(_text(req.get("passes")), req.get("passes") or "manifest export")
+    return last, int(req.get("whole", 50)), set(_strs(req.get("tests"), "tests"))
 
 
 def _lines(rows: sl.Rows, c: dict) -> tuple[dict[str, dict], list[str]]:
@@ -193,87 +181,25 @@ def _also(req: dict) -> list[tuple[str, str]]:
     return list(dict.fromkeys(out))
 
 
-def _first_sources(changes, shared, last, add, readers_of) -> dict[str, str]:
-    """Each file of <add> with the first change of <changes> (less those <shared> names, in order) whose readers hold
-    it, read from the passes (<last>) of the <add> files alone. Bug: listreasons() scanned the whole pass cache again
-    (cachereaders()) for each changed line. readers() gives it as from, _reasons() as reader:<src>."""
-    out: dict[str, str] = {}
-    left = {f: last[f] for f in add if f in last}
-    for c in rd.less_shared(changes, shared):
-        if not left:
-            break
-        for f in sorted(readers_of([c], left)):
-            out[f] = c[1]
-            del left[f]
-    return out
-
-
-def _reasons(req, fs, pairs, add, also, readers_of, last):
-    """listreasons(): own, link:<key>, reader:<src> (_first_sources()), also, else cov:<src>."""
+def _reasons(req, fs, pairs, also):
+    """listreasons(): own, link:<key>, also, else cov:<src>."""
     ch = [p for _, p in req.get("changes", [])]
     own, src, tests = set(req.get("own", [])), req.get("sources", {}), set(req.get("testPaths", []))
     lk: dict[str, str] = {}
     for x, p in pairs:
         lk.setdefault(x.split("#")[0], "link:" + p)
-    tc = _first_sources([(s, p) for s, p in req.get("changes", [])], req.get("shared", []), last, add, readers_of)
     out = {}
     for f in fs:
         if f in own:
             out[f] = "own"
         elif f in lk:
             out[f] = lk[f]
-        elif f in add:
-            out[f] = "reader:" + tc.get(f, ch[0] if ch else "")
         elif f in also:
             out[f] = "also"
         else:
             cs = [c for c in ch if f in (src.get(c) or [])] + [c for c in ch if c not in tests] + ch
             out[f] = "cov:" + (cs[0] if cs else "")
     return out
-
-
-def _readers_in(changes, shared, last, readers_of, exists, nocase, fs, case_files) -> dict | None:
-    """readersin()'s math: readers, the test files whose last pass read a file of <changes> less those most tests read
-    (<shared>, the test map's); of them, each still there and not in <nocase>: add, those not on the list (<fs>);
-    whole, those on it with only some of their cases (<case_files>), which run whole; and shared, the changed files
-    <shared> names. None when there are no passes or no changes; read false when each change is a shared file:
-    readersin() adds nothing."""
-    if not (last and changes):
-        return None
-    ps = set(shared)
-    sh = sorted({p for _, p in changes if p in ps})
-    ch = rd.less_shared(changes, sh)
-    if not ch:
-        return {"readers": [], "shared": sh, "add": [], "whole": [], "read": False}
-    rs, add, whole, fs, case_files = sorted(readers_of(ch)), [], [], set(fs), set(case_files)
-    for f in rs:
-        if not exists(f) or f in nocase:
-            continue
-        if f in fs:
-            if f in case_files:
-                whole.append(f)
-            continue
-        add.append(f)
-    return {"readers": rs, "shared": sh, "add": add, "whole": whole, "read": True}
-
-
-def readers(req: dict) -> dict:
-    """readersin() (lib/testlist.sh): _readers_in() of the request's changes ([[status, file]]), shared, fs, cases
-    (the files on the list with only some cases), nocase, with passes, testlines, hunks, whole and tests as select's, and
-    worktree, where a test file is one only while it is there. read false: it adds nothing (readersin() returns)."""
-    last, _, readers_of, _ = _readers(req)
-    changes = [(s, p) for s, p in req.get("changes", [])]
-
-    def exists(p):
-        return os.path.isfile(os.path.join(req["worktree"], p))
-    got = _readers_in(changes, _strs(req.get("shared", []), "shared"), last, readers_of, exists,
-                      set(_strs(req.get("nocase", []), "nocase")), _strs(req.get("fs", []), "fs"),
-                      _strs(req.get("cases", []), "cases"))
-    if not got:
-        return {"readers": [], "shared": [], "add": [], "whole": [], "read": False, "from": {}}
-    # from: listreasons()' reader:<src> of each file of add (lib/cardlist.sh).
-    got["from"] = _first_sources(changes, got["shared"], last, got["add"], readers_of)
-    return got
 
 
 class _List:
@@ -290,32 +216,12 @@ class _List:
         self.cases: list[tuple[str, str]] = []
         self.linkcases: list[tuple[str, str]] = []
         self.note, self.capd, self.ma = "", 0, []
-        self.radd: list[str] = []  # READADD, READOUT, READLINKS
-        self.rout: list[str] = []
-        self.rlinks = 0
-        self.readcap, self.readwhole, self.shared = "", False, []
 
     def case_files(self) -> set[str]:
         return {f for f, _ in self.cases}
 
     def whole(self, f: str):
         self.cases = [x for x in self.cases if x[0] != f]
-
-    def readers_in(self, readers_of, last: dict, lk: list[str]):
-        """readersin(), readcap()."""
-        got = _readers_in(self.changes, self.req.get("shared", []), last, readers_of, self.exists, self.nocase,
-                          self.fs, self.case_files())
-        if got is None:
-            return
-        self.shared, rs = got["shared"], got["add"]
-        for f in got["whole"]:
-            self.whole(f)
-            self.readwhole = True
-        r = sl.read_cap(rs, self.req.get("suiteRunners", []), self.n, self.failed, lk)
-        self.radd, self.rout, self.rlinks = list(r["add"]), list(r["out"]), int(r["links"])
-        self.fs += self.radd
-        if self.rout:
-            self.readcap = _put(self.tx["READCHOSE"], "all", r["all"], "k", len(self.radd))
 
     def link_cases_in(self, link_cases: list[tuple[str, str]]):
         """linkcasesin()."""
@@ -327,10 +233,6 @@ class _List:
             if (f, c) not in self.cases:
                 self.cases.append((f, c))
                 self.linkcases.append((f, c))
-
-    def sentence(self, t: str):
-        """capsentence()."""
-        self.note = t if not self.note else f"{self.note} {t}" if self.note.endswith(".") else f"{self.note}. {t}"
 
     def left(self, *more: list[str]) -> int:
         """leftout()."""
@@ -345,7 +247,7 @@ def _first(lst: _List, fs: list[str], sel, narrowed: bool, off: set[str]):
     return sl.cap(got, mx, lst.failed, s["seln"]), got, s, mx
 
 
-def _linked(lst: _List, narrow, sel, narrowed, off, live, link_cases, readers_of, last):
+def _linked(lst: _List, narrow, sel, narrowed, off, live, link_cases):
     """listcmd()'s list of a card with no test file of its own, and its note (LINKED and the sentences after it)."""
     lk = [f for f in narrow if f not in lst.nocase]
     lst.fs, got, s, _ = _first(lst, narrow, sel, narrowed, off)
@@ -357,7 +259,6 @@ def _linked(lst: _List, narrow, sel, narrowed, off, live, link_cases, readers_of
         if f in lk and f not in lst.fs and f not in by_case:
             lst.fs.append(f)
             kept += 1
-    lst.readers_in(readers_of, last, lk)
     lst.link_cases_in(link_cases)
     if not (lk and ln):
         return
@@ -366,10 +267,9 @@ def _linked(lst: _List, narrow, sel, narrowed, off, live, link_cases, readers_of
     lst.note += _put(tx["SELLINKED"], "k", k if s["selall"] or k < lst.cl else lst.cl) if k else ""
     lst.note += _put(tx["SELCAPPED"], "k", len(s["out"]), "max", k) if s["out"] else ""
     lst.note += _put(tx["LINKKEPT"], "k", kept) if kept else ""
-    lst.note += _put(tx["READLINKED"], "k", lst.rlinks) if lst.rlinks else ""
 
 
-def _ownlist(lst: _List, narrow, sel, narrowed, off, live, link_cases, readers_of, last) -> dict:
+def _ownlist(lst: _List, narrow, sel, narrowed, off, live, link_cases) -> dict:
     """listown(): the card's own files, their changed cases, the map's files past them; the note's counts."""
     linked = set(sl.change_links(live))
     fs, ms, mall, mmax = [f for f in narrow if f not in linked], [], 0, 0
@@ -390,16 +290,14 @@ def _ownlist(lst: _List, narrow, sel, narrowed, off, live, link_cases, readers_o
         else:
             lst.fs.append(f)
     lst.link_cases_in(link_cases)
-    lst.readers_in(readers_of, last, lk)
-    mran = len(ms) + sum(f in lst.ma for f in lst.radd)
     mine = [x for x in lst.cases if x not in lst.linkcases]
-    if lk or lst.radd or lst.readwhole:
+    if lk:
         nf = len({f for f, _ in mine})
-        nw = len(lst.fs) - len(lst.case_files()) - mran
+        nw = len(lst.fs) - len(lst.case_files()) - len(ms)
     if nf:
         lst.note = _put(lst.tx["OWNCASES"], "n", len(mine), "s", _s(len(mine)), "m", nf, "s", _s(nf))
         lst.note += _put(lst.tx["OWNWHOLE"], "w", nw, "s", _s(nw)) if nw else ""
-    return {"ms": ms, "mall": mall, "mmax": mmax, "mran": mran}
+    return {"ms": ms, "mall": mall, "mmax": mmax}
 
 
 def select(req: dict) -> dict:
@@ -407,11 +305,11 @@ def select(req: dict) -> dict:
         return os.path.isfile(os.path.join(req["worktree"], p))
     lst = _List(req, exists)
     paths = [p for _, p in lst.changes]
-    last, whole, readers_of, tests = _readers(req)
+    last, whole, tests = _passes(req)
     links = json.loads(_text(req.get("links")) or "{}")
     if not isinstance(links, dict):
         raise Refused(".conveyor/test-links.json line 1: no JSON object")
-    live = sl.links_to(sl.links_live(links, [f for f, i in last.items() if len(i) <= whole], tests), paths, exists,
+    live = sl.links_to(sl.links_live(links, {f: i for f, i in last.items() if len(i) <= whole}, tests), paths, exists,
                        lambda m: print(m, file=sys.stderr))
     alls = sl.links_to(links, paths, exists, lambda m: None)  # warned once, by the live links above
     off = set(sl.change_links(alls)) - set(sl.change_links(live)) - set(lst.nocase)
@@ -423,23 +321,19 @@ def select(req: dict) -> dict:
     narrowed = bool(req.get("narrowed")) or cov is not None
     link_cases = sl.change_cases(live, lst.nocase)
     step = _ownlist if lst.own else _linked
-    m = step(lst, narrow, sel, narrowed, off, live, link_cases, readers_of, last) or {}
+    m = step(lst, narrow, sel, narrowed, off, live, link_cases) or {}
     ml = sl.main_links(links, req.get("mainChanged", []), exists) if lst.fs else []
     lst.fs += [f for f in ml if f not in lst.nocase and f not in lst.fs]
     alsof, alsooff = _also_in(lst, _also(req))
     _mapnote(lst, m, lst.left() if lst.own else 0)  # after alsoin(): a file of ma it adds ran
-    left = lst.left(alsooff, lst.rout)
+    left = lst.left(alsooff)
     if alsof:
         c = _put(lst.tx["ALSONAMED"], "k", len(alsof), "s", _s(len(alsof)))
         c += _put(lst.tx["ALSOCHOSE"], "all", len(alsof) + len(alsooff), "max", len(alsof)) if alsooff else ""
         n = lst.note
         lst.note = f"the card ran {c}" if not n else f"{n} It also ran {c}." if n.endswith(".") else f"{n}, and {c}"
-    if lst.readcap:
-        lst.sentence(lst.readcap)
-    if lst.shared:
-        lst.sentence(_put(lst.tx["SHAREDREAD"], "files", ", ".join(lst.shared)))
     pairs = live + [(f, "main:" + c) for c in req.get("mainChanged", []) for f in ml if f in (links.get("main:" + c) or [])]
-    rs = _reasons(req, lst.fs, pairs, lst.radd, set(alsof), readers_of, last) if lst.fs else {}
+    rs = _reasons(req, lst.fs, pairs, set(alsof)) if lst.fs else {}
     whole_cov = {f for f, c in cov or [] if not c}
     # A file the map selects by its cases alone, and no other rule lists, runs those cases; so does one a link of the
     # change also lists (the map holds its cases: .conveyor/test-changed-lines.test.sh). A link of main's lists it whole.
@@ -466,13 +360,12 @@ def _also_in(lst: _List, also: list[tuple[str, str]]) -> tuple[list[str], list[s
 
 
 def _mapnote(lst: _List, m: dict, mleft: int):
-    """listcmd()'s MAPOWN, MAPLEFT and MAPREAD of the map's files of a card with test files of its own."""
+    """listcmd()'s MAPOWN and MAPLEFT of the map's files of a card with test files of its own."""
     if not m.get("ms"):
         return
-    tx, k = lst.tx, m["mran"] - len(m["ms"])
+    tx = lst.tx
     c = _put(tx["MAPOWN"], "k", len(m["ms"]), "s", _s(len(m["ms"])))
     c += _put(tx["MAPLEFT"], "left", mleft, "all", m["mall"], "max", m["mmax"]) if mleft else ""
-    c += _put(tx["MAPREAD"], "k", k, "max", m["mmax"], "its", "its" if k == 1 else "their") if k else ""
     lst.note = f"{lst.note}, and {c}" if lst.note else f"the card ran {c}"
 
 
@@ -486,12 +379,12 @@ def _shape(lst: _List, by: dict, rs: dict, left: int, rn: list[str]) -> dict:
         out["why"] = tx["NONELINKED"]
     elif left:
         out |= {"left": left, "why": lst.note}
-    elif lst.capd or lst.readcap:
+    elif lst.capd:
         out["why"] = lst.note
     out |= {"cases": [{"file": f, "case": c} for f, c in lst.cases], "why": lst.note} if lst.cases else {}
     out |= {"notTests": [{"file": f, "why": tx["RUNNERFIX"]} for f in rn]} if rn else {}
     out |= {"noCase": lst.nocase} if lst.nocase else {}
-    return out | ({"sharedRead": lst.shared} | ({"why": lst.note} if fs else {}) if lst.shared else {})
+    return out
 
 
 def rerun(req: dict) -> tuple[int, str, str]:
@@ -500,29 +393,24 @@ def rerun(req: dict) -> tuple[int, str, str]:
     facts = rr.Facts(**{k: v for k, v in req.items() if k in names})
     if facts.status is not None:
         facts.status = [(s, p) for s, p in facts.status]
-    _, _, readers_of, _ = _readers(req)
+    last, whole, tests = _passes(req)
+
+    def readers_of(ch):
+        return set(rd.readers(ch, last, whole, tests))
+
     rc, new, why, _ = rr.since(old, req.get("change", ""), req.get("head", ""), req.get("tree", ""), facts, readers_of)
     return rc, rr.write(new) if new else "", why
 
 
-def move(req: dict) -> str:
-    rows = rd._tsv(_text(req.get("rows")), "the rows to move", 5, "`<test file>\\t<source>\\t<blob>\\t<lines>\\t<gaps>`", 5)
-    hs = rd.hunks(_text(req.get("hunks")), "the ranlines hunks")
-    return "".join(("" if m is None else f"{m[0]}\t{m[1]}") + "\n" for m in rd.moved_lines([(t, s, b, ln, g) for t, s, b, ln, g in rows], hs))
-
-
 def main(argv: list[str]) -> int:
-    run = {"select": select, "cov": cov, "narrow": narrow, "readers": readers}
-    if len(argv) != 1 or argv[0] not in (*run, "rerun", "move"):
-        print("usage: python3 -S -m pylib.testsel <select | rerun | cov | narrow | readers | move> < request.json", file=sys.stderr)
+    run = {"select": select, "cov": cov, "narrow": narrow}
+    if len(argv) != 1 or argv[0] not in (*run, "rerun"):
+        print("usage: python3 -S -m pylib.testsel <select | rerun | cov | narrow> < request.json", file=sys.stderr)
         return 3
     try:
         req = json.load(sys.stdin)
         if not isinstance(req, dict):
             raise Refused("the request line 1: no JSON object")
-        if argv[0] == "move":
-            sys.stdout.write(move(req))
-            return 0
         if argv[0] != "rerun":
             print(json.dumps(run[argv[0]](req), separators=(",", ":"), ensure_ascii=False))
             return 0

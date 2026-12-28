@@ -354,6 +354,10 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 .sh-section-head .sh-sub { margin: 0; }
 .sh-section-count { display: inline-flex; align-items: center; padding: 1px var(--sp-2); border-radius: 999px; background: var(--quiet-bg); color: var(--quiet); font-size: var(--fs-xs); font-weight: 650; font-variant-numeric: tabular-nums; }
 .sh-sub { font-size: var(--fs-lg); margin: var(--sp-4) 0 var(--sp-2); }
+.sh-tiles.cols-6 { grid-auto-flow: row; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 960px) {
+  .sh-tiles.cols-6 { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+}
 .sh-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-2); }
 .sh-tile { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
 .sh-tile-label, .sh-tile-sub { font-size: var(--fs-xs); color: var(--muted); }
@@ -367,7 +371,16 @@ button.sh-tile:hover { border-color: var(--accent); }
 button.sh-tile[aria-pressed="true"], button.fact-count[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); }
 /* Checks & Auto-Fix pane (parts/heals-page.js, heals-check.js, heals-fix.js, heals-audit.js). */
 .sh-tools-pane, .sh-ssot, .sh-harm-section, .sh-dropped-section { display: flex; flex-direction: column; gap: var(--sp-2); }
-.sh-tools-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.sh-tools-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
+@media (max-width: 960px) {
+  .sh-tools-bar { grid-template-columns: minmax(0, 1fr); }
+}
+.sh-distribution { display: flex; height: 6px; overflow: hidden; border-radius: var(--radius); }
+.sh-distribution > span { flex-basis: 0; min-width: 0; }
+.sh-distribution .sh-dot { display: block; width: 100%; height: 100%; border-radius: 0; }
+.sh-k-none .sh-dot { background: var(--muted); }
+.sh-detail .sh-proof { border-inline-start: 3px solid var(--info); }
+.sh-detail .sh-suggested { border-color: var(--ok); }
 .sh-tool-item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 .sh-sort-log { display: flex; flex-direction: column; gap: var(--sp-1); }
 .sh-sort-log-lines { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
@@ -424,8 +437,8 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-p { display: inline-flex; padding: 0 var(--sp-1); border-radius: var(--radius-sm); font-size: var(--fs-xs); font-weight: 700; color: var(--quiet); background: var(--quiet-bg); }
 .sh-p.is-high { color: var(--p1-tag); background: var(--p1-tag-bg); }
 .sh-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-3); }
-.sh-search, .sh-sort { min-height: 36px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; }
-.sh-search { flex: 1 1 220px; padding: var(--sp-1) var(--sp-3); }
+.sh-area-search, .sh-search, .sh-sort { min-height: 36px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; }
+.sh-area-search, .sh-search { flex: 1 1 220px; padding: var(--sp-1) var(--sp-3); }
 .sh-sort-label { font-size: var(--fs-sm); color: var(--muted); }
 .sh-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); flex-basis: 100%; }
 .sh-chip { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 32px; padding: 2px var(--sp-3); border: 1px solid var(--border); border-radius: 999px;
@@ -450,7 +463,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); gap: var(--sp-4); align-items: start; flex: 1 1 auto; }
 .sh-list { min-width: 0; }
 .sh-rows { display: flex; flex-direction: column; gap: var(--sp-1); }
-/* Smart selection bar above the rows (Select visible page, First 400, All matching, Clear); on a phone 44px tap areas. */
+/* Smart selection bar above the rows (Select all visible, Invert, First 400, All matching, Clear); on a phone 44px tap areas. */
 .sh-pick-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .sh-pick-bar[hidden] { display: none; }
 .sh-pick { margin-bottom: var(--sp-2); font-size: var(--fs-sm); cursor: pointer; }
@@ -496,7 +509,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 /* An area head wraps on a phone: its check box, name, count and File docs sweep card. */
 .sh-docs-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); }
 .sh-doc { cursor: default; }
-/* A Docs row's and an area head's check box: the tap area of Select visible page (.sh-pick), with no space under it. */
+/* A Docs row's and an area head's check box: the tap area of Select all visible (.sh-pick), with no space under it. */
 .sh-doc-pick { display: inline-flex; align-items: center; margin-bottom: 0; }
 .sh-area-batch { align-self: flex-start; }
 .sh-docs-sweep { margin-left: auto; }

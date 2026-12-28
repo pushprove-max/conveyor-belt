@@ -204,6 +204,9 @@ t_pairbrief() {
 sp_plan() {
   local wt=$1
   sp_setup
+  if [ -n "${2:-}" ]; then
+    echo dynamic > "$R/tests/indirect.test.sh" && git -C "$R" add tests/indirect.test.sh || fail "indirect reader"
+  fi
   echo 'source tests/helpers/mod.sh' >> "$R/tests/other.test.sh"
   git -C "$R" commit -qam reader && git -C "$R" worktree add -q --detach "$wt" || fail "reader fixture"
   echo changed >> "$wt/tests/helpers/mod.sh"
@@ -245,13 +248,19 @@ t_pairdeleted() {
 # show that both readers actually run each time and no previous pass is reused.
 t_pairhelper() {
   local wt=$T/$CASE/cards/c7 rec
-  sp_plan "$wt"
+  # A dynamic reader has no source line naming the helper, so grep cannot find it.
+  sp_plan "$wt" indirect
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'k=$(tc_key tests/indirect.test.sh) && mkdir -p "$ST/testcache/v1" &&
+    printf "F tests/helpers/mod.sh\n" > "$ST/testcache/v1/$k-$(git -C "$R" rev-parse HEAD)-$(printf "1%.0s" {1..64})"'
+  [ "$RC" = 0 ] || fail "reader manifest"
   sp_plannedproof "$wt"
   rec=$(st 'select(.step == "bugproof") | tojson' | tail -n 1)
   [ "$RC" != 0 ] && grep -q 'proof: fail' "$wt.unfixed" &&
     [ "$(grep -cx tests/other.test.sh "$STUB/sp-ran")" = 6 ] &&
+    [ "$(grep -cx tests/indirect.test.sh "$STUB/sp-ran")" = 6 ] &&
     git -C "$wt" diff --cached --name-only | grep -xF tests/helpers/mod.sh >/dev/null &&
-    jq -e '.result == "fail" and .speed.outcome == "fail" and .speed.into == [] and .speed.before == 12 and .speed.after == 12
+    jq -e '.result == "fail" and .speed.outcome == "fail" and .speed.into == [] and .speed.before == 14 and .speed.after == 14
       and .speed.wins == 0 and [.speed.pairs[].delta] == [0,0,0]' <<<"$rec" >/dev/null ||
     fail "helper-only tie lost a reader, proof or patch: $rec $(cat "$wt.unfixed" "$T/$CASE/run.out")"
 }

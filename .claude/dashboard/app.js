@@ -620,6 +620,12 @@
       if (e.key.length === 1 && n >= 0) setTab(TABS[n][0], true);
       else if (e.key === 'n') goTo('needs');
       else if (e.key === '/') {
+        const proposals = tab === 'tests' && doc.querySelector('.tests-patterns [aria-keyshortcuts="/"]');
+        if (proposals) {
+          e.preventDefault();
+          DASH_FOCUS.focusInto(proposals);
+          return;
+        }
         goTo('board');  // a collapsed Board is opened, as its filter is in the body the collapse hides
         const f = panels.has('board') && panels.get('board').el.querySelector('[data-filter="text"]');
         DASH_FOCUS.focusInto(f);

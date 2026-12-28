@@ -8,8 +8,6 @@
          model: null, effort: null, live: null, lane: null, beyond: null, acts: []}
     end)
 | (.inFlight | arrays) |= map(select($r.ended[.card] == null))
-| (.health | objects | .unpushed | arrays) |= (
-    map(select($r.ended[.card] == null)) + [$r.unpushed[] | select($r.ended[.card] != null)])
 | (.needsYou | objects | .blocked | arrays) |= (
     map(select(.push == true or $r.ended[.card] == null))
     + [$r.blocked[] | select($r.ended[.card] != null) | . + bykept + {fromRecords: true}])

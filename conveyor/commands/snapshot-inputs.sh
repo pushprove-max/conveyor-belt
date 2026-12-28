@@ -24,10 +24,13 @@
 # began; there or not now as it was not makes the snapshot due, as KEPTRUNS does for runs.jsonl (no such line: an
 # older engine's build). Bug: a map file removed outside .conveyor dates no folder that counts, so the Board kept the
 # old map until the kept snapshot was SNAPOLD old.
+# snapwanted runs before install.sh loads the update cache reader.
+. "$HERE/lib/selfupdate.sh" || exit 1
 KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs KEPTREAD=$KEPT.records
 snapinputs() {
   local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' me='' own=() rw='' fault='' swd=()
   local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/declined.jsonl" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUESREAD" "$CARDS" "$M"
+    "$(_su_cache_path)"
     "$ST/record.error" "$DISPATCHLOG" "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
   { { read -r mp && { read -r me || :; }; } < "$KEPTMAP"; } 2>/dev/null
   if [ -n "$mp" ]; then

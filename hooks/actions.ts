@@ -132,7 +132,8 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
   const sections: Section[] = [{ title: 'CONTROLS', rows: controls }]
   const loop = snap.loops.find(l => l.repo === own)
   if (loop) {
-    const unpushed = snap.pushes?.find(p => recOf(p.repo) === own)?.unpushed ?? 0
+    const push = snap.pushes?.find(p => recOf(p.repo) === own)
+    const unpushed = push?.unpushed ?? 0
     // The newest whole-suite run of the project, a full test run or a release's suite; a release's names its version.
     // Every record ranks by its start (since), the newest wins: a release that publishes a kept pass keeps that pass's
     // since (relstart(), commands/release-prep.sh). A full test with no recorded start ranks by its end.
@@ -169,7 +170,7 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
     const notes = (dr?.versions ?? []).filter(v => VERSION.test(v) && !notAbove(v, dr?.tag ?? ''))
       .reduce((a, v) => (a && notAbove(v, `v${a}`) ? a : v), '')
     const rows: Row[] = [
-      { addr: 'push', lead: `${unpushed} landed, not pushed`, tail: '', acts: unpushed > 0 ? [
+      { addr: 'push', lead: push?.unknown || `${unpushed} landed, not pushed`, tail: '', acts: unpushed > 0 ? [
         ...(full ? [act('push-landed', 'full-test-push', own, 'Push landed', 'run the full suite, then push', 'Push landed started: the full suite runs, then the push.')] : []),
         act('push-now', 'push-now', own, 'Push now', 'push now, with no full suite run', 'Push now started.')] : [] },
       { addr: 'full-test', lead: 'full test suite', tail: result, acts: full ? [act('full-test', 'full-test', own, 'Run full test suite', 'run the full suite', 'The full test suite started.')] : [] },

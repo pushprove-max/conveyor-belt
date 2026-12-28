@@ -21,11 +21,14 @@ ENDS = re.compile(r"^#{1,2}[ \t\r\n\f\v]")
 PLANLINE = re.compile(r"^Plan: [A-Za-z0-9][A-Za-z0-9._-]{0,63} [0-9a-f]{12}$")  # a plan's filing's line, no wording as the body's last (SEE)
 
 
+def healthlines(lines):
+    return views.health(views.records("".join(x + "\n" for x in lines).encode("utf-8", "surrogateescape")))
+
+
 def recs(f, k):
     """Read the health fields of cards and retries once per build."""
     if k.health is None:
-        k.health = tuple(views.health(views.records("".join(x + "\n" for x in lines).encode("utf-8", "surrogateescape")))
-                         for lines in (k.cards, k.retried))
+        k.health = tuple(healthlines(lines) for lines in (k.cards, k.retried))
     return k.health
 
 def section(body):
@@ -449,7 +452,7 @@ def body(f, k, c, r, old, v):
                 "homes": hostcli.homes(v["host"]), "refused": lp_["refused"], "untimed": lp_["untimed"], "split": lp_["split"],
                 "unchecked": lp_["unchecked"], "report": tr, "routes": hostcli.routesnow(f), "quarantined": quarantined(f),
                 "unknownRecords": unknown(k), "serviceOld": healthin.machinerefuses(f), "machineCommit": mc, "machineVersion": mv,
-                "postCheckError": posterror(f.st),
+                "machineUpdate": f.o.get("machineupdate"), "postCheckError": posterror(f.st),
                 "machineHold": mh, "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st),
                 "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"]),
                 "trackerType": m.tracker_type, "trackerHealth": m.tracker_health})
@@ -462,4 +465,5 @@ def body(f, k, c, r, old, v):
     restart = (m.says or {}).get("restart")
     if isinstance(restart, dict) and isnum(restart.get("since")) and now - restart["since"] > 900:
         out["restartWait"] = restart["reason"]
+    health.pushtitles(out, r, old)
     return timesadd(f, health.withnames(out, health.names(r, old)))

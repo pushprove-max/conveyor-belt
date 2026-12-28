@@ -4,7 +4,7 @@
 // project.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, tick, settle, cases, panel, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, tick, settle, cases, panel, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -86,20 +86,27 @@ test('Commit patterns: a scan answered while another project shows keeps its Sta
   assert.match(box ? box.textContent : '', /Started/, 'the scan the build machine took while another project showed has no Started box after the switch back');
 });
 
-// Bug it catches: the drawer read its open state from the drawer on the page, which File Explorer removes, so a
-// latest scan the reader closed opened again after a switch to File Explorer and back to Commit Patterns.
-test('Commit patterns: a closed scan drawer stays closed after a switch to File Explorer and back', async () => {
+test('Commit patterns: a KPI opens Landed Impact and keeps its filter after File Explorer and a refresh', async () => {
   const d = snap();
   d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1', start: new Date(T0 - 3600000).toISOString(), end: new Date(T0 - 3500000).toISOString(), patterns: [], cards: [] } };
+  const scan = d.panels.tests.data.tests.patternScan;
+  scan.patterns = [{ id: 'fixed', status: 'landed', summary: 'Fewer hits' }, { id: 'unknown', status: 'landed' }];
+  scan.tracked = [{ id: 'fixed', outcome: 'Lower after', before: { hits: 4, exposed: 40 }, after: { hits: 1, exposed: 40 } }];
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
-  const dr = () => tp(w).querySelector('.tests-patterns-drawer');
-  assert.equal(dr() && dr().open, true, 'the latest scan does not open in a drawer at first');
-  dr().open = false;
-  await settle();
+  const tiles = () => tp(w).querySelectorAll('.vfy-kpi');
+  tiles()[3].click();
+  assert.equal(w.document.activeElement.dataset.act, 'pattern-mode');
+  tiles()[2].click();
+  assert.match(tiles()[2].textContent, /1 \/ 1 lower/);
+  assert.match(tp(w).querySelector('[data-item="landed:fixed"]').textContent, /4 of 40 → 1 of 40 \(-75%\)/);
+  Array.from(tp(w).querySelectorAll('.tests-patterns-landed button')).find((b) => b.textContent.startsWith('No signature')).click();
+  assert.equal(tp(w).querySelector('[data-item="landed:fixed"]'), null);
   w.document.querySelector('#subribbon [data-sub="explorer"]').click();
   await settle();
   w.document.querySelector('#subribbon [data-sub="patterns"]').click();
   await settle();
-  assert.ok(dr(), 'Commit Patterns has no scan drawer after the switch back');
-  assert.equal(dr().open, false, 'the drawer the reader closed opened again after a switch to File Explorer and back');
+  scan.commitsSinceWatermark = 5;
+  next(w, d); await settle();
+  assert.ok(tp(w).querySelector('[data-item="landed:unknown"]'));
+  assert.equal(tp(w).querySelector('[data-item="landed:fixed"]'), null);
 });

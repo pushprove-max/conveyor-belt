@@ -48,34 +48,60 @@ def file_digest(path: bytes, mode: int) -> bytes:
     return digest.hexdigest().encode()
 
 
-def parse(manifest: str, store: bool) -> tuple[set[bytes], dict[bytes, tuple[int, bytes]]]:
+def parse(manifest: str, store: bool, root: bytes, parser: str, reads: bool = False) -> tuple[set[bytes], dict[bytes, tuple[int, bytes]]]:
     lines: set[bytes] = set()
     outside: dict[bytes, tuple[int, bytes]] = {}
+    code = {}
+    end = 0
     with open(manifest, "rb") as source:
         for number, row in enumerate(source, 1):
             line = row.removesuffix(b"\n")
             key, sep, expected = line.partition(b"\t")
             kind, space, path = key.partition(b" ")
+            if store and re.fullmatch(rb"N [1-9][0-9]*", line):
+                end = max(end, int(path))
+                continue
+            loaded = store and kind in (b"L", b"S") or not store and kind == b"R"
             absolute = kind in (b"f", b"m", b"d")
             parts = path[1:] if absolute else path
-            root = (kind, path) in ((b"D", b"."), (b"d", b"/"))
+            at_root = (kind, path) in ((b"D", b"."), (b"d", b"/"))
             generated = not store and key == b"g gitconfig"
             escaped = b"\\" in path
             bound = absolute or escaped or generated
             if (not space or b"\0" in path or (absolute and not path.startswith(b"/"))
                     or (escaped and not re.fullmatch(rb"(?:[^\\]|\\[\\n])+", path))
-                    or (not absolute and not generated and kind not in (b"F", b"M", b"D"))
-                    or (not root and any(p in (b"", b".", b"..") for p in parts.split(b"/")))
-                    or bool(sep) != (absolute and kind != b"m" if store else bound)
+                    or (loaded and (escaped or not path.endswith((b".sh", b".py")) or not row.endswith(b"\n")))
+                    or (not absolute and not generated and not loaded and kind not in (b"F", b"M", b"D"))
+                    or (not at_root and any(p in (b"", b".", b"..") for p in parts.split(b"/")))
+                    or bool(sep) != (absolute and kind != b"m" if store else bound or loaded)
+                    or (kind == b"R" and not re.fullmatch(rb"(?:[a-zA-Z_]\w*,)*:[0-9a-f]{64}", expected))
                     or (sep and (not expected or b"\t" in expected))):
                 raise ValueError(f"line {number}, {os.fsdecode(line)}: invalid read manifest line")
-            if bound:
+            if loaded:
+                if kind == b"S":
+                    lines.add(key)
+                elif path in code and not store:
+                    raise ValueError(f"line {number}: duplicate function record")
+                else:
+                    code[path] = (number, expected)
+            elif bound:
                 if key in outside and expected != outside[key][1]:
                     raise ValueError(f"line {number}, {os.fsdecode(path)}: conflicting observations")
                 outside.setdefault(key, (number, expected))
             else:
                 lines.add(key)
 
+    for key in list(lines):
+        if key.startswith(b"S "):
+            lines.remove(key)
+            if key[2:] not in code:
+                lines.add(b"F " + key[2:])
+    if reads:
+        lines.update(b"F " + path for path in code)
+    elif code:
+        sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+        from pylib.testfunctions import bind
+        bind(lines, code, root, parser, manifest if store else None, end)
     if not lines and not outside:
         raise ValueError("the manifest holds no line: the tracer did not run")
     return lines, outside
@@ -97,8 +123,8 @@ def resolve(key: bytes, root: bytes, config: bytes) -> tuple[bytes, bytes]:
     return key, path
 
 
-def checked(manifest: str, store: bool, batch: str, root: bytes, config: bytes) -> list[bytes]:
-    lines, outside = parse(manifest, store)
+def checked(manifest: str, store: bool, batch: str, root: bytes, config: bytes, parser: str) -> list[bytes]:
+    lines, outside = parse(manifest, store, root, parser)
     seen: dict[bytes, bytes] = {}
     if batch and outside:
         with open(batch, "rb") as saved:
@@ -124,9 +150,34 @@ def checked(manifest: str, store: bool, batch: str, root: bytes, config: bytes) 
     return sorted(lines)
 
 
+def reads(folder: str):
+    """Export the latest manifest per test in the coverage command's input format."""
+    names = dict(line.rstrip(b"\n").split(b"\t", 1) for line in sys.stdin.buffer)
+    latest = {}
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            match = re.fullmatch(r"([0-9a-f]{16})-(?:([0-9a-f]{40}|[0-9a-f]{64})-)?([0-9a-f]{64})", entry.name)
+            if not match or match[1].encode() not in names or not entry.is_file(follow_symlinks=False):
+                continue
+            test = names[match[1].encode()]
+            item = (entry.stat().st_mtime_ns, entry.path, match[3], match[2] or "-")
+            if test not in latest or item > latest[test]:
+                latest[test] = item
+    for test, (_, path, digest, commit) in sorted(latest.items()):
+        try:
+            lines, _ = parse(path, False, b"", "", reads=True)
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
+        inputs = {p[2:] + (b"/" if p.startswith(b"D ") else b"") for p in lines}
+        sys.stdout.buffer.write(b"\t".join([digest.encode(), commit.encode(), test, *sorted(inputs | {test})]) + b"\n")
+
+
 if __name__ == "__main__":
     try:
-        result = checked(sys.argv[1], sys.argv[2] == "store", sys.argv[3], os.fsencode(sys.argv[4]), os.fsencode(sys.argv[5]))
+        if sys.argv[1] == "reads" and len(sys.argv) == 3:
+            reads(sys.argv[2])
+            sys.exit(0)
+        result = checked(sys.argv[1], sys.argv[2] == "store", sys.argv[3], os.fsencode(sys.argv[4]), os.fsencode(sys.argv[5]), sys.argv[6])
     except (OSError, ValueError) as exc:
         sys.exit(f"{sys.argv[1]}, {exc}")
     sys.stdout.buffer.write(b"\n".join(result) + b"\n")

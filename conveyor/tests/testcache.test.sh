@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the test results cache's lookup (cachehits(), lib/testcache.sh) scoped to the files a run selected, in a
-# card's run (cacheoff()) and in the run before a push (pushtests(), lib/pushrun.sh), the reused-pass test record
+# Engine cases: the manifest cache, the lookup scoped to the files a run selected before a push
+# (pushtests(), lib/pushrun.sh), the reused-pass test record
 # (reusedrec()), and non-run cleanup and void-run precedence (norun() and voidrun(), lib/testrun.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -10,6 +10,100 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
+
+# A file read alone loses unused-body hits. A call recorded at return misses
+# exit and the slot's forks. A partial log must never turn a call into a hit.
+t_tcfunctions() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  setup '[]'
+  fx_wt ':' calls.test.sh 'set -e
+    . ./other.sh
+    . ./loaded.sh
+    ! true
+    prior
+    (sub)
+    job & wait "$!"
+    if type -t zygote_serve >/dev/null; then
+      # Only the slot builtin forks after loading and closes the inherited descriptors.
+      mkfifo ready
+      (zygote_serve ./socket "$$" request 0 ready && forked) &
+      server=$!
+      trap "kill $server; wait $server || :" EXIT
+      read -r status < ready
+      zygote_call ./socket ./loaded.sh
+    else forked; fi
+    . ./printed.sh
+    declare -f shown >/dev/null
+    . ./typed.sh
+    type typed >/dev/null
+    . ./read.sh
+    grep found read.sh >/dev/null
+    # A script launched like portable.sh launches diffid.py must not leave .. in a load record.
+    mkdir bin
+    python3 -BS bin/../probe.py
+    finish' other.sh 'sub() { echo shadowed; }' loaded.sh 'flag=yes
+prior() { [ "$?" = 1 ]; }
+sub() { echo child; }
+job() { echo background; }
+forked() { echo slot; }
+finish() { exit 0; }
+unused() { echo spare; }' printed.sh 'shown() { echo printed; }
+hidden() { echo hidden; }' typed.sh 'typed() { echo old; }' read.sh 'found() { echo found; }' \
+    probe.py 'import inspect, os, module, printed
+inspect.getsource(printed.shown)
+if not os.fork():
+    module.child()
+    os._exit(0)
+assert os.wait()[1] == 0
+module.finish()' module.py 'flag = True
+def child(): return 123
+def finish(): raise SystemExit(0)
+def spare(): return 456' printed.py 'def shown(): return 1
+def hidden(): return 2'
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'so=$(cachedeps) || exit 10
+    cd "$FXWT" || exit 11
+    TC_CMD=run m=$STUB/reads
+    CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bash calls.test.sh || exit 12
+    tc_store "$FXWT" calls.test.sh "$m" 0 && tc_check "$FXWT" calls.test.sh || exit 13
+    edit() {
+      local data
+      data=$(< "$1")
+      printf "%s\n" "${data/$2/$3}" > "$1"
+      if tc_check "$FXWT" calls.test.sh; then got=hit; else got=miss; fi
+      printf "%s\n" "$data" > "$1"
+      [ "$got" = "$4" ] || { echo "$1 $2 -> $3 gave $got"; exit 14; }
+    }
+    edit loaded.sh spare other hit
+    edit other.sh shadowed changed hit
+    for item in child background slot "exit 0" yes unused; do edit loaded.sh "$item" changed miss; done
+    edit loaded.sh "unused() { echo spare; }" "" miss
+    edit loaded.sh "flag=yes" "flag=yes
+added() { :; }" miss
+    for file in loaded.sh module.py; do
+      mapfile -t defs < "$file"
+      edit "$file" "${defs[-2]}
+${defs[-1]}" "${defs[-1]}
+${defs[-2]}" miss
+    done
+    edit printed.sh "echo hidden" "echo secret" miss
+    edit typed.sh old new miss
+    edit read.sh "echo found" "echo other" miss
+    if python3 -IS -c "import sys; sys.exit(not hasattr(sys, \"monitoring\"))"; then
+      edit module.py 456 789 hit
+    fi
+    for item in 123 SystemExit True spare; do edit module.py "$item" changed miss; done
+    edit module.py "def spare(): return 456" "" miss
+    edit module.py "flag = True" "flag = True
+def added(): pass" miss
+    edit printed.py 2 3 miss
+    TC_CMD=cut
+    : > "$m.calls"
+    tc_store "$FXWT" calls.test.sh "$m" 0 && tc_check "$FXWT" calls.test.sh || exit 15
+    edit loaded.sh spare other miss
+    edit module.py 456 789 miss'
+  [ "$RC" = 0 ] || fail "incorrect kept pass for a loaded function ($RC): $(tail -20 "$T/$CASE/run.out")"
+}
 
 # System reads used to discard a passing card file. Only two Test steps show whether dispatch skips it.
 t_tcsystem() {
@@ -223,55 +317,98 @@ t_tcbatch() {
   [ "$RC" = 0 ] || fail "test cache batch reused stale inputs, exceeded its lookup bound or missed a current pass ($RC): $(cat "$T/$CASE/run.out")"
 }
 
-# $TESTCACHE holds a pass of a.test.sh and of b.test.sh, on main's files. The card changes a.test.sh alone, so its
-# Test step (tests(), which sets TEST_FILES through listcmd() before testkeep() calls cacheoff()) selects a.test.sh
-# alone, and b.test.sh is unchanged. Bug it catches: cacheoff() looked up every row of $TESTCACHE, hashed b.test.sh's
-# row too and wrote its pass and off lines to the card's list, so passlist() put b.test.sh, a file the card never
-# selected, in its passed units; and a tests() that lost TEST_FILES before cacheoff() would do the same. The trace of
-# the card's lookup is its own file (picked.hashed), so it must hold a.test.sh's row and no other. A lookup whose
-# TEST_FILES names a.test.sh and b.test.sh must still keep off and name b.test.sh, its unchanged pass (a filter that
-# drops every hit of a selection would run it again), and not a.test.sh, which changed. A lookup with no TEST_FILES
-# (the whole test on main) still keeps off b.test.sh, a file no selection names.
-t_cacheoffpicked() {
-  setup '[]'
-  local w=$T/$CASE/cards/c7
-  echo a > "$R/a.test.sh"; echo b > "$R/b.test.sh"
-  cachelistsetup a.test.sh b.test.sh
-  echo a2 >> "$w/a.test.sh" && git -C "$w" add -A || fail "the card's change could not be staged"
-  # shellcheck disable=SC2016 # expanded in cachelistrun's shell
-  LASTPASS='' cachelistrun 'printf "a.test.sh\ta.test.sh\nb.test.sh\tb.test.sh\n" | cachesums "$CONVEYOR_MAIN" | awk -F"\t" -v OFS="\t" "{ \$1 = \$1 OFS \"c0\"; print }" > "$TESTCACHE" || exit 1
-    eval "sums0 ()$(declare -f cachesums | tail -n +2)"; cachesums() { if [ -n "${H:-}" ]; then tee -a "$H" | sums0 "$@"; else sums0 "$@"; fi; }
-    eval "off0 ()$(declare -f cacheoff | tail -n +2)"; cacheoff() { H=$T/$CASE/picked.hashed off0 "$@"; cat "$1.rerun" > "$T/$CASE/picked" 2>/dev/null; }
-    unset BASH_ENV; tests "$wt" > /dev/null || exit 1; unset -f cacheoff; eval "cacheoff ()$(declare -f off0 | tail -n +2)"
-    rm -f "$wt.rerun"; TEST_FILES=$'\''a.test.sh\nb.test.sh'\'' cacheoff "$wt" > "$T/$CASE/both.out" || exit 1
-    { [ ! -e "$wt.rerun" ] || mv "$wt.rerun" "$T/$CASE/both"; } || exit 1
-    TEST_FILES="" cacheoff "$wt" > /dev/null'
-  [ "$(cat "$T/$CASE/picked.hashed" 2>&1)" = $'a.test.sh\ta.test.sh' ] \
-    || fail "the Test step of a card that changes a.test.sh alone did not hash a.test.sh's row of \$TESTCACHE alone: $(cat "$T/$CASE/picked.hashed" "$T/$CASE/run.out" 2>&1)"
-  ! grep -qF b.test.sh "$T/$CASE/picked" "$w.testlist" 2>/dev/null \
-    || fail "the Test step of a card that changes a.test.sh alone kept off or listed b.test.sh: $(cat "$T/$CASE/picked" "$w.testlist" 2>&1)"
-  [ "$(sort "$T/$CASE/both" 2>&1)" = $'off\tb.test.sh\npass\tb.test.sh' ] && grep -qxF $'TESTRUN why\tb.test.sh\tkept from the run at c0' "$T/$CASE/both.out" \
-    || fail "cacheoff with TEST_FILES a.test.sh and b.test.sh did not keep off and name the unchanged pass of b.test.sh alone: $(cat "$T/$CASE/both" "$T/$CASE/both.out" "$T/$CASE/run.out" 2>&1)"
-  [ "$(sort "$w.rerun" 2>&1)" = $'off\tb.test.sh\npass\tb.test.sh' ] \
-    || fail "cacheoff with no TEST_FILES did not keep off the unchanged pass of b.test.sh: $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
-}
-
-# The run before the push of c2 (pushtests()) selects lib/cart.test.js, the file linked to the landings, and $TESTCACHE
-# also holds a pass of lib/other.test.js, which no landing links. Bug it catches: pushtests() looked up every row of
-# $TESTCACHE, so each push hashed the inputs of every file ever kept, not only of the files it was to run. The
-# lookup must hash lib/cart.test.js's row and not lib/other.test.js's. The row of lib/cart.test.js holds its hash on
-# c2's inputs, so the push must still find that hit and not run the file again (a filter that drops every hit of a
-# selection would run it).
+# The push used to hash every pass, even files no landing selected, and missed the card's actual pass.
 t_cachepushfs() {
   pushfix true
+  tune '.test.cache = "manifest" | .test.report = {runner:"jest", format:"jest-json", env:{FORCE_COLOR:"0"}, args:"--json --outputFile=<file>"}'
   # shellcheck disable=SC2016 # expanded in the loop's shell
-  pushnow 'mkdir -p "${TESTCACHE%/*}" && { printf "lib/cart.test.js\tlib/cart.js\n" | cachesums "$CONVEYOR_MAIN" | awk -F"\t" -v OFS="\t" "{ \$1 = \$1 OFS \"c0\"; print }"
-      printf "h2\tc0\tlib/other.test.js\tlib/other.js\n"; } > "$TESTCACHE" || exit 1
-    eval "sums0 ()$(declare -f cachesums | tail -n +2)"; cachesums() { tee -a "$T/$CASE/hashed" | sums0 "$@"; }; push c2 2'
-  grep -qxF $'lib/cart.test.js\tlib/cart.js' "$T/$CASE/hashed" 2>/dev/null && ! grep -qF lib/other.test.js "$T/$CASE/hashed" \
-    || fail "the run before the push of c2 did not hash lib/cart.test.js's row alone: $(cat "$T/$CASE/hashed" "$T/$CASE/push.out" 2>&1)"
-  grep -qF '1 test file(s) linked to the landings since the last push passed before' "$T/$CASE/push.out" && ! grep -qF lib/cart.test.js "$STUB/ran" 2>/dev/null \
-    || fail "the run before the push of c2 ran lib/cart.test.js again though its pass on c2's inputs is in \$TESTCACHE: $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
+  pushnow 'pushcardpass lib/cart.test.js lib/cart-all.test.js || exit 1
+    eval "sums0 ()$(declare -f cachesums | tail -n +2)"
+    cachesums() { tee -a "$STUB/hashed" | sums0 "$@"; }
+    cd "$R" && pushtests c2 2 "$l2" "$base"' &&
+    grep -qxF lib/cart.test.js "$STUB/hashed" && ! grep -qF lib/cart-all.test.js "$STUB/hashed" &&
+    grep -qF '1 test file(s) linked to the landings since the last push passed before' "$T/$CASE/push.out" &&
+    [ ! -s "$STUB/ran" ] || fail "push missed the card pass or hashed unrelated files: $(cat "$STUB/hashed" "$T/$CASE/push.out" 2>&1)"
+}
+
+# A push looked only under test.fileCommand and missed the full suite's per-file pass.
+t_pushsuitecache() {
+  pushfix true
+  tune '.test.cache = "manifest" | .test.fullPerFile = true'
+  pushnow 'cd "$R" && pushpasslogs lib/cart.test.js &&
+    packget test.full full && TC_CMD=$(fullcmdkey "$R" "test.full: $full") &&
+    fullstore "$R" "" && unset TC_CMD &&
+    pushtests c2 2 "$l2" "$base"' &&
+    grep -qF "passed before with the same inputs" "$T/$CASE/push.out" &&
+    [ ! -s "$STUB/ran" ] || fail "push missed the suite pass: $(cat "$T/$CASE/push.out" 2>&1)"
+}
+
+# A push hid the tracer's failure reason when it ran without the cache.
+t_pushcachewhy() {
+  pushfix true
+  tune '.test.cache = "manifest"'
+  pushnow 'cachedeps() { echo "tracer build failed" >&2; return 1; }
+    cd "$R" && pushtests c2 2 "$l2" "$base"'
+  grep -qF "tracer build failed" "$T/$CASE/push.out" && grep -qxF "$l2 lib/cart.test.js" "$STUB/ran" ||
+    fail "missing tracer error or test run: $(cat "$T/$CASE/push.out" 2>&1)"
+}
+
+# A failed push lost its two good passes. A later edit to one input must expire just its reader.
+t_pushpartialcache() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
+  pushfix true
+  tune '.test.cache = "manifest"'
+  echo first > "$R/dep"
+  echo 'cat dep' > "$R/lib/read.test.js"
+  echo : > "$R/lib/plain.test.js"
+  git -C "$R" add lib dep && git -C "$R" commit -qm tests || fail "add linked files"
+  pushnow 'cd "$R" && tip=$(git rev-parse HEAD) &&
+    record c3 3 landed ok "$(jq -cn --arg sha "$tip" "{sha: \$sha, product:false}")" || exit 1
+    echo "{\"pid\":$BASHPID}" > "$PUSHING"
+    pushtests c3 3 "$tip" "$base" && exit 2
+    jq -e ".files | (.chosen | length) == 3 and .failed == [\"lib/cart.test.js\"]" "$PUSHING" || exit 3
+    echo : > lib/cart.test.js && git commit -qam fix || exit 4
+    : > "$STUB/ran"
+    pushtests c4 4 "$(git rev-parse HEAD)" "$base" &&
+      jq -e ".files | .chosen == [\"lib/cart.test.js\"] and .done == .chosen" "$PUSHING" &&
+      [ "$(cut -d" " -f2 "$STUB/ran")" = lib/cart.test.js ] || exit 5
+    echo second > dep && git commit -qam input || exit 6
+    : > "$STUB/ran"
+    pushtests c5 5 "$(git rev-parse HEAD)" "$base" &&
+      [ "$(cut -d" " -f2 "$STUB/ran")" = lib/read.test.js ]' &&
+    grep -qF '2 test file(s) linked to the landings since the last push passed before' "$T/$CASE/push.out" ||
+    fail "push lost good passes, counted skipped files or missed a changed read ($?): $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
+}
+
+# A retry pass must not suppress the next push at a new commit with identical test inputs.
+t_pushretryuncached() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
+  pushfix true
+  tune '.test.cache = "manifest"'
+  printf '%s\n' 'echo "$1" >> "$STUB/ran"' '[ "$(wc -l < "$STUB/ran")" -gt 1 ]' > "$STUB/one"
+  pushnow 'cd "$R" && pushtests c2 2 "$l2" "$base" &&
+    [ "$(wc -l < "$STUB/ran")" -eq 2 ] && git commit --allow-empty -qm next &&
+    pushtests c3 3 "$(git rev-parse HEAD)" "$base"' &&
+    [ "$(wc -l < "$STUB/ran")" -eq 3 ] || fail "push reused a retry: $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
+}
+
+# All must run and count even a cached file, and save new passes except those marked noCache.
+t_pushallcache() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
+  pushfix true
+  tune '.test.cache = "manifest" | .test.wholeCommands = [] | .test.files["a.test.sh"].noCache = true'
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  echo good > "$R/lib/cart.js"
+  echo : > "$R/lib/cart-all.test.js"
+  git -C "$R" commit -qam fix || fail "fix cart"
+  pushnow 'cd "$R" && pushcardpass lib/cart.test.js || exit 1
+    echo "{\"pid\":$BASHPID}" > "$PUSHING"
+    pushtests c3 3 "$(git rev-parse HEAD)" "$base" &&
+      jq -e ".files | (.chosen | sort) == [\"a.test.sh\",\"lib/cart-all.test.js\",\"lib/cart.test.js\"] and .done == .chosen" "$PUSHING" &&
+      compgen -G "$ST/testcache/v1/$(tc_key lib/cart-all.test.js)-*" &&
+      ! compgen -G "$ST/testcache/v1/$(tc_key a.test.sh)-*"' &&
+    [ "$(cut -d" " -f2 "$STUB/ran" | sort)" = $'a.test.sh\nlib/cart-all.test.js\nlib/cart.test.js' ] ||
+    fail "all skipped a cached file or miscounted progress: $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
 }
 
 # reusedrec() (lib/testcache.sh) writes the extra fields of a test pass that reuses an earlier pass (cardlanding(),

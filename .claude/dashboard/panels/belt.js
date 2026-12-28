@@ -244,6 +244,12 @@
         ctx.text.measure('Commit', push.commit || 'not known'));
     }
     meta.append(times, ctx.chip(push.tag, push.tone));
+    if (push.running) meta.append(ctx.since(push.started));
+    if (push.updated) {
+      const age = h('span', 'warn', window.UNITS.pushAge(push.updated));
+      age.dataset.pushUpdated = push.updated;
+      meta.append(age);
+    }
     if (waiting) meta.append(ctx.text.measure(...push.facts[0]));
     else for (const value of push.text.split(' · ')) meta.append(h('span', null, value));
     meta.append(ctx.tag(b.repo));
@@ -326,6 +332,7 @@
     // Each second, whether or not a new snapshot came: the time since a running step's last output counts on, and
     // the step in progress beats now and then (a short motion replayed by the clock, none under reduced motion).
     tick(el, ctx) {
+      for (const n of el.querySelectorAll('[data-push-updated]')) n.textContent = window.UNITS.pushAge(n.dataset.pushUpdated);
       // The open Card Inspector's (its summary's live line: parts/belt-inspect.js); a row shows none.
       const insp = el.ownerDocument.getElementById('card-inspect');
       (insp ? Array.from(insp.querySelectorAll('time[data-output-at]')) : []).forEach((n) => {

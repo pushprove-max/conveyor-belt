@@ -86,6 +86,7 @@ test('Diff Scan view: a Tests action\'s reply after that event does not bring th
   const d = TA.snap({ acts: [TA.rec()] });
   d.panels.tests.data.tests.nightlyOff = WORDS;
   const w = live({ query: '?tab=tests&view=history', reducedMotion: true }, d);
+  TA.tp(w).querySelector('[data-act="tab-history-actions"]').click();
   let answer;
   w.replies = { control: new Promise((r) => { answer = r; }) };
   TA.tp(w).querySelector('[data-act="stop"]').click();

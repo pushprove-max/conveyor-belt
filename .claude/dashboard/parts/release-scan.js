@@ -16,7 +16,7 @@
 // reason field in the row (one line, 200 characters at most, not empty); its Dismiss sends release-scan-dismiss
 // [<pattern id>, <file>, <line>, --why, <reason>, --sha, <the scan's commit>, --base, <its tag>] (`conveyor.sh
 // release-scan dismiss`, which refuses it once a scan of another commit or tag ran) and the row leaves the table at
-// once. Under the table, "N dismissed ›" lists the scan's dismissedItems (each with why, its reason) and the warnings
+// once. Under the table, Dismissed Warnings lists the scan's dismissedItems (each with why, its reason) and the warnings
 // dismissed here, with a Keep each (release-scan-keep [<pattern id>, <file>, <line>, --sha, <the scan's commit>,
 // --base, <its tag>]), which puts the warning back in the table. Each moves the warning in the last scan's record too,
 // so the page keeps what was sent (S) until it draws a record written since the write (split()).
@@ -24,7 +24,7 @@
 // range, then a legend of each kind the table holds (a quiet chip, then the words of lib/relscan.sh's comment: LEGEND).
 // The Severity column is drawn only when a warning in the table has one; a row with none in it shows a dash.
 // File a fix card (#3054): a warning with a pattern id and a line has a check box (sh-pick, as a Self-heals row), and the
-// table head one that checks or clears them all; one checked or more shows the bar (sh-bar): "N selected", File a fix
+// table head one that checks or clears visible boxes. One checked or more shows the bar (sh-bar): "N selected", File a fix
 // card, which acts on the second click (ctx.twice) and sends release-scan-file [<pattern id>:<file>:<line>...]
 // (`conveyor.sh release-scan file`), and Clear. A warning with filed (the card that holds it) shows the chip
 // "in card <card>" in place of its check box.
@@ -103,8 +103,9 @@
   // key's warning as last drawn ({ctx, repo, pw, p}), which File a fix card sends.
   // pick: the keys of the warnings checked; P: each project's warnings that have a check box, as last drawn ([key]).
   const S = { mark: new Map(), open: new Map(), said: new Map(), fold: new Set(), pick: new Set() }, W = new Map(), P = new Map();
+  const filters = new Map();
   // Where the warnings of pw (a scan's patternWarnings) go: shown, the table's ({kind, id, sev, at, sum, x}, itemParts());
-  // gone, "N dismissed ›"'s ({p, why}). Each warning once by key(x), first in the scan's items, then in its
+  // gone, the dismissed list's ({p, why}). Each warning once by key(x), first in the scan's items, then in its
   // dismissedItems; its mark (marks.get(key), what was last sent from this page) wins over where the scan put it until
   // a record that holds its write is drawn, and is then dropped: release-scan dismiss and keep move the warning in the
   // last scan's record as they write the store (commands/release-scan.sh). Each such write, and each scan, gives the
@@ -182,13 +183,22 @@
   const what = (p) => `${p.id} at ${p.at}`;
   function dismissEls(ctx, repo, pw, p) {
     const k = keyOf(repo, pw, p.x), w = { ctx, repo, pw, p };
-    W.set(k, w);
     if (!S.open.has(k)) return [button(ctx, 'Dismiss', 'release-scan-dismiss-open', `Dismiss ${what(p)}`, k, w, (key, w) => { S.open.set(key, ''); w.ctx.redraw(); })];
-    const f = ctx.h('input', 'release-scan-why');
+    const drawer = window.DASH_APP.use('verify-ui', ctx).inlineDismissEl(() => dismiss(k, w), () => {
+      S.open.delete(k);
+      ctx.redraw();
+    });
+    drawer.classList.add('vfy-drawer');
+    const f = drawer.querySelector('input'), submit = drawer.querySelector('button');
+    f.classList.add('release-scan-why');
+    submit.dataset.act = 'release-scan-dismiss';
+    submit.dataset.warn = k;
+    submit.classList.add('release-scan-btn');
+    submit.setAttribute('aria-label', `Dismiss ${what(p)} with this reason`);
     f.type = 'text'; f.maxLength = WHY_MAX; f.placeholder = 'Why it is a false hit, one line'; f.value = S.open.get(k); f.dataset.warn = k;
     f.setAttribute('aria-label', `Why ${what(p)} is a false hit`);
     f.addEventListener('input', () => { S.open.set(f.dataset.warn, f.value); });
-    return [f, button(ctx, 'Dismiss', 'release-scan-dismiss', `Dismiss ${what(p)} with this reason`, k, w, dismiss)];
+    return [drawer];
   }
   // Dismiss with the reason typed: none sends nothing; else the warning leaves the table at once, and comes back on a refusal.
   function dismiss(k, w) {
@@ -232,7 +242,7 @@
       w.ctx.redraw();
     });
   }
-  // "N dismissed ›": each dismissed warning ({p, why}) with its reason and Keep.
+  // Each dismissed warning ({p, why}) with its reason and Keep.
   function goneFold(ctx, repo, pw, rows, repoUrl) {
     const h = ctx.h, det = h('details', 'release-scan-dismissed'), ul = h('ul', 'release-scan-gone-list');
     det.open = S.fold.has(repo);
@@ -243,13 +253,19 @@
         fill(ctx, h('span', 'release-scan-reason'), why ? `Reason: ${why}` : 'No reason kept.', repoUrl, pw), keepEl(ctx, repo, pw, p));
       ul.append(li);
     });
-    det.append(h('summary', 'release-scan-dismissed-head', `${rows.length} dismissed ›`), ul);
+    det.append(h('summary', 'release-scan-dismissed-head', `Dismissed Warnings (${rows.length})`), ul);
     return det;
   }
   // ---- File a fix card ----
   // The card that holds warning x (filed: an issue number or a card id), or ''.
   const filedOf = (x) => (typeof x.filed === 'string' ? one(x.filed) : Number.isInteger(x.filed) && x.filed > 0 ? String(x.filed) : '');
   const picked = (repo) => (P.get(repo) || []).filter((k) => S.pick.has(k));
+  function scanChoices(shown, kind, query) {
+    const q = query.trim().toLowerCase();
+    const visible = shown.filter((p) => (kind === 'All' || p.kind === kind) && (!q || itemLine(p.x).toLowerCase().includes(q)));
+    const eligible = new Set(shown.filter((p) => !filedOf(p.x) && dismissable(p.x)));
+    return { visible, eligible, selectable: visible.filter((p) => eligible.has(p)) };
+  }
   // A check box (sh-pick, as a Self-heals row's) on, whose change gives fn its data-warn (a key or a project) and whether it is checked.
   function pickBox(ctx, act, aria, on, data, fn) {
     const lab = ctx.h('label', 'rules-check sh-pick'), b = ctx.h('input');
@@ -275,7 +291,7 @@
     ctx.twice(file, 'spend', 'Click again to file 1 fix card', () => fileCard(ctx, file.dataset.repo));
     clear.type = 'button'; clear.dataset.act = 'release-scan-clear'; clear.dataset.repo = repo;
     clear.addEventListener('click', () => { picked(clear.dataset.repo).forEach((k) => S.pick.delete(k)); ctx.redraw(); });
-    bar.append(h('strong', 'sh-bar-n', `${ks.length} selected`), file, clear);
+    bar.append(h('span', 'board-label', repo), h('strong', 'sh-bar-n', `${ks.length} selected`), file, clear);
     return bar;
   }
   // File a fix card's second click: release-scan-file with the project's checked warnings; they are cleared at once,
@@ -289,23 +305,23 @@
       (t) => `${line(t.replace(/^conveyor: release-scan: f/, 'F'))}: the next diff scan shows each warning filed "in card <card>".`);
     ctx.redraw();
   }
-  function warnTable(ctx, items, repoUrl, pw, repo) {
+  function warnTable(ctx, items, repoUrl, pw, repo, keys) {
     const h = ctx.h, t = h('table', 'tests-table release-scan-table'), head = h('tr'), body = h('tbody'), thead = h('thead');
-    const sev = items.some((p) => p.sev), keys = items.filter((p) => !filedOf(p.x) && dismissable(p.x)).map((p) => keyOf(repo, pw, p.x));
-    P.set(repo, keys);
+    const sev = items.some((p) => p.sev);
     const all = h('th', 'release-scan-pick'); all.scope = 'col';
-    all.append(keys.length ? pickBox(ctx, 'release-scan-pick-all', 'Check or clear all the warnings', keys.every((k) => S.pick.has(k)), repo,
-      (r, on) => (P.get(r) || []).forEach((k) => { if (on) S.pick.add(k); else S.pick.delete(k); })) : h('span', 'sr-only', 'Pick'));
+    all.append(keys.length ? pickBox(ctx, 'release-scan-pick-all', 'Check or clear visible warnings', keys.every((k) => S.pick.has(k)), repo,
+      (r, on) => keys.forEach((k) => { if (on) S.pick.add(k); else S.pick.delete(k); })) : h('span', 'sr-only', 'Pick'));
     head.append(all);
     ['Kind', 'Id', ...(sev ? ['Severity'] : []), 'File:line', 'Summary'].forEach((x) => { const th = h('th', null, x); th.scope = 'col'; head.append(th); });
     const acts = h('th'); acts.scope = 'col'; acts.append(h('span', 'sr-only', 'Actions')); head.append(acts);
     const cell = (cls, ...xs) => { const td = h('td', cls); td.append(...xs); return td; };
     items.forEach((p) => {
-      const tr = h('tr', 'release-scan-row');
+      const tr = h('tr', 'release-scan-row vfy-card');
+      if (p.sev) tr.classList.add(`sev-${p.sev}`);
       tr.append(cell('release-scan-pick', ...pickEls(ctx, repo, pw, p)), cell('release-scan-kind', p.kind),
         cell('release-scan-idcell', ...(p.id ? [idChip(ctx, p.id)] : [])), ...(sev ? [cell('release-scan-sev', p.sev || '—')] : []),
         fill(ctx, h('td', 'release-scan-at'), `\`${p.at}\``, repoUrl, pw), fill(ctx, h('td', 'release-scan-sum'), p.sum, repoUrl, pw),
-        cell('release-scan-acts', ...(dismissable(p.x) ? dismissEls(ctx, repo, pw, p) : [])));
+        cell('release-scan-acts', ctx.copyActs(p.at, 'Copy ref'), ...(dismissable(p.x) ? dismissEls(ctx, repo, pw, p) : [])));
       body.append(tr);
     });
     thead.append(head); t.append(thead, body);
@@ -353,8 +369,29 @@
     // On the table's rows and the warnings the record does not keep, not the scan's count: a warning kept here after a
     // scan that counted it dismissed is a row, and one not kept is still a warning when each kept row is dismissed.
     if (shown.length || n > kept) li.append(legend(ctx, shown));
-    P.set(repo, []);
-    if (shown.length) { const t = warnTable(ctx, shown, repoUrl, pw, repo), bar = barEl(ctx, repo); li.append(...(bar ? [bar] : []), t); }
+    const ui = window.DASH_APP.use('verify-ui', ctx), tiles = h('div', 'vfy-kpis');
+    tiles.append(ui.kpiTileEl({ label: 'Release Diff Range', value: rangeOf(pw) }),
+      ui.kpiTileEl({ label: 'Active Warnings', value: shown.length + Math.max(0, n - kept) }),
+      ui.kpiTileEl({ label: 'Dismissed', value: gone.length }));
+    li.append(tiles);
+    if (shown.length) {
+      const state = filters.get(repo) || { kind: 'All', query: '' };
+      filters.set(repo, state);
+      const { visible, eligible, selectable } = scanChoices(shown, state.kind, state.query);
+      const key = (p) => keyOf(repo, pw, p.x), keys = selectable.map(key);
+      P.set(repo, Array.from(eligible, key));
+      eligible.forEach((p) => W.set(key(p), { ctx, repo, pw, p }));
+      const bar = ui.pillsEl(['All', ...Object.values(KINDS)], state.kind, (kind) => { state.kind = kind; ctx.redraw(); });
+      bar.append(ui.searchEl('Search warnings', state.query, (query) => { state.query = query; ctx.redraw(); }),
+        button(ctx, 'Reset', 'release-scan-reset', 'Reset warning filters', repo, null, () => { filters.delete(repo); ctx.redraw(); }));
+      li.append(bar, ui.selToolbarEl(keys, new Set(picked(repo)), (next) => {
+        picked(repo).forEach((k) => S.pick.delete(k));
+        next.forEach((k) => S.pick.add(k));
+        ctx.redraw();
+      }));
+      if (visible.length) li.append(warnTable(ctx, visible, repoUrl, pw, repo, keys));
+      else say('No warnings match.');
+    }
     if (n > kept) say(`${n - kept} more not shown here.`);
     if (gone.length) li.append(goneFold(ctx, repo, pw, gone, repoUrl));
     if (S.said.has(repo)) say(S.said.get(repo));
@@ -381,10 +418,15 @@
     // Tests view (heads(), below), those of the project in view alone (inView()).
     render(el, d, ctx) {
       const ul = ctx.h('ul', 'rows'), top = inView(ctx, head.chips()), rows = releasing(d);
+      P.clear();
+      W.clear();
       ul.append(...rows.map((r) => scanRow(ctx, r)));
+      const bars = [...P.keys()].map((repo) => barEl(ctx, repo)).filter(Boolean);
       Object.assign(head, { said: saidOf(top), ctx });
       const body = rows.length ? ul : noScan(ctx);
-      ctx.patch(el, [...top, body]);
+      const dock = ctx.h('div', 'vfy-dock');
+      dock.append(...bars);
+      ctx.patch(el, [...top, body, ...(bars.length ? [dock] : [])]);
     },
     // Each second on the Tests tab: the Release Tier's chip turns to a warning as its last whole run passes the limit
     // with no new part (releaseChip() reads the clock), so the notices are built again and drawn when they differ. Bug:
@@ -414,5 +456,5 @@
     head.chips = chips;
     if (head.ctx && saidOf(inView(head.ctx, chips())) !== head.said && !head.ctx.later()) head.ctx.redraw();
   }
-  window.DASH_APP.part('release-scan', (shared) => { if (shared && typeof shared.list === 'function') list = shared.list; return { scanPart, diffPanel, scanTotal, heads, split, saidOf, sentRev, noScanText, inView }; });
+  window.DASH_APP.part('release-scan', (shared) => { if (shared && typeof shared.list === 'function') list = shared.list; return { scanPart, diffPanel, scanTotal, heads, split, scanChoices, saidOf, sentRev, noScanText, inView }; });
 })();

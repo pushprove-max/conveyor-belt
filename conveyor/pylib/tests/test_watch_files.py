@@ -2,12 +2,63 @@
 """Kept files and timeouts of the live snapshot writer."""
 # unit: conveyor/pylib/watch.py
 # unit: conveyor/pylib/snapshot/cleanup.py
+import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from pylib import locks, state, watch
+
+
+class PushFeed(unittest.TestCase):
+    def test_push_changes_reach_the_feed_within_five_seconds_without_a_build(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        stream = watch.Stream(folder.name, str(root / "cards"), folder.name)
+        self.addCleanup(shutil.rmtree, stream.github)
+        stream.started = True
+        path = root / "pushing"
+        clock = stream.snapped = 100.0
+        sent = []
+
+        def read(env, state):
+            self.assertEqual(env["CONVEYOR_SNAPWHY"], "kept")
+            push = json.loads(path.read_text()) if path.exists() else None
+            return mock.Mock(returncode=0, stdout=json.dumps({"health": {"pushing": push}})), None
+
+        def send(kind, **fields):
+            if kind == "snapshot":
+                sent.append((clock, fields["snap"]["health"]["pushing"]))
+
+        # Run each queued read on the polling thread so the virtual clock also dates the send.
+        def advance(delay):
+            nonlocal clock
+            if stream.pending:
+                self.assertEqual(stream.pending, "kept")
+                with mock.patch.object(stream.cond, "wait", side_effect=StopIteration), self.assertRaises(StopIteration):
+                    stream.snapshots()
+            clock += delay
+            if clock > 112:
+                raise StopIteration
+            if clock in (100.5, 101, 101.5, 104):
+                path.write_text(json.dumps({"stage": "hook" if clock == 104 else "tests", "done": int(clock * 2)}))
+                os.utime(path, (clock, clock))
+            if clock == 107:
+                path.unlink()
+
+        with mock.patch.object(watch, "time", monotonic=lambda: clock, time=lambda: clock, sleep=advance), \
+                mock.patch.object(watch.threading, "Thread"), mock.patch.object(watch, "run_snapshot", read), \
+                mock.patch.object(watch.Out, "send", send), self.assertRaises(StopIteration):
+            stream.run()
+        self.assertEqual([p and p["stage"] for _, p in sent], ["tests", "tests", "hook", None])
+        self.assertEqual(sent[1][1]["done"], 203)
+        for (at, _), wrote in zip(sent, (100.5, 101.5, 104, 107)):
+            self.assertTrue(0 <= at - wrote <= 5)
+        self.assertGreaterEqual(sent[1][0] - sent[0][0], 2)
 
 
 class ClearBuildFiles(unittest.TestCase):

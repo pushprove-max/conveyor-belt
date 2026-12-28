@@ -189,7 +189,7 @@ export type Drafts = { repo: string; tag: string; versions: string[] }
 // (pushLast: by loop, now for Push now, full for Push landed; started false when it never reached a commit, why then;
 // ahead, the commits of main at its end the remote still lacks), and unpushed, how many landed commits wait for a push.
 export type Push = {
-  repo: string; unpushed: number; batch: boolean
+  repo: string; unpushed: number; batch: boolean; unknown?: string
   running: { since: number | null; sha: string; stage: string; pid: number | null; log: string; line: string; sec: number | null; stale: boolean } | null
   last: { at: number | null; by: string; started: boolean; why: string; sha: string; ok: boolean; ahead: number | null; check: string; log: string } | null
 }
@@ -468,7 +468,8 @@ const pushOf =(repo: string, j: any): Push => {
   const r = h?.pushing, l = h?.pushLast
   return {
     repo, batch: j.control?.rules?.pushbatch === true, unpushed: Array.isArray(h?.unpushed) ? h.unpushed.length : 0,
-    running: r && typeof r === 'object' ? { since: time(r.since), sha: one(r.sha), stage: one(r.stage), pid: num(r.pid), log: one(r.log), line: one(r.line), sec: num(r.sec), stale: r.stale === true } : null,
+    unknown: one(r?.unknown),
+    running: r && !r.unknown && typeof r === 'object' ? { since: time(r.since), sha: one(r.sha), stage: one(r.stage), pid: num(r.pid), log: one(r.log), line: one(r.line), sec: num(r.sec), stale: r.stale === true } : null,
     last: l && typeof l === 'object' ? { at: time(l.time), by: one(l.by), started: l.started !== false, why: one(l.why), sha: one(l.sha), ok: l.ok === true, ahead: num(l.ahead), check: one(l.check), log: one(l.log) } : null,
   }
 }
@@ -1619,11 +1620,12 @@ const heldLines = (snap: Snap, w: number, lead: string): Line[] =>
 const LAST_PUSH_MS = 3_600_000
 const PUSH_STAGE: Record<string, string> = { tests: 'tests before the push running', ready: 'getting the push ready (worktree, dependencies, test slot)',
   hook: 'pre-push hook running', push: 'push running with no pre-push hook', ended: 'git push ended, finishing the push', pushed: 'pushed, waiting for GitHub' }
-const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (snap.pushes ?? []).filter(p => p.running || p.last).flatMap((p): Line[] => {
+const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (snap.pushes ?? []).filter(p => p.unknown || p.running || p.last).flatMap((p): Line[] => {
   const name = p.repo || snap.own || '', of = snap.loops.length > 1 && name ? `${name}: ` : '', r = p.running, l = p.last
   const room = w - cols(lead) - 2
   const wrap = (parts: string[], c: string) => wrapParts(parts.flatMap(t => pieces(t, room)), w, lead, ' · ', { c })
   const log = (f: string) => (f ? [`Log: ${f}`] : [])
+  if (p.unknown) return wrap([of + p.unknown], C.bad)
   if (r) {
     const on = r.sha ? ` on ${r.sha.slice(0, 12)}` : '', pid = r.pid === null ? '' : `pid ${r.pid}`
     if (r.stale) return wrap([`✗ ${of}push${on} is stale: its process${pid ? ` (${pid})` : ''} is gone and the push did not end`, ...log(r.log)], C.bad)

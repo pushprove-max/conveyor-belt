@@ -10,16 +10,17 @@
     proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, kindSaid, casesSaid, plural,
     failKinds, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, stepButtons, judged, rowActions, actionsHead,
-    selBar, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, placed, viewHas, headChips;
+    selBar, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, historyParts,
+    weakened, editsOf, editSaid, editIssue, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, placed, viewHas, headChips;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
   // (disabled when no file has the status that the chip counts).
   function figures(files, counts) {
-    const h = S.ctx.h, t = obj(tests().totals) || {}, st = obj(t.steps) || {}, el = h('div', 'rules-stats tests-figs');
+    const h = S.ctx.h, t = obj(tests().totals) || {}, st = obj(t.steps) || {}, el = h('div', 'rules-stats tests-figs vfy-kpis');
     const fig = (key, value, label) => {
       const by = MARKS.find(([k]) => k === key), x = h(by ? 'button' : 'div', by ? 'rules-stat rules-stat-open' : 'rules-stat');
+      x.classList.add('vfy-kpi');
       x.dataset.figure = key; x.append(h('span', 'rules-big', value), h('span', 'rules-what', label));
       if (by) {
         x.type = 'button'; x.dataset.act = `figure-${key}`; x.setAttribute('aria-pressed', String(S.filter === key));
@@ -36,8 +37,11 @@
         fig('slower', String(counts.slower || 0), 'Files slower than usual'),
         fig('waits', String(counts.waits || 0), 'Files that wait more than they work'));
     }
-    el.append(fig('wait', took(st.waitSec), `Slot wait, ${steps} test ${steps === 1 ? 'step' : 'steps'} in 7 days`),
-      fig('run', took(st.runSec), `Run time, the same ${steps === 1 ? 'step' : 'steps'}`));
+    const times = fig('wait', took(st.waitSec), `Slot wait, ${steps} test ${steps === 1 ? 'step' : 'steps'} in 7 days`);
+    const run = h('span', 'rules-what', `Run time: ${took(st.runSec)}`);
+    run.dataset.figure = 'run';
+    times.append(run);
+    el.append(times);
     return el;
   }
 
@@ -354,7 +358,7 @@
     if (!S.uid.has(dk(file))) S.uid.set(dk(file), `tests-row-${S.uid.size + 1}`);
     const bar = h('div', 'tests-tabs'), id = S.uid.get(dk(file));
     bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', `${file}: views`);
-    el.append(bar);
+    el.append(S.ctx.copyActs(file, 'Copy path'), bar);
     TABS.forEach(([k, words], i) => {
       const t = button(k === 'timeline' ? `${words} (${tlCount})` : words, 'btn-quiet tests-tab', `tab-${k}`, null, () => showTab(file, k));
       t.id = `${id}-tab-${k}`; t.tabIndex = k === on ? 0 : -1;
@@ -426,14 +430,17 @@
     const file = f.file, out = [];
     if (f.wholeOnly === true) return out;
     const editing = (what, key) => S.edit.has(`${dk(file)}|${what}`) || S.drafts.has(dk(key)) || S.pending.has(dk(key)) || (S.refused && S.refused.dk === dk(key));
-    if (editing('mark', `mark:${file}`)) {
-      out.push(row('mark', 'Mark as slow on purpose', 'No CPU test rule files an issue about this file', PACK, ...setting(`mark:${file}`, {
+    if (editing('mark', `mark:${file}`)) out.push(markEditor(file));
+    return out;
+  }
+  function markEditor(file) {
+    const editor = row('mark', 'Mark as slow on purpose', 'No CPU test rule files an issue about this file', PACK, ...setting(`mark:${file}`, {
         act: 'slow-mark', file, label: `Why ${file} is slow on purpose`, placeholder: 'Why it is slow on purpose', clear: 'Clear', ask: true,
         check: (v, set) => (v === '' ? (set === '' ? 'Type why the file is slow on purpose first.' : null) : null),
         send: (v) => control(v === '' ? ['slow-mark-clear', file] : ['slow-mark', file, v]),
-        said: (v) => (v === '' ? `${file} is no longer marked slow on purpose` : `${file} is marked slow on purpose`) })));
-    }
-    return out;
+        said: (v) => (v === '' ? `${file} is no longer marked slow on purpose` : `${file} is marked slow on purpose`) }));
+    editor.dataset.file = file;
+    return editor;
   }
   // The files of each status, by its key, in one pass over files (each marks() result cached for the draw).
   function countsOf(files) {
@@ -454,6 +461,15 @@
     const h = S.ctx.h, el = h('section', 'tests-files'), any = anyIssueUrl(files);
     const bar = filterBar(files, counts), find = searchBox();
     const q = S.query.trim().toLowerCase(), { shownFiles, col } = shownOf(files, q);
+    if (S.query || S.filter !== 'all') find.append(button('Reset filters', 'btn-quiet', 'reset-filters', null, () => {
+      S.filter = 'all';
+      S.query = '';
+      draw();
+    }));
+    const toolbar = window.DASH_APP.use('verify-ui', S.ctx).selToolbarEl(shownFiles.map((f) => f.file), S.sel, (next) => {
+      S.sel = next;
+      draw();
+    });
     const t = h('table', 'tests-table'), head = headRow(shownFiles, col), thead = h('thead'), body = h('tbody'); thead.append(head);
     if (!shownFiles.length) { const tr = h('tr', 'tests-none'), td = h('td', 'board-from', 'No test file matches'); td.colSpan = COLS.length; tr.append(td); body.append(tr); }
     // A page of rows, then each open file past it (a Health link opens one), then the shared Show more and Show all (ctx.more, #2628: all drawn froze the page); the search, filters
@@ -464,7 +480,7 @@
     const kept = S.el && S.el.querySelector('.tests-files > .show-more');
     const more = S.ctxs.tests.more('files', shownFiles, (part) => { if (drawn) { draw(); return; } drawn = true;
       part.concat(shownFiles.slice(part.length).filter((f) => S.open.has(f.file))).forEach((f) => body.append(...fileRow(f, q, any))); }, ROWS, kept);
-    t.append(thead, body); const wrap = h('div', 'tests-scroll'); wrap.append(t); el.append(find, bar, sortPick(shownFiles, col), wrap, more === kept ? more.cloneNode(true) : more);
+    t.append(thead, body); const wrap = h('div', 'tests-scroll'); wrap.append(t); el.append(find, bar, sortPick(shownFiles, col), toolbar, wrap, more === kept ? more.cloneNode(true) : more);
     return el;
   }
   // The filter chips over the table (table): All, and each status with its count of files.
@@ -654,20 +670,43 @@
   // ---- Test limits ----
   const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;  // a time as `test-settings history-start` takes it
   function limits() {
-    const h = S.ctx.h, el = section('tests-limits', 'Test limits', PACK), t = tests(), s = settings();
-    if (!t) return el;
-    const files = Object.entries(obj(s.files) || {}).filter(([, v]) => obj(v));
-    const items = (pick, words) => {
-      const ul = h('ul', 'tests-list'), got = files.filter(([, v]) => pick(v) !== null && pick(v) !== undefined);
-      got.forEach(([f, v]) => { const li = h('li', null, `${f}: ${words(pick(v))}`); li.dataset.file = f; ul.append(li); });
-      if (!got.length) ul.append(h('li', 'board-from', 'None'));
-      return ul;
-    };
-    el.append(row('purpose', 'Files slow on purpose', 'The CPU test rules file no issue about these files. Mark a file in its row, under More.', null, items((v) => (typeof v.slowOnPurpose === 'string' ? v.slowOnPurpose : null), (r) => r)));
+    const h = S.ctx.h, el = section('tests-limits section-box', 'Test Limits & Survey', PACK), s = settings();
+    const active = list(tests().files).filter((f) => window.CT_SHELL.activeTestFile(f) && !f.wholeOnly && typeof f.file === 'string');
+    const files = new Set([...Object.keys(obj(s.files) || {}), ...active.map((f) => f.file)]);
+    const chips = h('div', 'tests-filters'), pick = h('select', 'field');
+    pick.setAttribute('aria-label', 'Add a slow file');
+    pick.dataset.act = 'slow-add';
+    const prompt = h('option', '', 'Add a file…');
+    prompt.value = '';
+    pick.append(prompt);
+    for (const file of files) {
+      const reason = shown(`mark:${file}`);
+      if (!reason) continue;
+      const chip = h('span', 'chip chip-quiet tests-purpose');
+      chip.dataset.file = file;
+      S.ctx.text.fill(chip, `\`${file}\` · ${reason}`, null, new Set(), 'notes');
+      chip.append(button('×', 'btn-quiet', 'slow-remove', `Remove ${file}`, () => {
+        S.slowFile = file;
+        S.drafts.set(dk(`mark:${file}`), '');
+        draw();
+      }));
+      chips.append(chip);
+    }
+    for (const { file } of active) {
+      if (shown(`mark:${file}`)) continue;
+      const option = h('option', '', file);
+      option.value = file;
+      pick.append(option);
+    }
+    if (files.has(S.slowFile) && !shown(`mark:${S.slowFile}`)) pick.value = S.slowFile;
+    pick.onchange = (e) => { S.slowFile = e.currentTarget.value; draw(); };
+    el.append(row('purpose', 'Slow on purpose', 'The CPU test rules file no issue about these files.', null, chips, pick));
+    if (files.has(S.slowFile)) el.append(markEditor(S.slowFile));
     // #457's row, only when the snapshot names it. The pack's slowIssues has no effect now, so it has no row (issue 2641):
     // an On / Off toggle that changes nothing.
     const box = obj(s.box);
     if (box) el.append(row('box', 'Hard box for each test file', 'A test file gets no more CPU or memory than its test slot. The engine sets this. You cannot change it.', null, h('span', 'board-value', box.on === false ? 'Off' : 'On')));
+    el.append(history(), surveyPart());
     return el;
   }
   // Test history: "Test history starts at", the control record's testsFrom, which the snapshot gives as
@@ -799,6 +838,11 @@
   function still(root) {
     if (!S.busy) return;
     root.querySelectorAll('button, input, select, textarea').forEach((b) => {
+      if (b.matches('[data-local], .vfy-search, .vfy-kpi, .output-copy, [data-act="reset-filters"], input[type="checkbox"][data-act="suite-card"]')) return;
+      if (['pattern-preview', 'pattern-expand-specs', 'pattern-expand-IDs', 'pattern-entries', 'pattern-radar',
+        'pattern-search', 'pattern-sort', 'pattern-reset', 'pattern-copy', 'pattern-copy-ids', 'pattern-spec-copy',
+        'pattern-card', 'pattern-clear', 'pattern-harm', 'pattern-harm-all', 'pattern-harm-clear',
+        'pattern-drop', 'pattern-drop-all', 'pattern-drop-clear'].includes(b.dataset.act)) return;
       if (!['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'select-pick', 'more', 'timeline-all', 'judge-report', 'list-more', 'list-all'].includes(b.dataset.act) && !/^(sort|figure|tab|tl)-/.test(b.dataset.act || '')) b.disabled = true;
     });
   }
@@ -811,15 +855,16 @@
   // judge's line with Full report) keep their nodes. Another control (a setting's field, a pick), and its part, is put
   // in as its new copy at each draw: its handler reads the snapshot and the parts beside it in its copy. The field
   // the user is in is the one kept, when it is drawn the same (graft, rules-place.js): it takes its copy's handlers. A fold
-  // (details: Recent actions, the files not mapped, an answer's text) and a group of rows (an opened file's tabs, its
+  // (details: the files not mapped, an answer's text) and a group of rows (an opened file's tabs, its
   // Failures and actions, the Auto-file guards and rules) is a box of rows: it keeps its node, so it stays open, and
   // its rows are put in place in it (an open Debug a case box under them is put in as its new copy). A row's key is the data it shows (item: an edit by its card and file, an event, a failure, a match, a log
   // line), never its place in the list.
   const PLACE = { ids: ['item', 'file', 'limit', 'rule', 'figure', 'filter', 'id', 'issue', 'pane', 'act'],
     nest: ['section, ul, ol, li, table, thead, tbody, tr, th, td, details, summary, .tests-scroll, .tests-filters, .rules-stats',
       '.rules-row, .rules-key, .rules-marks, .tests-result-line, .tests-more, .tests-tabs, .tests-overview, .tests-latest',
+      '.vfy-kpis, .vfy-tabs, .vfy-scanbar, .vfy-selbar, .vfy-dismiss-bar, .vfy-quotes, .vfy-dock',
       '.tests-timeline, .tests-auto-guards, .tests-auto-rules, .tests-rule, .tests-failures, .tests-acts'].join(', '),
-    stay: 'button.btn, [data-act="search"], [data-act="select"], [data-act="select-all"], [data-act^="figure-"], a[href], details, summary' };
+    stay: 'button.btn, .vfy-search, [data-act="search"], [data-act="select"], [data-act="select-all"], [data-act^="figure-"], a[href], details, summary' };
   // A panel's box (cls) the parts go in: made with the panel's note at its first draw, or after a state (No tests to
   // show) took its place.
   function rootOf(el, cls) {
@@ -840,7 +885,7 @@
       return;
     }
     // Drawn inside placed() (a function, not the parts): a kept field takes the handlers the draw adds to its copy (carry, parts/app-parts.js).
-    const parts = () => (tests() ? [...headChips(), actionsHead(), limits(), history(), surveyPart(), autofile()].filter(Boolean)
+    const parts = () => (tests() ? [...headChips(), actionsHead(), limits(), autofile()].filter(Boolean)
       : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')]);
     placed(rootOf(el, 'tests tests-set'), parts, still, S.ctx, PLACE);
   }
@@ -860,7 +905,7 @@
   function testsParts(has, t, every, files, deleted, gone) {
     const parts = headChips();  // the nightly and Release-Tier notices head each view (parts/tests-suite.js)
     // The Suite speed box, beside the Test map (ct-board.css): parts/tests-suite.js
-    if (has('map')) parts.push(...(obj(S.d.testMap) ? [mapPart(S.d.testMap)] : []), suitePart());
+    if (has('map')) parts.push(...suitePart(obj(S.d.testMap) ? mapPart(S.d.testMap) : null));
     parts.push(...(has('patterns') ? [patternsPart()] : []), ...(has('reset') && !has('table') ? [resetPart()] : []));  // Commit patterns: parts/tests-patterns.js; Suite reset (its own view alone): parts/tests-reset.js
     if (!t) {
       // index.html's Commit Patterns view draws its box alone: it reads no test figures.
@@ -872,9 +917,8 @@
       if (S.filter !== 'all' && !counts[S.filter]) S.filter = 'all';
       parts.push(figures(files, counts), files.length ? table(files, counts) : noTimes());
     }
-    if (has('history')) parts.push(editsSection(every), ...(gone.length ? [removed(gone)] : []), ...(deleted.length ? [historicalSection(deleted, every)] : []));
+    if (has('history')) parts.push(...historyParts(every, files, deleted, gone, historicalSection));
     if (has('table') && S.sel.size) parts.push(selBar(files));
-    if (has('history')) parts.push(recent(files, deleted.concat(gone)));
     return parts;
   }
   function drawTests() {
@@ -891,8 +935,6 @@
     // read-only under Deleted from main in Edits, Removed & Actions; files a landed Optimize deleted or merged (removed) show under Removed by Optimize.
     const files = every.filter(activeTestFile), deleted = every.filter(historicalTestFile), gone = every.filter((f) => f.removed === true);
     pruneActiveState(files);
-    const wasRecent = el.querySelector('.tests-results');
-    if (wasRecent) S.recentOpen = wasRecent.open;
     // The table scrolls sideways when wider than the panel (ct-board.css): a new snapshot keeps its place.
     const side = el.querySelector('.tests-scroll'), left = side ? side.scrollLeft : 0;
     // An opened row's tab pane scrolls inside (ct-views.css): a new snapshot keeps the place read in it, by file and tab,
@@ -921,7 +963,7 @@
       failKinds, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box,
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, stepButtons, judged, rowActions,
       actionsHead, selBar, optsOf, gainOf, helpedChip, optParts, optRuns,
-      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
+      optRunSaid, historyParts, weakened, editsOf, editSaid, editIssue, surveyPart, autofile, anyIssueUrl,
       COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, viewHas, headChips } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { drawSet, drawTests };

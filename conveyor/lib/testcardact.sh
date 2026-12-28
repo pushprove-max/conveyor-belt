@@ -31,7 +31,7 @@ tcovlsums() { # <ids json> <cards json>
   done < <(jq -c --argjson ids "$1" '.[] | select(((.id | IN($ids[])) or (.card | IN($ids[]))) and .covered != null)' <<<"$2")
   printf '%s\n' "$out"
 }
-testcardact() { # <hold | release | shut> <card id>...
+testcardact() { # <hold | filedhold | release | shut> <card id>...
   local act=$1 lock rec ids bad x n st eid given='[]' again='[]' ov='{}'; shift
   ids=$(jq -cn '$ARGS.positional' --args "$@")
   if [ ! -s "$TACARDS" ]; then
@@ -96,7 +96,9 @@ testcardact() { # <hold | release | shut> <card id>...
   jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" --arg t "$x" --argjson ov "$ov" "$TAREDTITLE"' def named: (.id | IN($ids[])) or (.card | IN($ids[]));
     def mark: if has("foreman") then . else .foreman = (.held == true and redtitle) end;
     {cards: (if $a == "shut" then map(select((named and (.card == null or (.card | IN($g[])))) | not))
-      else map(if named then mark | (if $a != "hold" then
+      else map(if named then mark | (if $a == "filedhold" then
+          (if .held then . else .held = true | .filedheld = true end)
+        elif $a != "hold" then
           (if .covered then .ovlBuild = $ov[.id] | del(.covered) else . end) | del(.held, .reheld, .filedheld, .heldat)
         elif .held == true then .heldat = $t
         else .held = true | .reheld = true | .heldat = $t end)

@@ -13,6 +13,7 @@ serverturn() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
   fx_in 'recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 1
     CONVEYOR_STDB_SOCK=$recorddir/sock
+    '"${2:-:}"'
     recordstart || exit 1
     cardrun() { echo "started $2"; }
     upnext() { echo "local issue queue ran" >&2; return 1; }
@@ -31,7 +32,11 @@ serverturn() {
     }
     asking=1 building=0 cap=1 left=1 pct="" running=0 serve=1 started=0 ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=() ranon=()
-    turnpick; recordend; wait'
+    turnpick
+    if [ -n "${revivepid:-}" ]; then
+      wait "$revivepid" && [ ! -e "$recorddir/failed" ] && echo "revive answered"
+    fi
+    recordend; wait'
   grep -qx chosen "$T/$CASE/run.out" && ! grep -q 'local .* queue ran' "$T/$CASE/run.out" \
     || fail "the loop did not use the record server alone: $(cat "$T/$CASE/run.out")"
 }
@@ -39,6 +44,52 @@ t_pickserver() {
   serverturn :
   grep -qx "started 8" "$T/$CASE/run.out" && jq -se 'map(select(.step=="picked")) | length == 1 and .[0].issue == 8 and (.[0].serverSec | numbers > 0)' "$ST/cards.jsonl" >/dev/null \
     || fail "the loop missed the server choice or its duration: $(cat "$T/$CASE/run.out")"
+}
+
+# Only the real pick shows that progress frames leave the answer intact and start the chosen card.
+t_pickserverbusy() {
+  serverturn : "$(recordclock busy)"'
+    mkfifo "$STUB/picking" || exit 1
+    ( read -rt 30 ready <> "$STUB/picking" && recordask revive ) &
+    revivepid=$!'
+  grep -qx 'started 8' "$T/$CASE/run.out" && grep -qx 'revive answered' "$T/$CASE/run.out" \
+    && ! grep -q 'restarting the record server' "$T/$CASE/run.out" \
+    || fail "a busy record server lost the pick: $(cat "$T/$CASE/run.out")"
+}
+
+recordclock() {
+  echo "export RECORD_CASE=$1"
+  echo 'PYMOD="${PYMOD%import runpy*}$(<"$HERE/tests/helpers/recordclock.py")
+import runpy${PYMOD#*import runpy}"'
+}
+
+recordlost() {
+  setup '[]'
+  fx_in "$(recordclock "$1")"'
+    recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 1
+    CONVEYOR_STDB_SOCK=$recorddir/sock
+    trap recordend EXIT
+    recordstart || exit 2
+    before=$recordpid
+    recordask upnext <<< "{}"
+    [ "$?" = 69 ] || exit 3
+    recordtried=""
+    dispatchretry pick
+    [ "$before" != "$recordpid" ] && recordask turncards'
+  [ "$RC" = 0 ] && grep -qx 'reading ended' "$T/$CASE/run.out" && grep -q 'restarting the record server' "$T/$CASE/run.out" \
+    || fail "the loop did not replace the $1 record server: $(cat "$T/$CASE/run.out")"
+}
+
+# A blocked step must not keep its own server alive.
+t_pickserverstuck() {
+  recordlost stuck
+  grep -q 'timed out' "$T/$CASE/run.out" || fail "the stalled question did not time out"
+}
+
+# EOF during a question must cause an immediate restart without waiting for silence.
+t_pickserverkilled() {
+  recordlost killed
+  ! grep -q 'timed out' "$T/$CASE/run.out" || fail "the loop waited for a killed server"
 }
 # A hold after the answer used to waste the turn instead of starting #7.
 t_pickserverheld() {

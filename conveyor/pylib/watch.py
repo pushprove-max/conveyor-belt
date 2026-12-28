@@ -109,9 +109,11 @@ RETRIED_TAIL = 262144  # the end of retried.jsonl the retried line reads: retry 
 RETRIED_KEEP = 50
 PROOF_LIVE = '.unfixed.live'  # mainrun/<card>.unfixed.live: the live record of a bug card's proof run (testrun.sh)
 POLL = 0.5
+PUSH_EVERY = 2
 SNAPSHOT_LIMIT = 120  # bounds the read, including a first build with no kept view
 KILL_GRACE = 5  # after SIGTERM, the seconds a timed-out snapshot's process group has before SIGKILL
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
+               'pushing': 'push', 'pushlast': 'push',
                'record.error': 'record', 'dispatch.jsonl': 'record',
                'issues.json': 'record', 'loop.json': 'record', 'declined.jsonl': 'record', 'snapshot.live.json': 'kept',
                # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.
@@ -880,6 +882,7 @@ class Stream:
         # starts it.
         first_by = time.monotonic() + GITHUB_FIRST
         live_due, live_last, beat = False, 0.0, time.monotonic() + BEAT
+        push_due, push_next = False, 0.0
         while True:
             now = time.monotonic()
             if not self.started and (self.first_github.is_set() or now >= first_by):
@@ -887,6 +890,8 @@ class Stream:
             wait = min(beat, self.snapped + self.refresh_every(), now + POLL) - now
             if live_due:
                 wait = min(wait, live_last + LIVE_EVERY - now)
+            if push_due:
+                wait = min(wait, push_next - now)
             if not self.started:
                 wait = min(wait, 0.05)
             time.sleep(max(0.0, wait))
@@ -904,7 +909,9 @@ class Stream:
                         self.send_retried()  # before the snapshot, which can take long after a retry
                     if name == 'control.json' and self.started:
                         self.send_issues_now()
-                    if STATE_FILES[name] == 'kept':
+                    if STATE_FILES[name] == 'push' and self.started:
+                        push_due = True
+                    elif STATE_FILES[name] == 'kept':
                         # A publication or mode patch only asks for a read.
                         if self.started:
                             self.ask('kept')
@@ -927,6 +934,9 @@ class Stream:
                     live_due = True
             now = time.monotonic()
             beat_due = now >= beat
+            if push_due and now >= push_next:
+                push_due, push_next = False, now + PUSH_EVERY
+                self.ask('kept')
             if not loop_checked:
                 self.check_loop(beat_due)  # a loop whose process ended changes no file; on beat, ps checks pid reuse
             if live_due and now >= live_last + LIVE_EVERY:

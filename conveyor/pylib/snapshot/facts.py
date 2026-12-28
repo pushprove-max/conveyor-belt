@@ -12,6 +12,7 @@ The keys, each <key>=<value>, as the shell has them:
   tz                          TZ the caller runs in (the days are local days), empty for the daemon's own
   notes, counts               SNAPNOTES and SNAPCOUNTS (snapkeep, commands/snapshot.sh), empty for none
   versions                    VERSIONS (lib/paths.sh)
+  machineupdate               Machine policy and last check (lib/selfupdate.sh)
   remote, branch, owner       empty to read them from the pack (names(), lib/prompts.sh)
   shut, ownshut, engshut, nobenefit, cap0, lanesmax, maxreviews, efforts, snapkeep, pushkeep, flakydays, locklimit,
   tamax, tadebugmax, tadebuglimit, nodeps, lanekinds, nowmax, cardidre, clinames, clibin, clittl, limitcmd
@@ -74,7 +75,7 @@ CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobenefit", "cap0", "lanesmax", "maxreviews",
           "efforts", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax", "tadebuglimit", "nodeps",
           "lanekinds", "nowmax", "cardidre", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
-KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
+KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "machineupdate", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
         "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault", "privshut",
         "movedout", "healsfixre", "healsfixest", "panel")
@@ -82,7 +83,7 @@ KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
            "tadebuglimit", "nowmax", "clittl")
-JSONS = ("efforts", "lanekinds", "clibin", "bwhy", "healsdefault")
+JSONS = ("efforts", "lanekinds", "clibin", "bwhy", "healsdefault", "machineupdate")
 # The steps of healsdefault, each a model name (control-defaults.json).
 HEALSSTEPS = ("check.first", "check.second", "fix.fixer", "fix.judge", "fix.second")
 # The one shape of bwhy: each of its keys a text or a list of texts, as blockwhy() (lib/snapshot.sh) prints it.

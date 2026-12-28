@@ -584,14 +584,7 @@ your command ([conveyor/README.md](../conveyor/README.md)). A command that does 
 file runs whole when the change touches a line outside all cases, such as a helper or setup, when the file is new, or
 when no changed case is found in it. The card's test step says "the card ran 3 changed cases of 3 test files", and
 the Board shows this note with the step. The card also runs at most 5 of the test files linked to the
-other files of the change, as below, and the note says how many ran and how many did not. A test file past that
-limit can also run when its last pass read a file that the change touches, and the note counts it apart, but this
-is not a promise that it runs. Of the test files that a last pass adds in this way, the card runs at most
-`test.cardFiles` (in `.conveyor/project.json`), those that failed most recently first, and leaves out the rest even
-though their last passes read a changed file; the note says so. A file that
-most test files read, such as a shared test helper, does not count here: a last pass that read only such a file
-does not make its test file run. A changed test file (a path that `tests.patterns` matches) does not count here either:
-a last pass of a test file that read only another test file that changed does not make it run.
+other files of the change, as below, and the note says how many ran and how many did not. A saved pass does not add a test file to the list.
 
 If the change adds or changes no test file, the card runs 5 of the test files linked to the changed files:
 
@@ -696,8 +689,8 @@ card is still on the belt, when another card landed after it started, or when it
 runs tests** was on. A main-red fix card keeps its Test step always. The rule is refused while **Only the Test
 step runs tests** is on, and that rule is refused while this one is Off with 1 card: no test would run before a card
 lands. The card's test line has the result `skipped`, and its reason is `the rule Test step is Off with 1 card and
-Cards at once is 1: the card's own tests did not run`. The run before a push has no pass to reuse, so it runs each
-linked test file. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
+Cards at once is 1: the card's own tests did not run`. The run before a push has no pass from that step. It can
+still reuse a pass with the same inputs from an earlier run. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
 `teststep=on`.
 
 Use **Mutation check** on the Tests page to [check a file](../conveyor/README.md#mutation-checks).
@@ -834,7 +827,7 @@ an ordinary card runs only the files it adds or changes. The batch runs the Spin
 - each file of a case that failed in the card's last run
 
 This is the same for a card's own run and a run after a session changed the card. The test map, the links in
-`.conveyor/test-links.json`, the last passes and `test.changed` do not add a file to the list. They also do not
+`.conveyor/test-links.json` and `test.changed` do not add a file to the list. They also do not
 remove a Spine file from it. The list's reasons show `spine` for each Spine file. A "Main is red" fix card does not
 add links to `.conveyor/test-links.json`.
 
@@ -969,6 +962,11 @@ and `shellcheck`, and the values of `LANG`, `LC_ALL`, `LC_CTYPE` and `TZ`. Conve
 file, starting with the one it used last. It ignores passes from earlier versions of the trace format. If a key
 matches, Conveyor skips the file, prints `-- ok <file> (cached)` and counts it as passed. If only an older pass
 matches, Conveyor runs the file again.
+
+When a test loads a Bash file or imports a Python module, Conveyor can keep the pass after you change the body of
+a function the test did not call. It checks the functions the test called, the names and order of all functions,
+and the code outside them. If the test also reads the file as text or prints a function, Conveyor checks the whole
+file. It does the same if it cannot tell where functions start and end or if the call record is incomplete.
 
 When a test reads a folder linked from the main checkout by `linkFromMain`, Conveyor checks the link and the
 package files in each parent folder up to the checkout root. The test runs again when a matching file changes.
@@ -1153,7 +1151,7 @@ The rule `batchsize` (`rules.batchsize` in the control record) sets the most ent
 list or one docs sweep card holds. The number is from 1 to 20, and 10 at first. A control record with no `rules.batchsize`, or with a value
 that does not read, gives 10. `conveyor.sh control rules batchsize=<1-20>` sets it and refuses any other value. The
 row **Batch card size** on the Rules tab sets 1, 3, 5 or 10 entries, and also shows the number in force when it is
-another. The rule applies to each batch card and docs sweep card filed after you set it: by **File a batch card** and **File docs sweep card** on the Board, by
+another. The rule applies to each batch card and docs sweep card filed after you set it: by **Batch fix** and **File docs sweep card** on the Board, by
 `conveyor.sh heals batch` and `conveyor.sh heals docs`, and by the rules **Auto-file docs sweeps**, **Auto-file harm batches** and **Auto-file self-heals batches**. A card
 filed before keeps its entries.
 
@@ -2364,7 +2362,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in
   place of a follow-up. The card holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes
   to the queue, so you do not have to release it. The loop files it when the loop has a free slot. When it is off,
-  only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
+  only `conveyor.sh heals batch <area>` (or "Batch fix" on the Board) files one.
   `conveyor.sh control rules harmbatch=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
 - `rules.healbatch`: the rule Auto-file self-heals batches. It is off at first, and a control record with no
@@ -2372,7 +2370,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   self-heals list that has ready entries that are not harm batch entries and no open card holding one of those entries
   for that area (a card filed by hand with harm batch entries alone does not block it). The card
   holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes to the queue. The loop files it when the loop has a free slot. When it is
-  off, only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
+  off, only `conveyor.sh heals batch <area>` (or "Batch fix" on the Board) files one.
   `conveyor.sh control rules healbatch=on|off`, or **Auto-file self-heals batches** on the Board's Rules tab, sets it,
   and a preset holds it,
 - `rules.p2followups` sets how Conveyor files findings even at `reviewsmax` when a review has no P0 or P1.

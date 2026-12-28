@@ -41,8 +41,10 @@
     return a.startsWith(b) || b.startsWith(a);
   }
 
+  const UNKNOWN_POLICY = 'Update policy not known';
+
   function channelLabel(ch) {
-    return ch === 'main' ? 'Main' : 'Stable releases';
+    return ch === 'main' ? 'Main' : ch === 'releases' ? 'Stable releases' : UNKNOWN_POLICY;
   }
 
   function opVerb(kind) {
@@ -127,9 +129,7 @@
   function policyOf(cu) {
     const pol = isObj(cu && cu.policy) ? cu.policy : {};
     const mode = pol.mode === 'notify' || pol.mode === 'off' || pol.mode === 'auto' ? pol.mode : 'auto';
-    const channel = pol.channel === 'main' || pol.channel === 'releases'
-      ? pol.channel
-      : (cu && cu.channel === 'main' ? 'main' : 'releases');
+    const channel = pol.channel === 'main' || pol.channel === 'releases' ? pol.channel : null;
     const when = pol.when === 'window' ? 'window' : 'idle';
     const windowUtc = nonEmpty(pol.windowUtc);
     return { mode, channel, when, windowUtc };
@@ -537,8 +537,8 @@
       state,
       verChip: pulseVerChip(state, pin, drift, w, lat, run, upd),
       versionLine: pulseVersionLine(cu, drift, run),
-      policyLabel: pulsePolicyLabel(pin, pol),
-      metaLine: checking ? 'Checking GitHub releases…' : `${checkedPart} · ${channelLabel(pol.channel)}`,
+      policyLabel: pol.channel ? pulsePolicyLabel(pin, pol) : UNKNOWN_POLICY,
+      metaLine: checking ? 'Checking GitHub releases…' : pol.channel ? `${checkedPart} · ${channelLabel(pol.channel)}` : '',
       drift,
       actions: pulseActions(pin, drift, run, upd, admin, checking),
       readonlyNote: admin ? null : 'Checking and updating Conveyor requires an Admin account.',
@@ -571,12 +571,12 @@
 
   function healthVerText(cu, state, pin, drift, run, lat, w, upd) {
     const base = healthHostLabel(drift, run);
-    const ch = channelLabel(policyOf(cu).channel);
+    const channel = policyOf(cu).channel;
     const tVer = (w && w.target.version) || (lat ? lat.version : '');
     if (state === 'pinned' && pin) {
       return `${base} · Auto-update paused while pinned${upd && lat && lat.version ? ` · \`${lat.version}\` is out` : ''}`;
     }
-    if (state === 'uptodate' || state === 'off') return `${base} · Machine-wide channel: ${ch}`;
+    if (state === 'uptodate' || state === 'off') return channel ? `${base} · Machine-wide channel: ${channelLabel(channel)}` : base;
     if (state === 'blocked') return tVer ? `${base} · \`${tVer}\` stopped` : base;
     if (state === 'draining' || state === 'applying') return tVer ? `${base} · Target \`${tVer}\`` : base;
     return lat && lat.version ? `${base} · \`${lat.version}\` is out` : base;
@@ -604,12 +604,13 @@
         ? `${base} Auto-update skipped (\`${skipReason}\`).`
         : base;
     }
+    if (state === 'draining') return `Draining active work before switching to \`${(w && w.target.version) || (lat ? lat.version : 'the update')}\`.`;
+    if (state === 'applying' && w) return `Step ${w.step || 1} of 5 is running.`;
+    if (!pol.channel) return UNKNOWN_POLICY;
     if (state === 'pinned' && pin) {
       const when = typeof pinAgo === 'string' && pinAgo ? ` (${pinAgo})` : '';
       return `Pinned${pin.by ? ` by ${pin.by}` : ''}${when}. Unpin to resume ${pol.mode}.`;
     }
-    if (state === 'draining') return `Draining active work before switching to \`${(w && w.target.version) || (lat ? lat.version : 'the update')}\`.`;
-    if (state === 'applying' && w) return `Step ${w.step || 1} of 5 is running.`;
     if (state === 'off') return `${checkedPart}. Auto-update is off.`;
     if (state === 'uptodate') return `${checkedPart}. Auto-update is ${pol.mode}.`;
     return healthAutoNext(pol, checkedPart, skipReason);
@@ -781,7 +782,7 @@
     const activeN = activeCardsOf(cu, opts);
     const out = [
       { label: 'Open Conveyor Update details', hint: paletteStatusHint(state, pin, drift, w, lat, run, upd), group: 'Update', act: 'update-details' },
-      { label: 'Auto-update settings (Rules › All projects)', hint: `Mode: ${pol.mode} · ${pol.channel}`, group: 'Update', dest: 'rules', sub: 'projects' },
+      { label: 'Auto-update settings (Rules › All projects)', hint: pol.channel ? `Mode: ${pol.mode} · ${pol.channel}` : UNKNOWN_POLICY, group: 'Update', dest: 'rules', sub: 'projects' },
       { label: 'Open Telemetry › Health', hint: 'Version, launcher & service checks', group: 'Update', dest: 'telemetry', sub: 'health' },
     ];
     if (!admin) return out;
