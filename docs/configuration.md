@@ -970,6 +970,11 @@ file, starting with the one it used last. It ignores passes from earlier version
 matches, Conveyor skips the file, prints `-- ok <file> (cached)` and counts it as passed. If only an older pass
 matches, Conveyor runs the file again.
 
+When a test loads a Bash file or imports a Python module, Conveyor can keep the pass after you change the body of
+a function the test did not call. It checks the functions the test called, the names and order of all functions,
+and the code outside them. If the test also reads the file as text or prints a function, Conveyor checks the whole
+file. It does the same if it cannot tell where functions start and end or if the call record is incomplete.
+
 When a test reads a folder linked from the main checkout by `linkFromMain`, Conveyor checks the link and the
 package files in each parent folder up to the checkout root. The test runs again when a matching file changes.
 

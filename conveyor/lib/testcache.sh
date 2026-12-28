@@ -222,7 +222,7 @@ tc_links() { # <worktree>
 # digest holds the test's command (TC_CMD, set by the caller), the values of the environment names in TC_ENV and the
 # version of each tool in TC_TOOLS (installed apart from bash and the system, so an update of one changes no other
 # input: each tool .conveyor/test-machine.sh installs on its own, as the tracer does not record its paths). The manifest is hashed after the run, so a test that changes a file of the repository that it read is not one to keep.
-TC_SCHEMA=5 TC_KEEP=5000 TC_CANDIDATES=8 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
+TC_SCHEMA=6 TC_KEEP=5000 TC_CANDIDATES=8 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
 # No file in the change was read or checked for existence, and no parent folder was listed.
 tc_clean() { # <changed paths, one per line>, tc_lines on stdin
   awk 'FILENAME == ARGV[1] { if ($0 != "") { m[$0] = 1
@@ -262,7 +262,9 @@ tc_lines() ( # <manifest> [store|check] [worktree]
       testgit "$config" || return 1
     fi
   fi
-  python3 -IS "${CODE:-$HERE}/pylib/testdeps.py" "$1" "${2:-check}" "${TC_BATCH:-}" "${3:-}" "$config"
+  local parser=''
+  if grep -Eq '^[LR] .*\.sh(\s|$)' "$1"; then parser=$(cachedeps) || return 1; fi
+  python3 -IS "${CODE:-$HERE}/pylib/testdeps.py" "$1" "${2:-check}" "${TC_BATCH:-}" "${3:-}" "$config" "$parser"
 )
 # sharedtests also reads manifests by filename alone. Exclude earlier tracer generations here.
 tc_key() { local s; s=$(printf '%s\t%s' "$TC_SCHEMA" "$1" | p_sha256) && [ -n "$s" ] && printf '%s\n' "${s:0:16}"; } # <test file>
@@ -291,7 +293,8 @@ tc_inputs() {
 }
 # Hash those inputs with the current test file and each manifest line in order: an F or M path with its hash (cachesums() of the path alone: its mode and
 # blob, its link, folder, or `-` for missing), a D folder with the hash of its listing (each name in it, with a / after
-# a folder, the hidden ones too; untracked files count, as a glob sees them). Outside lines already carry their hash.
+# a folder, the hidden ones too; untracked files count, as a glob sees them). Outside and R lines already carry their
+# hash, checked by tc_lines before either a digest lookup or a changed-path check.
 tc_digest() { # <worktree> <test file> <checked lines>
   local d e p ls n=0 rc=0 inputs=${TC_CMD-}
   [ -n "$inputs" ] || inputs=$(tc_inputs '') || return 1
@@ -351,8 +354,8 @@ tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
   TC_STORED=''
   [ "$4" = 0 ] || return 0
   cachedeps > /dev/null || return 0
-  if ! l=$(TC_BATCH='' tc_lines "$3" store "$1" 2>&1); then
-    printf 'conveyor: the test cache did not keep %s. %s\n' "$2" "$l" | tee -a "$1.test" >&2
+  if ! l=$(TC_BATCH='' tc_lines "$3" store "$1" 2> >(tee -a "$1.test" >&2)); then
+    printf 'conveyor: the test cache did not keep %s.\n' "$2" | tee -a "$1.test" >&2
     return 1
   fi
   # A workspace can have its own package files and share the root lockfile.

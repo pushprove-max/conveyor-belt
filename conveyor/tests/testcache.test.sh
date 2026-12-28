@@ -11,6 +11,100 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 
+# A file read alone loses unused-body hits. A call recorded at return misses
+# exit and the slot's forks. A partial log must never turn a call into a hit.
+t_tcfunctions() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  setup '[]'
+  fx_wt ':' calls.test.sh 'set -e
+    . ./other.sh
+    . ./loaded.sh
+    ! true
+    prior
+    (sub)
+    job & wait "$!"
+    if type -t zygote_serve >/dev/null; then
+      # Only the slot builtin forks after loading and closes the inherited descriptors.
+      mkfifo ready
+      (zygote_serve ./socket "$$" request 0 ready && forked) &
+      server=$!
+      trap "kill $server; wait $server || :" EXIT
+      read -r status < ready
+      zygote_call ./socket ./loaded.sh
+    else forked; fi
+    . ./printed.sh
+    declare -f shown >/dev/null
+    . ./typed.sh
+    type typed >/dev/null
+    . ./read.sh
+    grep found read.sh >/dev/null
+    # A script launched like portable.sh launches diffid.py must not leave .. in a load record.
+    mkdir bin
+    python3 -BS bin/../probe.py
+    finish' other.sh 'sub() { echo shadowed; }' loaded.sh 'flag=yes
+prior() { [ "$?" = 1 ]; }
+sub() { echo child; }
+job() { echo background; }
+forked() { echo slot; }
+finish() { exit 0; }
+unused() { echo spare; }' printed.sh 'shown() { echo printed; }
+hidden() { echo hidden; }' typed.sh 'typed() { echo old; }' read.sh 'found() { echo found; }' \
+    probe.py 'import inspect, os, module, printed
+inspect.getsource(printed.shown)
+if not os.fork():
+    module.child()
+    os._exit(0)
+assert os.wait()[1] == 0
+module.finish()' module.py 'flag = True
+def child(): return 123
+def finish(): raise SystemExit(0)
+def spare(): return 456' printed.py 'def shown(): return 1
+def hidden(): return 2'
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'so=$(cachedeps) || exit 10
+    cd "$FXWT" || exit 11
+    TC_CMD=run m=$STUB/reads
+    CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bash calls.test.sh || exit 12
+    tc_store "$FXWT" calls.test.sh "$m" 0 && tc_check "$FXWT" calls.test.sh || exit 13
+    edit() {
+      local data
+      data=$(< "$1")
+      printf "%s\n" "${data/$2/$3}" > "$1"
+      if tc_check "$FXWT" calls.test.sh; then got=hit; else got=miss; fi
+      printf "%s\n" "$data" > "$1"
+      [ "$got" = "$4" ] || { echo "$1 $2 -> $3 gave $got"; exit 14; }
+    }
+    edit loaded.sh spare other hit
+    edit other.sh shadowed changed hit
+    for item in child background slot "exit 0" yes unused; do edit loaded.sh "$item" changed miss; done
+    edit loaded.sh "unused() { echo spare; }" "" miss
+    edit loaded.sh "flag=yes" "flag=yes
+added() { :; }" miss
+    for file in loaded.sh module.py; do
+      mapfile -t defs < "$file"
+      edit "$file" "${defs[-2]}
+${defs[-1]}" "${defs[-1]}
+${defs[-2]}" miss
+    done
+    edit printed.sh "echo hidden" "echo secret" miss
+    edit typed.sh old new miss
+    edit read.sh "echo found" "echo other" miss
+    if python3 -IS -c "import sys; sys.exit(not hasattr(sys, \"monitoring\"))"; then
+      edit module.py 456 789 hit
+    fi
+    for item in 123 SystemExit True spare; do edit module.py "$item" changed miss; done
+    edit module.py "def spare(): return 456" "" miss
+    edit module.py "flag = True" "flag = True
+def added(): pass" miss
+    edit printed.py 2 3 miss
+    TC_CMD=cut
+    : > "$m.calls"
+    tc_store "$FXWT" calls.test.sh "$m" 0 && tc_check "$FXWT" calls.test.sh || exit 15
+    edit loaded.sh spare other miss
+    edit module.py 456 789 miss'
+  [ "$RC" = 0 ] || fail "incorrect kept pass for a loaded function ($RC): $(tail -20 "$T/$CASE/run.out")"
+}
+
 # System reads used to discard a passing card file. Only two Test steps show whether dispatch skips it.
 t_tcsystem() {
   [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
