@@ -70,7 +70,7 @@
     history.append(histCount);
     histHead.append(history);
     const tools = h('div', 'sh-tools sh-dropped-tools'), q = h('input', 'sh-search sh-dropped-search'), chips = h('div', 'sh-chips sh-dropped-chips');
-    q.type = 'search'; q.value = S.dropQ; q.placeholder = 'Search dropped finding, file or card';
+    q.type = 'search'; q.value = S.dropQ;
     q.dataset.focus = 'dropped-search';
     q.setAttribute('aria-label', 'Search dropped entries by finding, file or card');
     const search = () => { S.dropQ = q.value; S.dropLimit = null; draw(S.m, true); S.ctx.textParts(pane); };

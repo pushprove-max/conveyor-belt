@@ -377,7 +377,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 .sh-pane .sh-area-name { margin-inline-end: auto; overflow-wrap: anywhere; }
 .sh-areas .sh-area-n { font-size: var(--fs-xs); }
 .sh-areas .sh-area-batch { min-height: 28px; font-size: var(--fs-xs); }
-.sh-areas .sh-area { background: var(--surface-2); min-width: 0; }
+.sh-areas .sh-area { min-width: 0; }
 @media (max-width: 699px) {
   .sh-pane .vfy-table thead { position: absolute; clip-path: inset(50%); }
   .sh-pane .vfy-table tr { display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
@@ -427,7 +427,6 @@ button.sh-tile[aria-pressed="true"], button.fact-count[aria-pressed="true"] { bo
 .sh-sort-log { display: flex; flex-direction: column; gap: var(--sp-1); }
 .sh-sort-log-lines { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .sh-area-group { display: flex; flex-direction: column; gap: var(--sp-2); }
-.sh-harm-section { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
 .sh-harm-section > .sh-section-head { margin-top: 0; }
 .sh-dropped-tools { margin-bottom: var(--sp-1); }
 /* Check which are fixed (parts/heals-check.js): its box under the tiles, three step cards side by side (stacked at phone
@@ -449,6 +448,7 @@ button.sh-tile[aria-pressed="true"], button.fact-count[aria-pressed="true"] { bo
 .sh-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .sh-area-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
 .sh-area { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.sh-area-group[data-group="ready"] .sh-area { border-left: 4px solid var(--accent); }
 .sh-area-top { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); }
 .sh-area-name { display: flex; flex-direction: column; min-width: 0; }
 .sh-group { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
@@ -632,7 +632,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-ssot-editor { display: flex; flex-direction: column; gap: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--border); }
 .sh-ssot-body-in { min-height: 110px; font-family: var(--mono); font-size: var(--fs-xs); resize: vertical; }
 .sh-ssot-fold-list { margin-top: var(--sp-2); }
-.sh-ssot-fold-list > li { padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+li.sh-ssot-fold-row { padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
 .sh-ssot-group { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .sh-ssot-group > .sh-section-head { margin-top: 0; }
 @media (max-width: 900px) {

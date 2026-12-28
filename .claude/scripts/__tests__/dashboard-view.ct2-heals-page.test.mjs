@@ -5,7 +5,7 @@
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page, two projects).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, deliver, settle, frames, STUB_RO, cases } from './dashboard-view.helpers.mjs';
+import { T0, deliver, settle, frames, STUB_RO, cases, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, two, live, snap, coreOf, key, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -667,6 +667,44 @@ const SSOT_FINDING = (pairId, condition, extra = {}) => ({
   scanId: SSOT_RUN, scanSha: SSOT_SHA, cardN: 1,
   card: { title: `Consolidate ${pairId.split(':')[0]}`, body: '## Cause\nDuplicated helper.\n\n## Done when\n- Single source used.' },
   status: 'Open', writtenAt: new Date(T0 - MIN).toISOString(), ...extra,
+});
+
+function auditPage(ssot, all = false) {
+  const d = two();
+  d.panels.declined.data.heals = [{ ...LIST('sample', 30, []), ssot: { open: [], dismissed: [], filed: [], ...ssot } }];
+  if (all) d.panels.declined.data.heals.push(LIST('widgetshop', 30, []));
+  return live({ query: '?tab=selfheals&view=ssot' + (all ? '' : '&project=sample') }, d);
+}
+
+test('Filed & Landed loses focus on row 51 when Show 50 more hides', () => {
+  const filed = Array.from({ length: 60 }, (_, i) => SSOT_FINDING(
+    'duplicate-helper:' + String(i).padStart(16, '0'), 'Exact copy', { status: 'Verified', filedIssue: i + 1 }));
+  const { document: doc } = auditPage({ filed });
+  doc.querySelector('.vfy-tabs button:nth-child(2)').click();
+  const rows = () => doc.querySelectorAll('[data-fold="filed"] tbody tr');
+  assert.equal(rows().length, 50);
+  const more = doc.querySelector('[data-fold="filed"] + * [data-act="list-more"]');
+  more.focus();
+  more.click();
+  assert.equal(rows().length, 60);
+  assert.ok(doc.activeElement === rows()[50], 'focus follows the first new finding');
+});
+
+test('Dismissed findings lose their box in All projects', () => {
+  const dismissed = [SSOT_FINDING('duplicate-helper:4444444444444444', 'Exact copy', { status: 'Dismissed' })];
+  const w = auditPage({ dismissed }, true);
+  w.document.querySelector('.vfy-tabs button:nth-child(3)').click();
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(1280).replaceAll('var(--sp-2)', '8px').replaceAll('var(--border)', 'black').replaceAll('var(--surface-2)', 'silver');
+  w.document.head.append(style);
+  const row = w.getComputedStyle(w.document.querySelector('.sh-ssot-group li.sh-ssot-fold-row'));
+  assert.deepEqual([row.padding, row.borderTopWidth, row.backgroundColor], ['8px', '1px', 'rgb(192, 192, 192)']);
+});
+
+test('A running first audit reports no findings before it finishes', () => {
+  const { document: doc } = auditPage({ run: { id: SSOT_RUN, state: 'running', start: new Date(T0 - MIN).toISOString() } });
+  assert.ok(doc.querySelector('.sh-ssot-running'));
+  assert.doesNotMatch(doc.querySelector('.sh-pane-ssot').textContent, /No open .* findings/);
 });
 
 test('SSOT Drift: an old draft cannot block filing a refreshed read-only preview', async () => {

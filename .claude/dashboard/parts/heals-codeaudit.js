@@ -798,10 +798,10 @@
   }
 
   function filedTable(inst, x, rows, many = false) {
-    const box = inst.deps.h('div', 'sh-filed');
+    const box = document.createDocumentFragment();
     inst.verify.table(box, ['Pair ID', 'Card', 'Issue', 'Verification', 'When'],
       rows.map(f => filedRowEl(inst, x, f, many)), 'No filed findings.');
-    return box;
+    return box.firstElementChild;
   }
 
   function filedRowEl(inst, x, f, many) {
@@ -935,7 +935,10 @@
       }
       out.push(list, ...more);
     } else if (data.open.length) out.push(workEl(inst, x, data));
-    else out.push(inst.nav.filters(data), firstAuditEl(inst, data));
+    else {
+      out.push(inst.nav.filters(data));
+      if (!isRunning(data.run)) out.push(firstAuditEl(inst, data));
+    }
     patch(sec, out);
   }
 

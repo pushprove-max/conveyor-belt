@@ -318,8 +318,7 @@
     return Array.from(by.values()).sort((a, b) => b.rs.length - a.rs.length || (!a.area) - (!b.area) || String(a.area).localeCompare(String(b.area)));
   }
   function ageLine(a) {
-    // Each entry counts in the part whose legend names its age (ageParts(), parts/heals-cards.js). A Real bug does not
-    // expire, so it is in no part: its share of the bar stays empty, and the label counts it apart.
+    // Real bugs do not expire, so the age line counts them separately.
     const { parts, unread, stay, unit, ends } = window.DASH_APP.use('heals-cards').ageParts(a.rs, num(a.rs[0] && a.rs[0].days));
     const names = !unit ? ['young', 'middle', 'leaving soon'] : [`0–${ends[0]} ${unit}s`, `${ends[0]}–${ends[1]} ${unit}s`, `${plural(ends[1], unit, `${unit}s`)} or more, leaving soon`];
     const age = h('p', 'sh-age', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}${stay ? `, no expiry: ${plural(stay, 'Real bug', 'Real bugs')}` : ''}`);
@@ -392,7 +391,7 @@
   // ---- the entries: toolbar, rows, detail panel, selection bar ----
   function toolbar() {
     const bar = h('div', 'sh-tools'), q = h('input', 'sh-search'), areaSel = h('select', 'sh-sort sh-area-filter'), sort = h('select', 'sh-sort'), chips = h('div', 'sh-chips');
-    q.type = 'search'; q.value = S.q; q.placeholder = 'Search finding, file or card'; q.dataset.focus = 'entries-search';
+    q.type = 'search'; q.value = S.q; q.dataset.focus = 'entries-search';
     q.setAttribute('aria-label', 'Search the entries by finding, file or card');
     q.addEventListener('input', () => { S.q = q.value; drawEntries(); });
     areaSel.setAttribute('aria-label', 'Filter the entries by area');

@@ -6,7 +6,8 @@
 // render/rowSig/checks, and in-place refreshes.
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { T0, full, deliver, next, refresh, settle, cases } from './dashboard-view.helpers.mjs';
+import { readFileSync } from 'node:fs';
+import { T0, full, deliver, next, refresh, settle, cases, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, live, snap, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -221,6 +222,39 @@ test('Subribbon: eight tabs with live counts switch panes and preserve ?list=doc
   assert.equal(new URL(wDocs.location.href).searchParams.get('list'), null);
   assert.deepEqual(activePane(wDocs), ['docs']);
   assert.equal(shown($(wDocs, '.sh-docs-area')), true);
+});
+
+test('Grey area surfaces, missing ready stripe and smaller harm box override the approved styles', async () => {
+  const entries = Array.from({ length: 10 }, (_, i) => ENTRY('b' + i, 'area:board'));
+  const w = show('?tab=selfheals', { entries: [...entries, ENTRY('e', 'area:engine')] });
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(1280).replaceAll('var(--surface)', 'white').replaceAll('var(--surface-2)', 'silver')
+    .replaceAll('var(--accent)', 'blue').replaceAll('var(--border)', 'black');
+  w.document.head.append(style);
+  const box = selector => w.getComputedStyle($(w, selector));
+  const ready = box('[data-group="ready"] .sh-area'), below = box('[data-group="below"] .sh-area');
+  assert.equal(ready.borderLeft, '4px solid rgb(0, 0, 255)');
+  assert.equal(below.borderLeftWidth, '1px');
+  for (const card of [ready, below]) assert.equal(card.backgroundColor, 'rgb(255, 255, 255)');
+  $(w, '#subribbon [data-sub="dropped"]').click();
+  await settle();
+  const harm = box('.sh-harm-section');
+  assert.deepEqual([harm.padding, harm.backgroundColor], ['16px', 'rgb(255, 255, 255)']);
+});
+
+test('Board guide misplaces the check chip and combines the fixed reason with the issue link', async () => {
+  const w = show('?tab=selfheals&view=entries', { dropped: [DROPPED('fixed', 'fixed', { dropped: { filed: 77 } })] });
+  const chip = $(w, '.sh-entries .sh-kind + .sh-row-area + .chip');
+  assert.equal(chip.textContent, 'Check: fixed, file unchanged');
+  $(w, '#subribbon [data-sub="dropped"]').click();
+  await settle();
+  const table = $(w, '.sh-dropped-list table');
+  const cell = label => table.tBodies[0].rows[0].cells[Array.from(table.querySelectorAll('th'), th => th.textContent).indexOf(label)];
+  assert.equal(cell('Reason').textContent, 'fixed on main');
+  assert.equal(cell('Issue / Card').querySelector('a').textContent, '#77');
+  const guide = readFileSync(new URL('../../../docs/board.md', import.meta.url), 'utf8');
+  assert.ok(guide.includes('After the kind and area of a checked entry'));
+  assert.ok(/\*\*Reason\*\*[^.]*fixed on main[^.]*\*\*Issue \/ Card\*\*[^.]*#77/.test(guide));
 });
 
 // Bug it catches (#3667): KPI tiles and Ready/Below area kind pills failed to jump into filtered Entries or Dropped & Harm,

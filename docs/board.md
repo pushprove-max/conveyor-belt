@@ -5125,14 +5125,14 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   rows. The live snapshot keeps all 30-day **Moved up to harm** entries, every row from the latest fix run, and the
   newest 200 remaining dropped entries. The badge and header show the exact total count; when entries are left out, the
   header also shows how many are loaded and the footer shows how many are not loaded. The **To Harm (30d)**
-  tile and section read all 30-day harm entries (from both dropped and re-listed expired marks). Each dropped row shows its
-  file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
-  with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
-  and a card ID (a card filed with no issue) is a chip with no link. Then come the judge's reason
+  tile and section read all 30-day harm entries (from both dropped and re-listed expired marks). In Dropped History,
+  **Reason** shows a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green) and
+  **Issue / Card** shows the issue link, such as #77, or a card ID with no link. The card is the one filed for
+  the entry or the one that fixed it. Each row shows the file and line. Expand the finding to read the judge's reason
   and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and the second reader's reason,
   such as Sonnet's.
   An entry that a landed card fixed does not, also when a check marked it before.
-  Before the kind of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
+  After the kind and area of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
   or "Check: unsure" with the date of the check.
   An entry that a fix run left open has the chip **Still open**, with "not a comment job" when its fix needs a code
   change. An entry that a fix run fixed shows in the dropped entries with **Landed · Haiku, judged** or **Landed ·
