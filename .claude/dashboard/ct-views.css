@@ -429,6 +429,63 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .mfa-qr { display: block; width: 216px; height: 216px; margin-top: var(--sp-2); border-radius: var(--radius-sm); }  /* the QR brings its own white ground */
 .mfa-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(24ch, 1fr)); gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 var(--sp-3); font-size: var(--fs-sm); white-space: nowrap; }
 
+/* Verify workspaces. The tile count sets the number of columns (3, 4 or 6). */
+.vfy-kpis, .vfy-quotes, .vfy-radar { display: grid; gap: var(--sp-2); overflow-wrap: anywhere; }
+.vfy-kpis { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.vfy-kpi, .vfy-card, .vfy-scanlive, .vfy-quotes > * {
+  min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text); overflow-wrap: anywhere;
+}
+.vfy-kpi { display: grid; gap: var(--sp-1); font: inherit; text-align: start; cursor: pointer; }
+.vfy-kpi:hover, .vfy-kpi.active { border-color: var(--accent); }
+.vfy-kpi.active { box-shadow: inset 0 -3px var(--accent); background: var(--surface-2); }
+.vfy-kpi-val { font-size: 1.5em; font-variant-numeric: tabular-nums; }
+.vfy-kpi-sub, .vfy-tab-pill { font-size: var(--fs-sm); }
+
+.vfy-scanbar, .vfy-tabs, .vfy-selbar, .vfy-dismiss-bar, .vfy-quote-head, .vfy-dock {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+}
+.vfy-scanbar { flex-wrap: nowrap; }
+.vfy-scanbar > *, .vfy-scanbar input, .vfy-scanbar select, .vfy-dismiss-bar input { min-width: 0; max-width: 100%; }
+.vfy-scanbar .btn-primary, .vfy-utility, .vfy-dock .btn-primary { margin-inline-start: auto; }
+.vfy-scanlive, .vfy-quotes pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; font-family: var(--mono); }
+.vfy-scanlive, .vfy-drawer { margin-top: var(--sp-2); background: var(--surface-2); }
+.vfy-tabs { border-bottom: 1px solid var(--border); }
+.vfy-tabs > button { padding: var(--sp-2); font: inherit; color: var(--text); background: var(--surface);
+  border: 0; border-bottom: 3px solid var(--surface); cursor: pointer; }
+.vfy-tabs > :is(.active, [aria-selected="true"]) { border-bottom-color: var(--accent); }
+.vfy-tab-pill { padding: 2px var(--sp-2); border-radius: 1rem; color: var(--quiet); background: var(--quiet-bg); }
+.vfy-tab-pill.urgent { color: var(--bad); background: var(--bad-bg); }
+.vfy-selbar, .vfy-dismiss-bar { padding-block: var(--sp-2); }
+.vfy-dismiss-bar input { flex: 1; }
+
+.vfy-card { border-left: 4px solid var(--quiet); }
+.vfy-card.sev-P0 { border-left-color: var(--bad); }
+.vfy-card.sev-P1 { border-left-color: var(--warn); }
+.vfy-card.sev-P2 { border-left-color: var(--purple); }
+.vfy-card.sev-P3 { border-left-color: var(--quiet); }
+.vfy-card.sev-ok { border-left-color: var(--ok); }
+.vfy-card.sev-info { border-left-color: var(--info); }
+.vfy-card.selected { background: var(--info-bg); }
+.vfy-card.dismissed { color: var(--quiet); background: var(--quiet-bg); }
+.vfy-guards { padding: var(--sp-2); color: var(--warn); background: var(--warn-bg); border-left: 3px solid var(--warn); }
+.vfy-drawer { padding: var(--sp-2); color: var(--text); }
+.vfy-card > summary, .vfy-drawer > summary { cursor: pointer; }
+.vfy-drawer textarea { width: 100%; font-family: var(--mono); }
+
+.vfy-quotes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.vfy-quote-head { justify-content: space-between; margin-bottom: var(--sp-2); }
+.vfy-radar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vfy-bars { list-style: none; }
+.vfy-bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1); margin-bottom: var(--sp-2); }
+.vfy-bars progress { grid-column: 1 / -1; width: 100%; height: .5rem; accent-color: var(--accent); }
+@media (max-width: 699px) {
+  .vfy-kpis, .vfy-quotes, .vfy-radar { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+  .vfy-scanbar, .vfy-tabs, .vfy-selbar, .vfy-dismiss-bar, .vfy-dock { flex-flow: column nowrap; align-items: stretch; }
+  .vfy-scanbar .btn-primary, .vfy-utility, .vfy-dock .btn-primary { margin-inline-start: 0; }
+  .vfy-dock > *, .vfy-dismiss-bar input { flex: none; }
+}
+
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes ring { from { opacity: .9; transform: scale(.98); } to { opacity: 0; transform: scale(1.03); } }
 @keyframes beat { from { transform: scale(1); } 50% { transform: scale(1.06); } to { transform: scale(1); } }
