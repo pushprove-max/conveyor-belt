@@ -440,7 +440,7 @@ fi
 # (health.landingPr with no merged time: its number, or a card it carried), each cut to card and pr. Every row whole,
 # its landed line about 35 KB, went past /units's size cap, and the pushes of other pull requests are never drawn.
 view='def win: if type == "object" then del(.costly) | if (.prev | type) == "object" then .prev |= win else . end else . end;
-  with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest", "release")))
+  with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "snapshotEvery", "summaryBuilding", "snapshotFailed", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest", "release")))
   | if (.control | type) == "object" then .control |= with_entries(select(.key | IN("order", "mode"))) else . end
   | if (.release | type) == "object" then .release |= with_entries(select(.key | IN("tag", "drafts"))) else . end
   | if (.fullTest | type) == "object" then .fullTest |=

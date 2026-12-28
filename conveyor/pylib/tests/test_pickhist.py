@@ -230,25 +230,35 @@ class PickHistTest(unittest.TestCase):
             for cid in ("c2", "c3"):
                 with mock.patch.object(summaries, "version", return_value="new"):
                     self.assertEqual(run_state(self.folder, ["append", "cards"], jline(card=cid).encode()), (0, "", ""))
-                with contextlib.closing(tables.opened(self.folder, ["cards"])) as db:
-                    self.assertEqual(db.execute("SELECT card FROM card WHERE card=?", (cid,)).fetchone(), (cid,))
+                # The owner used to import the entire raw file again after each foreign append.
+                with mock.patch.object(tables, "insert", wraps=tables.insert) as insert:
+                    with contextlib.closing(tables.opened(self.folder, ["cards"])) as db, db:
+                        self.assertEqual(db.execute("SELECT card FROM card WHERE card=?", (cid,)).fetchone(), (cid,))
+                    insert.assert_not_called()
             self.assertEqual(fold.call_count, 2)
             with contextlib.closing(tables.opened(self.folder, ["cards"], config=config)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM card").fetchone(), (3,))
-                self.assertEqual(fold.call_count, 4)  # Only c2 and c3 need the server's row code.
+                self.assertEqual(fold.call_count, 2)  # Only the owner folds c2 and c3.
 
-    def test_foreign_rewrite_does_not_refold_unchanged_cards_awaiting_replay(self):
-        self.assertEqual(run_state(self.folder, ["append", "cards"], jline().encode()), (0, "", ""))
+    def test_foreign_rewrite_leaves_all_summary_rows_to_the_owner(self):
+        self.assertEqual(run_state(self.folder, ["append", "cards"], jline(title="longer").encode()), (0, "", ""))
         other = jline(card="c2")
         with mock.patch.object(summaries, "version", return_value="new"):
             self.assertEqual(run_state(self.folder, ["append", "cards"], other.encode()), (0, "", ""))
-            data = (jline(issue=3) + other).encode()
+            data = other.encode()
             with mock.patch.object(summaries.rowsview, "fold", wraps=summaries.rowsview.fold) as fold:
                 self.assertEqual(run_state(self.folder, ["rewrite", "cards"], data), (0, "", ""))
-                fold.assert_called_once()
-                self.assertEqual(fold.call_args.args[1]["card"], "c1")
+                fold.assert_not_called()
+            # A shorter file used to be imported again on every foreign read until the owner returned.
+            with mock.patch.object(tables, "insert", wraps=tables.insert) as insert:
+                with contextlib.closing(tables.opened(self.folder, ["cards"])) as db, db:
+                    self.assertEqual(db.execute("SELECT card FROM cards").fetchall(), [("c2",)])
+                insert.assert_not_called()
         with contextlib.closing(self.db()) as db:
-            self.assertEqual(db.execute("SELECT card FROM foreign_fold ORDER BY card").fetchall(), [("c1",), ("c2",)])
+            self.assertEqual(db.execute("SELECT card FROM card").fetchall(), [("c1",)])
+        # The raw table no longer names c1. The owner's next read must still remove its summary.
+        with contextlib.closing(tables.opened(self.folder, ["cards"])) as db, db:
+            self.assertEqual(db.execute("SELECT card FROM card").fetchall(), [("c2",)])
 
     def test_unchanged_window_skips_rows_while_writer_holds_wal(self):
         self.assertEqual(run_state(self.folder, ["append", "cards"], jline().encode()), (0, "", ""))
@@ -323,7 +333,7 @@ class PickHistTest(unittest.TestCase):
         self.assertEqual(rows[4]["reason"], "shut")
 
         con = self.db()
-        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 4)
+        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 5)
         stored = con.execute(
             "SELECT issue, card, step, result, time, picked_time, entry FROM pickhist WHERE source='ended' ORDER BY issue"
         ).fetchall()

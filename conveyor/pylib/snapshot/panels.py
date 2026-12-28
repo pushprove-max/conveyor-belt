@@ -255,9 +255,13 @@ def _panel_belt(records, cerr, belt, landed, behind):
              for r in records])
         if behind else None
     )
-    pushes, followups, by_repo = [], [], {}
+    pushes, followups, by_repo, snapshots = [], [], {}, []
     for r in records:
         s, p = g(r, "snap"), g(r, "repo")
+        if g(s, "snapshotAt") and g(r, "readAt"):
+            snapshots.append({"repo": p, "at": r["readAt"], "every": g(s, "snapshotEvery"),
+                              "building": g(s, "summaryBuilding") is True,
+                              "failed": g(s, "snapshotFailed") is not None, "down": g(r, "live") is False})
         unp, ft, lp, cr = g(s, "health", "unpushed"), g(s, "fullTest"), g(s, "health", "landingPr"), g(s, "checkRun")
         details = []
         for x in unp or []:
@@ -304,6 +308,7 @@ def _panel_belt(records, cerr, belt, landed, behind):
     return {
         "error": None,
         "data": {"cards": belt_cards, "cap": _cardcap(records), "building": bld_count,
+                 "snapshots": snapshots,
                  "behind": [{"repo": b["repo"], "at": b["at"]} for b in behind],
                  "pushes": pushes, "followups": followups, "byRepo": by_repo},
     }

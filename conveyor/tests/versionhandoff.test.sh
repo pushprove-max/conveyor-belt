@@ -198,10 +198,28 @@ t_conveyorcheckoutloop() {
     [ "$VRC" = 0 ] && [ "$(cat "$log")" = $'pack-ver\treran=1\tmain='"$R"$'\targs=no-such-cmd' ] \
       || fail "pack candidate did not take precedence over SAYS checkout: rc=$VRC out=$VOUT log=$(cat "$log" 2>/dev/null)"
 
+    # Board reads from the checkout used their own engine even when the live loop named another one.
+    local cmd
+    for cmd in watch snapshot perf; do
+      : > "$log"
+      _vh_run "${e[@]}" -- "$D/conveyor/conveyor.sh" "$cmd"
+      [ "$VRC" = 0 ] && [ "$(cat "$log")" = $'says-co\treran=1\tmain='"$R"$'\targs='"$cmd" ] ||
+        fail "$cmd missed the live checkout: rc=$VRC out=$VOUT"
+    done
+
     # Without checkout field, live loop.json hands off to VERSIONS/<commit>/conveyor/conveyor.sh.
     _vh_pack "$R" '{plugin:{commit:$c}}' --arg c "$A"
     jq -n --argjson p "$livepid" --arg s "$started" --arg c "$B" \
       '{pid:$p,started:$s,commit:$c,checkout:null}' > "$ST/loop.json"
+    local -a args
+    for cmd in 'snapshot --live' 'history test example.sh' 'work --json' 'tuning --json' 'clis status --json' cards \
+               'bench swe history' 'bench swe show run1'; do
+      : > "$log"
+      read -r -a args <<<"$cmd"
+      _vh_run "${e[@]}" -- "$D/conveyor/conveyor.sh" "${args[@]}"
+      [ "$VRC" = 0 ] && [ "$(cat "$log")" = $'pack-ver\treran=1\tmain='"$R"$'\targs='"$cmd" ] ||
+        fail "$cmd missed the installed loop: rc=$VRC out=$VOUT"
+    done
     : > "$log"
     _vh_run "${e[@]}" -- "$V/$A/conveyor/conveyor.sh" no-such-cmd
     [ "$VRC" = 0 ] && [ "$(cat "$log")" = $'pack-ver\treran=1\tmain='"$R"$'\targs=no-such-cmd' ] \
@@ -211,6 +229,9 @@ t_conveyorcheckoutloop() {
     rm -f "$co/conveyor.sh"
     jq -n --argjson p "$livepid" --arg s "$started" --arg c "$B" --arg h "$co" \
       '{pid:$p,started:$s,commit:$c,checkout:$h}' > "$ST/loop.json"
+    _vh_run "${e[@]}" -- "$D/conveyor/conveyor.sh" snapshot
+    [[ $VRC == 1 && $VOUT == *"commit ${B:0:7}"*"$co/conveyor.sh is missing"* ]] ||
+      fail "snapshot did not identify the missing loop engine: rc=$VRC out=$VOUT"
     _vh_run "${e[@]}" -- "$V/$A/conveyor/conveyor.sh" no-such-cmd
     [ "$VRC" = 1 ] && [ "$VOUT" = "conveyor: this is Conveyor commit ${A:0:7}, older than ${B:0:7}, which this project runs; nothing changed" ] \
       || fail "missing checkout script error changed: rc=$VRC out=$VOUT"

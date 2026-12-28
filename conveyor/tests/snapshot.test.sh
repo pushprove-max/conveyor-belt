@@ -352,7 +352,7 @@ t_snapkeptcommit() {
   loop snapshot --fresh > /dev/null || fail "no snapshot"
   snapage 20
   s=$(LC_ALL=C ps -o lstart= -p "$$") && read -r s <<<"$s" || fail "this shell's start could not be read"
-  jq -cn --argjson p "$$" --arg s "$s" --arg c "$c" '{pid: $p, started: $s, commit: $c, checkout: null}' > "$ST/loop.json" || fail "loop.json could not be written"
+  jq -cn --argjson p "$$" --arg s "$s" --arg c "$c" --arg h "$SRC" '{pid: $p, started: $s, commit: $c, checkout: $h}' > "$ST/loop.json" || fail "loop.json could not be written"
   exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
   out=$(loop snapshot | jq -c '[.health.loop, .health.commit]')
   exec {lk}>&-; rm -f "$ST/loop.json"

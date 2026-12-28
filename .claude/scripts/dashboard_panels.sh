@@ -494,6 +494,7 @@ _PANELS_JQ='
         # a record that is not. behind: those records.
         building: (if $behind != [] then [$R[] | . as $r | first($behind[] | select(.repo == $r.repo) | .building | numbers)
             // ([$belt[] | select(.repo == $r.repo and counted)] | length)] | add else null end),
+        snapshots: [$R[] | select(.snap.snapshotAt and .readAt) | {repo, at: .readAt, every: .snap.snapshotEvery, building: (.snap.summaryBuilding == true), failed: (.snap.snapshotFailed != null), down: (.live == false)}],
         behind: [$behind[] | {repo, at}], pushes: [$R[] | . as $r | .snap as $s | (INDEX($landed[] | select(.repo == $r.repo); .card)) as $day
           | {unreachable: ($r.unreachable == true),
              landed: [($s.health.unpushed // [])[] | $day[.card] | objects | {card, name, title, time, usd, estimate, track: {steps: .track.steps}}],

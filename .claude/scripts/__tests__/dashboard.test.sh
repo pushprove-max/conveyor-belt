@@ -173,9 +173,9 @@ q '.panels | all(.[]; has("error") and has("data"))' "every part is {error, data
 [ -z "$(find "$OUT" -maxdepth 1 \( -name '.run.*' -o -name '.data.js.*' \) | sed -n 1p)" ] || fail "a collect leaves no temporary file beside data.js: $(ls -A "$OUT")"
 
 # --- a host with nothing on it: every list is a measured empty list, never null ---
-q '.panels.belt == {error: null, data: {cards: [], cap: 6, building: null, behind: [],
+q '.panels.belt == {error: null, data: {cards: [], cap: 6, building: null, behind: [], snapshots: [],
   pushes: ([{repo: "sample", lastPushAt: (1794000000 | todate)}, {repo: "widgetshop", lastPushAt: null}]
-    | map(. + {unpushed: [], landed: [], pushing: null, pushError: null,
+    | map(. + {unreachable: false, unpushed: [], landed: [], pushing: null, pushError: null,
                control: {rules: null, landAs: null, prMerge: null},
                packLandAs: null, packPrMerge: null, landingMerged: null,
                fullTest: null, suite: null, landingPr: null, checkRun: null})),

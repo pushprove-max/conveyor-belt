@@ -617,7 +617,7 @@ snapprint() {
     printf -v rn '"recordsNow":%s,"recordsReadAt":%d.%03d,' "$readrows" $((ra / 1000)) $((ra % 1000))
   fi
   local sf; now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0)); snapfailjson
-  printf '{"snapshotAt":"%s","snapshotAge":%d.%03d,"recordsNewer":%s,"controlNewer":%s,%s%s' "$at" $((m / 1000)) $((m % 1000)) "$newer" "$ctl" "$sf" "$rn"
+  printf '{"snapshotAt":"%s","snapshotAge":%d.%03d,"recordsNewer":%s,"controlNewer":%s,%s%s%s' "$at" $((m / 1000)) $((m % 1000)) "$newer" "$ctl" "$sf" "$rn" "$summarybuild"
   # A card started since joins the belt (recordsNow's started) and its issue leaves the queue's lists, so it is not
   # shown in Queue and on the belt at once. One with no GitHub issue leaves the waiting cards (queue.cards: the entry
   # its picked line names, or its id among an entry's pins) and the main-red fix cards (queue.red: the commit its
@@ -852,9 +852,18 @@ if [ -n "$times" ]; then snaptimesprint; exit; fi
 if [ -z "$fresh" ] && [ ! -s "$KEPT" ]; then
   exec {cold}>>"$KEPT.wait.lock" && flock -w 600 "$cold" || { echo "conveyor: could not join the first build of $KEPT" >&2; exit 1; }
 fi
-refresh='' keptread=''
+refresh='' keptread='' summarybuild=''
 if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
   keptread=1
+  # A raw archive scan can take minutes. Keep the slow panels and overlay recordsNow until the builder releases the lock.
+  if [ "$panel" = live ] && [ -e "$ST/state.db.build.lock" ] && ! flock -n 8 8<"$ST/state.db.build.lock"; then
+    if [ -n "${CONVEYOR_SNAPREFRESH:-}" ]; then
+      snapdefer 1
+      exit
+    fi
+    summarybuild='"summaryBuilding":true,'
+    snapreply; exit
+  fi
   # A feed event can precede publication of the input markers. Check those only under the build lock.
   if [ "$1" != status ] && [ "${CONVEYOR_SNAPWHY:-}" != kept ] && { [ -n "${CONVEYOR_SNAPWHY:-}" ] || snapwanted; }; then refresh=1
   elif [ "$panel" = live ]; then snapreply; exit

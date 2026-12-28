@@ -66,6 +66,15 @@ class Archived(unittest.TestCase):
         with open(os.path.join(self.arch, name), "wb") as g:
             g.write(gzip.compress("".join(x + "\n" for x in lines).encode("utf-8")))
 
+    def local_loop(self):
+        # Keep the loop start stable when the fixture switches to UTC inside assemble.run.
+        started = mock.patch.object(asm.assemble.procs, "started", return_value="now")
+        started.start()
+        self.addCleanup(started.stop)
+        with open(os.path.join(self.st, "loop.json"), "w") as f:
+            json.dump({"pid": os.getpid(), "started": "now",
+                       "commit": "b" * 40, "checkout": CONVEYOR}, f)
+
     def test_large_archive_does_not_lock_out_writers_or_lose_a_concurrent_append(self):
         name = "cards-2026-11.jsonl.gz"
         with gzip.open(os.path.join(self.arch, name), "wb") as dst:
@@ -171,6 +180,7 @@ class Archived(unittest.TestCase):
             with mock.patch.object(records.summaries, "SCHEMA_VERSION", "old"), \
                     mock.patch.object(records.summaries, "version", return_value="old-code"):
                 records.tables.opened(self.st, ["cards"], config=config).close()
+            self.local_loop()
         if stopped:
             with mock.patch.object(builder, "fold", stop), self.assertRaisesRegex(RuntimeError, "stopped before publication"):
                 build()
@@ -367,6 +377,7 @@ class Archived(unittest.TestCase):
             with mock.patch.object(summaries, "RULE_VERSION", summaries.RULE_VERSION - 1), \
                     mock.patch.object(rowsio.rowsview, "row", old_row):
                 self.assertEqual(live_title(), "old title")
+            self.local_loop()
             with contextlib.closing(records.tables.connect(self.st)) as db:
                 config = records.summaries.settings(db)
                 original = builder.fold
@@ -395,12 +406,25 @@ class Archived(unittest.TestCase):
             with contextlib.closing(records.tables.connect(self.st)) as db:
                 config = summaries.settings(db)
                 with mock.patch.object(summaries, "RULE_VERSION", summaries.RULE_VERSION + 1):
-                    for change, ready in (({}, True), ({"state": "paused"}, True), ({"state": "stopped"}, False),
-                                          ({"checkout": "/x"}, False), ({"state": "running", "started": "old"}, False),
+                    for change, ready in (({}, True), ({"state": "paused"}, True), ({"state": "stopped"}, True),
+                                          ({"checkout": CONVEYOR}, False), ({"state": "running", "started": "old"}, True),
                                           ({"state": "running"}, True)):
                         with open(os.path.join(self.st, "loop.json"), "w") as f:
                             json.dump({**loop, **change}, f)
                         self.assertEqual(bool(summaries.current(db, self.st, config)), ready, change)
+
+                # A checkout loop used to lose its summaries to every installed reader, then rebuild on its turn.
+                self.local_loop()
+                with mock.patch.object(builder, "rebuild", side_effect=AssertionError("second build")):
+                    for _ in range(10):
+                        for foreign in (True, False):
+                            with mock.patch.object(summaries, "RULE_VERSION", summaries.RULE_VERSION + foreign), \
+                                    mock.patch.object(summaries, "__file__", "/other/pylib/summaries.py" if foreign else summaries.__file__):
+                                rc, _, err = asm.run_in(self.st, self.args + ["panel=live"])
+                                self.assertEqual(rc, 0, err)
+                                self.assertNotIn("reading the original records", err)
+                with open(os.path.join(self.st, "loop.json"), "w") as f:
+                    json.dump(loop, f)
 
                 # An incompatible Board must read the append without replacing the loop's tables or hiding it from the loop.
                 before = summaries.meta(db)
@@ -412,19 +436,29 @@ class Archived(unittest.TestCase):
                     self.assertIn("reading the original records", err)
                     self.assertIn(B, live)
                     self.assertEqual(summaries.meta(db), before)
+                self.local_loop()
                 with contextlib.closing(records.tables.opened(self.st, ["cards"], config=config)) as owner, owner:
                     self.assertEqual(owner.execute("SELECT card FROM card WHERE card=?", (B,)).fetchone(), (B,))
 
-            # The Board syncs a new line first. Its next read must leave the replay for the loop.
+            # Without a loop the first builder retains ownership, even across a raw cursor update.
+            os.unlink(os.path.join(self.st, "loop.json"))
             with open(os.path.join(self.st, "cards.jsonl"), "a") as f:
                 f.write(line(A, 1, "picked", "00:01:00") + "\n")
             with mock.patch.object(summaries, "RULE_VERSION", summaries.RULE_VERSION + 1):
                 for read in ("sync", "next read"):
                     with contextlib.closing(records.tables.opened(self.st, ["cards"], config=config)) as db, db:
-                        self.assertEqual(db.execute("SELECT card FROM foreign_fold").fetchall(), [(A,)], read)
+                        self.assertIsNone(db.execute("SELECT card FROM card WHERE card=?", (A,)).fetchone(), read)
+                        self.assertFalse(summaries.current(db, self.st, config))
             with contextlib.closing(records.tables.opened(self.st, ["cards"], config=config)) as db, db:
-                self.assertEqual(db.execute("SELECT card FROM foreign_fold").fetchall(), [])
+                self.assertEqual(db.execute("SELECT card FROM card WHERE card=?", (A,)).fetchone(), (A,))
                 self.assertTrue(summaries.current(db, self.st, config))
+
+            with open(os.path.join(self.st, "loop.json"), "w") as f:
+                json.dump(loop, f)
+            with mock.patch.object(summaries, "RULE_VERSION", summaries.RULE_VERSION + 1):
+                self.assertEqual(records.state.main(["state.py", self.st, "--rebuild"]), 0)
+                with contextlib.closing(records.tables.connect(self.st)) as db:
+                    self.assertEqual(summaries.meta(db)["code"], summaries.version())
 
     def test_unchanged_live_read_skips_card_rows_but_sees_new_append(self):
         records = asm.assemble.records

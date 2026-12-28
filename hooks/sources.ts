@@ -204,7 +204,7 @@ export type Push = {
 // own: the session's own project, whose cards carry no project name ('' or absent: none is). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
 // the host file in its order, its snapshot read or not (the METRICS lines' by project; absent: those of loops).
-export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; readyMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
+export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; readyMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number; why: string; every: number | null }[]; rates?: Rates[]; pipeline?: Pipeline[] }
 // A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline). from: as a Need's.
 export type Pipeline = { repo: string; issue: number; title: string; from?: Need['from'] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' | 'config' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
@@ -725,7 +725,7 @@ export const OLD_MAP_FETCH = `units: the test map is not shown: this project's e
 export const OLD_OWN_FETCH = `units: no project gets the keys on the live feed's board: this project's engine is too old to say which machine its record is on; ${newerEngine('a newer engine')}`
 export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null, ownAt: OwnAt | null = null, mapAt: number | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
   const mine = ownAt && sameMachine(f, ownAt.ssh) && f.records.some(r => r.repo === own && r.main === ownAt.main) ? own : ''
-  const b = boardFrom(f.host, f.records, mine, f.live)
+  const b = boardFrom(f.host, f.records, mine)
   // A card's pictures are found, and its actions (a held pipeline change's too) sent, on the machine and main
   // its snapshot was read at, not where the session's host file points.
   const ssh = f.local ? '' : f.ssh || null
@@ -759,10 +759,9 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
 
 // The cards of own, the session's own project, carry no project name (laneCard finds the Fast lane's card among them);
 // every other record's carry its repo. With no own (this checkout is no record's), every card carries its name.
-// live: the board is a live feed's whose stream is up (its file fresh, which the reader checks).
-const boardFrom = (name: string, records: { repo: string; json: unknown; retried?: string[] }[], own: string, live = false): Pick<State, 'snap' | 'note' | 'notes' | 'host'> => {
+const boardFrom = (name: string, records: { repo: string; json: unknown; retried?: string[]; readAt?: number | null; live?: boolean }[], own: string): Pick<State, 'snap' | 'note' | 'notes' | 'host'> => {
   const none = (why: string) => ({ snap: null, note: `${CANNOT} (${why})`, notes: [] as string[], host: name })
-  const read = records.map(r => ({ repo: r.repo, rec: parseRecord(own && r.repo === own ? '' : r.repo, r.json, r.retried) }))
+  const read = records.map(r => ({ ...r, rec: parseRecord(own && r.repo === own ? '' : r.repo, r.json, r.retried) }))
   const recs = read.map(r => r.rec).filter((r): r is Rec => !!r)
   if (!recs.length) return none(`${name} gave no snapshot`)
   const notes = read.filter(r => !r.rec).map(r => `units: the ${r.repo} snapshot cannot be read`)
@@ -775,9 +774,14 @@ const boardFrom = (name: string, records: { repo: string; json: unknown; retried
     note: '', notes, host: name,
     snap: {
       own: own && read.some(r => r.rec && r.repo === own) ? own : '',
-      // When each record's kept snapshot was made: ageNotes says its age when drawn. A live stream sends a snapshot only
-      // when something in it changes, so on a quiet belt an old one is still the current one: none kept then.
-      kept: live ? [] : read.flatMap(r => (r.rec?.snapshotAt != null ? [{ repo: r.repo, at: r.rec.snapshotAt }] : [])),
+      // The feed can be live while the snapshot stays old. Its readAt is on the Board's clock.
+      kept: read.flatMap(r => {
+        const at = r.readAt ?? r.rec?.snapshotAt
+        const json = r.json as any
+        const why = r.live === false ? 'The live feed is down.' : json?.summaryBuilding === true ? 'Conveyor is building the card summaries again.'
+          : json?.snapshotFailed ? 'The last refresh failed.' : ''
+        return r.rec && at != null ? [{ repo: r.repo, at, why, every: num(json?.snapshotEvery) }] : []
+      }),
       loops: read.flatMap(r => (r.rec ? [{ ...r.rec.loop, repo: r.repo }] : [])),
       // Your yes first, then the blocked cards; in each, the one waiting longest first.
       needs: recs.flatMap(r => r.needs).sort((a, b) => Number(b.yes) - Number(a.yes) || at(a.since) - at(b.since)),
@@ -2022,7 +2026,11 @@ const board = (s: State, snap: Snap, w: number, short: boolean, frame: number): 
 // Foreman's state is read from its folder, not from the snapshot.
 // A record's kept snapshot over a minute old says its age, counted at the time the view is drawn.
 export const ageNotes = (s: State): string[] =>
-  (s.snap?.kept ?? []).filter(k => s.now - k.at > 60_000).map(k => `units: the ${k.repo} snapshot is ${since(k.at, s.now)} old (made at ${clockOf(k.at)})`)
+  (s.snap?.kept ?? []).filter(k => s.now - k.at > 60_000).map(k => {
+    const why = k.why || (k.every != null && s.now - k.at < k.every * 1000
+      ? 'The next refresh is not due yet.' : 'The next snapshot has not arrived.')
+    return `units: the ${k.repo} snapshot is ${since(k.at, s.now)} old (made at ${clockOf(k.at)}). ${why}`
+  })
 const notesOf = (s: State): string[] => [...s.notes, ...ageNotes(s)]
 export const tableText = (s: State, w: number): string => (s.snap ? board(s, s.snap, w, false, 0) : [noteLine(s), ...foremanModel(s, w), ...engineModel(s, w), ...testMapModel(s, w)]).map(plain).join('\n')
 

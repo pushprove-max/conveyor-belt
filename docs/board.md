@@ -961,6 +961,14 @@ in place. When the feed is down or stale, the Board shows the snapshot alone, wi
 shows on the belt at once, with its title, issue and step, and its issue leaves Queue. Until the next snapshot is made,
 it shows "new card: details come with the next snapshot" in place of its model, and it has no cost or track.
 
+While a loop runs, the Board reads the project's live data, history, host activity, CLI status and
+benchmark results with the same copy of Conveyor as the loop.
+
+When a snapshot is more than 60 seconds old, Live Floor and `/units` show its age and why it is still on
+the screen. On an idle project, the next refresh may still be minutes away. The line says when it is
+not due yet. If Conveyor is building the card summaries again, the age applies to the last snapshot.
+The current step and its start time still come from the card records.
+
 The Declined panel's heading has two buttons that dismiss lines for good. **Dismiss all shown (n)** dismisses the
 lines that the panel shows now. **Dismiss all (n)** dismisses every line that the panel counts, also the lines it does
 not show. Click the button, then click it again. If the lines that the button counts change before the second click,
