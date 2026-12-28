@@ -17,7 +17,8 @@ let storePatterns = [];
 const shared = {
   S: {}, ACTS: {},
   tests: () => ({ patternScan: { patterns: storePatterns } }),
-  field: () => ({}), button: () => ({}), filedOf: () => null, editor: () => ({ cls: 'editor' }),
+  field: () => ({}), button: (_, cls, act) => ({ cls, dataset: { act } }), filedOf: () => null,
+  editor: () => ({ cls: 'editor' }), editOf: () => null,
   plural: (k, one, many) => `${k} ${k === 1 ? one : many}`,
   num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null),
   obj: (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null),
@@ -26,6 +27,22 @@ const shared = {
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/tests-patterns.js', import.meta.url), 'utf8'),
   { window: { DASH_APP: { part: (name, fn) => { api = fn(shared); } } } });
 const X = { id: 'p', signature: 'gnu-only-call', signatureKnown: true };
+test('proposalRows: searching a local edit must not select sibling cards or sort unknown rates first', () => {
+  const pats = [{ id: 'a', tier: 'LINT', severity: 'P1' }, { id: 'b', tier: 'REFACTOR', severity: 'P3', baselinePerWeek: 2 }];
+  const cards = [{ n: 3, pattern: 'a' }, { n: 1, pattern: 'a' }, { n: 2, pattern: 'b' }];
+  const edits = new Map([[3, { title: 'Edited text' }]]);
+  const ids = (f) => Array.from(api.proposalRows(pats, cards, edits, f), (r) => r.c.n);
+  assert.deepEqual(ids({}), [2, 1, 3]);
+  assert.deepEqual(ids({ sort: 'number' }), [1, 2, 3]);
+  assert.deepEqual(ids({ sort: 'severity' }), [1, 3, 2]);
+  assert.deepEqual(ids({ query: 'EDITED', tier: 'LINT' }), [3]);
+  assert.deepEqual(ids({ query: 'edited', tier: 'REFACTOR' }), []);
+});
+
+test('impactRow: a zero baseline cannot give a percentage change', () => {
+  const t = { before: { hits: 0, exposed: 40 }, after: { hits: 1, exposed: 50 }, outcome: 'Not lower after' };
+  assert.equal(api.impactRow(X, t).rate, '0 of 40 → 1 of 50');
+});
 const row = (t) => ({ ...api.landedRow(t, X) });
 // A plain-data node for ctx.h in the patternRow() cases: its parts kept in kids, its attributes and events dropped.
 const node = (tag, cls, text) => ({ tag, cls, text, dataset: {}, kids: [], setAttribute() {}, addEventListener() {},
@@ -143,11 +160,13 @@ test('patternRow: a card of a closed pattern can be neither chosen nor edited, a
     assert.equal(box.disabled, true);
     assert.equal(box.checked, false);
     assert.equal(has(card(shut).kids, 'editor'), false);
-    assert.equal(has(shut.kids, 'tests-act-row tests-patterns-dismiss'), false);
+    const canDismiss = (row) => row.kids.some((k) => k?.dataset?.act === 'pattern-dismiss');
+    assert.equal(canDismiss(shut), false);
     assert.deepEqual(shut.kids.filter((k) => k && (k.chip === 'Closed' || k.cls === 'tests-patterns-why')).map((k) => k.chip || k.text),
       ['Closed', WHY]);
     storePatterns = [{ id: 'p', status: 'proposed', closedReason: null }];
     const open = draw();
+    assert.equal(canDismiss(open), true);
     assert.equal(card(open).kids.find((k) => k && k.tag === 'input').disabled, false);
     assert.equal(has(card(open).kids, 'editor'), true);
   } finally { storePatterns = []; }

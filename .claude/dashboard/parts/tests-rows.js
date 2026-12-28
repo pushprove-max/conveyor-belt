@@ -799,6 +799,11 @@
   function still(root) {
     if (!S.busy) return;
     root.querySelectorAll('button, input, select, textarea').forEach((b) => {
+      if (b.matches('.vfy-kpi, .vfy-selbar button')) return;
+      if (['pattern-preview', 'pattern-expand-specs', 'pattern-expand-IDs', 'pattern-entries', 'pattern-radar',
+        'pattern-search', 'pattern-sort', 'pattern-reset', 'pattern-copy', 'pattern-copy-ids', 'pattern-spec-copy',
+        'pattern-card', 'pattern-clear', 'pattern-harm', 'pattern-harm-all', 'pattern-harm-clear',
+        'pattern-drop', 'pattern-drop-all', 'pattern-drop-clear'].includes(b.dataset.act)) return;
       if (!['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'select-pick', 'more', 'timeline-all', 'judge-report', 'list-more', 'list-all'].includes(b.dataset.act) && !/^(sort|figure|tab|tl)-/.test(b.dataset.act || '')) b.disabled = true;
     });
   }
@@ -818,6 +823,7 @@
   const PLACE = { ids: ['item', 'file', 'limit', 'rule', 'figure', 'filter', 'id', 'issue', 'pane', 'act'],
     nest: ['section, ul, ol, li, table, thead, tbody, tr, th, td, details, summary, .tests-scroll, .tests-filters, .rules-stats',
       '.rules-row, .rules-key, .rules-marks, .tests-result-line, .tests-more, .tests-tabs, .tests-overview, .tests-latest',
+      '.vfy-kpis, .vfy-tabs, .vfy-scanbar, .vfy-selbar, .vfy-dismiss-bar, .vfy-quotes, .vfy-dock',
       '.tests-timeline, .tests-auto-guards, .tests-auto-rules, .tests-rule, .tests-failures, .tests-acts'].join(', '),
     stay: 'button.btn, [data-act="search"], [data-act="select"], [data-act="select-all"], [data-act^="figure-"], a[href], details, summary' };
   // A panel's box (cls) the parts go in: made with the panel's note at its first draw, or after a state (No tests to

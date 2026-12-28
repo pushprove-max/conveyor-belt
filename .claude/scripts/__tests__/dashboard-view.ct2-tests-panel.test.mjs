@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests tab (index.html, panels/tests.js): what a Tests panel keeps across a reply, a project
-// switch and a part with no card run: the note a setting's answer is said in, Run scan's Started box, a closed scan
-// drawer after a second scan, a closed pattern out of its tier and in the Closed patterns fold, a checked card of a
+// switch and a part with no card run: the note a setting's answer is said in, Run scan's Started box, local specs,
+// a closed pattern out of its tier and in History, a checked card of a
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
@@ -188,25 +188,21 @@ test('Test settings: a Measure saved as flaky shows the count help of Limit befo
   assert.equal(help('runs'), 'This rule does not use this setting.', `${input}: the Runs in a row help`);
 });
 
-// Bug it catches: the drawer's toggle listener kept the scan it was first drawn for, and the redraw keeps the drawer
-// node when a second scan ends in the same view, so closing the second scan saved the first scan as closed and the
-// second opened again after a switch to File Explorer and back.
-test('Commit patterns: a second scan closed in the same view stays closed after a switch to File Explorer and back', async () => {
+const workspace = (w, name) => Array.from(tp(w).querySelectorAll('.vfy-tabs button')).find((b) => b.textContent === name).click();
+const patternAct = (w, act) => tp(w).querySelector(`[data-act="pattern-${act}"]`);
+
+test('Commit patterns: a second scan must not inherit an open spec or draft for the same card number', async () => {
   const d = snap(), at = (n) => ({ id: `scan-${n}`, start: new Date(T0 - 3600000 * (3 - n)).toISOString(), end: new Date(T0 - 3500000 * (3 - n)).toISOString(), patterns: [], cards: [] });
-  d.panels.tests.data.tests.patternScan = { latest: at(1) };
+  const scan = (n) => ({ ...at(n), cards: filingCards(1), patterns: [{ id: 'p1', tier: 'LINT', severity: 'P1', summary: 'Repeat', target: 'a' }] });
+  d.panels.tests.data.tests.patternScan = { latest: scan(1) };
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
-  const dr = () => tp(w).querySelector('.tests-patterns-drawer');
-  d.panels.tests.data.tests.patternScan = { latest: at(2) };
+  patternAct(w, 'preview').click();
+  type(patternAct(w, 'card-title'), 'Changed');
+  assert.ok(tp(w).querySelector('.tests-md'));
+  d.panels.tests.data.tests.patternScan = { latest: scan(2) };
   next(w, d); await settle();
-  assert.equal(dr() && dr().open, true, 'the second scan does not open in a drawer');
-  dr().open = false;
-  await settle();
-  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
-  await settle();
-  w.document.querySelector('#subribbon [data-sub="patterns"]').click();
-  await settle();
-  assert.ok(dr(), 'Commit Patterns has no scan drawer after the switch back');
-  assert.equal(dr().open, false, 'the second scan, closed in the same view, opened again after a switch to File Explorer and back');
+  assert.equal(tp(w).querySelector('.tests-md'), null);
+  assert.equal(patternAct(w, 'card-title').value, 'Check');
 });
 
 // Commit patterns with the store xs: the newest scan gives p1 and c1. The scan starts 24 hours, 1 minute and 40 seconds
@@ -222,6 +218,11 @@ const closedScan = (xs, cards = [], clusterBatches = [], clusters = []) => {
 async function startFiling(cards, families) {
   const w = closedScan([{ id: 'p1', status: 'proposed' }], cards, [], families);
   await settle();
+  if (families) {
+    workspace(w, 'Self-Heal Triage');
+    assert.equal(tp(w).querySelectorAll('.tests-patterns-family').length, families.length, 'families outside the model sample disappeared');
+    workspace(w, 'Proposals');
+  }
   w.DASH_APP.update.setMe({ role: 'admin' });
   let answer;
   w.replies = { control: new Promise((r) => { answer = r; }) };
@@ -239,7 +240,14 @@ test('Commit patterns: filing 22 cards lost the first-wave prerequisite of the s
   }));
   const families = Array.from({ length: 20 }, (_, i) => ({ id: `group-${i}`, count: 2, areaCount: 1 }));
   const { w, answer, requests } = await startFiling(cards.reverse(), families);
-  assert.equal(tp(w).querySelectorAll('.tests-patterns-family').length, 20, 'families outside the model sample disappeared');
+  // Filing used to lock local controls, so a collapsed spec could not be read until the request ended.
+  assert.equal(patternAct(w, 'file').disabled, true);
+  for (const act of ['search', 'sort', 'reset', 'expand-specs', 'spec-copy', 'card', 'clear']) {
+    assert.equal(patternAct(w, act).disabled, false, act);
+  }
+  assert.equal(tp(w).querySelectorAll('.vfy-kpi:enabled').length, 4);
+  patternAct(w, 'preview').click();
+  assert.ok(tp(w).querySelector('.tests-md'));
   // Switching projects before the first reply stopped filing and left an empty result.
   showAt(w, 'widgetshop');
   w.replies.control = reply('Card 22: #122');
@@ -286,22 +294,64 @@ test('Commit patterns: Drop sent departed ids and hid refusals away from the but
   deliver(w, d);
   data.healsOpen = ['h2', 'h3'];
   next(w, d); await settle();
+  workspace(w, 'Self-Heal Triage');
   const row = (kind) => tp(w).querySelector(`.tests-patterns-${kind} .tests-act-row`);
   const press = (kind) => row(kind).querySelector('button').click();
   assert.match(row('drop').textContent, /Drop 2 stale\/duplicate/);
   assert.equal(tp(w).querySelectorAll('.tests-patterns-drop input').length, 2);
   w.replies = { control: { ...reply('list locked'), ok: false, status: 409 } };
-  press('drop'); press('drop');
+  const arm = (kind) => {
+    const before = w.posts.length;
+    patternAct(w, kind + '-clear').click();
+    assert.equal(row(kind).querySelector('button').disabled, true);
+    patternAct(w, kind + '-all').click();
+    press(kind);
+    assert.equal(w.posts.length, before, 'first click sent ' + kind);
+    assert.match(row(kind).textContent, /Click again/);
+  };
+  arm('drop');
+  arm('drop');
+  press('drop');
   assert.match(row('drop').textContent, /Sending/);
   await settle();
   assert.deepEqual(w.posts.at(-1).body.args, ['drop', 'h2', 'h3']);
   assert.match(row('drop').textContent, /Not done: .*list locked/);
   w.replies.control = reply('filed one card');
-  press('harm'); press('harm');
+  arm('harm'); press('harm');
   await settle();
   assert.deepEqual(w.posts.at(-1).body.args, ['harm', 'h2']);
   assert.match(row('harm').textContent, /filed one card/);
   assert.match(row('drop').textContent, /Drop 1 stale\/duplicate/);
+});
+
+test('Commit patterns: a refresh hid the armed batch question and a family sample could enter the batch', async () => {
+  const d = snap(), data = d.panels.tests.data;
+  data.healsOpen = ['first', 'second', 'sample'];
+  data.tests.patternScan = { latest: { id: 'scan', patterns: [], cards: [],
+    clusterBatches: [{ id: 'group1', area: 'lib', ids: ['first'] }, { id: 'group2', area: 'multi', ids: ['second'] }],
+    selfHeals: { clusters: [{ id: 'race', sampleIds: ['first', 'sample'], count: 2, areaCount: 1 }],
+      escalationRadar: { count: 28, areas: Array.from({ length: 7 }, (_, i) => ({ area: 'dir' + i, count: i + 1 })) } } } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  deliver(w, d);
+  workspace(w, 'Self-Heal Triage');
+  const bars = () => tp(w).querySelectorAll('.vfy-radar progress');
+  assert.equal(bars().length, 6);
+  assert.equal(bars()[0].value, 7);
+  patternAct(w, 'radar').click();
+  assert.equal(bars().length, 7);
+  tp(w).querySelector('.tests-patterns-family').click();
+  assert.equal(tp(w).querySelectorAll('.tests-patterns-cluster').length, 1);
+  const batch = () => patternAct(w, 'cluster-batch');
+  batch().click();
+  data.tests.patternScan.commitsSinceWatermark = 3;
+  next(w, d); await settle();
+  assert.match(batch().textContent, /Click again/);
+  assert.equal(w.posts.some((p) => p.body.action === 'heals'), false);
+  w.replies = { control: reply('Batch filed') };
+  batch().click();
+  await settle();
+  assert.deepEqual(w.posts.at(-1).body.args, ['batch', 'lib', 'first']);
+  assert.match(tp(w).querySelector('.tests-patterns-cluster').textContent, /Batch cards filed/);
 });
 
 test('Commit patterns: File prevention card was active for members despite requiring an admin', async () => {
@@ -309,6 +359,9 @@ test('Commit patterns: File prevention card was active for members despite requi
     [{ n: 1, title: 'Prevent p1', body: 'Add a check.', pattern: 'p1', proof: ['entry1'] }],
     [{ id: 'cluster1', area: 'tests', ids: ['entry1'] }]);
   await settle();
+  workspace(w, 'Self-Heal Triage');
+  patternAct(w, 'entries').click();
+  assert.match(tp(w).querySelector('.vfy-drawer').textContent, /entry1.*Copy IDs/);
   const file = () => tp(w).querySelector('[data-act="pattern-cluster-file"]');
   w.DASH_APP.update.setMe({ role: 'member' });
   assert.equal(file().disabled, true);
@@ -318,25 +371,22 @@ test('Commit patterns: File prevention card was active for members despite requi
   assert.equal(file().title, '');
 });
 
-// Bug it catches (issue 3259): the drawer drew a pattern that a scan closed in its tier, counted it in its summary,
-// listed no closed pattern with its reason, and quoted the scan's counts with no date, as if they were of today.
-test('Commit patterns: a closed pattern is not in its tier, the Closed patterns fold gives its reason, the summary gives the scan\'s date', () => {
+test('Commit patterns: a closed pattern leaves Proposals but keeps its reason in History and counts use the scan start date', () => {
   const w = closedScan([{ id: 'p1', status: 'proposed' },
     { id: 'c1', status: 'closed', tier: 'LINT', severity: 'P2', summary: 'c1 comes back', closedReason: 'its target lib/a.sh is no longer in the project', closedAt: new Date(T0).toISOString() }]);
-  const [dr, fold] = tp(w).querySelectorAll('.tests-patterns-drawer'), input = 'store p1 proposed and c1 closed, both of the newest scan';
-  const tier = Array.from(dr.querySelectorAll('[data-item="tier:LINT"] .tests-patterns-pattern')).map((x) => x.dataset.item);
+  const dr = tp(w).querySelector('.tests-patterns-drawer'), input = 'store p1 proposed and c1 closed, both of the newest scan';
+  const tier = Array.from(dr.querySelectorAll('.tests-patterns-pattern')).map((x) => x.dataset.item);
   assert.deepEqual(tier, ['pattern:p1'], `${input}: the Lint tier`);
-  const sum = dr.querySelector('summary').textContent;
+  const sum = tp(w).querySelector('.tests-patterns-mark').textContent;
   assert.match(sum, /: 1 pattern, 0 cards\./, `${input}: the drawer's summary counts the closed pattern: ${sum}`);
   const day = (t) => w.DASH_APP.stamp(t, { date: true, time: false });
   assert.notEqual(day(T0 - 90000000), day(T0 - 3500000), `${input}: the fixture's scan starts and ends on one day`);
   assert.ok(sum.endsWith(`The counts in each pattern are of ${day(T0 - 90000000)}.`), `${input}: the summary does not give the day the scan started: ${sum}`);
-  assert.ok(fold, `${input}: no Closed patterns fold`);
-  assert.equal(fold.open, false, `${input}: the Closed patterns fold is open at the start`);
-  assert.equal(fold.querySelector('summary').textContent, 'Closed patterns (1)');
-  const row = fold.querySelector('[data-item="closed:c1"]');
-  assert.match(row ? row.textContent : '', /Closed .*: its target lib\/a\.sh is no longer in the project/, `${input}: c1's row has no reason`);
-  assert.equal(fold.querySelectorAll('input, button').length, 0, `${input}: a closed pattern's row has a checkbox or a button`);
+  workspace(w, 'History');
+  const row = tp(w).querySelector('[data-item="closed:c1"]');
+  assert.match(row.textContent, /Closed.*its target lib\/a\.sh is no longer in the project/);
+  assert.equal(row.lastElementChild.textContent, day(T0));
+  assert.equal(row.querySelectorAll('input, button').length, 0, 'closed pattern has an action');
 });
 
 // Bugs it catches: after a refresh put the proposed p1 in the store as landed and c1 as closed, openOf() still kept
@@ -355,32 +405,33 @@ test('Commit patterns: a refresh that lands a pattern drops its checked card fro
   d.panels.tests.data.tests.patternScan = { latest: scan, patterns: [{ id: 'p1', status: 'landed', summary: 'p1 comes back' },
     { id: 'c1', status: 'closed', tier: 'LINT', severity: 'P2', summary: 'c1 comes back', closedReason: 'gone', closedAt: at }] };
   next(w, d); await settle();
-  assert.equal(fileBtn().textContent, 'File 0 selected cards', `${input}: the button still files the card of the landed p1`);
-  assert.equal(fileBtn().disabled, true, `${input}: the button is not disabled`);
+  assert.equal(fileBtn(), undefined, input);
+  assert.equal(tp(w).querySelector('.vfy-dock'), null, input);
   const dr = tp(w).querySelector('.tests-patterns-drawer');
   assert.doesNotMatch(dr.textContent, /found no pattern that comes back/, `${input}: the drawer says the scan found no pattern`);
   assert.match(dr.textContent, /Each pattern the scan found is closed or landed/, `${input}: the drawer does not say its patterns are closed or landed`);
 });
 
-// Bug it catches (issue 3259): a Closed patterns fold drawn for a store with no closed pattern.
-test('Commit patterns: no Closed patterns fold when the store has no closed pattern', () => {
+test('Commit patterns: a dismissed pattern stays in Proposals and does not count as closed', () => {
   const w = closedScan([{ id: 'p1', status: 'proposed' }, { id: 'c1', status: 'dismissed', dismissReason: 'an accepted limit' }]);
   const input = 'store p1 proposed, c1 dismissed';
-  assert.equal(tp(w).querySelectorAll('.tests-patterns-drawer').length, 1, `${input}: a fold beside the scan drawer`);
-  assert.doesNotMatch(tp(w).textContent, /Closed patterns/, `${input}: the page has a Closed patterns fold`);
+  assert.match(tp(w).querySelector('[data-item="pattern:c1"]').textContent, /Dismissed.*an accepted limit/, input);
+  workspace(w, 'History');
+  assert.match(tp(w).textContent, /Closed \(0\)/, input);
+  assert.equal(tp(w).querySelectorAll('.tests-patterns-history tbody [data-item]').length, 0);
 });
 
 // Bug it catches (review of 3255, F1): a legacy proposal that the newest scan does not give, still proposed in the
 // store, was on no part of the Board.
-test('Commit patterns: the Earlier patterns fold lists a proposed pattern that the newest scan does not give', () => {
+test('Commit patterns: History lists a proposed pattern that the newest scan omits', () => {
   const w = closedScan([{ id: 'legacy-x', status: 'proposed', tier: 'AREA-RULE', severity: 'P3', summary: 'legacy-x comes back', writtenAt: new Date(T0 - 7 * 86400000).toISOString() },
     { id: 'p1', status: 'proposed' }]);
   const input = 'store legacy-x proposed 7 days ago (not of the newest scan) and p1 proposed (of the newest scan)';
-  const fold = tp(w).querySelector('[data-item="earlier"]');
-  assert.ok(fold, `${input}: no Earlier patterns fold`);
-  assert.equal(fold.querySelector('summary').textContent, 'Earlier patterns (1)', input);
-  const row = fold.querySelector('[data-item="earlier:legacy-x"]');
-  assert.match(row ? row.textContent : '', /legacy-x comes back.*Last given by a scan of .+\. The newest scan does not give it\./, `${input}: legacy-x's row`);
+  workspace(w, 'History');
+  assert.match(tp(w).textContent, /Earlier \(1\)/, input);
+  const row = tp(w).querySelector('[data-item="earlier:legacy-x"]');
+  assert.match(row.textContent, /legacy-x comes back.*Proposed/, input);
+  assert.equal(row.lastElementChild.textContent, w.DASH_APP.stamp(T0 - 7 * 86400000, { date: true, time: false }));
 });
 
 // Snapshot with active tracked files, a deleted historical file (tracked false, removed false) and an Optimize-removed
@@ -634,32 +685,78 @@ test('File Explorer: debounces rapid search redraws while preserving focus, care
   assert.equal(draws(), 1, 'cancelled debounce timer does not redraw again after snapshot refresh');
 });
 
-// Bug it catches (h0f79d5298ef1): closing the latest scan drawer while a Tests snapshot arrives for the same scan
-// before the queued toggle event runs caused drawer() to see S.psShut empty and restore open via rules-place.js.
-test('Commit patterns: closing the scan drawer before toggle fires survives an immediate snapshot redraw', async () => {
-  const d = snap();
-  d.panels.tests.data.tests.patternScan = {
-    latest: { id: 'scan-1', start: new Date(T0 - 3600000).toISOString(), end: new Date(T0 - 3500000).toISOString(), patterns: [], cards: [] },
-  };
+test('Commit patterns: a snapshot must not close specs, reset filters, or lose a focused dismissal and local edit', async () => {
+  const d = snap(), data = d.panels.tests.data.tests;
+  data.patternScan = { latest: { id: 'scan-1', start: new Date(T0).toISOString(),
+    patterns: [{ id: 'p1', tier: 'LINT', severity: 'P1', summary: 'Repeat', target: 'a' }],
+    cards: [{ ...filingCards(1)[0], body: '**Check** this', rule: 'Guard this.' }] } };
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
-  const dr = () => tp(w).querySelector('.tests-patterns-drawer');
-  assert.equal(dr() && dr().open, true, 'latest scan starts open');
-  // Close synchronously without awaiting settle() so the queued toggle task has not run yet.
-  dr().open = false;
-  // Snapshot for the same scan (with updated Tests part data so drawTests runs) arrives before toggle dispatches.
-  const d2 = snap();
-  d2.panels.tests.data.tests.totals = { steps: { count: 9, waitSec: 1, runSec: 2 } };
-  d2.panels.tests.data.tests.patternScan = {
-    latest: { id: 'scan-1', start: new Date(T0 - 3600000).toISOString(), end: new Date(T0 - 3500000).toISOString(), patterns: [], cards: [] },
-  };
-  next(w, d2);
-  assert.equal(dr().open, false, 'snapshot redraw before toggle reopened the drawer');
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const act = (name) => patternAct(w, name), editor = () => tp(w).querySelector('.tests-patterns-edit');
+  assert.equal(tp(w).querySelectorAll('.vfy-kpi').length, 4);
+  assert.equal(tp(w).querySelectorAll('.vfy-tabs button').length, 4);
+  assert.ok(tp(w).querySelector('.vfy-scanbar [data-act="pattern-run"]'));
+  assert.ok(tp(w).querySelector('.vfy-selbar'));
+  assert.ok(tp(w).querySelector('.vfy-dock'));
+  assert.equal(act('why'), null);
+  assert.equal(tp(w).querySelector('.tests-md'), null);
+  act('clear').click();
+  assert.equal(act('file'), null);
+  tp(w).querySelector('.vfy-selbar button').click();
+  assert.equal(act('file').textContent, 'File 1 selected card');
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: '/', bubbles: true }));
+  assert.equal(w.document.activeElement, act('search'));
+  type(act('search'), 'missing');
+  assert.equal(act('preview'), null);
+  type(act('search'), 'Repeat');
+  act('preview').click();
+  assert.equal(tp(w).querySelector('.tests-md strong').textContent, 'Check');
+  act('expand-specs').click();
+  assert.equal(tp(w).querySelector('.tests-md'), null);
+  act('expand-specs').click();
+  editor().open = true;
+  // The title and Edited chip lagged behind typing, and reverting both fields left a false Edited chip.
+  const edited = () => tp(w).querySelector('.tests-patterns-card').textContent.includes('Edited');
+  act('card-title').focus();
+  type(act('card-title'), 'Draft');
+  assert.match(tp(w).querySelector('.tests-patterns-title').textContent, /Draft/);
+  assert.equal(edited(), true);
+  // Removing the only search match used to drop the editor and send the next keystroke elsewhere.
+  act('search').focus();
+  type(act('search'), 'Draft');
+  const title = act('card-title');
+  title.focus();
+  type(title, 'Draf');
+  assert.equal(w.document.activeElement, title);
+  data.patternScan.commitsSinceWatermark = 8;
+  next(w, d); await settle();
+  assert.equal(w.document.activeElement, title);
+  assert.equal(title.value, 'Draf');
+  act('search').focus();
+  type(act('search'), 'Repeat');
+  type(act('card-body'), 'Changed');
+  type(act('card-title'), 'Check');
+  assert.equal(edited(), true);
+  type(act('card-body'), '**Check** this');
+  assert.equal(edited(), false);
+  type(act('card-title'), 'Local title');
+  act('dismiss').click();
+  const reason = act('why');
+  type(reason, 'Accepted');
+  data.patternScan.commitsSinceWatermark = 9;
+  next(w, d); await settle();
+  assert.equal(w.document.activeElement, reason);
+  assert.equal(act('why').value, 'Accepted');
+  assert.equal(act('search').value, 'Repeat');
+  assert.equal(editor().open, true);
+  assert.equal(act('card-title').value, 'Local title');
+  assert.ok(tp(w).querySelector('.tests-md'));
+  assert.equal(act('dismiss').textContent, 'Confirm dismiss');
+  assert.equal(w.posts.some((p) => p.body.action === 'pattern-scan-dismiss'), false);
+  w.replies = { control: reply('Dismissed') };
+  act('dismiss').click();
   await settle();
-  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
-  await settle();
-  w.document.querySelector('#subribbon [data-sub="patterns"]').click();
-  await settle();
-  assert.equal(dr().open, false, 'drawer reopened after File Explorer and back because toggle saw it reopened');
+  assert.deepEqual(w.posts.at(-1).body.args, ['scan-1', 'p1', '--why', 'Accepted']);
 });
 
 // Shared assertions for Optimize drafts: Python char length <= 2500 (and UTF-16 <= 2500), printable lines (matches

@@ -3975,8 +3975,11 @@ The times after show once a full-suite run tests a commit that contains all the 
 are no times to compare.
 
 The Commit patterns box (Commit Pattern Scan) finds the kinds of bugs that come back in your git history, and proposes cards to stop them.
-The box shows how many commits main has had since the last scan, or "Not scanned yet". It also shows how many of the
-counted landed patterns have the state "Lower after", as "Lower after: X of Y counted landed patterns".
+Four tiles sit above the scan controls. **Pending Review** opens **Proposals** and shows how many cards you can file,
+how many are P0 or P1 and how many tiers have cards. **Self-Heal Triage** shows how many entries you can promote
+or drop, or the number of clusters. **Landed Impact** shows how many measured patterns recur less often. Click
+either tile to open its tab. **Scan Freshness** shows the commits since the saved watermark. Click it to go to
+the scan controls. The fourth tab, **History**, lists earlier and closed patterns.
 
 Pick the commits to scan in **Scan**:
 
@@ -4003,12 +4006,13 @@ after it started, **Run scan** comes back with a line that gives the time the bu
 bar of the time used. Select **Show output** to read the scan log. Only an admin can start or stop a
 scan.
 
-When a scan is done, its drawer opens in the box. When you close the drawer, it stays closed when you go to another
-view and come back. The summary line of the drawer gives the day the scan started: "The counts in each pattern are of
-<date>." The scan read the counts in each pattern on that day. They are not counts of today. The patterns are in groups by tier: Lint checks, Test invariants,
-Area rules, Brief hints, Refactors and Ignored rules. Each tier shows, and a tier with no pattern says "No patterns in
-this tier." A closed or landed pattern is not in a tier, and the summary line does not count it. When each pattern of the scan is closed or landed, the drawer says so. The **Landed patterns** table lists a landed pattern. Each pattern shows its severity, how many times a week it comes
-back, and its status when it is filed or dismissed, with the reason of a dismissal. You
+The line below the controls gives the last scan time and the day the scan read the counts. The counts can change
+after that day. The line leaves out closed and landed patterns.
+
+**Proposals** shows the newest scan. Pick a tier to see its cards. The Board lists empty tiers together.
+Press `/` to search. Sort by **Highest recurrence**, **Severity** or **Card #**. **Reset filters** restores the
+full list and the original order. Each pattern shows its severity, how often it comes back in a week and its
+status when filed or dismissed. A dismissed pattern also shows the reason. You
 cannot choose or edit a card of a dismissed or closed pattern. A `LINT` pattern with no
 signature can have a match: a line `MATCH: <glob> | <regular expression>` under its PATTERN line, which the scan
 tests on the commits that the pattern's cards cite. A fix shows the pattern when the match finds a line that the fix
@@ -4017,9 +4021,14 @@ line that it removed. The match must show in 2 or more of these commits, and fin
 files now. Lines under a `fixtures`
 folder, lines of a moved file, and test files (unless the glob fits only test files) do not count. A pattern whose
 match passes shows `Matches <n> of <m> proof commits`. A match that does not pass is in the scan's skipped lines, with
-the reason, and its pattern stays. Under each pattern are its
-cards. Each card has a checkbox, the commits that prove it (each a link to the commit on GitHub, when the project's
-origin is on GitHub), its text, and a fold where you can edit its title and text. Each card can have a line
+the reason, and its pattern stays.
+
+Each card shows a checkbox and the proof commits. Each commit links to GitHub when the project's origin is on
+GitHub. The card text starts folded. Click **Preview spec** to read the formatted text and any **Also fits**
+samples, or **Expand all specs** to read every visible card. **Edit** opens the title and text on that card.
+The card shows **Edited** until you restore both the original title and the original text.
+While you type, the card stays in view even if you remove the last word that matched your search.
+**Copy** copies its text. **Guards** shows the rule the card proposes. Each card can have a line
 `RULE: <one sentence>`: what the card makes sessions do or not do. The scan compares that sentence with each paragraph
 and list item of your rule files: the core card rules, your project's card rules, and an area rule file when the
 card's target is that file or a proof commit changed a file of that area. The scan counts content words. It leaves out
@@ -4029,15 +4038,21 @@ or more of the sentence's content words are in one rule, the card shows a note u
 `Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. When that cut ends in a code span, the note stops before the span. For a `LINT`, `TEST-INVARIANT` or
 `REFACTOR` card, the note also says "If this check replaces that rule, say so in the card's text before you file it."
 The note changes nothing: you decide. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a
-`RULE-AUDIT` card get no note. **File N selected cards** files the
-cards that you checked and that show in a tier, with your edits (`conveyor.sh pattern-scan file`). The Board sends
+`RULE-AUDIT` card get no note.
+
+**Select all visible** checks the cards you can file in the current list. **Invert** reverses those checks.
+**Clear** clears all checks. When you check a card, a bar stays at the bottom of the page. It tells you how many
+checked cards the filters hide. **File N selected cards** files all checked cards with your edits, including
+those hidden by filters (`conveyor.sh pattern-scan file`). The Board sends
 up to 15 cards per request, in wave order. It waits for each request to finish before it sends the next.
+You can still search, sort and read cards while the Board files them. Changes to your selection apply to the next filing.
 If you switch projects, the Board continues filing in the original project. If a request fails, the Board stops
 and shows the earlier results with the reason. If the Board gets no answer, check which cards were filed
 before you try again. Cards already filed stay filed. A card that is filed shows "Filed as" and
-its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**
+its issue or card. You cannot check it or edit it again. Click **Dismiss** to show a reason field on the pattern.
+Type one line and click **Confirm dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
-cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss**, **File N selected
+cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Confirm dismiss**, **File N selected
 cards** and the buttons of the self-heal parts below send to the build machine.
 
 A closed pattern is a proposed pattern that no longer applies. The build machine does not file its cards. A scan closes
@@ -4053,21 +4068,14 @@ a proposed pattern in four ways:
 A scan does not close a pattern that it also finds again. The pattern stays proposed, also when the scan gives a `GONE`
 line for it or its target file is gone.
 
-A later scan that finds the pattern again proposes it again. Under the drawer of the scan, the fold **Closed patterns
-(N)** lists all the closed patterns of all scans, the newest first. The fold is closed at the start. When you open it, it
-stays open when the page shows new data. It does not show when no pattern is closed. Each row shows the pattern's id, its tier and severity, its summary, and "Closed <date>:
-<reason>". A row has no checkbox and no button. A dismissed pattern stays in its tier with its reason while the
-newest scan gives it, and moves to **Earlier patterns** when the newest scan omits it. A landed pattern stays in the
-list of landed patterns.
+A later scan that finds a closed pattern again proposes it again. In **History**, choose **Closed** for closed
+patterns, newest closure first. **Earlier** lists proposed, filed and dismissed patterns that the newest scan
+omits, newest first. **All** shows both lists. Filter by tier or search the rows. Use **Show more** or **Show all**
+to read a long list. Each row gives the pattern, tier, severity, summary, status and date. A closed pattern
+shows the date and reason it closed. Other dates are when the scan last wrote the pattern. A dismissed pattern
+stays in **Proposals** until the newest scan omits it. Landed patterns appear in **Landed Impact**.
 
-Above it, the fold **Earlier patterns (N)** lists each proposed, filed or dismissed pattern of an earlier scan that the
-newest scan does not give, the newest first. Each row shows the pattern's id, its tier, severity and status, its
-summary, and one more line. For a proposed pattern, the line is "Last given by a scan of <date>. The newest scan does
-not give it." For a filed pattern, it is "Filed as <issue>". For a dismissed pattern, it is "Dismissed: <reason>". A row
-has no checkbox and no button. The fold opens and closes as the Closed patterns fold does. It does not show when there
-is no such pattern.
-
-When the scan counted recent commits for a pattern with a match or a signature, a line under its cards says how many
+When the scan counted recent commits for a pattern with a match or a signature, a line in the preview says how many
 it also fits: `Also fits <hits> of the <commits> commits through <short head> (<days> days)`. The scan reads up to
 the newest 500 commits of its head commit. It does not read merges or the proof commits of the pattern. With no hit,
 the line is `Fits no other commit of the <commits> through <short head> (<days> days)`. When the time limit stopped
@@ -4078,40 +4086,46 @@ are a link to that line in that commit. No line shows when a pattern has no matc
 could not run or failed, when the pass read no commit, or on a scan saved before this count was recorded. Many hits
 in commits that fixed nothing can show that its match or signature is wrong.
 
-When the scan read the self-heals, its drawer has four more parts:
+Open **Self-Heal Triage** after a scan that read the self-heals. Each queue has its own **Select all** and
+**Clear** buttons. An empty queue shows **All clear**.
 
-- **Promote to harm**: the self-heals that the scan finds to be real bugs, then the open P0 and P1 harm entries and
+- **Promote to Harm**: the self-heals that the scan finds to be real bugs, then the open P0 and P1 harm entries and
   the entries on a file or of a kind that often moved up to harm before. Each shows its id, its severity and why.
   **Move N up to harm** moves the entries that you checked up to harm (`conveyor.sh heals harm`). Click it, then
   click it again. Each entry gets its own follow-up card at once and leaves the list.
-- **Drop stale / duplicate**: the self-heals whose file is gone, whose quoted line is gone, or that repeat a newer
+- **Drop Stale / Duplicate**: the self-heals whose file is gone, whose quoted line is gone, or that repeat a newer
   entry on the same file and line. A duplicate names the newer entry that stays. The Board checks all the open
   entries in this group, even when the scan gives the model only the first 50. Clear any that you want to keep.
   Click **Drop N stale/duplicate**, then click it again. Conveyor drops the checked entries that are still open
   (`conveyor.sh heals drop`). It skips entries that left the list or that a batch card holds.
-- **Root-cause clusters** shows each group of open self-heals and the number of entries and areas in it.
+- **Root-Cause Clusters** shows the number of entries and areas in each family. Click a family to filter the
+  proposed batches by name or sample entry. Click it again to clear the filter. Click **N entries** to see a
+  batch's IDs and **Copy IDs**, or use **Expand all IDs**.
   Below the counts are the batches that the scan proposes, with their area (or
   many areas), their ids and the cause. When a card of a pattern in a tier cites an entry of the group in its proof, **File
   prevention card** files that card. When batch cards already hold or fixed every entry of the group, the row shows
   **Batch cards filed** even after a reload. Otherwise, **Batch-fix cluster** files batch cards of the remaining entries
   (`conveyor.sh heals batch`). Click it, then click it again. A large group gets more than one batch card.
-- **Escalation radar**: how many self-heals were moved up to harm before, by area, by file and by kind of defect. The
-  scan puts the patterns of these places before P3 cleanup.
+- **Escalation Radar** ranks areas, files and families by how many self-heals moved up to harm before.
+  Use **Show all** to see more than six per list. The scan puts these patterns before P3 cleanup.
 
-For **Promote to harm**, only the open entries that the model names are checked at first. A change
+For **Promote to Harm**, only the open entries that the model names are checked at first. A change
 of the entries that a button acts on ends its first click, and so does a wait of 5 s. Other changes on the page keep
 its question. For a large selection the Board sends one request at a time, with up to 400 entries per drop.
 The Board shows progress, the result or a refusal beside the button for each move or drop.
 To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
 ([Self-heals tab](#self-heals-tab)).
 
-The **Landed patterns** table has a row for each landed pattern: its id, its summary, its recurrence and its outcome.
+**Landed Impact** shows the share of each outcome in a bar. Filter by outcome, search the table or click
+**Reset** to see all landed patterns. Each row gives the pattern, summary, counts and outcome.
 When no pattern has landed, the table says "No landed patterns measured yet." A scan counts the commits after the
 landing commit, and the same number of commits before it (or fewer when the history is shorter). The landing commit is
 on neither side. When the card was filed from a scan of one area, the scan counts only the commits and lines of that
 area. On each side, an exposed commit is one that adds or removes a line in a file that the pattern's signature or
-match reads, and a hit is an exposed commit with a line that the signature or match finds. For a match, only an added line is a hit: a removed line is not. The recurrence shows `<hits> of <exposed> commits before, <hits> of <exposed> after`. The outcome is a
-chip with one state:
+match reads, and a hit is an exposed commit with a line that the signature or match finds. For a match, only an
+added line counts as a hit. **Before → After** shows hits out of exposed commits on each side. The percentage
+is the relative change in the share of hits. It needs exposed commits on both sides and at least one hit before
+landing. The outcome chip shows one state:
 
 - "Not enough commits": a side has fewer than 30 exposed commits.
 - "No hits before or after": both sides have 0 hits.

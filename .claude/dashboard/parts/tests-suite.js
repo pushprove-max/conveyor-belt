@@ -159,17 +159,26 @@
     el.append(ul, apply);
     return el;
   }
+  function editOf(c, pk) {
+    const e = pk.edits.get(c.n);
+    return e && (e.title !== c.title || e.body !== c.body) ? e : null;
+  }
   // A card's editor (a fold): its title and its text, as typed here, else the plan's. o: the box's class (its cards are
   // .<cls>-card), the act of its fields and the most its text may be; the Commit patterns box's cards use it too
   // (parts/tests-patterns.js).
   function editor(c, pk, o = { cls: 'tests-speed', act: 'suite-card', max: FILE_MAX }) {
     const h = S.ctx.h, d = h('details', `${o.cls}-edit`), was = S.el && S.el.querySelector(`.${o.cls}-card[data-item="card:${c.n}"] .${o.cls}-edit`);
     d.open = !!(was && was.open);
-    const e = () => { if (!pk.edits.has(c.n)) pk.edits.set(c.n, { title: c.title, body: c.body }); return pk.edits.get(c.n); };
+    const change = (key, value) => {
+      const edit = pk.edits.get(c.n) || { title: c.title, body: c.body };
+      edit[key] = value;
+      pk.edits.set(c.n, edit);
+      o.onEdit?.();
+    };
     const cur = pk.edits.get(c.n) || c;
-    d.append(h('summary', null, 'Edit the title and text'),
-      field(`${o.act}-title`, `Title of card ${c.n}`, cur.title, (v) => { e().title = v; }, { max: TITLE_MAX }),
-      field(`${o.act}-body`, `Text of card ${c.n}`, cur.body, (v) => { e().body = v; }, { area: true, max: o.max }));
+    d.append(h('summary', null, o.label || 'Edit the title and text'),
+      field(`${o.act}-title`, `Title of card ${c.n}`, cur.title, (v) => change('title', v), { max: TITLE_MAX }),
+      field(`${o.act}-body`, `Text of card ${c.n}`, cur.body, (v) => change('body', v), { area: true, max: o.max }));
     return d;
   }
   function cardList(p, pk) {
@@ -210,8 +219,8 @@
   function fileCards(p, pk, sel, action = 'suite-plan-file') {
     const edits = new Map();
     for (const c of sel) {
-      const e = pk.edits.get(c.n);
-      if (!e || (e.title === c.title && e.body === c.body)) continue;
+      const e = editOf(c, pk);
+      if (!e) continue;
       const t = e.title.trim(), b = e.body.trim();
       if (!t || /[\r\n]/.test(t)) { say(`Not filed: the title of card ${c.n} is one line, not empty.`); return; }
       if (!b) { say(`Not filed: the text of card ${c.n} is empty.`); return; }
@@ -518,6 +527,6 @@
       clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
-    return { suitePart, editor, fileCards, filedOf, headChips, folded };
+    return { suitePart, editor, editOf, fileCards, filedOf, headChips, folded };
   });
 })();

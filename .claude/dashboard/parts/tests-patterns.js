@@ -15,23 +15,14 @@
 // click until the data shows the scan, the box shows a bar and the sending state, then the answer (S.psSent, sentBox());
 // a refusal shows under Run scan (#2680). While a
 // scan runs, the box shows a bar of its time used, Show output, Stop (pattern-scan [stop, <id>]) and Copy.
-// The newest scan that ended done (latest) opens in a drawer (one the reader closed stays closed: drawer()), whose
-// summary says the counts in each pattern are of the day the scan started: its patterns by tier (not one the store holds as
-// closed: the Closed patterns fold under it lists those with their reason, closedPart(); nor one it holds as landed:
-// the Landed patterns table lists those, landed(); the Earlier patterns fold
-// lists each proposed, filed or dismissed pattern of the store that the scan does not give, earlierPart()), each with its severity, how often
-// it recurs a week, its status in the store, Matches <n> of <m> proof commits when its MATCH line was matched
-// (matchText()) and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
-// each pattern its cards, each with a checkbox, the commits that prove it (linked in the project's repoUrl), its note
-// (Similar to a rule you have, when its RULE is like one), its text and
-// a fold to edit its title and text (none for a card filed: the scan's filed), then the recent commits its detector
-// also fits (alsoFits(): an Also fits line and up to 3 linked commits with their file and line), and File N selected cards
+// Proposals shows the latest open patterns. History lists closed and earlier patterns. Preview spec shows
+// Markdown and detector samples. Only Confirm dismiss sends a reason. The filing dock sends checked cards
 // (pattern-scan-file [<id>, --cards <n>,..., --edit <n> <title> <text>...], as the Suite speed box files: fileCards(),
 // parts/tests-suite.js). Each landed pattern shows the hits and exposed commits before and after its card landed and
 // their state (landedRow()), the time limit of a count that was ended, the old rates a week as an estimate, Waiting for
 // commits (no count yet), or Not measured (no signature to count, or one no scan counts: signatureKnown false).
 // A scan that read the self-heals (latest.selfHeals: its dossier's, or a triage line of its text) has four more parts in
-// its drawer (triage()): Promote to harm (its PROMOTE-HARM lines, then the dossier's promoteHarm), whose checked entries
+// Self-Heal Triage (triage()): Promote to harm (its PROMOTE-HARM lines, then the dossier's promoteHarm), whose checked entries
 // Move N up to harm sends as heals [harm, <id>...]; Drop stale / duplicate (DROP-STALE, then dropStale; an entry both
 // give shows the dossier's fields, such as the keptId of a duplicate, under the line's), whose Drop N stale/duplicate
 // sends heals [drop, <id>...], each in requests of at most the ids the build machine takes (DASH_APP.healsMax,
@@ -46,12 +37,12 @@
 // Stop, Dismiss, File and the triage buttons send.
 (function () {
   'use strict';
-  let S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
-    modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME, NAME;
+  let S, pct, ROWS, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
+    modelsOf, effortsOf, effortFor, editor, editOf, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME, NAME;
   const WHY_MAX = 300;  // a reason to dismiss, as dashboard_server.py's said_ok (MAX_SAID) takes it
   const MODES = [['incremental', 'Incremental'], ['30d', 'Last 30d'], ['all', 'All commits'], ['area', 'Area / file'], ['diff', 'Diff scan']];
   const SOURCES = [['both', 'Commits + Self-heals'], ['commits', 'Commits only'], ['selfheals', 'Self-heals only']];
-  // The tiers of a prevention (PSTIERS, lib/patternscan.sh), in the order the drawer shows them, each with its words.
+  // Prevention tiers in filter order (PSTIERS, lib/patternscan.sh).
   const TIERS = [['LINT', 'Lint checks'], ['TEST-INVARIANT', 'Test invariants'], ['AREA-RULE', 'Area rules'],
     ['BRIEF-HINT', 'Brief hints'], ['REFACTOR', 'Refactors'], ['RULE-AUDIT', 'Ignored rules']];
   const TONE = { P0: 'bad', P1: 'bad', P2: 'warn', P3: 'quiet' };
@@ -70,33 +61,30 @@
   const stored = (id) => list(ps().patterns).find((x) => obj(x) && x.id === id) || null;
   // A dismissed or closed pattern, whose cards the build machine refuses to file (psheld(), lib/patternscan.sh).
   const gone = (id) => ['dismissed', 'closed'].includes((stored(id) || {}).status);
-  // The patterns pats of a scan that its drawer shows in their tiers: each but those the store xs holds as closed or
-  // landed (the Landed patterns table lists a landed one, whose status psstore() keeps when a new scan gives it again).
+  // History and Landed Impact own closed and landed patterns.
   function openOf(pats, xs) {
     const shut = new Set(list(xs).filter((x) => obj(x) && ['closed', 'landed'].includes(x.status)).map((x) => x.id));
     return pats.filter((p) => !shut.has(p.id));
   }
-  // The drawer's line when its tiers are empty: all, the scan's patterns, and open, those openOf() keeps. A scan whose
+  // The line when Proposals is empty: all, the scan's patterns, and open, those openOf() keeps. A scan whose
   // patterns are all closed or landed found patterns, so the line does not say it found none. Null when open has one.
   function noneText(all, open) {
     if (open.length) return null;
-    return all.length ? 'Each pattern the scan found is closed or landed: the Closed patterns fold or the Landed patterns table lists it.'
+    return all.length ? 'Each pattern the scan found is closed or landed. See History or Landed Impact.'
       : 'The scan found no pattern that comes back.';
   }
-  // File only checked cards in the drawer, excluding dismissed patterns and cards already filed.
+  // File checked cards across filters, excluding dismissed patterns and cards already filed.
   function toFile(l, shown, chosen) {
     return shown.filter((c) => !gone(c.pattern) && !filedOf(l, c.n) && chosen.has(c.n));
   }
-  // The closed patterns of the store xs, of every scan, for the Closed patterns fold: each of them, newest closedAt
+  // The closed patterns of every scan for History, newest closedAt
   // first (one with no closedAt that reads as a time last).
   function closedOf(xs) {
     const at = (x) => { const ms = typeof x.closedAt === 'string' ? Date.parse(x.closedAt) : NaN; return Number.isNaN(ms) ? -Infinity : ms; };
     return list(xs).filter((x) => obj(x) && typeof x.id === 'string' && x.status === 'closed')
       .sort((a, b) => at(b) - at(a));
   }
-  // The patterns of the store xs that the drawer of the newest scan l (null: none) does not show, for the Earlier
-  // patterns fold: each proposed, filed or dismissed one (a closed one is in the Closed patterns fold, a landed one in
-  // the Landed patterns table), the last the scans wrote first (the store keeps them in the order they were written).
+  // Earlier in History lists proposed, filed and dismissed patterns absent from the newest scan, newest write first.
   function earlierOf(l, xs) {
     const own = new Set(l ? patternsOf(l).map((p) => p.id) : []);
     return list(xs).filter((x) => obj(x) && typeof x.id === 'string' && ['proposed', 'filed', 'dismissed'].includes(x.status) && !own.has(x.id))
@@ -104,15 +92,17 @@
   }
   // The date alone of time t (ctx.stamp, in the Date set in Customize); null for one that does not read as a time.
   const dayOf = (t) => { const ms = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(ms) ? null : S.ctx.stamp(ms, { date: true, time: false }); };
-  // The choices made in the drawer of scan l: the cards checked (at first, each card not filed (l.filed, as the Suite
+  // The choices made for scan l: the cards checked (at first, each card not filed (l.filed, as the Suite
   // speed box reads a plan's: filedOf()) of a pattern still proposed), the texts typed and the reasons to dismiss, kept
   // until another scan is the newest.
   // With the self-heal triage: the entries checked to move up to harm (harm) and to drop (drop), at first those of the
   // scan's own harm lines and all stale entries, plus entries moved or dropped here and the clusters batched here.
   function picks(l) {
     if (!S.psPick || S.psPick.id !== l.id) {
+      S.psArmed.clear();
       const open = (c) => { const s = stored(c.pattern); return !filedOf(l, c.n) && (!s || s.status === 'proposed'); };
       S.psPick = { id: l.id, cards: new Set(cardsOf(l).filter(open).map((c) => c.n)), edits: new Map(), why: new Map(),
+        specs: new Set(), ids: new Set(),
         harm: new Set(healRows(l, 'promoteHarm').filter((x) => x.own).map((x) => x.id)),
         drop: new Set(healRows(l, 'dropStale').map((x) => x.id)), done: new Set(), reply: {}, batched: new Set() };
     }
@@ -139,18 +129,44 @@
     return a || (r && typeof r.id === 'string' && live(r) ? r : null);
   };
 
-  // The watermark and what the landed patterns did, in words.
-  function facts() {
-    const h = S.ctx.h, p = ps(), n = num(p.commitsSinceWatermark), t = tracked();
-    const mark = typeof p.watermarkSha !== 'string' ? 'Not scanned yet.'
-      : n === null ? 'The commits since the last scan are not known: main does not hold its commit.' : `${plural(n, 'commit', 'commits')} since last scan.`;
-    return [h('p', 'tests-fact tests-patterns-mark', mark), h('p', 'tests-fact tests-patterns-eff', effLine(t))];
+  const TABS = ['Proposals', 'Self-Heal Triage', 'Landed Impact', 'History'];
+  const verify = () => window.DASH_APP.use('verify-ui', S.ctx);
+  const counted = (t) => t.filter((x) => typeof x.outcome === 'string' && sidesOf(x));
+  const lower = (t) => t.filter((x) => x.outcome === 'Lower after').length;
+  function choose(tab) {
+    if (tab === S.psTab) return;
+    S.psTab = tab;
+    S.psArmed.clear();
+    draw();
+  }
+  function facts(pending, urgent, clusters, impact, counts) {
+    const h = S.ctx.h, strip = h('div', 'vfy-kpis'), tabs = h('div', 'vfy-tabs');
+    const active = new Set(pending.map((p) => p.tier)), high = pending.filter((p) => ['P0', 'P1'].includes(p.severity));
+    const p = ps(), n = num(p.commitsSinceWatermark), day = dayOf(p.lastScanAt);
+    const fresh = typeof p.watermarkSha !== 'string' ? 'Not scanned yet' : n === null ? 'Unknown' : plural(n, 'commit', 'commits');
+    const measured = counted(counts);
+    const tiles = [
+      ['Pending Review', pending.length, `${high.length} P0/P1 · ${plural(active.size, 'tier', 'tiers')}`],
+      [TABS[1], urgent || clusters, urgent ? 'To promote or drop' : 'Root-cause clusters'],
+      [TABS[2], measured.length ? `${lower(measured)} / ${measured.length} lower` : `0 / ${impact.length} measured`, effLine(counts)],
+      ['Scan Freshness', fresh, fresh === 'Unknown' ? 'Main does not hold the saved commit.' : day ? `Since ${day}` : 'Scan commits'],
+    ];
+    tiles.forEach(([label, value, sub], i) => {
+      const tab = TABS[i], active = i < 3 && S.psTab === tab;
+      const onClick = () => {
+        if (i < 3) return choose(tab);
+        S.ctx.focusInto(S.el.querySelector('[data-act="pattern-mode"], .tests-patterns-live'));
+      };
+      strip.append(verify().kpiTileEl({ label, value, sub, active, onClick }));
+      tabs.append(pill(tab, S.psTab === tab, () => choose(tab)));
+    });
+    return { strip, tabs };
   }
   // What the landed patterns did, in words, from the tracked entries t: of those counted (numbers on both sides,
   // sidesOf(): a count the time limit ended is not one), how many are Lower after.
   function effLine(t) {
-    const c = t.filter((x) => typeof x.outcome === 'string' && sidesOf(x));
-    return c.length ? `Lower after: ${c.filter((x) => x.outcome === 'Lower after').length} of ${plural(c.length, 'counted landed pattern', 'counted landed patterns')}.` : 'No landed pattern has a count after it yet.';
+    const c = counted(t);
+    return c.length ? `Lower after: ${lower(c)} of ${plural(c.length, 'counted landed pattern', 'counted landed patterns')}.` : 'No landed pattern has a count after it yet.';
   }
   // The sides {b, a} of the tracked entry t, each {hits, exposed}; null when either has no numbers.
   function sidesOf(t) {
@@ -209,7 +225,7 @@
     return S.psSent.get(repo) || null;
   }
   function runRow(s) {
-    const h = S.ctx.h, row = h('div', 'tests-act-row'), can = !!(S.psForm.cli || tmodel());
+    const h = S.ctx.h, row = h('div', 'vfy-scanbar'), can = !!(S.psForm.cli || tmodel());
     const b = button('Run scan', 'btn-primary', 'pattern-run', 'Run scan', () => {
       const args = scanArgs(), at = S.ctx.now(), repo = S.d.repo, back = (state, text) => { S.psSent.set(repo, { at, state, text, took: S.ctx.now() }); };
       if (typeof args === 'string' || S.busy) { back('refused', typeof args === 'string' ? args : WAIT); draw(); return; }
@@ -222,10 +238,11 @@
     });
     b.disabled = !can;
     window.DASH_APP.update.adminOnly(b);
-    row.append(b, h('span', 'board-from', can ? 'A session reads the commits, finds the bugs that come back and proposes cards to stop them. It changes nothing.'
-      : `${NO_SEAT} Or pick a CLI, a model and an effort for this scan.`));
-    if (!s) return [row];
-    return [row, filled('p', 'tests-fact tests-refused', s.state === 'refused' ? `Not started: ${s.text}`
+    row.append(...form(), b);
+    const caption = h('p', 'board-from', can ? 'The scan reads the project and proposes cards. It changes nothing.'
+      : `${NO_SEAT} Or pick a CLI, a model and an effort for this scan.`);
+    if (!s) return [row, caption];
+    return [row, caption, filled('p', 'tests-fact tests-refused', s.state === 'refused' ? `Not started: ${s.text}`
       : `The build machine took the scan at ${S.ctx.stamp(s.took)}, but the Board has not shown it running.`, null)];
   }
   // Run scan sent and not yet shown in the data: runBox()'s look, with a bar that goes on, and the build machine's answer.
@@ -252,7 +269,7 @@
     return el;
   }
 
-  // ---- the drawer of the newest scan that ended done ----
+  // Proposal cards of the newest completed scan.
   // A commit of a card's PROOF: a link to it on GitHub when the project's repository is on GitHub (its repoUrl, from its
   // origin), else its short SHA as code.
   function proofEl(sha, repo) {
@@ -263,9 +280,9 @@
   // A card: its checkbox, title, proof, its note under them (a RULE like a rule the project has: psnotes(),
   // lib/patternscan.sh; drawn as Run scan's refusal line is), text (as fill draws it), and its editor; a card filed (filedOf()) or of a
   // dismissed or closed pattern (gone()) can be neither chosen nor edited, as the build machine refuses to file it.
-  function cardRow(l, c, pk, repo) {
+  function cardRow(l, c, pk, repo, p) {
     const h = S.ctx.h, li = h('li', 'tests-patterns-card'), box = h('input'), filed = filedOf(l, c.n), no = gone(c.pattern) || !!filed;
-    const cur = pk.edits.get(c.n) || c;
+    const cur = editOf(c, pk) || c;
     li.dataset.item = `card:${c.n}`;
     box.type = 'checkbox'; box.dataset.act = 'pattern-card'; box.setAttribute('aria-label', `File card ${c.n}`);
     box.checked = !no && pk.cards.has(c.n); box.disabled = no;
@@ -277,8 +294,22 @@
     const shas = list(c.proof).filter((x) => typeof x === 'string' && SHA.test(x));
     if (shas.length) li.append(' ', h('span', 'board-from', 'Proof:'), ...shas.flatMap((x) => [' ', proofEl(x, repo)]));
     if (typeof c.note === 'string' && c.note.trim()) li.append(filled('p', 'tests-fact tests-patterns-note', c.note, repo));
-    li.append(S.ctx.textRows(cur.body, 'why-block tests-patterns-body', `Copy the text of card ${c.n}`));
-    if (!no) li.append(editor(c, pk, { cls: 'tests-patterns', act: 'pattern-card', max: BODY_MAX }));
+    const body = h('div', 'why-block tests-patterns-body'), open = pk.specs?.has(c.n);
+    const tools = h('div', 'tests-act-row');
+    const preview = button(open ? 'Collapse spec' : 'Preview spec', 'btn-quiet', 'pattern-preview', null, () => {
+      toggle(pk.specs, [c.n], !open);
+    });
+    tools.append(preview, button('Copy', 'btn-quiet', 'pattern-spec-copy', null, () => copy(cur.body)));
+    if (open) {
+      body.append(S.ctx.md(cur.body));
+      const also = alsoPart(p, repo);
+      if (also) body.append(also);
+    }
+    li.append(body);
+    if (cur !== c) tools.append(S.ctx.chip('Edited', 'info'));
+    if (typeof c.rule === 'string' && c.rule.trim()) li.append(filled('p', 'vfy-guards', `Guards: ${c.rule}`, repo));
+    li.append(tools);
+    if (!no) li.append(editor(c, pk, { cls: 'tests-patterns', act: 'pattern-card', max: BODY_MAX, label: 'Edit', onEdit: draw }));
     return li;
   }
   // A pattern's state in the store, as a chip: filed (with its issue or card), dismissed or closed (with the
@@ -292,14 +323,27 @@
     return [S.ctx.chip(st === 'closed' ? 'Closed' : 'Dismissed', 'quiet'), ...(why ? [' ', why] : [])];
   }
   // Dismiss: the pattern is an accepted limit, with a reason of one line; a reason typed sends nothing.
-  function dismissRow(l, p, pk) {
-    const h = S.ctx.h, row = h('div', 'tests-act-row tests-patterns-dismiss');
-    row.append(field('pattern-why', `Why ${p.id} is an accepted limit`, pk.why.get(p.id) || '', (v) => { pk.why.set(p.id, v); }, { max: WHY_MAX, placeholder: 'Why it is an accepted limit, one line' }),
-      button('Dismiss', 'btn-quiet', 'pattern-dismiss', `Dismiss the pattern ${p.id}`, () => {
-        const why = (pk.why.get(p.id) || '').trim();
-        if (!why) { say(`Not dismissed: give the reason ${p.id} is an accepted limit.`); return; }
-        send('pattern-scan-dismiss', [l.id, p.id, '--why', why], (t) => t.replace(/\n/g, ' '));
-      }));
+  function dismissRow(l, p, pk, n) {
+    const cancel = () => { pk.why.delete(p.id); draw(); };
+    if (!pk.why.has(p.id) || pk.why.get(p.id).n !== n) return button('Dismiss', 'btn-quiet', 'pattern-dismiss', `Dismiss the pattern ${p.id}`, (e) => {
+      const card = e.currentTarget.closest('.tests-patterns-pattern');
+      pk.why.set(p.id, { n, text: pk.why.get(p.id)?.text || '' });
+      draw();
+      S.ctx.focusInto(card.querySelector('[data-act="pattern-why"]'));
+    });
+    const row = verify().inlineDismissEl(() => {
+      const why = pk.why.get(p.id).text.trim();
+      if (!why) { say(`Not dismissed: give the reason ${p.id} is an accepted limit.`); return; }
+      send('pattern-scan-dismiss', [l.id, p.id, '--why', why], (t) => t.replace(/\n/g, ' '), cancel);
+    }, cancel);
+    const reason = row.querySelector('input'), confirm = row.querySelector('button');
+    reason.dataset.act = 'pattern-why';
+    reason.maxLength = WHY_MAX;
+    reason.value = pk.why.get(p.id).text;
+    reason.addEventListener('input', (e) => { pk.why.get(p.id).text = e.target.value; });
+    confirm.textContent = 'Confirm dismiss';
+    confirm.dataset.act = 'pattern-dismiss';
+    window.DASH_APP.update.adminOnly(confirm);
     return row;
   }
   // The chip text of a pattern of the scan whose MATCH line was matched (matchProof {shows, of}, lib/patternscan.sh
@@ -337,7 +381,7 @@
     return ul;
   }
   function patternRow(l, p, cs, pk, repo) {
-    const h = S.ctx.h, li = h('li', 'tests-patterns-pattern'), per = num(p.baselinePerWeek), st = statusEls(p, repo);
+    const h = S.ctx.h, li = h('li', `tests-patterns-pattern vfy-card sev-${p.severity}${gone(p.id) ? ' dismissed' : ''}`), per = num(p.baselinePerWeek), st = statusEls(p, repo);
     li.dataset.item = `pattern:${p.id}`;
     const said = h('span', 'tests-patterns-summary');
     S.ctx.text.fill(said, `\`${p.target}\`: ${p.summary}`, repo, new Set(), 'notes');
@@ -345,32 +389,38 @@
     if (st.length) li.append(' ', ...st);
     const m = matchText(p);
     if (m) li.append(' ', S.ctx.chip(m, 'ok'));
-    if (!gone(p.id)) li.append(dismissRow(l, p, pk));
     const mine = cs.filter((c) => c.pattern === p.id);
-    if (mine.length) { const ul = h('ul', 'tests-list tests-patterns-cards'); mine.forEach((c) => ul.append(cardRow(l, c, pk, repo))); li.append(ul); }
-    const also = alsoPart(p, repo);
-    if (also) li.append(also);
+    if (p.tier) li.append(' ', S.ctx.chip(p.tier, 'quiet'));
+    if (mine.length) {
+      const ul = h('ul', 'tests-list tests-patterns-cards');
+      mine.forEach((c) => ul.append(cardRow(l, c, pk, repo, p)));
+      li.append(ul);
+    } else {
+      const also = alsoPart(p, repo);
+      if (also) li.append(also);
+    }
+    if (!gone(p.id)) li.append(dismissRow(l, p, pk, mine[0]?.n));
     return li;
   }
   // ---- the self-heal triage of a scan that read the self-heals ----
   const filled = (tag, cls, s, repo) => S.ctx.text.fill(S.ctx.h(tag, cls), s, repo, new Set(), 'notes');
   // A button of the triage, its words as fill draws them; with ask (drawn by fill too), it acts on a second click
   // (ctx.twice, tier spend or final) for the entries ids of the button at slot (the scan and the kind, or the cluster).
-  // The Tests page keeps a button's node from one draw to the next with the listeners of its first draw (PLACE,
-  // parts/tests-rows.js), and shows the new copy's words: so a first click is kept in S.psArmed, one a slot: the
-  // entries it was for and the end of its window. Each draw of the slot takes it out, and only a draw for the same
-  // entries in that window arms its copy up to the same end: so the words shown and the kept node's armed click always
-  // agree, and a draw for other entries ends the first click for good (checking an entry, then unchecking it, does not
-  // bring it back). slot and ids are the node's key there too (data-item), so other entries get a new button.
+  // PLACE keeps the live button and its ctx.twice timer for the same IDs. Give its copy the live question too.
+  // A different selection gets a new key and must start again, even if the first selection later comes back.
   function act2(text, act, label, go, ask, tier, slot, ids = '') {
     const b = S.ctx.text.fill(button('', 'btn-quiet', act, label, ask ? null : go), text, null, new Set(), 'notes');
     if (!ask) return b;
     const arm = `${slot}:${ids}`, was = S.psArmed.get(slot);
+    if (was?.isConnected && was.dataset.arm === arm && was.dataset.armed !== undefined) {
+      const copy = was.cloneNode(true);
+      copy.disabled = false;
+      return copy;
+    }
     b.dataset.arm = arm; b.dataset.item = `arm:${arm}`;
     S.psArmed.delete(slot);
     S.ctx.twice(b, tier, S.ctx.text.fill(document.createDocumentFragment(), ask, null, new Set(), 'notes'), () => { S.psArmed.delete(slot); go(); });
-    b.addEventListener('click', () => { if (b.dataset.armed !== undefined) S.psArmed.set(slot, { arm, end: Number(b.dataset.armEnd) }); });
-    if (was && was.arm === arm && was.end > Date.now()) { b.dataset.armEnd = String(was.end); b.click(); }
+    b.addEventListener('click', () => { if (b.dataset.armed !== undefined) S.psArmed.set(slot, b); });
     return b;
   }
   // heals [kind, <id>...] of the ids, in requests of at most the ids the build machine takes (DASH_APP.healsMax), one
@@ -392,12 +442,12 @@
     go(0);
   }
   const HEALS = {
-    harm: { head: 'Promote to harm', act: 'pattern-harm-move', tier: 'spend', box: 'Move up to harm', did: 'Moved up to harm',
+    harm: { head: 'Promote to Harm', act: 'pattern-harm-move', tier: 'spend', box: 'Move up to harm', did: 'Moved up to harm',
       what: 'Self-heals that are real bugs. Each one you move up gets its own follow-up card at once (`conveyor.sh heals harm`).',
-      none: 'No self-heal from this scan is open to move up to harm.', label: (n) => `Move ${n} up to harm`, ask: (n) => `Click again to move ${n} up to harm` },
-    drop: { head: 'Drop stale / duplicate', act: 'pattern-drop-now', tier: 'final', box: 'Drop', did: 'Dropped',
+      label: (n) => `Move ${n} up to harm`, ask: (n) => `Click again to move ${n} up to harm` },
+    drop: { head: 'Drop Stale / Duplicate', act: 'pattern-drop-now', tier: 'final', box: 'Drop', did: 'Dropped',
       what: 'Self-heals whose file is gone, whose quoted line is gone, or that repeat a newer entry on the same line (`conveyor.sh heals drop`). A drop cannot be undone.',
-      none: 'No stale or duplicate self-heal from this scan is open.', label: (n) => `Drop ${n} stale/duplicate`, ask: (n) => `Click again to drop ${n} now` },
+      label: (n) => `Drop ${n} stale/duplicate`, ask: (n) => `Click again to drop ${n} now` },
   };
   function healRow(x, kind, pk, repo) {
     const h = S.ctx.h, li = h('li', 'tests-patterns-heal'), box = h('input'), set = pk[kind];
@@ -416,12 +466,27 @@
   // Promote to harm or Drop stale / duplicate: its entries, and its button, which acts on the second click for the
   // entries checked at the first (data-arm: the scan, the kind and the ids).
   function healPart(l, kind, pk, repo) {
-    const h = S.ctx.h, o = HEALS[kind], rows = openRows(l, kind, pk, S.d.healsOpen), ul = h('ul', `tests-list tests-patterns-${kind}`);
+    const h = S.ctx.h, o = HEALS[kind], rows = openRows(l, kind, pk, S.d.healsOpen);
+    const ul = h('ul', `tests-list vfy-card tests-patterns-${kind}`), head = filled('li', 'board-label', o.head, repo);
     ul.dataset.item = `triage:${kind}`;
-    const none = Array.isArray(S.d.healsOpen) ? o.none : 'The snapshot has no list of open self-heals.';
-    ul.append(filled('li', 'board-label', o.head, repo), filled('li', 'board-from', rows.length ? o.what : none, repo));
-    rows.forEach((x) => ul.append(healRow(x, kind, pk, repo)));
-    if (!rows.length && !pk.reply[kind]) return ul;
+    ul.append(head);
+    if (rows.length) {
+      const select = (xs) => { pk[kind] = new Set(xs.map((x) => x.id)); draw(); };
+      head.append(' ', button(`Select all (${rows.length})`, 'btn-quiet', `pattern-${kind}-all`, null, () => select(rows)),
+        button('Clear', 'btn-quiet', `pattern-${kind}-clear`, null, () => select([])));
+      ul.append(filled('li', 'board-from', o.what, repo));
+      rows.forEach((x) => ul.append(healRow(x, kind, pk, repo)));
+    } else {
+      S.psArmed.delete(`${l.id}:${kind}`);
+      if (Array.isArray(S.d.healsOpen)) head.append(' ', S.ctx.chip('All clear', 'ok'));
+      else ul.append(h('li', 'board-from', 'The snapshot has no list of open self-heals.'));
+      if (pk.reply[kind]) {
+        const status = filled('li', 'tests-act-row board-from', pk.reply[kind], repo);
+        status.setAttribute('role', 'status');
+        ul.append(status);
+      }
+      return ul;
+    }
     const sel = rows.filter((x) => pk[kind].has(x.id)).map((x) => x.id), words = o.label(sel.length);
     const b = act2(words, o.act, words, () => { if (sel.length) healsSend(kind, sel, o, pk); }, o.ask(sel.length), o.tier, `${l.id}:${kind}`, sel.join(','));
     if (!sel.length || S.busy) b.disabled = true;
@@ -448,24 +513,36 @@
   // multi: heals batch puts at most rules.batchsize entries in a card, healsbatchmax() in lib/heals.sh, so a large cluster files more than one).
   function clusterPart(l, cs, pk, repo) {
     const h = S.ctx.h, ul = h('ul', 'tests-list tests-patterns-clusters'), batched = obj(S.d && S.d.healsBatched);
-    const xs = list(l.clusterBatches).filter((c) => obj(c) && typeof c.id === 'string' && typeof c.area === 'string' && Array.isArray(c.ids));
-    const families = list(l.selfHeals && l.selfHeals.clusters);
+    const families = list(l.selfHeals && l.selfHeals.clusters).filter((c) => obj(c) && typeof c.id === 'string');
+    const family = families.find((c) => c.id === pk.family);
+    const xs = batches(l).filter((c) => !family || c.id === family.id || c.ids.some((id) => list(family.sampleIds).includes(id)));
     ul.dataset.item = 'triage:clusters';
-    ul.append(filled('li', 'board-label', 'Root-cause clusters', repo));
-    // Family samples are evidence, not a list of ids approved for a batch.
-    families.forEach((c) => ul.append(filled('li', 'tests-patterns-family',
-      `\`${c.id}\`: ${plural(c.count, 'entry', 'entries')} in ${plural(c.areaCount, 'area', 'areas')}`, repo)));
-    ul.append(filled('li', 'board-from', xs.length
-      ? 'Self-heals with one root cause, in one area or more. File the scan\'s card that prevents the cause, or batch cards that fix the entries (`conveyor.sh heals batch`).'
-      : 'The scan proposed no batch.', repo));
+    ul.append(filled('li', 'board-label', 'Root-Cause Clusters', repo));
+    // Family samples can identify a batch but never supply the IDs sent to heals.
+    const filters = h('li', 'tests-act-row');
+    families.forEach((c) => {
+      const b = pill(`${c.id} · ${plural(c.count, 'entry', 'entries')} in ${plural(c.areaCount, 'area', 'areas')}`, family === c,
+        () => { pk.family = family === c ? null : c.id; draw(); });
+      b.classList.add('tests-patterns-family');
+      filters.append(b);
+    });
+    if (xs.length) filters.append(expander(pk.ids, xs.map((c) => c.id), 'IDs'));
+    else filters.append(h('span', 'board-from', family ? 'No proposed batch matches this family.' : 'The scan proposed no batch.'));
+    ul.append(filters);
     xs.forEach((c) => {
-      const li = h('li', 'tests-patterns-cluster'), ids = c.ids.filter((x) => typeof x === 'string'), multi = c.area === 'multi';
+      const li = h('li', 'tests-patterns-cluster vfy-card'), ids = c.ids, multi = c.area === 'multi';
       const cause = typeof c.cause === 'string' ? `: ${c.cause}` : '';
       const st = clusterState(c, pk, batched);
       li.dataset.item = `cluster:${c.id}`;
-      li.append(S.ctx.chip(plural(ids.length, 'entry', 'entries'), 'info'), ' ',
-        filled('span', 'tests-patterns-summary', `\`${c.id}\`, ${multi ? 'many areas' : `area \`${c.area}\``}${cause}`, repo), ' ',
-        filled('span', 'board-from', ids.map((x) => `\`${x}\``).join(' '), repo));
+      const show = pk.ids.has(c.id);
+      const entries = button(plural(ids.length, 'entry', 'entries'), 'btn-quiet', 'pattern-entries', null, () => toggle(pk.ids, [c.id], !show));
+      entries.setAttribute('aria-expanded', String(show));
+      li.append(entries, ' ', filled('span', 'tests-patterns-summary', `\`${c.id}\`, ${multi ? 'many areas' : `area \`${c.area}\``}${cause}`, repo));
+      if (show) {
+        const drawer = filled('div', 'vfy-drawer', ids.map((x) => `\`${x}\``).join(' '), repo);
+        drawer.append(' ', button('Copy IDs', 'btn-quiet', 'pattern-copy-ids', null, () => copy(ids.join('\n'))));
+        li.append(drawer);
+      }
       const prev = cs.filter((k) => !gone(k.pattern) && !filedOf(l, k.n) && list(k.proof).some((x) => ids.includes(x)));
       if (prev.length) {
         li.append(' ', act2('File prevention card', 'pattern-cluster-file', `File the ${plural(prev.length, 'card', 'cards')} that prevent ${c.id}`, () => fileCards(l, pk, prev, 'pattern-scan-file')));
@@ -482,62 +559,139 @@
     return ul;
   }
   // Escalation radar: the self-heals moved up to harm before, by area, file and family (the dossier's escalationRadar).
-  function radarPart(sh, repo) {
+  function radarPart(sh, repo, pk) {
     const h = S.ctx.h, ul = h('ul', 'tests-list tests-patterns-radar'), r = obj(sh && sh.escalationRadar), n = r ? num(r.count) : null;
     ul.dataset.item = 'triage:radar';
-    ul.append(filled('li', 'board-label', 'Escalation radar', repo));
+    const head = filled('li', 'board-label', 'Escalation Radar', repo), grid = h('li', 'vfy-radar');
+    ul.append(head);
     if (!n) { ul.append(filled('li', 'board-from', 'No self-heal was moved up to harm before.', repo)); return ul; }
     ul.append(filled('li', 'board-from', `${plural(n, 'self-heal was', 'self-heals were')} moved up to harm before. The scan puts the patterns of these places first.`, repo));
+    ul.append(grid);
+    let long = false;
     [['areas', 'area', 'Areas'], ['files', 'file', 'Files'], ['families', 'family', 'Families']].forEach(([k, f, words]) => {
       const xs = list(r[k]).filter((x) => obj(x) && typeof x[f] === 'string' && num(x.count) !== null);
-      if (!xs.length) return;
-      const li = h('li', 'tests-patterns-radar-row');
-      li.dataset.item = `radar:${k}`;
-      li.append(filled('span', 'board-label', words, repo), ...xs.flatMap((x) => [' ', filled('span', 'tests-patterns-radar-hit', `\`${x[f]}\`: ${x.count}`, repo)]));
-      ul.append(li);
+      const col = h('div', 'tests-patterns-radar-row');
+      col.dataset.item = `radar:${k}`;
+      const bars = verify().radarBarsEl(xs.map((x) => ({ label: `\`${x[f]}\``, count: x.count })));
+      if (xs.length > 6) long = true;
+      if (!pk.radarAll) Array.from(bars.children).slice(6).forEach((row) => row.remove());
+      col.append(h('span', 'board-label', `Top ${words}`), bars);
+      grid.append(col);
     });
+    if (long) head.append(' ', button(pk.radarAll ? 'Show top 6' : 'Show all', 'btn-quiet', 'pattern-radar', null, () => {
+      pk.radarAll = !pk.radarAll;
+      draw();
+    }));
     return ul;
   }
   // The four triage parts, for a scan that read the self-heals: its dossier has selfHeals, or its text gave a triage line.
   function triage(l, cs, pk, repo) {
     const sh = obj(l.selfHeals);
-    if (!sh && !['promoteHarm', 'dropStale', 'clusterBatches'].some((k) => list(l[k]).length)) return [];
-    return [healPart(l, 'harm', pk, repo), healPart(l, 'drop', pk, repo), clusterPart(l, cs, pk, repo), radarPart(sh, repo)];
+    if (!sh && !['promoteHarm', 'dropStale', 'clusterBatches'].some((k) => list(l[k]).length)) return [S.ctx.h('p', 'board-from', 'This scan has no self-heal data.')];
+    const pair = S.ctx.h('div', 'vfy-quotes');
+    pair.append(healPart(l, 'harm', pk, repo), healPart(l, 'drop', pk, repo));
+    return [pair, clusterPart(l, cs, pk, repo), radarPart(sh, repo, pk)];
   }
-  function drawer(l) {
-    const h = S.ctx.h, d = h('details', 'tests-patterns-drawer'), pk = picks(l);
-    // A pattern the store holds as closed or landed is in no tier and not counted: the Closed patterns fold
-    // (closedPart()) or the Landed patterns table (landed()) lists it.
-    const pats = openOf(patternsOf(l), ps().patterns), cs = cardsOf(l), repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
-    const shown = cs.filter((c) => pats.some((p) => p.id === c.pattern)), day = dayOf(l.start || l.end);
-    // Closed by the reader stays closed (S.psShut, by project and scan), whatever view is drawn between: the drawer of
-    // another view's draw is gone from the page, so the page cannot hold that choice. The scan is read from the drawer
-    // at the toggle (data-shut): a redraw for a newer scan keeps this node, with that draw's attributes but this listener.
-    const shut = `${S.d.repo}\n${l.id}`;
-    d.open = !S.psShut.has(shut); d.dataset.shut = shut;
-    d.addEventListener('toggle', () => { const k = d.dataset.shut; if (d.open) S.psShut.delete(k); else S.psShut.add(k); });
-    // The summary of each pattern is the scan model's text, with the counts the engine read as the scan started (its
-    // dossier, before the model runs): the line says the day of start, not of end, for a scan that ran past midnight.
-    d.append(h('summary', null, `Scan of ${S.ctx.when(l.end || l.start)}: ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.${day ? ` The counts in each pattern are of ${day}.` : ''}`));
-    const none = noneText(patternsOf(l), pats);
-    if (none) d.append(h('p', 'board-from', none));
-    // Each of the six tiers shows, a tier with no pattern with a line that says so.
-    TIERS.forEach(([tier, words]) => {
-      const xs = pats.filter((p) => p.tier === tier);
-      const ul = h('ul', 'tests-list tests-patterns-tier');
-      ul.dataset.item = `tier:${tier}`;
-      ul.append(h('li', 'board-label', words));
-      if (!xs.length) ul.append(h('li', 'board-from tests-patterns-none', 'No patterns in this tier.'));
-      xs.forEach((p) => ul.append(patternRow(l, p, cs, pk, repo)));
-      d.append(ul);
+  function batches(l) {
+    return list(l.clusterBatches).filter((c) => obj(c) && typeof c.id === 'string' && typeof c.area === 'string'
+      && Array.isArray(c.ids) && c.ids.length && c.ids.every((id) => typeof id === 'string'));
+  }
+  function toggle(set, ids, on) {
+    ids.forEach((id) => { if (on) set.add(id); else set.delete(id); });
+    draw();
+  }
+  function expander(set, ids, label) {
+    const open = ids.length && ids.every((id) => set.has(id));
+    const b = button(`${open ? 'Collapse' : 'Expand'} all ${label}`, 'btn-quiet', `pattern-expand-${label}`, null, () => toggle(set, ids, !open));
+    b.disabled = !ids.length;
+    return b;
+  }
+  function pill(text, active, go) {
+    const b = button(text, 'btn-quiet vfy-tab-pill', 'filter', null, go);
+    b.setAttribute('aria-pressed', String(active));
+    if (active) b.classList.add('active');
+    return b;
+  }
+  function options(bar, f, key, choices) {
+    choices.forEach(([value, label]) => {
+      const b = pill(label, (f[key] || '') === value, () => { f[key] = value; draw(); });
+      b.dataset.item = key === 'kind' ? value : `${key}:${value}`;
+      bar.append(b);
     });
+  }
+  function tierBar(xs, f) {
+    const bar = S.ctx.h('div', 'tests-act-row'), tiers = new Set(xs.map((x) => x.tier));
+    const empty = TIERS.filter(([id]) => !tiers.has(id));
+    options(bar, f, 'tier', [['', 'All'], ...TIERS.filter(([id]) => tiers.has(id))]);
+    if (empty.length) bar.append(S.ctx.h('span', 'board-from', `0 in ${empty.map(([, name]) => name).join(', ')}`));
+    return bar;
+  }
+  function search(f, proposals = false) {
+    const bar = S.ctx.h('div', 'tests-act-row'), label = `Search ${S.psTab}`;
+    const input = field('pattern-search', label, f.query || '', (v) => { f.query = v; draw(); }, { placeholder: proposals ? `${label} (/)` : label });
+    bar.append(input);
+    if (proposals) {
+      input.setAttribute('aria-keyshortcuts', '/');
+      bar.append(seatSelect('pattern-sort', 'Sort proposals', [['rate', 'Highest recurrence'], ['severity', 'Severity'], ['number', 'Card #']],
+        f.sort || 'rate', (v) => { f.sort = v; draw(); }));
+    }
+    bar.append(button(proposals ? 'Reset filters' : 'Reset', 'btn-quiet', 'pattern-reset', null, () => {
+      S.psFilters[S.psTab] = {};
+      draw();
+    }));
+    return bar;
+  }
+  const matches = (f, x, ...extra) => (!f.tier || f.tier === x.tier) &&
+    [x.id, x.target, x.summary, x.severity, x.tier, ...extra].join(' ').toLowerCase().includes((f.query || '').trim().toLowerCase());
+  function proposalRows(pats, cs, edits, f, editing) {
+    const rows = [];
+    pats.forEach((p) => {
+      const mine = cs.filter((c) => c.pattern === p.id);
+      if (!mine.length && matches(f, p)) rows.push({ p });
+      mine.forEach((c) => {
+        const cur = edits.get(c.n) || c;
+        // An edit can remove the last search match while the user is still typing.
+        const filter = editing === `card:${c.n}` ? { tier: f.tier } : f;
+        if (matches(filter, p, cur.title, cur.body, c.rule, c.note, c.n)) rows.push({ p, c });
+      });
+    });
+    const number = (row) => row.c?.n ?? Infinity;
+    return rows.sort((a, b) => {
+      if (f.sort === 'severity') return String(a.p.severity).localeCompare(String(b.p.severity)) || number(a) - number(b);
+      if (f.sort === 'number') return number(a) - number(b);
+      return ((num(b.p.baselinePerWeek) ?? -1) - (num(a.p.baselinePerWeek) ?? -1)) || number(a) - number(b);
+    });
+  }
+  function proposals(l, pats, shown, pk, repo, f) {
+    const h = S.ctx.h, d = h('section', 'tests-patterns-drawer'), ul = h('ul', 'tests-list');
+    d.dataset.item = `scan:${l.id}`;
+    const active = S.el.querySelector('.tests-patterns-edit :focus');
+    const editing = active?.closest('.tests-patterns-drawer').dataset.item === d.dataset.item
+      ? active.closest('.tests-patterns-card').dataset.item : null;
+    const rows = proposalRows(pats, shown, pk.edits, f, editing);
+    const visible = rows.map(({ c }) => c).filter(Boolean);
+    const ids = visible.filter((c) => !gone(c.pattern) && !filedOf(l, c.n)).map((c) => c.n);
     const sel = toFile(l, shown, pk.cards);
+    const select = (next) => { pk.cards = next; draw(); };
+    const bar = verify().selToolbarEl(ids, new Set(sel.map((c) => c.n)), select, expander(pk.specs, visible.map((c) => c.n), 'specs'));
+    d.append(tierBar(pats, f), search(f, true), bar, ul);
+    if (!rows.length) d.append(h('p', 'board-from', noneText(patternsOf(l), pats) || 'No proposals match these filters.'));
+    rows.forEach(({ p, c }) => {
+      const item = h('li'), list = h('ul', 'tests-list');
+      item.dataset.item = c ? `proposal:${c.n}` : `proposal:${p.id}`;
+      list.append(patternRow(l, p, c ? [c] : [], pk, repo));
+      item.append(list);
+      ul.append(item);
+    });
+    if (!sel.length) return d;
     const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary', 'pattern-file', `File the ${sel.length} cards selected`,
       () => fileCards(l, pk, sel, 'pattern-scan-file'));
-    file.disabled = !sel.length;
     window.DASH_APP.update.adminOnly(file);
-    // The clusters' File prevention card files only cards of the tiers' patterns (shown), as File selected cards does.
-    d.append(file, ...triage(l, shown, pk, repo));
+    const dock = h('div', 'vfy-dock'), hidden = sel.filter((c) => !ids.includes(c.n)).length;
+    dock.append(button('Clear', 'btn-quiet', 'pattern-clear', null, () => select(new Set())));
+    if (hidden) dock.append(h('span', 'board-from', `${hidden} selected outside these filters`));
+    dock.append(file);
+    d.append(dock);
     return d;
   }
   // The Recurrence text and the Outcome chip {rate, word, tone} of the landed pattern x of the store, from its tracked
@@ -557,107 +711,134 @@
     if (sig) return { rate: 'Before → After: no count yet', word: 'Waiting for commits', tone: 'quiet' };
     return { rate: named ? 'Before → After: no scan counts its signature' : 'Before → After: no signature to count', word: 'Not measured', tone: 'quiet' };
   }
-  // Each landed pattern of the store (landedRow()): a table of Pattern, Summary, Recurrence and Outcome, which says so
-  // when no pattern has landed.
-  function landed() {
-    const h = S.ctx.h, xs = list(ps().patterns).filter((x) => obj(x) && typeof x.id === 'string' && x.status === 'landed');
-    const box = h('div', 'tests-patterns-landed'), tbl = h('table', 'tests-table'), head = h('tr'), thead = h('thead'), body = h('tbody');
-    box.dataset.item = 'landed';
-    ['Pattern', 'Summary', 'Recurrence', 'Outcome'].forEach((x) => { const th = h('th', null, x); th.scope = 'col'; head.append(th); });
-    if (!xs.length) {
-      const td = h('td', 'board-from', 'No landed patterns measured yet.');
-      td.colSpan = 4;
+  const OUTCOMES = ['Lower after', 'Not lower', 'Waiting', 'Time limit', 'No signature'];
+  function impactRow(x, t) {
+    const { word, tone, rate } = landedRow(t, x);
+    const group = { 'Not lower after': 'Not lower', 'Rate not available: time limit': 'Time limit',
+      'Waiting for commits': 'Waiting', 'Not measured': 'No signature', 'Not enough commits': 'Waiting' }[word] || word;
+    const s = t && sidesOf(t);
+    if (!s) return { x, word, tone, rate, group };
+    const { a, b } = s;
+    const delta = b.hits && b.exposed && a.exposed ? ` (${pct((a.hits * b.exposed) / (b.hits * a.exposed) - 1)})` : '';
+    return { x, word, tone, group, rate: `${b.hits} of ${b.exposed} → ${a.hits} of ${a.exposed}${delta}` };
+  }
+  function table(box, labels, rows, empty) {
+    const h = S.ctx.h, wrap = h('div', 'tests-scroll'), tbl = h('table', 'tests-table');
+    const head = h('tr'), thead = h('thead'), body = h('tbody');
+    labels.forEach((x) => { const th = h('th', null, x); th.scope = 'col'; head.append(th); });
+    if (!rows.length) {
+      const td = h('td', 'board-from', empty);
+      td.colSpan = labels.length;
       body.appendChild(h('tr')).append(td);
     }
-    xs.forEach((x) => {
+    body.append(...rows);
+    thead.append(head);
+    tbl.append(thead, body);
+    wrap.append(tbl);
+    box.append(wrap);
+  }
+  function landed(xs, f, repo) {
+    const h = S.ctx.h, box = h('section', 'tests-patterns-landed'), bar = h('div', 'tests-act-row');
+    box.dataset.item = 'landed';
+    const groups = [...new Set([...OUTCOMES, ...xs.map((r) => r.group)])];
+    const strip = h('div', 'patterns-outcomes'), filters = [['', `All (${xs.length})`]];
+    groups.forEach((name, i) => {
+      const count = xs.filter((r) => r.group === name).length;
+      const label = `${name} (${count})`;
+      filters.push([name, label]);
+      if (!count) return;
+      const segment = h('span');
+      segment.style.flex = String(count);
+      segment.style.background = `var(--${['ok', 'warn', 'info', 'bad', 'quiet'][i] || 'purple'})`;
+      segment.title = label;
+      strip.append(segment);
+    });
+    if (xs.length) box.append(strip);
+    if (xs.length && xs.every((r) => r.group === 'No signature')) {
+      box.append(h('p', 'vfy-guards', 'No landed pattern has a signature the scan can count. The scan needs a signature or a match to compare commits.'));
+    }
+    options(bar, f, 'outcome', filters);
+    box.append(bar, search(f));
+    const rows = xs.filter(({ x, group, word }) => (!f.outcome || f.outcome === group) && matches(f, x, word));
+    table(box, ['Pattern', 'Summary', 'Before → After', 'Outcome'], rows.map(({ x, word, tone, rate }) => {
       const tr = h('tr', 'tests-patterns-after'), out = h('td');
-      const { rate, word, tone } = landedRow(tracked().find((y) => y.id === x.id), x);
       tr.dataset.item = `landed:${x.id}`;
       out.append(S.ctx.chip(word, tone));
-      tr.append(filled('td', null, `\`${x.id}\``, null), filled('td', 'tests-patterns-summary', typeof x.summary === 'string' ? x.summary : '', null), h('td', null, rate), out);
-      body.append(tr);
-    });
-    thead.append(head); tbl.append(thead, body);
-    box.append(h('p', 'board-label', `Landed patterns (${xs.length})`), tbl);
+      tr.append(filled('td', null, `\`${x.id}\``, repo), filled('td', 'tests-patterns-summary', x.summary || '', repo), h('td', null, rate), out);
+      return tr;
+    }), xs.length ? 'No outcomes match these filters.' : 'No landed patterns measured yet.');
+    return box;
+  }
+  function history(l, repo, f) {
+    const h = S.ctx.h, box = h('section', 'tests-patterns-history'), bar = h('div', 'tests-act-row');
+    const earlier = earlierOf(l, ps().patterns), closed = closedOf(ps().patterns), xs = [...earlier, ...closed];
+    options(bar, f, 'kind', [['', `All (${xs.length})`], ['earlier', `Earlier (${earlier.length})`], ['closed', `Closed (${closed.length})`]]);
+    box.append(bar, tierBar(xs, f), search(f));
+    const kind = (x) => x.status === 'closed' ? 'closed' : 'earlier';
+    const rows = xs.filter((x) => (!f.kind || f.kind === kind(x)) && matches(f, x, x.status, x.dismissReason, x.closedReason, x.filedIssue));
+    const kept = S.el.querySelector('.tests-patterns-history > .show-more');
+    let drawn = false;
+    const more = S.ctxs.tests.more('pattern-history', rows, (part) => {
+      if (drawn) { draw(); return; }
+      drawn = true;
+      table(box, ['Pattern', 'Tier', 'Summary', 'Status', 'Date'], part.map((x) => {
+        const tr = h('tr'), state = h('td'), id = filled('td', null, `\`${x.id}\``, repo);
+        tr.dataset.item = `${kind(x)}:${x.id}`;
+        if (x.severity) id.append(' ', S.ctx.chip(x.severity, TONE[x.severity] || 'quiet'));
+        if (x.status === 'proposed') state.append(S.ctx.chip('Proposed', 'info'));
+        else state.append(...statusEls(x, repo));
+        const day = dayOf(x.status === 'closed' ? x.closedAt : x.writtenAt);
+        tr.append(id, h('td', null, x.tier || '—'), filled('td', 'tests-patterns-summary', x.summary || '', repo), state, h('td', null, day || 'Unknown'));
+        return tr;
+      }), 'No patterns match this view.');
+    }, ROWS, kept);
+    box.append(more === kept ? more.cloneNode(true) : more);
     return box;
   }
 
-  // The Closed patterns fold, under the scan's tiers (closedOf()): a row a closed pattern of the store, with its id, tier
-  // and severity, its summary and "Closed <date>: <reason>"; no checkbox or button, as the build machine files no card
-  // of it. Closed at the start; one the reader opened stays open across a redraw (S.psFold, by project, read from
-  // data-fold at the toggle, as drawer() keeps S.psShut). Null when the store has no closed pattern.
-  function closedPart() {
-    const h = S.ctx.h, xs = closedOf(ps().patterns);
-    if (!xs.length) return null;
-    const d = h('details', 'tests-patterns-drawer'), ul = h('ul', 'tests-list tests-patterns-closed'), repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
-    d.dataset.item = 'closed'; d.dataset.fold = S.d.repo; d.open = S.psFold.has(S.d.repo);
-    d.addEventListener('toggle', () => { const k = d.dataset.fold; if (d.open) S.psFold.add(k); else S.psFold.delete(k); });
-    d.append(h('summary', null, `Closed patterns (${xs.length})`), ul);
-    xs.forEach((x) => {
-      const li = h('li', 'tests-patterns-pattern'), why = typeof x.closedReason === 'string' && x.closedReason.trim() ? x.closedReason : 'no reason given';
-      li.dataset.item = `closed:${x.id}`;
-      li.append(filled('span', 'tests-patterns-heal-id', `\`${x.id}\``, repo));
-      if (typeof x.tier === 'string') li.append(' ', S.ctx.chip(x.tier, 'quiet'));
-      if (typeof x.severity === 'string') li.append(' ', S.ctx.chip(x.severity, TONE[x.severity] || 'quiet'));
-      if (typeof x.summary === 'string' && x.summary) li.append(' ', filled('span', 'tests-patterns-summary', x.summary, repo));
-      li.append(filled('p', 'tests-fact tests-patterns-why', `Closed ${dayOf(x.closedAt) || 'on a day not known'}: ${why}`, repo));
-      ul.append(li);
-    });
-    return d;
-  }
-  // The Earlier patterns fold, under the scan's drawer (earlierOf()): a row a pattern of the store that the newest
-  // scan l does not give, with its id, tier, severity and status, its summary and a line of its status: "Last given by
-  // a scan of <date>" (writtenAt) for a proposed one, "Filed as <issue>" or "Dismissed: <reason>". Closed at the start
-  // and kept open across a redraw as the Closed patterns fold is (S.psFold). Null when there is no such pattern.
-  function earlierPart(l) {
-    const h = S.ctx.h, xs = earlierOf(l, ps().patterns);
-    if (!xs.length) return null;
-    const d = h('details', 'tests-patterns-drawer'), ul = h('ul', 'tests-list tests-patterns-earlier'), repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
-    d.dataset.item = 'earlier'; d.dataset.fold = `${S.d.repo}\nearlier`; d.open = S.psFold.has(d.dataset.fold);
-    d.addEventListener('toggle', () => { const k = d.dataset.fold; if (d.open) S.psFold.add(k); else S.psFold.delete(k); });
-    d.append(h('summary', null, `Earlier patterns (${xs.length})`), ul);
-    xs.forEach((x) => {
-      const li = h('li', 'tests-patterns-pattern'), ref = typeof x.filedIssue === 'number' ? `#${x.filedIssue}` : x.filedIssue;
-      const why = typeof x.dismissReason === 'string' && x.dismissReason.trim() ? x.dismissReason : 'no reason given';
-      li.dataset.item = `earlier:${x.id}`;
-      li.append(filled('span', 'tests-patterns-heal-id', `\`${x.id}\``, repo));
-      if (typeof x.tier === 'string') li.append(' ', S.ctx.chip(x.tier, 'quiet'));
-      if (typeof x.severity === 'string') li.append(' ', S.ctx.chip(x.severity, TONE[x.severity] || 'quiet'));
-      li.append(' ', S.ctx.chip(x.status, 'quiet'));
-      if (typeof x.summary === 'string' && x.summary) li.append(' ', filled('span', 'tests-patterns-summary', x.summary, repo));
-      const line = x.status === 'dismissed' ? `Dismissed: ${why}` : x.status === 'filed' ? `Filed as ${typeof ref === 'string' && ref ? ref : 'an issue not known'}`
-        : `Last given by a scan of ${dayOf(x.writtenAt) || 'a day not known'}. The newest scan does not give it.`;
-      li.append(filled('p', 'tests-fact tests-patterns-why', line, repo));
-      ul.append(li);
-    });
-    return d;
-  }
-
   function patternsPart() {
-    // Sync open/closed choices from live drawers before building copies: a browser queues toggle as a task, so a
-    // snapshot redraw arriving right after a click would otherwise overwrite the live drawer's open attribute.
-    if (S.el) {
-      S.el.querySelectorAll('details.tests-patterns-drawer').forEach((w) => {
-        if (w.dataset.shut) { if (w.open) S.psShut.delete(w.dataset.shut); else S.psShut.add(w.dataset.shut); }
-        else if (w.dataset.fold) { if (w.open) S.psFold.add(w.dataset.fold); else S.psFold.delete(w.dataset.fold); }
-      });
+    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), s = sent(a);
+    const repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
+    if (S.psRepo !== S.d.repo) {
+      S.psRepo = S.d.repo;
+      S.psFilters = {};
+      S.psTab = TABS[0];
+      S.psPick = null;
+      S.psArmed.clear();
     }
-    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), s = sent(a), shut = closedPart(), early = earlierPart(l);
-    el.append(h('h3', 'board-head', 'Commit patterns'), ...facts(), ...form());
-    if (a) el.append(runBox(a));
-    else if (s && s.state !== 'refused' && !late(s)) el.append(sentBox(s));
-    else el.append(...runRow(s));
-    if (l) el.append(drawer(l));
-    if (early) el.append(early);
-    if (shut) el.append(shut);
-    el.append(landed());
+    const pk = l && picks(l), pats = l ? openOf(patternsOf(l), ps().patterns) : [];
+    const byId = new Map(pats.map((p) => [p.id, p]));
+    const shown = l ? cardsOf(l).filter((c) => byId.has(c.pattern)) : [];
+    const pending = shown.filter((c) => !gone(c.pattern) && !filedOf(l, c.n)).map((c) => byId.get(c.pattern));
+    const urgent = l ? openRows(l, 'harm', pk, S.d.healsOpen).length + openRows(l, 'drop', pk, S.d.healsOpen).length : 0;
+    const counts = tracked(), byPattern = new Map(counts.map((t) => [t.id, t]));
+    const impact = list(ps().patterns).filter((x) => obj(x) && typeof x.id === 'string' && x.status === 'landed')
+      .map((x) => impactRow(x, byPattern.get(x.id)));
+    const { strip, tabs } = facts(pending, urgent, l ? batches(l).length : 0, impact, counts);
+    el.append(h('h3', 'board-head', 'Commit patterns'), strip);
+    if (a || (s && s.state !== 'refused' && !late(s))) {
+      const live = a ? runBox(a) : sentBox(s);
+      live.tabIndex = -1;
+      el.append(live);
+    } else el.append(...runRow(s));
+    if (l) {
+      const day = dayOf(l.start || l.end);
+      el.append(h('p', 'board-from tests-patterns-mark', `Last scan ${S.ctx.when(l.end || l.start)}: ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.${day ? ` The counts in each pattern are of ${day}.` : ''}`));
+    }
+    el.append(tabs);
+    const f = S.psFilters[S.psTab] ||= {};
+    if (S.psTab === TABS[3]) el.append(history(l, repo, f));
+    else if (S.psTab === TABS[2]) el.append(landed(impact, f, repo));
+    else if (!l) el.append(h('p', 'board-from', 'No completed scan yet.'));
+    else if (S.psTab === TABS[1]) el.append(...triage(l, shown, pk, repo));
+    else el.append(proposals(l, pats, shown, pk, repo, f));
     return el;
   }
   window.DASH_APP.part('tests-patterns', function (shared) {
-    ({ S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
-      modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
+    ({ S, pct, ROWS, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
+      modelsOf, effortsOf, effortFor, editor, editOf, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
-    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psShut: new Set(), psFold: new Set() });
-    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf, earlierOf, clusterState, openRows };
+    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psTab: TABS[0], psFilters: {} });
+    return { patternsPart, proposalRows, impactRow, landedRow, effLine, patternRow, openOf, closedOf, earlierOf, clusterState, openRows };
   });
 })();
