@@ -161,12 +161,13 @@ cardtrace() { # <worktree>
   rm -rf "$1.deps" && mkdir -p "$1.deps" && cachedeps
 }
 # Only after the slot wait and runfiles: a dependency may have changed since selection.
-# Replace cacheoff's miss reason with the source of each verified whole pass.
+# Give the test record the result of the same check that decides whether the file runs.
 cardkeep() { # <worktree> <prior failures and partial runs>
-  local fc TC_CMD TC_BATCH skip f h hits='' stored='' log
+  local fc TC_CMD TC_BATCH skip f h hits='' stored='' log nc why
   packget test.fileCommand fc || return 1
   [ -n "$fc" ] && [ "$cmd" = "$(filecmd "$fc${REPORT_ARGS:+ $REPORT_ARGS}" files "$TEST_FAST")" ] || return 0
-  skip=$(tc_nocache && git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- &&
+  nc=$(tc_nocache) || return 1
+  skip=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- &&
     cut -f1 <<<"$TEST_CASES") || return 1
   skip+=$'\n'$2
   if [ -e "$1.rerun" ]; then
@@ -176,9 +177,16 @@ cardkeep() { # <worktree> <prior failures and partial runs>
   TC_BATCH=$(mktemp) || return 1
   while IFS= read -r f; do
     [[ -n $f && $'\n'$skip$'\n' != *$'\n'"$f"$'\n'* ]] || continue
-    h=$(tc_check "$1" "$f" card) || continue
-    hits+=$f$'\t'${h%%$'\t'*}$'\n'
-    stored+=$f$'\t'${h#*$'\t'}$'\n'
+    if [[ $'\n'$nc$'\n' == *$'\n'"$f"$'\n'* ]]; then
+      why='its test.files entry sets noCache, so no kept pass of it is used and the test runs'
+    elif h=$(tc_check "$1" "$f" card); then
+      hits+=$f$'\t'${h%%$'\t'*}$'\n'
+      stored+=$f$'\t'${h#*$'\t'}$'\n'
+      continue
+    else
+      why='no saved pass matches the current inputs, so the test runs again'
+    fi
+    [[ $cw == *$'TESTRUN why\t'"$f"$'\t'* ]] || cw+=${cw:+$'\n'}$'TESTRUN why\t'$f$'\t'$why
   done <<<"$TEST_FILES"
   rm -f "$TC_BATCH"
   [ -n "$hits" ] || return 0

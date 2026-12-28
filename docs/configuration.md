@@ -584,14 +584,7 @@ your command ([conveyor/README.md](../conveyor/README.md)). A command that does 
 file runs whole when the change touches a line outside all cases, such as a helper or setup, when the file is new, or
 when no changed case is found in it. The card's test step says "the card ran 3 changed cases of 3 test files", and
 the Board shows this note with the step. The card also runs at most 5 of the test files linked to the
-other files of the change, as below, and the note says how many ran and how many did not. A test file past that
-limit can also run when its last pass read a file that the change touches, and the note counts it apart, but this
-is not a promise that it runs. Of the test files that a last pass adds in this way, the card runs at most
-`test.cardFiles` (in `.conveyor/project.json`), those that failed most recently first, and leaves out the rest even
-though their last passes read a changed file; the note says so. A file that
-most test files read, such as a shared test helper, does not count here: a last pass that read only such a file
-does not make its test file run. A changed test file (a path that `tests.patterns` matches) does not count here either:
-a last pass of a test file that read only another test file that changed does not make it run.
+other files of the change, as below, and the note says how many ran and how many did not. A saved pass does not add a test file to the list.
 
 If the change adds or changes no test file, the card runs 5 of the test files linked to the changed files:
 
@@ -834,7 +827,7 @@ an ordinary card runs only the files it adds or changes. The batch runs the Spin
 - each file of a case that failed in the card's last run
 
 This is the same for a card's own run and a run after a session changed the card. The test map, the links in
-`.conveyor/test-links.json`, the last passes and `test.changed` do not add a file to the list. They also do not
+`.conveyor/test-links.json` and `test.changed` do not add a file to the list. They also do not
 remove a Spine file from it. The list's reasons show `spine` for each Spine file. A "Main is red" fix card does not
 add links to `.conveyor/test-links.json`.
 

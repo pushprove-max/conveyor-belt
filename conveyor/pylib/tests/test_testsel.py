@@ -252,29 +252,6 @@ class Readers(unittest.TestCase):
         with self.assertRaisesRegex(rd.Refused, "testlines.tsv line 3:"):
             rd.testlines("t\ts\tb\t1-2\t-\n\nt\ts\tb\t1-2\t-\t" + "a" * 39, "testlines.tsv")
 
-    def test_the_reader_cap_keeps_runners_out_and_recent_failures_first(self):
-        # Bug caught: a change to a rules file every mock-card case reads added 36 files to one card.
-        got = sl.read_cap(["./r.sh", "t1", "t2", "t3"], ["r.sh"], 2, ["t3", "gone"], ["t1"])
-        self.assertEqual(got, {"runners": ["./r.sh"], "add": ["t3", "t1"], "out": ["t2"], "links": 1, "all": 3})
-        self.assertEqual(sl.read_cap(["t1"], [], 2, [], [])["out"], [])
-        self.assertEqual(sl.read_cap([], [], 2, [], [])["add"], [])
-
-    def test_readers_in_adds_new_readers_and_runs_listed_partial_ones_whole(self):
-        # Catches E7 (#2193): readersin()'s math (lib/testlist.sh) stayed in bash. A reader not on the list is added,
-        # one on it with only some cases runs whole, one on it whole stays so; a file gone or a NOCASEOFF one is left
-        # out; a change to a shared file (lib.sh) brings no reader and is named in shared.
-        rs = {"a.test.sh", "b.test.sh", "c.test.sh", "gone.test.sh", "n.test.sh"}
-        got = cli._readers_in([("M", "e.txt"), ("M", "lib.sh")], ["lib.sh", "z"], {"x": []},
-                              lambda ch: rs if ch == [("M", "e.txt")] else set(), lambda p: p != "gone.test.sh",
-                              {"n.test.sh"}, ["b.test.sh", "c.test.sh"], ["b.test.sh"])
-        self.assertEqual(got, {"readers": sorted(rs), "shared": ["lib.sh"], "add": ["a.test.sh"],
-                               "whole": ["b.test.sh"], "read": True})
-        # Each change shared: no reader, not read (readersin() returns); no passes or no change: None.
-        self.assertEqual(cli._readers_in([("M", "lib.sh")], ["lib.sh"], {"x": []}, lambda ch: rs, bool, set(), [], []),
-                         {"readers": [], "shared": ["lib.sh"], "add": [], "whole": [], "read": False})
-        self.assertIsNone(cli._readers_in([("M", "e.txt")], [], {}, lambda ch: rs, bool, set(), [], []))
-        self.assertIsNone(cli._readers_in([], [], {"x": []}, lambda ch: rs, bool, set(), [], []))
-
 
 LINKS = {"src/x.sh": ["t/a.test.sh", "t/gone.test.sh", "t/a.test.sh#bad case", "t/c.test.sh#one", 7],
          "conveyor/tests/*.test.sh": ["t/count.test.sh#fnclash"], "t/count.test.sh": ["t/count.test.sh"],
@@ -516,7 +493,7 @@ class Cli(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def test_select_prints_the_testlist_object(self):
-        # Catches the CLI losing a step's file (a link, a reader, a case link) or the .testlist keys the Board reads.
+        # An old pass added b to the linked files and cases selected for this change.
         w = self.wt
         rc, out, err = self.run_cli("select", {"worktree": w, "changes": [["M", "src/x.sh"]], "fs": ["t/a.test.sh"],
                                                "links": f"{w}/links.json", "passes": f"{w}/passes.tsv",
@@ -524,8 +501,8 @@ class Cli(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         got = json.loads(out)
         why = got.pop("why")
-        self.assertEqual(got, {"mode": "changed", "files": 3, "by": "map", "age": 3, "reasons": {
-            "t/a.test.sh": "link:src/x.sh", "t/b.test.sh": "reader:src/x.sh", "t/c.test.sh": "link:src/x.sh"},
+        self.assertEqual(got, {"mode": "changed", "files": 2, "by": "map", "age": 3, "reasons": {
+            "t/a.test.sh": "link:src/x.sh", "t/c.test.sh": "link:src/x.sh"},
             "cases": [{"file": "t/c.test.sh", "case": "one"}]})
         self.assertTrue(why.startswith("the change adds or changes no test file, so the cap chose 1 of the 1 "), why)
 
@@ -617,11 +594,17 @@ class Cli(unittest.TestCase):
         # Self-heals entry hefd432152512. Bug caught: select() feeds links_live() into links_to(); after t/a.test.sh
         # has a recorded pass that did not read the new file, a glob key (src/x/**) must still select t/a.test.sh for
         # a new file under src/x/, while an exact key (src/x.sh) whose pass did not read it is dropped.
-        self.put("glinks.json", json.dumps({"src/x/**": ["t/a.test.sh"], "src/x.sh": ["t/a.test.sh"]}))
+        self.put("glinks.json", json.dumps({"src/other.sh": ["t/a.test.sh"], "src/x/**": ["t/a.test.sh"], "src/x.sh": ["t/a.test.sh"]}))
         self.put("gpasses.tsv", "h\tc\tt/a.test.sh\tsrc/other.sh\n")
         base = {"links": f"{self.wt}/glinks.json", "passes": f"{self.wt}/gpasses.tsv",
                 "fs": ["t/b.test.sh", "t/a.test.sh"], "selected": ["t/b.test.sh"], "cardLinked": 1}
         got = self.select(changes=[["A", "src/x/new.ts"]], **base)
+        # An old pass added a linked reader after the note counted only the changed case.
+        own_case = self.select(changes=[["M", "t/own.test.sh"], ["M", "src/other.sh"]],
+                               own=["t/own.test.sh"], owncases={"t/own.test.sh": ["one"]},
+                               links=base["links"], passes=base["passes"])
+        self.assertEqual(own_case["files"], 1)
+        self.assertEqual(own_case["cases"], [{"file": "t/own.test.sh", "case": "one"}])
         self.assertEqual(got["reasons"].get("t/a.test.sh"), "link:src/x/**", got)
         dropped = self.select(changes=[["M", "src/x.sh"]], **base)
         self.assertNotIn("t/a.test.sh", dropped["reasons"], dropped)

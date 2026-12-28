@@ -34,7 +34,7 @@ lineskeep() { # <passes> <tree> <log>...
 # one a line, A to Z: one of its inputs; a folder it listed (an input that ends in /) that a file of it is added to or
 # deleted from (status A or D); or a path it looked for that a file is added under (status A: the path made a folder).
 # Not for a change to the test file itself: the card's own test files run as before, only the cases the change touches
-# when it touches only some (owncases()). readersin() adds them to a card's list; rerunsince() drops what the card's last
+# when it touches only some (owncases()). rerunsince() drops what the card's last
 # run kept of them.
 # Only the test map and the test links (.conveyor/test-changed.sh) give a card the tests of a test file
 # (a path the project's tests.patterns match, see cachetests() below). Even when one engine case file reads
@@ -83,7 +83,7 @@ cachereaders() { # <changes> [<worktree>] [<tree>]
 }
 # The test files (testpaths(), lib/issues.sh: the pack's tests.patterns) among the files of <changes> (`<status>\t<file>`
 # lines) and the test files of the passes in $TESTCACHE (none while it is not there), one a line, A to Z: what
-# cachereaders() and pylib.testsel's readers (its request's tests: pyreaders(), rerunsince()) take for a test file.
+# cachereaders() and pylib.testsel rerun (rerunsince()) take for a test file.
 # Fails when the pack, or a $TESTCACHE that is there, cannot be read.
 cachetests() { # <changes>
   { cut -f2 <<<"$1"; [ ! -e "$TESTCACHE" ] || cut -f3 "$TESTCACHE"; } | awk NF | LC_ALL=C sort -u | testpaths
@@ -92,7 +92,7 @@ cachetests() { # <changes>
 # staged change in <worktree> touches (jq/ranlines.jq, which a project's own selector of the changed tests can read
 # too): each source is compared, as the change has it, with the blob the test ran. A blob that is gone, or a rule that
 # cannot be read, counts as touched: the file is listed, as with no lines on record. Given <tree> (the tree a card's
-# own pass ran on, rerunsince(); the card's HEAD tree, readerssh()), a row whose blob is not the source in <tree>
+# own pass ran on, rerunsince()), a row whose blob is not the source in <tree>
 # counts as touched too: the row is of a run on another tree (another card's, as $TESTLINES keeps one row a test file
 # and source), not of the pass it would keep. Bug: a card's fix that put a file back as another card's passing run had it kept the card's own pass, which
 # ran another version of the file. So does each row of a test file whose row has no tree, or a tree that differs from
@@ -285,68 +285,13 @@ linesmove() { # <worktree> <tree a> <tree b>
   { printf '%s\n' "${all[@]}" > "$TESTLINES.new" && mv -f "$TESTLINES.new" "$TESTLINES"; } || rm -f "$TESTLINES.new"
   exec {lock}>&-
 }
-# pylib.testsel's hunks (rerunread(), readersin()) of <changes> (`<status>\t<file>` lines) in <worktree>: lineshunks()
+# pylib.testsel's hunks (rerunread()) of <changes> (`<status>\t<file>` lines) in <worktree>: lineshunks()
 # of each $TESTLINES row of a source the change edits (status M), with [<tree>] as lineshunks() reads it; none when
 # $TESTCACHE or $TESTLINES is empty.
 editedhunks() { # <worktree> <changes> [<tree>]
   [ -s "$TESTCACHE" ] && [ -s "$TESTLINES" ] || return 0
   awk -F'\t' 'NR == FNR { s[$0] = 1; next } ($2 in s) { print $2 "\t" $3 }' \
     <(awk -F'\t' '$1 ~ /^M/ { print $2 }' <<<"$2") "$TESTLINES" | lineshunks "$1" "${3:-}"
-}
-# pyreaders <worktree> <changes> (`<status>\t<file>` lines): pylib.testsel readers' answer into READERS
-# (conveyor/pylib/testsel/__main__.py readers(), #2193; lib/testlist.sh readersin() and nocaseask()): readers, the test
-# files whose last pass read a file of the changes less the test map's shared files (cachereaders()); of them, add,
-# those still there that the list (fs, TEST_CASES, NOCASEOFF) does not hold, and whole, those it holds with only some
-# cases; shared, those files; from, each of add with the first change whose readers hold it (listreasons()); read
-# false when each change is one. It gives it $TESTCACHE, $TESTLINES (its rows of
-# HEAD's tree), the hunks of each source the change edits (editedhunks()) and the test files among the paths it reads
-# (cachetests()). Fails,
-# saying why on stderr, when the pack cannot be read, when pylib.testsel refuses a line of them (exit 3, naming it) or
-# cannot run; under CONVEYOR_PY_VERIFY=1, when its bash twin (readerssh()) gives another answer, saying both.
-# shellcheck disable=SC2154 # fs is listcmd()'s
-pyreaders() { # <worktree> <changes>
-  local q t rc=0 tr rows l=$TESTLINES
-  READERS=''
-  # tr: the card's HEAD tree, which the staged change is cut against. $TESTLINES less the rows of another version of a
-  # test file or of an input of its last pass than tr (linesoff(), as rerunread() does): pylib.testsel takes a test
-  # file with no row of a source as a reader of it. Bug: a row from another version of a helper the test reads, which
-  # ran other lines, left a reader of the edit out of the list.
-  tr=$(git -C "$1" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) || tr=''
-  if [ -n "$tr" ] && rows=$(cat "$TESTLINES" 2>/dev/null) && [ -n "$rows" ]; then
-    l=$1.readers.lines; rowsless "$rows" "$(linesoff "$1" "$rows" "$tr")" > "$l"
-  fi
-  editedhunks "$1" "$2" "$tr" > "$1.readers.hunks"
-  t=$(cachetests "$2") && q=$(jq -cn --arg w "$1" --arg c "$2" --arg ts "$t" --arg s "$(mapread "$1" 2>/dev/null | jq -r '.shared // [] | .[] | strings' 2>/dev/null)" \
-      --arg fs "$(printf '%s\n' "${fs[@]}")" --arg cs "$(cut -f1 <<<"${TEST_CASES:-}")" --arg n "${NOCASEOFF:-}" --arg p "$TESTCACHE" \
-      --arg l "$l" --arg h "$1.readers.hunks" --argjson wh "$(cachewhole "$1")" 'def files: split("\n") | map(select(. != ""));
-      {worktree: $w, changes: ($c | files | map(split("\t") | .[0:2])), shared: ($s | files), fs: ($fs | files), cases: ($cs | files | unique),
-       nocase: ($n | files), passes: $p, testlines: $l, hunks: $h, whole: $wh, tests: ($ts | files)}') \
-    && READERS=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.testsel readers <<<"$q" 2> "$1.readers.why") || rc=$?
-  [ "$rc" = 0 ] || echo "conveyor: pylib.testsel readers could not read the readers of the change in $1 (exit $rc), so the list adds none: $(cat "$1.readers.why" 2>/dev/null)" >&2
-  if [ "$rc" = 0 ] && [ "${CONVEYOR_PY_VERIFY:-}" = 1 ] && t=$(readerssh "$1" "$2" "$tr") && [ "$t" != "$(jq -c '{readers, shared, add, whole, read}' <<<"$READERS")" ]; then
-    echo "conveyor: CONVEYOR_PY_VERIFY: the readers of the change in $1: pylib.testsel readers gives $READERS, its bash twin (readerssh()) $t, so the list adds none" >&2; rc=4
-  fi
-  rm -f "$1.readers.hunks" "$1.readers.why" "$1.readers.lines"
-  [ "$rc" = 0 ]
-}
-# pyreaders()'s bash twin (#2193): readersin()'s math as it was before pylib.testsel, printed as pylib.testsel readers
-# prints it, with the $TESTLINES rows of <tree> alone (cachereaders()). Run under CONVEYOR_PY_VERIFY=1 alone.
-# shellcheck disable=SC2154 # fs is listcmd()'s
-readerssh() { # <worktree> <changes> [<tree>]
-  local f c=$2 s a=() w=() r=() rd=false
-  s=$(sharedin "$1" "$c"); [ -z "$s" ] || c=$(lessshared "$1" "$c")
-  if [ -n "$c" ]; then rd=true
-    while IFS= read -r f; do
-      r+=("$f")
-      [ -f "$1/$f" ] || continue
-      [ -z "${NOCASEOFF:-}" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue
-      if [ ${#fs[@]} != 0 ] && grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")"; then
-        ! grep -qxF -- "$f" <<<"$(cut -f1 <<<"${TEST_CASES:-}")" || w+=("$f")
-      else a+=("$f"); fi
-    done < <(cachereaders "$c" "$1" "${3:-}")
-  fi
-  jq -cn --arg r "$(printf '%s\n' "${r[@]}")" --arg s "$s" --arg a "$(printf '%s\n' "${a[@]}")" --arg w "$(printf '%s\n' "${w[@]}")" --argjson d "$rd" \
-    'def files: split("\n") | map(select(. != "")); {readers: ($r | files), shared: ($s | files), add: ($a | files), whole: ($w | files), read: $d}'
 }
 # rerunsince()'s bash twin (#2193): its math as it was before pylib.testsel, on the facts rerunsince() read (its ch,
 # m, c, rd, co, ff and has, read from its locals), the list into <worktree>.rerun.sh, and its exit (1, 2) as
@@ -364,7 +309,7 @@ rerunsh() { # <worktree> <the staged change's id> <HEAD> <tree> <the tree last t
   # no `pass`, `ok` or `fail` line, so it runs whole though the command selects none of it (runfiles()): bug, a fix
   # that changed a file a passed test read kept that pass, and runfiles() left the test off. A linked test file keeps
   # its pass: the `changed` lines make the command run the links of each changed file (.conveyor/test-changed.sh).
-  # As readersin() reads a change: not for a file most tests read (lessshared()), and a reader of a file the fix edits
+  # Not for a file most tests read (lessshared()), and a reader of a file the fix edits
   # only when the fix touches a line its pass ran ($TESTLINES, lineshit()). Bug: a 1-line fix to a Board script dropped
   # the pass of each page test that imports it, though none of them ran that line. Only a $TESTLINES row of the source
   # as the tree last tested has it is read: another card's row is of another version of the file.

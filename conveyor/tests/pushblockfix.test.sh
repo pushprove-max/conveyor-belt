@@ -477,10 +477,9 @@ t_pushrednochangelimit() {
     && [ "$(grep -c '^origin ' "$STUB/hookat" 2>&1)" = 2 ] && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
     || fail "nochange on cfix (pushTimeout 2; the hook takes 1.2 s for each of 2 push URLs) was not blocked as past its time limit after both runs began: $out: $(cat "$STUB/hookat" 2>&1) $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }
-# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cacheoff(), lib/testcache.sh)
+# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cardkeep(), lib/fullcache.sh)
 # kept off this file on a pass the cache held from a faster run, and t_pushrednochangelimit's clock was never read
-# again. The real cacheoff() runs with this repository's pack (in $SRC/..) and a kept pass of this file at commit abc
-# (cachehits(), as the cache gives one): it runs the file, saying why, and writes no pass or off line to keep it off.
+# again.
 t_pushblockfixnocache() { nocachecheck conveyor/tests/pushblockfix.test.sh; }
 # Bug it catches: a dry run of the push that failed with no hook failing (the second push URL holds a LANDING commit
 # main lacks, so it refuses the push and git gives the hook no line for it) was read as the check failing, with no

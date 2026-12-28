@@ -4,8 +4,7 @@
 # The test results cache (README.md, Test file times: The test results cache; the owner, 2026-11-14): each test file a run passed whole,
 # with the inputs its command's log named for it (`TESTRUN inputs<TAB><file><TAB><input>...`), one a line in
 # $TESTCACHE, `<hash>\t<commit>\t<file>\t<input>...` (cachekeep()), the hash of the file's and its inputs' contents
-# (cachesums()) and the commit (HEAD) of the run that passed it. A later run, of any card or the whole test on main, keeps off a file whose hash in its worktree is a
-# kept one (cacheoff()). A file its log gives neither an inputs line nor a `TESTRUN reads` line for is never kept; one
+# (cachesums()) and the commit (HEAD) of the run that passed it. A file with neither inputs nor reads is never kept; one
 # with a reads line is kept for the choice of tests alone, never kept off (cachekeep()). The last
 # TESTCACHE_KEEP lines are kept; one writer at a time, under a lock of its own. Its name is not the one of the cache
 # with no commit (testcache.tsv): a line of that form, read as this one, gave a file it read as a test file to run.
@@ -101,48 +100,18 @@ cachekeep() { # <worktree> [<log>]
   exec {lock}>&-
 }
 # The files of $TESTCACHE whose hash in the worktree is a kept one, one a line: each passed before with the inputs it
-# has there (cacheoff(); mainred.sh verdicts(): its inputs did not change since that pass). A reads line (`-` before
+# has there (mainred.sh verdicts(): its inputs did not change since that pass). A reads line (`-` before
 # its hash, cachekeep()) matches no hash, so its files are not hashed. Given at, each as
 # `<file>\t<the commit of the run that passed it>`. Given files (one a line) that name one or more, only their rows are
-# hashed and named (cacheoff(): the card's TEST_FILES); with none, every row.
+# hashed and named; with none, every row.
 cachehits() { # <worktree> [at] [files]
   [ -s "$TESTCACHE" ] || return 0
   F=${3:-} awk -F'\t' 'BEGIN { n = split(ENVIRON["F"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { s[a[i]] = 1; k++ } }
     $1 !~ /^-/ && (!k || $3 in s)' "$TESTCACHE" | cut -f3- | sort -u | cachesums "$1" | awk -F'\t' -v a="${2:-}" 'NR == FNR { k[$1] = $2; next } $1 in k { print $2 (a == "" ? "" : "\t" k[$1]) }' "$TESTCACHE" - | sort -u
 }
-# A run (tests(): a card's, and the whole test on main) is told to keep off each file of $TESTCACHE whose hash in its
-# worktree is a kept one: a `pass` and an `off` line for it in its list (the off line keeps it off though
-# a `changed` or `main` line selects it, its inputs being the same), unless the list names failed cases of it. Prints
-# each such file's line for the run's log, `TESTRUN why<TAB><file><TAB>kept from the run at <commit>`, the commit of
-# the run whose pass of it with those inputs is kept, so the card's step line names the run each file it did not run
-# again passed in. A card's run looks up only the files of its list (TEST_FILES, cachehits()): it hashes, keeps off
-# and names as reused no test it never selected, so passlist() puts none in its units. Each other
-# file of the card's list (TEST_FILES, listcmd()) that its list does not keep as passed or keep off whole gets a line
-# that says why no pass of it is used (#1619): its inputs changed since the last pass on record, or it has no pass on
-# record with its inputs (no $TESTCACHE yet, or its runner names none). A file of the pack's noCache (tc_nocache()) is
-# never kept off: it runs, its why says so.
-cacheoff() { # <worktree>
-  local f m at nc add=''
-  at=$(cachehits "$1" at "${TEST_FILES:-}") || return 0; nc=$(tc_nocache)
-  m=$(N=$nc awk -F'\t' 'BEGIN { n = split(ENVIRON["N"], a, "\n"); for (i = 1; i <= n; i++) x[a[i]] = 1 } !($1 in x) { print $1 }' <<<"$at")
-  while IFS= read -r f; do
-    [ -n "$f" ] && ! grep -qxF -- "$f" <<<"$m" && ! grep -qxF -e "pass"$'\t'"$f" -e "off"$'\t'"$f" "$1.rerun" 2>/dev/null || continue
-    if grep -qxF -- "$f" <<<"$nc"; then printf 'TESTRUN why\t%s\tits test.files entry sets noCache, so no kept pass of it is used and the test runs\n' "$f"
-    elif awk -F'\t' -v f="$f" '$1 !~ /^-/ && $3 == f { e = 1; exit } END { exit !e }' "$TESTCACHE" 2>/dev/null; then printf 'TESTRUN why\t%s\tits inputs changed since its last pass, so the test runs again\n' "$f"
-    else printf 'TESTRUN why\t%s\tno pass of it is on record with the files it reads, so the test runs\n' "$f"; fi
-  done <<<"${TEST_FILES:-}"
-  [ -n "$m" ] || return 0
-  while IFS= read -r f; do
-    grep -qxF "pass"$'\t'"$f" "$1.rerun" 2>/dev/null || add+="pass"$'\t'"$f"$'\n'
-    grep -qxF "off"$'\t'"$f" "$1.rerun" 2>/dev/null || add+="off"$'\t'"$f"$'\n'
-    printf 'TESTRUN why\t%s\tkept from the run at %s\n' "$f" "$(awk -F'\t' -v f="$f" '$1 == f { print $2; exit }' <<<"$at")"
-  done < <(cat "$1.rerun" 2>/dev/null | M=$m awk -F'\t' 'BEGIN { n = split(ENVIRON["M"], a, "\n"); for (i = 1; i <= n; i++) w[a[i]] = 1 }
-    $1 == "fail" { delete w[$2] } END { for (f in w) print f }' | sort)
-  [ -z "$add" ] || printf '%s' "$add" >> "$1.rerun"
-}
 # The test line of a card that reuses the whole pass its tests had on the change it still holds (testedhere(),
-# cardlanding() in lib/cardland.sh): no run, so no cacheoff(). Its why names, as cacheoff() names a file it keeps
-# off, each test file that pass kept (<worktree>.ready kept, testlist.sh passlist() and keptadd(): each at the commit
+# cardlanding() in lib/cardland.sh). Its why names each test file that pass kept
+# (<worktree>.ready kept, testlist.sh passlist() and keptadd(): each at the commit
 # of the run that passed it, a first run before its run again or a run before the review among them), never the ready head, which a rebuild
 # of only documentation sets with no run (tested() in settle() or cardlanding()), nor its units, which can hold passes of files this run did not
 # select (<worktree>.rerun: an earlier run's list); no why when the pass names no file. Its slotWait is the step's wait for test slots
@@ -269,7 +238,7 @@ tc_lines() ( # <manifest> [store|check] [worktree]
 # sharedtests also reads manifests by filename alone. Exclude earlier tracer generations here.
 tc_key() { local s; s=$(printf '%s\t%s' "$TC_SCHEMA" "$1" | p_sha256) && [ -n "$s" ] && printf '%s\n' "${s:0:16}"; } # <test file>
 # The test files whose entry in the pack's test.files sets noCache true, one a line: no kept pass of one is used
-# (fullcached(), cardstore(), cacheoff(), sharedtests()); nothing for a pack that cannot be read.
+# (fullcached(), cardstore(), cardkeep(), sharedtests()); nothing for a pack that cannot be read.
 tc_nocache() { jq -r '.test.files // {} | to_entries[] | select(.value.noCache == true) | .key' "${PACK:-/dev/null}" 2>/dev/null; }
 # The batch inputs (TC_CMD from fullcmdkey, or a single standalone lookup or store): the schema (TC_SCHEMA), the
 # system and bash version, each TC_TOOLS name with all that its `--version` prints (shellcheck's version is on its

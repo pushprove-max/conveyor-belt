@@ -61,7 +61,7 @@ t_h25dayturn() {
     || fail "dayspent at 23:59:59 of 2026-11-01, written on a later day, did not print \$9.10 or left that day's reading in the turn's file, or the reading of today (\$2) was not written (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cacheoff(), lib/testcache.sh)
+# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cardkeep(), lib/fullcache.sh)
 # could reuse a kept pass without running t_h25dayturn() against the real clock.
 t_h25nocache() { nocachecheck conveyor/tests/healsengine25.test.sh; }
 

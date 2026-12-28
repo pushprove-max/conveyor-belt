@@ -1575,7 +1575,7 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   run; absent on the lines of the Test step.
 
 A card's changed tests also run one time before its first review session, with no lint gate and no push check. This run gets only the test files that the card's change adds or changes, with their changed cases. The test
-files that the test map, the links, the last passes and the changed-tests command add run at the Test step. A card
+files that the test map, the links and the changed-tests command add run at the Test step. A card
 whose change adds or changes no test file has no such run: its review starts with no test line. The run does not start while main is red, or when the pack sets no `test.fileCommand`. It also does not start
 when Conveyor has a saved failure of `test.checkCommand` for this commit and tree. The Test step gives those checks their own fix. It does not start for
 a card that starts from a kept review, for the one review of a blocked card's kept work that a card brings onto main
@@ -2003,8 +2003,8 @@ files that the test map gives and no link gives, so a file that it lists for the
 gives only the card's own files. A change with none runs at most 5 of the test files the test map and the links give its files, and its output says so. Either
 way, each entry that `.conveyor/test-links.json` links to a changed file also runs, and the note says how
 many of them ran past the 5 (a link without `#<case>` runs the file whole; a `<test file>#<case>` link runs only that
-case together with any changed cases of the file). A link to a test file that has a pass on record with the files it read is not used:
-that test file can run when its last pass read a file that the change touches, up to `test.cardFiles` such files. A link between two engine files is always
+case together with any changed cases of the file). A recorded pass usually rules out a link on a card and before a push.
+A link between two engine files is always
 used. A link from a test file to another test file, and a link to a test file whose last pass names more inputs than
 the test cache reads, are also always used. A link whose key has a `*` (`src/x/**`) is always used too, because no
 last pass read a file that you add under it. When the
@@ -2014,7 +2014,7 @@ some cases of each file), the files on its list go on the card's list, also past
 linked. When its list holds more than 3 times the setting `test.cardFiles` in `.conveyor/project.json`, a cap chooses
 that many of them: first the files that failed most recently, then the linked files, then the others. The card's own
 test files are not counted in the cap, and they always run. Another rule can still run a file that the cap did not
-choose: a link, its last pass, `CONVEYOR_TEST_ALSO` or a case of it that failed in the last run. The list's `left`
+choose: a link, `CONVEYOR_TEST_ALSO` or a case of it that failed in the last run. The list's `left`
 counts the files that did not run. When the list keeps every linked file and the command does not make
 `CONVEYOR_TEST_NARROWED`, the cap chooses at most 5 of them.
 Before it makes the list, Conveyor also gives `test.command` the file `CONVEYOR_TEST_NOCASE`. A test file that the
@@ -2037,7 +2037,7 @@ line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map", "na
 commits the made test map is behind, only with one). A list with files also has `reasons`: for each test file, one
 reason it is on the list. The reason is `own` (a test file of the change), `spine` (a file of `test.cardSpine`), `link:<key>` (the key in
 `.conveyor/test-links.json` that links the file, or one of its cases, to the change, or `main:<file>`),
-`reader:<src>` (its last pass read `<src>`, a file of the change), `also` (`test.command` named it), `cov:<function>`
+`also` (`test.command` named it), `cov:<function>`
 (`test.command` wrote in the file `CONVEYOR_TEST_WHY` that this function of the change selected it), `cov:<src>`
 (the test map gives it to `<src>`; with no map entry, `<src>` is the first changed file that is not a test file) or
 `rerun:<case>` (its case `<case>` failed in the last run). When more than one holds, the first in this order is
@@ -2331,63 +2331,37 @@ changes the input. An input can also be a path that was not there when the test 
 `-- ok` line, and no `ok`, `fail` or `off` line of the list names it, and no `TESTRUN case` line names it unless its
 case lines name every `t_<case>() {` case that the file holds), Conveyor keeps a hash of the file and its inputs, with
 the commit that the run was on, in `testpasses.tsv` in the state folder (the last 5000). The hash covers the contents of each file, whether the file can
-run, whether a path is a file, a folder or not there, and, for a symbolic link, the path that the link names. A later test run of any card, or the whole test on
-main, keeps off a file whose hash in its worktree matches a kept one: its list gets a `pass<TAB><file>` and an
-`off<TAB><file>` line (unless the list names failed cases of it). The run's log says so with
-`TESTRUN why<TAB><file><TAB>kept from the run at <commit>`, so the test line's `why` holds it too. A card's run looks
-only at the files on the card's own test list: it does not keep off or name a file that the card did not select. When a card's
-tests run again after main moved, a test file that read a file that main changed runs again, and the cache keeps off
-each test file whose inputs did not change. A file with
-no `TESTRUN inputs` line is never kept off in this way. When the card's test list keeps a file that an earlier run of
-the card passed, and the run does not run that file again, the test line's `why` names it in the same way, with the
-commit of that earlier run.
+run, whether a path is a file, a folder or not there, and, for a symbolic link, the path that the link names.
+
+With `test.cache` set to `manifest` in `.conveyor/project.json`, a card checks saved passes for the files on its list.
+When the inputs match, the test line's `why` names the run that passed the file. When no saved pass matches, the
+line says so. A file marked `noCache` runs without a lookup.
+
 A runner can give `TESTRUN reads<TAB><file><TAB><input file>...` in place of the inputs line, when the test file also
 read a path that is not tracked (such as a file in `node_modules`). Conveyor keeps that line too, but never keeps the
-test file off with it. A change to one of its inputs still adds the test file to a card's test list.
+test file off with it.
 A runner can also give the lines that a test file ran of a file that it read:
 `TESTRUN lines<TAB><test file><TAB><file><TAB><blob><TAB><lines><TAB><gaps>` in its log. `<blob>` is the git object of
 the file's content in that run (the runner writes it with `git hash-object -w`). `<lines>` are the lines with code
 that ran, and `<gaps>` are the lines whose end ran, each as ranges such as `3-7,12` (`-` for none). When the test file
 passes whole, Conveyor keeps these lines in `testlines.tsv` in the state folder, in place of the lines of its earlier
-pass. A change that edits such a file then adds the test file to a card's test list only when the change touches a
-line that the test file ran: it changes or removes one of the lines, or it adds lines at a place whose end ran, and only
-when the recorded row came from a run whose test file and read files matched the card's `HEAD`. A test
-file with no such lines for the changed file, whose blob is no longer in the repository, or whose recorded row came from
-a different version of the test file or any file it read, gets on the list as
-before regardless of which lines it ran. When a fix changes such a file, the card's next test run uses these lines only
+pass. When a fix changes such a file, the card's next test run uses these lines only
 if they come from a run in which the test file and each file it read were the same as in the card's last test run, or
 were moved onto that tree when an earlier fix kept the pass. If not, the test file runs
 again. When the card keeps the pass of a test file at a fix, its lines move with the fix: a line that the fix changes
 counts as each line that takes its place. So a pass stays kept over many fixes, until one touches a line it ran. In this repository, the page tests of the Board give these lines for the scripts of the page.
-A card's test list also gets each test file whose last kept pass read a file that the change touches, or listed a
-folder that the change adds a file to or deletes a file from. Such a file runs whole, also when the card's own change
-selects only some of its cases. This rule does not apply to a changed file that the test map marks as shared (a file
-of an area that runs all tests, or a file that more than half of the mapped tests touch): most last passes read such
-a file, and a card does not run the whole suite. The list names these files in `sharedRead`, and its note says that
-the whole-suite run of the release covers that change. Of the test files that this rule adds to the list, a cap
-chooses at most `test.cardFiles` (in `.conveyor/project.json`), those that failed most recently first. The list's
-`left` counts the others that no other rule adds to the list, and its note says what the cap chose. When a fix, or a newer main, changes a file that a test file's last kept pass read,
+A saved pass does not add a test to the card's list. When a fix or a newer main changes a file that a test file's last kept pass read,
 the card's next test run does not use the pass of that file from the card's earlier run, unless the changed file is
 marked shared in the test map, the edit touches only comments or non-data whitespace, or the test has valid `testlines.tsv`
 rows on that tree and the fix touches no line the test ran. One exception applies to all
 of these rules, for an inputs line and a `TESTRUN reads` line alike: a change to an engine case file
-(`conveyor/tests/<name>.test.sh`) or to an engine library file (`conveyor/lib/<name>.sh`) does not add an engine case
-file. A whole run of the engine's runner loads every case file, and every case loads every library file, so a pass of a
-case file can read all of them. A run of one case file loads only that file, `conveyor/tests/lib.sh` and the
-`conveyor/tests/helpers/*.sh` files it names. The test map gives a card the case files of a library file. A test file that is not an engine case
-file and read the changed file still gets on the list, unless the changed file is a test file too (a path that
-`tests.patterns` in `.conveyor/project.json` match, other than documents `.md`, `.txt`, `.rst` and suite runners): a change to one test file adds no other test file through the cache. The test
-map and the test links give a card the tests of a test file. A kept pass that names more inputs than half the files
-that the repository tracks (and more than `TESTCACHE_WHOLE` in `lib/testcache.sh`) adds no test file at all: such a
-test file reads most of the repository, and it would get on every card's list. The card's test log names such a pass
-with a `conveyor: <file> read <n> paths` line. A file that the change adds or deletes changes only the folder
-that holds it, not the folders above it. The test map and the test
-links still give the tests that have no kept pass. Each
-other file on the card's list gets a `TESTRUN why` line that tells why it runs: its inputs changed since its last
-pass, or no pass of it is kept with its inputs.
-The full test suite does not use the cache. A path that is absolute or contains `..` is not kept.
+(`conveyor/tests/<name>.test.sh`) or to an engine library file (`conveyor/lib/<name>.sh`) does not by itself
+cancel the pass of an engine case file. A whole run of the engine's runner loads every case file, and every case loads every library file.
+A path that is absolute or contains `..` is not kept in an inputs line.
 The run before a push uses the [manifest cache](../docs/configuration.md#the-test-cache-of-the-full-test-suite).
-It keeps first-try passes even if another file fails. A pass on a retry does not go in the cache.
+It also reads `TESTRUN inputs`. It keeps first-try passes even if another file fails. A pass on a retry does not go in
+the cache. When it runs a file whose kept pass has the same inputs (with `pushbatchtests` set to `all`), it gives the
+runner `CONVEYOR_TEST_NOTRACE=1`: the runner need not find the inputs again.
 
 A slow test file never sends a card to its review, a fix or another test step, and nothing is filed for it as a
 follow-up. Conveyor files an issue about a test file only by a test

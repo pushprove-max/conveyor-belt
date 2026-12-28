@@ -536,7 +536,7 @@ PASSEDAGAIN='def passedagain($l): if ($l | type) != "object" then [] else
 # the file whole). It adds an `off` line for each too, unless a `fail` line names the case: an `ok` line alone is also a
 # case that passed in a run killed part-way, which a change that selects it runs again; an `off` case does not run even
 # then. A whole file is kept off only while its last filed issue is open or its state unread (a closed one ends it, even
-# with a newer entry), and gets a `pass` and an `off` line instead (as cacheoff() keeps a file off), unless a `fail`
+# with a newer entry), and gets a `pass` and an `off` line instead (as cardkeep() keeps a file off), unless a `fail`
 # line names the file. What it read of a case's issue is kept as its closedAt (flakysetat(), as flakyclosed() keeps
 # it), so the snapshot's off follows what card test steps do after the issue closes again on GitHub. The record is read
 # again and written under flaky()'s lock, so an entry another writer added meanwhile stays; a record that cannot be

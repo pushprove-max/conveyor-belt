@@ -26,13 +26,15 @@ cacherun() {
     . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 1
     names || exit 1; tests "$wt" || exit; testrec "$wt" 0 0 > "$wt.rec" ) > "$T/$CASE/$1.out" 2>&1
 }
-# nocachecheck <file>: runs cacheoff() with this repository's pack and a kept pass of <file> at commit abc, failing
-# unless the pack marks <file> noCache so it runs with no pass/off line written.
+# Even with a matching manifest, the pack's noCache files must run.
 nocachecheck() { # <file>
-  local f=$1 w=$T/$CASE/wt
+  local f=$1
   setup '[]'
-  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; cachehits() { printf "%s\tabc\n" '"$(printf %q "$f")"'; }; TEST_FILES='"$(printf %q "$f")"' cacheoff '"$(printf %q "$w")"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; TEST_FILES='"$(printf %q "$f")"'
+    tc_check() { printf "abc\tmanifest\n"; }
+    TEST_FAST="" TEST_CASES="" cw=""
+    packget test.fileCommand fc && cmd=$(filecmd "$fc" files) && cardkeep "$CONVEYOR_MAIN" "" && echo "$cw"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "TESTRUN why"$'\t'"$f"$'\t'"its test.files entry sets noCache, so no kept pass of it is used and the test runs" ] \
-    && ! grep -q "$f" "$w.rerun" 2>/dev/null \
-    || fail "cacheoff with this repository's pack and a kept pass of $f did not run it as noCache (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$w.rerun" 2>/dev/null)"
+    && [ ! -s "$R.rerun" ] || fail "cardkeep reused $f despite noCache ($RC): $(cat "$T/$CASE/run.out")"
 }

@@ -128,8 +128,6 @@ t_healsbatchcountsnap() {
   [ -z "$(ls -A "$tmp")" ] || fail "healsbatch area:engine --count h-1 left in TMPDIR: $(ls -A "$tmp")"
 }
 
-# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cacheoff(), lib/testcache.sh)
+# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cardkeep(), lib/fullcache.sh)
 # kept off this file on a pass the cache held from a faster run, and t_healsbatchcount's clock was never read again.
-# The real cacheoff() runs with this repository's pack (in $SRC/..) and a kept pass of this file at commit abc
-# (cachehits(), as the cache gives one): it runs the file, saying why, and writes no pass or off line to keep it off.
 t_healsbatchcountnocache() { nocachecheck conveyor/tests/healsbatchcount.test.sh; }

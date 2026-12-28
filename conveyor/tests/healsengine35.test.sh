@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine, each by a direct call of the function that had the fault: the
 # open slices a failed create left on GitHub (splitlost(), lib/splithelpers.sh, through ghissues()) and the reasons of a card's
-# test list (listcmd(), lib/cardlist.sh: readcap() and listreasons()).
+# test list (listcmd(), lib/cardlist.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -41,24 +41,19 @@ t_h35plan() {
     || fail "growopen 7 did not give #201 b.sh from cA's plan and #202 no files from cB's plan of another shape (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Card c7's change edits a.txt and b.txt. The last passes: v.test.sh read b.txt, w.test.sh read a.txt and r.test.sh,
-# a suite runner, read a.txt; test.cardFiles is 2. Bug it catches: listreasons() scanned the whole pass cache again
-# (cachereaders()) for each changed line to name reader:<src>, though readersin()'s selection pass had read it: it
-# must call cachereaders() no time and still name each reader's own source. The runner takes no place of the cap and
-# is off the list (readcap(), through runnersout()), so v.test.sh and w.test.sh both run.
+# An old pass added linked and unlinked readers to a card after the push selector left them out.
 t_h35readfrom() {
   setup '[]'
   local w=$T/$CASE/cards/c7
-  for t in v w r; do echo "$t" > "$R/$t.test.sh"; done; echo a > "$R/a.txt"; echo b > "$R/b.txt"
-  cachelistsetup v.test.sh w.test.sh r.test.sh a.txt b.txt; tune '.test.cardFiles = 2'
-  echo A > "$w/a.txt"; echo B > "$w/b.txt"; git -C "$w" add -A || fail "the change could not be staged"
-  LASTPASS=$'v.test.sh\tb.txt\nw.test.sh\ta.txt\nr.test.sh\ta.txt' \
-    cachelistrun 'SUITERUNNERS=r.test.sh; eval "scanned_$(declare -f cachereaders)"
-      cachereaders() { echo x >> "$T/$CASE/scans"; scanned_cachereaders "$@"; }
-      listcmd "$wt" > /dev/null; echo $? > "$T/$CASE/rc"; jq -c '\''.reasons | {v: .["v.test.sh"], w: .["w.test.sh"], r: .["r.test.sh"]}'\'' "$wt.testlist" > "$T/$CASE/reasons"'
-  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(cat "$T/$CASE/reasons")" = '{"v":"reader:b.txt","w":"reader:a.txt","r":null}' ] \
-    || fail "listcmd of a change to a.txt and b.txt did not give v.test.sh reader:b.txt and w.test.sh reader:a.txt, with r.test.sh off the list (exit $(cat "$T/$CASE/rc")): $(cat "$T/$CASE/reasons" "$T/$CASE/run.out" 2>&1)"
-  [ ! -s "$T/$CASE/scans" ] || fail "listcmd scanned the pass cache again (cachereaders()) $(grep -c . "$T/$CASE/scans") times to name the readers' sources"
+  echo v > "$R/v.test.sh"
+  echo a > "$R/a.txt"
+  cachelistsetup v.test.sh a.txt
+  echo '{"a.txt":["a.test.sh"]}' > "$w/.conveyor/test-links.json"
+  echo A > "$w/a.txt"; git -C "$w" add -A || fail "the change could not be staged"
+  LASTPASS=$'a.test.sh\ta.txt\nv.test.sh\ta.txt' \
+    cachelistrun 'testsel "$wt" narrow > "$wt.push" && listcmd "$wt" > /dev/null'
+  ! grep -xF -e a.test.sh -e v.test.sh "$w.push" || fail "the push added an old reader: $(cat "$w.push")"
+  jq -e '.files == 0' "$w.testlist" >/dev/null || fail "the card added an old reader: $(cat "$w.testlist")"
 }
 
 # Self-heals entry h2bee3f28b4ad. Bug it catches: ghissues() (lib/splithelpers.sh) parsed each live openissues() page twice

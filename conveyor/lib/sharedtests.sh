@@ -7,8 +7,8 @@
 # card or main, a pass without a manifest stands (cardstore skips partial and pooled runs). Any other miss loses its
 # `pass` and `ok` lines, so it runs whole (runfiles()), and its entry in <worktree>.keptat goes, as in rerunsince().
 # Left as the list has it: a file with no `pass` line, one of the pack's noCache (tc_nocache()), one a `fail` line names
-# and one an `off` line keeps off whole already (cacheoff(), flakyoff()). Prints the why line of each such file that
-# the card's list holds (TEST_FILES), as cacheoff() does, for the run's log; that of a kept file starts with its
+# and one an `off` line keeps off whole already (flakyoff()). Prints the why line of each checked file that
+# the card's list holds (TEST_FILES) for the run's log. That of a kept file starts with its
 # <worktree>.keptat entry's "kept from the run at <sha>: ", so the test line (testrec(), which puts that entry in place
 # of a why that names no kept run) says both where the pass came from and why it still holds. Given <merged files>
 # (RERUN_FF: the files the fast resolver merged, to which rerunsince() narrowed the list), a pass that does not hold
