@@ -37,7 +37,7 @@ srv.on('upgrade', (req, sock) => {
       const setTimeout = (done) => {
         if (!ready) throw Error('wait exceeded 20 s');
         log({ waited: true });
-        main.dataset.drawn = 'tests/explorer';
+        main.dataset.drawn = 'tests/' + new URL(urls.get(s)).searchParams.get('view');
         done();
       };
       const value = await require('node:vm').runInNewContext(m.params.expression, {
@@ -51,7 +51,7 @@ srv.on('upgrade', (req, sock) => {
     if (m.method !== 'Page.navigate') return reply({});
     const u = m.params.url;
     urls.set(s, u);
-    if (new URL(u).searchParams.get('tab') === 'tests') {
+    if (new URL(u).searchParams.get('view') === 'explorer') {
       const width = widthOf.get(s);
       const script = process.env.STUB_FAIL === 'script' && width === 390;
       const repo = refused === 'rows' && width === 390 ? 'absent' : 'sample';

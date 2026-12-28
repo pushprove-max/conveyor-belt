@@ -869,7 +869,8 @@ Tests:
   For a mockup with scripts, it names the missing `jsdom` and exits 1.
   The page can have an address part (`index.html?tab=rules`). On the Board, when that part has no
   `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
-  Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address. For a page that runs
+  Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address.
+  For Board pictures, `shots` turns on reduced motion so panels appear at full contrast as soon as they open. For a page that runs
   scripts, `--data` gives the page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. For Tests, include `panels.tests.data.tests` with its `files` list.
   Suite Reset also needs the report in `panels.tests.data.tests.reset`. For Self-heals, include the
