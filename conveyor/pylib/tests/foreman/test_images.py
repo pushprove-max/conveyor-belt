@@ -30,7 +30,10 @@ class Images(Base):
             image = files.read(mock.Mock(), dict(request, path=name))
             (root / name).write_bytes(b"changed")
             for driver in (codex.Codex(sys.executable), antigravity.Antigravity(sys.executable)):
+                path = None
+
                 def child(argv, prompt, cwd, env, cli=driver.cli, expected=body):
+                    nonlocal path
                     if cli == "codex":
                         path = Path(argv[argv.index("--image") + 1])
                     else:
@@ -39,11 +42,14 @@ class Images(Base):
                         path = Path(cwd, mention[1:])
                     self.assertEqual(path.parent, Path(cwd))
                     self.assertEqual(path.read_bytes(), expected)
-                    return path
+                    # Antigravity records usage from the child's stdout bytes.
+                    return b'{"event":"result","result":{"usage":{"input_tokens":1,"output_tokens":1}}}\n'
 
                 with mock.patch.object(driver, "_check"), mock.patch.object(driver, "exists", return_value=True), \
                         mock.patch.object(step, "_child", side_effect=child):
-                    path = step._next(driver, sid, "", image)
+                    step._next(driver, sid, "", image)
+                if path is None:
+                    self.fail(f"{driver.cli} did not receive the image")
                 self.assertFalse(path.exists())
         (root / "d.webp").write_bytes(images["d.webp"] + b"x")
         self.assertIn("not inspected", files.read(mock.Mock(), dict(request, path="d.webp")))
