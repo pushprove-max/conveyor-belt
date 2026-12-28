@@ -39,9 +39,8 @@ t_h36nowred() {
     || fail "the now pick below the cap, main red, did not take the fix card ahead of #7 (exit $RC): $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $(cat "$T/$CASE/run.out")"
 }
 
-# Self-heals entry h16b88619d610. Bug it catches: the cap went from 2 to 1 between the turn's lane read and its
-# pick, with Card 1's lane for issues and no card on the belt. A slot was still free (pickcap()), but the lanes' key
-# (lanekey(), lib/cardlanes.sh) held the cap, so the pick said the lanes changed and took nothing. #7 is picked now.
+# Self-heals entry h16b88619d610. Lowering the cap from 2 to 1 after the lane read removes the open lane.
+# The issue lane in Card 1 is still free, so pick() must take #7.
 t_h36lanecaplow() {
   setup "[$(issue 7 2026-01-01)]"
   ctlset '.cap = 2 | .lanes = [["issue"], []]'

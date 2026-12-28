@@ -16,8 +16,7 @@ keptline() {
     '{card: $c, issue: $n, step: $s, time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "r"} * $x' >> "$ST/cards.jsonl" \
     || fail "the line $3 of $1 could not be written"
 }
-# keptread: `loop snapshot` while the build lock and the GitHub lock are held: the writer the read starts ends at its
-# GitHub ask (snapask nowait) and never replaces the kept snapshot written by hand.
+# keptread holds the build and GitHub locks so `loop snapshot` cannot refresh the kept snapshot.
 keptread() {
   local a b rc
   exec {a}>>"$ST/snapshot.json.lock" {b}>>"$ST/snapgh.lock" && flock "$a" && flock "$b" || fail "the snapshot locks could not be held"

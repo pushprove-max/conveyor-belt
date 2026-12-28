@@ -46,7 +46,7 @@ snappytimes() {
 }
 # Appends this build's stage times to SNAPTIMES, under the build lock (snapkeep): {at (when it ended, UTC), pid, fresh,
 # ok, why (the failure's reason, as snapfailed recorded it; null when ok), s: {<stage>: seconds}}, each stage in its
-# order and only a stage that ran. total runs from SNAPT0 (the call's, or the writer's turn's, start) to now. Before it
+# order and only a stage that ran. total runs from SNAPT0 (the start of the call or refresh) to now. Before it
 # go the lines of builds the live feed killed while another build held the lock (snappending). times_add
 # (pylib/snapshot/facts.py, run by PYMOD) writes them, the one place that cuts the file to its last SNAPTIMESKEEP lines.
 snaptimesadd() { # <rc> [why]

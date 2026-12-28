@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine/commands, one a fault, each through the kept snapshot's real
-# reader (`conveyor.sh snapshot`, snapprint() in commands/snapshot.sh) or the writer's input check (snapinputs()): a
+# reader (`conveyor.sh snapshot`, snapprint() in commands/snapshot.sh) or the refresh input check below: a
 # card back in the step it was in, a released hold of a follow-up, the time of a records read, a push fix card that
 # blocked before a build named it, the benchmark cache written by a build, a removed map file and a benchmark's progress;
 # then the name of a card blocked on its filing, a held Test step, the step a card has begun (done.step) or filed its
@@ -83,7 +83,7 @@ t_hc2fixblocked() {
   [ "$s" = "[\"$c\",\"blocked\",true]" ] || fail "the push fix card picked and blocked since the kept build: card, state and needsYou are $s"
 }
 
-# hc2due: due or same, as snapinputs() (commands/snapshot.sh) says of the kept snapshot, in the engine as
+# hc2due: due or same, as snapinputs() (commands/snapshot-inputs.sh) says of the kept snapshot, in the engine as
 # `conveyor.sh snapshot` loads it (its EXIT trap, after `snapshot --times` exits).
 hc2due() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; trap 'if snapinputs; then echo due >&3; else echo same >&3; fi' EXIT
   . "$SRC/conveyor.sh" snapshot --times > /dev/null 2>&1 ) 3>&1; }

@@ -264,8 +264,8 @@ t_repeatnochange() {
   # repeatcount() must count cards 8 and 9. Bug it catches: either filter left out every main-red block, with a reply
   # or not, and the case still passed, as cards 7 to 9 all took the issue path. Cards 8 and 9 go through nochange()
   # itself, so their reason holds the no-reply text it writes now, not a copy that stays when that text changes; only
-  # redproof() (the run of their cases on main, which bugproof.test.sh and mainredproof.test.sh test) is stubbed, in
-  # a subshell so the case's engine shell keeps the real one.
+  # Stub redproof() in a subshell so the case's engine shell keeps the real one. nobypasses.test.sh and
+  # mainredproof.test.sh cover the run of the cases on main.
   for i in 8 9; do git -C "$R" worktree add -q --detach "$T/$CASE/cards/c20261101T000000-x-$i" HEAD || fail "the worktree of card $i could not be made"; done
   # Bug it catches too: nochange() ran `! rednochange || return`, so it returned 1 after it blocked a main-red card.
   rpblockrun 'nochange c20261101T000000-x-7 7 "$CARDS/c20261101T000000-x-7" brief || exit 1; wait

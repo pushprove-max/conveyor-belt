@@ -113,8 +113,8 @@ def redheld(f):
 
 
 def redpush(v):
-    """The push entries [{check, card}] of the main-red record v: each push entry's check, and the file of each case
-    of every entry (cut at 100 characters), the check of a failed run before the push, as redheld() writes them."""
+    """Return [{check, card}] from main-red as redheld() does. Include each push check, each post check
+    as "batch <check>" and each case file cut to 100 characters."""
     out = []
     try:
         for r in (v or {}).get("reds") or []:

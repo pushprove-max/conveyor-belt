@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases of one self-heals batch of area:engine (36), its review's findings on the lanes, each by a direct call of
-# the function that had the fault: the now pick (pick(), lib/pickserver.sh), the pick after a lower cap
-# (lanesame(), lib/cardlanes.sh).
+# Engine cases for self-heals batch 36. Call pick() (lib/pickserver.sh) directly for a now pick and a lower cap.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -39,9 +37,7 @@ t_h36nowredlane() {
     || fail "the now pick with Card 2 (fixes) held did not take #7, or with Card 2 free did not take the fix card on it (exit $RC): $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $(cat "$T/$CASE/run.out")"
 }
 
-# The cap went from 2 to 1 between the lane read and the pick, with both
-# lanes for issues and no card on the belt. Card 1 was still free (pickcap()), but lanesame() refused the lower cap
-# because no free lane of the plan was open, so the pick took nothing. #7 is picked now.
+# Both lanes take issues. Lowering the cap to 1 after the lane read must still let pick() take #7 in Card 1.
 t_h36lanecapnarrow() {
   setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"
   ctlset '.cap = 2 | .lanes = [["issue"], ["issue"]]'
@@ -53,9 +49,8 @@ t_h36lanecapnarrow() {
     || fail "the cap lowered from 2 to 1 after the check of #7 and #8, both lanes for issues, Card 1 free, held the pick of #7 (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Self-heals entry hb27951f5e6a5. Bug it catches (lanesame(), lib/cardlanes.sh): lowering cap from 2 to 1 on lanes
-# [[], ["issue"]] leaves lanes [[]], so lanekey() returns null and lanesame() rejected the pick even though Card 1 stayed
-# open and free. #7 must be picked now.
+# Self-heals entry hb27951f5e6a5. Lowering the cap to 1 removes the issue-only lane.
+# The open lane in Card 1 must still let pick() take #7.
 t_h36lanecapopen() {
   setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"
   ctlset '.cap = 2 | .lanes = [[], ["issue"]]'

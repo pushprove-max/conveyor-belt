@@ -416,8 +416,7 @@ relkeep() { # <issue> <file: {was, now}, the bodies before and after the decisio
     && new=$(jq -c --arg k "$1" --arg s "$s" '.released[$k].sum = $s' <<<"$c") && ctlput "$c" "$new"; } || { rm -f "$f.md.new" "$f.rev.new"; return 1; }
   mv -f "$f.md.new" "$f.md" && relrevput "$1" "${3:-}" ${4:+"$4"} # after the record: a kept text not the new sum's only fails a build after a later edit (relbody())
 }
-# The control record on stdin has <issue>'s released entry {at, sum} of the text of <sum>, not changed since: the entry
-# Only update a release that still matches the previous text.
+# Check that the release on stdin still matches the previous text and has no change recorded.
 relkeeps() { jq -e --arg k "$1" --arg w "$2" '.released[$k] | objects | .sum == $w and .changed == null' >/dev/null; } # <issue> <sum>
 # The issue as a card is built from it (cardissueof(), lib/card.sh) and split (splitcheck(), lib/slices.sh). An issue not the owner's that the owner released
 # (its released entry {at, sum}) whose body is no longer that sum has its body as it was at the release (RELBODIES): the

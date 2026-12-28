@@ -135,7 +135,7 @@ t_h5privshut() {
 # Bug it catches: the PRIVSHUT block was written after the kept snapshot's build began, before the shut: a regular
 # `snapshot` read it into recordsNow.blocked (recordsnow()), which the Foreman uses in place of health.blocked
 # (pylib/foreman/common_wake.py), so it named the card the engine shuts. The card blocked for a failed test since is
-# still listed. Both snapshot locks are held: the reader's writer never replaces the kept snapshot.
+# still listed. keptread holds both locks so the refresh cannot replace the kept snapshot.
 t_h5privkept() {
   setup '[]'
   local p got now
