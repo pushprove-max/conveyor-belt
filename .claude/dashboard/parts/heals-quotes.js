@@ -37,5 +37,47 @@ window.DASH_APP.part('heals-quotes', () => {
       copy: b.map((text, i) => ({ line: ks + i, text, diff: !kb.has(i) })),
     };
   }
-  return diffQuotes;
+  function quotePaneEl(inst, label, loc, lines, x, sha) {
+    const { S, h } = inst.deps;
+    const pane = h('div', 'sh-ssot-quote-pane'), head = h('div', 'sh-ssot-quote-head');
+    pane.dataset.side = label.toLowerCase();
+    const locStr = inst.locText(inst, loc);
+    const placeEl = loc?.path && x.repoUrl
+      ? S.ctx.text.codeEl(x.repoUrl, locStr, new Set([loc.path]), 'sh-file', sha || undefined).el
+      : h('code', 'sh-at', locStr);
+    head.append(h('strong', null, label), ...(loc?.symbol ? [h('code', 'sh-key', loc.symbol)] : []), placeEl);
+    // shortcut: _audit_preview has no quote cut flag, use one if the snapshot adds it.
+    if (lines.length && inst.cfg.key === 'ssot' && loc.quote.endsWith('…') && [...loc.quote].length === 1024) {
+      head.append(S.ctx.chip('Quote may be cut. Check the source file.', 'warn'));
+    } else if (lines.length) {
+      const copy = window.DASH_APP.text.rawButton(loc.quote, 'Copy', 'btn-xs');
+      copy.dataset.key = loc.quote;
+      head.append(S.ctx.chip('Verified', 'ok'), copy);
+    }
+    const pre = h('ol', 'sh-ssot-code');
+    if (!lines.length) {
+      pre.append(h('li', 'sh-ssot-code-empty', 'Quote not read.'));
+    } else {
+      lines.forEach((ln) => {
+        const li = h('li', `sh-ssot-code-line${inst.cfg.compare && ln.diff ? ' is-diff' : ''}`);
+        if (inst.cfg.compare && ln.diff) li.dataset.diff = 'true';
+        li.append(h('span', 'sh-ssot-ln', String(ln.line)), h('code', 'sh-ssot-src', ln.text || ' '));
+        pre.append(li);
+      });
+    }
+    pane.append(head, pre);
+    return pane;
+  }
+
+  function quotesEl(inst, f, x, sha) {
+    const { h } = inst.deps;
+    const left = f[inst.leftKey], right = inst.cfg.right && f[inst.rightKey];
+    const dq = diffQuotes(left?.quote, right?.quote, left?.startLine, right?.startLine);
+    const quotes = h('div', 'vfy-quotes');
+    quotes.append(quotePaneEl(inst, inst.cfg.left, left, dq.canonical, x, sha));
+    if (right) quotes.append(quotePaneEl(inst, inst.cfg.right, right, dq.copy, x, sha));
+    return quotes;
+  }
+
+  return { diffQuotes, quotesEl };
 });

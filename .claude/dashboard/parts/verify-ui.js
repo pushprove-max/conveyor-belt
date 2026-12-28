@@ -25,10 +25,10 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return b;
   }
 
-  function selToolbarEl(visibleIds, selectedSet, onChange, utility) {
+  function selToolbarEl(visibleIds, selectedSet, onChange, utility, pickAll) {
     const { visible, picked, selected } = selectionCounts(visibleIds, selectedSet);
     const bar = ctx.h('div', 'vfy-selbar');
-    const all = button(`Select all visible (${visible})`, () => onChange(new Set([...selectedSet, ...visibleIds])));
+    const all = pickAll || button(`Select all visible (${visible})`, () => onChange(new Set([...selectedSet, ...visibleIds])));
     const invert = button('Invert', () => {
       const next = new Set(selectedSet);
       for (const id of new Set(visibleIds)) {
@@ -38,7 +38,7 @@ window.DASH_APP.part('verify-ui', (ctx) => {
       onChange(next);
     });
     const clear = button(`Clear (${selected})`, () => onChange(new Set()));
-    all.disabled = picked === visible;
+    if (!pickAll) all.disabled = picked === visible;
     invert.disabled = !visible;
     clear.disabled = !selected;
     bar.append(all, invert, clear);

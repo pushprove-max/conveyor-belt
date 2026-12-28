@@ -5099,11 +5099,10 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Click **Run SSOT audit** twice. Step cards show progress above earlier results.
   You can also stop the audit with **Stop** on the Tests tab.
   The coverage banner counts the groups the judge reviewed and lists skipped file counts.
-  Filter by **Diverged**, **Bypass** or **Exact copy**. For one project, **Select all (N)** toggles all matching
-  findings and keeps selections from other filters. **Clear** removes all selections.
+  Filter by **Diverged**, **Bypass** or **Exact copy**.
   Select two or more findings and click **File N selected as batch** to file held cards.
   Conveyor groups findings by area up to `rules.batchsize` per card. Each card takes the highest priority in its group.
-  For one finding, check its row or use **File held** or **File & queue** in the detail panel.
+  For one finding, open **Card spec** and select **File held** or **File & queue** twice.
 
 - **Silent Fallbacks** (`view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
   Choose one project and enter an optional area path. Select **Run fallback audit** twice to start a bounded scan.
@@ -5112,23 +5111,35 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
   Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
-  Check **Filed and landed** for verification results.
+  Check **Filed & Landed** for verification results.
 
 - **Guard Conflicts** (`view=guards`) shows where a guard blocks a feature or conflicts with another guard.
   Choose a project and select **Run guard audit** twice.
   Filter by **Breaks feature**, **Contradicts guard** or **False positive**.
   Read **Trigger** and **Broken functionality**, then compare the two verified quotes.
   Edit the card or select several findings to file a held batch. If a fix relaxes a security guard or
-  adds an exception, Conveyor sets `forceHeld` and disables **File & queue**. Use **File held** for owner review.
+  adds an exception, Conveyor shows **Files held** and disables **File & queue**. Use **File held** for owner review.
   For a deliberate restriction, give a reason and select **Dismiss as intentional**.
-  Use **Restore** under **Dismissed** to reopen it. Check **Filed and landed** for verification results.
+  Use **Restore** under **Dismissed** to reopen it. Check **Filed & Landed** for verification results.
+
+For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
+The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
+as you type. **Reset** clears the search and the condition filter.
+
+Compare the verified quotes side by side. **Copy** copies the code without the line numbers.
+If **SSOT Drift** warns that a quote may be cut, open the source file to copy the full code.
+Open **Card spec** to edit one card, or select **Expand all specs** to review all visible cards.
+To dismiss a finding, open **Dismiss**, enter a reason and select **Dismiss as intentional**.
+
+**Select all visible** checks the matching findings. **Invert** switches the checks on those findings.
+Both keep selections outside the filter. The filing bar counts all selected findings. **Clear** removes all checks.
 
 On all three audit tabs, enter an area path to limit the scan or leave it blank for the whole repository.
 Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and skips after each wave.
 The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerprint changes.
 If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
 
-After a fix lands, run the audit's [`verify` command](commands.md). Read the badge under **Filed and landed**.
+After a fix lands, run the audit's [`verify` command](commands.md). Read the badge under **Filed & Landed**.
 **Verified** means the check found no match in the original symbols or the guard accepted both saved and
 current inputs. **Still present** means the problem remains. **Could not verify** means the check lacked
 evidence or could not finish. A finding stays open if a later scan leaves it out.

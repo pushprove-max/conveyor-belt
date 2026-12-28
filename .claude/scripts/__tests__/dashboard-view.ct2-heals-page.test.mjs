@@ -651,6 +651,7 @@ test('SSOT Drift: an old draft cannot block filing a refreshed read-only preview
   };
   const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, snapshot(finding.card));
   const field = (act) => w.document.querySelector(`[data-act="ssot-${act}"]`);
+  field('open').click();
   field('edit-title').value = 'Old draft';
   field('edit-title').dispatchEvent(new w.Event('input'));
   field('edit-prio').value = 'P2';
@@ -691,11 +692,14 @@ test('SSOT Drift: a second audit with the same finding ID cannot inherit the SSO
   const f = SSOT_FINDING('diverged-contract:1111111111111111', 'Diverged');
   const m = { lists: [{ repo: 'sample', ssot: { open: [f] },
     guard: { open: [{ ...f, trigger: 'Empty input', effect: 'Refused' }] } }] };
+  deps.S.m = m;
   ssot.draw(m, true);
+  panes.ssot.querySelector('[data-act="ssot-open"]').click();
   const title = panes.ssot.querySelector('[data-act="ssot-edit-title"]');
   title.value = 'SSOT draft';
   title.dispatchEvent(new w.Event('input'));
   guard.draw(m, true);
+  panes.guard.querySelector('[data-act="guard-open"]').click();
   assert.equal(panes.guard.querySelector('[data-act="guard-edit-title"]').value, f.card.title);
   assert.equal(panes.guard.querySelectorAll('.sh-ssot-quote-pane').length, 1);
   assert.match(panes.guard.textContent, /Trigger: Empty input.*Effect: Refused/);
@@ -707,10 +711,12 @@ test('SSOT Drift: a second audit with the same finding ID cannot inherit the SSO
 
 // Bug it catches (#3672): SSOT Drift failed to render open findings, update the ribbon badge, filter by condition,
 // highlight differing quote lines, edit/file cards with two-click spend confirm and partial-failure handling,
-// dismiss/restore findings, show truncated-coverage banner, or display Verified/Still present/Could not verify folds.
+// dismiss/restore findings, show truncated-coverage banner, or display Verified/Still present/Could not verify statuses.
 test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card edit/file, batch partial failure, dismiss/restore, landed verification, and truncation banner', async () => {
   const fDiv = SSOT_FINDING('diverged-contract:1111111111111111', 'Diverged', { cardN: 1 });
   const fByp = SSOT_FINDING('wrapper-bypass:2222222222222222', 'Bypass', { cardN: 2, kind: 'Wrapper' });
+  fByp.canonical.quote = 'x'.repeat(1024);
+  fByp.copy.quote = '😀' + 'x'.repeat(1022) + '…';
   const fEx = SSOT_FINDING('duplicate-helper:3333333333333333', 'Exact copy', { cardN: 3 });
   const fDis = SSOT_FINDING('duplicate-helper:4444444444444444', 'Exact copy', { status: 'Dismissed', dismissReason: 'Test fixture parallel', dismissedAt: new Date(T0 - HOUR).toISOString() });
   const fVer = SSOT_FINDING('duplicate-helper:5555555555555555', 'Diverged', { status: 'Verified', filedIssue: 81, landedSha: SSOT_SHA, verifiedSha: SSOT_SHA, verifyReason: 'pair is no longer detected' });
@@ -754,10 +760,26 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   assert.deepEqual(rowPairs(), [fDiv.pairId, fByp.pairId, fEx.pairId]);
 
   // Verified side-by-side Canonical vs Copy code quotes highlight differing lines for Diverged and none for Exact copy.
-  assert.equal(doc.querySelectorAll('.sh-ssot-quote-pane[data-side="canonical"] .sh-ssot-code-line.is-diff').length, 2);
-  assert.equal(doc.querySelectorAll('.sh-ssot-quote-pane[data-side="copy"] .sh-ssot-code-line.is-diff').length, 2);
-  doc.querySelector(`.sh-ssot-row[data-pair="${fEx.pairId}"] [data-act="ssot-open"]`).click();
-  assert.equal(doc.querySelectorAll('.sh-ssot-quote-pane .sh-ssot-code-line.is-diff').length, 0);
+  const card = f => doc.querySelector(`.vfy-card[data-pair="${f.pairId}"]`);
+  assert.equal(card(fDiv).querySelectorAll('.vfy-quotes [data-side="canonical"] .is-diff').length, 2);
+  assert.equal(card(fDiv).querySelectorAll('.vfy-quotes [data-side="copy"] .is-diff').length, 2);
+  assert.equal(card(fEx).querySelectorAll('.sh-ssot-code-line.is-diff').length, 0);
+  // A clipped Python preview counts Unicode code points and must never offer verified Copy.
+  const preview = card(fByp).querySelector('[data-side="copy"]');
+  assert.match(preview.textContent, /Quote may be cut/);
+  assert.doesNotMatch(preview.textContent, /Verified/);
+  assert.equal(preview.querySelector('button'), null);
+  assert.ok(card(fByp).querySelector('[data-side="canonical"] button'), 'a full quote at the limit stays copyable');
+  assert.equal(doc.querySelector('.sh-ssot-editor'), null);
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: text => copied.push(text) }, configurable: true });
+  try {
+    for (const btn of card(fDiv).querySelectorAll('.vfy-quotes button.btn-xs')) btn.click();
+    await settle();
+    assert.deepEqual(copied, [fDiv.canonical.quote, fDiv.copy.quote], 'Copy keeps source whitespace and excludes line numbers');
+  } finally {
+    delete w.navigator.clipboard;
+  }
 
   // Editor maxLength reads canonical DASH_APP.filingLimits from panels/tests.js (E1).
   assert.deepEqual({ ...w.DASH_APP.filingLimits }, { title: 200, body: 2500, said: 300 });
@@ -770,8 +792,7 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
     w.DASH_APP.filingLimits.title = prevTitleLimit;
   }
 
-  // Switch back to Diverged, edit Title/Priority/Body inline, and file with two-click spend confirmation.
-  doc.querySelector(`.sh-ssot-row[data-pair="${fDiv.pairId}"] [data-act="ssot-open"]`).click();
+  // Edit the open spec and file with two-click confirmation.
   const titleIn = doc.querySelector('[data-act="ssot-edit-title"]');
   const prioSel = doc.querySelector('[data-act="ssot-edit-prio"]');
   const bodyIn = doc.querySelector('[data-act="ssot-edit-body"]');
@@ -796,7 +817,7 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   // set both remaining rows to P0 so they batch into one ssot-file request with --prio P0, Card 2 files and Card 3 fails.
   for (const pid of [fByp.pairId, fEx.pairId]) {
     doc.querySelector(`.sh-ssot-row[data-pair="${pid}"] [data-act="ssot-open"]`).click();
-    const selP = doc.querySelector('[data-act="ssot-edit-prio"]');
+    const selP = doc.querySelector(`[data-pair="${pid}"] [data-act="ssot-edit-prio"]`);
     selP.value = 'P0'; selP.dispatchEvent(new w.Event('change'));
     const cb = doc.querySelector(`.sh-ssot-row[data-pair="${pid}"] [data-act="ssot-check"]`);
     cb.checked = true; cb.dispatchEvent(new w.Event('change'));
@@ -824,22 +845,30 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   assert.match(noteText, /Error:.*card 3 failed/);
   assert.equal(doc.querySelector(`.sh-ssot-row[data-pair="${fEx.pairId}"] [data-act="ssot-check"]`).checked, true);
 
-  // Dismiss as intentional with reason moves finding into collapsible Dismissed fold; Restore returns it to open.
+  // Dismiss as intentional with reason moves finding into the Dismissed tab; Restore returns it to open.
+  const dismiss = card(fEx).querySelector('details');
+  assert.equal(dismiss.open, false);
+  dismiss.querySelector('summary').click();
+  assert.equal(dismiss.open, true);
   const whyIn = doc.querySelector('[data-act="ssot-dismiss-why"]');
   whyIn.value = 'Intentional per-module copy'; whyIn.dispatchEvent(new w.Event('input'));
   w.posts.splice(0);
   doc.querySelector('[data-act="ssot-dismiss"]').click();
   await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'ssot-dismiss', args: [fEx.pairId, '--why', 'Intentional per-module copy'], repo: 'sample' }]);
-  const disFold = doc.querySelector('details[data-fold="dismissed"]');
-  assert.match(disFold.querySelector('summary').textContent, /Dismissed \(2\)/);
+  const dismissed = doc.querySelector('.vfy-tabs button:last-child');
+  assert.match(dismissed.textContent, /Dismissed \(2\)/);
+  dismissed.click();
+  const disFold = doc.querySelector('[data-fold="dismissed"]');
   disFold.querySelector(`.sh-ssot-fold-row[data-pair="${fEx.pairId}"] [data-act="ssot-restore"]`).click();
   await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'ssot-restore', args: [fEx.pairId], repo: 'sample' }]);
+  doc.querySelector('.vfy-kpi').click();
   assert.deepEqual(rowPairs(), [fEx.pairId], 'Restored finding returns to open list');
 
-  // Filed and landed fold displays Verified, Still present, and Could not verify statuses.
-  const filedText = doc.querySelector('details[data-fold="filed"]').textContent;
+  // Filed and landed tab displays Verified, Still present, and Could not verify statuses.
+  doc.querySelector('.vfy-tabs button:nth-child(2)').click();
+  const filedText = doc.querySelector('[data-fold="filed"]').textContent;
   assert.match(filedText, /Verified/);
   assert.match(filedText, /Still present/);
   assert.match(filedText, /Could not verify/);
@@ -1019,10 +1048,10 @@ test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, 
   const pickClear = () => doc.querySelector('[data-act="ssot-pick-clear"]');
   const rowChecks = () => Array.from(doc.querySelectorAll('.sh-ssot-rows [data-act="ssot-check"]'));
 
-  // 1. Selection bar renders above rows with Select all (3), disabled Clear, and no 400-wave button.
+  // 1. Selection bar renders above rows with Select all visible (3), disabled Clear, and no 400-wave button.
   assert.ok(pickBar(), 'Select all bar renders above open findings');
   assert.equal(pickBar().nextElementSibling, doc.querySelector('.sh-ssot-rows'), 'Select all bar sits directly above rows');
-  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all (3)');
+  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all visible (3)');
   assert.equal(pickBar().querySelector('[data-act="pick-400"]'), null, 'SSOT Drift omits 400-item wave button');
   assert.equal(pickAll().checked, false);
   assert.equal(pickAll().indeterminate, false);
@@ -1030,8 +1059,33 @@ test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, 
   assert.equal(pickClear().disabled, true);
   assert.equal(doc.querySelector('[data-act="ssot-file-batch"]'), null);
 
-  // 2. Select all (3) checks every shown finding, enables File 3 selected cards + Clear, and toggles back off cleanly.
+  // Search redraws must rebind Invert and Expand to the new visible IDs.
+  const search = doc.querySelector('.sh-ssot-filters input');
+  search.value = fDiv1.pairId;
+  search.dispatchEvent(new w.Event('input'));
+  assert.equal(rowChecks().length, 1);
+  pickBar().querySelector('.vfy-utility button').click();
+  assert.equal(doc.querySelectorAll('.sh-ssot-editor').length, 1);
+  pickBar().querySelector('.vfy-utility button').click();
+  assert.equal(doc.querySelectorAll('.sh-ssot-editor').length, 0);
+  // Replacing the toolbar loses keyboard focus. Retaining stale checks breaks repeated Invert.
+  const invert = pickBar().querySelector('button');
+  invert.focus();
+  invert.click();
+  assert.equal(doc.activeElement, invert);
+  invert.click();
+  assert.equal(rowChecks()[0].checked, false);
+  invert.click();
+  assert.equal(doc.querySelector('.vfy-dock .sh-bar-n').textContent, '1 selected');
+  assert.ok(doc.querySelector('.tests-has-selbar > .vfy-dock'), 'reserve scrolling room for Dismiss above the fixed dock');
+  doc.querySelector('.sh-ssot-filters button:last-child').click();
+  assert.deepEqual(rowChecks().map(cb => cb.checked), [true, false, false]);
+  pickClear().click();
+
+  // 2. Select all visible (3) checks every shown finding, enables File 3 selected cards + Clear, and toggles back off cleanly.
+  pickAll().focus();
   pickAll().click();
+  assert.equal(doc.activeElement, pickAll(), 'Select all visible keeps keyboard focus');
   assert.deepEqual(rowChecks().map((cb) => cb.checked), [true, true, true]);
   assert.equal(pickAll().checked, true);
   assert.equal(pickAll().indeterminate, false);
@@ -1061,15 +1115,15 @@ test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, 
   pickAll().click();
   assert.equal(doc.querySelector('.sh-ssot-bar'), null);
 
-  // 4. Condition filtering scopes Select all (N) to shown rows, preserves off-filter selections, and hides at 0 matches.
+  // 4. Condition filtering scopes Select all visible (N) to shown rows, preserves off-filter selections, and hides at 0 matches.
   doc.querySelector('.sh-ssot-filters [data-cond="Diverged"]').click();
-  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all (2)');
+  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all visible (2)');
   pickAll().click();
   assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected');
   assert.equal(pickAll().checked, true);
 
   doc.querySelector('.sh-ssot-filters [data-cond="Bypass"]').click();
-  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all (1)');
+  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all visible (1)');
   assert.equal(pickAll().checked, false);
   assert.equal(pickAll().indeterminate, false);
   assert.equal(pickClear().disabled, false, 'Clear stays enabled when off-filter findings are selected');
@@ -1173,15 +1227,17 @@ test('SSOT Drift: multi-select files with --batch and marks bundled findings fil
       repo: 'sample',
     }]);
     assert.deepEqual(rowPairs(), [f4.pairId], 'both bundled findings leave open list immediately');
-    const filedRows = Array.from(doc.querySelectorAll('details[data-fold="filed"] .sh-ssot-fold-row'));
+    doc.querySelector('.vfy-kpi:nth-child(2)').click();
+    const filedRows = Array.from(doc.querySelectorAll('[data-fold="filed"] .sh-ssot-fold-row'));
     assert.equal(filedRows.length, 3);
     for (const pid of [f1.pairId, f2.pairId]) {
-      const row = doc.querySelector(`details[data-fold="filed"] .sh-ssot-fold-row[data-pair="${pid}"]`);
-      assert.ok(row, `${pid} moved into Filed and landed fold`);
+      const row = doc.querySelector(`[data-fold="filed"] .sh-ssot-fold-row[data-pair="${pid}"]`);
+      assert.ok(row, `${pid} moved into Filed and landed tab`);
       assert.match(row.textContent, /#42/, `${pid} points to batch issue #42`);
     }
 
     // 3. Single-finding detail panel File held posts without --batch.
+    doc.querySelector('.vfy-tabs button').click();
     doc.querySelector(`.sh-ssot-row[data-pair="${f4.pairId}"] [data-act="ssot-open"]`).click();
     const heldBtn = doc.querySelector('[data-act="ssot-file-held"]');
     w.posts.splice(0);
