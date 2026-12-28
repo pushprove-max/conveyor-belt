@@ -45,18 +45,7 @@
     if (c.step === 'review') return `Review ${typeof c.review === 'number' ? c.review : ''}${c.of ? ` of ${c.of}` : ''}`.replace(/\s+/g, ' ').trim();
     return { push: 'Pushing', issue: 'Waiting for the issue to close', brief: 'Writing the brief', build: 'Building', fix: 'Fixing', tests: 'Running the changed tests', landing: 'Landing' }[c.step] || `Step: ${c.step}`;
   }
-  // A session's action as the stream gives it (lib/session.sh: "Bash: i=0; while …", "Edit: app.js", a Codex review's
-  // "command: npm test", an OpenCode "bash: …", or a word, "writing", "thinking") in words: the tool's kind of work,
-  // never the command or path itself (that is on tap). A tool called with nothing named ("Bash") is said the same way;
-  // another tool by its name; a word, as it is.
-  const ACTIONS = [[/^(bash|command)$/i, 'running a command'], [/^(read|grep|glob|ls|list)$/i, 'reading the code'],
-    [/^(edit|multiedit|write|notebookedit|patch)$/i, 'changing the code'], [/^(webfetch|websearch)$/i, 'looking something up'],
-    [/^(task|agent)$/i, 'handing part of the work to a helper']];
-  function actionSaid(a) {
-    const tool = /^([A-Za-z_]+)(:|$)/.exec(a), m = tool && ACTIONS.find(([re]) => re.test(tool[1]));
-    if (m) return m[1];
-    return tool && tool[2] === ':' ? `using ${tool[1]}` : a;
-  }
+  const actionSaid = window.DASH_WORKER.words;
   // The seconds since a running step's last output, counting each second: "6 s since its last output".
   const quietText = (iso, ctx) => `${ctx.took(Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000)))} since its last output`;
   function quiet(iso, ctx) {
@@ -142,13 +131,12 @@
     if (prog) parts.push(h('span', 'test-progress', prog));
     // The reason in full, and on hover and tap too.
     if (t && t.reason) parts.push(ctx.tip(h('span', 'failed', `Push failed: ${t.reason}`), `Push failed: ${t.reason}`));
-    const live = c.live && typeof c.live === 'object' ? c.live : null;
-    // What it does now, in words ("now: running a command"). A button, so the keyboard reaches it.
+    const live = window.DASH_WORKER.current(c);
     const actionEl = (a) => {
       const b = h('button', 'live-action', `now: ${actionSaid(a)}`);
       b.type = 'button';
       b.dataset.act = 'live-activity';
-      b.title = 'Open Live Activity: the raw command or action';
+      b.title = a;
       b.addEventListener('click', () => INSPECT.activity(ctx, c, actionSaid(a), null, (from) => inspect(ctx, c, from)));
       return b;
     };

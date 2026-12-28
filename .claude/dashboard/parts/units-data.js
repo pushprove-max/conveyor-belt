@@ -146,15 +146,14 @@
     const on = window.DASH_APP.currentFile(files);
     if (on) return { ...on, done: files.run, of: files.of, failed: tests?.failed };
     if (tests || !files?.of || !Number.isFinite(files.run)) return tests;
-    return { done: Math.min(files.run, files.of), of: files.of };
+    return { done: Math.min(files.run, files.of), of: files.of, files: true };
   }
   function live(c, at, name) {
-    if (c.waitsOn) return { command: id(c.waitsOn) + ' lands first (same files)' };
+    if (c.waitsOn) return { live: window.DASH_WORKER.current(c), command: id(c.waitsOn) + ' lands first (same files)' };
     const progress = at === 3 && !c.track?.steps?.[at]?.ready && testCounts(c);
-    const action = c.live?.action || '';
-    const tool = /^([\w.-]+): (.*)$/s.exec(action);
-    const command = tool?.[2] || action || c.track?.reason || c.reason || name || c.step;
-    return { progress, command, tool: progress ? 'Test' : tool?.[1] };
+    const live = window.DASH_WORKER.current(c);
+    const command = !live?.action && c.track?.steps?.[at]?.ready ? name : window.DASH_WORKER.description(c, live);
+    return { live, progress, command };
   }
   function worker(c, repo) {
     const track = c.track;
@@ -167,12 +166,13 @@
     });
     const step = track?.steps?.[at];
     const name = c.step === 'lint' ? 'Lint' : step?.ready ? `${names[at]}: getting ready` : names[at];
+    const activityStep = window.DASH_WORKER.step(c, names[at]);
     const preparingTest = at === 3 && step?.ready;
     const since = preparingTest ? null : track?.since || c.stepAt;
     const elapsed = seconds(since);
     const start = c.start || c.pickedAt;
     const stepPrefix = join(name || c.step, name && 'step ' + (at + 1) + ' of 6', c.review && 'r' + c.review);
-    return { ...c, repo, bars, since, start, elapsed, age: formatAge(c.pickedAt || start, { offset: c.priorSec || 0 }),
+    return { ...c, repo, bars, since, start, elapsed, activityStep, age: formatAge(c.pickedAt || start, { offset: c.priorSec || 0 }),
       key: repo + '/' + keyOf(c), warning: elapsed >= STEP_WARN_SEC, ...live(c, at, name), stepPrefix,
       stepText: preparingTest ? stepPrefix : join(stepPrefix, duration(elapsed)) };
   }

@@ -389,7 +389,7 @@ test('Card Inspector: volatile tokens/usd/live SSE updates keep Seats <select> a
   const inspTopBefore = $(w, '#card-inspect .insp-card .insp-top');
   assert.ok(selectsBefore.length >= 3, 'Seats & Actions Settings opened with <select> controls');
   selectsBefore[0].focus();
-  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: reading the code');
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: Reading app.js');
 
   // Emit volatile-only Belt SSE tick (tokens, usd, live): <select> nodes stay identical and summary patches in place.
   const s2 = mkSnap(2, 1, {
@@ -406,7 +406,7 @@ test('Card Inspector: volatile tokens/usd/live SSE updates keep Seats <select> a
   });
   assert.equal(w.document.activeElement, selectsBefore[0], 'focus stayed on the open seat <select>');
   assert.equal($(w, '#card-inspect .insp-card .insp-top'), inspTopBefore, '.insp-card patched in place');
-  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: changing the code');
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: Editing app.js');
   assert.match($(w, '#card-inspect .insp-card .insp-live').textContent, /5 model replies/);
 
   // Board-supplied seat change still updates Seats & Actions even when the Belt card is unchanged.
@@ -431,7 +431,7 @@ test('Card Inspector: volatile tokens/usd/live SSE updates keep Seats <select> a
   w.sources[0].emit('panel', { id: 'belt', rev: 3, part: s4.panels.belt, updatedAt: s4.updatedAt });
   frames(w);
   assert.equal($(w, '#card-inspect .insp-body > details.board-donewhen'), dwBefore, 'Done-when fold DOM node stayed identical across volatile tick');
-  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: running a command');
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: Running tests');
 
   // Switching to Steps & Timeline reflects the updated usd cost.
   $(w, '#card-inspect .insp-tabs [data-tab="steps"]').click();
@@ -474,7 +474,7 @@ test('Stages: skips hidden Belt list reconciliation and renders fresh rows when 
   assert.ok(belt.querySelector('.belt-stages .pcard[data-key="widgetshop:c9-99"]'), 'Stages view shows the new card');
   assert.equal(belt.querySelector('.belt-stages .pcard[data-key="widgetshop:c4-5"]'), null, 'Stages view dropped the removed card');
   assert.match($(w, '#card-inspect .insp-title').textContent, /Updated while in stages/);
-  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: running a command');
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: Running tests');
 
   // Switching back to List view reconciles and draws fresh rows.
   key(w, 'Escape');

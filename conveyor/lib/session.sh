@@ -194,7 +194,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
   # rm only when there is a file to remove (#532: most steps have none).
   [ "$4" = test ] || { [ ! -e "$wt.stalled" ] && [ ! -L "$wt.stalled" ]; } || { [ ! -s "$wt.stalled" ] || was=$(<"$wt.stalled"); rm -f "$wt.stalled"; }; [ ! -e "$f.wait" ] || rm -f "$f.wait" # <output file>.wait: one an earlier watch left (a stop between its wait and its read) is not this step's
   while :; do # each look: first the action the step names itself (<live file>.act, one line, judgeact() in lib/judgerun.sh: a judge's, while its input is written and as its CLI starts), taken whole by a rename so a write after it is the next look's; it holds (pin) from the first record on, over the actions its output names later in the look, so a running judge keeps it; also read again right after new rollout or event lines are seen so an event emitted during sleep LIVE never writes .last with the old pin
-    [ ! -e "$out.act" ] || ! mv -f "$out.act" "$out.act.r" 2>/dev/null || { pin=$(<"$out.act.r"); rm -f "$out.act.r"; [ -z "$st" ] || { new=$(jq -c --arg a "$pin" '.action = $a' <<<"$st" 2>/dev/null) && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; }; }; [ -n "$st" ] || { st=$(jq -cn --arg s "$4" --argjson p "$pid" --arg m "${5:-}" --arg e "${7:-}" --arg sc "${8:-}" --arg w "$was" --arg a "$pin" --slurpfile tl <([ "$4" != test ] || cat "$wt.testlist" 2>/dev/null) --arg b "${TEST_BEFORE:-}" '{step: $s, at: (now | todate), last: null, turns: 0, pid: $p}
+    [ ! -e "$out.act" ] || ! mv -f "$out.act" "$out.act.r" 2>/dev/null || { pin=$(<"$out.act.r"); rm -f "$out.act.r"; [ -z "$st" ] || { new=$(jq -c --arg a "$pin" '.action = $a | .actionAt = (now | todate)' <<<"$st" 2>/dev/null) && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; }; }; [ -n "$st" ] || { st=$(jq -cn --arg s "$4" --argjson p "$pid" --arg m "${5:-}" --arg e "${7:-}" --arg sc "${8:-}" --arg w "$was" --arg a "$pin" --slurpfile tl <([ "$4" != test ] || cat "$wt.testlist" 2>/dev/null) --arg b "${TEST_BEFORE:-}" '{step: $s, at: (now | todate), last: null, turns: 0, pid: $p}
       + (if $s == "test" then {progress: (now | todate), files: {run: 0, of: null}, tests: null} + (if $tl[0] | type == "object" then {list: $tl[0]} else {} end)
           + (if $b == "" then {} else {before: ($b | tonumber)} end) else {} end)
       + (if $m == "" then {} else {model: $m} end) + (if $e == "" then {} else {effort: $e} end) + (if $sc == "" then {} else {seatCli: $sc} end) + (if $w == "" then {} else {stalled: $w} end) + (if $a == "" then {} else {action: $a} end)') \
@@ -208,7 +208,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
     kill -0 "$pid" 2>/dev/null || { wait "$pid" 2> "$f.wait"; rc=$?; break; }
     [ -n "$who" ] || break
     # A card that gave way (giveway()): once a card took its turn, the live record names it (gaveWay: its issue); no jq while it has no claim (#1542).
-    [ -s "${out%.live}.claim" ] && new=$(jq -c --argjson st "$st" 'select(.away == true and (.to | type) == "number" and .to != $st.gaveWay) | $st + {gaveWay: .to}' "${out%.live}.claim" 2>/dev/null) \
+    [ -s "${out%.live}.claim" ] && new=$(jq -c --slurpfile state /dev/fd/3 3<<<"$st" '$state[0] as $st | select(.away == true and (.to | type) == "number" and .to != $st.gaveWay) | $st + {gaveWay: .to}' "${out%.live}.claim" 2>/dev/null) \
       && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"
     # A guard that failed twice (guard-dispatch.sh or guardrun.sh) ends the session, as OpenCode and Codex ignore "continue": false: at the look after the one that saw it (gk), as each of them records the failure before it gives the session the refusal, which the session reads in between.
     [ "$4" = test ] || [ ! -s "$wt.guardfail" ] || ! awk -F'\t' '++n[$1] == 2 { f = 1 } END { exit !f }' "$wt.guardfail" || { [ -z "$gk" ] && gk=1 || { kill "$pid" 2>/dev/null; wait "$pid" 2> "$f.wait"; rc=$?; break; }; }
@@ -224,7 +224,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
       [ "$cs $dn" = "${size#* }" ] || st=$(jq -c '.progress = (now | todate)' <<<"$st")
       size="${now% *} $cs $dn"
       new=$(testprogress ${TEST_GIVEN:+-w "$wt"} "$f" "${logs[@]}" \
-        | jq -c --arg room "$room" --argjson st "$st" --argjson t "${now##* }" --argjson cs "$cs" --argjson dn "$dn" '($st | if $room != "" then .action = $room | .waitFor = "slot" elif .waitFor == "slot" then del(.action, .waitFor) else . end) + {files: ({run, of: (.of // $st.list.files)} + (if .over then {over} else {} end)
+        | jq -c --arg room "$room" --argjson st "$st" --argjson t "${now##* }" --argjson cs "$cs" --argjson dn "$dn" '($st | if $room != "" then (if .action != $room then .actionAt = (now | todate) else . end) | .action = $room | .waitFor = "slot" elif .waitFor == "slot" then del(.action, .actionAt, .waitFor) else . end) + {files: ({run, of: (.of // $st.list.files)} + (if .over then {over} else {} end)
               + (.now as $f | if $f == null then {} elif $st.files.now.file == $f then {now: $st.files.now} else {now: {file: $f, at: (now | todate)}} end)),
             tests: (.cases as $n | if $n == null then null else {done: $dn.done, of: $n, failed: $dn.failed} end), last: ($t | todate), cases: $cs}' 2>/dev/null) \
         && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"
@@ -245,7 +245,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
       if [ -n "$roll" ] && now=$(p_stat "$roll") && [ "${now% *}" != "$rsize" ]; then
         rsize=${now% *}; rn=$(grep -c '"token_count"' "$roll")
         [ ! -e "$out.act" ] || ! mv -f "$out.act" "$out.act.r" 2>/dev/null || { pin=$(<"$out.act.r"); rm -f "$out.act.r"; }
-        new=$(cxtry "$f" "$roll" "$(cxtotal "$roll")" | jq -c --argjson st "$st" --argjson t "${now#* }" --arg pin "$pin" "$CODEXUSAGE"'[.] | codexusage as $u
+        new=$(cxtry "$f" "$roll" "$(cxtotal "$roll")" | jq -c --slurpfile state /dev/fd/3 3<<<"$st" --argjson t "${now#* }" --arg pin "$pin" "$CODEXUSAGE"'$state[0] as $st | [.] | codexusage as $u
             | $st + {usage: (if $st.step == "review" then $u else ($u | {input, write, write1h: 0, read, output}) end),
                      last: ([($t | todate), ($st.last // "")] | max)} | if $pin == "" then . else .action = $pin end' 2>/dev/null) \
           && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out" \
@@ -255,31 +255,27 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
     if now=$(p_stat "$f") && [ "${now% *}" != "$size" ]; then
       size=${now% *}; n=$(wc -l < "$f"); [ "$n" -le "$lines" ] || { lines=$n; seen=$EPOCHSECONDS; seen_awake=$awake; } # the new whole lines, read by one awk that prints no line past n (it exits on reading line n + 1, never at a pipe's close): a `tail | head` failed each look that found more after them (a line written since, or one half written), as the loop runs with SIGPIPE ignored (systemd's IgnoreSIGPIPE, kept by machineloop()): tail got EPIPE, pipefail failed the look and its lines were never read
       [ ! -e "$out.act" ] || ! mv -f "$out.act" "$out.act.r" 2>/dev/null || { pin=$(<"$out.act.r"); rm -f "$out.act.r"; }
-      new=$(awk -v a="$have" -v b="$n" 'NR > b {exit} NR > a' "$f" | jq -cRn --argjson st "$st" --argjson t "${now#* }" --argjson cx "$cx" --argjson ag "$ag" --argjson agyb "$agyb" --arg wt "$wt" --arg pin "$pin" "$CODEXUSAGE"'
+      # A full command can exceed the limit on one argument. Pass the live record on a descriptor.
+      new=$(awk -v a="$have" -v b="$n" 'NR > b {exit} NR > a' "$f" | jq -cRn --slurpfile state /dev/fd/3 3<<<"$st" --argjson t "${now#* }" --argjson cx "$cx" --argjson ag "$ag" --argjson agyb "$agyb" --arg pin "$pin" "$CODEXUSAGE"'
         def use: (.cache_creation.ephemeral_1h_input_tokens // 0) as $h | {input: (.input_tokens // 0), write: ((.cache_creation_input_tokens // 0) - $h),
           write1h: $h, read: (.cache_read_input_tokens // 0), output: (.output_tokens // 0)};
         def plus($b): with_entries(.value += ($b[.key] // 0)); def minus($b): with_entries(.value = ([.value - ($b[.key] // 0), 0] | max)); def u0: {input: 0, write: 0, write1h: 0, read: 0, output: 0};
         def sofar: (.cur // {}) as $c | (.done // u0) | plus($c); def bym: (.cur // {}) as $c | (.bmd // {}) as $d | $d + (if .cm == null then {} else {(.cm): (($d[.cm] // u0) | plus($c))} end); # the answers so far; each model'"'"'s
-        # The card'"'"'s worktree path reads worktree before the cut, so a long path does not push the end of a command
-        # out of its 80 characters (a path that only starts with it, the card'"'"'s <worktree>.wide, is kept).
-        def tree: if $wt == "" or . == "" then . else split($wt) as $p | reduce $p[1:][] as $x ($p[0];
-          . + (if $x | test("^($|[/\\s;&|)\"'"'"'])") then "worktree" else $wt end) + $x) end;
-        def short: tostring | gsub("\\s+"; " ") | tree | .[0:80];
         # What the step is doing now: the tool a session called last, with what it names, or that it writes or
         # thinks; the item a review started last (a command with its text).
         def act: [.content | arrays | .[] | objects
           | if .type == "tool_use" then (.name // "a tool" | tostring) + ((.input // {} | objects | .command // .file_path // .pattern // .description // .url // null)
-              | if . == null then "" else ": " + short end)
+              | if . == null then "" else ": " + tostring end)
             elif .type == "text" then "writing" elif .type == "thinking" then "thinking" else empty end] | last;
-        def item: if .type == "command_execution" then "command: " + (.command // "" | short) else (.type // "working" | tostring | gsub("_"; " ")) end;
+        def item: if .type == "command_execution" then "command: " + (.command // "" | tostring) elif .type == "file_change" then "file change: " + (.changes[0].path // "") else (.type // "working" | tostring | gsub("_"; " ")) end;
         # An OpenCode session (opencoderead.jq) or review (OCREVIEWREAD): a step_finish is one call of the model, its tokens and cost; a
         # tool_use is a call that ended, named as a Claude tool call is. A step that reports no cost leaves cost out
         # from then on (ocost false), never guessed.
         def ocuse: .tokens | {input: (.input // 0), write: (.cache.write? // 0), write1h: 0, read: (.cache.read? // 0), output: ((.output // 0) + (.reasoning // 0))};
         def ocact: (.tool // "a tool" | tostring) + ((.state.input? // {} | objects | .command // .filePath // .pattern // .description // .url // null)
-          | if . == null then "" else ": " + short end);
+          | if . == null then "" else ": " + tostring end);
         # A line with nothing in it is no output: a session that stalls may still be sent such lines, and stays silent. A line this cannot read (JSON that is no event object, or an event of a shape it does not know) is passed over, still output (last): its error failed each later look, which read it again, so the live record stopped there for the rest of the session (issue 1524).
-        [inputs] as $ls | reduce $ls[] as $l ($st; . as $kept | try (
+        $state[0] as $st | [inputs] as $ls | reduce $ls[] as $l ($st; . as $kept | try (
           ($l | fromjson? // null) as $e
             # An OpenCode build or review: read first, so the events of a review never reach the reading of a Codex review.
             | if (.model // "" | startswith("opencode:")) then
@@ -295,7 +291,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
                 .agyId //= (first(($e.conversation_id?, $e.step_update.conversation_id?, $e.result.conversation_id?) | strings | select(length > 0)) // null)
                 | (first($e | agydone) // null) as $u | (if $u != null then .usage = ((.usage // u0) | plus($u | agyuse)) else . end)
                 | if $e.event == "step_update" and ($e.step_update | type) == "object" then $e.step_update as $s | (if $s.state == "DONE" then .turns += 1 else . end)
-                  | if $s.step_type == "tool" then .action = (($s.tool_name // "a tool" | tostring) + (($s.tool_info?.parameters? | objects | select(length > 0)) // ($s.args? | objects) // {} | .CommandLine // .AbsolutePath // .Path // .TargetFile // .DirectoryPath // .SearchPath // .SearchDirectory // .Query // .Pattern // null | if . == null then "" else ": " + short end)) elif $s.step_type == "agent_response" then .action = "writing" else . end
+                  | if $s.step_type == "tool" then .action = (($s.tool_name // "a tool" | tostring) + (($s.tool_info?.parameters? | objects | select(length > 0)) // ($s.args? | objects) // {} | .CommandLine // .AbsolutePath // .Path // .TargetFile // .DirectoryPath // .Query // .Pattern // .SearchPath // .SearchDirectory // null | if . == null then "" else ": " + tostring end)) elif $s.step_type == "agent_response" then .action = "writing" else . end
                 elif $e.event == "result" and ($e.result.usage | type) == "object" then (($e.result.conversation_id | strings | select(length > 0)) // .agyId) as $cid | .usage = ($e.result.usage | agyuse | if $cid != null and $cid == $agyb.id then minus($agyb.total) else . end) else . end
             # A Claude turn'"'"'s result: its whole usage (rdone, the sum of the results so far), with the answers after the last result added (rbase: the answers'"'"' sum at it), is the reading when its
             # answers report less (a route whose stream gives every answer usage 0, #391). The last result'"'"'s modelUsage (mu), its usage readable or not, with each model'"'"'s answers after it (rbm), is the split by model the Board prices (stats.byModel, as sessionread.jq gives it).
@@ -323,7 +319,8 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
           | bym as $now | (.rbm // {}) as $was | if (.mu | type) != "object" then . else .stats.byModel = (reduce ($now | keys[]) as $k (.mu; ($now[$k] | minus($was[$k] // u0)) as $d | if $was[$k] != null and ($d | add) == 0 then . else .[$k] = ((.[$k] // {input: 0, write: 0, read: 0, output: 0}) | .input += $d.input | .write += $d.write + $d.write1h | .read += $d.read | .output += $d.output) end) | with_entries(.key as $k | .value += (if $now[$k] == null then {} else {write1h: $now[$k].write1h} end)) | del(.["<synthetic>"])) end
           # zero: a Claude session whose answers so far all report usage 0, and no result yet: its cost is read when its step ends (sofar in snapshot.sh), not "no reading yet".
           | .zero = (.id != null and (.usage // {} | [.[] | numbers] | add // 0) == 0)
-          | if any($ls[]; test("\\S")) then .last = ([($t | todate), (.last // "")] | max) else . end | if $pin == "" then . else .action = $pin end' 2>/dev/null) && [ -n "$new" ] && st=$new && have=$n && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"
+          | if any($ls[]; test("\\S")) then .last = ([($t | todate), (.last // "")] | max) else . end | if $pin == "" then . else .action = $pin end
+          | if .action != $st.action then .actionAt = ($t | todate) else . end' 2>/dev/null) && [ -n "$new" ] && st=$new && have=$n && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"
     fi; [ "$4" = review ] || [ $((EPOCHSECONDS - cpt)) -lt $((SESSION_STUCK / 10)) ] || { cpt=$EPOCHSECONDS; cpu=$(p_cpurose "$pid" "$cpu") && new=$(jq -c --argjson t "$cpt" '.cpuAt = ($t | todate)' <<<"$st") && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; } # a session's CPU use, a sign of life beside its output (health): read from the first look on, each tenth of SESSION_STUCK, its last use is cpuAt, the look that read it (p_cpurose())
     # Give the process one more look to flush output after a suspend.
     (( wall - prev_wall - (awake - prev_awake) <= 30 )) || continue

@@ -341,7 +341,12 @@ test('/pulse keeps open details live and long rows reachable across project pane
     update('belt');
     assert.equal($('.mx-row .ident').textContent, 'Split part of #3409');
     assert.ok($('.mx-detail').textContent.includes(command));
-    assert.ok([...doc.querySelectorAll('.row')].some(r => r.textContent.includes(command)));
+    const activity = [...doc.querySelectorAll('.row')].find(r => r.textContent.includes(command));
+    assert.equal(activity.title, card.live.action);
+    activity.closest('summary').click();
+    assert.equal(activity.closest('details[open]').querySelector('code').textContent, card.live.action);
+    update('belt');
+    assert.equal($('details[open] summary[title] + code').textContent, card.live.action);
     board.queue[0].title = 'New pick';
     update('board');
     p.lanes.data.records[0].fast.ahead = 17;

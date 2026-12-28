@@ -76,6 +76,12 @@ def stepof(c, ld, w):
     return alt(STEPOF.get(alt(g(c, "live", "step"), "")), g(c, "x", "at"))
 
 
+def activity(lv):
+    """The same action, step and clocks on a snapshot and its live updates."""
+    return {"turns": lv.get("turns"), "lastOutputAt": lv.get("last"), "action": lv.get("action"),
+            "step": STEPOF.get(lv.get("step")), "actionAt": lv.get("actionAt") or lv.get("at")}
+
+
 def liveof(c, w):
     """The live part of card c's row; w is its wait as waitof() reads it. A live record whose wait waitof() found stale
     gives no action: its action names that wait. Bug: the Board showed "now: waiting on card ..." on a card whose
@@ -83,7 +89,7 @@ def liveof(c, w):
     lv, pf = c.get("live"), c.get("proof")
     if truth(lv):
         a = None if truth(g(lv, "waits", "on")) and not truth(w) else alt(lv.get("action"), None)
-        return {"turns": lv.get("turns"), "lastOutputAt": lv.get("last"), "action": a, "at": alt(lv.get("at"), None)}
+        return {**activity(lv), "action": a, "at": alt(lv.get("at"), None)}
     if truth(pf):
         return {"turns": 0, "lastOutputAt": None, "action": alt(pf.get("action"), None), "at": alt(pf.get("at"), None)}
     return None

@@ -16,6 +16,23 @@ const SNAP = {
 }
 const state = snap => ({ now: NOW, ...boardOf(parseFetch(fetchedOf({ ...SNAP, ...snap }))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
 const text = lines => lines.map(plain).join('\n')
+test('Worker activity replaces the raw search and step clock with the action and silence ages', () => {
+  const live = { step: 'fix', action: 'Grep: [Dd]epends on', actionAt: ago(2), lastOutputAt: ago(1) }
+  const steps = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) =>
+    ({ name, state: i < 2 ? 'done' : i === 2 ? 'now' : 'todo' }))
+  const s = state({ belt: [{ card: 'c1', issue: 9, step: 'fix', stepAt: ago(9), live, track: { steps, at: 2, label: 'fix after review 1' } }] })
+  const activity = () => activityModel(s, s.snap, 120, 0)
+  assert.match(text(activity()), /Fix 1 · Searching the code for "Depends on" +2 min/)
+  s.now += 300000
+  assert.ok(activity().flat().some(seg => seg.c === C.you && seg.t.includes('no output for 6 min')))
+})
+
+test('Worker activity keeps the first command when a live action spans lines', () => {
+  const live = { step: 'build', action: 'Bash: cat lib/push.sh\ncat b.txt' }
+  const s = state({ belt: [{ card: 'c1', issue: 9, step: 'build', live }] })
+  assert.match(text(activityModel(s, s.snap, 120, 0)), /Build · Reading push\.sh/)
+})
+
 test('the belt must not say testing while Test is getting ready', () => {
   const steps = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) =>
     ({ name, state: i < 3 ? 'done' : i === 3 ? 'now' : 'todo', ready: i === 3 }))

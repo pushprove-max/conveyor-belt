@@ -1753,6 +1753,12 @@ A follow-up on the belt is not counted. The view opens at **List**. The count an
   the full test suite, the open Landing PR and the check run. Click the box, or its **Push & Checks**, to open that
   view for the project of the box.
 
+In Pulse, **Worker activity** shows the step and what the worker does now, such as
+**Fix 1 · Searching the code for "Depends on"**. Click the row to read the full action in code type.
+You can also point at the row to see it. The time on the right shows how long the action has run.
+After five minutes without output, a warning shows how long the worker has been silent.
+At the next step, **Starting** takes the place of the old action. Test shows progress when counts are available.
+
 Click **now:** on a Stages card or in the Card Inspector to open **Live Activity**. It shows the card's title, what the card does now and the raw
 command or action in a terminal box. **Open Card Inspector** opens the Card Inspector of the card.
 

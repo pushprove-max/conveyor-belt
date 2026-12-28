@@ -310,7 +310,7 @@ def config(main):
 
 FIGURES = ('tokens', 'usd', 'usdKnown', 'notPriced', 'reading')   # a live card's figures: its counts, and whether its usage is read yet
 # watch.py sends the turn count, last output time and current action in live. Only snapshots carry live.at.
-LIVE_FIGURES = ('turns', 'lastOutputAt', 'action')
+LIVE_FIGURES = ('turns', 'lastOutputAt', 'action', 'actionAt')
 
 
 def figures_only(old, new):

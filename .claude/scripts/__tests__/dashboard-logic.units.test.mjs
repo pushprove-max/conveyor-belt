@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 const window = { document: {} };
 window.window = window;
 vm.runInNewContext(readFileSync(new URL('../../dashboard/app.js', import.meta.url), 'utf8'), window);
-for (const file of ['app-text', 'app-followups', 'app-split', 'needs-actions', 'units-data']) {
+for (const file of ['app-text', 'app-followups', 'app-split', 'app-worker', 'needs-actions', 'units-data']) {
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/' + file + '.js', import.meta.url), 'utf8'), window);
 }
 
@@ -31,6 +31,60 @@ test('Pulse counts a blocked push once, excludes it with the Foreman and restore
   delete row.foreman;
   row.pushAskedAt = null;
   assert.equal(read().counts[3], 1);
+});
+
+test('Worker activity hides patterns, worktree paths and wrappers from all four session streams', () => {
+  // Claude, Codex, OpenCode and Antigravity as watch emits them, including shared action names.
+  const cases = [
+    ['Searching the code for "Depends on"', 'Grep: [Dd]epends on', "command: /bin/bash -lc 'rg \"[Dd]epends on\" docs'", 'grep: \\bDepends.*on|', 'grep_search: [Dd]epends on'],
+    ['Searching the code', 'Grep: \\b.*|', 'command: rg ".*"', 'glob: *', 'find_by_name: .*'],
+    ['Reading push.sh', 'Read: /home/user/c20261228T163833-example-9/push.sh', 'command: cat lib/push.sh', 'read: lib/push.sh', 'view_file: lib/push.sh'],
+    ['Editing units-data.js', 'Edit: parts/units-data.js', 'file change: parts/units-data.js', 'write: parts/units-data.js', 'replace_file_content: parts/units-data.js'],
+    ['Running the test status.test.sh', 'Bash: bash tests/status.test.sh', "command: /bin/bash -lc 'bash tests/status.test.sh'", 'bash: tests/status.test.sh', 'run_command: bash tests/status.test.sh'],
+    ['Looking at the changes', 'Bash: git diff', "command: /bin/bash -lc '__cv_out() { git status -suall; }'", 'bash: git status', 'run_command: git diff'],
+    ['Looking at the history', 'Bash: git log', 'command: git show HEAD', 'bash: git blame x', 'run_command: git log'],
+    ['Reading a web page', 'WebFetch: https://example.com', 'command: curl https://example.com', 'webfetch: https://example.com', 'read_url_content'],
+    ['Searching the web', 'WebSearch', 'web search', 'websearch', 'search_web: docs'],
+    ['Working with a helper', 'Agent: check', 'collab tool call', 'task: check', 'invoke_subagent'],
+    ['Writing its answer', 'writing', 'agent message'],
+    ['Running a command check.sh', 'Bash: bash ./check.sh', "command: /bin/bash -lc '__cv_out() { bash /home/user/check.sh; }'", 'bash: ./check.sh', 'run_command: bash ./check.sh'],
+  ];
+  for (const [expected, ...actions] of cases) {
+    for (const action of actions) assert.equal(window.DASH_WORKER.words(action), expected, action);
+  }
+});
+
+test('Worker activity keeps engine messages and does not mistake pipes, redirects or option values for operands', () => {
+  const { words } = window.DASH_WORKER;
+  for (const action of ['the judge reads the findings', "the judge's input is written (git)", 'the fast resolver merges the conflicts']) {
+    assert.equal(words(action), action);
+  }
+  for (const suffix of [' | head -20', ' 2>/dev/null', '>output', '\ncat b.txt']) {
+    assert.equal(words('Bash: cat lib/push.sh' + suffix), 'Reading push.sh');
+  }
+  assert.equal(words('Bash: grep -A 5 foo x.js'), 'Searching the code for "foo"');
+  assert.equal(words('command: rg -g "*.js" "foo|bar" src'), 'Searching the code for "foo bar"');
+});
+
+test('Worker activity drops the fix at review and times the action separately from silence', () => {
+  const c = { step: 'fix', track: { at: 2, label: 'fix after review 1' }, live: { step: 'fix', action: 'Grep: [Dd]epends on' } };
+  const read = () => window.UNITS.read({ board: { data: { repo: 'one', building: [c] } } }).belt[0];
+  const { clock } = window.DASH_WORKER;
+  const fix = read();
+  assert.equal(fix.activityStep + ' · ' + fix.command, 'Fix 1 · Searching the code for "Depends on"');
+  Object.assign(c, { step: 'review', review: 2, track: { at: 1 } });
+  const review = read();
+  assert.equal(review.activityStep + ' · ' + review.command, 'Review 2 · Starting');
+  assert.equal(review.live, null);
+  Object.assign(c, { step: 'landing', track: { at: 4, label: 'waiting for the landing turn' } });
+  assert.equal(read().command, 'Waiting for its turn to land');
+  Object.assign(c, { step: 'push', track: { at: 5, label: 'push failed; it is tried again', reason: 'Push rejected' } });
+  assert.equal(read().command, 'Push rejected');
+  c.track = { label: 'waiting for your decision' };
+  assert.equal(read().command, 'waiting for your decision');
+  assert.equal(clock(240000, 300000, 360000).text, '2 min');
+  assert.equal(clock(0, 0, 300000).warn, false);
+  assert.equal(clock(0, 0, 360000).text, 'no output for 6 min');
 });
 
 test('Pulse distinguishes split parts without numbering unrelated cards or invalid positions', () => {

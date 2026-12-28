@@ -208,7 +208,7 @@ right-aligned and the title is what gives way.
   you answer. A Push
   that failed adds a fifth line, `✗` and the reason (the push's error, or that GitHub kept the issue open), cut to
   the width. From the live feed, while a step runs, a dim line follows: what it is doing now, its turns and the
-  seconds since its last output (`now Bash: npm test · 3 turns · last output 6s ago`). The Test step runs no model,
+  seconds since its last output (`now Running tests · 3 turns · last output 6s ago`). The Test step runs no model,
   so in place of its turns it shows how far the tests are: `142 of 205 tests · 2 failed · last output 23s ago`; while
   the feed gives no test count, the test files run (`3 of 6 test files`); with neither, only its last output. The
   list that the run got comes first: `changed: 7 files`.
@@ -404,9 +404,9 @@ A word wider than the pane breaks between whole characters.
   no `Cost`, and still shows `Age` when `Age` fits. When fewer than 6 columns are left after the other columns, the title is not shown. When a step of the card has no price, its
   cost shows as `$4.10+`, and the line under the row shows the dollars and the gap: `$4.10 + 1 step not priced`.
   When `Cost` is not shown, the cost of each card goes on the line under its row.
-- **WORKER ACTIVITY**: one line for each card: its mark, its issue and the command that runs now, made short. A path
-  in the card's worktree shows as `worktree` (`cd worktree/x && git add -A`), and any other path shows only its last
-  part. On the right: the tool (`Bash`) and the time the step started. A card that runs no command shows its step.
+- **WORKER ACTIVITY** shows each card's mark, issue, step and current action, such as **Review 2 · Reading push.sh**.
+  The time on the right shows how long the action has run. After five minutes without output, a warning shows how
+  long the worker has been silent. Each step shows **Starting** until the worker reports an action.
   In its Test step, a card with test counts shows a bar of its tests done of all: `▰▰▰▰▰▰▰▰▱▱ 72/89 · 3 failed`. A card
   with only test file counts shows a bar of its test files run of all: `▰▰▰▱▱▱▱▱▱▱ 3/9 files`. This bar needs a total of
   test files above 0. A card with neither, or with test files run and no known total, shows its command or its step.
