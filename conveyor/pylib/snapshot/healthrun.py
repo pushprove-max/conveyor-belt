@@ -465,4 +465,5 @@ def body(f, k, c, r, old, v):
     restart = (m.says or {}).get("restart")
     if isinstance(restart, dict) and isnum(restart.get("since")) and now - restart["since"] > 900:
         out["restartWait"] = restart["reason"]
+    health.pushtitles(out, r, old)
     return timesadd(f, health.withnames(out, health.names(r, old)))

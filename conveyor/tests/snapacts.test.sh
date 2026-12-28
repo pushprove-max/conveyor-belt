@@ -56,9 +56,11 @@ t_snaplivepush() {
   git -C "$R" commit -q --allow-empty -m landing || fail "no landing"
   sha=$(git -C "$R" rev-parse HEAD)
   now=$(utcat "$EPOCHSECONDS")
-  keptline "$c" 1 picked "$now"
-  keptline "$c" 1 landed "$now" "{\"sha\":\"$sha\",\"product\":true}"
-  loop snapshot --live --fresh >/dev/null || fail "no live snapshot"
+  # Split parts have no landed row of their own to supply the push title.
+  keptline "$c" 0 picked "$now" '{"noIssue":"Split part of #1","title":"Update the Board"}'
+  keptline "$c" 0 landed "$now" "{\"sha\":\"$sha\",\"product\":true}"
+  loop snapshot --live --fresh | jq -e '.health.unpushed[0] |
+    .name == "Split part of #1" and .title == "Update the Board"' >/dev/null || fail "missing split part name or title"
   before=$(cksum "$ST/snapshot.live.json")
   local -x CONVEYOR_SNAPWHY=kept
   run=$(jq -cn --argjson pid "$$" --arg t "$now" --arg sha "$sha" \
@@ -66,16 +68,18 @@ t_snaplivepush() {
   echo "$run" > "$ST/pushing"
   loop snapshot --live | jq -e --arg t "$now" --arg c "$c" '.health |
     .pushing.stage == "tests" and .pushing.started == $t and [.pushing.cards[].card] == [$c] and
-    [.unpushed[].card] == [$c] and .pushing.updated != null' >/dev/null || fail "the push missed its landing"
+    [.unpushed[].card] == [$c] and .pushing.updated != null and
+    .unpushed[0].title == "Update the Board" and .pushing.cards[0].title == .unpushed[0].title' >/dev/null || fail "the push missed its landing"
   jq '.files.done=["a"] | .files.failed=["a"]' <<<"$run" > "$ST/pushing"
   loop snapshot --live | jq -e '.health.pushing.files | .done == ["a"] and .failed == ["a"]' >/dev/null || fail "old test progress"
   echo '{' > "$ST/pushing"
   loop snapshot --live 2>"$T/$CASE/bad-push" | jq -e '.health.pushing.unknown' >/dev/null || fail "an unreadable push looked idle"
   grep -q 'pushing: invalid push record' "$T/$CASE/bad-push" || fail "missing push record diagnostic"
   jq -cn --arg t "$now" '{time:$t,ok:false,started:true}' > "$ST/pushlast"
-  keptline "$c" 1 push "$now" "{\"sha\":\"$sha\",\"result\":\"fail\",\"reason\":\"rejected\"}"
+  keptline "$c" 0 push "$now" "{\"sha\":\"$sha\",\"result\":\"fail\",\"reason\":\"rejected\"}"
   rm -f "$ST/pushing"
   loop snapshot --live | jq -e --arg t "$now" '.health | .pushing == null and .pushLast.ok == false and
+    .pushError.cards[0].title == "Update the Board" and
     .pushError.reason == "rejected" and .pushFails == 1 and .pushFailingSince == $t' >/dev/null ||
     fail "the first failure lost its count or start time"
   [ "$(cksum "$ST/snapshot.live.json")" = "$before" ] || fail "push progress rebuilt the snapshot"

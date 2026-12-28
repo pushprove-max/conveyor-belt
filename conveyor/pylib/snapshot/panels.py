@@ -270,7 +270,8 @@ def _panel_belt(records, cerr, belt, landed, behind):
             "repo": p, "lastPushAt": g(r, "lastPushAt"),
             "unpushed": None if unp is None else _few(
                 [{"card": g(x, "card"), "issue": g(x, "issue"), "name": g(x, "name"),
-                  "sha": g(x, "sha"), "since": g(x, "since"), **(g(s, "pushLandings", g(x, "card")) or {})}
+                  "sha": g(x, "sha"), "since": g(x, "since"), **(g(s, "pushLandings", g(x, "card")) or {}),
+                  "title": g(s, "pushLandings", g(x, "card"), "title") or g(x, "title")}
                  for x in unp], r),
             "suite": None if ft is None else ("running" if g(ft, "running") is not None else g(ft, "last", "state")),
             "landingPr": {"number": g(lp, "number"), "url": g(lp, "url")} if isnum(g(lp, "number")) else None,

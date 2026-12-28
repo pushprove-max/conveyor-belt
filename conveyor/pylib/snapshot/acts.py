@@ -495,11 +495,13 @@ def endedrows(changed, st, kept, now, args):
     if push is not None:
         del push["base"]
         push["ahead"] = len(ahead)
-    names = {x["card"]: x["name"] for x in g(kept, "health", "unpushed") or [] if x.get("name")}
+    previous = g(kept, "health", "unpushed") or []
+    names = {x["card"]: x["name"] for x in previous if x.get("name")}
     names.update(health.names(changed, old))
     current = health.withnames({"unpushed": pending, "pushing": push, "pushLast": last,
                                 "pushError": healthrun.pushcards(f, changed, error, nt),
                                 **health.pushfailures(changed, pending)}, names)
+    health.pushtitles(current, changed, old, previous)
     if not now.get("ended"):
         return {"pushNow": current}
     wait = closewait(f)
@@ -527,7 +529,7 @@ def endedrows(changed, st, kept, now, args):
         if feed is None:
             raise ValueError(f"{f.github}: cannot read the open issues for the kept snapshot")
         held = [dict(snapopen.heldrow(s, x, {}, g(ctl, "held") or []), since=hs["time"]) for x in feed if x["number"] in off]
-    current["unpushed"] = health.withnames(pending, {**names, **{r["card"]: r["name"] for r in rows}})
+    current["unpushed"] = health.withnames(current["unpushed"], {r["card"]: r["name"] for r in rows})
     return {"endBelt": belt, "endHeld": held, "endCounts": {str(h["issue"]): snapopen.heldcount(h) for h in held},
             "pushNow": current}
 

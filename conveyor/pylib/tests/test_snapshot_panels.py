@@ -477,6 +477,7 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         for i, (jl, pl) in enumerate(zip(jq_lines, py_lines)):
             self.assertEqual(json.loads(pl), json.loads(jl), f"structural mismatch for {mode} line {i}")
             self.assertEqual(pl, jl, f"byte mismatch for {mode} line {i}")
+        return py_out
 
     def test_compact_board_does_not_drop_the_push_step_before_pulse_loads_landed(self):
         steps = [{}, {}, {}, {}, {}, {"state": "now"}]
@@ -498,10 +499,18 @@ class SnapshotPanelsParityTest(unittest.TestCase):
     def test_rich_fixture_full_limit_and_history_parity(self):
         """Bug caught: Python panel assembly drifting from jq fallback across any of the 15 panels or --limit header."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        # Both projections used to drop a split part's title when no landed row supplied it.
+        snap = conv["records"][0]["snap"]
+        part = snap["health"]["unpushed"][0]
+        part.update(issue=0, name="Split part of #1", title="Update the Board")
+        snap["pushLandings"] = {part["card"]: {"title": "", "usd": 2}}
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
         fnt_s = json.dumps(fnt)
         self._assert_parity("limit", paths, fnt=fnt_s, inst="bbbbbbbbbbbb", idle="600")
-        self._assert_parity("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
+        full = self._assert_parity("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
+        panels = json.loads(full)["panels"]
+        self.assertEqual(panels["board"]["data"]["unpushed"][0]["title"], "Update the Board")
+        self.assertEqual(panels["belt"]["data"]["pushes"][0]["unpushed"][0]["title"], "Update the Board")
         self._assert_parity("history", paths)
 
     def test_error_and_empty_records_parity(self):

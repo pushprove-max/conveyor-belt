@@ -218,7 +218,8 @@
         c.pushTone = run && carried.has(item.card) ? 'info' : 'subdued';
       }
       const inside = c ? c.push === 'in this push' : carried.has(item.card);
-      (inside ? current : waiting).push(c || { ...item, name: fixedName(item.name), time: item.since });
+      const row = c ? { ...c, title: c.title || item.title } : { ...item, name: fixedName(item.name), time: item.since };
+      (inside ? current : waiting).push(row);
     }
     const n = unpushed ? current.length : unknown;
     const size = n + (n === 1 ? ' landing' : ' landings');

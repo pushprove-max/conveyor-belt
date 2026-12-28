@@ -289,7 +289,7 @@ def _board_of(rec, host_name):
     ]
     unp = g(s, "health", "unpushed")
     unpushed = None if unp is None else _few(
-        [{"card": g(x, "card"), "issue": g(x, "issue"), "name": g(x, "name"),
+        [{"card": g(x, "card"), "issue": g(x, "issue"), "name": g(x, "name"), "title": g(x, "title"),
           "sha": g(x, "sha"), "since": g(x, "since")} for x in unp],
         rec,
     )

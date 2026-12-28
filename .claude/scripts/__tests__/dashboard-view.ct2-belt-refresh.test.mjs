@@ -12,11 +12,15 @@ test('Live Floor updates the open push as test files finish and leaves Tests at 
   const d = two(), part = d.panels.belt;
   const files = { done: [], chosen: ['a', 'b'], failed: [] };
   const pushing = { stage: 'tests', started: iso(T0), updated: iso(T0 - 31000), files };
-  part.data.pushes = [{ repo: 'sample', pushing, unpushed: [{ card: 'c1', issue: 1, since: iso(T0) }] }];
+  part.data.pushes = [{ repo: 'sample', pushing, landed: [{ card: 'c1', title: null }],
+    unpushed: [{ card: 'c1', issue: 1, since: iso(T0) }, { card: 'c2', issue: 2, since: iso(T0) }] }];
+  pushing.cards = [{ card: 'c1' }, { card: 'c2' }];
   const w = live({ query: '?tab=overview', open: ['belt'] }, d);
   const row = shown(w, 'belt').querySelector('.pb-card'), bar = row.querySelector('progress');
   const fold = row.querySelector('details');
   assert.equal(bar.position, 0);
+  assert.equal(fold.querySelector('.title').textContent, 'not known');
+  part.data.pushes[0].unpushed[0].title = 'Update the Board';
   files.done.push('a');
   files.failed.push('a');
   w.sources[0].emit('panel', { id: 'belt', rev: 2, part, updatedAt: d.updatedAt });
@@ -25,6 +29,7 @@ test('Live Floor updates the open push as test files finish and leaves Tests at 
   assert.match(row.textContent, /1 of 2 test files.*1 failed/);
   assert.match(row.textContent, /Data .* old/);
   assert.equal(row.querySelector('details[open]'), fold);
+  assert.deepEqual(Array.from(fold.querySelectorAll('.title'), el => el.textContent), ['not known', 'Update the Board']);
   pushing.stage = 'hook';
   w.sources[0].emit('panel', { id: 'belt', rev: 3, part, updatedAt: d.updatedAt });
   assert.match(row.querySelector('.row-meta').textContent, /Push to GitHub/);

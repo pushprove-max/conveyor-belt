@@ -125,6 +125,16 @@ def names(rec, old):
     return out
 
 
+def pushtitles(out, rec, old, kept=()):
+    """A kept refresh reads landing lines even for cards whose pick it did not reread."""
+    titles = {x["card"]: x["title"] for x in kept if x.get("title")}
+    titles.update((x["card"], x["title"]) for x in rec + old if x.get("step") == "picked" and x.get("title"))
+    for group in (out["unpushed"], g(out, "pushing", "cards"), g(out, "pushError", "cards")):
+        for row in group or []:
+            if row["card"] in titles:
+                row["title"] = titles[row["card"]]
+
+
 def withnames(v, nm):
     """walk(if type == "object" and (.card | type) == "string" and $names[.card] then .name = $names[.card] end)."""
     if isinstance(v, list):
