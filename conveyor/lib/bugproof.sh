@@ -698,13 +698,13 @@ bugdecided() { # <worktree> <issue number> <from card> <issue json>
 # main's own failing cases, not new tests: a right fix for a red main (a rename, a fixture fix) often adds none, or one
 # that cannot fail on main's code. Each case in the session's brief runs alone on a test slot, as the test step
 # runs a card's failing cases on main (mainred.sh verdicts(), redrun()), in a worktree of the commit the card was built on (its
-# HEAD), $CARDS/mainrun/<card>.unfixed: first without the change, then with it staged. Each must fail without the
-# change and pass with it. Tests the change adds are not asked for and not run here (the test step runs them). Writes
+# HEAD), $CARDS/mainrun/<card>.unfixed: first without the change, then with it staged. Only cases still failing
+# need proof, but all must pass with the change. Tests added by the change run in the test step. Writes
 # the result in <worktree>.unfixed, which the review is shown; its first line is the reason when the check fails.
 # Exit 0 when the check holds; 3 when every case passes in its one run without the change (main is no longer red for them: card()
 # closes the card as already done), or when the pack's test command cannot run them alone (no test.fileCommand, and
-# nofilecmd() refuses: nothing shows main red the pack's way); 2 when a case still fails with the change, a case passes without it while another
-# fails, a run gave no result for a case, or a run could not be made. Only a failure with complete results sets REDFAILED.
+# nofilecmd() refuses: nothing shows main red the pack's way); 2 when a case still fails with the change,
+# a result is missing or a run or record update fails. Only a failure with complete results sets REDFAILED.
 # The output of each run (redkeep()) stays beside the card's kept work after the run's worktree goes: a reason that a
 # run gave no result, or could not be made, names that file and quotes its end. A check that holds, or a card that
 # closes as already done, keeps none. Sets REDRAN: the cases it ran (redclosed()); REDPASS: the names of the cases
@@ -721,19 +721,23 @@ redproof() { # <card> <worktree> [issue sent to the session]
     # With no test.fileCommand and a test command that cannot be given one file (testlist.sh nofilecmd(), #1275), no
     # run shows main red the pack's way (verdicts() marks no case so): the mark has no proof, and the card closes.
     packget test.fileCommand fc 2>/dev/null && [ -z "$fc" ] && ! nw=$(TEST_PACKONLY=1 nofilecmd "$mwt") || nw=''
-    # The cases run one time (as redgreen() runs them): a case that passes that run is no longer red, and one that fails
-    # it or gives no result is still red. REDPASS holds the cases that passed it.
-    [ -n "$nw" ] || { wo=$(redrun "$mwt" "$cs") || wo=''; kw=$(redkeep "$1" "$mwt.test" without); lr='the run without the change'; }
-    [ -z "$wo" ] || REDPASS=$(jq -c '[.[] | select(.verdict == "pass") | .name]' <<<"$wo" 2>/dev/null) || REDPASS='[]'
+    local repaired='' err=''
+    if [ -z "$nw" ]; then
+      wo=$(redrun "$mwt" "$cs") || wo=''
+      if jq -e 'any(.verdict == "pass") and any(.verdict == "fail") and all(.verdict != "none")' <<<"$wo" >/dev/null; then
+        wo=$(redconfirm "$mwt" "$wo") || err="could not read the flaky record or confirm the passes on main at $sha"
+      fi
+      kw=$(redkeep "$1" "$mwt.test" without); lr='the run without the change'
+    fi
+    [ -z "$wo" ] || REDPASS=$(jq -c '[.[] | select(.verdict == "pass") | .name]' <<<"$wo") || err="could not read the results on main at $sha"
     REDSHA=$sha
     if [ -n "$nw" ]; then
       out="main is not red for $(jq -r '[.[] | "`\(.name)`"] | join(", ")' <<<"$cs") the pack's way: $nw; main is marked red only when that run fails, so the card closes as already done"; rc=3
+    elif [ -n "$err" ]; then out=$err
     elif [ -z "$wo" ] || [ -n "$(rednames none "$wo")" ]; then
       out="the run on main's code at $sha without the change gave no result for $(rednames none "${wo:-$cs}" | sed 's/^$/its cases/'), so it proves nothing either way"; kf=$kw
     elif [ -z "$(rednames fail "$wo")" ]; then
       out="main is no longer red for $(rednames pass "$wo"): they pass on main's code at $sha without the change, so the card closes as already done"; rc=3
-    elif [ -n "$(rednames pass "$wo")" ]; then
-      out="$(rednames pass "$wo") passes on main's code at $sha without the change (main is no longer red for it), while $(rednames fail "$wo") fails there"
     elif git -C "$2" diff --cached --quiet HEAD 2>/dev/null; then
       out="$(rednames fail "$wo") still fails on main's code at $sha, and there is no change to run them with" # nochange()
     elif ! out=$(git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index 2>&1); then
@@ -755,10 +759,18 @@ redproof() { # <card> <worktree> [issue sent to the session]
           out+="${renamed:+. }The run on main's code at $sha with the change gave no result for ${missing:-its cases}, so it proves nothing either way"
         fi
         kf=$ki
-      else out="each case main fails at $sha fails there without the change and passes with it: $(rednames pass "$wi")"; REDPROVED=$cs; rc=0; fi
+      elif [ "$REDPASS" != '[]' ] && ! redrepaired "$1" "$sha" "$REDPASS"; then
+        out="could not record the repaired cases in $MAINRED for $1"
+      else
+        out="each case main fails at $sha fails there without the change and passes with it: $(rednames fail "$wo")"
+        # A new report for a repaired case after redrepaired must survive redpending at landing.
+        REDPROVED=$(jq -c 'map(select(.verdict == "fail"))' <<<"$wo") && rc=0 || out="could not read the failures on main at $sha"
+      fi
+      repaired=$(rednames pass "$wo")
     fi
     [ -z "$kf" ] || out+=". The whole output of that run is kept in $kf"
     { printf '%s\n' "${out^}."
+      [ -z "$repaired" ] || echo "Outside the proof because they passed on main at $sha without the change: $repaired. They also ran with the change."
       echo 'This card fixes a red main, so its proof is the cases main fails, each run alone on main'"'"'s code without the change and then with it; it need not add a test.'
       if [ -n "$REDFAILED" ]; then
         # A later passing file can fill the whole run's tail.

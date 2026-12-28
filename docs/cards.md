@@ -656,6 +656,12 @@ run with your change blocks this card.
 Each session gets the latest list. Conveyor checks only the cases in that session’s brief. Cases that join after
 the last brief stay on the list for a new fix card when this one lands.
 
+If some cases already pass on main, the card proves the fix for the cases that still fail. Conveyor runs
+each passing whole file and each known flaky case once more on main. A case that fails the second run
+stays with the card. Every case must pass with the change, even one that passed on main. The review lists
+the cases that passed without the change. When the change passes, the main-red record marks those cases
+as repaired at the commit where they passed.
+
 If a case still fails with the change, the card gets one fix session with the case names and the end of each
 failed file’s output. Conveyor checks the cases again. If they pass, the card goes to review. If a case still fails,
 the card blocks.

@@ -102,6 +102,31 @@ spineon() {
   local sj
   packget test.cardSpine sj 2>/dev/null && jq -e 'arrays | length > 0' <<<"${sj:-null}" > /dev/null 2>&1
 }
+# In a mixed run, confirm flaky cases and whole files. Push failures are whole files
+# that failed twice, and their entries do not distinguish them from other whole files.
+redconfirm() { # <worktree> <first verdicts>
+  local flaky='[]' again second
+  if [ -e "$FLAKY" ]; then
+    flaky=$(jq -ce 'objects | [.entries[]?.case, .filed[]?.case]' "$FLAKY") || return 1
+  fi
+  again=$(jq -c --slurpfile names <(printf '%s' "$flaky") '$names[0] as $flaky |
+    map(select(.verdict == "pass" and
+      (.case == "" or (.name | IN($flaky[])) or (.file | IN($flaky[])))))' <<<"$2") || return 1
+  if [ "$again" = '[]' ]; then printf '%s\n' "$2"; return; fi
+  second=$(redrun "$1" "$again") || return 1
+  jq -c --argjson second "$second" '($second | INDEX(.name)) as $by |
+    map($by[.name] // .)' <<<"$2"
+}
+# Publish only after the whole patch passes, so a fix session checks the original list again.
+redrepaired() ( # <card> <tested commit> <passing names>
+  local lock rec commit=$2
+  mainredread || return 1
+  jq -ce --arg c "$1" --arg s "$2" --argjson passed "$3" '
+    select(any(.[]; .card == $c)) | {reds: map(if .card == $c then
+      .repaired += [.cases[] | select(.case | IN($passed[])) | {case, sha: $s}]
+      | .cases |= map(select(.case | IN($passed[]) | not))
+    else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED"
+)
 # The entry is that of the card, or of main's commit for a card the record no longer names (healsred(), lib/heals.sh).
 # The owner's answers to a visible change of the entry's card (its yes: cardyes(), lib/testcardact.sh) end the body, a
 # paragraph each, so the entry's next fix card reads the approval as a card of an issue reads it from its issue. The
