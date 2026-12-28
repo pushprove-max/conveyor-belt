@@ -535,6 +535,10 @@ figures can differ. **Cost today** shows today's cost of every project. A chip s
 follows when steps have no price. Point at a measure to read its full words.
 When Codex resumes a session, the Board charges each round only for its own tokens. Conveyor subtracts the
 previous thread total when Codex gives a running total. It uses a count for one turn as it stands.
+In Metrics, expand a card to see **Safety checks** for the card and each step. Input includes cache
+reads. The token total excludes cache reads. If the review model has no price, its row says **no price**
+and the cost includes only the priced work. **Safety checks not counted** means Conveyor could not
+match a saved review to a step.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the cost measure shows "$412.30 of
 $800.00" with a bar, and the **Cost today** tile shows "of $800.00" after its figure. On a desktop the name, the state
 chip and the two measures are one line. On a phone the same parts wrap onto more lines.

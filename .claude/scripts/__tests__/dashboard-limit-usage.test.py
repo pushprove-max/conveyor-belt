@@ -188,6 +188,15 @@ class RequestCacheAndRows(unittest.TestCase):
             self.assertEqual(row["tokens"], 185)
             self.assertAlmostEqual(row["usd"], 0.2 + limit.price([0, "gemini-4-neon", 170, 0, 0, 30, 5]))
 
+    def test_plan_ledger_includes_safety_tokens_without_cache_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            part = {"usage": {"input": 1000, "write": 4, "read": 9000, "output": 10}}
+            step = {"tokens": {"codex": 1100}, "stats": {"approvals": {"parts": [part]}}}
+            entry = {"time": limit.iso(MIDWEEK_NOW), "step": step, "usd": 0.1}
+            Path(tmp, "spend.jsonl").write_text(json.dumps(entry) + "\n")
+            row = limit._requests.ledger_cost([tmp], "spend.jsonl", MIDWEEK_NOW, MIDWEEK_NOW)
+            self.assertEqual((row["tokens"], row["usd"]), (2114, 0.1))
+
     def test_codex_sort_judge_uses_recorded_tokens_without_a_one_hour_write_field(self):
         # The review reader records tokens and a four-part split. Requiring Claude's write1h loses the judge.
         with tempfile.TemporaryDirectory() as tmp:

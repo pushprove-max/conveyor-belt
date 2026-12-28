@@ -120,7 +120,7 @@ wrrun() { # <parent> <parent json> <records>
   else
     f=$(judged "$card" "$p" "$wt" "$t" "$out" "$2" < /dev/null)
     # What it spent, the judge's call with it (priced as a review line's judge: SPENTSTEPS, lib/records.sh).
-    out=$(jq -c '{spent: ({model, effort, sec, tokens, usage, unread, cli, judge: ((.judge | objects | {model, effort, sec, tokens, usage, cli} | del(.[] | nulls)) // null)} | del(.[] | nulls))}' <<<"$f" 2>/dev/null) \
+    out=$(jq -c '{spent: ({model, effort, sec, tokens, usage, stats, unread, cli, judge: ((.judge | objects | {model, effort, sec, tokens, usage, stats, cli} | del(.[] | nulls)) // null)} | del(.[] | nulls))}' <<<"$f" 2>/dev/null) \
       && [ -n "$out" ] || out='{}'
     mapfile -t x < <(tofile "$wt.review")
     if [ ${#x[@]} = 0 ]; then out=$(jq -c --argjson n "$p" --arg t "$(clock)" --arg c "$card" '{issue: $n, time: $t, result: "none", card: $c} + .' <<<"$out")

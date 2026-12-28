@@ -57,7 +57,29 @@
       build: sec(t.buildSec), review: sec(t.reviewSec), fix: sec(t.fixSec), test: sec(t.testSec),
       tokens: tokens(t.tokens), reviews: t.reviews, fixes: t.fixes, testRuns: t.testRuns };
   }
-  window.DASH_METRICS_RULES = { resetWhy, guardRows, modelSaid, builderOf, builderSaid, leadSaid, runsOf };
+  function safety(steps) {
+    const rows = new Map();
+    for (const step of steps || []) {
+      const approvals = step.stats?.approvals;
+      if (approvals?.missing) rows.set(null, { missing: true });
+      for (const { model, checks, usage, usd } of approvals?.parts || []) {
+        const row = rows.get(model) || { model, checks: 0, input: 0, output: 0, read: 0, usd: 0 };
+        row.checks += checks;
+        row.input += usage.input + usage.read + usage.write;
+        row.read += usage.read;
+        row.output += usage.output;
+        row.usd = row.usd === null || usd == null ? null : row.usd + usd;
+        rows.set(model, row);
+      }
+    }
+    return [...rows.values()];
+  }
+  function modelRows(W) {
+    const checks = Object.entries(W.totals?.perLanded?.byModel || {})
+      .filter(([, x]) => x?.checks && x.usd === null).map(([id, x]) => ({ id, ...x, share: null }));
+    return [...READ().models(W, Math.max(1, 6 - checks.length)), ...checks];
+  }
+  window.DASH_METRICS_RULES = { resetWhy, guardRows, modelSaid, builderOf, builderSaid, leadSaid, runsOf, safety, modelRows };
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   const objs = (v) => (Array.isArray(v) ? v.filter(obj) : []);
   const h = (...a) => C.h(...a);
@@ -264,14 +286,16 @@
     t.append(thead, body);
     return t;
   }
-  // ---- 5. Per landed card, by model: at most 6 rows, the most dollars first; past the fifth, one row "other" ----
+  // ---- 5. Per landed card, by model: reserve room for safety checks without a price ----
   function models(W) {
-    const title = 'Per landed card, by model', rows = READ().models(W);
+    const title = 'Per landed card, by model', rows = modelRows(W);
     if (!rows.length) return figure('models', title, none('not enough cards yet'));
     return figure('models', title, table(['Model + steps', 'Dollars', 'Tokens', 'Share'], rows.map((x) => {
       const th = document.createDocumentFragment();
       th.append(x.id === null ? 'other' : C.modelName(x.id), h('br'), h('span', 'tile-sub', x.steps.join(', ') || K.NONE));
-      return [th, money(x.usd, x.estimate), K.tokens(x.tokens), x.share === null ? K.NONE : K.pct(x.share)];
+      const checks = W.totals?.perLanded?.byModel?.[x.id]?.checks;
+      if (checks) th.append(h('span', 'tile-sub', ` · ${checks} checks`));
+      return [th, x.usd === null ? 'no price' : money(x.usd, x.estimate), K.tokens(x.tokens), x.share === null ? K.NONE : K.pct(x.share)];
     })));
   }
   // ---- 6. By project: each Conveyor of the machine ----

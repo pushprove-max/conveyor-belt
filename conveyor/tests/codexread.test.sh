@@ -166,6 +166,20 @@ codexreadok() {
   [ "$got" = "$want" ] || fail "Codex ok was $got, expected $want for $*"
 }
 
+t_codexcheckjudge() {
+  # A missing nested copy hid the paired judge's checks from both spend readers.
+  setup '[]'
+  fx_wt : b.txt one
+  fx_in 'd=$T/$CASE
+    f=$(jq -cn "{of: \"review\", sec: 2, stats: {approvals: {parts: [{checks: 3}]}}}")
+    record c7 7 judge ok "$f"
+    record c7 7 review ok "$(jq -cn "{judge: {sec: 2, stats: {approvals: {missing: true}}}}")"
+    pyview steps < "$ST/cards.jsonl" > "$d/steps" &&
+      jq -cs "$SPENTSTEPS" "$ST/cards.jsonl" > "$d/jqsteps"'
+  [ "$RC" = 0 ] && jq -se 'length == 2 and all(.[]; [.[] | select(.step == "judge") | .stats.approvals.parts[].checks] == [3])' \
+    "$T/$CASE/steps" "$T/$CASE/jqsteps" >/dev/null || fail "paired judge checks: $(cat "$T/$CASE/run.out")"
+}
+
 # A resumed turn counted the build's checks, and a step above one in four never reached self-heals.
 t_codexchecks() {
   setup '[]'
@@ -178,8 +192,10 @@ t_codexchecks() {
     (range(4) | {type:"item.completed",item:{type:"command_execution"}}),
     {type:"turn.completed",usage:{input_tokens:100,cached_input_tokens:60,output_tokens:7}}' > "$STUB/codex-usage"
   jq -cn '("old","now") | {timestamp:"2026-01-01T00:00:00Z",payload:{type:"task_started",turn_id:.}}' > "$d/rollout-test-th-7.jsonl"
-  jq -cn '{payload:{source:{subagent:{other:"guardian"}},parent_thread_id:"th-7"}},
+  jq -cn '{payload:{thread_source:"guardian_review",parent_thread_id:"th-7"}},
     (["old","now"][] | {payload:{type:"task_started",turn_attribution:{parent_turn_id:.}}},
+      {type:"turn_context",payload:{model:"codex-auto-review"}},
+      {payload:{type:"token_count",info:{total_token_usage:{input_tokens:(if . == "old" then 100 else 170 end),output_tokens:5}}}},
       {payload:{role:"user",content:[{text:">>> APPROVAL REQUEST START\n"},{text:"Planned action JSON:\n"},
         {text:({tool:"apply_patch",patch:"private"}|tojson)}]}})' > "$d/rollout-test-guardian.jsonl"
   fx_in 'REVIEW_TIMEOUT=60
@@ -190,6 +206,7 @@ t_codexchecks() {
       record c7 7 fix ok "$f" &&
       record c7 7 blocked blocked "$(jq -c "{reason: \"failed\", spent: (. + {step: \"build\"})}" <<<"$f")"'
   [ "$RC" = 0 ] && [ "$(st '(.spent // .).stats.approvals.checks')" = $'1\n3\n3' ] &&
+    [ "$(st '(.spent // .).stats.approvals.parts[0].usage.input')" = $'70\n70\n70' ] &&
     jq -se 'length == 2 and (.[0].finding | contains("fix")) and (.[1].finding | contains("build"))
       and all(.[].finding; contains("3 approval checks for 5 commands") and contains("patch") and (contains("private")|not))' "$ST/selfheals.jsonl" >/dev/null \
     || fail "Codex review threshold or retry count: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl" "$ST/selfheals.jsonl")"

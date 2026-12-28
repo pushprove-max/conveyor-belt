@@ -529,6 +529,12 @@ def _nomark(s, x, gt):
     elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit", "relnotes", *PAST_CALLS) and isinstance(x.get("usage"), dict)) \
             or (step in ("fit", "relnotes", *PAST_CALLS) and isinstance(x.get("unread"), str)):
         s["s1"] = jadd(s.get("s1"), [stepline(x, x.get("time") if first else gt)])
+        # A whole review keeps its judge inline, without a separate judge record.
+        if step == "whole" and isinstance(x.get("judge"), dict) and "sec" in x["judge"]:
+            judge = {**x["judge"], "step": "judge", "time": x["time"]}
+            s["s1"].append(stepline(judge, x["time"]))
+            s["tc"] = jadd(s.get("tc"), g(judge, "tokens", "claude"))
+            s["tx"] = jadd(s.get("tx"), g(judge, "tokens", "codex"))
     elif step == "blocked" and isinstance(x.get("spent"), dict):
         s["s2"] = jadd(s.get("s2"), [spentline(x, gt)])
     s["n"], s["gt"] = jadd(s.get("n"), 1), gt if step in CALLS else x.get("time")

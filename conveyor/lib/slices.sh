@@ -259,6 +259,7 @@ splituseadd() {
       | .sec = (($a.sec // 0) + ($b.sec // 0))
       | if [$a.tokens, $b.tokens] | any(type == "object") then .tokens = add2($a.tokens; $b.tokens) else . end
       | if [$a.usage, $b.usage] | any(type == "object") then addusage($a) else . end
+      | addreqs($a)
       | if ($a.unread? != null) and (.unread? == null) then .unread = $a.unread else . end')
 }
 # Reads one splitcall() answer ($ans) with SPLITREAD into the caller's v (invalid when no JSON object can be read).

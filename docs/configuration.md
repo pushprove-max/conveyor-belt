@@ -1290,6 +1290,12 @@ backups and keeps the earlier ones. It prints the sum for each affected card and
 through landing. Later calls also count toward the limits. Each changed step keeps its original
 counts and cost in `codexCorrection`. Check entries with `estimate` for the lower and upper bounds.
 When the counts alone do not prove a resume, the limits keep the higher amount.
+Keep the Codex `sessions` folder beside `models_cache.json` for the correction. Conveyor matches safety
+checks to their parent thread or, for older cards, to the card folder and step times. The report
+compares each project's daily card tokens and dollars before and after correction. It lists unpriced
+steps, changed lines and lines marked `estimate`. Each stored copy counts as a line. The daily
+cost counts each call once. Tokens exclude cache reads. A safety check with no price adds
+tokens only.
 
 The rules `cardusd` and `issueusd` set the most a card can spend, and the most all the cards of one issue can spend
 together. Each is a whole number of dollars from 1 to 100000, or `off`. At first `cardusd` is 10 and `issueusd` is 25.

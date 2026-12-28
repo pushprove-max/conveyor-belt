@@ -843,7 +843,8 @@ class WholeReview(unittest.TestCase):
         code, out, err = run("rows", *ROWARGS, data=data)
         self.assertEqual((code, err), (0, ""))
         row = json.loads(out)[0]
-        self.assertIn("whole", [s["step"] for s in row["steps"]])
+        self.assertEqual([s["step"] for s in row["steps"]], ["build", "whole", "judge", "whole"],
+                         "the Board left the whole review's judge out of daily spend")
         want = [["Whole review", "done", "m"], ["Whole review", "failed", None]]
         got = [[r["name"], r["state"], r.get("model")] for r in track.track(row, None, None)["records"] if r["name"] == "Whole review"]
         self.assertEqual(got, want, "track.py's whole records")

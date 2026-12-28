@@ -221,8 +221,15 @@ def records(data, first=1, required=()):
     return out
 
 
-def _judgestep(obj, t):
-    return {"step": SPEND_JUDGE, "model": obj.get("model"), "usage": obj.get("usage"), "tokens": obj.get("tokens"), "time": t}
+def _judgestep(obj, t, paired=None):
+    step = {"step": SPEND_JUDGE, "model": obj.get("model"), "usage": obj.get("usage"), "tokens": obj.get("tokens"), "time": t}
+    approvals = (obj.get("stats") or {}).get("approvals")
+    paired_checks = ((paired or {}).get("stats") or {}).get("approvals")
+    if paired_checks and (paired_checks.get("parts") or not approvals):
+        approvals = paired_checks
+    if approvals:
+        step["stats"] = {"approvals": approvals}
+    return step
 
 
 def _spendstep(line, t):
@@ -260,7 +267,7 @@ def steps(lines):
             continue
         out.append(x)
         if isinstance(judge, dict) and "sec" in judge:
-            out.append(_judgestep(judge, t))
+            out.append(_judgestep(judge, t, p[0] if pair and p else None))
     for p in jt.values():
         if "sec" in p[0]:
             out.append(_judgestep(p[0], p[1]))

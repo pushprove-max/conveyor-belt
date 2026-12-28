@@ -610,6 +610,8 @@ def ledger_cost(states, path, midnight, now, previous=None):
                     tokens.append(None)
                 elif step.get("tokens"):
                     tokens.extend(step["tokens"].values())
+                    for part in (step.get("stats") or {}).get("approvals", {}).get("parts", []):
+                        tokens.extend(part["usage"][key] for key in ("input", "write", "output"))
                 elif usage:  # Claude plan and check records keep the usage split alone.
                     tokens.extend(usage[key] for key in ("input", "write", "write1h", "output"))
                 else:

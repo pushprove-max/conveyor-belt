@@ -186,7 +186,7 @@ def waitmax(c, before, now):
 def timeline(s):
     t = {"step": s.get("step"), "result": s.get("result"), "time": s.get("time"),
          "sec": s["ran"] if s.get("ran") not in (None, False) else s.get("sec"),
-         "tokens": None if s.get("unread") is not None else (g(s, "tokens", "claude") or 0) + (g(s, "tokens", "codex") or 0),
+         "tokens": None if s.get("unread") is not None else own_tokens(s),
          "usd": s.get("usd"), "model": s["pricedAs"] if s.get("pricedAs") not in (None, False) else s.get("model"),
          "effort": s.get("effort"), "counts": s.get("counts"), "tests": s.get("tests"), "stats": s.get("stats"),
          "unpriced": s.get("unpriced") if s.get("unpriced") not in (None, False) else None}
@@ -278,11 +278,11 @@ def rest(c, log, rv, before, lim, yes):
     if lim.get("before") is not None and lim.get("after") is not None and jcmp(lim["after"], lim["before"]) >= 0:
         used = jround((lim["after"] - lim["before"]) * 100) / 100
     st = c.get("steps") or []
-    tok = None if any(s.get("unread") is not None for s in st) else sum((g(s, "tokens", "claude") or 0) + (g(s, "tokens", "codex") or 0) for s in st)
+    count = None if any(s.get("unread") is not None for s in st) else sum(map(tok, st))
     return {"findings": fd, "rebuilds": sum(y.get("step") == "rebase" for y in log), "retries": len(before), "blockClass": bc,
             "brokeMain": bm[-1] if bm else None, "depth": g(c, "x", "depth"),
             "followups": len(fu) if isinstance(fu, (list, str, dict)) else 0 if fu is None else abs(fu), "diff": g(c, "x", "diff"),
-            "limit": {**lim, "used": used}, "usd": c.get("usd"), "tokens": tok, "unpriced": sum(s.get("usd") is None for s in st),
+            "limit": {**lim, "used": used}, "usd": c.get("usd"), "tokens": count, "unpriced": sum(s.get("usd") is None for s in st),
             "usdKnown": r4(sum(s["usd"] for s in st if isnum(s.get("usd"))) or 0), "estimate": any(s.get("estimate") is not None for s in st),
             "timeline": [timeline(s) for s in st]}
 
@@ -384,8 +384,21 @@ def cardruns_each(cs, now, smp, every, yes, *, live=False):
     return out
 
 
-def tok(s):
+def own_tokens(s):
     return (g(s, "tokens", "claude") or 0) + (g(s, "tokens", "codex") or 0)
+
+
+def safety_tokens(part):
+    u = part["usage"]
+    return u["input"] + u["write"] + u["output"]
+
+
+def check_tokens(s):
+    return sum(map(safety_tokens, g(s, "stats", "approvals", "parts") or []))
+
+
+def tok(s):
+    return own_tokens(s) + check_tokens(s)
 
 
 def inn(xs, a, b):
@@ -405,12 +418,17 @@ def perlanded(ld):
             by += [{"m": k, "k": s.get("step"), "usd": g(v, "usd"), "tokens": None if u else g(v, "tokens"), "e": e} for k, v in s["pricedBy"].items()]
         else:
             m = alt(alt(s.get("pricedAs"), s.get("model")), "no model")
-            by.append({"m": m, "k": s.get("step"), "usd": None, "tokens": None if u else tok(s), "e": False})
+            by.append({"m": m, "k": s.get("step"), "usd": None, "tokens": None if u else own_tokens(s), "e": False})
+        for p in g(s, "stats", "approvals", "parts") or []:
+            by.append({"m": p["model"], "k": "Safety checks", "usd": p.get("usd"), "tokens": safety_tokens(p),
+                       "checks": p["checks"], "e": False})
     return {"usd": r4((sum(s["usd"] for s in ls if isnum(s.get("usd"))) or 0) / n), "leftOut": sum(s.get("usd") is None for s in ls),
             "estimate": sum(s.get("usd") is not None and s.get("estimate") is not None for s in ls),
             "tokens": jround((sum(tok(s) for s in ls if s.get("unread") is None) or 0) / n),
             "tokensLeftOut": sum(s.get("unread") is not None for s in ls),
-            "byModel": {k: {"usd": r4((sum(x["usd"] for x in v if isnum(x["usd"])) or 0) / n), "leftOut": sum(x["usd"] is None for x in v),
+            "byModel": {k: {"usd": None if all("checks" in x and x["usd"] is None for x in v) else r4((sum(x["usd"] for x in v if isnum(x["usd"])) or 0) / n),
+                            **({"checks": r4(sum(x.get("checks", 0) for x in v) / n)} if any("checks" in x for x in v) else {}),
+                            "leftOut": sum(x["usd"] is None for x in v),
                             "estimate": sum(1 for x in v if x["e"]), "tokens": jround((sum(x["tokens"] for x in v if isnum(x["tokens"])) or 0) / n),
                             "tokensLeftOut": sum(x["tokens"] is None for x in v), "steps": unique([x["k"] for x in v])}
                         for k, v in ((v[0]["m"], v) for v in group_by(by, lambda x: x["m"]))}}

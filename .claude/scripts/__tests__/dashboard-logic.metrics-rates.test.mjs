@@ -8,6 +8,24 @@ import vm from 'node:vm';
 const src = readFileSync(new URL('../../dashboard/parts/metrics-rates.js', import.meta.url), 'utf8');
 const ctx = { window: { DASH_APP: { part() {} } } };
 vm.runInNewContext(src, ctx);
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/metrics-read.js', import.meta.url), 'utf8'), ctx.window);
+
+test('unpriced reviewer stays visible without a seventh model row', () => {
+  const byModel = { reviewer: { checks: 3, usd: null } };
+  for (let usd = 1; usd <= 6; usd++) byModel[usd] = { usd };
+  const rows = ctx.window.DASH_METRICS_RULES.modelRows({ totals: { perLanded: { byModel } } });
+  assert.equal(rows.length, 6);
+  assert.equal(rows[4].usd, 3);
+  assert.equal(rows[5].id, 'reviewer');
+});
+
+test('Safety checks keep cached input, missing history and an unknown price separate from zero', () => {
+  const part = { model: 'reviewer', checks: 2, usage: { input: 13, read: 83, write: 4, output: 3 }, usd: null };
+  const step = { stats: { approvals: { parts: [part] } } };
+  const [total, missing] = ctx.window.DASH_METRICS_RULES.safety([step, step, { stats: { approvals: { missing: true } } }]);
+  assert.deepEqual({ ...total }, { model: 'reviewer', checks: 4, input: 200, read: 166, output: 6, usd: null });
+  assert.equal(missing.missing, true);
+});
 
 test('guard windows keep accounts separate and distinguish a missing peak from zero', () => {
   const { guardRows } = ctx.window.DASH_METRICS_RULES;

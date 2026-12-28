@@ -635,6 +635,16 @@ class _CardPricing:
             c = self.exact(s, m)
             if c:
                 costs.append(c)
+            # An unpriced reviewer must not hide the parent's known spend.
+            approvals = (s.get("stats") or {}).get("approvals")
+            if approvals and approvals.get("parts"):
+                parts = []
+                for part in approvals["parts"]:
+                    cost = self.usd(dict(part, step="safety", time=s.get("time")), None)[0]
+                    parts.append(dict(part, usd=cost))
+                    if cost is not None and s["usd"] is not None:
+                        s["usd"] = self.rnd(s["usd"] + cost)
+                s["stats"] = dict(s["stats"], approvals=dict(approvals, parts=parts))
         card["usd"] = self.total(steps)
         if isinstance(card.get("live"), dict):
             card["live"]["usd"] = self.usd(card["live"], models)[0]
