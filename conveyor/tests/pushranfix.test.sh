@@ -344,17 +344,6 @@ t_pushbatchrelease() {
   [ "$(cat "$STUB/pushcalls")" = "c2 2" ] || fail "release did not flush the batch: $(cat "$T/$CASE/push.out")"
 }
 
-failbatch() {
-  pushnow
-  [ "$(st 'select(.step == "push") | "\(.kind) \(.check)"')" = "check lib/cart.test.js" ] \
-    || fail "the run before the push did not fail lib/cart.test.js: $(st 'select(.step == "push")') $(cat "$T/$CASE/push.out")"
-  [[ $(st 'select(.step == "push") | .reason') == *"waits for its fix card"* ]] || fail "failed batch promised a retry on any landing"
-}
-pickbatchfix() {
-  fx_in 'cd "$R" && locked redpick'; c=$(cat "$T/$CASE/run.out"); c=${c%% *}
-  [[ $c =~ -0$ ]] || fail "the main-fix card of the failed run was not picked: $(cat "$T/$CASE/run.out")"
-}
-
 # An earlier fix card that confirmed a repair without landing left a later failed batch held forever.
 t_pushbatchgreenclose() {
   local c tip
@@ -385,24 +374,6 @@ t_pushranfixowed() {
   pushsmallbatch
   failbatch
   assertfixowed good
-}
-
-redbatch() {
-  pushfix true
-  loop control rules push=on pushbatch=on pushbatchwhen=2 >/dev/null || fail "batch rules"
-  failbatch
-}
-
-batchlanding() { # <card> <issue>
-  git -C "$R" commit -qam "$1" --allow-empty && tip=$(git -C "$R" rev-parse HEAD) || fail "commit $1"
-  fx_in "append \"\$(line $1 $2 landed ok '{\"sha\":\"$tip\",\"product\":true}')\""
-  [ "$RC" = 0 ] || fail "landing $1: $(cat "$T/$CASE/run.out")"
-}
-
-expectfixhold() {
-  pushnow "$STUBPUSH$PUSHTURN"
-  [ ! -e "$STUB/pushcalls" ] && grep -q 'fix card' "$T/$CASE/push.out" ||
-    fail "open fix did not hold the due batch: $(cat "$T/$CASE/push.out")"
 }
 
 # A second failure without its own entry could hold a repair by another card forever.

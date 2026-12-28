@@ -228,7 +228,7 @@ test('Needs you does not promise a batch retry on a new commit while another fix
   Object.assign(card, { push: true, check: 'lib/cart.test.js' });
   const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   const hint = $(w, '[data-group="pushes"] .retry-does').textContent;
-  assert.match(hint, /lib\/cart\.test\.js.*all fix cards.*closed or landed/);
+  assert.match(hint, /lib\/cart\.test\.js.*each fix card to close or land.*blocked card.*later landing changes a failed test file or a file linked to it/);
   assert.match(hint, /main must also move/i);
 });
 

@@ -723,8 +723,10 @@ card still runs the usual Test step and checks before landing. Turn either rule 
 on each card. If Conveyor builds itself, run the loop from an install so it cannot load unchecked changes from main.
 
 If a check fails, Conveyor holds the batch. The push line names the landing that broke the file, or says that the
-file failed before those landings. The batch waits until main moves and all fix cards for the failed checks
-or test files close or land. If another card or a manual commit fixed main, you can shut the remaining fix cards.
+file failed before those landings. The batch waits for main to move and each fix card to close or land.
+If a fix card is blocked, a later landing releases its hold when it changes a failed test file or a file
+the record links to that test. After a successful push, Conveyor closes the blocked card if nobody took it
+again and each case file passed in the run or has a kept pass for the pushed commit.
 Conveyor retries the batch when it is due. In `/pulse`, a successful push stays green while main is ahead of the remote
 between batches.
 

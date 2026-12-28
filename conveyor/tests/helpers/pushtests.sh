@@ -49,3 +49,31 @@ pushnow() { # [<what the loop's shell runs>]
 # and issue to $STUB/pushcalls in place of a push.
 PUSHTURN='nopack="" new="" pusher="" tried="" triedat=0 PUSH_RETRY=600; pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"'
 STUBPUSH='push() { echo "$1 $2" >> "$STUB/pushcalls"; }; '
+
+failbatch() {
+  pushnow
+  [ "$(st 'select(.step == "push") | "\(.kind) \(.check)"')" = "check lib/cart.test.js" ] \
+    || fail "the run before the push did not fail lib/cart.test.js: $(st 'select(.step == "push")') $(cat "$T/$CASE/push.out")"
+  [[ $(st 'select(.step == "push") | .reason') == *"waits for its fix card"* ]] || fail "failed batch promised a retry on any landing"
+}
+pickbatchfix() {
+  fx_in 'cd "$R" && locked redpick'; c=$(cat "$T/$CASE/run.out"); c=${c%% *}
+  [[ $c =~ -0$ ]] || fail "the main-fix card of the failed run was not picked: $(cat "$T/$CASE/run.out")"
+}
+redbatch() {
+  pushfix true
+  loop control rules push=on pushbatch=on pushbatchwhen=2 >/dev/null || fail "batch rules"
+  failbatch
+}
+
+batchlanding() { # <card> <issue>
+  git -C "$R" commit -qam "$1" --allow-empty && tip=$(git -C "$R" rev-parse HEAD) || fail "commit $1"
+  fx_in "append \"\$(line $1 $2 landed ok '{\"sha\":\"$tip\",\"product\":true}')\""
+  [ "$RC" = 0 ] || fail "landing $1: $(cat "$T/$CASE/run.out")"
+}
+
+expectfixhold() {
+  pushnow "$STUBPUSH$PUSHTURN"
+  [ ! -e "$STUB/pushcalls" ] && grep -q 'fix card' "$T/$CASE/push.out" ||
+    fail "open fix did not hold the due batch: $(cat "$T/$CASE/push.out")"
+}

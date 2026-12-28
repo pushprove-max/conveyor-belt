@@ -175,7 +175,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   a release waits for an unpushed commit in the batch. The loop pushes all the landings since the last push together,
   after their tests pass on main (even with `push.check` off). Lint, the project checks and `test.checkCommand` run
   once on the batch in place of the separate checks after landing. After a failure, the batch waits until main
-  moves and all fix cards for the failed checks or test files close or land.
+  moves and each fix card closes or lands. A blocked card releases its hold if a later landing changes
+  a failed test file or a file the record links to that test.
   With `push` on too, ordinary cards run only their own changed tests before landing. The Card Spine, linked
   tests and `test.checkCommand` wait for the batch. Main-red fix cards keep their full Test step. A fix for a
   failed batch check uses the same base as the batch. If Conveyor builds itself, run the loop

@@ -23,7 +23,7 @@
 # and the push is held: a push line, result fail, kind check, its check the first file, its reason naming each file
 # with the landing that broke it and the first place its stack traces say it failed, or the scaled time limit it ran
 # past (pushfile()), and its excerpt the failed files' output (failexcerpt()), so the loop pushes again only
-# after main moves and, for a batch, all matching fix cards close or land (checkheld()). It fails then, and when
+# after main moves and, for a batch, no matching fix card holds it (checkheld()). It fails then, and when
 # its worktree or the test slots cannot be had (kind transport, tried again later). With the push check off
 # (pushcheck()), it runs nothing unless batching is on or a landing still owes checks.
 # The start of the reason of a push the run before it failed (checkheld() reads it).
@@ -51,6 +51,23 @@ pushreadfail() {
   echo "conveyor: $why" >&2
   (record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --arg r "$why" --argjson t $((SECONDS - took)) '{sha: $s, reason: $r, sec: $t, kind: "transport"}')")
 }
+# The same command inputs decide which files can skip a run and which kept passes can close a fix.
+pushkeys() {
+  local per full
+  if ! CONVEYOR_DEPS_LINKS=$(tc_links "$wt"); then cachewhy='cannot read linkFromMain'
+  elif ! skip=$(tc_nocache); then cachewhy='cannot read test.files'
+  elif ! TC_CMD=$(fullcmdkey "$wt" "test.fileCommand: $fc" noreport); then cachewhy='cannot read the push command inputs'
+  elif ! cardkey=$(fullcmdkey "$wt" "test.fileCommand: $fc"); then cachewhy='cannot read the card command inputs'
+  elif ! packget test.fullPerFile per test.full full; then cachewhy='cannot read the full suite settings'
+  elif [ "$per" = true ] && ! suitekey=$(fullcmdkey "$wt" "test.full: $full"); then cachewhy='cannot read the full suite inputs'
+  fi
+}
+pushhit() { # <test file>
+  [[ $'\n'$skip$'\n' != *$'\n'"$1"$'\n'* ]] || return 1
+  tc_check "$wt" "$1" ||
+    { [ "$cardkey" != "$TC_CMD" ] && TC_CMD=$cardkey tc_check "$wt" "$1"; } ||
+    { [ -n "$suitekey" ] && TC_CMD=$suitekey tc_check "$wt" "$1"; }
+}
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
   local -A fat=() # why each failed file failed (pushfile()), which the reason gives after the landing that broke it
@@ -59,6 +76,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   shift 3
   local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() TEST_SPINE own=()
   local rows owed='' saved=() retry=() recovered=() start
+  PUSHPASS='[]'
   PUSHFLAKY=''
   pushlands "$sha" "$@" || { pushreadfail; return 1; }
   # A pass without batch checks, or against a different set of origin commits, cannot clear this batch.
@@ -81,17 +99,19 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     tc=''
   fi
   [ -n "$tc" ] || pass+=" checks"
-  # A transport retry reuses both the pass and its flaky files for the pushed lines.
+  # A retry of this run reuses the files it passed, independent of the current fix cards.
   [ ! -f "$tested" ] || mapfile -t saved < "$tested"
   if [ "${saved[0]:-}" = "$pass" ]; then
     [ ${#saved[@]} = 1 ] && return 0
-    if [ ${#saved[@]} = 2 ] && jq -es 'length == 1 and (.[0] |
-      keys == ["files","issues"] and (.files | type == "array" and all(type == "string"))
-      and (.issues | type == "array" and all(type == "number")))' <<<"${saved[1]}" >/dev/null; then
-      PUSHFLAKY=${saved[1]}
+    if [ ${#saved[@]} = 2 ] && jq -es 'def files: type == "array" and all(type == "string");
+      length == 1 and (.[0] | keys == ["flaky","passed"] and (.passed | files)
+        and (.flaky | . == null or (keys == ["files","issues"] and (.files | files)
+          and (.issues | type == "array" and all(type == "number")))))' <<<"${saved[1]}" >/dev/null; then
+      PUSHPASS=$(jq -c .passed <<<"${saved[1]}")
+      PUSHFLAKY=$(jq -c '.flaky // empty' <<<"${saved[1]}")
       return 0
     fi
-    echo "conveyor: $tested line 2: invalid flaky record or extra lines; running the push checks again" >&2
+    echo "conveyor: $tested line 2: invalid push results or extra lines; running the push checks again" >&2
   fi
   rm -f "$wt.log" "$wt.at.log"
   # When batch checks are due, a push the run cannot test is not made: it fails, kind transport,
@@ -136,26 +156,18 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     fi
   fi
   if [ ${#fs[@]} != 0 ] && [ "$mode" = manifest ] && [ -n "$fc" ]; then
-    local per full cardkey suitekey='' cachewhy=''
+    local cardkey suitekey='' cachewhy=''
     if ! trace=$(cardtrace "$wt"); then cachewhy='cannot start the read tracer'
-    elif ! CONVEYOR_DEPS_LINKS=$(tc_links "$wt"); then cachewhy='cannot read linkFromMain'
-    elif ! skip=$(tc_nocache); then cachewhy='cannot read test.files'
-    elif ! TC_CMD=$(fullcmdkey "$wt" "test.fileCommand: $fc" noreport); then cachewhy='cannot read the push command inputs'
-    elif ! cardkey=$(fullcmdkey "$wt" "test.fileCommand: $fc"); then cachewhy='cannot read the card command inputs'
-    elif ! packget test.fullPerFile per test.full full; then cachewhy='cannot read the full suite settings'
-    elif [ "$per" = true ] && ! suitekey=$(fullcmdkey "$wt" "test.full: $full"); then cachewhy='cannot read the full suite inputs'
-    elif ! TC_BATCH=$(mktemp); then cachewhy='cannot make the file for input checks'
+    else
+      pushkeys
+      [ -n "$cachewhy" ] || TC_BATCH=$(mktemp) || cachewhy='cannot make the file for input checks'
     fi
     if [ -n "$cachewhy" ]; then
       echo "conveyor: before the push, Conveyor $cachewhy. All selected files run without the test cache." >&2
       trace=''
     else
       for f in "${fs[@]}"; do
-        if [[ -z $all && $'\n'$skip$'\n' != *$'\n'"$f"$'\n'* ]]; then
-          tc_check "$wt" "$f" && continue
-          [ "$cardkey" != "$TC_CMD" ] && TC_CMD=$cardkey tc_check "$wt" "$f" && continue
-          [ -n "$suitekey" ] && TC_CMD=$suitekey tc_check "$wt" "$f" && continue
-        fi
+        [ -z "$all" ] && pushhit "$f" && continue
         run+=("$f")
       done
       rm -f "$TC_BATCH"
@@ -251,13 +263,18 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     pushreadfail
     return 1
   fi
-  [ ${#bad[@]} != 0 ] || { printf '%s\n' "$pass" ${PUSHFLAKY:+"$PUSHFLAKY"} > "$tested"; return 0; }
+  [ ${#bad[@]} != 0 ] || {
+    PUSHPASS=$(printf '%s\n' "${fs[@]}" | jq -Rnc '[inputs | select(length > 0)]') &&
+      { printf '%s\n' "$pass" && jq -c --argjson flaky "${PUSHFLAKY:-null}" '{passed:., $flaky}' <<<"$PUSHPASS"; } > "$tested" ||
+      { why="cannot save the push checks in $tested"; pushreadfail; return 1; }
+    return 0
+  }
   # Its excerpt is the failed files' output in the run's log (failexcerpt()), which the Foreman's push blocked wake and
   # status show, as for a failed pre-push hook. Bug: the record had none, so they showed no output of the failure.
   x=$(failexcerpt "$(tail -n "+$((start + 1))" "$wt.log" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r')" \
     "$(jq -cn --args '{all: $ARGS.positional}' "${fs[@]}" | jq -c --args '. + {failed: $ARGS.positional}' "${bad[@]}")") || x=''
   record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) --arg f "${bad[0]}" --arg x "$x" \
-    --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Main must move before the next try. A batch also waits for its fix cards to close or land" \
+    --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Main must move before the next try. A batch also waits for its fix cards to close or land. A landing that changes a failed test file or a linked file clears a blocked card's hold" \
     --arg owed "$owed" '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100]), failedChecks: $ARGS.positional}
       + (if $owed != "" then {batchChecks:true} else {} end)
       + (if $x == "" then {} else {excerpt: $x} end)' --args "${bad[@]}")"

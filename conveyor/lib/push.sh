@@ -225,7 +225,7 @@ pushrules() {
     || { pwhy=$PUSHRULEOFF; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
 }
 pushone() { # <card> <issue> [<commit>]
-  local PUSHFLAKY='' beforemerge=''
+  local PUSHFLAKY='' beforemerge='' PUSHPASS='[]'
   local wt=$CARDS/push sha out rc=0 a c n s before=() nb=() got=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim='' tmo
   pushrules || return 1
   to=$BRANCH; [ "$la" != pr ] || to=$LANDING
@@ -312,9 +312,13 @@ pushone() { # <card> <issue> [<commit>]
     { m=$(landingat "$sha") && { m=$(landpr "${got[@]}") || { m="the commit is on $REMOTE/$LANDING, but $m"; false; }; }; } || { record "$1" "$2" push fail "$(jq -cn --arg s "$sha" --argjson t "$took" --arg r "$m" --arg l "${plog:-}" '{sha:$s,reason:$r,sec:$t,kind:"transport"} + (if $l == "" then {} else {log: $l} end)')"; return 1; }
     echo "$sha $REMOTE $LANDING" > "$PUSHED"
     for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\",\"pr\":$m$fl}"; [ "$n" = 0 ] || dwkept "$c" "$n" "$s"; done
-    return 0
+  else
+    for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\"$fl}"; done
   fi
-  for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\"$fl}"; done
+  if [ -s "$MAINRED" ]; then
+    pushfixes "$sha" >&2 || echo "conveyor: pushed $sha but could not check all blocked fix cards" >&2
+  fi
+  [ "$la" != pr ] || return 0
   pushclosed "${got[@]}"
 }
 
@@ -1021,7 +1025,7 @@ PUSHMATCH='def pushmatch($p):
 # (pushtests()) holds it while the push check is on (pushcheck()) or a landing still owes deferred checks. One of
 # every test file (PUSHALL) holds it only while that run is still the one that runs (pushall()): once the owner picks
 # the linked files, those run. Bug: that failure held the commit, so the run the owner picked never started.
-checkheld() { # [batchcheck: a later tip also waits for every open fix for the failed checks while the failed commit is unpushed]
+checkheld() { # [batchcheck: a later tip also waits for open fixes while the failed commit is unpushed]
   local tip on=true all=true
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
   pushcheck || on=false
@@ -1040,15 +1044,63 @@ checkheld() { # [batchcheck: a later tip also waits for every open fix for the f
   fi
   # A later failure may share an earlier entry, even when it has no entry of its own.
   if [ -e "$MAINRED" ]; then
-    # Keep an unpicked entry (empty card id) distinct from no matching entry.
-    cards=$(jq -r --argjson p "$held" "$PUSHMATCH"'.reds[] | select(pushmatch($p)) | "card:" + (.card // "")' "$MAINRED") || return 2
-    while IFS= read -r c; do
-      [ -n "$c" ] && redopen "${c#card:}" </dev/null && return 0
+    local entry landed changes paths=()
+    cards=$(jq -c --argjson p "$held" "$PUSHMATCH"'.reds[] | select(pushmatch($p))
+      | {card, paths: [.cases[]? | select({cases:[.]} | pushmatch($p)) | .file, .files[]?, (.links // {} | keys[])]}' "$MAINRED") || return 2
+    while IFS= read -r entry; do
+      [ -n "$entry" ] || continue
+      c=$(jq -r '.card // ""' <<<"$entry") || return 2
+      redopen "$c" </dev/null || continue
+      redlive "$c" </dev/null && return 0
+      # Record order distinguishes a landing in the same second from one before the block.
+      landed=$({ endedrecs && stdb ask lines cards </dev/null; } | jq -nr --arg c "$c" 'reduce inputs as $r (null;
+        if $r.card == $c and $r.step == "blocked" then []
+        elif . != null and $r.step == "landed" then . + [$r.sha] else . end) | .[]?') || return 2
+      [ -n "$landed" ] || return 0
+      mapfile -t paths < <(jq -r '.paths[]' <<<"$entry")
+      [ ${#paths[@]} != 0 ] || return 0
+      changes=$(git --literal-pathspecs rev-list --first-parent "$sha..$tip" -- "${paths[@]}") || return 2
+      grep -Fxq -f <(printf '%s\n' "$landed") <<<"$changes" || return 0
     done <<<"$cards"
   fi
   # A hand commit changes the tip without changing the last landing (the retry key).
   [ -n "${triedwhy:-}" ] || batchretry=1
   return 1
+}
+# Verify files outside the run against the pushed commit, even if main has moved again.
+pushkept() ( # <commit> <missing files>
+  local wt=$CARDS/pushtest mode fc skip TC_CMD cardkey suitekey='' cachewhy='' f
+  local -x CONVEYOR_DEPS_LINKS
+  packget test.cache mode test.fileCommand fc || return 2
+  [ "$mode" = manifest ] && [ -n "$fc" ] || return 1
+  trap 'pushwt "$wt"' EXIT
+  pushwt "$wt" "$1" || { echo "conveyor: cannot check kept passes at $1"; return 2; }
+  pushkeys
+  [ -z "$cachewhy" ] || { echo "conveyor: $cachewhy"; return 2; }
+  while IFS= read -r f; do pushhit "$f" || return 1; done <<<"$2"
+)
+# A previous failure need not name the cards whose cases this push cleared.
+pushfixes() { # <pushed commit>
+  local cards c REDRAN missing rc=0
+  cards=$(jq -r '.reds[] | select(.push == null and .post == null and (.cases | length) > 0)
+    | .card | strings | select(length > 0)' "$MAINRED") || return 1
+  while IFS= read -r c; do
+    [ -n "$c" ] && redopen "$c" </dev/null && ! redlive "$c" </dev/null || continue
+    REDRAN=$(redcases "$c") || { echo "conveyor: cannot read the cases of $c"; rc=1; continue; }
+    missing=$(jq -r --slurpfile passed <(printf '%s' "$PUSHPASS") '
+      [.[] | (.files[] // .file)] - $passed[0] | unique[]' <<<"$REDRAN") || { rc=1; continue; }
+    if [ -n "$missing" ]; then
+      pushkept "$1" "$missing" || { [ "$?" = 1 ] || rc=1; continue; }
+    fi
+    locked batchclose "$c" "$1" || rc=1
+  done <<<"$cards"
+  return "$rc"
+}
+# Under the records lock, leave a retried card or an entry with new failures alone.
+batchclose() { # <blocked card> <pushed commit>
+  local res
+  redopen "$1" && ! redlive "$1" || return 0
+  res=$(line "$1" 0 closed ok "$(jq -cn --arg s "$2" --argjson e "$(ending)" '{reason: "main passes its cases at \($s)"} + $e')") && redclosed "$1" "$res"
 }
 # Has the pack's remote this commit? Yes when the last push that worked to its branch, or that branch as last seen
 # here, holds it.
@@ -1313,7 +1365,7 @@ pushturn() {
       why="$PUSHBATCHWAIT"
     elif checkheld "$check"; then
       why="its last push failed its check on main's commit; no push starts until main moves"
-      [ "$check" != batchcheck ] || why="the batch waits for main to move and for each fix card of the failed checks to close or land"
+      [ "$check" != batchcheck ] || why="the batch waits for main to move and each fix card to close or land. A landing that changes a failed test or a linked file also clears a blocked card's hold"
     elif status=$? && [ "$status" != 1 ]; then
       pushstep=checkheld
       return "$status"
