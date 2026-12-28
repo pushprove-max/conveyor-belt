@@ -48,7 +48,8 @@ pushbusy() { [ -n "${worker:-}" ] && [ -e "$PUSHSTATE.busy" ]; }
 # Only the parent reports pack and engine changes (packturn and samecode).
 pushstart() {
   rm -f "$PUSHSTATE.busy" || return 1
-  coproc PUSHWORK { inpushworker=1 pushworker >&2; }
+  # An assignment before the call would export the mark to every program of a push, its tests too.
+  coproc PUSHWORK { inpushworker=1; pushworker >&2; }
   worker=$!
 }
 # The loop forwards card and control wakes through the coprocess pipe. A burst needs only one check.

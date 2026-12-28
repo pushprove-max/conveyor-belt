@@ -327,6 +327,21 @@ t_pushworkernotices() {
     || fail "expected one pack error and one checkout notice: $out"
 }
 
+# Bug it catches: the worker's mark was exported, so a test file that a push ran took itself for the push worker and
+# printed no notice (pushworkernotices failed in each run before a push, and passed alone).
+t_pushworkerenv() {
+  workerfixture
+  local out
+  # shellcheck disable=SC2016 # evaluated by serveeng
+  out=$(unset inpushworker; serveeng "$SRC" '
+    cd "$R" || exit 1
+    pushworker() { echo "shell=${inpushworker:-} child=$(printenv inpushworker)"; }
+    pushstart || exit 1
+    wait "$worker"
+  ' 2>&1) || fail "worker failed: $out"
+  grep -qx "shell=1 child=" <<<"$out" || fail "the push worker's mark is missing in it or reaches its programs: $out"
+}
+
 # A stale checkout still pushes during the gap. Once restart is due, even a broken pick
 # must let the next turn pick while that push is in flight.
 t_pushgapbusy() {
