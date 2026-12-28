@@ -87,7 +87,7 @@ t_batchcardowed() {
   before=$(git -C "$origin" rev-parse main) || fail "read origin"
   loop control rules pushbatch=off >/dev/null || fail "disable batching"
   fx_in 'cd "$R" && ! push c7 7 && checkheld'
-  [ "$RC" = 0 ] && grep -qx s.test.sh "$STUB/ran" && grep -qx "check-$before" "$STUB/ran" &&
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/ran")" = "check-$before" ] &&
     [ "$(git -C "$origin" rev-parse main)" = "$before" ] ||
     fail "deferred checks lost on rule change: $(cat "$T/$CASE/run.out" "$STUB/ran" 2>&1)"
 }
