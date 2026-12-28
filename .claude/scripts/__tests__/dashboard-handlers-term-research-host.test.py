@@ -141,7 +141,7 @@ class ResearchHostConfigTests(unittest.TestCase):
                 (None, 'missing'),
             )
             with mock.patch.object(snap_facts, 'readjson', return_value=remote_host):
-                self.assertEqual(snap_facts.research_worktree('/unused', '/local/app', '/home/u'), '')
+                self.assertEqual(snap_facts.research_worktree('/unused', '/local/app', '/srv/u'), '')
 
     def test_term_lane_uses_host_research_config_and_reports_invalid_pack(self):
         # Bug (#4011 slice 1): _term_read_research() read only .conveyor/project.json, ignoring host-file

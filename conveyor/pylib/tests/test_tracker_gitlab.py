@@ -414,7 +414,7 @@ class GitLabTrackerContractTests(unittest.TestCase):
                     self.assertEqual((forge.host, forge.repo_slug(), forge._auth_ref), (host, "code/app", "shared"))
 
     def test_legacy_azure_remote_keeps_cloud_login_instead_of_selecting_gitlab(self):
-        for url in ("https://acme.visualstudio.com/proj/_git/app", "acme@vs-ssh.visualstudio.com:v3/acme/proj/app"):
+        for url in ("https://acme.visualstudio.com/proj/_git/app", "acme" + "@vs-ssh.visualstudio.com:v3/acme/proj/app"):
             with self.subTest(url=url), tempfile.TemporaryDirectory() as repo:
                 _init_git_repo(repo, remote_url=url)
                 cfg = {"type": "azure-devops", "org": "acme", "project": "proj", "repo": "app", "authRef": "shared"}

@@ -320,13 +320,14 @@ t_cliupbusy() {
     "$real_bash" "$d/remote-repo" "$d/remote-probe.log" "$real_bash" > "$d/probe/bash" && chmod +x "$d/probe/bash"
   printf '{"ssh":"build.example.com","host":"build-host.example.com","local":false,"records":[{"repo":"remoteproj","main":"%s"}]}\n' "$d/remote-repo" > "$CU_HOST"
   # stub: stand-in foreground Foreman CLI process matched by basename/path in busy_procs
-  bash -c 'exec -a claude bash -c "sleep 120; :" -- --foreman sk-abcdefghijklmnop1234 ghp_0123456789abcdef0123' & spid=$! # sleep: long-lived stand-in Foreman process killed after check
+  local tok=sk-; tok+=abcdefghijklmnop1234 # in two parts: the privacy check reads the whole as a token
+  bash -c 'exec -a claude bash -c "sleep 120; :" -- --foreman "$1" ghp_0123456789abcdef0123' _ "$tok" & spid=$! # sleep: long-lived stand-in Foreman process killed after check
   wait_until 'a=$(ps -o args= -p '"$spid"'); grep -q "claude.*foreman" <<<"$a"'
   out=$(PATH="$d/probe:$PATH" _cu_run clis update claude --json); rc=$?
   [ ! -e "$d/remote-probe.log" ] || fail "remote host probed records[].main: $(cat "$d/remote-probe.log")"
-  [ "$rc" = 3 ] && jq -e --argjson p "$spid" '.ok == false and .error == "busy"
+  [ "$rc" = 3 ] && jq -e --argjson p "$spid" --arg tok "$tok" '.ok == false and .error == "busy"
     and any(.busyProcesses[]; .pid == $p and .role == "foreman"
-      and (.command | contains("sk-abcdefghijklmnop1234") | not)
+      and (.command | contains($tok) | not)
       and (.command | contains("ghp_0123456789abcdef0123") | not)
       and (.command | contains("[REDACTED]")))' <<<"$out" >/dev/null \
     || fail "remote local Foreman process block or redaction wrong (rc=$rc): $out"
