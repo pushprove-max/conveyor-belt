@@ -24,12 +24,12 @@ t_reviewrv() {
   [[ $p != *shots* && ! -e $w.rv/shots ]] || fail "review named or copied a screenshot folder with no image: $p"
   rm -f "$w.shots.d/shots/note.txt"
 
-  mkdir -p "$w.shots.d/shots/page" || fail "cannot make the screenshot folder"
-  for file in mockup.html mockup.frames.txt shots.d/shots/page/view.png plan.md; do
+  mkdir -p "$w.shots.d/shots/page" "$w.attachments.d" || fail "cannot make the review inputs"
+  for file in mockup.html mockup.frames.txt shots.d/shots/page/view.png plan.md attachments.d/notes.txt; do
     echo "$file" > "$w.$file"
   done
   p=$(noshell "$w" brief instructions) || fail "review with attachments failed: $p"
-  for file in mockup.html mockup.frames.txt plan.md; do
+  for file in mockup.html mockup.frames.txt plan.md attachments.d; do
     diff -r "$w.$file" "$w.rv/$file" || fail "review lacks a copy of $file"
     [[ $p == *"$w.rv/$file"* ]] || fail "review did not direct the reader to $file: $p"
   done

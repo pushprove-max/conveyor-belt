@@ -425,6 +425,7 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
 # Canonical PreToolUse hook schema shared by Claude (.claude/settings.local.json) and non-Claude CLIs ($cfg/research.settings).
 RESEARCH_PRETOOLUSE='def research_pretooluse:
   [{matcher: "Bash", hooks: [hook(["conveyor/lanes/research.sh", "guard"]), hook(["conveyor/foreman/foreman.sh", "filing"])]},
+   {matcher: "Read", hooks: [hook(["conveyor/foreman/foreman.sh", "filing"])]},
    {matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [hook(["conveyor/lanes/research.sh", "guard"])]}];'
 
 claudesettings() {
@@ -594,7 +595,7 @@ start() {
   f=$(printf %q "$HERE/research-file")
   echo "# Shell commands can reach the network. Put each git clone in a new folder under $REPORT_DIR/."
   echo "# Work you want built: file it as an issue with $f <title> < <body file>. It starts held, and is built only once the owner says yes."
-  echo "# Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build."
+  "$HERE/research-file" --help || return 1
   echo "# Read an issue in this project: $f --view <issue> prints its title, state, labels, body and comments as JSON."
   echo "# Edit an issue in this project: $f --edit <issue> [--title <title>] < <body file> (bodies up to 65,536 characters)."
   echo "# Release held issues in this project: $f --release <issue>... (at most 20 issues at a time)."

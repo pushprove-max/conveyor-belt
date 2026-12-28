@@ -1513,6 +1513,10 @@ Lanes and the Foreman:
   is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
   branch. In a research lane, `research-file --view <issue>` reads one issue by number from the project
   repository and prints its title, state, labels, body and comments as JSON.
+  In either lane, run `research-file <title> [--mockup <file> | --no-mockup "<reason>"] [--attach <file>] < <body>`.
+  Use the same options for body edits. The pack setting `review.pageFiles` names paths that need a design or a reason.
+  For several views use `--view-click`, `--omit-view` and `--last`. Run `research-file --mockup-update <issue> <file>`
+  to replace the design. See [Lane files](lanes.md#lane-files).
   `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
   repository, refusing bodies over 65,536 characters or another repository's issue. In a research lane,
   `research-file --release <issue>...` releases up to 20 held issues in the project record, refusing missing or

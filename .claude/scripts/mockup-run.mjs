@@ -29,8 +29,8 @@ globalThis.Function = new Proxy(Function, {
 });
 
 const [mode, ...labels] = process.argv.slice(2);
-if (mode !== 'items' && mode !== 'html') {
-  process.stderr.write(`mockup-run.mjs: the first argument is items or html, not ${JSON.stringify(mode ?? '')}\n`, () => process.exit(2));
+if (!['items', 'html', 'views'].includes(mode)) {
+  process.stderr.write(`mockup-run.mjs: unknown mode ${JSON.stringify(mode ?? '')}\n`, () => process.exit(2));
   await new Promise(() => {});
 }
 // bare(doc): the drawn document's HTML with no <script> element and no on... attribute, so a browser that shows it
@@ -104,10 +104,54 @@ async function walk(w, views) {
   }
 }
 
+// A page switch can replace every tab. Visit the current page's tabs before switching pages.
+async function filingViews(win, requested) {
+  const views = new Set();
+  const choices = () => controls(win.document).filter(x => !x.off && (isView(x) ||
+    x.el.closest('nav, [role="navigation"], [role="tablist"]')));
+  const selected = x => x.el.matches('.active, [aria-selected="true"], [aria-current="page"]');
+  const groups = new Set(choices().map(x => x.el.closest('nav, [role="navigation"]')).filter(Boolean));
+  const primary = groups.size > 1 ? [...groups][0] : null;
+  const top = x => primary && primary.contains(x.el);
+  const visit = async (target, label, path, required = false) => {
+    const before = bare(target.document);
+    try { await click(target, [label], '--view-click', 'the mockup'); }
+    catch (error) {
+      if (required || !error.message.startsWith('--view-click ')) throw error;
+      return false;
+    }
+    if (before !== bare(target.document)) return true;
+    if (required) throw new Error(`Click opens nothing: ${path}`);
+    return false;
+  };
+  const tabs = async prefix => {
+    for (const x of choices().filter(x => !top(x) && !selected(x))) {
+      if (await visit(win, x.text, prefix + x.text)) views.add(prefix + x.text);
+    }
+  };
+  const pages = choices().filter(x => top(x) && !selected(x));
+  await tabs('');
+  for (const x of pages) {
+    if (!await visit(win, x.text, x.text)) continue;
+    views.add(x.text);
+    await tabs(x.text + ' > ');
+  }
+  if (views.size) views.add('initial');
+  for (const path of requested) {
+    if (path === 'initial') continue;
+    const fresh = await open();
+    try {
+      for (const label of path.split(' > ')) await visit(fresh, label, path, true);
+    } finally { fresh.close(); }
+  }
+  return [...views];
+}
+
 const w = await open();
 const pages = mode === 'html' ? [{ clicks: [], html: bare(w.document) }] : [];
 try {
-  for (const [n, label] of labels.entries()) {
+  if (mode === 'views') pages.push(...await filingViews(w, labels));
+  else for (const [n, label] of labels.entries()) {
     await click(w, [label], '--mockup-click', 'the mockup');
     if (mode === 'html') pages.push({ clicks: labels.slice(0, n + 1), html: bare(w.document) });
   }
@@ -116,6 +160,6 @@ try {
   await new Promise(() => {});
 }
 if (mode === 'html' && !labels.length) await walk(w, pages);
-const out = JSON.stringify(mode === 'html' ? pages : items(w.document));
+const out = JSON.stringify(mode === 'items' ? items(w.document) : pages);
 // The exit waits for the write: a mockup's timers would keep the process up.
 process.stdout.write(`${out}\n`, () => process.exit(0));

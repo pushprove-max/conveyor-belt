@@ -104,6 +104,8 @@ t_ocbuilderproxy() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor"
   echo '{"opencodeProxy":{"kind":"proxy","baseUrl":"http://localhost:4242","roles":{"builder":"proxy"}}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   cat > "$STUB/oc-cmd" <<'EOF'
+# Host worktrees have neither tool used by the mockup comparison.
+[ -f "$CONVEYOR_ENGINE/conveyor.sh" ] && [ -f "$CONVEYOR_ENGINE/../.claude/scripts/mockup-diff.mjs" ] || exit 1
 printf '%s\n' "$OPENCODE_CONFIG_CONTENT"
 EOF
   fx_in '

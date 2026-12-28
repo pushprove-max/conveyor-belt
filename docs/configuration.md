@@ -34,6 +34,10 @@ Some pack settings that this site names:
   If those assembled static rules exceed 65,536 bytes or no longer match the card prompt, Conveyor keeps all rules in
   the user message instead. Changing a file in `ruleFiles` changes the system-rule hash, so warm Claude sessions
   invalidate and the next fix starts a new session.
+- `review.pageFiles` lists project files and folders in `.conveyor/project.json`. End a folder name with `/`.
+  For example, `"pageFiles": [".claude/dashboard/"]` covers each page in that folder. The list starts empty.
+  When an issue names a listed path, both lanes require `--mockup <file>` or `--no-mockup "<reason>"`.
+  See [Lane files](lanes.md#lane-files) for `--attach`, view checks and `--mockup-update`.
 - `review.proof`: the proof a review finding needs. `any`, the default, takes any proof that can be reproduced. `real`
   asks for a proof with what the project really runs ([How a card goes](cards.md#review-and-the-judge)).
 - `review.trustPaths`: globs of your project's files at a trust boundary, written as `tests.patterns` takes them

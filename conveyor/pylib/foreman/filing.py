@@ -16,7 +16,15 @@ import subprocess
 import tempfile
 
 from ..snapshot.jqv import JqError, each, g, gsub, jin, opt, tostring
-from . import common, filing_data, filing_fast, filing_target, plugin_issue, run
+from . import (
+    common,
+    filing_data,
+    filing_fast,
+    filing_target,
+    lane_files,
+    plugin_issue,
+    run,
+)
 from . import common_filing as cf
 from .common_filing import ask, last_line
 from .filing_cause import (
@@ -249,9 +257,32 @@ def admit(expected=None, *, check_only=False):
     then, unless check_only, each record is marked and set to start new issues held, so an issue is held
     from its first sight, however long the command runs on; when a record cannot be set, or the command is to run in the background, the
     command is refused, naming each record, its main and why (filing_bad)."""
-    fast_verdict = filing_fast.fast_check(deny)
-    if fast_verdict is not None:
-        return fast_verdict
+    got = hook_command(run.IN)
+    internal = os.environ.get("CONVEYOR_LANE_FILER") == "1" and os.environ.get("CONVEYOR_LANE") == "research"
+    fast = filing_fast.fast_lane_context(got[0]) if got and not internal else None
+    if got and not internal and (os.environ.get("CONVEYOR_LANE") == "research" or fast is not None):
+        if files(run.IN):
+            deny(lane_files.HELP)
+            return False
+        if re.search(r"\bgh\b.*\bissue\b.*\bedit\b", filing_fast._FAST_STRIP_QUOTES.sub("", got[1]), re.DOTALL):
+            try:
+                edit = filing_fast.parse_gh_edit(strict_words(got[1]))
+            except Refused:
+                edit = None
+            if edit and any(opt.startswith(("--body", "-b", "-F")) for opt in edit[1]):
+                deny(lane_files.HELP)
+                return False
+            if not fast and not edit:
+                deny(lane_files.HELP)
+                return False
+        if fast is not None:
+            verdict = filing_fast.fast_check(deny)
+            if verdict is not None:
+                return verdict
+        notes = list(lane_files.activity(*got, fast))
+        if notes:
+            note = "\n".join(notes)
+            run.say({"systemMessage": note, "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}})
     bad = []
     early = common.foreman(run.SID) or os.environ.get("CONVEYOR_LANE") in ("research", "fast")
     if _refused(early, check_only):

@@ -98,6 +98,30 @@ worktrees and stashes, and write reports with here-documents. Only run scripts y
 Git refuses a push from the Research worktree or a clone in the lane. This setting prevents mistakes.
 It does not stop a command that changes the setting or uses the GitHub API through `gh`.
 
+## Lane files
+
+In Fast and Research, use `research-file` for new issues and body edits. A new issue starts held.
+For example, run `research-file "Change the tabs" --mockup reports/research/tabs.html --attach notes.txt < body.md`.
+Use `--edit <issue>` in place of the title to replace the body. Include the facts the builder needs.
+Use tracked paths, GitHub links or the names of files you attach. Repeat `--attach <file>` for up to ten files.
+The files stay on the build machine. The builder and reviewer get copies. A slice or follow-up
+gets the attachments with the parent’s mockup. Write dependencies on their own line, for example
+`Depends on: #7, #9`.
+
+When the body names a path in `review.pageFiles`, even by filename alone, give the approved HTML
+or use `--no-mockup "<reason>"`. On a body edit, this option removes the old approval and its view list.
+The Foreman sees the reason. If you give neither, the refusal lists recent HTML files from the last 14 days.
+For a design with several views, give each click path, for example `--view-click "Tests > Patterns"`.
+Use `--view-click initial` for the view you see before the first click. Name the HTML page in the body
+for the comparison and pictures. For a listed folder the filer uses its `index.html` when you name no page.
+Use `--omit-view "<view>"` for a view you intend to leave out. The filer lists views still to cover.
+Use `--last` on the final issue. It requires an issue or an explicit omission for each view.
+The comparison clicks the same controls on the mockup and the page. The card uses the tools
+from its Conveyor installation for the comparison and pictures.
+Run `research-file --mockup-update <issue> <file>` for each open issue after the design changes.
+The issue keeps its list of views.
+The lane tells you once when a changed mockup belongs to an issue already built or closed.
+
 Every CLI runs shell commands through `research-bash` and checks issue filing. The guard blocks
 edits outside the writable folders and edits to tracked files. To read an issue, file held issues or message
 the Foreman, sessions use `research-file` through the filer outside the sandbox.

@@ -27,6 +27,9 @@
 # refused a read (3).
 cardmockup() { # <worktree> <issue number> <issue json>
   local n=$2 j=$3 i=0 rc f
+  local bundle
+  bundle=$(jq -r '.body // "" | split("\n")[] | capture("^Stored files: (?<id>lane-[a-zA-Z0-9_-]+)\\r?$").id' <<<"$j") || return 1
+  [ -z "$bundle" ] || cardattachments "$1" "$n" "$bundle" || return 1
   rm -f "$1.mockup.html" "$1.mockup.frames.txt"
   [ "$n" != 0 ] && [ -f "$MOCKUPS/$n.html" ] || n=''
   [ -n "$n" ] || compgen -G "$MOCKUPS/*.html" > /dev/null || return 0
@@ -41,6 +44,11 @@ cardmockup() { # <worktree> <issue number> <issue json>
     [ "$rc" = 0 ] && [ -n "$j" ] || { echo "conveyor: issue #$n, which this card follows up, could not be read, so the card has no mockup from it" >&2; return 0; }
     n=''
   done
+  # A slice or review follow-up has no Stored files line for its inherited mockup.
+  if [ "$n" != "$2" ] && [ -f "$MOCKUPS/$n.bundle" ]; then
+    bundle=$(<"$MOCKUPS/$n.bundle") && [[ $bundle =~ ^lane-[a-zA-Z0-9_-]+$ ]] || { echo "invalid stored files for #$n"; return 1; }
+    cardattachments "$1" "$n" "$bundle" || return 1
+  fi
   cp "$MOCKUPS/$n.html" "$1.mockup.html" 2>/dev/null || { rm -f "$1.mockup.html"; echo "the engine could not copy the approved mockup $MOCKUPS/$n.html to $1.mockup.html"; return 1; }
   f=$(mockupframes "$1.mockup.html" 2>&1) && { [ -z "$f" ] || printf '%s\n' "$f" > "$1.mockup.frames.txt"; } \
     || { rm -f "$1.mockup.html" "$1.mockup.frames.txt"; echo "the engine could not write the frames of the approved mockup $MOCKUPS/$n.html to $1.mockup.frames.txt: ${f:0:300}"; return 1; }
@@ -48,6 +56,19 @@ cardmockup() { # <worktree> <issue number> <issue json>
   [ -z "$f" ] || printf '%s\n' "Its terminal frames as text: $1.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in the frame's order, its labels and its marks. Name each line that differs and why. $MOCKUPMARKS" \
     'The review reports a line of a changed terminal view that differs from its frame, with no reason in the issue, as a P2 finding.' \
     'The review reports a marked run of a changed terminal view that has another emphasis than its mark, with no reason in the issue, as a P2 finding.'
+}
+cardattachments() { # <worktree> <issue> <bundle>
+  local f
+  [ -d "$MOCKUPS/$3" ] || { echo "missing stored files for #$2 ($3)"; return 1; }
+  if [ -f "$MOCKUPS/$3/mockup.html" ] && [ ! -f "$MOCKUPS/$2.html" ]; then
+    echo "missing approved mockup for #$2 ($3)"
+    return 1
+  fi
+  for f in "$MOCKUPS/$3"/*; do
+    [ "${f##*/}" != mockup.html ] || continue
+    mkdir -p "$1.attachments.d" && cp "$f" "$1.attachments.d/" || { echo "could not copy $f"; return 1; }
+    printf 'Attached: %s.attachments.d/%s\n' "$1" "${f##*/}"
+  done
 }
 MOCKUPFRAMESMAX=200000
 # The sentence of the frames line that gives the marks of the frames (issue 2917) their meaning.

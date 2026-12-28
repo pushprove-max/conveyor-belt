@@ -285,6 +285,15 @@ class Research(Base):
     a process: the hook input it builds, and the gh it runs after, are what is under test, and only the real filer makes
     them."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        os.makedirs(cls.b + "/.conveyor")
+        with open(cls.b + "/.conveyor/project.json", "w") as f:
+            json.dump({}, f)
+        open(cls.b + "/.conveyor/test-full.sh", "w").close()
+        subprocess.run(["git", "-C", cls.b, "add", ".conveyor", "scripts"], check=True)
+
     def serve(self, title, body):
         """research-file --serve given one request in checkout B: (its JSON answer, the gh stub's record or None)."""
         stub = self.t + "/bin"

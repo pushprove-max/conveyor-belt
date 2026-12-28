@@ -154,12 +154,12 @@ t_lanefastedit() {
   fl_setup
   local -x CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> \"$FL_ASKLOG\""
 
-  # 1. PreToolUse allows gh issue edit for the Fast lane's own project (with or without matching -R).
+  # A direct body edit bypasses the lane file checks. Title-only edits still work.
   out=$(fl_pre "gh issue edit 5 --body-file b.md")
-  [ -z "$out" ] || fail "own-project gh issue edit without -R was refused: $out"
+  [[ $out == *research-file* ]] || fail "gh issue edit 5 --body-file b.md bypassed filer: $out"
   out=$(fl_pre "gh issue edit 5 -R example/alpha --title 'Updated'")
   [ -z "$out" ] || fail "own-project gh issue edit with matching -R was refused: $out"
-  out=$(fl_pre "gh issue edit 5 --repo=EXAMPLE/ALPHA --body-file b.md")
+  out=$(fl_pre "gh issue edit 5 --repo=EXAMPLE/ALPHA --title New")
   [ -z "$out" ] || fail "own-project gh issue edit with case-different matching --repo was refused: $out"
 
   # 2. Unrelated search/git/commit/heredoc commands mentioning edit or release are not falsely refused (E2).
@@ -172,8 +172,7 @@ t_lanefastedit() {
   out=$(fl_pre $'git add -A && git commit -m "$(cat <<\'EOF\'\nfix: scope control release to project\nEOF\n)"')
   [ -z "$out" ] || fail "chained git add && git commit heredoc mentioning control release was falsely refused: $out"
   out=$(fl_pre $'gh issue create --title "note" --body "$(cat <<\'EOF\'\nmentions gh issue edit and control release\nEOF\n)"')
-  ! jq -e '.hookSpecificOutput.permissionDecisionReason // "" | contains("single plain command")' <<<"$out" >/dev/null \
-    || fail "gh issue create heredoc mentioning gh issue edit was falsely refused as fast lane command: $out"
+  [[ $out == *research-file* ]] || fail "gh issue create heredoc bypassed filer: $out"
 
   # 2b. Benign Fast lane commands and read-only gh commands remain allowed quietly even when PreToolUse forwards them.
   for ok in "ls -la" "gh issue view 5" "git add -- conveyor/tests/stubs/gh"; do
@@ -225,14 +224,36 @@ t_lanefastedit() {
 }
 
 fl_probe_setup() {
-  local pin=4234567890123456789012345678901234567890
   setup '[]'
+  fl_install
+}
+fl_install() {
+  local pin=4234567890123456789012345678901234567890
   XDG_DATA_HOME=$STUB/data
   mkdir -p "$XDG_DATA_HOME/conveyor/versions"
   ln -s "$SRC/.." "$XDG_DATA_HOME/conveyor/versions/$pin" || fail "install Fast lane guards"
   tune --arg pin "$pin" '.plugin = {commit:$pin}'
 }
 
+# Fast and Research commands used to file directly without checking for a design.
+t_lanefastfiles() {
+  local out cli lane
+  local -x XDG_DATA_HOME
+  fl_setup
+  fl_install
+  mkdir -p "$FL/reports/research"
+  echo '<p>view</p>' > "$FL/reports/research/view.html"
+  tune '.review.pageFiles=[".claude/dashboard/"]'
+  out=$(cd "$FL" && "$SRC/lanes/research-file" Page <<<'.claude/dashboard/test.js' 2>&1) && fail "fast filed without mockup"
+  [[ $out == *--mockup*reports/research/view.html* ]] || fail "missing fast candidate: $out"
+  for cli in claude codex opencode antigravity; do
+    for lane in fast research; do
+      out=$(cd "$R" && CONVEYOR_LANE=$lane CONVEYOR_RESEARCH_CLI=$cli python3 "$SRC/lanes/fast-check.py" "$cli" \
+        'gh issue create --title Page --body text' 2>&1) && fail "$cli $lane allowed gh issue create --title Page --body text"
+      [[ $out == *research-file* ]] || fail "$cli $lane gh issue create --title Page --body text bypassed filer: $out"
+    done
+  done
+}
 # A broken shell used to pass create and each terminal start without a probe.
 t_lanefastprobe() {
   local lane out action start noclaude

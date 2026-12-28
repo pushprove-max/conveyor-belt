@@ -26,5 +26,5 @@ is_fast() {
 jq -e -f "${BASH_SOURCE[0]%/*}/files.jq" <<<"$in" >/dev/null 2>&1 \
   || { [ "$1" = filed ] && [[ $in == *PostToolUse* ]] && jq -e '.hook_event_name == "PostToolUse" and ((.tool_input.command // "") | gsub("\\\\\\n|[\"'\''\\\\]+"; "") | (test("\\bgh\\b") and test("\\bissue\\b") and test("\\bedit\\b")))' <<<"$in" >/dev/null 2>&1; } \
   || { [ "$1" = filing ] && jq -e '.tool_input.command // "" | test("testissue|\\bcard\\b")' <<<"$in" >/dev/null 2>&1; } \
-  || { [ "$1" = filing ] && is_fast; } || exit 0
+  || { [ "$1" = filing ] && { [ "${CONVEYOR_LANE:-}" = research ] || is_fast; }; } || exit 0
 exec "${BASH_SOURCE[0]%/*}/../../shim.sh" conveyor/foreman/foreman.sh "$1" <<<"$in"

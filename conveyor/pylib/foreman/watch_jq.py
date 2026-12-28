@@ -106,7 +106,7 @@ PROBLEMS_BODY = r'''
     (($ARGS.named.filed // []) as $filed | $snap.open.held | arrays | .[] | objects | select(.issue | numbers) | .issue as $i
       | select((IN($filed[]; $i) | not) and any(.reasons | arrays | .[]; objects | .kind == "you" and .new == true))
       | ["newheld:\($i)", "new, not released", "#\($i)",
-        "#\($i) is held as new, not released, and the Foreman did not file it: \(.title | one) (opened by @\((.by | objects | .login | strings) // "unknown")); ask the owner, then conveyor.sh control release \($i) in its record builds it"]),
+        "#\($i) is held as new, not released, and the Foreman did not file it: \(.title | one) (opened by @\((.by | objects | .login | strings) // "unknown"))\(if .mockupNote then " " + (.mockupNote | one) else "" end); ask the owner, then conveyor.sh control release \($i) in its record builds it"]),
     (.blocked[] | ["blocked:\(.card)", "blocked", ref, "\(who) is blocked since \(.since): \(.reason | one)\($asof)"]),
     # A stopped engine is one item, idle or not, naming the cards it holds; a card under it is not listed again.
     # A held card whose own process is stopped too names that one as well: resuming the engine leaves it stopped.

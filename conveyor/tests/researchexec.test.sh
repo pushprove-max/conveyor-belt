@@ -115,7 +115,7 @@ t_researchexec() {
   jq -e --arg j "$engine/lanes/research-bash" --arg r "$w/reports/research" --arg ld "$ld" \
     '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers and (has("mcpServers") | not)
      and .env.CLAUDE_CODE_SHELL == $j and .env.CONVEYOR_RESEARCH_REPORTS == $r and .env.CONVEYOR_RESEARCH_DIR == $ld
-     and (.hooks.SessionStart | length == 1) and (.hooks.PreToolUse | length == 2)
+     and (.hooks.SessionStart | length == 1) and (.hooks.PreToolUse | map(.matcher) == ["Bash","Read","Edit|Write|MultiEdit|NotebookEdit"])
      and (.hooks.PostToolUse | length == 1) and (.hooks.PostToolUseFailure | length == 1)' \
     "$w/.claude/settings.local.json" >/dev/null || fail "claude settings missing guard hooks/env"
   [ ! -w "$w/a.txt" ] || fail "claude exec left tracked file writable"
@@ -138,7 +138,7 @@ t_researchexec() {
      and (.args | all(startswith("mcp_servers.") | not))
      and (.args | any(. == "approvals_reviewer=\"auto_review\""))' "$rec" >/dev/null \
     || fail "codex exec wrong guard, env or MCP settings: $(cat "$rec")"
-  jq -e '.hooks.PreToolUse | length == 2' "$cfg/research.settings" >/dev/null \
+  jq -e '.hooks.PreToolUse | map(.matcher) == ["Bash","Read","Edit|Write|MultiEdit|NotebookEdit"]' "$cfg/research.settings" >/dev/null \
     || fail "codex exec did not write research.settings PreToolUse hooks"
   [ ! -w "$w/a.txt" ] || fail "codex exec left tracked file writable"
 
@@ -279,7 +279,7 @@ t_researchexecoverride() {
      and (.args | all(startswith("mcp_servers.") | not))
      and (.args | any(. == "approvals_reviewer=\"auto_review\""))' "$rec" >/dev/null \
     || fail "codex override exec wrong argv, env, or MCP settings: $(cat "$rec")"
-  jq -e '.hooks.PreToolUse | length == 2' "$cfg/research.settings" >/dev/null \
+  jq -e '.hooks.PreToolUse | map(.matcher) == ["Bash","Read","Edit|Write|MultiEdit|NotebookEdit"]' "$cfg/research.settings" >/dev/null \
     || fail "codex override exec did not write research.settings PreToolUse hooks"
   [ ! -w "$w/a.txt" ] || fail "codex override exec left tracked file writable"
   jq -e '.lanes.research == {cli:"claude", model:"m", effort:"high"}' "$R/.conveyor/project.json" >/dev/null \

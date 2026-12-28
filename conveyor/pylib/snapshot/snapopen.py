@@ -154,6 +154,10 @@ def heldrow(s, x, u, mine):
          "created": x.get("createdAt"), "parent": None if pm is None else tonumber(pm["n"]), "reasons": why,
          "released": rel.get("at") if isinstance(rel, dict) else rel, "umbrella": alt(fl, pn or None), "sliceCards": sc,
          "landedOpen": landedopen(why), **s.byis(x), **s.issmeta(x, n)}
+    for line in (x.get("body") or "").splitlines():
+        if line.startswith("Mockup: none (") and line.endswith(")"):
+            r["mockupNote"] = line
+            break
     if isinstance(rel, dict) and rel.get("changed") is not None and jin(n, mine):
         r["changed"] = {"by": rel["changed"], "before": alt(i["rb"].get(tostring(n)), None), "now": alt(x.get("body"), "")}
     return r

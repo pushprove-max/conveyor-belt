@@ -540,14 +540,26 @@ export function drawn(arg, wait = DATA_WAIT_MS, clicks = []) {
   if (!ok) throw new Error('its run gave no drawn page for each view');
   return list;
 }
-// shotViews(arg): {views, note}, the views of mockup argument arg that conveyor.sh shots pictures: drawn()'s,
-// with an empty note. Without jsdom only a static mockup can use the file as read.
-export function shotViews(arg) {
-  let found = true;
-  try { createRequire(import.meta.url).resolve('jsdom'); } catch { found = false; }
-  if (found) return { views: drawn(arg, DATA_WAIT_MS), note: '' };
+
+// Lane filing needs all navigation paths, including pages past the picture limit.
+export function filingViews(arg, paths) {
+  if (staticWithoutJsdom(arg) !== undefined) {
+    if (paths.some(p => p !== 'initial')) throw new Error('jsdom is required to check --view-click');
+    return [];
+  }
+  return runChild(arg, DATA_WAIT_MS, 'views', paths);
+}
+function staticWithoutJsdom(arg) {
+  try { createRequire(import.meta.url).resolve('jsdom'); return undefined; }
+  catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
   const html = readCapped(address(arg).file);
   if (/<script[\s/>]|<[a-z][^<>]*[\s/]on\w+\s*=/i.test(html)) throw new Error('jsdom is required to draw a scripted mockup');
+  return html;
+}
+// Without jsdom only a static mockup can use the file as read.
+export function shotViews(arg) {
+  const html = staticWithoutJsdom(arg);
+  if (html === undefined) return { views: drawn(arg, DATA_WAIT_MS), note: '' };
   return {
     views: [{ clicks: [], html }],
     note: 'jsdom cannot be loaded beside mockup-diff.mjs, so the mockup is pictured as its file is, with its scripts off, and no view that a click opens is pictured',

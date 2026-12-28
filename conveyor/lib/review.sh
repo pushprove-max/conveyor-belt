@@ -216,6 +216,8 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
     || { echo "the port's difference could not be written for the review"; return 1; }
   [ ! -f "$1.mockup.html" ] || { cp "$1.mockup.html" "$1.rv/mockup.html" && p+=" The approved mockup ($1.mockup.html) is at $1.rv/mockup.html: read it there."; } \
     || { echo "the approved mockup could not be written for the review"; return 1; }
+  [ ! -d "$1.attachments.d" ] || { cp -R "$1.attachments.d" "$1.rv/attachments.d" && p+=" The attached files are in $1.rv/attachments.d: read them there."; } \
+    || { echo "the attachments could not be written for the review"; return 1; }
   [ ! -f "$1.mockup.frames.txt" ] || { cp "$1.mockup.frames.txt" "$1.rv/mockup.frames.txt" && p+=" The mockup frames ($1.mockup.frames.txt) are at $1.rv/mockup.frames.txt: read them there."; } \
     || { echo "the mockup frames could not be written for the review"; return 1; }
   if [ -d "$1.shots.d/shots" ] && IFS= read -r -d '' shot < <(shotfind "$1.shots.d/shots") && [ -n "$shot" ]; then

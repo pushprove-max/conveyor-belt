@@ -325,6 +325,8 @@ export const decide = (settings, dir, read) => { try {
     no(`conveyor: this call names .agents/, which holds the ${researchLane(settings) ? "research lane" : "card"}'s guard hook (.agents/hooks.json): refused`)
   if (settingsclear(settings, dir, map[0], input)) yes()
   const rewrite = screen(settings, dir, cwd, call.conversationId, map[0], input)
+  // Research records opened mockups through a Read hook. Keep auto-approval after that hook allows the read.
+  if (!rewrite && map[0] === "Read" && researchLane(settings)) yes()
   if (!rewrite) return null
   // A command a guard rewrote (bounded, or wrapped, as a guard that counts its runs records it) runs as rewritten:
   // agy merges overwrite into the call's arguments before it runs it.

@@ -37,4 +37,14 @@ mockupput() { # <issue> <file | ->
   mv -f "$tmp" "$MOCKUPS/$1.html" || { rm -f "$tmp"; echo "conveyor: mockup: $MOCKUPS/$1.html could not be written: nothing stored" >&2; return 1; }
   echo "conveyor: the mockup of issue $1 is stored: $MOCKUPS/$1.html"
 }
-[ "${1-}" != mockup ] || mockupput "${@:2}"
+if [ "${1-}" = mockup ]; then
+  if [ "${2-}" = --lane ]; then
+    result=$(python3 -IS -c 'import sys; sys.path.insert(0,sys.argv[1]); from pylib.foreman.lane_files import main; main(sys.argv[2:])' "$CODE" record "$MOCKUPS" "${@:3}") || return 1
+    if [ "${3-}" = stage ] && [ -f "$MOCKUPS/$result/mockup.html" ]; then
+      why=$(mockupnot "$MOCKUPS/$result/mockup.html") || { echo "mockup $why" >&2; return 1; }
+    fi
+    printf '%s\n' "$result"
+  else
+    mockupput "${@:2}"
+  fi
+fi
