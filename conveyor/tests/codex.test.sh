@@ -246,16 +246,17 @@ t_codexapi() {
 # went into the reason's first line.
 t_codexapiwords() {
   cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
+  G=$STUB sandboxstubs
   occlis null
   # shellcheck disable=SC2016 # expanded in the codex stub
   printf '%s\n' 'echo x >> "$STUB/cx-tries"; echo "{\"type\":\"thread.started\",\"thread_id\":\"th-7\"}"' \
     'echo "{\"type\":\"error\",\"message\":\"exceeded retry limit, last status: 429 Too Many Requests at https://demo:pw123@example.com/\"}"' \
     'echo "API Error: 429; its events are kept in https://demo:pw123@example.com/" >&2; exit 1' > "$STUB/cx-cmd"
-  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."; echo "rc=$?"'
+  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue." > "$STUB/reason"; echo "rc=$?"'
   [ "$(wc -l < "$STUB/cx-tries")" = 5 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] \
-    && grep -q '^the model API refused (429) at each of 5 tries' <<<"$(head -n 1 "$T/$CASE/run.out")" \
-    || fail "a Codex build the API kept refusing did not fail after 5 tries naming the status: $(wc -l < "$STUB/cx-tries") tries, $(cat "$T/$CASE/run.out")"
-  ! grep -qE 'pw123|example\.com|exceeded retry limit' "$T/$CASE/run.out" || fail "the refused Codex build's reason holds Codex's words: $(cat "$T/$CASE/run.out")"
+    && grep -q '^the model API refused (429) at each of 5 tries' <<<"$(head -n 1 "$STUB/reason")" \
+    || fail "a Codex build the API kept refusing did not fail after 5 tries naming the status: $(wc -l < "$STUB/cx-tries") tries, $(cat "$STUB/reason" "$T/$CASE/run.out")"
+  ! grep -qE 'pw123|example\.com|exceeded retry limit' "$STUB/reason" "$T/$CASE/run.out" || fail "the refused Codex build's reason holds Codex's words: $(cat "$STUB/reason" "$T/$CASE/run.out")"
 }
 # Bug: a Codex build whose subscription login failed, and that the API then refused through the fallback proxy at
 # all 5 tries, kept the words below bothsaid()'s first line (Codex's own, from both routes) on its reason, which
@@ -280,6 +281,7 @@ t_codexapiproxy() {
 # of the fifth refusal names the status alone.
 t_codexapiswitch() {
   cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; seatset model m claude
+  G=$STUB sandboxstubs
   occlis null
   # shellcheck disable=SC2016 # expanded in the claude stub
   echo 'echo x >> "$STUB/cl-tries"; echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"API Error: 529 Overloaded\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}"; exit 1' > "$STUB/build"
@@ -288,11 +290,11 @@ t_codexapiswitch() {
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
   local moved='sleep() { [ "${FUNCNAME[1]}" != apirun ] || [ "$try" != 4 ] || { jq ".model.model = \"cx-1\" | .model.cli = \"codex\"" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL"; }; command sleep "$@"; }; ' # sleep: the engine's wait before the fifth try, which moves the seat as `control model codex` does
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
-  fx_in "$moved"'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."; echo "rc=$?"'
+  fx_in "$moved"'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue." > "$STUB/reason"; echo "rc=$?"'
   [ "$(wc -l < "$STUB/cl-tries")" = 4 ] && [ "$(wc -l < "$STUB/cx-tries")" = 1 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] \
-    && grep -q '^the model API refused (429) at each of 5 tries' <<<"$(head -n 1 "$T/$CASE/run.out")" \
-    || fail "a Claude build moved to Codex before its fifth refused try did not run 4 Claude tries, 1 Codex try and fail naming the status: $(wc -l < "$STUB/cl-tries") and $(wc -l < "$STUB/cx-tries") tries, $(cat "$T/$CASE/run.out")"
-  ! grep -qE 'pw123|example\.com' "$T/$CASE/run.out" || fail "the fifth refusal, on Codex, put Codex's words in the reason: $(cat "$T/$CASE/run.out")"
+    && grep -q '^the model API refused (429) at each of 5 tries' <<<"$(head -n 1 "$STUB/reason")" \
+    || fail "a Claude build moved to Codex before its fifth refused try did not run 4 Claude tries, 1 Codex try and fail naming the status: $(wc -l < "$STUB/cl-tries") and $(wc -l < "$STUB/cx-tries") tries, $(cat "$STUB/reason" "$T/$CASE/run.out")"
+  ! grep -qE 'pw123|example\.com' "$STUB/reason" "$T/$CASE/run.out" || fail "the fifth refusal, on Codex, put Codex's words in the reason: $(cat "$STUB/reason" "$T/$CASE/run.out")"
 }
 
 # Bug (#495): a build that changes nothing and leaves no reply was blocked as "nothing to review", with no word that it

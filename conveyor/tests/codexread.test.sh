@@ -70,9 +70,9 @@ EOF
     for step in build fix; do
       fields=$(session1 "$FXWT" brief "$step" "${step/build/builder}") && record c7 7 "$step" ok "$fields" || exit 1
       jq -s --arg s "$step" "map(select(.step == \$s))" "$ST/cards.jsonl" | stepsusd
-    done'
-  [ "$RC" = 0 ] && [ "$(tail -2 "$T/$CASE/run.out")" = $'0.03\n0.015' ] ||
-    fail "wrong build and resumed fix prices: $(cat "$T/$CASE/run.out"); $(st .usage)"
+    done > "$T/$CASE/prices"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/prices")" = $'0.03\n0.015' ] ||
+    fail "wrong build and resumed fix prices: $(cat "$T/$CASE/prices" "$T/$CASE/run.out"); $(st .usage)"
 }
 
 # A completed fix used to charge every earlier turn again. These are the token_count totals at three
@@ -307,8 +307,8 @@ EOF
     watch "$p" "$d/out" "$d/live2" build cx-1 codex low codex
     u2=$(jq -c ".usage" <<<"$WATCHED")
     u3=$(liveusage | jq -c "$CODEXUSAGE[.] | codexusage | {input, write, write1h: 0, read, output}")
-    printf "%s\n%s\n%s\n" "$u1" "$u2" "$u3"'
+    printf "%s\n%s\n%s\n" "$u1" "$u2" "$u3" > "$d/usage"'
   local want='{"input":5,"write":2,"write1h":0,"read":6,"output":3}'
-  [ "$RC" = 0 ] && [ "$(cat "$d/run.out")" = "$want"$'\n'"$want"$'\n'"$want" ] \
-    || fail "watch() or liveusage() for Codex rollout and turn.completed disagreed with codexusage (exit $RC): $(cat "$d/run.out")"
+  [ "$RC" = 0 ] && [ "$(cat "$d/usage")" = "$want"$'\n'"$want"$'\n'"$want" ] \
+    || fail "watch() or liveusage() for Codex rollout and turn.completed disagreed with codexusage (exit $RC): $(cat "$d/usage" "$d/run.out")"
 }
