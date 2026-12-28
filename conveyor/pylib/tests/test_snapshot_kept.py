@@ -227,10 +227,13 @@ class SnapshotRows(unittest.TestCase):
                         self.assertEqual(records.state.append(self.st, "cards"), 0)
                 return out
 
+            err = io.StringIO()
             with mock.patch.object(hook_obj, hook_name, trigger):
-                k, rc = records.copy(f, self.asm.ISSUES, io.StringIO(), config)
+                k, rc = records.copy(f, self.asm.ISSUES, err, config)
             self.assertEqual(rc, 0)
             self.assertTrue(appended)
+            # A later append must not make the current snapshot report a spurious rebuild.
+            self.assertNotIn("card summaries are rebuilding", err.getvalue())
             self.assertIsNotNone(k.export)
             return k
 

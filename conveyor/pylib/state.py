@@ -486,9 +486,11 @@ def answers(folder, asks, *, config=None, extra=None):
     for write in (False, True):
         db = opened(folder, need, write=write, picks=picks, config=config)
         try:
-            result = [_run_ask(db, folder, q, a) for _, q, a in asks]
+            # The summary export checks live file stamps. Do that before reading the
+            # lines, while a later append can only affect the next snapshot.
             if extra is not None:
                 extra(db)
+            result = [_run_ask(db, folder, q, a) for _, q, a in asks]
             db.commit()
             return result
         except HistoryChanged:
