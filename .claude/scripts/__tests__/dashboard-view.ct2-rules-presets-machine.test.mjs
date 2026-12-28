@@ -3,12 +3,28 @@
 // answered a Change preset for it and later snapshots come (parts/rules-presets.js heardOver()).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { advance, deliver, next, full, settle, act, panel, cases, TA, T0, record, clone } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { pick } = TA;
 const iso = (t) => new Date(t).toISOString();
+
+test('Factory default v4: retired bugproof, mutwhen and mutmin must not show false changes or offer Put back', () => {
+  const d = full(), r = d.panels.rules.data;
+  const shipped = JSON.parse(readFileSync(new URL('../../../conveyor/lib/presets.json', import.meta.url), 'utf8')).presets;
+  const preset = shipped.find((p) => p.id === 'factory-default');
+  const set = clone(preset.set);
+  Object.assign(set.rules, { bugproof: false, mutwhen: 'off', mutmin: 70 });
+  r.presets = { presets: [{ ...preset, builtin: true }] };
+  Object.assign(r.control, clone(set), { preset: { id: preset.id, version: 4, set } });
+  const w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, d);
+  const bar = panel(w, 'rules-presets').querySelector('.pre-bar');
+  assert.match(bar.textContent, /sample has this preset's rules/);
+  assert.equal(bar.querySelector('[data-act="preset-putback"]'), null);
+});
 
 // Bug it catches: the answer stood while each snapshot held the record it was answered over, so after
 // `conveyor.sh preset undo` put widgetshop's old record back, the row named the undone preset for good.

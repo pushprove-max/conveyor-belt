@@ -283,7 +283,9 @@
     const f = rec && rec.preset && typeof rec.preset === 'object' ? rec.preset : null;
     if (!f) return null;
     const p = byId(f.id), set = f.set && typeof f.set === 'object' ? f.set : {};
-    return { p, field: f, set, changed: flat(set).filter(([k, v]) => !alike(at(rec, k), v)).map(([k]) => k), ready: p && p.version > f.version ? p.version : null };
+    // Older applied presets can still name rules that Put back can no longer set.
+    const changed = flat(set).filter(([k, v]) => (UNDER.has(k) || Object.hasOwn(set, k)) && !alike(at(rec, k), v)).map(([k]) => k);
+    return { p, field: f, set, changed, ready: p && p.version > f.version ? p.version : null };
   }
   // The name of the preset in force: its id when it is no longer in the list.
   const named = (f) => (f.p ? f.p.name : typeof f.field.id === 'string' && f.field.id ? f.field.id : 'the preset');
