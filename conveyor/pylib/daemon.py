@@ -7,7 +7,9 @@ Usage: python3 -S -m pylib.daemon <sock>                        (state.py --daem
        python3 -S -m pylib.daemon --ask <sock> <folder> [args]  (calls the records module; exit 69 on transport error)
 
 A call: 'M' <module>, optional, first (with none, the module is state); 'F' <folder>; 'A' <arg> for each arg; 'D';
-then, when the module reads the call's stdin (its reads(args)), 'I' <stdin bytes> until 'E'. A call whose module
+then, when the module reads the call's stdin (its reads(args)), 'I' <stdin bytes> until 'E'.
+For records, 'D' with payload 'H' permits empty 'H' progress frames. Older servers ignore the payload.
+A call whose module
 does not read its stdin is answered without waiting for its end. The answer is the call's stderr ('R', each write sent
 as it is made), its stdout ('O') and its exit code ('X'), as a call of the module run on its own gives them. A module the daemon does not serve, and
 any other frame order, are refused with exit 2. The daemon prints "ready" on stdout once it listens, and runs until a
@@ -32,7 +34,12 @@ import sqlite3
 import struct
 import sys
 import threading
+from time import monotonic
 from typing import Any
+
+HEARTBEAT = 5
+IDLE = 30
+TOTAL = 300
 
 # A module the daemon serves: run(folder, args) -> exit code, reads(args) -> whether the call sends stdin, setup().
 Module = collections.namedtuple("Module", "run reads setup")
@@ -75,13 +82,22 @@ class Stream:
         return getattr(self.real if s is None else s, a)
 
 
-def frame(c):
+def remaining(deadline):
+    left = deadline - monotonic()
+    if left <= 0:
+        raise TimeoutError("record server timed out")
+    return left
+
+
+def frame(c, deadline=None):
     """The next frame of the connection c, as (type, payload); (None, b"") when it ends first."""
     got = []
     for n in (5, None):
         b = bytearray()
         n = n or struct.unpack(">I", got[0][1:])[0]
         while len(b) < n:
+            if deadline is not None:
+                c.settimeout(remaining(deadline))
             x = c.recv(min(n - len(b), 1 << 20))
             if not x:
                 return None, b""
@@ -100,6 +116,8 @@ def frames(c, more, end, what):
         t, p = frame(c)
     if t != end:
         fail(f"the daemon got the frame {t!r} where {what} belongs")
+    if end == b"D" and p == b"H":
+        REQ.heartbeat = True
     return got
 
 
@@ -130,6 +148,16 @@ class Live(io.TextIOBase):
     def __init__(self, c):
         super().__init__()
         self.c = c
+        self.nextbeat = monotonic() + HEARTBEAT
+
+    def progress(self):
+        if (now := monotonic()) >= self.nextbeat:
+            self.nextbeat = now + HEARTBEAT
+            if turn := getattr(REQ, "turn", None):
+                with turn:
+                    turn.notify_all()
+            if REQ.heartbeat:
+                self.c.sendall(wire((b"H", b"")))
 
     def writable(self):
         return True
@@ -149,6 +177,7 @@ def request(c):
     is written (Live), then 'O' <stdout>, 'X' <exit code>. A database or file error that would end the module with a
     traceback ends the call with 1."""
     REQ.data, REQ.out, REQ.err = None, io.StringIO(), Live(c)
+    REQ.heartbeat = False
     try:
         m, folder, args = called(c)
         code = m.run(folder, args)
@@ -266,9 +295,34 @@ def statemod():
     return state
 
 
+class FolderTurn:
+    """Wake queued questions only when this folder's holder advances or finishes."""
+    def __init__(self):
+        self.changed = threading.Condition()
+        self.busy = False
+
+    def __enter__(self):
+        while True:
+            with self.changed:
+                if not self.busy:
+                    self.busy = True
+                    REQ.turn = self.changed
+                    return self
+                self.changed.wait()
+            # Send outside the condition. A slow reader must not block the holder.
+            if getattr(REQ, "heartbeat", False):
+                REQ.err.progress()
+
+    def __exit__(self, *_):
+        with self.changed:
+            REQ.turn = None
+            self.busy = False
+            self.changed.notify_all()
+
+
 def statesetup():
     st = statemod()
-    st.tables.MEMLOCK, st.tables.NEWLOCK, st.DAEMON = threading.Lock(), threading.Lock, sys.modules[__name__]
+    st.tables.MEMLOCK, st.tables.NEWLOCK, st.DAEMON = threading.Lock(), FolderTurn, sys.modules[__name__]
 
 
 def staterun(folder, args):
@@ -346,16 +400,24 @@ def ask(path, folder, *args):
     """Bound the loop's read even if the server stops responding. Only transport failures return 69."""
     import socket
     request = wire((b"M", b"records"), (b"F", os.fsencode(folder)),
-                   *((b"A", os.fsencode(a)) for a in args), (b"D", b""))
+                   *((b"A", os.fsencode(a)) for a in args), (b"D", b"H"))
     if MODULES["records"].reads(args):
         request += wire((b"I", sys.stdin.buffer.read()), (b"E", b""))
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
-        c.settimeout(30)
+        start = monotonic()
+        limit = start + TOTAL
+        deadline = min(limit, start + IDLE)
         try:
+            c.settimeout(remaining(deadline))
             c.connect(path)
+            c.settimeout(remaining(deadline))
             c.sendall(request)
             while True:
-                kind, data = frame(c)
+                kind, data = frame(c, deadline)
+                remaining(deadline)
+                deadline = min(limit, monotonic() + IDLE)
+                if kind == b"H" and not data:
+                    continue
                 if kind == b"X" and len(data) == 4:
                     return struct.unpack(">I", data)[0]
                 if kind not in (b"O", b"R"):

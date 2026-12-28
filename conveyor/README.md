@@ -360,8 +360,11 @@ behind. They hold its run lock, and no loop is over them. When `loop.json` names
 next `run` or `serve` stops those processes, says so on one line and takes the lock. `conveyor.sh health` then says
 `"loop": false` until that start, as the snapshot does.
 
-If the record server stops answering, the loop reports the fault and restarts the server
-at once. If the server fails again on the next check, the loop says why it stops.
+The loop waits up to 30 seconds for the record server to show progress. Each sign of progress
+starts that wait again. While a question waits for another to finish in the same state folder,
+progress on that other question counts too. The loop gives one question at most 5 minutes. If either wait ends
+without an answer, or the connection breaks, the loop reports the fault and restarts the server.
+If the server fails again on the next check, the loop says why it stops.
 
 For failures in `open`, `ended`, `count` or `picks`, the loop names the step and retries after 1 second.
 Cards in flight keep running. On the fifth failure in a row across these steps, the loop gives the reason and stops.

@@ -5,7 +5,7 @@ import os
 import sys
 from types import SimpleNamespace
 
-from . import pickhist, schema, tables, views
+from . import pickhist, progress, schema, tables, views
 from .snapshot.upnext import END, priorities, redfix, urgent
 
 SOURCES = {"cards": tables.TABLES["cards"], **pickhist.SOURCES}
@@ -27,6 +27,7 @@ def refresh(path, cache):
     for line in views.records(added, first, required=("card",)):
         cards.setdefault(line["card"], []).append(line)
         lines.append(line)
+        progress()
     cache[path] = key, data, first + added.count(b"\n"), cards, lines
     return cards, lines
 
@@ -62,6 +63,7 @@ def processes(cards, question):
     from .snapshot.acts import tsv
 
     for card in sorted(cards):
+        progress()
         rows = cards[card]
         filing = question == "revivefiling"
         if filing:
@@ -145,12 +147,15 @@ def nextcards(folder, cache, cards, lines, request):
     from .snapshot.release import pendingreds
     from .snapshot.upnext import check_inputs, pickanswer, upnext
     ended, archive = read(folder, cache, "ended")
+    progress()
     history = landedtsv(SimpleNamespace(st=folder)) + archive + lines
     old = read(folder, cache, "retried")[1]
+    progress()
     if "branch" in request:
         f = SimpleNamespace(main=request["main"], o=request)
         request["off"] = offlanded(f, [r["sha"] for r in history if r.get("issue") == 0
                                        and r.get("step") == "landed" and r.get("sha")])
+    progress()
     if "all" in request:
         rows = upnext(request["issues"], history, old, request)
         limit = request["release"]
@@ -161,6 +166,7 @@ def nextcards(folder, cache, cards, lines, request):
                           request["own"], request["reds"], reds, request["entries"], request["nowMax"],
                           request.get("offCap", ()), request.get("others", ()))
     priority["held"].update(request.get("held", ()))
+    progress()
     return pickanswer(history, old, request, reds, priority)
 
 
@@ -179,6 +185,7 @@ def priority(q, cards, data, arg, folder, cache):
 def answer(folder, cache, args, data, unknown):
     q, *a = args
     cards, lines = read(folder, cache, q) if q in SOURCES else current(folder, cache, unknown)
+    progress()
     if q in ("turncards", "revive", "cardsother", "revivefiling"):
         processes(cards, q)
     elif q == "filingopen":

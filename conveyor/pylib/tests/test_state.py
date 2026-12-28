@@ -552,6 +552,17 @@ class Daemon(Folder):
         with contextlib.closing(state.connect(self.folder)) as db:
             self.assertEqual(db.execute("SELECT card FROM card").fetchall(), [("c1",)])
 
+    def test_progress_cannot_extend_the_total_limit(self):
+        """An endless stream of complete heartbeats must stop at five minutes."""
+        with mock.patch("socket.socket") as sock, mock.patch.object(daemon, "monotonic") as clock, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            recv = sock.return_value.__enter__.return_value.recv
+            recv.side_effect = [daemon.wire((b"H", b""))] * 61
+            clock.side_effect = lambda: recv.call_count * 5
+            self.assertEqual(daemon.ask("sock", self.folder, "turncards"), 69)
+            self.assertIn("timed out", err.getvalue())
+            self.assertEqual(clock(), 300)
+
     def test_record_server_refresh(self):
         """An append must decode only the new line. A rewrite between unchanged edges must drop stale steps."""
         daemon.start()

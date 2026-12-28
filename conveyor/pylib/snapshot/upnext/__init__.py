@@ -5,6 +5,7 @@ reach and cyclesof, lib/prompts.sh) and who opened an issue (OPENEDBY, lib/paths
 import re
 import time
 
+from ... import progress
 from ...fences import Unparsed, unfenced
 from .. import cards as queue
 from ..benefitwait import benefitwait
@@ -68,6 +69,7 @@ def priorities(cards, ended, history, old, issues, only, live, own, reds, queued
 def waitsof(x, fc, opn, done, now):
     """waitsof($fc; $open; $done; $now) of the issue x."""
     here, far = needs(x.get("body"))
+    progress()
     return [n for n in ups(fc, here) if n in now or (n in opn and n not in done)] \
         + [r for r in far if (((x.get("far") or {}).get(r) or {}) if isinstance(x.get("far"), dict) else {}).get("open") is not False]
 
@@ -313,6 +315,7 @@ def upnext(issues, cards, retried, o):
          "loud": time.localtime(o["now"]).tm_hour != o["sh"]}
     out = []
     for x in issues:
+        progress()
         ls = [y.get("name") for y in x.get("labels") or []]
         if o["built"] in ls or str(x.get("number")) in k.takenk or (x.get("parts") or []) != [] \
                 or (o["mode"] == "retried" and x.get("number") not in o["again"]):
@@ -324,6 +327,7 @@ def upnext(issues, cards, retried, o):
         x["forced"] = x["waits"] != [] and ctl.get("depGuard") is False and x.get("number") in (ctl.get("forced") or [])
         x["hold"] = x.get("number") in (ctl.get("held") or []) or ((heldnew(x, o["ow"], ctl) or filedheld(x, o["fu"])) and x.get("number") not in (ctl.get("startSeen") or []))
         x["rule"] = rule(x, k, o)
+        progress()
     only = o.get("only")
     if only is not None:
         allowed = expanded(only, issues, cards, retried, k.done)
@@ -585,6 +589,7 @@ def pickanswer(lines, old, o, reds, priority):
     allowed = expanded(only, iss, lines) if only is not None else None
     back = set(o.get("back", ()))
     rows = [r for r in card_rows(lines) if r["card"] not in back]
+    progress()
     tc = queue.tcqueue(entries, rows, iss, o["far"], o["parents"], o["shuts"], o["fu"],
                        ctl.get("rules"), o["prio"], filingnow(lines, readat(iss) if iss else o.get("readAt")), o["off"],
                        replaced(lines + old, iss, o["ow"]), unrecorded(lines + old), allowed)
