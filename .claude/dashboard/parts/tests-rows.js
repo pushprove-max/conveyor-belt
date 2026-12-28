@@ -50,6 +50,8 @@
       window.DASH_TESTS_RULES.workShare(st), 'ok');
     times.querySelector('.vfy-kpi-val').dataset.figure = 'run';
     el.append(times);
+    const unkept = num(tests().unkept);
+    if (unkept !== null) el.append(fig('unkept', 'Passes Not Kept', unkept, 'Last test run with the cache', 'Test cache', unkept ? 'warn' : 'ok'));
     return el;
   }
 

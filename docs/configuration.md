@@ -986,6 +986,11 @@ file, starting with the one it used last. It ignores passes from earlier version
 matches, Conveyor skips the file, prints `-- ok <file> (cached)` and counts it as passed. If only an older pass
 matches, Conveyor runs the file again.
 
+Conveyor keeps a pass only if it can check what the file read and the inputs stayed the same. The run names
+each pass it could not keep and gives the reason. The Tests page shows the count for the last run with the
+cache. Each new kind of fault goes on the self-heals list. If an input changed during the run, the loop tries
+the file once more on a free slot when no card or push waits for one.
+
 When a test loads a Bash file or imports a Python module, Conveyor can keep the pass after you change the body of
 a function the test did not call. It checks the functions the test called, the names and order of all functions,
 and the code outside them. If the test also reads the file as text or prints a function, Conveyor checks the whole
@@ -1022,15 +1027,15 @@ The tracer skips `$TMPDIR`, `/usr`, `/lib`, `/proc`, `/dev`, `/tmp`, `/etc/ld.so
 `/etc/ubuntu-fips` and `/var/lib/crypto-config`.
   The run's own log folder does not count: Conveyor empties it for each run. The Git folders of a card's own
   worktree also do not count: its folder under the common Git folder's `worktrees/`, and the common Git folder
-  outside `worktrees/`. A read in the folder of another worktree still counts. The machine's host file and the shell
+  including the list in `worktrees/`. A read in the folder of another worktree still counts. The machine's host file and the shell
   test accelerator's build in your cache folder also do not count: they set where and how a test runs, not its
   result. The card runner also reads its case list and slot timer. For files run through `test.fileCommand`,
   Node can load its own program without losing the pass. Node's clock check and initial heap sizing do not
   count. A test that reads CPU or memory limits directly still records those paths.
   A program that you start by its name looks for itself in each `PATH` folder. A test file that runs through
   `test.fileCommand` under the tracer gets a `PATH` that finds the same programs with no lookup in your home folder,
-  and an empty `HOME` of its own. Your config, cache and data folders (`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and
-  `XDG_DATA_HOME`) stay the same. With `test.fullPerFile: true`, if a `PATH` folder is in your home folder,
+  and a private `HOME`. The runner sets `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` and
+  `XDG_DATA_HOME` under that home. With `test.fullPerFile: true`, if a `PATH` folder is in your home folder,
   start the program by its full path.
 
 With `"manifest"`, a suite run does not use the passes of an earlier suite run. Thus a file that always runs is not
@@ -1070,8 +1075,9 @@ result of the suite.
 
 ## Git settings of a test run
 
-Each test run gets its own git config in `GIT_CONFIG_GLOBAL`. This config includes your global git config, so a test
-keeps your name and email. It then sets `core.fsync=none`, `gc.auto=0`, `commit.gpgsign=false` and
+Each test file runs with its own home, cache, data, runtime and settings folders. A test that needs a list of
+worktrees must make its own repository. Conveyor ignores the main checkout's list of worktrees.
+The test's `GIT_CONFIG_GLOBAL` gives it a fixed test identity and sets `core.fsync=none`, `gc.auto=0`, `commit.gpgsign=false` and
 `advice.detachedHead=false`. A test that makes many commits does not wait for the disk or for git's automatic
 cleanup, and it needs no signing key. Your global git config does not change.
 

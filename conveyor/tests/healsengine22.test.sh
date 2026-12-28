@@ -91,7 +91,8 @@ t_h22sharedown() {
 # /tmp, where the fixture is; each manifest holds the lines the tracer writes for a checkout outside it, the paths
 # git's own for the fixture's linked worktree. a.test.sh read only the two folders, and a sh-accel builtins library
 # in the machine's cache folder (also ignored: the real tracer records none under /tmp, so t_h22realfile cannot show
-# it): kept. Each of b, c and d read one more path that is not the card's own: another worktree's folder under
+# it), and the common worktree list, which changes whenever a card starts or ends: kept.
+# Each of b, c and d read one more path that is not the card's own: another worktree's folder under
 # worktrees/, a PATH lookup in the home folder that found nothing, a path that only starts with the common folder's
 # name. Each must stay in the saved manifest.
 t_h22owngit() {
@@ -105,6 +106,7 @@ t_h22owngit() {
     for t in a b c d; do printf "%s\n" "== $t.test.sh" "-- ok $t.test.sh" >> "$wt.testlog/run.log"
       printf "%s\n" "F $t.test.sh" "f $g/HEAD" "f $g/commondir" "f $c/config" "m $c/packed-refs" "m $c/refs/heads/HEAD" > "$wt.deps/$t.test.sh"; done
     printf "f %s\n" "${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins-x86_64-bash5.1-0123456789abcdef.so" >> "$wt.deps/a.test.sh"
+    printf "d %s\n" "$c/worktrees" >> "$wt.deps/a.test.sh"
     printf "m %s\n" "$c/worktrees/c8/HEAD" >> "$wt.deps/b.test.sh"; printf "m %s\n" "$HOME/.local/bin/git" >> "$wt.deps/c.test.sh"
     printf "m %s\n" "${c}x/config" >> "$wt.deps/d.test.sh"; printf "pass\t%s.test.sh\n" a b c d > "$wt.rerun" || exit 8
     cardstore "$wt" 1
@@ -278,8 +280,8 @@ t_h22whymkdir() {
     || fail "h22why() lost mkdir's cause when only run.out could be written: $w"
 }
 
-# Bugs it catches, in the env a traced file's command gets (fileeach()): HOME moved to a folder of the run's own hid the
-# Board's board-venv, which setup installs under ${XDG_DATA_HOME:-$HOME/.local/share}; the PATH folder and HOME were in
+# Bugs it catches: the traced command shared live data or lost the Board's installed environment.
+# The PATH folder and HOME were in
 # the run's TMPDIR, outside the TMPDIR each file's runner gets (share_run), so each lookup in them was an outside read;
 # and the file's runner loaded the engine's slots library, outside the checkout, to find its shares folder. The tracer
 # is a path that is not a library (the loader skips it), so the command runs with no tracer and writes what it got.
@@ -287,14 +289,18 @@ t_h22traceenv() {
   local e
   setup '[]'
   printf '%s\n' "slot_pool() { SLOT_DIR=${T@Q}/${CASE@Q}/slots; }" > "$T/$CASE/slots.sh" \
-    && printf '%s\n' 'printf "%s\n" "$XDG_DATA_HOME" "$HOME" "${PATH%%:*}" "$CONVEYOR_TEST_SHARES" "$CONVEYOR_TEST_SLOTWAIT" > "$OUT"' > "$T/$CASE/show.sh" \
+    && printf '%s\n' 'test -f "$XDG_DATA_HOME/conveyor/board-venv/tool" && printf "%s\n" "$XDG_DATA_HOME" "$HOME" "${PATH%%:*}" "$CONVEYOR_TEST_SHARES" "$CONVEYOR_TEST_SLOTWAIT" > "$OUT"
+      jq -c .reserveCores "$XDG_CONFIG_HOME/conveyor/host.json" >> "$OUT"' > "$T/$CASE/show.sh" \
     && mkdir -p "$T/$CASE/tmpfs" || fail "the stand-in slots library or command could not be made"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'unset XDG_DATA_HOME; export TMPDIR='"${T@Q}/${CASE@Q}"'/tmpfs OUT='"${T@Q}/${CASE@Q}"'/env CONVEYOR_TEST_SLOTS='"${T@Q}/${CASE@Q}"'/slots.sh \
       CONVEYOR_DEPS_DIR='"${T@Q}/${CASE@Q}"' CONVEYOR_DEPS_LIB=/nonexistent-tracer.so
-    (cd "$R" && fileeach one "bash '"${T@Q}/${CASE@Q}"'/show.sh" "" "" '"${T@Q}/${CASE@Q}"'/files.log a.test.sh) 2> /dev/null; echo "data $HOME/.local/share"'
+    mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -n "{reserveCores:[2,3]}" > "$XDG_CONFIG_HOME/conveyor/host.json" &&
+    mkdir -p "$HOME/.local/share/conveyor/board-venv" && touch "$HOME/.local/share/conveyor/board-venv/tool" &&
+    (cd "$R" && fileeach one "bash '"${T@Q}/${CASE@Q}"'/show.sh" "" "" '"${T@Q}/${CASE@Q}"'/files.log a.test.sh) 2> /dev/null'
   mapfile -t e < "$T/$CASE/env" || fail "the traced command did not run: $(cat "$T/$CASE/run.out")"
-  grep -qxF "data ${e[0]}" "$T/$CASE/run.out" || fail "the traced command's XDG_DATA_HOME is '${e[0]}', not the machine's: $(cat "$T/$CASE/run.out")"
+  [ "${e[0]}" = "${e[1]}/.local/share" ] || fail "the traced command shared the machine's data: ${e[0]}"
+  [ "${e[5]:-}" = '[2,3]' ] || fail "the private host file lost the reserved cores"
   [ "${e[3]}" = "$T/$CASE/slots/shares" ] || fail "the traced command was not given the shares folder of the slots library: '${e[3]}'"
   [[ ${e[4]} == "${e[2]}"/conveyor-slotwait.* ]] || fail "the slot timer escaped the traced run's private folder: ${e[4]}"
   local p

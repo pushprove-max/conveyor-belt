@@ -21,7 +21,8 @@ turnside() {
   # The whole test on main (maintest()), looked at once a minute: a job beside the cards, never counted as one, and
   # given no run lock (fd 8), so a loop that ends while it runs leaves the checkout free for the next loop.
   if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - mtried)) -ge "$UPKEEPGAP" ] && { [ -z "$tester" ] || ! p_jobruns "$tester"; }; then
-    mtried=$SECONDS; ( maintest ) 8>&- < /dev/null & tester=$!
+    mtried=$SECONDS
+    ( maintest; tc_idle ) 8>&- < /dev/null & tester=$!
   fi
   # The weekly or monthly test-speed survey's issue (survey(), lib/survey.sh, by the pack's test.survey), looked at
   # once a minute, along with the list of models with no price.

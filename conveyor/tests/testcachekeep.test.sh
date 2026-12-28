@@ -4,6 +4,32 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# The idle worker lost a new staged test, or replaced the foreground count with its own zero.
+t_tcstagedretry() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
+  setup '[]'
+  tune '.test.cache = "manifest" | .tests.patterns = ["*.test.sh"] | .test.fileCommand = "bash"'
+  local input script='cat "$input" >> "$STUB/seen"
+    if [ ! -s "$input" ]; then echo changed > "$input"; fi'
+  fx_wt 'printf "%s\n" "$script" > new.test.sh' dep data
+  input=$(mktemp /var/tmp/conveyor.XXXXXXXX) || fail "cannot make outside input"
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in "export input=${input@Q}"'
+    unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB BASH_ENV
+    tests "$FXWT" && [ "$(cat "$ST/unkept")" = 1 ] || exit 11
+    echo false > "$FXWT/new.test.sh" && git -C "$FXWT" add new.test.sh || exit 12
+    # An unverifiable request sorted first must not block the staged test behind it.
+    echo stale.test.sh > "$ST/testcache/retry/0-stale" || exit 12
+    # The outer runner can hold every slot while this case runs.
+    export CONVEYOR_TEST_POOL=1:$STUB/pool
+    tc_idle && [ "$(cat "$STUB/seen")" = changed ] || exit 13
+    printf "%s\n" '"${script@Q}"' > "$FXWT/new.test.sh" &&
+      TC_CMD=$(fullcmdkey "$FXWT" "test.fileCommand: bash" noreport) && tc_check "$FXWT" new.test.sh || exit 14
+    [ "$(cat "$ST/unkept")" = 1 ]'
+  rm -f "$input"
+  [ "$RC" = 0 ] || fail "lost staged retry or foreground count ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test")"
+}
+
 # A writer after the traced file exits must not give its pass to the new contents at store or lookup.
 t_tclatewrite() {
   [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
@@ -79,26 +105,46 @@ t_tckeepfix() {
     fail "wrong same-card starts or reuse ($RC): $(cat "$T/$CASE/run.out" "$STUB/starts" "$STUB/records" "$FXWT.test" 2>&1)"
 }
 
-# The temporary Git config used to disappear before store. Only two card runs exercise its lifetime and reuse.
+# Live Git and machine changes used to invalidate a pass between cards.
 t_tcgitconfig() {
   [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0
   setup '[]'
   tune '.test.cache = "manifest" | .test.cardSpine = ["git.test.sh"] | .test.fileCommand = "bash"'
-  fx_wt 'echo edit >> a.txt' git.test.sh 'git config --get test.input >> "$STUB/starts"'
+  fx_wt 'echo edit >> a.txt' git.test.sh 'set -e
+    for d in "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"; do
+      [[ $d == "$HOME/"* && -d $d ]]
+    done
+    [[ $GIT_CONFIG_GLOBAL == "$HOME/.gitconfig" ]]
+    git config --global --get gc.auto >> "$STUB/starts"
+    test ! -e "$XDG_CACHE_HOME/conveyor/update-check.json"
+    test ! -e "$XDG_DATA_HOME/conveyor/foremen"
+    common=$(git rev-parse --path-format=absolute --git-common-dir)
+    ls "$common/worktrees"
+    echo go > "$sync/start"
+    read -r result < "$sync/end"
+    test "$result" = ok'
   # The tracer ignores /tmp. Put the config files outside it, with two card names for the same checkout.
   local dir
   dir=$(mktemp -d /var/tmp/conveyor.XXXXXXXX) || fail "cannot create Git config folder"
   # shellcheck disable=SC2016 # expanded by fx_in
   fx_in "dir=${dir@Q}"'
     unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB BASH_ENV
-    export GIT_CONFIG_GLOBAL=$dir/global
+    export GIT_CONFIG_GLOBAL=$dir/global XDG_CACHE_HOME=$dir/cache XDG_DATA_HOME=$dir/data sync=$STUB
+    mkdir -p "$dir/cache/conveyor" "$dir/data/conveyor" && mkfifo "$sync/start" "$sync/end" || exit 9
     ln -s "$FXWT" "$dir/c7" && ln -s "$FXWT" "$dir/c8" && git config --global test.input one || exit 10
-    tests "$dir/c7" && [ ! -e "$dir/c7.gitconfig" ] && [ -s "$dir/c7.deps/.stored" ] || exit 11
+    ( read -r go < "$sync/start" &&
+      echo changed > "$dir/cache/conveyor/update-check.json" && echo changed > "$dir/data/conveyor/foremen" &&
+      git -C "$FXWT" worktree add -q --detach "$dir/other" && git -C "$FXWT" worktree remove "$dir/other" &&
+      echo ok > "$sync/end" || echo failed > "$sync/end" ) & writer=$!
+    trap "kill $writer 2>/dev/null || :" EXIT
+    tests "$dir/c7" && wait "$writer" && [ ! -e "$dir/c7.gitconfig" ] && [ -s "$dir/c7.deps/.stored" ] || exit 11
+    trap - EXIT
+    rm "$sync/start" "$sync/end"
     tests "$dir/c8" && grep -q "kept from the run at" "$dir/c8.testlog/cache" || exit 12
     git config --global test.input two && rm -f "$dir/c8.rerun" && tests "$dir/c8"'
   rm -rf -- "$dir"
-  [ "$RC" = 0 ] && [ "$(paste -sd, "$STUB/starts")" = one,two ] ||
-    fail "lost the Git pass across cards or kept it after a global edit ($RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(paste -sd, "$STUB/starts")" = 0 ] ||
+    fail "a live machine edit invalidated the pass ($RC): $(cat "$T/$CASE/run.out")"
 }
 
 # A new card used to start every Spine file. A lookup before the slot wait would skip race.test.sh too.

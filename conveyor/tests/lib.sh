@@ -28,13 +28,12 @@ trap 'kill $(cat "$T"/zyg/*.pid 2>/dev/null) 2>/dev/null; chmod -R u+w "$T"; rm 
 # tracer each such read keeps the case file's pass out of the test cache. Git reads no system config or attributes,
 # and as its global config a file of this run's own with the fast settings of a test run (testgit(), lib/testgit.sh:
 # no disk flush, no automatic gc), which includes no file of the user's. HOME is a folder of the run's own (jq looks
-# for ~/.jq at each call); XDG_CONFIG_HOME and XDG_CACHE_HOME stay the machine's (the cases get their own
-# XDG_CONFIG_HOME below), so the runner's test slots (slot_pool, below) are still the machine's host file's, and the
-# sh-accel builtins are built once a machine.
+# for ~/.jq at each call). Keep the caller's config and cache paths. In a per-file run these are private,
+# and testhome copies the machine's slot and space limits into the private host file for slot_pool below.
 export GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config} XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
 # BOARDPY: the Python of the machine's Board virtualenv (conveyor.sh setup makes it), named before HOME changes, for
 # the cases that run the Board's page server (patternstoreroute). XDG_DATA_HOME is then unset, also when the runner
-# exports it (a traced run gives the machine's, fileeach()): with it unset, the cases' own data stays under their HOME,
+# exports a private data folder with a link to the Board virtualenv. The cases' own data stays under their HOME,
 # and the engine they load looks for no folder of the machine's (its versions folder, VERSIONS in lib/paths.sh).
 # shellcheck disable=SC2034 # read by the cases that call the page server
 BOARDPY=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv/bin/python3

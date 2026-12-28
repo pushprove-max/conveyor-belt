@@ -352,6 +352,10 @@ share_run() (
   share_guard "$ft" "$ft.pid" "$ft.over" > /dev/null 2>&1 < /dev/null & g=$!
   [ -z "${SHARE_CPU:-}" ] || times > "$ft.cpu"
   ( echo "$BASHPID" > "$ft.pid"; ulimit -f "$LIMKB" 2>/dev/null; export TMPDIR=$ft
+    # test-full sets DEPSDIR even without tracing. Card and push files already have a private home.
+    if [ -n "${DEPSDIR+x}" ]; then
+      . "${BASH_SOURCE[0]%/*}/../conveyor/lib/testgit.sh" && testhome "$ft/home" || exit 1
+    fi
     if [ "$(type -t "$1")" = function ]; then "$@"; else exec "$@"; fi ) & c=$!
   # A wait a signal cut short is waited again until the command has ended.
   while wait "$c"; st=$?; kill -0 "$c" 2>/dev/null; do :; done

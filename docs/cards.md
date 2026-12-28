@@ -2223,6 +2223,9 @@ the pack sets `test.fileCommand` and more than one test slot is free, the
 files run side by side, each in its own process on its own test slot. With `test.cache` set to `"manifest"` and
 `test.fileCommand` set in the pack, Conveyor skips a file that passed on a card, in the full suite or before a push
 if the command and inputs still match. It keeps each file that passed on the first try even if another file failed.
+If Conveyor cannot keep a pass, the run lists the file and the reason. The Tests page shows how many passes
+Conveyor could not keep. If an input changed during the run, Conveyor queues one more run of that file.
+It waits for a free test slot outside the push. Cards and pushes take priority.
 A file with `noCache` set to `true` cannot use a kept pass.
 With batching on and `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file

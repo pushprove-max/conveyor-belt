@@ -1976,10 +1976,10 @@ setting limits the whole run, shared by all its files. The `# timeout:` limit is
 1-minute load average per core, never less than 1 and never more than 3, rounded up to whole seconds. When a file gets
 to its limit, Conveyor reads the factor again, and a higher factor gives the file a longer limit. Each run gets
 the factor in `CONVEYOR_LOAD_FACTOR`, and the line that says a file timed out gives the factor when it is over 1
-([configuration.md](../docs/configuration.md#the-load-factor)). Each run also gets its own git config in
-`GIT_CONFIG_GLOBAL`, with no disk flush and no automatic gc
-([configuration.md](../docs/configuration.md#git-settings-of-a-test-run)). Set `CONVEYOR_TEST_GIT_FSYNC=1` where
-Conveyor runs to keep your own git config. With no `test.fileCommand`, Conveyor runs each file with the runner
+([configuration.md](../docs/configuration.md#the-load-factor)). Each file gets its own git config in
+`GIT_CONFIG_GLOBAL`, with a fixed test identity, no disk flush and no automatic gc
+([configuration.md](../docs/configuration.md#git-settings-of-a-test-run)). This also applies when
+`CONVEYOR_TEST_GIT_FSYNC=1`. With no `test.fileCommand`, Conveyor runs each file with the runner
 of its language, from the folder of its package (`conveyor/lib/filerun.sh`: Node, pytest, Go, Cargo, RSpec, Gradle,
 Maven, dotnet, swift, PHPUnit, mix, CTest and Dart or Flutter). For JavaScript and TypeScript, Conveyor looks for
 Vitest, Jest, Mocha or Playwright in each `package.json` from the file's folder up to the checkout root.
