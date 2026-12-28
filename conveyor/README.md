@@ -1738,11 +1738,13 @@ failure gets a verdict:
   commit that changed the case's file (the test file at main's commit that defines the case, `t_<case>()`,
   `<case>()` or the name quoted, when the failure names a runner such as the engine's `conveyor/conveyor.test.sh`),
   and asks for the cases to pass on main; it is labelled as a P0 bug and builds, is reviewed, tested, landed and
-  pushed like any card. Its proof is the cases, not a new test. After its build, each case the card holds runs alone
+  pushed like any card. Each session gets the current list of cases. After the build, each case in the session's brief runs alone
   on a test slot, as the test step runs it, on main's code at the commit the card was built on: first without the
   change, then with it. Each case must fail without the change and pass with it. The card need not add a test, and
-  the check does not run a test that it adds (its test step does). When a case still fails with the change, the
-  card is blocked with "<case> still fails with the change", with no review. When every case passes without the
+  the check does not run a test that it adds (its test step does). If a case still fails with the change, the card
+  gets one fix session with the case names and the end of each failed file's output. Conveyor checks the cases in
+  that session's brief again. If they pass, the card goes to review. If a case still fails, the card blocks before
+  review. Cases added after the last brief go to a new card when this one lands. When every case passes without the
   change, main is no longer red for them: the card closes as already done, with no review, and its change does not
   land. Its `closed` line names the cases. When some cases pass without the change and others fail, or a run gives
   no result for a case, the card is blocked, and the reason names the case. The output of each run is kept with the

@@ -59,13 +59,17 @@ redcheckproof() {
     || fail "expected the new test to pass on main and send the fix back to Build: $got"
 }
 
+redworktree() {
+  local w=$T/$CASE/cards/cfix
+  jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json"
+  git -C "$R" worktree add -q --detach "$w" HEAD || fail "the fix card's worktree could not be made"
+}
+
 # card.sh cardbuild() on fix card cfix's fixture state, as card() takes it (its locals; waitsec, the card's wait), with
 # a stand-in build session (session(): it notes each call in $STUB/sessions and fails, so the card ends there). Prints
 # cardbuild()'s output.
 redbuild() {
-  local w=$T/$CASE/cards/cfix
-  jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json"
-  git -C "$R" worktree add -q --detach "$w" HEAD || fail "the fix card's worktree could not be made"
+  redworktree
   eng 'session() { echo x >> "$STUB/sessions"; return 1; }
     c=cfix n=0 br="" from="" mode="" wt=$CONVEYOR_CARDS/cfix sprompt=brief sf="" waitsec=4 mainsec=0 go=end; issue=$(redissue cfix) && cardbuild; echo "go $go"' 2>&1
 }

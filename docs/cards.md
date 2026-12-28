@@ -653,7 +653,14 @@ The brief lists the cases that failed on main. The engine proves the fix by each
 each case as it is here, and do not remove a case or fold it into an other one. A case whose name is not in the
 run with your change blocks this card.
 
-After the build, the card runs each case on main with its change. A case passes when the run prints a pass line for
+Each session gets the latest list. Conveyor checks only the cases in that session’s brief. Cases that join after
+the last brief stay on the list for a new fix card when this one lands.
+
+If a case still fails with the change, the card gets one fix session with the case names and the end of each
+failed file’s output. Conveyor checks the cases again. If they pass, the card goes to review. If a case still fails,
+the card blocks.
+
+A case passes when the run prints a pass line for
 it: `ok <case>`, or the `ok <n> - <case>` line of a TAP report, as a Node test file prints. A case that is a whole file
 also passes when the file passes, and so does any case when the test runner keeps no log of its own. A case of an
 engine case file also passes when its case record says so, with no pass line. A case fails when the run prints a fail

@@ -349,7 +349,7 @@ bugproof() { # <card> <worktree> <issue json>
   # on main and close it (redproof() exit 3) while the check still fails.
   if [ "$red" = cases ]; then
     ! linksonly "$1" "$2" || return 0
-    redproof "$1" "$2"
+    redproof "$1" "$2" "$3"
     return
   fi
   bugtests "$@"
@@ -696,7 +696,7 @@ bugdecided() { # <worktree> <issue number> <from card> <issue json>
 }
 # The bug-card check of a main-red fix card (bugproof(): a card its entry in $MAINRED names, mainred.sh mainred()). Its proof is
 # main's own failing cases, not new tests: a right fix for a red main (a rename, a fixture fix) often adds none, or one
-# that cannot fail on main's code. Each case its entry holds as it is now runs alone on a test slot, as the test step
+# that cannot fail on main's code. Each case in the session's brief runs alone on a test slot, as the test step
 # runs a card's failing cases on main (mainred.sh verdicts(), redrun()), in a worktree of the commit the card was built on (its
 # HEAD), $CARDS/mainrun/<card>.unfixed: first without the change, then with it staged. Each must fail without the
 # change and pass with it. Tests the change adds are not asked for and not run here (the test step runs them). Writes
@@ -704,16 +704,16 @@ bugdecided() { # <worktree> <issue number> <from card> <issue json>
 # Exit 0 when the check holds; 3 when every case passes in its one run without the change (main is no longer red for them: card()
 # closes the card as already done), or when the pack's test command cannot run them alone (no test.fileCommand, and
 # nofilecmd() refuses: nothing shows main red the pack's way); 2 when a case still fails with the change, a case passes without it while another
-# fails, a run gave no result for a case, or a run could not be made (card() blocks the card with that first line).
+# fails, a run gave no result for a case, or a run could not be made. Only a failure with complete results sets REDFAILED.
 # The output of each run (redkeep()) stays beside the card's kept work after the run's worktree goes: a reason that a
 # run gave no result, or could not be made, names that file and quotes its end. A check that holds, or a card that
 # closes as already done, keeps none. Sets REDRAN: the cases it ran (redclosed()); REDPASS: the names of the cases
 # that passed in that run without the change, a JSON array, [] with no such case; and REDSHA: the
 # commit they ran on (redreplaced()).
-redproof() { # <card> <worktree>
+redproof() { # <card> <worktree> [issue sent to the session]
   local mwt=$CARDS/mainrun/$1.unfixed cs sha='' out wo='' wi='' rc=2 kw='' ki='' kf='' fc nw lr=''
-  REDRAN='' REDPASS='[]' REDSHA=''
-  cs=$(redcases "$1") && REDRAN=$cs \
+  REDRAN='' REDPASS='[]' REDSHA='' REDFAILED=''
+  cs=$(redcases "$1" "${3:-}") && REDRAN=$cs \
     || { echo "the main-red record names no case of this card, so the cases main fails could not be run" > "$2.unfixed"; return 2; }
   if sha=$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) \
     && out=$({ git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
@@ -740,7 +740,12 @@ redproof() { # <card> <worktree>
       out="the change could not be applied to main's code at $sha, so the cases did not run with it: ${out:0:400}"
     else
       wi=$(redrun "$mwt" "$cs") || wi=''; ki=$(redkeep "$1" "$mwt.test" with); lr='the run with the change'
-      if [ -n "$wi" ] && [ -n "$(rednames fail "$wi")" ]; then out="$(rednames fail "$wi") still fails with the change"
+      if [ -n "$wi" ] && [ -n "$(rednames fail "$wi")" ]; then
+        out="$(rednames fail "$wi") still fails with the change"
+        if [ -z "$(rednames none "$wi")" ]; then
+          REDFAILED=1
+          kf=$ki
+        fi
       elif [ -z "$wi" ] || [ -n "$(rednames none "$wi")" ]; then
         local missing renamed
         missing=$(rednames none "$(jq -c 'map(select(.filePassed | not))' <<<"${wi:-$cs}")")
@@ -750,12 +755,15 @@ redproof() { # <card> <worktree>
           out+="${renamed:+. }The run on main's code at $sha with the change gave no result for ${missing:-its cases}, so it proves nothing either way"
         fi
         kf=$ki
-      else out="each case main fails at $sha fails there without the change and passes with it: $(rednames pass "$wi")"; rc=0; fi
+      else out="each case main fails at $sha fails there without the change and passes with it: $(rednames pass "$wi")"; REDPROVED=$cs; rc=0; fi
     fi
     [ -z "$kf" ] || out+=". The whole output of that run is kept in $kf"
     { printf '%s\n' "${out^}."
       echo 'This card fixes a red main, so its proof is the cases main fails, each run alone on main'"'"'s code without the change and then with it; it need not add a test.'
-      if [ -n "$kf" ]; then echo 'The end of that run'"'"'s output:'; echo '```'; tail -n 40 "$kf"; echo '```'
+      if [ -n "$REDFAILED" ]; then
+        # A later passing file can fill the whole run's tail.
+        redfailureout "$mwt.test" "$wi"
+      elif [ -n "$kf" ]; then echo 'The end of that run'"'"'s output:'; echo '```'; tail -n 40 "$kf"; echo '```'
       # $mwt.test holds the last run made (lr): with the change when it ran, else without it; none when no run was made.
       elif [ -n "$lr" ]; then echo "The end of the output of $lr:"; echo '```'; tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'; echo '```'; fi; } > "$2.unfixed"
   elif kf=$(redkeep "$1" <(printf '%s\n' "$out") setup); then
@@ -768,9 +776,19 @@ redproof() { # <card> <worktree>
   git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null # the folder, once no card's run is in it
   return $rc
 }
+redfailureout() { # <run output> <redrun verdicts>
+  local files failed excerpts
+  files=$(jq -c '{files: ([.[] | .file, .files[]] | unique)}' <<<"$2")
+  failed=$(jq -c '{files: ([.[] | select(.verdict == "fail") | .file, .files[]] | unique | map({file: ., cases: []}))}' <<<"$2")
+  excerpts=$(failout "$1" "$failed" "$files" | jq -r '.files[] | select(.output) | "== \(.file)\n\(.output)"')
+  # A runner with no file headings has only the combined output.
+  if [ -n "$excerpts" ]; then printf '%s\n' "$excerpts"
+  else echo "No file excerpt was found. The end of the run follows."; tail -n 30 "$1" | tr -d '\000'; fi
+}
 # The cases the main-red record holds for fix card <card>, as redrun() takes them ([{name, file, files, case}]); fails with none.
-redcases() { # <card>
-  jq -ce --arg c "$1" '[.reds[]? | select(.card == $c) | .cases[] | {name: .case, file, files: [.files[]? | strings], case: (.file as $f
+redcases() { # <card> [issue sent to the session]
+  jq -ce --arg c "$1" --slurpfile brief <(printf '%s' "${2:-}") '[.reds[]? | select(.card == $c) | .cases[]
+    | select($brief == [] or (.case | IN($brief[0].redCases[]))) | {name: .case, file, files: [.files[]? | strings], case: (.file as $f
     | if .case == $f then "" elif .case | startswith($f + ": ") then .case[($f | length) + 2:] else .case end)}] | select(. != [])' "$MAINRED" 2>/dev/null
 }
 # Appends <closed line>, which closes main-red fix card <card> as already done (card.sh greenclose(), followups.sh

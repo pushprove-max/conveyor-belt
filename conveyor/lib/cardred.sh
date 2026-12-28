@@ -14,6 +14,28 @@ redbrief() { # <card> <issue> <branch>
   rprompt=${rprompt/"$h"/"$n"}
   issue=$red
 }
+# One test fix before review. The full prompt includes cases that joined during the build.
+redproofFix() {
+  local prompt
+  tfix=$((${tfix:-0} + 1))
+  pretfix=$tfix
+  began "$c" "$n" fix
+  redbrief "$c" "$n" "$br"
+  prompt=$sprompt$'\n\n# Fix the cases that still fail with your change\n'"$(<"$wt.unfixed")"
+  t=$(session "$wt" "$prompt" fix testFix) || { block "$c" "$n" "$wt" "fix: $t"; return 1; }
+  fixed=$((fixed + 1))
+  checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" testFix "$prompt"
+}
+
+# A landed card cannot be picked again. Leave cases outside its proof for the next pick.
+redpending() (
+  local rec sha
+  exec 9>>"$MAINRED.lock" && flock 9 || return 1
+  rec=$(jq -ce --arg c "$1" --slurpfile ran <(printf '%s' "$2") '.reds | map(
+    if .card == $c then .cases |= map(select(.case | IN($ran[0][].name) | not)) else . end)' "$MAINRED") || return 1
+  sha=$(jq -r --arg c "$1" '.[] | select(.card == $c and .cases != []) | .sha' <<<"$rec") || return 1
+  [ -z "$sha" ] || redassign "$sha" "" "$rec"
+)
 # A main-red fix card's commit message (card(), before it lands): its cases as its entry holds them now (redfix.sh redissue();
 # the issue it was built from when the entry cannot be read) and main's commit it was picked for (its mainRed).
 redmsg() { # <card> <issue json>

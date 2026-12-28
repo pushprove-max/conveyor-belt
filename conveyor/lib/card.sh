@@ -307,6 +307,7 @@ card() { # <card> <issue> [<branch> <tip>]
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt rprompt asksaid hdr fin='' finrev earlier='' prv='' caught='' owe tdrop tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' t5=() trc ran sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false ownertried=''
   local PREPASS=()
   local reviewcount='' atmax='' vfix=''
+  local REDPROVED=''
   local vrule=on rounds=0 rep hard hardrounds refix='' waitsec=0 behind='[]' cpid ctree chead cseen own kept='' docpass='' docs parsecheck='' fitafter='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
   local sv sc scr ids fl kwp='' # kwp: the keepwarm() handle (warmon(), lib/claudelast.sh) that keeps the session a fix would resume warm from the build's end through the checks before the review (cardbuild()) and while a review pass's review and judge run (cardreview()), which warmoff() ends and records before each build, fix or rebase session (began()), an end line and card()'s return; sv, sc: a review's survived findings and whether it found more of the same kind (donewhen.sh sameclass()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
   local pretested='' tbefore='' pretfix='' pretold='' # pretold: the section on pretest()'s run (pretestseen(), lib/judgerun.sh) for the review right after it, cleared once that review has run; pretested: pretest() ran or was skipped, once a card, and is not due again until a test-fix round; tbefore: review while pretest() runs, the before field of its test lines (cardfailed()); pretfix: the test-fix rounds (tfix) given before the first review
@@ -541,6 +542,7 @@ cardbuild() {
     plan=$(planneed "$issue" "$n" "${from:-}" "$c") || { block "$c" "$n" "$wt" "build: the engine could not read the issue's size. Check the project pack and retry."; return; }
     local wct; redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); [ -z "$t" ] || more=$'\n\n'"$t$more"; t=$(willcheck "$c" "$issue" "" times) || { block "$c" "$n" "$wt" "build: the engine could not make the section What the review will check: the card records, the patterns store or the review prompt's rules could not be read"; return; }; willsplit t wct; [ -z "$t" ] || more+=$'\n\n'"$t"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more$(planbrief "$plan" "$wt")" "$plan") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh); more holds the build's own sections (the shots line first, mockupshots() in lib/mockup.sh, then willcheck(), lib/willcheck.sh), so a rebuild's prompt below has it too: keep them out of sprompt, which fixes also read; the plan section (planbrief(), lib/prompts.sh) goes to the build sessions alone
     t=$(willtimed "$wct" "$t")
+    local buildissue=$issue REDFAILED=''
     [ "$n" != 0 ] || redbrief "$c" "$n" "$br" # askowner may have added a decision to the card body
     causekept "$wt" "$issue"; checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$t" || return # checked() starts the keep-warm ping (warmon(), lib/claudelast.sh) that keeps the build's session warm through the checks below and in cardreview(); each repair among them ends it (began()) and starts it again (its own checked())
     # A bug card that speeds up one test file (speedproof.sh speedfile()) is checked by speedproof.sh speedproof() instead, and one
@@ -566,10 +568,14 @@ cardbuild() {
     elif [ "$n" = 0 ]; then
       # A run on main that gave no result for a test file, twice (bugproof.sh bugproof() exit 2), is blocked with that reason: a
       # build session cannot repair the runner. A main-red fix card is proved by main's failing cases (bugproof.sh redproof()):
-      # one that does not hold is blocked with that reason (exit 2), and one whose every case passes on main without
+      # a named failure with the change gets one fix before blocking. A card whose every case passes on main without
       # its change (exit 3) closes as already done, as nochange() closes a card, its change dropped.
       # bugstep() gives what each exit of the check leads to.
-      bugproofed "$c" "$wt" "$issue"; trc=$(bugstep $?)
+      bugproofed "$c" "$wt" "$buildissue"; trc=$(bugstep $?)
+      if [ -n "$REDFAILED" ]; then
+        redproofFix || return
+        bugproofed "$c" "$wt" "$issue"; trc=$(bugstep $?)
+      fi
       if [ "$trc" = close ]; then
         greenclose "$c" "$n" "$wt"; return
       fi

@@ -113,7 +113,7 @@ redissue() { # <card, or main's commit>
   a=$(filearea "" "$a") || a=''
   local sp=false; ! spineon || sp=true
   jq -ce --arg c "$1" --arg t "$TYPE" --argjson p "$PRIOS" --arg a "$a" --argjson sp "$sp" "$REDTITLE"'.reds[]? | select(.card == $c or .sha == $c)
-    | {number: 0, title: redtitle, milestone: null, labels: ([{name: $t}, {name: $p[0]}] + if $a == "" then [] else [{name: $a}] end),
+    | {number: 0, title: redtitle, redCases: [.cases[].case], milestone: null, labels: ([{name: $t}, {name: $p[0]}] + if $a == "" then [] else [{name: $a}] end),
        body: ((if .push == null then "" else "The push of main at \(.sha[0:12]) failed its check \(.push.check): the pre-push hook refused it, and it fails the same way on each try at that commit, so no landed card is pushed until a fix lands on main. The push was for card \(.push.card)\(if .push.issue > 0 then " (#\(.push.issue))" else "" end)."
            + (if .push.log then " The push'"'"'s whole output is in \(.push.log)." else "" end)
            + (if .push.reason then "\n\nThe end of its output:\n\n```\n\(.push.reason)\n```" else "" end)
