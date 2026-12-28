@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals tab's page (parts/heals-page.js) and its batch sheet (parts/heals-sheet.js): the area card's age bar
+// The Self-heals tab's page (parts/heals-page.js) and its batch sheet (parts/heals-sheet.js): the area card's age line
 // with a Self-heals expiry under 3 days, the tab's count kept for the whole part while the panel counts the project
 // Show picks, the focus after the sheet's Add, and a sheet of a project Show no longer shows. No other file owns these.
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page, two projects).
@@ -26,9 +26,16 @@ const card = (w, repo, area) => Array.from(w.document.querySelectorAll('.sh-area
 
 // Bug it catches: with the expiry at 1 day the parts ended at 1 and 2 days, so every live entry (healsexpiry() takes
 // it off at 1 day) fell in the first part, and "leaving soon" stayed empty even for an entry 20 hours old.
-test('Age bar: with an entry staying 1 day, an entry 20 hours old is in the leaving-soon part', () => {
+test('Age line: with an entry staying 1 day, an entry 20 hours old is in the leaving-soon part', () => {
   const bar = card(show(), 'sample', 'area:board').querySelector('.sh-age');
-  assert.equal(bar.getAttribute('aria-label'), 'Age: 1 of 0–8 hours, 0 of 8–16 hours, 1 of 16 hours or more, leaving soon');
+  assert.equal(bar.textContent, 'Age: 1 of 0–8 hours, 0 of 8–16 hours, 1 of 16 hours or more, leaving soon');
+});
+
+test('View on an area card excludes another project with the same area name', async () => {
+  const w = show();
+  card(w, 'widgetshop', 'area:board').querySelector('.btn-quiet').click();
+  await settle();
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-entries .sh-row'), row => row.dataset.key), ['widgetshop:b1']);
 });
 
 // Bug it catches: the count kept one data object, so the panel's count of the copy cut to one project put out the tab
@@ -180,7 +187,7 @@ test('Dropped entries: paginates newest rows first, loads additional pages, keep
   deliver(w, d);
   const doc = w.document;
   const totalEl = () => doc.querySelector('.sh-dropped-section .sh-section-count');
-  const rows = () => Array.from(doc.querySelectorAll('.sh-dropped-list > li'));
+  const rows = () => Array.from(doc.querySelectorAll('.sh-dropped-list tbody > tr'));
   const moreBtn = () => doc.querySelector('.sh-dropped-more [data-act="dropped-more"]');
   const countEl = () => doc.querySelector('.sh-dropped-more .sh-dropped-count');
 
@@ -195,6 +202,9 @@ test('Dropped entries: paginates newest rows first, loads additional pages, keep
 
   // Loading a second page appends rows while keeping the first page's DOM nodes.
   const firstLi = rows()[0];
+  assert.deepEqual(Array.from(firstLi.closest('table').querySelectorAll('th'), th => th.textContent),
+    ['Reason', 'Finding', 'Location', 'Issue / Card', 'When', '']);
+  assert.match(firstLi.cells[1].querySelector('details:not([open])').textContent, /why s0/);
   moreBtn().click();
   assert.equal(rows().length, 100);
   assert.equal(rows()[0], firstLi, 'first page row keeps its DOM node when loading more');
@@ -253,7 +263,7 @@ test('Dropped entries: live refresh keeps revealed page size, goneKey identity, 
   const w = live({ query: '?tab=selfheals&view=dropped&project=sample' }, snapWith(baseDropped));
   const doc = w.document;
   doc.querySelector('.sh-dropped-more [data-act="dropped-more"]').click();
-  const byId = (id) => Array.from(doc.querySelectorAll('.sh-dropped-list > li')).find((li) => li.dataset.key.startsWith(`sample:${id}|`));
+  const byId = (id) => Array.from(doc.querySelectorAll('.sh-dropped-list tbody > tr')).find((li) => li.dataset.key.startsWith(`sample:${id}|`));
 
   const liHarm = byId('s1'), liCheck = byId('s2'), liFix = byId('s55');
   assert.ok(liHarm && liCheck && liFix, 'harm, check, and page-2 fix rows are rendered');
@@ -268,7 +278,7 @@ test('Dropped entries: live refresh keeps revealed page size, goneKey identity, 
   const newer = DROPPED('sample', 'sNew', MIN);
   snap(w, snapWith([newer, ...baseDropped]));
 
-  const rows = Array.from(doc.querySelectorAll('.sh-dropped-list > li'));
+  const rows = Array.from(doc.querySelectorAll('.sh-dropped-list tbody > tr'));
   assert.equal(rows.length, 100, 'live refresh keeps the revealed 100-row page size');
   assert.equal(doc.querySelector('.sh-dropped-section .sh-section-count').textContent, '121');
   assert.equal(doc.querySelector('.sh-dropped-more .sh-dropped-count').textContent, 'Showing 100 of 121');
@@ -290,6 +300,22 @@ test('Dropped entries: live refresh keeps revealed page size, goneKey identity, 
   assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'heals', args: ['harm', '--again', 's1'], repo: 'sample' }]]);
 });
 
+test('Stuck only removes the pager that could reveal non-stuck harm cards', () => {
+  const d = two();
+  const dropped = Array.from({ length: 60 }, (_, i) => DROPPED('sample', `h${i}`, MIN,
+    { dropped: { why: 'harm', state: i < 2 ? 'blocked' : 'in flight' } }));
+  d.panels.declined.data.heals = [{ ...LIST('sample', 30, []), dropped }];
+  const w = live({ query: '?tab=selfheals&view=dropped' }, d);
+  const section = w.document.querySelector('.sh-harm-section');
+  const old = section.querySelector('.show-more');
+  assert.equal(old.hidden, false);
+  section.querySelector('.sh-chip').click();
+  assert.equal(old.isConnected, false);
+  assert.equal(section.querySelectorAll('.show-more').length, 1);
+  assert.equal(section.querySelector('.show-more').hidden, true);
+  assert.equal(section.querySelectorAll('.sh-harm').length, 2);
+});
+
 // Bug it catches (#3551): truncating the dropped list in memory or letting harmsOf() read only the rendered page would
 // drop recent harm entries past page 1 from the Moved up to harm tile count and promoted Dropped & Harm section.
 test('Dropped entries: harmsOf reads the full dropped list for harm entries beyond the rendered page', () => {
@@ -303,12 +329,13 @@ test('Dropped entries: harmsOf reads the full dropped list for harm entries beyo
   assert.equal(harmTile.children[1].textContent, '1', 'harm tile counts harm entry past page 1 while Dropped is inactive');
   harmTile.click();
   assert.equal(new URL(w.location.href).searchParams.get('view'), 'dropped');
-  const renderedKeys = Array.from(doc.querySelectorAll('.sh-dropped-list > li'), (li) => li.dataset.key);
+  const renderedKeys = Array.from(doc.querySelectorAll('.sh-dropped-list tbody > tr'), (li) => li.dataset.key);
   assert.equal(renderedKeys.length, 50, 'only the first 50 dropped history rows render');
   assert.equal(renderedKeys.some((k) => k.startsWith('sample:s65|')), false, 's65 is past the rendered page');
 
   const harmRows = Array.from(doc.querySelectorAll('.sh-harm-list > li.sh-harm'));
   assert.equal(harmRows.length, 1, 'promoted Moved up to harm renders s65 from full dropped list');
+  assert.ok(harmRows[0].firstElementChild.querySelector('.sh-gone-why'));
   assert.ok(harmRows[0].dataset.key.startsWith('sample:s65|'));
   assert.ok(harmRows[0].querySelector('[data-act="harm-again"]'), 'harm row from beyond page 1 keeps Queue again');
 });
@@ -524,7 +551,7 @@ test('Row memoization and Dropped decoupling: selection, checkbox, and search sk
   assert.deepEqual([chipN('all'), chipN('harm'), chipN('wait'), chipN('again'), chipN('cleanup')], ['4', '1', '1', '1', '0'], 'single-pass drawChips counts every kind and includes unknown-kind rows in All');
 
   // Dropped & Harm renders lazily: while on Entries, zero Dropped DOM nodes exist yet.
-  const droppedRows = () => Array.from(doc.querySelectorAll('.sh-dropped-list > li'));
+  const droppedRows = () => Array.from(doc.querySelectorAll('.sh-dropped-list tbody > tr'));
   assert.equal(droppedRows().length, 0, 'inactive Dropped & Harm builds zero rows while on Entries');
 
   const row = (id) => doc.querySelector(`.sh-entries .sh-rows > li[data-key="sample:${id}"]`);
@@ -739,6 +766,7 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   // Ribbon badge reflects open SSOT findings count; pinned SHA badge separates SHA from hash (#3691) and truncated-coverage banner reads cleanly.
   assert.equal(doc.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, '3');
   const shaBadge = doc.querySelector('.sh-ssot-sha-badge');
+  assert.ok(shaBadge.classList.contains('chip'));
   assert.equal(shaBadge.querySelector('.sh-ssot-sha-label')?.textContent, 'SHA');
   assert.equal(shaBadge.textContent, 'SHA abcdef1', 'SHA label and short commit hash are separated');
   // Stylesheet rule check: jsdom has no CSS layout engine to verify flex gap visually.
@@ -869,6 +897,11 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   // Filed and landed tab displays Verified, Still present, and Could not verify statuses.
   doc.querySelector('.vfy-tabs button:nth-child(2)').click();
   const filedText = doc.querySelector('[data-fold="filed"]').textContent;
+  assert.deepEqual(Array.from(doc.querySelectorAll('[data-fold="filed"] th'), th => th.textContent),
+    ['Pair ID', 'Card', 'Issue', 'Verification', 'When']);
+  const verified = doc.querySelector(`[data-fold="filed"] tbody tr[data-pair="${fVer.pairId}"]`);
+  assert.equal(verified.cells[0].textContent, fVer.pairId);
+  assert.match(verified.cells[3].textContent, /Verified/);
   assert.match(filedText, /Verified/);
   assert.match(filedText, /Still present/);
   assert.match(filedText, /Could not verify/);
@@ -940,7 +973,7 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, '', 'transient start note clears once run appears');
   assert.equal(wZero.document.querySelector('[data-act="ssot-area"]').disabled, true, 'area input disabled while audit is queued');
   assert.equal(wZero.document.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, 'LIVE');
-  assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet').textContent, /^Queued$/);
+  assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet:not(.sh-ssot-sha-badge)').textContent, /^Queued$/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Queued audit');
   assert.match(wZero.document.querySelector('.sh-ssot-running .sh-chk-head .chip-quiet').textContent, /^Queued/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '10');

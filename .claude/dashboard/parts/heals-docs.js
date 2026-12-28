@@ -68,15 +68,18 @@
       onChange: again,
     });
     const tools = filterTools(filters, { all: 'All docs', fixed: 'Fixed-unchanged' }, 'Search docs by finding, file or card', again);
-    box.append(h('h3', 'sh-sub'), h('p', 'sh-lede', 'Guides and READMEs that leave out or misdescribe what the code does. No entry expires.'), tools, sel, pickBar.el, h('p', 'sh-none', 'No docs entry matches these filters.'), h('div', 'sh-docs-areas'));
+    tools.querySelector('input').placeholder = 'Search docs (/)';
+    box.append(tools, sel, pickBar.el, h('p', 'sh-none', 'No docs entry matches these filters.'), h('div', 'sh-docs-areas'));
     return box;
   }
   function areaEl(m, a) {
-    const place = areaOf(a.area), sec = h('div', 'sh-docs-area'), head = h('p', 'sh-docs-head');
+    const place = areaOf(a.area), sec = h('div', 'sh-docs-area'), head = h('div', 'sh-docs-head');
     sec.dataset.area = a.area || '';
     const all = pickEl((on) => areaRows(filtered, a.repo, a.area).forEach((r) => (on ? picks.add(r.key) : picks.delete(r.key))));
     all.firstChild.setAttribute('aria-label', `Select all of ${place.name}`);
-    head.append(all, ...areaHead(place), h('span', 'sh-area-n'), ...(m.many ? [S.ctx.tag(a.repo)] : []));
+    const title = h('h3', 'sh-sub');
+    title.append(...areaHead(place), ' ', h('span', 'sh-area-n chip chip-quiet'));
+    head.append(all, title, ...(m.many ? [S.ctx.tag(a.repo)] : []));
     const sweep = h('button', 'btn sh-docs-sweep', 'File docs sweep card');
     sweep.type = 'button'; sweep.dataset.act = 'heals-docs';
     sweep.addEventListener('click', () => openSheet('docs', a.repo, a.area, areaRows(filtered, a.repo, a.area).sort((x, y) => y.time - x.time).map((r) => r.key)));
@@ -119,13 +122,24 @@
     if (none) none.remove();
     const box = was || docsBoxEl();
     if (!was) pane.append(box);
-    ctx.setText(box.firstChild, `Docs (${m.docs.length})`);
+    const chips = box.querySelectorAll('.sh-tools .sh-chip');
+    for (const chip of chips) {
+      const fixed = chip.dataset.filter === 'fixed';
+      const count = fixed ? m.docs.filter(r => chk.marked(r.e)).length : m.docs.length;
+      ctx.setText(chip, `${fixed ? 'Fixed-unchanged' : 'All docs'} ${count}`);
+    }
     const sel = box.querySelector(':scope > .sh-bar'), rs = checkedNow();
     patch(sel, barOf(rs));
     sel.hidden = !rs.length;
     filtered = m.docs.filter((r) => matches(r, filters.q) && (filters.kind === 'all' || chk.marked(r.e)));
     box.querySelector(':scope > .sh-none').hidden = filtered.length > 0;
     const areas = areasOf(filtered), liveAreas = new Set();
+    let note = pickBar.el.querySelector('.sh-docs-note');
+    if (!note) {
+      note = h('span', 'sh-docs-note vfy-utility');
+      pickBar.el.append(note);
+    }
+    ctx.setText(note, `Docs entries never expire · ${areas.length} ${areas.length === 1 ? 'area' : 'areas'}`);
     areaOrder = []; allKeys = [];
     areas.forEach((a) => {
       const ak = `${a.repo}|${a.area || ''}`;
@@ -143,7 +157,7 @@
     const rec = mark ? chk.recOf(S.m.lists.find((x) => x.repo === e.repo) || null) : null;
     const chkSig = c ? [c.verdict ?? null, c.time ?? null, window.DASH_APP.form(),
       ...(mark ? [c.sha ?? null, c.why ?? null, c.file ?? null, chk.readBy(c, chk.checkNamesOf(c, rec)), S.busy] : [])] : null;
-    return JSON.stringify([String(e.finding || ''), e.why || '', e.repoUrl || '', fromOf(e), chkSig]);
+    return JSON.stringify([String(e.finding || ''), e.why || '', e.repoUrl || '', fromOf(e), S.m.many, chkSig]);
   }
   // A Docs row's text, its check box's state and its check, put in anew only where it changed.
   function fillRow(li, r) {
@@ -155,10 +169,12 @@
     const main = h('div', 'sh-row-main'), t = h('p', 'sh-open');
     t.append(pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e));
     const meta = h('p', 'sh-row-meta');
-    meta.append(...chk.rowChips(r.e), h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(r.e)}`));
+    const file = r.place ? window.DASH_APP.text.codeEl(r.e.repoUrl, r.place, new Set(), 'sh-at').el : h('code', 'sh-at', `file ${NOT_READ}`);
+    meta.append(file, h('span', 'sh-from', `from ${fromOf(r.e)}`), ...chk.rowChips(r.e));
+    if (S.m.many) meta.append(S.ctx.tag(r.e.repo));
     // A row marked fixed-unchanged shows its Last check with Drop as fixed and Keep, as a Self-heals row's detail
     // panel does (parts/heals-check.js); written in place (patch), so a refresh keeps an armed Drop as fixed.
-    main.append(t, meta, ...notesOf(r.e), ...(chk.marked(r.e) ? chk.detailEls(r) : []));
+    main.append(meta, t, ...notesOf(r.e), ...(chk.marked(r.e) ? chk.detailEls(r) : []));
     if (li.lastChild.className === 'sh-row-main') patch(li.lastChild, Array.from(main.childNodes)); else swap(li.lastChild, main);
     li.dataset.rowSig = sig;
   }

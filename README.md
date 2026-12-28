@@ -244,14 +244,14 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 <tr>
 <td width="50%" valign="middle">
 
-**Self-heals and docs sweeps.** The Self-heals tab collects self-healing findings, cleanup items and docs drift by area so Conveyor does not build them one by one. Open Review batch on any area to bundle entries into one card, move an entry up to harm or drop it. Check which are fixed finds the entries that main already fixed, and Fix comments with Haiku corrects wrong comments and doc text with a small model.
+**Self-heals and docs sweeps.** The Self-heals tab collects self-healing findings, cleanup items and docs drift by area so Conveyor does not build them one by one. Choose **Batch area** or **Review batch** to bundle entries into one card, move an entry up to harm or drop it. Under **Checks & Auto-Fix**, **Run check now** finds entries that main already fixed. **Run comment fix** corrects wrong comments and doc text.
 
 [Docs](docs/board.md#self-heals-tab)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/selfheals.png" alt="The Self-heals page: the Audit self-heal patterns, Check which are fixed and Fix comments with Haiku buttons, six summary tiles, and three area cards with age bars, kind chips, counts and Review batch." width="100%">
+<img src="docs/features/selfheals.png" alt="The Self-heals page with audit, check and comment controls, six summary tiles and three area cards showing ages, kinds and counts." width="100%">
 
 </td>
 </tr>

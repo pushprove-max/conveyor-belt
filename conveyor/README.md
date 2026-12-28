@@ -718,17 +718,17 @@ read the list of open issues. If the issue is closed on GitHub and has no open c
 A batch card shut before it lands gives its entries back, and `retry` of it takes them again, or is refused when
 another batch card holds them.
 `conveyor.sh heals harm <id>...` (the Board's "Move up to harm") files each entry as its own follow-up at once, and
-`conveyor.sh heals drop <id>...` (the Board's "Drop now") takes entries off the list. Either way the entry goes to
+`conveyor.sh heals drop <id>...` (the Board's "Drop entry") takes entries off the list. Either way the entry goes to
 the record of dropped entries with why it left, and each entry counts its sightings.
 `conveyor.sh heals harm --again <id>` gives back the blocked card of an entry moved up to harm, as `retry` does, or
 files a new card when its card has no record, and the dropped entry names it; a card in flight, queued, landed or
 closed files nothing (exit 2).
-`conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries of the self-heals list and of
+`conveyor.sh heals check` (the Board's "Run check now") checks the open entries of the self-heals list and of
 the docs list against main with calls of a
 first and a second reader: the defaults in `conveyor/lib/control-defaults.json` (`defaults.heals.check.first` and
 `check.second`), even when Claude does not list them, or the models that
 `conveyor.sh control heals check.first|check.second <model> [<effort>]` sets, on Claude, Codex or OpenCode. Each call
-can only read the copy of main. `conveyor.sh heals fix` (the Board's "Fix comments with <fixer>") runs its fixer,
+can only read the copy of main. `conveyor.sh heals fix` (the Board's "Run comment fix with <fixer>") runs its fixer,
 judge and larger model on the models that `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets, else on the
 pack's `heals.fix.*` (docs/configuration.md, Self-heals fix), else on `defaults.heals.fix.*` in
 `conveyor/lib/control-defaults.json`. The Board's Rules tab sets all five in its **Self-heals**

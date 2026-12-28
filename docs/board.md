@@ -2692,8 +2692,8 @@ for the capability comparison table.
      Under the boxes, a line says what the build machine has: `Installed: <version> at <path>`, or `Not installed on
      the build machine: setup can install it`. When Serena is not installed, you cannot check a box, and a rule that
      is on says `Serena rule on, but serena is not installed`. You can still clear a box that is checked.
-   - **Self-heals**: the models of the two buttons of the Self-heals tab, **Check which are fixed** and **Fix
-     comments**. The card lists five rows (count **5**): **Check: first reader**, **Check: second reader**, **Fix:
+   - **Self-heals**: the models of the two buttons of the Self-heals tab, **Run check now** and **Run
+     comment fix**. The card lists five rows (count **5**): **Check: first reader**, **Check: second reader**, **Fix:
      fixer**, **Fix: judge** and **Fix: larger model**. Search rules matches each step row on its own. Each row uses
      the same CLI, model and effort menus as **Builder**, **Reviewer** and **Judge**. The CLI menu lists **Default**
      (with the step's default model) and each installed CLI. When you pick **Default**, the model and effort menus stay
@@ -4156,7 +4156,7 @@ For **Promote to Harm**, only the open entries that the model names are checked 
 of the entries that a button acts on ends its first click, and so does a wait of 5 s. Other changes on the page keep
 its question. For a large selection the Board sends one request at a time, with up to 400 entries per drop.
 The Board shows progress, the result or a refusal beside the button for each move or drop.
-To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
+To start a scan of the self-heals alone from the Self-heals tab, use **Audit patterns**
 ([Self-heals tab](#self-heals-tab)).
 
 **Landed Impact** shows the share of each outcome in a bar. Filter by outcome, search the table or click
@@ -4982,15 +4982,18 @@ that wait for you, with the kind harm: for example, a review finding that names 
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
 With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 
-- **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
-  days unseen, a Real bug does not expire". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens the Rules view at the **Automation & Foreman** group that holds it, for the project that **Show** shows. Under it is the time when the Board read the list. When a read fails, the tab keeps the last list and that time.
-- **Checks & Auto-Fix** actions (`view=tools`): holds **Audit self-heal patterns**, **Check which are fixed**, **Fix comments with <fixer>**, their run boxes, and the **Queued follow-up sort log** outside the title line.
-  **Audit self-heal patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
+- Each view starts with its name, the project and the active count. The line below gives the expiry
+  and when the Board read the list. Real bugs never expire. **What is a self-heal?** opens the guide.
+  **Rules › Self-heals** opens **Automation & Foreman** for the project in **Show**. Set **Self-heals expiry** there.
+  When a read fails, the tab keeps the last list and its read time.
+- **Checks & Auto-Fix** actions (`view=tools`): holds **Audit patterns**, **Run check now**, **Run comment fix with <fixer>**, their run boxes, and the **Queued follow-up sort log** outside the title line.
+  **Open results** takes you to **Tests** › **Commit Patterns** without starting a scan.
+  **Audit patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
   click it, then click it again. The Tests tab of that project then opens (on Control Tower v2, at **Commit
   Patterns**), and its Commit patterns box shows the scan
   ([Tests page](#tests-page)). When the tab shows more than one project, the button is off: pick one project in
   **Show**. When the build machine refuses the scan, the note under the header says why.
-  **Check which are fixed** checks each open entry of the Self-heals list and of the Docs list against main as it is
+  **Run check now** checks each open entry of the Self-heals list and of the Docs list against main as it is
   now, and drops the fixed entries whose file main changed (`conveyor.sh heals check`,
   [Harm or self-heals](cards.md#harm-or-self-heals)). A fixed entry whose file did not change stays on its list,
   marked for you to read. N in the ask, and the step cards, count the entries of the two lists. Click it, and it says "Click again
@@ -5007,12 +5010,12 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   own words, with what looks like a credential left out. That call's prompt, output and error output are kept, readable
   by the build machine's user alone, in `healscheck-failed/` (`ask`, `out` and `err`) beside `healscheck.json` in the
   state folder, until a later check fails. When they cannot be kept, the reason says so. When the tab shows more than one project, the
-  button is off, as **Audit self-heal patterns** is. When the build machine refuses, the note under the header says why.
+  button is off, as **Audit patterns** is. When the build machine refuses, the note under the header says why.
   After a check, the line "last check <date> <time>, N fixed of M, K of them docs" shows under the button. N and M
   count the two lists, and K is the part of N from the Docs list. A check that did not read the Docs list shows no
   "of them docs".
-  **Fix comments with <fixer>** fixes the open `cleanup` entries about a comment, a file header or doc text, with no
-  card (`conveyor.sh heals fix`, [Commands](commands.md)). The button names the fixer's model, such as **Fix comments
+  **Run comment fix with <fixer>** fixes the open `cleanup` entries about a comment, a file header or doc text, with no
+  card (`conveyor.sh heals fix`, [Commands](commands.md)). The button names the fixer's model, such as **Run comment fix
   with Haiku**. Click it, and it says "Click again to fix N comment entries
   (about $X)". N counts the entries that a run takes now: the entries of kind cleanup that name a file on main and
   have one of the words "comment", "header says", "doc says", "docs say" or "describes". The cost is N times the
@@ -5040,15 +5043,12 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
   `view=docs`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
   message; **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
-- **Tiles** (on **Overview & Areas**): **On the list**, with the issues and audits the entries come from (click to open
-  **Entries**). **Ready to batch**: the areas with 10 entries or more. **Seen again, last 7 days**: a sighting starts
-  the days of an entry again. **Leave in 7 days**: the entries that leave the list in 7 days or less. They stay in the
-  dropped entries. **Moved up to harm, 30 days**: the entries moved up in the last 30 days whose card has not landed or
-  closed, also those that a review found again later. When its card lands or closes, an entry leaves the tile. It stays
-  in **Dropped & Harm** with its card, or stays on the list if a later review put it back there.
-  Click **Seen again**, **Leave in 7 days**, or **Fixed, file unchanged** to jump to **Entries** filtered to what the
-  tile counts, with a line above the rows naming the filter and **× clear** to remove it. Click **Moved up to harm, 30
-  days** to jump to **Dropped & Harm**, where active harm cards sit above the dropped history.
+- **Overview & Areas** has six tiles. **Active** opens all entries. **Real Bugs** shows only harm findings.
+  **Seen Again** counts entries seen again in the last 7 days. **Leave in 7d** counts those with 7 days or less
+  left. **Unchanged** counts entries marked fixed whose file has not changed. Click one of these three tiles to
+  open **Entries** with that filter. **× clear** removes it.
+  **To Harm (30d)** opens **Dropped & Harm**. It counts findings moved up in the last 30 days whose card has
+  not landed or closed, including findings a review found again. The chip counts stuck cards.
   In **Dropped & Harm**, **Moved up to harm (30d)** lists blocked cards and cards with no record first.
   After the card id, a badge shows the card's state: **in flight** or **queued** (grey), or **blocked** or **no
   record** (red). A blocked card or one with no record gets **Queue again**: click it, then click it again. It runs
@@ -5056,10 +5056,6 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   note line under the header shows the answer. A snapshot of an older engine has no state: the row shows no badge and no button.
   A move that a later review listed again keeps its badge but has no **Queue again**: that review took its finding out
   of the dropped record, so `heals harm --again` has nothing to queue.
-  **Fixed, file unchanged**: the entries that the last check calls fixed, but whose file main did not change after
-  the entry. Read these. Click the tile to jump to **Entries** filtered to them.
-- **Checks & Auto-Fix** (`view=tools`): holds **Check which are fixed**, **Fix comments with <fixer>**, **Audit
-  self-heal patterns**, their run boxes, and the **Queued follow-up sort log** outside the header.
 - **Check which are fixed** box: on **Checks & Auto-Fix**, after a check started. It shows the state (**Running** and its
   minutes, **Done** with its date, time and duration, **Stopped** or **Failed**), main's commit and the cost (so far,
   while it runs). Until the check is done, three step cards show how far each step is, with "done / of" and a bar:
@@ -5094,14 +5090,14 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   lines: the entries that each model fixed, judged or took with its cost, the cost for each entry, and the commits
   that landed. A landing that failed shows its reason. Under them, the entries that the run took off the list, each
   as the dropped entries show it, with its chips and the comment before and after.
-- **Overview & Areas** (`view=areas`): splits area cards into **Ready to batch** (10 entries or more) and **Below
-  threshold**, each with its name, its count, and an age bar in three parts of the
-  days. When the area's group differs from its name, the card shows the group too. The legend gives each part's days, or its hours when an entry stays on the list for less than 3 days. A screen reader reads the count of each part. The card also shows the
-  kinds of its entries with their counts, "Ready to batch" at 10 entries or more, else "N more to batch", and
-  **Review batch**, which opens the batch sheet for the area. An entry has the area of the file that its finding names
+- **Overview & Areas** (`view=areas`) groups areas under **Ready to Batch** (10 entries or more) and
+  **Below Threshold**. Each card gives the group, area, entry count and how many more entries would reach 10.
+  The age line counts entries by days, or hours for short expiry settings. To review the area, click
+  **Batch area** or **Review batch**, which opens the batch sheet. Below the threshold, **View** shows all kinds of entries
+  for that project and area. An entry has the area of the file that its finding names
   ([Harm or self-heals](cards.md#harm-or-self-heals)). The **No area** card shows only when an entry has no area.
   Search by area name or group. Sort each group by **Most entries**, **Most real bugs** or **Area name**.
-  The bar above the kind buttons shows the share of each kind. Click the **Ready to batch** tile to clear the
+  The bar above the kind buttons shows the share of each kind. Click the **Ready to batch** button to clear the
   search and go to the first area ready for a batch.
   Click a kind pill on an area card to jump to **Entries** filtered to that area and kind. The line above the rows names
   the area and the kind, and the toolbar's area menu and kind chip match them. A pill and a tile do not filter together:
@@ -5109,24 +5105,25 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   and the sort. When **Show** picks another project, the filter ends.
 - **Entries** (`view=entries`): a search (finding, file or card), **Area** filter, **Sort** (**Leaves soonest**, **Newest**, **Seen most**, **Area**)
   and a filter chip for each kind with its count: **Waits longer**, **Runs again**, **Text fixes itself**, **Extra
-  work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each list row shows the
-  finding's level, its title, its kind, its file and line, its area, the issue it was found on (the card, for a card
-  with no GitHub issue) and, when it was seen again, a green count tile such as **2×** seen. At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "does not expire" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. When more
-  than 100 rows match (the search, the area menu, the chips, the tiles and the sort use all the entries), a line above the first row
-  shows "Showing N of M" (the N rows on the page, of the M rows that match), **Show 100 more** and **Show all (M)**.
-  **Show 100 more** adds the rows under the last row and the page does not scroll. When all rows show, the line reads
+  work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All kinds** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All kinds**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each list row shows the
+  finding's level, kind and area above its title, then its file and line, the issue it was found on (the card, for a card
+  with no GitHub issue) and, when it was seen again, a green count tile such as **2×** seen. At the right, "N d left" shows the days left. The text is amber at 7 days or less. A **Real bug** shows "does not expire", is in no **Leave in 7d** count, and comes last in **Leaves soonest**. When more
+  than 50 rows match (the search, the area menu, the chips, the tiles and the sort use all the entries), a line above the first row
+  shows "Showing N of M" (the N rows on the page, of the M rows that match), **Show 50 more** and **Show all (M)**.
+  **Show 50 more** adds the rows under the last row and the page does not scroll. When all rows show, the line reads
   "Showing all M".
 - **Dropped & Harm** (`view=dropped`): promotes **Moved up to harm (30d)** with blocked and no-record harm cards
-  (**Queue again**) first, above a searchable, reason-filterable **Dropped history** list (**All**, **Moved up to harm**,
+  (**Queue again**) first, above a searchable **Dropped History** table with reason filters (**All**, **Moved up to harm**,
   **Fixed on main**, **Expired**, **Dropped by you**), newest first.
   The stripe on each harm card shows its level. **Stuck only** hides cards that need no action.
-  In **Dropped history**, **Reset filters** clears the search and reason. **Copy** copies the file, line and title.
+  In **Dropped History**, **Reset filters** clears the search and reason. **Copy** copies the file, line and title.
+  Expand a finding to read its notes and proof when available.
   When there are more than 50 matching dropped entries, it shows the newest 50 rows first. A line at the bottom shows
   "Showing N of M" and **Show 50 more** (or the remaining count) to load the next page. Live refreshes keep your open
   rows and page size. When you change the filter or pick another project in **Show**, the list returns to the first 50
   rows. The live snapshot keeps all 30-day **Moved up to harm** entries, every row from the latest fix run, and the
   newest 200 remaining dropped entries. The badge and header show the exact total count; when entries are left out, the
-  header also shows how many are loaded and the footer shows how many are not loaded. The **Moved up to harm, 30 days**
+  header also shows how many are loaded and the footer shows how many are not loaded. The **To Harm (30d)**
   tile and section read all 30-day harm entries (from both dropped and re-listed expired marks). Each dropped row shows its
   file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
   with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
@@ -5144,14 +5141,14 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   and a stale entry keeps **Already fixed · dropped** without the second model's chip. When the judge
   gave a grade other than correct, a chip gives it, such as **Judge: not true**. Under a landed entry, **Was** gives
   the comment lines before the change, struck through, and **Now** gives them after it.
-- **Detail panel**: click a list row on **Entries** to show it beside the list. Rows in **Dropped & Harm** do not open the detail panel: they show their reason and proof in the row. In a wide window, it stays in view while you scroll the
+- **Detail panel**: **Entries** opens the first matching row beside the list. Click another row to read it. Rows in **Dropped & Harm** do not open the detail panel: they show their reason and proof in the row. In a wide window, it stays in view while you scroll the
   list, and a panel taller than the window scrolls in itself. In a narrow window or column, clicking a row opens the
   detail in a drawer over the list. **Back to list** or **Esc** closes it and returns focus to that row without moving
   your place in the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, **The judge's reason**, the guard for an Already guarded entry (**Guarded by**),
   the **Proof**, the **Suggested Fix** if the review gives one, and the entry's history.
-  In the **Inspector**, **Copy** copies `file:line — title`. **Reset filters** clears the search and all entry filters. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
+  In the entry detail panel, **Copy** copies `file:line — title`. **Reset filters** clears the search and all entry filters. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
   then Sonnet" or "Haiku" with the default readers; "the first reader" and "the second reader" when no model of
   that check is on record; the date and main's commit), why, and for a fixed entry its file with "no change since the
   entry". For an entry that a fix run left open, **Last fix run** gives its chips, the reason and, when there is one,
@@ -5162,7 +5159,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   entry gets its own follow-up card at once and leaves the list. A card whose finding names a pipeline file is held
   for your yes, as a review follow-up is. A Real bug entry is already a harm finding, so on its row and in its
   detail panel the button reads **Queue harm card**: click it, then click it again, and it runs `conveyor.sh heals
-  harm <id>` as **Move up to harm** does. **Drop now** takes the entry off the list now, and it
+  harm <id>` as **Move up to harm** does. **Drop entry** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
   **Batch fix**, **Move up to harm**, **Drop selected** and **Clear**. With only Real bug rows checked,
   **Move up to harm** reads **Queue N harm cards**. The second click confirms the full count. The Board sends up
@@ -5189,18 +5186,22 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
+- **SSOT Drift**, **Silent Fallbacks** and **Guard Conflicts** keep the scan bar, count tiles and tabs even with
+  no findings. Use the tiles or tabs to see open, filed or dismissed findings. Filter open findings by condition
+  or priority, or search their text. **Show 50 more** adds 50 rows. With all projects in **Show**, you can read findings across
+  projects. Pick one project to run an audit or change a finding.
 - **SSOT Drift** (`view=ssot`) compares copies with their source at one commit
   ([Harm or self-heals](cards.md#harm-or-self-heals)). Enter a repository path such as `app/[slug]` to scan one area.
-  Click **Run SSOT audit** twice. Step cards show progress above earlier results.
+  Click **Run SSOT Drift audit** twice. Step cards show progress above earlier results.
   You can also stop the audit with **Stop** on the Tests tab.
   The coverage banner counts the groups the judge reviewed and lists skipped file counts.
   Filter by **Diverged**, **Bypass** or **Exact copy**.
   Select two or more findings and click **File N selected as batch** to file held cards.
   Conveyor groups findings by area up to `rules.batchsize` per card. Each card takes the highest priority in its group.
-  For one finding, open **Card spec** and select **File held** or **File & queue** twice.
+  For one finding, open **Preview card spec** and select **File held** or **File & queue** twice.
 
 - **Silent Fallbacks** (`view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
-  Choose one project and enter an optional area path. Select **Run fallback audit** twice to start a bounded scan.
+  Choose one project and enter an optional area path. Select **Run Silent Fallbacks audit** twice to start a bounded scan.
   The tab shows **LIVE** during the run and the open count afterward. You can stop the audit.
   Filter by **Hides failure**, **Masks missing** or **Silent degrade**.
   Read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
@@ -5209,7 +5210,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Check **Filed & Landed** for verification results.
 
 - **Guard Conflicts** (`view=guards`) shows where a guard blocks a feature or conflicts with another guard.
-  Choose a project and select **Run guard audit** twice.
+  Choose a project and select **Run Guard Conflicts audit** twice.
   Filter by **Breaks feature**, **Contradicts guard** or **False positive**.
   Read **Trigger** and **Broken functionality**, then compare the two verified quotes.
   Edit the card or select several findings to file a held batch. If a fix relaxes a security guard or
@@ -5219,11 +5220,11 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 
 For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
 The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
-as you type. **Reset** clears the search and the condition filter.
+as you type. **Reset** clears the search and the priority or condition filter.
 
 Compare the verified quotes side by side. **Copy** copies the code without the line numbers.
 If **SSOT Drift** warns that a quote may be cut, open the source file to copy the full code.
-Open **Card spec** to edit one card, or select **Expand all specs** to review all visible cards.
+Open **Preview card spec** to edit one card, or select **Expand all specs** to review all visible cards.
 To dismiss a finding, open **Dismiss**, enter a reason and select **Dismiss as intentional**.
 
 **Select all visible** checks the matching findings. **Invert** switches the checks on those findings.
@@ -5234,7 +5235,7 @@ Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and ski
 The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerprint changes.
 If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
 
-After a fix lands, run the audit's [`verify` command](commands.md). Read the badge under **Filed & Landed**.
+After a fix lands, run the audit's [`verify` command](commands.md). Read the **Verification** column in **Filed & Landed**.
 **Verified** means the check found no match in the original symbols or the guard accepted both saved and
 current inputs. **Still present** means the problem remains. **Could not verify** means the check lacked
 evidence or could not finish. A finding stays open if a later scan leaves it out.
@@ -5242,7 +5243,7 @@ evidence or could not finish. A finding stays open if a later scan leaves it out
 ### Batch sheet
 
 The batch sheet files the entries you keep in batch cards or docs sweep cards of at most `rules.batchsize` (10 at first) entries each. It opens from an area card's
-**Review batch**, from **Batch fix** in the "N selected" bar, from **Add to the <area> batch** in the detail
+**Batch area** or **Review batch**, from **Batch fix** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
 the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
 **Forward** or a reload opens it again with the same entries, and an entry you left out stays out. A link to it opens it with the entries of its area. When you leave out or add an entry there, a reload keeps that too. When **Show** picks another project, the sheet closes. On the other Board it opens in place of the page. From the bar, the sheet holds the rows you checked. It
@@ -5264,7 +5265,7 @@ the bar says to check the entries of one project only.
   filing into sequential waves of at most 400 entries, showing live wave progress. If a later wave fails, already
   filed waves leave the sheet and only unfiled entries remain kept. A note at the bottom shows the wave count and a
   **Keep first 400** button to trim kept entries to one wave.
-  **Cancel** and **Self-heals list** go back to the page. The focus goes back to the control that opened the sheet. When a reload or **Forward** opened it, the focus goes to the area's **Review batch**, or to its **File docs sweep card**.
+  **Cancel** and **Self-heals list** go back to the page. The focus goes back to the control that opened the sheet. When a reload or **Forward** opened it, the focus goes to the area's **Batch area** or **Review batch**, or to its **File docs sweep card**.
 - **Entries**: "Entries kept N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep
   shows no kind and no days left: each is docs drift, and the docs list never expires. Clear the checkbox to leave an entry out. The entry stays in

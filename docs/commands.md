@@ -746,7 +746,7 @@ Tests:
   the scan's skipped lines with the reason. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
   `--diff`). A scan of the self-heals can also propose self-heals to move up to harm, to drop, or to fix as a batch.
   It never changes the self-heals lists. The Board's Commit patterns drawer shows these proposals. Its buttons run
-  `heals harm`, `heals drop` and `heals batch` on the entries that you pick, and **Audit self-heal patterns** on the
+  `heals harm`, `heals drop` and `heals batch` on the entries that you pick, and **Audit patterns** on the
   Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
@@ -1098,7 +1098,7 @@ identify a batch or let a card take its findings back on a retry.
   During a split, Conveyor lets the current check finish and keeps the branch if more checks remain. When no fix
   runs, it exits 2. `heals fix stop <run id>` stops the fix only when its `id` in `healsfix.json` is `<run id>`.
 
-  On the Board, **Fix comments with <fixer>** on the Self-heals tab runs `heals fix`, and **Stop the fix run** runs
+  On the Board, **Run comment fix with <fixer>** on the Self-heals tab runs `heals fix`, and **Stop the fix run** runs
   `heals fix stop <run id>` ([Self-heals tab](board.md#self-heals-tab)).
 
 Findings that repeat:

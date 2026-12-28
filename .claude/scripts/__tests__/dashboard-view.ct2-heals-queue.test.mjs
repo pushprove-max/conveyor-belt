@@ -394,15 +394,15 @@ test('Entries smart selection and bulk Drop selected keep all matching entries a
   await settle();
 
   const pickBar = doc.querySelector('.sh-entries .sh-pick-bar');
-  assert.equal(pickBar.querySelector('.sh-pick').textContent, 'Select all visible (100)');
+  assert.equal(pickBar.querySelector('.sh-pick').textContent, 'Select all visible (50)');
   assert.equal(pickBar.querySelector('[data-act="pick-400"]').textContent, 'First 400 (1 wave)');
   assert.equal(pickBar.querySelector('[data-act="pick-matching"]').textContent, 'All matching (120)');
 
   pickBar.querySelector('[data-act="pick-all"]').click();
   await settle();
-  assert.equal(doc.querySelector('.sh-bar .sh-bar-n').textContent, '100 selected');
+  assert.equal(doc.querySelector('.sh-bar .sh-bar-n').textContent, '50 selected');
   assert.equal(barUp(w).disabled, false);
-  assert.equal(pickBar.querySelector('[data-act="pick-clear"]').textContent, 'Clear (100)');
+  assert.equal(pickBar.querySelector('[data-act="pick-clear"]').textContent, 'Clear (50)');
   pickBar.querySelector('.vfy-selbar button').click();
   assert.equal(doc.querySelector('.sh-entries .vfy-dock').hidden, true, 'Invert clears a fully checked page');
   assert.equal(doc.querySelector('.sh-bar .sh-harm-hint'), null);

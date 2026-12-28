@@ -1558,7 +1558,7 @@ The list is fixed in batches, by area. The Board's Self-heals tab splits into ei
 ([Self-heals tab](board.md#self-heals-tab)). When a project has no active self-heals entries, only **Overview & Areas**
 and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm**
 stay usable. **Overview & Areas** shows each area with all of its
-entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
+entries and their count. "Batch area" or "Review batch" on an area opens the batch sheet, which files the area's entries in batch
 cards of at most `rules.batchsize` entries each (10 at first). When you keep more than 400 entries in the batch sheet
 (for a self-heals batch or a docs sweep), the Board groups kept entries by primary file and splits both card counting
 and filing into sequential waves of up to 400 entries. Each wave shows live progress and gets its own wave number in
@@ -1607,7 +1607,7 @@ three models (`fixer`, `judge` and `second`) and `heals.fix.estimate`, the dolla
 Steps the pack leaves unset take their defaults from `control-defaults.json`
 ([Self-heals fix](configuration.md#self-heals-fix)). `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets
 a model on Claude, Codex or OpenCode in its place, and so do the **Self-heals** rows of the Rules tab. On the Board,
-**Fix comments with <fixer>** (the fixer's model, such as Haiku) on the Self-heals tab
+**Run comment fix with <fixer>** (the fixer's model, such as Haiku) on the Self-heals tab
 starts it and stops it, and shows each step and the result ([Self-heals tab](board.md#self-heals-tab)).
 Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it when
 one of the rules below is on. The Foreman's status gives the count and does not report the list as something to do.
@@ -1658,8 +1658,8 @@ If no candidates remain, Conveyor makes no model call. A verified pair can reope
 After a card lands, run the audit's [`verify` command](commands.md). It checks the original symbols or
 replays the inputs that exposed a guard conflict. If it cannot check the evidence, it reports `Could not verify`.
 
-For **SSOT Drift**, enter a repository path beside **Run SSOT audit** to limit the scan to one area.
-Leave it blank to scan the whole repository. Click **Run SSOT audit** twice or run `conveyor.sh testaction ssot-audit`.
+For **SSOT Drift**, enter a repository path beside **Run SSOT Drift audit** to limit the scan to one area.
+Leave it blank to scan the whole repository. Click **Run SSOT Drift audit** twice or run `conveyor.sh testaction ssot-audit`.
 Every kept finding passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when
 checks. The **Canonical** quote must include at least one line from a location listed for the candidate.
 The **Copy** quote must also include a line from one of those locations or name a candidate symbol in the code.

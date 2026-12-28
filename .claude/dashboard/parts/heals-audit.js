@@ -16,7 +16,7 @@
   const repoOf = () => { const rs = S.m ? Array.from(new Set(S.m.lists.map((x) => x.repo))) : []; return rs.length === 1 ? rs[0] : null; };
   const ONE = 'Show one project (Show, above the tabs) to audit its self-heals.';
   function button() {
-    const b = S.ctx.text.fill(h('button', 'btn btn-quiet sh-audit'), 'Audit self-heal patterns', null, new Set(), 'notes');
+    const b = S.ctx.text.fill(h('button', 'btn btn-primary sh-audit'), 'Audit patterns', null, new Set(), 'notes');
     b.type = 'button'; b.dataset.act = 'heals-audit'; b.dataset.focus = 'heals-audit';
     const ask = S.ctx.text.fill(document.createDocumentFragment(), 'Click again to start a scan of the self-heals', null, new Set(), 'notes');
     return S.ctx.twice(b, 'spend', ask, () => {
