@@ -364,8 +364,8 @@ class Archived(unittest.TestCase):
 
         with mock.patch("time.time", return_value=asm.NOW):
             summaries = asm.assemble.records.summaries
-            with mock.patch.object(summaries, "version", summaries.version.__wrapped__), \
-                    mock.patch.multiple(rowsio.rowsview, __file__=__file__, row=old_row):
+            with mock.patch.object(summaries, "RULE_VERSION", summaries.RULE_VERSION - 1), \
+                    mock.patch.object(rowsio.rowsview, "row", old_row):
                 self.assertEqual(live_title(), "old title")
             with contextlib.closing(records.tables.connect(self.st)) as db:
                 config = records.summaries.settings(db)

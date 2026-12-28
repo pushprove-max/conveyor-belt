@@ -111,6 +111,7 @@ spdx() {
   echo "$out"; return 1
 }
 submit scan .conveyor/spdx.sh spdx
+submit scan .conveyor/checks/summary_rules.py python3 -S .conveyor/checks/summary_rules.py "$BASE"
 for f in readme readme-pages claude-md no-actions contracts; do submit scan ".conveyor/checks/$f.sh" bash ".conveyor/checks/$f.sh"; done
 # Check both sides of a move. The release walk reads tracked files only.
 mapfile -d '' -t moved < <(git diff -z --name-only --no-renames "$BASE")

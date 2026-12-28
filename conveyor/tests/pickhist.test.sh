@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# The server reads ended and retried histories. Other readers use the state.db index.
+# The server uses the pick index while it matches the ended and retried histories.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# Write 25,000 lines to retried.jsonl and 25,000 lines to archive/ended.jsonl (50,000 total).
+# Two 44 MB histories reproduce the cold pick that timed out during a summary build.
 phseed() {
   mkdir -p "$ST/archive" || fail "could not create archive dir"
   python3 - "$ST/retried.jsonl" "$ST/archive/ended.jsonl" <<'PY' || fail "could not seed history files"
@@ -18,11 +18,11 @@ with open(ret_path, "w", encoding="utf-8") as fr, open(end_path, "w", encoding="
         iss = 10000 + i
         c = f"c20260101T000000-main-{iss}"
         for s in ("picked", "worktree", "deps", "build", "review", "fix", "review", "test", "push", "blocked"):
-            fr.write(json.dumps({"card": c, "issue": iss, "step": s, "time": "2026-01-01T00:00:00Z", "tokens": {"claude": 0, "codex": 0}, "result": "ok", "sha": "", "reason": "x"}) + "\n")
+            fr.write(json.dumps({"card": c, "issue": iss, "step": s, "time": "2026-01-01T00:00:00Z", "tokens": {"claude": 0, "codex": 0}, "result": "ok", "sha": "", "reason": "x"}).ljust(1759) + "\n")
         iss_e = 20000 + i
         ce = f"c20260102T000000-main-{iss_e}"
         for s in ("picked", "review", "review", "test", "test", "test", "review", "test", "landed", "pushed"):
-            fe.write(json.dumps({"card": ce, "issue": iss_e, "step": s, "time": "2026-01-02T00:00:00Z", "tokens": {"claude": 0, "codex": 0}, "result": "ok", "sha": "abc", "reason": ""}) + "\n")
+            fe.write(json.dumps({"card": ce, "issue": iss_e, "step": s, "time": "2026-01-02T00:00:00Z", "tokens": {"claude": 0, "codex": 0}, "result": "ok", "sha": "abc", "reason": ""}).ljust(1759) + "\n")
 PY
 }
 
@@ -69,13 +69,19 @@ t_pickhistunreadable() {
   chmod 600 "$ST/retried.jsonl" "$ST/archive/ended.jsonl" || fail "could not restore history files"
   [ "$failed" != 0 ] && grep -q 'Permission denied' <<<"$why" || fail "the server used unreadable history: $why"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'CONVEYOR_STDB_DIRECT=1; cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
+  fx_in 'CONVEYOR_STDB_DIRECT=1; cd "$R" || exit 8
+    exec {buildfd}>>"${STATE%/*}/state.db.build.lock" && flock "$buildfd" || exit 1
+    cardrun() { echo "started: issue $2"; }
+    cp "$STUB/issues.json" "$ISSUES"
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     idles=0 self= why= blockrun=0 rev=0 tst=0 said=
     turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait'
   local out rc_in=$RC
   out=$(cat "$T/$CASE/run.out")
   [ "$rc_in" = 0 ] && ! grep -q 'did not ask' <<<"$out" || fail "turnpicks failed after restoring history: $out"
+  jq -es 'first(.[] | select(.step == "picked" and .issue == 7)) | .serverSec as $t |
+    ($t | type == "number") and $t < 60' "$ST/cards.jsonl" >/dev/null || fail "first pick took a minute or more: $out"
+  jq -r 'select(.step == "picked" and .issue == 7) | "88 MB pick server time: \(.serverSec)s"' "$ST/cards.jsonl"
   [ "$(grep -c '^started: issue ' <<<"$out")" = 3 ] || fail "expected 3 picked cards, got $(grep -c '^started: issue ' <<<"$out"): $out"
   grep -qx 'started: issue 7' <<<"$out" && grep -qx 'started: issue 8' <<<"$out" && grep -qx 'started: issue 9' <<<"$out" \
     || fail "did not pick issues 7, 8, and 9: $out"

@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Card histories and the loop's questions about the current records."""
+import contextlib
 import json
 import os
+import sqlite3
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 from . import pickhist, progress, schema, tables, views
@@ -141,15 +144,36 @@ def current(folder, cache, unknown):
     return cards, lines
 
 
+def pickhistory(folder, cache):
+    """The pick index survives a Board rebuild. A dry pick must never create or repair it."""
+    path = Path(folder, "state.db")
+    history = {}
+    if path.exists():
+        with contextlib.closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            for source in pickhist.SOURCES:
+                if pickhist.ensure(db, folder, source, check=True):
+                    # A cached answer must not bypass file permissions.
+                    name = pickhist.source_path(folder, source)
+                    if os.path.exists(name):
+                        with open(name, "rb"):
+                            pass
+                    history[source] = [json.loads(line) for line in pickhist.query_lines(db, source)]
+                    progress()
+    for source in pickhist.SOURCES:
+        if source not in history:
+            history[source] = read(folder, cache, source)[1]
+    return history["ended"], history["retried"]
+
+
 def nextcards(folder, cache, cards, lines, request):
     from .snapshot.parts import offlanded
     from .snapshot.records import landedtsv
     from .snapshot.release import pendingreds
     from .snapshot.upnext import check_inputs, pickanswer, upnext
-    ended, archive = read(folder, cache, "ended")
-    progress()
+    archive, old = pickhistory(folder, cache)
+    ended = {r["card"] for r in archive}
     history = landedtsv(SimpleNamespace(st=folder)) + archive + lines
-    old = read(folder, cache, "retried")[1]
     progress()
     if "branch" in request:
         f = SimpleNamespace(main=request["main"], o=request)
@@ -233,7 +257,7 @@ def run(folder, args, data=b""):
     with tables.turn(folder) as cache:
         try:
             answer(folder, cache, args, data, unknown)
-        except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
+        except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError, KeyError) as e:
             print(f"records: {args[0]}: {e}", file=sys.stderr)
             return 1
     return 0

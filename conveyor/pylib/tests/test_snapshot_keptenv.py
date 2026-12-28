@@ -4,10 +4,12 @@
 import importlib
 import json
 import os
+import runpy
 import sys
 import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -15,7 +17,7 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 asm = importlib.import_module("pylib.tests.asmfix")
 healthin = importlib.import_module("pylib.snapshot.healthin")
-rowsview = importlib.import_module("pylib.rowsview")
+builder = importlib.import_module("pylib.summarybuild")
 
 
 class KeptEnv(unittest.TestCase):
@@ -44,14 +46,59 @@ class KeptEnv(unittest.TestCase):
             self.assertEqual((cost2["today"], cost2["week"], cost2["todayLeftOut"], cost2["perLanded"]),
                              (5.0, 5.0, 0, 2.5), cost2)
 
-    def test_inputcode_tracks_rows_and_pricing_changes(self):
-        """A code-only change must invalidate the stored price and row summaries."""
-        f = types.SimpleNamespace(code=CONVEYOR)
-        dl = healthin.dashboard(f)
-        before = asm.assemble._inputcode(f, True)
-        for module in (rowsview, dl):
-            with mock.patch.object(module, "__file__", __file__):
-                self.assertNotEqual(asm.assemble._inputcode(f, True), before, module.__name__)
+    def test_comment_cannot_rebuild_or_reprice_cards_but_rule_change_must(self):
+        asm.putback(self)
+        with tempfile.TemporaryDirectory() as d:
+            st, args = asm.fixture(d)
+            views = asm.assemble.views
+            edited = Path(d, "views.py")
+            edited.write_bytes(Path(views.__file__).read_bytes() + b"\n# comment\n")
+            f = asm.assemble.Facts(st, asm.assemble.parse(args))
+
+            def read():
+                builder.tables.opened(st, builder.s.SOURCES, config=asm.assemble.summary_config(f)).close()
+
+            read()
+            with mock.patch.object(builder, "rebuild", wraps=builder.rebuild) as rebuild:
+                with mock.patch.object(views, "__file__", str(edited)):
+                    read()
+                rebuild.assert_not_called()
+                with mock.patch.object(builder.s, "RULE_VERSION", builder.s.RULE_VERSION + 1):
+                    read()
+                rebuild.assert_called_once()
+
+    def test_pack_catches_imported_fold_rules_without_versioning_prose_or_price_tables(self):
+        root = Path(CONVEYOR).parent
+        rules = runpy.run_path(str(root / ".conveyor/checks/summary_rules.py"))["rules"]
+
+        sources = {}
+        def read(path):
+            if path not in sources:
+                sources[path] = (root / path).read_text()
+            return sources[path]
+
+        before = rules(read)
+        rows = sources["conveyor/pylib/rowsview.py"]
+        prices = sources[".claude/scripts/dashboard_limit_pricing.py"]
+        start, fold = rows.split("\ndef fold(", 1)
+        prose = start + "\ndef fold(" + fold.replace('"""', '"""Updated. ', 1)
+        rates = prices.replace("PRICES = {", 'PRICES = {"sample": (1, 2, 3),', 1)
+        self.assertNotEqual(rows, prose)
+        self.assertNotEqual(prices, rates)
+        sources["conveyor/pylib/rowsview.py"] = prose + "\n# comment\ndef unrelated(): pass\n"
+        sources[".claude/scripts/dashboard_limit_pricing.py"] = rates
+        self.assertEqual(before, rules(read))
+
+        changed = (("rowsview", "fold"), ("rowsview", "unique"), ("snapshot/rowsio", "movedout"),
+                   ("snapshot/testfiles", "owners"), ("summarybuild", "batches"), ("summarybuild", "project"),
+                   ("dashboard_limit_pricing", "card_costs"))
+        for module, name in changed:
+            folder = ".claude/scripts" if module == "dashboard_limit_pricing" else "conveyor/pylib"
+            path = f"{folder}/{module}.py"
+            sources[path] = sources[path].replace(f"def {name}(", f"@changed\ndef {name}(")
+        after = rules(read)
+        for key in changed:
+            self.assertNotEqual(before[1][key], after[1][key], key)
 
     def test_incremental_recomputes_unread_card_when_median_estimate_ages_out(self):
         """A closed card kept stale estimated dollars when its 30-day sample aged out."""

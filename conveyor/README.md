@@ -4402,9 +4402,12 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 ## Python modules
 
 The daemon and the command line share the card summaries in `state.db`. Conveyor builds them again if
-you delete the database while the engine is stopped or the code that reads the cards changes.
+you delete the database while the engine is stopped, the table layout changes or the rules for the
+stored values change. Edits to comments leave the summaries in use.
 One process builds large summaries in the background. If it stops, the next read resumes the build.
-While it runs, the Board, the full snapshot and the SWE benchmark read the original records.
+The next pick uses the live records and a separate index of retries and ended cards. If a file has
+changed since Conveyor indexed it, the pick reads that file. The Board, the full snapshot and the SWE
+benchmark read the original records when the current summaries cannot answer a request.
 The benchmark uses steps with a price above zero. Build errors go to `state.db.build.log`
 in the state folder. To rebuild the summaries by hand, run
 `python3 -S conveyor/pylib/state.py <state folder> --rebuild`. Keep the JSONL files and the monthly

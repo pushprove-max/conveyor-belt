@@ -24,7 +24,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from .. import cardruns, locks, rowsview, schema, summaries, tables, views
+from .. import cardruns, locks, summaries, tables, views
 from . import (
     acts,
     bench,
@@ -424,10 +424,21 @@ def pushedto(f, c):
     return [a for a in (healthin.pushedsha(f, c), f"refs/remotes/{f.o.get('remote', '')}/{f.o.get('branch', '')}") if a]
 
 
+def builtin_prices_key(f):
+    try:
+        dl = healthin.dashboard(f)
+    except OSError as exc:
+        print(f"conveyor: cannot load the price table: {exc}", file=sys.stderr)
+        return None
+    builtins = {k: sorted(v) if isinstance(v, set) else v for k, v in dl._BUILTINS.items()}
+    prices = json.dumps([builtins, dl.PRICES_FROM], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(prices.encode()).hexdigest()
+
+
 def summary_config(f):
     _, yes, lintyes = f.names()
     return {"consts": rowsio.consts(f, yes, lintyes), "prices": parts.pk(f, "prices", {}),
-            "code": _inputcode(f, True)}
+            "builtins": builtin_prices_key(f)}
 
 
 def putback(f, err):
@@ -476,34 +487,6 @@ def writenotes(f, pnm):
         with contextlib.suppress(OSError), open(f.o["notes"], "w", encoding="utf-8") as fh:
             fh.write(nf + "\n")
     return folder, pn
-
-
-def _inputcode(f, pricedok):
-    """SHA-256 of the rows/pricing code and built-in price tables that shape the state.db rows;
-    None if a source file cannot be read (disables the incremental fast path)."""
-    h = hashlib.sha256()
-    paths = [views.__file__, schema.__file__, rowsview.__file__, cardruns.__file__,
-             rowsio.__file__, parts.__file__, livefiles.__file__, jqv.__file__]
-    dl = None
-    if pricedok:
-        try:
-            dl = healthin.dashboard(f)
-        except OSError:
-            return None
-        paths.extend([getattr(dl, "__file__", None), *getattr(dl, "PARTS", ())])
-    try:
-        for p in paths:
-            if isinstance(p, str):
-                with open(p, "rb") as fh:
-                    h.update(fh.read())
-                h.update(b"\0")
-    except OSError:
-        return None
-    if dl is not None:
-        builtins_ = {k: sorted(v) if isinstance(v, set) else v for k, v in getattr(dl, "_BUILTINS", {}).items()}
-        h.update(json.dumps([builtins_, getattr(dl, "PRICES_FROM", None)],
-                            sort_keys=True, separators=(",", ":")).encode("utf-8"))
-    return h.hexdigest()
 
 
 def live_lane_counts(f, k, since):

@@ -213,10 +213,7 @@ class SnapshotRows(unittest.TestCase):
         true: k.cards and k.export come from one transaction."""
         self.build()
         f = self.asm.assemble.Facts(self.st, self.asm.assemble.parse(self.args))
-        _, yes, lintyes = f.names()
-        config = {"consts": self.asm.assemble.rowsio.consts(f, yes, lintyes),
-                  "prices": self.asm.assemble.parts.pk(f, "prices", {}),
-                  "code": self.asm.assemble._inputcode(f, True)}
+        config = self.asm.assemble.summary_config(f)
 
         def copy_with_append(hook_obj, hook_name, record_line):
             real, appended = getattr(hook_obj, hook_name), False

@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """Derived card facts. Live updates share tables.sync's transaction. Builds commit in batches."""
-import functools
 import hashlib
 import json
 import os
@@ -49,17 +48,12 @@ CREATE INDEX ended_issue ON ended(issue);
 CREATE TABLE invalid(src TEXT,card TEXT,why TEXT,PRIMARY KEY(src,card)) WITHOUT ROWID
 """
 SCHEMA_VERSION = hashlib.sha256(SCHEMA.encode()).hexdigest()
+RULE_VERSION = 1
 PRICE_LOCK = threading.RLock()
 
 
-@functools.lru_cache(maxsize=1)
 def version():
-    from .snapshot import testhist
-    h = hashlib.sha256(SCHEMA.encode())
-    for path in (__file__, rowsview.__file__, views.__file__, views.schema.__file__, testhist.__file__):
-        with open(path, "rb") as f:
-            h.update(f.read())
-    return h.hexdigest()
+    return f"{SCHEMA_VERSION}:{RULE_VERSION}"
 
 
 def testkey(step):
