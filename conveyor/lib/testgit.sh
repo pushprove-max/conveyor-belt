@@ -9,6 +9,7 @@ testgit() { # <file>
 }
 
 testhome() { # <private home>
+  local manager=${XDG_RUNTIME_DIR:-/run/user/$UID}/systemd/private
   local host=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
   local board=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv
   [ -n "${CARGO_HOME:-}" ] || [ ! -d "$HOME/.cargo" ] || export CARGO_HOME=$HOME/.cargo
@@ -17,6 +18,10 @@ testhome() { # <private home>
   export XDG_CONFIG_HOME=$HOME/.config XDG_CACHE_HOME=$HOME/.cache XDG_DATA_HOME=$HOME/.local/share XDG_RUNTIME_DIR=$HOME/run XDG_STATE_HOME=$HOME/.local/state
   mkdir -p "$XDG_CONFIG_HOME/conveyor" "$XDG_CACHE_HOME" "$XDG_DATA_HOME/conveyor" "$XDG_STATE_HOME" &&
     mkdir -m 700 "$XDG_RUNTIME_DIR" && testgit "$HOME/.gitconfig" || return 1
+  # systemd-run --user --scope connects directly to the manager, even with a session bus address.
+  if [ -S "$manager" ]; then
+    mkdir -m 700 "$XDG_RUNTIME_DIR/systemd" && ln -s "$manager" "$XDG_RUNTIME_DIR/systemd/private" || return 1
+  fi
   if [ -e "$host" ]; then
     jq -e '{reserveCores,testSlots,testSlotsDir,testTmpMB,testTmpWaitSec}' "$host" > "$XDG_CONFIG_HOME/conveyor/host.json" || return 1
   fi

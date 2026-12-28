@@ -419,6 +419,11 @@ your own test runner prints. Correct `tests.patterns` or
 `test.fileCommand`, then retry the card. When your test files run alone as plain scripts, for example `node <file>`,
 setup suggests that value when the pack has no `test.fileCommand`.
 
+If the test command or a file command exits with code 126 or 127, Conveyor treats the run
+as incomplete. If your runner reports a failure without naming a case, include a `FAIL: <why>`
+line or a stack trace. Conveyor needs that evidence on both the card and main to count the
+file as failing on main too.
+
 Setup suggests patterns from the config of your test runner, or when the default misses your test files
 ([Setup](setup.md#setup)). With an empty command, `conveyor.sh doctor` says the first card that adds code adds tests.
 With a test command, it shows a `missing:` line when the patterns match no tracked file. It
@@ -1062,7 +1067,8 @@ The tracer skips `$TMPDIR`, `/usr`, `/lib`, `/proc`, `/dev`, `/tmp`, `/etc/ld.so
   A program that you start by its name looks for itself in each `PATH` folder. A test file that runs through
   `test.fileCommand` under the tracer gets a `PATH` that finds the same programs with no lookup in your home folder,
   and a private `HOME`. The runner sets `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` and
-  `XDG_DATA_HOME` under that home. With `test.fullPerFile: true`, if a `PATH` folder is in your home folder,
+  `XDG_DATA_HOME` under that home. The private runtime directory links to your systemd manager socket
+  when it exists, so a test can use `systemd-run --user --scope`. With `test.fullPerFile: true`, if a `PATH` folder is in your home folder,
   start the program by its full path.
 
 With `"manifest"`, a suite run does not use the passes of an earlier suite run. Thus a file that always runs is not

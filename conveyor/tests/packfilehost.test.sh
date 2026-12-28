@@ -16,6 +16,64 @@ t_filegroupcheck() {
     fail "standalone file command missed the group probe: $(cat "$d/run.out")"
 }
 
+# A private runtime hid systemd-run's socket and a runner refusal counted as a failure on main too.
+# Requiring a case name also lost real shell failures and stack traces on main.
+t_filescoperefusal() {
+  local d=$T/$CASE
+  setup '[]'
+  ( . "$SRC/tests/helpers/setup.sh" &&
+    CONVEYOR_TERM_SOCKET=$d/run/systemd/private termsock &&
+    CONVEYOR_TERM_SOCKET=$d/run/t.sock termsock ) || fail "fixture sockets"
+  tune '.test.fileCommand = "bash"'
+  fx_wt : scope.test.sh '
+    if [[ $XDG_RUNTIME_DIR == "$HOME/run" && $XDG_RUNTIME_DIR/systemd/private -ef $STUB/../run/systemd/private &&
+          ! -e $XDG_RUNTIME_DIR/t.sock ]]; then touch "$STUB/scope"; fi
+    echo "cannot start the test process" >&2
+    exit 1' check.test.sh 'echo "FAIL: wrong value"; exit 1' trace.test.js '
+    echo "    at $PWD/trace.test.js:1:2"
+    exit 1'
+  printf 'fail\t%s\n' scope.test.sh check.test.sh trace.test.js > "$FXWT.rerun"
+  fx_in "export XDG_RUNTIME_DIR='$d/run'
+    tests '$FXWT' test.fileCommand alone
+    failures=\$(testfails '$FXWT.test' \$?) || exit 1
+    mainprobe() { sha=\$(git rev-parse HEAD); mf=\$failures; hits='[\"trace.test.js\"]'; }
+    verdicts c7 '$FXWT' \"\$failures\" > '$d/verdict'"
+  [ -f "$STUB/scope" ] || fail "private runtime lost systemd or exposed the terminal socket: $(cat "$d/run.out")"
+  [ "$RC" = 0 ] && jq -e '(.verdicts | sort_by(.case)) == [
+    {case:"check.test.sh",verdict:"main"}, {case:"scope.test.sh",verdict:"card"},
+    {case:"trace.test.js",verdict:"machine"}]' "$d/verdict" >/dev/null ||
+    fail "runner refusal or unnamed test failures misclassified: $(cat "$d/verdict" "$d/run.out")"
+}
+
+# A missing file command logged cannotrun but the card still compared its exit with main.
+t_filecannotrun() {
+  local d=$T/$CASE
+  setup '[]'
+  tune '.test.fileCommand = "./missing-runner"'
+  fx_wt : missing.test.sh :
+  printf 'fail\tmissing.test.sh\n' > "$FXWT.rerun"
+  fx_in "tests '$FXWT' test.fileCommand alone
+    rc=\$?
+    voidrun '$FXWT' \"\$rc\" > '$d/void' && ! testfailed '$FXWT' \"\$rc\" '{}' &&
+      [[ \$NOTBUGWHY == *'exit 127'* ]]"
+  [ "$RC" = 0 ] && grep -q 'exit 127.*missing.test.sh' "$d/void" ||
+    fail "missing command counted as a test failure: $(cat "$d/void" "$d/run.out")"
+}
+
+# Whole files log no case selection. A syntax error must still reach a fix round.
+t_filewholefailure() {
+  local d=$T/$CASE
+  setup '[]'
+  tune '.test.fileCommand = "bash"'
+  fx_wt : syntax.test.sh 'if then'
+  printf 'fail\tsyntax.test.sh\n' > "$FXWT.rerun"
+  fx_in "tests '$FXWT' test.fileCommand alone
+    rc=\$?
+    ! voidrun '$FXWT' \"\$rc\" && testfails '$FXWT.test' \"\$rc\" > '$d/results'"
+  [ "$RC" = 0 ] && jq -e '[.files[].file] == ["syntax.test.sh"]' "$d/results" >/dev/null ||
+    fail "whole-file failures treated as runner refusals: $(cat "$d/run.out" "$d/results" 2>&1)"
+}
+
 # df alone overstates free space. A partial block uses a whole KB of the live user quota.
 t_packsharequota() {
   (

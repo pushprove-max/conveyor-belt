@@ -590,6 +590,8 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             self.assertEqual(rc, 0, err)
             snap["cost"]["outside"] = json.loads(out)["cost"]["outside"]
         snap["cost"]["todayTokens"] = 49
+        # A live feed hid the old snapshot. Date it on the Board clock, even when the build host clock differs.
+        snap.update(snapshotAt="2026-12-09T11:50:00Z", snapshotEvery=300, summaryBuilding=True)
         part.update(issue=0, name="Split part of #1", title="Update the Board")
         snap["pushLandings"] = {part["card"]: {"title": "", "usd": 2}}
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
@@ -597,6 +599,8 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self._assert_parity("limit", paths, fnt=fnt_s, inst="bbbbbbbbbbbb", idle="600")
         full = self._assert_parity("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
         panels = json.loads(full)["panels"]
+        self.assertEqual(panels["belt"]["data"]["snapshots"][0],
+                         {"repo": "p0", "at": AT, "every": 300, "building": True, "failed": False, "down": False})
         cost = panels["cost"]["data"]
         self.assertEqual(cost["sessions"]["outside"], lim["limit"]["outside"])
         host_cost, missing = cost["sessions"]["buildCosts"]

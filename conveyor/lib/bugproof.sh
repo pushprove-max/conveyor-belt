@@ -975,15 +975,12 @@ bugerror() { # <issue json>
 # case of <test file>... that failed holds that text in its own failure output (bugcase.sh bugcases(): a fixed string,
 # exact in case, colour codes taken out), not the whole run's output. Callers give NOTBUG as the reason when it is set.
 testfailed() { # <worktree> <exit> <issue json> [<test file>...]
-  local err x='' l=()
+  local err l=()
   NOTBUGWHY=''
   [ "$2" != 0 ] || return 1
-  case $2 in 126|127) NOTBUGWHY="the test command could not run (exit $2)"; return 1 ;; esac
-  # A runner that runs each file alone (fileeach()) exits 1 for a file whose command could not run, and logs it.
   mapfile -t l < <(testlogs "$1")
-  [ ${#l[@]} = 0 ] || x=$(grep -hm1 $'^TESTRUN cannotrun\t' "${l[@]}" 2>/dev/null | head -n 1 | cut -f2-)
-  [ -z "$x" ] || { NOTBUGWHY="the test command could not run (exit ${x#*$'\t'}, for ${x%%$'\t'*})"; return 1; }
-  { [ -z "$(testlogs "$1")" ] || jq -e '.files != []' <<<"$(testfails "$1.test" "$2")" >/dev/null 2>&1; } || return 1
+  NOTBUGWHY=$(cannotrun "$2" "${l[@]}") && return 1
+  { [ ${#l[@]} = 0 ] || jq -e '.files != []' <<<"$(testfails "$1.test" "$2")" >/dev/null 2>&1; } || return 1
   err=$(bugerror "${3:-}")
   [ -z "$err" ] || [ "$(bugcases "$1" "$2" "$3" "${@:4}")" != '[]' ] && return 0
   NOTBUGWHY="the failure output of each failing case does not hold \"$err\", the text of the issue's \`Bug error:\` line"

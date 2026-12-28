@@ -12,6 +12,26 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
+# A live read waited on the full refresh instead of showing the new step during a summary build.
+t_snapbusybuild() {
+  local c=c20261101T000000-belt-7 now lk start s
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2))"
+  keptline "$c" 7 picked 2026-11-01T00:00:00Z
+  keptline "$c" 7 brief 2026-11-01T00:00:30Z
+  loop snapshot --live --fresh | jq -e '.belt[0].step == "build"' >/dev/null || fail "no live build"
+  exec {lk}>>"$ST/state.db.build.lock" && flock "$lk" || fail "no summary lock"
+  start=$EPOCHSECONDS
+  now=$(utcat "$start")
+  keptline "$c" 7 test "$now" '{"result":"pass","before":"review"}'
+  s=$(loop snapshot --live) && [ $((EPOCHSECONDS - start)) -lt 10 ] &&
+    jq -e --arg t "$now" '.summaryBuilding and .belt[0].step == "review" and .belt[0].stepAt == $t' <<<"$s" >/dev/null ||
+    fail "live snapshot missed review at $now during summary rebuild"
+  # The feed lost its only refresh event when the summary lock was busy.
+  CONVEYOR_SNAPREFRESH=1 CONVEYOR_SNAPWHY=records CONVEYOR_SNAPSTAGES="$ST/stages" loop snapshot --live &&
+    [[ $(<"$ST/stages.owed") =~ ^[1-9][0-9]*$ ]] || fail "no delayed refresh after the summary lock"
+  exec {lk}>&-
+}
+
 # A snapshot between a Foreman retry and the next read mistook missing #7 below #9 for closed and erased its hold.
 t_snapretryheld() {
   local f=$T/$CASE/feed out

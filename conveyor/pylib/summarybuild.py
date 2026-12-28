@@ -170,7 +170,7 @@ def extend(db, folder):
     with db:
         db.execute("BEGIN IMMEDIATE")
         old = s.meta(db)
-        if old.get("version") != s.SCHEMA_VERSION:
+        if old.get("version") != s.SCHEMA_VERSION or old["code"] != s.version() or not s.owns(folder, old):
             return
         before = json.loads(old["months"])
         files = s.months(folder)
@@ -224,7 +224,7 @@ def fold(db):
         db.execute(f"DROP TABLE temp.{name}")
 
 
-def build(db, folder, goal):
+def build(db, folder, goal, force=False):
     saved = setup(db, goal)
     while True:
         ingest(db, folder, goal, saved)
@@ -232,6 +232,8 @@ def build(db, folder, goal):
         with db:
             db.execute("BEGIN IMMEDIATE")
             old = s.meta(db)
+            if not force and not s.owns(folder, old):
+                return False
             latest = s.target(folder, old, json.loads(goal["settings"] or "null"))
             if (latest["months"] != goal["months"] or latest["ended"] != goal["ended"]
                     or db.execute("SELECT 1 FROM pending LIMIT 1").fetchone()):
@@ -251,6 +253,7 @@ def build(db, folder, goal):
                     db.execute(f"DROP TRIGGER build_{src}_{event}")
                 stamp = pickhist.stat_key(os.path.join(folder, tables.TABLES[src]))
                 db.execute("INSERT INTO next_meta VALUES (?,?)", (src, json.dumps(stamp)))
+                db.execute("DELETE FROM unfolded WHERE src=?", (src,))
             for name in NAMES:
                 if old:
                     db.execute(f"ALTER TABLE {name} RENAME TO old_{name}")
@@ -320,13 +323,9 @@ def ensure(db, folder, config, *, strict=True, force=False):
     try:
         with locks.held(os.path.join(folder, "state.db.build.lock"), wait=False) as fd:
             old = s.meta(db)
-            # Both the snapshot and its raw-record read must leave an incompatible layout to the loop.
-            if old and old.get("version") != s.SCHEMA_VERSION and s.otherloop(folder):
+            if not force and not s.owns(folder, old):
                 return False
             goal = s.target(folder, old, config)
-            # A snapshot may read the loop's summaries, but only the owner can replay or rebuild them.
-            if config and goal["code"] != s.version():
-                return False
             if not force and old and "project" not in old and all(old.get(k) == v for k, v in goal.items() if k != "ended"):
                 if old.get("ended") != goal["ended"]:
                     path = os.path.join(folder, pickhist.SOURCES["ended"])
@@ -383,7 +382,7 @@ def rebuild(db, folder, goal, force=False):
                 if tables.sync(db, folder, src, check=True):
                     break
                 tables.sync(db, folder, src, limit=BATCH)
-    if not build(db, folder, goal):
+    if not build(db, folder, goal, force):
         return False
     project(db, goal["settings"])
     return True

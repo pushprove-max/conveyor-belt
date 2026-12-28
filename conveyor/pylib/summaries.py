@@ -7,7 +7,7 @@ import sys
 import threading
 from types import SimpleNamespace
 
-from . import cardruns, pickhist, rowsview, views
+from . import cardruns, pickhist, rowsview, tables, views
 
 SOURCES = ("cards", "retried")
 SECTIONS = ("live", "history", "tests", "selfheals")
@@ -48,7 +48,7 @@ CREATE INDEX ended_issue ON ended(issue);
 CREATE TABLE invalid(src TEXT,card TEXT,why TEXT,PRIMARY KEY(src,card)) WITHOUT ROWID
 """
 SCHEMA_VERSION = hashlib.sha256(SCHEMA.encode()).hexdigest()
-RULE_VERSION = 3
+RULE_VERSION = 4
 PRICE_LOCK = threading.RLock()
 
 
@@ -128,23 +128,22 @@ def endlog(db, path, before, stamp):
     bump(db, SECTIONS, "ended")
 
 
-def otherloop(folder):
-    """Whether the loop that runs here uses another installed copy than this one. That copy owns the summaries: two
-    copies that each rebuild them for their own rules never end (#4399)."""
+def owns(folder, old):
+    """The live loop owns the folds. Without one the first builder keeps them."""
     from .snapshot import facts, procs
     from .snapshot.healthin import HEX_COMMIT
     loop = facts.readjson(os.path.join(folder, "loop.json"))
     commit = loop.get("commit") if isinstance(loop, dict) else None
-    return (isinstance(commit, str) and HEX_COMMIT.fullmatch(commit) and loop.get("checkout") is None
-            and loop.get("state") != "stopped" and commit not in os.path.realpath(__file__).split(os.sep)
-            and isinstance(loop.get("pid"), int) and procs.alive(loop["pid"], loop.get("started")))
+    if (isinstance(commit, str) and HEX_COMMIT.fullmatch(commit) and loop.get("state") != "stopped"
+            and isinstance(loop.get("pid"), int) and procs.alive(loop["pid"], loop.get("started"))):
+        here = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        checkout = loop.get("checkout")
+        return here == os.path.realpath(checkout) if checkout else os.path.basename(os.path.dirname(here)) == commit
+    return not old or old["code"] == version()
 
 
 def target(folder, old, config):
-    code = version()
-    if old.get("version") == SCHEMA_VERSION and old["code"] != code and (not config or otherloop(folder)):
-        code = old["code"]
-    return {"version": SCHEMA_VERSION, "code": code,
+    return {"version": SCHEMA_VERSION, "code": version(),
             "settings": json.dumps(config, sort_keys=True) if config else old.get("settings"),
             "months": json.dumps(months(folder), sort_keys=True),
             "ended": json.dumps(pickhist.stat_key(os.path.join(folder, pickhist.SOURCES["ended"])))}
@@ -152,7 +151,15 @@ def target(folder, old, config):
 
 def current(db, folder, config):
     old = meta(db)
-    return (old and "project" not in old and all(old.get(k) == v for k, v in target(folder, old, config).items())
+    if not old or old.get("version") != SCHEMA_VERSION:
+        return False
+    goal = target(folder, old, config)
+    if old["code"] != goal["code"] and not owns(folder, old):
+        goal["code"] = old["code"]
+    # A foreign writer can advance the raw cursor while the folds still describe the previous file.
+    if any(old.get(src) != json.dumps(pickhist.stat_key(os.path.join(folder, tables.TABLES[src]))) for src in SOURCES):
+        return False
+    return ("project" not in old and all(old.get(k) == v for k, v in goal.items())
             and not (config and db.execute("SELECT 1 FROM foreign_fold LIMIT 1").fetchone()))
 
 
@@ -162,19 +169,17 @@ def bump(db, sections, src):
 
 def refresh(db, src, start, touched=None, *, replay=False):
     config = settings(db)
-    foreign = not replay and meta(db)["code"] != version()
     sections = set()
     if touched is None:
         touched = db.execute(f"SELECT DISTINCT card FROM {src} WHERE n>? AND card IS NOT NULL", (start,))
     for (cid,) in touched:
         prior = db.execute("SELECT linesum,archived FROM card WHERE src=? AND card=?", (src, cid)).fetchone()
         # Never extend a fold made with different code. The snapshot owner replays just these cards.
-        if replay or (not foreign and db.execute(
-                "SELECT 1 FROM foreign_fold WHERE src=? AND card=?", (src, cid)).fetchone()):
+        if replay or db.execute("SELECT 1 FROM foreign_fold WHERE src=? AND card=?", (src, cid)).fetchone():
             prior = None
             db.execute("DELETE FROM foreign_fold WHERE src=? AND card=?", (src, cid))
             sections.update(SECTIONS)
-        partial = start is not None and prior and not prior[1] and not foreign
+        partial = start is not None and prior and not prior[1]
         lines = [x for x, in db.execute(f"SELECT line FROM {src} WHERE card=? AND n>? AND step!='push' ORDER BY n",
                                         (cid, start if partial else 0))]
         archive = False
@@ -194,9 +199,6 @@ def refresh(db, src, start, touched=None, *, replay=False):
             db.execute("UPDATE card SET archived=?,open=0 WHERE src=? AND card=?", (archive, src, cid))
             sections.add("live")
             continue
-        if foreign:
-            db.execute("INSERT OR IGNORE INTO foreign_fold VALUES (?,?)", (src, cid))
-            sections.update(SECTIONS)
         sections.add("live")
         if src == "retried" or prior and not partial:
             sections.add("history")

@@ -325,6 +325,7 @@
     // Each second, whether or not a new snapshot came: the time since a running step's last output counts on, and
     // the step in progress beats now and then (a short motion replayed by the clock, none under reduced motion).
     tick(el, ctx) {
+      if (el.snapshotTimes) ctx.behind(el, window.BELT_RULES.ageLines(el.snapshotTimes, Date.now()));
       // The open Card Inspector's (its summary's live line: parts/belt-inspect.js); a row shows none.
       const insp = el.ownerDocument.getElementById('card-inspect');
       (insp ? Array.from(insp.querySelectorAll('time[data-output-at]')) : []).forEach((n) => {
@@ -464,7 +465,8 @@
       // Show's popover takes the one overlay slot.)
       if (ct) INSPECT.refresh(ctx, d.cards);
       // Under the cards, each project whose snapshot is behind its card records (ctx.behind).
-      ctx.behind(el, d.behind);
+      el.snapshotTimes = { snapshots: d.snapshots, behind: d.behind };
+      ctx.behind(el, window.BELT_RULES.ageLines(d, Date.now()));
     },
   });
 }());

@@ -101,6 +101,31 @@ esac
 # review, testrun, claim, push, followups, flaky, fulltest, testaction, testfiles, mutate, testrules, survey, card, lane, run,
 # machine, perf, install, setup, requires, lint.
 . "$HERE/lib/paths.sh" || exit 1
+handoff() {
+  if [ ! -f "$ol_e" ]; then
+    if [ "$1" = loop ]; then
+      echo "conveyor: the running loop uses commit ${ol_c:0:7}, but $ol_e is missing; restore that copy of Conveyor" >&2
+    elif [ -z "$OWN" ]; then
+      echo "conveyor: this copy of Conveyor has no commit of its own, and this project runs ${ol_c:0:7}, which is not installed; nothing changed; run /conveyor-belt:setup" >&2
+    else
+      echo "conveyor: this is Conveyor commit ${OWN:0:7}, older than ${ol_c:0:7}, which this project runs; nothing changed" >&2
+    fi
+    exit 1
+  fi
+  shift
+  CONVEYOR_MAIN=$MAIN CONVEYOR_RERAN=1 exec bash "$ol_e" "$@"
+}
+# Resolve Board reads here, on the build host, even when the caller is a newer checkout.
+if [[ ${1:-} =~ ^(watch|snapshot|perf|history|work|tuning|cards)$ ||
+      ( ${1:-} == clis && ${2:-} == status ) ||
+      ( ${1:-} == bench && ${2:-} == swe && ${3:-} =~ ^(history|show)$ ) ]] \
+  && [ -z "${CONVEYOR_RERAN:-}${CONVEYOR_CARDRUN:-}" ] && [ -s "$SAYS" ] \
+  && IFS=$'\t' read -r ol_p ol_t ol_c ol_h < <(jq -r 'select(.state != "stopped") | [.pid, .started, .commit, .checkout] | @tsv' "$SAYS") \
+  && [[ $ol_p =~ ^[1-9][0-9]*$ && $ol_c =~ ^[0-9a-f]{40}$ ]] && p_alive "$ol_p" "$ol_t"; then
+  ol_e=${ol_h:-$VERSIONS/$ol_c/conveyor}/conveyor.sh
+  [ "$ol_e" -ef "$HERE/conveyor.sh" ] || handoff loop "$@"
+  CONVEYOR_RERAN=1
+fi
 # A command started from an install older than the commit the project runs (#2018: an old copy's `shut` sent a shut
 # issue back to the queue, its older record check set records aside) runs on the project's install instead, before it
 # reads or writes the project's state; with that install missing, it changes nothing. The project's commit, each in
@@ -111,7 +136,8 @@ esac
 # this copy's commit is in that commit's history, as either one's history says; a newer or unrelated commit runs here,
 # and one neither history knows counts as older, as olderthan() takes it. A copy with no commit of its own (no OWN and
 # no RAN: the plugin copy, in no git checkout, that /units falls back to) counts as older than any commit. A command
-# run from a checkout (no OWN, RAN its HEAD), a card's own command (CONVEYOR_CARDRUN: a card ends on the engine it
+# run from a checkout (except Board reads handed to the live loop above), a card's own command
+# (CONVEYOR_CARDRUN: a card ends on the engine it
 # started on), a re-run made here (CONVEYOR_RERAN: one hand-on at most), no command (grouped help) and the commands
 # below, which choose or start their engine themselves (or, for self-update, manage host policy, cache and inspection), run on this copy. The regex has no empty alternative: the
 # macOS regex library refuses one.
@@ -140,9 +166,7 @@ if { [ -n "$OWN" ] || [ -z "$RAN" ]; } && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z
       case $? in 0) ol_r=older; break ;; 1) ol_r=other; break ;; esac
     done
     [ "$ol_r" != other ] || continue
-    [ -f "$ol_e" ] || [ -n "$OWN" ] || { echo "conveyor: this copy of Conveyor has no commit of its own, and this project runs ${ol_c:0:7}, which is not installed; nothing changed; run /conveyor-belt:setup" >&2; exit 1; }
-    [ -f "$ol_e" ] || { echo "conveyor: this is Conveyor commit ${OWN:0:7}, older than ${ol_c:0:7}, which this project runs; nothing changed" >&2; exit 1; }
-    CONVEYOR_MAIN=$MAIN CONVEYOR_RERAN=1 exec bash "$ol_e" "$@"
+    handoff older "$@"
   done
   unset ol ol_c ol_e ol_p ol_t ol_h ol_r ol_i ol_m ol_err
 fi

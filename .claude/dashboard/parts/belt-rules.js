@@ -199,5 +199,15 @@
     return xs.find((x) => x.repo === s.repo && x.card === s.card)
       || xs.find((x) => x.repo === s.repo && list(x.earlier).some((e) => e && e.card === s.card)) || null;
   }
-  window.BELT_RULES = { STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
+  function ageLines(data, now) {
+    const old = list(data.snapshots).filter((s) => now - Date.parse(s.at) > 60000);
+    return list(data.behind).filter((b) => !old.some((s) => s.repo === b.repo)).concat(old.map((s) => {
+      const age = Math.floor((now - Date.parse(s.at)) / 60000);
+      const why = s.down ? 'The live feed is down.' : s.building ? 'Conveyor is building the card summaries again.'
+        : s.failed ? 'The last refresh failed.'
+          : now - Date.parse(s.at) < s.every * 1000 ? 'The next refresh is not due yet.' : 'The next snapshot has not arrived.';
+      return { repo: s.repo, at: s.at, notice: `${age} minute${age === 1 ? '' : 's'} old. ${why}` };
+    }));
+  }
+  window.BELT_RULES = { ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
 })();

@@ -84,7 +84,7 @@ def _migrate(db, version):
     db.execute("BEGIN IMMEDIATE")
     # Another caller may have upgraded the database while we waited for the lock.
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version >= 4:
+    if version >= 5:
         db.commit()
         return
     if version < 3:
@@ -111,8 +111,10 @@ def _migrate(db, version):
                        "DELETE FROM cardlast WHERE card = old.card AND n = old.n; "
                        "INSERT OR IGNORE INTO cardlast (card, n, issue, step, time, line) SELECT card, n, issue, step, "
                        "time, line FROM cards WHERE card = old.card ORDER BY n DESC LIMIT 1; END")
-    pickhist.create_schema(db)
-    db.execute("PRAGMA user_version=4")
+    if version < 4:
+        pickhist.create_schema(db)
+    db.execute("CREATE TABLE IF NOT EXISTS unfolded (src TEXT PRIMARY KEY, stamp TEXT NOT NULL, after_n INTEGER)")
+    db.execute("PRAGMA user_version=5")
     db.commit()
 
 
@@ -121,7 +123,7 @@ def connect(folder):
     # No wait for the disk on each commit: a commit lost to a crash is taken from the files again at the next call.
     db.execute("PRAGMA synchronous=NORMAL")
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version < 4:
+    if version < 5:
         _migrate(db, version)
     return db
 
@@ -183,27 +185,26 @@ def sync(db, folder, t, *, check=False, limit=None):
         current = kept and f.seek(0, 2) >= kept[0] and mark(f, kept[0]) == kept[1]
         cards = t in ("cards", "retried")
         active = False
+        pending = None
         if cards:
             from . import summaries
             stamp = json.dumps(pickhist.stat_key(os.path.join(folder, TABLES[t])))
             info = summaries.meta(db)
-            active = info.get("version") == summaries.SCHEMA_VERSION
-            previous = info.get(t)
+            active = (info.get("version") == summaries.SCHEMA_VERSION and info["code"] == summaries.version()
+                      and summaries.owns(folder, info))
+            # A foreign writer advances the raw cursor only. Keep the first row boundary for the owner.
+            pending = db.execute("SELECT stamp, after_n FROM unfolded WHERE src=?", (t,)).fetchone()
+            previous = pending[0] if pending else info.get(t)
             if previous and previous != stamp:
                 old, new = json.loads(previous), json.loads(stamp)
                 current = current and old[2] == new[2] and old[1] < new[1]
-                # A reader with another layout can advance the file cursor without updating our summaries.
-                if active and kept and kept[0] > old[1]:
-                    current = False
         start = kept[0] if current else 0
         f.seek(start)
         if check:
-            return bool(current and b"\n" not in f.readline())
-        if current and not f.peek(1):
+            return bool(current and not (active and pending) and b"\n" not in f.readline())
+        if current and not f.peek(1) and not (active and pending):
             return
         if not current:
-            if active:
-                removed = set(db.execute(f"SELECT DISTINCT card FROM {t} WHERE card IS NOT NULL"))
             db.execute(f'DELETE FROM "{t}"')
         last = db.execute(f'SELECT coalesce(max(n),0) FROM "{t}"').fetchone()[0]
         size = start
@@ -216,13 +217,20 @@ def sync(db, folder, t, *, check=False, limit=None):
                 break
         db.execute("INSERT OR REPLACE INTO files (name, size, sum) VALUES (?, ?, ?)", (t, size, mark(f, size)))
         if cards:
+            # A rewrite invalidates row numbers, including any earlier pending append.
+            after = (pending[1] if pending else last) if current else None
             if active:
                 db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (t, stamp))
-                if current:
-                    summaries.refresh(db, t, last)
+                if after is not None:
+                    summaries.refresh(db, t, after)
                 else:
+                    removed = set(db.execute("SELECT card FROM card WHERE src=? UNION SELECT card FROM invalid WHERE src=?", (t, t)))
                     removed.update(db.execute(f"SELECT DISTINCT card FROM {t} WHERE card IS NOT NULL"))
                     summaries.refresh(db, t, None, removed)
+                if pending:
+                    db.execute("DELETE FROM unfolded WHERE src=?", (t,))
+            elif info:
+                db.execute("INSERT OR REPLACE INTO unfolded VALUES (?,?,?)", (t, stamp, after))
             reviewindex.create(db)
             reviewindex.live(db, t, kept if current else None, rebuild=not current)
 

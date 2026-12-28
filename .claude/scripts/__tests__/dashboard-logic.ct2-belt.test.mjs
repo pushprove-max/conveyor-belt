@@ -10,6 +10,20 @@ import vm from 'node:vm';
 const win = {};
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/belt-rules.js', import.meta.url), 'utf8'), { window: win });
 const R = win.BELT_RULES;
+test('Live Floor hid the age and cause of a stalled snapshot on a live stream', () => {
+  const at = '2026-12-28T11:44:00Z';
+  const data = { snapshots: [{ repo: 'sample', at, building: true }], behind: [{ repo: 'sample', at }] };
+  assert.equal(R.ageLines(data, Date.parse(at) + 60000)[0].notice, undefined);
+  const lines = R.ageLines(data, Date.parse(at) + 600000);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].notice, /10 minutes old.*building the card summaries/);
+});
+test('Live Floor called an idle snapshot late before its next refresh', () => {
+  const at = '2026-12-28T11:44:00Z';
+  const data = { snapshots: [{ repo: 'sample', at, every: 300 }] };
+  assert.match(R.ageLines(data, Date.parse(at) + 120000)[0].notice, /2 minutes old.*not due yet/);
+  assert.match(R.ageLines(data, Date.parse(at) + 301000)[0].notice, /has not arrived/);
+});
 const NAMES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
 const track = (label, land = {}) => ({ label, steps: NAMES.map((name, i) => (i === 4 ? { name, state: 'now', ...land } : { name, state: i < 2 ? 'done' : 'todo' })) });
 

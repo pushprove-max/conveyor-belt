@@ -735,7 +735,7 @@
     const xs = (Array.isArray(list) ? list : []).filter((b) => b && typeof b.repo === 'string');
     let box = el.querySelector(':scope > .behind');
     if (!xs.length) { if (box) box.remove(); return; }
-    const said = xs.map((b) => [b.repo, `As of ${when(b.at)}, the belt has changed since.`]), key = JSON.stringify(said);
+    const said = xs.map((b) => [b.repo, b.notice ? `Data from ${when(b.at)}, ${b.notice}` : `As of ${when(b.at)}, the belt has changed since.`]), key = JSON.stringify(said);
     if (!box) { box = h('div', 'behind'); box.setAttribute('role', 'status'); }
     if (box.key !== key) { box.key = key; box.replaceChildren(...said.map(([r, t]) => { const p = h('p', 'hint'); p.append(tag(r), ` ${t}`); return p; })); }
     let last = el.lastElementChild;

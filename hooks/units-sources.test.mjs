@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import './units-load.helpers.mjs'
 import { fetchedOf } from './units-fetch-lines.mjs'
 
-const { activityModel, boardOf, boardOfFeed, landedModel, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, parseStream, pickModel, queueModel, tableText } = await import('./sources.ts')
+const { activityModel, ageNotes, boardOf, boardOfFeed, landedModel, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, parseStream, pickModel, queueModel, tableText } = await import('./sources.ts')
 const { C, cols, plain } = await import('./elements.ts')
 
 const NOW = Date.UTC(2026, 11, 8, 18, 0, 0)
@@ -135,6 +135,20 @@ test("an older engine's fetch that names own with no ownat line tells a project 
   const note = boardOfFeed(feed, 'bookstore', '', null, null).notes.find(n => n.startsWith('units: no project gets the keys'))
   assert.match(note ?? '', /follows releases or main gets a newer engine when its loop, a hook or conveyor\.sh take takes one/, `the note: ${note}`)
   assert.match(note, /with plugin\.commit in \.conveyor\/project\.json, move it to/, `the note: ${note}`)
+})
+
+test('units called an idle snapshot late before its next refresh', () => {
+  const records = [{ repo: 'bookstore', readAt: NOW, json: { ...SNAP, snapshotEvery: 300 } }]
+  const b = boardOfFeed({ host: 'buildbox', local: true, live: true, records }, '', '', '')
+  assert.match(ageNotes({ ...b, now: NOW + 120000 })[0], /2m.*old.*not due yet/)
+  assert.match(ageNotes({ ...b, now: NOW + 301000 })[0], /has not arrived/)
+})
+
+test('a live stream hid the age of a snapshot while card summaries rebuilt', () => {
+  const records = [{ repo: 'bookstore', readAt: NOW, json: { ...SNAP, snapshotAt: ago(10), summaryBuilding: true } }]
+  const b = boardOfFeed({ host: 'buildbox', local: true, live: true, records }, '', '', '')
+  assert.deepEqual(ageNotes({ ...b, now: NOW + 60000 }), [])
+  assert.match(ageNotes({ ...b, now: NOW + 120000 })[0], /2m.*old.*building the card summaries/)
 })
 
 test("a live feed whose record rebuilds on its kept snapshot gives no test map, so the fetch's newer map stays", () => {
