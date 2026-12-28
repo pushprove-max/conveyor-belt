@@ -143,6 +143,8 @@ PROBLEM = (
     (f"wait:c1:{T}:12\t", snap({"waitingOnCard": [dict(CARD, waitsOn={"card": "c2"})]})),
     ("tests:7\t", snap(mainTest={"issue": 7, "cases": ["a"]})),
     ("engines:abc\t", snap(needsYou={"engine": {"commit": "abc", "reason": "r"}})),
+    # Ignoring a field must not wake the Foreman for a refused engine update.
+    ("pack:abc\tunknown pack fields", snap(needsYou={"engine": {"commit": "abc", "packNotice": True, "reason": ".review.future"}})),
     ("testRules\t", snap(needsYou={"testRules": {"matched": 5, "cap": 3}})),
     (f"nightly:{T}\t", snap(needsYou={"nightly": {"title": "t", "reason": "r", "since": T, "time": T}})),
     ("prices:m\t", snap(needsYou={"prices": {"models": ["m"]}})),

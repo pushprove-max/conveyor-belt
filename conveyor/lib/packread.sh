@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Sourced by lib/prompts.sh, first, so every shell that sources prompts.sh has these.
 # One field of the project pack in main's checkout (lib/pack.sh: checked against the schema first). Read when it is
-# used, so a pack a card changed counts from the next use; a pack that fails the check fails that use.
+# used, so a pack a card changed counts from the next use. Only an active push can reuse an unreadable pack's last good settings.
 # The file is read at every use; the schema is read once, here, as the shell loads its engine code (SCHEMA_OWN), so a
 # card goes on with the schema of the code it runs: an engine run from a checkout has main's files under it, and the
 # schema of a newer commit can hold a keyword this code's check does not know. A card that switches to new code
@@ -13,55 +13,117 @@
 PACK=$MAIN/.conveyor/project.json
 . "$HERE/lib/pack.sh" || exit 1
 . "$HERE/lib/pluginpin.sh" || exit 1
-PACK_OK=()
+PACK_OK=() PACK_NOTICE=''
 # SCHEMA_RD: read's status, 1 for the whole text, 0 for a text cut at a NUL byte; empty when the file could not be read.
 SCHEMA_OWN='' SCHEMA_RD=''
 { IFS= read -r -d '' SCHEMA_OWN; SCHEMA_RD=$?; } 2>/dev/null <"$SCHEMA"
 # shellcheck disable=SC2034 # NAMED: read by names() (lib/prompts.sh), cleared here when the pack's or the schema's text changes
 packok() { # PACK_T is the checked copy. PACK_OK keeps the exact file text.
-  local a b raw='' card=''
-  [ -f "$PACK" ] || { echo "conveyor pack: $PACK: no such file" >&2; return 1; }
+  local a b raw='' checked errors='' strict=''
+  [ -f "$PACK" ] || { packunread "no such file"; return; }
   SCHEMA_T=$SCHEMA_OWN b=$SCHEMA_RD
   [ -n "$b" ] || { echo "conveyor pack: the schema $SCHEMA could not be read when the engine's code was loaded" >&2; return 1; }
-  { IFS= read -r -d '' raw; a=$?; } <"$PACK" || return 1
-  [ "$a$b" = 11 ] || { echo "conveyor pack: $PACK, or the schema $SCHEMA: not readable JSON: it holds a NUL byte" >&2; return 1; }
-  [ "${CMD_RUN:-}" = check.sh ] || card=${CONVEYOR_CARDRUN:-${LOOPCARD:-}}
+  { IFS= read -r -d '' raw; a=$?; } <"$PACK" || { packunread "cannot open file"; return; }
+  [ "$b" = 1 ] || { echo "conveyor pack: $SCHEMA holds a NUL byte" >&2; return 1; }
+  [ "$a" = 1 ] || { packunread "not readable JSON: it holds a NUL byte"; return; }
+  case ${CMD_RUN:-} in check.sh|setup.sh) strict=1 ;; esac
   [ "${#PACK_OK[@]}" = 2 ] && [ "$raw" = "${PACK_OK[0]}" ] && [ "$SCHEMA_T" = "${PACK_OK[1]}" ] \
-    && { [ -n "$card" ] || [ "$PACK_T" = "$raw" ]; } && return 0
-  NAMED='' PACK_OK=() PACK_T=$raw
-  if ! a=$(packcheck "$PACK" "$raw" "$SCHEMA_T" 2>&1); then
-    if [ -z "$card" ] || ! PACK_T=$(packtrim "$a"); then
-      printf '%s\n' "$a" >&2; packnewer "$a" >&2; return 1
+    && { [ -z "$PACK_NOTICE" ] || [ -z "$strict" ]; } && return 0
+  checked=$raw
+  if ! errors=$(packcheck "$PACK" "$raw" "$SCHEMA_T" 2>&1); then
+    if ! jq -es 'length == 1' <<<"$raw" >/dev/null 2>&1; then
+      packunread "${errors#conveyor pack: "$PACK": }"; return
     fi
-    packcheck "$PACK" "$PACK_T" "$SCHEMA_T" || return 1
+    if [ -n "$strict" ] || ! checked=$(packtrim "$errors" "$raw"); then
+      printf '%s\n' "$errors" >&2; packnewer "$errors" >&2; return 1
+    fi
+    packcheck "$PACK" "$checked" "$SCHEMA_T" || return 1
   fi
+  NAMED='' PACK_OK=() PACK_T=$checked PACK_NOTICE=$errors
   packall || return 1
   PACK_OK=("$raw" "$SCHEMA_T")
 }
+packunread() {
+  echo "conveyor pack: $PACK: $1" >&2
+  [ -n "${activepush:-}" ] && [ "${#PACK_OK[@]}" = 2 ] && [ "${PACK_OK[1]}" = "$SCHEMA_OWN" ] || return 1
+  echo "conveyor: finishing the push with the last valid pack" >&2
+}
 # Match diagnostics to actual JSON paths: a model name can itself contain dots.
-packtrim() { # <packcheck errors>
-  local schema=$MAIN/conveyor/schema/pack.schema.json p live status
+packtrim() { # <packcheck errors> <text> [proposed schema] [previous pack]
   [[ $1 == *': not a field of the schema' ]] || return 1
-  if [ -n "$OWN" ]; then
-    p=$(packruns)
-    [[ $p =~ ^[0-9a-f]{40}$ && $p != "$OWN" ]] || return 1
-    schema=$VERSIONS/$p/conveyor/schema/pack.schema.json
-  fi
-  [ -f "$schema" ] || return 1
-  { IFS= read -r -d '' live; status=$?; } <"$schema" || return 1
-  [ "$status" = 1 ] && [ "$live" != "$SCHEMA_OWN" ] || return 1
-  jq -ce --slurpfile newer "$schema" --arg prefix "conveyor pack: $PACK: " --rawfile errors <(printf %s "$1") '
+  jq -ce --slurpfile newer "${3:-/dev/null}" --slurpfile old "${4:-/dev/null}" \
+    --arg prefix "conveyor pack: $PACK: " --rawfile errors <(printf %s "$1") '
     def field: map(if type == "number" then "[\(.)]" else ".\(.)" end) | join("");
     def declared:
       . as $path | reduce $path[:-1][] as $k ($newer[0];
         if ($k | type) == "number" then .items else .properties[$k] // .additionalProperties end)
       | (.properties[$path[-1]] | type) == "object";
-    select(($newer | length) == 1)
-    | (reduce paths as $p ({}; .[$prefix + ($p | field) + ": not a field of the schema"] += [$p])) as $index
+    (reduce paths as $p ({}; .[$prefix + ($p | field) + ": not a field of the schema"] += [$p])) as $index
     | ($errors | split("\n") | map($index[.])) as $matches
-    | select(all($matches[]; length == 1 and (.[0] | declared)))
-    | delpaths($matches | map(.[0]))' <<<"$PACK_T"
+    | select(all($matches[]; length == 1))
+    | ($matches | map(.[0])) as $paths
+    | if $old == [] and $newer == [] then delpaths($paths)
+      else [$paths[] as $p | select(($old[0] | getpath($p[:-1]) | has($p[-1])) != true
+          or ($old[0] | getpath($p)) != getpath($p)) | $p] as $changed
+      | select($changed == [] or (($newer | length) == 1 and all($changed[]; declared)))
+      | {checked: delpaths($paths), pack: delpaths($changed),
+         pending: [$changed[] as $p | {path:$p, value:getpath($p)}]} end' <<<"$2"
 }
+# The fitted index is private to landone. Keep the deferred values in the same commit as their schema.
+packfit() {
+  local file=.conveyor/project.json pending=.conveyor/pack-pending.json raw errors split checked prior='[]' blob
+  [ "$(git ls-tree "$1" -- "$file" | cut -d' ' -f1)" = 100644 ] || return 1
+  raw=$(git show "$1:$file" | jq -Rsej 'if index("\u0000") then error("NUL byte in pack") else . end') || return 1
+  errors=$(packcheck "$PACK" "$raw" "$SCHEMA_OWN" 2>&1) && return 0
+  local schema=conveyor/schema/pack.schema.json
+  split=$(packtrim "$errors" "$raw" <(git cat-file -e "$1:$schema" 2>/dev/null && git show "$1:$schema") <(git show "HEAD:$file")) &&
+    checked=$(jq -e '.checked | objects' <<<"$split") &&
+    packcheck "$PACK" "$checked" "$SCHEMA_OWN" || { echo "$errors" >&2; return 1; }
+  jq -e '.pending == []' <<<"$split" >/dev/null && return 0
+  checked=$(jq -e '.pack' <<<"$split") || return 1
+  if git cat-file -e "$1:$pending" 2>/dev/null; then
+    prior=$(git show "$1:$pending" | jq -ce 'arrays') || return 1
+  fi
+  blob=$(jq --argjson prior "$prior" '(.pending + $prior) | unique_by(.path)' <<<"$split" | git hash-object -w --stdin) &&
+    git update-index --add --cacheinfo "100644,$blob,$pending" || return 1
+  if jq -e --slurpfile old <(git show "HEAD:$file") '. == $old[0]' <<<"$checked" >/dev/null; then
+    blob=$(git rev-parse "HEAD:$file") || return 1
+  else
+    blob=$(git hash-object -w --stdin <<<"$checked") || return 1
+  fi
+  git update-index --cacheinfo "100644,$blob,$file" || return 1
+  paths+=("$pending")
+}
+packapply() { # <pack> <pending fields>
+  jq -e --slurpfile q "$2" '
+    select(($q | length) == 1 and ($q[0] | type == "array" and length > 0))
+    | reduce $q[0][] as $item (.;
+        $item.path as $p
+        | if ($item | keys) != ["path","value"] or ($p | type != "array" or length == 0)
+          or ($p[-1] | type != "string") or (getpath($p[:-1]) | type != "object")
+          or (getpath($p[:-1]) | has($p[-1])) and getpath($p) != $item.value
+          then error("invalid or conflicting pending pack field \($p)") else setpath($p; $item.value) end)' "$1"
+}
+# Apply the reviewed values to the committed pack. The landing checks local edits under the records lock.
+packfollow() (
+  local pending=.conveyor/pack-pending.json file=.conveyor/project.json base updated errors dir wt rc=1
+  cd "$MAIN" && base=$(git rev-parse HEAD) || return 1
+  [ "$(git ls-tree "$base" -- "$file" "$pending" | cut -d' ' -f1)" = $'100644\n100644' ] || return 1
+  updated=$(packapply <(git show "$base:$file") <(git show "$base:$pending")) || return 1
+  if ! errors=$(packcheck "$PACK" "$updated" "$SCHEMA_OWN" 2>&1); then
+    if packtrim "$errors" "$updated" "$MAIN/conveyor/schema/pack.schema.json" >/dev/null; then return 0; fi
+    echo "$errors" >&2; return 1
+  fi
+  mkdir -p "$CARDS" && dir=$(mktemp -d "$CARDS/pack.XXXXXXXX") || return 1
+  wt=$dir/card
+  git worktree add -q --detach "$wt" "$base" || { rmdir "$dir"; return 1; }
+  if printf '%s\n' "$updated" > "$wt/$file" && git -C "$wt" add -u -- "$file" && git -C "$wt" rm -q "$pending"; then
+    landturn pack-follow 0 "$wt" "Apply pending Conveyor pack fields" '{"title":"Apply pending Conveyor pack fields"}'
+    rc=$?
+  fi
+  git worktree remove --force "$wt" && rm -rf "$dir" || return 1
+  return "$rc"
+)
 # The commit the project runs, read as plain JSON, never through this engine's check (a pack for newer Conveyor fails
 # that check, and the commit is what names the newer Conveyor), chosen as engine_at() (foreman/lib.sh) chooses: for a
 # pack that follows main or the releases, the commit taken (ENGINE); for any other pack, its plugin.commit. Empty for
@@ -75,13 +137,16 @@ packruns() {
     follow) enginecommit "$ENGINE" ;;
   esac
 }
+packfields() {
+  sed -n 's/^conveyor pack: .*: \(\.[^:]*\): not a field of the schema$/\1/p' <<<"$1" | paste -sd, - | sed 's/,/, /g'
+}
 # The line an engine adds to its check's lines <lines> when they name a pack field its schema does not name: the pack
 # may be for newer Conveyor than this one (a service left on an older engine). It names the fields, this engine's
 # commit and the commit the project runs (packruns()), which the machine's service should run. Nothing for other
 # lines, nor when the project runs this very commit, or names none: the field is then a mistake in the pack.
 packnewer() { # <lines>
   local f p
-  f=$(sed -n 's/^conveyor pack: .*: \(\.[^:]*\): not a field of the schema$/\1/p' <<<"$1" | paste -sd, - | sed 's/,/, /g')
+  f=$(packfields "$1")
   [ -n "$f" ] || return 0
   p=$(packruns)
   [ -n "$p" ] && [ "$p" != "$OWN" ] || return 0

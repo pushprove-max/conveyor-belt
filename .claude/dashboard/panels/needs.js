@@ -552,6 +552,10 @@ window.DASH_APP.panel({
     // A commit of the plugin's main a following project did not take: the commit and why; the project stays on its engine.
     const engineRow = (x) => {
       const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta');
+      if (x.packNotice) {
+        li.append(h('span', 'title', x.repo), ctx.text.fill(h('p', 'reason'), x.reason));
+        return li;
+      }
       head.append(h('span', 'title', `The project did not take Conveyor commit ${short(x.commit) || 'not recorded'}`), ctx.chip('Engine update refused', 'bad'));
       meta.append(h('span', null, x.repo), ctx.since(x.since, ' ago'));
       li.append(head, h('p', 'reason', typeof x.reason === 'string' && x.reason ? x.reason : 'Conveyor recorded no reason'),

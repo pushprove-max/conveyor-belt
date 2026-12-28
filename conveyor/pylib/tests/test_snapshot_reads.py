@@ -38,6 +38,7 @@ rowsio = importlib.import_module("pylib.snapshot.rowsio")
 hostcli = importlib.import_module("pylib.snapshot.hostcli")
 healthin = importlib.import_module("pylib.snapshot.healthin")
 parts = importlib.import_module("pylib.snapshot.parts")
+panels = importlib.import_module("pylib.snapshot.panels")
 enc = importlib.import_module("pylib.snapshot.jqv").enc
 
 
@@ -666,6 +667,34 @@ SCHEMA = {"type": "object", "required": ["a"], "additionalProperties": False, "p
 
 
 class Pack(unittest.TestCase):
+    def test_unknown_field_keeps_settings_and_reports_engine(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = facts.Facts.for_project(d, d, "project")
+            os.mkdir(os.path.dirname(f.pack))
+            with open(os.path.join(CONVEYOR, "lib", "test-pack.json"), encoding="utf-8") as src:
+                pack = json.load(src)
+            pack["review"] = {"minReviews": 1, "future": True}
+            pack["plugin"] = {"commit": "a" * 40}
+            with open(f.pack, "w", encoding="utf-8") as out:
+                json.dump(pack, out)
+            snap = {"needsYou": {"engine": parts.engrefused(f)}}
+            notice = panels._needs_extras([{"repo": f.repo, "snap": snap}])[1][0]
+            self.assertTrue(notice["packNotice"])
+            self.assertIn(".review.future", notice["reason"])
+            self.assertIn(pack["plugin"]["commit"], notice["reason"])
+            self.assertEqual(f.get("review"), {"minReviews": 1})
+            # Health used the strict check and marked a serving engine as too old.
+            service = "b" * 40
+            f.o.update(versions=d, own=pack["plugin"]["commit"])
+            os.mkdir(os.path.join(d, service))
+            os.symlink(CONVEYOR, os.path.join(d, service, "conveyor"))
+            with mock.patch.object(healthin, "machinecommit", return_value=service):
+                self.assertIsNone(healthin.machinerefuses(f))
+                pack["review"] = {"minReviews": False}
+                with open(f.pack, "w", encoding="utf-8") as out:
+                    json.dump(pack, out)
+                self.assertIn(".review.minReviews", healthin.machinerefuses(f)["refused"])
+
     def test_empty_product_paths_require_no_tests(self):
         with open(os.path.join(CONVEYOR, "schema", "pack.schema.json"), encoding="utf-8") as f:
             schema = json.load(f)

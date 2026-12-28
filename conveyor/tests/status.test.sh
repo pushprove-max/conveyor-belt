@@ -322,11 +322,14 @@ t_statusneeds() {
   ' <<<"$out" >/dev/null || fail "status needs mismatch: $out"
 
   # Empty prices.models must produce no prices item
-  jq -c '.needsYou.prices = {models: []}' "$ST/snapshot.json" > "$ST/snapshot.json.new" \
+  jq -c '.needsYou.prices = {models: []}
+    | .needsYou.engine = {packNotice:true, reason:"Conveyor ignores .review.future"}' "$ST/snapshot.json" > "$ST/snapshot.json.new" \
     && mv -f "$ST/snapshot.json.new" "$ST/snapshot.json" || fail "could not clear prices"
   out=$(loop status --json 2>"$err") || fail "status empty prices failed: $(cat "$err")"
   jq -e '.needsYou.count == 5 and (any(.needsYou.items[]; .kind == "prices") | not)' <<<"$out" >/dev/null \
     || fail "empty prices should emit no item: $out"
+  jq -e 'any(.needsYou.items[]; .kind == "engines" and .reason == "Conveyor ignores .review.future")' <<<"$out" >/dev/null \
+    || fail "status called a pack notice a refused update: $out"
 
   # Bug caught: mainTest with issue null or 0 (before an issue is filed) must still emit a tests item
   local no_iss expect

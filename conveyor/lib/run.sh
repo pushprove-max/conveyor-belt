@@ -45,6 +45,9 @@ fresh() { if stale && ! relunder && [ -z "${due:-}" ]; then echo stale; else "$@
 # hours has said it once.
 packturn() {
   nopack=''; names 2>/dev/null || { nopack=$(names 2>&1) || :; nopack=${nopack:-conveyor pack: $PACK could not be read}; }
+  if [ -n "$nopack" ] && [ "${#PACK_OK[@]}" = 2 ]; then
+    nopack+=". No new card will start. A push in progress can use the last valid pack."
+  fi
   [ -z "${inpushworker:-}" ] || return 0
   [ "$nopack" = "$told" ] || { told=$nopack; [ -z "$nopack" ] || printf '%s\n' "$nopack" >&2; }
 }
@@ -362,7 +365,11 @@ pickcontrol() {
   case $now in
     paused) ruleat=$(jq -r 'select(.signin == null) | .pauseUntil | strings | fromdate' <<<"$ctl") ;;
     "paused by guard") guardclock "$guardrow" ;;
-    running) machinepauseclock ;;
+    running)
+      machinepauseclock
+      if [ -z "$nopack${old:-}${mhold:-}" ] && [ -f "$MAIN/.conveyor/pack-pending.json" ]; then
+        packfollow || echo "conveyor: could not land the pending pack fields" >&2
+      fi ;;
     "paused by quiet hours"*) ruleat=$(jq -r --arg t "$(clock)" '
       ($t | fromdate) as $s | (($t[:11] + .rules.quiet[6:] + ":00Z") | fromdate) | if . <= $s then . + 86400 else . end' <<<"$ctl") ;;
   esac

@@ -17,9 +17,17 @@ gets each area rule file whose glob matches a path named in the issue's title or
 trailing path segments (when the path's first folder is not at the repository root and the full path exists in the
 checkout), in the pack's order and each file once.
 
-If an upgrade or another card adds a field to both the pack and its schema, a card already running ignores
-that field. It still checks the fields it knows and rejects names that neither schema lists.
-`conveyor.sh check` checks the whole pack against the schema of the engine it runs.
+Conveyor ignores pack fields it does not know. **Needs you** and `conveyor doctor` list those fields.
+Conveyor still rejects a wrong value for a field it knows. Run `conveyor.sh check` to find a misspelled
+field. Setup also checks field names.
+
+If a card adds a field to the schema and uses it in the pack, the running engine checks the pack before
+the card lands. If the engine does not know the field yet, the schema lands first. Conveyor keeps the
+setting in `.conveyor/pack-pending.json`. When an engine that knows the field runs, Conveyor adds the
+setting to the pack automatically.
+
+If Conveyor cannot read the pack, it starts no new cards. A push already in progress uses the last
+valid pack. Correct the file to let Conveyor start cards again.
 
 Some pack settings that this site names:
 

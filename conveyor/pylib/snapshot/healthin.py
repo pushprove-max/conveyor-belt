@@ -636,7 +636,7 @@ def machinerefuses(f):
     pk = os.path.join(vs, c, "conveyor", "lib", "pack.sh")
     if not os.path.isfile(pk):
         return None
-    r = _run(["bash", pk, "check", f.pack], 60, cwd=f.main)
+    r = _run(["bash", os.path.join(f.code, "lib", "servicepack.sh"), vs, c, f.main], 60, cwd=f.main)
     if r is None or r.returncode == 0:
         return None
     o = (r.stdout + r.stderr).rstrip("\n")

@@ -340,10 +340,17 @@ def maintest(f, issues):
 
 
 def engrefused(f):
-    if not pk(f, "plugin.follow"):
-        return None
-    v = readjson(f.engine)
+    follow = pk(f, "plugin.follow")
+    v = readjson(f.engine) if follow else None
     r = v.get("refused") if isinstance(v, dict) else None
+    if getattr(f, "ignored", None):
+        commit = v.get("commit") if isinstance(v, dict) else pk(f, "plugin.commit")
+        reason = "Conveyor ignores unknown pack fields " + ", ".join(f.ignored) + "."
+        if commit and commit != f.o.get("own"):
+            reason += f" The project uses Conveyor commit {commit}."
+        if not isinstance(r, dict):
+            return {"commit": commit, "reason": reason, "since": None, "packNotice": True}
+        r = {**r, "reason": f"{r.get('reason')} {reason}"}
     return {"commit": r.get("commit"), "reason": r.get("reason"), "since": r.get("since")} if isinstance(r, dict) else None
 
 
