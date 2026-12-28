@@ -531,6 +531,8 @@ t_snapfeedissues() {
 # and its record names it by a link (`conveyor.sh state-dir` follows it).
 t_snapsamesums() {
   local o=$T/$CASE/other sd=$T/$CASE/otherstate
+  local -x TZ
+  TZ=$(daymid)
   setup '[]'
   mkdir -p "$XDG_CONFIG_HOME/conveyor" "$o/conveyor/state" "$sd" && ln -s "$o" "$T/$CASE/otherlink" && echo '{"usd":0.5}' > "$sd/cards.jsonl.day" \
     && jq -n --arg m "$R" --arg o "$o" --arg l "$T/$CASE/otherlink" --arg sd "$sd" \
