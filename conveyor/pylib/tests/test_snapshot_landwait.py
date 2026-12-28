@@ -37,6 +37,22 @@ class LandWait(unittest.TestCase):
         self.st, self.args = asm.fixture(d)
         self.cards = os.path.join(d, "cards")
 
+    def test_live_review_keeps_finished_build_safety_tokens(self):
+        stream = importlib.import_module("pylib.watch").Stream
+        part = {"model": "gpt-6.3-astra", "checks": 1, "usage": {"input": 1000, "output": 10, "write": 0, "read": 9000}}
+        build = line(OPEN, 5, "build", "02:02:00", model=part["model"], tokens={"claude": 0, "codex": 1100},
+                     usage={"input": 1000, "output": 100, "write": 0, "read": 0},
+                     stats={"approvals": {"checks": 1, "parts": [part]}})
+        start = line(OPEN, 5, "start", "02:03:00", of="review")
+        asm.write(os.path.join(self.st, "cards.jsonl"), "\n".join(asm.CARDS + [build, start]) + "\n")
+        live = {"step": "review", "at": "2026-11-10T02:03:00Z", "model": part["model"], "usage": {"input": 20, "output": 5}}
+        asm.write(os.path.join(self.cards, OPEN + ".live"), json.dumps(live) + "\n")
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        row = next(c for c in json.loads(out)["belt"] if c["card"] == OPEN)
+        self.assertEqual(row["tokens"]["codex"], 2135)
+        self.assertEqual(stream.lay(live, row["done"], {})["tokens"], row["tokens"])
+
     def test_a_card_waiting_at_its_land_step_has_no_done_step(self):
         """Bug caught: a card that waits at its land step for the landing turn (or for its seat's CLI) had done.step
         land, so the Board and /units counted it among the cards Stop now leaves running, though halt() stops it and

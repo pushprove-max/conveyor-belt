@@ -523,7 +523,7 @@ The command shows the two groups side by side, before and after:
 | Cards | The cards of the group that ended. |
 | Landed | The cards that landed. |
 | Blocked | The cards that were blocked. |
-| Tokens a card | The mean of the Claude and Codex tokens of each card, every step added up. |
+| Tokens a card | The mean number of fresh Claude and Codex tokens per card. This includes safety checks on each step. |
 | Minutes a card | The mean time from the pick-up of a card to its end. |
 | Reviews to land | The mean number of reviews of a card that landed. |
 | Fix rounds a card | The mean number of fix rounds of a card. |

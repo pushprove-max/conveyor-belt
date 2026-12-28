@@ -19,6 +19,7 @@ from . import procs
 from .facts import PackError, readjson, readtext, writeatomic
 from .jqv import fromdate_or, isnum, jmin, jround, loads, sort_by, todate
 from .livefiles import redtitle
+from .metrics import tok
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -343,7 +344,7 @@ def cksum(b):
     return f"{~c & 0xFFFFFFFF} {len(b)}"
 
 
-DRIFTSTEP = re.compile(r'"step":"(worktree|landed|closed|blocked)"')
+DRIFTSTEP = re.compile(r'"step":"(worktree|landed|closed|blocked)"|"approvals"\s*:')
 
 
 def driftkey(cards, retried):
@@ -351,13 +352,19 @@ def driftkey(cards, retried):
     shell's $(<) leaves one newline after the last) and the retried lines whole, so the shell and the port share
     STATE.drift."""
     a = "\n".join(enc(y) for y in cards if DRIFTSTEP.search(y)) + "\n"
-    return cksum((a + "".join(y + "\n" for y in retried if DRIFTSTEP.search(y))).encode("utf-8"))
+    lines = a + "".join(y + "\n" for y in retried if DRIFTSTEP.search(y))
+    # Earlier totals omitted checks on blocked lines even though the key included those lines.
+    if '"spent"' in lines or r'\"spent\"' in lines:
+        lines = "spent checks\n" + lines
+    return cksum(lines.encode("utf-8"))
 
 
 def driftin(o):
-    """DRIFTIN of one card line (an object with a string card): {card, step, time, tokens}, with engine on a worktree
-    line and waitSec on a closing line."""
+    """Keep the line's tokens and safety checks, the worktree engine and the closing wait."""
     r = {q: o.get(q) for q in ("card", "step", "time", "tokens")}
+    session = o["spent"] if o.get("step") == "blocked" and isinstance(o.get("spent"), dict) else o
+    if "stats" in session:
+        r["stats"] = session["stats"]
     if o.get("step") == "worktree":
         r["engine"] = o.get("engine")
     elif o.get("step") in ("landed", "closed", "blocked"):
@@ -381,13 +388,8 @@ def driftof(f, cards, retried):
             v = loads(kept[1])
             if driftkept(v):
                 return v
-    rs = []
-    for y in cards:
-        o = _obj(y)
-        if isinstance(o, dict) and isinstance(o.get("card"), str):
-            rs.append(driftin(o))
-    rs += [o for o in (_obj(y) for y in retried) if isinstance(o, dict)]
-    v = drift(rs)
+    records = (_obj(y) for lines in (cards, retried) for y in lines)
+    v = drift(o for o in records if isinstance(o, dict))
     with contextlib.suppress(OSError):
         writeatomic(f.state + ".drift", f"{k}\n{enc(v)}\n")
     return v
@@ -426,7 +428,7 @@ def drift(rs):
     by = {}
     for o in rs:
         if isinstance(o.get("card"), str):
-            by.setdefault(o["card"], []).append(o)
+            by.setdefault(o["card"], []).append(driftin(o))
     al = []
     for c in sorted(by):
         ls = sort_by(by[c], lambda o: o.get("time"))
@@ -438,7 +440,7 @@ def drift(rs):
         if e is not None:
             ws = e.get("waitSec")
             x.update(landed=e["step"] == "landed", blocked=e["step"] == "blocked",
-                     tokens=sum(((o.get("tokens") or {}).get("claude") or 0) + ((o.get("tokens") or {}).get("codex") or 0) for o in ls),
+                     tokens=sum(map(tok, ls)),
                      minutes=(fromdate_or(e.get("time")) - fromdate_or(ls[0].get("time"))) / 60,
                      reviews=sum(o.get("step") == "review" for o in ls), fixes=sum(o.get("step") == "fix" for o in ls),
                      wait=ws / 60 if isnum(ws) else None)

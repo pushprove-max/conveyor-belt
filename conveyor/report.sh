@@ -18,11 +18,12 @@ since=$(date -u -d '6 days ago' +%F)
 # A card that closed its issue as already fixed (closing line `closed`) is counted like a landed one. A card whose
 # issue was closed while it was blocked (a closed line after its blocked one) landed nothing: it is counted blocked, at its block.
 cards() {
-  jq -cs --arg since "$since" 'group_by(.card)[] | (map(select(.step == "landed" or .step == "closed" or .step == "blocked"))
+  jq -cs -L "$HERE/jq" --arg since "$since" 'include "codexusage";
+    group_by(.card)[] | (map(select(.step == "landed" or .step == "closed" or .step == "blocked"))
       | if length > 1 and last.step == "closed" and .[-2].step == "blocked" then .[-2] else last end) as $end
     | select($end != null and $end.time[0:10] >= $since)
     | {day: $end.time[0:10], landed: ($end.step != "blocked"), product: ($end.product == true),
-       tokens: (map(.tokens.claude + .tokens.codex) | add), minutes: ((($end.time | fromdate) - (.[0].time | fromdate)) / 60 | floor)}' "$STATE"
+       tokens: (map(cardlinetokens) | add), minutes: ((($end.time | fromdate) - (.[0].time | fromdate)) / 60 | floor)}' "$STATE"
 }
 cards | jq -rs --arg since "$since" '
   def med: sort | (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2;

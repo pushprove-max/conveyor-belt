@@ -76,6 +76,7 @@ def sofar(c):
     checks = sum(map(check_tokens, steps))
     if checks:
         tk = {**(tk or {}), "codex": jadd(g(tk, "codex"), checks)}
+    done_tokens = tk
     if u is not None:
         tk = dict(alt(tk, {}))
         if g(c, "live", "step") == "review" and not alt(g(c, "live", "model"), "").startswith("claude-"):
@@ -86,7 +87,7 @@ def sofar(c):
     gp = gap(c)
     return {"reading": reading, "atEnd": not reading and g(c, "live", "zero") is True, "tokens": tk, "usd": us,
             "usdKnown": r4(gp["usdKnown"] + alt(lu, 0)), "notPriced": gp["notPriced"] + (1 if u is not None and lu is None else 0),
-            "estimate": gp["estimate"]}
+            "estimate": gp["estimate"], "doneTokens": done_tokens}
 
 
 def fromline(x):

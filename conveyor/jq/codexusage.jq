@@ -20,6 +20,11 @@ def codexround($b; $end):
       | if any(.[]; . < 0) then null else . end
     end;
 def codextokens: {codex: (.input + .write + .output)};
+# Fresh tokens on a card line, including the separate Codex safety checks.
+def cardlinetokens:
+  (.tokens.claude // 0) + (.tokens.codex // 0)
+  + (if .step == "blocked" and (.spent | type) == "object" then .spent else . end
+     | [.stats.approvals.parts[]? | .usage | codextokens | .codex] | add // 0);
 def codexhit:
   (.input + .write + .read) as $total
   | if $total > 0 then .read / $total * 1000 | round / 1000 else null end;
