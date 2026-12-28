@@ -322,7 +322,7 @@ tc_digest() { # <worktree> <test file> <checked lines>
 }
 # Check up to TC_CANDIDATES passes used last. Exit 0 on a matching digest (touch the file so the LRU keeps it),
 # else 1. With no tracer (cachedeps(): macOS, no gcc) each check misses, the reason on stderr: no pass is kept then.
-tc_check() { # <worktree> <test file> [card: require and print the passing commit]
+tc_check() { # <worktree> <test file> [card: print the required passing commit and manifest name]
   local f k h l n=0 TC_CMD=${TC_CMD-} source
   cachedeps > /dev/null || return 1
   k=$(tc_key "$2") || return 1
@@ -335,7 +335,7 @@ tc_check() { # <worktree> <test file> [card: require and print the passing commi
     [ -n "$TC_CMD" ] || TC_CMD=$(tc_inputs '') || return 1
     [ -f "$f" ] && l=$(tc_lines "$f" check "$1") && h=$(tc_digest "$1" "$2" "$l") && [ "$h" = "${f##*-}" ] || continue
     touch "$f" 2>/dev/null
-    [ "${3:-}" != card ] || printf '%s\n' "$source"
+    [ "${3:-}" != card ] || printf '%s\t%s\n' "$source" "${f##*/}"
     return 0
   done < <(ls -td -- "${ST:?}/testcache/v1/$k"-* 2>/dev/null)
   return 1

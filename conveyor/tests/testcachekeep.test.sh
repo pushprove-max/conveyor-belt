@@ -176,6 +176,17 @@ t_tckeepall() {
     fail "all-hit Spine ran or lost its pass: $(cat "$T/$CASE/run.out" "$FXWT.passed" "$FXWT.test" 2>&1)"
 }
 
+# A borrowed pass hid a changed input on the next run with the same staged diff.
+t_tcborrowedpass() {
+  # Only consecutive dispatches exercise both borrowing and rechecking the saved pass.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  tcspinepass ': > "$FXWT.deps/.stored"
+    tests "$FXWT" && [ ! -s "$STUB/starts" ] && grep -qx "pass[[:space:]]spine.test.sh" "$FXWT.rerun" || exit 10
+    echo changed > "$FXWT/spine.test.sh" && tests "$FXWT"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/starts")" = spine.test.sh ] ||
+    fail "borrowed pass hid a changed input ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test")"
+}
+
 # An inherited change to the runner's report flags must invalidate the stored pass.
 t_tckeepreport() {
   # shellcheck disable=SC2016 # expanded in fx_in

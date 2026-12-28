@@ -163,7 +163,7 @@ cardtrace() { # <worktree>
 # Only after the slot wait and runfiles: a dependency may have changed since selection.
 # Replace cacheoff's miss reason with the source of each verified whole pass.
 cardkeep() { # <worktree> <prior failures and partial runs>
-  local fc TC_CMD TC_BATCH skip f h hits='' log
+  local fc TC_CMD TC_BATCH skip f h hits='' stored='' log
   packget test.fileCommand fc || return 1
   [ -n "$fc" ] && [ "$cmd" = "$(filecmd "$fc${REPORT_ARGS:+ $REPORT_ARGS}" files "$TEST_FAST")" ] || return 0
   skip=$(tc_nocache && git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- &&
@@ -177,7 +177,8 @@ cardkeep() { # <worktree> <prior failures and partial runs>
   while IFS= read -r f; do
     [[ -n $f && $'\n'$skip$'\n' != *$'\n'"$f"$'\n'* ]] || continue
     h=$(tc_check "$1" "$f" card) || continue
-    hits+=$f$'\t'$h$'\n'
+    hits+=$f$'\t'${h%%$'\t'*}$'\n'
+    stored+=$f$'\t'${h#*$'\t'}$'\n'
   done <<<"$TEST_FILES"
   rm -f "$TC_BATCH"
   [ -n "$hits" ] || return 0
@@ -186,6 +187,7 @@ cardkeep() { # <worktree> <prior failures and partial runs>
   { [ ! -e "$1.rerun" ] || cat "$1.rerun"; } > "$1.rerun.new" &&
     awk -F'\t' 'NF == 2 {print "pass\t" $1; print "off\t" $1}' <<<"$hits" >> "$1.rerun.new" &&
     mv -f "$1.rerun.new" "$1.rerun" || return 1
+  TEST_STORED=${TEST_STORED:+$TEST_STORED$'\n'}$stored
   cw=$log
 }
 # After each run of a card's tests under the tracer (tests(), which gives traced after cardtrace()), each file it
