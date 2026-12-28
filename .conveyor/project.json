@@ -175,6 +175,7 @@
   "defaultBranch": "main",
   "models": {},
   "review": {
+    "pageFiles": [".claude/dashboard/"],
     "proof": "real"
   },
   "areas": {

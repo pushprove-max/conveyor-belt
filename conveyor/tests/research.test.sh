@@ -362,6 +362,10 @@ EOF
   [[ $out == *--attach*reports/research/tabs.html* ]] || fail "missing path: $out"
   out=$(cd "$w" && "$SRC/lanes/research-file" "Dependency" <<<'Depends on #12 (text)' 2>&1) && fail "filed unread dependency"
   [[ $out == *'Depends on: #12'* ]] || fail "missing dependency form: $out"
+  out=$(cd "$w" && "$SRC/lanes/research-file" "Dependency" <<<'Benefit: the tabs match the mockup. Depends on: #4344' 2>&1) && fail "filed inline dependency"
+  [[ $out == *'line 1: write Depends on: #12'* ]] || fail "missing inline dependency form: $out"
+  out=$(cd "$w" && "$SRC/lanes/research-file" "Folder" <<<"${body%/index.html*}" 2>&1) && fail "filed page folder without mockup"
+  [[ $out == *'.claude/dashboard/ needs --mockup'* ]] || fail "missed folder without slash: $out"
   touch "$ST/mockups"
   out=$(cd "$w" && "$SRC/lanes/research-file" "Notes" --attach notes.txt <<<"$body" --no-mockup "data only" 2>&1) && fail "filed on store failure"
   [[ $out == *'store failed'* && ! -e "$STUB/rf-gh" ]] || fail "gh ran or wrong refusal: $out"
@@ -401,6 +405,9 @@ EOF
   # A follow-up inherits the updated mockup and the attachments from the original filing.
   fx_in 'cardmockup "$STUB/child" 100 "{\"body\":\"Follow-up to #99 (Conveyor card c1-99)\"}"'
   [ "$RC" = 0 ] && cmp "$ST/mockups/99.html" "$STUB/child.mockup.html" && cmp "$w/notes.txt" "$STUB/child.attachments.d/notes.txt" || fail "follow-up lost parent files"
+  fx_in 'SLICEP=100 SLICEJ="{\"body\":\"Follow-up of #99: slice 1 of 2. Conveyor card c1-99\"}"
+    cardmockup "$STUB/grandchild" 101 "{\"body\":\"Follow-up to #100 (Conveyor card c1-100)\"}"'
+  [ "$RC" = 0 ] && cmp "$ST/mockups/99.html" "$STUB/grandchild.mockup.html" && cmp "$w/notes.txt" "$STUB/grandchild.attachments.d/notes.txt" || fail "follow-up of a slice lost ancestor files"
   out=$(cd "$w" && "$SRC/lanes/research-file" --mockup-update 98 reports/research/tabs.html 2>&1) && fail "updated completed issue"
   [[ $out == *'#98 is already completed'* && ! -f "$ST/mockups/98.html" ]] || fail "missing completed issue: $out"
 
@@ -408,6 +415,7 @@ EOF
   out=$(cd "$w" && "$SRC/lanes/research-file" --edit 99 --no-mockup "data only" <<<"$body" 2>&1) || fail "withdraw mockup: $out"
   grep -qxF 'Mockup: none (data only)' "$STUB/rf-body" && [ ! -e "$ST/mockups/99.html" ] && [ ! -e "$ST/mockups/99.bundle" ] && [ ! -e "$index" ] \
     || fail "withdrawn mockup still approved or counted"
+  check_lane_attachments "$w"
 
   # 2. Invalid issue body (missing Done when) is refused before gh runs.
   rm -f "$STUB/rf-gh"

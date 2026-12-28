@@ -87,22 +87,25 @@ def unpack(files, folder):
 
 
 def record(root, args):
-    """Stage before gh. Link the stored mockup once GitHub assigns an issue number."""
+    """Stage before gh. Link the stored files once GitHub assigns an issue number."""
     if args == ["stage"]:
         root.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix="lane-", dir=root))
         unpack(json.load(sys.stdin), folder)
         print(folder.name)
-    elif len(args) == 2 and args[0] == "clear" and re.fullmatch(r"[1-9]\d{0,8}", args[1]):
-        for suffix in (".html", ".bundle"):
-            (root / (args[1] + suffix)).unlink(missing_ok=True)
-    elif len(args) == 3 and args[0] in ("bind", "update") and re.fullmatch(r"lane-[\w-]+", args[1]) and re.fullmatch(r"[1-9]\d{0,8}", args[2]):
+    elif len(args) == 2 and args[0] in ("clear", "detach") and re.fullmatch(r"[1-9]\d{0,8}", args[1]):
+        if args[0] == "clear":
+            (root / (args[1] + ".html")).unlink(missing_ok=True)
+        (root / (args[1] + ".bundle")).unlink(missing_ok=True)
+    elif len(args) == 3 and args[0] in ("bind", "attachments", "update") and re.fullmatch(r"lane-[\w-]+", args[1]) and re.fullmatch(r"[1-9]\d{0,8}", args[2]):
         folder = root / args[1]
-        os.link(folder / MOCK, folder / ".approved")
-        if args[0] == "bind":
+        if args[0] != "attachments":
+            os.link(folder / MOCK, folder / ".approved")
+        if args[0] != "update":
             (folder / ".bundle").write_text(folder.name)
             os.replace(folder / ".bundle", root / (args[2] + ".bundle"))
-        os.replace(folder / ".approved", root / (args[2] + ".html"))
+        if args[0] != "attachments":
+            os.replace(folder / ".approved", root / (args[2] + ".html"))
     else:
         raise ValueError("invalid lane file request")
 
@@ -193,7 +196,11 @@ def recent(directory):
     return sorted(set(paths))
 
 
-PATH = re.compile(r"""(?:https?://|(?:localhost|127\.0\.0\.1):\d+|(?:~|\$HOME)?/|\.\.?/|[\w.-]+/)[^\s"'<>()[\]{}|`]+|(?<![\w.])[\w.-]+\.(?:html?|js|mjs|css|json|md|sh|py|txt|png|svg|pdf|csv)\b""")
+# Read emphasized names as plain text without changing the issue or underscores inside paths.
+EMPHASIS = re.compile(r"(?<![\w/])(\*{1,3}|_{1,3})(?=\S)(.*?\S)\1(?![\w/]|\.\w)")
+PATH = re.compile(r"""(?<![^\s"'<>()[\]{}|`=:,])"""
+                  r"""(?:https?://|(?:localhost|127\.0\.0\.1):\d+|[A-Za-z]:[/\\]|(?:~|\$HOME)?/|\.\.?/|(?P<root>[^\s"'<>()[\]{}|`=:/,]+)/)"""
+                  r"""[^\s"'<>()[\]{}|`]+|(?<![\w.])[\w.-]+\.(?:html?|js|mjs|css|json|md|sh|py|txt|png|svg|pdf|csv)\b""")
 
 
 def check(body, req, names, directory):
@@ -202,9 +209,10 @@ def check(body, req, names, directory):
     if not isinstance(pages, list) or not all(isinstance(x, str) and x for x in pages):
         raise ValueError("review.pageFiles must list project paths")
     tracked = subprocess.check_output(["git", "-C", pack.parents[1], "ls-files", "-z"]).decode().split("\0")[:-1]
-    page = next((x for x in pages if x in body), None)
+    plain = EMPHASIS.sub(r"\2", body)
+    mentioned = {name.removeprefix("./").rstrip(".") for name in plugin_issue.PATH.findall(plain)}
+    page = next((x for x in pages if x in plain or x.removesuffix("/") in mentioned), None)
     if pages and not page:
-        mentioned = {name.rstrip(".") for name in plugin_issue.PATH.findall(body)}
         page = next((p for f in tracked if os.path.basename(f) in mentioned
                      for p in pages if f == p or (p.endswith("/") and f.startswith(p))), None)
     reason = req.get("reason")
@@ -218,7 +226,8 @@ def check(body, req, names, directory):
         raise ValueError(f"the fence reader cannot read this body: {e}") from e
     done = None
     for i, line in enumerate(lines, 1):
-        if cardbaddeps(line):
+        prose = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", "", line)
+        if cardbaddeps(line) or (not DEPLINE.match(line) and re.search(r"\bdepends\s+on\b.*#[0-9]", prose, re.IGNORECASE)):
             raise ValueError(f"line {i}: write Depends on: #12 on a line of its own")
         if re.match(r"^(Mockup|Attached|Stored files):", line, re.IGNORECASE):
             raise ValueError(f"line {i}: use --mockup, --no-mockup or --attach instead of typing {line}")
@@ -227,14 +236,19 @@ def check(body, req, names, directory):
                 raise ValueError(f"line {i}: duplicate ## Done when")
             done = i
     paths = {f: f for f in tracked}
+    folders = {"reports"}
     for f in tracked:
+        if "/" in f:
+            folders.add(f.split("/", 1)[0])
         paths.setdefault(os.path.basename(f), f)
         while "/" in f:
             f = os.path.dirname(f)
             paths[f] = f
     bad = []
     html = None
-    for i, line in enumerate((body + ("\n" + reason if reason else "")).splitlines(), 1):
+    if reason:
+        plain += "\n" + EMPHASIS.sub(r"\2", reason)
+    for i, line in enumerate(plain.splitlines(), 1):
         if DEPLINE.match(line):
             line = DEPREF.sub("", line)
         for hit in PATH.finditer(line.removeprefix(COMPARE).removeprefix(PICTURES)):
@@ -247,7 +261,7 @@ def check(body, req, names, directory):
                 if match.endswith(".html") and not html:
                     html = match + path[path.index("?"):] if "?" in path else match
                 continue
-            if re.fullmatch(r"[A-Za-z0-9]+/[A-Za-z0-9]+", path) and not path.startswith("reports/"):
+            if hit["root"] and hit["root"] not in folders and not re.search(r"\.[a-zA-Z][\w-]*$", rel):
                 continue
             bad.append(f"line {i}: {path}")
     if bad:
@@ -366,8 +380,7 @@ def prepare(req, directory, target):
         key = store(target, "stage", files=files)
         if "update" not in req:
             req["body"] += "\nStored files: " + key
-        if MOCK in files:
-            req["index"]["key"] = key
+        req.setdefault("index", {})["key"] = key
     req.pop("files", None)
     print(json.dumps(req))
 
@@ -387,14 +400,19 @@ def main(args):
             folder, target, number = rest
             request = json.load(sys.stdin)
             index = request.get("index")
-            if index:
+            if index and "source" in index:
                 store(target, "update" if "update" in request else "bind", index["key"], number)
                 with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as pending:
                     json.dump(index, pending)
                 os.replace(pending.name, Path(folder) / f"issue-{number}.json")
-            elif "edit" in request and request.get("reason"):
-                store(target, "clear", number)
-                (Path(folder) / f"issue-{number}.json").unlink(missing_ok=True)
+            else:
+                if "edit" in request and request.get("reason"):
+                    store(target, "clear", number)
+                    (Path(folder) / f"issue-{number}.json").unlink(missing_ok=True)
+                elif "edit" in request and "body" in request and not index:
+                    store(target, "detach", number)
+                if index:
+                    store(target, "attachments", index["key"], number)
             print(request.get("note", ""))
     except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as e:
         sys.exit(f"research-file: {e}")

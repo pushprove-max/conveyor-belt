@@ -104,8 +104,9 @@ In Fast and Research, use `research-file` for new issues and body edits. A new i
 For example, run `research-file "Change the tabs" --mockup reports/research/tabs.html --attach notes.txt < body.md`.
 Use `--edit <issue>` in place of the title to replace the body. Include the facts the builder needs.
 Use tracked paths, GitHub links or the names of files you attach. Repeat `--attach <file>` for up to ten files.
-The files stay on the build machine. The builder and reviewer get copies. A slice or follow-up
-gets the attachments with the parent’s mockup. Write dependencies on their own line, for example
+The files stay on the build machine. The builder and reviewer get copies. Each part of a split issue
+and each follow-up gets the parent’s attachments even if the parent has no mockup.
+Write dependencies on their own line, for example
 `Depends on: #7, #9`.
 
 When the body names a path in `review.pageFiles`, even by filename alone, give the approved HTML

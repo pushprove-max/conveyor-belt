@@ -53,6 +53,20 @@ class LaneFiles(unittest.TestCase):
                 self.assertIn("#9 is already built", next(lane_files.activity({}, "pwd", None)))
                 self.assertFalse(index.exists())
 
+    def test_slash_prose_cannot_hide_missing_files(self):
+        # Two words separated by a slash used to pass even under a project folder.
+        paths = ["src/missing", "reports/data", "other/data.tsv", "C:/data", r"C:\data", "./data", "~/data", "/data"]
+        # Emphasis used to hide both the project folder and the extension.
+        body = "p50/p95 Claude/Codex/OpenCode 24/7 src/known\n" + " ".join(paths)
+        body += "\nRead **src/lib/missing.sh**, **/srv/notes/design.md**, *src/other* and __other/file.tsv__."
+        with patch.object(lane_files.subprocess, "check_output", return_value=b"src/known\0"), \
+                patch.object(common, "HOSTF"), patch.object(common, "host_file"), \
+                patch.object(lane_files.plugin_issue, "path_check", return_value=""), self.assertRaises(ValueError) as error:
+            lane_files.check(body, {}, set(), self.root)
+        expected = ["line 2: " + p for p in paths]
+        expected += ["line 3: " + p for p in ("src/lib/missing.sh", "/srv/notes/design.md", "src/other", "other/file.tsv")]
+        self.assertEqual(str(error.exception).split("basename: ")[1].split(", "), expected)
+
     def test_remote_store_preserves_bytes_and_uses_remote_main(self):
         # A local-only store would leave the card on the SSH host without the attachment.
         record = self.root / "mockups"

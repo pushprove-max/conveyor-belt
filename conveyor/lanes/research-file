@@ -43,7 +43,7 @@ lane_files() {
 }
 prepare1() {
   local req=$1 target='' slug main out n state
-  if jq -e '(.files | length) > 0 or (has("edit") and .reason != null)' <<<"$req" >/dev/null; then
+  if jq -e '(.files | length) > 0 or (has("edit") and has("body"))' <<<"$req" >/dev/null; then
     main=$(main_dir) && slug=$(worktree_slug) && target=$(release_target "$main" "$slug" 2>&1) \
       || { reply false "cannot locate the record for these files: $target"; return; }
   fi

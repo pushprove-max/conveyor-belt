@@ -32,11 +32,18 @@ cardmockup() { # <worktree> <issue number> <issue json>
   [ -z "$bundle" ] || cardattachments "$1" "$n" "$bundle" || return 1
   rm -f "$1.mockup.html" "$1.mockup.frames.txt"
   [ "$n" != 0 ] && [ -f "$MOCKUPS/$n.html" ] || n=''
-  [ -n "$n" ] || compgen -G "$MOCKUPS/*.html" > /dev/null || return 0
   while [ -z "$n" ]; do
     n=$(sliceparent "$j"); [ -n "$n" ] || n=$(fuparent "$j") # lib/paths.sh
     [ -n "$n" ] || return 0
+    # Keep the nearest bundle while looking for the first approved mockup.
+    if [ -z "$bundle" ] && [ -f "$MOCKUPS/$n.bundle" ]; then
+      bundle=$(<"$MOCKUPS/$n.bundle") && [[ $bundle =~ ^lane-[a-zA-Z0-9_-]+$ ]] || { echo "invalid stored files for #$n"; return 1; }
+      cardattachments "$1" "$n" "$bundle" || return 1
+    fi
     [ ! -f "$MOCKUPS/$n.html" ] || break
+    if ! compgen -G "$MOCKUPS/*.html" > /dev/null; then
+      [ -z "$bundle" ] && compgen -G "$MOCKUPS/*.bundle" > /dev/null || return 0
+    fi
     i=$((i + 1)); [ "$i" -lt "$FUDEPTHMAX" ] || return 0
     if [ -n "${SLICEP:-}" ] && [ "$n" = "$SLICEP" ] && [ -n "${SLICEJ:-}" ]; then j=$SLICEJ rc=0; else j=$(ghissue "$n" parent); rc=$?; fi # SLICEP, SLICEJ: the slice's parent, read as the card started (slicepre(), lib/paths.sh), not read again; a parent that read did not get (SLICEJ "") is read as any issue up the chain is (bug: its mockup search stopped there)
     [ "$rc" != 0 ] || [ "$n" != "${SLICEP:-}" ] || [ -n "${SLICEJ:-}" ] || j=$(ownedtext "$n" "$j") || rc=1 # as the owner approved its text (ownedtext(), lib/paths.sh), as sliceget() reads it: one held after the yes, or never released and not the owner's, is refused. Bug: its text now, which the owner never approved, chose the mockup
@@ -44,11 +51,6 @@ cardmockup() { # <worktree> <issue number> <issue json>
     [ "$rc" = 0 ] && [ -n "$j" ] || { echo "conveyor: issue #$n, which this card follows up, could not be read, so the card has no mockup from it" >&2; return 0; }
     n=''
   done
-  # A slice or review follow-up has no Stored files line for its inherited mockup.
-  if [ "$n" != "$2" ] && [ -f "$MOCKUPS/$n.bundle" ]; then
-    bundle=$(<"$MOCKUPS/$n.bundle") && [[ $bundle =~ ^lane-[a-zA-Z0-9_-]+$ ]] || { echo "invalid stored files for #$n"; return 1; }
-    cardattachments "$1" "$n" "$bundle" || return 1
-  fi
   cp "$MOCKUPS/$n.html" "$1.mockup.html" 2>/dev/null || { rm -f "$1.mockup.html"; echo "the engine could not copy the approved mockup $MOCKUPS/$n.html to $1.mockup.html"; return 1; }
   f=$(mockupframes "$1.mockup.html" 2>&1) && { [ -z "$f" ] || printf '%s\n' "$f" > "$1.mockup.frames.txt"; } \
     || { rm -f "$1.mockup.html" "$1.mockup.frames.txt"; echo "the engine could not write the frames of the approved mockup $MOCKUPS/$n.html to $1.mockup.frames.txt: ${f:0:300}"; return 1; }
