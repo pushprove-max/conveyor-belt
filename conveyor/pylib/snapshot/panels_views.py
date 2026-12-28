@@ -344,6 +344,7 @@ def _board_of(rec, host_name):
         "open": _open_of(rec),
         "readAt": g(rec, "readAt"),
         "streamLive": g(rec, "live") is True,
+        "unreachable": g(rec, "unreachable") is True,
         "issuesNow": (
             g(rec, "issuesNow")
             if g(rec, "live") is True

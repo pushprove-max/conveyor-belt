@@ -265,7 +265,7 @@ def _panel_belt(records, cerr, belt, landed, behind):
                 details.append({**{k: g(c, k) for k in ("card", "name", "title", "time", "usd", "estimate")},
                                 "track": {"steps": g(c, "track", "steps")}})
         pushes.append({
-            **({"streamLive": r["live"]} if "live" in r else {}),
+            "unreachable": g(r, "unreachable") is True,
             "landed": details, "pushing": g(s, "health", "pushing"), "pushError": g(s, "health", "pushError"),
             "fullTest": g(s, "fullTest"),
             "control": {key: g(s, "control", key) for key in ("rules", "landAs", "prMerge")},

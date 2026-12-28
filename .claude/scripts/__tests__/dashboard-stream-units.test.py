@@ -84,6 +84,7 @@ class StreamDoc(unittest.TestCase):
             f = ds.Feed(out, "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
             f.recs[0].update(up=True, snap={})
             f.down(f.recs[0], "ssh: connection refused", True)
+            self.assertTrue(f.doc()["records"][0]["unreachable"], "a refused connection must suppress push warnings")
             self.assertTrue(f.dirty.is_set(), "the first refusal changes the stream to down: data.js is built")
             os.remove(os.path.join(out, "stream.json"))
             f.dirty.clear()
@@ -165,6 +166,7 @@ class StreamDoc(unittest.TestCase):
         doc = f.doc()
         self.assertIs(doc["stream"]["live"], False)
         self.assertEqual([(r["repo"], r.get("live")) for r in doc["records"]], [("bakery", True), ("oven", False)])
+        self.assertFalse(doc["records"][1]["unreachable"], "a failed snapshot is not a lost connection")
 
     def test_a_clean_tick_refreshes_heartbeat_and_idle_files_without_rewriting_stream_json(self):
         # Bug it catches: write(whole=False) short-circuited `whole and not self._write(whole=whole)` when owed was

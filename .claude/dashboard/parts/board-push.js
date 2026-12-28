@@ -246,7 +246,7 @@
       box.append(h('span', 'board-push-bad', r.unknown));
       return box;
     }
-    if (r) { pushRunning(box, { ...r, streamLive: d.streamLive }); box.append(...pushAhead(r)); return box; }
+    if (r) { pushRunning(box, { ...r, unreachable: d.unreachable }); box.append(...pushAhead(r)); return box; }
     if (!l) return null;
     return pushEnded(box, l);
   }

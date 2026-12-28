@@ -31,7 +31,7 @@ test('Live Floor updates the open push as test files finish and leaves Tests at 
   assert.equal(row.querySelector('details[open]'), fold);
   assert.deepEqual(Array.from(fold.querySelectorAll('.title'), el => el.textContent), ['not known', 'Update the Board']);
   delete pushing.cards;
-  part.data.pushes[0].streamLive = false;
+  part.data.pushes[0].unreachable = true;
   pushing.stage = 'hook';
   w.sources[0].emit('panel', { id: 'belt', rev: 3, part, updatedAt: d.updatedAt });
   assert.equal(row.querySelector('details'), null, 'missing commit membership must remove both lists');

@@ -58,8 +58,16 @@ test('Push & Checks refreshes preparation steps without calling them the pre-pus
   assert.match(state(w).textContent, /Finding the cause: Looking for the landing that broke 1 file: 0 of 1/);
   assert.match(state(w).textContent, /Now: a, 1 min.*Failed again: a/);
   assert.equal(state(w).querySelector('.board-push-bad code').textContent, 'a');
+  // Cycle reads and failed snapshots must not hide a gone process behind a connection error.
+  next(w, snap(b => {
+    running({ stale: true })(b);
+    b.streamLive = false;
+    b.unreachable = false;
+  }));
+  assert.match(state(w).textContent, /No sign from the push.*gone/);
   next(w, snap(b => {
     running({ updated: iso(T0 - 180000) })(b);
+    b.unreachable = true;
     b.streamLive = false;
   }));
   assert.match(state(w).textContent, /Cannot reach the build machine/);

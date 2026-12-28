@@ -105,8 +105,8 @@
     return seconds(iso) > 60 ? 'No sign from the push for ' + formatAge(iso) : '';
   }
   const pushFileLabel = label => ['First failure', 'Also failed', 'Failed again'].includes(label);
-  function pushWarning(h, { updated, gone, stale, streamLive }) {
-    if (streamLive === false) return [h('span', 'warn', 'Cannot reach the build machine')];
+  function pushWarning(h, { updated, gone, stale, unreachable }) {
+    if (unreachable) return [h('span', 'warn', 'Cannot reach the build machine')];
     if (!updated && !gone && !stale) return [];
     const el = h('span', 'warn', pushAge(updated, gone || stale));
     el.dataset.pushUpdated = updated || '';
@@ -301,7 +301,7 @@
       return { ...info, head: undivided ? (n == null ? '' : size) : size + ' in one push',
         tag: preparing ? 'Preparing' : 'Pushing', tone: run.stale ? 'warn' : 'info',
         commit: run.sha?.slice(0, 7), testing: preparing || testing, text, bar, undivided,
-        updated: run.updated, streamLive: b.streamLive, at: run.started, started: run.started, running: !run.stale, gone: run.stale,
+        updated: run.updated, unreachable: b.unreachable, at: run.started, started: run.started, running: !run.stale, gone: run.stale,
         ...(testing ? pushProgress(run) : {}),
         ...(run.stale ? { tag: 'Push stopped', text: '', file: null, bar: null } : {}),
       };

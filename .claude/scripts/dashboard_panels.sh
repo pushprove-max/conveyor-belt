@@ -340,6 +340,7 @@ _PANELS_JQ='
        releaseRun: ([($s.suites // [])[]? | objects | select(.kind == "release")][0] // null), landingPr: ($s.health.landingPr // null), pushing: ($s.health.pushing // null), pushLast: ($s.health.pushLast // null),
        open: openOf($r), readAt: ($r.readAt // null),
        streamLive: ($r.live == true),
+       unreachable: ($r.unreachable == true),
        issuesNow: (if $r.live == true and ($r.issuesNow | type) == "object" and ($r.issuesNow.at | type) == "string" and ($r.issuesNow.issues | type) == "array" then $r.issuesNow else null end)};
   # The Rules of one record: its rules and what they produce: the queue, the held and the skipped, the cards on the
   # belt (building, how many; onBelt, their issues) and the cards blocked, and the snapshot'"'"'s forecast. The page
@@ -490,8 +491,8 @@ _PANELS_JQ='
         building: (if $behind != [] then [$R[] | . as $r | first($behind[] | select(.repo == $r.repo) | .building | numbers)
             // ([$belt[] | select(.repo == $r.repo and counted)] | length)] | add else null end),
         behind: [$behind[] | {repo, at}], pushes: [$R[] | . as $r | .snap as $s | (INDEX($landed[] | select(.repo == $r.repo); .card)) as $day
-          | (if has("live") then {streamLive: .live} else {} end)
-            + {landed: [($s.health.unpushed // [])[] | $day[.card] | objects | {card, name, title, time, usd, estimate, track: {steps: .track.steps}}],
+          | {unreachable: ($r.unreachable == true),
+             landed: [($s.health.unpushed // [])[] | $day[.card] | objects | {card, name, title, time, usd, estimate, track: {steps: .track.steps}}],
              pushing: $s.health.pushing, pushError: $s.health.pushError, fullTest: $s.fullTest,
              control: ($s.control | {rules, landAs, prMerge}), packLandAs: $s.packLandAs, packPrMerge: $s.packPrMerge,
              landingMerged: $s.health.landingMerged,

@@ -1774,6 +1774,7 @@ test('/pulse Pick order omits project tags when one project is shown and live pu
     assert.match(doc.querySelector('.pb-fact').textContent, /Now: b, 10 min/);
     assert.doesNotMatch(doc.querySelector('.pb-head').textContent, /No sign/);
     part.data.streamLive = false;
+    part.data.unreachable = true;
     push.updated = new Date(now - 180000).toISOString();
     push.stage = 'search';
     push.files = { chosen: ['a', 'b'], done: ['a'], failed: ['a', 'b'] };
@@ -1783,6 +1784,7 @@ test('/pulse Pick order omits project tags when one project is shown and live pu
     assert.doesNotMatch(doc.querySelector('.pb-head').textContent, /No sign from the push/);
     assert.deepEqual(Array.from(doc.querySelectorAll('.pb-fact .mono'), el => el.textContent), ['a', 'b']);
     part.data.streamLive = true;
+    part.data.unreachable = false;
     push.stage = 'hook';
     feed.emit('panel', { id: 'board', rev: 5, part });
     assert.match(doc.querySelector('.pb-head').textContent, /No sign from the push/);
