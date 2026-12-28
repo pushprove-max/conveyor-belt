@@ -25,7 +25,8 @@ t_pushbusyretry() {
     restartdue() { :; }
     pushbatch() { return 1; }
     checkheld() { return 0; }
-    pushfillturn() { [ -n "$owed" ] || return 1; pushbusy || exit 3; fetched=1; }
+    # A held push sets no busy mark of its own, so the stand-in leaves the mark that the worker must clear.
+    pushfillturn() { [ -n "$owed" ] || return 1; : > "$PUSHSTATE.busy"; pushbusy || exit 3; fetched=1; }
     readowed() {
       if [ -z "${fetched:-}" ]; then owed="c7 7 abc"
       elif [ -z "${lost:-}" ]; then lost=1; return 69
