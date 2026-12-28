@@ -8,6 +8,8 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdcard()
+
 # A Foreman could reuse approval of one Codex setting for a different, paid reviewer.
 t_releasecost() {
   local cost='Cost: 1 call, 400 tokens and 2 seconds per card' out
@@ -38,6 +40,114 @@ t_releasecost() {
   loop control release 6 || fail "the owner saw the setting and cost"
   jq -e '.held == [5]' "$ST/control.json" || fail "wrong issues released"
   CONVEYOR_FOREMAN=0 loop control release 5 || fail "the Board could not release"
+}
+
+# A Foreman released work across a running card's staged change, unseen in its issue.
+t_releaseoverlap() {
+  local out answer issues
+  issues=$(jq -cs '.[0].title = "Edit a.txt"' <(issue 5 2026-01-01) <(issue 7 2026-01-02))
+  setup "$issues"
+  fx_wt 'echo changed > a.txt' a.txt base
+  landed 7 | jq -c '.card = "c7" | .step = "worktree"' > "$ST/cards.jsonl"
+  loop control hold 5 || fail "hold 5"
+  local -x CONVEYOR_FOREMAN=1
+  out=$(loop control release 5 2>&1) && fail "released over a staged change"
+  [[ $out == *'#7 (c7) (running)'*a.txt*'Depends on: #N'*'Beside: #N'* ]] || fail "missing overlap: $out"
+  jq -e '.held == [5]' "$ST/control.json" || fail "refusal dropped the hold"
+  for answer in 'Beside: #7 ' 'Depends on: #7' 'Beside: #7 Separate sections'; do
+    jq --arg a "$answer" '.[0].body = $a' <<<"$issues" > "$STUB/issues.json"
+    if [[ $answer == 'Beside: #7 ' ]]; then
+      out=$(loop control release 5 2>&1) && fail "accepted Beside without a reason"
+      [[ $out == *'line 1'*'Beside:'* ]] || fail "missing line: $out"
+    else
+      loop control release 5 || fail "refused $answer"
+      jq -e '.held == []' "$ST/control.json" || fail "still held after $answer"
+      loop control hold 5 || fail "hold 5 again"
+    fi
+  done
+  landed 7 | jq -c '.card = "missing" | .step = "worktree"' > "$ST/cards.jsonl"
+  out=$(loop control release 5 2>&1) && fail "ignored an unreadable worktree"
+  [[ $out == *missing* ]] || fail "missing card not named: $out"
+}
+
+# A card without an issue offered only issue numbers as answers and rejected Beside with its ID.
+t_releasecardid() {
+  local card=c20261201T000001-t-0 out issues CARDS
+  issues=$(issue 5 2026-01-01 | jq -c '[.body = "a.txt"]')
+  setup "$issues"
+  usdcard 0 "$card"
+  loop control hold 5 || fail "hold 5"
+  local -x CONVEYOR_FOREMAN=1
+  out=$(loop control release 5 2>&1) && fail "ignored a card without an issue"
+  [[ $out == *"$card"*a.txt*'Depends on: <card id>'*'Beside: <card id> <reason>'* ]] || fail "no card answers: $out"
+  jq --arg c "$card" '.[0].body += ("\nBeside: " + $c + " Separate sections")' <<<"$issues" > "$STUB/issues.json"
+  loop control release 5 || fail "Beside refused the card ID"
+}
+
+# A closed issue silently lost its named files before the first edit. Later edits must still block overlaps.
+t_releaseclosed() {
+  local out
+  setup "$(jq -cs '.[0].title = "Edit a.txt" | .[1].title = "Edit a.test.sh"' \
+    <(issue 5 2026-01-01) <(issue 6 2026-01-02))"
+  issue 7 2026-01-01 | jq '[.body = "Edit a.txt"]' > "$STUB/closed-issues.json"
+  fx_wt : a.txt base
+  landed 7 | jq -c '.card = "c7" | .step = "worktree"' > "$ST/cards.jsonl"
+  loop control hold 5 6 || fail "hold 5 6"
+  local -x CONVEYOR_FOREMAN=1
+  out=$(loop control release 5 2>&1) || fail "closed #7 stopped the release before any edit: $out"
+  [[ $out == *'running card c7'*'#7'*'open issue list'*'Only worktree changes'* ]] || fail "silent partial comparison: $out"
+  loop control hold 5 || fail "hold 5 again"
+  echo changed > "$FXWT/a.txt"
+  loop control release 6 || fail "closed #7 blocked an unrelated release"
+  out=$(loop control release 5 2>&1) && fail "ignored running card of closed #7"
+  [[ $out == *'#7 (c7) (running)'*a.txt* ]] || fail "missing overlap: $out"
+}
+
+# Held peers in one release escaped comparison. An open peer can already depend on this issue.
+t_releasepeers() {
+  local out issues
+  issues=$(jq -cs 'map(.body = "Edit `a.test.sh`.") | .[2].body = "guide.md"' \
+    <(issue 5 2026-01-01) <(issue 6 2026-01-02) <(issue 7 2026-01-03))
+  setup "$issues"
+  fx_wt : guide.md page
+  loop control hold 5 6 7 || fail "hold peers"
+  local -x CONVEYOR_LANE=research
+  out=$(loop control release 5 6 2>&1) && fail "released overlapping peers"
+  [[ $out == *'#5 and #6 (same release)'*a.test.sh* ]] || fail "batch: $out"
+  loop control release 6 || fail "held peer blocked release"
+  out=$(loop control release 5 2>&1) && fail "ignored open peer"
+  [[ $out == *'#6 (open)'*a.test.sh* ]] || fail "open peer: $out"
+  jq '.[1].body += "\nDepends on: #5"' <<<"$issues" > "$STUB/issues.json"
+  out=$(loop control release 5 7 2>&1) || fail "reverse dependency: $out"
+  [[ $out == *'#7 was not compared'* ]] || fail "no page-only notice: $out"
+}
+
+# A landed peer still filing follow-ups blocked releases. A broken list must not look like an empty queue.
+t_releaselist() {
+  local out issues
+  issues=$(jq -cs 'map(.title = "Change a.txt")' <(issue 5 2026-01-01) <(issue 6 2026-01-02) <(issue 7 2026-01-03))
+  setup "$issues"
+  loop control hold 5 || fail "hold 5"
+  local -x CONVEYOR_FOREMAN=1
+  jq '.[1].body = null' <<<"$issues" > "$STUB/issues.json"
+  out=$(loop control release 5 2>&1) && fail "ignored an unreadable issue"
+  [[ $out == *'open issue list'* ]] || fail "unreadable list not named: $out"
+  echo "$issues" > "$STUB/issues.json"
+  landed 6 > "$ST/cards.jsonl"
+  landed 7 | jq -c '.filing = true' >> "$ST/cards.jsonl"
+  loop control release 5 || fail "landed issue blocked release"
+}
+
+# The overlap check must not block the owner's release or a repair that other cards wait for.
+t_releaseexceptions() {
+  setup "$(jq -cs 'map(.body = "a.test.sh") | .[0].title = "Fix tests on main" | .[1].body += "\nRelease fix: 1.2.3"' \
+    <(issue 5 2026-01-01) <(issue 6 2026-01-02) <(issue 7 2026-01-03) <(issue 8 2026-01-04))"
+  loop control hold 5 6 7 || fail "hold repairs"
+  mkdir -p "$T/$CASE/cards/release"
+  echo '{"kind":"release","version":"1.2.3","state":"failed","fixes":[{"issue":6}]}' > "$T/$CASE/cards/release/run.json"
+  CONVEYOR_FOREMAN=1 loop control release 5 6 || fail "blocked urgent repairs"
+  loop control release 7 || fail "blocked Board release"
+  jq -e '.held == []' "$ST/control.json" || fail "repairs or Board release still held"
 }
 
 # A Foreman session could clear either type of notice without the owner's decision.

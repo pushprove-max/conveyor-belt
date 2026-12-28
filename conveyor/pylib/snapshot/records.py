@@ -469,7 +469,7 @@ def adopted(c, issues, fu, owners, landed, tc, fresh=False, fp=(), orderfresh=Fa
 
 def landedissues(f, cards):
     """The landed issues (landedissues()): those of the landed lines of the records, then of the landed list."""
-    return [o.get("issue") for o in loads(cards) if o.get("step") == "landed"] + [o["issue"] for o in landedtsv(f)]
+    return [o.get("issue") for o in cards if o.get("step") == "landed"] + [o["issue"] for o in landedtsv(f)]
 
 
 def landedtsv(f):
@@ -505,7 +505,7 @@ def adoptnow(f, c, issues, err, fresh=False, orderfresh=False):
     if c.get("forced") != [] or c.get("order") != []:
         try:
             (cards,) = ask(f.st, [("lines", ["cards"])])
-            landed = landedissues(f, cards)
+            landed = landedissues(f, loads(cards))
             fp = filingissues(cards) if c.get("order") != [] else []
         except Exception:  # noqa: BLE001 - the records do not read: forced and order keep every issue
             print("conveyor: the landed issues cannot be read from the card records; forced and order keep every issue they list until they can", file=err)

@@ -2247,8 +2247,9 @@ control() { # [action [arguments]]
         { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && ! owneronly release 2>/dev/null; }; }; then
         local approval_log
         . "$HERE/lib/standing.sh" && approval_log=$(rulingslog) && names || return 1
-        (set -o pipefail; openissues number,title,body |
-          python3 -IS "$CODE/pylib/releasecost.py" "$PACK" "$approval_log" "$ST/auto/rulings.jsonl" "$CARDS/release/run.json" "$@") || return 1
+        (set -o pipefail; openissues number,title,body,labels,authorAssociation |
+          PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.releasecost "$PACK" "$approval_log" "$ST" "$CARDS" "$MAIN" \
+            "$FOLLOWUP" "${PACKOWNERS:-[]}" "$@" 3<<<"$c") || return 1
       fi
       [ -n "${CONVEYOR_RELEASEBY:-}" ] || p=$(relsums "$c" "$@") || return 1
       fi ;;

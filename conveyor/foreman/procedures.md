@@ -20,6 +20,11 @@ When you take a blocked card (a hand run, a fix card, a picker to the owner), ru
 When you land a branch with conveyor.sh land-branch <branch>, add `--lint-policy yes` only when the owner ordered the branch's change and that change includes its lint policy files: the flag is the owner's yes to them, so the card does not stop for it. Never add it to get past a stop, and never for a branch whose lint policy change the owner did not order: then land with no flag, and the card stops for the owner's yes.
 
 ## Filing an issue
+Before release, check running cards, open issues and the other issues you plan to release for work on the same
+part of each file. Use `Depends on: #N` only for a clear overlap. For different parts, write `Beside: #N <reason>`
+on its own line in the issue body. Waiting for work in the same area costs more time than it saves.
+For a card without an issue, use its card ID in place of `#N` in either line.
+
 When you file an issue with `gh issue create`, write the issue body to a temp file first, and file it with `gh issue create ... --body-file <path>`, as one plain command with nothing before or after it (no pipe, `;`, `&&`, `cd`, here-document, `$(...)`, redirection or inline `--body`): the filing hook refuses any other shape. The parts of an approved split are filed with `ask <project> parts`, not so (see A split into ordered parts), and the issues of an approved plan with `ask <project> planissues` (see Filing a plan). Before you file it, you may check the file with `conveyor.sh foreman check-issue <path> [--kind fix|feat] [-R owner/name]` (use the same `-R` as for `gh issue create`, `--kind fix` for a fix issue; a body with `## What happens now` is a fix issue too): it names each part the body lacks.
 Each issue you file has a line `Benefit: <the live case it fixes, or the gain as measured>`, or `Guards: <the risk>` (security, compliance, data loss, a silent fallback, fail-loud).
 

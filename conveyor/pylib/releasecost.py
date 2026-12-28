@@ -23,7 +23,17 @@ def rulings(logs):
                 yield row
 
 
-def check(issue, paths, logs, run):
+def release_fix(issue, run):
+    fix = re.search(r"^Release fix: (\S+)$", issue["body"], re.MULTILINE)
+    if not fix or not run.exists():
+        return False
+    release = json.loads(run.read_text())
+    return (release.get("kind") == "release" and release.get("version") == fix[1]
+            and release.get("state") == "failed" and not release.get("restarted")
+            and any(x.get("issue") == issue["number"] for x in release.get("fixes", [])))
+
+
+def check(issue, paths, logs, fix):
     body = issue["body"]
     text = issue["title"] + "\n" + body
     sensitive = re.search(r"\b(?:models?|cli settings?|claude|codex|opencode|antigravity|opus|sonnet|haiku|gpt|gemini)\b", text, re.IGNORECASE)
@@ -49,13 +59,8 @@ def check(issue, paths, logs, run):
         raise ValueError(f"{cost} needs calls, tokens and time or none with a reason")
     if "Simpler" not in fields:
         raise ValueError("missing Simpler: line")
-    fix = re.search(r"^Release fix: (\S+)$", body, re.MULTILINE)
-    if fix and run.exists():
-        release = json.loads(run.read_text())
-        if (release.get("kind") == "release" and release.get("version") == fix[1]
-                and release.get("state") == "failed" and not release.get("restarted")
-                and any(x.get("issue") == issue["number"] for x in release.get("fixes", []))):
-            return
+    if fix:
+        return
     change = re.sub(r"(?m)^(?:Owner|Cost|Simpler): .*", "", text)
     settings = set(re.findall(setting, change))
     names = {s.removeprefix("-c ") for s in re.findall(r"`([^`\n]+)`", change) if not any(s.startswith(p) for p in paths)}
@@ -85,13 +90,27 @@ def check(issue, paths, logs, run):
 
 
 if __name__ == "__main__":
-    pack, local, synced, release, *numbers = sys.argv[1:]
+    from . import releaseoverlap
+    from .snapshot.records import adopted
+    from .snapshot.upnext import repair_title
+
+    pack, local, state, cards, main, followup, owners, *numbers = sys.argv[1:]
     try:
         paths = json.loads(Path(pack).read_text()).get("pipelineFiles", [])
-        issues = {str(x["number"]): x for x in json.load(sys.stdin)}
-        for n in numbers:
+        issues = releaseoverlap.open_issues(sys.stdin)
+        batch = set(map(int, numbers))
+        compare = []
+        for n in sorted(batch):
             if n not in issues:
                 raise ValueError(f"cannot read open issue #{n}")
-            check(issues[n], paths, (Path(local), Path(synced)), Path(release))
+            issue = issues[n]
+            fix = release_fix(issue, Path(cards, "release/run.json"))
+            check(issue, paths, (Path(local), Path(state, "auto/rulings.jsonl")), fix)
+            if not fix and not repair_title(issue["title"]):
+                compare.append(n)
+        if compare:
+            with open(3) as control:
+                held = adopted(json.load(control), list(issues.values()), followup, json.loads(owners), None, None)["held"]
+            releaseoverlap.check(main, state, Path(cards), issues, held, batch, compare)
     except (ValueError, OSError, TypeError, KeyError) as error:
         sys.exit(f"conveyor: release refused: {error}")
