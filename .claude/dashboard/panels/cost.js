@@ -121,6 +121,13 @@ function replayBox(r, ctx) {
   box.append(note);
   return box;
 }
+function sessionWarnings(outside) {
+  const warnings = [];
+  if (outside.Lanes?.unmetered) warnings.push('The Board cannot read usage for OpenCode or Antigravity research lanes.');
+  if (outside.Foreman?.partial) warnings.push('The Board could not read all Claude or Codex sessions. The figures include only the sessions it read.');
+  return warnings;
+}
+
 function sessionCosts(cards, sessions) {
   const groups = Object.entries(sessions.outside);
   const card = { tokens: cards?.todayTokens, usd: cards?.todayLeftOut > 0 ? null : cards?.todayUsd, estimate: cards?.todayEstimate > 0 };
@@ -297,7 +304,7 @@ window.DASH_APP.panel({
         }
         out.push(h('h3', 'group-title', 'Cards and sessions outside cards'), table);
         if (costs.some(([, row]) => row.missing)) out.push(h('p', 'warn-note', 'The build snapshots lack plan or self-heal costs.'));
-        if (s.outsidePartial) out.push(h('p', 'warn-note', 'The Board could not read all Claude or Codex sessions. The figures include only the sessions it read.'));
+        for (const warning of sessionWarnings(s.outside)) out.push(h('p', 'warn-note', warning));
       }
       p.append(h('span', null, 'Every session on this machine: '), ctx.number('s-today', s.todayUsd, ctx.money),
         h('span', null, s.todayComplete ? ' today, ' : ' today (the Board did not read every request), '), ctx.number('s-week', s.weekUsd, ctx.money), h('span', null, ' this limit week.'));

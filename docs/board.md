@@ -535,6 +535,10 @@ figures can differ. **Cost today** shows today's cost of every project. A chip s
 follows when steps have no price. Point at a measure to read its full words.
 When Codex resumes a session, the Board charges each round only for its own tokens. Conveyor subtracts the
 previous thread total when Codex gives a running total. It uses a count for one turn as it stands.
+In Metrics, expand a card to see **Safety checks** for the card and each step. Input includes cache
+reads. The token total excludes cache reads. If the review model has no price, its row says **no price**
+and the cost includes only the priced work. **Safety checks not counted** means Conveyor could not
+match a saved review to a step.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the cost measure shows "$412.30 of
 $800.00" with a bar, and the **Cost today** tile shows "of $800.00" after its figure. On a desktop the name, the state
 chip and the two measures are one line. On a phone the same parts wrap onto more lines.
@@ -3079,6 +3083,10 @@ The Board reads Foreman and lane sessions on this machine. It gets plan and self
 project's snapshot on the build machine. If a snapshot lacks these costs, the Board shows a warning.
 The token counts include cache writes and exclude cache reads. The Board reads the Claude and Codex logs for
 current and former Foreman sessions and lane work folders. This includes the Foreman's own Codex folder.
+The Board cannot read usage for OpenCode or Antigravity research lanes. Each day one runs, including
+the day it ends, the Board shows a warning, **unknown** for lane tokens and **no price** for lane costs.
+The combined row shows the same. If the Board also cannot read Claude or Codex sessions, it shows both warnings.
+If the Board cannot read a card step's usage, both token totals that include it show **unknown**.
 Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan or self-heal call.
 Calls with no record stay out of these rows.
 

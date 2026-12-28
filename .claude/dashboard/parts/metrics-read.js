@@ -29,13 +29,13 @@
   // estimate (true when priced as one), steps and share of all the dollars, the most dollars first. Past the fifth of
   // more than six, one row of the rest, with id null (`other`): their sums, tokens null when one has none, and the
   // steps of each.
-  function models(W) {
+  function models(W, limit = 6) {
     const T = obj(W.totals) || {}, by = obj(obj(T.perLanded) && T.perLanded.byModel) || {};
     const steps = (x) => (Array.isArray(x.steps) ? x.steps.filter((s) => typeof s === 'string') : []);
     const m = Object.entries(by).filter(([, x]) => obj(x) && num(x.usd)).sort((a, b) => b[1].usd - a[1].usd)
       .map(([id, x]) => ({ id, usd: x.usd, tokens: or(x.tokens), estimate: x.estimate > 0, steps: steps(x) }));
-    const rest = m.slice(5), all = m.reduce((a, x) => a + x.usd, 0);
-    const rows = m.length <= 6 ? m : [...m.slice(0, 5), { id: null, usd: rest.reduce((a, x) => a + x.usd, 0),
+    const rest = m.slice(limit - 1), all = m.reduce((a, x) => a + x.usd, 0);
+    const rows = m.length <= limit ? m : [...m.slice(0, limit - 1), { id: null, usd: rest.reduce((a, x) => a + x.usd, 0),
       tokens: rest.every((x) => x.tokens !== null) ? rest.reduce((a, x) => a + x.tokens, 0) : null,
       estimate: rest.some((x) => x.estimate), steps: [...new Set(rest.flatMap((x) => x.steps))].sort() }];
     return rows.map((x) => ({ ...x, share: all > 0 ? x.usd / all : null }));

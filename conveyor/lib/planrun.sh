@@ -208,7 +208,7 @@ planuse() {
     claude) jq -cRn --arg m "$2" --arg e "$3" --argjson s 0 "$SESSIONREAD" "$4" | tail -n 1 \
       | jq -c --arg t "$(clock)" '{step: "plan", model, usage, stats, time: $t, cli: "claude"} + (if (.unread | type) == "string" then {unread} else {} end)' ;;
     codex) roll=$(rollout "$4"); [ -z "$roll" ] || d=$(cxtotal "$roll")
-      jq -Rcn --arg m "$2" --arg e "$3" --argjson s 0 --argjson run "${d:-null}" --argjson cxb "$(cxbaseof "$4")" --rawfile roll "${roll:-/dev/null}" --arg now "$(clock)" "$CODEXREAD"' | ({step: "plan", model, time: $now, cli: "codex", cxThread, countingFault} | del(.[] | nulls))
+      jq -Rcn --arg m "$2" --arg e "$3" --argjson s 0 --argjson run "${d:-null}" --argjson approvals "$(cxchecks "$roll")" --argjson cxb "$(cxbaseof "$4")" --rawfile roll "${roll:-/dev/null}" --arg now "$(clock)" "$CODEXREAD"' | ({step: "plan", model, time: $now, cli: "codex", cxThread, countingFault, stats} | del(.[] | nulls))
         + if .tokens != null then {usage, tokens} else {unread} end' "$4" ;;
     opencode) jq -Rcn --arg m "$2" --argjson s 0 --arg now "$(clock)" "$OPENCODEREAD"' | {step: "plan", model, time: $now, cli: "opencode"}
         + (if .tokens != null then {usage, tokens} else {} end) + (if (.unread | type) == "string" then {unread} else {} end)' "$4" ;;

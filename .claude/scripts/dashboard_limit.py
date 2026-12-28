@@ -307,7 +307,10 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     private = {os.path.realpath(d) for d in private} - {os.path.realpath(d) for d in codex_dirs}
     fm = _requests.codex_requests(private, os.path.join(cache_dir, "foreman-requests.json"), midnight, now, lost)
     out["outside"] = _requests.outside_cost(((rows, places), (cx, cx_places)), host, checkout, midnight, now, holders, fm)
-    out["outsidePartial"] = rows is None or cx is None or bool(lost)
+    # Codex reports read errors in lost. Neither CLI needs a session folder until first use.
+    unread = bool(lost) or (rows is None and not _requests.gone(projects))
+    out["outside"]["Foreman"]["partial"] = unread
+    out["outsidePartial"] = unread or bool(out["outside"]["Lanes"].get("unmetered"))
     out["today"] = {k: today[k] for k in ("windowStart", "spentUsd", "claudeUsd", "codexUsd", "estimatedUsd", "requests",
                                           "unpricedRequests", "unpricedModels", "complete")}
     json.dump(out, sys.stdout)

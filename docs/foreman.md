@@ -551,6 +551,14 @@ seconds again:
   [the three lines](configuration.md#the-pack) `Owner:`, `Cost:` and `Simpler:`. The picker question must name
   the same setting or method in backticks and give the exact cost line when the change adds cost.
   If that way fails, the Foreman asks again for the new one. You can release the issue on the Board yourself.
+  Before the Foreman or a lane releases an issue, Conveyor checks for work on the same files. It checks running
+  cards, open issues that are neither held nor landed, and the other issues in the same command. For work on the
+  same part of a file, put `Depends on: #N` in the issue that must wait. For different parts, give the reason
+  on its own line in the issue you release, for example `Beside: #12 One change adds a test and the other edits setup.`
+  If the running card has no issue, replace `#N` with its card ID in either line.
+  If the issue has closed, Conveyor names the card and issue and compares only the worktree changes.
+  Check the closed issue for files the card has yet to edit.
+  [The release command](commands.md) lists each overlap that still needs an answer.
   **Needs you** and **Cost** show a new kind of model call on its first card and a rise of more than 25%
   in a step's median calls, tokens or wait after an engine update. Only you can clear either notice.
   This wake leaves out issues the Foreman filed with `gh issue create` or `foreman.sh ask`.

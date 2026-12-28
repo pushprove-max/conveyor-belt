@@ -1367,7 +1367,7 @@ codexmcpnames() { # <file>
     c != "" && $0 ~ ur { t[c] = "url=\"http://127.0.0.1:9\"" }
     END { for (i = 1; i <= m; i++) print o[i], t[o[i]] }' "$1" 2>/dev/null; } || echo "codex config not read: $1" >&2
 }
-# The sandbox of a Codex session that runs commands (a build's, a review's, a judge's), in the array CODEX_SB: Codex's
+# Linux builds use bwrap and set CODEX_SB in builder(). For macOS builds, reviews and other callers, use Codex's
 # own (-s <mode>), with Codex's automatic approval reviewer (no person answers `codex exec`: since Codex 0.176.0 an
 # approval request goes to a person by default and fails, and under the approval policy never Codex refuses an `rm -f`,
 # which the Bash guard's output wrapper puts in each command; codexiso() keeps the user's config.toml, where one could
@@ -1729,7 +1729,7 @@ askuse() { # <agent> <folder> <model> <effort> <seconds>
   local s run u=''
   case $1 in
     codex) run=''; s=$(rollout "$2/err"); [ -z "$s" ] || run=$(cxtotal "$s")
-      u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" --argjson run "${run:-null}" "$CODEXREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/err" 2>/dev/null) ;;
+      u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" --argjson run "${run:-null}" --argjson approvals "$(cxchecks "$s")" "$CODEXREAD"' | {model, effort, sec, stats} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/err" 2>/dev/null) ;;
     opencode) u=$(jq -Rcn --arg m "$3" --argjson s "$5" "$OPENCODEREAD"' | {model, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
     antigravity) u=$(jq -Rcn --arg m "$3" --arg e "$4" --argjson s "$5" "$AGYREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
     *) u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" '
@@ -2247,8 +2247,9 @@ control() { # [action [arguments]]
         { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && ! owneronly release 2>/dev/null; }; }; then
         local approval_log
         . "$HERE/lib/standing.sh" && approval_log=$(rulingslog) && names || return 1
-        (set -o pipefail; openissues number,title,body |
-          python3 -IS "$CODE/pylib/releasecost.py" "$PACK" "$approval_log" "$ST/auto/rulings.jsonl" "$CARDS/release/run.json" "$@") || return 1
+        (set -o pipefail; openissues number,title,body,labels,authorAssociation |
+          PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.releasecost "$PACK" "$approval_log" "$ST" "$CARDS" "$MAIN" \
+            "$FOLLOWUP" "${PACKOWNERS:-[]}" "$@" 3<<<"$c") || return 1
       fi
       [ -n "${CONVEYOR_RELEASEBY:-}" ] || p=$(relsums "$c" "$@") || return 1
       fi ;;

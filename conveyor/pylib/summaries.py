@@ -48,7 +48,7 @@ CREATE INDEX ended_issue ON ended(issue);
 CREATE TABLE invalid(src TEXT,card TEXT,why TEXT,PRIMARY KEY(src,card)) WITHOUT ROWID
 """
 SCHEMA_VERSION = hashlib.sha256(SCHEMA.encode()).hexdigest()
-RULE_VERSION = 4
+RULE_VERSION = 5
 PRICE_LOCK = threading.RLock()
 
 
@@ -330,6 +330,7 @@ def price(row, config):
 
 
 def costs(db, key, row, ended, config):
+    from .snapshot.metrics import tok
     hours = {}
     def bucket(at):
         return hours.setdefault(at // 3600 * 3600, [0., 0., 0])
@@ -338,7 +339,7 @@ def costs(db, key, row, ended, config):
     price(row, config)
     for seq, s in enumerate(row["steps"]):
         at = cardruns.epoch(s["time"])
-        tokens = sum((s.get("tokens") or {}).values())
+        tokens = tok(s)
         db.execute("INSERT INTO step VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                    (*key, seq, at, s["step"], s.get("model"), s.get("usd"), tokens, bool(s.get("estimate")), views.enc(s)))
         if at is not None:

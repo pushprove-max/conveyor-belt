@@ -49,6 +49,7 @@ def keepfirst($p): if ($p.cacheFirst | type) == "object" then .cacheFirst = $p.c
 # try's requests read the cache, and a resumed try's own count leaves the first try's out. A try with none adds nothing.
 def addreqs($p): def rq: (.stats.requests | type) == "number" and (.stats.readBands | type) == "object";
   if $p.stats.approvals then .stats.approvals |= (.checks += $p.stats.approvals.checks
+    | if $p.stats.approvals.parts then .parts += $p.stats.approvals.parts else . end
     | .commands += $p.stats.approvals.commands | .causes = add2(.causes; $p.stats.approvals.causes)) else . end
   | if ($p | rq | not) then . elif rq | not then .stats.requests = $p.stats.requests | .stats.readBands = $p.stats.readBands
   else .stats.requests += $p.stats.requests | .stats.readBands = addby(.stats.readBands; $p.stats.readBands) end;

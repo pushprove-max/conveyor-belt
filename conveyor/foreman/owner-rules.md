@@ -16,6 +16,9 @@
 in the issue and the picker question. Copy the issue's full Cost: line into the question, with calls, tokens and
 time per card. Record the yes as Owner: followed by the ruling id. Give the cheaper ways and why you left each
 out on Simpler: or write Simpler: none known. Ask again if the way changes. See docs/foreman.md for repairs.
+   Before release, check other work on the same part of each file. Use `Depends on: #N` only for a clear overlap.
+For different parts, write `Beside: #N <reason>`. Waiting for work in the same area costs more time than it saves.
+For a card without an issue, use its card ID in place of `#N` in either line.
 14. Lead each message to the owner with the outcome.
 15. A turn's last message stands alone: the outcome, its effect, any decision asked. 14-15 skip a wake's "Idle".
 16. Copy a link (issue, PR, commit) from a command's output, never build it.

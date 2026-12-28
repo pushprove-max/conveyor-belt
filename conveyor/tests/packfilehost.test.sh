@@ -378,16 +378,31 @@ t_hostroomhung() {
   local d=$T/$CASE f
   setup '[]'
   packcopy .conveyor/test-file.sh .conveyor/test-share.sh conveyor/lib/slots.sh conveyor/lib/portable.sh
-  mkdir -p "$R.testlog" "$d/tmp" && mkfifo "$d/hang" &&
-    roomstubs "! compgen -G '$d/shares/r.*' >/dev/null" || fail "could not set up room for just one file"
+  # The next df after the runner publishes its room wait signals that the waiter is ready.
+  mkdir -p "$R.testlog" "$d/tmp" && mkfifo "$d/hang" "$d/start" "$d/running" "$d/waiting" &&
+    roomstubs "if compgen -G '$R.testlog/room/*' >/dev/null && [ ! -e '$d/sent' ]; then
+        touch '$d/sent' && echo ready > '$d/waiting'
+      fi
+      ! compgen -G '$d/shares/r.*' >/dev/null" || fail "could not set up room for just one file"
   for f in a.test.sh b.test.sh; do
-    printf 'touch %q; read -r -t 12 _ <> %q\n' "$d/ran" "$d/hang" > "$R/$f" || fail "could not write $f"
+    printf 'touch %q && echo ready > %q && read -r _ <> %q\n' "$d/ran" "$d/running" "$d/hang" > "$R/$f" || fail "could not write $f"
   done
   fx_in "export CONVEYOR_TEST_POOL='2:$d/pool' CONVEYOR_TEST_SHARES='$d/shares' TMPDIR='$d/tmp' PATH='$d/bin':\$PATH
     unset CONVEYOR_TEST_SLOT
+    # Force startup past the deadline as on a busy host. Finish the first tick only once both
+    # files are in place. Only the watchdog's alarm counts, never the hard timeout on a broken pipe.
+    sleep() {
+      if [ \"\${FUNCNAME[1]}\" != testclock ]; then command sleep \"\$@\"; return; fi
+      SECONDS=\$((SECONDS + lim))
+      echo go > '$d/start' && read -r _ < '$d/running' && read -r _ < '$d/waiting'
+    }
+    kill() {
+      if [ \"\$1\" = -ALRM ]; then touch '$d/alarm'; fi
+      builtin kill \"\$@\"
+    }
     cmd=\$(filecmd 'bash .conveyor/test-file.sh' files) && TEST_FILES=\$'a.test.sh\nb.test.sh' &&
-      TEST_TIMEOUT=3 testonce '$R' \"\$cmd\""
-  [ "$RC" = 124 ] && [ -e "$d/ran" ] && grep -q '^TESTRUN wait' "$R.testlog/test-file.log" &&
+      TEST_HARD=20 TEST_TIMEOUT=3 testonce '$R' \"read -r _ < '$d/start' || exit 1; \$cmd\""
+  [ "$RC" = 124 ] && [ -e "$d/alarm" ] && [ -e "$d/ran" ] && grep -q '^TESTRUN wait' "$R.testlog/test-file.log" &&
     ! grep -q '^TESTRUN start' "$R.testlog/test-file.log" ||
     fail "the run did not time out with one file running and one waiting (exit $RC): $(cat "$R.test" "$R.testlog/files" "$R.testlog/test-file.log" "$d/run.out" 2>&1)"
 }

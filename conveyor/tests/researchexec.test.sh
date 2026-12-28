@@ -144,10 +144,12 @@ t_researchexec() {
 
   # 3. OpenCode: isolated config/home, ambient override env vars stripped, guard plugin and env vars set.
   tune '.lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
-  OPENCODE_CONFIG_DIR=/bad/dir OPENCODE_CONFIG_CONTENT='{}' OPENCODE_CLI_CONFIG_CONTENT='{}' OPENCODE_PERMISSION=allow \
+  RESEARCH_BOARD="$SRC/../.claude/scripts" \
+    OPENCODE_CONFIG_DIR=/bad/dir OPENCODE_CONFIG_CONTENT='{}' OPENCODE_CLI_CONFIG_CONTENT='{}' OPENCODE_PERMISSION=allow \
     loop lane research exec --cli opencode > "$STUB/exec-opencode.out" 2>&1 \
     || fail "opencode exec failed: $(cat "$STUB/exec-opencode.out")"
   rec=$STUB/exec-opencode.json
+  [ "$ld/opencode-unmetered" -nt "$STUB/yesterday" ] || fail "OpenCode exit lost today's lane spend after midnight"
   jq -e --arg w "$(cd "$w" && pwd -P)" --arg cfg "$cfg" --arg ld "$ld" \
     '.cwd == $w and .args == ["--auto"] and .model == "p/model#high"
      and .env.OPENCODE_CONFIG_DIR == null and .env.OPENCODE_CONFIG_CONTENT == null
@@ -171,6 +173,7 @@ t_researchexec() {
   loop lane research exec --cli antigravity > "$STUB/exec-agy.out" 2>&1 \
     || fail "antigravity exec failed: $(cat "$STUB/exec-agy.out")"
   rec=$STUB/exec-agy.json
+  [ -f "$ld/antigravity-unmetered" ] || fail "Antigravity research launch would show zero lane spend"
   researchexec_check_scratch
   jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--model", "gem-1", "--effort", "high", "--mode", "auto"]' "$rec" >/dev/null \
     || fail "antigravity exec wrong cwd or argv: $(cat "$rec")"

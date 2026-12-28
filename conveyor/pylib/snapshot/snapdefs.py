@@ -27,7 +27,7 @@ from .jqv import (
     tostring,
     truth,
 )
-from .metrics import med, runsof
+from .metrics import check_tokens, med, runsof
 from .snapopen import unmet
 from .track import reviews, track
 from .upnext import openedby
@@ -70,8 +70,12 @@ def sofar(c):
     lv = alt(c.get("live"), {})
     u = alt(g(lv, "usage"), None)
     lu = g(c, "live", "usd")
-    reading = any(s.get("step") != "test" for s in each(alt(c.get("runSteps"), c.get("steps")))) or jcmp(alt(add(list(alt(u, {}).values())), 0), 0) > 0
+    steps = each(alt(c.get("runSteps"), c.get("steps")))
+    reading = any(s.get("step") != "test" for s in steps) or jcmp(alt(add(list(alt(u, {}).values())), 0), 0) > 0
     tk = g(c, "x", "tokens")
+    checks = sum(map(check_tokens, steps))
+    if checks:
+        tk = {**(tk or {}), "codex": jadd(g(tk, "codex"), checks)}
     if u is not None:
         tk = dict(alt(tk, {}))
         if g(c, "live", "step") == "review" and not alt(g(c, "live", "model"), "").startswith("claude-"):

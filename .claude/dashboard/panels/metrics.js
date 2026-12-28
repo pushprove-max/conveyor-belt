@@ -18,7 +18,7 @@
   // A rate (cards per running hour) with two decimals; shared with parts/metrics-rates.js through its kit.
   const rate = (v) => (num(v) ? v.toFixed(2) : NONE);
   // Recent cards and reviewer model labels (parts/metrics-rates.js, window.DASH_METRICS_RULES).
-  const { modelSaid, builderSaid, leadSaid, runsOf } = window.DASH_METRICS_RULES;
+  const { modelSaid, builderSaid, leadSaid, runsOf, safety } = window.DASH_METRICS_RULES;
   const tokens = (v) => (!num(v) ? NONE : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(v));
   const open = new Set();  // the cards whose detail is open: a redraw keeps them open
   let picked = null;       // the Conveyor whose tab is open, by repo
@@ -124,7 +124,9 @@
         const m = Object.entries((t && t.perLanded && t.perLanded.byModel) || {});
         if (!m.length) return NONE;
         const all = h('div', 'metric-models');
-        m.forEach(([k, v]) => all.append(facts(lead(ctx.modelName(k)), ...spent(v))));
+        m.forEach(([k, v]) => all.append(facts(lead(ctx.modelName(k)), ...(v.checks
+          ? [N(v.checks, 'Safety checks'), M('Cost', v.usd === null ? 'no price' : money(v.usd)), M('Tokens', tokens(v.tokens))]
+          : spent(v)))));
         return all;
       };
       // A row of All numbers: its label, how its value is drawn (a string, or a node with its facts as parts) and its tip.
@@ -488,6 +490,10 @@
           dimN(m.rebuilds, 'rebuilds'), dimN(m.retries, 'retries'), dimM('Depth', int(m.depth)), dimN(m.followups, 'follow-ups')];
         // A step line's dollars, with how they were priced, or why it is not priced.
         const stepCost = (st) => (num(st.usd) ? `${ctx.money(st.usd, Boolean(st.estimate))}${st.override === true ? ' (priced from your override)' : ''}${st.estimate ? ` (an estimate: ${st.estimate})` : ''}` : `not priced: ${st.unpriced || 'no reason given'}`);
+        const safetyFacts = (steps) => safety(steps).map((p) => p.missing ? ctx.chip('Safety checks not counted', 'warn')
+          : facts(lead('Safety checks'), N(p.checks, 'checks'), M('Model', ctx.modelName(p.model)),
+            M('Input', tokens(p.input)), M('From cache', tokens(p.read)), M('Output', tokens(p.output)),
+            M('Cost', p.usd === null ? 'no price' : money(p.usd))));
         // A step line's session's own account: a reading it did not give is "—"; for a review, Metrics leaves out API
         // seconds, refusals, cache hits (even though REVIEWREAD records cacheHit) and models.
         const stepStats = (st) => {
@@ -514,7 +520,7 @@
             cell(2, builderSaid(m, ctx.modelName, NONE)), cell(3, money(m.usd, m.estimate === true)),
             cell(4, leadSaid(m, sec, NONE)), cell(5, `${int(m.reviews)} / ${int(m.fixes)}`)];
           const meta = h('p', 'row-meta');
-          meta.append(...figures(m), ...waitAndBreak(m));
+          meta.append(...figures(m), ...safetyFacts(m.timeline), ...waitAndBreak(m));
           // A restarted card's figures above are those of every run of its issue; its own are "this run".
           const rr = runsOf(m, { sec, money, tokens });
           if (rr) {
@@ -550,7 +556,7 @@
               const k = (v) => (num(v) ? v : NONE);
               parts.push(M('Tests passed', k(st.tests.passed), k(st.tests.total)), N(k(st.tests.failed), 'failed', 'bad'), N(k(st.tests.skipped), 'skipped'), M('Files', k(st.tests.files)));
             }
-            t.append(...parts, ...stepStats(st));
+            t.append(...parts, ...stepStats(st), ...safetyFacts([st]));
             steps.append(t);
           });
           if (!steps.children.length) steps.append(h('li', 'unknown', 'no step finished yet'));

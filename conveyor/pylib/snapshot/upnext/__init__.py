@@ -513,6 +513,10 @@ def now_room(records, own, maximum):
                for c in own) < maximum
 
 
+def repair_title(title):
+    return re.match(r"^Fix .+ on main\b", title)
+
+
 def redtests(entries, reds, own, live):
     """Only a Foreman repair for a failing file that a running card waits on can go past the cap."""
     waits = {c: live.get(c, {}).get("mainWait") for c in own}
@@ -521,7 +525,7 @@ def redtests(entries, reds, own, live):
     for x in entries:
         file, title = x.get("file"), x.get("title")
         if file and file in files and x.get("foreman") is True and isinstance(title, str) and (
-                title == f"Tests page: {file}" or re.match(r"^Fix .+ on main\b", title)):
+                title == f"Tests page: {file}" or repair_title(title)):
             matches.append(x)
     if any(x.get("card") in waits and waits[x["card"]] is None for x in reds + matches):
         return []

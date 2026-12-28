@@ -285,6 +285,10 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
            elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase", "whole")) or (($x.step | IN("judge", "split", "grown")) and ($x | has("sec")))
              or (($x.step | IN("warm", "fit", "hiddenauthor", "relnotes")) and ($x.usage | type) == "object") or (($x.step | IN("fit", "hiddenauthor", "relnotes")) and ($x.unread | type) == "string")
              then .s1 += [(if .n == 0 then $x.time else $gt end) as $p | $x | stepline($p)]
+               | if $x.step == "whole" and ($x.judge | type == "object" and has("sec")) then
+                   .s1 += [$x.judge + {step: "judge", time: $x.time} | stepline($x.time)]
+                   | .tc += $x.judge.tokens.claude | .tx += $x.judge.tokens.codex
+                 else . end
            elif $x.step == "blocked" and ($x.spent | type) == "object" then .s2 += [$x | spentline($gt)] else . end)
           | .n += 1 | .gt = (if $x.step | IN("judge", "warm") then $gt else $x.time end)
           # A refused landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), or a loopend line (the stop of

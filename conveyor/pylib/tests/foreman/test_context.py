@@ -38,6 +38,12 @@ class ManualLine(unittest.TestCase):
         # Without filing instructions a Foreman can leave the repair waiting for a slot.
         self.assertIn("start the title with 'Fix tests on main'", context.context_head())
 
+    def test_foreign_project_without_local_rules_gets_overlap_rule(self):
+        rules = context.rules_text(context.run.RULES_LIMIT)
+        self.assertIn("same part of each file", rules)
+        self.assertIn("Depends on: #N", rules)
+        self.assertIn("Beside: #N <reason>", rules)
+
     def line(self):
         """The start's one manual line, after the procedures line."""
         lines = context.context_head().splitlines()

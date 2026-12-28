@@ -5,13 +5,14 @@ import gzip
 import json
 import os
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import locks, nofollow, schema, state, tables, views
-from .snapshot import healthin, parts, records
+from . import codex_checks, locks, nofollow, schema, state, tables, views
+from .snapshot import healthin, metrics, parts, records, rowsio, snapdefs
 
 ENGINE_REPO = Path(__file__).resolve().parents[2]
 ROUND_FIX = "5d274526488dec1f99f2dcb837c7106d271440b5"
@@ -124,7 +125,58 @@ def backup(path, data=None):
     tables.dirflushed(path.parent)
 
 
-def migrate(folder, prices, windows):
+def attach_checks(row, step, thread, reviewers, by_card, starts):
+    approvals = (step.get("stats") or {}).get("approvals") or {}
+    if approvals.get("checks") == 0:
+        return False
+    end = views.epoch(row["time"])
+    # Session seconds omit work before the CLI timer starts, including checks.
+    start = max((t for t in starts[row.get("card"), step.get("step")] if t <= end), default=None)
+    if start is None and step.get("sec") is not None:
+        start = end - step["sec"] - 1
+    found = []
+    for parent in ([thread] if thread else sorted(by_card.get(row.get("card"), ()))):
+        for entry in reviewers.get(parent, ())[:]:
+            card, at, part = entry
+            if not thread and (card != row.get("card") or start is None):
+                continue
+            if (start is None or start <= at) and at < end + 1:
+                found.append(part)
+                reviewers[parent].remove(entry)
+    # Consume the same entries on replay before considering overlapping windows.
+    if approvals.get("parts"):
+        return False
+    available = thread in reviewers if thread else row.get("card") in by_card
+    if not found and (approvals.get("missing") or (available and not approvals.get("checks"))):
+        return False
+    saved = dict(approvals)
+    if found:
+        saved.pop("missing", None)
+        saved["parts"] = found
+        saved.setdefault("checks", sum(p["checks"] for p in found))
+    else:
+        saved["missing"] = True
+    step["stats"] = dict(step.get("stats") or {}, approvals=saved)
+    return True
+
+
+def card_steps(lines):
+    return views.steps(views.records(b"\n".join(json.dumps(r).encode() for r in lines)))
+
+
+def daily(cards, dashboard, prices):
+    days = defaultdict(list)
+    for lines in cards.values():
+        for step in card_steps(lines):
+            days[snapdefs.day(step["time"])].append(step)
+    totals = {}
+    for day, steps in days.items():
+        result = dashboard.work_cost({"steps": steps, "prices": prices})
+        totals[day] = (sum(map(metrics.tok, steps)), result["usd"], result["unpriced"])
+    return totals
+
+
+def migrate(folder, prices, windows, reviewers):
     dashboard = healthin.dashboard(SimpleNamespace(code=str(Path(__file__).resolve().parents[1])))
 
     def price(step):
@@ -134,13 +186,15 @@ def migrate(folder, prices, windows):
     archive = folder / "archive"
     plans = folder / "plans"
     ledger = plans / "spend.jsonl"
-    paths = [archive / name for src in ("cards", "retried") for name in records.archnames(archive, src)]
-    paths.extend([folder / "cards.jsonl", folder / "retried.jsonl", archive / "ended.jsonl",
-                  archive / "recent.jsonl", ledger])
+    primary = {archive / name: src for src in ("cards", "retried") for name in records.archnames(archive, src)}
+    primary.update({folder / f"{src}.jsonl": src for src in ("cards", "retried")})
+    paths = [*primary, archive / "ended.jsonl", archive / "recent.jsonl", ledger]
     changes = defaultdict(dict)
     copies = defaultdict(list)
-    cards = defaultdict(dict)
+    sources = defaultdict(lambda: ([], []))
+    originals = {}
     engines = defaultdict(dict)
+    starts = defaultdict(set)
     stamps = {}
     for source_index, path in enumerate(paths):
         if not path.exists():
@@ -158,11 +212,17 @@ def migrate(folder, prices, windows):
                         continue
                     if not schema.date(row["time"]):
                         raise ValueError("invalid time")
-                    if row["time"] < "2026-12-02":
+                    if row["step"] == "start":
+                        starts[row["card"], row.get("of")].add(views.epoch(row["time"]))
+                    if snapdefs.day(row["time"]) < "2026-12-02":
                         continue
-                    if path != ledger and row.get("card") and row["step"] in (*views.daysteps(), "blocked", "landed"):
-                        key = (row["time"], row["step"], row.get("model"), row.get("sec"))
-                        cards[row["card"]][key] = row
+                    # ended and recent mirror the records. Match the Board's archive
+                    # overlap rule without merging separate calls in the same second.
+                    if path in primary and row.get("card") and row["step"] in (*views.daysteps(), "picked", "blocked", "landed"):
+                        text = raw.decode().rstrip("\n")
+                        archived, live = sources[primary[path], row["card"]]
+                        (live if path.parent == folder else archived).append(text)
+                        originals[text] = row
                     if row["step"] in ("worktree", "start") and "engine" in row:
                         if not schema.commit(row["engine"]):
                             raise ValueError("invalid engine commit")
@@ -172,14 +232,27 @@ def migrate(folder, prices, windows):
                         if not step.get("usage") or not (step.get("cli") == "codex" or
                                 (not step.get("cli") and (step.get("tokens") or {}).get("codex"))):
                             continue
+                        original = step.get("codexCorrection", {}).get("usage", step["usage"])
                         key = (row["time"], row.get("card"), row.get("plan"), row.get("run"),
                                row.get("review"), row.get("seat"), step.get("step"), step.get("model"),
-                               step.get("sec"), i)
+                               step.get("sec"), i, json.dumps(original, sort_keys=True))
                         copies[key].append((path, n, row, step))
                 except (KeyError, ValueError, TypeError, AttributeError) as e:
                     raise ValueError(f"{path}:{n}: {e}") from e
 
+    cards = defaultdict(list)
+    for (_, card), (archived, live) in sources.items():
+        lines = rowsio.joined(archived, live) if archived else live
+        cards[card].extend(originals[line] for line in lines)
+    for lines in cards.values():
+        lines.sort(key=lambda r: r["time"])
+    old = daily(cards, dashboard, prices)
+    by_card = defaultdict(set)
+    for parent, entries in reviewers.items():
+        for card, _, _ in entries:
+            by_card[card].add(parent)
     fixed = fixed_engines({sha for changeset in engines.values() for sha in changeset.values()})
+    edited, estimated = Counter(), Counter()
     histories = defaultdict(list)
     affected = set()
     estimates = []
@@ -191,8 +264,7 @@ def migrate(folder, prices, windows):
             versions = engines.get(row.get("card"), {})
             position = row["time"], paths.index(path), n
             at = max((t for t in versions if t <= position), default=None)
-            if step.get("cxThread") or (at is not None and versions[at] in fixed):
-                continue
+            current = step.get("cxThread") or (at is not None and versions[at] in fixed)
             output = None
             if path == ledger and "run" in row:
                 if not row["plan"].isalnum() or type(row["run"]) is not int:
@@ -206,19 +278,21 @@ def migrate(folder, prices, windows):
             if not thread and (kind not in ("fix", "plan") or step.get("fixSession") in ("fresh", "lost")
                                or step.get("resumeLost") or "review" in row):
                 history.clear()
-            correct(step, history, thread, price, windows)
-            info = step.get("codexCorrection")
-            if not info:
+            if not current:
+                correct(step, history, thread, price, windows)
+            info = step.get("codexCorrection", {})
+            attached = attach_checks(row, step, thread, reviewers, by_card, starts)
+            if not info and not attached:
                 continue
             if info.get("estimate"):
                 estimates.append(info)
             if path == ledger:
                 cost = row["usd"]
-                if step["usage"] != info["usage"] and "originalUsd" not in row:
+                if attached or (info and step["usage"] != info["usage"] and "originalUsd" not in row):
                     cost = price(step)
                     cost = round(cost, 4) if cost is not None else None
-                if output and step["usage"] != info["usage"]:
-                    plan_costs[row["plan"], row["run"]] = cost
+                if output and cost != row["usd"]:
+                    plan_costs[row["plan"], row["run"]] = cost, row["time"]
             else:
                 affected.add(row["card"])
             for source, number, record, part in copies[key]:
@@ -243,15 +317,21 @@ def migrate(folder, prices, windows):
                 for n, raw in enumerate(stream, 1):
                     item = json.loads(raw)
                     pair = plan, item.get("run")
-                    if pair in plan_costs and "usd" in item and item["usd"] != plan_costs[pair]:
+                    if pair in plan_costs and "usd" in item and item["usd"] != plan_costs[pair][0]:
                         item["originalUsd"] = item["usd"]
-                        item["usd"] = plan_costs[pair]
+                        item["usd"], stamp = plan_costs[pair]
+                        edited[snapdefs.day(stamp)] += 1
                         changes[path][n] = item
 
     for card in sorted(affected):
-        lines = sorted(cards[card].values(), key=lambda r: r["time"])
+        lines = cards[card]
         landed = next((r["time"] for r in lines if r["step"] == "landed"), None)
-        steps = views.steps(views.records(b"\n".join(json.dumps(r).encode() for r in lines)))
+        steps = card_steps(lines)
+        checks = [p for s in steps for p in ((s.get("stats") or {}).get("approvals") or {}).get("parts", [])]
+        if checks:
+            check_costs = [price(p) for p in checks]
+            print(card, "Safety checks", sum(p["checks"] for p in checks), sum(incoming(p["usage"]) for p in checks),
+                  "input tokens", "no price" if None in check_costs else sum(check_costs))
         costs = [price(s) for s in steps]
         if None in costs:
             print(card, "unpriced", [(s["step"], s.get("model")) for s, c in zip(steps, costs) if c is None])
@@ -260,7 +340,7 @@ def migrate(folder, prices, windows):
         print(card, " + ".join(terms), f"= ${sum(costs):.2f}")
         if landed:
             print(card, f"through landing ${sum(c for s, c in zip(steps, costs) if s['time'] <= landed):.2f}")
-    print(folder, len(estimates), "estimates", round(sum(x["upperUsd"] for x in estimates if x["upperUsd"] is not None), 2),
+    print(folder, len(estimates), "estimated rounds", round(sum(x["upperUsd"] for x in estimates if x["upperUsd"] is not None), 2),
           "USD,", sum(x["upperUsd"] is None for x in estimates), "unpriced")
     changed = 0
     for path, updates in changes.items():
@@ -269,7 +349,14 @@ def migrate(folder, prices, windows):
         lines = (gzip.decompress(data) if compressed else data).splitlines(keepends=True)
         count = 0
         for n, row in updates.items():
-            if json.loads(lines[n-1]) != row:
+            different = json.loads(lines[n-1]) != row
+            if path in paths:
+                day = snapdefs.day(row["time"])
+                if any(s.get("codexCorrection", {}).get("estimate") for s in rounds(row)):
+                    estimated[day] += 1
+                if different:
+                    edited[day] += 1
+            if different:
                 lines[n-1] = (json.dumps(row, separators=(",", ":")) + "\n").encode()
                 count += 1
         if not count:
@@ -289,7 +376,14 @@ def migrate(folder, prices, windows):
         changed += count
     if changed and (folder / "state.db").exists() and state.main(["state.py", str(folder), "--rebuild"]):
         raise ValueError(f"{folder}: state --rebuild failed")
-    print(folder, changed, "lines changed")
+    print(folder, changed, "lines changed,", sum(estimated.values()), "lines marked estimate")
+    new = daily(cards, dashboard, prices)
+    print("project day old_tokens old_usd old_unpriced corrected_tokens corrected_usd corrected_unpriced changed estimates")
+    day = date(2026, 12, 2)
+    while day <= date.today():
+        key = day.isoformat()
+        print(folder, key, *old.get(key, (0, 0, 0)), *new.get(key, (0, 0, 0)), edited[key], estimated[key])
+        day += timedelta(days=1)
 
 
 def main(argv=None):
@@ -303,13 +397,14 @@ def main(argv=None):
         if "effective_context_window_percent" in model:
             window = window * model["effective_context_window_percent"] // 100
         windows[model["slug"]] = window
+    reviewers = codex_checks.history(Path(args.models).parent / "sessions")
     for directory, pack in args.project:
         folder = Path(directory).resolve()
         prices = json.loads(Path(pack).read_text()).get("prices", {})
         if not (folder / "cards.jsonl").is_file():
             parser.error(f"{folder}: missing cards.jsonl")
         with locks.held(folder / "cards.jsonl", wait=False):
-            migrate(folder, prices, windows)
+            migrate(folder, prices, windows, reviewers)
 
 
 if __name__ == "__main__":

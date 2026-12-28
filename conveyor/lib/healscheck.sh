@@ -314,8 +314,8 @@ healscheckkill() { [ $# = 0 ] || { trap '' TERM; kill -TERM "$@" 2>/dev/null; wa
 # closed, <seconds> at most, Claude on the account HCACCT names. It reads only: Claude with the tools Read, Grep and
 # Glob and no settings or MCP servers, Codex in its read-only sandbox, OpenCode as the review's read-only run (ocrun(),
 # lib/review.sh), Antigravity with the shared read-only hook and sandbox. With write, it may change files in <folder>, and only
-# there: Claude with the tool Edit too, in permission mode acceptEdits; Codex in the build's sandbox (codexsb
-# workspace-write) less /tmp and $TMPDIR, which a build may write in but which hold the run's other worktrees and
+# there: Claude with the tool Edit too, in permission mode acceptEdits; Codex in its workspace-write sandbox
+# without /tmp and $TMPDIR, which hold the run's other worktrees and
 # files; OpenCode with edit allowed too and no folder outside (ocrun() edit); Antigravity with the card guards. It leaves the same three
 # files for each CLI: <base>.ans, the answer text (none when it gave no answer or only blank text), <base>.use, the call's usage as a step
 # line {step, model, usage, tokens or stats, time, cli}, read by its CLI's own reader (SESSIONREAD, CODEXREAD,

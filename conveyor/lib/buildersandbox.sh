@@ -38,14 +38,6 @@ sessionsweep() {
   done
 }
 
-# Codex needs these mount points before bwrap makes the shots parent read-only.
-cxmounts() { # <worktree>
-  p_darwin && return 0
-  mkdir -p "$1.shots.d"/{.agents,.codex,.git} || return 1
-  # sessionbinds already mounts the private folder at /tmp.
-  [ "${#tmpbinds[@]}" = 0 ] || export TMPDIR=/tmp
-}
-
 # Protect every waiting card's answer from the builder and its children, even with CONVEYOR_CARDRUN unset.
 buildersandbox() { # <worktree> [debug|builder CLI]
   local root wt f main ledger dir shotsroot shotsdir temp
@@ -145,7 +137,13 @@ buildersandbox() { # <worktree> [debug|builder CLI]
   else
     # A private /proc hides the parent's writable mounts.
     KEEP+=(bwrap --bind / / --dev /dev --unshare-pid --proc /proc "${tmpbinds[@]}" --ro-bind "$main" "$main" "${readonly_binds[@]}")
-    [ -z "$cx" ] || KEEP+=(--bind "$cx" "$cx")
+    if [ -n "$cx" ]; then
+      # Keep rollouts for resume, but never let a build leave instructions in the home used by reviews.
+      local login
+      login=$(readlink "$cx/auth.json") && [ ! -L "$cx/sessions" ] && mkdir -p "$cx/sessions" || {
+        echo "conveyor: cannot isolate Codex login and sessions at $cx" >&2; return 1; }
+      KEEP+=(--tmpfs "$cx" --symlink "$login" "$cx/auth.json" --bind "$cx/sessions" "$cx/sessions")
+    fi
     for f in "$objects" "$indexdir"; do
       [ "$f" = "$wt" ] || KEEP+=(--bind "$f" "$f")
     done

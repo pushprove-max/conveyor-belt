@@ -666,7 +666,7 @@ newtexts() { # <the name of a variable that holds a prompt>
 # which runs the same settings file's hooks before each call; the project's own OpenCode config is not read, as a
 # Claude session reads no project settings, nor the user's own (ocready()). It runs on no Claude account. It runs --standalone (OpenCode 2.x, ocmajor()),
 # with that config, not the shared `opencode service`'s, and --archived. Codex (README.md, Codex builder): `codex exec --json` in the worktree, the prompt on stdin, its events as JSON lines,
-# on the model and effort as a Codex review is; its sandbox lets it write in the worktree, /tmp and $TMPDIR (where the
+# on the model and effort as a Codex review is; on Linux buildersandbox() is its sandbox; on macOS Codex's own lets it write in the worktree, /tmp and $TMPDIR (where the
 # brief's background runs and a test run's own scratch folder go) and the machine's test slots folder (slot_pool; the
 # host's testSlotsDir may lie outside /tmp), which a test run takes a slot in, the card's shots folder
 # (<worktree>.shots.d, whose shots/ and count buildersandbox() binds writable), and the
@@ -705,9 +705,10 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       # A pool that cannot be made is left out: a test run then says why it takes no slot.
       ! slot_pool >/dev/null 2>&1 || a=(--add-dir "$SLOT_DIR")
       a+=(--add-dir "$1.shots.d")
-      cxmounts "$1" || exit 1
       a+=(--add-dir "$CONVEYOR_BRIEFS")
-      codexsb workspace-write
+      # On Linux, Codex cannot start its own sandbox inside bwrap. Use the builder sandbox and guard hook
+      # so commands do not need a call to the approval reviewer.
+      if p_darwin; then codexsb workspace-write; else CODEX_SB=(--dangerously-bypass-approvals-and-sandbox); fi
       [ -z "${7:-}" ] || { a+=(resume "$7" --json); j=(); } # the thread it resumes (session1()): `codex exec <sandbox, folder, write folders> resume <thread_id> --json <the rest> -`, as exec takes those three before its resume command
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec "${j[@]}" "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
         -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \

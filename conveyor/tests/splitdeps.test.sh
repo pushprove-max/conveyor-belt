@@ -560,6 +560,21 @@ t_splitretryfail() {
     || fail "failed split line should not have first: $(st 'select(.step == "split")')"
 }
 
+# A retried split dropped the first call's safety checks and their tokens.
+t_splitretrychecks() {
+  slices shadow "$SPLIT2" "[$(big 7)]"
+  fx_in 'splitcall() {
+    local checks=2
+    if [ -n "$use" ]; then checks=1; ans=$(cat "$STUB/answer"); else ans=invalid; fi
+    model=m1
+    use=$(jq -cn --argjson n "$checks" "{cli: \"codex\", sec: 1, stats: {approvals: {checks: \$n,
+      parts: [{model: \"codex-auto-review\", checks: \$n, usage: {input: (100 * \$n), read: 0, write: 0, output: 1}}]}}}")
+  }
+  read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
+  [ "$RC" = 0 ] && st 'select(.step == "split")' | jq -e '.stats.approvals | .checks == 3 and ([.parts[].usage.input] | add) == 300' >/dev/null \
+    || fail "split retry lost safety checks: $(st 'select(.step == "split")')"
+}
+
 # Bug caught: a retried split call dropped the first call's sec, tokens and usage instead of summing both calls.
 t_splitretrysum() {
   slices shadow "$SPLIT2" "[$(big 7)]"

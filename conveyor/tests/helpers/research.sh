@@ -91,6 +91,18 @@ out = {
   "env": {k: os.environ.get(k) for k in keys},
 }
 if sys.argv[2] == "opencode":
+  # A still-running lane must not turn into zero spend when the Board crosses midnight.
+  if os.environ.get("RESEARCH_BOARD"):
+    sys.path.insert(0, os.environ["RESEARCH_BOARD"])
+    import dashboard_limit as limit
+    lane = os.environ["CONVEYOR_RESEARCH_DIR"]
+    yesterday = os.path.join(os.environ["STUB"], "yesterday")
+    open(yesterday, "w").close()
+    os.utime(yesterday, (1, 1))
+    os.utime(os.path.join(lane, "opencode-unmetered"), (1, 1))
+    host = {"stateDir": os.path.dirname(os.path.dirname(lane))}
+    row = limit._requests.outside_cost([], host, os.getcwd(), 86400, 86401, [], None)["Lanes"]
+    assert row["tokens"] is None and row["usd"] is None and row["unmetered"], row
   with open(os.environ["OPENCODE_CONFIG"], encoding="utf-8") as config:
     out["model"] = json.load(config)["model"]
 with open(sys.argv[1], "w", encoding="utf-8") as f:

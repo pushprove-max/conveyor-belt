@@ -110,7 +110,7 @@ csession() { # <the builder seat's setup> [<after>: commands on the worktree $w]
 # SESSIONREAD); a builder that asks for another form, or a stub that answers in another, leaves a card's usage unread.
 t_contractusageclaude() {
   csession : || fail "the session failed: $(cat "$T/$CASE/out")"
-  [ "$(jq -c '{input, write, read, output}' "$T/$CASE/out" 2>&1)" = '{"input":10,"write":20,"read":999,"output":5}' ] \
+  [ "$(jq -c '{input, write, read, output}' <(grep '^{' "$T/$CASE/out") 2>&1)" = '{"input":10,"write":20,"read":999,"output":5}' ] \
     || fail "the session's usage is not the claude stub's: $(cat "$T/$CASE/out")"
 }
 # Bug: a Codex build session starts only past cxready() (`codex exec --help`) and its usage is read from the events
@@ -118,7 +118,7 @@ t_contractusageclaude() {
 t_contractusagecodex() {
   csession 'seatset model cx-1 codex' \
     || fail "the session failed: $(cat "$T/$CASE/out")"
-  [ "$(jq -c '{input, read, output}' "$T/$CASE/out" 2>&1)" = '{"input":40,"read":60,"output":7}' ] \
+  [ "$(jq -c '{input, read, output}' <(grep '^{' "$T/$CASE/out") 2>&1)" = '{"input":40,"read":60,"output":7}' ] \
     || fail "the session's usage is not the codex stub's: $(cat "$T/$CASE/out")"
 }
 # Bug: a Codex review's usage is read from the events `codex exec --json` prints (REVIEWREAD), its verdict from the -o
@@ -127,7 +127,7 @@ t_contractusagecodexreview() {
   cread 'echo GO > "$STUB/review.1" && w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" \
     && REVIEW_TIMEOUT=60 codexreview "$w" brief instructions cx-1 low | jq -c ".usage"' \
     || fail "the review failed: $(cat "$T/$CASE/out")"
-  [ "$(jq -c '{input, read, output}' "$T/$CASE/out" 2>&1)" = '{"input":40,"read":60,"output":7}' ] \
+  [ "$(jq -c '{input, read, output}' <(grep '^{' "$T/$CASE/out") 2>&1)" = '{"input":40,"read":60,"output":7}' ] \
     || fail "the review's usage is not the codex stub's: $(cat "$T/$CASE/out")"
 }
 # A Codex review run alone, as t_contractusagecodexreview runs one, with the stub's arguments kept in $STUB/codex-args.
@@ -227,9 +227,12 @@ t_cxreviewsandbox() {
 t_cxbuildsandbox() {
   csession 'seatset model cx-1 codex
     sed -i "2a printf \"%s\\\\n\" \"\$*\" >> \"\$STUB/codex-args\"" "$STUB/codex"' || fail "the session failed: $(cat "$T/$CASE/out")"
-  grep -q -- '^exec --json -s workspace-write -c approvals_reviewer="auto_review" -C ' "$STUB/codex-args" \
+  local want='-s workspace-write -c approvals_reviewer="auto_review"'
+  # On Linux the builder's bwrap confines the build: Codex's own sandbox cannot start inside it.
+  [[ $OSTYPE != linux* ]] || want=--dangerously-bypass-approvals-and-sandbox
+  grep -qF -- "exec --json $want -C " "$STUB/codex-args" \
     && ! grep -q -- 'approval_policy' "$STUB/codex-args" \
-    || fail "the build was not given its sandbox and the automatic approval reviewer alone: $(cat "$STUB/codex-args" 2>&1)"
+    || fail "the build was not given its sandbox: $(cat "$STUB/codex-args" 2>&1)"
 }
 # Bug: a Codex review that stopped before any work, whose words could not be kept (the kept folder is a file here, so
 # no folder can be made in it), gave a reason that first told staff to fix what its words say, words they cannot read;

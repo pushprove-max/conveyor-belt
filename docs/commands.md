@@ -37,6 +37,17 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   them be built again. When you release a held issue whose prior cards all ended shut, Conveyor moves those shut cards
   to the retried file before waking the loop so the loop picks a new card. Open, blocked, landed and already-fixed cards
   stay as they are.
+  When a Foreman or a lane releases issues, Conveyor checks the paths in each title and body against files on
+  main. It skips `.md` pages. It compares those paths with the files that running cards name or change, the files
+  in open issues that are neither held nor landed, and those in the same release command. It lists each overlap
+  and refuses the release until one issue names the other in a `Depends on: #N` line or the issue you release
+  gives a reason on its own line, `Beside: #N <reason>`. Use that line when the changes touch different parts.
+  For a card without an issue, use `Depends on: <card id>` or `Beside: <card id> <reason>`.
+  If a running card's issue has closed, Conveyor names the card and issue and compares only the worktree changes.
+  Check the files named in the closed issue before release. A landing ends the check even while the card files follow-ups.
+  Conveyor tells you when it found no file to compare. If it cannot read the open issues or a running card,
+  it refuses the release. This check skips releases from the Board, repairs of a red main and fixes for a release
+  in progress.
   When Conveyor reads the open issues and an issue is closed, its number leaves the held list when an open issue has a
   higher number. A number above every open issue stays: that issue can be newer than the list. If you hold or release an
   issue after Conveyor started that read, no number leaves until the next read. A closed issue that is opened again

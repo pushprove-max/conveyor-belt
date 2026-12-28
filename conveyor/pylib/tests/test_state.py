@@ -220,7 +220,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
     "grown": "-grown.after -grown.answer -grown.cards -grown.core -grown.filed -grown.slices -grown.withdrawn",
     "landed": "-diff -rollout -testedits -waitSec -passedOn",
     "lint": "-lint.gate",
-    "odd": "codexCorrection firstTry judge kept leftover of product stats title usage",
+    "odd": "firstTry judge kept leftover of product stats title usage",
     "picked": "-beyond -cardKind -dependsOn -entry -lane -lockSec -noIssue -now -overlap -overlapAhead -pick -pick.asked -pick.judged -pick.seats -queueReadAt -serverSec -repo -testFile -tip",
     "pushed": "-check -flaky -kind -log -pr",
     "rebase": "-port",

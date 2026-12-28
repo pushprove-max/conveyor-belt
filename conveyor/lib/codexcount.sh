@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+. "${BASH_SOURCE[0]%/*}/codexchecks.sh" || return 1
 CODEXUSAGE=$(<"$CODE/jq/codexusage.jq") || return 1
 CODEXREAD=$CPDEFS$CODEXUSAGE$(<"$CODE/jq/codexread.jq")$CXCHECKS
 REVIEWREAD=$CODEXUSAGE$(<"$CODE/jq/reviewread.jq")$CXCHECKS || return 1

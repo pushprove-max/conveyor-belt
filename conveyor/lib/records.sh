@@ -676,14 +676,18 @@ reviewjudge() { # <card> <issue> <fields json> [soft]
   fi
 }
 # shellcheck disable=SC2034 # SPENTSTEPS is read by repeatcount() in lib/repeats.sh
-SPENTSTEPS='reduce (.[] | objects) as $x ({j: {}, out: []}; ($x.card | tostring) as $c | .j[$c] as $p
+SPENTSTEPS='def judge($t; $paired):
+  $paired.stats.approvals as $a
+  | (if $a.parts then $a else .stats.approvals // $a end) as $checks
+  | {step: "judge", model, usage, tokens, time: $t} + (if $checks then {stats: {approvals: $checks}} else {} end);
+  reduce (.[] | objects) as $x ({j: {}, out: []}; ($x.card | tostring) as $c | .j[$c] as $p
   | ($x.step == "review" and ($x.judge | type) == "object" and ($x.judge | has("sec"))) as $pair
-  | (if $p != null and ($pair | not) and ($p | has("sec")) then .out += [{step: "judge", model: $p.model, usage: $p.usage, tokens: $p.tokens, time: $p.time}] else . end)
+  | (if $p != null and ($pair | not) and ($p | has("sec")) then .out += [$p | judge(.time; null)] else . end)
   | .j |= (del(.[$c]) | if $x.step == "judge" and $x.of == "review" then .[$c] = $x else . end)
   | ([$x | .time as $t
     | (if (.step == "split" and has("sec")) or (.step | IN("seats", "build", "review", "fix", "rebase", "whole")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor", "relnotes")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor", "relnotes")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
-    | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: (if $pair and $p != null then $p.time else $t end)})]) as $em
-  | .out += $em) | .out + [.j[] | select(has("sec")) | {step: "judge", model, usage, tokens, time}]'
+    | ., (.judge | objects | select(has("sec")) | if $pair and $p != null then judge($p.time; $p) else judge($t; null) end)]) as $em
+  | .out += $em) | .out + [.j[] | select(has("sec")) | judge(.time; null)]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the
 # card lines on stdin, the view's JSON on stdout (one array, or for health a line of each card line). A line with a known field not of its type fails the view, the
 # line and the field named on stderr; a field or step only a newer engine knows passes. With CONVEYOR_STDB_SOCK set

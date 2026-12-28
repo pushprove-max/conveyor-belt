@@ -5,36 +5,43 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 
-# Two names for /tmp or missing mount points under read-only shots.d broke Codex before the first command.
-t_codexmounts() {
+# Codex's own sandbox cannot start inside the builder's bwrap, so each command of a build cost a call of its approval
+# reviewer (209 reviewer sessions on 2026-12-28).
+t_codexnoreviewer() {
+  [[ $OSTYPE == linux* ]] || return 0
   cxroundsetup
   fx_wt : b.txt one
   cat > "$STUB/cx-cmd" <<'EOF'
-if [[ $OSTYPE == linux* ]]; then
-  [[ $TMPDIR == /tmp ]] || exit 1
-  for path in "$PWD.shots.d"/{.agents,.codex,.git}; do
-    [[ -d $path ]] || exit 2
-  done
-fi
+printf '%s\n' "$*" > "$STUB/cx-line"
 echo two >> a.txt
 cxstart th-1 100 60 7
 echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":7}}'
 EOF
   fx_in 'cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'
-  [ "$RC" = 0 ] && grep -qx two "$FXWT/a.txt" || fail "Codex mount preparation failed: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && grep -qF -- '--dangerously-bypass-approvals-and-sandbox' "$STUB/cx-line" &&
+    ! grep -qE 'approvals_reviewer|workspace-write' "$STUB/cx-line" && grep -qF 'hooks.PreToolUse=' "$STUB/cx-line" ||
+    fail "a Codex build asks its approval reviewer or lost the guard hook: $(cat "$STUB/cx-line" "$T/$CASE/run.out")"
 }
 
-# The builder's read-only data mount used to prevent Codex writing its rollout.
+# A writable home let builds leave AGENTS.md for reviewers. A read-only home lost the rollout.
 t_codexmount() {
   cxroundsetup
   fx_wt : a.txt base
   fx_in 'cd "$FXWT" && mkdir "$FXWT.briefs" && cxcardargs || exit 1
     data=$(p_realpath "${VERSIONS%/*}") && home=$(p_realpath "$CODEX_HOME") || exit 2
     KEEP=(); p_darwin() { return 1; }; buildersandbox "$FXWT" codex || exit 3
-    [[ " ${KEEP[*]} " == *" --ro-bind $data $data "*"--bind $home $home "* ]] || exit 4
+    [[ " ${KEEP[*]} " == *" --ro-bind $data $data "*"--tmpfs $home --symlink $(readlink "$home/auth.json") $home/auth.json --bind $home/sessions $home/sessions "* &&
+       " ${KEEP[*]} " != *" --bind $home $home "* ]] || exit 4
+    if command -p bwrap --bind / / --dev /dev --unshare-pid --proc /proc -- true >/dev/null 2>&1; then
+      command -p "${KEEP[@]}" bash -c '\''
+        grep -qx first "$CODEX_HOME/auth.json" &&
+        echo private > "$CODEX_HOME/AGENTS.md" &&
+        echo saved > "$CODEX_HOME/sessions/rollout"
+      '\'' && [ ! -e "$home/AGENTS.md" ] && grep -qx saved "$home/sessions/rollout" || exit 6
+    fi
     KEEP=(); p_darwin() { return 0; }; buildersandbox "$FXWT" codex || exit 5
     [[ " ${KEEP[*]} " == *" CXHOME=$home "*" (require-not (subpath (param \"CXHOME\")))"* ]]'
-  [ "$RC" = 0 ] || fail "Codex rollout folder not writable inside the data mount ($RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] || fail "Codex home isolation or rollout access failed ($RC): $(cat "$T/$CASE/run.out")"
 }
 
 # A build and fix used to load personal instructions and hooks. Renewing the login must reach the same thread.
@@ -159,6 +166,20 @@ codexreadok() {
   [ "$got" = "$want" ] || fail "Codex ok was $got, expected $want for $*"
 }
 
+t_codexcheckjudge() {
+  # A missing nested copy hid the paired judge's checks from both spend readers.
+  setup '[]'
+  fx_wt : b.txt one
+  fx_in 'd=$T/$CASE
+    f=$(jq -cn "{of: \"review\", sec: 2, stats: {approvals: {parts: [{checks: 3}]}}}")
+    record c7 7 judge ok "$f"
+    record c7 7 review ok "$(jq -cn "{judge: {sec: 2, stats: {approvals: {missing: true}}}}")"
+    pyview steps < "$ST/cards.jsonl" > "$d/steps" &&
+      jq -cs "$SPENTSTEPS" "$ST/cards.jsonl" > "$d/jqsteps"'
+  [ "$RC" = 0 ] && jq -se 'length == 2 and all(.[]; [.[] | select(.step == "judge") | .stats.approvals.parts[].checks] == [3])' \
+    "$T/$CASE/steps" "$T/$CASE/jqsteps" >/dev/null || fail "paired judge checks: $(cat "$T/$CASE/run.out")"
+}
+
 # A resumed turn counted the build's checks, and a step above one in four never reached self-heals.
 t_codexchecks() {
   setup '[]'
@@ -171,8 +192,10 @@ t_codexchecks() {
     (range(4) | {type:"item.completed",item:{type:"command_execution"}}),
     {type:"turn.completed",usage:{input_tokens:100,cached_input_tokens:60,output_tokens:7}}' > "$STUB/codex-usage"
   jq -cn '("old","now") | {timestamp:"2026-01-01T00:00:00Z",payload:{type:"task_started",turn_id:.}}' > "$d/rollout-test-th-7.jsonl"
-  jq -cn '{payload:{source:{subagent:{other:"guardian"}},parent_thread_id:"th-7"}},
+  jq -cn '{payload:{thread_source:"guardian_review",parent_thread_id:"th-7"}},
     (["old","now"][] | {payload:{type:"task_started",turn_attribution:{parent_turn_id:.}}},
+      {type:"turn_context",payload:{model:"codex-auto-review"}},
+      {payload:{type:"token_count",info:{total_token_usage:{input_tokens:(if . == "old" then 100 else 170 end),output_tokens:5}}}},
       {payload:{role:"user",content:[{text:">>> APPROVAL REQUEST START\n"},{text:"Planned action JSON:\n"},
         {text:({tool:"apply_patch",patch:"private"}|tojson)}]}})' > "$d/rollout-test-guardian.jsonl"
   fx_in 'REVIEW_TIMEOUT=60
@@ -183,6 +206,7 @@ t_codexchecks() {
       record c7 7 fix ok "$f" &&
       record c7 7 blocked blocked "$(jq -c "{reason: \"failed\", spent: (. + {step: \"build\"})}" <<<"$f")"'
   [ "$RC" = 0 ] && [ "$(st '(.spent // .).stats.approvals.checks')" = $'1\n3\n3' ] &&
+    [ "$(st '(.spent // .).stats.approvals.parts[0].usage.input')" = $'70\n70\n70' ] &&
     jq -se 'length == 2 and (.[0].finding | contains("fix")) and (.[1].finding | contains("build"))
       and all(.[].finding; contains("3 approval checks for 5 commands") and contains("patch") and (contains("private")|not))' "$ST/selfheals.jsonl" >/dev/null \
     || fail "Codex review threshold or retry count: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl" "$ST/selfheals.jsonl")"

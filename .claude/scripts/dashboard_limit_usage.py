@@ -229,7 +229,7 @@ def usage(folder):
     return body, None
 
 
-def project_states(host, checkout):
+def project_states(host, checkout, *, grouped=True):
     engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
     if engine not in sys.path:
         sys.path.insert(0, engine)
@@ -245,7 +245,7 @@ def project_states(host, checkout):
     recs = host.get("records")
     recs = [r for r in recs if isinstance(r, dict) and isinstance(r.get("main"), str) and r["main"]] if isinstance(recs, list) else []
     hmain = host.get("main") or (recs[0]["main"] if recs else None)
-    groups = host["foreman"].get("groups") if isinstance(host.get("foreman"), dict) else None
+    groups = host["foreman"].get("groups") if grouped and isinstance(host.get("foreman"), dict) else None
     groups = groups if isinstance(groups, list) and all(isinstance(g, list) and all(isinstance(n, str) for n in g) for g in groups) else []
     # A name in two groups, or twice in one, is not understood: no claim is made then, and each project's own folder is read.
     groups = groups if len({n for g in groups for n in g}) == sum(len(g) for g in groups) else []

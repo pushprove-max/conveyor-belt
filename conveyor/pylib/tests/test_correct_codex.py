@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from pylib import correct_codex, locks, schema, tables, views
-from pylib.snapshot import healthin
+from pylib.snapshot import healthin, metrics, snapmain
 from pylib.tests import asmfix, snapfix
 
 
@@ -85,7 +85,54 @@ class CorrectCodex(unittest.TestCase):
             correct_codex.main(self.args)
         result = self.cards.read_text()
         self.assertEqual(json.loads(result.splitlines()[0])["usage"]["read"], 2400000)
-        self.assertTrue(result.endswith(newer))
+        for row, original in zip(result.splitlines()[-3:], newer.splitlines()):
+            saved = json.loads(row)
+            self.assertEqual(saved["stats"].pop("approvals"), {"missing": True})
+            self.assertEqual(saved, json.loads(original))
+
+    def test_missing_reviewer_and_resumed_checks_reconcile_with_board_and_limit(self):
+        # A resumed thread charged the earlier checks again or lost them when the reviewer had no price.
+        day = self.root / "sessions/2026/12/03"
+        day.mkdir(parents=True)
+        rows = [{"payload": {"thread_source": "guardian_review", "parent_thread_id": "a", "cwd": "/tmp/c1"}}]
+        for n in (1, 2):
+            rows.extend([{"timestamp": "2026-12-03T11:59:20Z" if n == 1 else "2026-12-03T12:00:02Z",
+                          "payload": {"type": "task_started", "turn_attribution": {"parent_turn_id": str(n)}}},
+                         {"type": "turn_context", "payload": {"model": "codex-auto-review"}},
+                         {"payload": {"type": "token_count", "info": {"total_token_usage": {
+                             "input_tokens": n * 10000, "cached_input_tokens": n * 9000, "output_tokens": n * 10}}}}])
+        (day / "rollout-review.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        start = asmfix.line("c1", 1, "start", "", time="2026-12-03T11:59:00Z", of="fix")
+        self.cards.write_text(start + "\n" + line(1, 100000, sec=0)
+                              + line(2, 210000, sec=0) + line(3, 1000, sec=0))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            correct_codex.main(self.args)
+        steps = views.day(views.records(self.cards.read_bytes()), "ex", "1796299200")
+        self.assertNotIn("approvals", steps[-1]["stats"])
+        saved = self.cards.read_bytes()
+        with redirect_stdout(io.StringIO()):
+            correct_codex.main(self.args)
+        self.assertEqual(self.cards.read_bytes(), saved)
+        self.assertIn("Safety checks 2 20000 input tokens no price", output.getvalue())
+        report = next(s.split() for s in output.getvalue().splitlines() if " 2026-12-03 " in s)
+        self.assertEqual([report[i] for i in (2, 5, 8, 9)], ["6600", "7520", "2", "0"])
+        dashboard = healthin.dashboard(SimpleNamespace(code=str(Path(correct_codex.__file__).parents[1])))
+        card = snapfix.card("c1", 1, "landed", "2026-12-03T12:00:00Z", "2026-12-03T12:00:04Z", steps=steps, runSteps=steps)
+        dashboard.card_costs({"cards": [card]})
+        model = metrics.perlanded([card])["byModel"]["codex-auto-review"]
+        self.assertEqual((model["checks"], model["tokens"], model["usd"]), (2, 2020, None))
+        # A landing without checks lowered tokens per card but left checks at the total.
+        model = metrics.perlanded([card, {"steps": []}])["byModel"]["codex-auto-review"]
+        self.assertEqual((model["checks"], model["tokens"]), (1, 1010))
+        data = snapfix.inputs([card], [])
+        data.update(day="2026-12-03", since="2026-12-01", now=1796299205)
+        cost = snapmain.out(data)["cost"]
+        self.assertEqual(cost["todayTokens"], 7520)
+        self.assertEqual(cost["todayExact"], dashboard.work_cost({"steps": steps})["usd"])
+        self.assertEqual(cost["todayExact"], float(report[6]))
+        priced = dashboard.work_cost({"steps": steps, "prices": {"codex-auto-review": {"input": 1, "output": 10, "cacheRead": 1}}})
+        self.assertAlmostEqual(priced["usd"], cost["todayExact"] + .0202)
 
     def test_retry_after_second_backup_preserves_originals_and_finishes(self):
         retried = self.root / "retried.jsonl"
@@ -113,6 +160,22 @@ class CorrectCodex(unittest.TestCase):
         self.assertTrue((self.root / "state.db.before-codex.1").is_file())
         for path, data in backups.items():
             self.assertEqual(path.read_bytes(), data)
+
+    def test_same_second_calls_survive_archive_overlap_in_daily_report(self):
+        # The report merged two warm calls with identical times, models and durations.
+        archive = self.root / "archive" / "cards-2026-12.jsonl.gz"
+        archive.parent.mkdir()
+        at = "2026-12-03T12:00:00Z"
+        picked = asmfix.line("c1", 1, "picked", "", time=at) + "\n"
+        calls = "".join(json.dumps(dict(json.loads(line(n, 0, at)), step="warm")) + "\n" for n in (1, 2))
+        archive.write_bytes(gzip.compress(((picked + calls) * 2).encode()))
+        (archive.parent / "ended.jsonl").write_text(calls)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            correct_codex.main(self.args)
+        report = next(s.split() for s in output.getvalue().splitlines() if " 2026-12-03 " in s)
+        self.assertEqual((report[2], report[5]), ("3300", "3300"))
+        self.assertEqual(report[8], "6")  # All physical copies change, only two calls count.
 
     def test_ambiguous_growth_and_impossible_fresh_round_need_bounds(self):
         self.cards.write_text(line(1, 10000) + line(2, 15000) + line(3, 40000) + line(4, 500000, fixSession="fresh"))

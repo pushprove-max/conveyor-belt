@@ -368,6 +368,16 @@ execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model>] [--ef
   export TMPDIR=$scratch CONVEYOR_RESEARCH_SCRATCH=$scratch
   if [ "$cli" = claude ]; then
     export CLAUDE_CODE_TMPDIR=$scratch
+  elif [ "$cli" = opencode ] || [ "$cli" = antigravity ]; then
+    # Share the mark across concurrent lanes. Record the last active day before releasing it.
+    local mark=$ld/$cli-unmetered rc=0
+    {
+      flock -s 9 && touch "$mark" || return 1
+      "${launch[@]}" 9>&- || rc=$?
+      touch "$mark" || return 1
+      return "$rc"
+    } 9>>"$mark"
+    return 1
   fi
   exec "${launch[@]}"
 }
