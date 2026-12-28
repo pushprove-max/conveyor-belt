@@ -40,8 +40,9 @@ def rules(read):
                 defs[node.target.id] = node
             elif isinstance(node, ast.Assign):
                 for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        defs[target.id] = node
+                    for name in ast.walk(target):
+                        if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
+                            defs[name.id] = node
         if module == "dashboard_limit_pricing":
             # builtin_prices_key already sends these tables through project() for repricing.
             for table in defs["_MUTABLE_DICTS"].value.values:

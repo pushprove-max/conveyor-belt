@@ -89,6 +89,11 @@ class KeptEnv(unittest.TestCase):
         sources[".claude/scripts/dashboard_limit_pricing.py"] = rates
         self.assertEqual(before, rules(read))
 
+        # Missing tuple bindings let a legacy filing rule change the stored end line unnoticed.
+        sources["conveyor/pylib/rowsview.py"] = rows.replace("The findings are in the kept review", "Changed", 1)
+        self.assertNotEqual(before[1], rules(read)[1])
+        sources["conveyor/pylib/rowsview.py"] = rows
+
         changed = (("rowsview", "fold"), ("rowsview", "unique"), ("snapshot/rowsio", "movedout"),
                    ("snapshot/testfiles", "owners"), ("summarybuild", "batches"), ("summarybuild", "project"),
                    ("dashboard_limit_pricing", "card_costs"))
