@@ -2056,7 +2056,8 @@ The Board records each successful action in the ruling log.
   waits for a push, push main to origin/main by hand. A Board that the plugin installed for a project runs from the
   plugin's install and does not update the project's checkout. Its row shows **Installed** and the install it runs
   from, for example "The Board runs from the plugin's install 0123456789ab.", with no Next step. The project's
-  cards that wait for a push show in its **Last push** row. On each update cycle, an installed Board runs
+  cards that wait for a push show in its **Last push** row. On the build machine, an installed Board or a checkout
+  Board with an [installed version of Conveyor](setup.md) runs
   `conveyor.sh self-update check --json` and writes `conveyor-update.json` in its output folder. That file holds the
   running and latest versions, the update policy, any pin, the launcher state, and any active worker progress. The
   Board also starts a machine-wide Conveyor update with `conveyor.sh self-update apply --auto` when all of these hold:

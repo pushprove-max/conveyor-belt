@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
-# Installed-Board self-update checks for dashboard.sh --update (dashboard_service.sh:update_installed).
+# Board self-update checks for dashboard.sh --update (dashboard_service.sh:update_installed).
 # Moved from dashboard-service.test.sh to stay under the 1000-line file limit.
 set -euo pipefail
 # iso's date -d is a GNU call: on macOS it runs Homebrew's, as Conveyor's do (portable.sh).
@@ -14,7 +14,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # Bug it catches (#3869 slice 1): dashboard.sh --update on an installed Board wrote no $OUT/conveyor-update.json and
 # did not schedule self-update apply --auto under policy/pin/skip/refused/quiet-window/backoff guards, while
-# checkout-mode Boards must keep origin/main fast-forward and RESTART_FILES restart unchanged.
+# checkout Boards without an install keep origin/main fast-forward and RESTART_FILES restart unchanged.
 CU=$T/conveyor-update
 mkdir -p "$CU/plugin-src" "$CU/home/.local/share/conveyor/versions"
 git init -q -b main "$CU/plugin-src"
@@ -30,7 +30,11 @@ CU_SHA_UNK=$(printf '4%.0s' {1..40})
 git clone -q --bare "$CU/plugin-src" "$CU/home/.local/share/conveyor/versions/mirror.git"
 CU_INST=$CU/versions/$CU_SHA_OLD
 mkdir -p "$CU_INST/.claude/scripts" "$CU_INST/conveyor" "$CU/proj" "$CU/other" "$CU/out" "$CU/home" "$CU/xdg/conveyor/machine" "$CU/bin"
-cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$CU_INST/.claude/scripts/"
+cu_scripts() {
+  cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$HERE/hostfile.sh" "$1/.claude/scripts/"
+}
+cu_scripts "$CU_INST"
+echo '{}' > "$CU/xdg/conveyor/host.json"
 mkdir -p "$CU_INST/conveyor/lib"
 cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$CU_INST/conveyor/lib/"
 
@@ -101,7 +105,7 @@ cu_run() { # <epoch> [extra env...]
   : > "$CU/conv.log"
   env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
     CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/proj" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$now" \
-    "$@" bash "$CU_INST/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err"
+    "$@" bash "${CU_BOARD:-$CU_INST}/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err"
 }
 cu_assert_no_tmp() {
   [ -z "$(find "$CU/out" -maxdepth 1 -name '.conveyor-update.json.*')" ] || fail "leftover temp file in $CU/out"
@@ -251,16 +255,63 @@ cu_run "$E_2330" || fail "installed --update failed with future backoff stamp"
 grep -qxF 'self-update check --json' "$CU/conv.log" && [ ! -e "$CU/out/cache/conveyor-update-failed-at" ] \
   || fail "future backoff stamp was not treated as expired"
 
-# 10. Checkout-mode Board (board_install empty) keeps origin/main fast-forward and does not write conveyor-update.json.
-rm -f "$CU/out/conveyor-update.json"
+# 10. A checkout Board missed service updates, or moved its own main when origin was ahead.
 mkdir -p "$CU/proj/.claude/dashboard" "$CU/proj/.claude/scripts"
-cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$CU/proj/.claude/scripts/"
+cu_scripts "$CU/proj"
 mkdir -p "$CU/proj/conveyor/lib"
 cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$CU/proj/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/selfupdate.sh" "$CU/proj/conveyor/lib/"
+CU_VERS=$CU/data/conveyor/versions
+mkdir -p "$CU_VERS/$CU_SHA_OLD" "$CU_VERS/$CU_SHA_NEW/conveyor"
+touch -t 202001010000 "$CU_VERS/$CU_SHA_OLD"
+ln -s "$CU/home/.local/share/conveyor/versions/mirror.git" "$CU_VERS/mirror.git"
+cp "$CU_INST/conveyor/conveyor.sh" "$CU_VERS/$CU_SHA_NEW/conveyor/"
+echo "$E_2330" > "$CU/out/cache/cli-versions-failed-at"
+CU_LOCAL='{"updates":{"mode":"auto","channel":"main","when":"idle"}}'
+echo "$CU_LOCAL" > "$CU/xdg/conveyor/host.json"
+cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW"
+jq '.policy.channel = "main" | .running.machineState = "commit"' "$CU/status.json" > "$CU/status.tmp" && mv "$CU/status.tmp" "$CU/status.json"
+jq '.channel = "main"' "$CU/check.json" > "$CU/check.tmp" && mv "$CU/check.tmp" "$CU/check.json"
+cu_checkout() {
+  CU_BOARD=$CU/proj cu_run "$E_2330" XDG_DATA_HOME="$CU/data" || fail "checkout update failed: $(cat "$CU/upd.err")"
+}
+cu_checkout
+[ "$(cat "$CU/conv.log")" = $'self-update status --json\nself-update check --json\nself-update apply --auto' ] \
+  && [ "$(git -C "$CU/proj" rev-parse HEAD)" = "$CU_BASE" ] || fail "expected only the newest install to update the service: $(cat "$CU/conv.log")"
+
+# A remote Board must not check or update its local install for the SSH host.
+echo '{"host":"remote-build","ssh":"remote-build","main":"/remote/project"}' > "$CU/xdg/conveyor/host.json"
+cu_checkout
+[ ! -s "$CU/conv.log" ] || fail "SSH Board ran local self-update: $(cat "$CU/conv.log")"
+echo "$CU_LOCAL" > "$CU/xdg/conveyor/host.json"
+
+# Skipping apply on a busy status left the worker record stale instead of reporting the other project's card.
+jq '.projects += [{repo:"other", activeCards:1, releaseRunning:false}] | .activity.activeCards = 1' "$CU/status.json" > "$CU/status.tmp" && mv "$CU/status.tmp" "$CU/status.json"
+CU_APPLY_OUT="conveyor: auto-update deferred (belt-busy) for v1.1.0 (${CU_SHA_NEW:0:7}): other" \
+  CU_APPLY_WORKER='{"state":"idle","reason":"belt-busy","busyCards":["other"]}' cu_checkout
+grep -qxF 'self-update apply --auto' "$CU/conv.log" \
+  && jq -e '.autoApplied == false and .autoSkipReason == "belt-busy" and .worker.state == "idle" and .worker.busyCards == ["other"]' \
+    "$CU/out/conveyor-update.json" >/dev/null || fail "missing fresh deferral for the busy project"
+
+# A checkout Board must leave a service that also runs from a checkout alone.
+jq '.activity.activeCards = 0 | .projects |= .[:1] | .running.machineState = "checkout" | .running.machineCommit = null' \
+  "$CU/status.json" > "$CU/status.tmp" && mv "$CU/status.tmp" "$CU/status.json"
+cu_checkout
+! grep -qF 'self-update apply' "$CU/conv.log" || fail "checkout Board tried to replace a checkout service"
+echo '{}' > "$CU/xdg/conveyor/host.json"
+
+# A symlink in versions must never route the installed commands back into the checkout.
+touch -t 202101010000 "$CU_VERS/$CU_SHA_NEW"
+ln -s "$CU/proj" "$CU_VERS/$CU_SHA_UNK"
+if CU_BOARD=$CU/proj cu_run "$E_2330" XDG_DATA_HOME="$CU/data"; then
+  fail "accepted a checkout symlink as the newest install"
+fi
+grep -qF "refusing symlink $CU_VERS/$CU_SHA_UNK" "$CU/upd.err" || fail "wrong symlink error: $(cat "$CU/upd.err")"
+
+# Without an install, checkout refresh still fast-forwards origin/main.
+rm -f "$CU/out/conveyor-update.json"
 rm -f "$CU/out/cache/update-fetched"
-env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
-  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/proj" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$E_2330" \
-  bash "$CU/proj/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err" \
+CU_BOARD=$CU/proj cu_run "$E_2330" \
   || fail "checkout-mode --update failed: $(cat "$CU/upd.err")"
 [ "$(git -C "$CU/proj" rev-parse HEAD)" = "$CU_HEAD_NEXT" ] || fail "checkout-mode --update did not fast-forward origin/main"
 [ ! -e "$CU/out/conveyor-update.json" ] || fail "checkout-mode --update wrote conveyor-update.json"
@@ -299,7 +350,7 @@ CU_SHA_UNF=$(git -C "$CU/plugin-src" rev-parse HEAD)
 CU_UNF=$CU/unf/$CU_SHA_OLD
 mkdir -p "$CU_UNF/.claude/scripts" "$CU_UNF/conveyor/lib"
 git init -q -b main "$CU_UNF" && git -C "$CU_UNF" remote add origin "$CU/plugin-src"
-cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$CU_UNF/.claude/scripts/"
+cu_scripts "$CU_UNF"
 cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" \
   "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/installboard.sh" \
   "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$CU_UNF/conveyor/lib/"

@@ -224,8 +224,8 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
   .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_bundle.py .claude/scripts/dashboard_server_ssh.py .claude/scripts/dashboard_server_pages.py
   .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_notes.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py
   .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_plans_mockup.py .claude/scripts/dashboard_server_projects.py .claude/scripts/dashboard_server_projects_pending.py .claude/scripts/dashboard_server_testsreset.py .claude/scripts/dashboard_server_update.py .claude/scripts/dashboard_server_clis.py .claude/scripts/dashboard_server_tracker.py .claude/scripts/dashboard_server_tracker_local.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_create.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_image.py .claude/scripts/dashboard_server_term_upload.py .claude/scripts/dashboard_server_term_file.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py .claude/scripts/dashboard_stream_units.py conveyor/foreman/filed-note.ere conveyor/host.json conveyor/lib/efforts.json conveyor/lib/mockup-max.json conveyor/lib/control-defaults.json)
-# update -- brings the main checkout forward to origin/main (fetched at most every FETCH_EVERY seconds: fetch_main),
-# by a fast-forward only, and restarts the service when one of RESTART_FILES differs between $OUT/started-commit
+# update -- a checkout Board fast-forwards to origin/main unless it manages a local install.
+# It restarts when one of RESTART_FILES differs between $OUT/started-commit
 # (written once by dashboard.sh --loop before starting the server and live feed) and HEAD, whoever moved the checkout.
 # On main with no merge in progress, that comparison also runs when main is ahead of origin/main or fetch failed; when
 # started-commit is missing, empty or unknown to git, it falls back to the diff of update()'s own fast-forward.
@@ -238,7 +238,8 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
 # restartFailed while its restart has not succeeded, which each run retries)}.
 # A Board whose code is not in that checkout (one the plugin installed for a project: $BOARD is the install's) leaves
 # the checkout alone: no fetch, no move, no restart. Its update.json record has head, error, ahead and moved null and
-# install (board_install, dashboard_panels.sh); update_installed() then runs self-update check --json, writes
+# install (board_install, dashboard_panels.sh). On the build machine either Board can use an installed engine.
+# update_installed() runs self-update check --json, writes
 # $OUT/conveyor-update.json atomically, and triggers self-update apply --auto when policy, pin, commit order (older,
 # unknown-order), skip/refused/history guards, quiet-window timing, and an unlocked self-update.lock allow (backing off
 # failed auto-checks for UPDATE_FAIL_BACKOFF seconds).
@@ -401,7 +402,7 @@ _conveyor_update_payload() {
     }') || return 1
   write_conveyor_update "$payload"
 }
-# update_installed <inst> -- collects Conveyor update status and schedules auto-apply for an installed Board.
+# update_installed <inst> -- BOARD points at the selected install for both the CLI and commit order checks.
 update_installed() {
   local inst=$1 conv=${BOARD%/*}/conveyor/conveyor.sh mach=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/machine now fail_at='' in_backoff=0 backoff_until=''
   local errf s_out='' s_rc=0 s_ok=0 sjson='{}' c_out='' c_rc=0 c_ok=0 cjson='null' c_err='' prev_check='null'
@@ -460,6 +461,9 @@ update_installed() {
       h_ok=0; errs+=("self-update history invalid: $(tr '\n\t' '  ' <"$errf" | tr -s ' ' | cut -c1-200)"); hist_skip=''
     }
     skip_reason=$(update_auto_skip "$c_ok" "$in_backoff" "$s_ok" "$sjson" "$tver" "$tcommit" "$now" "$d_ok" "$skipped" "$h_ok" "$hist_skip")
+    if [ -z "$skip_reason" ] && [ -z "$inst" ] && jq -e '.running.machineState == "checkout"' <<<"$sjson" >/dev/null; then
+      skip_reason=checkout
+    fi
     if [ -z "$skip_reason" ] && _update_worker_running "$mach/self-update.lock"; then
       skip_reason=in-progress
     fi
@@ -600,10 +604,31 @@ cli_versions_collect() {
 update() {
   local m=$PP_MAIN br out err='' ahead=null moved from='' to='' n restart=false inst rc=0
   local on_main_clean=0 moved_self=0 started='' head='' diff_base='' code_changed=0
+  local VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions newest='' update_board=$BOARD
+  local host main engine target recs why remote
   inst=$(board_install)
   if [ -n "$inst" ]; then
     write_update '' null null "$inst" || return 1
-    update_installed "$inst" || rc=$?
+  elif [ -d "$VERSIONS" ]; then
+    newest=$(
+      . "${BOARD%/*}/conveyor/lib/selfupdate.sh" && _su_local_installs | jq -r '.[0].commit // empty'
+    ) || rc=1
+  fi
+  if [ -n "$inst$newest" ]; then
+    if ! hostof; then
+      echo "dashboard: cannot check for Conveyor updates: $why" >&2
+      rc=1
+    elif [ -n "$remote" ]; then
+      newest=''
+    elif [ -n "$newest" ] && [ -L "$VERSIONS/$newest" ]; then
+      echo "dashboard: refusing symlink $VERSIONS/$newest" >&2
+      rc=1
+    else
+      [ -z "$newest" ] || update_board=$VERSIONS/$newest/.claude
+      BOARD=$update_board update_installed "$inst" || rc=$?
+    fi
+  fi
+  if [ -n "$inst" ]; then
     cli_versions_collect || :
     return "$rc"
   fi
@@ -618,7 +643,7 @@ update() {
     if ! out=$(fetch_main "$m" 2>&1); then err="origin/main could not be fetched: $({ grep -m 1 '^fatal:' <<<"$out" || tail -n 1 <<<"$out"; } | cut -c1-200)"
     elif ! n=$(git -C "$m" rev-list --count origin/main..main 2>&1); then err="origin/main could not be compared: $(tail -n 1 <<<"$n" | cut -c1-200)"
     elif [ "$n" -gt 0 ]; then err="main has $n commit(s) that origin/main does not; it is left as it is" ahead=$n
-    elif [ "$(git -C "$m" rev-list --count main..origin/main)" -gt 0 ]; then
+    elif [ "$rc" = 0 ] && [ -z "$newest" ] && [ "$(git -C "$m" rev-list --count main..origin/main)" -gt 0 ]; then
       from=$(git -C "$m" rev-parse HEAD)
       if ! out=$(git -C "$m" merge -q --ff-only --no-autostash origin/main 2>&1); then
         err="git refused the fast-forward: $(tr '\n\t' '  ' <<<"$out" | tr -s ' ' | cut -c1-300)"
@@ -652,8 +677,8 @@ update() {
   fi
   write_update "$err" "$moved" "$ahead" || return 1
   cli_versions_collect || :
-  [ $restart = true ] || return 0
-  restart && return 0
+  [ $restart = true ] || return "$rc"
+  restart && return "$rc"
   write_update "the checkout moved to new code, but the restart failed; the dashboard still runs the old code" "$(jq -c '.restartFailed = true' <<<"$moved")"
   return 1
 }
