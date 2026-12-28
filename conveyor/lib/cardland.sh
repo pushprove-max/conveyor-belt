@@ -926,9 +926,9 @@ landconflict() {
   # Land it finished the review loop even on a GO. Only the port below needs review.
   if [ "${rland:-}" != owner-land ] && [ -z "$rebased" ] && [ -z "${last:-}" ] && [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]]; then
     left=''; dec=''; fileup=''
-    # Save the test commit before cardready() replaces the ready file after a documentation clash.
+    # Save either kind of pass with its scope before cardready() replaces the ready file.
     docs=$(cardpatch "$wt" ':(exclude)*.md'); docsonly "$wt.patch" "$docs" || docs=''; docpass=''
-    if [ -n "$docs" ] && testedhere "$wt"; then docpass=$(passedcommit "$wt") || return 1; fi
+    if [ -n "$docs" ] && deferred=batch testedhere "$wt"; then docpass=$(passedcommit "$wt" :batch) || return 1; fi
     rebased=1; caught=1; locked giveway "$c" "$wt"; why=$t; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     # It waits for room before the reset, so the session starts on main as it is once the wait ends.
     cf=$(conflictof "$wt" "$old" "$why") || cf='{}'; caphold "$c" "$n" "$wt" rebase '' "$cf" # cf: what conflicted, on its start lines (conflictof())

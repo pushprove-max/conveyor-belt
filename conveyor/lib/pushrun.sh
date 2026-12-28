@@ -24,7 +24,7 @@
 # past (pushfile()), and its excerpt the failed files' output (failexcerpt()), so the loop pushes again only
 # after main moves and, for a batch, all matching fix cards close or land (checkheld()). It fails then, and when
 # its worktree or the test slots cannot be had (kind transport, tried again later). With the push check off
-# (pushcheck()), it runs nothing and the push goes on.
+# (pushcheck()), it runs nothing unless batching is on or a landing still owes checks.
 # The start of the reason of a push the run before it failed (checkheld() reads it).
 PUSHRAN='the run before the push failed'
 PUSHBATCHFAIL='Batch checks failed: '
@@ -79,12 +79,14 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   [ -n "$tc" ] || pass+=" checks"
   [ "$(cat "$tested" 2>/dev/null)" != "$pass" ] || return 0
   rm -f "$wt.log" "$wt.at.log"
-  # With the rule Push after a combined test run on, a push the run cannot test is not made: it fails, kind transport,
+  # When batch checks are due, a push the run cannot test is not made: it fails, kind transport,
   # and is tried again later, once the pack can run one test file.
   if [ -n "$tc" ] && [ -z "$fc" ] && { [ -z "$lm" ] || [ "$lm" = runner ] || [ -n "$(listwhy "$MAIN" "$tc" "$lm")" ]; }; then
     echo "conveyor: $PUSHNOFILE" >&2
     [ -n "$batch" ] || return 0
-    record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --arg r "$PUSHNOFILE; the rule Push after a combined test run holds the push until they can run" '{sha: $s, reason: $r, sec: 0, kind: "transport"}')"
+    why='the rule Push after a combined test run holds the push until they can run'
+    [ -z "$owed" ] || why='the push must wait for the tests and project checks a landing put off'
+    record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --arg r "$PUSHNOFILE; $why" '{sha: $s, reason: $r, sec: 0, kind: "transport"}')"
     return 1
   fi
   [ -n "$rows$batch" ] || { echo "$pass" > "$tested"; return 0; }

@@ -23,7 +23,7 @@ batchcard() { # <push> <pushbatch> <change> <before> <after> [spine]
     .test.checkCommand = "echo check-$CONVEYOR_CHECKS_BASE >> \"$STUB/ran\"; test ! -f broken" |
     .test.fileCommand = "echo $CONVEYOR_TEST_FILE >> \"$STUB/ran\"; :"'
   loop control rules "push=$1" "pushbatch=$2" >/dev/null || fail "batch rules"
-  fx_wt "$3" s.test.sh : a.js old
+  fx_wt "$3" s.test.sh : a.js old "${BATCHMAIN[@]}"
   # shellcheck disable=SC2016 # expanded by fx_in
   fx_in 'cd "$R" || exit 2
     lockfn=$(declare -f locked)
@@ -90,6 +90,59 @@ t_batchcardowed() {
   [ "$RC" = 0 ] && grep -qx s.test.sh "$STUB/ran" && grep -qx "check-$before" "$STUB/ran" &&
     [ "$(git -C "$origin" rev-parse main)" = "$before" ] ||
     fail "deferred checks lost on rule change: $(cat "$T/$CASE/run.out" "$STUB/ran" 2>&1)"
+}
+
+batchdocs() { # <pushbatch during rebuild>
+  local BATCHMAIN=(note.md old)
+  # shellcheck disable=SC2016 # expanded by fx_in
+  batchcard on on 'echo : > o.test.sh && echo card > note.md' '' '
+    [ "$(cat "$STUB/ran")" = o.test.sh ] || exit 4
+    echo main > note.md && git commit -qam main || exit 5
+    t=$(locked land "$c" "$n" "$wt" "docs (#7)" "{}") && exit 6
+    [[ $t == "rebase onto main conflicts: "*note.md* ]] || { echo "$t"; exit 7; }
+    deferred="" rebased="" ported="" last=""
+    caphold() { :; }; checked() { :; }
+    session() {
+      bash "$HERE/conveyor.sh" control rules pushbatch='"$1"' >/dev/null &&
+        echo : > "$1/o.test.sh" && echo resolved > "$1/note.md" && echo "{}"
+    }
+    landconflict
+    [ "$go" = next ] && [ -n "$docpass" ] && [ ! -e "$wt.whole" ] || exit 8
+    readyput "$wt" "{issue, msg, extra}" || exit 9
+    claimflag() { return 2; }; cardlanding
+    jq -e ".tested and .batchChecks" "$wt.ready" || exit 10
+    cardtest
+    [ -z "$go" ] && [ "$rc" = 0 ] && locked land "$c" "$n" "$wt" "docs (#7)" "{}"'
+}
+
+# A Markdown rebuild promoted an own-only pass and skipped the Spine when batching went off.
+t_batchdocsoff() {
+  batchdocs off
+  grep -qx check- "$STUB/ran" && grep -qx s.test.sh "$STUB/ran" ||
+    fail "missing checks before push: $(cat "$STUB/ran")"
+  fx_in 'cd "$R" && push c7 7'
+  [ "$RC" = 0 ] && [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$(git -C "$R" rev-parse HEAD)" ] ||
+    fail "checked rebuild did not push: $(cat "$T/$CASE/run.out")"
+}
+
+# Reusing a Markdown pass must leave the deferred checks on the landing.
+t_batchdocson() {
+  batchdocs on
+  [ "$(cat "$STUB/ran")" = o.test.sh ] && [ "$(st 'select(.step == "landed") | .batchChecks')" = true ] ||
+    fail "rebuild reran tests or lost batchChecks on landing"
+}
+
+# A push held for deferred checks blamed a rule the owner had turned off.
+t_batchowedreason() {
+  local reason
+  # shellcheck disable=SC2016 # expanded by fx_in
+  batchcard on on 'echo fixed > a.js' '' 'locked land "$c" "$n" "$wt" "fixed (#7)" "{}"'
+  loop control rules pushbatch=off >/dev/null || fail "disable batching"
+  tune 'del(.test.fileCommand) | .test.list = "runner"'
+  fx_in 'cd "$R" && ! push c7 7'
+  reason=$(st 'select(.step == "push" and .result == "fail") | .reason')
+  [ "$RC" = 0 ] && [[ $reason == *"project checks"* && $reason != *"Push after a combined test run"* ]] ||
+    fail "wrong hold for owed checks: $reason $(cat "$T/$CASE/run.out")"
 }
 
 # A main-red fix must check the whole failed range and run the Spine even with both rules on.

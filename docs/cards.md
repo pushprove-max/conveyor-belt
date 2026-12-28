@@ -2266,7 +2266,8 @@ needs `test.fileCommand`, or a `test.list` form that can give the test command o
 on without the run. With `push.check` off, or the Rules tab's **Test before a push** Off, the push goes on without
 the run too ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). These two do not apply while the
 Rules tab's **Push after a combined test run** is On or a landing still needs deferred tests. Then the run always runs before the push, and when it cannot run
-one file, the push is held. If Conveyor cannot read the pack, the landing records or the commits to check,
+one file, the push is held. If a landing put off its tests and project checks, the reason names those checks
+even if you turned the rule off during a Markdown rebuild. If Conveyor cannot read the pack, the landing records or the commits to check,
 it reports the error and holds the push. The last tested commit stays the same.
 
 Each push writes the pre-push hook's output, as it comes, to a log of its own: `pushlogs/<time>-<process>.log` in the
