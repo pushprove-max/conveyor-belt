@@ -231,13 +231,8 @@
     el.append(row('nightly', name, "the loop runs the pack's whole test on main beside the cards, once a day at the pack's time or at most once an hour. It is off by default",
       seg(name, nOn, nOff), line));
   }
-  // A missing rules.bugproof leaves "Prove a bug card's tests" Off and editable.
   // A missing rules.failfast disables "Stop a card's tests at the first failure".
   function rulesTestChecks(el, r) {
-    const proof = r.bugproof === true, title = ROWCOPY.bugproof[0];
-    el.append(row('bugproof', ...ROWCOPY.bugproof, seg(title,
-      choice('On', 'bugproof-on', `${title}: on`, proof, () => { if (!proof) send('rules', ['bugproof=on'], null, ['rules', ['bugproof=off']]); }),
-      choice('Off', 'bugproof-off', `${title}: off`, !proof, () => { if (proof) send('rules', ['bugproof=off'], null, ['rules', ['bugproof=on']]); }))));
     const h = S.ctx.h, on = r.failfast !== false, known = typeof r.failfast === 'boolean', name = "Stop a card's tests at the first failure";
     const fOn = choice('On', 'failfast-on', `${name}: on`, on, () => { if (!on) send('rules', ['failfast=on'], null, ['rules', ['failfast=off']]); });
     const fOff = choice('Off', 'failfast-off', `${name}: off`, !on, () => { if (on) send('rules', ['failfast=off'], null, ['rules', ['failfast=on']]); });

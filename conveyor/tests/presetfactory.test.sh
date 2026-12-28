@@ -48,7 +48,7 @@ t_presetfactory() {
   jq -e '.fixSession == "resume"' "$ST/control.json" >/dev/null || fail "Factory default forced cold fixes"
   lanes='[["release","issue","followup","test"],["release","issue","followup","test"],["release","issue","followup","heal","test"],["release","issue","followup","heal","test"],["release","followup","heal","test","issue"],["release","followup","heal","test","issue"],["red","hand","followup","issue"],["followup","issue","heal"]]'
   fx_in 'ctl | jq -c "[.cap, .lanes, .start, .rules.push, .landAs, .prMerge, .guard, .preset.id, .preset.version, .preset.set.rules.bugproof, .rules.bugproof]"'
-  [ "$(cat "$T/$CASE/run.out")" = "[8,$lanes,\"held\",true,\"pr\",\"release\",null,\"factory-default\",4,false,false]" ] \
+  [ "$(cat "$T/$CASE/run.out")" = "[8,$lanes,\"held\",true,\"pr\",\"release\",null,\"factory-default\",4,null,null]" ] \
     || fail "preset apply factory-default did not set the recommended rules: $(cat "$T/$CASE/run.out") / $out"
   fx_in 'ctl | jq -c "[.model, .reviewer, .judge, .tests, .fix, .testFix, .account, .reviewAccount]"'
   [ "$(cat "$T/$CASE/run.out")" = "$seats" ] || fail "preset apply factory-default changed a seat or an account: $seats -> $(cat "$T/$CASE/run.out")"

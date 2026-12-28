@@ -201,9 +201,9 @@ CONTROL=${STATE%/*}/control.json  # the control record; the snapshot reads its o
 # shellcheck disable=SC2034 # read by lib/control.sh, which conveyor.sh sources beside this file
 HOLDLOG=${STATE%/*}/holds-dropped.jsonl
 # The slices a withdrawal held that no one held before it, {"<issue>": the time of the hold} (splitfence(),
-# lib/grow.sh): a later card that keeps one queues it again (splitplace(), lib/slices.sh); a hold of anyone else stays.
+# lib/splithelpers.sh): a later card that keeps one queues it again (splitplace(), lib/slices.sh); a hold of anyone else stays.
 # A `control hold` of one takes its note away, as the hold is then the holder's (splitunnote(), lib/control.sh).
-# shellcheck disable=SC2034 # read by lib/grow.sh and lib/control.sh, which conveyor.sh sources beside this file
+# shellcheck disable=SC2034 # read by lib/splithelpers.sh and lib/control.sh, which conveyor.sh sources beside this file
 SPLITHELD=${STATE%/*}/split-held.json
 # The issues held for their card's question that no one held before it, {"<issue>": "<card>"} (askhold(),
 # lib/control.sh): a retry not the owner's, after the owner's decision, releases such a hold (retryagain(),
@@ -601,7 +601,7 @@ FIELDS=number,title,body,labels,milestone,createdAt,authorAssociation,stateReaso
 # label <fu> (FOLLOWUP) whose body ends with the line HELDLINE writes (white space after it allowed): a follow-up of a
 # FILE option filed held (askfiled(), lib/decision.sh, writes it as the body's last line), held until the owner releases
 # it (startSeen), also before its control hold is saved. Bug: the line read anywhere held an issue that quoted it in a
-# fenced example. It reads the body's ownbody when the issue has one (ownbodied(), lib/grow.sh: the text without its
+# fenced example. It reads the body's ownbody when the issue has one (ownbodied(), lib/splithelpers.sh: the text without its
 # code, as the one fence reader reads it), as the pick's issues have. Bug: a fence opened and never closed, which
 # GitHub shows to the body's end as code, held an issue whose last line quoted the line.
 # shellcheck disable=SC2034 # read by lib/pick.sh, lib/control.sh, lib/followups.sh and lib/snapshot.sh, sourced beside this file
@@ -649,15 +649,15 @@ fromtext() { # <issue number>
   return 0
 }
 # The parent issue N of a slice of a split (a line of its own text, not quoted and not in a code fence, opens
-# "Follow-up of #N: slice <i> of <n>. Conveyor card ", lib/slices.sh, lib/grow.sh), filed as an issue or as a card with
+# "Follow-up of #N: slice <i> of <n>. Conveyor card ", lib/slices.sh, lib/splithelpers.sh), filed as an issue or as a card with
 # no issue; nothing for any other issue. The note is read on any such line, as the pick reads it (bodylines of
-# ownbodied(), lib/grow.sh; splitwait, snapshot/upnext/): an owner may write above it. Bug: only the first line was read,
+# ownbodied(), lib/splithelpers.sh; splitwait, snapshot/upnext/): an owner may write above it. Bug: only the first line was read,
 # so a part with a line above its note was picked but lost its parent's text (the lint gate stopped it for a policy
 # file only its parent names). cardmockup() (lib/mockup.sh), lintcalled() (lib/lint.sh) and parentbrief() and
 # inherit() (lib/prompts.sh) call it.
 sliceparent() { # <issue json>
   local j
-  declare -F ownbodied > /dev/null || . "${BASH_SOURCE[0]%/*}/grow.sh" 2>/dev/null || return 0
+  declare -F ownbodied > /dev/null || . "${BASH_SOURCE[0]%/*}/splithelpers.sh" 2>/dev/null || return 0
   j=$(jq -c '[.]' <<<"$1" 2>/dev/null) && j=$(ownbodied "$j" 2>/dev/null) || return 0
   jq -r "$BODYLINES"'.[0] | first(bodylines[] | capture("^Follow-up of #(?<p>[1-9][0-9]{0,8}): slice [0-9]+ of [0-9]+\\. Conveyor card ").p) // empty' <<<"$j" 2>/dev/null
 }
@@ -689,7 +689,7 @@ sliceget() { # <parent number> <part issue number, 0 for a card with no issue> [
 # 0 when the records make the part a part of a split of #<parent>: a GitHub issue <number> is on the filed list of a
 # split or grown line of #<parent> (the lines wassplit() reads); a card with no issue (<number> 0) is <card>, whose
 # entry in TACARDS names #<parent> as its parent with the label "Split part of #<parent>" (splitcards(), lib/slices.sh;
-# growparts(), lib/grow.sh, whose grown line of a part with no issue is under issue 0). 1 otherwise.
+# legacy splits, whose grown line of a part with no issue is under issue 0). 1 otherwise.
 slicepart() { # <parent number> <part issue number> [<part card>]
   [[ $1 =~ ^[1-9][0-9]*$ && $2 =~ ^[0-9]+$ ]] || return 1
   if [ "$2" != 0 ]; then

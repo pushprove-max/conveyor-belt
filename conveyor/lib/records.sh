@@ -504,10 +504,11 @@ line() { # <card> <issue> <step> <result> [extra json]
   # The waits noted since the card's last line (lib/waits.sh: of a wait open, its ended seconds); a line that holds none (HOLDSWAITS) leaves them for the next line.
   # A start line has reloadSec: the seconds its code reload took (began(), lib/card.sh), 0 from a writer with no reload.
   { [ ! -s "$CARDS/$1.waits" ] && [ ! -s "$CARDS/$1.waits.cap" ]; } || w=$({ cat "$CARDS/$1.waits" "$CARDS/$1.waits.cap" 2>/dev/null || :; } | jq -cRn '[inputs | fromjson? | objects | select((.name | type == "string") and (.sec | type == "number")) | {name, sec}]' 2>/dev/null) || w='[]'
-  printf '%s' "$x" | jq -c --arg c "$1" --argjson i "$2" --arg s "$3" --arg r "$4" --arg repo "$REPO" --argjson p "$p" --argjson w "$w" \
+  printf '%s' "$x" | jq -c --arg c "$1" --argjson i "$2" --arg s "$3" --arg r "$4" --arg repo "$REPO" --argjson p "$p" --argjson w "$w" --arg pstart "${pstart:-}" \
     '. as $x | {card:$c,issue:$i,step:$s,time:(now|todate),tokens:{claude:0,codex:0},result:$r,sha:"",reason:"",repo:$repo} * $x | .reason |= .[0:1500]
      | if $p != null then .pick = $p else . end
      | if $s == "start" then .reloadSec //= 0 else . end
+     | if $s == "push" and $r == "fail" and $pstart != "" then .started = $pstart else . end
      | if ('"$HOLDSWAITS"' | not) then . else
          ($w + (if $s == "test" and (.wait | type == "number") then [{name: "slot", sec: .wait}] else [] end)
           + (if $s == "review" and (.judge | type == "object") and (.judge.sec | type == "number") then [{name: "judge", sec: .judge.sec}] else [] end)
@@ -640,7 +641,7 @@ stepsusd() {
 }
 # What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions, reviews
 # and keep-warm pings (warm lines: warmstop(), lib/claudelast.sh; one with no usage reached no model and costs
-# nothing, so it leaves no total unpriced), the judge calls of a grown change (grown lines: growcheck(), lib/slices.sh)
+# nothing, so it leaves no total unpriced), the judge calls of a grown change (grown lines: legacy records)
 # and of the fast resolver (fit lines: fitrec(), lib/claim.sh), hidden tests and release notes, each with usage or unread (a call
 # whose usage could not be read, so the total is unpriced), their step lines hold (stepsusd), a failed one a blocked line keeps (spent) too, and each judge call a review line (or that failed session) holds in its judge, a step of its own as the Board's trial cost prices it (swe_cost(),
 # bench/swe.sh): a judge with no sec (judgecall() writes it once a call ran) ran no call and costs nothing. Each is at

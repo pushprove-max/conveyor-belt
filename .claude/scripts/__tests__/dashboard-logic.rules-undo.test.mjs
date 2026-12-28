@@ -23,7 +23,7 @@ const stamps = (ns, at) => Object.fromEntries(ns.map((n) => [n, at]));
 const plain = (v) => JSON.parse(JSON.stringify(v));  // the vm's arrays as this realm's
 const T1 = '2026-01-02T03:04:05Z', T2 = '2026-01-02T03:04:09Z', T3 = '2026-01-02T03:04:12Z';
 const MOVES_ROWCOPY = {
-  willcheck: ['What the review will check'], bugproof: ["Prove a bug card's tests"], p3fix: ['Fix P3 review findings'],
+  willcheck: ['What the review will check'], p3fix: ['Fix P3 review findings'],
   batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'],
 };
 const moves = (S) => part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: MOVES_ROWCOPY, list, S });

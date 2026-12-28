@@ -16,8 +16,8 @@
 # mainRed), test (a Tests page card: its file; a flaky-test issue: its title, lib/flaky.sh), followup (a review
 # follow-up with no GitHub issue: an entry, which has no number, with the follow-up label $fu, but a split part, whose
 # label is "Split part of #<n>", lib/slices.sh), else issue: a GitHub issue with that label is one too.
-# cardorigin() below reads a slice's header with sliceby() (GROWSLICE, lib/grow.sh), which CARDKIND carries.
-[ -n "${GROWSLICE:-}" ] || . "${BASH_SOURCE[0]%/*}/grow.sh" || return 1
+# cardorigin() below reads a slice's header with sliceby() (GROWSLICE, lib/splithelpers.sh), which CARDKIND carries.
+[ -n "${GROWSLICE:-}" ] || . "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1
 CARDKIND=$GROWSLICE'def cardkind($fu): ((.labels // []) | map(if type == "object" then .name else . end)) as $l
   | (.label // "" | tostring) as $k | (.body // "" | tostring) as $b
   | if ($k | startswith("Self-heals batch")) or ($b | startswith("Conveyor'"'"'s self-heals list holds the findings")) then "heal"
@@ -31,7 +31,7 @@ CARDKIND=$GROWSLICE'def cardkind($fu): ((.labels // []) | map(if type == "object
 # (kind red), release-fix (kind release), other (kind heal or hand: a self-heals batch or a land-branch card), split-slice
 # (a split part: an entry labelled "Split part of #<n>", or a GitHub issue with the follow-up label $fu whose body has
 # as its first line the slice header splitfile() writes, "Follow-up of #<n>: slice <i> of <k>. Conveyor card <card> ", read
-# by sliceby(), lib/grow.sh), review-followup (an entry or a GitHub issue with the follow-up label $fu, as followups()
+# by sliceby(), lib/splithelpers.sh), review-followup (an entry or a GitHub issue with the follow-up label $fu, as followups()
 # files it), github-issue (any other GitHub issue), else other (a Tests page or suite plan card). Bug: a GitHub issue
 # whose author wrote such a first line, with no follow-up label and no filing card, was counted a split slice.
 # cardorigin($fu; $filed): the same, with $filed the issues the split lines of the card records name as filed

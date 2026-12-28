@@ -251,15 +251,14 @@ PROBLEMS_BODY = r'''
               "push ran out of time: the pre-push hook killed its checks\($how), so the check it stopped gave no result and no fix card is made\(if .loop == true then ", and nothing is asked of you" else "" end)"] end
         elif $pushheld or (.time | fromdate) - (.pushFailingSince | fromdate) > $push then ["push", "push failing", "", "the push has failed since \(.pushFailingSince): \(.pushError.reason // "" | one)"]
         else empty end),
-    # A push that went on after a pre-push hook failed naming test files that each passed alone, and the same commit
-    # then passed the hook (health pushFlaky, conveyor/lib/push.sh pushone()): once a push. Not "will not pass on a retry": they passed alone. Only an issue
+    # A file can pass alone after failing before the push or in its hook. Wake once per push. Only an issue
     # its held list names (the issues of the push that the control record holds now: health() in conveyor/lib/views.sh,
     # and, for a kept snapshot read after a `control release`, snapprint() in conveyor/commands/snapshot.sh) is
     # "held for the owner"; a snapshot without that list (of an older engine) holds none.
     (.pushFlaky | objects | [.held | arrays | .[] | numbers] as $h | (.issues | arrays | map("#\(.)")) as $i
       | ($i - ($i - ($h | map("#\(.)")))) as $hi | ($i - $hi) as $fi
       | ["pushflaky:\(.time)", "push flaky", ($i | join(" ")),
-         "push went on: the pre-push hook failed naming \(.files | arrays | join(", ")), flaky: passed alone\(if $fi == [] then "" else "; flaky issue: \($fi | join(", "))" end)\(if $hi == [] then "" else "; held for the owner: \($hi | join(", "))" end)" | one]),
+         "push went on: failed tests: \(.files | arrays | join(", ")), flaky: passed alone\(if $fi == [] then "" else "; flaky issue: \($fi | join(", "))" end)\(if $hi == [] then "" else "; held for the owner: \($hi | join(", "))" end)" | one]),
     (.refused | arrays | .[] | objects | ["refused:\(.card):\(.since)", "full test run refused", ref, "\(ref): the test step \(.reason | one)"]),
     # The machine hold (health machineHold, conveyor/lib/mainred.sh machinehold()): once a hold, by when it began,
     # naming the failing cases too (issue 1613), each whole: one cuts only the part before them, as a case name cut

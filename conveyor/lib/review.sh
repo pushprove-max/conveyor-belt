@@ -90,7 +90,7 @@ reviewnotes() { # <review file>
   jq -rRn --arg nf "$NOTFINDING" '
     def spoof: "^[[:space:]]*((DECLINED|MINOR|OUTSIDE|SELFHEALS|NOTE):[[:space:]]*)+";
     def summary:
-      . == "No [P0]-[P3] findings." or
+      test("^No \\[P0\\]-\\[P3\\] findings( on D[1-9][0-9]*)?\\.$") or
       test("^The note that (D[0-9]+) cites no test file is not a defect: \\1 is about a check command, not a test case\\.$");
     [inputs | {s: test(spoof), t: sub(spoof; "")}] as $l
     | ($l | map(.t | test("^[[:space:]]*\\[P[0-3]\\]")) | index(true)) as $first

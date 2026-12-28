@@ -30,7 +30,7 @@ draftpoint() { # <kind> <issue|null> <line|null> <reason>
 # each piece that has text is one item.
 # unfenced <inline> <quote> <text> [<mark> [<code>]]: the text without its fenced code blocks, as the one fence reader,
 # pylib/fences.py, reads it (its text says which shapes it reads, and what <inline>, <quote>, <mark> and <code> do; with
-# <code> 1, the readers of a slice's note, ownbodied() in lib/grow.sh, and unfencedkind() in lib/followups.sh, its indented code is left out too, and with 2
+# <code> 1, the readers of a slice's note, ownbodied() in lib/splithelpers.sh, and unfencedkind() in lib/followups.sh, its indented code is left out too, and with 2
 # its loose read refuses nothing): each line it
 # keeps, with a \n after it, and 0. A text with a shape the reader does not read (a carriage return not in a CRLF line
 # end, a line that can open an HTML block, or a code fence in a quote) is refused: it prints the refusal, `line <n>: <what is there>`, and
@@ -134,7 +134,7 @@ DWSECT='def dwhead: test("^#{1,2}\\s+Done when\\s*$"; "i");
     | map(select((.i | length) == $min) | .t);
   def dwbullets($t): bulletsof(sect($t; false) // []);'
 # Strict allowlist for Conveyor-owned full-suite certification Done-when items (verified by Conveyor's out-of-sandbox
-# Test and Push-check stages). Shared by lib/donewhen.sh (DWITEMS) and lib/slices.sh (SPLITREAD, GROWREAD, splitprompt).
+# Test and Push-check stages). Shared by lib/donewhen.sh (DWITEMS) and lib/slices.sh (SPLITREAD, splitprompt).
 DWPASSRE='(?:pass(?:es|ing)?(?:\s+(?:cleanly|without\s+errors?|with\s+(?:no|zero)\s+(?:errors?|failures?)|with\s+exit\s+(?:code\s+)?0|\(exit\s+(?:code\s+)?0\)|cleanly\s+\(exit\s+(?:code\s+)?0\)))?|exits?\s+(?:with\s+)?(?:code\s+)?0|returns?\s+0|succeeds?|succeed|(?:is|remains?|stays?)\s+green|green|(?:runs?|completes?)\s+cleanly|runs?\s+and\s+pass(?:es)?)'
 # shellcheck disable=SC2034 # DWFULLSUITE is read by DWITEMS (lib/donewhen.sh) and slices (lib/slices.sh)
 DWFULLSUITE='def normcmd: gsub("^\\s+|\\s+$"; "") | gsub("\\s+"; " ") | sub("^(?:bash|sh)\\s+(?=[^-])"; "") | sub("^\\./"; "");

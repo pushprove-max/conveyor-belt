@@ -125,9 +125,9 @@ NEEDED = ("mode", "held", "now", "order", "start", "startCollaborator", "startSe
           "judgeSkipP01", "judgeAlways", "judgeRare", "depGuard", "forced", "released", "suiteAtOnce", "suiteMode", "suiteMachine",
           "fixSession")
 # The rules ctlcheck() needs, each of its type (a field of Rules, which may leave one out).
-RULES = ("never", "P0", "P1", "P2", "P3", "p3fix", "followups", "push", "visible", "lint", "willcheck", "docsfix", "bugproof", "failfast", "teststeponly", "testskip",
-         "pushbatch", "flakyheld", "overlap", "docsweeps", "harmbatch", "healbatch", "nightly", "testissues", "foremanissues", "followupissues", "releaseissues",
-         "relnotes", "splitissues", "split", "grown", "pick", "pushbatchtests", "teststep", "p2followups", "serena")
+RULES = ("never", "P0", "P1", "P2", "P3", "p3fix", "followups", "push", "visible", "lint", "willcheck", "failfast", "teststeponly", "testskip",
+         "pushbatch", "flakyheld", "docsweeps", "harmbatch", "healbatch", "nightly", "testissues", "foremanissues", "followupissues", "releaseissues",
+         "relnotes", "splitissues", "split", "pick", "pushbatchtests", "teststep", "p2followups", "serena")
 
 
 def unwhole(c, f):

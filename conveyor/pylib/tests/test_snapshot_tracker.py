@@ -220,7 +220,7 @@ class SnapshotTrackerTest(unittest.TestCase):
             m = snap_healthrun.Machine(fake_f, {}, None, lambda: None, NOW)
             k = mock.Mock(redpush=[], cards="", unknown=None)
             v = {"m": m, "now": NOW, "files": {"live": {}, "proof": {}, "testout": {}}, "gone": [],
-                 "st": {"engine": None, "cards": {}}, "ahead": [], "carry": [], "own": {}, "guard": None,
+                 "st": {"engine": None, "cards": {}}, "ahead": [], "nt": [], "own": {}, "guard": None,
                  "pool": None, "host": None, "cyc": [], "bf": bf, "pl": None, "lp": None, "lm": None}
             out = snap_healthrun.body(fake_f, k, {}, [], [], v)
         self.assertEqual(out["trackerType"], "gitlab")

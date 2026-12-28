@@ -167,7 +167,7 @@ dispatchretry() { # <part>
 }
 # stop, under the lock: which of the loop's cards in progress end, given as "<pid> <card>" lines. A card that
 # has begun filing its follow-ups or landing (read past a fit's or lint's start line: stepline, lib/records.sh) is
-# left to finish: stopped there, it could leave filed issues with no landing. So is a card that has begun filing the slices of a split (splitcheck(), growcheck(): lib/slices.sh) or has
+# left to finish: stopped there, it could leave filed issues with no landing. So is a card that has begun filing the slices of a split (splitcheck(): lib/slices.sh) or has
 # filed them: stopped, its issue would go back to the queue with its slices open. Under the lock, none of them can
 # begin either while this asks. A card that waits at its land step for a release run (releasewait(), lib/push.sh),
 # or after a landing that failed waits for room under the cap (caphold(), lib/cardland.sh), or waits for its seat's CLI (seatwait(), lib/control.sh: its live record names the CLI, so a filed line before it does not spare it), has begun neither (it files its follow-ups only once it has landed), and ends (bug #1076:

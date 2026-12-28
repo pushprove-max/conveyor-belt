@@ -302,15 +302,15 @@ cards() {
 # the card it waits on and was brought up to date within STUCK seconds); unpushed (card, issue, sha, since): the landed commits in main that neither the last push that worked nor
 # origin's main as last seen here holds; pushError (time, sha, reason, kind: check, transport or timeout (a push line
 # with timedOut: its pre-push hook ended at its own time budget), with timeouts, the failed pushes of that commit in a
-# row at the end that timed out, check: the check that
+# row at the end that timed out, failedChecks: all failures when recorded, check: the first check that
 # failed, card and issue, and log, the push's log, and excerpt, the failed test files' part of a failed check's output (hookexcerpt(), lib/pushrun.sh), when its push line names them: the landing it was pushed for; and, of a
 # failed check, fix: its fix card, {card, issue, state} as a card waited on is named (state queued, card null, when the loop
 # has not picked it yet), the card of the last push entry of that check in the main-red record (redfix.sh pushred()),
 # else null, and needsYou: whether the owner must act (no loop runs to pick it or push it; or it is blocked, closed or
 # gone, or not picked yet while the loop is not running by its control record (state: paused, stopped; pick() picks
 # none), or it landed while the rule Push when a card lands is off, so no loop pushes it: owed(), lib/push.sh); the last failed push since the oldest of those landed, else null), pushFailingSince (the first such failure, else null) and pushFails (how many such failures); pushFlaky (time, card,
-# issue, files, issues, held: those of the issues the control record holds now, none when it cannot be read; the last pushed line whose push went on after a pre-push hook failed naming test files that
-# each passed alone and the same commit then passed the hook, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
+# issue, files, issues, held: those of the issues the control record holds now, none when it cannot be read; the last pushed line with files that
+# passed alone after failing before the push or in its hook, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
 # {pid, since, started, sha, stage: as pushing() in lib/push.sh writes it, log, sec: the seconds since its stage
 # began, line: the newest line of its log or its last "N/M passed", tail: the last 20 lines of its log that are not
 # blank, each cut at 300 characters, stale: its process is gone and it did not end, cards: the cards it carries, each {card, issue},
@@ -459,7 +459,7 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # linesum() runs it as the view health of pylib.views (the form health of pylib/snapshot/linesum.py), which makes the
 # same lines; this jq names that form to linesum().
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
-    elif .step == "blocked" then {reason, retriedAt, retriedBy, filing} elif .step == "landed" then {sha, filing} elif .step == "push" then {sha, reason, kind, timedOut, check, log, excerpt} elif .step == "pushed" then {pr, flaky}
+    elif .step == "blocked" then {reason, retriedAt, retriedBy, filing} elif .step == "landed" then {sha, filing} elif .step == "push" then {sha, reason, kind, timedOut, check, failedChecks, log, excerpt, started} elif .step == "pushed" then {pr, flaky}
     elif .step == "picked" then {mainRed, testFile, noIssue, entry} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
@@ -841,6 +841,8 @@ health() {
        waitingOnCard: [$c[] | select(.end == null and atclaim) | $live[.card] as $v | {card, issue, since: $v.at, waitsOn: holder($v.waits.on)}],
        unpushed: $un, pushError: ($fail | last | if . then {time, sha, reason, kind: (if .timedOut == true then "timeout" else .kind // null end), check: (.check // null), card, issue} + (if .log then {log} else {} end) + (if .excerpt then {excerpt} else {} end)
          + (if .timedOut == true then .sha as $s | {timeouts: ($fail | reverse | map(.timedOut == true and .sha == $s) | index(false) // length)} else {} end)
+         + (if .started then {started} else {} end)
+         + (if .kind == "check" and .failedChecks then {failedChecks} else {} end)
          + (if .kind == "check" then .check as $k | {fix: ([$rd[0][]? | select(.check == $k)] | last | if . == null then null elif .card == null then {card: null, state: "queued"} else holder(.card) end
            # A queued one under a loop limited by --only (only: true) is never picked by it either.
            | if . == null then null else . + {needsYou: ($loop != true or (.state | IN("blocked", "closed", "gone") or (. == "queued" and ($state != "running" or $only)) or (. == "landed" and $ctl.rules.push == false)))}

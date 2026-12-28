@@ -48,7 +48,7 @@ switchcode() { # <card> <the step it begins>
       ! grep -qxF "$f () " "$tmp/load" || { why="the new code changes $f(), which the card is running in"; break; }
       [ "$f" != card ] || break
     done; fi
-  [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" && lintcmdline > "$tmp/lint" ) >/dev/null 2>&1 \
+  [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" "$1" && lintcmdline > "$tmp/lint" ) >/dev/null 2>&1 \
     || why=${why:-"the new code could not make the card's rules, header and settings"}
   [ -n "$why" ] || [ ! -e "$CARDS/$1.briefs/lint.cmd" ] || mv -f "$tmp/lint" "$CARDS/$1.briefs/lint.cmd" 2>/dev/null || why="the new code's lint line for the card could not be saved as $CARDS/$1.briefs/lint.cmd"; [ -n "$why" ] || mv -f "$tmp/settings" "$CARDS/$1.settings" 2>/dev/null || { why="the new code's settings for the card could not be saved as $CARDS/$1.settings"; [ ! -e "$CARDS/$1.briefs/lint.cmd" ] || lintcmdline > "$CARDS/$1.briefs/lint.cmd"; } # the Stop hook's lint line (lintbrief(), lib/lint.sh) from the CODE the new settings run their hooks from, or the old one again when the card keeps its old settings. Bug: it kept the old CODE, so the new hook refused it and ran no lint
   if [ -z "$why" ]; then
@@ -180,6 +180,9 @@ loadseen() {
   if [ -n "$sk" ]; then h=$sk; elif [ -n "$sf" ]; then h=$SPEEDREVIEW; fi
   more=$(reviewseen "$wt" "$h") \
     || { block "$c" "$n" "$wt" "review $pass: ${more:-the engine could not read the commit trailers of the card}"; return 1; }
+  if [ -z "$sk$sf" ] && [ ! -s "$wt.unfixed" ] && bugfirst "$issue" >/dev/null; then
+    more+=$'\n\n'"$BUGREVIEW"$'\nThe check did not run. Judge whether each new test would fail without the fix.'
+  fi
   cseen=$(git -C "$wt" hash-object --stdin <<<"$more") || cseen=''
 }
 # The commit message of a card of an issue: its subject from the pack's type label (fix, else feat) and area prefix
@@ -306,7 +309,7 @@ card() { # <card> <issue> [<branch> <tip>]
   local reviewcount='' atmax='' vfix=''
   local vrule=on rounds=0 rep hard hardrounds refix='' waitsec=0 behind='[]' cpid ctree chead cseen own kept='' docpass='' docs parsecheck='' fitafter='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
   local sv sc scr ids fl kwp='' # kwp: the keepwarm() handle (warmon(), lib/claudelast.sh) that keeps the session a fix would resume warm from the build's end through the checks before the review (cardbuild()) and while a review pass's review and judge run (cardreview()), which warmoff() ends and records before each build, fix or rebase session (began()), an end line and card()'s return; sv, sc: a review's survived findings and whether it found more of the same kind (donewhen.sh sameclass()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
-  local grown='' pretested='' tbefore='' pretfix='' pretold='' # pretold: the section on pretest()'s run (pretestseen(), lib/judgerun.sh) for the review right after it, cleared once that review has run; grown: the judge was asked about the size of its change (growcheck(), lib/slices.sh); pretested: pretest() ran or was skipped, once a card, and is not due again until a test-fix round; tbefore: review while pretest() runs, the before field of its test lines (cardfailed()); pretfix: the test-fix rounds (tfix) given before the first review
+  local pretested='' tbefore='' pretfix='' pretold='' # pretold: the section on pretest()'s run (pretestseen(), lib/judgerun.sh) for the review right after it, cleared once that review has run; pretested: pretest() ran or was skipped, once a card, and is not due again until a test-fix round; tbefore: review while pretest() runs, the before field of its test lines (cardfailed()); pretfix: the test-fix rounds (tfix) given before the first review
   local rline='' ended='{}' stop='' finend='{}' earlyend='' fe # rline, ended, stop: a review's line before it is written, and why the loop ended (loopstop()); finend, earlyend, fe: why the loop of a port's kept review ended, and the stop the filed line carries
   local lfixkeys lfixsessions
   local lfix='' lintfixed='' cfix='' cland='' cwaived='' adfix='' lrelint='' # lrelint: set once a review stands for the change (the end of cardreview()), so the start line of the review gate's lint run after it is not marked before "review" (lintgate(), lib/lint.sh); a pass that went on before its review (a fix of pretest()'s run, go=next) leaves it unset; cwaived: the owner's reason for letting its change past the persisted-contract check (contractgate(), lib/contract.sh), for its landed line; adfix: the reviewer's findings on its ALREADY-DONE line, which its one rebuild is told (nochange(), alreadyfix()); lfix: the change the landing gate's lint fix left, its cardpatch() (lintgate(), lib/lint.sh); lintfixed: a lint fix at the review or landing gate (lintgate() returned 2) ran after the last review fix or test fix, which clear it: below reviewsmax the review after it gets no P0 or P1 fix round (afterreview()); cfix: the BLOCKED lines its persisted-contract fix sessions were given, one a line (contractgate(), lib/contract.sh); cland: those its landings were refused with (cardland(), lib/cardland.sh)
@@ -447,7 +450,7 @@ cardopen() {
       [ -n "$ierr" ] || berr=$(brieferrline '^conveyor: .*Chain' "could not make the brief for $([ "$n" != 0 ] && printf '#%s' "$n" || printf 'card %s' "$c")" "${berr:-}")
       block "$c" "$n" "$wt" "brief: ${ierr:-$berr}"; return; }
   rules=$(cardrules "$issue") || { block "$c" "$n" "$wt" "brief: ${rules:0:400}"; return; }
-  err=$(cardsettings "$wt.settings" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
+  err=$(cardsettings "$wt.settings" "$c" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
   [ -z "$br" ] || b+=$'\n\n# This card skipped the build\nIts change is the change of branch '"$br"$' against main. It is already in this worktree, staged: review that change, or fix what you are told to fix in it. Do not build it again.'
   local base=$b attempts
   b=''
@@ -540,11 +543,7 @@ cardbuild() {
     t=$(willtimed "$wct" "$t")
     [ "$n" != 0 ] || redbrief "$c" "$n" "$br" # askowner may have added a decision to the card body
     causekept "$wt" "$issue"; checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$t" || return # checked() starts the keep-warm ping (warmon(), lib/claudelast.sh) that keeps the build's session warm through the checks below and in cardreview(); each repair among them ends it (began()) and starts it again (its own checked())
-    # With Prove a bug card's tests on, the tests it adds or changes must fail on main's code without the fix
-    # (bugproof.sh bugproof(); a change that selects no test of its own is proved by the test files its issue's Done-when names,
-    # and goes on unchecked when it names none). When none does, or it adds none, it goes back to its build session once, told why; when the check
-    # still does not hold after it, the card is blocked with that reason and no review. The review is shown the
-    # check's result. A bug card that speeds up one test file (speedproof.sh speedfile()) is checked by speedproof.sh speedproof() instead, and one
+    # A bug card that speeds up one test file (speedproof.sh speedfile()) is checked by speedproof.sh speedproof() instead, and one
     # that optimizes one (speedproof.sh speedfile() with OPTIMIZE, REWRITE: Rewrite as a direct check, #778, or SPLIT: Split it, #1330) by speedproof.sh optproof(): when the change does not do what its issue's verdict
     # asks, its files cost more than the limit set for its verdict (by speedproof(), or by optproof() for a merge that removes the file), a split takes more CPU seconds than it may, or a file does not pass, the card is blocked with that reason and no review (here and, as below, before each later review: pt), its blocked line
     # carrying the check's version (SPEEDCHECK, lib/speedproof.sh). One that fixes the failures of one (speedproof.sh speedfile() with
@@ -564,7 +563,7 @@ cardbuild() {
       ! cardhung "$c" "$n" "$wt" build || return 0; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" build || return 0
     elif sf=$(speedfile "$issue" "$MAKERUN"); then
       sk=$RUNREVIEW; mk=$sf; runproof "$wt" "$sf" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }; ! cardhung "$c" "$n" "$wt" build || return 0
-    else
+    elif [ "$n" = 0 ]; then
       # A run on main that gave no result for a test file, twice (bugproof.sh bugproof() exit 2), is blocked with that reason: a
       # build session cannot repair the runner. A main-red fix card is proved by main's failing cases (bugproof.sh redproof()):
       # one that does not hold is blocked with that reason (exit 2), and one whose every case passes on main without
@@ -683,13 +682,7 @@ cardreview() {
     # Same-file cards review in parallel: no claim and no wait before a review. They line up only to land (at
     # settle() below), and a card is reviewed again there only when an earlier landing changed the lines it changed,
     # or when an ordered card went past it and main moved meanwhile (then even when its patch still applies).
-    # A change grown past the pack's split.growFiles, or a split part's past split.partFiles (growcheck(), lib/slices.sh): asked once a card; split, its one
-    # fix session dropped the slices' parts, so this review reads the whole change, not that fix alone, and the
-    # review gate runs again on what that fix left; a change it left empty goes to nochange(). Once asked (grown), each later review, and the review after a lint fix of the split's pass, first checks the change against the open slices of a stopped grown filing (growbeside(), lib/grow.sh), as growcheck() does: not a split part's (issue 0), which has no GitHub follow-ups. Bug: a fix session added a file of such a slice after the one check, and the change landed beside it.
-    if [ -z "$grown" ] && [ -z "$br" ]; then growcheck "$c" "$n" "$wt" "$issue" "$sprompt"; case $? in 1) return ;; 2) refix=''; cardgit "$wt" add -A || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0
-      lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 1) return ;; 2) lintfixed=1; parsecheck=$pc; [ "$n" = 0 ] || growbeside "$c" "$n" "$wt" || return ;; esac; docpass=''; ! emptychange "$c" "$n" "$wt" "$br" || { ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; nochange "$c" "$n" "$wt" "$rprompt"; return; }
-      # The split's fix and this lint fix may change a proved test after the check above (a lint finding unlocks it, lintgate()): its proof runs again before this review. Bug: a proved test changed here went to review unproved.
-      bugreproof "$c" "$n" "$wt" "$issue" "review $pass" || return ;; esac; elif [ -z "$br" ] && [ "$n" != 0 ]; then growbeside "$c" "$n" "$wt" || return; fi
+    [ -n "$br" ] || [ "$n" = 0 ] || growbeside "$c" "$n" "$wt" || return
     # A fix or rebase session changed a Fix the waiting, Fix hollow cases, Delete it or Make it run alone card (pk), or an Optimize, Rewrite or Split one (its STABILISED lines too, ps): its check runs again on what this review reads (speedproof.sh rechecked()), and the card is blocked when it no longer holds.
     if [ -n "$pk$pt" ] && rechecked "$wt" "$pt" "$pk" "$ps"; then
       ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; if [ -n "$pk" ]; then fixproof "$c" "$wt" "$issue" "$sf" "$pk"; else optproof "$c" "$wt" "$issue" "$sf"; fi || { SPEEDCHECKED=$([ -n "$pk" ] || echo "$SPEEDCHECK") BLOCKCLASS='proof check' block "$c" "$n" "$wt" "review $pass: $(<"$wt.unfixed")"; return; }

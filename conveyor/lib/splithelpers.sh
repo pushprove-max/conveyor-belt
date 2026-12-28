@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# The growth check's helpers (growcheck(), lib/slices.sh, which sources this file): the earlier slices of an issue's
-# grown change (growprior(), growgone()) and a split part's side of the check (growpart(), growparts(), SPLITGROWN;
-# lib/snapshot.sh sources this file for SPLITGROWN too, lib/testaction.sh for GROWTO, lib/pick.sh for BODYLINES); splitlost(), the slice a failed create may have filed; and the
-# withdrawal of a split's slices (splitbusy(), splitfence(), splitwithdraw(), splitback()); splitgone(), the parts of a
-# stopped split that are gone from the queue.
+# Shared split helpers for issue reads, costs, withdrawals and recovery of interrupted filings.
 # The slice cards of a split, in jq: splitgrown($ids; $grown; f) is the entry ids $ids (a split line's cards) with the
-# cards each one's grown change was cut into (growparts(): a grown line's cards), and theirs in turn, in order. $grown
+# cards each one's grown change was cut into (a grown line's cards), and theirs in turn, in order. $grown
 # is the grown lines as [{card, cards}]; f gives an entry id's card ids (itself among them). Bug: the umbrella of a
 # split closed, and the Board's wait list ended, while a part's own slices were still held or queued.
 # shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/snapshot.sh
@@ -27,7 +23,7 @@ PLAINSHUT='def plainshut($shut; $own): .step == "closed" and ((.reason // "") | 
 # which sources this file) and the pick (snapshot/upnext/) read the notes too. An issue
 # whose body has a slice note ("Follow-up of #") and no ownbody did not go through ownbodied(): an error, never a guess.
 BODYLINES='def bodylines: if has("ownbody") then .ownbody elif (.body // "" | test("Follow-up of #"))
-    then error("bodylines: issue #\(.number) has a slice note and was not read by ownbodied() (lib/grow.sh)") else "" end
+    then error("bodylines: issue #\(.number) has a slice note and was not read by ownbodied() (lib/splithelpers.sh)") else "" end
   | split("\n") | map(rtrimstr("\r") | sub("\\s+$"; "") | select(test("^\\s*>") | not));'
 # ownbodied <issues json>: the issues, each whose body has a slice note ("Follow-up of #", the line each reader of
 # BODYLINES finds) or the line HELDLINE writes (filedheld, OPENEDBY, lib/paths.sh: bug, that line in a fence opened
@@ -67,14 +63,14 @@ ownunfenced() {
 # c and rest are null when the line ends before "<card> ", and i and k are null too when it has only
 # "Follow-up of #<p>: slice ".
 SLICENOTE='def slicenote: capture("^\\s*Follow-up of #(?<p>[0-9]+): slice (?:(?<i>[0-9]+) of (?<k>[0-9]+)(?:\\. Conveyor card (?<c>[^ ]+) (?<rest>.*))?)?");'
-# Two jq defs on an issue body's own lines (bodylines, BODYLINES), as splitfile() writes a grown slice of <issue> $n:
+# Two jq defs on an issue body's own lines (bodylines, BODYLINES), including legacy slices of <issue> $n:
 # sliceby($n), the card its "slice <i> of <k>" note names (null when none), and slicefiles, the "- " lines under its
 # file heading (blank lines skipped; null with no heading). growopen() and growto() read a slice so.
 # shellcheck disable=SC2034 # used in lib/slices.sh (growopen()) and lib/testaction.sh (testpick())
 GROWSLICE=$SLICENOTE'def sliceby($n): first(.[] | slicenote? | select(.c != null and ($n == "[0-9]+" or .p == ($n | tostring))) | .c) // null;
   def slicefiles: index("## The files of that change this slice builds again") as $i | if $i == null then null else .[$i + 1:] | map(select(. != ""))
     | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e | .[:$e] | map(.[2:] | sub("^\\s+"; "") | ltrimstr("`") | rtrimstr("`")) end;'
-# A jq def on the slices of a start line of a filing (its slices, growcheck(), lib/slices.sh): growplan, the plan
+# A jq def on the slices of a start line of a filing (its slices): growplan, the plan
 # when it is a list of objects whose files are lists of strings, else null. growgone(), growleft() and growopen() read
 # a plan so.
 # shellcheck disable=SC2034 # used in lib/slices.sh (growopen())
@@ -117,29 +113,8 @@ GROWTO='def growto($al; $iss; $ow): [$al[] | objects | select(.step == "start") 
         .n == $k and any(.files // [] | arrays | .[]; IN($hf[])))) | .card | strings] as $by
     | $iss[] | objects | select(openedby($ow).role == "you") | bodylines as $b | select($b | sliceby($p) | IN($by[]))
     | select($b | slicefiles // [] | . == [] or any(.[]; IN($hf[]))) | {p: $p, w: $k, n: (.number | numbers), f: $hf}];'
-# Before card <card> files <slices> (the slices of its grown change, whose files are <files>), the slices that earlier
-# cards of <issue> filed for their grown changes and that are still open (growopen()), each with the files its body
-# lists now (the owner may have edited them), and only those you opened (own; bug: an issue someone else opened with a
-# slice's note was closed as one). Each one that takes
-# a file of <slices> is printed ({n, files, open: true}), for growclose() to close before <slices> are filed: they build
-# its part again, whole, with their own Done-when items and order. Bug (#1684): each card of an issue whose change
-# grew again (a retry, a run after a block) filed the same part again: six open copies of one part in the queue. When
-# the follow-ups cannot be read, or such a slice also takes a file that is not in <files> (closed, that part would be
-# lost; left open, the files it shares would be built twice), prints why and fails: the card then files nothing.
-# Those that an earlier card closed for its own slices and stopped before it filed them (growgone()) are printed too,
-# with open false: what held them back holds <slices> (growafter()).
-growprior() { # <issue> <slices json> <files json> <card>
-  local l x g
-  l=$(growopen "$1") && l=$(jq -c --argjson new "$2" '($new | map(.files[])) as $t | map(select(.own and any(.files[]; IN($t[]))))' <<<"$l" 2>/dev/null) && [ -n "$l" ] \
-    || { echo "the open follow-ups of #$1 could not be read, so the slices that earlier cards filed for it are not known"; return 1; }
-  x=$(jq -r --argjson n "$1" --argjson all "$3" 'map(select(.files - $all != []))[0] // empty
-    | "#\(.n), a slice that an earlier card filed for #\($n), also takes \(.files - $all | join(", ")), which this change does not have"' <<<"$l")
-  [ -z "$x" ] || { echo "$x"; return 1; }
-  g=$(growgone "$1" "$4") && [ -n "$g" ] || { echo "the card records of #$1 could not be read, so the slices that earlier cards closed for it are not known"; return 1; }
-  jq -c --argjson g "$g" 'map(. + {open: true}) as $o | $o + [$g[] | select(.n | IN($o[].n) | not) | . + {open: false}]' <<<"$l"
-}
 # The slices that cards of <issue> other than <card> closed to file their grown change's slices in their place, and
-# stopped before they filed them: the start line of such a filing names them (replaces: [{n, files, open}], growcheck()), and
+# stopped before they filed them: the start line of such a filing names them (replaces: [{n, files, open}]), and
 # its card has no grown line, nor has the issue a grown line with filed slices after it: a JSON list of {n,
 # files: those of each start line that names it from the last one that saw it open (open true; each line when none
 # did, as a line written before that mark), cards: [{card, files, plan}], each card whose start line names it
@@ -222,7 +197,7 @@ growresume() { # <card> <issue>
   # it when the owner renamed that one's file heading (files []). A slice that an earlier card handed the closed one to
   # (to, growgone()) is not held again: the owner saw that hold. Bug: a release did not last, as each retry held it
   # again for files of the closed slice still to be handed that it did not list. A file of the closed slice counts as handed only when
-  # a slice now held lists it: a slice filed later for that file closes that held one and takes its hold (growprior()).
+  # a slice now held lists it: a slice filed later for that file closes that held one and takes its hold.
   # Bug: each file the card named was handed, so the slice filed later for a file the stopped card never filed had no hold.
   # When no held slice lists one (the owner renamed its file heading), nothing is handed and no start line is printed.
   # Bug: an empty handed list was printed, the record of it was refused, and each next card of the issue was blocked.
@@ -278,9 +253,7 @@ growleft() { # <issue> <card> <worktree>
         else $o.files != [] and any(.[]; (.files | unique) == ($o.files | unique)) end))))
       and (.files == [] or any(.files[]; IN($f[])))) | {n, files: [.files[] | select(IN($f[]))]})' <<<"$l" 2>/dev/null
 }
-# For card <card> of <issue>, whose change in <worktree> goes on to its review (growcheck(): with no slice filed, or
-# after it filed its slices and the fix session ran; card(), after a split's lint fix): blocks it when growleft() finds
-# open slices of a stopped filing that take files of the change (no card closes them), or cannot read them; fails then.
+# Block the review when growleft() finds open slices of a stopped filing that take files of the change (no card closes them), or cannot read them; fails then.
 growbeside() { # <card> <issue> <worktree>
   local x
   x=$(growleft "$2" "$1" "$3") && [ -n "$x" ] \
@@ -310,36 +283,10 @@ usdlines() { # <parts json>
   stdb ask "${args[@]:0:${#args[@]}-1}"
 }
 # The parent issue of split part <card> (a card of issue 0 whose picked line has noIssue "Split part of #<n>":
-# splitcards(), growparts()); nothing for any other card of issue 0. Fail if its lines cannot be read.
+# splitcards()); nothing for any other card of issue 0. Fail if its lines cannot be read.
 growpart() { # <card>
   stdb ask card "$1" | jq -rs --arg c "$1" 'first(.[] | objects | select(.card == $c and .step == "picked") | .noIssue | strings
     | capture("^Split part of #(?<n>[1-9][0-9]*)$").n) // empty'
-}
-# The slices of split part <card>'s grown change (growcheck()), as cards with no GitHub issue made as a split's parts
-# are (tcadd(), as splitcards() does): each named "Split part of #<parent>", with the part's area, type and priority
-# labels and the follow-up label, held when the part's entry is held, and with a `Depends on:` line for the part's card
-# and one for each earlier slice it depends on. Prints {filed: [], cards: their ids}; when one cannot be made, prints
-# why and fails, the ones made before it taken out again (splitdrop(): when one stays, the exit is 2).
-growparts() { # <card> <parent issue> <part issue json> <slices json>
-  local k i body held labels ids=() id x mockup
-  mockup=$(splitmockup "$2" stored)
-  k=$(jq length <<<"$4") || { echo "the slices could not be read"; return 1; }
-  held=$(jq -r --arg c "$1" 'first(.cards[]? | select(.card == $c)) | if .held == true then "held" else "" end' "$TACARDS" 2>/dev/null) || held=''
-  labels=$(jq -c --arg a "$AREA" --arg t "$TYPE" --arg f "$FOLLOWUP" --argjson p "$PRIOS" '(.labels // [] | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f]' <<<"$3") \
-    || { echo "the labels of split part $1 could not be read"; return 1; }
-  for ((i = 0; i < k; i++)); do
-    body=$(jq -rn --arg mockup "$mockup" --argjson i "$i" --argjson k "$k" --arg c "$1" --argjson n "$2" --argjson sl "$4" --argjson ids "$(jq -cn '$ARGS.positional' --args "${ids[@]}")" \
-      '$sl[$i] as $s | "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c), a split part of #\($n), moved this part out of its change, which grew past the pack'"'"'s split.partFiles files, under the rule Split grown changes: card \($c) lands without it.\n\n"
-        + (if $mockup == "" then "" else $mockup + "\n\n" end)
-        + "## The files of that change this slice builds again\n" + ($s.files | map("- " + .) | join("\n"))
-        + "\n\nDepends on: \($c)" + ($s.dependsOn | map("\nDepends on: \($ids[. - 1])") | join(""))
-        + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))') \
-      && id=$(tcadd "" "$(jq -r --argjson i "$i" '.[$i].title' <<<"$4")" "$body" "$held" "Split part of #$2" "$labels" "$2") \
-      || { x=$(splitdrop "${ids[@]}") || { echo "slice $((i + 1)) was not made a card, and of the cards made before it, $x"; return 2; }
-           echo "slice $((i + 1)) was not made a card"; return 1; }
-    ids+=("$id")
-  done
-  jq -cn '{filed: [], cards: $ARGS.positional}' --args "${ids[@]}"
 }
 # The open issues that are slice <place> of <card>'s split, or of its grown change, of <issue> (splitfile(),
 # lib/slices.sh): one line of their own text (BODYLINES) names that card and place, as splitfile() writes it. A create

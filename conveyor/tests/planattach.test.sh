@@ -138,7 +138,7 @@ t_planneedgroups() {
 }
 
 # Bug it catches: cardbuild() did not wire CONVEYOR_PLAN_REQUIRED=1 and planbrief() (with ## Reuse) to a small code
-# card's first build and bug-card rebuild, or enabled planning on first-try small docs or fix sessions, or dropped the
+# card's first build, or enabled planning on first-try small docs or fix sessions, or dropped the
 # plan file on a resumed build session instead of keeping it.
 t_planbuildwire() {
   local issues
@@ -161,12 +161,11 @@ EOF
     mutsession() { echo "$7"; }
     checked() { return 0; }
     cardreview() { go=end; }
-    bugproofed() {
-      if [ -e "$wt.unfixed" ]; then return 0; fi
-      BUGWHY="test did not fail on main"; echo "$BUGWHY" > "$wt.unfixed"; return 1
-    }
     mkdir -p "$CARDS/c7.briefs" && echo stale > "$CARDS/c7.briefs/plan"
     card c7 7 || exit 11
+    # An ordinary bug used to run proof and write a skipped record.
+    jq -e "tostring | contains(\"bugfix-test-lock.sh\") | not" "$CARDS/c7.settings" >/dev/null || exit 15
+    stdb ask card c7 | jq -se "length > 0 and all(.[]; .step != \"bugproof\")" >/dev/null || exit 16
     # Resumed build keeps existing plan file and CONVEYOR_PLAN_REQUIRED=1.
     echo kept-resume > "$CARDS/c7.briefs/plan"
     PLANREQ=1 ASKRESUME=s-prev session "$CARDS/c7" "resume prompt" >/dev/null || exit 12
@@ -175,15 +174,12 @@ EOF
     CONVEYOR_PLAN_REQUIRED=1 session "$CARDS/c7" "fix prompt" fix fix >/dev/null || exit 13
     # First-try small docs build gets CONVEYOR_PLAN_REQUIRED=0 and no plan brief.
     card c8 8 || exit 14'
-  [ "$RC" = 0 ] || fail "plan build/rebuild/resume/fix wiring failed (exit $RC): $(cat "$T/$CASE/run.out")"
-  # Calls: 1=c7 first build (req=1, stale removed->had=0), 2=c7 bug rebuild (req=1, fresh try removed->had=0),
-  # 3=c7 resumed build (req=1, kept->had=1), 4=c7 fix session (req=0, kept->had=1), 5=c8 small docs (req=0, had=0).
-  [ "$(cat "$STUB/planlog")" = $'1 1 0\n2 1 0\n3 1 1\n4 0 1\n5 0 0' ] \
+  [ "$RC" = 0 ] || fail "plan build/resume/fix wiring failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Calls: 1=c7 first build (req=1, stale removed->had=0), 2=resumed build, 3=fix, 4=small docs.
+  [ "$(cat "$STUB/planlog")" = $'1 1 0\n2 1 1\n3 0 1\n4 0 0' ] \
     || fail "unexpected (call, CONVEYOR_PLAN_REQUIRED, had_plan) sequence: $(cat "$STUB/planlog")"
   grep -qF '# Write your plan before you edit' "$STUB/brief-1" && grep -qF '## Reuse' "$STUB/brief-1" \
     || fail "small code first build brief missed planbrief or ## Reuse"
-  grep -qF '# Write your plan before you edit' "$STUB/brief-2" && grep -qF '## Reuse' "$STUB/brief-2" \
-    || fail "small code bug rebuild brief missed planbrief or ## Reuse"
-  ! grep -qF '# Write your plan before you edit' "$STUB/brief-5" \
+  ! grep -qF '# Write your plan before you edit' "$STUB/brief-4" \
     || fail "first-try small docs build brief unexpectedly included planbrief"
 }

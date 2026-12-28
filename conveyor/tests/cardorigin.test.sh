@@ -11,7 +11,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # Bug it catches (self-heals list): cardorigin() read a slice header of its own, so a GitHub issue whose author opened
 # its body with "Follow-up of #2: slice 1 of 2." (no follow-up label, no filing card) was counted a split slice. The
-# header is read by sliceby() (lib/grow.sh) on the body's first line, with the follow-up label: #4 is that issue, #5
+# header is read by sliceby() (lib/splithelpers.sh) on the body's first line, with the follow-up label: #4 is that issue, #5
 # a slice as splitfile() files it, #6 the same header with no label, #7 a slice header after the first line (a quote),
 # with the label, so a review follow-up, and an entry labelled "Split part of #3" stays a split slice.
 t_cardoriginslice() {

@@ -625,5 +625,5 @@
   // Whether the page is Control Tower v2 (index.html: its overlay slot, parts/ct-overlays.js), where the Inspector opens.
   const v2 = () => Boolean(window.CT_OVERLAYS && document.getElementById('overlay-bg'));
   window.DASH_APP.watchParts?.(() => (shown() && (S.tab === 'donewhen' || S.tab === 'seats') && S.card && typeof S.card.repo === 'string' && S.card.repo ? [['overview', S.card.repo]] : []));
-  window.DASH_APP.part('belt-inspect', () => ({ stages, noteChips, open, refresh, tick, activity, diffView, diffFold, diffIn, v2 }));
+  window.DASH_APP.part('belt-inspect', () => ({ stages, pushLink, noteChips, open, refresh, tick, activity, diffView, diffFold, diffIn, v2 }));
 })();

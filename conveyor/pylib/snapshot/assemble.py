@@ -215,7 +215,8 @@ def liveprojection(i, k):
              sum(fromdate(r["time"]) + i["wait"] > now for r in i["pu"] if r.get("step") == "pushed"))
     fields = ("repo", "landingPr", "unpushed", "pushError", "pushFails", "pushFailingSince", "loop", "state",
               "engineStopped", "before", "guard", "trackerType", "room", "only", "nowMax", "blocked", "waiting")
-    key = k.revs.get("live"), clock, {**i, "hs": tuple(h.get(name) for name in fields)}
+    push = jqv.g(h, "pushing", "cards"), jqv.g(h, "pushing", "stale")
+    key = k.revs.get("live"), clock, push, {**i, "hs": tuple(h.get(name) for name in fields)}
     record = dict(livepart(k, "projection", key, lambda: projection(i)))
     # The projection adds names and filters replaced cards. Pass through fresh host readings on cache hits.
     record["health"] = health.withnames({**h, **{name: record["health"][name] for name in ("blocked", "waiting")}},

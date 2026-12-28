@@ -9,6 +9,7 @@ NAMES = ["queued", "picked", "worktree ready", "dependencies linked", "brief wri
          "review 3", "tests", "rebuild", "landing", "pushed", "issue closed", "follow-ups filed"]
 SIX = ["Build", "Review", "Fix", "Test", "Land", "Push"]
 FAILS = ("pushfail", "pushheld", "issuefail")
+WAITING = {"wait": "Landed, waiting for Push landed", "unpushed": "Landed, not pushed yet"}
 AFTER = {"push": "pushing", "pushfail": "push failed; it is tried again", "pushheld": "push failed its check and waits for a fix",
          "issue": "waiting for GitHub to close the issue", "issuefail": "GitHub did not close the issue"}
 # A lint line's result (lintline(), lib/lint.sh) as its timeline row's chip, [word, kind].
@@ -316,7 +317,7 @@ def lintwait(c, after, dec, last):
 
 
 def atof(c, t, kind, after, dec, last, between):
-    if after == "wait" or between:
+    if after in WAITING or between:
         return None
     if alt(after, False):
         return 15 if after in ("issue", "issuefail") else 14
@@ -333,8 +334,8 @@ def atof(c, t, kind, after, dec, last, between):
 
 
 def labelof(t, kind, after, dec, at, of, wl, between):
-    if after == "wait":
-        return "Landed, waiting for Push landed"
+    if after in WAITING:
+        return WAITING[after]
     if between:
         return "between steps"
     if at is None:
@@ -385,7 +386,7 @@ def detailof(t, at, kind, label, after, dec, pre):
 
 
 def sixof(c, u, kind, after, dec, between):
-    if after == "wait" or between:
+    if after in WAITING or between:
         return None
     if alt(after, False):
         return 5
@@ -761,7 +762,7 @@ def records(log, label, after, dec, last, why, c):
         # for room under the cap writes a start line of the rebase before began()'s, caphold(), lib/cardland.sh).
         if st == "start" and ln.get("of") == "rebase" and not (i > 0 and g(log[i - 1], "step") == "start" and g(log[i - 1], "of") == "rebase"):
             out.append({"name": "back to Build", "state": "done", "sec": None, "at": ln.get("time"), "chip": [conflictwhy(ln), "warn"]})
-    if label != "" and after != "wait":
+    if label != "" and after not in WAITING:
         if after in FAILS:
             x = {k: v for k, v in {"state": "failed", "at": g(last, "time"), "why": why}.items() if v is not None and v != ""}
         else:

@@ -21,7 +21,7 @@ from ..snapshot.facts import writeatomic
 from . import common
 
 # The line; its held list as cut at any character (a whole list is one form of it), checked against the length below.
-LINE = re.compile(r"(?P<r>[A-Za-z0-9._-]+): (?P<h>push went on: the pre-push hook failed naming .*, flaky: passed alone)"
+LINE = re.compile(r"(?P<r>[A-Za-z0-9._-]+): (?P<h>push went on: failed tests: .*, flaky: passed alone)"
                   r"(?:; flaky issue: (?P<fi>#[0-9]+(?:, #[0-9]+)*))?; held for the owner: (?P<hi>(?:#[0-9]+, )*(?:#(?:[0-9]+,?)?)?)")
 PART = re.compile(r"(?P<r>[A-Za-z0-9._-]+): (?P<k>.*)")
 FLAKY = re.compile(r"push flaky: (?P<i>#[0-9]+(?: #[0-9]+)*)")

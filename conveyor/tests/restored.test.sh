@@ -197,7 +197,8 @@ t_bugnamedlinked() {
   printf '%s\n' 'while IFS=$'"'\\t'"' read -r k f; do [ "$k" = fail ] || continue; echo "$f" >> "$STUB/mainran"; bash "$f" || exit 1; done < "${CONVEYOR_TEST_RERUN:-/dev/null}"' \
     > "$STUB/mainrun-cmd" || fail "the run on main" # stub: each file of the run's list, as test.fileCommand runs it, noted
   fx_wt "echo new > s.sh" s.sh old w.test.sh '! grep -q old s.sh' l.test.sh true
-  fx_in 'CARDCTL="{\"rules\":{\"bugproof\":true}}" bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
+  fx_in 'echo "{\"reds\":[{\"card\":\"c7\",\"push\":{}}]}" > "$MAINRED" || exit 9
+    bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
   [ "$RC" = 0 ] && [ "$(cat "$STUB/mainran" 2>&1)" = $'w.test.sh\nw.test.sh' ] \
     || fail "the Done-when's w.test.sh was not the proof of a change a link ties to l.test.sh (exit $RC): $(cat "$STUB/mainran" "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1)"
 }
@@ -330,24 +331,6 @@ t_checkfixshots() {
     cardtest; [ "$go" = next ]'
   [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/runs")" -eq 2 ] && grep -qF 'lint: a.sh:1 bad' "$STUB/fixprompt" \
     || fail "expected checks only at Test and after the mockup fix: $(cat "$T/$CASE/run.out")"
-}
-
-# Bug it catches (review of #2932): checked() saved the reply the Done-when check read (dwsave()) with the tree from
-# before its DOCSFIX session, so after that session edited page.md, which the reply cites, and passed, a later gate fix
-# that wrote only the trailers still found page.md changed against the saved tree and started a DWFIX. The reply must
-# be saved with the tree the DOCSFIX left. The DOCSFIX session (docschecked()) is stubbed as its edit; checked(),
-# checkedrest() and dwsave() are real.
-t_checkedsavedtree() {
-  setup '[]'
-  fx_wt 'echo old > page.md' b.txt b
-  # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'dwchecked() { :; }; lastreply() { echo "D1 met: page.md names the step"; }; began() { :; }; warmon() { :; }; treecheck() { :; }
-    docschecked() { echo new > "$FXWT/page.md"; }
-    checked c7 7 "$FXWT" "{}" "Build it." build "{}" || exit 1
-    dwsaved "$FXWT" "{}" > "$FXWT.saved" || exit 1; t=$(sed -n 1p "$FXWT.saved")
-    [ "$t" = "$(treeof "$FXWT")" ] && echo "saved at the tree now"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'saved at the tree now' ] \
-    || fail "after a DOCSFIX edit of page.md passed (exit $RC), the saved reply was not at the tree now: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: when the project's checks failed at the start of the Test step (cardtest(), lib/cardland.sh), the
@@ -579,9 +562,8 @@ t_docsadvisory() {
     later.sh 'verdict() { :; }' README.md $'It checks names. rechecks() again() asks()\nchecks() verdict()\n`checks`\n`checks()`'
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'w=$FXWT; trailerview() { :; }; testedits() { echo "[]"; }; testeditsfmt() { :; }
-    began() { :; }; ownerwait() { :; }; dwagain() { :; }
     session() { echo "$2" >> "$w.calls"; }
-    scan() { docschecked c7 7 "$w" prompt "{}" tree reply || exit 1; }
+    scan() { docschecked c7 7 "$w" || exit 1; }
     scan; [ ! -e "$w.calls" ] || exit 2
     reviewseen "$w" proof
     lastreply() { echo "$answer"; }
@@ -590,8 +572,8 @@ t_docsadvisory() {
     git -C "$w" rm -q later.sh || exit 4
     scan; reviewseen "$w" proof
     CARDCTL=$(ctl | jq ".rules.docsfix = true"); scan
-    grep -Fq "$DOCSFIX" "$w.calls" && grep -q "README.md:4:" "$w.calls" && [ ! -s "$w.docsadvice" ]'
+    [ ! -e "$w.calls" ] && grep -q "README.md:4:" "$w.docsadvice"'
   local hit=": names checks, which this change removed"
   [ "$RC" = 0 ] && [ "$(grep -E "advisory|: names " "$T/$CASE/run.out")" = "$(printf '## Possible docs changes (advisory)\nREADME.md:2%s\nREADME.md:3%s\nREADME.md:4%s\n## Possible docs changes (advisory)\nREADME.md:4%s\nREADME.md:2: names verdict, which this change removed' "$hit" "$hit" "$hit" "$hit")" ] \
-    || fail "wrong docs hints, lost kept answers or wrong builder opt-in (exit $RC): $(cat "$T/$CASE/run.out")"
+    || fail "wrong docs hints, lost kept answers or legacy setting started a builder (exit $RC): $(cat "$T/$CASE/run.out")"
 }

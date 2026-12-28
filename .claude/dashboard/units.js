@@ -40,7 +40,7 @@
       body.replaceChildren(machine, 'No Board data for this project.');
     } else window.UNITS.draw(body, machine, view, tab, select);
   }
-  function select(next, pick = false) {
+  function select(next, section) {
     const flushed = dirty !== NONE;
     if (flushed) {
       cancelFrame();
@@ -61,12 +61,16 @@
     controls.drawn();
     if (focused) window.DASH_FOCUS.focusQuiet([...body.querySelectorAll('[data-need-card]')].find(el => el.dataset.needCard === focused));
     body.scrollTop = scroll[tab] || 0;
-    if (pick) $('#pick')?.scrollIntoView?.({ block: 'start' });
+    if (section) $('#' + section)?.scrollIntoView?.({ block: 'start' });
     if (flushed) age();
   }
   for (const button of tabs) button.onclick = () => select(button.dataset.tab);
   const kpis = [...document.querySelectorAll('.kpi')];
-  for (const button of kpis) button.onclick = () => select(button.dataset.kpi, button.dataset.kpi === 'board');
+  for (const button of kpis) button.onclick = () => {
+    const key = button.dataset.kpi;
+    if (key === 'push' || key === 'board') select('board', key === 'push' ? 'push' : 'pick');
+    else select(key);
+  };
   const machine = $('#machine'), details = $('#dock-details');
   details.onclick = () => {
     machine.hidden = !machine.hidden;
@@ -315,7 +319,7 @@
         age();
         return;
       }
-      const impact = window.UNITS.panelImpact(data.id, tab);
+      const impact = window.UNITS.panelImpact(data.id, tab, wasPanels?.[data.id], data.part);
       if (impact === 'ignore') {
         age();
         return;
@@ -330,9 +334,9 @@
     $('.top-metric').textContent = view?.metric ?? '—';
     $('.top-spend').textContent = view?.spend ?? '—';
     const [belt, ready, wait, needs, landed] = view?.counts ?? [];
-    [belt, ready, wait, needs].forEach((n, i) => { kpis[i].querySelector('.v').textContent = n ?? '—'; });
+    [belt, ready, wait, view?.pushCount, needs].forEach((n, i) => { kpis[i].querySelector('.v').textContent = n ?? '—'; });
     [belt, needs, landed].forEach((n, i) => { tabs[i + 2].querySelector('.cnt').textContent = n ?? '—'; });
-    kpis[3].classList.toggle('alert', !!needs);
+    kpis[4].classList.toggle('alert', !!needs);
     tabs[3].classList.toggle('hot', !!needs);
   }
 

@@ -460,7 +460,8 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     assert.equal($('#pick + .row').textContent, '1.#1Fix pulse.html link');
     assert.equal($('#pick + .row code').textContent, 'pulse.html');
     click('Wait 2', 'board');
-    assert.deepEqual(picked, ['pick', 'pick']);
+    click('Push 2', 'board');
+    assert.deepEqual(picked, ['pick', 'pick', 'push']);
     click('Needs 2', 'needs');
     click('Board', 'board');
     click('Actions', 'actions');
@@ -1140,8 +1141,8 @@ test('/pulse mobile and narrow layout keeps dock, tabs, pinned open-only drawer,
     assert.equal(mediaRule(unitsSheet, '(width < 440px)', '.mx-row')?.gridTemplateColumns, '62px 78px 46px minmax(0px, 1fr)');
     assert.equal(mediaRule(unitsSheet, '(width < 360px)', '.mx-row')?.gridTemplateColumns, '62px 78px minmax(0px, 1fr)');
     assert.equal(mediaRule(unitsSheet, '(width < 360px)', '.mx-row > :nth-child(5)')?.gridColumn, '1 / -1');
-    assert.equal(mediaRule(unitsSheet, '(width < 420px)', '.row.landed-row')?.flexWrap, 'wrap');
-    assert.equal(mediaRule(unitsSheet, '(width < 420px)', '.row.landed-row > .grow')?.flexBasis, '100%');
+    assert.equal(mediaRule(unitsSheet, '(max-width: 430px)', '.landed-row')?.gridTemplateColumns, '54px 1fr auto');
+    assert.equal(mediaRule(unitsSheet, '(max-width: 430px)', '.pb-item')?.gridTemplateColumns, '58px 1fr');
     assert.equal(mediaRule(unitsSheet, '(width < 400px)', '.shots')?.gridTemplateColumns, 'minmax(0px, 1fr)');
   } finally {
     w.close();
@@ -1598,7 +1599,7 @@ function pickBoardFixture(repo, { queue, followId, waitFor, heldIssue, push } = 
 }
 
 // Bug it catches (#4033): picks() placed g.repo only in the Pick order heading, so after scrolling past the heading
-// nothing showed which project a ready, follow-up, parent, wait, Queue not read, counts, or push row belonged to.
+// nothing showed which project a ready, follow-up, parent, wait, Queue not read or counts row belonged to.
 test('/pulse Pick order tags every row with its own project when more than one project is shown', () => {
   const w = pulseDom('https://example.com/pulse');
   try {
@@ -1631,8 +1632,8 @@ test('/pulse Pick order tags every row with its own project when more than one p
     ]) {
       assert.match(heads[idx].textContent, new RegExp(`${repo} · 1 ready · 1 wait`));
       const rows = pickSectionRows(heads[idx]);
-      assert.equal(rows.length, 6, repo);
-      const [readyRow, followRow, parentRow, waitRow, infoRow, pushRowEl] = rows;
+      assert.equal(rows.length, 5, repo);
+      const [readyRow, followRow, parentRow, waitRow, infoRow] = rows;
       for (const [r, identText] of [[readyRow, '#101'], [followRow, followId], [parentRow, '#201'], [waitRow, '#301']]) {
         const ident = r.querySelector('.ident');
         assert.equal(ident?.textContent, identText, repo);
@@ -1641,13 +1642,13 @@ test('/pulse Pick order tags every row with its own project when more than one p
         assert.equal(tag.textContent, repo);
         assert.ok(tag.nextElementSibling?.classList.contains('grow'), repo);
       }
-      for (const r of [infoRow, pushRowEl]) {
-        const tag = r.firstElementChild;
-        assert.ok(tag?.classList.contains('tag') && tag.classList.contains('subdued') && tag.classList.contains('pick-repo'), repo);
-        assert.equal(tag.textContent, repo);
-      }
+      const tag = infoRow.firstElementChild;
+      assert.ok(tag.matches('.tag.subdued.pick-repo'));
+      assert.equal(tag.textContent, repo);
       assert.match(infoRow.textContent, /follow-ups: 1 next · 0 held · held back: 1 held/);
-      assert.match(pushRowEl.textContent, new RegExp(`Push · ${sha} · passed`));
+      const push = doc.querySelectorAll('.pb-head')[idx];
+      assert.equal(push.previousElementSibling.textContent, 'Push' + repo + ' · nothing waits');
+      assert.ok(push.textContent.startsWith('Pushed' + sha));
       const other = repo === 'sample' ? 'widgetshop' : 'sample';
       for (const r of rows) {
         assert.equal(r.querySelectorAll('.pick-repo').length, 1, repo);
@@ -1655,7 +1656,7 @@ test('/pulse Pick order tags every row with its own project when more than one p
       }
     }
 
-    // Queue not read and an in-flight push without pushInfo.at also place the project tag first.
+    // An in-flight push stays above Pick order even when the queue is unread.
     snapshot.panels.board.data.others.widgetshop = pickBoardFixture('widgetshop', {
       queue: null, followId: 'c-fu-widget', waitFor: 303,
       push: { pushing: { sha: '9999999abcdef', stage: 'pre-push' } },
@@ -1664,11 +1665,9 @@ test('/pulse Pick order tags every row with its own project when more than one p
     const widgetHead = [...doc.querySelectorAll('.band')].filter((b) => b.querySelector('.band-title')?.textContent === 'Pick order')[1];
     const widgetRows = pickSectionRows(widgetHead);
     const notReadRow = widgetRows.find((r) => r.textContent.includes('Queue not read'));
-    const pushingRow = widgetRows.find((r) => r.textContent.includes('Pushing · pre-push · 9999999'));
     assert.ok(notReadRow && notReadRow.firstElementChild?.classList.contains('pick-repo'));
     assert.equal(notReadRow.firstElementChild.textContent, 'widgetshop');
-    assert.ok(pushingRow && pushingRow.firstElementChild?.classList.contains('pick-repo'));
-    assert.equal(pushingRow.firstElementChild.textContent, 'widgetshop');
+    assert.ok(doc.querySelectorAll('.pb-head')[1].textContent.includes('Pushingpre-push'));
 
     // jsdom has no layout. Check the units.css rules that keep the full project tag on one line and keep P1 inside a narrow pane.
     const style = doc.createElement('style');
@@ -1696,7 +1695,8 @@ test('/pulse Pick order tags every row with its own project when more than one p
   }
 });
 
-// Bug it catches (#4033): when Pulse shows only one project, Pick order rows must carry no project tag.
+// A running push used to sit under Pick order and replace each landing's cost.
+// When Pulse shows only one project, Pick order rows must carry no project tag.
 test('/pulse Pick order omits project tags when one project is shown', () => {
   const w = pulseDom('https://example.com/pulse');
   try {
@@ -1705,11 +1705,17 @@ test('/pulse Pick order omits project tags when one project is shown', () => {
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
     const snapshot = full();
+    const cards = Array.from({ length: 8 }, (_, i) => ({
+      repo: 'sample', card: 'c' + i, time: new Date().toISOString(), name: 'Main is red (8780ccf)',
+      title: 'Fix `run`', usd: 1.25, pushed: false, track: { steps: [...Array(5), { state: 'now' }] },
+    }));
+    snapshot.panels.landed.data.cards = cards;
     snapshot.panels.board.data = {
       ...snapshot.panels.board.data,
       ...pickBoardFixture('sample', {
         followId: 'c-fu-one', waitFor: 302, heldIssue: 401,
-        push: { pushLast: { sha: 'abcdef1234567', ok: true, time: new Date(Date.now() - 120000).toISOString() } },
+        push: { unpushed: cards, pushing: { started: new Date().toISOString(),
+          files: { chosen: ['a', 'b'], done: ['a'], failed: [] } } },
       }),
       repos: ['sample'],
       others: {},
@@ -1719,8 +1725,22 @@ test('/pulse Pick order omits project tags when one project is shown', () => {
 
     const head = doc.querySelector('#pick');
     assert.ok(head && !head.textContent.includes('sample'));
+    assert.equal(doc.querySelector('[data-kpi="push"] .v').textContent, '8');
+    assert.equal(doc.querySelectorAll('.pb-head').length, 1);
+    assert.match(doc.querySelector('.pb-head').textContent, /Testing1 of 2 test files · 0 failed/);
+    assert.equal(doc.querySelector('.pb-bar progress').position, 0.5);
+    const fold = head.previousElementSibling;
+    assert.equal(fold.open, false);
+    assert.equal(fold.querySelector('summary').textContent, 'In this push 8');
+    fold.querySelector('summary').click();
+    assert.equal(fold.open, true);
+    assert.equal(fold.querySelectorAll('.pb-item').length, 8);
+    assert.equal(fold.querySelector('.ident').textContent, 'Fixed main (8780ccf)');
+    assert.equal(fold.querySelector('code').textContent, 'run');
+    assert.equal(doc.querySelector('.landed-row .cost').textContent, '$1.25');
+    assert.equal(doc.querySelector('.landed-row .tag').textContent, 'in this push');
     const rows = pickSectionRows(head);
-    assert.equal(rows.length, 6);
+    assert.equal(rows.length, 5);
     assert.equal(doc.querySelectorAll('.pick-repo').length, 0);
     assert.equal(doc.querySelectorAll('.pick-row').length, 0);
     for (const r of rows) {

@@ -203,29 +203,14 @@ t_artifactsvisibleon() { artifactsvisible on; }
 # Both the split request and each filed slice must keep the parent's mockup parity requirement.
 parityvisible() {
   local parity='Match the Pay layout in <worktree>.mockup.html.' count input
-  if [ "$2" = grown ]; then
-    grown on
-    tune '.split.partFiles = 3'
-    fx_wt "$FIVE" src/s1.sh 'main s1'
-    count=1
-  else
-    slices on "$SPLIT2" "[$(big 7)]"
-    count=2
-  fi
+  slices on "$SPLIT2" "[$(big 7)]"
+  count=2
   loop control rules "visible=$1" >/dev/null || fail "visible=$1"
   mkdir -p "$ST/mockups" && echo '<main>Pay</main>' > "$ST/mockups/7.html" || fail "store mockup"
   input=$(jq -c --arg p "$parity" '.slices[].doneWhen += [$p]' "$STUB/answer") || fail "split criteria"
   echo "$input" > "$STUB/answer"
-  if [ "$2" = grown ]; then
-    fx_in 'append "$(line c7 0 picked ok "{\"noIssue\":\"Split part of #7\"}")"
-      session() { echo "{}"; }
-      checked() { :; }
-      growcheck c7 0 "$FXWT" "$(big 0)" brief'
-    [ "$RC" = 2 ] && input=$(jq -c '.cards' "$ST/testactions/cards.json") || fail "growth failed: $(tail "$T/$CASE/run.out")"
-  else
-    fx_in 'splitcheck c1-7 7'
-    [ "$RC" = 1 ] && input=$(jq -sc . "$STUB/filed") || fail "split failed: $(tail "$T/$CASE/run.out")"
-  fi
+  fx_in 'splitcheck c1-7 7'
+  [ "$RC" = 1 ] && input=$(jq -sc . "$STUB/filed") || fail "split failed: $(tail "$T/$CASE/run.out")"
   grep -q 'every UI slice.*visual parity.*doneWhen' "$STUB/prompt" &&
     jq -e --arg p "$parity" --argjson n "$count" 'length == $n and all(.[];
       .body | contains("Mockup: stored (inherited from #7)") and
@@ -235,8 +220,6 @@ parityvisible() {
 
 t_splitparityoff() { parityvisible off split; }
 t_splitparityon() { parityvisible on split; }
-t_grownparityoff() { parityvisible off grown; }
-t_grownparityon() { parityvisible on grown; }
 
 # Bug (#4019): a fix-only review after a differs answer was not shown the old differs text for the whole staged diff,
 # and fixvisible() overwrote its matches answer with the old differs text so visgate() blocked the card.

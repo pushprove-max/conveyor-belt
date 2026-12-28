@@ -50,7 +50,7 @@ redcheck() { # <ok.txt in the change> [<new test with a product change>]
   eng 'bugproof cfix '"$w"' "$(redissue cfix)"; echo "exit $?"; head -n 1 '"$w"'.unfixed'
 }
 
-# Passing cases must not close a push or post-landing fix, and the default Off must not skip its new test.
+# Passing cases must not close a push or post-landing fix, and the repair must not skip its new test.
 redcheckproof() {
   local got
   echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"

@@ -52,3 +52,93 @@ newloop() { printf '#!/bin/sh\necho "$*" > "%s/newloop.args"\n' "$STUB" > "$STUB
 # shellcheck disable=SC2034 # nopack, new, tried, triedat and PUSH_RETRY are read by pushturn(), from the sourced lib/push.sh
 pushstub() { nopack='' new='' pusher='' tried='' triedat=0 PUSH_RETRY=600; : > "$STUB/pushcalls"; push() { echo "$* $BASHPID" >> "$STUB/pushcalls"; }; }
 turn() { pushturn; [ -z "$pusher" ] || wait "$pusher"; pusher=''; }
+
+# A wake used to start another round of housekeeping before the free slot got a pick.
+dispatchcase() {
+  local event=$1 limit pipe
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
+  loop control cap 1 >/dev/null || fail "cap 1 was refused"
+  limit=$(loadlimit 8)
+  for pipe in fire next acknowledged upkeep side release ending; do ev_open "$pipe"; done
+  # loop: only the parent waits on the real card and starts its successor beside the jobs.
+  serveeng "$SRC" 'nojobs
+    POLL=60
+    asked >/dev/null || exit 1
+    issuesstart() { :; }
+    cardchecks() { :; }
+    # Count the parent starting #8. A busy host can leave the child unscheduled past the pick deadline.
+    eval "orig_$(declare -f dispatchlog)"
+    dispatchlog() {
+      if [[ $1 = start && $2 = *-8 ]]; then ev_signal next; fi
+      orig_dispatchlog "$@"
+    }
+    waitnext() {
+      ev_wait next "$limit" || : > "$STUB/late"
+      ev_signal acknowledged
+    }
+    turnupkeep() {
+      ev_signal upkeep
+      if [ "$event" = end ]; then
+        ev_wait ending 30 && waitnext || : > "$STUB/late"
+      fi
+      ev_wait release 60 || : > "$STUB/late"
+    }
+    maintest() { ev_signal side; ev_wait release 60 || : > "$STUB/late"; }
+    eval "orig_$(declare -f turnwait)"
+    turnwait() {
+      # Let the loop consume pending wakes from the first pick before firing the review record.
+      if [ "$started" = 1 ] && [ -n "$serve" ] && { [ "$event" != record ] || [ -z "$dispatch$nudged$issueready" ]; }; then
+        # serveeng runs in a subshell, so the landing must signal the loop instead of $$.
+        jq --argjson p "$loopid" --arg t "$(p_started "$loopid")" ".pid=\$p | .started=\$t" "$SAYS" > "$SAYS.new" && mv "$SAYS.new" "$SAYS" || exit 1
+        serve=""
+        # Force URG to arrive without a server wake or an early landing mark.
+        if [ "$event" = urg ]; then trap "" USR1; dispatch=""; fi
+        ev_signal fire
+      fi
+      orig_turnwait "$@"
+      # cardrun wakes the loop before exiting. Finish that exit before turnended counts the released slot.
+      if [ "$event" = end ] && [ "$started" = 1 ]; then
+        while kill -0 "${!mine[@]}" 2>/dev/null; do wait "${!mine[@]}"; done
+      fi
+    }
+    eval "orig_$(declare -f dispatchpick)"
+    dispatchpick() {
+      if [ "$event" = urg ] && [ -e "$STUB/fired" ] && [ "$started" = 1 ]; then
+        echo land > "$CARDS/${mine[${!mine[*]}]% *}.nocap"
+      fi
+      orig_dispatchpick "$@"
+    }
+    for fn in turnopen turnside turncount turnrestart turnask; do
+      eval "orig_$(declare -f "$fn")"
+      eval "$fn() {
+        if [ -e \"\$STUB/fired\" ] && [ \"\$started\" = 1 ]; then echo $fn >> \"\$STUB/between\"; fi
+        orig_$fn \"\$@\"
+      }"
+    done
+    card() {
+      if [ "$2" = 7 ]; then
+        [ "$event" != end ] || record "$1" "$2" closed ok
+        # A record wake can interrupt reads in the parent. Wait in the card before releasing its slot.
+        ev_wait fire 30 && ev_wait upkeep 10 && ev_wait side 10 || return 1
+        : > "$STUB/fired"
+        case $event in
+          end) ev_signal ending; return 0 ;;
+          land) capmark "$1" land ;;
+          record) echo land > "$CARDS/$1.nocap"; record "$1" "$2" review ok ;;
+          urg) record "$1" "$2" review ok && wakeloop ;;
+          control) jq ".cap = 2" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" ;;
+        esac
+        waitnext
+      else
+        # Force the child to run only after the waiter has judged the pick.
+        ev_wait acknowledged 30 || return 1
+        : > "$STUB/picked"
+        ev_signal release
+        ev_signal release
+      fi
+      record "$1" "$2" closed ok
+    }
+    run 2 serve' > "$STUB/run.out" 2>&1
+  [ -e "$STUB/fired" ] && [ -e "$STUB/picked" ] && [ ! -e "$STUB/between" ] && [ ! -e "$STUB/late" ] \
+    || fail "$event did not pick #8 directly within $limit s: $(if [ -e "$STUB/between" ]; then cat "$STUB/between"; fi; cat "$STUB/run.out")"
+}

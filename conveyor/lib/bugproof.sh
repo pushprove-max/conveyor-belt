@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The bug-card check (README.md, Bug cards: the new tests fail without the fix): a bug card's new tests run on main's
-# code without the fix (bugproof()), and a main-red fix card's proof, main's own failing cases (redproof()). Sourced
-# by lib/testrun.sh. Its proof's cases, the worktree it runs in and the proof again after a session changed a proved
+# Repair proofs for main-red cases and failed push or post-landing checks. Sourced by lib/testrun.sh. Its proof's cases, the worktree it runs in and the proof again after a session changed a proved
 # test are in lib/bugcase.sh.
 . "${BASH_SOURCE[0]%/*}/bugcase.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # WTLESS, which bugunlock() reads a finding's path through
@@ -268,7 +266,7 @@ mapadd() { # <worktree> <main worktree>
 # blocks the card (exit 2), as a build session cannot repair it and a check that did not run proves nothing (a change
 # with no test file too, as its issue's Done-when tests run there): the result's first line says so. A change to test files alone, with or without
 # test helpers beside them and the pack (productchange(); a test fix for a red main), or to test files and pages that no changed test names (pagesonly()), is not run and
-# fails nothing (its card's `bugproof` line, result skipped, says why): with no fix to take out, its tests run on the
+# fails nothing: with no fix to take out, its tests run on the
 # same code and pass. The result says it has no product code, or is test-only but for those pages, and the review
 # judges its tests. So is a change to product files whose part in them is comments
 # only (commentsonly()), with or without test files: no test of a comment can fail without it. The result says it is
@@ -327,42 +325,32 @@ testside() { # <worktree> <path> <tests>
 # A line that is a comment for testside(): one that starts, after blanks, with #, //, /*, *, <!--, -- or ;, but no
 # #include or #import, which C and Objective-C files load a file with.
 TESTSIDENOTE='^\s*(#(?!\s*(include|import)\b)|//|/\*|\*|<!--|--|;)'
+# A case repair may acquire a push block while it runs. Re-read the entry before proof.
+redproofkind() { # <card>
+  [ -e "$MAINRED" ] || return 0
+  jq -er --arg c "$1" '[.reds[]? | select(.card == $c)] |
+    if any(.[]; .push == null and .post == null) then "cases" elif length > 0 then "check" else "" end' "$MAINRED"
+}
 bugproof() { # <card> <worktree> <issue json>
-  local red='' control why
+  local red
+  red=$(redproofkind "$1") || { echo "Could not read the main-red record $MAINRED." > "$2.unfixed"; return 2; }
+  [ -n "$red" ] || return 0
   rm -f "$2.unfixed"; BUGWHY=$UNFIXED; buglock "$2"; bugkeep "$2"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || return 0
-  # The rule Skip the Test step on (testskip(), lib/testrun.sh): the check is part of the card's Test step, so no test
-  # runs on main's code, a main-red fix card's cases neither (redproof()), and the check holds. The review is told,
-  # and the card's `bugproof` line (result skipped) says why.
+  # Skip the Test step also skips the run on main.
   if testskip "$1"; then
     echo "${TESTSKIPPED^}, so the check did not run and no test ran on main's code." > "$2.unfixed"
-    record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$TESTSKIPPED" '{reason: $r}')"
     return 0
   fi
   # A main-red fix card (its entry in the main-red record names it) is proved by main's own failing cases (redproof()).
   # Its change that is only the links the engine staged (mainred.sh linksonly()) is no change, as above: card() drops it.
   # A fix for a push or post-landing check needs the usual bug proof. Its test cases alone could pass
   # on main and close it (redproof() exit 3) while the check still fails.
-  if [ -e "$MAINRED" ]; then
-    red=$(jq -er --arg c "$1" '[.reds[]? | select(.card == $c)] |
-      if any(.[]; .push == null and .post == null) then "cases" elif length > 0 then "check" else "" end' "$MAINRED") ||
-      { echo "Could not read the main-red record $MAINRED." > "$2.unfixed"; return 2; }
-  fi
   if [ "$red" = cases ]; then
     ! linksonly "$1" "$2" || return 0
     redproof "$1" "$2"
     return
-  fi
-  if [ -z "$red" ]; then
-    control=${CARDCTL:-$(ctl)} && control=$(jq -er '.rules.bugproof == true | tostring' <<<"$control") ||
-      { echo "Could not read the bugproof rule from the card's control record." > "$2.unfixed"; return 2; }
-    if [ "$control" = false ]; then
-      why="the rule Prove a bug card's tests is off"
-      echo "${why^}, so the check did not run. Judge whether each new test would fail without the fix." > "$2.unfixed"
-      record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$why" '{reason: $r}')"
-      return 0
-    fi
   fi
   bugtests "$@"
 }
@@ -372,15 +360,13 @@ bugtests() { # <card> <worktree> <issue json>
   # with them, as a noCache mark for a test file) has no fix to take out: its tests would run on the same code and pass,
   # so it is not run. The review is told, and judges the tests. Bug: a self-heals batch card of test-file fixes and a
   # noCache mark in the pack was blocked as its tests passed without the fix (#3147). A change that cannot be read is
-  # checked. So is a change to test files and pages that no changed test names (pagesonly()). Its card's `bugproof`
-  # line (result skipped) says why (#1819).
+  # checked. So is a change to test files and pages that no changed test names (pagesonly()).
   if out=$(productchange "$2") && [ -z "$out" ] || pg=$(pagesonly "$2"); then
     why='the change has no product code'
     [ -z "$pg" ] || why="the change is test-only but for pages that no changed test names (and that the test map and its links give no test: ${pg//$'\n'/, }), so it has no fix to take out"
     k=$why; [ -n "$pg" ] || k="$why: every file it changes is a test file, a test helper beside one, or the pack, so it has no fix to take out"
     { echo "${k^}, and its tests were not run on main's code."
       echo 'Judge whether each test it changes still checks what it was written to check.'; } > "$2.unfixed"
-    record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$why" '{reason: $r}')"
     return 0
   fi
   # A change to product files whose part in them is comments only (commentsonly()), with or without test files, has no
@@ -458,7 +444,7 @@ notestwhy() { # <worktree>
 bugproofed() { # <card> <worktree> <issue json>
   local pw=$SECONDS rc; bugproof "$@"; rc=$?
   [ $((SECONDS - pw)) = 0 ] || waitnote "$1" proof "$((SECONDS - pw))" || :; return $rc; }
-# A card that card.sh cardbuild() holds to bugproof() after its build: its issue has the pack's type label, and its
+# A card that needs a reproduction first: its issue has the pack's type label, and its
 # title is none of the Board's test-file issues that a check of speedproof.sh checks in its place (speedfile(),
 # alonefile(): the same order of tests as cardbuild()'s). Prints the text its build brief gets (lib/prompts.sh):
 # BUGFIRST, or BUGFIRSTSTEP with the rule Only the Test step runs tests on (teststeponly()), as the session may then
@@ -554,7 +540,6 @@ bugnamed() { # <card> <worktree> <issue json>
       held=1
       local why='the change edits only documents or comments and has no linked or named test'
       echo "${why^}." > "$2.unfixed"
-      record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$why" '{reason: $r}')"
     else
       BUGWHY="$BUGWHY. Add a focused test that fails without the fix and passes with it"
       echo 'No test is linked to the change or named in Done when.' > "$2.unfixed"
@@ -624,7 +609,7 @@ bugfailed() { # <run worktree> <exit> <files run> [<test file>...]
 # The bug-card lock: the test files a proof (bugmain(), bugnamed()) showed failing without the fix (bugfailed()), whose
 # failed cases pass with it (bugcase.sh bugpassed()), go
 # in <worktree>/.claude/bugfix-lock, one a line, after the lock's own path, which the card's bugfix-test-lock.sh hook
-# reads (card-settings.json): a fix or test-fix session's file tools cannot change them, nor the lock (a lock that
+# reads (cardsettings()): a fix or test-fix session's file tools cannot change them, nor the lock (a lock that
 # lists itself is the engine's, and the hook refuses its edit). The build session, before the proof, is not locked.
 # git's exclude file names the lock (excludeadd(), lib/serena.sh), so it never joins the change. With no test file
 # the lock goes (bugproof() clears one a run before left). A project that tracks a file at that path keeps it as it is.

@@ -3,12 +3,106 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
+
+# Ordinary bug reviews lost the test instruction when the proof step was removed.
+t_bugreviewnotest() {
+  setup '[]'
+  issue 7 2026-01-01 bug P1 > "$T/$CASE/issue.json"
+  fx_wt 'echo two >> a.txt' b.txt one
+  fx_in 'wt=$FXWT sk="" sf="" issue=$(cat "$T/$CASE/issue.json")
+    bugfirst "$issue" && loadseen && echo "$more"'
+  [ "$RC" = 0 ] && grep -qF "write or find a failing case" "$T/$CASE/run.out" \
+    && grep -qF "Judge whether each new test would fail without the fix." "$T/$CASE/run.out" \
+    || fail "ordinary bug without a test (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A passing file hid a renamed red case behind the same reason as a run with no file result.
+t_bugproofrename() {
+  local got w=$T/$CASE/cards/cfix
+  redsetup ''
+  got=$(redcheck $'rename:one\nc.test')
+  [[ $got == "exit 2"$'\n'*"a.test: one"*"renamed or removed the case"* ]] || fail "rename: $got"
+  git -C "$R" worktree remove --force "$w"
+  got=$(redcheck $'one\nc.test')
+  [[ $got == "exit 0"$'\n'*"passes with it"*"a.test: one"* ]] || fail "same name: $got"
+  git -C "$R" worktree remove --force "$w"
+  got=$(redcheck $'stop:one\nc.test')
+  [[ $got == "exit 2"$'\n'*'with the change gave no result for `a.test: one`, so it proves nothing either way'* ]] || fail "no file result: $got"
+}
+
+# The files given, each line indented, for a failure message: the fixture's own run logs `== a.test.sh` and
+# `-- ok a.test.sh` lines, which the Test step running this file would read as a second test file and stop the run.
+indented() { cat "$@" 2>&1 | sed 's/^/  /'; } # <file>...
+
+pushproofsetup() {
+  setup '[]'
+  echo '{"reds":[{"card":"c7","push":{}}]}' > "$ST/mainred.json" || fail "the push repair"
+  echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
+  issue 7 2026-01-01 > "$T/$CASE/issue.json" || fail "the issue"
+}
+
+# Bug it catches (#3150): a changed test file that reads its stdin to the end waited with no end in the check of a bug
+# card, as its stdin was not at its end. a.test.sh reads its stdin whole, then fails on main's code (a.txt has one line
+# fewer) and passes with the fix. With stdin from /dev/null the read ends at once and the check holds the test as its
+# proof (exit 0); with stdin left open the file waits until its `# timeout: 20` line stops it, which proves nothing.
+t_bugproofstdin() {
+  pushproofsetup
+  local n=$(($(wc -l < "$R/a.txt") + 1)) t0=$SECONDS
+  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 20' 'cat > /dev/null' '[ \"\$(wc -l < a.txt)\" -ge $n ]' > a.test.sh" b.txt one
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
+  [ "$RC" = 0 ] && [ $((SECONDS - t0)) -lt 20 ] && grep -qF 'at least one fails without the fix, as it should' "$FXWT.unfixed" \
+    || fail "a.test.sh, which reads its stdin to the end, was not held as proof before its 20 s limit (exit $RC, $((SECONDS - t0)) s): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3150): a test file that ran past its time limit on main's code was taken as a failing test, so a file
+# that waits for ever (the Board's pool worker, run as a test file) was taken as proof of the bug. a.test.sh sleeps
+# past its `# timeout: 2` line: the check ends it at that limit (the result names the 2 s limit, and the check ends
+# before a 10 s stop could), and the card gets the reason of a run with no failing test (UNFIXED, exit 1), not a proof
+# (exit 0) and not a block for a run with no result (exit 2).
+t_bugprooflate() {
+  pushproofsetup
+  # Start the clock in the file so proof worktree setup cannot use up the ten seconds.
+  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'echo \$EPOCHSECONDS > \"\$STUB/start\"' 'sleep 60' > a.test.sh" b.txt one # sleep: the file must outrun its limit
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
+  local t0
+  read -r t0 < "$STUB/start" || fail "a.test.sh did not record its start"
+  [ "$RC" = 1 ] && [ $((EPOCHSECONDS - t0)) -lt 10 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'the new tests pass without the fix, so they do not prove it' ] \
+    && grep -qF 'a.test.sh timed out: it ran past its time limit, 2 s,' "$FXWT.unfixed" && grep -qF 'but no test failed in it' "$FXWT.unfixed" \
+    || fail "a.test.sh, which sleeps past its 2 s limit, did not end at that limit with the reason of a run with no failing test (exit $RC, $((EPOCHSECONDS - t0)) s, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3150 review): one file a time limit ended hid that another file gave no result. a.test.sh sleeps past
+# its `# timeout: 2` line; b.test.sh logs that it was not started for want of room (`TESTRUN host`, as test-file.sh
+# does). The check runs once more and blocks on b.test.sh's missing result (exit 2), not sends the card back as a run
+# with no failing test (exit 1).
+t_bugprooflatenoresult() {
+  pushproofsetup
+  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'sleep 60' > a.test.sh; printf '%s\n' 'printf \"TESTRUN host\tb.test.sh\tno room\n\" >> \"\$CONVEYOR_TEST_LOG/test-file.log\"' 'exit 1' > b.test.sh" b.txt one # sleep: a.test.sh must outrun its limit, which only time passing does
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
+  [ "$RC" = 2 ] && grep -qF 'the proof run on main gave no result for b.test.sh' "$FXWT.unfixed" \
+    || fail "b.test.sh, which gave no result beside a.test.sh that timed out, did not block the check on its missing result (exit $RC): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3150 review): the bug-card check's run (testlist.sh bugrun()) named only the first file a time limit
+# stopped in <worktree>.late, so with two such files the check took the second as a file with no result and blocked
+# the card (exit 2). a.test.sh and c.test.sh each sleep past their `# timeout: 2` line: the card gets the reason of a run
+# with no failing test (exit 1).
+t_bugprooflatetwo() {
+  pushproofsetup
+  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'sleep 60' > a.test.sh; cp a.test.sh c.test.sh" b.txt one # sleep: the files must outrun their limit, which only time passing does
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
+  [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'the new tests pass without the fix, so they do not prove it' ] \
+    || fail "a.test.sh and c.test.sh, which both sleep past their 2 s limit, did not give the reason of a run with no failing test (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+}
+
 # A product file outside the test map used to count as proof without a test.
 t_unmappedbug() {
   setup '[]'
   fx_wt 'echo true > unmapped.sh' b.txt one
   # shellcheck disable=SC2016
-  fx_in 'CARDCTL="{\"rules\":{\"bugproof\":true}}" bugproof c7 "$FXWT" "$(issue 7 2026-01-01)"; r=$?; echo "$BUGWHY"; exit $r'
+  fx_in 'echo "{\"reds\":[{\"card\":\"c7\",\"push\":{}}]}" > "$MAINRED" || exit 9
+    bugproof c7 "$FXWT" "$(issue 7 2026-01-01)"; r=$?; echo "$BUGWHY"; exit $r'
   [ "$RC" = 1 ] && grep -q 'focused test' "$T/$CASE/run.out" || fail "unmapped bug returned $RC: $WHY $(cat "$T/$CASE/run.out")"
 }
 

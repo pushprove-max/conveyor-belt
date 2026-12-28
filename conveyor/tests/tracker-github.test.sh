@@ -273,11 +273,11 @@ t_trackergithubauthref() {
   [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.number == 7' <<<"$out" >/dev/null \
     || fail "gh_run with saved token failed: rc=$rc out=$out"
 
-  # Bug caught: grow.sh and ghlimit.sh called gh_run without sourcing tracker.sh, breaking standalone callers.
+  # Bug caught: splithelpers.sh and ghlimit.sh called gh_run without sourcing tracker.sh, breaking standalone callers.
   out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
-    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" CODE="$SRC" bash -c '. "$CODE/lib/grow.sh" && ghissues open number' 2>&1); rc=$?
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" CODE="$SRC" bash -c '. "$CODE/lib/splithelpers.sh" && ghissues open number' 2>&1); rc=$?
   [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.[0].number == 7' <<<"$out" >/dev/null \
-    || fail "standalone grow.sh ghissues with saved token failed: rc=$rc out=$out"
+    || fail "standalone splithelpers.sh ghissues with saved token failed: rc=$rc out=$out"
 
   out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
     TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" CODE="$SRC" bash -c '. "$CODE/lib/ghlimit.sh" && ghissue 7 fresh' 2>&1); rc=$?
@@ -289,13 +289,13 @@ t_trackergithubauthref() {
     || fail "expected GH_TOKEN on every gh call for gh-good, got: $(cat "$TG_LOG")"
   ! grep -qF "$saved" "$TG_LOG" || fail "saved token appeared in gh log"
 
-  # 1b) No authRef: standalone grow.sh and ghlimit.sh still work using the ambient gh login.
+  # 1b) No authRef: standalone splithelpers.sh and ghlimit.sh still work using the ambient gh login.
   printf '{"tracker":{"type":"github","repo":"Acme/Alpha"}}\n' > "$TG_REPO/.conveyor/project.json"
   : > "$TG_LOG"
   out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
-    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="" CODE="$SRC" bash -c '. "$CODE/lib/grow.sh" && ghissues open number' 2>&1); rc=$?
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="" CODE="$SRC" bash -c '. "$CODE/lib/splithelpers.sh" && ghissues open number' 2>&1); rc=$?
   [ "$rc" = 0 ] && jq -e '.[0].number == 7' <<<"$out" >/dev/null \
-    || fail "standalone grow.sh ghissues with no authRef failed: rc=$rc out=$out"
+    || fail "standalone splithelpers.sh ghissues with no authRef failed: rc=$rc out=$out"
 
   out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
     TG_LOG="$TG_LOG" TG_ACCEPT_TOK="" CODE="$SRC" bash -c '. "$CODE/lib/ghlimit.sh" && ghissue 7 fresh' 2>&1); rc=$?

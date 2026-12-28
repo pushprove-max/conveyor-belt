@@ -419,8 +419,8 @@ recordtestpass() { # <pass or empty | skipped> <test fields>
 # A passing test line's fields (cardlanding(), pretest()): the run's (testrec()), its first run's (firstrun()) and its files' times (slowrec()).
 # own: given and empty, the run was not its own (a run carried from a red run: cardlanding()), and the line carries no file times.
 passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun "$1" pass) --slurpfile s <([ -z "${3-1}" ] && echo '{}' || slowrec "$1") '$x[0] + $r[0] + $s[0]'; } # <worktree> <seconds> [own]
-# The card's changed tests, before its first review session (cardreview(), lib/card.sh: after the bug-card check and
-# growcheck()), so a failure of the card's own goes to a fix round before a review is paid for. They run as cardtest()
+# The card's changed tests, before its first review session (cardreview(), lib/card.sh: after any
+# repair proof), so a failure of the card's own goes to a fix round before a review is paid for. They run as cardtest()
 # runs them (tests(), on a test slot), with no lint gate and no push check, but only the test
 # files the change adds or changes (tests() pretest: cardlist.sh owntests()), with their changed cases: the files the map,
 # the links, the readers and the changed-tests command add run at the Test step (#2169). A change with no such file
@@ -926,9 +926,9 @@ landconflict() {
   # Land it finished the review loop even on a GO. Only the port below needs review.
   if [ "${rland:-}" != owner-land ] && [ -z "$rebased" ] && [ -z "${last:-}" ] && [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]]; then
     left=''; dec=''; fileup=''
-    # Save the test commit before cardready() replaces the ready file after a documentation clash.
+    # Save either kind of pass with its scope before cardready() replaces the ready file.
     docs=$(cardpatch "$wt" ':(exclude)*.md'); docsonly "$wt.patch" "$docs" || docs=''; docpass=''
-    if [ -n "$docs" ] && testedhere "$wt"; then docpass=$(passedcommit "$wt") || return 1; fi
+    if [ -n "$docs" ] && deferred=batch testedhere "$wt"; then docpass=$(passedcommit "$wt" :batch) || return 1; fi
     rebased=1; caught=1; locked giveway "$c" "$wt"; why=$t; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     # It waits for room before the reset, so the session starts on main as it is once the wait ends.
     cf=$(conflictof "$wt" "$old" "$why") || cf='{}'; caphold "$c" "$n" "$wt" rebase '' "$cf" # cf: what conflicted, on its start lines (conflictof())

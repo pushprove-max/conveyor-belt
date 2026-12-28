@@ -26,7 +26,7 @@ lanes, it also checks the main checkout of a lane worktree recorded in `records[
 `records[].lanes.fast.worktree`.
 
 The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
-waiting and in need of your help. Press **1** for **Board**, **2** for the actions tab,
+waiting, landed but not pushed, and in need of your help. Press **1** for **Board**, **2** for the actions tab,
 **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
 To open or close the machine details, press **m** or choose **Machine** at the bottom of the pane.
 
@@ -36,6 +36,12 @@ Choose a **Build matrix** row for the live command or test count. When tests run
 the bar counts finished files and the label shows the current file number. The six bars show Build, Review, Fix,
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
 **Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
+Each row shows the cost and a tag for its push. A landed fix card reads **Fixed main** with the commit.
+Choose **Push** in the top strip to see each project's push above Pick order. Open **In this push** or
+**Waiting for the next push** to see the landings. While tests run, the bar shows how many files have finished.
+If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
+the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
+When nothing waits and the last push succeeded, **Pushed** shows the commit and how long ago the push ended.
 In card titles and section headings, the pane shows text between backticks as code.
 Choose **Ready** or **Wait** to see Pick order. When Pulse shows more than one project, each Pick order row shows its
 project tag. You can undo Pause or resume a paused project and undo that.
@@ -720,6 +726,9 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
+  - **Landed today** shows **In this push** for each landing in a running or failed push. Later landings show
+    **Waits for the next push**. After a push succeeds, its landings show **Landed and pushed**.
+    If GitHub did not close the issue, the card shows **Issue still open**.
   - In **Landed today**, **What it built** lists what the commit changed. **Decisions & other changes** lists
     choices and changes outside the request, if any. If Conveyor could not write the notes, **Release notes not
     written** tells you why. If a card stops after it lands, the row tells you that Conveyor has
@@ -1701,6 +1710,14 @@ A follow-up on the belt is not counted. The view opens at **List**. The count an
   the row is the size of the title or smaller. The row does not show the reviews, **now:**, the time since the last
   output, "Review 3 passed", "Back to Build" or the card's notes: open **Inspect** to see them. With no card, the list
   says "The belt is empty".
+- A card's steps in **List** end at **Land**. One push takes all the landings that wait for that project.
+  The push has its own row and does not add to the count of cards building. Open **In this push** or
+  **Waiting for the next push** to see each landing's time, name, title and cost. Both lists start open.
+  A fix for a red main shows as **Fixed main** with the commit after it lands.
+- **Next push** shows how many landings wait, when the oldest landed and when the project's rule starts the push.
+  Press **Push now** twice to start it. During a push, the row shows the commit, start time, test progress and
+  failed file count. If the push fails, the row shows the first failure, the fix card and what happens next.
+  **Open Push & Checks** opens that project's checks.
 - **Stages** shows a column for each step: Build, Review, Fix, Test, Land and Push. A card is in the column of its
   step in work. It shows its time in the step, its cost and tokens, its model and effort, and **now:**. Click a card
   or its **Inspect** to open its Card Inspector. A column with no card says "Idle".
@@ -2307,15 +2324,15 @@ rule not set, and **Finish** shows only when each step is done. The step you are
 narrow window, the checklist is above the step. The first step is **Step 0: Starting preset or project**. Each other
 step is a group of the Rules tab, with the same name, the rules of that group and the same part headings:
 
-1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on, Check for overlapping work,
+1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on,
    Follow-up depth, Your new issues start in, Collaborators' issues start in, Outside issues, Flaky-test issues start
-   held, Split large issues and its limits, and Split grown changes.
+   held, Split large issues and its limits.
 2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Build prompt, Reviewer,
    Judge, Findings the Judge always accepts, Fix P3 review findings, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
 3. **Belt & lanes**: Cards at once, Lanes and Quiet hours (UTC).
-4. **Testing & checks**: Lint check, What the review will check, Prove a bug card's tests, Run the Test step,
+4. **Testing & checks**: Lint check, What the review will check, Run the Test step,
    Skip Test step at 1 card at once,
    Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure,
    Release suite mode, Test files at once, Release suite runs on and Nightly whole-suite test.
@@ -2563,7 +2580,7 @@ for the capability comparison table.
 
 1. **Queue & intake**
    - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels),
-     **Wait for the issues it depends on**, **Check for overlapping work** and **Follow-up depth** (1 to 5, 3 at
+     **Wait for the issues it depends on** and **Follow-up depth** (1 to 5, 3 at
      first: the card of a follow-up at this depth files no new follow-up; `conveyor.sh control rules
      followupdepth=<1-5>`; a project whose Conveyor does not have the rule shows 3 and the note "needs a newer
      Conveyor", and its buttons do not work).
@@ -2572,7 +2589,7 @@ for the capability comparison table.
    - **Where new issues start**: **Your new issues start in** (Queue or Held), **Collaborators' issues start in** (Queue
      or Held: `conveyor.sh control start collaborator queue|held`), **Outside issues** (always Held: its one choice
      does nothing) and **Flaky-test issues start held** (On or Off).
-   - **Large issue splitting**: **Split large issues** and its limits, then **Split grown changes**.
+   - **Large issue splitting**: **Split large issues** and its limits.
 2. **Models & AI**
    - **Reviews**: the review rules of `conveyor.sh control rules` ([Commands](commands.md)). A rule that you have not
      set shows the pack's value, or the default, with a line that says which.
@@ -2696,9 +2713,7 @@ for the capability comparison table.
 4. **Testing & checks**
    - **Card checks**: **Lint check** runs lint before each review and at landing.
      **What the review will check** is On by default. Turn it Off to skip the scan of past findings
-     and leave this section out of build and review fix prompts. **Prove a bug card's tests** is Off
-     by default. The review judges whether the new tests would fail without the fix. Turn it On to run the tests
-     on main's code before review. **Stop a card's tests at the first
+     and leave this section out of build and review fix prompts. **Stop a card's tests at the first
      failure** is On by default. On, a card's test step ends at its first failed case, and the step names the test
      files that did not run. Off, the step runs every case that it selects. A release runs every case with either
      setting. A main-red fix card does not stop at its first failure, but it keeps off flaky cases and files that
@@ -2989,9 +3004,6 @@ you set with the command, and that the row does not list, shows as one more choi
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
 does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
 
-**Split grown changes** is off by default. It controls the [check before review](configuration.md#a-change-that-grows-while-it-is-built).
-Shadow records the Judge's answer. On lets Conveyor move files into follow-ups.
-
 **Auto-pick models by card group** has two settings, Off and On. Off is the default. With On, Conveyor records
 each card's group, its builder and the Judge's choice of seats. The card uses those seats for the build and review.
 A seat you set for the card always wins. With On, the row shows
@@ -3055,7 +3067,7 @@ for **Tests page actions**, `off` turns the kind On, and `on` turns it Off.
 
 Under them, the group has the switch **Flaky-test issues start held**. It is Off by default: the loop can pick a
 flaky-test issue that Conveyor files or opens again. On, Conveyor holds the flaky-test issue that it files or opens again
-after a push, when the pre-push hook failed on test files that pass alone, until you release it. A flaky-test issue
+for files that fail before a push or in its hook and then pass alone, until you release it. A flaky-test issue
 that Conveyor files for a case that failed in several places is not held by this switch, but while new issues start
 held (`conveyor.sh control start held`), it starts held as any new issue does. From a shell,
 `conveyor.sh control rules flakyheld=on` turns the switch On, and `flakyheld=off` turns it Off.
@@ -3095,7 +3107,8 @@ file does not list, a seat whose CLI is not installed and a devbox for Release s
 **Apply** and **Put back the preset** keep it, and a member's **Undo** of an apply that changed it is refused.
 
 The line **Preset in use** shows the preset that this project has applied, or **None**. When you changed a rule of the
-preset after you applied it, the line counts those rules and shows **Put back the preset**. When the preset is no
+preset after you applied it, the line counts those rules and shows **Put back the preset**. The count excludes
+rules that Conveyor no longer uses. When the preset is no
 longer in the list, the line names it by its id and says **no longer in the list**. When it is a preset that is no
 longer a built-in preset, such as `solo`, the line says **no longer a built-in preset**. Such a preset has no card in
 the list and is not in the **Change preset** menu, so you cannot apply it again. **Put back the preset** still works.
@@ -3335,19 +3348,6 @@ groups of Queue. It shows `Click again to start <card id> now`, and the second c
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
 beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now" and the card id.
 
-**Check for overlapping work** is off by default in **Rules**, under **Queue & intake**.
-When it is on, **Start now** skips the same-file check. In the queue, if a card on the belt covers the whole change,
-the issue or card waits. Conveyor checks it again when the card lands. If the card ends without landing,
-the wait ends. For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
-Its brief names the work that covers part of the change and gives the evidence.
-If the other card ends without landing before the pick, the brief omits that note.
-
-If a landed commit covers the whole change, **Needs you** lists the issue or card under **Already done**.
-The reason names the work that covers it. If the Board has the repository URL, the commit ID links to that commit.
-**Build it anyway** puts the item back in the queue. The check can hold it again if its title or body changes.
-**Close as done** closes the issue with a comment that names the commit. For a card without an issue,
-it records the commit and shuts the card as done on main.
-
 ### Select several issues
 
 Every actionable row in **Up Next (build order)** and **Held Back** has a checkbox on the left, with no Select mode
@@ -3428,12 +3428,10 @@ The Rules tab's **Auto-push landed cards** rule is Off by default. Conveyor land
 press **Push landed** or **Push now**. Turn the rule On, and Conveyor pushes each card on its own after it lands.
 With **Batch pushes after combined tests** On too, it pushes the cards together after their combined test run passes.
 
-With the rule Off, a card that landed leaves the belt. It is not in On the belt, Belt 3D or `/pulse` ON THE BELT. Landed
-today shows it as "Landed, waiting for Push landed", and Push and tests counts it in "N landed, not pushed". Its Push
-step stays to come until you press Push landed or Push now. A card that landed on an earlier day and is not pushed
-yet stays in the count "N landed, not pushed". When its GitHub issue is still open, the Held column of Held and
-queued issues shows that issue as **Landed, not pushed**. With the rule On, a landed card stays
-on the belt as "pushing" until Conveyor pushes it.
+With the rule Off, a card that landed leaves Belt 3D and `/pulse` ON THE BELT. In **Live Floor**, the project's
+push row lists the landings that wait with the rule On or Off. **Push and tests** counts them in "N landed, not
+pushed", including cards that landed on an earlier day. When a GitHub issue is still open, the Held column of
+Held and queued issues shows it as **Landed, not pushed**.
 
 **Push landed** and **Run full test suite** are in **Push and tests** on **Live Floor** (**Push & Checks**), which shows "N landed, not pushed".
 On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
@@ -3863,7 +3861,7 @@ issue number, as a link, and the issue title.
   text starts with the list that the run got: "changed: 7 files" ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
   After the run ends, the card's Tests bar in its track shows a chip with the number of cases that its last run ran,
   "205 tests". A run whose runner did not count its cases has no chip.
-- A bug card shows "Proof run" on the Build step while its new tests run on main without its fix, with its test files
+- A push or post-landing repair shows "Proof run" at Build while its tests run on main without its fix, with its test files
   run, "297 of 1161 test files". While all the test slots are in use, it shows "waiting for a test slot". No review
   runs then.
 - The card shows `lint` while lint runs, including at landing. It says "waiting for a test slot (n of N in use)"

@@ -191,6 +191,7 @@ def parse(raw, path, d, facts):
         r.pop("noMockup", None)
         if isinstance(r.get("rules"), dict):
             r["rules"].pop("hiddenauthor", None)
+            r["rules"].pop("overlap", None)
         for rules in old_picks(r):
             rules["pick"] = "off"
         c = merge(d, r)

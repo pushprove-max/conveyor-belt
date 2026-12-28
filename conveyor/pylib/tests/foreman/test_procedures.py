@@ -206,15 +206,15 @@ class Procedures(Base):
             self.turn.dispatch(reader, {"reply": "Idle"})
         self.assertEqual(reader.call_args.args[0]["reply"]["text"], f"Push blocked: lint failed after #2; cleared by {card}.")
 
-    def test_skipped_hook(self):
-        """A flaky push clears the block but cannot report a passing hook."""
+    def test_flaky_push_does_not_claim_hook_was_skipped(self):
+        """A retry before the push says nothing about the hook."""
         wake = ("alpha: the push went through: the push block of lint failed after #2\n"
-                "alpha: push went on: the pre-push hook failed naming test\n")
+                "alpha: push went on: failed tests: test, flaky: passed alone\n")
         self.turn.begin(None, None, lambda: wake)
         self.ask.return_value = (0, '{"blocked":[]}')
         reader = mock.Mock(return_value=None)
         self.turn.dispatch(reader, {"reply": "Push went through: lint passes."})
-        self.assertIn("hook was skipped", reader.call_args.args[0]["reply"]["text"])
+        self.assertEqual("Push went through: the failed tests passed alone.", reader.call_args.args[0]["reply"]["text"])
 
     def test_push_cleared(self):
         """The cleared line must survive alongside a separate owner question."""

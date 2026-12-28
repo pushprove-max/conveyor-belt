@@ -450,7 +450,7 @@ t_projectcreatetemplatepack() {
     '.starterKind = "template" | .reviewed = {commit: $sha, commands: true}' <<<"$PC_PACK_SPEC") || fail "could not mark template reviewed"
   printf '%s\n' "$PC_PACK_SPEC" > "$PA_JOBS/$PA_W_ID.job.json" || fail "could not save template job"
   rc=0
-  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$PC_PACK_SPEC" 2>&1) || rc=$?
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$D/conveyor" "$PC_PACK_SPEC" 2>&1) || rc=$?
   [ "$rc" != 0 ] && grep -qF "already has a tracker block that differs" <<<"$out" \
     && grep -qF "remove tracker from" <<<"$out" && grep -qF "project retry" <<<"$out" \
     && ! grep -qF "tracker-setup." <<<"$out" \
@@ -460,7 +460,7 @@ t_projectcreatetemplatepack() {
   jq 'del(.tracker)' "$dst/.conveyor/project.json" > "$dst/.conveyor/project.json.new" \
     && mv "$dst/.conveyor/project.json.new" "$dst/.conveyor/project.json" || fail "could not drop template tracker"
   rc=0
-  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$PC_PACK_SPEC" 2>&1) || rc=$?
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$D/conveyor" "$PC_PACK_SPEC" 2>&1) || rc=$?
   [ "$rc" = 0 ] || fail "expected _pa_step_setup to set local tracker when template pack omits tracker (rc=$rc): $out"
   jq -e '.tracker == {"type":"local","storage":"state","forge":"none"}' "$dst/.conveyor/project.json" >/dev/null \
     || fail "template pack without tracker did not get local forge=none: $(cat "$dst/.conveyor/project.json")"
@@ -573,7 +573,7 @@ t_projectcreatetemplateurlpack() {
   bare=$T/$CASE/tpl-url-pack-app.git
   pc_setup_template_pack tpl-url-pack-app url "$dst" "$bare" "https://github.com/example/new.git"
   rc=0
-  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$PC_PACK_SPEC" 2>&1) || rc=$?
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$D/conveyor" "$PC_PACK_SPEC" 2>&1) || rc=$?
   [ "$rc" != 0 ] && grep -qF "already has a tracker block" <<<"$out" \
     && grep -qF "remove tracker from" <<<"$out" && grep -qF "project retry" <<<"$out" \
     && ! grep -qF "tracker-setup." <<<"$out" \
@@ -583,6 +583,6 @@ t_projectcreatetemplateurlpack() {
   jq 'del(.tracker)' "$dst/.conveyor/project.json" > "$dst/.conveyor/project.json.new" \
     && mv "$dst/.conveyor/project.json.new" "$dst/.conveyor/project.json" || fail "could not drop template tracker"
   rc=0
-  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$PC_PACK_SPEC" 2>&1) || rc=$?
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$D/conveyor" "$PC_PACK_SPEC" 2>&1) || rc=$?
   [ "$rc" = 0 ] || fail "expected _pa_step_setup to succeed after removing template tracker (rc=$rc): $out"
 }

@@ -225,6 +225,7 @@ pushrules() {
     || { pwhy=$PUSHRULEOFF; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
 }
 pushone() { # <card> <issue> [<commit>]
+  local PUSHFLAKY='' beforemerge=''
   local wt=$CARDS/push sha out rc=0 a c n s before=() nb=() got=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim='' tmo
   pushrules || return 1
   to=$BRANCH; [ "$la" != pr ] || to=$LANDING
@@ -273,6 +274,7 @@ pushone() { # <card> <issue> [<commit>]
     # Main is the merge with the remote's commits now (remerge()): a tree the run before the push has not run on, so it
     # runs there (pushtests()) before the merge is pushed, and a file that fails on it holds the push as on main's commit.
     at=refs/heads/$BRANCH
+    beforemerge=$PUSHFLAKY
     if m=$(mainsha); then pushing "$m" tests; pushtests "$1" "$2" "$m" "${before[@]}" || return 1; at=$m; fi
   done
   [ $rc != 0 ] && [ -z "$rh" ] && [ $rc != 124 ] && [ $rc != 137 ] && hookfailed "$wt.trace" || break
@@ -293,8 +295,15 @@ pushone() { # <card> <issue> [<commit>]
     --arg x "$([ $a != check ] || hookexcerpt "$out")" --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
       + (if $tmo then {timedOut: true} else {} end) + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
   rm -f "$wt.trace"
-  # Pushed through the hook's second run, after a first run that failed under load: each pushed line says so (flaky: {files, issues}).
-  [ ${#ff[@]} = 0 ] || { fl=$(flakypush "$sha" "$ho" "${ff[@]}") || :; fl=",\"flaky\":${fl:-$(jq -cn '{files: $ARGS.positional, issues: []}' --args "${ff[@]}")}"; }
+  # The run before the push and the hook can both find flaky files.
+  if [ ${#ff[@]} != 0 ]; then
+    fl=$(flakypush "$sha" "$ho" 'pre-push hook' "${ff[@]}") || echo "conveyor: could not finish recording flaky hook files for $sha" >&2
+    fl=${fl:-$(jq -cn '{files: $ARGS.positional, issues: []}' --args "${ff[@]}")}
+  fi
+  if [ -n "$beforemerge$PUSHFLAKY$fl" ]; then
+    fl=$(jq -cs '{files: (map(.files[]) | unique), issues: (map(.issues[]) | unique)}' <<< "$beforemerge$PUSHFLAKY$fl")
+    fl=",\"flaky\":$fl"
+  fi
   mapfile -t got < <(pushcards "$sha" "${nb[@]}")
   # With Land as pr: LANDING is read where the pull request is opened from (landingat(): git push can exit 0 and leave it
   # elsewhere), then the pull request is opened or updated. When either fails, the push line says why, and the push is owed
@@ -1323,7 +1332,8 @@ pushturn() {
       fillat=''
       read -r c n _ <<<"$owed"
       rm -f "$PUSHLOOP" || { pushstep=busy; return 1; }
-      push_choice=${EPOCHREALTIME/[.,]/} push "$c" "$n" & pusher=$!
+      local push_choice=${EPOCHREALTIME/[.,]/}
+      push "$c" "$n" & pusher=$!
     fi
     if [ -n "$why" ] && [ -z "$new" ] && pushfillturn; then
       readowed || { status=$?; pushstep=owed; return "$status"; }

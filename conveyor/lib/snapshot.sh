@@ -120,7 +120,7 @@
 #   `TESTRUN cases=N`; done and failed are the cases its runner named as ended, session.sh watch()), list the list of
 #   tests it was given ({mode: "changed", files, by: "map" or "name", age: the made test map's commits behind} or
 #   {mode: "whole", why}; null with no test.list: testrun.sh tests()), grown {before, after} the files of its change
-#   before and after it was split for its size (growcheck(), lib/slices.sh; else null). No time is estimated from past cards. detail is every recorded step, the 17 of before (queued,
+#   before and after it was split for its size (legacy records; else null). No time is estimated from past cards. detail is every recorded step, the 17 of before (queued,
 #   picked, worktree ready, dependencies linked, brief written, building, review 1, fix 1, review 2, fix 2, review 3,
 #   tests, rebuild, landing, pushed, issue closed, follow-ups filed), each {name, state, sec} (follow-ups filed also
 #   n, and outside: the findings the judge found outside the card's change, each {finding, issue}, when it filed any), and detailAt the place in it of the step in progress.
@@ -169,7 +169,7 @@
 #   cards: every card with no GitHub issue that waits to be picked (TCQUEUE), in record order (pick takes a card pinned by `control order` first, testpick()): {card: its
 #   id, title, kind: the name the Board shows it by, cardKind: its kind for the lanes (cardkind(), lib/cardlanes.sh), priority, created: when it was filed, held, waitsFor: issue numbers,
 #   "owner/repo#N" and card ids (a slice whose split note names a card with a plan no split line records waits on its
-#   parent, as testpick() holds it, SPLITUNREC in lib/grow.sh; a review follow-up's include the split parts of its issue in flight or ready, splitwait(), lib/partwait.sh, and those its parent issue's `Depends on:` lines name, and
+#   parent, as testpick() holds it, SPLITUNREC in lib/splithelpers.sh; a review follow-up's include the split parts of its issue in flight or ready, splitwait(), lib/partwait.sh, and those its parent issue's `Depends on:` lines name, and
 #   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is neither a list of #N nor a valid card id, the
 #   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, or its `Depends on:` line that is neither one card id nor a list of #N (cardbaddeps, badrule: DEPS, lib/prompts.sh), as the pick holds it, else null; release: as
 #   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split
@@ -467,8 +467,8 @@ SNAPKEEP=20 PUSHKEEP=100
 # A full test's run left so is shown as the line the next ask records for it: an error, with its reason.
 # heals.sh (HEALOFJQ; its healspos.sh: healsmap(), HEALSPOSJQ) only when not loaded yet: a second load resets its marks.
 declare -F healsbatch > /dev/null || . "$HERE/lib/heals.sh" || exit 1
-# grow.sh: the grown changes of a split's parts (SPLITGROWN, splitfence(), lib/slices.sh reads them).
-. "$HERE/lib/grow.sh" || exit 1
+# splithelpers.sh: the grown changes of a split's parts (SPLITGROWN, splitfence(), lib/slices.sh reads them).
+. "$HERE/lib/splithelpers.sh" || exit 1
 # The state now of each issue of another repository that a `Depends on:` line of a waiting card with no GitHub issue
 # names, as {"owner/repo#N": {open}} (farstates()), as testpick() asks it. No open issue need name it, so the open
 # issues' reads alone left it open for good. A review follow-up's body counts with its parent's lines, from <the parents'

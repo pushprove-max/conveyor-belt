@@ -480,7 +480,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # Keep the test commit across a fit that changes only documentation.
     before=$(cardpatch "$3" ':(exclude)*.md') || { block "$1" "$2" "$3" "$5: could not read the change outside Markdown before the merge"; return 1; }
     dp=''
-    if testedhere "$3"; then dp=$(passedcommit "$3") || return 1; fi
+    if testedhere "$3"; then dp=$(passedcommit "$3" :batch) || return 1; fi
     # The move onto main (pylib/claim/settle.py, move): the change goes to <worktree>.patch and the worktree onto <onto>.
     # A list of the fast resolver's from an earlier move (fastfit()) goes first: only a fast resolver merge below writes it again.
     # 0: the patch applied as it is. 3: where it does not, a three-way merge that leaves no conflict and the same change
@@ -646,7 +646,11 @@ cardpatch() { local p r; p=$(git -C "$1" diff --cached --binary --no-renames -U0
 # that review read (lib/replay.sh). Empty when git cannot write the tree; a ref git cannot write leaves the tree unheld.
 heldtree() { local t; t=$(git -C "$1" write-tree 2>/dev/null) && [ -n "$t" ] || return 0; git -C "$1" update-ref "refs/conveyor/reviewed/$t" "$t" 2>/dev/null; printf '%s\n' "$t"; } # <worktree>
 # A documentation fit updates head and tree together for testedhere(), but keeps the original test commit.
-passedcommit() { jq -er 'if has("passedOn") then .passedOn else .head end | strings | select(length > 0)' "$1.ready" || { echo "cannot read the commit the tests passed on" >&2; return 1; }; }
+passedcommit() { # <worktree> [:batch to keep the scope of a saved pass]
+  jq -er --arg suffix "${2:-}" '
+    (if has("passedOn") then .passedOn else .head end | strings | select(length > 0))
+    + if .batchChecks then $suffix else "" end' "$1.ready" || { echo "cannot read the commit the tests passed on" >&2; return 1; }
+}
 # After a fit or rebuild, reuse the test commit only if review left the change outside Markdown intact.
 restorepass() { # <card> <issue> <worktree>
   local patch
@@ -654,8 +658,13 @@ restorepass() { # <card> <issue> <worktree>
   [ "$docs" != "$patch" ] || marktested "$1" "$2" "$3" "$docpass" || return
   docpass=''
 }
-marktested() { # <card> <issue> <worktree> [test commit]
-  tested "$3" "${4:-}" || { block "$1" "$2" "$3" "cannot save the test pass in $3.ready"; return 1; }
+marktested() { # <card> <issue> <worktree> [test commit[:batch]]
+  local saved=${4:-} deferred=${deferred:-}
+  if [ -n "$saved" ]; then
+    deferred=''
+    [[ $saved != *:batch ]] || deferred=batch
+  fi
+  tested "$3" "${saved%:batch}" || { block "$1" "$2" "$3" "cannot save the test pass in $3.ready"; return 1; }
 }
 tested() { [ ! -e "$1.whole" ] || return 0; readyput "$1" 'del(.units, .cases, .kept, .passedOn, .batchChecks) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $batch != "" then {batchChecks:true} else {} end + if $s != "" then {passedOn: $s} else {} end + if $u then $u | {units, cases, kept} else {} end' \
   --arg batch "${deferred:-}" \

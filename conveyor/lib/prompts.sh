@@ -294,11 +294,16 @@ cardrulestail() { local x=$1 g=$2 p=''; [[ $x == $g ]] && return 0; [[ $x == */*
 # call naming itself and why, and a second failure blocks the card: each Stop one behind guardrun.sh, `bash <runner> <its timeout> <its
 # command, quoted>`, and those of each PreToolUse matcher group as one hook, at the first one's place, behind guard-dispatch.sh, `bash <dispatcher>
 # <timeout> <command>...` in their order. Each keeps its timeout (Claude Code's 60 s when it sets none), and Claude Code's is 10 s longer a hook.
-cardsettings() { # <file>; its env.BASH_MAX_TIMEOUT_MS is bashcap() of the card settings' cache lifetime, as cacheenv()'s
+cardsettings() { # <file> [card]; its env.BASH_MAX_TIMEOUT_MS is bashcap() of the card settings' cache lifetime, as cacheenv()'s
   local h=$MAIN/.conveyor/hooks.json p='{"hooks":{}}'
   [ ! -e "$h" ] || p=$(cat "$h") || return 1
-  jq -e --argjson p "$p" --arg cap "$(bashcap "$(cardttl)")" --arg root "${CODE%/*}" --arg run "$CODE/guardrun.sh" --arg disp "$CODE/guard-dispatch.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
-    then .hooks |= ((. // {}) | map_values(map(.hooks |= map(if .type == "command"
+  local proof=''
+  if [ -n "${2:-}" ]; then proof=$(redproofkind "$2") || return 1; fi
+  jq -e --arg proof "$proof" --argjson p "$p" --arg cap "$(bashcap "$(cardttl)")" --arg root "${CODE%/*}" --arg run "$CODE/guardrun.sh" --arg disp "$CODE/guard-dispatch.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
+    then if $proof != "" then .hooks.PreToolUse |= map(if .matcher == "Edit|Write|MultiEdit" then
+        .hooks += [{type: "command", command: "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/bugfix-test-lock.sh", timeout: 30, onFailure: "block"}]
+      else . end) else . end
+      | .hooks |= ((. // {}) | map_values(map(.hooks |= map(if .type == "command"
           then .command |= (if startswith("\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"") then "\u0027\($root | gsub("\u0027"; "\u0027\\\u0027\u0027"))\u0027" + ltrimstr("\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"") else . end)
           else . end))))
       | .hooks = reduce ($p.hooks | to_entries[]) as $e (.hooks; .[$e.key] = (.[$e.key] // []) + $e.value)
@@ -600,12 +605,6 @@ Each item of the issue'"'"'s `## Done when` section (each bullet), or of its `Do
 or [VERIFY] marker the change adds is named in the reply, on a line with its file.
 If only the sandbox blocks the runner (such as `systemd-run --user`) and Conveyor will run that test outside it, inspect the changed code and test assertions.
 If they support the test-passing item, report `D<n> met: [likely] <test file:case> (sandbox blocked runner, pending Conveyor Test)`. Actual failures and unmet requirements stay `not met`.'
-# The docs check (donewhen.sh docschecked()): what the one fix session is told, after the brief; the hits follow it.
-# shellcheck disable=SC2034 # used in lib/donewhen.sh
-DOCSFIX='# Docs lines that name a changed name
-This change removes, renames or adds a name, and these docs lines name the old name, or no page names the new one.
-For each line, change the page so it is true again, or end your reply with one line `Docs kept: <page>:<line> <why>`
-(`Docs kept: <name> <why>` for a name no page names) when the page is right as it is.'
 # The project's checks (donewhen.sh treecheck(), the Test step): what the one fix session after they fail is told,
 # after the brief; their output follows it.
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/card.sh

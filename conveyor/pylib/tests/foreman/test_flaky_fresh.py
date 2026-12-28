@@ -24,7 +24,7 @@ class FlakyFresh(Base):
         wake = fd + "/pending/20261210T090000Z-1-a.wake"
         snapfix.write(wake,
                       "Conveyor: alpha: push flaky: #1 #2\n"
-                      "alpha: push went on: the pre-push hook failed naming a.test.sh, flaky: passed alone; held for the owner: #1, #2\n")
+                      "alpha: push went on: failed tests: a.test.sh, flaky: passed alone; held for the owner: #1, #2\n")
         env = {"XDG_CONFIG_HOME": cfg, "CONVEYOR_FOREMAN_DIR": fd, "CONVEYOR_MAIN": main,
                "CONVEYOR_FOREMAN_ASK": '[ "$CONVEYOR_CMD" = control ] || exit 3; echo \'{"held":[2]}\''}
         with mock.patch.dict(os.environ, env):
@@ -32,7 +32,7 @@ class FlakyFresh(Base):
         with open(wake, encoding="utf-8") as fh:
             self.assertEqual(fh.read(),
                              "Conveyor: alpha: push flaky: #1 #2\n"
-                             "alpha: push went on: the pre-push hook failed naming a.test.sh, flaky: passed alone; flaky issue: #1; held for the owner: #2\n")
+                             "alpha: push went on: failed tests: a.test.sh, flaky: passed alone; flaky issue: #1; held for the owner: #2\n")
         self.assertEqual(os.listdir(fd + "/pending"), ["20261210T090000Z-1-a.wake"])
 
 

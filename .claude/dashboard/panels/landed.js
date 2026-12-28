@@ -185,17 +185,13 @@ window.DASH_APP.panel({
       p.append(a);
       return p;
     };
-    // A card's state chip. The push and the close of the issue are the card's last step: "pushing" while it runs. With
-    // push off no step runs (track.at null) and the track's label says what it waits for: "Landed, waiting for Push landed".
     const stateChip = (c) => {
-      const push = c.track && Array.isArray(c.track.steps) && c.track.steps[5] ? c.track.steps[5] : null;
-      const waits = c.track && c.track.at == null && typeof c.track.label === 'string' && c.track.label ? c.track.label : null;
       if (split(c)) return ctx.chip('Split, not built', 'quiet');
       if (c.step === 'closed') return ctx.chip('Already fixed', 'quiet');
       if (onMain(c)) return ctx.chip('Already on main', 'quiet');
-      if (push && push.state === 'failed') return ctx.chip(String(c.track.reason || '').startsWith('GitHub did not close the issue') ? 'Issue still open' : 'Push failed', 'bad');
+      if (c.track?.steps?.[5]?.state === 'failed' && c.track.reason?.startsWith('GitHub did not close the issue')) return ctx.chip('Issue still open', 'bad');
       if (c.pushed) return ctx.chip('Landed and pushed', 'ok');
-      return ctx.chip(push && push.state === 'now' ? 'Pushing' : waits || 'Landed, not pushed yet', 'warn');
+      return window.UNITS.pushState(c).push === 'in this push' ? ctx.chip('In this push', 'info') : ctx.chip('Waits for the next push', 'warn');
     };
     // On v2, Inspect: the card's Card Inspector (parts/belt-inspect.js), with the card as the row shows it now
     // (li.card), its reviews as its rounds, landed, so no tab has a button. Each draw gives the Inspector the cards
@@ -254,7 +250,7 @@ window.DASH_APP.panel({
       li.json = json;
       const parts = [];
       const head = h('div', 'row-main');
-      head.append(rowIssue(c), h('span', 'title', c.title || 'untitled'));
+      head.append(rowIssue({ ...c, name: window.UNITS.fixedName(c.name) }), h('span', 'title', c.title || 'untitled'));
       if (typeof c.parent === 'number' && c.parent > 0) head.append(h('span', 'parent', `↳ #${c.parent}`));
       head.append(stateChip(c));
       if (INSPECT.v2()) head.append(inspectBtn(li));

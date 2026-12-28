@@ -32,7 +32,8 @@ t_pushtimeoutkill() {
     || fail "the budget kill was not recorded as a time-out with no check on c1's commit: $(st 'select(.step == "push")') $(cat "$T/$CASE/push.out")"
   [ "$(jq -c '[.reds[]?]' "$ST/mainred.json" 2>/dev/null || echo '[]')" = '[]' ] \
     || fail "the budget kill made a main-red entry, so a fix card: $(cat "$ST/mainred.json")"
-  [ "$(loop health | jq -c '.pushError | [.kind, .check, .timeouts, has("fix")]')" = '["timeout",null,1,false]' ] \
+  # A failed push lost its start time when the live push record was cleared.
+  [ "$(loop health | jq -c '.pushError | [.kind, .check, .timeouts, has("fix"), (.started | fromdate <= now)]')" = '["timeout",null,1,false,true]' ] \
     || fail "health's pushError is not a time-out with no check and no fix: $(loop health | jq -c .pushError)"
   # The loop's next turn once the pack's pushRetry time has passed since its last try (tried, triedat) pushes again.
   # shellcheck disable=SC2016 # run by pnow in the loop's shell

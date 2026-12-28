@@ -328,8 +328,7 @@ The pack must include `test.command`. An empty string means the project has no t
 (`.md`, `.txt`, `.rst`) as product code.
 
 Conveyor must know which files of your project are tests. It uses this to find the tests that a card adds or
-changes and to keep tests out of product code. With **Prove a bug card's tests** on, Conveyor also uses the
-patterns to select tests to run on main's code.
+changes and to keep tests out of product code.
 
 The pack's `tests.patterns` is a list of globs that name your test files. Each glob is matched against a path from the
 root of the repository:
@@ -375,7 +374,7 @@ that changes the runner runs the test files that name the runner, and the tests 
 `.conveyor/test-links.json` give it. The card's list and the test map show the runner with the reason "the test
 runner, not a test".
 
-With **Prove a bug card's tests** on, Conveyor runs each of the card's test files alone, on main's code without the fix, with
+For a push or post-landing repair, Conveyor runs each of the card's test files alone, on main's code without the fix, with
 `test.fileCommand`. Then it runs the files that failed there again, with the fix, the same way. It adds the path of the file at the end of the command, for example `"fileCommand": "node --test"`.
 With no `test.fileCommand`, it runs the file with the runner of its language
 ([Which tests a card runs](#which-tests-a-card-runs)). It does not run `test.command` or the full suite for this check.
@@ -383,7 +382,7 @@ When Conveyor has no runner for a file, the check stops with exit 2 and runs no 
 sets no `test.fileCommand` and that Conveyor cannot run the file itself, and it names `test.fileCommand`: set it to a
 command that runs one test file.
 
-With **Prove a bug card's tests** off, the review judges a missing test. With it on, a bug card goes back to its
+For these repairs, the card goes back to its
 build if no file matches the patterns and no test file named in Done when fails without the fix and passes with it.
 If it still has none, the card is blocked. A change that
 edits only documents (`.md`, `.txt`, `.rst`) or comments and has no linked or named test is the exception: Conveyor
@@ -407,7 +406,7 @@ runner's config that setup reads, matches.
 ## Tests inside product files
 
 Some tests are in the same file as the code that they test, for example a Rust `#[cfg(test)]` module or a Python
-doctest. With **Prove a bug card's tests** on, Conveyor finds new tests in the product files the bug card changes. It runs
+doctest. For a push or post-landing repair, Conveyor finds new tests in the product files the card changes. It runs
 each such product file alone on main's code, with these tests and without the rest of the change, in the way it runs a
 test file: with `test.fileCommand`, else with the runner of its language, else the check stops with exit 2 and names
 `test.fileCommand`. At least one test must fail there.
@@ -550,10 +549,8 @@ the project has one. It runs the class named as a `.cs` file with `dotnet test`,
 and a `*_test.dart` file with `flutter test` or `dart test`. For a `.c`, `.cc`, `.cpp` or `.cxx` file, it runs the
 CTest test with the same name as the file, in the `build/` folder of the CMake project. That folder must already
 contain the build. If Conveyor has no
-runner for a test file of a card, the card stops at its test step, and Needs you shows the reason. With Prove a bug card's tests on, a bug card with a test file and a fix stops earlier, at its Build step, because its check cannot run that
-file on main's code. A bug card whose change is only test files, or only comments in other `.js`, `.mjs`, `.cjs`,
-`.ts`, `.mts` or `.cts` files with or without test files, has no check to run, and with a test file it stops at its
-test step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build when the check is on. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no changed test names, and that the test map and `.conveyor/test-links.json` give no test, has no check to run either, and stops at its test step. A test that the change does not change can still read such a page. The reason names the setting. If the pack has no `test.fileCommand` and Conveyor has no runner for one of the
+runner for a test file of a card, the card stops at its test step, and Needs you shows the reason. A push or post-landing repair can stop earlier at Build.
+If the pack has no `test.fileCommand` and Conveyor has no runner for one of the
 project's test files, `conveyor.sh doctor` shows a `warning:` line that names that file.
 
 A card runs the test files that its change adds or changes, as `tests.patterns` finds them. A shared helper or a test
@@ -637,20 +634,13 @@ says this, and the Board shows the note with the step. If no test file is linked
 test. The card's test line says so. When the change also changes code, the test line fails, and the card goes back to
 a fix session once, to add a test or link one. A change of documents or of comments alone does not go back. If the
 next test step again finds no linked test, the card lands, and its `landed` line has `zeroTests: true`.
-With **Prove a bug card's tests** on, bug cards have an earlier check. If no test covers the changed product code
-and the issue names none, the build must supply a focused test before the card can reach this step. A change to
-documents or comments alone needs no such test.
 
 By default, Conveyor scans past findings for the **What the review will check** section of the build prompt
 and each review fix prompt. To skip the scan and leave out the section, turn off **What the review will check**
 under **Testing & checks**, **Card checks** on the Rules tab or run `conveyor.sh control rules willcheck=off`.
 Run `conveyor.sh control rules willcheck=on` to turn it back on.
 
-The rule **Prove a bug card's tests** is off by default. The builder still has to find or write a failing case.
-The review judges whether each new test would fail without the fix. Turn the rule on under **Testing & checks**,
-**Card checks** on the Board's Rules tab or run `conveyor.sh control rules bugproof=on`. Conveyor then checks the
-tests on main's code before review. Use `bugproof=off` to turn it off. Each card keeps its starting value.
-Main-red cards and checks of test speed keep their runs with either setting.
+On a bug card, the builder finds or writes a failing case. The review checks whether each new test would fail without the fix.
 
 The rule **Stop a card's tests at the first failure** is on in a new project. When it is on, the first failed case
 ends the card's test run. No other test file starts, and Conveyor stops the files that still run. The output, the
@@ -678,7 +668,7 @@ the self-check in `conveyor/rules/card-core.md`, as it is not in such a paragrap
 The rule **Skip the Test step** is off in a new project. When it is on, a card's Test step runs no test. The run of
 the card's tests before its first review is part of the Test step: it does not run, and the card has no test line
 before that review. After the review, and after each fix round, the card goes on to land with no test run. The check
-of a bug card does not run its tests on main's code. The card's test line has the result `skipped`, and its reason is
+of a main-red repair does not run its tests on main's code. The card's test line has the result `skipped`, and its reason is
 `the rule Skip the Test step is on: no test ran`. The Board leaves the Test step out of the card's track, out of
 **Show the time of every step** and out of the card's details in the 3D view. A Test step that failed or is in progress
 stays. The lint check, the
@@ -769,7 +759,7 @@ landing must also be on. A `conveyor.sh run` that ends while the rule holds a pu
 tab's row in Landing & push sets the rule and both settings, as do `conveyor.sh control rules pushbatch=on` and
 `pushbatch=off`.
 
-With **Prove a bug card's tests** on, Conveyor runs at most `test.cardFiles` test files on main's code
+For a push or post-landing repair, Conveyor runs at most `test.cardFiles` test files on main's code
 (set in `.conveyor/project.json`). If
 more are linked, the files that failed most recently in a test step run first. The same setting caps a card's
 Test step. Of the more test files that `test.command` names for the change, the cap chooses at most `test.cardFiles`. Of a
@@ -787,7 +777,7 @@ The run before a push and the test map can run one test file with `test.command`
 
 A test file's run can report more test files than it was given. Then Conveyor stops the run at once, with every
 process that the run started. The card stops at its test step, and the reason names the file that ran the others.
-The check of a bug card on main's code follows the same rule. The full suite of a release has no such limit.
+The check of a repair on main's code follows the same rule. The full suite of a release has no such limit.
 
 ### The Card Spine
 
@@ -855,7 +845,6 @@ path.
 These do not change:
 
 - The run before the first review runs only the test files that the card's change adds or changes.
-- With **Prove a bug card's tests** on, the check on main's code runs the same test files with or without a Card Spine.
 - Run full test suite, Push landed and `release-prep` run every test file of both tiers. The tests that
   `release-prep` runs on its draft of the release notes are also as before.
 
@@ -1223,7 +1212,7 @@ together. Each is a whole number of dollars from 1 to 100000, or `off`. At first
 `conveyor.sh control rules cardusd=<dollars|off>` and `conveyor.sh control rules issueusd=<dollars|off>` set them.
 
 Before each build, fix or rebase session, Conveyor adds up the cost of the steps in the card records, with the calls of
-the judge in their reviews, the judge's call on a change that grew past its size (a `grown` line) and the fast
+the judge in their reviews and the fast
 resolver's call that merges conflicts with main (a `fit` line), at the list price of their models (the prices of [The Board](board.md#rules) and the pack's
 `prices`). The card counts its own steps. The
 issue counts the steps of all its cards and split parts, also the cards that `conveyor.sh retry` took out of the
@@ -1340,7 +1329,7 @@ sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next chec
 When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules tab). The judge gets the issue
 and the files that it names, as they are on main. The judge is told to keep each slice to at most `split.partFiles`
 files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. Conveyor does not count the files of an
-answer. With **Split grown changes** set to Shadow or On, a part that exceeds that limit goes to the judge before review.
+answer.
 
 The judge keeps the issue whole if all slices would have to wait their turn to change the same files.
 It combines a small slice with the slice it needs if the small slice changes only one file, changes 150 lines
@@ -1397,8 +1386,8 @@ usage, `tokens` holds those counts and the line also has the token split (`usage
   `Depends on:` line while its slices are filed, Conveyor gives the card back to the queue and does not record the
   split. The slices it filed, issues or cards with no GitHub issue, wait until the next card of the issue, which the loop picks when
   the issue no longer waits, records the split. In either case, when the judge was asked, its usage is on a `judge` line of the card. Conveyor files
-  no slice, and builds the issue whole, when a slice that an earlier card filed for the issue's grown change is still
-  open ([A change that grows while it is built](#a-change-that-grows-while-it-is-built)), or when it cannot read the
+  no slice, and builds the issue whole, when a slice that an earlier card filed for the issue in an earlier version is still
+  open, or when it cannot read the
   open follow-ups of the issue. The `split` line tells why. If a card stops after it records the split and before it
   holds the issue, the loop holds the issue and blocks the card. The issue stays held as the umbrella of its slices,
   and Conveyor closes it when the last slice lands. Do not retry it.
@@ -1450,75 +1439,6 @@ When the privacy check stops a slice before Conveyor sends it, Conveyor does not
 The Health panel shows the cards that Conveyor checked while the rule was Shadow or On: how many it kept and how many
 would split, and the first-review GO rate and the fix rounds of each group. A first review whose findings the judge
 all declined or found outside the card's change counts as a GO.
-
-### A change that grows while it is built
-
-On the Rules tab, **Split grown changes** controls this check independently of **Split large issues**.
-It is off by default, including for projects that have never set it.
-Use `conveyor.sh control rules grown=shadow` to record the judge's answer, `grown=on` to act on it or `grown=off` to stop the check.
-
-With Shadow or On, before each review Conveyor counts the files of the
-card's change, with documentation (`*.md`) left out. When the count is more than `split.growFiles` in
-`.conveyor/project.json`, the next review also asks the judge one time. The judge gets the issue and the change. It
-answers keep, or it keeps the core change of the issue on the card and names 1 to 5 slices. Each slice has a title,
-Done-when items of its own and the files of the change that it takes. Each file is in the core or in one slice.
-If all slices together would take three files or fewer, Conveyor keeps the change whole. This applies to
-both file limits, however far the change exceeds them. The `grown` line records `kept` and says why.
-
-A split part is a card too. Its limit is `split.partFiles` in `.conveyor/project.json`, not `split.growFiles`. On, the
-slices of a split part are cards with no GitHub issue, as the parts of a split are. Each one shows as "Split part of
-#N", with N the umbrella issue. It has `Depends on:` the part's card. The slices of a held part are held. The
-umbrella stays open until these slices land too. A slice is
-a split part too, so Conveyor counts its files again before its review. Other cards with no GitHub issue, for
-example a fix card of a red main, are not counted.
-
-- **Off**: Conveyor does not count the files.
-- **Shadow**: the card's `grown` line records the answer, and the change stays as it is.
-- **On**: When the slices take four or more files in all, Conveyor files each slice as a follow-up of the issue,
-  with `Depends on:` the issue. The slices of a held
-  issue are held, and the others go in the queue. Conveyor puts the files of the slices back to what main has, and
-  one fix session makes the rest work alone. Then the card goes on to its review. The track on the Board and in
-  /pulse shows that the card was split for its size, with the count of files before and after. If an earlier card
-  of the issue filed slices that are still open and that take files of the new slices, Conveyor closes those earlier
-  slices and then files the new slices. Thus each part has one open follow-up. If you held an earlier slice, the new
-  slices that take its files are held too. An open issue that has `Depends on:` an earlier slice gets `Depends on:`
-  the issue before Conveyor closes that slice, and then `Depends on:` the new slices that take its files. Until the
-  issue lands, each issue that has `Depends on:` a closed earlier slice waits on the issue, also if it got that line
-  while Conveyor closed the slice. A released card with no GitHub issue that has `Depends on:` a closed earlier slice
-  waits on the issue, and on each new slice that takes a file of that slice, until each lands or closes. This is also
-  true when the card that closed the earlier slice stopped before it filed the new slices. If that card stopped after
-  it filed them, the next card of the issue does this when it starts, with each setting of Split large issues, or
-  Conveyor blocks that card. It does this only for the new slices whose text names the card that stopped. An earlier
-  slice that is still open or that you opened again, or another slice that you edited to take the same files, does not
-  get the hold. This is also true if you changed the slice number in its first line. If the stopped card recorded
-  no plan of its slices (an older version of Conveyor), or more slices name it than it planned (for example, you
-  copied a slice into a new issue), Conveyor cannot know which slice replaces the closed one. It then holds each open
-  slice that names the stopped card, whatever files the slice lists, unless an earlier card already held that slice for
-  the closed slice. A slice that you released stays released on a retry. If you removed the card's name from a slice and
-  then closed it, Conveyor holds in this way each open slice of that card with a higher issue number. Open issues that
-  have `Depends on:` the closed slice do not get `Depends on:` lines for these slices. Release each of them that can
-  start. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
-  change stays whole, in these conditions: it cannot read the open follow-ups of the issue, an earlier slice also
-  takes a file that is not in the change, an issue that has `Depends on:` an earlier slice cannot get `Depends on:` the
-  issue, or it cannot close an earlier slice. If Conveyor cannot hold the new slices
-  or change those `Depends on:` lines, it withdraws the new slices, and the change stays whole. The `grown` line tells
-  why, and the card's track on the Board shows "kept whole: <n> files" with the judge's why and the reason. If GitHub
-  does not confirm that it closed a new slice, Conveyor blocks the card.
-
-A card can start after an earlier card of the issue stopped while it filed slices. If a slice that you opened and that
-the stopped card filed is still open and takes files of the change, Conveyor blocks the card before each review. Only
-slices that you opened count (your account or a login in `owners`). This is true with each
-setting of Split grown changes, also when the judge keeps the change, when the card files slices of its own for other
-files, and when a fix session adds such a file after the first review. If you
-rename the file heading of such a slice, it still counts, with the files that the stopped card planned for it. If
-Conveyor cannot find the files of such a slice, it counts all the same, and the blocked line tells you that its files
-cannot be read. A slice that you opened whose text no longer names the card that filed it also counts, with the files
-it lists now. When the stopped card
-recorded its plan, such a slice counts if a line of its text still gives its place, such as "slice 1 of 2", and the
-stopped card planned that many slices. If no line gives its place as a number, such a slice counts if it lists the same
-files as a slice that the stopped card planned. The blocked line names the slice and its files. Close the slice, and then retry the card.
-
-Conveyor does not count the files of a follow-up or of a fix card that has no issue.
 
 ## Pick settings
 
@@ -2417,16 +2337,11 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - `buildPrompt`: the card rules each builder gets, `full` (all rules) or `lean` (short rules).
   A record without it reads as `full`. `conveyor.sh control build-prompt full|lean`
   sets it, as does Build prompt on the Rules tab ([The lean build start](cards.md#the-lean-build-start)),
-- `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again for test files that failed in a
-  push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
+- `rules.flakyheld`: whether Conveyor holds a flaky-test issue it files or opens again for files that failed
+  before a push or in its hook and then passed alone. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
   files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
   (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
   it, as does `conveyor.sh control rules flakyheld=on|off`,
-- `rules.overlap` (**Check for overlapping work** in **Rules**, under **Queue & intake**) is off by default.
-  A control record without this setting also reads as off. Set it with `conveyor.sh control rules overlap=on|off`.
-  When it is on, a model checks before a pick whether cards change the same files or another card already
-  did the work. When it is off, Conveyor skips that call. Existing dependencies still apply, and Conveyor
-  still checks how the changes fit when the card lands.
 - `rules.docsweeps`: whether the loop files docs sweep cards. It is off at first, and a control record with no
   `rules.docsweeps` reads as off. When it is on, the loop files docs sweep cards of at most `rules.batchsize` entries each for each area of the docs list that
   has entries and no open docs sweep card, at most one sweep for each area in 24 hours. When it is off, only
@@ -2686,13 +2601,7 @@ If someone else changed the text or GitHub cannot confirm who edited it, Conveyo
 reason "Changed by @<login> after your yes: read it again to build it". If the editor is unknown, Conveyor shows
 the author's login or `ghost` if the author is unknown too. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
-new text. If you release it while the same-file check runs, Conveyor does not hold it again: it starts no card from
-the queue at that pick. A card that a card on the belt waits on can still start. A `run --only` that does not name
-the issue starts its cards as usual. When the issue is ready to start on a later check, the same-file check judges the new text first, unless
-the check that ran during your release made the issue wait on another issue: the issue then keeps that `Depends on:
-#N` line, and the check does not judge it again. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
-check adds is not a change by someone else: if no one else changed the text, Conveyor keeps the text with that line
-as the text you released, and does not hold the issue again. A card that is on the belt already is not
+new text. Conveyor does not hold your own issue again after you edit it. A card that is on the belt already is not
 stopped, but its builder gets the text that you released, not the changed text. The builder also gets the title that
 you released, not a changed title. A changed title does not hold the issue again. If Conveyor kept no title when you
 released the issue, the card cannot read the issue: release it again. If you hold the issue after Conveyor takes it
@@ -2706,11 +2615,11 @@ any closed umbrella (because `control release` saves a checksum only for open is
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count. No line counts when GitHub does not give the whole edit history
 of the issue. A version deleted from the history has no text, and Conveyor still counts lines around it as below. At
-your release, and when the same-file check adds its `Depends on: #N` line, Conveyor reads the edit
+your release, Conveyor reads the edit
 history and keeps the place of its newest version, which must have the text that Conveyor keeps. It counts lines
 only from that place, also when that version or an earlier one is deleted from the history. It does not use a clock, so a clock
 on your host that is slow or fast does not change the result. When Conveyor cannot read the whole edit history, or
-the text changed before Conveyor read it, your release and the `Depends on: #N` line still keep the text, but no
+the text changed before Conveyor read it, Conveyor keeps the text you released, but no
 place. The issue reader tries again when it updates the queue, also after you add your yes. The place is the newest version with the
 kept text, and no place when a version after it was deleted. Until Conveyor has a place, no line counts. If the
 place stays unknown, release the issue again. When the edit history has more than 100 versions, Conveyor keeps no place and does not read it again, and no
@@ -2799,7 +2708,7 @@ off. Test files at once is 8, in parallel, on this machine (`suiteMachine` `loca
 collaborator's new issues start in the queue. Test before a push, push, the judge and the dependency guard are on. It clears both judge lists: the levels the
 judge can decline as rare (`judgeRare`) and the kinds it always accepts (`judgeAlways`). Land
 as is `pr` and Merge PR is `release`. Fix session is `resume`. The rules: P0 to P3 and follow-ups on, visible changes
-off, Split large issues on, Pick settings off, lint on, Prove a bug card's tests off, Test step on, Stop a card's tests at the first failure off, Only the Test step runs
+off, Split large issues on, Pick settings off, lint on, Test step on, Stop a card's tests at the first failure off, Only the Test step runs
 tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, linked tests). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,

@@ -233,6 +233,69 @@
     return box;
   }
 
+  function pushRow(li, { b, push, waiting, track }, ctx) {
+    const h = ctx.h, head = h('div', 'row-main'), meta = h('p', 'row-meta');
+    head.append(h('span', 'issue', waiting ? 'Next push' : 'Push'),
+      h('span', 'title', waiting ? push.text : push.head));
+    const times = h('span', 'card-times fact-row');
+    if (waiting) times.append(ctx.text.measure('Oldest landed', ctx.clock(push.waiting.at(-1).time)));
+    else {
+      times.append(ctx.text.measure('Started', ctx.clock(push.started)),
+        ctx.text.measure('Commit', push.commit || 'not known'));
+    }
+    meta.append(times, ctx.chip(push.tag, push.tone));
+    if (waiting) meta.append(ctx.text.measure(...push.facts[0]));
+    else for (const value of push.text.split(' · ')) meta.append(h('span', null, value));
+    meta.append(ctx.tag(b.repo));
+    const parts = [head, meta];
+    if (push.bar) {
+      const bar = h('progress', 'pb-prog');
+      bar.max = push.bar.chosen;
+      bar.value = push.bar.done;
+      bar.setAttribute('aria-label', push.bar.progress);
+      parts.push(bar);
+    }
+    const line = h('div', 'track-line'), steps = h('ol', 'track6'), acts = h('div', 'answer card-acts');
+    ctx.drawTrack(steps, track);
+    line.append(steps, acts);
+    parts.push(line);
+    if (waiting) {
+      const [, now, ...notes] = window.DASH_APP.pushPair(b, ctx, ctx.redraw, 'belt:' + b.repo);
+      acts.append(now);
+      parts.push(...notes);
+    } else {
+      const open = h('button', 'btn btn-quiet', 'Open Push & Checks');
+      open.type = 'button';
+      open.addEventListener('click', () => INSPECT.pushLink(ctx, b.repo).click());
+      acts.append(open);
+    }
+    if (!waiting && push.facts.length) {
+      const facts = h('dl', 'pb-dl');
+      for (const [label, value] of push.facts) {
+        const dd = h('dd');
+        if (label === 'First failure') dd.append(h('code', null, value));
+        else ctx.text.fill(dd, value, ctx.text.repoOf(b), new Set(), 'text-sentence');
+        facts.append(h('dt', null, label), dd);
+      }
+      parts.push(facts);
+    }
+    for (const [label, cards] of [['In this push', push.current], ['Waiting for the next push', push.waiting]]) {
+      const fold = h('details', 'landed-build-details'), list = h('ul', 'pb-ul');
+      fold.dataset.key = label;
+      fold.open = true;
+      fold.append(h('summary', null, label + ' (' + cards.length + ')'), list);
+      for (const c of cards) {
+        const row = h('li', 'pb-li'), title = h('span', 'title');
+        ctx.text.fill(title, c.title || 'not known', ctx.text.repoOf(c), new Set(), 'title');
+        row.append(h('span', 'num', ctx.clock(c.time)), ctx.issueLink(c), title,
+          h('span', 'num row-cost', ctx.money(c.usd, c.estimate === true)));
+        list.append(row);
+      }
+      parts.push(fold);
+    }
+    ctx.patch(li, parts);
+  }
+
   window.DASH_APP.panel({
     id: 'belt',
     title: 'On the belt',
@@ -243,7 +306,7 @@
     rows: 5,  // a card is four lines: five of them fill the panel's default length
     // Its help lines (app.js, panel()): the steps and the count, each under the part it explains. The judge's is in the
     // Card Inspector's Reviews tab, with the reviews (parts/belt-inspect.js).
-    help: [['.panel-head', 'afterend', 'Each card goes through Build, Review, Land and Push, and Test when its project runs it. With Run the Test step Off, Test shows only on a card whose tests failed, run now or were skipped. ▶ marks the step in work.'],
+    help: [['.panel-head', 'afterend', 'Each card goes through Build, Review and Land, and Test when its project runs it. One push then takes every landing that waits. With Run the Test step Off, Test shows only on a card whose tests failed, run now or were skipped. ▶ marks the step in work.'],
       ['.panel-head', 'afterend', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.']],
     // Every card on the belt counts against the cap, in any step and waiting or not, but one that lands (offCap)
     // or has landed and waits for its push or for its issue to close, as the Cards building tile of the head counts them
@@ -303,12 +366,14 @@
       const board = el.querySelector(':scope > .belt-stages'), idle = board.nextElementSibling;
       el.firstChild.hidden = ct && view === 'stages';
       board.hidden = !(ct && view === 'stages');
-      idle.hidden = !(ct && view === 'list' && d.cards.length === 0);
+      const rows = ct && view === 'list' ? window.UNITS.beltRows(d) : d.cards;
+      idle.hidden = !(ct && view === 'list' && rows.length === 0);
       if (!board.hidden) INSPECT.stages(ctx, board, d.cards, d.pushes, stageUi(ctx));
       // A panel drawn whole (ctx.whole: a new time format, project or model name) keeps no row as it was.
       // Skip hidden list reconciliation while Stages view is active; toggling back to List triggers ctx.redraw() (ctx.whole).
       const again = ctx.whole;
-      if (!el.firstChild.hidden) ctx.list(el.firstChild, d.cards, (c) => `${c.repo}:${c.card}`, () => {
+      if (!el.firstChild.hidden) ctx.list(el.firstChild, rows, (c) => c.batchPush ? 'push:' + c.repo : `${c.repo}:${c.card}`, (item) => {
+        if (item.batchPush) return h('li', 'row belt-card pb-card');
         const li = h('li', 'row belt-card');
         // Only the head, one meta line, the track and the buttons: the live line, the reviews, the note chips, "Back to
         // Build" and every recorded step (its Steps & Timeline tab) are in the card's Inspector (inspectLines, INSPECT).
@@ -318,6 +383,7 @@
         li.append(h('div', 'row-main'), h('p', 'row-meta'), line);
         return li;
       }, (li, c) => {
+        if (c.batchPush) return pushRow(li, c.batchPush, ctx);
         // A card whose part is as it was keeps its row as it is: one card's new figures redraw only that card.
         const json = JSON.stringify(c);
         if (li.json === json && !again) return;
@@ -383,7 +449,7 @@
           if (tile.firstChild.textContent !== n) { tile.firstChild.textContent = n; tile.classList.toggle('fact-zero', tok === 0); }
         }
         // Its skipped Test step stays drawn as the track gives it, with the rule Skip the Test step on too.
-        track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip);
+        track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip, ct && !c.landed);
         // The card's buttons after its track on its line (cardActs), drawn again only when which of them apply changed, so a button
         // armed by its first press stays armed through a refresh of the card's figures.
         // On v2 Inspect first, then only the commands this Board knows (canOf).

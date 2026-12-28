@@ -281,6 +281,7 @@ def _board_of(rec, host_name):
     landed = [
         {"card": g(c, "card"), "issue": g(c, "issue"), "name": g(c, "name"), "title": g(c, "title"),
          "step": g(c, "step"), "time": g(c, "time"), "start": g(c, "start"), "tookSec": _took(c),
+         "pushed": g(c, "pushed"), "track": {"steps": g(c, "track", "steps")},
          "usd": g(c, "usd"), "estimate": g(c, "estimate") is True, "reviews": g(c, "reviews"),
          "batch": g(c, "batch"), "doneWhen": g(c, "doneWhen"), "split": g(c, "split"),
          "sliced": _sliced(c), "seats": g(c, "seats"), "stalls": _opt_field(c, "stalls", 0)}

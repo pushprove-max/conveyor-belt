@@ -381,6 +381,9 @@ pushredcases() {
 t_pushredbuild() {
   local out
   pushredcases; out=$(redbuild)
+  # Removing the default guard must not leave a push repair's proved tests writable.
+  fx_in 'cardsettings "$STUB/settings" cfix'
+  [ "$RC" = 0 ] && grep -q 'bugfix-test-lock.sh' "$STUB/settings" || fail "missing push repair lock"
   [ "$(wc -l < "$STUB/sessions" 2>/dev/null)" = 1 ] && [ -z "$(st 'select(.step == "closed")')" ] \
     || fail "cardbuild on fix card cfix (cases pass on main, push block typecheck-web) closed it, or started no build session: $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
 }

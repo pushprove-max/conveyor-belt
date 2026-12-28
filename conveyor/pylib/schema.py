@@ -491,7 +491,7 @@ class GrownSlice(Shape):
     title: str
 
 class Grown(Shape):
-    """A grown line (growcheck(), lib/slices.sh)."""
+    """A grown line (legacy records)."""
     files: float
     limit: float
     mode: Mode

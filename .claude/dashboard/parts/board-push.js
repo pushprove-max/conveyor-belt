@@ -458,15 +458,18 @@
   function healthPair(rec, ctx, redraw, row = null) {
     if (!rec || typeof rec !== 'object' || typeof rec.repo !== 'string' || !rec.repo || !ctx) return null;
     if (!S.ctx) S.ctx = ctx;
-    S.armRedraw = typeof redraw === 'function' ? redraw : null;
     const f = rec.fullTest && typeof rec.fullTest === 'object' ? rec.fullTest : null, where = row ? `${HEALTH_AT}:${row}` : HEALTH_AT;
     const { push, pushNow, whyNot } = pushPair(Array.isArray(rec.unpushed) ? rec.unpushed : null, f, fullOff(f), { repo: rec.repo, where, pushing: rec.pushing });
-    [push, pushNow].forEach((b) => b.addEventListener('click', armRedraw));
+    // Only the panel whose button was clicked owns the confirmation, even if another panel draws last.
+    [push, pushNow].forEach((b) => b.addEventListener('click', () => {
+      S.armRedraw = redraw;
+      armRedraw();
+    }));
     const foot = S.ctx.h('div', 'board-foot');
     foot.append(SHARED.footNote(where));
     return [push, pushNow, ...whyNot.map(cannot), foot];
   }
-  // Health drawn again (S.armRedraw). ctx.patch keeps a node with data-armed as it is, so a guarded button that is no
+  // Redraw Health or the belt. ctx.patch keeps a node with data-armed as it is, so a guarded button that is no
   // longer armed loses it first, and shows its own words again. Only guarded()'s buttons (data-to marks them), whose
   // arm is S.armed: a two-click button of another part (ctx.twice, as Restart the Board's feed) keeps its marker while
   // it waits for its second click, which the page's reload check (busy(), parts/app-feed.js) reads.

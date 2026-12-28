@@ -7,7 +7,7 @@ from .jqv import alt, each, g, group_by, isnum, loads, max_by, sort_by, truth
 from .metrics import landed, splitroot
 from .snapbelt import belt, queue
 from .snapcost import cost, metrics, week
-from .snapdefs import Snap, day
+from .snapdefs import Snap, day, gap
 from .snapneeds import needsyou
 from .snapopen import cols, openpart
 
@@ -73,6 +73,11 @@ def out(i):
          "landed": landedpart(s), "landedCount": sum(1 for c in week(s) if day(c["x"]["endAt"]) == i["day"]), "branches": branches(s),
          "pushedCards": pushedcards(s), "health": h, "testSlots": i["ts"], "testSkip": tsk if isinstance(tsk, bool) else None,
          "cost": cost(s), "metrics": metrics(s), "cols": cols(s)}
+    # The day's landed list can be cut or roll over while these commits still wait.
+    pending = {g(u, "card") for u in each(h.get("unpushed"))}
+    if pending:
+        r["pushLandings"] = {c["card"]: {"title": c.get("title"), "usd": c.get("usd"), "estimate": gap(c)["estimate"]}
+                             for c in s.c if c.get("card") in pending}
     r.update(alt(i["cr"], {}))
     covers = g(ctl, "covered") or {}
     entries = {e["id"]: e["covered"] for e in (g(i, "tt", "queued") or []) if e.get("covered")}

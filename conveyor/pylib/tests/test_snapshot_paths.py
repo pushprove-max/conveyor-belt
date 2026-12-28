@@ -33,10 +33,11 @@ class S:
         self.i = {"yes": YES, "lintyes": "lint policy needs a yes: ", "allp": {"c2": ["a.txt"]}, "shots": {}, "onm": [], "eng": None,
                   "tr": None, "np": None, "iss": None, "q": None, "shuts": ["shut", "owner shut", "engine shut"]}
         self.h = {"time": "2026-12-07T00:00:00Z", "pushFails": 2, "unpushed": [{"card": "c4", "issue": 7}]}
+        self.failed_push = {"c4"}
         self.ctl, self.perr = None, None
         self.c = [card("c1", result="", step="decision", x={"log": LOG, "decision": {"question": "q?", "options": ["a", "b"]}}),
                   card("c2", reason=YES + "a visible change", x={"log": LOG, "visible": "yes: a visible change"}),
-                  card("c3"), card("c4", result="ok", step="landed")]
+                  card("c3"), card("c4", result="ok", step="landed", x={"log": LOG})]
         self.parent = lambda c: None
         self.track = lambda c, p, rv=None: None
         self.umbrella = self.byof = self.times = lambda c: {}

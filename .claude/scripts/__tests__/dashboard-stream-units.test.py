@@ -404,6 +404,17 @@ class StreamDoc(unittest.TestCase):
 
 
 class FiguresCoalescing(unittest.TestCase):
+    def _wait_unlocked(self, path):
+        # A killed process drops its lock when the system ends it, which can be after the feed has exited.
+        deadline = time.monotonic() + 10
+        with open(path, "a+") as lfp:
+            while True:
+                try:
+                    return fcntl.flock(lfp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    self.assertLess(time.monotonic(), deadline, "a killed publish still holds .publish.lock")
+                    time.sleep(0.02)
+
     @staticmethod
     def _live(tokens, turns, action="Read", last_output_at="2026-01-02T03:04:06Z"):
         return {
@@ -762,8 +773,7 @@ class FiguresCoalescing(unittest.TestCase):
                     if time.monotonic() >= deadline:
                         self.fail(f"child {child_pid} survived timeout (ignore_term={ignore_term})")
                     time.sleep(0.01)
-                with open(lock_path, "a+") as lfp:
-                    fcntl.flock(lfp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self._wait_unlocked(lock_path)
                 leftovers = [n for n in os.listdir(out) if n.startswith((".run.", ".data.js.")) and "999999" not in n]
                 self.assertEqual(leftovers, [], f"timed-out publish leaked temp files: {leftovers}")
                 self.assertTrue(os.path.isdir(other_run) and os.path.exists(other_pub), "timeout cleanup deleted unrelated cycle temp files")
@@ -837,8 +847,7 @@ class FiguresCoalescing(unittest.TestCase):
                 proc.terminate()
                 proc.wait(timeout=10)
                 self.assertEqual(proc.returncode, 0, "feed end() did not exit cleanly on SIGTERM")
-                with open(lock_path, "a+") as lfp:
-                    fcntl.flock(lfp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self._wait_unlocked(lock_path)
                 leftovers = [n for n in os.listdir(out) if n.startswith((".run.", ".data.js.")) and "999999" not in n]
                 self.assertEqual(leftovers, [], f"end() leaked publish temp files: {leftovers}")
                 self.assertTrue(os.path.isdir(other_run) and os.path.exists(other_pub), "end() deleted unrelated temp files")

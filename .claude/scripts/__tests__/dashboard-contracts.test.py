@@ -136,6 +136,8 @@ process.stdout.write(JSON.stringify(out));
         inputs['tt']['tid'] = {'e1': {'card': p1, 'all': ['e1', p1]}, 'e4': {'card': p4, 'all': ['e4', p4]}}
         inputs['hs']['pushFails'] = 2
         inputs['hs']['pushFailingSince'] = END
+        # The failed push names the landings it held; only those are blocked by it.
+        inputs['hs']['pushError'] = {'time': END, 'kind': 'transport', 'reason': 'the push failed', 'cards': [{'card': c99, 'issue': 99}]}
         inputs['hs']['unpushed'] = [{'card': c99, 'issue': 99}]
 
         snap = snapmain.out(inputs)
@@ -252,11 +254,11 @@ class ReleaseNotesControlContract(unittest.TestCase):
         self.assertTrue(script.endswith(' control'))
 
 
-class GrownControlContract(unittest.TestCase):
-    def test_control_ok_accepts_grown_shadow_on_save_and_undo(self):
-        body = {'action': 'rules', 'args': ['grown=shadow'], 'repo': 'sample'}
+class SplitControlContract(unittest.TestCase):
+    def test_control_ok_accepts_split_shadow_on_save_and_undo(self):
+        body = {'action': 'rules', 'args': ['split=shadow'], 'repo': 'sample'}
         self.assertTrue(dh.ds.control_ok(body))
-        self.assertTrue(dh.ds.control_ok({**body, 'undoes': [['rules', ['grown=off']]]}))
+        self.assertTrue(dh.ds.control_ok({**body, 'undoes': [['rules', ['split=off']]]}))
 
 
 class TimedPauseAndQuietControlContract(unittest.TestCase):

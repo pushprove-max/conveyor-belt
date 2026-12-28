@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-. "${BASH_SOURCE[0]%/*}/tracker.sh" && . "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/privmode.sh" && . "${BASH_SOURCE[0]%/*}/grow.sh" || return 1 # tracker_write(), gh_run() and UNESCAPE; issueform(); privmode(); ghissues(), the paged list openissues() reads
+. "${BASH_SOURCE[0]%/*}/tracker.sh" && . "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/privmode.sh" && . "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1 # tracker_write(), gh_run() and UNESCAPE; issueform(); privmode(); ghissues(), the paged list openissues() reads
 # The state folders other than ST that an older engine may have written this checkout's card records to, each that
 # holds card records, one a line: the checkout's own conveyor/state when the host file names another state folder for
 # it, and /conveyor/state, where an engine whose project path came out empty wrote (`//conveyor`). This belt reads
@@ -903,7 +903,7 @@ openissues() { # <json fields> [gh issue list arguments]
   # The field is cut out of the list in the shell (no tr, grep and paste start for it).
   [[ ,$f, != *,authorAssociation,* ]] || { a=1; f=,$f,; while [[ $f == *,authorAssociation,* ]]; do f=${f/,authorAssociation,/,}; done; f=${f#,}; f=${f%,}; }
   while :; do t=$(clock) || return 1; h=$(head -c 64 "$CONTROL.heldat" 2>/dev/null); if [ -z "${CONVEYOR_NOW:-}" ] && [ "$h" = "$t" ]; then sleep "$(jq -rn 'now as $n | ($n | floor) + 1 - $n')" || return 1; continue; fi # t: when the read began, h: the hold stamp then
-    out=$(ghissues open "$f" "$@") || { echo "conveyor: gh issue list failed" >&2; return 1; } # every page (ghissues(), lib/grow.sh)
+    out=$(ghissues open "$f" "$@") || { echo "conveyor: gh issue list failed" >&2; return 1; } # every page (ghissues(), lib/splithelpers.sh)
     [ -n "${CONVEYOR_NOW:-}" ] || [ "$(head -c 64 "$CONTROL.heldat" 2>/dev/null)" = "$h" ] && break; done # a stamp new since the read began: read again
   if [ -n "${a:-}" ]; then
     a=$(gh_run api graphql --paginate -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!, $endCursor: String) {

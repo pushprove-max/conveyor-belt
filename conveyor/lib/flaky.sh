@@ -6,7 +6,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # nightly whole test: a case that failed in the full run and passed alone); `flaky off` adds one the same way and files
 # no issue (the Board's Keep a case off, an action that files none). A case it names is kept off card test steps
 # (flakyoff()) until its flaky issue closes: the full suite and the whole test on main still run it. It adds no run,
-# wait or retry to a card. A push whose pre-push hook failed naming test files that pass alone adds one entry for
+# wait or retry to a card. A file that fails before a push or in its hook and then passes alone adds one entry for
 # each whole file (flakypush()); a whole file is kept off card test steps only while an issue filed for that file is
 # open, and when the push reopens the closed issue last filed for a case of that file (`<file>: <case>`), flakyoff()
 # keeps that case off again while it is open.
@@ -333,7 +333,7 @@ FLAKYAGAIN='def mine($f): (.case | strings) | any(caseowners[]; . == $f);
   def again($f; $t; $d): ([.entries | arrays | .[] | objects | select(mine($f) and ((.time | fromdate?) // 0) > $t - $d * 86400)] | sort_by(.time)) as $e
     | ([.filed | arrays | .[] | objects | select(mine($f) and (.issue | type) == "number")] | last) as $i
     | if ([$e[] | .source] | unique | length) >= 2 and $i != null and (($i.time // "") | tostring) < $e[-1].time then $i.issue else null end;'
-# A push whose pre-push hook failed naming test files, each of which passed when run alone (pushone(), lib/push.sh):
+# Files that passed alone after failing before a push or in its hook (pushtests(), pushone()):
 # one entry of the flaky-test record for each file, its source "push <commit>", and one issue for the files, not one
 # each. A file the issue last filed for
 # it (or for a case of it) still holds is not filed again: that issue, when open, gets a comment; when closed and the
@@ -343,11 +343,12 @@ FLAKYAGAIN='def mine($f): (.case | strings) | any(caseowners[]; . == $f);
 # unread goes in none (it may be open), and is said. The record's filed list keeps {case: the file, issue, time: when
 # it was filed} for each file of a new issue; a reopened issue keeps its own, so the file stays flaky again. Prints {files, issues: the issues that now hold them}; fails when some could not be
 # filed, commented, reopened or held.
-flakypush() { # <the commit pushed> <the hook's output> <test file>...
+flakypush() { # <commit> <output> <step> <test file>...
   local sha=$1 log=$2 lock rec now f n s out rc=0 put='' q new=() hold=() iss=() labels=() lines defs refs; local -A seen=()
-  shift 2
+  local step=$3
+  shift 3
   testowners
-  flaky "push ${sha:0:12}" "$(jq -cn '[$ARGS.positional[] | {case: ., note: "failed in the pre-push hook, passed alone"}]' --args "$@")" nofile || rc=1
+  flaky "push ${sha:0:12}" "$(jq -cn --arg step "$step" '[$ARGS.positional[] | {case: ., note: "failed in the \($step), passed alone"}]' --args "$@")" nofile || rc=1
   { exec {lock}>>"$FLAKY.lock"; } 2>/dev/null && flock "$lock" \
     || { echo "conveyor: the flaky-test record could not be locked; no flaky issue filed" >&2; jq -cn '{files: $ARGS.positional, issues: []}' --args "$@"; return 1; }
   now=$(clock); rec=$(jq -ce 'objects | .filed |= [arrays | .[] | objects]' "$FLAKY" 2>/dev/null) || rec='{"filed": []}'
@@ -360,13 +361,13 @@ flakypush() { # <the commit pushed> <the hook's output> <test file>...
     [ -n "$s" ] || s=$(gh_run --timeout 20 issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || s=''
     # seen: an issue a file before this one found open, or reopened (open now): one comment a push.
     if [ "$s" = OPEN ]; then
-      [ -n "${seen[$n]:-}" ] || out=$(gh_write issue comment "$n" --body "The pre-push hook failed again at ${sha:0:12} naming \`$f\`, which passed when run alone, so the push went on." 2>&1 </dev/null) \
+      [ -n "${seen[$n]:-}" ] || out=$(gh_write issue comment "$n" --body "In the $step at ${sha:0:12}, \`$f\` failed again and passed when run alone." 2>&1 </dev/null) \
         || { echo "conveyor: flaky test $f: #$n could not be given a comment: $out" >&2; rc=1; }
       seen[$n]=$s; iss+=("$n")
     elif [ "$s" = CLOSED ] && jq -e --arg f "$f" --arg now "$now" --argjson d "$FLAKY_DAYS" --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") \
       "$OWNERS$FLAKYAGAIN"'again($f; $now | fromdate; $d) != null' <<<"$rec" >/dev/null; then
       q=''; [ -z "$lines" ] || q=$'\n\nThe lines of the hook that name it:\n```\n'"$(grep -F -e "$f" <<<"$lines")"$'\n```'
-      out=$(gh_write issue reopen "$n" --comment "Flaky again since its fix #$n: the pre-push hook failed at ${sha:0:12} naming \`$f\`, which passed when run alone, so the push went on. It was recorded flaky twice within $FLAKY_DAYS days, so this issue is reopened, not filed again.$q" 2>&1 </dev/null) || { echo "conveyor: flaky test $f: #$n could not be reopened: $out" >&2; rc=1; continue; }
+      out=$(gh_write issue reopen "$n" --comment "Flaky again since its fix #$n: in the $step at ${sha:0:12}, \`$f\` failed and passed when run alone. It was recorded flaky twice within $FLAKY_DAYS days, so this issue is reopened, not filed again.$q" 2>&1 </dev/null) || { echo "conveyor: flaky test $f: #$n could not be reopened: $out" >&2; rc=1; continue; }
       seen[$n]=OPEN; hold+=("$n"); iss+=("$n")
     elif [ "$s" = CLOSED ]; then new+=("$f")
     else echo "conveyor: flaky test $f: the state of #$n could not be read; no flaky issue filed for it" >&2; rc=1; fi
@@ -375,12 +376,12 @@ flakypush() { # <the commit pushed> <the hook's output> <test file>...
     names >/dev/null 2>&1 || :
     mapfile -t labels < <(flakylabels "${new[0]}") # the area of its first file
     q=''; [ -z "$lines" ] || q=$'\nThe lines of the hook that name them:\n```\n'"$lines"$'\n```\n'
-    out=$(gh_write issue create --title "$(printf 'Flaky test: %s failed in the pre-push hook and passed alone' "$(printf '%s, ' "${new[@]}" | sed 's/, $//')" | cut -c1-200)" "${labels[@]}" \
-      --body "The pre-push hook failed at ${sha:0:12} naming the test files below. Each passed when run alone, once, on the same commit, and the hook then passed when it ran again.
+    out=$(gh_write issue create --title "$(printf 'Flaky test: %s failed in the %s and passed alone' "$(printf '%s, ' "${new[@]}" | sed 's/, $//')" "$step" | cut -c1-200)" "${labels[@]}" \
+      --body "The test files below failed in the $step at ${sha:0:12}. Each passed when run alone, once, on the same commit.
 
 $(printf -- '- `%s`\n' "${new[@]}")
 $q
-Make each file pass in the pre-push hook on a busy machine, or remove it.
+Make each file pass in the $step on a busy machine, or remove it.
 
 ## Done when
 - The case fails no more for the cause found, and a case forces that cause." 2>&1 </dev/null); n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}

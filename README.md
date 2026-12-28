@@ -436,7 +436,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 
 - **Two-tier Card Spine.** List a small, fast set of core test files in `test.cardSpine` and in `pipelineFiles`. Each card runs them and its own test files. Put each other bug test in the Release-Tier file of its behaviour, which every release runs. The nightly whole-suite test (`rules.nightly`) stays off unless you turn it on ([The recommended two-tier setup](docs/configuration.md#the-recommended-two-tier-setup)).
 - **Test map.** Setup detects test files and inline tests and maps them to source files. Cards run only matching tests and reuse passing pre-review runs.
-- **Prove a bug card's tests.** By default, the review judges whether new tests would fail without the fix. Turn this rule on to run them on main first.
+- **Bug cards.** The builder finds or writes a failing test. The reviewer checks whether the test would fail without the fix.
 - **Flaky test tracking.** Conveyor files flaky-test issues and skips known flakes on cards while full suites still run them.
 - **Main regressions and machine faults.** Main failures open a fix card for regressions, or pause picks and wake the Foreman for machine faults.
 - **Reruns and test fixes.** Failed tests rerun once before fixing, and a card retried after a test failure resumes at Test when its kept work still applies to main.
@@ -453,7 +453,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 
 - **Isolated worktrees.** Each card builds in its own git worktree with dependency setup, keeping personal MCP connectors and auto-memory off.
 - **One landing at a time.** Cards build and review side by side, and each card lands alone with its own commit. A card whose change still applies to a newer main lands on the tests it already passed.
-- **Large issue splitting.** The judge splits oversized issues and growing changes into smaller cards.
+- **Large issue splitting.** The judge splits oversized issues into smaller cards.
 - **Done-when checks.** Conveyor verifies every `## Done when` item before review, handles already-done outcomes, and lets you accept specific unmet items with `decide --accept-unmet`.
 - **Plans and mockups.** Cards attach and verify stored plan and mockup files for builders and reviewers, preserving mockup parity criteria across split parts.
 - **Lint gates.** Lint runs ratchet past existing warnings and check file length. With the rule Lint check on, a change of lint policy needs your yes, unless the card's issue names the file.

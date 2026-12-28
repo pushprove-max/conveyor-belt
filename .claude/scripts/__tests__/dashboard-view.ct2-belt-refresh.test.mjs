@@ -3,10 +3,66 @@
 // drawReviews) and Belt 3D's open details (panels/belt3d.js details). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { cases, deliver, next, full, iso, settle, expand, P, T0, frames } from './dashboard-view.helpers.mjs';
+import { cases, deliver, next, full, iso, settle, expand, P, T0, frames, trackOf, record } from './dashboard-view.helpers.mjs';
 import { v2, live, two, shown, inspectSteps, key, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+// A refresh used to leave one card for a landing and lose the rest of the push.
+test('Live Floor keeps one push per project and sends Push now for the waiting project', async () => {
+  const d = two(), belt = d.panels.belt.data;
+  const batch = (repo, count, mark) => {
+    const landed = Array.from({ length: count }, (_, i) => ({ repo, card: 'c' + i, issue: i + 1,
+      time: iso(T0 - 60000), title: 'Change ' + i, usd: 2, track: trackOf('+++++' + mark, '') }));
+    return { repo, landed, unpushed: landed, fullTest: { command: true } };
+  };
+  const run = batch('sample', 8, '>'), wait = batch('widgetshop', 4, '.');
+  run.pushing = { started: iso(T0), sha: 'abcdef012', files: { done: ['a'], chosen: ['a', 'b'], failed: [] } };
+  wait.control = { rules: { push: true, pushbatch: true, pushbatchwhen: 5 } };
+  belt.pushes = [run, wait];
+  belt.cards = [belt.cards[0], { ...run.landed[0], landed: true }];
+  const w = v2({ query: '?tab=overview', open: ['belt'] });
+  next(w, d);
+  const panel = shown(w, 'belt'), rows = panel.querySelectorAll('.belt-card');
+  assert.equal(rows.length, 3, panel.textContent);
+  assert.equal(rows[0].querySelector('.step6:last-child .step-name').textContent, 'Land');
+  const [, running, waiting] = rows;
+  assert.deepEqual([running, waiting].map(r => r.querySelector('.project-tag').textContent), ['sample', 'widgetshop']);
+  assert.equal(running.querySelectorAll('.pb-li').length, 8);
+  assert.equal(running.querySelector('progress').position, 0.5);
+  assert.match(running.textContent, /1 of 2 test files/);
+  const started = running.querySelector('.fact-measure').textContent;
+  assert.match(started, /^Started\d/);
+  assert.match(waiting.textContent, /4 landings wait.*5 landings/);
+  assert.equal(waiting.querySelectorAll('.pb-li').length, 4);
+  const fold = running.querySelector('details');
+  assert.ok(fold.open);
+  fold.open = false;
+  const failed = batch('sample', 7, '!');
+  for (const c of failed.landed.slice(4)) c.track = trackOf('+++++.', '');
+  failed.pushError = { kind: 'check', sha: 'abcdef012', started: run.pushing.started, time: iso(T0 + 60000), failedChecks: ['first.test'], fix: { state: 'build' } };
+  belt.pushes[0] = failed;
+  // Change Health on this refresh so Last push draws last and can steal the belt's confirmation.
+  const health = d.panels.health.data.records;
+  health.push({ ...health[0], ...wait });
+  d.panels.landed.data.cards = failed.landed.map(c => ({ ...d.panels.landed.data.cards[0], ...c, pushed: false, step: 'landed' }));
+  next(w, d);
+  assert.equal(running.querySelector('details').open, false);
+  assert.equal(running.querySelector('.fact-measure').textContent, started, 'failure must keep the push start time');
+  assert.match(running.textContent, /first\.test.*Main is red \(abcdef0\).*building.*In this push \(4\).*Waiting for the next push \(3\)/);
+  w.reply = record({});
+  const now = () => waiting.querySelector('[data-act="push-now"]');
+  now().click();
+  assert.match(now().textContent, /Click again to push now/);
+  assert.equal(w.posts.filter(p => p.url === 'control').length, 0);
+  now().click();
+  await settle();
+  assert.deepEqual(w.posts.filter(p => p.url === 'control').map(p => p.body), [{ repo: 'widgetshop', action: 'push-now', args: [] }]);
+  const today = shown(w, 'landed');
+  assert.doesNotMatch(today.textContent, /Push failed/);
+  assert.match(today.textContent, /In this push/);
+  assert.match(today.textContent, /Waits for the next push/);
+});
 
 // Bug it catches: the review block was keyed on the whole review, and the snapshot turns a NO-GO review's fixed from
 // false to true once its fix starts (track.jq reviews), so the open Inspector put a new block in its place: the block

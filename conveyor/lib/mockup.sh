@@ -5,7 +5,7 @@
 # lib/push.sh, removes it with the card's other files; block() keeps it, below), and the brief line that names it (cardopen(), lib/card.sh). Copied
 # once, as the card starts (a retried card starts again, so it gets a fresh copy): a mockup stored again while the card
 # runs reaches only the next card. A slice of a split (its body opens "Follow-up of #N: slice ", lib/slices.sh,
-# lib/grow.sh), filed as an issue or as a card with no issue, with no mockup of its own gets that of its parent issue N;
+# lib/splithelpers.sh), filed as an issue or as a card with no issue, with no mockup of its own gets that of its parent issue N;
 # a review follow-up (its body opens "Follow-up to #N (Conveyor card ", fuparent() in lib/paths.sh), filed either way,
 # gets that of issue N. Up that chain (a follow-up of a follow-up, of a slice), the first issue with a stored mockup
 # gives it, at most FUDEPTHMAX (lib/paths.sh) steps back; each step past the first reads that issue (ghissue(),

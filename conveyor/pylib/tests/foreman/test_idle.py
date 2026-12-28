@@ -240,6 +240,10 @@ class Idle(unittest.TestCase):
                 rc, got = watch_record.problems(s, *ARGS)
                 with self.subTest(watcher=name):
                     self.assertEqual(rc, 0, f"snapshot {s!r}: watch_record.problems() exit")
+                    # A file that passed alone before the push used to blame a hook that never failed.
+                    for row in got:
+                        if row.startswith("pushflaky:"):
+                            self.assertIn("push went on: failed tests: a.test.sh, flaky: passed alone", row)
                     self.assertEqual(["\t".join(x.split("\t")[:2]) for x in got], rows[name],
                                      f"snapshot {s!r}: watch_record.problems() rows are not those of idle.py's verdict")
         finally:

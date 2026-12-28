@@ -132,17 +132,17 @@ const toStep = (w, name) => {
 };
 const toBelt = (w) => toStep(w, 'Belt & lanes');
 
-test('v2 Setup: issue limits stay under Split large issues and Review keeps Split grown changes On', async () => {
+test('v2 Setup: issue limits stay under Split large issues and an old grown setting adds no row', async () => {
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
   Object.assign(d.panels.rules.data.control.rules, { split: 'off', grown: 'on' });
   const w = rulesPage();
   deliver(w, d);
   const rows = drawnRows(w).map((r) => r.dataset.rule);
-  assert.deepEqual(rows.slice(rows.indexOf('split'), rows.indexOf('grown') + 1),
-    ['split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'grown']);
+  assert.deepEqual(rows.slice(rows.indexOf('split'), rows.indexOf('split') + 5),
+    ['split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   toStep(w, 'Queue & intake');
-  assert.equal(act(rowOf(w, 'grown'), 'onboard-default-grown').textContent, 'default: Off');
+  assert.ok(!rows.includes('grown'));
   assert.deepEqual(await clickNext(w), [], 'Next keeps the saved split rules without writing defaults');
 });
 

@@ -185,8 +185,8 @@ def outcome(history):
     lines = push_lines(history)
     if not lines:
         return None
-    if re.search(r"(?m)^[\w.-]+: push went on: the pre-push hook failed", history.active[0]["data"]["text"]):
-        return "Push went through: the pre-push hook was skipped, as its failing tests passed alone."
+    if re.search(r"(?m)^[\w.-]+: push went on: failed tests:", history.active[0]["data"]["text"]):
+        return "Push went through: the failed tests passed alone."
     for line in lines.values():
         if match := re.match(r"the push went through: the push block of (.+?) failed after ", line):
             return f"Push went through: {match[1]} passes."
