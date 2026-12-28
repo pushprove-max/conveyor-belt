@@ -279,10 +279,11 @@
       tag.className = 'tag ' + p.tone;
       tag.textContent = p.tag;
       count.className = p.tag === 'Pushed' ? 'mono grow' : 'grow';
-      count.textContent = p.text;
+      if (p.url) count.replaceChildren(text.linkTo(part('', p.text), p.url));
+      else count.textContent = p.text;
       while (status.children.length > 2) status.lastElementChild.remove();
       if (p.at) status.append(ageSpan('muted', p.at, { suffix: p.running ? '' : ' ago' }));
-      else if (p.tag !== 'Waiting' && p.tag !== 'not known') status.append(dim('not known'));
+      else if (!p.pr && p.tag !== 'Waiting' && p.tag !== 'not known') status.append(dim('not known'));
       if (p.updated) {
         const age = part('warn', window.UNITS.pushAge(p.updated));
         age.dataset.pushUpdated = p.updated;

@@ -568,10 +568,10 @@ NOTESNOW=' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [
 # it now, as shutopen() decides (lib/stuck.sh, stuckstep() and shutends()). test: its last start or closing line is its
 # Test step's start (testbegun(), skiprun()'s records part). begun: the step its last line began, or file once it
 # filed its slices (begun(), pylib/snapshot/snapbelt.py). ACTSNOW sets them on the card's belt row.
-# Include landings and push failures even when no card has a new line.
+# Include landings, push failures and pull request membership even when no card has a new line.
 snapacts() { # <r>
   local ids a l GITHUB=${GITHUB:-$SNAPGH}
-  ids=$(jq -r '"\"step\":\"landed\"", "\"step\":\"push\"", "\"issue\":0,", (.lines[]? | "{\"card\":\"\(.)\",")' <<<"$1") || return 1
+  ids=$(jq -r '"\"step\":\"landed\"", "\"step\":\"push\"", "\"step\":\"pushed\"", "\"issue\":0,", (.lines[]? | "{\"card\":\"\(.)\",")' <<<"$1") || return 1
   # shellcheck source=/dev/null # the engine's lib files SNAPLIBS names, in build order
   for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || return 1; done
   names && snapfacts || return 1
@@ -687,7 +687,7 @@ snapprint() {
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
   [[ $r != *'"endBelt":{'* ]] || jf+="$kb$ENDEDNOW"
   jf+=' | (.health | objects) += ($r.pushNow // {pushing: {unknown: "Cannot read push records"}, pushLast: null,
-    pushError: null, pushFails: null, pushFailingSince: null, unpushed: null})'
+    pushError: null, pushFails: null, pushFailingSince: null, unpushed: null, landingPr: null, landingMerged: null})'
   [[ $r != *'"redPicks":[{'* ]] || jf+=' | $r.redPicks as $z'"$PUSHFIXNOW"
   [[ $r != *'"holds":{"'* ]] || jf+=$FIXHOLDNOW; [ -z "$am" ] || jf+=$ANSNOW; [[ $r != *'"acts":{"'* ]] || jf+=$ACTSNOW
   # Release and Shut change the waiting cards before the next build replaces the Board's snapshot.

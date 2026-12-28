@@ -486,6 +486,17 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertIs(row["pushed"], False)
         self.assertEqual(row["track"]["steps"][5]["state"], "now")
 
+    def test_push_panels_do_not_drop_merge_status_or_card_count(self):
+        snap = _snap(packLandAs="pr", packPrMerge="idle")
+        record = {"repo": "one", "snap": snap}
+        for key, value in (("landingPr", {"number": 42, "cards": 2, "url": "https://example.com/pull/42"}),
+                           ("landingMerged", {"number": 42, "merged": AT})):
+            snap["health"] = {key: value}
+            belt = snapshot_panels._panel_belt([record], None, [], [], [])["data"]
+            for row in (snapshot_panels._board_of(record, None), belt["pushes"][0]):
+                self.assertEqual(row[key], value)
+                self.assertEqual((row["packLandAs"], row["packPrMerge"]), ("pr", "idle"))
+
     def test_belt_keeps_push_progress_and_only_its_own_landing_details(self):
         """A commit reference alone lost the title, cost and batch state on Live Floor."""
         snap = _snap(landed=[{"card": "c1", "title": "First", "usd": 2}, {"card": "c2"}])

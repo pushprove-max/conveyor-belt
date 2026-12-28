@@ -498,7 +498,9 @@ def endedrows(changed, st, kept, now, args):
     previous = g(kept, "health", "unpushed") or []
     names = {x["card"]: x["name"] for x in previous if x.get("name")}
     names.update(health.names(changed, old))
+    lp, lm = healthrun.landprs(f)
     current = health.withnames({"unpushed": pending, "pushing": push, "pushLast": last,
+                                "landingPr": health.landingpr(changed, lp), "landingMerged": health.landingmerged(changed, lm),
                                 "pushError": healthrun.pushcards(f, changed, error, nt),
                                 **health.pushfailures(changed, pending)}, names)
     health.pushtitles(current, changed, old, previous)

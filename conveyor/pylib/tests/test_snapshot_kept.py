@@ -135,6 +135,12 @@ class SnapshotRows(unittest.TestCase):
         self.assertEqual(live["pushedCards"][0]["card"], old)
         self.assertEqual(live["cost"]["todayExact"], base["cost"]["todayExact"])
         self.assertIn({"card": a.LANDED, "issue": 4, "state": "landed", "sha": "a" * 40}, live["metrics"]["cards"])
+        # The live build used to lose the previous PR's issues from the merge record.
+        a.write(os.path.join(self.st, "landingpr.json"), '{"number":42,"merged":"2026-11-10T10:00:00Z"}')
+        merged = json.loads(self.build())["health"]["landingMerged"]
+        self.assertEqual(merged["cards"], [old, other])
+        self.args.remove("panel=live")
+        self.assertEqual(merged, json.loads(self.build())["health"]["landingMerged"])
 
     def test_live_history_key_tracks_land_and_midnight_without_rewriting_history(self):
         a = self.asm

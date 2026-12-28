@@ -34,6 +34,16 @@ test('Live Floor updates the open push as test files finish and leaves Tests at 
   w.sources[0].emit('panel', { id: 'belt', rev: 3, part, updatedAt: d.updatedAt });
   assert.match(row.querySelector('.row-meta').textContent, /Push to GitHub/);
   assert.equal(row.querySelector('progress'), null);
+  // The row used to disappear as soon as the last landing was pushed.
+  const url = 'https://example.com/pull/42';
+  const push = part.data.pushes[0];
+  Object.assign(push, { pushing: null, unpushed: [], packLandAs: 'pr', landingPr: { number: 42, cards: 2, url } });
+  w.sources[0].emit('panel', { id: 'belt', rev: 4, part, updatedAt: d.updatedAt });
+  assert.equal(row.querySelector('a').href, url);
+  Object.assign(push, { landingPr: null, landingMerged: { number: 42, merged: iso(T0) } });
+  w.sources[0].emit('panel', { id: 'belt', rev: 5, part, updatedAt: d.updatedAt });
+  assert.equal(row.querySelector('a'), null);
+  assert.match(row.textContent, /Merged/);
 });
 
 // A refresh used to leave one card for a landing and lose the rest of the push.

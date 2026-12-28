@@ -208,6 +208,35 @@ test('Pulse keeps a failed manual batch together despite pending tracks and neve
   }
 });
 
+test('Pulse and Live Floor cannot report an idle push while the merge waits', () => {
+  const url = 'https://example.com/pull/42', control = {};
+  const board = { repo: 'one', control, unpushed: [], pushLast: { ok: true }, packLandAs: 'pr',
+    landingPr: { number: 42, url, cards: 2 }, packPrMerge: 'idle' };
+  const pulse = () => window.UNITS.read({ board: { data: board } });
+  const floor = () => window.UNITS.beltRows({ cards: [], pushes: [board] })[0]?.batchPush.push;
+  for (const [rule, suffix] of [[null, ' · Idle'], ['release', ' · Release'], ['button', '']]) {
+    control.prMerge = rule;
+    assert.equal(pulse().mergePr, 42);
+    for (const push of [pulse().groups[0].push, floor()]) {
+      assert.equal(push.head, '1 pull request waits' + suffix);
+      assert.equal(push.tag, 'Waits for merge');
+      assert.equal(push.tone, 'warn');
+      assert.equal(push.url, url);
+      assert.equal(push.text, '#42, 2 cards');
+    }
+  }
+  board.landingPr = null;
+  board.landingMerged = { number: 42, merged: '2026-12-28T12:00:00Z' };
+  assert.equal(pulse().mergePr, null);
+  for (const push of [pulse().groups[0].push, floor()]) {
+    assert.equal(push.tag, 'Merged');
+    assert.equal(push.at, board.landingMerged.merged);
+  }
+  control.landAs = 'main';
+  assert.equal(pulse().groups[0].push.tag, 'Pushed');
+  assert.equal(floor(), undefined);
+});
+
 test('Pulse never dates a successful push from a refusal or failure', () => {
   const pushLast = { started: false, ok: false, sha: null, time: '2026-01-01T00:00:00Z' };
   const board = { repo: 'one', unpushed: [], pushLast };

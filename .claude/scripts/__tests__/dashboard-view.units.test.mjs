@@ -1762,6 +1762,17 @@ test('/pulse Pick order omits project tags when one project is shown and live pu
     feed.emit('panel', { id: 'board', rev: 3, part });
     assert.match(doc.querySelector('.pb-head').textContent, /Push to GitHub/);
     assert.equal(doc.querySelector('.pb-bar'), null);
+    // A push-only refresh must replace the hook with a link, then remove it on merge.
+    const url = 'https://example.com/pull/42';
+    Object.assign(part.data, { pushing: null, unpushed: [], packLandAs: 'pr', landingPr: { number: 42, cards: 8, url } });
+    feed.emit('panel', { id: 'board', rev: 4, part });
+    assert.equal(doc.querySelector('.pb-head a').href, url);
+    assert.equal(doc.querySelector('#dock [data-act="merge-pr"]').hidden, false);
+    Object.assign(part.data, { landingPr: null, landingMerged: { number: 42, merged: new Date().toISOString() } });
+    feed.emit('panel', { id: 'board', rev: 5, part });
+    assert.equal(doc.querySelector('.pb-head a'), null);
+    assert.match(doc.querySelector('.pb-head').textContent, /Merged/);
+    assert.equal(doc.querySelector('#dock [data-act="merge-pr"]').hidden, true);
   } finally {
     w.close();
   }

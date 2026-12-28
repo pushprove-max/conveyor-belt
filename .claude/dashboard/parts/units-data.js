@@ -257,6 +257,18 @@
       return { ...info, head: 'no push is running', tag: 'Waiting', tone: 'warn',
         text: waiting.length + (waiting.length === 1 ? ' landing waits' : ' landings wait') + ' for the next push' };
     }
+    if ((b.control?.landAs ?? b.packLandAs) === 'pr') {
+      const pr = b.landingPr, merged = b.landingMerged;
+      if (Number.isInteger(pr?.number) && !pr.merged) {
+        const rule = b.control?.prMerge ?? b.packPrMerge;
+        const auto = rule === 'release' ? 'Release' : rule === 'idle' ? 'Idle' : '';
+        return { ...info, head: join('1 pull request waits', auto), tag: 'Waits for merge', tone: 'warn',
+          pr: true, url: /^https:\/\//.test(pr.url) ? pr.url : null,
+          text: '#' + pr.number + ', ' + (pr.cards ?? unknown) + (pr.cards === 1 ? ' card' : ' cards') };
+      }
+      if (merged?.merged) return { ...info, head: 'nothing waits', tag: 'Merged', tone: 'ok',
+        pr: true, text: '#' + merged.number, at: merged.merged };
+    }
     const last = b.pushLast;
     if (!unpushed || last?.ok !== true || last.started === false)
       return { ...info, head: unpushed ? 'nothing waits' : unknown, tag: unknown, tone: 'subdued', text: unknown };
@@ -363,9 +375,9 @@
         return { ...item, ...c, name: fixedName(c.name || item.name), ...pushState(c) };
       });
       const push = pushInfo(b, b.pushError, landed, b.unpushed);
-      if (!push.unknown && !push.running && !push.current.length && !push.waiting.length) continue;
+      if (!push.pr && !push.unknown && !push.running && !push.current.length && !push.waiting.length) continue;
       for (const item of rows(b.unpushed)) grouped.add(b.repo + ':' + item.card);
-      const waiting = !push.unknown && !push.running && !b.pushError;
+      const waiting = !push.pr && !push.unknown && !push.running && !b.pushError;
       const active = push.testing ? 0 : 1;
       const track = { at: push.running ? active : null, since: push.started,
         steps: ['Tests', 'Push to GitHub'].map((name, i) => ({ name,

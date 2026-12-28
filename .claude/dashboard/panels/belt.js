@@ -237,6 +237,13 @@
     const h = ctx.h, head = h('div', 'row-main'), meta = h('p', 'row-meta');
     head.append(h('span', 'issue', waiting ? 'Next push' : 'Push'),
       h('span', 'title', waiting ? push.text : push.head));
+    if (push.pr) {
+      const label = h('span', null, push.text);
+      meta.append(ctx.chip(push.tag, push.tone), push.url ? ctx.text.linkTo(label, push.url) : label);
+      if (push.at) meta.append(ctx.clock(push.at));
+      meta.append(ctx.tag(b.repo));
+      return ctx.patch(li, [head, meta]);
+    }
     const times = h('span', 'card-times fact-row');
     if (waiting) times.append(ctx.text.measure('Oldest landed', ctx.clock(push.waiting.at(-1).time)));
     else {

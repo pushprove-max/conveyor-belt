@@ -49,6 +49,27 @@ t_snappastcall() {
     fail "the fix card $c did not stay at brief after a past call"
 }
 
+# A pull request opened or merged without a new card line left Merge tied to the last build.
+t_snaplivepr() {
+  local now c=c20261116T100000-r-7 fields='.health | {landingPr, landingMerged}' open merged
+  setup '[]'
+  now=$(utcat "$EPOCHSECONDS")
+  keptline "$c" 7 picked "$now"
+  keptline "$c" 7 pushed "$now" '{"pr":42}'
+  loop snapshot --live --fresh >/dev/null || fail "no initial snapshot"
+  echo '{"number":42,"url":"https://example.com/pull/42","carried":["c8"]}' > "$ST/landingpr.json"
+  open=$(CONVEYOR_SNAPWHY=kept loop snapshot --live | jq -cS "$fields")
+  jq -e '.landingPr.number == 42 and .landingPr.cards == 2 and .landingMerged == null' <<<"$open" >/dev/null ||
+    fail "kept read missed the open pull request or its earlier push: $open"
+  [ "$open" = "$(loop snapshot --live --fresh | jq -cS "$fields")" ] || fail "build changed the open pull request"
+  jq -cn --arg t "$now" '{number:42,merged:$t}' > "$ST/landingpr.json"
+  merged=$(CONVEYOR_SNAPWHY=kept loop snapshot --live | jq -cS "$fields")
+  jq -e --arg t "$now" --arg c "$c" '.landingPr == null and .landingMerged.merged == $t and
+    .landingMerged.cards == [$c] and .landingMerged.issues == [7]' <<<"$merged" >/dev/null ||
+    fail "kept read missed the merge: $merged"
+  [ "$merged" = "$(loop snapshot --live --fresh | jq -cS "$fields")" ] || fail "build changed the merge"
+}
+
 # A push that wrote no new card line stayed invisible until the next full build.
 t_snaplivepush() {
   local c=c20261116T100000-r-1 sha now before run

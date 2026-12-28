@@ -266,7 +266,10 @@ def _panel_belt(records, cerr, belt, landed, behind):
                                 "track": {"steps": g(c, "track", "steps")}})
         pushes.append({
             "landed": details, "pushing": g(s, "health", "pushing"), "pushError": g(s, "health", "pushError"),
-            "control": {"rules": g(s, "control", "rules")}, "fullTest": g(s, "fullTest"),
+            "fullTest": g(s, "fullTest"),
+            "control": {key: g(s, "control", key) for key in ("rules", "landAs", "prMerge")},
+            "packLandAs": g(s, "packLandAs"), "packPrMerge": g(s, "packPrMerge"),
+            "landingMerged": g(s, "health", "landingMerged"),
             "repo": p, "lastPushAt": g(r, "lastPushAt"),
             "unpushed": None if unp is None else _few(
                 [{"card": g(x, "card"), "issue": g(x, "issue"), "name": g(x, "name"),
@@ -274,7 +277,7 @@ def _panel_belt(records, cerr, belt, landed, behind):
                   "title": g(s, "pushLandings", g(x, "card"), "title") or g(x, "title")}
                  for x in unp], r),
             "suite": None if ft is None else ("running" if g(ft, "running") is not None else g(ft, "last", "state")),
-            "landingPr": {"number": g(lp, "number"), "url": g(lp, "url")} if isnum(g(lp, "number")) else None,
+            "landingPr": {key: g(lp, key) for key in ("number", "cards", "url")} if isnum(g(lp, "number")) else None,
             "checkRun": {"name": g(cr, "name"), "done": g(cr, "done"), "all": g(cr, "all"),
                          "failed": _opt_field(g(cr, "counts"), "failed", 0)}
             if isnum(g(cr, "done")) and isnum(g(cr, "all")) else None,

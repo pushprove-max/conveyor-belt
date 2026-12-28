@@ -46,6 +46,10 @@ If Conveyor cannot read the push records, Health, Push & Checks and `/units` sho
 If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
 the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
 When nothing waits and the last push succeeded, **Pushed** shows the commit and how long ago the push ended.
+If **Send landed cards to** is **Pull request**, the Push row on Pulse and Live Floor says **1 pull request waits**
+and **Waits for merge**. The pull request number and card count link to the pull request. If Conveyor merges it
+automatically, the row names the **Merge pull request** rule, **Release** or **Idle**. After the merge, the row
+shows **Merged** and the time of the merge.
 In card titles and section headings, the pane shows text between backticks as code.
 Choose **Ready** or **Wait** to see Pick order. When Pulse shows more than one project, each Pick order row shows its
 project tag. You can undo Pause or resume a paused project and undo that.
