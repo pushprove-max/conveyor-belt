@@ -396,7 +396,7 @@ class PrivacyTests(unittest.TestCase):
 
     def test_json_mode_home_named_home_or_users(self):
         # Bug it catches (E2): HOME_SED renames nested /home/ or /Users/ segments to home_/Users_, so --json dropped
-        # paths like /Users/home/notes or /home/home/x and reported them clean instead of matching default output.
+        # the paths of a user named home or Users and reported them clean instead of matching default output.
         import json as _json
         with tempfile.TemporaryDirectory() as d:
             f = os.path.join(d, "h.txt")
