@@ -12,19 +12,18 @@ ROOT=$(cd "$SRC/../.." && pwd -P)
 B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
 cd "$B" || exit 1
-unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
+unset CONVEYOR_LANE CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
 # line <event>: the plugin's one Bash hook line of that event that is filing's or filed's.
 line() { jq -er --arg e "$1" '[.hooks[$e][] | select(.matcher == "Bash") | .hooks[].command | select(test("\\bfil(ing|ed)$"))] | select(length == 1)[0]' "$ROOT/hooks/hooks.json"; }
 # input <command> [<more, as jq>]: a Bash hook input whose output links issue 41 of example/alpha.
 input() { jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", tool_input: {command: $c},
   tool_response: {stdout: "https://github.com/example/alpha/issues/41\n", stderr: ""}} + '"${2:-"{}"}"; }
-# case_ <name>: the plugin folder P (the Foreman's scripts, the stub shim) and a project alpha with a research lane's
-# folder, which runs filing and filed with no session marked; each record command is noted in calls. alpha holds the
-# body.md the filings name so the research lane can check it.
+# case_ <name>: the plugin folder P (the Foreman's scripts, the stub shim) and alpha with body.md.
+# Run direct gh filings as the Foreman with no session marked. The research lane requires research-file.
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 case_() {
   T=$B/$1 M=$B/$1/alpha P=$B/$1/plugin
-  export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M CLAUDE_PROJECT_DIR=$M CLAUDE_PLUGIN_ROOT=$P
+  export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M CLAUDE_PROJECT_DIR=$M CLAUDE_PLUGIN_ROOT=$P
   # The judge of a filing in a host project (plugin-issue --judge, pylib/foreman/plugin_issue.py) answers that the issue is
   # the project's own.
   export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; 'control adopt'*) echo '{\"held\":[41]}' ;; 'plugin-issue --judge') echo 'project: it is about the project code' ;; esac"
@@ -230,7 +229,7 @@ CASE=filedmoved; case_ filedmoved; startstub
 local c='gh issue create -R example/alpha --title example --body-file body.md'
 out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse"}')")
 [ "$(cat "$T/start")" = held ] || fail "the filing did not set start held; command: $c; output: $out"
-out=$(unset CONVEYOR_LANE; run "$(line PostToolUse)" "$(input "$c" '{hook_event_name: "PostToolUse"}')")
+out=$(unset CONVEYOR_FOREMAN; run "$(line PostToolUse)" "$(input "$c" '{hook_event_name: "PostToolUse"}')")
 [ "$(cat "$T/start")" = queue ] || fail "filed of a session no longer filing did not end its filing; command: $c; output: $out; calls: $(cat "$T/calls")"
 }
 
@@ -240,7 +239,7 @@ out=$(unset CONVEYOR_LANE; run "$(line PostToolUse)" "$(input "$c" '{hook_event_
 # (a feature issue) and FIX (a fix issue: `## What happens now`) in M, which body_read allows. LAUNCHER is the
 # foreman.sh path the Foreman's start gives, under the case's own XDG_DATA_HOME.
 plancase() {
-  CASE=$1; case_ "$1"; export CONVEYOR_FOREMAN=1 XDG_DATA_HOME=$T/data; unset CONVEYOR_LANE
+  CASE=$1; case_ "$1"; export XDG_DATA_HOME=$T/data
   LAUNCHER=$T/data/conveyor/foreman.sh
   mkdir -p "$T/plans" && printf '# Plan\n## Done when\n- The list loads.\n**Done when:** the page shows.\n' > "$T/plans/plan.md" \
     && printf '## Cause\nThe list is slow.\nBenefit: the list loads fast.\n## Done when\n- The list loads in one second.\n' > "$M/feat.md" \
