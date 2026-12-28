@@ -888,6 +888,10 @@
       if (search && !search.closest('[hidden]')) { e.preventDefault(); DASH_FOCUS.focusInto(search); }
       return;
     }
+    if (cur.dest === 'selfheals' && !OV.kind() && ['/', 'j', 'k'].includes(e.key)) {
+      window.CT_HEALS_KEY(e);
+      if (e.key === '/') return;
+    }
     // n hides or shows the Action Dock; app.js's own n (a jump to the panel) then does nothing.
     if (e.key === 'n') { e.preventDefault(); showDock(!dock.open); return; }
     const d = CT.destByKey(e.key);

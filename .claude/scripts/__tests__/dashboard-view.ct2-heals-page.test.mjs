@@ -863,7 +863,7 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   disFold.querySelector(`.sh-ssot-fold-row[data-pair="${fEx.pairId}"] [data-act="ssot-restore"]`).click();
   await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'ssot-restore', args: [fEx.pairId], repo: 'sample' }]);
-  doc.querySelector('.vfy-kpi').click();
+  doc.querySelector('.sh-pane-ssot .vfy-kpi').click();
   assert.deepEqual(rowPairs(), [fEx.pairId], 'Restored finding returns to open list');
 
   // Filed and landed tab displays Verified, Still present, and Could not verify statuses.
@@ -1227,7 +1227,7 @@ test('SSOT Drift: multi-select files with --batch and marks bundled findings fil
       repo: 'sample',
     }]);
     assert.deepEqual(rowPairs(), [f4.pairId], 'both bundled findings leave open list immediately');
-    doc.querySelector('.vfy-kpi:nth-child(2)').click();
+    doc.querySelector('.sh-pane-ssot .vfy-kpi:nth-child(2)').click();
     const filedRows = Array.from(doc.querySelectorAll('[data-fold="filed"] .sh-ssot-fold-row'));
     assert.equal(filedRows.length, 3);
     for (const pid of [f1.pairId, f2.pairId]) {

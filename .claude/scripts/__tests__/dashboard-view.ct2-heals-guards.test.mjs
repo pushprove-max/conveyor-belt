@@ -50,7 +50,7 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   const verified = { ...finding(5, 'guard-blocks-feature', 'Breaks feature'), status: 'Verified', filedIssue: 42 };
   snap(w, snapshot('done', [a, d, b, c], [verified]));
   assert.equal(badge(), '4');
-  $(w, '.vfy-kpi:nth-child(2)').click();
+  $(w, '.sh-pane-guards .vfy-kpi:nth-child(2)').click();
   assert.match($(w, '[data-fold="filed"]').textContent, /Verified/);
   $(w, '.vfy-tabs button').click();
   resizeTo(w, 375, 700);

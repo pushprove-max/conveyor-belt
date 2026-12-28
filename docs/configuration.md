@@ -1153,7 +1153,7 @@ The rule `batchsize` (`rules.batchsize` in the control record) sets the most ent
 list or one docs sweep card holds. The number is from 1 to 20, and 10 at first. A control record with no `rules.batchsize`, or with a value
 that does not read, gives 10. `conveyor.sh control rules batchsize=<1-20>` sets it and refuses any other value. The
 row **Batch card size** on the Rules tab sets 1, 3, 5 or 10 entries, and also shows the number in force when it is
-another. The rule applies to each batch card and docs sweep card filed after you set it: by **File a batch card** and **File docs sweep card** on the Board, by
+another. The rule applies to each batch card and docs sweep card filed after you set it: by **Batch fix** and **File docs sweep card** on the Board, by
 `conveyor.sh heals batch` and `conveyor.sh heals docs`, and by the rules **Auto-file docs sweeps**, **Auto-file harm batches** and **Auto-file self-heals batches**. A card
 filed before keeps its entries.
 
@@ -2364,7 +2364,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in
   place of a follow-up. The card holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes
   to the queue, so you do not have to release it. The loop files it when the loop has a free slot. When it is off,
-  only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
+  only `conveyor.sh heals batch <area>` (or "Batch fix" on the Board) files one.
   `conveyor.sh control rules harmbatch=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
 - `rules.healbatch`: the rule Auto-file self-heals batches. It is off at first, and a control record with no
@@ -2372,7 +2372,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   self-heals list that has ready entries that are not harm batch entries and no open card holding one of those entries
   for that area (a card filed by hand with harm batch entries alone does not block it). The card
   holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes to the queue. The loop files it when the loop has a free slot. When it is
-  off, only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
+  off, only `conveyor.sh heals batch <area>` (or "Batch fix" on the Board) files one.
   `conveyor.sh control rules healbatch=on|off`, or **Auto-file self-heals batches** on the Board's Rules tab, sets it,
   and a preset holds it,
 - `rules.p2followups` sets how Conveyor files findings even at `reviewsmax` when a review has no P0 or P1.

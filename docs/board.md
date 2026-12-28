@@ -866,7 +866,10 @@ Keys on the page:
 
 - `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks.
 - `n` shows or hides the Needs you dock.
-- In **File Explorer**, `/` goes to the test file search. Elsewhere, it goes to the Queue filter.
+- In **File Explorer**, `/` goes to the test file search.
+  On Self-heals, `/` puts the cursor in the search field of the open view when it has one.
+  In **Entries**, press `j` for the next row or `k` for the previous row. These keys leave you in a field while you type.
+  Elsewhere, `/` goes to the Queue filter.
 - `⌘K` (or `Ctrl+K`) opens the command palette. On an installed Board, it lists **Open Conveyor Update details**,
   **Auto-update settings (Rules › All projects)**, and **Open Telemetry › Health** for all users. Admins also get
   rollback, pin, unpin, sync, check, update, cancel, and retry entries. **Open Conveyor Update details** opens the
@@ -1193,7 +1196,8 @@ On the right of the strip:
 - **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock),
-  `/` (test file search in **File Explorer**, the Queue filter elsewhere), `⌘K`, `t` (Dark or Light
+  `/` (search test files in **File Explorer**, search Self-heals, or filter the Queue elsewhere),
+  `j` and `k` (step through Entries), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note says what `t` or `d` changed.
   It appears at the top right while the decision dock is visible and at the bottom right otherwise.
 
@@ -4982,7 +4986,9 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   than one project, the button is off. Under it, the line "N open comment and doc entries" shows before a run, and
   "last fix run <date> <time>: N landed of M" after one. Under the run boxes, **Queued follow-up sort log** shows, for
   each project, when the sort of the queued follow-ups last ran and how many findings it moved to the lists, or that it
-  has not run yet.
+  has not run yet. The three tools sit side by side in a wide window. Search the log by project or message.
+  **Harm**, **Self-heals** and **Docs** show projects with entries of that kind now. **All** shows every project.
+  The figures cover the whole sort. They do not give a count for each kind.
 - **What is a self-heal?**: under the title, closed until you click it. It says what a self-heal is, which kinds go
   to a follow-up card and which come to this list, why an entry gets no fix round, when an entry leaves the list, and
   why a finding seen in real logs is harm. On Control Tower v2, **Harm or self-heals** opens a help dialog with these
@@ -5052,6 +5058,9 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   kinds of its entries with their counts, "Ready to batch" at 10 entries or more, else "N more to batch", and
   **Review batch**, which opens the batch sheet for the area. An entry has the area of the file that its finding names
   ([Harm or self-heals](cards.md#harm-or-self-heals)). The **No area** card shows only when an entry has no area.
+  Search by area name or group. Sort each group by **Most entries**, **Most real bugs** or **Area name**.
+  The bar above the kind buttons shows the share of each kind. Click the **Ready to batch** tile to clear the
+  search and go to the first area ready for a batch.
   Click a kind pill on an area card to jump to **Entries** filtered to that area and kind. The line above the rows names
   the area and the kind, and the toolbar's area menu and kind chip match them. A pill and a tile do not filter together:
   a click on one ends the other. Click **× clear** on that line to show all entries. The filter works with the search
@@ -5068,6 +5077,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - **Dropped & Harm** (`view=dropped`): promotes **Moved up to harm (30d)** with blocked and no-record harm cards
   (**Queue again**) first, above a searchable, reason-filterable **Dropped history** list (**All**, **Moved up to harm**,
   **Fixed on main**, **Expired**, **Dropped by you**), newest first.
+  The stripe on each harm card shows its level. **Stuck only** hides cards that need no action.
+  In **Dropped history**, **Reset filters** clears the search and reason. **Copy** copies the file, line and title.
   When there are more than 50 matching dropped entries, it shows the newest 50 rows first. A line at the bottom shows
   "Showing N of M" and **Show 50 more** (or the remaining count) to load the next page. Live refreshes keep your open
   rows and page size. When you change the filter or pick another project in **Show**, the list returns to the first 50
@@ -5097,7 +5108,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   your place in the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, **The judge's reason**, the guard for an Already guarded entry (**Guarded by**),
-  the **Proof** and the entry's history. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
+  the **Proof**, the **Suggested Fix** if the review gives one, and the entry's history.
+  In the **Inspector**, **Copy** copies `file:line — title`. **Reset filters** clears the search and all entry filters. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
   then Sonnet" or "Haiku" with the default readers; "the first reader" and "the second reader" when no model of
   that check is on record; the date and main's commit), why, and for a fixed entry its file with "no change since the
   entry". For an entry that a fix run left open, **Last fix run** gives its chips, the reason and, when there is one,
@@ -5110,23 +5122,25 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   detail panel the button reads **Queue harm card**: click it, then click it again, and it runs `conveyor.sh heals
   harm <id>` as **Move up to harm** does. **Drop now** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
-  **File a batch card**, **Move up to harm**, **Drop selected** and **Clear**. With only Real bug rows checked,
+  **Batch fix**, **Move up to harm**, **Drop selected** and **Clear**. With only Real bug rows checked,
   **Move up to harm** reads **Queue N harm cards**. The second click confirms the full count. The Board sends up
   to 10 entries per wave and waits for each reply. If a wave fails, the Board shows how many entries it moved and
   why it stopped. The remaining entries stay selected. **Drop selected** asks
-  for a second click and drops checked entries in waves of up to 400. Above the rows, **Select visible page (N)**
+  for a second click and drops checked entries in waves of up to 400. Above the rows, **Select all visible (N)**
   checks or unchecks the rows drawn on the current page while keeping off-page checks. Beside it, **First 400
   (1 wave)** picks the first 400 matching entries, **All matching (M)** picks every matching entry across pages, and
-  **Clear** unchecks all rows.
-- **Docs**: on the **Docs** view, with none of the list's controls: its lede, then the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
+  **Clear (M)** unchecks all rows. **Invert** switches each visible check box and leaves other pages alone.
+  The actions for checked rows stay at the foot of the window in **Entries** and **Docs**.
+- **Docs** lists entries by area. Search by finding, file or card. Pick **Fixed-unchanged** to see only entries
+  marked fixed whose file did not change. **All docs** keeps your search. **Reset filters** clears both filters. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. A checked row has
   the same check chip as a Self-heals row. A **Fixed, file unchanged** row also shows **Last check** and its two
   buttons, **Drop as fixed** and **Keep (clear the mark)**, as the detail panel does. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. Each row has a check box, and each area's head has
-  one that checks or clears all rows of that area. Above the areas, **Select visible page (N)**, **First 400
-  (1 wave)**, **All matching (M)** and **Clear** pick rows across areas in the same way as on **Entries**. When an area has more than 50 rows, a line above its rows shows
-  "Showing N of M", **Show 50 more** and **Show all (M)**; the area's check box and **File docs sweep card** still act
-  on all M entries of that area. With one row or more checked, a bar shows "N selected", **File docs
+  one that checks or clears all matching rows of that area. Above the areas, **Select all visible (N)**, **First 400
+  (1 wave)**, **All matching (M)**, **Invert** and **Clear (M)** pick rows across areas in the same way as on **Entries**. When an area has more than 50 rows, a line above its rows shows
+  "Showing N of M", **Show 50 more** and **Show all (M)**; the area's check box and **File docs sweep card (M)** still act
+  on all M matching entries of that area. With one row or more checked, a bar shows "N selected", **File docs
   sweep card** and **Clear**. Its **File docs sweep card** opens the batch sheet with the checked entries only, named
   after the area with the most of them; the checked entries of other areas go in too. Rows checked in two projects
   turn the button off, as a docs sweep card is for one project. **Clear** unchecks every row. On a phone the bar wraps, and each check box and button is 44 px high or more. The Rules setting **Auto-file docs sweeps**, in
@@ -5186,13 +5200,13 @@ evidence or could not finish. A finding stays open if a later scan leaves it out
 ### Batch sheet
 
 The batch sheet files the entries you keep in batch cards or docs sweep cards of at most `rules.batchsize` (10 at first) entries each. It opens from an area card's
-**Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
+**Review batch**, from **Batch fix** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
 the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
 **Forward** or a reload opens it again with the same entries, and an entry you left out stays out. A link to it opens it with the entries of its area. When you leave out or add an entry there, a reload keeps that too. When **Show** picks another project, the sheet closes. On the other Board it opens in place of the page. From the bar, the sheet holds the rows you checked. It
 has the label of the area with most of them, and the card you file gets that area. When No area has the most of them,
 the sheet shows No area, and the card gets the area of the file that its first entry names, else the map's
-`other` area. When you check rows of two projects, **File a batch card** is off, and
+`other` area. When you check rows of two projects, **Batch fix** is off, and
 the bar says to check the entries of one project only.
 
 - **Top**: the path **Self-heals list › group › area** and the title.

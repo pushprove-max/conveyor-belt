@@ -193,7 +193,7 @@ test('quickKeep: First 100, First 400, All, None, and Keep first 400 on a kept s
   assert.equal(trimmed[399], 'sample:h449');
 });
 
-// Bug it catches: Select visible page dropped off-page checks or misreported indeterminate state, or First 400 / All
+// Bug it catches: Select all visible dropped off-page checks or misreported indeterminate state, or First 400 / All
 // matching / Clear selected the wrong slice across paginated matching rows.
 test('pickKeys and visiblePageState: visible page toggle preserves off-page picks; First 400, All matching and Clear act on matching rows', () => {
   const all = Array.from({ length: 520 }, (_, i) => `sample:h${i}`);

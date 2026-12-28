@@ -25,18 +25,19 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return b;
   }
 
+  function invertVisible(visibleIds, selectedSet) {
+    const next = new Set(selectedSet);
+    for (const id of new Set(visibleIds)) {
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+    }
+    return next;
+  }
   function selToolbarEl(visibleIds, selectedSet, onChange, utility, pickAll) {
     const { visible, picked, selected } = selectionCounts(visibleIds, selectedSet);
     const bar = ctx.h('div', 'vfy-selbar');
     const all = pickAll || button(`Select all visible (${visible})`, () => onChange(new Set([...selectedSet, ...visibleIds])));
-    const invert = button('Invert', () => {
-      const next = new Set(selectedSet);
-      for (const id of new Set(visibleIds)) {
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-      }
-      onChange(next);
-    });
+    const invert = button('Invert', () => onChange(invertVisible(visibleIds, selectedSet)));
     const clear = button(`Clear (${selected})`, () => onChange(new Set()));
     if (!pickAll) all.disabled = picked === visible;
     invert.disabled = !visible;
@@ -60,10 +61,10 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return tile;
   }
 
-  function pillsEl(labels, current, change) {
+  function pillsEl(labels, current, change, labelOf = (key) => key) {
     const bar = ctx.h('div', 'tests-filters');
     for (const label of labels) {
-      const b = button(label, () => change(label));
+      const b = button(labelOf(label), () => change(label));
       b.classList.add('rules-tog');
       b.dataset.local = '';
       b.setAttribute('aria-pressed', String(label === current));
@@ -117,5 +118,5 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return pair;
   }
 
-  return { selectionCounts, radarBars, selToolbarEl, kpiTileEl, searchEl, pillsEl, inlineDismissEl, radarBarsEl, quotePairEl };
+  return { selectionCounts, invertVisible, radarBars, selToolbarEl, kpiTileEl, searchEl, pillsEl, inlineDismissEl, radarBarsEl, quotePairEl };
 });

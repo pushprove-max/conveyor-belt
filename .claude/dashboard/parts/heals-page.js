@@ -140,8 +140,8 @@
     const ds = Array.from(new Set(m.lists.map((x) => num(x.days)).filter((v) => v !== null))).sort((a, b) => a - b);
     return ds.length ? ds.join(' or ') : null;
   };
-  const matches = (r) => {
-    const q = S.q.trim().toLowerCase().replace(/^#/, '');
+  const matches = (r, query = S.q) => {
+    const q = query.trim().toLowerCase().replace(/^#/, '');
     return !q || [text(r.e), r.e.card, r.e.issue ? String(r.e.issue) : ''].some((s) => String(s || '').toLowerCase().includes(q));
   };
   const byLeft = (a, b) => (a.left === null) - (b.left === null) || (a.left || 0) - (b.left || 0) || b.time - a.time;
@@ -173,6 +173,13 @@
   const shown = (m) => m.es.filter((r) => matches(r) && (S.kind === 'all' || r.kind === S.kind)
     && (S.area === 'all' || (r.e.area || '') === S.area)
     && (!TILES[S.tile] || TILES[S.tile](r, m)) && (!S.pill || pillId(r.e.repo, r.e.area, r.kind) === S.pill.id)).sort(SORT[S.sort]);
+
+  function copyRef(place, title) {
+    const ref = [place, title].filter(Boolean).join(' — ');
+    const button = window.DASH_APP.text.rawButton(ref, 'Copy', 'btn-xs');
+    button.dataset.key = ref;
+    return button;
+  }
 
   // ---- small marks ----
   const h = (...a) => S.ctx.h(...a);
@@ -267,31 +274,56 @@
     read.hidden = at === null;
     if (at !== null && read.dataset.at !== at) { read.dataset.at = at; if (read.lastChild) read.lastChild.replaceWith(ctx.since(at, ' ago')); else read.append('List read ', ctx.since(at, ' ago')); }
   }
-  // When the sort of the queued follow-ups last ran and how many it moved (each project's sorted), or that it has not:
-  // drawn in the Checks & Auto-Fix pane (tools) so the daily header stays compact.
+  function filterTools(filters, labels, name, redraw) {
+    const { pillsEl, searchEl } = window.DASH_APP.use('verify-ui', { h });
+    const bar = h('div', 'sh-tools'), reset = h('button', 'btn btn-quiet', 'Reset filters');
+    const keys = Object.keys(labels);
+    const chips = pillsEl(keys, filters.kind, (key) => {
+      filters.kind = key;
+      sync();
+      redraw();
+    }, (key) => labels[key]);
+    chips.classList.add('sh-chips');
+    keys.forEach((key, i) => {
+      chips.children[i].dataset.filter = key;
+      chips.children[i].classList.add('sh-chip');
+    });
+    function sync() {
+      for (const b of chips.children) b.setAttribute('aria-pressed', String(b.dataset.filter === filters.kind));
+      reset.hidden = !filters.q && filters.kind === 'all';
+    }
+    const search = (value) => { filters.q = value; sync(); redraw(); };
+    const q = searchEl(name, filters.q, search);
+    q.classList.add('sh-search');
+    reset.type = 'button';
+    sync();
+    reset.onclick = () => { filters.kind = 'all'; q.value = ''; search(''); S.ctx.focusInto(q); };
+    bar.append(chips, q, reset);
+    return bar;
+  }
+  // The last sort gives a single summary per project.
+  const log = { q: '', kind: 'all' };
   function sortedOf(lists, ctx) {
-    const many = new Set(lists.map((x) => x.repo)).size > 1;
-    return lists.map((x) => {
+    const q = log.q.trim().toLowerCase();
+    return lists.filter((x) => cards.logProject(x, log.kind)).map((x) => {
       const s = x.sorted, line = h('p', 'sh-sorted');
-      if (many) line.append(ctx.tag(x.repo), ' ');
+      if (x.repo) line.append(ctx.tag(x.repo), ' ');
       if (s && s.time) line.append('The sort of the queued follow-ups ran ', ctx.since(s.time, ' ago'), `, and moved ${s.moved} of ${s.items} to the lists${s.failed ? ` (its judge failed: ${s.failed})` : ''}.`);
       else line.append('The sort of the queued follow-ups has not run yet.');
       return line;
-    });
+    }).filter((line) => line.textContent.toLowerCase().includes(q));
   }
   // Clickable KPI tiles jump to filtered Entries (on: all entries; seen, leaving, unchanged: filtered) or Dropped & Harm (harm).
-  const TILE_LIST = [['on', 'On the list', '', true], ['ready', 'Ready to batch', '', false], ['seen', `Seen again, last ${LATELY} days`, 'ok', true],
-    ['leaving', `Leave in ${SOON} days`, 'warn', true], ['harm', `Moved up to harm, ${HARMED} days`, 'bad', true], ['unchanged', 'Fixed, file unchanged', 'warn', true]];
+  const TILE_LIST = [['on', 'On the list', ''], ['ready', 'Ready to batch', ''], ['seen', `Seen again, last ${LATELY} days`, 'ok'],
+    ['leaving', `Leave in ${SOON} days`, 'warn'], ['harm', `Moved up to harm, ${HARMED} days`, 'bad'], ['unchanged', 'Fixed, file unchanged', 'warn']];
   function tilesEl() {
-    const box = h('div', 'sh-tiles');
-    TILE_LIST.forEach(([k, label, tone, clickable]) => {
-      const t = h(clickable ? 'button' : 'div', `sh-tile${tone ? ` is-${tone}` : ''}`);
+    const box = h('div', 'sh-tiles vfy-kpis cols-6');
+    TILE_LIST.forEach(([k, label, tone]) => {
+      const t = h('button', `sh-tile vfy-kpi${tone ? ` is-${tone}` : ''}`);
       t.dataset.tile = k;
       t.append(h('span', 'sh-tile-label', label), h('span', 'sh-tile-n'), h('span', 'sh-tile-sub'));
-      if (clickable) {
-        t.type = 'button'; t.dataset.focus = `tile:${k}`;
-        t.addEventListener('click', () => jumpTile(k));
-      }
+      t.type = 'button'; t.dataset.focus = `tile:${k}`;
+      t.addEventListener('click', () => jumpTile(k));
       box.append(t);
     });
     return box;
@@ -310,16 +342,26 @@
       const [n, sub] = said[t.dataset.tile];
       S.ctx.setText(t.children[1], String(n));
       S.ctx.setText(t.children[2], sub);
-      if (t.tagName === 'BUTTON') S.ctx.setAttr(t, 'aria-pressed', String(S.tile === t.dataset.tile));
+      S.ctx.setAttr(t, 'aria-pressed', String(S.tile === t.dataset.tile));
     });
   }
-  // Jump from a KPI tile on Overview & Areas into Dropped & Harm (harm) or Entries (all or filtered).
+  // Ready stays on Overview. The other tiles open Dropped & Harm or Entries.
   function jumpTile(k) {
+    if (k === 'ready') {
+      const p = S.parts;
+      if (p.panes.areas.hidden || p.areasGroups.hidden) return;
+      p.areaSearch.value = '';
+      drawAreas(S.m);
+      S.ctx.focusInto(p.readySec.hidden ? p.areaSearch : p.readySec.querySelector('button'));
+      return;
+    }
     if (k === 'harm') { S.tile = null; openView('dropped'); return; }
+    S.q = '';
+    S.parts.entriesWork.querySelector('input[type=search]').value = '';
+    S.kind = 'all';
     S.tile = k === 'on' ? null : k;
     S.pill = null;
     S.area = 'all';
-    if (k === 'on') S.kind = 'all';
     openView('entries');
   }
   // Clear or change the active tile filter while already in Entries.
@@ -367,17 +409,18 @@
     const review = h('button', 'btn sh-area-batch', 'Review batch');
     review.type = 'button'; review.dataset.act = 'heals-batch';
     review.addEventListener('click', () => openSheet('batch', a.repo, a.area, areaRows(S.m.es, a.repo, a.area).sort(byLeft).map((r) => r.key)));
-    card.append(top, h('div', 'sh-age-wrap'), h('div', 'sh-pills'), h('p', 'sh-area-foot'), review);
+    card.append(top, h('div', 'sh-age-wrap'), h('div', 'sh-distribution'), h('div', 'sh-pills'), h('p', 'sh-area-foot'), review);
     return card;
   }
   function fillArea(card, a) {
-    const ctx = S.ctx, n = a.rs.length, kinds = new Map(), [top, age, pills, foot, review] = card.children;
+    const ctx = S.ctx, n = a.rs.length, kinds = new Map(), [top, age, distribution, pills, foot, review] = card.children;
     a.rs.forEach((r) => kinds.set(r.kind, (kinds.get(r.kind) || 0) + 1));
     ctx.setText(top.lastChild, String(n));
     swap(age, ageBar(a));
     // A pill is a button: its kind and its count are two parts (ct-floor.css spaces them), and a click filters the entries
     // to what it counts (a second click ends the filter).
-    ctx.list(pills, KINDS.concat([[null]]).map(([k]) => k).filter((k) => kinds.has(k)), (k) => k || '', (k) => {
+    const present = KINDS.concat([[null]]).map(([k]) => k).filter((k) => kinds.has(k));
+    ctx.list(pills, present, (k) => k || '', (k) => {
       const id = pillId(a.repo, a.area, k), p = h('button', `sh-kind sh-k-${k || 'none'}`), label = k ? NAMES[k] : `kind ${NOT_READ}`;
       p.type = 'button'; p.dataset.kind = k || ''; p.dataset.pill = id; p.dataset.focus = `pill:${id}`;
       p.append(h('span', 'sh-kind-name', label), h('span', 'sh-kind-n'));
@@ -389,6 +432,12 @@
       ctx.setAttr(p, 'aria-pressed', String(!!S.pill && S.pill.id === p.dataset.pill));
       ctx.setText(p.lastChild, String(kinds.get(k)));
     });
+    patch(distribution, present.map((k) => {
+      const segment = h('span', `sh-k-${k || 'none'}`);
+      segment.style.flexGrow = kinds.get(k);
+      segment.append(h('span', 'sh-dot'));
+      return segment;
+    }));
     ctx.toggle(foot, 'is-ready', n >= READY);
     ctx.setText(foot, n >= READY ? '✓ Ready to batch' : `${READY - n} more to batch`);
     ctx.toggle(review, 'btn-primary', n >= READY);
@@ -396,7 +445,10 @@
   // Press a kind pill on an area card (jump: true opens Entries filtered to that area and kind), or clear it in Entries.
   function pickPill(p, jump = false) {
     S.pill = p;
-    if (p) S.tile = null;
+    if (p) {
+      S.tile = null;
+      S.q = S.parts.entriesWork.querySelector('input[type=search]').value = '';
+    }
     S.kind = p ? p.kind : 'all';
     S.area = p ? (p.area || '') : 'all';
     if (jump && p) openView('entries');
@@ -417,7 +469,16 @@
     chips.setAttribute('role', 'group'); chips.setAttribute('aria-label', 'Show the entries of one kind');
     const al = h('label', 'sh-sort-label', 'Area '), sl = h('label', 'sh-sort-label', 'Sort ');
     al.append(areaSel); sl.append(sort);
-    bar.append(q, al, sl, chips);
+    const reset = h('button', 'btn btn-quiet sh-reset', 'Reset filters');
+    reset.type = 'button';
+    reset.onclick = () => {
+      S.q = q.value = '';
+      S.kind = S.area = 'all';
+      S.pill = S.tile = null;
+      drawEntries();
+      S.ctx.focusInto(q);
+    };
+    bar.append(q, al, sl, reset, chips);
     return bar;
   }
   function drawAreaSelect(m) {
@@ -504,11 +565,13 @@
     p.entriesEmpty.hidden = !empty;
     p.entriesWork.hidden = empty;
     if (empty) {
+      drawBar();
       if (S.detailOpen || detail.detailShown()) detail.closeDetail(true);
       return;
     }
     const rs = shown(m);
     S.shownRows = rs;
+    p.entriesWork.querySelector('.sh-reset').hidden = !(S.q || S.area !== 'all' || S.kind !== 'all' || S.tile || S.pill);
     drawAreaSelect(m);
     drawChips(m);
     // Each clear control has its key: one kept through a refresh is the control of the same filter, and reads S.
@@ -534,7 +597,7 @@
         if (r) fillRow(li, r, m.many);
         else ctx.setText(li, 'No entry matches this search, area, kind or tile.');
       });
-      p.pickBar.update(part.map((r) => r.key), rs.map((r) => r.key), S.checked.size);
+      p.pickBar.update(part.map((r) => r.key), rs.map((r) => r.key));
     }, ROWS, p.more, 'before');
     if (more !== p.more) { if (p.more) p.more.replaceWith(more); else p.rows.before(more); p.more = more; }
     const r = m.es.find((x) => x.key === S.sel) || null;
@@ -546,8 +609,9 @@
   // Smart selection bar shared by Entries and Docs (parts/heals-docs.js): visible-page checkbox plus First 400 (1 wave),
   // All matching (N), and Clear quick-pick buttons, backed by heals-cards' visiblePageState() and pickKeys().
   function makePickBar(prefix, { getVisible, getAll, getSet, setSet, onChange }) {
-    const bar = h('div', 'sh-pick-bar'), lab = h('label', 'rules-check sh-pick'), all = h('input', 'sh-check'), lbl = h('span', null);
-    const wave = h('button', 'btn btn-quiet'), match = h('button', 'btn btn-quiet'), clear = h('button', 'btn btn-quiet', 'Clear');
+    const { invertVisible } = window.DASH_APP.use('verify-ui', { h });
+    const bar = h('div', 'sh-pick-bar vfy-selbar'), lab = h('label', 'rules-check sh-pick'), all = h('input', 'sh-check'), lbl = h('span', null);
+    const wave = h('button', 'btn btn-quiet'), match = h('button', 'btn btn-quiet');
     const run = (mode) => { setSet(cards.pickKeys(getSet(), getVisible(), getAll(), mode)); onChange(); };
     all.type = 'checkbox'; all.dataset.act = 'pick-all'; all.dataset.focus = `${prefix}pick-all`;
     all.addEventListener('change', () => run(all.checked ? 'page-on' : 'page-off'));
@@ -556,20 +620,25 @@
     wave.addEventListener('click', () => run('first400'));
     match.type = 'button'; match.dataset.act = 'pick-matching'; match.dataset.focus = `${prefix}pick-matching`;
     match.addEventListener('click', () => run('all'));
+    const invert = h('button', 'btn btn-quiet', 'Invert'), clear = h('button', 'btn btn-quiet');
+    invert.type = 'button';
+    invert.onclick = () => { setSet(invertVisible(getVisible(), getSet())); onChange(); };
     clear.type = 'button'; clear.dataset.act = 'pick-clear'; clear.dataset.focus = `${prefix}pick-clear`;
-    clear.addEventListener('click', () => run('clear'));
-    bar.append(lab, wave, match, clear);
-    function update(visibleKeys, allKeys, selectedCount) {
+    clear.onclick = () => run('clear');
+    bar.append(lab, invert, clear, wave, match);
+    function update(visibleKeys, allKeys) {
       const ctx = S.ctx, max = cards.most(), st = cards.visiblePageState(getSet(), visibleKeys);
-      bar.hidden = !allKeys.length;
+      bar.hidden = !allKeys.length && !getSet().size;
       all.checked = st.checked;
       all.indeterminate = st.indeterminate;
-      ctx.setText(lbl, `Select visible page (${st.count})`);
+      ctx.setText(lbl, `Select all visible (${st.count})`);
       ctx.setText(wave, `First ${max} (1 wave)`);
       wave.disabled = !allKeys.length;
       ctx.setText(match, `All matching (${allKeys.length})`);
       match.disabled = !allKeys.length;
-      clear.disabled = selectedCount === 0;
+      all.disabled = invert.disabled = !visibleKeys.length;
+      clear.disabled = !getSet().size;
+      ctx.setText(clear, `Clear (${getSet().size})`);
     }
     return { el: bar, update };
   }
@@ -579,10 +648,11 @@
   function drawBar() {
     const bar = S.parts.bar, rs = checkedNow();
     bar.hidden = !rs.length;
+    S.ctx.toggle(S.parts.panes.entries, 'tests-has-selbar', !bar.hidden);
     redo(bar, '', () => (rs.length ? barEl(rs) : []));
   }
   function barEl(rs) {
-    const bar = [], batch = h('button', 'btn btn-primary', 'File a batch card'), up = h('button', 'btn', cards.upLabel(rs.map((r) => r.kind), plural));
+    const bar = [], batch = h('button', 'btn btn-primary', 'Batch fix'), up = h('button', 'btn', cards.upLabel(rs.map((r) => r.kind), plural));
     const drop = h('button', 'btn btn-quiet', 'Drop selected'), clear = h('button', 'btn btn-quiet', 'Clear');
     // The sheet files for one project and is labelled with one area: that of the most entries checked. The checked
     // entries of its other areas go in too. Rows checked in two projects file no card: the bar says so.
@@ -593,7 +663,7 @@
       if (s) openSheet('batch', s.repo, s.area, s.keys);
     });
     // Its ask names the count: keyed by it, so a refresh that changes the count puts in a button that says it, and its
-    // data-focus gives the focus to the button put in its place (refocus). File a batch card and Clear keep their nodes
+    // data-focus gives the focus to the button put in its place (refocus). Batch fix and Clear keep their nodes
     // (patch() matches them by their place), so they need none.
     up.type = 'button'; up.dataset.act = 'harm'; up.dataset.key = `harm:${rs.length}`; up.dataset.focus = 'bar-harm'; up.disabled = S.busy;
     S.ctx.twice(up, 'spend', `Click again to move ${rs.length} up to harm (${plural(rs.length, 'card', 'cards')})`, () => {
@@ -664,7 +734,9 @@
     p.areasEmpty.hidden = !empty;
     p.areasGroups.hidden = empty;
     if (empty) return;
-    const { ready, below } = cards.splitAreas(areasOf(m.es), READY);
+    const groups = cards.filterAreas(areasOf(m.es), p.areaSearch.value, p.areaSort.value, areaLabel);
+    p.noAreas.hidden = groups.length > 0;
+    const { ready, below } = cards.splitAreas(groups, READY);
     const keyFn = (a) => `${m.many}|${a.repo}|${a.area || ''}`;
     p.readySec.hidden = !ready.length;
     ctx.setText(p.readyCount, String(ready.length));
@@ -674,14 +746,18 @@
     ctx.list(p.belowGrid, below, keyFn, (a) => areaCard(a, m.many), fillArea);
   }
   function drawTools(m) {
-    const p = S.parts, ctx = S.ctx;
+    const p = S.parts;
     audit.draw(p.toolsBar.querySelector('.sh-audit'));
     chk.draw(p.toolsBar);
     fix.draw(p.toolsBar);
     chk.drawBox(m);
     fix.drawBox(m);
-    const was = Array.from(p.sortLog.querySelectorAll(':scope > .sh-sorted')), lines = sortedOf(m.lists, ctx);
-    if (was.map((n) => n.outerHTML).join('\n') !== lines.map((n) => n.outerHTML).join('\n')) { was.forEach((n) => n.remove()); p.sortLog.append(...lines); }
+    drawLog();
+  }
+  function drawLog() {
+    const p = S.parts, lines = sortedOf(S.m.lists, S.ctx);
+    p.logEmpty.hidden = lines.length > 0;
+    patch(p.sortLog, lines);
   }
   function pruneState(m) {
     if (S.checked.size || S.sel !== null) {
@@ -740,7 +816,7 @@
     const pane = h('div', 'sh-pane sh-pane-entries'), entries = h('section', 'sh-entries'), entriesEmpty = emptyBox(ctx), entriesWork = h('div', 'sh-entries-work');
     pane.dataset.view = 'entries';
     const split = h('div', 'sh-split'), side = h('div', 'sh-list');
-    const tools = toolbar(), filter = h('p', 'sh-filter'), bar = h('div', 'sh-bar'), rows = h('ul', 'sh-rows'), detail = h('aside', 'sh-detail');
+    const tools = toolbar(), filter = h('p', 'sh-filter'), bar = h('div', 'sh-bar vfy-dock'), rows = h('ul', 'sh-rows'), detail = h('aside', 'sh-detail');
     bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'The entries checked');
     detail.setAttribute('aria-label', 'The entry picked');
     const pickBar = makePickBar('', {
@@ -760,14 +836,17 @@
   function toolsPane() {
     const pane = h('div', 'sh-pane sh-pane-tools'), toolsSec = h('section', 'sh-tools-pane'), toolsBar = h('div', 'sh-tools-bar');
     pane.dataset.view = 'tools';
-    const actGroup = (...kids) => { const g = h('div', 'sh-tool-item'); g.append(...kids); return g; };
+    const actGroup = (...kids) => { const g = h('div', 'sh-tool-item vfy-card'); g.append(...kids); return g; };
     toolsBar.append(actGroup(chk.button(), chk.readEl()), actGroup(fix.button(), fix.readEl()), actGroup(audit.button()));
     const chkBox = chk.boxEl(), fixBox = fix.boxEl();
     const sortSec = h('section', 'sh-sort-log'), sortLog = h('div', 'sh-sort-log-lines');
-    sortSec.append(h('h3', 'sh-sub', 'Queued follow-up sort log'), sortLog);
+    const filters = filterTools(log, { all: 'All', harm: 'Harm', heals: 'Self-heals', docs: 'Docs' }, 'Search sort log', drawLog);
+    const logEmpty = h('p', 'sh-none', 'No project matches this filter.');
+    sortSec.append(h('h3', 'sh-sub', 'Queued follow-up sort log'),
+      h('p', 'sh-hint', 'Filter projects by their current entries. The last sort gives totals only.'), filters, logEmpty, sortLog);
     toolsSec.append(h('h3', 'sh-sub', 'Checks & Auto-Fix'), h('p', 'sh-lede', 'Check open entries against main, fix comment entries, or scan self-heal patterns for one project.'), toolsBar, chkBox, fixBox, sortSec);
     pane.append(toolsSec);
-    return { pane, parts: { toolsBar, chkBox, fixBox, sortLog } };
+    return { pane, parts: { toolsBar, chkBox, fixBox, sortLog, logEmpty } };
   }
   function frame(el) {
     const ctx = S.ctx, head = headEl(), note = h('p', 'sh-note');
@@ -777,7 +856,16 @@
     const paneAreas = h('div', 'sh-pane sh-pane-areas'), tiles = tilesEl(), areasEmpty = emptyBox(ctx), areasGroups = h('section', 'sh-areas');
     paneAreas.dataset.view = 'areas';
     const ready = areaGroup('ready', 'Ready to batch'), below = areaGroup('below', 'Below threshold');
-    areasGroups.append(ready.sec, below.sec);
+    const controls = h('div', 'sh-tools'), areaSort = h('select', 'sh-sort');
+    const { searchEl } = window.DASH_APP.use('verify-ui', { h });
+    const areaSearch = searchEl('Search areas', '', () => drawAreas(S.m));
+    areaSearch.classList.add('sh-area-search');
+    areaSort.setAttribute('aria-label', 'Sort areas');
+    for (const label of ['Most entries', 'Most real bugs', 'Area name']) areaSort.append(h('option', null, label));
+    areaSort.onchange = () => drawAreas(S.m);
+    controls.append(areaSearch, areaSort);
+    const noAreas = h('p', 'sh-none', 'No area matches this search.');
+    areasGroups.append(controls, noAreas, ready.sec, below.sec);
     paneAreas.append(tiles, areasEmpty, areasGroups);
 
     // 2. Entries pane: full-height search, area/kind filter, sort, rows, master-detail split + empty state.
@@ -807,7 +895,7 @@
     paneDropped.dataset.view = 'dropped';
 
     const panes = { areas: paneAreas, entries: ep.pane, docs: paneDocs, ssot: paneSsot, fallbacks: paneFallbacks, guards: paneGuards, tools: tp.pane, dropped: paneDropped };
-    S.parts = { root: head, head, note, panes, tiles, areasEmpty, areasGroups, readySec: ready.sec, readyCount: ready.count, readyGrid: ready.grid,
+    S.parts = { root: head, head, note, panes, tiles, areaSearch, areaSort, noAreas, areasEmpty, areasGroups, readySec: ready.sec, readyCount: ready.count, readyGrid: ready.grid,
       belowSec: below.sec, belowCount: below.count, belowGrid: below.grid, ...ep.parts, ...tp.parts, droppedUi: null };
     detail.wireResize();
     detail.watchSplit(ep.parts.split);
@@ -875,12 +963,12 @@
   window.DASH_APP.part('heals-page', () => (cards = window.DASH_APP.use('heals-cards'),
     sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl, onFiled: (list, keys) => { if (list === 'docs' && docs) docs.clearFiled(keys); } }),
     audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl: (e) => dropped.goneEl(e) }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
-    docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar }),
+    docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar, matches, filterTools }),
     ssot = window.DASH_APP.use('heals-ssot', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
     fallbacks = window.DASH_APP.use('heals-fallbacks', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
     guards = window.DASH_APP.use('heals-guards', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
-    dropped = window.DASH_APP.use('heals-dropped', { S, h, patch, cards, harmsOf, keyOf, text, placeOf, fromOf, titleOf, said, notesOf, send, chk, fix, NOT_READ }),
-    detail = window.DASH_APP.use('heals-detail', { S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ }), {
+    dropped = window.DASH_APP.use('heals-dropped', { S, h, patch, cards, harmsOf, keyOf, levelOf, copyRef, text, placeOf, fromOf, titleOf, said, notesOf, send, chk, fix, NOT_READ }),
+    detail = window.DASH_APP.use('heals-detail', { S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, fixOf, copyRef, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ }), {
     id: 'selfheals',
     title: 'Self-heals',
     size: 'full',

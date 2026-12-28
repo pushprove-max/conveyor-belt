@@ -7,7 +7,7 @@
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
 import { T0, full, deliver, next, refresh, settle, cases } from './dashboard-view.helpers.mjs';
-import { v2, live, snap } from './dashboard-view.ct2-helpers.mjs';
+import { v2, live, snap, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const DAY = 86400000, MIN = 60000;
@@ -52,6 +52,55 @@ const subTabs = (w) => Array.from(w.document.querySelectorAll('#subribbon [role=
   return [b.dataset.sub, b.firstChild.textContent, c ? c.textContent : null, b.getAttribute('aria-selected')];
 });
 const activePane = (w) => Array.from(w.document.querySelectorAll('#panel-selfheals .sh-pane')).filter(shown).map((p) => p.dataset.view);
+
+test('Self-heals shortcuts stay in the active view and do not step while typing', async () => {
+  const w = show('?tab=selfheals&view=entries', { entries: [
+    ENTRY('one', 'area:a', { finding: '[P1] a.js:4 old value - How: stale - Fix: read again' }),
+    ENTRY('two', 'area:b'),
+  ] });
+  const doc = w.document;
+  key(w, 'j');
+  assert.equal($(w, '.sh-row.is-selected').dataset.key, 'sample:one');
+  assert.match($(w, '.sh-detail .sh-suggested').textContent, /read again/);
+  assert.ok($(w, '.sh-detail [data-key="a.js:4 — old value"]'));
+  key(w, 'j');
+  assert.equal($(w, '.sh-row.is-selected').dataset.key, 'sample:two');
+  key(w, 'k');
+  assert.equal($(w, '.sh-row.is-selected').dataset.key, 'sample:one');
+  for (const view of ['entries', 'docs', 'areas', 'tools', 'dropped']) {
+    $(w, `#subribbon [data-sub="${view}"]`).click();
+    await settle();
+    key(w, '/');
+    const field = $(w, `.sh-pane-${view} input[type=search]`);
+    assert.equal(doc.activeElement, field);
+    key(w, 'j', field);
+    assert.equal($(w, '.sh-entries .is-selected').dataset.key, 'sample:one');
+    field.value = 'absent';
+    field.dispatchEvent(new w.Event('input'));
+    assert.equal($(w, `.sh-pane-${view} .sh-row, .sh-pane-${view} .sh-area, .sh-pane-${view} .sh-sorted, .sh-pane-${view} .sh-dropped-list li`), null);
+    if (view !== 'areas') {
+      const reset = Array.from(field.parentElement.querySelectorAll('button')).find((b) => b.textContent === 'Reset filters');
+      reset.click();
+      assert.equal(field.value, '');
+    }
+  }
+});
+
+test('Docs area selection excludes filtered rows and Invert keeps checked rows outside the filter', () => {
+  const w = show('?tab=selfheals&view=docs', { docs: [
+    ENTRY('one', 'area:a', { check: { verdict: 'fixed-unchanged' } }), ENTRY('two', 'area:a'),
+  ] });
+  const bar = $(w, '.sh-docs .vfy-selbar');
+  bar.querySelector('[data-act="pick-all"]').click();
+  $(w, '.sh-docs [data-filter="fixed"]').click();
+  assert.equal($(w, '.sh-docs-sweep').textContent, 'File docs sweep card (1)');
+  Array.from(bar.querySelectorAll('button')).find((b) => b.textContent === 'Invert').click();
+  assert.equal($(w, '.sh-docs .vfy-dock .sh-bar-n').textContent, '1 selected');
+  assert.equal($(w, '.sh-doc .sh-check').checked, false);
+  bar.querySelector('[data-act="pick-clear"]').click();
+  $(w, '.sh-docs-head .sh-check').click();
+  assert.equal(bar.querySelector('[data-act="pick-clear"]').textContent, 'Clear (1)');
+});
 
 test('finishing a fix run keeps the step times visible beside the results', () => {
   const steps = ['fixer', 'checks', 'judge', 'second'].map((name, i) => ({
@@ -150,6 +199,11 @@ test('Tile and pill jumps: KPI tiles route to filtered Entries or Dropped & Harm
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-area-group[data-group="ready"] .sh-area'), (c) => c.dataset.area), ['area:board']);
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-area-group[data-group="below"] .sh-area'), (c) => c.dataset.area), ['area:engine/review', '']);
 
+  assert.equal(w.document.querySelectorAll('.vfy-kpis.cols-6 button').length, 6);
+  assert.equal($(w, '.sh-distribution .sh-k-wait').style.flexGrow, '9');
+  $(w, '[data-tile="ready"]').click();
+  assert.ok(w.document.activeElement.closest('[data-group="ready"]'), 'Ready tile reaches the first batch');
+
   // Seen again tile jumps to Entries filtered to seen entries.
   $(w, '.sh-tile[data-tile="seen"]').click();
   await settle();
@@ -175,6 +229,11 @@ test('Tile and pill jumps: KPI tiles route to filtered Entries or Dropped & Harm
   const harmIds = Array.from(w.document.querySelectorAll('.sh-harm-list > li'), (li) => li.dataset.key.split('|')[0]);
   assert.deepEqual(harmIds, ['sample:hBlk', 'sample:hFly'], 'blocked harm card promoted ahead of in-flight card');
   assert.ok($(w, '.sh-harm-list > li:first-child [data-act="harm-again"]'), 'stuck harm card exposes Queue again');
+
+  $(w, '.sh-harm-section .sh-chip').click();
+  assert.equal(w.document.querySelectorAll('.sh-harm-list .vfy-card.sev-P1').length, 1);
+  assert.ok($(w, '.sh-harm-list [data-act="harm-again"]'));
+  assert.ok($(w, '.sh-dropped-list [data-key="src/xExp.js:4 — the xExp row lags"]'));
 
   // Area kind pill jumps to Entries filtered to that area and kind, syncing Area select and kind chip.
   $(w, '#subribbon [data-sub="areas"]').click();
