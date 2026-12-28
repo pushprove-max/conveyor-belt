@@ -1267,6 +1267,24 @@ When Codex resumes a session, only the new tokens count toward the limits. If Co
 thread, Conveyor subtracts the previous counts for fresh input, cache writes, cache reads and output.
 If Codex gives the counts for the turn alone, Conveyor uses them as they are.
 
+The correction covers Codex rounds from 2026-12-02 on. It skips rounds that the engine already counted
+by turn. It checks the engine on the card's `worktree` line and any change on a `start` line.
+Stop the loop and plan runs on the build machine.
+From a full Conveyor Git checkout with the recorded engine commits, run this command once.
+Add a `--project` pair for each other project.
+
+```sh
+PYTHONPATH=conveyor python3 -m pylib.correct_codex "${CODEX_HOME:-$HOME/.codex}/models_cache.json" \
+  --project conveyor/state .conveyor/project.json
+```
+
+Use the project's state folder and pack file. The command saves each file with the suffix
+`.before-codex` before it changes the file. If you run it again after an interruption, it numbers new
+backups and keeps the earlier ones. It prints the sum for each affected card and the cost
+through landing. Later calls also count toward the limits. Each changed step keeps its original
+counts and cost in `codexCorrection`. Check entries with `estimate` for the lower and upper bounds.
+When the counts alone do not prove a resume, the limits keep the higher amount.
+
 The rules `cardusd` and `issueusd` set the most a card can spend, and the most all the cards of one issue can spend
 together. Each is a whole number of dollars from 1 to 100000, or `off`. At first `cardusd` is 10 and `issueusd` is 25.
 `conveyor.sh control rules cardusd=<dollars|off>` and `conveyor.sh control rules issueusd=<dollars|off>` set them.

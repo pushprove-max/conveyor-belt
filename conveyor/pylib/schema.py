@@ -714,6 +714,7 @@ class CardRecord(Shape):
     resumedEmpty: Annotated[bool, ALT] = ABSENT
     resumeLost: Annotated[bool, ALT] = ABSENT
     fixSession: Literal["resume", "fresh", "lost"] = ABSENT  # a review or test fix's session (session1(), lib/session.sh)
+    codexCorrection: dict = ABSENT  # original counts and bounds from the historical correction
     buildPrompt: Literal["full", "lean"] = ABSENT  # the rule Build prompt a build session started with (session1())
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT
