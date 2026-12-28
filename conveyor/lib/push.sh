@@ -173,7 +173,22 @@ push() { # <card> <issue> [<commit>]
       else
         dispatchlog push "$1" "${PUSHBY:-request}" "$requested" "${EPOCHREALTIME/[.,]/}"
       fi
+      # Touch only the existing record. A heartbeat must never replace a progress write.
+      local beat
+      ( closefds
+        timer=''
+        trap '[ -z "$timer" ] || kill "$timer" 2>/dev/null; exit' TERM
+        while :; do
+          sleep 10 & timer=$!
+          wait "$timer" || break
+          timer=''
+          kill -0 "$pproc" 2>/dev/null || break
+          touch -c "$PUSHING"
+        done
+      ) & beat=$!
       pushone "$@" {lk}>&- {hk}>&-; rc=$?
+      kill "$beat" 2>/dev/null
+      wait "$beat" 2>/dev/null || :
     fi
   else
     pwhy='the push lock could not be taken'; echo "conveyor: $pwhy; nothing pushed" >&2; rc=1

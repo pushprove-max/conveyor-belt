@@ -546,6 +546,7 @@
     if (el.dataset.word !== word) { el.dataset.word = word; el.replaceChildren(chip(word, tone)); }
     // The restart is in the head only while the mark says the feed has a fault; else it is in the Health panel.
     const rs = byId('restart'), fault = FEED_FAULTS.includes(word);
+    window.UNITS?.tickPush(doc, fault);
     // The button takes room in the head line: a head draw queued for this frame fits it then, after its tiles.
     if (rs.hidden === fault) { rs.hidden = !fault; if (!headQueued) refit(); }
     // It runs on every 1 s tick: each value is written only when it differs.

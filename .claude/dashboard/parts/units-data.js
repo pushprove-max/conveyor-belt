@@ -98,7 +98,39 @@
   const seconds = iso => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
   const duration = n => Number.isFinite(n) ? took(n) : '—';
   const stepWarn = iso => seconds(iso) >= STEP_WARN_SEC;
-  const pushAge = iso => seconds(iso) >= 30 ? 'Data ' + formatAge(iso) + ' old' : '';
+  let offlinePush = false;
+  function pushAge(iso, gone, offline = offlinePush) {
+    if (offline) return '';
+    if (gone) return 'No sign from the push. Its process is gone.';
+    return seconds(iso) > 60 ? 'No sign from the push for ' + formatAge(iso) : '';
+  }
+  const pushFileLabel = label => ['First failure', 'Also failed', 'Failed again'].includes(label);
+  function pushWarning(h, { updated, gone, stale, streamLive }) {
+    if (streamLive === false) return [h('span', 'warn', 'Cannot reach the build machine')];
+    if (!updated && !gone && !stale) return [];
+    const el = h('span', 'warn', pushAge(updated, gone || stale));
+    el.dataset.pushUpdated = updated || '';
+    if (gone || stale) el.dataset.gone = '1';
+    return [el];
+  }
+  function pushFile(h, p) {
+    const line = h('div', 'row pb-fact');
+    const age = h('span', null, formatAge(p.fileStarted));
+    age.dataset.pushFile = p.fileStarted;
+    line.append('Now: ', h('code', null, p.file), ', ', age);
+    return line;
+  }
+  function tickPush(root, offline) {
+    offlinePush = offline;
+    for (const el of root.querySelectorAll('[data-push-updated]')) {
+      const text = pushAge(el.dataset.pushUpdated, el.dataset.gone);
+      if (el.textContent !== text) el.textContent = text;
+    }
+    for (const el of root.querySelectorAll('[data-push-file]')) {
+      const text = formatAge(el.dataset.pushFile);
+      if (el.textContent !== text) el.textContent = text;
+    }
+  }
   function formatAge(iso, { offset = 0, mode = 'took', suffix = '' } = {}) {
     if (mode === 'left') {
       const ms = Date.parse(iso);
@@ -202,10 +234,31 @@
     const at = typeof when === 'number' ? when + (when === 1 ? ' landing' : ' landings') : when + ' UTC';
     return 'At ' + at + ', or when the belt is empty';
   }
+  function pushProgress({ stage, files }) {
+    const retry = stage === 'retry', search = stage === 'search';
+    const tag = retry ? 'Checking failures' : search ? 'Finding the cause' : 'Testing';
+    const facts = [];
+    if (![files?.done, files?.chosen, files?.failed].every(Array.isArray)) return { tag, text: '', facts };
+    const done = files.done.length, chosen = files.chosen.length, failed = files.failed.length;
+    const count = chosen === 1 ? 'file' : 'files';
+    const progress = done + ' of ' + chosen;
+    let text;
+    if (retry) {
+      text = `Running ${chosen} failed ${count} again, each alone: ${done} done · ${done - failed} passed · ${failed} failed again`;
+    } else if (search) {
+      text = `Looking for the landing that broke ${chosen} ${count}: ${progress}`;
+    } else {
+      text = progress + ' test files · ' + failed + ' to check again';
+      if (files.skipped) text += ' · ' + files.skipped + ' skipped, passed before';
+    }
+    if (retry || search) for (const file of files.failed) facts.push(['Failed again', file]);
+    return { tag, text, facts, file: files.now, fileStarted: files.started,
+      bar: done < chosen ? { done, chosen, progress: text } : null };
+  }
   function pushInfo(b, error, landed, unpushed) {
     if (b.pushing?.unknown) return { current: [], waiting: [], facts: [], head: unknown,
       tag: unknown, tone: 'warn', text: b.pushing.unknown, unknown: true };
-    const run = b.pushing?.stale ? null : b.pushing;
+    const run = b.pushing;
     const manual = b.control?.rules?.push === false;
     const undivided = run && !Array.isArray(run.cards);
     const carried = new Set(rows((run || error)?.cards).map(c => c.card));
@@ -231,7 +284,7 @@
     const info = { current: current.reverse(), waiting: waiting.reverse(), facts };
     if (run) {
       const files = run.files;
-      const testing = run.stage ? run.stage === 'tests' : !!files;
+      const testing = run.stage ? ['tests', 'retry', 'search'].includes(run.stage) : !!files;
       const checking = run.stage === 'checking';
       const preparing = checking || run.stage === 'worktree' || run.stage === 'choosing';
       let text = ['ready', 'hook', 'pushed', 'ended', 'push'].includes(run.stage) ? 'Push to GitHub' : run.stage || unknown;
@@ -242,23 +295,15 @@
         text = 'Checking which test files can be skipped';
         if (Number.isInteger(files?.checked) && files.total > 0) {
           text += ': ' + files.checked + ' of ' + files.total;
-          bar = { done: files.checked, chosen: files.total, progress: text };
-        }
-      }
-      if (testing) {
-        text = '';
-        if ([files?.done, files?.chosen, files?.failed].every(Array.isArray)) {
-          const done = files.done.length, chosen = files.chosen.length;
-          const progress = done + ' of ' + chosen + ' test files';
-          text = progress + ' · ' + files.failed.length + ' failed';
-          if (files.skipped) text += ' · ' + files.skipped + ' skipped, passed before';
-          if (chosen) bar = { done, chosen, progress };
+          if (files.checked < files.total) bar = { done: files.checked, chosen: files.total, progress: text };
         }
       }
       return { ...info, head: undivided ? (n == null ? '' : size) : size + ' in one push',
-        tag: preparing ? 'Preparing' : testing ? 'Testing' : 'Pushing', tone: 'info',
+        tag: preparing ? 'Preparing' : 'Pushing', tone: run.stale ? 'warn' : 'info',
         commit: run.sha?.slice(0, 7), testing: preparing || testing, text, bar, undivided,
-        updated: run.updated, at: run.started, started: run.started, running: true,
+        updated: run.updated, streamLive: b.streamLive, at: run.started, started: run.started, running: !run.stale, gone: run.stale,
+        ...(testing ? pushProgress(run) : {}),
+        ...(run.stale ? { tag: 'Push stopped', text: '', file: null, bar: null } : {}),
       };
     }
     if (error) {
@@ -269,6 +314,7 @@
       const name = fix?.name || byCard.get(fix?.card)?.name || (commit ? 'Main is red (' + commit + ')' : fix?.card || unknown);
       const state = fix?.state === 'build' ? 'building' : fix?.state;
       facts.push(['First failure', failed?.[0] || error.check || unknown],
+        ...rows(failed).slice(1).map(file => ['Also failed', file]),
         ['Fix card', fix ? join(state === 'landed' ? fixedName(name) : name, state || unknown) : unknown],
         ['Next', fix?.needsYou ? 'Check Needs you' :
           manual ? starts(b.control.rules) + (needsFix ? ' when the fix lands' : '') :
@@ -400,9 +446,9 @@
         return { ...item, ...c, name: fixedName(c.name || item.name), ...pushState(c) };
       });
       const push = pushInfo(b, b.pushError, landed, b.unpushed);
-      if (!push.pr && !push.unknown && !push.running && !push.current.length && !push.waiting.length) continue;
+      if (!push.pr && !push.unknown && !push.running && !push.gone && !push.current.length && !push.waiting.length) continue;
       for (const item of rows(b.unpushed)) grouped.add(b.repo + ':' + item.card);
-      const waiting = !push.pr && !push.unknown && !push.running && !b.pushError;
+      const waiting = !push.pr && !push.unknown && !push.running && !push.gone && !b.pushError;
       const active = push.testing ? 0 : 1;
       const track = { at: push.running ? active : null, since: push.started,
         steps: ['Tests', 'Push to GitHub'].map((name, i) => ({ name,
@@ -412,5 +458,6 @@
     return d.cards.filter(c => !c.landed || !grouped.has(c.repo + ':' + c.card) ||
       c.track?.reason?.startsWith('GitHub did not close the issue')).concat(pushes);
   }
-  window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn, pushAge, beltRows, fixedName, pushState };
+  window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn, pushAge, pushProgress,
+    pushWarning, pushFile, pushFileLabel, tickPush, beltRows, fixedName, pushState };
 })();

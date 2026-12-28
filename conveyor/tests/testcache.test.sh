@@ -365,9 +365,8 @@ t_pushpreparing() {
         record "c$i" "$i" landed ok "$(jq -cn --arg sha "$(git rev-parse HEAD)" "{sha: \$sha, product:false}")" || exit 1
     done
     eval "orig_$(declare -f pushtests)"
-    eval "orig_$(declare -f pushupdate)"
+    pushstages
     pushtests() { cat "$PUSHING" > "$STUB/stages"; orig_pushtests "$@"; }
-    pushupdate() { orig_pushupdate "$@"; cat "$PUSHING" >> "$STUB/stages"; }
     push c5 5'
   # Replay the first record with a live pid so the snapshot reads membership from the push commit.
   head -1 "$STUB/stages" | jq --argjson pid "$$" '.pid = $pid' > "$ST/pushing"
@@ -393,7 +392,9 @@ t_pushpreparing() {
       ["Preparing", "Getting the worktree ready", undefined],
       ["Preparing", "Choosing the test files for 5 landings", undefined],
       ["Preparing", "Checking which test files can be skipped: 0 of 1", 1],
-      ["Testing", "0 of 1 test files · 0 failed", 1],
+      ["Testing", "0 of 1 test files · 0 to check again", 1],
+      ["Checking failures", "Running 1 failed file again, each alone: 0 done · 0 passed · 0 failed again", 1],
+      ["Finding the cause", "Looking for the landing that broke 1 file: 0 of 1", 1],
     ]);
   ' "$SRC/../.claude/dashboard" "$STUB/first" < "$STUB/stages" || fail "push stages: $(cat "$T/$CASE/push.out" "$STUB/stages")"
 }
@@ -410,8 +411,10 @@ t_pushpartialcache() {
   pushnow 'cd "$R" && tip=$(git rev-parse HEAD) &&
     record c3 3 landed ok "$(jq -cn --arg sha "$tip" "{sha: \$sha, product:false}")" || exit 1
     echo "{\"pid\":$BASHPID}" > "$PUSHING"
+    pushstages
     pushtests c3 3 "$tip" "$base" && exit 2
-    jq -e ".files | (.chosen | length) == 3 and .failed == [\"lib/cart.test.js\"]" "$PUSHING" || exit 3
+    jq -es "any(.stage == \"tests\" and (.files.chosen | length) == 3 and .files.failed == [\"lib/cart.test.js\"])" "$STUB/stages" &&
+      jq -e ".files.failed == [\"lib/cart.test.js\"]" "$PUSHING" || exit 3
     echo : > lib/cart.test.js && git commit -qam fix || exit 4
     : > "$STUB/ran"
     pushtests c4 4 "$(git rev-parse HEAD)" "$base" &&
@@ -425,16 +428,34 @@ t_pushpartialcache() {
     fail "push lost good passes, counted skipped files or missed a changed read ($?): $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
 }
 
-# A retry pass must not suppress the next push at a new commit with identical test inputs.
-t_pushretryuncached() {
-  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
+retryfixture() {
   pushfix true
   tune '.test.cache = "manifest"'
   printf '%s\n' 'echo "$1" >> "$STUB/ran"' '[ "$(wc -l < "$STUB/ran")" -gt 1 ]' > "$STUB/one"
+}
+
+# A retry pass must not suppress the next push at a new commit with identical test inputs.
+t_pushretryuncached() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
+  retryfixture
   pushnow 'cd "$R" && pushtests c2 2 "$l2" "$base" &&
     [ "$(wc -l < "$STUB/ran")" -eq 2 ] && git commit --allow-empty -qm next &&
     pushtests c3 3 "$(git rev-parse HEAD)" "$base"' &&
     [ "$(wc -l < "$STUB/ran")" -eq 3 ] || fail "push reused a retry: $(cat "$T/$CASE/push.out" "$STUB/ran" 2>&1)"
+}
+
+# A recovered retry erased the completed files during batch checks but left the skip count.
+t_pushretrycounts() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
+  retryfixture
+  tune '.test.wholeCommands = [] | .test.cardSpine = ["lib/cart-all.test.js"]'
+  loop control rules push=on pushbatch=on pushbatchtests=linked >/dev/null || fail "batch rules"
+  pushnow 'cd "$R" && pushcardpass lib/cart-all.test.js || exit 1
+    pushstages
+    push c2 2' &&
+    jq -es 'any(.stage == "retry") and (last | .stage == "tests" and
+      (.files | .chosen == ["lib/cart.test.js"] and .done == .chosen and .failed == [] and .skipped == 1))' "$STUB/stages" ||
+    fail "batch checks lost the first run: $(cat "$T/$CASE/push.out" "$STUB/stages")"
 }
 
 # All must run and count even a cached file, and save new passes except those marked noCache.

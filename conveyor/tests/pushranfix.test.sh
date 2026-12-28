@@ -97,7 +97,29 @@ if [ "$1" = lib/cart-all.test.js ]; then
 fi
 bash "$1"
 EOF
-  pushnow
+  # The Board used to keep the first run's full bar through both retries and the search.
+  pushnow 'pushstages; pushbeatcheck; push c2 2'
+  [ "$(wc -l < "$STUB/beats")" -eq 2 ] || fail "no heartbeat during retries: $(cat "$T/$CASE/push.out")"
+  node -e '
+    const assert = require("node:assert/strict");
+    global.window = global;
+    global.document = {};
+    require(process.argv[1] + "/app.js");
+    require(process.argv[1] + "/parts/units-data.js");
+    const records = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(s => JSON.parse(s));
+    const steps = records.filter(r => ["retry", "search"].includes(r.stage)).map(pushing =>
+      UNITS.beltRows({cards: [], pushes: [{pushing, unpushed: []}]})[0].batchPush.push);
+    const [a, b] = records.filter(r => r.stage === "tests").at(-1).files.failed;
+    assert.deepEqual(steps.map(p => [p.tag, p.file, p.bar?.done, p.bar?.chosen]), [
+      ["Checking failures", a, 0, 2], ["Checking failures", undefined, 1, 2],
+      ["Checking failures", b, 1, 2], ["Checking failures", undefined, undefined, undefined],
+      ["Finding the cause", "lib/cart.test.js", 0, 1], ["Finding the cause", undefined, undefined, undefined],
+    ]);
+    for (const p of steps) assert.equal(Number.isFinite(Date.parse(p.fileStarted)), !!p.file);
+    assert.match(steps[3].text, /2 done · 1 passed · 1 failed again/);
+    assert.match(steps[5].text, /broke 1 file: 1 of 1/);
+    assert.deepEqual(steps[5].facts, [["Failed again", "lib/cart.test.js"]]);
+  ' "$SRC/../.claude/dashboard" < "$STUB/stages" || fail "wrong retry progress: $(cat "$STUB/stages")"
   jq -es 'any(.step == "push" and .failedChecks == ["lib/cart.test.js"])' "$ST/cards.jsonl" >/dev/null &&
     [ "$(grep -cF ' lib/cart-all.test.js' "$STUB/ran")" = 2 ] &&
     jq -e '[.reds[].cases[].file] == ["lib/cart.test.js"]' "$ST/mainred.json" >/dev/null &&

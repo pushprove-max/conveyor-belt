@@ -11,7 +11,7 @@ const test = cases(import.meta.url);
 test('Live Floor updates the open push as test files finish and leaves Tests at the hook', () => {
   const d = two(), part = d.panels.belt;
   const files = { done: [], chosen: ['a', 'b'], failed: [] };
-  const pushing = { stage: 'tests', started: iso(T0), updated: iso(T0 - 31000), files };
+  const pushing = { stage: 'tests', started: iso(T0 - 240000), updated: iso(T0 - 180000), files };
   part.data.pushes = [{ repo: 'sample', pushing, landed: [{ card: 'c1', title: null }],
     unpushed: [{ card: 'c1', issue: 1, since: iso(T0) }, { card: 'c2', issue: 2, since: iso(T0) }] }];
   pushing.cards = [{ card: 'c1' }, { card: 'c2' }];
@@ -26,15 +26,18 @@ test('Live Floor updates the open push as test files finish and leaves Tests at 
   w.sources[0].emit('panel', { id: 'belt', rev: 2, part, updatedAt: d.updatedAt });
   assert.equal(row.querySelector('progress'), bar);
   assert.equal(bar.position, 0.5);
-  assert.match(row.textContent, /1 of 2 test files.*1 failed/);
-  assert.match(row.textContent, /Data .* old/);
+  assert.match(row.textContent, /1 of 2 test files.*1 to check again/);
+  assert.match(row.textContent, /No sign from the push for 3 min/);
   assert.equal(row.querySelector('details[open]'), fold);
   assert.deepEqual(Array.from(fold.querySelectorAll('.title'), el => el.textContent), ['not known', 'Update the Board']);
   delete pushing.cards;
+  part.data.pushes[0].streamLive = false;
   pushing.stage = 'hook';
   w.sources[0].emit('panel', { id: 'belt', rev: 3, part, updatedAt: d.updatedAt });
   assert.equal(row.querySelector('details'), null, 'missing commit membership must remove both lists');
   assert.match(row.querySelector('.row-meta').textContent, /Push to GitHub/);
+  assert.match(row.textContent, /Cannot reach the build machine/);
+  assert.doesNotMatch(row.textContent, /No sign from the push/);
   assert.equal(row.querySelector('progress'), null);
   // The row used to disappear as soon as the last landing was pushed.
   const url = 'https://example.com/pull/42';

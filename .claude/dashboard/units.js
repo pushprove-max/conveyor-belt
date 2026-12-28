@@ -90,7 +90,7 @@
   });
 
   const NONE = 0, CHROME = 1, BODY = 2, INIT_FALLBACK_MS = 5000;
-  let dirty = NONE, frameId = null, feedSeq = 0, initTimer = null, missedPoll = false;
+  let dirty = NONE, frameId = null, feedSeq = 0, initTimer = null, missedPoll = false, unreachable = false;
   const controls = window.UNITS.controls(() => schedule(BODY));
   const PULSE_PARTS = [['board', 'board'], ['tests', 'tests']];
   const own = (o, k) => Boolean(o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k));
@@ -109,9 +109,10 @@
     dot.classList.toggle('idle', !live);
     const dotTitle = live ? 'WebSocket live' : 'Reading data.js';
     if (dot.title !== dotTitle) dot.title = dotTitle;
-    const src = $('#source'), srcText = live ? 'Live' : 'File';
+    const src = $('#source'), srcText = unreachable ? 'Cannot reach the build machine' : live ? 'Live' : 'File';
     if (src.textContent !== srcText) src.textContent = srcText;
     window.UNITS.tickTimes?.(body);
+    window.UNITS.tickPush(body, unreachable);
   }
   function redraw() {
     view = panels ? window.UNITS.read(panels, project, partFailed) : null;
@@ -294,6 +295,7 @@
     return false;
   }
   function apply(data, kind = 'file') {
+    unreachable = false;
     const time = Date.parse(data.updatedAt);
     if (time < updated) return;
     if (Number.isFinite(time)) updated = time;
@@ -383,7 +385,11 @@
       script.remove();
       if (redirecting) return;
       if (!live && seq === feedSeq && window.DASH?.panels) apply(window.DASH, 'file');
-      else if (!panels) schedule(BODY);
+      else if (!live && seq === feedSeq) {
+        unreachable = true;
+        if (!panels) schedule(BODY);
+        else age();
+      }
     };
     document.head.append(script);
   }

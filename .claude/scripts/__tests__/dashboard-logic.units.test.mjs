@@ -150,9 +150,22 @@ test('Pulse and Live Floor never split five landings by one stale track or carry
   pushing.stage = 'tests';
   pushing.files = { done: ['a'], chosen: ['a', 'b'], failed: ['a'], skipped: 1 };
   for (const p of both()) {
-    assert.equal(p.text, '1 of 2 test files · 1 failed · 1 skipped, passed before');
+    assert.equal(p.text, '1 of 2 test files · 1 to check again · 1 skipped, passed before');
     assert.deepEqual([p.bar.done, p.bar.chosen], [1, 2]);
   }
+});
+
+test('a long retry only warns on a lost heartbeat or a gone process, never on a lost Board connection', () => {
+  const { pushAge, pushProgress } = window.UNITS;
+  const now = Date.now(), before = seconds => new Date(now - seconds * 1000).toISOString();
+  const files = { chosen: ['a', 'b', 'c'], done: ['a', 'b'], failed: ['b'], now: 'c', started: before(600) };
+  const retry = pushProgress({ stage: 'retry', files });
+  assert.equal(retry.text, 'Running 3 failed files again, each alone: 2 done · 1 passed · 1 failed again');
+  assert.equal(window.UNITS.formatAge(retry.fileStarted), '10 min');
+  assert.equal(pushAge(before(60)), '');
+  assert.equal(pushAge(before(61)), 'No sign from the push for 1 min');
+  assert.equal(pushAge(before(180), false, true), '');
+  assert.match(pushAge(before(1), true), /No sign from the push.*gone/);
 });
 
 test('Pulse uses current push membership over stale tracks and never calls unreadable progress idle', () => {
@@ -210,7 +223,7 @@ test('Pulse keeps later landings out of a failed push and clears its failure on 
   assert.equal(push.tag, 'Push failed');
   assert.equal(push.text, '2 test files failed');
   assert.deepEqual([push.current.length, push.waiting.length], [4, 3]);
-  assert.deepEqual(Array.from(push.facts, f => f[1]), ['first.test', 'Main is red (abc1234) · building', 'The push runs again when the fix lands']);
+  assert.deepEqual(Array.from(push.facts, f => f[1]), ['first.test', 'other.test', 'Main is red (abc1234) · building', 'The push runs again when the fix lands']);
   assert.ok(view.landed.every(c => c.push !== 'Push failed' && c.usd === 2));
   assert.equal(window.UNITS.panelImpact('health', 'board', null, health), 'body');
   board.pushing = { stage: 'tests', files: { chosen: ['first.test'] } };

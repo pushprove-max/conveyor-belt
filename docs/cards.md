@@ -2250,11 +2250,14 @@ Each push writes the pre-push hook's output, as it comes, to a log of its own: `
 state folder (`conveyor.sh state-dir` prints it). Conveyor keeps the newest 20 logs. Push now also writes the path of
 its push's log to `pushnow.log` in the state folder. While a push runs, the Board (under Push now) and `/pulse`
 (under the belt) show the commit and what runs. Before the tests, look for "Getting the worktree ready",
-"Choosing the test files" and "Checking which test files can be skipped". Next come the tests, the wait for the push's worktree,
+"Choosing the test files" and "Checking which test files can be skipped". After the tests, **Checking failures**
+runs each failed file alone. **Finding the cause** looks for the landing that broke each file that failed twice.
+Next come the wait for the push's worktree,
 dependencies and test slot, the pre-push hook, the end of `git push`, or, after the remote has the commit, the wait
 for GitHub. They also show the push's process, when that part started, the time it has run and the newest line of
 the pre-push hook's output. When that output has a runner's `N/M passed` line, they show that line. When the
-push's process is gone and the push did not end, they show the push as stale, with the path of its log. When the
+push's process is gone and the push did not end, they show "No sign from the push. Its process is gone."
+Push & Checks also shows the path of the log. When the
 push ends, they show if it passed or failed. A failed push shows the failed test (from a `FAILED <name>` line of the
 output, else the pre-push hook) and the path of its log, on the card too. When the remote still does not have all of
 main as it was at the end of the push, or Push now started no push, they say so. A push by hand that puts main on

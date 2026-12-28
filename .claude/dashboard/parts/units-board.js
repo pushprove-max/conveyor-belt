@@ -45,7 +45,6 @@
     return el;
   }
   function tickTimes(root) {
-    for (const el of root.querySelectorAll('[data-push-updated]')) el.textContent = window.UNITS.pushAge(el.dataset.pushUpdated);
     for (const el of root.querySelectorAll('[data-age-iso]')) {
       const next = formatAge(el.dataset.ageIso, {
         offset: Number(el.dataset.ageOffset) || 0,
@@ -284,18 +283,15 @@
       while (status.children.length > 2) status.lastElementChild.remove();
       if (p.at) status.append(ageSpan('muted', p.at, { suffix: p.running ? '' : ' ago' }));
       else if (!p.pr && p.tag !== 'Waiting' && p.tag !== 'not known') status.append(dim('not known'));
-      if (p.updated) {
-        const age = part('warn', window.UNITS.pushAge(p.updated));
-        age.dataset.pushUpdated = p.updated;
-        status.append(age);
-      }
+      status.append(...window.UNITS.pushWarning(h, p));
       out.append(head, status);
+      if (p.file) out.append(window.UNITS.pushFile(h, p));
       if (p.bar) {
         const bar = meter(p.bar.done, p.bar.chosen, null, p.bar.progress, previous.get(repo + '/bar'));
         bar.dataset.pushKey = repo + '/bar';
         out.append(line('row pb-bar', bar));
       }
-      for (const [key, value] of p.facts) out.append(line('row pb-fact', dim(key), part(key === 'First failure' ? 'mono' : 'grow', value)));
+      for (const [key, value] of p.facts) out.append(line('row pb-fact', dim(key), part(window.UNITS.pushFileLabel(key) ? 'mono' : 'grow', value)));
       for (const [name, cards] of [['In this push', p.current], ['Waiting for the next push', p.waiting]]) {
         if (!cards.length) continue;
         const fold = h('details', 'pb-fold'), key = repo + '/' + name;

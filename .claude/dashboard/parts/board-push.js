@@ -246,7 +246,7 @@
       box.append(h('span', 'board-push-bad', r.unknown));
       return box;
     }
-    if (r) { pushRunning(box, r); box.append(...pushAhead(r)); return box; }
+    if (r) { pushRunning(box, { ...r, streamLive: d.streamLive }); box.append(...pushAhead(r)); return box; }
     if (!l) return null;
     return pushEnded(box, l);
   }
@@ -262,13 +262,22 @@
     box.dataset.state = r.stale === true ? 'stale' : 'running';
     const pid = num(r.pid) !== null ? `pid ${r.pid}` : '';
     if (r.stale === true) {
-      box.append(h('span', 'board-push-bad', `The push${pushOn(r.sha)} is stale: its process${pid ? ` (${pid})` : ''} is gone and the push did not end.`), ...pushLog(r.log));
+      box.append(...window.UNITS.pushWarning(h, r), ...pushLog(r.log));
       return box;
     }
-    const what = (typeof r.stage === 'string' && Object.prototype.hasOwnProperty.call(PUSH_STAGE, r.stage) ? PUSH_STAGE[r.stage] : '') || PUSH_STAGE.hook;
+    const step = ['retry', 'search', 'tests'].includes(r.stage) && window.UNITS.pushProgress(r);
+    const what = step?.text ? `${step.tag}: ${step.text}` :
+      (typeof r.stage === 'string' && Object.prototype.hasOwnProperty.call(PUSH_STAGE, r.stage) ? PUSH_STAGE[r.stage] : '') || PUSH_STAGE.hook;
     const head = h('span', 'board-from', `${what}${pushOn(r.sha)}${typeof r.since === 'string' ? ` since ${S.ctx.clock(r.since)}` : ''}${pid ? ` · ${pid}` : ''}`);
     if (typeof r.since === 'string') head.append(' · ', S.ctx.since(r.since, ''));
-    box.append(head, ...pushCarries(r), ...pushTail(r), ...pushLog(r.log));
+    box.append(head, ...window.UNITS.pushWarning(h, r));
+    if (step?.file) box.append(window.UNITS.pushFile(h, step));
+    for (const [label, file] of step?.facts || []) {
+      const failure = h('span', 'board-push-bad', label + ': ');
+      failure.append(h('code', null, file));
+      box.append(failure);
+    }
+    box.append(...pushCarries(r), ...pushTail(r), ...pushLog(r.log));
     return box;
   }
   // The output of the push in progress r (pushRunning): the last lines of its log that are not blank (health's

@@ -1620,6 +1620,7 @@ const heldLines = (snap: Snap, w: number, lead: string): Line[] =>
 const LAST_PUSH_MS = 3_600_000
 const PUSH_STAGE: Record<string, string> = { worktree: 'Getting the worktree ready', choosing: 'Choosing the test files',
   checking: 'Checking which test files can be skipped',
+  retry: 'Checking failures', search: 'Finding the cause',
   tests: 'tests before the push running', ready: 'getting the push ready (worktree, dependencies, test slot)',
   hook: 'pre-push hook running', push: 'push running with no pre-push hook', ended: 'git push ended, finishing the push', pushed: 'pushed, waiting for GitHub' }
 const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (snap.pushes ?? []).filter(p => p.unknown || p.running || p.last).flatMap((p): Line[] => {

@@ -918,6 +918,7 @@ test('/pulse pauses redraws, age ticks, and fallback polling while hidden and fl
 
     const snap = full(now);
     snap.updatedAt = new Date(now).toISOString();
+    snap.panels.board.data.pushing = { stage: 'hook', started: snap.updatedAt, updated: snap.updatedAt };
     emit('snapshot', snap);
     assert.equal(draws, 1);
     assert.equal($('#sse-age').textContent, '0s');
@@ -946,6 +947,10 @@ test('/pulse pauses redraws, age ticks, and fallback polling while hidden and fl
     const tag = pending(w, 'data.js');
     assert.ok(tag, 'visibilitychange must run missed fallback data.js fetch once offline');
     assert.equal(tag.getAttribute('src'), 'data.js');
+    now += 60000;
+    tag.onerror();
+    assert.match($('#source').textContent, /Cannot reach the build machine/);
+    assert.equal($('[data-push-updated]').textContent, '', 'a failed Board read must not blame the push');
   } finally {
     w.close();
   }
@@ -1729,7 +1734,7 @@ test('/pulse Pick order omits project tags when one project is shown and live pu
     assert.ok(head && !head.textContent.includes('sample'));
     assert.equal(doc.querySelector('[data-kpi="push"] .v').textContent, '8');
     assert.equal(doc.querySelectorAll('.pb-head').length, 1);
-    assert.match(doc.querySelector('.pb-head').textContent, /Testing1 of 2 test files · 0 failed/);
+    assert.match(doc.querySelector('.pb-head').textContent, /Testing1 of 2 test files · 0 to check again/);
     assert.equal(doc.querySelector('.pb-bar progress').position, 0.5);
     const fold = head.previousElementSibling;
     assert.equal(fold.open, false);
@@ -1748,28 +1753,49 @@ test('/pulse Pick order omits project tags when one project is shown and live pu
     for (const r of rows) {
       assert.ok(!r.textContent.includes('sample'), `single-project row must not name sample: ${r.textContent}`);
     }
-    const bar = doc.querySelector('.pb-bar progress');
     const part = snapshot.panels.board, push = part.data.pushing;
     push.files.done.push('b');
     push.files.failed.push('b');
-    push.updated = new Date(Date.now() - 31000).toISOString();
+    push.updated = new Date(Date.now() - 180000).toISOString();
     feed.emit('panel', { id: 'board', rev: 2, part });
-    assert.equal(doc.querySelector('.pb-bar progress'), bar);
-    assert.equal(bar.position, 1);
-    assert.match(doc.querySelector('.pb-head').textContent, /2 of 2 test files · 1 failed.*Data .* old/);
+    assert.equal(doc.querySelector('.pb-bar progress'), null);
+    assert.match(doc.querySelector('.pb-head').textContent, /2 of 2 test files · 1 to check again.*No sign from the push for 3 min/);
     assert.equal(doc.querySelector('.pb-fold[open]'), fold);
-    push.stage = 'hook';
+    let now = Date.now();
+    w.Date.now = () => now;
+    push.stage = 'retry';
+    push.updated = new Date(now).toISOString();
+    push.files = { chosen: ['b'], done: [], failed: [], now: 'b', started: new Date(now - 599000).toISOString() };
     feed.emit('panel', { id: 'board', rev: 3, part });
+    assert.equal(doc.querySelector('.pb-bar progress').position, 0);
+    assert.match(doc.querySelector('.pb-fact').textContent, /Now: b, 9 min/);
+    now += 1000;
+    w.intervals.find(t => t.ms === 1000).fn();
+    assert.match(doc.querySelector('.pb-fact').textContent, /Now: b, 10 min/);
+    assert.doesNotMatch(doc.querySelector('.pb-head').textContent, /No sign/);
+    part.data.streamLive = false;
+    push.updated = new Date(now - 180000).toISOString();
+    push.stage = 'search';
+    push.files = { chosen: ['a', 'b'], done: ['a'], failed: ['a', 'b'] };
+    feed.emit('panel', { id: 'board', rev: 4, part });
+    w.intervals.find(t => t.ms === 1000).fn();
+    assert.match(doc.querySelector('.pb-head').textContent, /Cannot reach the build machine/);
+    assert.doesNotMatch(doc.querySelector('.pb-head').textContent, /No sign from the push/);
+    assert.deepEqual(Array.from(doc.querySelectorAll('.pb-fact .mono'), el => el.textContent), ['a', 'b']);
+    part.data.streamLive = true;
+    push.stage = 'hook';
+    feed.emit('panel', { id: 'board', rev: 5, part });
+    assert.match(doc.querySelector('.pb-head').textContent, /No sign from the push/);
     assert.match(doc.querySelector('.pb-head').textContent, /Push to GitHub/);
     assert.equal(doc.querySelector('.pb-bar'), null);
     // A push-only refresh must replace the hook with a link, then remove it on merge.
     const url = 'https://example.com/pull/42';
     Object.assign(part.data, { pushing: null, unpushed: [], packLandAs: 'pr', landingPr: { number: 42, cards: 8, url } });
-    feed.emit('panel', { id: 'board', rev: 4, part });
+    feed.emit('panel', { id: 'board', rev: 6, part });
     assert.equal(doc.querySelector('.pb-head a').href, url);
     assert.equal(doc.querySelector('#dock [data-act="merge-pr"]').hidden, false);
     Object.assign(part.data, { landingPr: null, landingMerged: { number: 42, merged: new Date().toISOString() } });
-    feed.emit('panel', { id: 'board', rev: 5, part });
+    feed.emit('panel', { id: 'board', rev: 7, part });
     assert.equal(doc.querySelector('.pb-head a'), null);
     assert.match(doc.querySelector('.pb-head').textContent, /Merged/);
     assert.equal(doc.querySelector('#dock [data-act="merge-pr"]').hidden, true);

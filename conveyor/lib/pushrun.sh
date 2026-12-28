@@ -250,14 +250,21 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       bad=()
       start=$(wc -l < "$wt.log")
       for f in "${retry[@]}"; do
-        if pushfile "$wt" "$f"; then recovered+=("$f")
-        else bad+=("$f"); fat[$f]=$(head -n 1 "$wt.failat" 2>/dev/null); fi
+        pushupdate retry "$f"
+        if pushfile "$wt" "$f"; then
+          recovered+=("$f")
+          pushupdate retry '' passed
+        else
+          bad+=("$f")
+          fat[$f]=$(head -n 1 "$wt.failat" 2>/dev/null)
+          pushupdate retry '' failed
+        fi
       done
-      pushprog "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${fs[@]}")" "$(printf '%s\n' "${bad[@]}")"
     fi
     # The runs that look for the landing that broke a file go untraced (<fresh> 1).
     local failures=()
     for f in "${bad[@]}"; do
+      pushupdate search "$f"
       by=''
       for ((i = ${#lands[@]} - 1; i >= 0; i--)); do
         l=${lands[i]}; s=${l%% *}
@@ -273,6 +280,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       elif [ -n "$old" ]; then why+="${why:+, }$f (it failed before the landings since the last push too"
       else why+="${why:+, }$f (the landing that broke it is not known"; fi
       why+="${fat[$f]:+; ${fat[$f]}})"
+      pushupdate search '' done
     done
     if [ ${#failures[@]} != 0 ] && ! mainredbatch "$c" "$sha" "${failures[@]}"; then
       why+="; could not record one or more failed files for the main-fix card"
@@ -283,7 +291,12 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     fi
   fi
   if [ ${#bad[@]} = 0 ] && [ -n "$batch" ]; then
-    [ ${#fs[@]} != 0 ] || pushupdate tests
+    if [ ${#fs[@]} = 0 ]; then pushupdate tests
+    elif [ ${#retry[@]} != 0 ]; then
+      local completed
+      completed=$(printf '%s\n' "${fs[@]}")
+      pushprog "$completed" "$completed" ''
+    fi
     CONVEYOR_CHECKS_BASE=$base postreport "$base" "$base" "$sha" "$wt" "$wt.testlog" pushtest "$rows" || rc=$?
     rm -rf "$wt.checks" "$wt.lint"
   fi
@@ -389,21 +402,28 @@ pushside() { # <worktree> <test.fileCommand> <file>...
 }
 # In $PUSHING, files holds checked and total during cache checks. For tests it holds the skipped count
 # and the lists chosen, done and failed. Chosen follows run order. Done and failed follow completion
-# order until pushside() writes them in run order at the end. Checks alone have no files.
+# order until pushside() writes them in run order at the end. Retry and search take the previous
+# failures as their chosen files. Search keeps the repeat failures. Only an active file has a start.
 # Only update this push's record. An idle merge has none of its own.
 pushprog() { # <chosen, a line each> <done, a line each> <failed, a line each>
   pushupdate tests "$@"
 }
-pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed>]
+pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> | <file> | "" <result>]
   local t=$PUSHING.$BASHPID # this shell's own: the watcher's write never meets the run's
   [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" = "${pproc:-$BASHPID}" ] || return 0
   jq -c --arg stage "$1" --arg c "${2:-}" --arg d "${3:-}" --arg f "${4:-}" --argjson skipped "${skipped:-0}" '
     def l: split("\n") | map(select(. != ""));
-    if .stage != $stage then .since = (now | todate) | .stage = $stage else . end |
-    if $c == "" and $skipped == 0 then del(.files)
+    (.stage != $stage) as $new |
+    if $new then .since = (now | todate) | .stage = $stage else . end |
+    if $stage == "retry" or $stage == "search" then
+      .files |= (
+        if $new then {chosen: .failed, done: [], failed: (if $stage == "search" then .failed else [] end)} else . end |
+        if $c != "" then .now = $c | .started = (now | todate)
+        else .done += [.now] | if $d == "failed" then .failed += [.now] else . end | del(.now, .started) end)
+    elif $c == "" and $skipped == 0 then del(.files)
     elif $stage == "checking" then .files = {checked: ($c | tonumber), total: ($d | tonumber)}
     else .files = {chosen: ($c | l), done: ($d | l), failed: ($f | l), skipped: $skipped} end' "$PUSHING" > "$t" &&
-    mv -f "$t" "$PUSHING" || rm -f "$t"
+    mv -f "$t" "$PUSHING" || { echo "conveyor: could not update $PUSHING for $1" >&2; rm -f "$t"; }
 }
 # The test files a failed pre-push hook names as failing (hookalone()), one a line: each test file of <commit>
 # (testtracked(), lib/issues.sh) that a line of the hook's output names, whole or after a /, on a line that says it

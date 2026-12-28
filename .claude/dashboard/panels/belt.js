@@ -252,15 +252,12 @@
     }
     meta.append(times, ctx.chip(push.tag, push.tone));
     if (push.running) meta.append(ctx.since(push.started));
-    if (push.updated) {
-      const age = h('span', 'warn', window.UNITS.pushAge(push.updated));
-      age.dataset.pushUpdated = push.updated;
-      meta.append(age);
-    }
+    meta.append(...window.UNITS.pushWarning(h, push));
     if (waiting) meta.append(ctx.text.measure(...push.facts[0]));
     else for (const value of push.text.split(' · ')) meta.append(h('span', null, value));
     meta.append(ctx.tag(b.repo));
     const parts = [head, meta];
+    if (push.file) parts.push(window.UNITS.pushFile(h, push));
     if (push.bar) {
       const bar = h('progress', 'pb-prog');
       bar.max = push.bar.chosen;
@@ -286,7 +283,7 @@
       const facts = h('dl', 'pb-dl');
       for (const [label, value] of push.facts) {
         const dd = h('dd');
-        if (label === 'First failure') dd.append(h('code', null, value));
+        if (window.UNITS.pushFileLabel(label)) dd.append(h('code', null, value));
         else ctx.text.fill(dd, value, ctx.text.repoOf(b), new Set(), 'text-sentence');
         facts.append(h('dt', null, label), dd);
       }
@@ -340,7 +337,6 @@
     // Each second, whether or not a new snapshot came: the time since a running step's last output counts on, and
     // the step in progress beats now and then (a short motion replayed by the clock, none under reduced motion).
     tick(el, ctx) {
-      for (const n of el.querySelectorAll('[data-push-updated]')) n.textContent = window.UNITS.pushAge(n.dataset.pushUpdated);
       // The open Card Inspector's (its summary's live line: parts/belt-inspect.js); a row shows none.
       const insp = el.ownerDocument.getElementById('card-inspect');
       (insp ? Array.from(insp.querySelectorAll('time[data-output-at]')) : []).forEach((n) => {

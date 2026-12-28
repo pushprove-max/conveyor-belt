@@ -42,9 +42,16 @@ Choose **Push** in the top strip to see each project's push above Pick order. Op
 Until Conveyor reads the landings in the push commit, you see only the total. Later landings wait for the next push.
 **Preparing** shows when Conveyor gets the worktree ready, chooses test files and checks for files that
 passed before with the same inputs. The bar counts the files checked. It starts again at **Testing**.
-You see the elapsed time, the files done and chosen, the failures and how many files Conveyor skipped.
-When tests finish, look for **Push to GitHub**.
-After 30 seconds without news, the push shows the age of its data.
+**Testing** shows how many files ran, how many Conveyor skipped and how many it needs to check again.
+**Checking failures** runs those files again, each alone. You see how many finished, passed or failed again.
+**Finding the cause** looks for the landing that broke each file that failed twice.
+Pulse and Live Floor list those files. **Now** names the current file and shows how long it has run.
+The bar starts again at each step and disappears when the last file finishes.
+When the checks pass, look for **Push to GitHub**.
+
+After more than 60 seconds without a sign from the push, you see **No sign from the push for 3 min**
+with the time since the last sign. If the process is gone, the Board says so at once.
+If the Board cannot reach the build machine, it reports the connection problem instead.
 If Conveyor cannot read the push records, Health, Push & Checks and `/units` show the error.
 If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
 the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
@@ -3532,14 +3539,15 @@ combined test run passes. Use Push now for a small change that the card's own te
 the suite is green, or when each failed case passes its rerun.
 
 Under the buttons, the Board shows the push. While it runs: the commit, what runs ("Getting the worktree ready",
-"Choosing the test files", "Checking which test files can be skipped", "Tests before the push running",
+"Choosing the test files", "Checking which test files can be skipped", **Testing**, **Checking failures**,
+**Finding the cause**, "Tests before the push running" for checks without files,
 "Getting the push ready (worktree, dependencies, test slot)", "Pre-push hook running", "Push running with no pre-push
 hook", "git push ended, finishing the push", or "Pushed, waiting for GitHub") and since when, its process, the time it
 has run. Below that are the cards in the push and when the push
 started, with the time since then, also for a hook that writes nothing. Then the **Push log** box shows the last 20
 lines of the push's log that are not blank, so you can read each line the pre-push hook writes. When the newest
-"N/M passed" line of a test run is older than those lines, it shows above the box. A push whose process is gone and that did not end shows as
-stale, with the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
+"N/M passed" line of a test run is older than those lines, it shows above the box. If the push stops without
+a result, you see **No sign from the push** and the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
 "started no push" and why. "Main is still N commits ahead of the remote" shows when it is, also while a push runs.
 While a push runs, N counts each commit on main that the remote does not have, also on a first push. Each push has its own log in
 the state folder ([Push](cards.md#push)).

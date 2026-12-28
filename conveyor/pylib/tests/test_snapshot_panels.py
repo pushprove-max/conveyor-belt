@@ -804,6 +804,8 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
         py_out = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))
         self.assertTrue(py_out["panels"]["board"]["data"]["streamLive"])
+        # Live Floor must not blame a push for a different project's broken SSH stream.
+        self.assertEqual([p["streamLive"] for p in py_out["panels"]["belt"]["data"]["pushes"]], [True, False])
         self.assertEqual(py_out["panels"]["board"]["data"]["issuesNow"], line)
         self.assertFalse(py_out["panels"]["board"]["data"]["others"]["p1"]["streamLive"])
         self.assertIsNone(py_out["panels"]["board"]["data"]["others"]["p1"]["issuesNow"])
