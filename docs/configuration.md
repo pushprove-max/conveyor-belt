@@ -835,7 +835,7 @@ set, a run that uses passes from the cache is not a whole run either. When `test
 nothing, so the line of `conveyor.sh doctor` tells you to set `test.full` first. Neither notice starts a run.
 
 When the setting lists a file, the usual Test step selects these files and no others. With both push rules on,
-an ordinary card runs only the files it adds or changes.
+an ordinary card runs only the files it adds or changes. A batch does not add the Spine to its list.
 
 - each file in `test.cardSpine`
 - the test files that the card's change adds or changes
@@ -2852,7 +2852,7 @@ Merge PR sets who merges the pull request of Land as `pr`.
   a failed release waits on its fix cards, unrelated queued work does not hold the merge. Before its suite,
   `release-prep` holds the merge while a ready card with no GitHub issue waits to start, even though the release limit
   is on, or when the queue or those cards cannot be read. When Test before a push or Push
-  after a combined test run is on, Conveyor first runs the test files changed by the cards in the pull request (every test file with `pushbatchtests` `all`), each one alone, on the head of
+  after a combined test run is on, Conveyor first runs the test files the cards changed and those that failed on the last merge attempt (every test file with `pushbatchtests` `all`), each one alone, on the head of
   `conveyor/landing`. With Push after a combined test run on, the batch checks also apply.
   Conveyor merges only when they all pass. A file that fails goes to a main-fix card, as in the run
   before a push. This run needs a pack that can run one test file at a time: `test.fileCommand`, or a `test.list` form

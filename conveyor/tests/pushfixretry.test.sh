@@ -16,6 +16,51 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 
+# Changing the batch rule must not let an unchanged failing test through on the same commit.
+t_pushswitchfailed() {
+  pushfix true early
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "all batch rules"
+  failbatch
+  loop control rules pushbatchtests=linked >/dev/null || fail "linked batch rules"
+  : > "$STUB/ran"
+  pushnow
+  grep -qxF "$l2 lib/cart.test.js" "$STUB/ran" &&
+    [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$base" ] ||
+    fail "switching to linked lost the failed test: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+
+# Without explicit patterns a push missed default test names.
+t_pushownpatterns() {
+  local tip
+  pushfix true early
+  tune 'del(.tests.patterns)'
+  echo : > "$R/foo_test.go"
+  echo : > "$R/foo.spec.ts"
+  git -C "$R" add -A || fail "add tests"
+  batchlanding tests 3
+  pushnow
+  [ "$(LC_ALL=C sort "$STUB/ran")" = "$(printf '%s foo.spec.ts\n%s foo_test.go' "$tip" "$tip")" ] &&
+    [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||
+    fail "push missed default tests: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+
+# A folder pattern made the push run fixture data and imported modules as tests.
+t_pushownfolder() {
+  local tip
+  pushfix true early
+  tune '.tests.patterns = ["__tests__/"]'
+  mkdir -p "$R/__tests__/fixtures"
+  echo '{}' > "$R/__tests__/fixtures/a.json"
+  echo : > "$R/__tests__/supporting.js"
+  echo : > "$R/__tests__/a.test.js"
+  git -C "$R" add -A || fail "add tests and data"
+  batchlanding tests 3
+  pushnow
+  [ "$(cat "$STUB/ran")" = "$tip __tests__/a.test.js" ] &&
+    [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||
+    fail "push ran data or a helper: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+
 # After a failed push only the failed file and the test files a later landing changed run: a file that just links to the
 # fix is not run again (owner, 2026-12-28).
 t_pushfixlinks() {

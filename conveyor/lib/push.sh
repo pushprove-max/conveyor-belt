@@ -952,7 +952,7 @@ prff() { # <origin's default branch, fetched>
 # Merge PR idle (prmergerule()): the loop calls it after an idle check that picked nothing, with no card of its own running.
 # Under the push lock, it merges the open pull request (mergeone()) when no card in the card records is
 # open, no push is owed (owed()), and the push run (pushtests()) passes on the commit LANDING holds: the test files
-# changed by its landings (those since origin's default branch, fetched now), each alone, once a commit
+# changed by its landings (those since origin's default branch, fetched now) and those that failed before the last merge attempt, each alone, once a commit
 # ($PUSHED.prtested). A run that fails goes to the main-fix card as a push's does and holds the merge until main moves
 # (checkheld()); a merge GitHub refused is not asked again of the same commit. The rule and the belt are read again
 # after that run, which takes minutes, and once more just before GitHub's merge (mergecall()): a card the loop picked

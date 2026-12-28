@@ -2224,7 +2224,7 @@ files run side by side, each in its own process on its own test slot. With `test
 `test.fileCommand` set in the pack, Conveyor skips a file that passed on a card, in the full suite or before a push
 if the command and inputs still match. It keeps each file that passed on the first try even if another file failed.
 A file with `noCache` set to `true` cannot use a kept pass.
-With `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
+With batching on and `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file
 once more, alone, on the same commit. A file that passes the second time counts as passed. Conveyor adds it to
 the flaky-test record, handles its flaky issue as for the pre-push hook below and names it on the pushed line.

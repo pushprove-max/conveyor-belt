@@ -551,7 +551,7 @@
   }
   function rulesCheck(el, c, r) {
     // Test before a push: On (the default of a new pack) runs the test files changed by the landings since the last
-    // push and those that failed in that push, and a file that fails holds it; Off pushes with no test first, but not while Batch pushes after combined tests is On,
+    // push and those that failed in that push before each push, and a file that fails holds it; Off pushes with no test first, but not while Batch pushes after combined tests is On,
     // whose run still comes first (and the line says so). The pack's push.check sets it until a change here, which the control record keeps over the pack.
     const checkOn = pushCheckOn(c), checkKnown = typeof S.d.pushCheck === 'boolean';
     const cOn = choice('On', 'push-check-on', 'Test before a push: on', checkOn, () => { if (!checkOn) send('push-check', ['on']); });

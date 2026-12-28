@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # Engine cases (#3175): a key of .conveyor/test-links.json with a ** path part links each file under it at any depth,
-# in a card's list (listcmd(): linksto()) and in the run before a push (pushtests(): testsel() narrow of a landing),
+# in a card's list (listcmd(): linksto()) and in testsel() narrow of a landing,
 # while a * still stays in one folder; the pack check refuses a key whose ** is not a whole path part.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -11,7 +11,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 
 # Bug it catches: a key matched within one folder only, so src/x/** gave a file 7 folders deep no linked test, in the
-# card's list and before the push (testsel() read only the key that is the path), and main went red. Bug it catches
+# card's list and in narrow selection (testsel() read only the key that is the path), and main went red. Bug it catches
 # too: src/x/* began to cross a /, so src/x/a/b.ts got its test.
 t_linkanydepth() {
   setup '[]'
@@ -23,7 +23,7 @@ t_linkanydepth() {
   fx_in 'listcmd "$FXWT"; printf "%s\n" "$TEST_FILES" > "$T/$CASE/card"
     git -C "$FXWT" commit -qm probe && testsel "$FXWT" narrow HEAD^ HEAD | tail -n +2 > "$T/$CASE/push"'
   grep -qx t/deep.test.sh "$T/$CASE/card" || fail "the card's list left out t/deep.test.sh, linked by src/x/**: $(cat "$T/$CASE/card" "$T/$CASE/run.out")"
-  grep -qx t/deep.test.sh "$T/$CASE/push" || fail "the push check left out t/deep.test.sh, linked by src/x/**: $(cat "$T/$CASE/push" "$T/$CASE/run.out")"
+  grep -qx t/deep.test.sh "$T/$CASE/push" || fail "narrow selection left out t/deep.test.sh, linked by src/x/**: $(cat "$T/$CASE/push" "$T/$CASE/run.out")"
   ! grep -qx t/flat.test.sh "$T/$CASE/card" "$T/$CASE/push" || fail "src/x/* matched src/x/a/b.ts: $(cat "$T/$CASE/card" "$T/$CASE/push")"
 }
 

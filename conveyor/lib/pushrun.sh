@@ -108,12 +108,12 @@ pushresultkey() {
     resultkey=$(printf '%s\n' "$batch$all" "${TEST_TIMEOUT:-}" "$inputs" "$settings" | p_sha256)
 }
 
-# The test files of <worktree> that the landings <"commit card issue">... added or changed, each once. The files that only
+# The test files of <worktree> that the landings <"commit card issue">... added or changed, plus tracked failures, each once. The files that only
 # link to a change run at a release (owner, 2026-12-28: "only changed and failed tests"): a shared file links to most of
 # them, and a push of 30 landings ran 593 files again.
-pushchanged() { # <worktree> <landing>...
-  local wt=$1 l have out=''
-  shift
+pushchanged() { # <worktree> <failed files> <landing>...
+  local wt=$1 failed=$2 l have out=''
+  shift 2
   declare -F testonly >/dev/null || . "$HERE/lib/cardlist.sh" || return 1
   have=$(git -C "$wt" -c core.quotePath=false ls-files) || return 1
   for l; do
@@ -124,7 +124,7 @@ pushchanged() { # <worktree> <landing>...
     out+=$l$'\n'
   done
   out=$(testonly <<<"$out" | nothelpers "$wt") || return 1
-  printf '%s\n' "$out" "$previousFailures" |
+  printf '%s\n' "$out" "$failed" |
     awk 'NR == FNR { have[$0]; next } NF && $0 in have && !seen[$0]++' <(printf '%s\n' "$have") -
 }
 
@@ -146,8 +146,8 @@ pushresume() {
     echo "conveyor: failed push $prev is not in the history of $sha" >&2
     return 1
   fi
-  # A different selection invalidates passes, but the failed files are still due.
-  previousFailures=${results#"$prev"}
+  # Settings or a hand commit can invalidate passes, but a tracked failure still needs a retry.
+  priorfailed=$(jq -r '.failed[]?' "$failedrun") || return 1
   if [ -z "$resultkey" ] || [ "$resultkey" != "$(jq -r .key "$failedrun")" ]; then
     echo "conveyor: push test settings, commands or tools changed or could not be read since $prev" >&2
     return 1
@@ -160,7 +160,7 @@ pushresume() {
     echo "conveyor: a commit since $prev has no recorded landing. Using the usual push tests." >&2
     return 1
   fi
-  links=$(pushchanged "$wt" "${newer[@]}") || return 1
+  links=$(pushchanged "$wt" '' "${newer[@]}") || return 1
   # A fix can remove or rename a test. Only replay paths still tracked on the new commit.
   tracked=$(git -C "$wt" -c core.quotePath=false ls-files) || return 1
   selected=$(jq -c --rawfile links /dev/fd/3 --rawfile tracked /dev/fd/4 '
@@ -187,7 +187,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   shift 3
   local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() own=()
   local rows owed='' saved=() retry=() recovered=() start
-  local failedrun=$tested.failed resultkey='' resume='' carried='[]' previousFailures=''
+  local failedrun=$tested.failed resultkey='' resume='' carried='[]' priorfailed=''
   PUSHPASS='[]'
   PUSHFLAKY=''
   pushlands "$sha" "$@" || { pushreadfail; return 1; }
@@ -260,7 +260,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     mapfile -t fs < <(testtracked "$wt" | grep -vxF -f <(printf '%s\n' "${SUITERUNNERS:-}"))
     what="of ${sha:0:12} $PUSHALL"
   else
-    if ! s=$(pushchanged "$wt" "${lands[@]}"); then
+    if ! s=$(pushchanged "$wt" "$priorfailed" "${lands[@]}"); then
       why='cannot select the test files changed by the landings before the push'
       pushwt "$wt"
       pushreadfail
@@ -268,7 +268,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     fi
     mapfile -t fs < <(awk 'NF && !seen[$0]++' <<<"$s")
     what='changed by the landings since the last push'
-    [ -z "$previousFailures" ] || what+=' or failed in the last push'
+    [ -z "$priorfailed" ] || what+=' or failed in the last push'
   fi
   if [ ${#fs[@]} != 0 ] && [ "$mode" = manifest ] && [ -n "$fc" ]; then
     local cardkey suitekey='' cachewhy=''

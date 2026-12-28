@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases of the loop's push turn (pushturn(), lib/push.sh) after a push that did not go: a failed run of every
-# test file (pushbatchtests all) no longer holds main's commit once the owner picks the linked files (checkheld()); the
+# test file (pushbatchtests all) no longer holds main's commit once the owner picks linked (checkheld()); the
 # fix card of a failed run before the push is named by health and pushed at once past the batch rule (pushfixowed(),
 # redheld()); a push the rule Push when a card lands refused as it started is tried again at once once the rule is on
 # (pushended()); the run that looks for the landing that broke a file is untraced, and a failed run records its file's
