@@ -2,6 +2,7 @@
 # Part of dashboard_limit.py: the requests of Claude Code's and Codex's transcripts, Codex's own reading and history,
 # the billing, the API week and the cache writes.
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -647,6 +648,21 @@ def outside_cost(sources, host, checkout, midnight, now, holders, fm):
     foreman = summary(groups["Foreman"])
     for cli in ("opencode", "antigravity"):
         foreman = ledger_cost(holders, f"foreman/{cli}-spend.jsonl", midnight, now, foreman)
+    # A grouped Foreman shares one state folder, but each project launches its own lanes.
+    for state in _usage.project_states(host, checkout, grouped=False):
+        for cli in ("opencode", "antigravity"):
+            try:
+                with open(os.path.join(state, "lanes", "research", cli + "-unmetered"), "rb") as mark:
+                    try:
+                        fcntl.flock(mark, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        active = True
+                    else:
+                        active = midnight <= int(os.fstat(mark.fileno()).st_mtime) <= now
+            except FileNotFoundError:
+                continue
+            if active:
+                return {"Foreman": foreman, "Lanes": {"tokens": None, "usd": None, "estimate": False, "unmetered": True}}
     return {"Foreman": foreman, "Lanes": summary(groups["Lanes"])}
 
 

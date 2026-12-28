@@ -210,6 +210,70 @@ class RequestCacheAndRows(unittest.TestCase):
                     "records": [{"repo": "sample", "main": str(root / "missing")}]}
             self.assertEqual(limit._usage.foreman_sessions(host, str(root / "local")), {"here"})
 
+    def test_unmetered_research_launch_is_not_zero_lane_spend(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mark = root / "conveyor/state/lanes/research/opencode-unmetered"
+            mark.parent.mkdir(parents=True)
+            mark.touch()
+            os.utime(mark, (MIDWEEK_NOW, MIDWEEK_NOW))
+            for folder in ("projects", "sessions"):
+                (root / folder).mkdir()
+            host = root / "host.json"
+            host.write_text(json.dumps({"records": [{"repo": "a", "main": str(root / "first")},
+                                                     {"repo": "b", "main": tmp}],
+                                        "foreman": {"groups": [["a", "b"]]}}))
+            env = {"PP_HOST": str(host), "CONVEYOR_SCRATCH": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp, "XDG_DATA_HOME": tmp}
+            _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, root / "projects", root / "sessions", [tmp], env)
+            self.assertIsNone(out["outside"]["Lanes"]["tokens"])
+            self.assertIsNone(out["outside"]["Lanes"]["usd"])
+            self.assertTrue(out["outside"]["Lanes"]["unmetered"])
+            self.assertTrue(out["outsidePartial"])
+            # An ended session must not leave every later day unknown.
+            _, later = _run_build("missing", root / "usage", MIDWEEK_NOW + limit.DAY, root,
+                                  root / "projects", root / "sessions", [tmp], env)
+            self.assertFalse(later["outsidePartial"])
+
+    def test_unmetered_lane_does_not_hide_codex_read_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mark = root / "conveyor/state/lanes/research/antigravity-unmetered"
+            mark.parent.mkdir(parents=True)
+            mark.touch()
+            log = root / "sessions/rollout-denied.jsonl"
+            log.parent.mkdir()
+            log.touch()
+            for path in (mark, log):
+                os.utime(path, (MIDWEEK_NOW, MIDWEEK_NOW))
+            env = {"PP_HOST": "", "CONVEYOR_SCRATCH": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp, "XDG_DATA_HOME": tmp}
+
+            def deny_log(path, *args, **kwargs):
+                if path == str(log):
+                    raise PermissionError(13, "denied", path)
+                return open(path, *args, **kwargs)
+
+            with mock.patch.object(limit._requests, "open", deny_log, create=True):
+                _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, root / "projects", log.parent, [tmp], env)
+            self.assertTrue(out["outside"]["Lanes"]["unmetered"])
+            self.assertTrue(out["outside"]["Foreman"]["partial"])
+
+    def test_unused_cli_does_not_warn_about_unread_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            projects = root / "projects"
+            projects.mkdir()
+            log = projects / "sessions.jsonl"
+            log.write_text(_claude_line(MIDWEEK_NOW, "only", tmp))
+            os.utime(log, (MIDWEEK_NOW, MIDWEEK_NOW))
+            env = {"PP_HOST": "", "CONVEYOR_SCRATCH": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp + "/review", "XDG_DATA_HOME": tmp}
+            _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, projects, root / "sessions", [tmp], env)
+            self.assertEqual(out["today"]["requests"], 1)
+            self.assertFalse(out["outsidePartial"])
+            # A missing Claude folder is harmless too, but a non-directory still signals a failed read.
+            for folder, partial in ((root / "absent", False), (log, True)):
+                _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, folder, root / "sessions", [tmp], env)
+                self.assertEqual(out["outsidePartial"], partial)
+
     def test_outside_sessions_are_priced_separately_from_cards_and_personal_work(self):
         # Bug: the project filter lost lanes and temporary worktrees, and the machine total included personal work.
         with tempfile.TemporaryDirectory() as tmp:

@@ -28,4 +28,9 @@ test('Cost keeps the card total separate and never counts an unpriced session as
   const missing = context.sessionCosts(cards, sessions);
   assert.equal(missing.at(-1)[1].tokens, null);
   assert.equal(missing.at(-2)[1].missing, true);
+  // An unmetered lane used to replace the warning about unread sessions.
+  const warnings = context.sessionWarnings({ Lanes: { unmetered: true }, Foreman: { partial: true } });
+  assert.equal(warnings.length, 2);
+  assert.match(warnings.join(' '), /OpenCode/);
+  assert.match(warnings.join(' '), /could not read all Claude or Codex sessions/);
 });

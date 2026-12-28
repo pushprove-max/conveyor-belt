@@ -61,6 +61,13 @@ class TodayExact(unittest.TestCase):
             r = snapmain.out(snapfix.inputs([c], []))["cost"]
         self.assertEqual([r["today"], r["todayEstimate"], r["todayExact"]], [451, 1, 450], "yesterday's $7 in neither")
 
+    def test_unread_build_must_not_leave_a_known_daily_token_total(self):
+        steps = [{"step": "build", "time": "2026-11-10T12:00:00Z", "tokens": {"codex": 90}},
+                 {"step": "build", "time": "2026-11-10T12:10:00Z", "unread": "truncated"}]
+        c = snapfix.card("e3", 9, "landed", "2026-11-10T12:00:00Z", "2026-11-10T12:20:00Z", steps=steps)
+        with snapfix.awayzone():
+            self.assertIsNone(snapmain.out(snapfix.inputs([c], []))["cost"]["todayTokens"])
+
     def test_today_exact_counts_split_calls_in_daily_limit(self):
         """Bug caught: split checks counted on the Board but were missing from the daily limit."""
         steps = [{"step": "build", "time": "2026-11-10T12:00:00Z", "usd": 450},

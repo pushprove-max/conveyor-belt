@@ -3079,6 +3079,10 @@ The Board reads Foreman and lane sessions on this machine. It gets plan and self
 project's snapshot on the build machine. If a snapshot lacks these costs, the Board shows a warning.
 The token counts include cache writes and exclude cache reads. The Board reads the Claude and Codex logs for
 current and former Foreman sessions and lane work folders. This includes the Foreman's own Codex folder.
+The Board cannot read usage for OpenCode or Antigravity research lanes. Each day one runs, including
+the day it ends, the Board shows a warning, **unknown** for lane tokens and **no price** for lane costs.
+The combined row shows the same. If the Board also cannot read Claude or Codex sessions, it shows both warnings.
+If the Board cannot read a card step's usage, both token totals that include it show **unknown**.
 Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan or self-heal call.
 Calls with no record stay out of these rows.
 
