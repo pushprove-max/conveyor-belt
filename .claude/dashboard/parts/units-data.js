@@ -19,8 +19,12 @@
     needs: new Set(['board', 'machine', 'needs']),
     landed: new Set(['board', 'machine', 'landed']),
   };
-  function panelImpact(id, tab) {
+  function panelImpact(id, tab, before, after) {
     if (!PULSE_PANELS.has(id)) return 'ignore';
+    if (id === 'health' && (tab === 'board' || tab === 'landed')) {
+      const failures = part => rows(part?.data?.records).filter(r => r.pushError).map(r => [r.repo, r.pushError]);
+      if (JSON.stringify(failures(before)) !== JSON.stringify(failures(after))) return 'body';
+    }
     return !TAB_PANELS[tab] || TAB_PANELS[tab].has(id) ? 'body' : 'chrome';
   }
   function partReply(body, id, repo) {
@@ -70,6 +74,7 @@
       repo: board.repo, ...header(panels, board, !project && groups.length > 1),
       ...dock(board.repo ? board : {}), groups, belt, needs, landed, total, foremen, faults, limit: data('health')?.limit,
       counts: [belt.length, count('queue'), count('waits'), needs.length, total],
+      pushCount: count('unpushed') ?? unknown,
       machineState: machine?.state, board, release: rows(data('release')?.records).find(r => r.repo === board.repo)?.release,
     };
   }
@@ -175,29 +180,77 @@
     const landed = source
       .filter(c => !window.DASH_SPLIT.splitUmbrella(c)).map(c => {
         const review = rows(c.rounds).at(-1);
-        return { ...c, repo, verdict: [review?.verdict, review?.round && 'r' + review.round].filter(Boolean).join(' '),
-          push: pushState(c) };
+        return { ...c, name: fixedName(c.name), repo, verdict: [review?.verdict, review?.round && 'r' + review.round].filter(Boolean).join(' '),
+          ...pushState(c) };
       });
     return { landed, total: day?.byRepo?.[repo]?.count ?? b.today?.landed ?? p?.landedToday ?? landed.length };
   }
+  const unknown = 'not known';
+  const fixedName = name => name?.replace(/^Main is red (?=\([a-f0-9]+\)$)/i, 'Fixed main ');
   function pushState(c) {
-    if (c.pushed) return '';
+    if (c.pushed) return { push: 'pushed', pushTone: 'ok' };
     const state = c.track?.steps?.[5]?.state;
-    if (state === 'failed') return 'Push failed';
-    if (state === 'now') return 'pushing';
-    return c.pushed === false ? 'unpushed' : '';
+    if (state === 'failed' || state === 'now') return { push: 'in this push', pushTone: state === 'now' ? 'info' : 'subdued' };
+    return { push: c.pushed === false ? 'waits for push' : unknown, pushTone: 'subdued' };
   }
-  function pushInfo(b) {
-    const last = b.pushLast;
-    const tail = b.unpushed && b.unpushed.length + ' unpushed';
-    if (b.pushing) {
-      const head = join(b.pushing.stale ? 'Push stalled' : 'Pushing', b.pushing.stage, b.pushing.sha?.slice(0, 7));
-      return { text: join(head, tail), head, at: null, tail };
+  function starts(rules) {
+    if (rules?.push === false) return 'Use Push now';
+    if (rules?.pushbatch === false) return rules.push ? 'After each landing' : unknown;
+    const when = rules?.pushbatchwhen;
+    if (!rules?.pushbatch || !when) return unknown;
+    const at = typeof when === 'number' ? when + (when === 1 ? ' landing' : ' landings') : when + ' UTC';
+    return 'At ' + at + ', or when the belt is empty';
+  }
+  function pushInfo(b, error, landed, unpushed) {
+    const run = b.pushing?.stale ? null : b.pushing;
+    const manual = b.control?.rules?.push === false;
+    const carried = new Set(rows((run || error)?.cards).map(c => c.card));
+    const byCard = new Map(landed.map(c => [c.card, c]));
+    const current = [], waiting = [], facts = [];
+    for (const item of rows(unpushed)) {
+      const c = byCard.get(item.card);
+      // With automatic pushes off, even a failed push's landings have a pending Push step.
+      if (c && manual && !run && carried.has(item.card)) c.push = 'in this push';
+      const inside = c ? c.push === 'in this push' : carried.has(item.card);
+      (inside ? current : waiting).push(c || { ...item, name: fixedName(item.name), time: item.since });
     }
-    const head = last && join(last.by === 'now' ? 'Push now' : 'Push', last.sha?.slice(0, 7), last.ok ? 'passed' : last.why || 'failed');
-    const at = last?.time && Number.isFinite(Date.parse(last.time)) ? last.time : null;
-    const push = last && join(head, duration(seconds(last.time)) + ' ago');
-    return { text: join(push, tail), head, at, tail };
+    const n = unpushed ? current.length : unknown;
+    const size = n + (n === 1 ? ' landing' : ' landings');
+    const info = { current: current.reverse(), waiting: waiting.reverse(), facts };
+    if (run) {
+      const files = run.files;
+      const testing = files || run.stage === 'tests';
+      const done = files?.done?.length, chosen = files?.chosen?.length;
+      const progress = (done ?? unknown) + ' of ' + (chosen ?? unknown) + ' test files';
+      return { ...info, head: size + ' in one push', tag: testing ? 'Testing' : 'Pushing', tone: 'info',
+        text: testing ? progress + ' · ' + (files?.failed?.length ?? unknown) + ' failed' : run.stage || unknown,
+        at: run.started, running: true, bar: chosen && done != null ? { done, chosen, progress } : null };
+    }
+    if (error) {
+      const fix = error.fix, failed = error.failedChecks;
+      const unit = failed?.[0]?.startsWith('batch ') ? 'check' : 'test file';
+      const needsFix = error.kind === 'check' && fix?.state !== 'landed';
+      const commit = error.sha?.slice(0, 7);
+      const name = fix?.name || byCard.get(fix?.card)?.name || (commit ? 'Main is red (' + commit + ')' : fix?.card || unknown);
+      const state = fix?.state === 'build' ? 'building' : fix?.state;
+      facts.push(['First failure', failed?.[0] || error.check || unknown],
+        ['Fix card', fix ? join(state === 'landed' ? fixedName(name) : name, state || unknown) : unknown],
+        ['Next', fix?.needsYou ? 'Check Needs you' :
+          manual ? starts(b.control.rules) + (needsFix ? ' when the fix lands' : '') :
+          needsFix ? 'The push runs again when the fix lands' : state === 'landed' ? 'The push runs again' : 'Conveyor tries again']);
+      return { ...info, head: size + ' in this push', tag: 'Push failed', tone: 'bad', at: error.time,
+        text: failed ? failed.length + ' ' + unit + (failed.length === 1 ? '' : 's') + ' failed' : unknown };
+    }
+    if (waiting.length) {
+      facts.push(['Starts', starts(b.control?.rules)]);
+      return { ...info, head: 'no push is running', tag: 'Waiting', tone: 'warn',
+        text: waiting.length + (waiting.length === 1 ? ' landing waits' : ' landings wait') + ' for the next push' };
+    }
+    const last = b.pushLast;
+    if (!unpushed || last?.ok !== true || last.started === false)
+      return { ...info, head: unpushed ? 'nothing waits' : unknown, tag: unknown, tone: 'subdued', text: unknown };
+    return { ...info, head: 'nothing waits', tag: 'Pushed', tone: 'ok',
+      text: last?.sha?.slice(0, 7) || unknown, at: last?.time };
   }
   function pick(b, p, belt) {
     const queue = b.queue, waits = b.waits?.filter(c => !c.forced) ?? p?.waiting;
@@ -208,6 +261,7 @@
     const next = fu.next.length + fu.issues.length;
     const heldCount = fu.held.length + rows(b.held).filter(c => c.followup).length;
     return { queue, waits, ready: rows(queue).slice(0, 5),
+      emptyPick: queue?.length === 0 && waits?.length === 0 && !b.open?.umbrellas?.length && !fu.next.length,
       queueCount: join((queue?.length ?? '—') + ' ready', (waits?.length ?? '—') + ' wait'),
       parents: rows(b.open?.umbrellas), held: [...held].map(([rule, n]) => n + ' ' + rule).join(' · '),
       follow: { belt: fu.belt.length, next, held: heldCount, cards: fu.next, total: fu.belt.length + next + heldCount },
@@ -249,12 +303,15 @@
     const lanes = rows(data('lanes')?.records).find(here);
     const paused = p?.mode === 'pause' || b.control?.mode === 'pause' || p?.state === 'paused';
     const mode = b.control?.mode ?? p?.mode;
-    const push = pushInfo(b);
+    const day = today(b, p, data('landed'));
+    const health = rows(data('health')?.records).find(here);
+    const unpushed = b.unpushed ?? health?.unpushed;
+    const push = pushInfo(b, health?.pushError, day.landed, unpushed);
     return { repo, belt, paused, mode, requeue: belt.filter(c => !c.stays).length,
       debug: projectTests?.testSummary?.debug ?? rows(projectTests?.testActions?.actions).filter(a => a.action === 'debug' && a.round),
-      ...stoppedCards(b, p, data('needs')), ...today(b, p, data('landed')),
+      ...stoppedCards(b, p, data('needs')), ...day,
       slots: (p?.used ?? belt.length) + '/' + (p?.cap ?? b.cap ?? '—'),
-      ...pick(b, p, belt), push: push.text, pushInfo: push, map: mapText(map), testsFault, lanes: laneRows(lanes) };
+      ...pick(b, p, belt), unpushed, push, map: mapText(map), testsFault, lanes: laneRows(lanes) };
   }
   function header(panels, board, all) {
     const machine = panels.machine?.data;

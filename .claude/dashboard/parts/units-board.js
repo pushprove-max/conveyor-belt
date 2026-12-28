@@ -28,7 +28,7 @@
   const row = (...children) => line('row', ...children);
   const dim = s => part('muted', s);
   const band = (name, right) => line('band', part('band-title', name), dim(right));
-  const cost = c => part('mono cost', c.push || (Number.isFinite(c.usd) ? money(c.usd, c.estimate) : '–'));
+  const cost = c => part('mono cost', Number.isFinite(c.usd) ? money(c.usd, c.estimate) : '–');
   const label = c => part('mono ident', (c.followup ? 'fu ' : '') + id(c));
   const title = c => part('grow', c.title || c.name);
   function ageSpan(cls, iso, { offset = 0, suffix = '', mode = 'took' } = {}) {
@@ -63,6 +63,7 @@
     el.max = of;
     el.value = done;
     el.setAttribute('aria-label', ariaLabel);
+    if (caption === null) return el;
     return line('inline grow', el, typeof caption === 'string' ? part('mono', caption) : caption);
   }
   function weeklyMeter(l) {
@@ -267,13 +268,29 @@
     for (const c of v.belt) out.append(row(label(c), activity(c, true), part('tag subdued', c.tool), dim(c.since && clock(c.since))));
   }
 
-  function pushRow(g, pickRow) {
-    if (!g.pushInfo?.at) return g.push ? pickRow([], part('mono', g.push)) : null;
-    const span = h('span', 'mono');
-    if (g.pushInfo.head) span.append(part('', g.pushInfo.head), ' · ');
-    span.append(ageSpan('', g.pushInfo.at, { suffix: ' ago' }));
-    if (g.pushInfo.tail) span.append(' · ', part('', g.pushInfo.tail));
-    return pickRow([], span);
+  function pushes(out, v) {
+    for (const { repo, push: p } of v.groups) {
+      const head = band('Push', join(repo, p.head));
+      if (p === v.groups[0].push) head.id = 'push';
+      const status = line('row pb-head', part('tag ' + p.tone, p.tag), part(p.tag === 'Pushed' ? 'mono grow' : 'grow', p.text));
+      if (p.at) status.append(ageSpan('muted', p.at, { suffix: p.running ? '' : ' ago' }));
+      else if (p.tag !== 'Waiting' && p.tag !== 'not known') status.append(dim('not known'));
+      out.append(head, status);
+      if (p.bar) out.append(line('row pb-bar', meter(p.bar.done, p.bar.chosen, null, p.bar.progress)));
+      for (const [key, value] of p.facts) out.append(line('row pb-fact', dim(key), part(key === 'First failure' ? 'mono' : 'grow', value)));
+      for (const [name, cards] of [['In this push', p.current], ['Waiting for the next push', p.waiting]]) {
+        if (!cards.length) continue;
+        const fold = h('details', 'pb-fold'), key = repo + '/' + name;
+        const summary = h('summary', '', name + ' ');
+        summary.append(dim(cards.length));
+        fold.append(summary);
+        fold.open = open.has(key);
+        fold.ontoggle = () => fold.open ? open.add(key) : open.delete(key);
+        for (const c of cards) fold.append(line('row pb-item', dim(c.time ? clock(c.time) : 'not known'), label(c),
+          part('grow', c.title || 'not known')));
+        out.append(fold);
+      }
+    }
   }
   function picks(out, v) {
     for (const g of v.groups) {
@@ -292,15 +309,15 @@
         part('grow', '← ' + (c.waitsFor?.map(n => '#' + n).join(', ') || c.title || '—'))));
       const info = join(g.follow.total && 'follow-ups: ' + g.follow.next + ' next · ' + g.follow.held + ' held', g.held && 'held back: ' + g.held);
       if (info) out.append(pickRow([], dim(info)));
-      const pr = pushRow(g, pickRow);
-      if (pr) out.append(pr);
+      else if (g.emptyPick) out.append(pickRow([], dim('nothing to pick')));
     }
   }
   function landings(out, v, full) {
     const list = full ? v.landed : v.landed.slice(0, 5);
     out.append(band('Landed today · ' + v.total, full ? v.spend : list.length + ' of ' + v.total));
     for (const c of list) out.append(line('row landed-row', dim(c.time && clock(c.time)), part('ok', '✓'), label(c), title(c),
-      part(c.verdict.startsWith('NO-GO') ? 'tag warn' : 'tag ok', c.verdict), cost(c)));
+      line('pb-tags', part('tag ' + c.pushTone, c.push),
+        part(c.verdict.startsWith('NO-GO') ? 'tag warn' : 'tag ok', c.verdict)), cost(c)));
     if (full && v.total > list.length) out.append(row(dim('+' + (v.total - list.length) + ' more landed earlier today')));
   }
   function partFaults(out, v) {
@@ -320,7 +337,10 @@
     out.append(machine);
     if (tab === 'needs' || tab === 'board') needs(out, v, select, tab === 'board');
     if (tab === 'belt' || tab === 'board') builds(out, v, tab === 'belt');
-    if (tab === 'board') picks(out, v);
+    if (tab === 'board') {
+      pushes(out, v);
+      picks(out, v);
+    }
     if (tab === 'landed' || tab === 'board') landings(out, v, tab === 'landed');
     if (tab === 'board') lanes(out, v);
     if (tab === 'actions') window.UNITS.actions(out, v);

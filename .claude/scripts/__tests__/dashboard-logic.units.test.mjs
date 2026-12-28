@@ -119,7 +119,76 @@ test('Pulse shows no Push failed on a retry and leaves later landings out of the
     track: { steps: [...Array(5), { state }] } }));
   const board = { repo, unpushed: cards, pushing: { sha: 'abc' } };
   const view = window.UNITS.read({ board: { data: board }, landed: { data: { cards } } });
-  assert.deepEqual(Array.from(view.landed, c => c.push), ['pushing', 'unpushed']);
+  assert.deepEqual(Array.from(view.landed, c => c.push), ['in this push', 'waits for push']);
+  assert.equal(view.groups[0].push.waiting[0].card, 'c1');
+});
+
+test('Pulse keeps later landings out of a failed push and clears its failure on retry', () => {
+  const repo = 'one';
+  const cards = Array.from({ length: 7 }, (_, i) => ({ repo, card: 'c' + i, pushed: false, usd: 2,
+    track: { steps: [...Array(5), { state: i < 4 ? 'failed' : 'todo' }] } }));
+  const board = { repo, unpushed: cards };
+  const pushError = { kind: 'check', sha: 'abc1234def', failedChecks: ['first.test', 'other.test'], fix: { state: 'build' } };
+  const health = { data: { records: [{ repo, pushError }] } };
+  const read = () => window.UNITS.read({ board: { data: board }, landed: { data: { cards } }, health });
+  const view = read(), push = view.groups[0].push;
+  assert.equal(view.pushCount, 7);
+  assert.equal(push.tag, 'Push failed');
+  assert.equal(push.text, '2 test files failed');
+  assert.deepEqual([push.current.length, push.waiting.length], [4, 3]);
+  assert.deepEqual(Array.from(push.facts, f => f[1]), ['first.test', 'Main is red (abc1234) · building', 'The push runs again when the fix lands']);
+  assert.ok(view.landed.every(c => c.push !== 'Push failed' && c.usd === 2));
+  assert.equal(window.UNITS.panelImpact('health', 'board', null, health), 'body');
+  board.pushing = { stage: 'tests', files: { chosen: ['first.test'] } };
+  assert.equal(read().groups[0].push.text, 'not known of 1 test files · not known failed');
+});
+
+test('Pulse keeps a failed manual batch together despite pending tracks and never promises an automatic retry', () => {
+  const repo = 'one';
+  const cards = Array.from({ length: 7 }, (_, i) => ({ repo, card: 'c' + i, pushed: false,
+    track: { steps: [...Array(5), { state: 'todo' }] } }));
+  const board = { repo, control: { rules: { push: false } }, unpushed: cards };
+  const pushError = { cards: cards.slice(0, 4), kind: 'check', failedChecks: ['batch lint'] };
+  const health = { data: { records: [{ repo, pushError }] } };
+  const read = () => window.UNITS.read({ board: { data: board }, landed: { data: { cards } }, health });
+  const view = read(), push = view.groups[0].push;
+  assert.equal(window.UNITS.panelImpact('health', 'landed', null, health), 'body');
+  assert.deepEqual([push.current.length, push.waiting.length], [4, 3]);
+  assert.ok(view.landed.every(c => c.push === (pushError.cards.some(x => x.card === c.card) ? 'in this push' : 'waits for push')));
+  assert.equal(push.text, '1 check failed');
+  assert.equal(push.facts[2][1], 'Use Push now when the fix lands');
+  pushError.failedChecks = ['first.test'];
+  assert.equal(read().groups[0].push.text, '1 test file failed');
+  delete pushError.failedChecks;
+  for (const kind of ['transport', 'timeout']) {
+    pushError.kind = kind;
+    assert.equal(read().groups[0].push.facts[2][1], 'Use Push now');
+  }
+});
+
+test('Pulse never dates a successful push from a refusal or failure', () => {
+  const pushLast = { started: false, ok: false, sha: null, time: '2026-01-01T00:00:00Z' };
+  const board = { repo: 'one', unpushed: [], pushLast };
+  for (const [started, ok] of [[false, false], [true, false], [false, true]]) {
+    Object.assign(pushLast, { started, ok });
+    const push = window.UNITS.read({ board: { data: board } }).groups[0].push;
+    assert.notEqual(push.tag, 'Pushed');
+    assert.equal(push.at, undefined);
+  }
+});
+
+test('Pulse uses the waiting project’s count or UTC rule and keeps unknown counts distinct from zero', () => {
+  const rules = { pushbatch: true, pushbatchwhen: 5 };
+  const two = { repo: 'two', control: { rules }, unpushed: Array.from({ length: 4 }, (_, i) => ({ card: 'c' + i })) };
+  const board = { repo: 'one', unpushed: [], others: { two } };
+  const read = () => window.UNITS.read({ board: { data: board } });
+  const push = read().groups[1].push;
+  assert.equal(push.text, '4 landings wait for the next push');
+  assert.equal(push.facts[0][1], 'At 5 landings, or when the belt is empty');
+  rules.pushbatchwhen = '16:30';
+  assert.equal(read().groups[1].push.facts[0][1], 'At 16:30 UTC, or when the belt is empty');
+  delete two.unpushed;
+  assert.equal(read().pushCount, 'not known');
 });
 
 test('the compact list excludes Foreman-owned blocks, forced waits and split parents from owner and landing totals', () => {

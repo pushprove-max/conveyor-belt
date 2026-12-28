@@ -26,7 +26,7 @@ lanes, it also checks the main checkout of a lane worktree recorded in `records[
 `records[].lanes.fast.worktree`.
 
 The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
-waiting and in need of your help. Press **1** for **Board**, **2** for the actions tab,
+waiting, landed but not pushed, and in need of your help. Press **1** for **Board**, **2** for the actions tab,
 **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
 To open or close the machine details, press **m** or choose **Machine** at the bottom of the pane.
 
@@ -36,6 +36,12 @@ Choose a **Build matrix** row for the live command or test count. When tests run
 the bar counts finished files and the label shows the current file number. The six bars show Build, Review, Fix,
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
 **Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
+Each row shows the cost and a tag for its push. A landed fix card reads **Fixed main** with the commit.
+Choose **Push** in the top strip to see each project's push above Pick order. Open **In this push** or
+**Waiting for the next push** to see the landings. While tests run, the bar shows how many files have finished.
+If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
+the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
+When nothing waits and the last push succeeded, **Pushed** shows the commit and how long ago the push ended.
 In card titles and section headings, the pane shows text between backticks as code.
 Choose **Ready** or **Wait** to see Pick order. When Pulse shows more than one project, each Pick order row shows its
 project tag. You can undo Pause or resume a paused project and undo that.
@@ -720,7 +726,7 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
-  - **Landed today** and Pulse show **Pushing** for each landing in the current push. If the push fails, only
+  - **Landed today** shows **Pushing** for each landing in the current push. If the push fails, only
     those landings show **Push failed**. Later landings wait for the next push.
   - In **Landed today**, **What it built** lists what the commit changed. **Decisions & other changes** lists
     choices and changes outside the request, if any. If Conveyor could not write the notes, **Release notes not

@@ -283,6 +283,8 @@ def pusherror(rec, old, ahead, red, ctx):
         run = [y.get("timedOut") is True and y.get("sha") == x.get("sha") for y in reversed(f)]
         o["timeouts"] = run.index(False) if False in run else len(run)
     if x.get("kind") == "check":
+        if x.get("failedChecks") is not None:
+            o["failedChecks"] = x["failedChecks"]
         o["fix"] = fixof(x.get("check"), red, cards(rec), old, ctx)
     return o
 

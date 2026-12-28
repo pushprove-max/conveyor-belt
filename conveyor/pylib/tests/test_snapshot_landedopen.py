@@ -81,11 +81,14 @@ class PushBatch(unittest.TestCase):
             for n, card, sha in ((4, asmfix.LANDED, a), (5, asmfix.OPEN, b), (6, asmfix.UNPUSHED, later)):
                 lines.extend([asmfix.line(card, n, "picked", "01:00:00"),
                               asmfix.line(card, n, "landed", "02:00:00", sha=sha, product=True)])
-            lines.append(asmfix.line(asmfix.OPEN, 5, "push", "03:00:00", sha=tip, result="fail", kind="check", check="lint"))
+            lines.append(asmfix.line(asmfix.OPEN, 5, "push", "03:00:00", sha=tip, result="fail", kind="check",
+                                     check="a.test", failedChecks=["a.test", "b.test"]))
             asmfix.write(os.path.join(st, "cards.jsonl"), "\n".join(lines) + "\n")
             rc, out, err = asmfix.run_in(st, args)
             self.assertEqual(rc, 0, err)
             record = json.loads(out)
+            # Pulse lost the file count when health kept only the first check.
+            self.assertEqual(record["health"]["pushError"]["failedChecks"], ["a.test", "b.test"])
             self.assertEqual({r["issue"]: r["track"]["steps"][5]["state"] for r in record["landed"]},
                              {4: "failed", 5: "failed", 6: "todo"})
             self.assertEqual([c["issue"] for c in record["needsYou"]["blocked"][0]["unpushed"]], [4, 5])

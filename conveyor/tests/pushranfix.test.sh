@@ -466,6 +466,7 @@ t_batchsecondfile() {
   loop control rules push=on pushbatch=on pushbatchwhen=2 pushbatchtests=all >/dev/null || fail "batch rules"
   pushnow
   first=$(st 'select(.step == "push" and .kind == "check") | .check')
+  loop health | jq -e '.pushError.failedChecks | length == 2' >/dev/null || fail "health lost the second failed file in Pulse"
   jq -e --arg first "$first" '.reds[0].cases |= map(select(.file != $first)) |
     select(.reds[0].cases | length == 1)' "$ST/mainred.json" > "$ST/remaining" &&
     mv "$ST/remaining" "$ST/mainred.json" || fail "could not leave only the second failure"
