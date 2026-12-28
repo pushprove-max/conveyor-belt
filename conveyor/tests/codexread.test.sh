@@ -5,6 +5,76 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 
+# Two names for /tmp or missing mount points under read-only shots.d broke Codex before the first command.
+t_codexmounts() {
+  cxroundsetup
+  fx_wt : b.txt one
+  cat > "$STUB/cx-cmd" <<'EOF'
+if [[ $OSTYPE == linux* ]]; then
+  [[ $TMPDIR == /tmp ]] || exit 1
+  for path in "$PWD.shots.d"/{.agents,.codex,.git}; do
+    [[ -d $path ]] || exit 2
+  done
+fi
+echo two >> a.txt
+cxstart th-1 100 60 7
+echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":7}}'
+EOF
+  fx_in 'cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'
+  [ "$RC" = 0 ] && grep -qx two "$FXWT/a.txt" || fail "Codex mount preparation failed: $(cat "$T/$CASE/run.out")"
+}
+
+# The builder's read-only data mount used to prevent Codex writing its rollout.
+t_codexmount() {
+  cxroundsetup
+  fx_wt : a.txt base
+  fx_in 'cd "$FXWT" && mkdir "$FXWT.briefs" && cxcardargs || exit 1
+    data=$(p_realpath "${VERSIONS%/*}") && home=$(p_realpath "$CODEX_HOME") || exit 2
+    KEEP=(); p_darwin() { return 1; }; buildersandbox "$FXWT" codex || exit 3
+    [[ " ${KEEP[*]} " == *" --ro-bind $data $data "*"--bind $home $home "* ]] || exit 4
+    KEEP=(); p_darwin() { return 0; }; buildersandbox "$FXWT" codex || exit 5
+    [[ " ${KEEP[*]} " == *" CXHOME=$home "*" (require-not (subpath (param \"CXHOME\")))"* ]]'
+  [ "$RC" = 0 ] || fail "Codex rollout folder not writable inside the data mount ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A build and fix used to load personal instructions and hooks. Renewing the login must reach the same thread.
+t_codexcardhome() {
+  cxwarm 'echo renewed > "$CODEX_HOME/new"; mv "$CODEX_HOME/new" "$CODEX_HOME/auth.json"'
+  [ "$(cat "$STUB/cx-homes")" = "$(printf '%s\n' "$CXTESTHOME first" "$CXTESTHOME renewed")" ] &&
+    [ "$(readlink "$CXTESTHOME/auth.json")" = "$CODEX_HOME/auth.json" ] &&
+    [ ! -e "$CXTESTHOME/AGENTS.md" ] && [ ! -e "$CXTESTHOME/hooks.json" ] &&
+    [ -f "$CODEX_HOME/AGENTS.md" ] && [ -f "$CODEX_HOME/hooks.json" ] &&
+    [ "$(jq -r .resumedFix "$T/$CASE/fix")" = true ] || fail "wrong Codex home or login: $(cat "$STUB/cx-homes")"
+}
+
+# Losing the old rollout on upgrade would send a resumed fix to an empty home.
+t_codexoldhome() {
+  cxwarm 'mv "$CXHOME/sessions/2026/"*.jsonl "$CODEX_HOME/sessions/2026/" || exit 7'
+  [ "$(tail -1 "$STUB/cx-homes")" = "$CODEX_HOME first" ] &&
+    [ "$(jq -r .resumedFix "$T/$CASE/fix")" = true ] || fail "the fix lost the pre-upgrade thread: $(cat "$STUB/cx-homes")"
+}
+
+# Charging the build again on resume would price the fix at $0.045 instead of $0.015.
+t_codexhomeprice() {
+  cxroundsetup
+  seatset model gpt-6.1-sol
+  cat > "$STUB/cx-cmd" <<'EOF'
+if [[ " $* " == *" resume th-1 "* ]]; then set -- 15000 1500; else set -- 10000 1000; fi
+cxstart th-1 "$1" 0 "$2"
+echo '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":5000}}}}' >> "$(cxrollof th-1)"
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
+echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":$1,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":$2}}"
+EOF
+  fx_wt : a.txt base
+  fx_in 'echo "{}" > "$FXWT.settings"
+    for step in build fix; do
+      fields=$(session1 "$FXWT" brief "$step" "${step/build/builder}") && record c7 7 "$step" ok "$fields" || exit 1
+      jq -s --arg s "$step" "map(select(.step == \$s))" "$ST/cards.jsonl" | stepsusd
+    done > "$T/$CASE/prices"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/prices")" = $'0.03\n0.015' ] ||
+    fail "wrong build and resumed fix prices: $(cat "$T/$CASE/prices" "$T/$CASE/run.out"); $(st .usage)"
+}
+
 # A completed fix used to charge every earlier turn again. These are the token_count totals at three
 # successive task_complete events in a Codex exec 0.179.0 rollout, with the thread id replaced.
 t_codexrounds() {
@@ -87,6 +157,35 @@ codexreadok() {
   shift
   got=$(printf '%s\n' "$@" | jq -Rn --arg m cx-1 --arg e low --argjson s 1 --argjson run null "$CPDEFS$(<"$SRC/jq/codexusage.jq")$(<"$SRC/jq/codexread.jq") | .ok")
   [ "$got" = "$want" ] || fail "Codex ok was $got, expected $want for $*"
+}
+
+# A resumed turn counted the build's checks, and a step above one in four never reached self-heals.
+t_codexchecks() {
+  setup '[]'
+  fx_wt : b.txt one
+  export CODEX_HOME=$T/$CASE/codex-home
+  local d=$CODEX_HOME/sessions
+  mkdir -p "$d"
+  echo GO > "$STUB/codex-answer"
+  jq -cn '{type:"thread.started",thread_id:"th-7"},
+    (range(4) | {type:"item.completed",item:{type:"command_execution"}}),
+    {type:"turn.completed",usage:{input_tokens:100,cached_input_tokens:60,output_tokens:7}}' > "$STUB/codex-usage"
+  jq -cn '("old","now") | {timestamp:"2026-01-01T00:00:00Z",payload:{type:"task_started",turn_id:.}}' > "$d/rollout-test-th-7.jsonl"
+  jq -cn '{payload:{source:{subagent:{other:"guardian"}},parent_thread_id:"th-7"}},
+    (["old","now"][] | {payload:{type:"task_started",turn_attribution:{parent_turn_id:.}}},
+      {payload:{role:"user",content:[{text:">>> APPROVAL REQUEST START\n"},{text:"Planned action JSON:\n"},
+        {text:({tool:"apply_patch",patch:"private"}|tojson)}]}})' > "$d/rollout-test-guardian.jsonl"
+  fx_in 'REVIEW_TIMEOUT=60
+    f=$(codexreview "$FXWT" brief instructions cx-1 low) &&
+      record c7 7 review ok "$f" &&
+      p=$(jq -cn "{stats:{approvals:{checks:2,commands:1,causes:{patch:2}}},sec:1}") &&
+      f=$(jq -c --argjson p "$p" "$APIFOLD" <<<"$f") &&
+      record c7 7 fix ok "$f" &&
+      record c7 7 blocked blocked "$(jq -c "{reason: \"failed\", spent: (. + {step: \"build\"})}" <<<"$f")"'
+  [ "$RC" = 0 ] && [ "$(st '(.spent // .).stats.approvals.checks')" = $'1\n3\n3' ] &&
+    jq -se 'length == 2 and (.[0].finding | contains("fix")) and (.[1].finding | contains("build"))
+      and all(.[].finding; contains("3 approval checks for 5 commands") and contains("patch") and (contains("private")|not))' "$ST/selfheals.jsonl" >/dev/null \
+    || fail "Codex review threshold or retry count: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl" "$ST/selfheals.jsonl")"
 }
 
 # A turn hid the first request's cache miss and both judges lost cacheFirst on the way to the record.
@@ -208,8 +307,8 @@ EOF
     watch "$p" "$d/out" "$d/live2" build cx-1 codex low codex
     u2=$(jq -c ".usage" <<<"$WATCHED")
     u3=$(liveusage | jq -c "$CODEXUSAGE[.] | codexusage | {input, write, write1h: 0, read, output}")
-    printf "%s\n%s\n%s\n" "$u1" "$u2" "$u3"'
+    printf "%s\n%s\n%s\n" "$u1" "$u2" "$u3" > "$d/usage"'
   local want='{"input":5,"write":2,"write1h":0,"read":6,"output":3}'
-  [ "$RC" = 0 ] && [ "$(cat "$d/run.out")" = "$want"$'\n'"$want"$'\n'"$want" ] \
-    || fail "watch() or liveusage() for Codex rollout and turn.completed disagreed with codexusage (exit $RC): $(cat "$d/run.out")"
+  [ "$RC" = 0 ] && [ "$(cat "$d/usage")" = "$want"$'\n'"$want"$'\n'"$want" ] \
+    || fail "watch() or liveusage() for Codex rollout and turn.completed disagreed with codexusage (exit $RC): $(cat "$d/usage" "$d/run.out")"
 }

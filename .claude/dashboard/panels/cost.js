@@ -164,12 +164,17 @@ window.DASH_APP.panel({
     // Empty only when both readings came back and both say nothing was spent: a reading that failed is said, by
     // render, never passed off as "no spend".
     const none = (s) => Boolean(s) && s.todayUsd === 0 && s.weekUsd === 0;
-    return !d.sessions?.outside && none(d.cards) && Boolean(d.cards.perCard) && d.cards.perCard.length === 0 && none(d.sessions);
+    return !d.sessions?.outside && !d.costAlerts?.length && none(d.cards) && Boolean(d.cards.perCard) && d.cards.perCard.length === 0 && none(d.sessions);
   },
   empty(el, ctx) { el.append(ctx.state('empty', 'No spend in the last 7 days', 'Card costs show here as soon as a card runs.')); },
   error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read Cost', message)); },
   render(el, d, ctx) {
     const h = ctx.h, out = [];
+    for (const alert of d.costAlerts || []) {
+      const row = h('p', 'why-block');
+      ctx.text.fill(row, `${alert.title} · ${alert.card} · ${alert.reason}`);
+      out.push(row);
+    }
     // est: how many of the figure's priced steps are priced as an estimate (the figure then has `~`).
     const figure = (key, label, value, est) => {
       const f = h('div', 'figure');

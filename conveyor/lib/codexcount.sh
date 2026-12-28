@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 CODEXUSAGE=$(<"$CODE/jq/codexusage.jq") || return 1
-CODEXREAD=$CPDEFS$CODEXUSAGE$(<"$CODE/jq/codexread.jq")
-REVIEWREAD=$CODEXUSAGE$(<"$CODE/jq/reviewread.jq") || return 1
+CODEXREAD=$CPDEFS$CODEXUSAGE$(<"$CODE/jq/codexread.jq")$CXCHECKS
+REVIEWREAD=$CODEXUSAGE$(<"$CODE/jq/reviewread.jq")$CXCHECKS || return 1
 
 # Freeze the thread's counts before launch. A stalled try may be newer than the last saved step.
 cxbase() { # <output> <id> <rollout or empty> <thread record> [last try]

@@ -597,8 +597,18 @@ owneronly() { # <command>
   c=$(cd "$CARDS" 2>/dev/null && pwd -P)
   read -r s _ 2>/dev/null < "${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman/session"
   [ "${CONVEYOR_FOREMAN:-}" != 1 ] && { [ -z "$s" ] || [ "${CLAUDE_CODE_SESSION_ID:-}" != "$s" ]; } || w='a Foreman session'
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -f "${CONVEYOR_FOREMAN_DIR:-$ST/foreman}/session" ]; then
+    read -r s _ < "${CONVEYOR_FOREMAN_DIR:-$ST/foreman}/session"
+    [ "$CLAUDE_CODE_SESSION_ID" != "$s" ] || w='a Foreman session'
+  fi
   { [ -z "${CONVEYOR_CARD:-}" ] && { [ -z "$c" ] || [[ $(cd "$CALLED" && pwd -P)/ != "$c"/* ]]; }; } || w='a card'
-  [ -z "$w" ] || { echo "conveyor: the fast lane is the owner's alone: lane fast $1 refuses inside $w" >&2; return 2; }
+  [ -z "$w" ] && return 0
+  if [ "$1" = cost-allow ]; then
+    echo "conveyor: only the owner can allow a cost notice. control cost-allow refuses inside $w" >&2
+  else
+    echo "conveyor: the fast lane is the owner's alone: lane fast $1 refuses inside $w" >&2
+  fi
+  return 2
 }
 # The push refusal and the reads, set (again) on the lane in its own config; a lane that is already there gets them too,
 # and loses the rewrite of every URL (insteadOf) that an earlier create set, which stopped its reads.

@@ -262,7 +262,7 @@ release1() {
     err=$(check_issue_in_repo "$slug" "$n") || { reply false "$err"; return; }
   done
   if [ -z "$target" ]; then
-    r=$(CONVEYOR_MAIN=$main bash "$HERE/../conveyor.sh" control release "${nums[@]}" 2>&1); rc=$?
+    r=$(CONVEYOR_LANE=research CONVEYOR_MAIN=$main bash "$HERE/../conveyor.sh" control release "${nums[@]}" 2>&1); rc=$?
   else
     IFS=$'\t' read -r host repo remote_main <<<"$target"
     r=$(release_remote "$main" "$host" "$repo" "$remote_main" "$limit" "${nums[@]}" 2>&1); rc=$?

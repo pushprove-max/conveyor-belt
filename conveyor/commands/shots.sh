@@ -462,7 +462,9 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   dir=$wt.shots.d
   shotscount "$dir" check || return $?
   lk=${HOST%/*}/machine/shots.lock
-  { mkdir -p "${lk%/*}" && exec {lfd}>>"$lk"; } 2>/dev/null || { echo "shots: the lock $lk cannot be opened; no pictures taken" >&2; return 1; }
+  # buildersandbox creates the lock before Codex starts. flock only needs an open descriptor.
+  { if [ -f "$lk" ]; then exec {lfd}<"$lk"; else mkdir -p "${lk%/*}" && exec {lfd}>>"$lk"; fi; } 2>/dev/null || {
+    echo "shots: the lock $lk cannot be opened; no pictures taken" >&2; return 1; }
   if ! flock -w "$SHOTS_WAIT" "$lfd"; then
     exec {lfd}>&-; echo "shots: another card holds the browser; no pictures taken" >&2; return 3
   fi

@@ -166,7 +166,17 @@ Some pack settings that this site names:
   **Switching trackers.** Changing `tracker.type` on an existing project refuses while cards run on that project. After
   you switch in **Rules → Issue tracker**, Conveyor holds open issues on the new tracker until you release them.
 - `pipelineFiles`: the files that change how cards are built, reviewed, fixed, tested, landed or pushed. A follow-up
-  that changes one is filed held.
+  that changes one is filed held. When the Foreman or a lane releases an issue that names one of these files,
+  a CLI setting or a model, the issue needs these lines.
+  - `Owner:` gives the ruling ID for your yes. Put the setting or method in backticks in both the issue and
+    the question. A release fix for a release you ordered needs no ruling ID.
+  - `Cost:` gives the extra model calls, tokens and time per card. Copy the whole line into the question.
+    For no added cost, write `Cost: none` and give the reason.
+  - `Simpler:` lists each cheaper way and why you left it out, or says `none known`.
+
+  A repair that adds no call, wait or setting can use your words or your standing approval.
+  **Needs you** and **Cost** show [new kinds of model calls and rises in step cost](cards.md#how-a-card-goes).
+  Only you can clear those notices.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A
   path that ends in `/` is a folder and names each file under it. When two paths name a file, the longer one wins.
   `other` is the area label of each file that no path names. For example: `{"paths": {"src/": "area:app", "docs/":
@@ -968,7 +978,9 @@ output gives the limit of the `# timeout:` line and the factor. Conveyor also mu
 time limit of a card's whole test run (`testTimeout`) and the time limit of a push and its pre-push hook
 (`pushTimeout`) by the factor. When a card's test run goes past its multiplied limit, the reason of the card gives
 that multiplied limit. The push check runs each file alone with `testTimeout` as its limit, and
-multiplies that limit by the factor too. This limit does not grow when the factor gets higher. When a file runs past it, the reason of the held push gives the limit and the
+multiplies that limit by the factor too. This limit stays fixed. For a batch of files, the push check reads the
+load again as each file starts and gives the file that factor for its own waits.
+When a file runs past the limit, the reason of the held push gives the limit and the
 factor. In loop, card and snapshot runs (such as `conveyor.sh run`, `conveyor.sh serve` and `conveyor.sh snapshot`),
 Conveyor gives the usage guard's Claude limit reading 30 seconds times the factor. A busy machine then does not stop
 that reading before it gets an answer. `conveyor.sh health` and `conveyor.sh bench swe` keep the 30-second limit.
@@ -1015,10 +1027,21 @@ package files in each parent folder up to the checkout root. The test runs again
 Conveyor keeps no pass if any linked folder the test reads has no matching file or is absent from the table.
 Keep the linked dependencies in sync with the package files. Conveyor does not check each file inside the link.
 
+Before it applies the store limit (`TC_KEEP`), Conveyor reserves the eight passes it used most recently for each
+current test file. If a file has fewer than eight passes, Conveyor keeps them all.
+A file counts while it exists on main or in any linked worktree.
+Passes for removed files and older cache formats count toward the store limit without a reserved place.
+It fills the space left in the store with the passes it used most recently. The store can exceed
+5,000 passes to keep each file's share.
+
+For a test that starts Bubblewrap (`bwrap`), Conveyor checks the files that the test read in the
+sandbox at their paths outside it. When a bind copies a file, the copy cannot identify the original.
+Conveyor counts the whole source file as an input.
+
 These test files always run:
 
 - a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);
-- a file that starts Bubblewrap (`bwrap`). Conveyor cannot check that the trace includes every read inside the sandbox.
+- a file whose sandbox hides reads or prevents Conveyor from checking the trace;
 - a file that reads an input that Conveyor cannot read again or that changes
   between the test's read and the cache check. The run log names the test file, the path and the reason.
 - each file of a run of failed cases alone.
@@ -1079,8 +1102,10 @@ result of the suite.
 
 ## Git settings of a test run
 
-Each test file runs with its own home, cache, data, runtime and settings folders. A test that needs a list of
-worktrees must make its own repository. Conveyor ignores the main checkout's list of worktrees.
+Each test file that runs in its own process gets private home, cache, data, runtime and settings folders.
+Conveyor writes the file's Git settings before the test starts. Files that run in a pool share a home.
+A test that needs a list of worktrees must make its own repository.
+Conveyor ignores the main checkout's list of worktrees.
 The test's `GIT_CONFIG_GLOBAL` gives it a fixed test identity and sets `core.fsync=none`, `gc.auto=0`, `commit.gpgsign=false` and
 `advice.detachedHead=false`. A test that makes many commits does not wait for the disk or for git's automatic
 cleanup, and it needs no signing key. Your global git config does not change.
@@ -1241,6 +1266,24 @@ run `conveyor.sh heals fix land <run id>` or click **Land the saved work** twice
 When Codex resumes a session, only the new tokens count toward the limits. If Codex gives the total for the
 thread, Conveyor subtracts the previous counts for fresh input, cache writes, cache reads and output.
 If Codex gives the counts for the turn alone, Conveyor uses them as they are.
+
+The correction covers Codex rounds from 2026-12-02 on. It skips rounds that the engine already counted
+by turn. It checks the engine on the card's `worktree` line and any change on a `start` line.
+Stop the loop and plan runs on the build machine.
+From a full Conveyor Git checkout with the recorded engine commits, run this command once.
+Add a `--project` pair for each other project.
+
+```sh
+PYTHONPATH=conveyor python3 -m pylib.correct_codex "${CODEX_HOME:-$HOME/.codex}/models_cache.json" \
+  --project conveyor/state .conveyor/project.json
+```
+
+Use the project's state folder and pack file. The command saves each file with the suffix
+`.before-codex` before it changes the file. If you run it again after an interruption, it numbers new
+backups and keeps the earlier ones. It prints the sum for each affected card and the cost
+through landing. Later calls also count toward the limits. Each changed step keeps its original
+counts and cost in `codexCorrection`. Check entries with `estimate` for the lower and upper bounds.
+When the counts alone do not prove a resume, the limits keep the higher amount.
 
 The rules `cardusd` and `issueusd` set the most a card can spend, and the most all the cards of one issue can spend
 together. Each is a whole number of dollars from 1 to 100000, or `off`. At first `cardusd` is 10 and `issueusd` is 25.
@@ -2526,9 +2569,16 @@ proxy.
   Claude gets the key as its API key (`x-api-key`), never as a Bearer token.
 
 Conveyor gives Codex's route to each Codex session as Codex's own provider settings, so Codex's `config.toml` does
-not change. With no `codexProxy`, Codex uses its own login. A Codex with `--ignore-user-config` does not read
-`config.toml`, so the provider that the file names is not used. An older Codex uses that provider. A key that Codex keeps
+not change. With no `codexProxy`, Codex uses its own login. A key that Codex keeps
 itself, from `codex login --with-api-key`, is Codex's own login: the `subscription` route.
+
+For builds, fixes, reviews and judge calls, Conveyor sets `CODEX_HOME` to
+`$XDG_DATA_HOME/conveyor/codex` (normally `~/.local/share/conveyor/codex`). Codex stores its sessions there.
+Only `auth.json` links to your Codex home (`$CODEX_HOME` if you set it, otherwise `~/.codex`).
+If the login is missing or Codex refuses it, run `codex login` in your terminal.
+Cards still read the project's `AGENTS.md`. They do not load your personal instructions, plugins, skills or hooks.
+When a fix resumes a thread in your old home, it keeps that home's settings. Your terminal sessions and lanes
+keep their own home.
 
 The host file never holds a key, only the name of its variable. Each session reads the key when it starts, from the
 first of these that has it:

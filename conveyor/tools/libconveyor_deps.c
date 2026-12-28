@@ -10,6 +10,7 @@
 //   F <link>     a read under a CONVEYOR_DEPS_LINKS target. tc_store adds the package inputs.
 //   L <relpath>  a code load. S is a metadata probe, counted whole unless paired with L.
 //   N <offset>   end of an append to .calls (B Bash bindings, P Python module, C call, I inspection).
+//   B <pid>, A <pid>  Bubblewrap launch and acknowledgement from the traced payload
 //   f,m,d <abspath>  the same three kinds outside the repository. f and d append a tab and the observed version.
 // Paths escape newline as \n and backslash as \\.
 // Paths in .git/objects are ignored. Linked targets are recorded even in $TMPDIR. For other paths, the deeper of
@@ -41,7 +42,8 @@
 #endif
 
 static char root[PATH_MAX], tmp[PATH_MAX], out[PATH_MAX];
-static char *links, *links_end;
+static char *links, *links_end, *binds, *binds_end;
+static void sandbox(int argc, char **argv);
 static int ready;
 static __thread int busy;
 enum { STATUS_SIZE = 160 };
@@ -101,17 +103,13 @@ static void trace_status(void) {
     trace_error("cannot map trace status", 0);
     return;
   }
-  // Bubblewrap can remount the trace read-only, then exec drops this mapping.
-  char exe[PATH_MAX];
-  ssize_t n = syscall(SYS_readlinkat, AT_FDCWD, "/proc/self/exe", exe, sizeof exe);
-  if (n >= 6 && !memcmp(exe + n - 6, "/bwrap", 6)) trace_error("sandbox can hide reads", 0);
 }
 
 static void real_path(const char *in, char *res) { // the path with links followed, else as given
   if (!realpath(in, res)) snprintf(res, PATH_MAX, "%s", in);
 }
 
-__attribute__((constructor)) static void deps_init(void) {
+__attribute__((constructor)) static void deps_init(int argc, char **argv) {
   const char *o = getenv("CONVEYOR_DEPS_OUT"), *r = getenv("CONVEYOR_DEPS_ROOT"), *t = getenv("TMPDIR");
   char cwd[PATH_MAX];
   if (!o || !*o) return;
@@ -128,8 +126,11 @@ __attribute__((constructor)) static void deps_init(void) {
     links_end = links + strlen(map);
     for (char *s = links; *s; s++) if (*s == '\t' || *s == '\n') *s = 0;
   }
+  sandbox(argc, argv);
+  // The launcher builds a temporary root. Its inputs are the parsed sources below.
+  if (getenv("CONVEYOR_DEPS_LAUNCH")) return;
   ready = 1;
-  functions_init();
+  if (!binds) functions_init();
 }
 
 // The absolute path of <p> as seen from <dirfd>, cut of ., .. and repeated slashes; 0 when it cannot be made.
@@ -489,8 +490,27 @@ static void functions_init(void) {
 // Records the absolute path <a> after a call that succeeded (<ok>) or failed with errno <err>; busy is set. <listed>:
 // the call opens a folder to list it, so a folder there is a D line; else a folder is none. A link is looked at itself
 // (no follow): a link to a folder is a file, F.
-static void record_abs(const char *a, int ok, int err, int listed, int follow) {
+static void record_abs(const char *inside, int ok, int err, int listed, int follow) {
   struct stat st;
+  char mapped[PATH_MAX];
+  const char *a = inside;
+  // Later mounts cover earlier ones. Stat in the namespace, classify and hash outside it.
+  for (const char *dest = binds; dest && dest < binds_end;) {
+    const char *src = dest + strlen(dest) + 1;
+    size_t n = under(inside, dest);
+    if (n && !*src) {
+      if (inside[n]) trace_error("unknown path below sandbox file", 0);
+      return; // A copied fd was recorded whole before the sandbox started.
+    }
+    if (n) {
+      if (snprintf(mapped, sizeof mapped, "%s%s", src, inside + n) >= PATH_MAX) {
+        trace_error("sandbox path too long", 0);
+        return;
+      }
+      a = mapped;
+    }
+    dest = src + strlen(src) + 1;
+  }
   static const char objects[] = "/.git/objects";
   size_t alen = strlen(a), olen = sizeof objects - 1;
   if (strstr(a, "/.git/objects/") || (alen >= olen && strcmp(a + alen - olen, objects) == 0)) return;
@@ -506,7 +526,7 @@ static void record_abs(const char *a, int ok, int err, int listed, int follow) {
   }
   if (t && t >= r) return;
   // busy: this call records nothing
-  int found = ok && fstatat(AT_FDCWD, a, &st, AT_SYMLINK_NOFOLLOW) == 0;
+  int found = ok && fstatat(AT_FDCWD, inside, &st, AT_SYMLINK_NOFOLLOW) == 0;
   int dir = found && S_ISDIR(st.st_mode);
   if (dir && !listed) return;
   if (r) {
@@ -538,8 +558,102 @@ static void record(int dirfd, const char *p, int ok, int err, int listed, int fo
     record_abs(a, ok, err, listed, follow);
     if (ok && follow && realpath(a, target) && strcmp(target, a) != 0)
       record_abs(target, 1, 0, listed, follow);
-  }
+  } else if (binds && p && *p) trace_error("unknown sandbox path", 0);
   busy = 0;
+}
+
+// Only the payload can prove that exec preserved LD_PRELOAD and a writable manifest.
+static void sandbox(int argc, char **argv) {
+  const char *launch = getenv("CONVEYOR_DEPS_LAUNCH"), *map = getenv("CONVEYOR_DEPS_BINDS");
+  if (map) {
+    binds = strdup(map);
+    if (!binds) { trace_error("copy sandbox binds", errno); return; }
+    binds_end = binds + strlen(map);
+    for (char *s = binds; s < binds_end;) {
+      char *tab = strchr(s, '\t'), *end = strchr(s, '\n');
+      if (*s != '/' || !tab || !end || tab >= end || (tab[1] != '/' && tab + 1 != end)) {
+        binds = NULL;
+        trace_error("invalid sandbox bind", 0);
+        return;
+      }
+      *tab = *end = 0;
+      char actual[PATH_MAX];
+      if (launch && (!realpath(s, actual) || strcmp(s, actual))) {
+        trace_error("unknown sandbox mount point", 0);
+        return;
+      }
+      s = end + 1;
+    }
+    if (launch) {
+      if (strlen(launch) > 20) { trace_error("invalid sandbox launch", 0); return; }
+      emit('A', launch, NULL);
+      unsetenv("CONVEYOR_DEPS_LAUNCH");
+    }
+  }
+  char exe[PATH_MAX];
+  ssize_t n = syscall(SYS_readlinkat, AT_FDCWD, "/proc/self/exe", exe, sizeof exe - 1);
+  if (launch) {
+    if (n <= 0 || n == sizeof exe - 1) { trace_error("unknown sandbox program", 0); return; }
+    exe[n] = 0;
+    record_abs(exe, 1, 0, 0, 1);
+  }
+  if (n < 6 || memcmp(exe + n - 6, "/bwrap", 6)) {
+    if (n < 0 && !strcmp(program_invocation_short_name, "bwrap")) trace_error("unknown sandbox executable", errno);
+    return;
+  }
+  if (binds) { trace_error("nested sandbox", 0); return; }
+  char pid[32], *paths = NULL;
+  snprintf(pid, sizeof pid, "%d", getpid());
+  emit('B', pid, NULL);
+  size_t len;
+  FILE *stream = open_memstream(&paths, &len);
+  if (!stream) { trace_error("create sandbox map", errno); return; }
+  int i = 1;
+  for (; i < argc; i++) {
+    const char *opt = argv[i];
+    if (!strcmp(opt, "--")) { i++; break; }
+    if (*opt != '-') break;
+    if (!strcmp(opt, "--die-with-parent") || !strcmp(opt, "--new-session") ||
+        !strcmp(opt, "--unshare-pid") || !strcmp(opt, "--unshare-user") ||
+        !strcmp(opt, "--unshare-net") || !strcmp(opt, "--unshare-all")) continue;
+    if (!strcmp(opt, "--chdir")) { i++; continue; }
+    if ((!strcmp(opt, "--dev") && i + 1 < argc && !strcmp(argv[i+1], "/dev")) ||
+        (!strcmp(opt, "--proc") && i + 1 < argc && !strcmp(argv[i+1], "/proc"))) { i++; continue; }
+    int data = !strcmp(opt, "--ro-bind-data") || !strcmp(opt, "--bind-data");
+    if ((!data && strcmp(opt, "--bind") && strcmp(opt, "--ro-bind") && strcmp(opt, "--dev-bind")) ||
+        i + 2 >= argc) { trace_error("unsupported sandbox option", 0); break; }
+    char source[PATH_MAX], dest[PATH_MAX], fd[64];
+    const char *from = argv[++i];
+    const char *to = argv[++i];
+    if (data) {
+      if (snprintf(fd, sizeof fd, "/proc/self/fd/%s", from) >= (int)sizeof fd) {
+        trace_error("invalid sandbox fd", 0);
+        break;
+      }
+      from = fd;
+    }
+    struct stat st;
+    if (!realpath(from, source) || stat(source, &st) || !absolute(AT_FDCWD, to, dest) ||
+        *to != '/' || strpbrk(source, "\t\n") || strpbrk(dest, "\t\n")) {
+      trace_error("unknown sandbox bind", 0);
+      break;
+    }
+    char original[PATH_MAX];
+    if (!data && absolute(AT_FDCWD, from, original) && strcmp(original, source))
+      record_abs(original, 1, 0, 0, 0);
+    // A data bind copies an fd. Its new inode cannot identify the input.
+    if (S_ISREG(st.st_mode)) record_abs(source, 1, 0, 0, 1);
+    else if (data || !S_ISDIR(st.st_mode)) { trace_error("unknown sandbox source", 0); break; }
+    if (!strcmp(dest, "/") && !strcmp(source, "/")) continue;
+    if (!strcmp(dest, "/") || !strcmp(source, "/") ||
+        fprintf(stream, "%s\t%s\n", dest, data ? "" : source) < 0) {
+      trace_error("cannot map sandbox bind", 0);
+      break;
+    }
+  }
+  if (fclose(stream) || i >= argc || setenv("CONVEYOR_DEPS_BINDS", paths, 1) ||
+      setenv("CONVEYOR_DEPS_LAUNCH", pid, 1)) trace_error("prepare sandbox trace", errno);
+  free(paths);
 }
 
 #define REAL(name) static __typeof__(name) *real_; if (!real_) real_ = (__typeof__(name) *)dlsym(RTLD_NEXT, #name)

@@ -640,7 +640,12 @@ freshreview() {
     # Judge and minor must agree on which findings survive this attempt.
     reviewp3=$(ctl | jq -er '.rules.p3fix | tostring') || { block "$c" "$n" "$wt" "review $pass: could not read rules.p3fix"; return; }
     redbrief "$c" "$n" "$br"; printf '%s\n' "$t" > "$wt.reviewed"; t=$(JUDGEHOLD=$jh REVIEWWHOLE=$([ -n "$rr$fin" ] || echo yes) judged "$c" "$n" "$wt" "$rprompt$rseen" "$t" "$issue" "$fixtree" "${ftree:-}" "$active"); warmoff
-    ! jq -e '.judge.stalled | strings' <<<"$t" >/dev/null 2>&1 || { t=$(judgecommit "$c" "$n" "$wt" "$t"); jq -c '{step: "review"} + . | .stalls = ((.stalls // 0) + 2)' <<<"$t" > "$wt.spent"; block "$c" "$n" "$wt" "review $pass: $(jq -r .judge.failed <<<"$t")"; return; } # a judge that stalled twice (judgecall(): judge.stalled) blocks the card, as a review that stalled twice does (reviewed()), its line priced with the review's fields and the judge's stalls added
+    if jq -e '.judge | .stalled or .signin' <<<"$t" >/dev/null; then
+      t=$(judgecommit "$c" "$n" "$wt" "$t")
+      jq -c '{step: "review"} + . | if .judge.stalled then .stalls = ((.stalls // 0) + 2) else . end' <<<"$t" > "$wt.spent"
+      block "$c" "$n" "$wt" "review $pass: $(jq -r .judge.failed <<<"$t")"
+      return
+    fi
     # With p3fix off, list P3 findings unless the fixer needs them for a missing hold.
     minor "$wt" "$t" "$reviewp3"
     if [ "$attempt" = 1 ] && [ "$active" != '[]' ] && [ ! -e "$wt.firsttry" ] && [ "$(verdict "$wt.review")" = GO ] && [ "$(reviewverdict "$wt.review" "$active")" = none ]; then

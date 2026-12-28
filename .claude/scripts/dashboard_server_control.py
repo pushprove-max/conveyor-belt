@@ -43,6 +43,7 @@ from dashboard_server_base import (
     said_ok,
 )
 from dashboard_server_close import _close_script
+from dashboard_server_suite import setup_at_ok, suite_dir_ok, suite_word
 
 
 def seat_args_ok(rest, clear):
@@ -56,27 +57,6 @@ def seat_args_ok(rest, clear):
     else:
         return False
     return _base.MODEL.fullmatch(model) is not None and model != clear and (not eff or eff[0] in _base.EFFORTS)
-
-
-def suite_word(x, first, extra, longest):
-    """Whether x is one word of control suite-machine: ASCII letters and digits and the characters extra, the first
-    of them a letter, a digit or one of first, at most longest long."""
-    def alnum(c):
-        return c.isascii() and c.isalnum()
-    return 0 < len(x) <= longest and (alnum(x[0]) or x[0] in first) and all(alnum(c) or c in extra for c in x)
-
-
-def suite_dir_ok(x):
-    """Whether x is a folder control suite-machine --dir takes: ~, a folder under ~/ or a full path."""
-    rest = x.removeprefix('~')
-    return x == '~' or (len(x) <= 256 and rest.startswith('/') and all((c.isascii() and c.isalnum()) or c in '._/@+-' for c in rest))
-
-
-def setup_at_ok(x):
-    """Whether x is a devbox's set-up time, as control suite-machine reads it: 2026-11-20T15:04:00Z (digits and colons)."""
-    digits = '0123456789'
-    return (len(x) == 20 and x[4] == x[7] == '-' and x[10] == 'T' and x[19] == 'Z'
-            and all(c in digits for c in x[:4] + x[5:7] + x[8:10]) and all(c in digits + ':' for c in x[11:19]))
 
 
 LANE_KINDS, HEALS_STEPS = ('issue', 'followup', 'test', 'red', 'release', 'hand', 'heal'), ('check.first', 'check.second', 'fix.fixer', 'fix.judge', 'fix.second')  # LANEKINDS and the steps of `control heals`, conveyor/lib/control.sh
@@ -189,6 +169,8 @@ def control_ok(body):
             and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args']) and _base.undoes_ok(body)):
         return False
     a, v = body['action'], body['args']
+    if a == 'cost-allow':
+        return len(v) == 1 and re.fullmatch(r'[ -~]{1,512}', v[0]) is not None
     if a == 'ask-push' and 'setup' in body:
         return False
     # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold
@@ -709,6 +691,9 @@ def control_script(action, args, main, today, record=None, user=None):
     gh-write (the privacy gate, plan section 8, P5); a refused write fails the command, so the Board shows the error."""
     q = shlex.quote
     conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
+    # Board actions belong to the user who pressed the button, even when a Foreman started the Board.
+    if action in ('release', 'now', 'unlabel', 'cost-allow', 'test-issue', 'optimize-plan'):
+        conv = 'CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= CONVEYOR_LANE= ' + conv
     if action == 'undo-auto':
         # Read the same two logs as triage on the record's host, including a group's shared Foreman.
         return f'''{_base.portable_path(main)}MAIN={q(record or main)}
@@ -818,10 +803,8 @@ def _test_script(action, args, conv, record, user):
         return f'cd {q(record)} || exit 1; {conv} cardissue {q(args[0])}'
     if action in ('test-issue', 'optimize-plan'):
         # The engine files it (the pack's type and last priority) and keeps it for the file's row: Close its issue as done.
-        # The owner pressed the button: the Foreman's mark that a Board started from a Foreman session inherits is
-        # dropped, so testissue holds the issue only when the record's new issues start held.
         command = 'testissue' if action == 'test-issue' else action
-        return f'cd {q(record)} || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {command} {shlex.join(args)}'
+        return f'cd {q(record)} || exit 1; {conv} {command} {shlex.join(args)}'
     if action == 'unlabel':
         # CONVEYOR_UNLABELED: the release dates the owner's release though only the label held the issue (control release).
         labels = ' '.join(f'--remove-label {q(x)}' for x in args[1:])

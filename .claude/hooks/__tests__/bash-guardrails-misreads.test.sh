@@ -113,6 +113,23 @@ for cmd in 'cd docs' 'node --max-old-space-size=4096 --test a.test.mjs'; do
     echo "ok   card wrapper $cmd"
   else echo "FAIL card wrapper $cmd (rewrite: $(head -c 300 "$T/out"))"; FAIL=1; fi
 done
+# Moving cleanup into outbrief must not lose the failing command's output, status or folder.
+for cmd in 'cd docs && echo failed && exit 9' 'cd docs && echo stopped && kill -TERM "$BASHPID"'; do
+  if run_hook "$cmd" CONVEYOR_CARD=c1 CONVEYOR_DEADLINE='' &&
+    wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' "$T/out") && (
+      cd "$T/p" || exit 1
+      export TMPDIR="$T" CONVEYOR_BRIEFS="$T"
+      rc=0
+      eval "$wrapped" > "$T/result" || rc=$?
+      [[ -n ${__cv_o:-} && ! -e $__cv_o && ! -e $__cv_o.cwd ]] || exit 1
+      if [[ $cmd == *failed* ]]; then
+        [[ $rc == 9 && $PWD == "$T/p/docs" && $(<"$T/result") == failed ]]
+      else
+        [[ $rc == 143 && $(<"$T/result") == stopped ]]
+      fi
+    ); then echo "ok   card wrapper $cmd"
+  else echo "FAIL card wrapper $cmd"; FAIL=1; fi
+done
 # An implicit path follows cd. At the root only a card's shortened rg output is safe.
 check 0 'cd conveyor/lib && rg -n foo' 'implicit path ignored the bounded cd'
 for cmd in 'cd conveyor/lib && rg -n foo' 'rg -n foo | head -50' "rg -n 'foo\('" 'rg foo . | head' "rg -n 'CONVEYOR_WHOLE=1'"; do

@@ -302,6 +302,7 @@ window.DASH_APP.panel({
     const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => onMain(c) ? `onMain:${c.repo}:${c.card}` : `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     keyOf.pushes = (x) => `push:${x.repo}:${x.card}:${x.since}`;
     keyOf.whole = (x) => `whole:${x.repo}#${x.issue}:${x.since}`;
+    keyOf.costAlerts = (x) => JSON.stringify([x.repo, x.title, x.card, x.reason]);
     const items = itemsOf(d);
     const bar = drawBatch(el, ctx, window.CT_SHELL.safeControls(items, isGiven));
     const sendChoice = (ctx, body, row) => {
@@ -894,6 +895,28 @@ window.DASH_APP.panel({
     };
     make.shutDeps = (x) => [x.issue, x.dependency].every((n) => Number.isSafeInteger(n) && n > 0)
       ? askPart.opsRow(x, ctx, sendChoice) : entryRow(x);
+    make.costAlerts = (x) => {
+      const li = h('li', 'row'), note = h('p', 'hint'), why = h('p', 'why-block');
+      ctx.text.fill(why, x.reason);
+      li.append(h('strong', null, x.title), h('p', 'row-meta', x.card), why);
+      note.setAttribute('aria-live', 'polite');
+      for (const [label, action, args] of [['Allow', 'cost-allow', [x.title]], ['Stop the belt', 'stop', []]]) {
+        const button = h('button', 'btn', label);
+        button.type = 'button';
+        button.dataset.act = action;
+        const send = async () => {
+          button.disabled = true;
+          const result = await controlSaid(ctx, { repo: x.repo, action, args });
+          ctx.text.fill(note, result.ok ? (action === 'stop' ? 'Stopped.' : 'Allowed.') : result.said);
+          button.disabled = result.taken;
+        };
+        if (action === 'stop') ctx.twice(button, 'final', 'Click again to stop and requeue active cards', send);
+        else button.addEventListener('click', send);
+        li.append(button);
+      }
+      li.append(note);
+      return li;
+    };
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;
     [opened, stepsOpen] = openNow();
     for (const key of Object.keys(items)) {

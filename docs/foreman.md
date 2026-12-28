@@ -547,6 +547,12 @@ seconds again:
   each such issue: `#<n> is held as new, not released, and the Foreman did not file it: <title> (opened by
   @<login>)`. The issues that one read finds share one wake, and the watcher names each issue in one wake only. The
   Foreman asks you about them, and `conveyor.sh control release <issue>` lets the loop build the ones you say yes to.
+  For a pipeline file, CLI setting or model, the Foreman or a lane must first give the issue
+  [the three lines](configuration.md#the-pack) `Owner:`, `Cost:` and `Simpler:`. The picker question must name
+  the same setting or method in backticks and give the exact cost line when the change adds cost.
+  If that way fails, the Foreman asks again for the new one. You can release the issue on the Board yourself.
+  **Needs you** and **Cost** show a new kind of model call on its first card and a rise of more than 25%
+  in a step's median calls, tokens or wait after an engine update. Only you can clear either notice.
   This wake leaves out issues the Foreman filed with `gh issue create` or `foreman.sh ask`.
   `foreman.sh ask <project> foreman status` shows only that project. Its Needs-you lines leave out those issues
   even when the project is on another machine. This wake also leaves out the parent issue of a plan with two or

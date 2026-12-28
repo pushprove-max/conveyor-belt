@@ -612,6 +612,7 @@ outkeep() { # <card> <step> <the line>
     i=$((i + 1)); o=$CARDS/$1.out.first-$i; [ -e "$o" ] || o=$CARDS/$1.out
   done
 }
+. "${BASH_SOURCE[0]%/*}/codexchecks.sh" || return 1
 # A step's line is always written: one whose extra fields are not one JSON object is written without them, and says so
 # (unread, with the start of what they were), so the card goes on. A line that cannot be built, or appended (twice, a second apart), or that RECSYNC
 # asks on disk and that is written and not synced (append's 3: written once, never again, as the file holds it), ends the card as blocked (block keeps its change as a patch and removes its worktree), so a card is never left open with its worktree behind; then this process stops.
@@ -621,7 +622,7 @@ record() { # <card> <issue> <step> <result> [extra json]
   l=$(line "$@" 2>/dev/null) || { u=$(jq -cn --arg x "${5:0:300}" '{unread: ("the fields of this line were not one JSON object, so they were left out: " + $x)}'); l=$(line "$1" "$2" "$3" "$4" "$u" 2>/dev/null) \
     || { l=''; why="building the line failed: $(recwhy "$(line "$1" "$2" "$3" "$4" "$u" 2>&1 >/dev/null)")"; }; } # its error read by building it again, on this failure alone
   [ -z "$l" ] || { rc=0; recappend "$l" || rc=$?; [ "$rc" = 0 ] || [ "$rc" = 3 ] || { sleep 1; rc=0; recappend "$l" || rc=$?; }
-    [ "$rc" != 0 ] || { case $3 in landed | closed | blocked) codeoff "$1" ;; esac; outkeep "$1" "$3" "$l"; return 0; } # codeoff: append() ran in locked's subshell, CODE is this shell's
+    [ "$rc" != 0 ] || { case $3 in landed | closed | blocked) codeoff "$1" ;; esac; cxheal "$1" "$2" "$3" "$l"; outkeep "$1" "$3" "$l"; return 0; } # codeoff: append() ran in locked's subshell, CODE is this shell's
     why="the append failed twice, a second apart (exit $rc): $(recwhy "$RECERR")"; [ "$rc" != 3 ] || why="the line was written, but the sync to disk failed: $(recwhy "$RECERR" 'synced')"; } # the sync's own line (ondisk(), pylib/tables.py), not a cache warning state.py prints after it
   echo "conveyor: cannot record $1 $3: ${why:=building the line gave no line}" >&2
   [ "$3" != relnotes ] || return 1 # The commit has landed. A missing note cannot block it.
@@ -669,7 +670,7 @@ reviewjudge() { # <card> <issue> <fields json> [soft]
   [ -n "$j" ] || return 0
   r=$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")
   if [ "${4:-}" = soft ]; then
-    l=$(line "$1" "$2" judge "$r" "$j" 2>/dev/null) && locked append "$l" || echo "conveyor: cannot record $1 judge: the append failed" >&2
+    l=$(line "$1" "$2" judge "$r" "$j" 2>/dev/null) && locked append "$l" && cxheal "$1" "$2" judge "$l" || echo "conveyor: cannot record $1 judge: the append failed" >&2
   else
     record "$1" "$2" judge "$r" "$j"
   fi

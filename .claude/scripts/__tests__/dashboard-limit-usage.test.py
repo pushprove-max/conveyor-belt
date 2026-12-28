@@ -252,6 +252,26 @@ class RequestCacheAndRows(unittest.TestCase):
             for group in out["outside"].values():
                 self.assertGreater(group["usd"], 0)
 
+    def test_card_only_rollout_is_missing_from_spend_and_limits_without_the_engine_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cards = root / "conveyor" / "codex" / "sessions"
+            cards.mkdir(parents=True)
+            user = root / "user"
+            user.mkdir()
+            (user / "auth.json").write_text('{"auth_mode":"chatgpt"}')
+            now = MIDWEEK_NOW
+            log = cards / "card.jsonl"
+            log.write_text(_codex_usage_line(now - 60, "card") + _codex_limit_line(now - 60, 18, now + limit.DAY))
+            os.utime(log, (now - 60, now - 60))
+            env = {"XDG_DATA_HOME": tmp, "CONVEYOR_CODEX_REVIEW_HOME": str(root / "review")}
+            with mock.patch.dict(os.environ, env):
+                sessions = str(user / "sessions")
+                self.assertTrue(limit.codex_subscription(sessions))
+                self.assertEqual(limit.codex(sessions, now)["usedPct"], 18)
+                rows = limit.codex_requests(limit.codex_sources(sessions), str(root / "cache.json"), now - limit.DAY, now, [])
+                self.assertEqual(len(rows), 1)
+
     def test_build_parses_request_caches_and_codex_rows_once_and_keeps_codex_history(self):
         # Bug: one build() call re-parsed limit-requests.json and codex-requests.json for each helper call
         # and evaluated codex_row() twice per valid token_usage_record line.

@@ -159,6 +159,10 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
       tf=$(mktemp "${TMPDIR:-/tmp}/conveyor-times.XXXXXXXX") || exit 1
       trap 'rm -f "$tf"' EXIT
       testhome "$pd/$i.home" || exit 1
+      # A push keeps its outer timeout, but a file can start long after the batch sampled the load.
+      if [ "${push_load_live:-}" = 1 ]; then
+        CONVEYOR_LOAD_FACTOR=$(CONVEYOR_LOAD_FACTOR='' loadfactor) || exit 1
+      fi
       times > "$tf" || exit 1
       ts=${EPOCHREALTIME/,/.}
       CONVEYOR_TEST_SLOTWAIT=$wf CONVEYOR_TEST_STOP=$st CONVEYOR_TEST_FILE=$f CONVEYOR_TEST_N=$i CONVEYOR_TEST_RED=${red:+$red/$i.red} CONVEYOR_TEST_END=$([ "$s" = 0 ] || echo $((EPOCHSECONDS + s))) timeout --kill-after=10 0 bash -c "$fc"' "$CONVEYOR_TEST_FILE"' < /dev/null & p=$!

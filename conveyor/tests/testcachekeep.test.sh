@@ -4,6 +4,81 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A remapped read lost every pass, or reused a stale pass after the source changed.
+t_tcsandbox() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null && command -v bwrap >/dev/null || return 0
+  bwrap --bind / / -- true || { echo "tcsandbox: cannot create a user namespace" >&2; return 0; }
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.cardSpine = ["box.test.sh"] | .test.fileCommand = "bash"'
+  mkdir "$STUB/box" || fail "cannot make the sandbox mount point"
+  fx_wt 'echo edit >> a.txt' dep one box.test.sh \
+    'bwrap --bind / / --ro-bind "$PWD" "$STUB/box" -- cat "$STUB/box/dep" >> "$STUB/starts"'
+  # Only dispatch shows both the skipped second run and the new read on the third.
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB BASH_ENV
+    tests "$FXWT" && rm -f "$FXWT.rerun" && tests "$FXWT" &&
+      grep -q "kept from the run at" "$FXWT.testlog/cache" || exit 10
+    echo two > "$FXWT/dep" && rm -f "$FXWT.rerun" && tests "$FXWT"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/starts")" = $'one\ntwo' ] ||
+    fail "sandbox cache missed reuse or the source edit ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test" "$STUB/starts")"
+}
+
+# A busy test evicted another file's only pass when the store was full.
+t_tcprune() {
+  setup '[]'
+  fx_wt ':' quiet.test.sh true busy.test.sh true
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }
+    TC_KEEP=9 TC_CMD=run d=$ST/testcache/v1
+    echo "F quiet.test.sh" > "$STUB/reads"
+    tc_store "$FXWT" quiet.test.sh "$STUB/reads" 0 || exit 10
+    quiet=$TC_STORED
+    touch -t 200001010000 "$d/$quiet" || exit 11
+    key=$(tc_key busy.test.sh) || exit 11
+    for i in {1..308}; do
+      printf -v name "%s-%040d-%064d" "$key" "$i" "$i"
+      echo "F busy.test.sh" > "$d/$name" || exit 12
+      if [ "$i" = 8 ]; then tc_prune "$d" "$FXWT" || exit 13; fi
+    done
+    touch -t 203001010000 "$d/$name" && tc_prune "$d" "$FXWT" && [ "$(ls "$d" | wc -l)" = 9 ] &&
+      [ -f "$d/$name" ] && [ -f "$d/$quiet" ] && tc_check "$FXWT" quiet.test.sh'
+  [ "$RC" = 0 ] || fail "300 more passes lost the quiet test or the newest busy pass ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A prune from another checkout evicted the only pass for a staged card test.
+t_tcpruneshared() {
+  setup '[]'
+  fx_wt 'echo true > card.test.sh' main.test.sh true
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }
+    TC_CMD=run TC_KEEP=1
+    echo "F card.test.sh" > "$STUB/reads"
+    tc_store "$FXWT" card.test.sh "$STUB/reads" 0 || exit 10
+    echo "F main.test.sh" > "$STUB/reads"
+    tc_store "$R" main.test.sh "$STUB/reads" 0 &&
+      tc_check "$FXWT" card.test.sh && tc_check "$R" main.test.sh'
+  [ "$RC" = 0 ] || fail "a shared prune lost a live test pass ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Deleted tests and old schemas kept a permanent reserve, even above TC_KEEP.
+t_tcprunestale() {
+  setup '[]'
+  fx_wt 'echo true > gone.test.sh' live.test.sh true
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }
+    TC_CMD=run TC_KEEP=2 d=$ST/testcache/v1
+    echo "F live.test.sh" > "$STUB/reads"
+    tc_store "$FXWT" gone.test.sh "$STUB/reads" 0 || exit 10
+    gone=$TC_STORED
+    rm "$FXWT/gone.test.sh" && touch -t 200001010000 "$d/$gone" || exit 11
+    TC_SCHEMA=$((TC_SCHEMA - 1)) tc_store "$FXWT" live.test.sh "$STUB/reads" 0 || exit 12
+    old=$TC_STORED
+    tc_store "$FXWT" live.test.sh "$STUB/reads" 0 &&
+      [ ! -e "$d/$gone" ] && [ -f "$d/$old" ] || exit 13
+    TC_KEEP=1 tc_prune "$d" "$FXWT" && [ ! -e "$d/$old" ] && tc_check "$FXWT" live.test.sh'
+  [ "$RC" = 0 ] || fail "stale keys escaped the store limit ($RC): $(cat "$T/$CASE/run.out")"
+}
+
 # The idle worker lost a new staged test, or replaced the foreground count with its own zero.
 t_tcstagedretry() {
   [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0

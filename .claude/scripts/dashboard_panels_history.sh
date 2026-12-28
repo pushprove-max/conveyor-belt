@@ -110,6 +110,7 @@ _PANELS_HISTORY_DEFS_JQ='
           # Each record whose engine runs the judge replay study: its repoUrl, its last replay (null when none ran; each finding
           # where the two differ with its issue url, link) and its judge settings, whose models the replay can be asked on.
           replays: [$R[] as $r | select($r.snap.cost | has("replay")) | {repo: $r.repo, repoUrl: ($r.repoUrl // null), last: ($r.snap.cost.replay | if type == "object" and (.differ | type) == "array" then .differ |= map(if type == "object" then . + {url: link($r)} else . end) else . end), judge: ($r.snap.modelSettings.judge // null)}]} end),
+       costAlerts: [$R[]? as $r | $r.snap.cost.alerts[]? | tag($r)],
        cardsError: $cerr,
        sessions: (if $lim.limit == null then null else {todayUsd: $lim.limit.today.spentUsd, todayComplete: ($lim.limit.today.complete // false), outside: $lim.limit.outside, outsidePartial: $lim.limit.outsidePartial,
          buildCosts: [$R[]?.snap.cost.outside], weekUsd: ($lim.limit.cost.week // null)} end),

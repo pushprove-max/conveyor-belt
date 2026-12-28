@@ -28,6 +28,10 @@ cardclis() {
   done
 }
 shift; if [ "${1:-}" = depends ]; then shift; depends "$@"
+elif [ "${1:-}" = cost-allow ]; then
+  owneronly cost-allow || exit 2
+  [ -z "${CONVEYOR_LANE:-}" ] && [ "$#" = 2 ] || { echo "Only the owner can allow a cost notice." >&2; exit 2; }
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.stepcost "$ST/stepcost.json" allow "$2"
 elif [ "${1:-}" = card ] && [ "${3:-}" = pick ]; then
   [ $# = 3 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh control card <issue> pick" >&2; exit 2; }
   cardclis

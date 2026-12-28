@@ -152,6 +152,56 @@ refilingrecs() { # <c> <fu>
   [ "$RC" = 0 ] || fail "the records of $c could not be written (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# E1: retry cleared a failed main-red release as if filing alone could free the remaining cases.
+t_askedfiledretryred() {
+  setup "[]"
+  local c out
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in '
+    redpending() { return 1; }
+    block() { record "$1" "$2" blocked blocked "$(jq -cn --arg why "$4" --arg filing "$BLOCKFILING" "{reason: \$why, filing: (\$filing == \"1\")}")"; }
+    n=0 REDPROVED="[]" wt="$CONVEYOR_CARDS/fix" extra="{}"
+    for c in c20261101T000000-main-0 c20261101T000001-main-0; do
+      record "$c" 0 picked ok && record "$c" 0 landed ok "$extra" || exit 1
+      landfinish
+      record "$c" 0 pushed ok || exit 1
+      extra="{\"filing\":true}"
+    done'
+  [ "$RC" = 0 ] || fail "could not record the release failure: $(cat "$T/$CASE/run.out")"
+  for c in c20261101T000000-main-0 c20261101T000001-main-0; do
+    ! out=$(loop retry "$c" 2>&1) && [[ $out == *"could not release the remaining cases in "* ]] \
+      && st "select(.card == \"$c\")" | jq -se 'map(.step) == ["picked","landed","blocked","pushed"] and .[2].filing' >/dev/null \
+      || fail "retry $c lost the main-red release failure: $out"
+  done
+}
+
+refusefollowup() {
+  # stub: the gh stub sources this before each issue create, so the follow-up's create fails as GitHub's 502 does
+  echo "echo 'HTTP 502: Bad Gateway' >&2; exit 1" > "$STUB/create-cmd" || fail "the create refusal could not be written"
+}
+
+# Bug: retry by issue refused a pushed card as landed when filing failed for a reason other than an unread list.
+t_askedfiledretryfollowup() {
+  setup "[$(issue 7 2026-01-01)]"
+  local why="the card landed, but the engine could not file its follow-ups. The findings are in the kept review: cannot read the pack's pipeline files"
+  local out="$T/$CASE/retry.out"
+  mkdir -p "$ST/kept/c7" && printf '%s\n' '[P2] a.txt:1 The wrong word. Proof: a.txt line 1.' 'VERDICT: NO-GO' > "$ST/kept/c7/c7.review" \
+    || fail "could not keep the review"
+  jq -cn --arg why "$why" '
+    ("picked", "landed", "blocked", "pushed") as $s |
+    {card:"c7", issue:7, step:$s, time:"2026-11-01T00:00:00Z", tokens:{claude:0,codex:0}, result:"ok", reason:"", sha:""}
+    + (if $s == "landed" then {filing:true, sha:"abc"} elif $s == "blocked" then {filing:true, reason:$why} else {} end)
+  ' >> "$ST/cards.jsonl" || fail "could not record the failed filing"
+  refusefollowup
+  ! loop retry 7 > "$out" 2>&1 && grep -q 'HTTP 502: Bad Gateway' "$out" \
+    && st 'select(.card == "c7" and (.step | IN("blocked", "filed")))' | jq -se --arg why "$why" 'map(.reason) == [$why]' >/dev/null \
+    || fail "retry 7 lost the filing error or the original block: $(cat "$out")"
+  rm -f "$STUB/create-cmd"
+  loop retry 7 > "$out" 2>&1 && jq -se 'length == 1 and (.[0].body | contains("The wrong word"))' "$STUB/filed" >/dev/null \
+    && st 'select(.card == "c7")' | jq -se 'map(.step) == ["picked","landed","pushed","filed"] and (last.followups | length) == 1' >/dev/null \
+    || fail "retry 7 did not file the finding and end c7 landed: $(cat "$out")"
+}
+
 # #3242. Bug it catches: a landed card whose landing left follow-ups to file, blocked as its asked list could not be
 # read and then pushed (refilingrecs()), stayed blocked for good: refiling() left it out, and retry() refused it as
 # landed, so the findings of its kept review were never filed. `retry <c>` through the real command must end it
@@ -162,8 +212,7 @@ t_askedfiledretryfiling() {
   refilingrecs "$c" "$fu"
   # A filing that fails again (GitHub refuses the create) leaves c blocked by its one blocked line, with no filed line:
   # landfail() under retry (REFILE) writes no second blocked line. Bug it catches: a retry that blocked the card twice.
-  # stub: the gh stub sources this before each issue create, so the follow-up's create fails as GitHub's 502 does
-  echo "echo 'HTTP 502: Bad Gateway' >&2; exit 1" > "$STUB/create-cmd" || fail "the create refusal could not be written"
+  refusefollowup
   ! loop retry "$c" > "$T/$CASE/retry.out" 2>&1 && grep -q 'its filing step failed again: the card landed, but the engine could not file its follow-ups' "$T/$CASE/retry.out" \
     && [ "$(st "select(.card == \"$c\" and (.step | IN(\"filed\", \"blocked\"))) | [.step]" | jq -sc .)" = '[["blocked"]]' ] \
     || fail "retry $c, its follow-up refused by GitHub, did not fail with c left blocked once and no filed line: $(cat "$T/$CASE/retry.out")"

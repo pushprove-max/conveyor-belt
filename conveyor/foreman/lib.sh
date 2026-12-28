@@ -321,7 +321,7 @@ benefit_line() { # <body> [<who>]: 0 when a line of it starts with `Benefit:` or
 }
 ask() {
   local cmd fm=
-  case $3 in testissue | suite-plan) fm='CONVEYOR_FOREMAN=1 ' ;; esac
+  case $3 in testissue | suite-plan | control) fm='CONVEYOR_FOREMAN=1 ' ;; esac
   [ -z "${CONVEYOR_REVIEWRETRY:-}" ] || fm+="CONVEYOR_REVIEWRETRY=$(printf %q "$CONVEYOR_REVIEWRETRY") "
   [ "$3" != retry ] || fm+='CONVEYOR_RETRYBY=foreman '
   if [ -n "${CONVEYOR_FOREMAN_ASK:-}" ]; then CONVEYOR_REPO=$1 CONVEYOR_MAIN=$2 CONVEYOR_CMD="${*:3}" bash -c "$CONVEYOR_FOREMAN_ASK" < "${ASK_IN:-/dev/null}"; return; fi

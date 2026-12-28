@@ -4,6 +4,19 @@ Each open issue becomes one card. The card goes through Pick, Build, Review, Tes
 sends it to a fix session and then to review again. A card that needs a person stops on the Board's Needs you, with
 its work kept, until you retry or close it.
 
+For a change to a pipeline file, a CLI setting or a model, give the Foreman the three lines
+`Owner:`, `Cost:` and `Simpler:` described in [the pack](configuration.md#the-pack).
+
+At the end of a step, Conveyor reads the CLI's session files. If a CLI starts a kind of session the step
+has never allowed, **Needs you** and **Cost** show the first card, the kind, the calls, tokens and seconds
+spent waiting. **Allow** accepts that kind for that step and CLI. Press **Stop the belt** twice to stop
+the project now and put its active cards back in the queue.
+
+After an engine update, Conveyor compares the next 10 cards with the 30 before it for the same step and CLI.
+If the median calls, tokens or seconds per card rise by more than 25%, both pages show the two medians and
+the landings in the update. If a CLI did not run in the 30 earlier cards, Conveyor also checks the cost of
+its child sessions per card against zero. **Allow** clears that notice only. Only you can clear either kind of notice.
+
 The queue is the list of open issues that Conveyor saves on the build machine. A reader asks GitHub for
 the open issues at intervals set by `tunables.poll` and `tunables.idle` in the project pack.
 A release, `control now` or an issue filed through Conveyor wakes the reader.
@@ -176,12 +189,16 @@ cannot queue it from the Board or change it in Rules. To release it, add a comme
 a line in the issue text counts.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
-(its MCP servers), so a card never sees your mail, drives or notes. Codex sessions do not read your Codex
-`config.toml` when your Codex has `--ignore-user-config`: your notify hooks, MCP servers, plugins and `.rules` files
-stay out, the model gets no list of your skills or of Codex's own, and a stream that sends nothing for 60 seconds is
-retried. An older Codex reads that file, and
-each MCP server in it is turned off. The one MCP server a card session can get is Serena, a code search tool, when the
+(its MCP servers), so a card never sees your mail, drives or notes. Conveyor gives Codex a separate home for
+builds, fixes, reviews and judge calls. It links your login there. Your personal instructions, hooks, plugins and
+skills stay in your own home. A fix that resumes an older thread still uses the home where that thread started.
+On Codex with `--ignore-user-config`, Conveyor retries a stream that sends nothing for 60 seconds.
+The one MCP server a card session can get is Serena, a code search tool, when the
 rule Serena names the session ([The rule Serena](configuration.md#the-rule-serena)).
+
+For each Codex step, the card record shows how many approval checks Codex ran and what it checked.
+If Codex runs more than one check per four commands, Conveyor adds the step and the most common reason
+to the [self-heals list](#harm-or-self-heals).
 
 A Claude build or fix session cannot use the tools that schedule work, send messages or start other agents:
 `ScheduleWakeup`, `CronCreate`, `CronDelete`, `CronList`, `Monitor`, `RemoteTrigger`, `PushNotification`,
@@ -2224,11 +2241,15 @@ its tests to the push, Conveyor also runs the test files linked to its changes. 
 the pack sets `test.fileCommand` and more than one test slot is free, the
 files run side by side, each in its own process on its own test slot. With `test.cache` set to `"manifest"` and
 `test.fileCommand` set in the pack, Conveyor skips a file that passed on a card, in the full suite or before a push
-if the command and inputs still match. It keeps each file that passed on the first try even if another file failed.
-If Conveyor cannot keep a pass, the run lists the file and the reason. The Tests page shows how many passes
-Conveyor could not keep. If an input changed during the run, Conveyor queues one more run of that file.
-It waits for a free test slot outside the push. Cards and pushes take priority.
+if the command and inputs still match. Conveyor can keep a pass on the first try even if another file failed.
 A file with `noCache` set to `true` cannot use a kept pass.
+
+At the end of the run, Conveyor lists each file whose pass it could not keep and gives the reason.
+On the Tests page, **Passes Not Kept** shows the count for the last run with the cache.
+Each new kind of fault goes on the [self-heals list](#harm-or-self-heals).
+If an input changed during the run and Conveyor could not keep the pass, it queues the file for one more try.
+The loop retries it outside the push, only when a test slot is free and no card or push waits for one.
+
 With batching on and `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file
 once more, alone, on the same commit. A file that passes the second time counts as passed. Conveyor adds it to

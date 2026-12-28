@@ -48,7 +48,9 @@ def keepfirst($p): if ($p.cacheFirst | type) == "object" then .cacheFirst = $p.c
 # addreqs($p): the requests and readBands (sessionread.jq) of the earlier try $p added to this try's, band by band: each
 # try's requests read the cache, and a resumed try's own count leaves the first try's out. A try with none adds nothing.
 def addreqs($p): def rq: (.stats.requests | type) == "number" and (.stats.readBands | type) == "object";
-  if ($p | rq | not) then . elif rq | not then .stats.requests = $p.stats.requests | .stats.readBands = $p.stats.readBands
+  if $p.stats.approvals then .stats.approvals |= (.checks += $p.stats.approvals.checks
+    | .commands += $p.stats.approvals.commands | .causes = add2(.causes; $p.stats.approvals.causes)) else . end
+  | if ($p | rq | not) then . elif rq | not then .stats.requests = $p.stats.requests | .stats.readBands = $p.stats.readBands
   else .stats.requests += $p.stats.requests | .stats.readBands = addby(.stats.readBands; $p.stats.readBands) end;
 # addapi($p): the API seconds (stats.apiSec) of the earlier try $p added to this try's, called before the fold adds $p's
 # sec. What must stay true: its apiSec is model time that was measured, and the seconds of a try with no apiSec (one

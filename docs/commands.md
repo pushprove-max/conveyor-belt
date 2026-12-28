@@ -117,17 +117,19 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   again when it reopens. A card that
   stopped for your yes to a visible change is the exception: if the issue's `## What customers or staff will see`
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
-  A card that landed and then blocked only because Conveyor could not read the list of held issues that your FILE
-  answers filed is not built again: `retry <issue>`, or `retry <card id>` for a card with no GitHub issue, reads that
-  list again, writes the card's `filed` line and ends the card as landed. If the card still had review findings to file
+  If a card landed once and then blocked on any filing failure, `retry <issue>` runs the filing step again, even
+  after a push. For a card with no GitHub issue, use `retry <card id>`. Conveyor reads the list of held issues
+  that your FILE answers filed and ends the card as landed without a new build. If the card still had review findings to file
   when it blocked, `retry` files them now as a landing does: as follow-ups, or on the self-heals list at the follow-up
   depth limit. Its `filed` line then also names the follow-ups it filed. When a card that landed a branch still has
   review findings to file, `retry` changes nothing if git no longer has the branch commit that the card was picked at
   or the commit it landed. A split part landed by hand reads its part entry instead, and a branch card blocked only on
-  the filed list skips that check. If the list still cannot be read, `retry`
-  says why and changes nothing. It also changes nothing with `--fresh` or `--usd`, or when the card has review findings
+  the filed list skips that check. If filing fails again, `retry` says why and leaves the card blocked.
+  It changes nothing with `--fresh` or `--usd`, or when the card has review findings
   outside its change that were not filed: `retry` names their file, which you file by hand and remove before you retry.
   This filing-only retry leaves a held issue held.
+  If a main-red fix landed but Conveyor could not release the remaining cases, `retry` shows the reason and
+  leaves the card blocked. Only the landing had the test results needed to release those cases.
   When `retry` gives a blocked card back and the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
   an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. One hold is not yours: Conveyor holds an issue
   when its card stops on a question to you. After you answer in the issue, such a retry releases that hold too, unless

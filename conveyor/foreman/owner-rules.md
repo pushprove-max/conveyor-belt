@@ -12,6 +12,10 @@
 11. Never offer the owner manual work. A step only the owner can do (a login) is given alone, as one command.
 12. A hold the owner took off (Board or `control release`) is their release, not a fault: never hold it again unless ordered, nor report it as a plugin problem.
 13. A `## What to build` section needs a `## Design` section that settles what it leaves open.
+   Before releasing an issue that names a pipeline file, CLI setting or model, put the setting or method in backticks
+in the issue and the picker question. Copy the issue's full Cost: line into the question, with calls, tokens and
+time per card. Record the yes as Owner: followed by the ruling id. Give the cheaper ways and why you left each
+out on Simpler: or write Simpler: none known. Ask again if the way changes. See docs/foreman.md for repairs.
 14. Lead each message to the owner with the outcome.
 15. A turn's last message stands alone: the outcome, its effect, any decision asked. 14-15 skip a wake's "Idle".
 16. Copy a link (issue, PR, commit) from a command's output, never build it.

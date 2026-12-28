@@ -4,9 +4,8 @@
 # exits with <exit code>. Output of OB_WHOLE characters or less prints whole, and the file is removed. Longer output
 # prints whole lines from its start up to OB_HEAD characters, the range of lines left out, whole lines from its end up
 # to OB_TAIL characters (each line cut at OB_LINE characters; a first line is always printed, cut) and the file's path,
-# and the file is kept for the session to read by line range or search: in CONVEYOR_BRIEFS, the card's own folder
-# that goes with the card (conveyor/lib/session.sh builder()), when it is set, so none is left in TMPDIR (6,402 were
-# in /tmp, #1238); else where it is. A long result stays in every later turn of the
+# and the file stays in the private step folder until apitries removes it. Outside that folder, move it to
+# CONVEYOR_BRIEFS when set so none is left in shared /tmp (#1238). A long result stays in every later turn of the
 # session (issue #543). The command guard (conveyor/guards/bash-guardrails.sh) runs a card session's non-test call with
 # its output in the file, then this.
 [ $# = 2 ] && [ -f "$1" ] && [[ $2 =~ ^[0-9]+$ ]] || { echo "usage: outbrief.sh <output file> <exit code>" >&2; exit 2; }
@@ -21,7 +20,8 @@ chars=$(LC_ALL=C tr -d '\200-\277' < "$out" | wc -c | tr -d ' ')
 if [ "$chars" -le "$OB_WHOLE" ]; then
   cat "$out"; rm -f "$out"; exit "$rc"
 fi
-if [ -n "${CONVEYOR_BRIEFS:-}" ] && [ "${out%/*}" != "$CONVEYOR_BRIEFS" ] && mkdir -p "$CONVEYOR_BRIEFS" \
+if [ -n "${CONVEYOR_BRIEFS:-}" ] && ! [ "${out%/*}" -ef "${CONVEYOR_BRIEFS%.briefs}.tmp" ] \
+  && [ "${out%/*}" != "$CONVEYOR_BRIEFS" ] && mkdir -p "$CONVEYOR_BRIEFS" \
   && mv -f "$out" "$CONVEYOR_BRIEFS/${out##*/}"; then
   out=$CONVEYOR_BRIEFS/${out##*/}
 fi

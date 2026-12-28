@@ -6,6 +6,17 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
 
+# A refused Codex login must block the card before an unjudged finding goes to a fix.
+t_judgecodexlogin() {
+  judging "[$(issue 7 2026-01-01)]"
+  printf '%s\n' '[P2] a.txt:2 late retry' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
+  echo 'echo "Unauthorized" >&2; exit 1' > "$STUB/review-cmd"
+  jpasses 1 'CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}"
+    block() { echo "$4" > "$STUB/block.reason"; }'
+  grep -q 'Codex judge.*codex login' "$STUB/block.reason" && [ ! -e "$STUB/sessions" ] ||
+    fail "the refused judge login did not stop the review: $(cat "$T/$CASE/run.out")"
+}
+
 # A later high finding must bypass the model without losing the lower finding from the fix.
 t_judgeskipp01() {
   local low='[P2] a.txt:2 late retry' high='[P1] a.txt:2 lost read'

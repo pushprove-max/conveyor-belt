@@ -6,8 +6,8 @@
 # raises the issue's limit (its parent's for a filed slice) and gives a blocked card back. `retry <umbrella>` of a split
 # into cards with no GitHub issue gives back each of its slices that is blocked, shut or gone from the queue
 # (umbrellaback(), lib/partwait.sh). A card blocked on the owner's question is given back only with a decision kept
-# since it blocked, or with `--no-decision` (ownerdecided(), below). A card that landed and was blocked only as its
-# filed list could not be read runs that filing step again and ends landed, not given back (refiling(), below).
+# since it blocked, or with `--no-decision` (ownerdecided(), below). A card blocked on filing after landing runs
+# that step again and ends landed without another build (refiling(), below).
 . "$HERE/lib/prompts.sh" || exit 1
 # What health() reads (the test-slot pool), for the stuck cards whose own process is alive (stuckalive(), below).
 . "$HERE/lib/slots.sh" || exit 1
@@ -30,7 +30,7 @@
 # The record of the cards with no GitHub issue, which a land-branch card given back joins (branchback(), lib/lane.sh).
 . "$HERE/lib/testaction.sh" || exit 1
 . "$HERE/lib/lane.sh" || exit 1
-# The filed list's reader (askedfiled()) and the reason of its failure (ASKEDUNREAD), for refiling() below.
+# The filed list's reader (askedfiled()), for refiling() below.
 . "$HERE/lib/decision.sh" || exit 1
 # The filing step of a card that landed (landfile(), landfail(), lib/cardland.sh), which refileup() below runs again, and
 # the issue a card was built on (cardissueof()); the self-heals list that landfile()'s capheals() writes at the follow-up
@@ -338,8 +338,8 @@ retryheld() { # <issue | card id>
   [[ ! $1 =~ ^[0-9]+$ ]] && [ -s "$TACARDS" ] \
     && tcentry "$1" "$(jq -c '.cards | arrays' "$TACARDS" 2> /dev/null)" | jq -e '.held == true' > /dev/null 2>&1
 }
-# Under the lock: a card of <issue | card id> that landed and was then blocked only as the engine could not read the held
-# issues its FILE answers filed (ASKEDUNREAD, landfile(), lib/cardland.sh) runs that filing step again (askedfiled(),
+# Under the lock: a card of <issue | card id> blocked on filing after landing reads the list of held issues
+# its FILE answers filed again (askedfiled(),
 # lib/decision.sh): its filed line is written, as landfile() writes it, and its blocked line moves to the retried file,
 # so the card ends landed, with no build and no second landing. A card whose landing left more to file (filing or
 # leftover on its landed line) is 4 here, once the refusals below pass: its whole filing step runs again outside this
@@ -355,12 +355,17 @@ refiling() { # <issue | card id>
   local l c n fa o f k
   [[ ! $1 =~ ^0+$ ]] || return 2
   l=$(refrecs "$1") || return 1
-  IFS=$'\t' read -r c n f k < <(jq -rs --arg r "$ASKEDUNREAD" "$REFOUND" <<<"$l" 2>/dev/null | tail -n 1)
+  IFS=$'\t' read -r c n f k < <(refound <<<"$l")
   [ -n "${c:-}" ] || return 2
+  # landfinish failed before filing. Only the landing had the proof list for redpending.
+  case $f in
+    asked|file) ;;
+    *) echo "conveyor: card $c: $f Retry cannot release those cases. The card stays blocked." >&2; return 1 ;;
+  esac
   for o in "$CARDS/$c.outside" "$ST/kept/$c/$c.outside"; do
     [ ! -s "$o" ] || { echo "conveyor: card $c landed, but the findings outside its change in $o were not filed either, so retry does not end it; file them by hand, remove that file and retry it again; nothing changed" >&2; return 1; }
   done
-  [ -z "$FRESH$USDRAISE" ] || { echo "conveyor: card $c landed and is blocked only as its filed list could not be read, so there is no card to give back: --fresh and --usd do not apply; retry it without them; nothing changed" >&2; return 1; }
+  [ -z "$FRESH$USDRAISE" ] || { echo "conveyor: card $c landed and its filing failed, so there is no card to give back: --fresh and --usd do not apply; retry it without them; nothing changed" >&2; return 1; }
   [ "$f" != file ] || return 4
   fa=$(askedfiled "$c" "$n") || { echo "conveyor: card $c landed, and its filing step failed again: $fa; nothing changed" >&2; return 1; }
   [ "$fa" = '[]' ] || jq -se --arg c "$c" --argjson a "$fa" 'any(.[]; .card == $c and .step == "filed" and .asked == $a)' <<<"$l" > /dev/null 2>&1 \
@@ -373,15 +378,17 @@ refrecs() { # <issue | card id>
   if [[ $1 =~ ^[0-9]+$ ]]; then stdb ask issue cards "$1"; else stdb ask card "$1"; fi \
     || { echo "conveyor: the card records of $1 could not be read; nothing changed" >&2; return 1; }
 }
-# The jq of refiling() and refileout() ($r: ASKEDUNREAD), of card lines: for each card that landed once and is blocked
-# last on an unread filed list or a failed Land it filing, its card, issue, file when its landed line has filing or leftover (else
+# For refiling() and refileout(): a push does not clear a filing block. For each card that landed once and is still
+# blocked on filing, give its card, issue, the main-red release error or file when its landed line has filing or leftover (else
 # asked) and its kept folder under the state folder (kept/<card> when its blocked line names none), tab-separated.
-REFOUND='map(select(.step | IN("landed", "closed", "blocked"))) | group_by(.card)[]
+refound() {
+  jq -rs --arg release "$REDRELEASEFAIL " 'map(select(.step | IN("landed", "closed", "blocked"))) | group_by(.card)[]
   | select((last | .step == "blocked" and .filing == true)
-    and ((last.reason | strings | startswith($r)) or any(.[]; .step == "landed" and .ownerLand == true))
     and (map(select(.step == "landed")) | length == 1))
-  | [.[0].card, (last | .issue), (if any(.[]; .step == "landed" and (.filing == true or .leftover == true)) then "file" else "asked" end),
-    (last | if (.kept | type) == "string" and .kept != "" then .kept else "kept/\(.card)" end)] | @tsv'
+  | [.[0].card, (last | .issue), (if (last.reason // "" | startswith($release)) then last.reason
+      elif any(.[]; .step == "landed" and (.filing == true or .leftover == true)) then "file" else "asked" end),
+    (last | if (.kept | type) == "string" and .kept != "" then .kept else "kept/\(.card)" end)] | @tsv' | tail -n 1
+}
 # Under the lock: the blocked line of landed <card>, its filing run again, moves to the retried file, so it ends landed.
 refmove() { # <card> <what its filed line names, or nothing>
   MOVETAG='if .retriedAt == null then . + {retriedAt: $at} + (if $by == "" then {} else {retriedBy: $by} end) else . end' \
@@ -397,9 +404,9 @@ refmove() { # <card> <what its filed line names, or nothing>
 refileout() { # <issue | card id>
   local l c n f k bl='' fa rc=0
   l=$(refrecs "$1") || return 1
-  IFS=$'\t' read -r c n f k < <(jq -rs --arg r "$ASKEDUNREAD" "$REFOUND" <<<"$l" 2>/dev/null | tail -n 1)
+  IFS=$'\t' read -r c n f k < <(refound <<<"$l")
   [ -n "${c:-}" ] && { exec {bl}>>"$CARDS/$c.block" && flock "$bl"; } 2>/dev/null \
-    && l=$(refrecs "$c") && IFS=$'\t' read -r c n f k < <(jq -rs --arg r "$ASKEDUNREAD" "$REFOUND" <<<"$l" 2>/dev/null | tail -n 1) && [ "${f:-}" = file ] \
+    && l=$(refrecs "$c") && IFS=$'\t' read -r c n f k < <(refound <<<"$l") && [ "${f:-}" = file ] \
     || { [ -z "$bl" ] || exec {bl}>&-; echo "conveyor: $1 has no landed card blocked on its filing now (another retry ended it, or its block lock could not be taken); nothing changed" >&2; return 1; }
   refileup "$c" "$n" "$ST/$k/$c" "$l" || rc=1
   if [ "$rc" = 0 ]; then
@@ -676,7 +683,7 @@ DEPSHOLD=$(jq -r "$DEPS"'cardbaddeps | badrule // empty' <<<"$GHISSUE" 2>/dev/nu
 # GitHub here, before the lock, and of the issue read above for an umbrella: never under the lock (partlabels()).
 # shellcheck disable=SC2034 # read by partrestore() (lib/partwait.sh)
 PARTLABELS=$(partlabels "$2" "$GHISSUE")
-# A landed card blocked only by the filed list's read runs that step again, and is not given back (refiling()); one
+# A landed card blocked on filing retries that step (refiling()). One
 # whose landing left follow-ups to file runs its whole filing step again outside the lock (4: refileout()).
 rc=2
 [ -n "$OWNERLAND" ] || { locked refiling "$2"; rc=$?; }

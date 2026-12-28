@@ -162,7 +162,7 @@ fullstore() { # <worktree> <card's case list or empty> [<file never kept>...]
   if [ -z "${TC_RETRY:-}" ]; then
     tmp=$(mktemp "$ST/.unkept.XXXXXXXX") && echo "$count" > "$tmp" && mv -f "$tmp" "$ST/unkept" || echo "conveyor: cannot save the unkept count for Tests" >&2
   fi
-  [ -z "$FS_STORED" ] || tc_prune "${ST:?}/testcache/v1"
+  [ -z "$FS_STORED" ] || tc_prune "${ST:?}/testcache/v1" "$1"
 }
 
 tc_unkept() { # <worktree> <file> <reason>

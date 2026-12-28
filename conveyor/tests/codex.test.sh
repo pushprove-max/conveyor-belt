@@ -57,7 +57,7 @@ EOF
     = '["cx-1","medium",{"claude":0,"codex":1090},{"input":1000,"write":0,"write1h":0,"read":4000,"output":90},3,{"command_execution":1,"file_change":1}]' ] \
     || fail "the build line: $(st 'select(.step == "build")')"
   [ ! -e "$STUB/sessions" ] || fail "Claude Code ran for a Codex model: $(cat "$STUB/sessions")"
-  [ -z "$(find "$CODEX_HOME/sessions" -name 'rollout-*')" ] || fail "the session file Codex kept was left behind"
+  [ -z "$(find "$CXTESTHOME/sessions" -name 'rollout-*')" ] || fail "the session file Codex kept was left behind"
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the card did not land: $(st '"\(.step) \(.reason)"')"
   [ "$(loop snapshot --fresh | jq -c '.modelSettings.builder | [.model, .effort, .agent, (.efforts | length)]')" = '["cx-1","medium","codex",5]' ] \
     || fail "the Board's builder settings are not Codex's: $(loop snapshot --fresh | jq -c .modelSettings.builder)"
@@ -114,8 +114,7 @@ echo '{"type":"thread.started","thread_id":"th-3"}'
 echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":1}}'
 EOF
   fx_in 'cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'; [ "$RC" = 0 ] || fail "the Codex build session exited $RC: $(cat "$T/$CASE/run.out")"
-  # Bug it catches: Codex workspace-write sandbox omitted <worktree>.shots.d and machine/ (shots.lock), so taking pictures exited 1.
-  [ "$(grep -Ev '^hooks\.(PreToolUse|Stop)=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -c 'approvals_reviewer="auto_review"' -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.shots.d" --add-dir "$T/$CASE/config/conveyor/machine" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
+  [ "$(grep -Ev '^hooks\.(PreToolUse|Stop)=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -c 'approvals_reviewer="auto_review"' -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.shots.d" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
       -c 'web_search="disabled"' -c model_auto_compact_token_limit=240000 \
       --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] && [ "$(cat "$STUB/cx-brief")" = 'Build issue 7.' ] \
     || fail "Codex was not run on the model, in the worktree, writing in it, /tmp, \$TMPDIR, the test slots folder and the card's briefs folder, with hooks on, no terminal for its commands and the prompt: $(cat "$STUB/cx-args" "$STUB/cx-pwd" "$STUB/cx-brief")"
@@ -247,16 +246,17 @@ t_codexapi() {
 # went into the reason's first line.
 t_codexapiwords() {
   cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
+  G=$STUB sandboxstubs
   occlis null
   # shellcheck disable=SC2016 # expanded in the codex stub
   printf '%s\n' 'echo x >> "$STUB/cx-tries"; echo "{\"type\":\"thread.started\",\"thread_id\":\"th-7\"}"' \
     'echo "{\"type\":\"error\",\"message\":\"exceeded retry limit, last status: 429 Too Many Requests at https://demo:pw123@example.com/\"}"' \
     'echo "API Error: 429; its events are kept in https://demo:pw123@example.com/" >&2; exit 1' > "$STUB/cx-cmd"
-  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."; echo "rc=$?"'
+  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue." > "$STUB/reason"; echo "rc=$?"'
   [ "$(wc -l < "$STUB/cx-tries")" = 5 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] \
-    && grep -q '^the model API refused (429) at each of 5 tries' <<<"$(head -n 1 "$T/$CASE/run.out")" \
-    || fail "a Codex build the API kept refusing did not fail after 5 tries naming the status: $(wc -l < "$STUB/cx-tries") tries, $(cat "$T/$CASE/run.out")"
-  ! grep -qE 'pw123|example\.com|exceeded retry limit' "$T/$CASE/run.out" || fail "the refused Codex build's reason holds Codex's words: $(cat "$T/$CASE/run.out")"
+    && grep -q '^the model API refused (429) at each of 5 tries' <<<"$(head -n 1 "$STUB/reason")" \
+    || fail "a Codex build the API kept refusing did not fail after 5 tries naming the status: $(wc -l < "$STUB/cx-tries") tries, $(cat "$STUB/reason" "$T/$CASE/run.out")"
+  ! grep -qE 'pw123|example\.com|exceeded retry limit' "$STUB/reason" "$T/$CASE/run.out" || fail "the refused Codex build's reason holds Codex's words: $(cat "$STUB/reason" "$T/$CASE/run.out")"
 }
 # Bug: a Codex build whose subscription login failed, and that the API then refused through the fallback proxy at
 # all 5 tries, kept the words below bothsaid()'s first line (Codex's own, from both routes) on its reason, which
@@ -281,6 +281,7 @@ t_codexapiproxy() {
 # of the fifth refusal names the status alone.
 t_codexapiswitch() {
   cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; seatset model m claude
+  G=$STUB sandboxstubs
   occlis null
   # shellcheck disable=SC2016 # expanded in the claude stub
   echo 'echo x >> "$STUB/cl-tries"; echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"API Error: 529 Overloaded\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}"; exit 1' > "$STUB/build"
@@ -289,11 +290,11 @@ t_codexapiswitch() {
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
   local moved='sleep() { [ "${FUNCNAME[1]}" != apirun ] || [ "$try" != 4 ] || { jq ".model.model = \"cx-1\" | .model.cli = \"codex\"" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL"; }; command sleep "$@"; }; ' # sleep: the engine's wait before the fifth try, which moves the seat as `control model codex` does
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
-  fx_in "$moved"'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."; echo "rc=$?"'
+  fx_in "$moved"'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue." > "$STUB/reason"; echo "rc=$?"'
   [ "$(wc -l < "$STUB/cl-tries")" = 4 ] && [ "$(wc -l < "$STUB/cx-tries")" = 1 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] \
-    && grep -q '^the model API refused (429) at each of 5 tries' <<<"$(head -n 1 "$T/$CASE/run.out")" \
-    || fail "a Claude build moved to Codex before its fifth refused try did not run 4 Claude tries, 1 Codex try and fail naming the status: $(wc -l < "$STUB/cl-tries") and $(wc -l < "$STUB/cx-tries") tries, $(cat "$T/$CASE/run.out")"
-  ! grep -qE 'pw123|example\.com' "$T/$CASE/run.out" || fail "the fifth refusal, on Codex, put Codex's words in the reason: $(cat "$T/$CASE/run.out")"
+    && grep -q '^the model API refused (429) at each of 5 tries' <<<"$(head -n 1 "$STUB/reason")" \
+    || fail "a Claude build moved to Codex before its fifth refused try did not run 4 Claude tries, 1 Codex try and fail naming the status: $(wc -l < "$STUB/cl-tries") and $(wc -l < "$STUB/cx-tries") tries, $(cat "$STUB/reason" "$T/$CASE/run.out")"
+  ! grep -qE 'pw123|example\.com' "$STUB/reason" "$T/$CASE/run.out" || fail "the fifth refusal, on Codex, put Codex's words in the reason: $(cat "$STUB/reason" "$T/$CASE/run.out")"
 }
 
 # Bug (#495): a build that changes nothing and leaves no reply was blocked as "nothing to review", with no word that it
@@ -312,15 +313,6 @@ t_codexnoreply() {
   grep -q 'model stream closed early' "$ST/kept/$c/$c.err" && [ -s "$ST/kept/$c/$c.out" ] || fail "the session's output and errors are not in kept/$c/: $(ls "$ST/kept/$c" 2>&1)"
 }
 
-# A Codex home of the case's own whose config.toml, with <toml> given, holds it (none without); and a codex on PATH
-# that keeps the arguments of its last call, one a line, in $STUB/mcp-args, then runs the shared stub.
-mcpsetup() { # [toml]
-  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/bin" "$T/$CASE/cards"
-  export CODEX_HOME=$T/$CASE/mcp-home; mkdir -p "$CODEX_HOME"; [ -z "${1:-}" ] || printf '%s\n' "$1" > "$CODEX_HOME/config.toml"
-  # stub: the shared stub reads and drops its arguments; this one keeps them for the case
-  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$@" > "$STUB/mcp-args"' 'exec "$STUB/codex" "$@"' > "$T/$CASE/bin/codex"
-  chmod +x "$T/$CASE/bin/codex"; export PATH=$T/$CASE/bin:$PATH
-}
 # Each header in a form TOML allows: a comment after it, spaces inside its brackets, a quoted name, both parts quoted
 # (bug: ["mcp_servers".'web'] kept its server on).
 MCPTOML=$'model = "x"\n[mcp_servers.serena] # local\ncommand = "serena"\n[ mcp_servers."node_repl" ]\ncommand = "/opt/node_repl"\n[mcp_servers.node_repl.env]\nA = "1"\n["mcp_servers".\'web\']\nurl = "https://example.com/mcp"'
@@ -349,13 +341,14 @@ CXNOWEB='web_search="disabled"' CXCOMPACT=model_auto_compact_token_limit=240000
 # Bug: the route, seat and pick calls started read-only Codex without its automatic approval reviewer.
 CXREVIEWER='approvals_reviewer="auto_review"'
 # Bug (#1824): a Codex review loaded every MCP server of the user's Codex config (a slow or broken one held up each
-# review), as Codex has no --strict-mcp-config. Each server the config names is turned off, also with a comment after
-# its header (bug: such a server stayed on), a sub-table is no server, and a project config there but unreadable (a
-# folder here) is named in the log. The route check (doctor's) turns them off too.
+# review). The card home has none of those servers. A project config there but unreadable (a folder here) is
+# named in the log. The route check uses the user's home and turns off each server, even with a comment after
+# its header. A sub-table is no server.
 t_codexmcpoff() {
   mcpsetup "$MCPTOML"
   engine_once 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex/config.toml" && codexreview "$w" brief instructions m low' > "$T/$CASE/run.out" 2>&1
-  mcpcheck "codexreview <worktree> brief instructions m low" node_repl serena web
+  # A home-only server with just enabled=false has no transport in the empty card home.
+  mcpcheck "codexreview <worktree> brief instructions m low"
   grep -qxF "codex config not read: $T/$CASE/cards/c7-7/.codex/config.toml" "$T/$CASE/run.out" \
     || fail "a review whose worktree's .codex/config.toml cannot be read (a folder) did not log it: $(cat "$T/$CASE/run.out")"
   rm -f "$STUB/mcp-args"
@@ -385,8 +378,9 @@ t_codexmcpjudge() {
   engine_once 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex" && printf "%s\n" "[mcp_servers.proj]" "command = \"p\"" "[mcp_servers.proj.env]" "url = \"e\"" "[mcp_servers.pweb]" "url = \"https://example.com/p\"" > "$w/.codex/config.toml" \
     && CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$w" instructions findings' > "$T/$CASE/run.out" 2>&1
   mcpcheck "judgecall <worktree with .codex/config.toml of the servers proj and pweb> instructions findings, on Codex model x" \
-    node_repl 'proj:command="true"' 'pweb:url="http://127.0.0.1:9"' serena web
+    'proj:command="true"' 'pweb:url="http://127.0.0.1:9"'
   argcheck "judgecall <worktree> instructions findings, on Codex model x" "$CXNOWEB" "$CXCOMPACT"
+  [ "$(cat "$STUB/mcp-home")" = "$XDG_DATA_HOME/conveyor/codex" ] || fail "the judge loaded the user's Codex home"
   echo '{"ok":1}' > "$STUB/codex-answer"; seatset model cx-1 codex; rm -f "$STUB/mcp-args"
   engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question' > "$T/$CASE/run.out" 2>&1
   mcpcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' node_repl serena web
@@ -401,18 +395,6 @@ t_codexmcpproxy() {
   grep -qxF "model_provider=\"conveyor-proxy\"" "$STUB/mcp-args" || fail "PROXY_ROLE=reviewer codexargs, with codexProxy of kind proxy for the reviewer, gave no proxy provider: $(tr '\n' ' ' < "$STUB/mcp-args") $(cat "$T/$CASE/run.out")"
   mcpcheck 'PROXY_ROLE=reviewer codexargs (codexProxy of kind proxy for the reviewer)' node_repl serena web
 }
-# As mcpsetup, with a codex on PATH that, as a Codex of today does, lists --ignore-user-config and --ignore-rules in its
-# exec --help and prints $STUB/features as its `features list`; each call of those two adds a line to $STUB/caps-calls.
-# Its features list fails when $CODEX_HOME has a config.toml, as Codex's does on one it cannot load.
-isosetup() { # [toml]
-  mcpsetup "${1:-}"
-  local s=('#!/usr/bin/env bash' 'case "${1:-} ${2:-}" in'
-    '  "exec --help") echo help >> "$STUB/caps-calls"; printf "      %s\n" --dangerously-bypass-hook-trust --ignore-user-config --ignore-rules; exit 0 ;;'
-    '  "features list") echo features >> "$STUB/caps-calls"; [ ! -e "$CODEX_HOME/config.toml" ] || { echo "error loading config.toml" >&2; exit 1; }; cat "$STUB/features"; exit 0 ;;'
-    'esac' 'printf "%s\n" "$@" > "$STUB/mcp-args"' 'exec "$STUB/codex" "$@"')
-  # stub: the shared stub's exec --help is an older Codex's, with neither option, and it has no features list
-  printf '%s\n' "${s[@]}" > "$T/$CASE/bin/codex"
-}
 # Bug (#2162): a Codex review read the host user's $CODEX_HOME/config.toml: its notify hook ran on each card's turns, and
 # its plugins, skills and provider came with it. A Codex that can reads none of it (--ignore-user-config,
 # --ignore-rules, no notify, plugins and skill_search off), gives the model no skill of the host's (Codex still finds
@@ -426,6 +408,7 @@ t_codexiso() {
   jq -c '.rules.serena = ["review"]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   printf '%s\n' '#!/usr/bin/env bash' '[ "$*" != "start-mcp-server --help" ] || echo "  --agent-interface [tools|repl]"' > "$T/$CASE/bin/serena"; chmod +x "$T/$CASE/bin/serena"
   fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex" && printf "%s\n" "[mcp_servers.proj]" "command = \"p\"" > "$w/.codex/config.toml" && codexreview "$w" brief instructions m low'
+  [ "$(cat "$STUB/mcp-home")" = "$XDG_DATA_HOME/conveyor/codex" ] || fail "the review loaded the user's Codex home"
   local a; a=" $(tr '\n' ' ' < "$STUB/mcp-args" 2>/dev/null)"
   [[ $a == *' -c notify=[] --ignore-user-config --ignore-rules --disable plugins --disable skill_search -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000} -c mcp_servers.proj.command="true" -c mcp_servers.proj.enabled=false -c mcp_servers.serena.command="'"$T/$CASE/bin/serena"'" -c mcp_servers.serena.args='* ]] \
     && [[ $a == *' -c mcp_servers.serena.enabled=true -m m '* ]] && [[ $a != *node_repl* && $a != *mcp_servers.web* ]] \
@@ -578,7 +561,7 @@ t_codexcachehitreview() {
 # held approval_policy, under which Codex refuses each `rm -f` of the Bash guard's wrapper.
 t_codexresume() {
   cxwarm :; local wt=$T/$CASE/cards/c7 a b; a=$(sed -n 1p "$STUB/cx-calls"); b=$(sed -n 2p "$STUB/cx-calls")
-  [[ $b == "exec -s workspace-write -c approvals_reviewer=\"auto_review\" -C $wt "*" --add-dir $wt.shots.d --add-dir $T/$CASE/config/conveyor/machine --add-dir $wt.briefs resume th-1 --json "* ]] && [ "${b/ resume th-1 --json/}" = "${a/exec --json /exec }" ] && [[ $a$b != *approval_policy* ]] \
+  [[ $b == "exec -s workspace-write -c approvals_reviewer=\"auto_review\" -C $wt "*" --add-dir $wt.shots.d --add-dir $wt.briefs resume th-1 --json "* ]] && [ "${b/ resume th-1 --json/}" = "${a/exec --json /exec }" ] && [[ $a$b != *approval_policy* ]] \
     || fail "the warm Codex fix did not resume th-1 with the build's flags:"$'\n'"build: $a"$'\n'"fix:   $b"
   [ "$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix")" = '[true,null]' ] && grep -qF 'the fix brief' "$STUB/cx-brief" \
     || fail "the resumed Codex fix's line or prompt: $(cat "$T/$CASE/fix"); $(head -c 300 "$STUB/cx-brief")"
