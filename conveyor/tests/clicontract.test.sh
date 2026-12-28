@@ -227,9 +227,12 @@ t_cxreviewsandbox() {
 t_cxbuildsandbox() {
   csession 'seatset model cx-1 codex
     sed -i "2a printf \"%s\\\\n\" \"\$*\" >> \"\$STUB/codex-args\"" "$STUB/codex"' || fail "the session failed: $(cat "$T/$CASE/out")"
-  grep -q -- '^exec --json -s workspace-write -c approvals_reviewer="auto_review" -C ' "$STUB/codex-args" \
+  local want='-s workspace-write -c approvals_reviewer="auto_review"'
+  # On Linux the builder's bwrap confines the build: Codex's own sandbox cannot start inside it.
+  [[ $OSTYPE != linux* ]] || want=--dangerously-bypass-approvals-and-sandbox
+  grep -qF -- "exec --json $want -C " "$STUB/codex-args" \
     && ! grep -q -- 'approval_policy' "$STUB/codex-args" \
-    || fail "the build was not given its sandbox and the automatic approval reviewer alone: $(cat "$STUB/codex-args" 2>&1)"
+    || fail "the build was not given its sandbox: $(cat "$STUB/codex-args" 2>&1)"
 }
 # Bug: a Codex review that stopped before any work, whose words could not be kept (the kept folder is a file here, so
 # no folder can be made in it), gave a reason that first told staff to fix what its words say, words they cannot read;

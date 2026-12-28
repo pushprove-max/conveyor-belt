@@ -108,3 +108,6 @@ cxwarmbase() {
 }
 # cxhooks <the hooks.PreToolUse=<value> argument Codex was given>: its one TOML value, read as Codex parses it, as compact JSON.
 cxhooks() { python3 -I -c 'import sys, tomllib, json; print(json.dumps(tomllib.loads("h = " + sys.argv[1].split("=", 1)[1])["h"]))' "$1" | jq -c .; }
+# How a Codex build is confined: by the builder's bwrap on Linux, by Codex's own sandbox elsewhere.
+# shellcheck disable=SC2034 # read by the test files that source this
+if [[ $OSTYPE == linux* ]]; then CXSBARGS=(--dangerously-bypass-approvals-and-sandbox); else CXSBARGS=(-s workspace-write -c 'approvals_reviewer="auto_review"'); fi

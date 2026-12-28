@@ -1367,7 +1367,7 @@ codexmcpnames() { # <file>
     c != "" && $0 ~ ur { t[c] = "url=\"http://127.0.0.1:9\"" }
     END { for (i = 1; i <= m; i++) print o[i], t[o[i]] }' "$1" 2>/dev/null; } || echo "codex config not read: $1" >&2
 }
-# The sandbox of a Codex session that runs commands (a build's, a review's, a judge's), in the array CODEX_SB: Codex's
+# Linux builds use bwrap and set CODEX_SB in builder(). For macOS builds, reviews and other callers, use Codex's
 # own (-s <mode>), with Codex's automatic approval reviewer (no person answers `codex exec`: since Codex 0.176.0 an
 # approval request goes to a person by default and fails, and under the approval policy never Codex refuses an `rm -f`,
 # which the Bash guard's output wrapper puts in each command; codexiso() keeps the user's config.toml, where one could

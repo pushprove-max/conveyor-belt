@@ -5,36 +5,43 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 
-# Two names for /tmp or missing mount points under read-only shots.d broke Codex before the first command.
-t_codexmounts() {
+# Codex's own sandbox cannot start inside the builder's bwrap, so each command of a build cost a call of its approval
+# reviewer (209 reviewer sessions on 2026-12-28).
+t_codexnoreviewer() {
+  [[ $OSTYPE == linux* ]] || return 0
   cxroundsetup
   fx_wt : b.txt one
   cat > "$STUB/cx-cmd" <<'EOF'
-if [[ $OSTYPE == linux* ]]; then
-  [[ $TMPDIR == /tmp ]] || exit 1
-  for path in "$PWD.shots.d"/{.agents,.codex,.git}; do
-    [[ -d $path ]] || exit 2
-  done
-fi
+printf '%s\n' "$*" > "$STUB/cx-line"
 echo two >> a.txt
 cxstart th-1 100 60 7
 echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":7}}'
 EOF
   fx_in 'cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'
-  [ "$RC" = 0 ] && grep -qx two "$FXWT/a.txt" || fail "Codex mount preparation failed: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && grep -qF -- '--dangerously-bypass-approvals-and-sandbox' "$STUB/cx-line" &&
+    ! grep -qE 'approvals_reviewer|workspace-write' "$STUB/cx-line" && grep -qF 'hooks.PreToolUse=' "$STUB/cx-line" ||
+    fail "a Codex build asks its approval reviewer or lost the guard hook: $(cat "$STUB/cx-line" "$T/$CASE/run.out")"
 }
 
-# The builder's read-only data mount used to prevent Codex writing its rollout.
+# A writable home let builds leave AGENTS.md for reviewers. A read-only home lost the rollout.
 t_codexmount() {
   cxroundsetup
   fx_wt : a.txt base
   fx_in 'cd "$FXWT" && mkdir "$FXWT.briefs" && cxcardargs || exit 1
     data=$(p_realpath "${VERSIONS%/*}") && home=$(p_realpath "$CODEX_HOME") || exit 2
     KEEP=(); p_darwin() { return 1; }; buildersandbox "$FXWT" codex || exit 3
-    [[ " ${KEEP[*]} " == *" --ro-bind $data $data "*"--bind $home $home "* ]] || exit 4
+    [[ " ${KEEP[*]} " == *" --ro-bind $data $data "*"--tmpfs $home --symlink $(readlink "$home/auth.json") $home/auth.json --bind $home/sessions $home/sessions "* &&
+       " ${KEEP[*]} " != *" --bind $home $home "* ]] || exit 4
+    if command -p bwrap --bind / / --dev /dev --unshare-pid --proc /proc -- true >/dev/null 2>&1; then
+      command -p "${KEEP[@]}" bash -c '\''
+        grep -qx first "$CODEX_HOME/auth.json" &&
+        echo private > "$CODEX_HOME/AGENTS.md" &&
+        echo saved > "$CODEX_HOME/sessions/rollout"
+      '\'' && [ ! -e "$home/AGENTS.md" ] && grep -qx saved "$home/sessions/rollout" || exit 6
+    fi
     KEEP=(); p_darwin() { return 0; }; buildersandbox "$FXWT" codex || exit 5
     [[ " ${KEEP[*]} " == *" CXHOME=$home "*" (require-not (subpath (param \"CXHOME\")))"* ]]'
-  [ "$RC" = 0 ] || fail "Codex rollout folder not writable inside the data mount ($RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] || fail "Codex home isolation or rollout access failed ($RC): $(cat "$T/$CASE/run.out")"
 }
 
 # A build and fix used to load personal instructions and hooks. Renewing the login must reach the same thread.

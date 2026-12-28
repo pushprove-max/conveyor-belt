@@ -1016,17 +1016,22 @@ signed in, its `exec` must have `--dangerously-bypass-hook-trust` (Codex 0.167 h
 the guard hook.
 
 Each session runs `codex exec --json` in the card's worktree (`-C`), under the build timeout, on the model and effort
-in force, with the same prompt (the brief and the card rules) on stdin as a Claude session. Its sandbox is
-`workspace-write`, so it can write in the worktree, `/tmp` and `$TMPDIR` (where the brief's background runs keep
+in force, with the same prompt (the brief and the card rules) on stdin as a Claude session. On Linux it runs with
+`--dangerously-bypass-approvals-and-sandbox`, and the builder sandbox (`bwrap`) and the guard hook protect the machine, as
+for a Claude build. The builder sandbox keeps the main checkout, the other cards and the records read-only. Codex's own
+sandbox cannot start inside it, so Codex asked its approval reviewer, a model call, before nearly each command. On macOS
+its sandbox is `workspace-write`, so it can write in the worktree, `/tmp` and `$TMPDIR` (where the brief's background runs keep
 their output and status files, and a test run its scratch folder), and, given with `--add-dir`, the machine's test
 slots folder (the host file's `testSlotsDir`, else `/tmp/conveyor-test-slots`), in which a test run takes a slot, the
 card's shots folder (`<worktree>.shots.d`, whose `shots/` and `count` stay writable inside the outer sandbox), and the
 card's briefs folder (`CONVEYOR_BRIEFS`). Codex opens the shared `shots.lock` for reading. Long command output stays
 in the step's temporary folder until the step ends. A command that writes anywhere else fails.
-The engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
+On macOS, and for a review or a judge call, the engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
 `codex exec` has no person to ask: Codex itself reviews each command that needs approval, in place of sending the
 request to a person and failing it. Builds, fixes, reviews and judge calls use `$XDG_DATA_HOME/conveyor/codex`
-as their Codex home. Only the login file links to the user's home. Older threads resume in their original home.
+as their Codex home. Only the login file links to the user's home. On Linux, each build or fix gets a temporary
+home at that path. It keeps the login link and saves sessions for resume. Instructions it writes there do not
+reach reviews or judge calls. Older threads resume in their original home.
 Conveyor also passes `--ignore-user-config` and `--ignore-rules` when Codex supports both.
 Codex's web search is turned off (`web_search="disabled"`) in a build, a review, a
 judge, a pick question and a test action: it is a tool Codex runs on its side, which no hook is given.
@@ -1172,7 +1177,7 @@ date.
 | `--json` | `builder()`, `codexreview()`, `judgecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02 |
 | `-s read-only`, `-s workspace-write` | `lib/control.sh`: `codexsb()`, for `builder()`, `codexreview()`, `judgecall()`; `startcheck()`, `routecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02: `tarun()`'s check, with `read-only`, was refused a write; its debugger, with `workspace-write`, wrote a file |
 | `-c approvals_reviewer="auto_review"`, after `-s` | `lib/control.sh`: `codexsb()`, for `builder()`, `codexreview()`, `judgecall()` | none | not run: the stub Codex reads its arguments |
-| `--dangerously-bypass-approvals-and-sandbox` | `lib/control.sh`: `codexsb()`, in a bench box only | 0.171.0 | 2026-12-02: `builder()`'s call in a bench box ran a shell command |
+| `--dangerously-bypass-approvals-and-sandbox` | `lib/session.sh`: `builder()` on Linux; `lib/control.sh`: `codexsb()`, in a bench box | 0.171.0 | 2026-12-02: `builder()`'s call in a bench box ran a shell command |
 | `-C <worktree>`, `--add-dir` (the slot folder, the briefs folder) | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
 | `-m` | all the calls above (`routecall()` only when a model is named) | 0.171.0 | 2026-12-02 |
 | `-c model_reasoning_effort=`, `-c web_search="disabled"` | `builder()`, `codexreview()`, `judgecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02 |
