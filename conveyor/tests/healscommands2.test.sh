@@ -76,6 +76,7 @@ t_hc2readat() {
 t_hc2fixblocked() {
   local c=c20261117T100000-r-0 now s
   setup '[]'; now=$(utcat "$EPOCHSECONDS")
+  keptpushfailure
   keptsnap '{"belt": [], "health": {"loop": true, "pushError": {"kind": "check", "check": "x", "sha": "aaaa", "fix": {"card": null, "state": "queued", "needsYou": false}}}}'
   keptline "$c" 0 picked "$now" '{"mainRed": "aaaa"}'
   keptline "$c" 0 blocked "$now" '{"result": "", "reason": "the build failed"}'
