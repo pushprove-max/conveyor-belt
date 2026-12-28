@@ -9,6 +9,23 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# Long output moved out of the private step folder and survived the step in the card's briefs.
+t_h30briefstep() {
+  setup '[]'
+  fx_in 'w=$CARDS/c7
+    mkdir -p "$CARDS" || exit 1
+    briefstep() {
+      # Linux exposes the same folder under a second name inside the sandbox.
+      ln -s "$TMPDIR" "$1.alias" || return 1
+      local f=$1.alias/outbrief.sample rc=0
+      printf "%04000d" 0 > "$f"
+      CONVEYOR_BRIEFS=$1.briefs bash "$HERE/tools/outbrief.sh" "$f" 9 > "$STUB/brief" || rc=$?
+      [ "$rc" = 9 ] && [ -s "$f" ] && grep -qF "$f" "$STUB/brief" && echo "{}"
+    }
+    apitries "$w" build "$w.out" briefstep "$w" && [ ! -e "$w.tmp" ] && [ ! -e "$w.briefs/outbrief.sample" ]'
+  [ "$RC" = 0 ] || fail "long output was lost during the step or survived cleanup: $(cat "$T/$CASE/run.out" "$STUB/brief")"
+}
+
 # Bug it catches: outbrief.sh counted bytes (wc -c), not characters, so output of exactly 3,500 characters (its
 # OB_WHOLE) with one two-byte character (3,501 bytes) was cut to a head and a tail, and its file kept, not printed whole.
 t_h30briefchars() {

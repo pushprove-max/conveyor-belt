@@ -5,6 +5,25 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 
+# Two names for /tmp or missing mount points under read-only shots.d broke Codex before the first command.
+t_codexmounts() {
+  cxroundsetup
+  fx_wt : b.txt one
+  cat > "$STUB/cx-cmd" <<'EOF'
+if [[ $OSTYPE == linux* ]]; then
+  [[ $TMPDIR == /tmp ]] || exit 1
+  for path in "$PWD.shots.d"/{.agents,.codex,.git}; do
+    [[ -d $path ]] || exit 2
+  done
+fi
+echo two >> a.txt
+cxstart th-1 100 60 7
+echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":7}}'
+EOF
+  fx_in 'cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'
+  [ "$RC" = 0 ] && grep -qx two "$FXWT/a.txt" || fail "Codex mount preparation failed: $(cat "$T/$CASE/run.out")"
+}
+
 # A completed fix used to charge every earlier turn again. These are the token_count totals at three
 # successive task_complete events in a Codex exec 0.179.0 rollout, with the thread id replaced.
 t_codexrounds() {
@@ -87,6 +106,35 @@ codexreadok() {
   shift
   got=$(printf '%s\n' "$@" | jq -Rn --arg m cx-1 --arg e low --argjson s 1 --argjson run null "$CPDEFS$(<"$SRC/jq/codexusage.jq")$(<"$SRC/jq/codexread.jq") | .ok")
   [ "$got" = "$want" ] || fail "Codex ok was $got, expected $want for $*"
+}
+
+# A resumed turn counted the build's checks, and a step above one in four never reached self-heals.
+t_codexchecks() {
+  setup '[]'
+  fx_wt : b.txt one
+  export CODEX_HOME=$T/$CASE/codex-home
+  local d=$CODEX_HOME/sessions
+  mkdir -p "$d"
+  echo GO > "$STUB/codex-answer"
+  jq -cn '{type:"thread.started",thread_id:"th-7"},
+    (range(4) | {type:"item.completed",item:{type:"command_execution"}}),
+    {type:"turn.completed",usage:{input_tokens:100,cached_input_tokens:60,output_tokens:7}}' > "$STUB/codex-usage"
+  jq -cn '("old","now") | {timestamp:"2026-01-01T00:00:00Z",payload:{type:"task_started",turn_id:.}}' > "$d/rollout-test-th-7.jsonl"
+  jq -cn '{payload:{source:{subagent:{other:"guardian"}},parent_thread_id:"th-7"}},
+    (["old","now"][] | {payload:{type:"task_started",turn_attribution:{parent_turn_id:.}}},
+      {payload:{role:"user",content:[{text:">>> APPROVAL REQUEST START\n"},{text:"Planned action JSON:\n"},
+        {text:({tool:"apply_patch",patch:"private"}|tojson)}]}})' > "$d/rollout-test-guardian.jsonl"
+  fx_in 'REVIEW_TIMEOUT=60
+    f=$(codexreview "$FXWT" brief instructions cx-1 low) &&
+      record c7 7 review ok "$f" &&
+      p=$(jq -cn "{stats:{approvals:{checks:2,commands:1,causes:{patch:2}}},sec:1}") &&
+      f=$(jq -c --argjson p "$p" "$APIFOLD" <<<"$f") &&
+      record c7 7 fix ok "$f" &&
+      record c7 7 blocked blocked "$(jq -c "{reason: \"failed\", spent: (. + {step: \"build\"})}" <<<"$f")"'
+  [ "$RC" = 0 ] && [ "$(st '(.spent // .).stats.approvals.checks')" = $'1\n3\n3' ] &&
+    jq -se 'length == 2 and (.[0].finding | contains("fix")) and (.[1].finding | contains("build"))
+      and all(.[].finding; contains("3 approval checks for 5 commands") and contains("patch") and (contains("private")|not))' "$ST/selfheals.jsonl" >/dev/null \
+    || fail "Codex review threshold or retry count: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl" "$ST/selfheals.jsonl")"
 }
 
 # A turn hid the first request's cache miss and both judges lost cacheFirst on the way to the record.

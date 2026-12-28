@@ -175,6 +175,8 @@ t_shotscmdquota() {
       [ "$status" = "$1" ] || { echo "expected shots exit $1, got $status: $(cat "$d/out")"; exit 1; }
     }
     exec {busy}>>"$d/machine/shots.lock" && flock "$busy" || exit 1
+    # Codex can read the shared lock but cannot open it for writing.
+    chmod 400 "$d/machine/shots.lock" || exit 1
     for i in 1 2 3; do attempt 3; done
     [ ! -s "$R.shots.d/count" ] || exit 2
     exec {busy}>&-
@@ -192,7 +194,7 @@ t_shotscmdquota() {
     }
     attempt 5
     unset -f flock
-    exec {busy}>>"$d/machine/shots.lock" && flock -n "$busy" || exit 5
+    exec {busy}<"$d/machine/shots.lock" && flock -n "$busy" || exit 5
     attempt 5
     [ "$(cat "$d/starts")" = $'1\n2\n3' ] && [ "$(cat "$R.shots.d/count")" = 3 ] && [ -s "$R.shots.d/shots/page-1280.png" ]
   ) || fail "shots charged a wait, lost the last pictures or admitted a fourth start (exit $?)"

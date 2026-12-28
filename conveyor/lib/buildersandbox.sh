@@ -38,6 +38,14 @@ sessionsweep() {
   done
 }
 
+# Codex needs these mount points before bwrap makes the shots parent read-only.
+cxmounts() { # <worktree>
+  p_darwin && return 0
+  mkdir -p "$1.shots.d"/{.agents,.codex,.git} || return 1
+  # sessionbinds already mounts the private folder at /tmp.
+  [ "${#tmpbinds[@]}" = 0 ] || export TMPDIR=/tmp
+}
+
 # Protect every waiting card's answer from the builder and its children, even with CONVEYOR_CARDRUN unset.
 buildersandbox() { # <worktree> [debug]
   local root wt f main ledger dir shotsroot shotsdir temp

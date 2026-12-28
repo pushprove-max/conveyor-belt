@@ -183,6 +183,10 @@ retried. An older Codex reads that file, and
 each MCP server in it is turned off. The one MCP server a card session can get is Serena, a code search tool, when the
 rule Serena names the session ([The rule Serena](configuration.md#the-rule-serena)).
 
+For each Codex step, the card record shows how many approval checks Codex ran and what it checked.
+If Codex runs more than one check per four commands, Conveyor adds the step and the most common reason
+to the [self-heals list](#harm-or-self-heals).
+
 A Claude build or fix session cannot use the tools that schedule work, send messages or start other agents:
 `ScheduleWakeup`, `CronCreate`, `CronDelete`, `CronList`, `Monitor`, `RemoteTrigger`, `PushNotification`,
 `SendMessage`, `ListAgents`, `Agent` and the tool that runs a script of steps. It also cannot use `NotebookEdit`,
