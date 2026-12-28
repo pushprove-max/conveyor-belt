@@ -23,6 +23,18 @@ class PlainRelease(unittest.TestCase):
         dh.control_setup()
         self.ct = dh.login(trust=True, label='control-test')[1]
 
+    def test_owner_actions_inherited_the_board_launchers_foreman_marks(self):
+        conv = os.path.join(HM, 'conveyor', 'conveyor.sh')
+        self.addCleanup(dh.write, conv, dh.read(conv), 0o755)
+        # stub: refuse every invocation carrying the Board launcher's session marks.
+        dh.write(conv, 'test -z "$CONVEYOR_FOREMAN$CLAUDE_CODE_SESSION_ID$CONVEYOR_LANE"\n', 0o755)
+        env = dict(os.environ, CONVEYOR_FOREMAN='1', CLAUDE_CODE_SESSION_ID='session', CONVEYOR_LANE='research')
+        for action, args in [('release', ['5']), ('now', ['5']), ('unlabel', ['5', 'held']),
+                             ('cost-allow', ['codex build guardian'])]:
+            script = dh.ds.control_script(action, args, HM, None, HM)
+            run = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(run.returncode, 0, f'{action}: {run.stderr}')
+
     def test_answer_keeps_the_engine_line(self):
         # Bug it catches: the answer was cut to its last line, the record, so the Board could not read which issues the
         # host released, and Undo of Order first held again an issue another tab had queued meanwhile.

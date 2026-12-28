@@ -8,6 +8,54 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A Foreman could reuse approval of one Codex setting for a different, paid reviewer.
+t_releasecost() {
+  local cost='Cost: 1 call, 400 tokens and 2 seconds per card' out
+  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  setup "$(jq -cs --arg cost "$cost" 'map(.body = ("Codex `approvals_reviewer=auto_review` with `guardian`\nOwner: yes\nSimpler: none known" +
+    (if .number == 5 then "" else "\n" + $cost end)))' <(issue 5 2026-01-01) <(issue 6 2026-01-02))"
+  loop control hold 5 6 || fail "could not hold the two issues"
+  local -x CONVEYOR_FOREMAN=1
+  out=$(loop control release 5 2>&1) && fail "released without cost"
+  [[ $out == *'missing Cost:'* ]] || fail "missing cost: $out"
+  jq -cn --arg c "$cost" '{id:"yes",source:"ask",question:("Use `approval_policy`?\n"+$c),answer:"Yes"}' > "$CONVEYOR_RULING_LOG"
+  out=$(loop control release 6 2>&1) && fail "released a different setting"
+  [[ $out == *'different setting'* ]] || fail "different setting: $out"
+  # The same setting with a different value, or a different method beside it, reused the yes.
+  local method
+  for method in '`approvals_reviewer=user` with `guardian`' '`approvals_reviewer=auto_review` with `other`'; do
+    jq -cn --arg c "$cost" --arg m "$method" '{id:"yes",source:"ask",question:("Use "+$m+"?\n"+$c),answer:"Yes"}' > "$CONVEYOR_RULING_LOG"
+    out=$(loop control release 6 2>&1) && fail "released with approval for $method"
+    [[ $out == *'different setting'* ]] || fail "$method: $out"
+  done
+  jq -cn '{id:"yes",source:"ask",question:"Use `approvals_reviewer=auto_review` with `guardian`?",answer:"Yes"}' > "$CONVEYOR_RULING_LOG"
+  out=$(loop control release 6 2>&1) && fail "released without showing the cost"
+  [[ $out == *'exact Cost:'* ]] || fail "missing cost in question: $out"
+  # A remote build host had only the copy sent by auto rulings.
+  CONVEYOR_RULING_LOG=$T/$CASE/absent
+  jq -cn --arg c "$cost" '{id:"yes",source:"ask",question:("Use `approvals_reviewer=auto_review` with `guardian`?\n"+$c),answer:"Yes"}' |
+    loop auto rulings || fail "could not send the owner's ruling"
+  loop control release 6 || fail "the owner saw the setting and cost"
+  jq -e '.held == [5]' "$ST/control.json" || fail "wrong issues released"
+  CONVEYOR_FOREMAN=0 loop control release 5 || fail "the Board could not release"
+}
+
+# A Foreman session could clear either type of notice without the owner's decision.
+t_costowner() {
+  setup '[]'
+  mkdir -p "$ST/foreman"
+  echo 'session 1' > "$ST/foreman/session"
+  echo '{"alerts":{"guardian":{"calls":1},"rise":{"card":"first","rise":{"calls":[1,2]}}}}' > "$ST/stepcost.json"
+  local name out
+  for name in guardian rise; do
+    out=$(CLAUDE_CODE_SESSION_ID=session loop control cost-allow "$name" 2>&1) && fail "Foreman allowed $name"
+    [[ $out == *'cost-allow'* && $out == *'Foreman session'* && $out != *'fast lane'* ]] || fail "wrong refusal: $out"
+  done
+  jq -e '.alerts | length == 2' "$ST/stepcost.json" || fail "a refusal cleared a notice"
+  loop control cost-allow guardian && loop control cost-allow rise || fail "owner refused"
+  jq -e '.allowed == ["guardian"] and .alerts == {}' "$ST/stepcost.json" || fail "wrong allowance"
+}
+
 # Bug it catches: another tab queued #5 after the Board chose the batch `release --plain 5 6` and before the host read
 # the record under its lock. The host skipped #5, but its line named 5 and 6, so the Board could not tell that this
 # release did not release #5, and Undo of Order first held #5 again. The line names only the issues it released.

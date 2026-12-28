@@ -4,6 +4,19 @@ Each open issue becomes one card. The card goes through Pick, Build, Review, Tes
 sends it to a fix session and then to review again. A card that needs a person stops on the Board's Needs you, with
 its work kept, until you retry or close it.
 
+For a change to a pipeline file, a CLI setting or a model, give the Foreman the three lines
+`Owner:`, `Cost:` and `Simpler:` described in [the pack](configuration.md#the-pack).
+
+At the end of a step, Conveyor reads the CLI's session files. If a CLI starts a kind of session the step
+has never allowed, **Needs you** and **Cost** show the first card, the kind, the calls, tokens and seconds
+spent waiting. **Allow** accepts that kind for that step and CLI. Press **Stop the belt** twice to stop
+the project now and put its active cards back in the queue.
+
+After an engine update, Conveyor compares the next 10 cards with the 30 before it for the same step and CLI.
+If the median calls, tokens or seconds per card rise by more than 25%, both pages show the two medians and
+the landings in the update. If a CLI did not run in the 30 earlier cards, Conveyor also checks the cost of
+its child sessions per card against zero. **Allow** clears that notice only. Only you can clear either kind of notice.
+
 The queue is the list of open issues that Conveyor saves on the build machine. A reader asks GitHub for
 the open issues at intervals set by `tunables.poll` and `tunables.idle` in the project pack.
 A release, `control now` or an issue filed through Conveyor wakes the reader.

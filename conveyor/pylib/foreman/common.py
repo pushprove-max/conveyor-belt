@@ -554,11 +554,11 @@ def files_issue(args):
 
 def ask_line(repo, main, args, e):
     """The shell command an ask of args runs where the record is, in the environment e: the record's engine, with the
-    Foreman's mark for testissue and suite-plan, CONVEYOR_REVIEWRETRY when e sets it, the Foreman's name as the
+    Foreman's mark for control, testissue and suite-plan, CONVEYOR_REVIEWRETRY when e sets it, the Foreman's name as the
     retry's for retry (lib.sh ask says why), and for `foreman status` CONVEYOR_FOREMAN_FILED, the newest 500 issues
     this machine's filed.txt notes for the record repo: the status runs where the record is, which has no filed.txt,
     and leaves them out of its Needs-you lines (filed_of())."""
-    fm = "CONVEYOR_FOREMAN=1 " if args[0] in ("testissue", "suite-plan") else ""
+    fm = "CONVEYOR_FOREMAN=1 " if args[0] in ("testissue", "suite-plan", "control") else ""
     if e.get("CONVEYOR_REVIEWRETRY"):
         fm += f"CONVEYOR_REVIEWRETRY={shlex.quote(e['CONVEYOR_REVIEWRETRY'])} "
     if args[0] == "retry":

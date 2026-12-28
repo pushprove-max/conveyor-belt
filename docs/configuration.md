@@ -166,7 +166,17 @@ Some pack settings that this site names:
   **Switching trackers.** Changing `tracker.type` on an existing project refuses while cards run on that project. After
   you switch in **Rules → Issue tracker**, Conveyor holds open issues on the new tracker until you release them.
 - `pipelineFiles`: the files that change how cards are built, reviewed, fixed, tested, landed or pushed. A follow-up
-  that changes one is filed held.
+  that changes one is filed held. When the Foreman or a lane releases an issue that names one of these files,
+  a CLI setting or a model, the issue needs these lines.
+  - `Owner:` gives the ruling ID for your yes. Put the setting or method in backticks in both the issue and
+    the question. A release fix for a release you ordered needs no ruling ID.
+  - `Cost:` gives the extra model calls, tokens and time per card. Copy the whole line into the question.
+    For no added cost, write `Cost: none` and give the reason.
+  - `Simpler:` lists each cheaper way and why you left it out, or says `none known`.
+
+  A repair that adds no call, wait or setting can use your words or your standing approval.
+  **Needs you** and **Cost** show [new kinds of model calls and rises in step cost](cards.md#how-a-card-goes).
+  Only you can clear those notices.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A
   path that ends in `/` is a folder and names each file under it. When two paths name a file, the longer one wins.
   `other` is the area label of each file that no path names. For example: `{"paths": {"src/": "area:app", "docs/":

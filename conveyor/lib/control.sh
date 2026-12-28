@@ -2243,6 +2243,13 @@ control() { # [action [arguments]]
           || { echo "conveyor: the release of an umbrella needs umbrellaparts() (lib/testcardact.sh), which this command did not load; nothing changed" >&2; return 1; }
       elif [ -z "${CONVEYOR_RELEASEBY:-}" ]; then splitrefuse "$c" "$@" || return; fi
       ov=$(ovlsums "$c" "${um:-[]}" "$@") || return 1
+      if [[ $1 != c* ]] && { [ -n "${CONVEYOR_LANE:-}" ] || [ "${CONVEYOR_FOREMAN:-}" = 1 ] ||
+        { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && ! owneronly release 2>/dev/null; }; }; then
+        local approval_log
+        . "$HERE/lib/standing.sh" && approval_log=$(rulingslog) && names || return 1
+        (set -o pipefail; openissues number,title,body |
+          python3 -IS "$CODE/pylib/releasecost.py" "$PACK" "$approval_log" "$ST/auto/rulings.jsonl" "$CARDS/release/run.json" "$@") || return 1
+      fi
       [ -n "${CONVEYOR_RELEASEBY:-}" ] || p=$(relsums "$c" "$@") || return 1
       fi ;;
     # order and unpin take issue numbers and card ids (CARDIDRE); a card id stays a string in the record. order sets

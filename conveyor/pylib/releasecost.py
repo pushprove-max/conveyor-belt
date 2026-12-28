@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Check the owner's answer before an automated release."""
+import json
+import re
+import sys
+from pathlib import Path
+
+
+def rulings(logs):
+    for log in logs:
+        try:
+            rows = log.open()
+        except FileNotFoundError:
+            continue
+        with rows:
+            for number, line in enumerate(rows, 1):
+                try:
+                    row = json.loads(line)
+                except ValueError as exc:
+                    raise ValueError(f"{log} line {number}: {exc}") from exc
+                if not isinstance(row, dict):
+                    raise TypeError(f"{log} line {number}: expected a ruling")
+                yield row
+
+
+def check(issue, paths, logs, run):
+    body = issue["body"]
+    text = issue["title"] + "\n" + body
+    sensitive = re.search(r"\b(?:models?|cli settings?|claude|codex|opencode|antigravity|opus|sonnet|haiku|gpt|gemini)\b", text, re.IGNORECASE)
+    setting = r"(?:^|[\s`])((?:--[\w.-]+)|(?:[\w.-]+(?=\s*=))|approval_policy|approvals_reviewer)\b"
+    if not (sensitive or any(p in text for p in paths) or re.search(setting, text)):
+        return
+    fields = {}
+    for number, line in enumerate(body.splitlines(), 1):
+        match = re.match(r"^\s*(Owner|Cost|Simpler)\s*:", line)
+        if match:
+            key = match[1]
+            if key in fields or not line.startswith(key + ": ") or not line[len(key)+2:].strip():
+                raise ValueError(f"line {number}: duplicate or invalid {key}: line")
+            fields[key] = line
+    if "Cost" not in fields:
+        raise ValueError("missing Cost: line. Ask the picker: Approve this change and its cost per card?")
+    cost = fields["Cost"]
+    free = bool(re.fullmatch(r"Cost: none[\s,:. —-]+\w.*", cost, re.IGNORECASE))
+    if cost.lower().startswith("cost: none") and not free:
+        raise ValueError("Cost: none needs a reason")
+    if not free and not all(re.search(pattern, cost, re.IGNORECASE) for pattern in
+                            (r"\bcalls?\b", r"\btokens?\b", r"\b(?:time|seconds?|minutes?|ms|hours?)\b|\d+s\b")):
+        raise ValueError(f"{cost} needs calls, tokens and time or none with a reason")
+    if "Simpler" not in fields:
+        raise ValueError("missing Simpler: line")
+    fix = re.search(r"^Release fix: (\S+)$", body, re.MULTILINE)
+    if fix and run.exists():
+        release = json.loads(run.read_text())
+        if (release.get("kind") == "release" and release.get("version") == fix[1]
+                and release.get("state") == "failed" and not release.get("restarted")
+                and any(x.get("issue") == issue["number"] for x in release.get("fixes", []))):
+            return
+    change = re.sub(r"(?m)^(?:Owner|Cost|Simpler): .*", "", text)
+    settings = set(re.findall(setting, change))
+    names = {s.removeprefix("-c ") for s in re.findall(r"`([^`\n]+)`", change) if not any(s.startswith(p) for p in paths)}
+    plain = re.sub(r"`[^`\n]+`", "", change)
+    names.update(m[0].strip() for m in re.finditer(setting + r"(?:[ \t]*=[ \t]*[^\s`]+)?", plain))
+    if free and not settings and re.search(r"(?im)^the owner's words\b.+", body):
+        return
+    ask = f"Ask the picker: Approve {issue['title']} " + " ".join(f"`{n}`" for n in sorted(names)) + "?\n" + cost
+    if "Owner" not in fields:
+        raise ValueError("missing Owner: ruling. " + ask)
+    owner = fields["Owner"][7:]
+    for row in rulings(logs):
+        if row.get("id") != owner or row.get("void"):
+            continue
+        if free and not settings and row.get("source") in ("standing", "prompt") and row.get("answer"):
+            return
+        q = row.get("question")
+        if (row.get("source") != "ask" or not isinstance(q, str)
+                or not re.fullmatch(r"(yes|approve|allow|go ahead)[.!]?(?: \(Recommended\))?", row.get("answer") or "", re.IGNORECASE)):
+            break
+        if not names or not names.issubset(re.findall(r"`(?:-c )?([^`\n]+)`", q)):
+            raise ValueError("ruling names a different setting or method. " + ask)
+        if not free and cost not in q.splitlines():
+            raise ValueError("ruling lacks the exact Cost: line. " + ask)
+        return
+    raise ValueError("no owner approval for this change. " + ask)
+
+
+if __name__ == "__main__":
+    pack, local, synced, release, *numbers = sys.argv[1:]
+    try:
+        paths = json.loads(Path(pack).read_text()).get("pipelineFiles", [])
+        issues = {str(x["number"]): x for x in json.load(sys.stdin)}
+        for n in numbers:
+            if n not in issues:
+                raise ValueError(f"cannot read open issue #{n}")
+            check(issues[n], paths, (Path(local), Path(synced)), Path(release))
+    except (ValueError, OSError, TypeError, KeyError) as error:
+        sys.exit(f"conveyor: release refused: {error}")
