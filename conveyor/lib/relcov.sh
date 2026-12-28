@@ -15,10 +15,10 @@
 # the map holds (endState, relend(), commands/release-prep.sh: refused when the suite's status could not be posted), so
 # a run that dies in the cleanup after the map does not stay passed.
 # The command's form (issue 1847): it runs with CONVEYOR_COVERAGE_SINCE=<the commit of the last release tag,
-# lasttag() of commands/release-prep.sh>, and on this machine CONVEYOR_COVERAGE_INPUTS=<the test results cache,
-# $TESTCACHE: the files each test file read, lib/testcache.sh>, so it traces again only the units a change since that
+# lasttag() of commands/release-prep.sh>, and on this machine CONVEYOR_COVERAGE_INPUTS=<a list from testcache/v1,
+# tc_allreads(): the files each test file read, lib/testcache.sh>, so it traces again only the units a change since that
 # tag's map can affect and keeps that map's other rows (.conveyor/coverage.sh --since). On a box over ssh or a devbox
-# (issue 2073), this machine's cache, when it is a readable file that is not empty, is sent there first, and the
+# (issue 2073), the list, when it has any rows, is sent there first, and the
 # command gets CONVEYOR_COVERAGE_INPUTS=<that copy> (hostmap()); with no cache, or one that could not be sent (the
 # output says so), it gets none and each unit is traced again. It runs with neither, and makes the whole map, when no release tag
 # holds <file>, or when this release's number (the vX.Y.Z tags, lasttag()'s, and this one) is a multiple of
@@ -41,13 +41,16 @@ relcov() {
   elif [ $((c % RELCOVFULL)) = 0 ]; then
     echo "conveyor: $n: the whole map is made, as each ${RELCOVFULL}th release does (release $c, by its release tags)"
   else
-    run="export CONVEYOR_COVERAGE_SINCE=$t$([ "$SH_KIND" != local ] || [ -z "${TESTCACHE:-}" ] || printf ' CONVEYOR_COVERAGE_INPUTS=%q' "$TESTCACHE"); $cmd"
-    [ "$SH_KIND" = local ] || [ ! -f "${TESTCACHE:-}" ] || [ ! -r "$TESTCACHE" ] || [ ! -s "$TESTCACHE" ] || inp=$TESTCACHE
+    if tc_allreads "$wt" > "$wt.coverage-inputs"; then
+      [ ! -s "$wt.coverage-inputs" ] || inp=$wt.coverage-inputs
+    else echo "conveyor: $n: cannot read test cache manifests, making the map without input records" >&2; fi
+    run="export CONVEYOR_COVERAGE_SINCE=$t$([ "$SH_KIND" != local ] || [ -z "$inp" ] || printf ' CONVEYOR_COVERAGE_INPUTS=%q' "$inp"); $cmd"
     echo "conveyor: $n: the map keeps the rows of $(lasttag)'s map that no change since can affect"
   fi
   echo "conveyor: $n: makes the coverage map, $f, again on ${3:0:12}, on $SH_NAME: $cmd"
   if [ "$SH_KIND" != local ]; then hostmap "$wt" "$run" "$f" "$wt.coverage" "$inp"; rc=$?
   else (cd "$wt" && unset CONVEYOR_SUITE_MODE CONVEYOR_SUITE_RECORD CONVEYOR_SUITE_AT_ONCE CONVEYOR_SUITE_FILES CONVEYOR_COVERAGE_SINCE CONVEYOR_COVERAGE_INPUTS && bash -c "$run") > "$wt.coverage" 2>&1 < /dev/null; rc=$?; fi
+  rm -f "$wt.coverage-inputs"
   [ $rc = 0 ] || { echo "conveyor: $n: the coverage map's command failed (exit $rc); the end of its output:"; tail -n 20 "$wt.coverage"; } >&2
   if [ -s "$wt/$f" ] && cp "$wt/$f" "$k.new" && mv "$k.new" "$k"; then echo "conveyor: $n: the coverage map of ${3:0:12} is kept for its release to commit"
   else rm -f "$k.new"; echo "conveyor: $n: the coverage map's command wrote no $f; the release commits none" >&2; fi

@@ -11,6 +11,30 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
 
+# The release command used to get no current inputs, especially on the suite host.
+t_relmanifest() {
+  setup '[]'
+  covcmd 'cat "$CONVEYOR_COVERAGE_INPUTS" > cov.jsonl'
+  fx_wt ':' cov.jsonl old a.test.sh test
+  git -C "$R" tag v1.0.0 || fail "release tag"
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'cd "$R" && . "$HERE/lib/suitehost.sh" && . "$HERE/lib/relrun.sh" && . "$HERE/lib/relcov.sh" || exit 9
+    lasttag() { echo v1.0.0; }
+    relrec() { :; }
+    hoststep() { :; }
+    hostin() { bash -c "$1"; }
+    hostssh() { bash -c "$1"; }
+    SH_D="D=$(hostq "$CARDS/box")"
+    k=$(tc_key a.test.sh) && mkdir -p "$ST/testcache/v1" "$CARDS/box/wt" "$CARDS/release" || exit 1
+    printf "F lib/a.js\nD src\nm /outside\tmissing\n" > "$ST/testcache/v1/$k-$(printf "1%.0s" {1..64})"
+    for SH_KIND in local ssh; do
+      relcov release "$FXWT" HEAD
+      cut -f3- "$FXWT/cov.jsonl" > "$STUB/$SH_KIND" || exit 1
+    done'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/local")" = $'a.test.sh\ta.test.sh\tlib/a.js\tsrc/' ] &&
+    cmp "$STUB/local" "$STUB/ssh" || fail "local and remote map inputs: $(cat "$T/$CASE/run.out" "$STUB/local" "$STUB/ssh" 2>&1)"
+}
+
 # A forced text diff exposed compressed bytes as terms. Only the mixed commit's text and the message should hit.
 t_relmedia() {
   local msg; export XDG_CONFIG_HOME=$T/$CASE/config; cutsetup true

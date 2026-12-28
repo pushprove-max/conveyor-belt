@@ -13,7 +13,7 @@ MAINFAILJQ='def mainfail($x; $stops): .file == $x.file and
 # file with failing cases, those cases; a file that failed naming no case or ran out of time, as `fail\t<file>` with no
 # case (the command runs it whole: on main's clean tree nothing else selects it). Each failure's verdict, as notpassed() names it:
 # - main: the same case (or the same file failing naming no case) failed on main too, an input of its file changed
-#   since its last recorded pass (the file has no pass in the test results cache with main's content: testcache.sh cachehits()),
+#   since its last recorded pass (the file has no pass in the test results cache with main's content: mainhits()),
 #   and a control passed beside it, or no control could run (below), or a change to main explains it (mainchanged()). A timeout or a kill on main says nothing of the case.
 #   A file the card's run ran out of time in (a unit naming no case) failed on main too when main's run failed that file
 #   with any case. Main's run out of time in that same file too is no failure of main (issue 1688): the verdict is
@@ -23,8 +23,8 @@ MAINFAILJQ='def mainfail($x; $stops): .file == $x.file and
 # - machine (issue 221): it failed on main too, but its file passed before with the same inputs, or every control failed
 #   and no change to main explains it (mainchanged(): issue 1613; a case it explains is main's whatever the controls
 #   say): the machine's, not main's (machinehold()). The controls are the files of the pack's test.control that have a
-#   recorded pass on main's content (testcache.sh cachehits()), or all of them when the cache has no pass on main's content at all
-#   (a test command that logs no `TESTRUN inputs` lines records none), and are not among the failing files: main's run
+#   recorded pass on main's content (mainhits()), or all of them when none of the candidates has a matching pass.
+#   Failing files cannot be controls. Main's run
 #   runs them too, on the same slot (CONVEYOR_TEST_ONESLOT: a runner of the command runs its workers one at a time on
 #   the run's slot, slot_take), each named `fail` in its list. With no control that could run, nothing tells the
 #   machine from main, and a failure whose inputs changed is main's, as before issue 221.
@@ -144,7 +144,7 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
 # whose testfails() reads a run another way, as issue 1639's no longer names a file's own failure line as its case;
 # res: the file's entry in testfails() of the run that ran it, {file, cases: []} when it failed there naming no case; null when it has none, as the file passed there; ok: the cases of the file it named passed, null for the file itself, none of a file it reported ok without running it: flaky.sh okempty()),
 # and a caller takes the result of each of its files that a run beside every control it would take ran, and runs the
-# rest. A result is kept only from a run whose controls all passed, and not of a file that cachehits() names or that
+# rest. A result is kept only from a run whose controls all passed, and not of a file that mainhits() names or that
 # ran out of time, so a verdict of machine is never read from another card's run: the machine may have changed since.
 # Results of another commit replace the kept ones only while that commit is main's. Each file's lock (under
 # $MAINPROBE.locks, taken in one order) holds a second caller of the file until the first run's results are kept. A
@@ -157,6 +157,19 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
 # caller's own run took, 0 when it took every result from the kept ones). The caller's TEST_WAIT, TEST_RUN and
 # TEST_FREE are kept (testrec()). The output of a run that failed or ran out of time is kept in the state folder
 # (probeout()) before the worktree goes; a failure taken from the kept ones holds it there, or runs again with none.
+# Only matching passes of the failing files and candidate controls can affect the verdict.
+mainhits() ( # <worktree> <units> <controls>
+  set -o pipefail
+  local mode fc skip f TC_CMD CONVEYOR_DEPS_LINKS
+  packget test.cache mode test.fileCommand fc || return 1
+  [ "$mode" = manifest ] && [ -n "$fc" ] || return 0
+  skip=$(tc_nocache) && CONVEYOR_DEPS_LINKS=$(tc_links "$1") && TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc") || return 1
+  jq -rn --slurpfile u <(printf '%s' "$2") --slurpfile c <(printf '%s' "$3") '([$u[0][].file] + $c[0]) | unique[]' |
+    while IFS= read -r f; do
+      [[ $'\n'$skip$'\n' != *$'\n'"$f"$'\n'* ]] || continue
+      if tc_check "$1" "$f"; then printf '%s\n' "$f"; fi
+    done
+)
 MAINPROBE=${STATE%/*}/mainprobe.json
 mainprobe() { # <name> <units, json> <units no control is taken from, json> <other files, json> <a commit with the units' files>
   local mwt=$CARDS/mainrun/$1 out='' rc='' s=0 lim k l f lk=() o='' got='{}' ur ua gone=() p=${ctl:-[]} w=${TEST_WAIT-} r=${TEST_RUN-} fr=${TEST_FREE-} dk
@@ -187,7 +200,7 @@ mainprobe() { # <name> <units, json> <units no control is taken from, json> <oth
     echo "conveyor: card $1: its failing cases ran on main at ${sha:0:12} already: their verdicts are that run's" >&2
   elif out=$({ git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
       && git worktree add -q --detach "$mwt" "$sha" && deps "$mwt"; } 2>&1 < /dev/null) \
-    && { hits=$(cachehits "$mwt" | jq -cRn '[inputs | select(. != "")]') || hits='[]'
+    && { hits=$(mainhits "$mwt" "$ur" "$p" | jq -cRn '[inputs | select(. != "")]') || { echo "conveyor: could not check main's test cache. The failing files run without saved passes." >&2; hits='[]'; }
       ctl=$(jq -cn --slurpfile h <(printf '%s' "$hits") --slurpfile u <(printf '%s' "$3") --slurpfile c <(printf '%s' "$p") "$pick" 2>/dev/null) || ctl='[]'; } \
     && jq -rn --slurpfile u <(printf '%s' "$3") --slurpfile um <(printf '%s' "$ur") --slurpfile ctl <(printf '%s' "$ctl") --slurpfile o <(printf '%s' "$4") \
       '$u[0] as $u | $um[0] as $um | $ctl[0] as $ctl | ($o[0] - [$u[].file] - $ctl | .[] | "pass\t\(.)"),
@@ -220,7 +233,7 @@ mainprobe() { # <name> <units, json> <units no control is taken from, json> <oth
   [ -z "$rc" ] || m=$(jq -cn --arg sha "$sha" --argjson s "$s" --argjson rc "$rc" '{sha: $sha, sec: $s, exit: $rc}')
 }
 # Keeps in $MAINPROBE, under a lock of its own, the results of mainprobe()'s run of <units> (its sha, dk, hits, ctl,
-# mf, mp): those of a file cachehits() names, that ran out of time (testfails() stopped, which holds timeout's file too), that still waited for temp space then (waiting) or that did not start
+# mf, mp): those of a file mainhits() names, that ran out of time (testfails() stopped, which holds timeout's file too), that still waited for temp space then (waiting) or that did not start
 # for want of room in the temp space (testfails() host: kept, it was a pass for the next probe, #1662) are not kept. Results at main's kept commit and
 # dependency state are added to the kept ones; those of another commit or state replace them only while it is main's commit.
 mainkeep() { # <name> <units, json>
@@ -284,9 +297,9 @@ depkey() {
 # to how testfails() reads a run or to what mainkeep() keeps: a kept result of the old format is then never read. Not
 # the engine's commit (RAN): samecode() (lib/install.sh) moves it on a commit that changes no engine code, and a
 # documentation-only update would run main's tests again for nothing.
-probekey() { depkey; printf 'format 3\n'; }
+probekey() { depkey; printf 'format 4\n'; }
 # The machine hold (issue 221): a case that failed on main as on the card, though its inputs did not change since it
-# last passed (testcache.sh cachehits()), or while every control (verdicts()) that ran beside it on the same slot failed
+# last passed (mainhits()), or while every control (verdicts()) that ran beside it on the same slot failed
 # and no change to main explains it (mainchanged(), issue 1613), is the machine's (verdicts(): machine), not main's. $MACHINEHOLD keeps
 # {since, card, sha, controls, cases}: when the hold began, the card and main's commit that found it, the test files
 # that must pass on main again (the controls that failed, and the failing files that passed before with the same
@@ -626,10 +639,10 @@ mainchanged() { # <test file> <main's commit> <worktree> [<case>]
   [ -n "$(git --literal-pathspecs diff --name-only --no-renames "$since" "$2" -- "$1" "${fs[@]}" 2>/dev/null)" ]
 }
 # The landing <sha> of <card> as mainred() keeps it (brokeby(), pushtests() in lib/push.sh): {sha, card, issue, links: {<file>: [<test file>]}} of the files it changed
-# but the test file, a page (.md) only if the test's last pass in $TESTCACHE read it (#2141), and for an engine case (conveyor/tests/*.test.sh) no page, hooks/, .claude/dashboard/ or Board test (.claude/scripts/__tests__/) file at all (#2170); of them, those that pass read or the test map gives (maplinked()), if any; else those in the test file's top folder, if any (a landing across disjoint folders does not put the test on each file it changed: #2170); else all.
+# but the test file, a page (.md) only if the test's latest manifest read it (#2141), and for an engine case (conveyor/tests/*.test.sh) no page, hooks/, .claude/dashboard/ or Board test (.claude/scripts/__tests__/) file at all (#2170); of them, those that pass read or the test map gives (maplinked()), if any; else those in the test file's top folder, if any (a landing across disjoint folders does not put the test on each file it changed: #2170); else all.
 landingof() { # <sha> <card> <issue> <test file>
   git diff-tree --no-commit-id --name-only --no-renames -r -z --root "$1" 2>/dev/null | tr '\0' '\n' | jq -cRn --arg s "$1" --arg c "$2" --arg n "$3" --arg f "$4" \
-    --rawfile rd <(awk -F'\t' -v f="$4" '$3 == f { l = $0 } END { $0 = l; for (i = 4; i <= NF; i++) print $i }' "${TESTCACHE:-/dev/null}" 2>/dev/null) --rawfile ar <(maplinked "$4" "$1" . 2>/dev/null) '[($rd, $ar) | [splits("\n") | select(. != "")]] as [$rd, $ar] | ($f | test("^conveyor/tests/[^/]+\\.test\\.sh$")) as $eng | (($f | capture("^(?<d>[^/]+/)").d) // null) as $d
+    --rawfile rd <(tc_allreads . | awk -F'\t' -v f="$4" '$3 == f { l = $0 } END { $0 = l; for (i = 4; i <= NF; i++) print $i }') --rawfile ar <(maplinked "$4" "$1" . 2>/dev/null) '[($rd, $ar) | [splits("\n") | select(. != "")]] as [$rd, $ar] | ($f | test("^conveyor/tests/[^/]+\\.test\\.sh$")) as $eng | (($f | capture("^(?<d>[^/]+/)").d) // null) as $d
     | [inputs | select(. != "" and . != $f and ((test("\\.[Mm][Dd]$") | not) or IN($rd[]; .)) and (($eng and test("\\.[Mm][Dd]$|^hooks/|^\\.claude/dashboard/|^\\.claude/scripts/__tests__/")) | not))] as $ch | [$ch[] | select(IN($rd[], $ar[]; .))] as $p | [$ch[] | select($d != null and startswith($d))] as $a | {sha: $s, card: $c, issue: ($n | tonumber? // $n), links: (if $p != [] then $p elif $a != [] then $a else $ch end | map({key: ., value: [$f]}) | from_entries)}'
 }
 # A main-red fix card (card()) stages its entry's links (mainred(): links) into .conveyor/test-links.json, beside the

@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/rerunkept.sh"
 eval "$(grep '^testrepeatwhy()' "$SRC/lib/attempts.sh")" # the reason of a test failure that repeats, as the engine words it
@@ -298,90 +299,21 @@ t_rerunkeptselect() {
     || fail "with test.command logging 'TESTRUN kept=2' for b.test and c.test, the run's passes do not count the card's four cases: $(cat "$w.passed" 2>&1)"
 }
 
-# Card c7's last run passed v, w, x, u and q.test.sh. The last passes of v, w and x.test.sh read s.js; $TESTLINES says
-# v.test.sh ran lines 1 to 3 of it and w.test.sh ran line 5, and holds no lines for x.test.sh. The last pass of
-# u.test.sh read tests/lib.sh, which the test map marks as shared. A fix changes line 5 of s.js and tests/lib.sh. The
-# list for the run again (rerunsince()) drops the passes of w.test.sh (it ran line 5) and x.test.sh (no lines on
-# record), and keeps those of v.test.sh, u.test.sh and q.test.sh. Bug it catches: rerunsince() gave cachereaders() no
-# worktree, so it did not read $TESTLINES, and a 1-line fix to a Board script dropped the pass of each test that
-# imports it (v.test.sh here); and it did not leave out the shared file, so a fix to it dropped every pass (u.test.sh).
-t_rerunkeptlines() {
+# A retry missed changed inputs recorded only in manifests, or dropped passes for shared and unrelated inputs.
+t_rerunkeptmanifest() {
   rk_cacheuse
-  local w=$T/$CASE/cards/c7 t1 b t
+  local w=$T/$CASE/cards/c7 t1 t
   mkdir -p "$w/tests"; for t in v w x u q; do echo "$t" > "$w/$t.test.sh"; done; printf '%s\n' one two three four five six > "$w/s.js"
   echo l > "$w/tests/lib.sh"; printf '%s\n' '{"area": "core", "tests": "all"}' '{"area": "core", "file": "tests/lib.sh"}' > "$w/areas.json"
   git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
   tune '.test.map = "areas.json"'
-  b=$(git -C "$w" rev-parse HEAD:s.js) && t1=$(git -C "$w" write-tree) \
+  t1=$(git -C "$w" write-tree) \
     && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,w,x,u,q}.test.sh >> "$w.rerun" \
     && printf '%s\n' one two three four FIVE six > "$w/s.js" && echo two >> "$w/tests/lib.sh" && git -C "$w" add -A || fail "the fix's change could not be staged"
   LASTPASS=$'v.test.sh\ts.js\nw.test.sh\ts.js\nx.test.sh\ts.js\nu.test.sh\ttests/lib.sh\nq.test.sh\tq.test.sh' \
-    rk_cacherun 'printf "v.test.sh\ts.js\t%s\t1-3\t1-3\t%s\nw.test.sh\ts.js\t%s\t5\t5\t%s\n" '"$b $t1 $b $t1"' > "$TESTLINES" || exit 1
-      rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
-  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tu.test.sh\npass\tq.test.sh' ] \
-    || fail "after a fix to line 5 of s.js and to the shared tests/lib.sh (rerunsince \$wt new HEAD tree), the list did not keep the passes of v.test.sh (ran lines 1-3 alone), u.test.sh (read the shared file) and q.test.sh alone (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
-}
-
-# Card c7's last run passed v.test.sh and q.test.sh on a tree whose s.js changed line 2. $TESTLINES holds v.test.sh's
-# lines 1 to 3 of s.js as HEAD has it: the row of another card's run, as $TESTLINES keeps one row a test file and
-# source. A fix puts s.js back as HEAD has it. The list for the run again (rerunsince()) drops the pass of v.test.sh:
-# its pass ran line 2 as the card had it, and the row is of another version. Bug it catches (lineshit()): the row's
-# blob was compared with the fix alone, found the same, and the card's pass was kept, so a test the fix breaks did not run.
-t_rerunkeptlinesother() {
-  rk_cacheuse
-  local w=$T/$CASE/cards/c7 t1 b
-  echo v > "$w/v.test.sh"; echo q > "$w/q.test.sh"; printf '%s\n' one two three > "$w/s.js"
-  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
-  b=$(git -C "$w" rev-parse HEAD:s.js) && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A && t1=$(git -C "$w" write-tree) \
-    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
-    && printf '%s\n' one two three > "$w/s.js" && git -C "$w" add -A || fail "the fix's change could not be staged"
-  LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
-    rk_cacherun 'printf "v.test.sh\ts.js\t%s\t1-3\t1-3\n" '"$b"' > "$TESTLINES" || exit 1
-      rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
-  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
-    || fail "after a fix that put s.js back as HEAD has it, with \$TESTLINES's row of v.test.sh for HEAD's s.js and not the tree last tested (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
-}
-
-# Card c7's last run passed v.test.sh and q.test.sh, s.js as HEAD has it. $TESTLINES holds v.test.sh's lines 1 and 3
-# of that same s.js blob, from another card's run on a tree whose v.test.sh is another version (one that ran no line 2).
-# A fix changes line 2 of s.js. The list for the run again (rerunsince()) drops the pass of v.test.sh: the row is of
-# another version of the test file, so it does not say which lines the card's own v.test.sh ran. Bug it catches
-# (lineshit()): the row's blob was the source as the tree last tested has it, so the row was read, the fix touched no
-# line on it, and the card's pass was kept, so a test that line 2 makes fail did not run.
-t_rerunkeptlinesown() {
-  rk_cacheuse
-  local w=$T/$CASE/cards/c7 t1 tb b
-  echo v > "$w/v.test.sh"; echo q > "$w/q.test.sh"; printf '%s\n' one two three > "$w/s.js"
-  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
-  b=$(git -C "$w" rev-parse HEAD:s.js) && echo 'v, its other version' > "$w/v.test.sh" && git -C "$w" add -A && tb=$(git -C "$w" write-tree) \
-    && echo v > "$w/v.test.sh" && git -C "$w" add -A && t1=$(git -C "$w" write-tree) \
-    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
-    && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A || fail "the fix's change could not be staged"
-  LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
-    rk_cacherun 'printf "v.test.sh\ts.js\t%s\t1,3\t1,3\t%s\n" '"$b $tb"' > "$TESTLINES" || exit 1
-      rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
-  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
-    || fail "after a fix to line 2 of s.js, with \$TESTLINES's row of v.test.sh (lines 1,3 of s.js as the tree last tested has it) from a tree whose v.test.sh differs (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
-}
-
-# As t_rerunkeptlinesown, but the row's tree has v.test.sh as the card has it and another version of h.sh, a helper
-# its last pass read ($TESTCACHE's inputs of v.test.sh). The list drops the pass of v.test.sh: the other h.sh can run
-# other lines of s.js. Bug it catches (lineshit()): a check of the test file alone, not of each input of its last
-# pass, read the row, found line 2 off it, and kept the card's pass.
-t_rerunkeptlineshelper() {
-  rk_cacheuse
-  local w=$T/$CASE/cards/c7 t1 tb b
-  echo v > "$w/v.test.sh"; echo q > "$w/q.test.sh"; echo h > "$w/h.sh"; printf '%s\n' one two three > "$w/s.js"
-  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
-  b=$(git -C "$w" rev-parse HEAD:s.js) && echo 'h, its other version' > "$w/h.sh" && git -C "$w" add -A && tb=$(git -C "$w" write-tree) \
-    && echo h > "$w/h.sh" && git -C "$w" add -A && t1=$(git -C "$w" write-tree) \
-    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
-    && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A || fail "the fix's change could not be staged"
-  LASTPASS=$'v.test.sh\ts.js\th.sh\nq.test.sh\tq.test.sh' \
-    rk_cacherun 'printf "v.test.sh\ts.js\t%s\t1,3\t1,3\t%s\n" '"$b $tb"' > "$TESTLINES" || exit 1
-      rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
-  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
-    || fail "after a fix to line 2 of s.js, with \$TESTLINES's row of v.test.sh (lines 1,3 of s.js) from a tree whose h.sh, an input of v.test.sh's last pass, differs (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
+    rk_cacherun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tu.test.sh\npass\tq.test.sh' ] \
+    || fail "retry should keep only shared and unrelated passes: $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
 
 # Card c7's last run passed one test file for each file below, whose last pass read that file. A fix then changes only
@@ -499,7 +431,7 @@ t_rerunkeepoff() {
   local w=$T/$CASE/cards/c7
   mkdir -p "${w%/*}" && printf 'change\told\nok\tc.test.sh\tone\nok\tc.test.sh\tfour\noff\tc.test.sh\tfour\nfail\tc.test.sh\tthree\n' > "$w.rerun" \
     || fail "the list could not be written"
-  ( STATE=$T/$CASE/state/cards.jsonl; . "$SRC/lib/testlines.sh" && TESTCACHE='' rerunkeep "$w" $'M\tsrc/z.sh' a b ) > "$T/$CASE/run.out" 2>&1; RC=$?
+  ( . "$SRC/lib/testlines.sh" && rerunkeep "$w" $'M\tsrc/z.sh' a b ) > "$T/$CASE/run.out" 2>&1; RC=$?
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'ok\tc.test.sh\tone\nfail\tc.test.sh\tthree' ] \
     || fail "rerunkeep after a fix to src/z.sh kept the ok line of four, the case an off line names, or other lines (exit $RC): $(cat "$T/$CASE/run.out")"
 }
@@ -519,50 +451,6 @@ t_rerunkeptempty() {
     || fail "after a fix to a.test.sh on a list with no pass, ok or fail line (rerunsince \$wt new HEAD tree), it failed or did not name a.test.sh alone as changed (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
 
-# Card c7's last run passed v.test.sh and q.test.sh; $TESTLINES says v.test.sh ran lines 4 to 6 of s.js (8 lines) on
-# the tree last tested. A fix of whitespace alone adds a blank line after line 1 of s.js and indents lines 3 and 4
-# (adjacent uncovered and covered lines), and the list for the run again (rerunsince()) keeps the pass of v.test.sh
-# (codesame()); a second fix then changes old line 3 (line 4 now). The list after it keeps that pass too: the second
-# fix touched no line it ran.
-# Bug it catches: the kept pass left its row on the old tree and blob while the list's tree moved on (always, or when
-# a hunk of the first fix touched one of its lines), or _moved() marked both lines of the equal-count hunk (-3,2 +4,2)
-# covered (self-heals entry hf7ef64563cc8), so at the second fix v.test.sh ran again for nothing.
-t_rerunkeptlinestwice() {
-  rk_cacheuse
-  local w=$T/$CASE/cards/c7 t1 b
-  echo v > "$w/v.test.sh"; echo q > "$w/q.test.sh"; printf '%s\n' 1 2 3 4 5 6 7 8 > "$w/s.js"
-  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
-  b=$(git -C "$w" rev-parse HEAD:s.js) && t1=$(git -C "$w" write-tree) \
-    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
-    && printf '%s\n' 1 '' 2 '  3' '  4' 5 6 7 8 > "$w/s.js" && git -C "$w" add -A || fail "the first fix could not be staged"
-  LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
-    rk_cacherun 'printf "v.test.sh\ts.js\t%s\t4-6\t4-6\t%s\n" '"$b $t1"' > "$TESTLINES" || exit 1
-      rerunsince "$wt" one "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
-  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tq.test.sh' ] \
-    || fail "after a first fix that added a blank line after line 1 of s.js and indented line 4 (rerunsince \$wt one HEAD tree), the list did not keep the passes of v.test.sh and q.test.sh (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
-  printf '%s\n' 1 '' 2 THREE '  4' 5 6 7 8 > "$w/s.js" && git -C "$w" add -A || fail "the second fix could not be staged"
-  LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
-    rk_cacherun 'rerunsince "$wt" two "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
-  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tq.test.sh' ] \
-    || fail "after a second fix to old line 3 of s.js (rerunsince \$wt two HEAD tree), the list dropped the pass of v.test.sh, which ran old lines 4 to 6 alone (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
-}
-
-# cachehits() of a $TESTCACHE with a pass and a reads-only row (`-` before its hash, cachekeep(): r.test.sh read an
-# untracked path) hands cachesums() the pass's files alone. Bug it catches: each lookup hashed the reads-only row's
-# files too, though its `-` key never matches a hash, so every lookup did that work for nothing.
-t_rerunhitsreads() {
-  rk_cacheuse
-  local w=$T/$CASE/cards/c7
-  echo v > "$w/v.test.sh"; echo r > "$w/r.test.sh"
-  ( STATE=$ST/cards.jsonl; . "$SRC/lib/testcache.sh" && mkdir -p "${TESTCACHE%/*}" \
-    && printf 'h1\tc0\tv.test.sh\tv.test.sh\n-h9\tc0\tr.test.sh\tr.test.sh\tnode_modules/x.js\n' > "$TESTCACHE" \
-    && eval "sums0 ()$(declare -f cachesums | tail -n +2)" \
-    && cachesums() { tee -a "$T/$CASE/hashed" | sums0 "$@"; } \
-    && cachehits "$w" > /dev/null ) > "$T/$CASE/run.out" 2>&1 \
-    || fail "cachehits could not be run: $(cat "$T/$CASE/run.out")"
-  [ "$(cat "$T/$CASE/hashed" 2>/dev/null)" = $'v.test.sh\tv.test.sh' ] \
-    || fail "cachehits \$wt, with a pass of v.test.sh and a reads-only row of r.test.sh in \$TESTCACHE, gave cachesums other lines than the pass's: $(cat "$T/$CASE/hashed" "$T/$CASE/run.out" 2>&1)"
-}
 
 # testclock() with TEST_LATE: the runner's log `files` names a.test.sh begun, then b.test.sh begun and stopped by its
 # own limit (`-- timeout`), and the run's output is a FIFO no one writes. At the run's limit (1 s) it sends ALRM to the

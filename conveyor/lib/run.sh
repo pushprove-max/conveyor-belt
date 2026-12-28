@@ -949,9 +949,9 @@ run() { # [max-cards] [serve]
   recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 1
   export CONVEYOR_STDB_SOCK=$recorddir/sock
   recordstart || recordfault "The record server failed to start. No card picked."
-  rm -f "$ST/record.error" || exit 1
+  rm -f "$ST/record.error" "$ST/testpasses.tsv" "$ST/testlines.tsv" || exit 1
   speedretry
-  [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; for p in judgelines.jq ranlines.jq linkslive.jq misses.jq; do jqran p "$p" || exit 1; done # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
+  [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; for p in judgelines.jq linkslive.jq misses.jq; do jqran p "$p" || exit 1; done # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
   if [ -n "$ONLY" ] && [ -z "$serve" ]; then
     [ "$left" -le 0 ] || lim=$left
     left=-1 ONLYNAMED=$ONLY

@@ -133,9 +133,8 @@ export function caseNames(file) {
     wk.once('exit', (code) => rej(new Error(`the worker that lists the cases of ${file} exited (${code}) with no list`)));
   }).finally(() => wk.terminate());
 }
-// The lines a file's cases ran of each page script (a .js file under .claude/dashboard that a case ran with eval), for
-// the engine's record of them (conveyor/README.md, `TESTRUN lines`): with CONVEYOR_TEST_LINES=<folder>, which
-// .conveyor/test-changed.sh sets when a card's Test step runs the file whole, each worker keeps V8's block coverage on
+// With CONVEYOR_TEST_LINES=<folder>, each worker tracks the lines its cases ran in page scripts under
+// .claude/dashboard with eval. The worker keeps V8's block coverage on
 // and, after each case, writes <folder>/<file>.<thread>.json, {<script>: {lines: [...], gaps: [...]}}: the lines with
 // code that ran, and the lines whose end ran (a line added after one of these runs). A script is found by its text,
 // so a case reads the same text with and without the record. A script the worker read more often than a page ran its

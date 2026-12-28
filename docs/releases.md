@@ -201,11 +201,11 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    map for step 6. When the command fails, the output shows the end of its output, and Conveyor keeps the map that it
    wrote.
 
-   When the last release tag holds a map, the command gets the commit of that tag. It also gets the test results
-   cache of this machine, which lists the files that each test file read. On a box over ssh or a devbox, Conveyor sends the cache to the box first, but only when the cache
-   is a readable file that is not empty. When the cache is missing, empty or not readable, Conveyor sends nothing and
-   writes no line about it in the release log, and the command on the box gets no cache. When the send fails, the
-   release log says so, and the command gets no cache. With the two values, the command can trace again only the
+   When the last release tag holds a map, the command gets the commit of that tag. Conveyor lists the paths
+   each test read in its most recently used pass in `testcache/v1`. If the list has entries, the command gets
+   the path to the list. Conveyor sends the list to a remote box before the command runs.
+   If Conveyor cannot read or send the list, the release log says why and the command runs without it.
+   With the commit and the list, the command can trace again only the
    tests that a change since that map can affect, and keep the other rows of that map. The command gets neither
    value, and makes the whole map, when no release tag holds a map, and on each 5th release, counted by the release
    tags. A command that reads neither value makes the whole map each time.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""python3 -S -m pylib.testsel <select | rerun | cov | narrow | move>, run in conveyor/, one JSON request object on
+"""python3 -S -m pylib.testsel <select | rerun | cov | narrow>, run in conveyor/, one JSON request object on
 stdin.
 
 select prints the <worktree>.testlist object (lib/cardlist.sh listcmd(), listown()): its mode, files, by, age,
@@ -15,12 +15,12 @@ there. Its request:
   coverage: {map: <coverage.jsonl>, files: [{file, fns, ranges: {fn: [s, e]}, hunks: [[start, count]], main:
   [[old start, old count, new start, new count, changes code]], guards: {line: [line]}}]}: the files the map
   selects go after selected, and the list is narrowed; a file it selects only by cases runs those cases;
-  links: <.conveyor/test-links.json>; passes: <$TESTCACHE>;
+  links: <.conveyor/test-links.json>; passes: <manifest export>;
   whole: cachewhole(); tests: the project test files among the changes, passes and links' keys;
   sources: the test map's sources; testPaths: the changed files that are test files; mainChanged: the files main
   changed since the list was tested (MAINFROM).
 rerun prints the list for a run again (rerunsince()): its request names rerun: <worktree>.rerun, change, head,
-tree, and the Facts of rerun.py by their names, with testlines: <$TESTLINES>, hunks: <ranlines.jq's $d>,
+tree, and the Facts of rerun.py by their names, with
 passes, whole and tests as above; exit 1 or 2 as
 rerunsince() fails, its why on stderr. lib/testlist.sh rerunsince() runs it.
 cov prints covof's math of one changed shell file (cov(), below; .conveyor/test-changed.sh covpy runs it): its request
@@ -28,10 +28,6 @@ names map, file, fns (the functions the map stands on), old (the changed functio
 and ranges, hunks, main and guards as a coverage file of select's.
 narrow prints the narrowing decisions of .conveyor/test-changed.sh (narrow(), below; its narrowpy runs it): which
 linked engine case files run whole, cnarrow, and the runner cases of a file main changed.
-move prints, a line for each row of the file its request names as rows (`<test>\t<source>\t<blob>\t<lines>\t<gaps>`),
-the row's `<lines>\t<gaps>` moved by the hunks of the file it names as hunks (ranlines.jq's $d of each source and
-blob against the new blob: readers.py moved_lines()), or an empty line for a row with no hunks on record, which stays as it is
-(lib/testlines.sh linesmove() runs it).
 A request or file of a shape it does not know: exit 3, naming the line.
 """
 import json
@@ -91,7 +87,7 @@ def _s(n: int) -> str:
 
 
 def _passes(req: dict):
-    last = rd.passes(_text(req.get("passes")), "testpasses.tsv")
+    last = rd.passes(_text(req.get("passes")), req.get("passes") or "manifest export")
     return last, int(req.get("whole", 50)), set(_strs(req.get("tests"), "tests"))
 
 
@@ -313,7 +309,7 @@ def select(req: dict) -> dict:
     links = json.loads(_text(req.get("links")) or "{}")
     if not isinstance(links, dict):
         raise Refused(".conveyor/test-links.json line 1: no JSON object")
-    live = sl.links_to(sl.links_live(links, {f for f, i in last.items() if len(i) <= whole}, tests), paths, exists,
+    live = sl.links_to(sl.links_live(links, {f: i for f, i in last.items() if len(i) <= whole}, tests), paths, exists,
                        lambda m: print(m, file=sys.stderr))
     alls = sl.links_to(links, paths, exists, lambda m: None)  # warned once, by the live links above
     off = set(sl.change_links(alls)) - set(sl.change_links(live)) - set(lst.nocase)
@@ -398,34 +394,23 @@ def rerun(req: dict) -> tuple[int, str, str]:
     if facts.status is not None:
         facts.status = [(s, p) for s, p in facts.status]
     last, whole, tests = _passes(req)
-    rec = rd.testlines(_text(req.get("testlines")), "testlines.tsv") or None
-    hs = rd.hunks(_text(req.get("hunks")), "the ranlines hunks")
 
     def readers_of(ch):
-        return set(rd.readers(ch, last, whole, tests, rec, hs))
+        return set(rd.readers(ch, last, whole, tests))
 
     rc, new, why, _ = rr.since(old, req.get("change", ""), req.get("head", ""), req.get("tree", ""), facts, readers_of)
     return rc, rr.write(new) if new else "", why
 
 
-def move(req: dict) -> str:
-    rows = rd._tsv(_text(req.get("rows")), "the rows to move", 5, "`<test file>\\t<source>\\t<blob>\\t<lines>\\t<gaps>`", 5)
-    hs = rd.hunks(_text(req.get("hunks")), "the ranlines hunks")
-    return "".join(("" if m is None else f"{m[0]}\t{m[1]}") + "\n" for m in rd.moved_lines([(t, s, b, ln, g) for t, s, b, ln, g in rows], hs))
-
-
 def main(argv: list[str]) -> int:
     run = {"select": select, "cov": cov, "narrow": narrow}
-    if len(argv) != 1 or argv[0] not in (*run, "rerun", "move"):
-        print("usage: python3 -S -m pylib.testsel <select | rerun | cov | narrow | move> < request.json", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in (*run, "rerun"):
+        print("usage: python3 -S -m pylib.testsel <select | rerun | cov | narrow> < request.json", file=sys.stderr)
         return 3
     try:
         req = json.load(sys.stdin)
         if not isinstance(req, dict):
             raise Refused("the request line 1: no JSON object")
-        if argv[0] == "move":
-            sys.stdout.write(move(req))
-            return 0
         if argv[0] != "rerun":
             print(json.dumps(run[argv[0]](req), separators=(",", ":"), ensure_ascii=False))
             return 0

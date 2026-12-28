@@ -142,8 +142,6 @@ t_tckeep() {
   fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
     cachedeps() { echo "$STUB/tracer.so"; }
     next=${FXWT%/*}/c8
-    # A matching old row used to skip race despite the changed manifest input.
-    printf "race.test.sh\trace.test.sh\n" | cachesums "$next" | awk -F"\t" -v OFS="\t" "{ print \$1, \"c0\", \$2 }" > "$TESTCACHE" || exit 1
     slot_served() { echo changed > "$next/dep"; TEST_CASES=$(printf "part.test.sh\tone"); }
     tests "$next" && testrec "$next" 0 0 > "$STUB/record"'
   [ "$RC" = 0 ] && [ "$(sort "$STUB/starts" | paste -sd,)" = bad.test.sh,fail.test.sh,new.test.sh,no.test.sh,out.test.sh,own.test.sh,part.test.sh,race.test.sh ] &&

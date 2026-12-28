@@ -48,7 +48,7 @@ def file_digest(path: bytes, mode: int) -> bytes:
     return digest.hexdigest().encode()
 
 
-def parse(manifest: str, store: bool, root: bytes, parser: str) -> tuple[set[bytes], dict[bytes, tuple[int, bytes]]]:
+def parse(manifest: str, store: bool, root: bytes, parser: str, reads: bool = False) -> tuple[set[bytes], dict[bytes, tuple[int, bytes]]]:
     lines: set[bytes] = set()
     outside: dict[bytes, tuple[int, bytes]] = {}
     code = {}
@@ -96,7 +96,9 @@ def parse(manifest: str, store: bool, root: bytes, parser: str) -> tuple[set[byt
             lines.remove(key)
             if key[2:] not in code:
                 lines.add(b"F " + key[2:])
-    if code:
+    if reads:
+        lines.update(b"F " + path for path in code)
+    elif code:
         sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
         from pylib.testfunctions import bind
         bind(lines, code, root, parser, manifest if store else None, end)
@@ -148,8 +150,33 @@ def checked(manifest: str, store: bool, batch: str, root: bytes, config: bytes, 
     return sorted(lines)
 
 
+def reads(folder: str):
+    """Export the latest manifest per test in the coverage command's input format."""
+    names = dict(line.rstrip(b"\n").split(b"\t", 1) for line in sys.stdin.buffer)
+    latest = {}
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            match = re.fullmatch(r"([0-9a-f]{16})-(?:([0-9a-f]{40}|[0-9a-f]{64})-)?([0-9a-f]{64})", entry.name)
+            if not match or match[1].encode() not in names or not entry.is_file(follow_symlinks=False):
+                continue
+            test = names[match[1].encode()]
+            item = (entry.stat().st_mtime_ns, entry.path, match[3], match[2] or "-")
+            if test not in latest or item > latest[test]:
+                latest[test] = item
+    for test, (_, path, digest, commit) in sorted(latest.items()):
+        try:
+            lines, _ = parse(path, False, b"", "", reads=True)
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
+        inputs = {p[2:] + (b"/" if p.startswith(b"D ") else b"") for p in lines}
+        sys.stdout.buffer.write(b"\t".join([digest.encode(), commit.encode(), test, *sorted(inputs | {test})]) + b"\n")
+
+
 if __name__ == "__main__":
     try:
+        if sys.argv[1] == "reads" and len(sys.argv) == 3:
+            reads(sys.argv[2])
+            sys.exit(0)
         result = checked(sys.argv[1], sys.argv[2] == "store", sys.argv[3], os.fsencode(sys.argv[4]), os.fsencode(sys.argv[5]), sys.argv[6])
     except (OSError, ValueError) as exc:
         sys.exit(f"{sys.argv[1]}, {exc}")

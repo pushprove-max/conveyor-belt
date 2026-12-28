@@ -41,19 +41,22 @@ t_h35plan() {
     || fail "growopen 7 did not give #201 b.sh from cA's plan and #202 no files from cB's plan of another shape (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# An old pass added linked and unlinked readers to a card after the push selector left them out.
+# A saved pass dropped an explicit link to a reader. Unlinked readers still belong on neither list.
 t_h35readfrom() {
   setup '[]'
   local w=$T/$CASE/cards/c7
+  echo linked > "$R/linked.test.sh"
   echo v > "$R/v.test.sh"
   echo a > "$R/a.txt"
-  cachelistsetup v.test.sh a.txt
-  echo '{"a.txt":["a.test.sh"]}' > "$w/.conveyor/test-links.json"
+  cachelistsetup linked.test.sh v.test.sh a.txt
+  echo '{"a.txt":["linked.test.sh"]}' > "$w/.conveyor/test-links.json"
   echo A > "$w/a.txt"; git -C "$w" add -A || fail "the change could not be staged"
-  LASTPASS=$'a.test.sh\ta.txt\nv.test.sh\ta.txt' \
-    cachelistrun 'testsel "$wt" narrow > "$wt.push" && listcmd "$wt" > /dev/null'
-  ! grep -xF -e a.test.sh -e v.test.sh "$w.push" || fail "the push added an old reader: $(cat "$w.push")"
-  jq -e '.files == 0' "$w.testlist" >/dev/null || fail "the card added an old reader: $(cat "$w.testlist")"
+  LASTPASS=$'linked.test.sh\ta.txt\nv.test.sh\ta.txt' \
+    cachelistrun 'JQRAN["$RAN:linkslive.jq"]=$(<"$CODE/jq/linkslive.jq") &&
+      testsel "$wt" narrow > "$wt.push" && listcmd "$wt" > /dev/null'
+  [ "$(tail -n +2 "$w.push")" = linked.test.sh ] || fail "push should select only the linked reader: $(cat "$w.push")"
+  jq -e '.files == 1 and (.reasons | keys) == ["linked.test.sh"]' "$w.testlist" >/dev/null \
+    || fail "card should select only the linked reader: $(cat "$w.testlist")"
 }
 
 # Self-heals entry h2bee3f28b4ad. Bug it catches: ghissues() (lib/splithelpers.sh) parsed each live openissues() page twice

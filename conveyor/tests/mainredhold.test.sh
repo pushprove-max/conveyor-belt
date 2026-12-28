@@ -12,6 +12,23 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 
+# A failure with unchanged inputs was blamed on main because the probe missed the card's manifest.
+t_mainmanifest() {
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.fileCommand = "true"'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'cd "$R" || exit 1
+    cachedeps() { echo "$STUB/tracer.so"; }
+    tests() { : > "$1.test"; }
+    echo "F a.txt" > "$STUB/manifest" &&
+      TC_CMD=$(fullcmdkey "$R" "test.fileCommand: true") &&
+      tc_store "$R" a.test "$STUB/manifest" 0 && [ -n "$TC_STORED" ] || exit 1
+    unset TC_CMD
+    mainprobe c7 "[{\"file\":\"a.test\",\"case\":null}]" "[]" "[]" ""
+    jq -e ". == [\"a.test\"]" <<<"$hits"'
+  [ "$RC" = 0 ] || fail "mainprobe missed a.test on unchanged main: $(cat "$T/$CASE/run.out")"
+}
+
 # Run a failure before review or at the Test step. Only the probe on main decides which failures it shares.
 redreview() {
   if [[ $1 = pre* ]]; then ckpt after_build; else ckpt ready_to_land; fi

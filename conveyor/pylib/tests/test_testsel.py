@@ -173,7 +173,7 @@ class Narrowing(unittest.TestCase):
 LAST = {"t/a.test.sh":["src/x.sh", "src/y.sh"], "t/b.test.sh": ["src/"],
         "conveyor/tests/c.test.sh": ["conveyor/lib/z.sh", "conveyor/tests/d.test.sh", "e.txt"],
         "t/big.test.sh": ["src/x.sh", "a", "b", "c"]}
-# The test files of LAST, as the engine's testpaths() gives them in each request (cachetests()).
+# The test files of LAST, as the engine's testpaths() gives them in each request.
 TESTS = {*LAST, "conveyor/tests/d.test.sh"}
 
 
@@ -199,7 +199,7 @@ class Readers(unittest.TestCase):
                 self.assertEqual(rd.readers([("M", p)], last, 3, tests), [])
         self.assertEqual(rd.readers([("M", "hooks/s.tsx")], last, 3, tests), ["t/v.test.sh"])
         links = {"hooks/sources.test.tsx": ["t/v.test.sh"], "hooks/s.tsx": ["t/v.test.sh"]}
-        self.assertEqual(sl.links_live(links, ["t/v.test.sh"], tests),
+        self.assertEqual(sl.links_live(links, {"t/v.test.sh": []}, tests),
                          {"hooks/sources.test.tsx": ["t/v.test.sh"], "hooks/s.tsx": []})
 
     def test_a_test_file_is_one_the_projects_patterns_match_not_one_by_its_name(self):
@@ -213,44 +213,13 @@ class Readers(unittest.TestCase):
         self.assertEqual(rd.readers([("M", py)], last, 3, tests), [py])
         self.assertEqual(rd.readers([("M", "x.test.sh")], last, 3, tests), ["t/v.test.sh"])
         self.assertEqual(rd.readers([("M", "conveyor/pylib/testsel/readers.py")], last, 3, tests), [py, "t/v.test.sh"])
-        self.assertEqual(sl.links_live({py: ["t/v.test.sh"], "x.test.sh": ["t/v.test.sh"]}, ["t/v.test.sh"], tests),
+        self.assertEqual(sl.links_live({py: ["t/v.test.sh"], "x.test.sh": ["t/v.test.sh"]}, {"t/v.test.sh": []}, tests),
                          {py: ["t/v.test.sh"], "x.test.sh": []})
 
-    def test_lines_on_record_narrow_a_reader_of_an_edited_file(self):
-        # Bug caught: each page test that read a script ran for a change to one function none of them ran.
-        rec = {("t/a.test.sh", "src/x.sh"): ("b1", "3-5", "5")}
-        for h, want in (([(10, 1, 1)], []), ([(4, 1, 1)], ["t/a.test.sh"]), ([(5, 0, 2)], ["t/a.test.sh"]),
-                        ([(7, 0, 2)], []), (None, ["t/a.test.sh"])):
-            with self.subTest(hunks=h):
-                self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 3, TESTS, rec,{"src/x.sh\tb1": h}), want)
-        self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 3, TESTS, rec,{}), ["t/a.test.sh"])
-        self.assertEqual(rd.ran_lines([("t", "s", "b", "3-", "")], {"s\tb": [(3, 1, 1)]}), ["t"])
-
-    def test_moved_lines_follow_the_hunks_and_cover_each_line_of_a_hunk_that_touches_them(self):
-        # Bug caught: a row a hunk touched (a fix of whitespace alone keeps its pass) stayed of the old blob, and a
-        # moved row that claimed fewer lines than the test ran would keep a pass that a later change near them breaks.
-        # Bug also caught: mapping an equal-count hunk (-3,2 +4,2) 1-to-1 left out a code line that moved from old
-        # line 4 to new line 4 (when old line 3 was a comment removed and a blank added after), dropping coverage.
-        hs = rd.hunks("K\ts\tb\n@@ -1,0 +2 @@\n@@ -3 +4,2 @@\n@@ -6 +6,0 @@\nK\tu\tc\n!\nK\teq\tb\n@@ -1,0 +2 @@\n@@ -3,2 +4,2 @@\n", "the hunks")
-        rows = [("v", "s", "b", "8-9", "-"), ("w", "s", "b", "2-3", "6"), ("x", "u", "c", "1", "1"), ("y", "eq", "b", "4-6", "4-6")]
-        self.assertEqual(rd.moved_lines(rows, hs), [("9-10", "-"), ("3-5", "7"), None, ("4-7", "4-7")])
-
-    def test_the_files_refuse_lines_they_do_not_know(self):
-        # Catches a short or long line of the passes, the lines or the hunks read as another file's, unnamed.
-        with self.assertRaisesRegex(rd.Refused, "testpasses.tsv line 2:"):
-            rd.passes("h\tc\tt/a.test.sh\tsrc/x.sh\nh\tc", "testpasses.tsv")
-        with self.assertRaisesRegex(rd.Refused, "testlines.tsv line 1:"):
-            rd.testlines("t\ts\tb\t1-2\t-\textra", "testlines.tsv")
-        with self.assertRaisesRegex(rd.Refused, "d line 1:"):
-            rd.hunks("@@ -1 +1 @@", "d")
-        self.assertEqual(rd.hunks("K\ts\tb\n@@ -3,0 +4,2 @@\n@@ -9 +11 @@\nK\ts\tc\n!", "d"),
-                         {"s\tb": [(3, 0, 2), (9, 1, 1)], "s\tc": None})
-        self.assertEqual((rd.passes("", "p"), rd.testlines("", "t")), ({}, {}))
-        # Catches a row that names its run's tree (lib/testlines.sh lineskeep()) refused, or a sixth field of another
-        # shape read as one, unnamed.
-        self.assertEqual(rd.testlines("t\ts\tb\t1-2\t-\t" + "a" * 40, "t"), {("t", "s"): ("b", "1-2", "-")})
-        with self.assertRaisesRegex(rd.Refused, "testlines.tsv line 3:"):
-            rd.testlines("t\ts\tb\t1-2\t-\n\nt\ts\tb\t1-2\t-\t" + "a" * 39, "testlines.tsv")
+    def test_short_manifest_row_must_not_hide_missing_inputs(self):
+        with self.assertRaisesRegex(rd.Refused, "manifest export line 2:"):
+            rd.passes("h\tc\tt/a.test.sh\tsrc/x.sh\nh\tc\tt/b.test.sh", "manifest export")
+        self.assertEqual(rd.passes("", "p"), {})
 
 
 LINKS = {"src/x.sh": ["t/a.test.sh", "t/gone.test.sh", "t/a.test.sh#bad case", "t/c.test.sh#one", 7],
@@ -290,14 +259,14 @@ class Links(unittest.TestCase):
         # Catches links_live() dropping src/x/**'s link to a test with a pass on record: a file added under src/x, which
         # no pass read, then got no test. A key whose ** is inside a part (a/b**) names one file, so its link still goes.
         live = sl.links_live({"src/x/**": ["t/a.test.sh"], "src/x/*": ["t/a.test.sh"], "a/b**": ["t/a.test.sh"]},
-                             ["t/a.test.sh"], {"t/a.test.sh"})
+                             {"t/a.test.sh": []}, {"t/a.test.sh"})
         self.assertEqual(live, {"src/x/**": ["t/a.test.sh"], "src/x/*": ["t/a.test.sh"], "a/b**": []})
 
     def test_links_live_drops_a_link_a_pass_rules_out(self):
         # Catches #1829: a link to a test file whose last pass did not read the linked file ran it anyway.
         live = sl.links_live({"src/x.sh": ["t/a.test.sh", "t/b.test.sh"], "conveyor/lib/l.sh": ["conveyor/tests/e.test.sh"],
                               "main:src/x.sh": ["t/a.test.sh"], "t/u.test.sh": ["t/a.test.sh"], "k": "v"},
-                             ["t/a.test.sh", "conveyor/tests/e.test.sh"], {"t/a.test.sh", "t/u.test.sh", "conveyor/tests/e.test.sh"})
+                             {"t/a.test.sh": [], "conveyor/tests/e.test.sh": []}, {"t/a.test.sh", "t/u.test.sh", "conveyor/tests/e.test.sh"})
         self.assertEqual(live, {"src/x.sh": ["t/b.test.sh"], "conveyor/lib/l.sh": ["conveyor/tests/e.test.sh"],
                                 "main:src/x.sh": ["t/a.test.sh"], "t/u.test.sh": ["t/a.test.sh"], "k": "v"})
 
@@ -456,7 +425,7 @@ class Rerun(unittest.TestCase):
 
 class Cli(unittest.TestCase):
     """The CLI in-process (main() with stdin and stdout swapped), one worktree for the file."""
-    # The worktree's test files, a request's tests (cachetests()).
+    # The worktree's test files, a request's tests.
     TESTS = ("t/a.test.sh", "t/b.test.sh", "t/c.test.sh", "t/own.test.sh", "t/m1.test.sh")
 
     @classmethod
@@ -599,11 +568,12 @@ class Cli(unittest.TestCase):
         base = {"links": f"{self.wt}/glinks.json", "passes": f"{self.wt}/gpasses.tsv",
                 "fs": ["t/b.test.sh", "t/a.test.sh"], "selected": ["t/b.test.sh"], "cardLinked": 1}
         got = self.select(changes=[["A", "src/x/new.ts"]], **base)
-        # An old pass added a linked reader after the note counted only the changed case.
+        # A pass that read the literal key lost the link alongside a changed case.
         own_case = self.select(changes=[["M", "t/own.test.sh"], ["M", "src/other.sh"]],
                                own=["t/own.test.sh"], owncases={"t/own.test.sh": ["one"]},
                                links=base["links"], passes=base["passes"])
-        self.assertEqual(own_case["files"], 1)
+        self.assertEqual(own_case["files"], 2)
+        self.assertEqual(own_case["reasons"]["t/a.test.sh"], "link:src/other.sh")
         self.assertEqual(own_case["cases"], [{"file": "t/own.test.sh", "case": "one"}])
         self.assertEqual(got["reasons"].get("t/a.test.sh"), "link:src/x/**", got)
         dropped = self.select(changes=[["M", "src/x.sh"]], **base)

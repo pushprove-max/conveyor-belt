@@ -109,8 +109,7 @@ lessshared() {
   s=$(sharedin "$1" "$2")
   if [ -z "$s" ]; then printf '%s\n' "$2"; else awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($2 in s)' <(printf '%s\n' "$s") <(printf '%s\n' "$2"); fi
 }
-# The lines a test file ran of a file it read (`TESTRUN lines`), which a pass keeps too, and the readers of a change by
-# them (cachereaders()): lib/testlines.sh.
+# Retry inputs and the bash check of rerunsince().
 . "${BASH_SOURCE[0]%/*}/testlines.sh" && . "${BASH_SOURCE[0]%/*}/suiterecord.sh" || return 1 # suiterecord.sh: suiterec()'s locked append (suiteappend())
 # The cases of the test file <file> that the staged change in <worktree> adds or changes (listcmd(), #414), A to Z, one
 # a line: by the case scan (CASESCAN, lib/testfiles.sh) of main's file (HEAD) and of the staged one, each case of the
@@ -659,9 +658,8 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
 # differs: the session that brought the change onto main (the rebuild, the port) edited it outside what main changed,
 # a merge in doubt. Given <merged files> on another HEAD (fastfitonly(): the fast resolver's), only they drop passes and are `changed` and `main` lines (#2172), and RERUN_FF names them.
 # The math is pylib.testsel rerun's (conveyor/pylib/testsel/rerun.py, #2193): rerunsince() gives it what git gives
-# (its Facts: each left out when it cannot be read, in the order below, so it fails as below), the files of the last
-# passes and their lines ($TESTCACHE, $TESTLINES, the hunks of each source a fix edits: lineshunks()) and their test files
-# (cachetests(), lib/testlines.sh: unread, it fails, 1), and writes the list it prints. Under CONVEYOR_PY_VERIFY=1 its bash twin (rerunsh()) gives the same exit and list, or it fails (1).
+# (its Facts), the inputs from the latest manifests and the project test paths.
+# Under CONVEYOR_PY_VERIFY=1 its bash twin (rerunsh()) must give the same exit and list.
 # shellcheck disable=SC2034 # RERUN_WHY and RERUN_FF are read by tests() in lib/testrun.sh
 rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged files>]
   local ot ob ch='' m='' c='' rd='' co='' sh='' ff='' oc='{}' has=() f rc=0 why q ts # rerunread() sets co, sh and oc
@@ -669,7 +667,7 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
   [ -n "$2" ] && [ -s "$1.rerun" ] || return 1
   ob=$(sed -n 's/^base\t//p' "$1.rerun"); ot=$(sed -n 's/^tree\t//p' "$1.rerun")
   [ "$(sed -n '1s/^change\t//p' "$1.rerun")" != "$2" ] || [ "$ob" != "$3" ] || { keptprune "$1"; return 0; }
-  rm -f "$1.rerun.ffwhy" "$1.rerun.hunks" "$1.rerun.lines"
+  rm -f "$1.rerun.ffwhy"
   if [ -n "$3" ] && [ -n "$4" ] && [ -n "$ot" ] && [ -n "$ob" ] && ch=$(treediff "$1" "$ot" "$4") && has+=(changed) \
     && { [ "$ob" = "$3" ] || { m=$(treediff "$1" "$ob" "$3") && has+=(main) && c=$(treediff "$1" "$ob" "$ot" && treediff "$1" "$3" "$4") && has+=(card); }; }; then
     # fastfitonly()'s line on stderr is said once pylib.testsel finds no merge in doubt (2), as it ran after that check.
@@ -677,12 +675,17 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
     # The files that differ between the two trees (status), and what rerunread() (lib/testlines.sh) reads of them.
     if rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null); then has+=(status); rerunread "$1" "$ot" "$4"; fi
   fi
-  { ts=$(cachetests "$rd") || { echo "the test files could not be told: the pack or $TESTCACHE could not be read" > "$1.rerun.why"; false; }; } && q=$(jq -cn --arg r "$1.rerun" --arg change "$2" --arg head "$3" --arg tree "$4" --arg has "${has[*]}" --arg ch "$ch" --arg m "$m" --arg c "$c" \
-    --arg rd "$rd" --arg co "$co" --arg sh "$sh" --arg ff "$ff" --argjson oc "$oc" --arg p "$TESTCACHE" --arg l "$1.rerun.lines" --arg h "$1.rerun.hunks" --arg ts "$ts" \
+  if ! tc_allreads "$1" > "$1.rerun.reads" || ! ts=$({ cut -f2 <<<"$rd"; cut -f3 "$1.rerun.reads"; } | awk NF | LC_ALL=C sort -u | testpaths); then
+    rm -f "$1.rerun.reads"
+    RERUN_WHY="the test manifests or test paths could not be read"
+    return 1
+  fi
+  q=$(jq -cn --arg r "$1.rerun" --arg change "$2" --arg head "$3" --arg tree "$4" --arg has "${has[*]}" --arg ch "$ch" --arg m "$m" --arg c "$c" \
+    --arg rd "$rd" --arg co "$co" --arg sh "$sh" --arg ff "$ff" --argjson oc "$oc" --arg p "$1.rerun.reads" --arg ts "$ts" \
     --argjson w "$(cachewhole "$1")" 'def files: split("\n") | map(select(. != "")); def given($k; v): if $has | split(" ") | any(.[]; . == $k) then v else null end;
     {rerun: $r, change: $change, head: $head, tree: $tree, changed: given("changed"; $ch | files), main: given("main"; $m | files),
      card: given("card"; $c | files), status: given("status"; $rd | files | map(split("\t"))), same: ($co | files), fastfit: given("fastfit"; $ff | files),
-     shared: ($sh | files), owncases: $oc, passes: $p, testlines: $l, hunks: $h, whole: $w, tests: ($ts | files)}') \
+     shared: ($sh | files), owncases: $oc, passes: $p, whole: $w, tests: ($ts | files)}') \
     && PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.testsel rerun <<<"$q" > "$1.rerun.new" 2> "$1.rerun.why" || rc=$?
   why=$(cat "$1.rerun.why" 2>/dev/null)
   [ "$rc" = 2 ] || { RERUN_FF=$ff; [ ! -s "$1.rerun.ffwhy" ] || cat "$1.rerun.ffwhy" >&2; }
@@ -692,9 +695,9 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
       printf 'conveyor: CONVEYOR_PY_VERIFY: rerunsince() of %s: pylib.testsel rerun gives exit %s, its bash twin (rerunsh()) %s\n' "$1" "$rc" "$f" >&2
       [ "$rc$f" != 00 ] || diff "$1.rerun.sh" "$1.rerun.new" >&2; rc=4; why='pylib.testsel rerun and its bash twin differ (CONVEYOR_PY_VERIFY)'; }
   fi
-  rm -f "$1.rerun.why" "$1.rerun.ffwhy" "$1.rerun.hunks" "$1.rerun.lines" "$1.rerun.sh"
+  rm -f "$1.rerun.why" "$1.rerun.ffwhy" "$1.rerun.reads" "$1.rerun.sh"
   case $rc in
-    0) mv -f "$1.rerun.new" "$1.rerun" || { RERUN_WHY="the list for this run could not be written"; return 1; }; keptprune "$1"; linesmove "$1" "$ot" "$4"; return 0 ;;
+    0) mv -f "$1.rerun.new" "$1.rerun" || { RERUN_WHY="the list for this run could not be written"; return 1; }; keptprune "$1"; return 0 ;;
     1|2) RERUN_WHY=$why ;;
     *) RERUN_WHY="the list for this run could not be made (exit $rc): ${why:-no why}"; rc=1 ;;
   esac
@@ -718,14 +721,15 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
     | sort -u | while IFS=$'\t' read -r f k; do [ ! -f "$1/$f" ] || printf '%s\n' "$f${k:+$'\t'$k}"; done
 }
 # <worktree>'s .conveyor/test-links.json, less links ruled out by recorded passes (#1829).
-# Kept: a link to a test file with no pass on record, a `main:` key (mainlinks()), and a
+# Kept: a link to a test with no pass or one that read the linked path, a `main:` key (mainlinks()), and a
 # link from an engine case or library file to an engine case file. A single-file run names only its own case file
-# but names every library file. Also kept, as cachereaders() reads no pass for them: a link of a test file (testpaths()) to another
+# but names every library file. Also kept, as the retry ignores those reads: a link of a test file (testpaths()) to another
 # test file, one to a test file whose last pass names more inputs than cachewhole() allows, and one of a key with a *
 # (src/x/**), as a file added under it is one no pass read. Prints nothing when the file or the pack cannot be read.
 linkslive() { # <worktree>
-  local s t p; t=$(awk -F'\t' -v w="$(cachewhole "$1")" '{ n[$3] = NF - 3 } END { for (f in n) if (n[f] <= w + 0) print f }' "$TESTCACHE" 2>/dev/null | LC_ALL=C sort -u)
-  s=$({ jq -r 'objects | keys[]' "$1/.conveyor/test-links.json" 2>/dev/null; printf '%s\n' "$t"; } | awk NF | LC_ALL=C sort -u | testpaths) || return 0
+  local s t p
+  t=$(tc_allreads "$1" | awk -F'\t' -v w="$(cachewhole "$1")" 'NF - 3 <= w' | cut -f3-) || return 1
+  s=$({ jq -r 'objects | keys[]' "$1/.conveyor/test-links.json" 2>/dev/null; cut -f1 <<<"$t"; } | awk NF | LC_ALL=C sort -u | testpaths) || return 0
   jqran p linkslive.jq && jq -c --rawfile t <(printf '%s\n' "$t") --rawfile s <(printf '%s\n' "$s") "$LINKBAD$p" "$1/.conveyor/test-links.json" 2>/dev/null
 }
 # The test files .conveyor/test-links.json in <worktree> links to each file named on stdin (one a line), those still

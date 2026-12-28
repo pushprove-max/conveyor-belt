@@ -1495,8 +1495,7 @@ The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
 
 - `lib/testlist.sh`: the times a run records, and what the next run need not run again.
 - `lib/testcache.sh`: the test results cache.
-- `lib/testlines.sh`: the lines that a test file ran of a file it read, and the test files that a change reaches by
-  them.
+- `lib/testlines.sh` checks which inputs changed since the last run.
 - `lib/mainred.sh`: the run on main of the tests that did not pass, the machine hold, and the fix cards of a red main.
 - `lib/bugproof.sh`: proof for main-red, push and post-landing repairs.
 - `lib/speedproof.sh`: the checks of the fix cards that the Tests page files.
@@ -1848,8 +1847,8 @@ failure gets a verdict:
   file passed before with the same inputs (the test results cache holds a pass of it with main's content), or when
   every control failed beside it and main did not change its file, or a file the test map links to it, after the
   last landing whose tests ran that case. The controls are the test files of the pack's `test.control` that have a recorded
-  pass with main's content, and are not among the failing files. When the cache holds no pass with main's content
-  at all, as with a runner that logs no `TESTRUN inputs` lines, the controls are all those files that are not among
+  pass with main's content, and are not among the failing files. When no failing file or control has a matching
+  pass, the controls are all those files that are not among
   the failing files. They run in the same run on main as the failing cases, so on the same slot. With no control to
   run, nothing tells the machine from main: a case whose inputs changed is main's. A
   machine verdict opens no main-red entry, no fix card and no wait for main, and the card does not go to its fix
@@ -2003,7 +2002,8 @@ files that the test map gives and no link gives, so a file that it lists for the
 gives only the card's own files. A change with none runs at most 5 of the test files the test map and the links give its files, and its output says so. Either
 way, each entry that `.conveyor/test-links.json` links to a changed file also runs, and the note says how
 many of them ran past the 5 (a link without `#<case>` runs the file whole; a `<test file>#<case>` link runs only that
-case together with any changed cases of the file). A recorded pass usually rules out a link on a card and before a push.
+case together with any changed cases of the file). On a card and before a push, Conveyor keeps a link if the
+test has no saved pass or its latest pass read the linked file. Otherwise it skips the link, with these exceptions.
 A link between two engine files is always
 used. A link from a test file to another test file, and a link to a test file whose last pass names more inputs than
 the test cache reads, are also always used. A link whose key has a `*` (`src/x/**`) is always used too, because no
@@ -2323,45 +2323,14 @@ plan returned for any non-empty `test.command` that no other plan fits), Health 
 test times** action; only when no `timesPlan` is given and `test.report` names a runner with no `format` does the
 warning fall back to naming the runner and the report option to add to the test command.
 
-**The test results cache.** A runner can also give, for each test file it runs whole, the files that the test file
-reads: `TESTRUN inputs<TAB><file><TAB><input file>...` in its log. Paths are relative to the checkout. An input that
-ends in `/` is a folder that the test file lists (`./` is the checkout's root): Conveyor compares the names of the
-tracked files and folders in it, so a file added there or deleted, or a file changed to a folder of the same name,
-changes the input. An input can also be a path that was not there when the test file looked for it. When the file passes (its
-`-- ok` line, and no `ok`, `fail` or `off` line of the list names it, and no `TESTRUN case` line names it unless its
-case lines name every `t_<case>() {` case that the file holds), Conveyor keeps a hash of the file and its inputs, with
-the commit that the run was on, in `testpasses.tsv` in the state folder (the last 5000). The hash covers the contents of each file, whether the file can
-run, whether a path is a file, a folder or not there, and, for a symbolic link, the path that the link names.
-
+**The test results cache.** Conveyor keeps passed tests and their inputs in `testcache/v1` in the state folder.
 With `test.cache` set to `manifest` in `.conveyor/project.json`, a card checks saved passes for the files on its list.
 When the inputs match, the test line's `why` names the run that passed the file. When no saved pass matches, the
 line says so. A file marked `noCache` runs without a lookup.
 
-A runner can give `TESTRUN reads<TAB><file><TAB><input file>...` in place of the inputs line, when the test file also
-read a path that is not tracked (such as a file in `node_modules`). Conveyor keeps that line too, but never keeps the
-test file off with it.
-A runner can also give the lines that a test file ran of a file that it read:
-`TESTRUN lines<TAB><test file><TAB><file><TAB><blob><TAB><lines><TAB><gaps>` in its log. `<blob>` is the git object of
-the file's content in that run (the runner writes it with `git hash-object -w`). `<lines>` are the lines with code
-that ran, and `<gaps>` are the lines whose end ran, each as ranges such as `3-7,12` (`-` for none). When the test file
-passes whole, Conveyor keeps these lines in `testlines.tsv` in the state folder, in place of the lines of its earlier
-pass. When a fix changes such a file, the card's next test run uses these lines only
-if they come from a run in which the test file and each file it read were the same as in the card's last test run, or
-were moved onto that tree when an earlier fix kept the pass. If not, the test file runs
-again. When the card keeps the pass of a test file at a fix, its lines move with the fix: a line that the fix changes
-counts as each line that takes its place. So a pass stays kept over many fixes, until one touches a line it ran. In this repository, the page tests of the Board give these lines for the scripts of the page.
-A saved pass does not add a test to the card's list. When a fix or a newer main changes a file that a test file's last kept pass read,
-the card's next test run does not use the pass of that file from the card's earlier run, unless the changed file is
-marked shared in the test map, the edit touches only comments or non-data whitespace, or the test has valid `testlines.tsv`
-rows on that tree and the fix touches no line the test ran. One exception applies to all
-of these rules, for an inputs line and a `TESTRUN reads` line alike: a change to an engine case file
-(`conveyor/tests/<name>.test.sh`) or to an engine library file (`conveyor/lib/<name>.sh`) does not by itself
-cancel the pass of an engine case file. A whole run of the engine's runner loads every case file, and every case loads every library file.
-A path that is absolute or contains `..` is not kept in an inputs line.
-The run before a push uses the [manifest cache](../docs/configuration.md#the-test-cache-of-the-full-test-suite).
-It also reads `TESTRUN inputs`. It keeps first-try passes even if another file fails. A pass on a retry does not go in
-the cache. When it runs a file whose kept pass has the same inputs (with `pushbatchtests` set to `all`), it gives the
-runner `CONVEYOR_TEST_NOTRACE=1`: the runner need not find the inputs again.
+A saved pass does not add a test to the card's list. When a fix changes a file a test read, Conveyor checks
+the pass again. The [manifest cache](../docs/configuration.md#the-test-cache-of-the-full-test-suite) also
+serves the run before a push. It keeps first-try passes even if another file fails.
 
 A slow test file never sends a card to its review, a fix or another test step, and nothing is filed for it as a
 follow-up. Conveyor files an issue about a test file only by a test
@@ -3103,7 +3072,8 @@ runs the file on the card's starting commit to count the cases.
 The builder can edit the target and the listed helpers. The review checks the evidence for a split
 and checks that each case still proves the same behaviour. Conveyor runs three pairs on test slots.
 It runs the baseline first in pairs one and three and the change first in pair two. Each run counts
-the target, any split files and the other tests that use the changed helpers.
+the target, any split files and the other tests that use the changed helpers. Conveyor also checks
+which tests read those helpers in their most recently used passes in `testcache/v1`.
 
 The change must cut median total CPU time by at least 20% and at least 1 CPU second.
 It must win all three pairs. If it wins two, Conveyor runs two more pairs in alternating order.
