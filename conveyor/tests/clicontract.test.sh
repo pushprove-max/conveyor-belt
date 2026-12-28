@@ -110,7 +110,7 @@ csession() { # <the builder seat's setup> [<after>: commands on the worktree $w]
 # SESSIONREAD); a builder that asks for another form, or a stub that answers in another, leaves a card's usage unread.
 t_contractusageclaude() {
   csession : || fail "the session failed: $(cat "$T/$CASE/out")"
-  [ "$(jq -c '{input, write, read, output}' "$T/$CASE/out" 2>&1)" = '{"input":10,"write":20,"read":999,"output":5}' ] \
+  [ "$(jq -c '{input, write, read, output}' <(grep '^{' "$T/$CASE/out") 2>&1)" = '{"input":10,"write":20,"read":999,"output":5}' ] \
     || fail "the session's usage is not the claude stub's: $(cat "$T/$CASE/out")"
 }
 # Bug: a Codex build session starts only past cxready() (`codex exec --help`) and its usage is read from the events
@@ -118,7 +118,7 @@ t_contractusageclaude() {
 t_contractusagecodex() {
   csession 'seatset model cx-1 codex' \
     || fail "the session failed: $(cat "$T/$CASE/out")"
-  [ "$(jq -c '{input, read, output}' "$T/$CASE/out" 2>&1)" = '{"input":40,"read":60,"output":7}' ] \
+  [ "$(jq -c '{input, read, output}' <(grep '^{' "$T/$CASE/out") 2>&1)" = '{"input":40,"read":60,"output":7}' ] \
     || fail "the session's usage is not the codex stub's: $(cat "$T/$CASE/out")"
 }
 # Bug: a Codex review's usage is read from the events `codex exec --json` prints (REVIEWREAD), its verdict from the -o
@@ -127,7 +127,7 @@ t_contractusagecodexreview() {
   cread 'echo GO > "$STUB/review.1" && w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" \
     && REVIEW_TIMEOUT=60 codexreview "$w" brief instructions cx-1 low | jq -c ".usage"' \
     || fail "the review failed: $(cat "$T/$CASE/out")"
-  [ "$(jq -c '{input, read, output}' "$T/$CASE/out" 2>&1)" = '{"input":40,"read":60,"output":7}' ] \
+  [ "$(jq -c '{input, read, output}' <(grep '^{' "$T/$CASE/out") 2>&1)" = '{"input":40,"read":60,"output":7}' ] \
     || fail "the review's usage is not the codex stub's: $(cat "$T/$CASE/out")"
 }
 # A Codex review run alone, as t_contractusagecodexreview runs one, with the stub's arguments kept in $STUB/codex-args.
