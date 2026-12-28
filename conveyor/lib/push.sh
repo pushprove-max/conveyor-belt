@@ -1323,7 +1323,8 @@ pushturn() {
       fillat=''
       read -r c n _ <<<"$owed"
       rm -f "$PUSHLOOP" || { pushstep=busy; return 1; }
-      push_choice=${EPOCHREALTIME/[.,]/} push "$c" "$n" & pusher=$!
+      local push_choice=${EPOCHREALTIME/[.,]/}
+      push "$c" "$n" & pusher=$!
     fi
     if [ -n "$why" ] && [ -z "$new" ] && pushfillturn; then
       readowed || { status=$?; pushstep=owed; return "$status"; }

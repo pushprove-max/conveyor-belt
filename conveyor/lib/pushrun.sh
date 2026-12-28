@@ -228,7 +228,7 @@ pushfile() { # <worktree> <test file> [<fresh>]
   [ ! -f "$1.log" ] || n=$(wc -l < "$1.log") || n=0
   # Its time limit is testTimeout times the load factor (LOADSCALE, lib/testrun.sh), which a timeout's line names.
   f=$(loadfactor); s=$(awk -v n="${TEST_TIMEOUT:-3600}" -v f="$f" "$LOADSCALE")
-  { echo "== $2"; ( cd "$1" && { [ -n "$SLOT_HOME" ] || slot_mine; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog \
+  { echo "== $2"; ( cd "$1" && unset CONVEYOR_STDB_SOCK && { [ -n "$SLOT_HOME" ] || slot_mine; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog \
       CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_FACTOR=$f CONVEYOR_TEST_NOTRACE=${3:+1} exec timeout --kill-after=30 "$s" bash -c "$cmd" < /dev/null 8>&- ); } >> "$1.log" 2>&1
   rc=$?
   if [ $rc = 124 ]; then
@@ -258,7 +258,7 @@ pushside() { # <worktree> <test.fileCommand> <file>...
   # fileeach()'s own limit of a file is the number its FILELIMIT program prints: here testTimeout, for every file. It
   # never grows (CONVEYOR_LOAD_LIVE empty: fe_grow(), lib/fileeach.sh), as pushfile()'s run of one file and the line
   # below that names the limit ($s) keep it.
-  ( cd "$w" && { [ -n "$SLOT_HOME" ] || slot_mine; } && export CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$w.testlog \
+  ( cd "$w" && unset CONVEYOR_STDB_SOCK && { [ -n "$SLOT_HOME" ] || slot_mine; } && export CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$w.testlog \
       CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_LIVE='' CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_NOTRACE='' CONVEYOR_TEST_FAILFAST='' \
     && fileeach side "{ ! grep -qxF -- \"\$CONVEYOR_TEST_FILE\" $(printf %q "$w.fresh") 2>/dev/null || export CONVEYOR_TEST_NOTRACE=1; }; $fc" \
       "BEGIN { print ${TEST_TIMEOUT:-3600}; exit }" "$LOADSCALE" "$l" "$@" < /dev/null 8>&- ) >> "$w.log" 2>&1

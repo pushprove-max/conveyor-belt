@@ -142,6 +142,24 @@ t_batchoff() {
     fail "ordinary push ran batch checks: $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
 }
 
+# The loop's socket and chosen push leaked into fileeach at c2 and pushfile's rerun at c1.
+t_pushfileenv() {
+  pushfix true
+  tune '.test.wholeCommands = []'
+  cat > "$STUB/one" <<'EOF'
+echo "$(git rev-parse HEAD) $1 ${CONVEYOR_TEST_N:+side}${CONVEYOR_STDB_SOCK+socket}${push_choice+choice}" >> "$STUB/ran"
+bash "$1"
+EOF
+  # Report a free slot even on a one-core host so the push takes the fileeach path.
+  pushnow 'slot_used() { echo 0; }
+    unset CONVEYOR_TEST_N
+    export CONVEYOR_STDB_SOCK="$STUB/loop.sock" CONVEYOR_STDB_DIRECT=1
+    '"$PUSHTURN"
+  grep -qxF "$l2 lib/cart.test.js side" "$STUB/ran" &&
+    grep -qxF "$l1 lib/cart.test.js " "$STUB/ran" ||
+    fail "missing or contaminated push test runs: $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
+}
+
 # The push worker used to lose the time from the landing to the push lock.
 t_dispatchpush() {
   pushfix false
