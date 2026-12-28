@@ -455,12 +455,13 @@ t_agystall() {
   agywatched <<'SH'
 echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"list_dir","args":{"DirectoryPath":"."},"usage":{"input_tokens":100,"cache_read_tokens":40,"output_tokens":5}}}'
 echo '{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":50,"output_tokens":3}}}'
-echo '{"event":"step_update","step_update":{"step_index":3,"state":"RUNNING","step_type":"tool","tool_name":"run_command","args":{"CommandLine":"npm   test"}}}'
+echo '{"event":"step_update","step_update":{"step_index":3,"state":"RUNNING","step_type":"tool","tool_name":"run_command","args":{"CommandLine":"npm   test -- tests/one.test.js tests/two.test.js tests/three.test.js tests/four.test.js"}}}'
 exec sleep 20 # sleep: agy stalled on a tool call, with no output and no end
 SH
   [ "$RC" != 0 ] && [[ $(cat "$W.stalled" 2>/dev/null) =~ ^20[0-9-]+T ]] \
     || fail "watch() of an agy session silent after a run_command step began: not ended at STUCK (exit $RC, <worktree>.stalled: $(cat "$W.stalled" 2>/dev/null))"
-  [ "$(jq -c '[.turns, .action, .usage]' <<<"$REC" 2>/dev/null)" = '[2,"run_command: npm test",{"input":110,"write":0,"write1h":0,"read":40,"output":8}]' ] \
+  # The old preview collapsed spaces, lost the tail after 80 characters and gave no action clock.
+  [ "$(jq -c '[.turns, .action, .usage, (.actionAt | fromdate | type)]' <<<"$REC" 2>/dev/null)" = '[2,"run_command: npm   test -- tests/one.test.js tests/two.test.js tests/three.test.js tests/four.test.js",{"input":110,"write":0,"write1h":0,"read":40,"output":8},"number"]' ] \
     || fail "watch() of two agy steps that ended with usage, then a run_command (npm test) that began: the live record is not 2 turns, that command and the two steps' usage: $REC"
 }
 

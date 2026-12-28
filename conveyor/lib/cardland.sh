@@ -804,6 +804,8 @@ cardland() {
   done
 }
 landfinish() {
+  [ -z "${REDPROVED:-}" ] || redpending "$c" "$REDPROVED" \
+    || { landfail "The card landed, but the engine could not release the remaining cases in $MAINRED."; return; }
   if [[ $n != 0 && ${vis:-} == 'differs: '* && $vrule == off ]]; then
     gh_write issue comment "$n" --body "Card $c landed. The visible change differs from the issue. ${vis#differs: }" >/dev/null || echo "conveyor: card $c landed but could not post the visible difference on #$n" >&2
   fi

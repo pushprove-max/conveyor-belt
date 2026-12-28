@@ -5,7 +5,7 @@
 # in each view a click opens: each stage and tab) and the page, each at
 # SHOTS_WIDTHS CSS pixels wide (660 is the Board's narrow layout, between the wide page and the phone), each the full
 # page up to SHOTS_HIGH pixels high, to <worktree>.shots.d/shots/ beside the worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
-# mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused). Only the Board gets a default dock=closed. The folder and the run count go when the card ends
+# mockup-diff.mjs does (its address(), snapshotOf() and boardPage(), reused). Only the Board gets a default dock=closed. The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
 # The mockup can be a generated page, so it is untrusted: the browser never opens it from disk. Read once, its scripts
 # run only in mockup-diff.mjs's locked-down child (drawn()), which makes the clicks and gives each drawn view with no
@@ -31,8 +31,8 @@
 #   next ends 5. The start of each fix round (began(), lib/card.sh) removes the count.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
-# Any other failure (a file that cannot be read, a snapshot with no panels object, or the Board's page with no --data and no data.js beside it: 2; a mockup whose scripts fail, or a browser that took fewer pictures than that: 1) takes no picture
-# either. A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
+# A Board view that fails leaves the other pictures and exits 1. File and snapshot errors exit 2 before the run.
+# A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
 # alone: only `conveyor.sh shots` takes pictures.
 SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 660 390'
 
@@ -70,14 +70,14 @@ const [bin, out, profile, mockup, page, data, diffjs, widths, high, trusted] = p
 const W = widths.split(' ').map(Number);
 const H = Number(high);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const { address, boardPage, snapshot, shotViews } = await import(pathToFileURL(diffjs).href);
+const { address, boardPage, snapshotOf, partKey, shotViews } = await import(pathToFileURL(diffjs).href);
 
 // The DevTools address the browser prints on stderr once it listens.
 function listening(child) {
   return new Promise((res, rej) => {
     let buf = '';
     child.stderr.on('data', (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) res(m[1]); });
-    child.on('exit', (c) => rej(new Error(`the browser ended (exit ${c}) before it listened: ${buf.slice(-300)}`)));
+    child.on('exit', (c) => rej(new Error(`the browser ended (exit ${c}) before it listened: ${buf.slice(0, 600)}`)));
   });
 }
 // One DevTools connection: send(method, params, session), once(event, session), and on(event, session, fn) for each
@@ -97,11 +97,22 @@ function connect(url) {
   return new Promise((res, rej) => { ws.onopen = () => res({ send, once, on }); ws.onerror = () => rej(new Error('the browser refused its DevTools connection')); });
 }
 // The page's folder over 127.0.0.1, its data.js the snapshot's text: a file outside the folder is a 404.
-async function serve(dir, text) {
+async function serve(dir, { text, api }) {
   const srv = http.createServer((req, res) => {
     let rel = '';
     try { rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, ''); } catch { rel = '\0'; }
     const f = path.resolve(dir, rel);
+    if (rel === 'part' && req.method === 'GET') {
+      const key = partKey(new URL(req.url, 'http://x'));
+      if (!Object.hasOwn(api, key)) {
+        res.writeHead(404);
+        res.end(`Missing snapshot key api["${key}"]`);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(api[key]));
+      return;
+    }
     if (rel === 'data.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(text); return; }
     if (!f.startsWith(dir + path.sep) || !fs.statSync(f, { throwIfNoEntry: false })?.isFile()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
@@ -124,15 +135,25 @@ async function serveInert(bodies) {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   return srv;
 }
-// Once the page loaded (and, with a snapshot, read its data.js, which sets window.DASH), its full height after two
-// frames. Disable the live feed so the Board reads the supplied data.js immediately.
+// The Board draws the active panels after data.js, sometimes only after a second read of /part.
 const NOFEED = 'delete window.WebSocket;';
-const settle = (wait) => `(async () => {
+const settle = (wait, broken) => `(async () => {
   const t = Date.now();
-  while (${wait} && window.DASH === undefined && Date.now() - t < 10000) await new Promise((r) => setTimeout(r, 50));
+  const main = () => document.querySelector('main');
+  const drawn = () => main()?.dataset.drawn;
+  const missingRow = () => main()?.querySelector('.panel:not([data-ct-off]) [data-missing]')?.dataset.missing;
+  while (${wait && !broken} && !drawn() && !missingRow() && !main()?.querySelector('[data-state="error"]:not([data-ct-off])') && Date.now() - t < 20000)
+    await new Promise((r) => setTimeout(r, 50));
   await document.fonts.ready;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  return Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
+  const height = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
+  if (!${wait}) return { height };
+  const panels = window.DASH?.panels, tab = new URL(location.href).searchParams.get('tab');
+  const tests = panels?.tests?.data, declined = panels?.declined?.data;
+  const missing = missingRow() || (tab === 'tests' && !tests?.testsRev && !Array.isArray(tests?.tests?.files) ? 'panels.tests.data.tests.files'
+    : tab === 'selfheals' && !declined?.healParts && !Array.isArray(declined?.heals) ? 'panels.declined.data.heals' : '');
+  const drawError = !!main()?.querySelector('.panel:not([data-ct-off]) [data-draw-error]');
+  return { height, drawn: drawn(), missing, drawError, text: (main()?.innerText || document.body.innerText).trim() };
 })()`;
 // One picture in a tab of its own. With inert (an untrusted page), scripts are off in the tab and each request to another
 // origin than the page's own loopback one fails, both set before the page is asked for; a call the browser refuses
@@ -142,6 +163,31 @@ async function shoot(b, url, name, width, { wait = false, inert = false } = {}) 
   const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: s } = await b.send('Target.attachToTarget', { targetId, flatten: true });
   await b.send('Page.enable', {}, s);
+  const failures = new Set(), rows = new Set(), requests = new Map();
+  let broken = false;
+  if (wait) {
+    const failed = (url, type, why) => {
+      failures.add(`${url} (${why})`);
+      // The live host alone supplies the heartbeat and control time limits. Neither draws a view.
+      const at = new URL(url);
+      if (type === 'Script' && !['/bundle/limits.js', '/alive.js'].includes(at.pathname)) broken = true;
+    };
+    b.on('Network.requestWillBeSent', s, ({ requestId, request }) => requests.set(requestId, request.url));
+    b.on('Network.responseReceived', s, ({ response, type }) => {
+      const at = new URL(response.url);
+      if (at.pathname === '/part' && response.status >= 400) rows.add(partKey(at));
+      if (response.status >= 400) failed(response.url, type, response.status);
+    });
+    b.on('Network.loadingFailed', s, ({ requestId, type, errorText }) => {
+      if (requests.has(requestId)) failed(requests.get(requestId), type, errorText);
+    });
+    b.on('Runtime.exceptionThrown', s, ({ exceptionDetails: e }) => {
+      broken = true;
+      failures.add(`${e.url}:${e.lineNumber + 1} ${e.exception?.description || e.text}`);
+    });
+    await b.send('Network.enable', {}, s);
+    await b.send('Runtime.enable', {}, s);
+  }
   if (inert) {
     const own = new URL(url).origin;
     await b.send('Emulation.setScriptExecutionDisabled', { value: true }, s);
@@ -160,7 +206,19 @@ async function shoot(b, url, name, width, { wait = false, inert = false } = {}) 
   await loaded;
   let tall;
   if (inert) { const m = await b.send('Page.getLayoutMetrics', {}, s); tall = (m.cssContentSize || m.contentSize || {}).height; }
-  else tall = (await b.send('Runtime.evaluate', { expression: settle(wait), awaitPromise: true, returnByValue: true }, s)).result.value;
+  else {
+    const { result, exceptionDetails } = await b.send('Runtime.evaluate', { expression: settle(wait, broken), awaitPromise: true, returnByValue: true }, s);
+    if (exceptionDetails) throw new Error(`${url}: ${result.description || exceptionDetails.text}`);
+    const view = result.value;
+    tall = view.height;
+    if (view.drawError) broken = true;
+    if (wait && (!view.drawn || view.missing || broken)) {
+      const keys = [view.missing, ...rows].filter(Boolean);
+      process.stderr.write(`shots: ${url} at ${width}px did not draw. ${keys.length ? 'Check snapshot keys ' + keys.join(', ') : ''}\n${view.text}\n${[...failures].join('\n')}\n`);
+      await b.send('Target.closeTarget', { targetId });
+      return broken ? 8 : 7;
+    }
+  }
   const h = Math.max(1, Math.min(H, Math.ceil(Number(tall) || 1)));
   await b.send('Emulation.setDeviceMetricsOverride', { width, height: h, deviceScaleFactor: 1, mobile: false }, s);
   const shot = await b.send('Page.captureScreenshot', { format: 'png' }, s);
@@ -207,26 +265,30 @@ const child = spawn(bin, ['--headless', '--no-sandbox', '--remote-debugging-port
   '--no-default-browser-check', '--password-store=basic', '--use-mock-keychain', '--disable-background-networking',
   '--disable-component-update', '--disable-extensions', '--disable-dev-shm-usage', '--force-color-profile=srgb',
   '--disable-gpu', '--hide-scrollbars', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-let srv = null; let msrv = null;
+let srv = null; let msrv = null; let connected = false;
 try {
   const b = await connect(await listening(child));
+  connected = true;
   let url = pathToFileURL(file).href + at;
   if (!run) {
     srv = await serveInert({ 'page.html': pageBody });
     url = `http://127.0.0.1:${srv.address().port}/page.html`;
   } else if (source) {
-    srv = await serve(path.dirname(file), snapshot(source));
+    srv = await serve(path.dirname(file), snapshotOf(source));
     url = `http://127.0.0.1:${srv.address().port}/${encodeURIComponent(path.basename(file))}${at}`;
   }
   msrv = await serveInert(Object.fromEntries(Object.entries(bodies).map(([k, v]) => [`${k}.html`, v])));
   for (const name of names) {
     for (const w of W) await shoot(b, `http://127.0.0.1:${msrv.address().port}/${name}.html`, name, w, { inert: true });
   }
-  for (const w of W) await shoot(b, url, 'page', w, run ? { wait: board } : { inert: true });
+  for (const w of W) {
+    const failure = await shoot(b, url, 'page', w, run ? { wait: board } : { inert: true });
+    if (failure) process.exitCode = Math.max(process.exitCode || 0, failure);
+  }
   await b.send('Browser.close').catch(() => {});
 } catch (e) {
   process.stderr.write(`shots: ${e.message}\n`);
-  process.exitCode = 1;
+  process.exitCode = connected ? 1 : 9;
 } finally {
   srv?.close(); msrv?.close();
   child.kill('SIGKILL');
@@ -234,7 +296,7 @@ try {
 process.exit(process.exitCode ?? 0);
 EOF
 # The checks before a run: <page file> <mockup-diff.mjs> <snapshot or ''> <1: refuse the Board's page, or ''>. Exit 11
-# with the fault on stderr when snapshot() refuses the snapshot, 10 when boardPage() takes the page, 0 when neither,
+# with the fault on stderr when snapshotOf() refuses the snapshot, 10 when boardPage() takes the page, 0 when neither,
 # else 1.
 SHOTS_CHECK='import fs from "node:fs"; import { pathToFileURL } from "node:url";
 const [page, diffjs, data, board] = process.argv.slice(1);
@@ -287,12 +349,16 @@ shotsend() { # <pg> <w> <tmp>
   [ -z "$3" ] || rm -rf "$3"
 }
 # Check before waiting and again at start. The subshell releases the count lock on every return.
-shotscount() ( # <dir> <check|start>
+shotscount() ( # <dir> <check|start|refund>
   local dir=$1 cfd n=0
   { mkdir -p "$dir" && exec {cfd}>>"$dir/count" && flock "$cfd"; } 2>/dev/null || { echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
   # An empty file (including one just created) means no runs.
   [ ! -s "$dir/count" ] || { n=$(head -n 1 "$dir/count") && [[ $n =~ ^[0-9]{1,6}$ ]]; } \
     || { echo "shots: $dir/count, line 1, is '${n:0:40}', not a count of runs; no pictures taken" >&2; return 5; }
+  if [ "$2" = refund ]; then
+    [ "$n" -gt 0 ] && echo $((10#$n - 1)) > "$dir/count" || { echo "shots: cannot refund the run in $dir/count" >&2; return 1; }
+    return 0
+  fi
   [ "$n" -lt "$SHOTS_MAX" ] || { echo "shots: this card has run shots $n times, the most a card may; no pictures taken" >&2; return 5; }
   [ "$2" != check ] || return 0
   # Clear in place only for an admitted run. The folder may be a bind mount inside buildersandbox().
@@ -326,6 +392,13 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
   kill -KILL -- -"$pg" 2>/dev/null; for ((n = 0; n < 50; n++)); do kill -0 -- -"$pg" 2>/dev/null || break; sleep 0.1; done
   kill -KILL -- -"$w" 2>/dev/null; wait "$w" 2>/dev/null
   pg='' w=''
+  # The browser returns 7 for missing rows or a readiness timeout, 8 for a script failure, 9 if it never started.
+  local partial=0
+  if [ "$rc" = 7 ] || [ "$rc" = 9 ]; then shotscount "$dir" refund || echo 'shots: the failed run still counts' >&2; fi
+  if [ "$rc" = 7 ] || [ "$rc" = 8 ]; then
+    partial=1
+    rc=0
+  fi
   rm -rf "$prof"; exec {lfd}>&-
   [ -z "$sm" ] || slot_free
   if [ -e "$out.late" ]; then echo "shots: the browser passed $SHOTS_LIMIT s; no pictures taken" >&2; return 4; fi
@@ -336,19 +409,25 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
   [ "$rc" != 0 ] || [ "${names[0]-}" = mockup ] || rc=1
   for f in "${names[@]}"; do [[ $f =~ ^mockup(-[0-9]{1,3})?$ ]] || rc=1; done
   rm -f "$out.views"; names+=(page)
-  for wd in $SHOTS_WIDTHS; do for f in "${names[@]}"; do [ -s "$out/$f-$wd.png" ] || [ "$rc" != 0 ] || rc=1; done; done
+  for wd in $SHOTS_WIDTHS; do for f in "${names[@]}"; do
+    [ -s "$out/$f-$wd.png" ] || [[ $partial == 1 && $f == page ]] || rc=1
+  done; done
   if [ "$rc" != 0 ]; then echo "shots: the browser took no pictures (exit $rc); no pictures taken" >&2; return 1; fi
   if ! mkdir -p "$dir/shots"; then
     echo "shots: $dir/shots cannot be written; no pictures taken" >&2; return 1
   fi
   for f in "${names[@]}"; do for wd in $SHOTS_WIDTHS; do
+    [ -s "$out/$f-$wd.png" ] || continue
     mv -f "$out/$f-$wd.png" "$dir/shots/$f-$wd.png" \
       || { find "$dir/shots" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null; echo "shots: $dir/shots cannot be written; no pictures taken" >&2; return 1; }
   done; done
-  for f in "${names[@]}"; do for wd in $SHOTS_WIDTHS; do echo "$dir/shots/$f-$wd.png"; done; done
+  for f in "${names[@]}"; do for wd in $SHOTS_WIDTHS; do
+    if [ -s "$dir/shots/$f-$wd.png" ]; then echo "$dir/shots/$f-$wd.png"; fi
+  done; done
+  return "$partial"
 }
 # The run: see the head of this file. Exit 0 with the paths printed (the mockup's, those of each other view of it in
-# order, then the page's), else 1 to 6, each with a line that says no pictures were taken.
+# order, then the page's), else 1 to 6. A partial run prints the paths it kept.
 shots() { # <mockup> <page[?address]> [--data <snapshot>]
   local m p data wt dir bin f lk lfd='' rc pg='' w='' tmp='' nb why run=''
   [[ $# == 2 || ( $# == 4 && $3 == --data ) ]] || { shotsusage; return 2; }
@@ -363,7 +442,7 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   # mockup-diff.mjs's boardPage(), which its compare refuses by too: exit 10 is the Board's page, 0 another page. A page
   # with a data.js beside it (the installed Board, which the Board publishes with its data) reads that file from disk,
   # so it is not refused. Bug: the installed Board was refused though it shows its data. A snapshot is read with
-  # snapshot() whatever the page is (exit 11). Bug: a page shot with no scripts took a snapshot with no panels object.
+  # snapshotOf() whatever the page is (exit 11). Bug: a page shot with no scripts took a snapshot with no panels object.
   nb=''; [ -n "$data" ] || [ -f "$(dirname "${p%%[?#]*}")/data.js" ] || nb=1
   if [ -n "$data$nb" ]; then
     rc=0; why=$(node --input-type=module -e "$SHOTS_CHECK" "${p%%[?#]*}" "$HERE/../.claude/scripts/mockup-diff.mjs" "$data" "$nb" 2>&1 >/dev/null < /dev/null) || rc=$?

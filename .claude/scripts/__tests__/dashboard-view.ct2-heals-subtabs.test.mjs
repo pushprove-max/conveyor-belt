@@ -6,7 +6,8 @@
 // render/rowSig/checks, and in-place refreshes.
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { T0, full, deliver, next, refresh, settle, cases } from './dashboard-view.helpers.mjs';
+import { readFileSync } from 'node:fs';
+import { T0, full, deliver, next, refresh, settle, cases, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, live, snap, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -59,7 +60,7 @@ test('Self-heals shortcuts stay in the active view and do not step while typing'
     ENTRY('two', 'area:b'),
   ] });
   const doc = w.document;
-  key(w, 'j');
+  // The first row must populate the panel before a key or click.
   assert.equal($(w, '.sh-row.is-selected').dataset.key, 'sample:one');
   assert.match($(w, '.sh-detail .sh-suggested').textContent, /read again/);
   assert.ok($(w, '.sh-detail [data-key="a.js:4 — old value"]'));
@@ -77,13 +78,54 @@ test('Self-heals shortcuts stay in the active view and do not step while typing'
     assert.equal($(w, '.sh-entries .is-selected').dataset.key, 'sample:one');
     field.value = 'absent';
     field.dispatchEvent(new w.Event('input'));
-    assert.equal($(w, `.sh-pane-${view} .sh-row, .sh-pane-${view} .sh-area, .sh-pane-${view} .sh-sorted, .sh-pane-${view} .sh-dropped-list li`), null);
+    assert.equal($(w, `.sh-pane-${view} .sh-row, .sh-pane-${view} .sh-area, .sh-pane-${view} .sh-sorted, .sh-pane-${view} .sh-dropped-list tbody tr`), null);
     if (view !== 'areas') {
       const reset = Array.from(field.parentElement.querySelectorAll('button')).find((b) => b.textContent === 'Reset filters');
       reset.click();
       assert.equal(field.value, '');
     }
   }
+});
+
+// A clean or combined audit used to lose its filters and scan controls.
+test('All three audits keep their controls and read-only tabs with all projects shown', async () => {
+  const d = full(T0);
+  d.panels.declined.data.heals = ['sample', 'widgetshop'].map(repo => ({
+    repo, days: 30, entries: [], dropped: [], docs: { entries: [] },
+  }));
+  const w = live({ query: '?tab=selfheals&view=ssot' }, d);
+  for (const view of ['ssot', 'fallbacks', 'guards']) {
+    $(w, `#subribbon [data-sub="${view}"]`).click();
+    await settle();
+    const pane = $(w, `.sh-pane-${view}`);
+    assert.equal(pane.querySelectorAll('.vfy-kpi').length, 3);
+    assert.equal(pane.querySelectorAll('.vfy-tabs button').length, 3);
+    assert.ok(pane.querySelector('.vfy-scanbar .sh-ssot-run-btn').disabled);
+    assert.ok(pane.querySelector('.sh-ssot-filters [data-cond="all"]'));
+    pane.querySelector('.vfy-tabs button:last-child').click();
+    assert.match(pane.querySelector('.sh-none').textContent, /No dismissed findings/);
+    assert.equal(pane.querySelector('[data-act$="-restore"]'), null);
+  }
+});
+
+// A combined audit must page across projects without enabling single-project actions.
+test('Combined audit pages the first 50 verified findings and filters on priority', () => {
+  const d = full(T0);
+  d.panels.declined.data.heals = ['sample', 'widgetshop'].map((repo, i) => ({
+    repo, days: 30, entries: [], dropped: [], docs: { entries: [] },
+    ssot: { open: Array.from({ length: i ? 1 : 50 }, (_, n) => ({
+      pairId: `pair-${n}`, summary: repo, condition: i ? 'Bypass' : 'Diverged',
+    })) },
+  }));
+  const w = live({ query: '?tab=selfheals&view=ssot' }, d);
+  const rows = () => w.document.querySelectorAll('.sh-ssot-detail');
+  assert.equal(rows().length, 50);
+  $(w, '.sh-ssot [data-act="list-more"]').click();
+  assert.equal(rows().length, 51);
+  $(w, '.sh-ssot [data-cond="P2"]').click();
+  assert.equal(rows().length, 1);
+  assert.equal(rows()[0].querySelector('.project-tag').dataset.project, 'widgetshop');
+  assert.equal(rows()[0].querySelector('input'), null);
 });
 
 test('Docs area selection excludes filtered rows and Invert keeps checked rows outside the filter', () => {
@@ -182,6 +224,39 @@ test('Subribbon: eight tabs with live counts switch panes and preserve ?list=doc
   assert.equal(shown($(wDocs, '.sh-docs-area')), true);
 });
 
+test('Grey area surfaces, missing ready stripe and smaller harm box override the approved styles', async () => {
+  const entries = Array.from({ length: 10 }, (_, i) => ENTRY('b' + i, 'area:board'));
+  const w = show('?tab=selfheals', { entries: [...entries, ENTRY('e', 'area:engine')] });
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(1280).replaceAll('var(--surface)', 'white').replaceAll('var(--surface-2)', 'silver')
+    .replaceAll('var(--accent)', 'blue').replaceAll('var(--border)', 'black');
+  w.document.head.append(style);
+  const box = selector => w.getComputedStyle($(w, selector));
+  const ready = box('[data-group="ready"] .sh-area'), below = box('[data-group="below"] .sh-area');
+  assert.equal(ready.borderLeft, '4px solid rgb(0, 0, 255)');
+  assert.equal(below.borderLeftWidth, '1px');
+  for (const card of [ready, below]) assert.equal(card.backgroundColor, 'rgb(255, 255, 255)');
+  $(w, '#subribbon [data-sub="dropped"]').click();
+  await settle();
+  const harm = box('.sh-harm-section');
+  assert.deepEqual([harm.padding, harm.backgroundColor], ['16px', 'rgb(255, 255, 255)']);
+});
+
+test('Board guide misplaces the check chip and combines the fixed reason with the issue link', async () => {
+  const w = show('?tab=selfheals&view=entries', { dropped: [DROPPED('fixed', 'fixed', { dropped: { filed: 77 } })] });
+  const chip = $(w, '.sh-entries .sh-kind + .sh-row-area + .chip');
+  assert.equal(chip.textContent, 'Check: fixed, file unchanged');
+  $(w, '#subribbon [data-sub="dropped"]').click();
+  await settle();
+  const table = $(w, '.sh-dropped-list table');
+  const cell = label => table.tBodies[0].rows[0].cells[Array.from(table.querySelectorAll('th'), th => th.textContent).indexOf(label)];
+  assert.equal(cell('Reason').textContent, 'fixed on main');
+  assert.equal(cell('Issue / Card').querySelector('a').textContent, '#77');
+  const guide = readFileSync(new URL('../../../docs/board.md', import.meta.url), 'utf8');
+  assert.ok(guide.includes('After the kind and area of a checked entry'));
+  assert.ok(/\*\*Reason\*\*[^.]*fixed on main[^.]*\*\*Issue \/ Card\*\*[^.]*#77/.test(guide));
+});
+
 // Bug it catches (#3667): KPI tiles and Ready/Below area kind pills failed to jump into filtered Entries or Dropped & Harm,
 // failed to split Ready to batch (>=10) and Below threshold area cards, or formatted Area menu labels differently from areaOf().
 test('Tile and pill jumps: KPI tiles route to filtered Entries or Dropped & Harm, area pills route to filtered Entries', async () => {
@@ -199,7 +274,8 @@ test('Tile and pill jumps: KPI tiles route to filtered Entries or Dropped & Harm
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-area-group[data-group="ready"] .sh-area'), (c) => c.dataset.area), ['area:board']);
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-area-group[data-group="below"] .sh-area'), (c) => c.dataset.area), ['area:engine/review', '']);
 
-  assert.equal(w.document.querySelectorAll('.vfy-kpis.cols-6 button').length, 6);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.vfy-kpis.cols-6 button'), b => b.dataset.tile),
+    ['on', 'bugs', 'seen', 'leaving', 'unchanged', 'harm']);
   assert.equal($(w, '.sh-distribution .sh-k-wait').style.flexGrow, '9');
   $(w, '[data-tile="ready"]').click();
   assert.ok(w.document.activeElement.closest('[data-group="ready"]'), 'Ready tile reaches the first batch');
@@ -288,12 +364,12 @@ test('Per-view empty state: 0 active entries shows empty state inside areas and 
   $(w, '#subribbon [data-sub="dropped"]').click();
   await settle();
   assert.equal(w.document.querySelectorAll('.sh-harm-list > li').length, 2, 'Dropped & Harm stays usable at 0 active entries');
-  assert.equal(w.document.querySelectorAll('.sh-dropped-list > li').length, 3);
+  assert.equal(w.document.querySelectorAll('.sh-dropped-list tbody > tr').length, 3);
 
   // Reason filter chip in Dropped & Harm narrows dropped history in place.
   $(w, '.sh-dropped-chips [data-why="expired"]').click();
   await settle();
-  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-dropped-list > li'), (li) => li.dataset.key.split('|')[0]), ['sample:xExp']);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-dropped-list tbody > tr'), (li) => li.dataset.key.split('|')[0]), ['sample:xExp']);
 });
 
 // Bug it catches (#3667): live refreshes rebuilt pane DOM nodes, lost the active subribbon view, or disarmed Queue again

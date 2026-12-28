@@ -98,7 +98,39 @@
   const seconds = iso => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
   const duration = n => Number.isFinite(n) ? took(n) : '—';
   const stepWarn = iso => seconds(iso) >= STEP_WARN_SEC;
-  const pushAge = iso => seconds(iso) >= 30 ? 'Data ' + formatAge(iso) + ' old' : '';
+  let offlinePush = false;
+  function pushAge(iso, gone, offline = offlinePush) {
+    if (offline) return '';
+    if (gone) return 'No sign from the push. Its process is gone.';
+    return seconds(iso) > 60 ? 'No sign from the push for ' + formatAge(iso) : '';
+  }
+  const pushFileLabel = label => ['First failure', 'Also failed', 'Failed again'].includes(label);
+  function pushWarning(h, { updated, gone, stale, unreachable }) {
+    if (unreachable) return [h('span', 'warn', 'Cannot reach the build machine')];
+    if (!updated && !gone && !stale) return [];
+    const el = h('span', 'warn', pushAge(updated, gone || stale));
+    el.dataset.pushUpdated = updated || '';
+    if (gone || stale) el.dataset.gone = '1';
+    return [el];
+  }
+  function pushFile(h, p) {
+    const line = h('div', 'row pb-fact');
+    const age = h('span', null, formatAge(p.fileStarted));
+    age.dataset.pushFile = p.fileStarted;
+    line.append('Now: ', h('code', null, p.file), ', ', age);
+    return line;
+  }
+  function tickPush(root, offline) {
+    offlinePush = offline;
+    for (const el of root.querySelectorAll('[data-push-updated]')) {
+      const text = pushAge(el.dataset.pushUpdated, el.dataset.gone);
+      if (el.textContent !== text) el.textContent = text;
+    }
+    for (const el of root.querySelectorAll('[data-push-file]')) {
+      const text = formatAge(el.dataset.pushFile);
+      if (el.textContent !== text) el.textContent = text;
+    }
+  }
   function formatAge(iso, { offset = 0, mode = 'took', suffix = '' } = {}) {
     if (mode === 'left') {
       const ms = Date.parse(iso);
@@ -114,15 +146,14 @@
     const on = window.DASH_APP.currentFile(files);
     if (on) return { ...on, done: files.run, of: files.of, failed: tests?.failed };
     if (tests || !files?.of || !Number.isFinite(files.run)) return tests;
-    return { done: Math.min(files.run, files.of), of: files.of };
+    return { done: Math.min(files.run, files.of), of: files.of, files: true };
   }
   function live(c, at, name) {
-    if (c.waitsOn) return { command: id(c.waitsOn) + ' lands first (same files)' };
+    if (c.waitsOn) return { live: window.DASH_WORKER.current(c), command: id(c.waitsOn) + ' lands first (same files)' };
     const progress = at === 3 && !c.track?.steps?.[at]?.ready && testCounts(c);
-    const action = c.live?.action || '';
-    const tool = /^([\w.-]+): (.*)$/s.exec(action);
-    const command = tool?.[2] || action || c.track?.reason || c.reason || name || c.step;
-    return { progress, command, tool: progress ? 'Test' : tool?.[1] };
+    const live = window.DASH_WORKER.current(c);
+    const command = !live?.action && c.track?.steps?.[at]?.ready ? name : window.DASH_WORKER.description(c, live);
+    return { live, progress, command };
   }
   function worker(c, repo) {
     const track = c.track;
@@ -135,12 +166,13 @@
     });
     const step = track?.steps?.[at];
     const name = c.step === 'lint' ? 'Lint' : step?.ready ? `${names[at]}: getting ready` : names[at];
+    const activityStep = window.DASH_WORKER.step(c, names[at]);
     const preparingTest = at === 3 && step?.ready;
     const since = preparingTest ? null : track?.since || c.stepAt;
     const elapsed = seconds(since);
     const start = c.start || c.pickedAt;
     const stepPrefix = join(name || c.step, name && 'step ' + (at + 1) + ' of 6', c.review && 'r' + c.review);
-    return { ...c, repo, bars, since, start, elapsed, age: formatAge(c.pickedAt || start, { offset: c.priorSec || 0 }),
+    return { ...c, repo, bars, since, start, elapsed, activityStep, age: formatAge(c.pickedAt || start, { offset: c.priorSec || 0 }),
       key: repo + '/' + keyOf(c), warning: elapsed >= STEP_WARN_SEC, ...live(c, at, name), stepPrefix,
       stepText: preparingTest ? stepPrefix : join(stepPrefix, duration(elapsed)) };
   }
@@ -159,18 +191,19 @@
     return owners(repo, details, waiting, retried);
   }
   function actionable(c, retried) {
-    return !c.decision && !c.summaryOnly && !c.push && !retried.has(keyOf(c)) &&
+    return !c.decision && !c.summaryOnly && !retried.has(keyOf(c)) &&
       Number.isInteger(c.issue) && (c.issue > 0 || (c.issue === 0 && !!c.card));
   }
   function owners(repo, details, waiting, retried) {
     const needs = [], has = [];
     for (const c of details.values()) {
-      const owner = c.foreman?.note && !c.foreman.ask;
+      const assigned = c.push && window.DASH_APP.needActions.pushOwner(c);
+      const owner = assigned || (c.foreman?.note && !c.foreman.ask);
       const yes = c.sentence || waiting.some(x => keyOf(x) === keyOf(c));
-      (owner ? has : needs).push({ ...c, repo, key: repo + '/' + keyOf(c), label: yes ? 'YES?' : c.decision ? 'Decision' : 'BLOCKED',
-        kind: yes ? 'Visible change' : c.decision ? 'Decision' : 'Blocked', waiting: !!yes,
+      (owner ? has : needs).push({ ...c, repo, key: repo + '/' + keyOf(c), label: c.push ? 'Push' : yes ? 'YES?' : c.decision ? 'Decision' : 'BLOCKED',
+        kind: c.push ? 'Push' : yes ? 'Visible change' : c.decision ? 'Decision' : 'Blocked', waiting: !!yes,
         actionable: actionable(c, retried),
-        tone: yes || c.decision ? 'warn' : 'bad', note: c.foreman?.note || c.sentence || c.reason, age: duration(seconds(c.since)) });
+        tone: yes || c.decision ? 'warn' : 'bad', note: assigned || c.foreman?.note || c.sentence || c.reason, age: duration(seconds(c.since)) });
     }
     return { needs, has };
   }
@@ -202,16 +235,43 @@
     const at = typeof when === 'number' ? when + (when === 1 ? ' landing' : ' landings') : when + ' UTC';
     return 'At ' + at + ', or when the belt is empty';
   }
+  function pushProgress({ stage, files }) {
+    const retry = stage === 'retry', search = stage === 'search';
+    const tag = retry ? 'Checking failures' : search ? 'Finding the cause' : 'Testing';
+    const facts = [];
+    if (![files?.done, files?.chosen, files?.failed].every(Array.isArray)) return { tag, text: '', facts };
+    const done = files.done.length, chosen = files.chosen.length, failed = files.failed.length;
+    const count = chosen === 1 ? 'file' : 'files';
+    const progress = done + ' of ' + chosen;
+    let text;
+    if (retry) {
+      text = `Running ${chosen} failed ${count} again, each alone: ${done} done · ${done - failed} passed · ${failed} failed again`;
+    } else if (search) {
+      text = `Looking for the landing that broke ${chosen} ${count}: ${progress}`;
+    } else {
+      text = progress + ' test files · ' + failed + ' to check again';
+      if (files.skipped) text += ' · ' + files.skipped + ' skipped, passed before';
+    }
+    if (files.resume) text += ' · ' + files.resume;
+    if (retry || search) for (const file of files.failed) facts.push(['Failed again', file]);
+    return { tag, text, facts, file: files.now, fileStarted: files.started,
+      bar: done < chosen ? { done, chosen, progress: text } : null };
+  }
   function pushInfo(b, error, landed, unpushed) {
     if (b.pushing?.unknown) return { current: [], waiting: [], facts: [], head: unknown,
       tag: unknown, tone: 'warn', text: b.pushing.unknown, unknown: true };
-    const run = b.pushing?.stale ? null : b.pushing;
+    const run = b.pushing;
     const manual = b.control?.rules?.push === false;
+    const undivided = run && !Array.isArray(run.cards);
     const carried = new Set(rows((run || error)?.cards).map(c => c.card));
     const byCard = new Map(landed.map(c => [c.card, c]));
     const current = [], waiting = [], facts = [];
     for (const item of rows(unpushed)) {
       const c = byCard.get(item.card);
+      if (undivided) {
+        if (c) Object.assign(c, { push: 'landed', pushTone: 'subdued' });
+        continue;
+      }
       // The kept track may predate this batch or still describe its predecessor.
       if (c && Array.isArray((run || error)?.cards)) {
         c.push = carried.has(item.card) ? 'in this push' : 'waits for push';
@@ -221,20 +281,32 @@
       const row = c ? { ...c, title: c.title || item.title } : { ...item, name: fixedName(item.name), time: item.since };
       (inside ? current : waiting).push(row);
     }
-    const n = unpushed ? current.length : unknown;
+    const n = undivided ? unpushed?.length : run ? carried.size : current.length;
     const size = n + (n === 1 ? ' landing' : ' landings');
     const info = { current: current.reverse(), waiting: waiting.reverse(), facts };
     if (run) {
       const files = run.files;
-      const testing = run.stage ? run.stage === 'tests' : !!files;
-      const done = files?.done?.length, chosen = files?.chosen?.length;
-      const progress = (done ?? unknown) + ' of ' + (chosen ?? unknown) + ' test files';
-      return { ...info, head: size + ' in one push', tag: testing ? 'Testing' : 'Pushing', tone: 'info',
-        commit: run.sha?.slice(0, 7), testing: Boolean(testing),
-        text: testing ? progress + ' · ' + (files?.failed?.length ?? unknown) + ' failed' :
-          ['ready', 'hook', 'pushed', 'ended', 'push'].includes(run.stage) ? 'Push to GitHub' : run.stage || unknown,
-        updated: run.updated, at: run.started, started: run.started, running: true,
-        bar: testing && chosen && done != null ? { done, chosen, progress } : null };
+      const testing = run.stage ? ['tests', 'retry', 'search'].includes(run.stage) : !!files;
+      const checking = run.stage === 'checking';
+      const preparing = checking || run.stage === 'worktree' || run.stage === 'choosing';
+      let text = ['ready', 'hook', 'pushed', 'ended', 'push'].includes(run.stage) ? 'Push to GitHub' : run.stage || unknown;
+      let bar = null;
+      if (run.stage === 'worktree') text = 'Getting the worktree ready';
+      if (run.stage === 'choosing') text = 'Choosing the test files' + (undivided ? '' : ' for ' + size);
+      if (checking) {
+        text = 'Checking which test files can be skipped';
+        if (Number.isInteger(files?.checked) && files.total > 0) {
+          text += ': ' + files.checked + ' of ' + files.total;
+          if (files.checked < files.total) bar = { done: files.checked, chosen: files.total, progress: text };
+        }
+      }
+      return { ...info, head: undivided ? (n == null ? '' : size) : size + ' in one push',
+        tag: preparing ? 'Preparing' : 'Pushing', tone: run.stale ? 'warn' : 'info',
+        commit: run.sha?.slice(0, 7), testing: preparing || testing, text, bar, undivided,
+        updated: run.updated, unreachable: b.unreachable, at: run.started, started: run.started, running: !run.stale, gone: run.stale,
+        ...(testing ? pushProgress(run) : {}),
+        ...(run.stale ? { tag: 'Push stopped', text: '', file: null, bar: null } : {}),
+      };
     }
     if (error) {
       const fix = error.fix, failed = error.failedChecks;
@@ -242,10 +314,12 @@
       const needsFix = error.kind === 'check' && fix?.state !== 'landed';
       const commit = error.sha?.slice(0, 7);
       const name = fix?.name || byCard.get(fix?.card)?.name || (commit ? 'Main is red (' + commit + ')' : fix?.card || unknown);
-      const state = fix?.state === 'build' ? 'building' : fix?.state;
+      const state = fix?.state, step = names[window.DASH_APP.stepAt(fix?.step || state)];
       facts.push(['First failure', failed?.[0] || error.check || unknown],
-        ['Fix card', fix ? join(state === 'landed' ? fixedName(name) : name, state || unknown) : unknown],
-        ['Next', fix?.needsYou ? 'Check Needs you' :
+        ...rows(failed).slice(1).map(file => ['Also failed', file]),
+        ['Fix card', step ? join('in ' + step, fix.since && formatAge(fix.since)) :
+          fix ? join(state === 'landed' ? fixedName(name) : name, state || unknown) : unknown],
+        ['Next', !step && fix?.needsYou ? 'Check Needs you' :
           manual ? starts(b.control.rules) + (needsFix ? ' when the fix lands' : '') :
           needsFix ? 'The push runs again when the fix lands' : state === 'landed' ? 'The push runs again' : 'Conveyor tries again']);
       return { ...info, head: size + ' in this push', tag: 'Push failed', tone: 'bad', at: error.time, started: error.started,
@@ -256,6 +330,18 @@
       facts.push(['Starts', starts(b.control?.rules)]);
       return { ...info, head: 'no push is running', tag: 'Waiting', tone: 'warn',
         text: waiting.length + (waiting.length === 1 ? ' landing waits' : ' landings wait') + ' for the next push' };
+    }
+    if ((b.control?.landAs ?? b.packLandAs) === 'pr') {
+      const pr = b.landingPr, merged = b.landingMerged;
+      if (Number.isInteger(pr?.number) && !pr.merged) {
+        const rule = b.control?.prMerge ?? b.packPrMerge;
+        const auto = rule === 'release' ? 'Release' : rule === 'idle' ? 'Idle' : '';
+        return { ...info, head: join('1 pull request waits', auto), tag: 'Waits for merge', tone: 'warn',
+          pr: true, url: /^https:\/\//.test(pr.url) ? pr.url : null,
+          text: '#' + pr.number + ', ' + (pr.cards ?? unknown) + (pr.cards === 1 ? ' card' : ' cards') };
+      }
+      if (merged?.merged) return { ...info, head: 'nothing waits', tag: 'Merged', tone: 'ok',
+        pr: true, text: '#' + merged.number, at: merged.merged };
     }
     const last = b.pushLast;
     if (!unpushed || last?.ok !== true || last.started === false)
@@ -363,9 +449,9 @@
         return { ...item, ...c, name: fixedName(c.name || item.name), ...pushState(c) };
       });
       const push = pushInfo(b, b.pushError, landed, b.unpushed);
-      if (!push.unknown && !push.running && !push.current.length && !push.waiting.length) continue;
+      if (!push.pr && !push.unknown && !push.running && !push.gone && !push.current.length && !push.waiting.length) continue;
       for (const item of rows(b.unpushed)) grouped.add(b.repo + ':' + item.card);
-      const waiting = !push.unknown && !push.running && !b.pushError;
+      const waiting = !push.pr && !push.unknown && !push.running && !push.gone && !b.pushError;
       const active = push.testing ? 0 : 1;
       const track = { at: push.running ? active : null, since: push.started,
         steps: ['Tests', 'Push to GitHub'].map((name, i) => ({ name,
@@ -375,5 +461,6 @@
     return d.cards.filter(c => !c.landed || !grouped.has(c.repo + ':' + c.card) ||
       c.track?.reason?.startsWith('GitHub did not close the issue')).concat(pushes);
   }
-  window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn, pushAge, beltRows, fixedName, pushState };
+  window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn, pushAge, pushProgress,
+    pushWarning, pushFile, pushFileLabel, tickPush, beltRows, fixedName, pushState };
 })();

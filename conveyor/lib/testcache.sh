@@ -208,7 +208,7 @@ tc_inputs() {
 # blob, its link, folder, or `-` for missing), a D folder with the hash of its listing (each name in it, with a / after
 # a folder, the hidden ones too; untracked files count, as a glob sees them). Outside and R lines already carry their
 # hash, checked by tc_lines before either a digest lookup or a changed-path check.
-tc_digest() { # <worktree> <test file> <checked lines>
+tc_digest() { # <worktree> <test file> <checked lines> <manifest> [store]
   local d e p ls n=0 rc=0 inputs=${TC_CMD-}
   [ -n "$inputs" ] || inputs=$(tc_inputs '') || return 1
   d=$(mktemp -d) || return 1
@@ -233,7 +233,7 @@ tc_digest() { # <worktree> <test file> <checked lines>
         !p++ { print "test\t" t "\t" h[t] }
         { k = substr($0, 1, 1); q = substr($0, 3); print k "\t" q "\t" (k == "D" ? g[q] : h[q]) }' \
         S="$d/sums" G="$d/dsums" "$d/sums" "$d/dsums" - <<<"$3"
-    } > "$d/input" && p_sha256 < "$d/input" || rc=1
+    } > "$d/input" && python3 -IS "${CODE:-$HERE}/pylib/testdeps.py" digest "$4" "$2" "${5:-check}" < "$d/input" || rc=1
   rm -rf "$d"; return $rc
 }
 # Check up to TC_CANDIDATES passes used last. Exit 0 on a matching digest (touch the file so the LRU keeps it),
@@ -249,7 +249,7 @@ tc_check() { # <worktree> <test file> [card: print the required passing commit a
       source=${BASH_REMATCH[1]}
     fi
     [ -n "$TC_CMD" ] || TC_CMD=$(tc_inputs '') || return 1
-    [ -f "$f" ] && l=$(tc_lines "$f" check "$1") && h=$(tc_digest "$1" "$2" "$l") && [ "$h" = "${f##*-}" ] || continue
+    [ -f "$f" ] && l=$(tc_lines "$f" check "$1") && h=$(tc_digest "$1" "$2" "$l" "$f") && [ "$h" = "${f##*-}" ] || continue
     touch "$f" 2>/dev/null
     [ "${3:-}" != card ] || printf '%s\t%s\n' "$source" "${f##*/}"
     return 0
@@ -297,13 +297,14 @@ tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
     [ -n "$found" ] || { echo "tc: no lockfile or package manifest for $link, not keeping $2" >&2; return 0; }
   done <<<"${CONVEYOR_DEPS_LINKS:-}"
   l=$(LC_ALL=C sort -u <<<"$l") || return 1
-  h=$(tc_digest "$1" "$2" "$l") && k=$(tc_key "$2") && mkdir -p "$dir" || return 1
+  k=$(tc_key "$2") && mkdir -p "$dir" || return 1
   if [ -n "${TC_SOURCE:-}" ]; then
     [[ $TC_SOURCE =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]] || return 1
     k+=-$TC_SOURCE
   fi
   tmp=$(mktemp "$dir/.$k.XXXXXXXX") || return 1
-  printf '%s\n' "$l" > "$tmp" && mv -f "$tmp" "$dir/$k-$h" || { rm -f "$tmp"; return 1; }
+  printf '%s\n' "$l" > "$tmp" && h=$(tc_digest "$1" "$2" "$l" "$tmp" store) &&
+    mv -f "$tmp" "$dir/$k-$h" || { rm -f "$tmp"; return 1; }
   TC_STORED=$k-$h; [ "${TC_NOPRUNE:-}" = 1 ] || tc_prune "$dir"
 }
 # Of the passes in the folder, the TC_KEEP stored or hit last (the file's time) stay; the others are removed. Hidden

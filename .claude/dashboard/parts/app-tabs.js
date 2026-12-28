@@ -333,13 +333,15 @@
   // details being refreshed in the background (partStale), and live watchers of extra [serverTab, repo] scopes shown
   // on screen outside activeTabs()'s own project (Plan's picker, open Card Inspector, Push & Checks multi-project view).
   const partOut = new Map(), partFailed = new Map(), partStale = new Set(), partWatchers = new Set();
-  const testsRetry = new Map();
+  const partRetry = new Map();
   // A revision can change during the cooldown and then stay still. Only a visible page asks again.
-  function retryTests(now) {
-    for (const [repo, due] of testsRetry) {
-      if (due > now || !needRepo('tests', repo)) continue;
-      testsRetry.delete(repo);
-      askOne('tests', repo);
+  function retryParts(now) {
+    for (const [key, due] of partRetry) {
+      if (due > now) continue;
+      const [tab, repo] = key.split(' ');
+      if (tab === 'heals' ? !activeTabs().includes('selfheals') : !needRepo(tab, repo)) continue;
+      partRetry.delete(key);
+      askOne(tab, repo);
     }
   }
   function watchParts(fn) { partWatchers.add(fn); }
@@ -400,11 +402,11 @@
   }
   // One ask: the server's tab's parts of project repo, once while its token stays current.
   function askOne(tab, repo) {
+    const k = `${tab} ${repo}`;
     if (tab === 'tests' && window.document?.hidden) {
-      testsRetry.set(repo, 0);
+      partRetry.set(k, 0);
       return;
     }
-    const k = `${tab} ${repo}`;
     if (partOut.has(k)) return;
     const token = {};
     partOut.set(k, token); partFailed.delete(k);
@@ -423,10 +425,10 @@
     };
     window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=${tab}`).then(async (r) => {
       if (partOut.get(k) !== token) return;
-      if (tab === 'tests') {
+      if (tab === 'tests' || tab === 'heals') {
         const delay = Number(r.headers?.get?.('Retry-After'));
-        if (delay > 0) testsRetry.set(repo, app.now() + delay * 1000);
-        else testsRetry.delete(repo);
+        if (delay > 0) partRetry.set(k, app.now() + delay * 1000);
+        else partRetry.delete(k);
         if (r.status === 202) {
           partOut.delete(k);
           return;
@@ -486,7 +488,10 @@
       if (id === 'tests') {
         p.data.testsReadAt = x.updatedAt;
         p.data.refreshError = x.refreshError;
-        p.data.testsStale = testsRetry.has(repo);
+        p.data.testsStale = partRetry.has(`tests ${repo}`);
+      } else if (id === 'declined') {
+        p.data.healsStale = partRetry.has(`heals ${repo}`);
+        p.data.refreshError = x.refreshError;
       }
       const why = keepOne(id, p.data, repo, true);
       if (why) return why;
@@ -499,7 +504,8 @@
     const d = partData(id), put = (data) => { app.last.panels[id] = Object.assign({}, app.last.panels[id], { data: Object.assign({}, d, data) }); };
     if (id === 'declined') {
       if (!Array.isArray(p.heals)) return 'the Board sent no Self-heals list';
-      if (d && (!own(d, 'heals') || replace)) put({ heals: p.heals });
+      if (d && (!own(d, 'heals') || replace)) put({ heals: p.heals, healsMissing: p.healsMissing,
+        healsStale: p.healsStale, refreshError: p.refreshError });
       return '';
     }
     if (p.repo !== repo) return `the Board sent the ${id} part of another project`;
@@ -670,6 +676,11 @@
   // What a panel shows while its tab waits for an ask: null when it waits for none; else {failed: the reason, or null
   // while the ask is out}. A panel of a part the tab does not ask for never waits.
   function waiting(mod) {
+    if (mod.id === 'selfheals') {
+      const repo = projectOnly();
+      const missing = partData('declined')?.healsMissing?.find((x) => x.repo === repo);
+      if (missing) return { failed: missing.error };
+    }
     const at = PART_TABS[tabOf(mod.id)];
     if (!at || !at[1].includes(partOf(mod.id))) return null;
     const keys = partsNeeded(tabOf(mod.id)).map(([tab, r]) => `${tab} ${r}`);
@@ -902,7 +913,7 @@
     return { params, setParams, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, patched, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, byProject, healsSummary, healsSummaryCount, healsBadgeNeedsFetch, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
-      setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, retryTests, askProject, waiting, keepAsked, panelUpdated, lacks, feedAsk, refollow, watchParts, pruneStale,
+      setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, retryParts, askProject, waiting, keepAsked, panelUpdated, lacks, feedAsk, refollow, watchParts, pruneStale,
       askRules(repo, retry) {
         const why = partFailed.get(`rules ${repo}`);
         if (why && !retry) return why;

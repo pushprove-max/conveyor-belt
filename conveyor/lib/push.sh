@@ -173,7 +173,22 @@ push() { # <card> <issue> [<commit>]
       else
         dispatchlog push "$1" "${PUSHBY:-request}" "$requested" "${EPOCHREALTIME/[.,]/}"
       fi
+      # Touch only the existing record. A heartbeat must never replace a progress write.
+      local beat
+      ( closefds
+        timer=''
+        trap '[ -z "$timer" ] || kill "$timer" 2>/dev/null; exit' TERM
+        while :; do
+          sleep 10 & timer=$!
+          wait "$timer" || break
+          timer=''
+          kill -0 "$pproc" 2>/dev/null || break
+          touch -c "$PUSHING"
+        done
+      ) & beat=$!
       pushone "$@" {lk}>&- {hk}>&-; rc=$?
+      kill "$beat" 2>/dev/null
+      wait "$beat" 2>/dev/null || :
     fi
   else
     pwhy='the push lock could not be taken'; echo "conveyor: $pwhy; nothing pushed" >&2; rc=1
@@ -225,7 +240,7 @@ pushrules() {
     || { pwhy=$PUSHRULEOFF; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
 }
 pushone() { # <card> <issue> [<commit>]
-  local PUSHFLAKY='' beforemerge=''
+  local PUSHFLAKY='' beforemerge='' PUSHPASS='[]'
   local wt=$CARDS/push sha out rc=0 a c n s before=() nb=() got=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim='' tmo
   pushrules || return 1
   to=$BRANCH; [ "$la" != pr ] || to=$LANDING
@@ -238,7 +253,7 @@ pushone() { # <card> <issue> [<commit>]
   at=${want:-refs/heads/$BRANCH}
   sha=$want
   if [ -n "$want" ] || sha=$(mainsha); then
-    pushing "$sha" tests; pushtests "$1" "$2" "$sha" "${before[@]}" || return 1; at=$sha
+    pushing "$sha" worktree; pushtests "$1" "$2" "$sha" "${before[@]}" || return 1; at=$sha
   fi
   # A pre-push hook that failed naming test files that each pass alone (hookalone()) failed under load, not in the
   # code: the same commit is pushed again through the hook, once (rh), never with --no-verify, as a hook that exited at
@@ -275,7 +290,7 @@ pushone() { # <card> <issue> [<commit>]
     # runs there (pushtests()) before the merge is pushed, and a file that fails on it holds the push as on main's commit.
     at=refs/heads/$BRANCH
     beforemerge=$PUSHFLAKY
-    if m=$(mainsha); then pushing "$m" tests; pushtests "$1" "$2" "$m" "${before[@]}" || return 1; at=$m; fi
+    if m=$(mainsha); then pushing "$m" worktree; pushtests "$1" "$2" "$m" "${before[@]}" || return 1; at=$m; fi
   done
   [ $rc != 0 ] && [ -z "$rh" ] && [ $rc != 124 ] && [ $rc != 137 ] && hookfailed "$wt.trace" || break
   pushing "$sha" tests; m=$(hookalone "$sha" "$out") || { [ -z "$m" ] || out+=$'\n'"conveyor: $m"; break; }
@@ -295,6 +310,7 @@ pushone() { # <card> <issue> [<commit>]
     --arg x "$([ $a != check ] || hookexcerpt "$out")" --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
       + (if $tmo then {timedOut: true} else {} end) + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
   rm -f "$wt.trace"
+  rm -f "$PUSHED.tested.failed" || echo "conveyor: cannot clear failed push results after pushing $sha" >&2
   # The run before the push and the hook can both find flaky files.
   if [ ${#ff[@]} != 0 ]; then
     fl=$(flakypush "$sha" "$ho" 'pre-push hook' "${ff[@]}") || echo "conveyor: could not finish recording flaky hook files for $sha" >&2
@@ -312,9 +328,13 @@ pushone() { # <card> <issue> [<commit>]
     { m=$(landingat "$sha") && { m=$(landpr "${got[@]}") || { m="the commit is on $REMOTE/$LANDING, but $m"; false; }; }; } || { record "$1" "$2" push fail "$(jq -cn --arg s "$sha" --argjson t "$took" --arg r "$m" --arg l "${plog:-}" '{sha:$s,reason:$r,sec:$t,kind:"transport"} + (if $l == "" then {} else {log: $l} end)')"; return 1; }
     echo "$sha $REMOTE $LANDING" > "$PUSHED"
     for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\",\"pr\":$m$fl}"; [ "$n" = 0 ] || dwkept "$c" "$n" "$s"; done
-    return 0
+  else
+    for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\"$fl}"; done
   fi
-  for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\"$fl}"; done
+  if [ -s "$MAINRED" ]; then
+    pushfixes "$sha" >&2 || echo "conveyor: pushed $sha but could not check all blocked fix cards" >&2
+  fi
+  [ "$la" != pr ] || return 0
   pushclosed "${got[@]}"
 }
 
@@ -693,6 +713,9 @@ prstate() { # <number> <jq filter, with $t the time> [jq arguments]
     '(if $x.number == $n then $x else {number: $n, url: null, merge: null, merged: null} end) | '"$f" > "$LANDPR.new" 2>/dev/null \
     && mv -f "$LANDPR.new" "$LANDPR"
 }
+prtestedclear() {
+  rm -f "$PUSHED.prtested.failed" || echo "conveyor: cannot clear failed pull request tests after the merge" >&2
+}
 # $LANDPR brought to GitHub's state (health() reads it, else `github` for `watch`): the pull request GitHub has open
 # from LANDING is named there, with its link (one opened before $LANDPR was kept too), and with none open, the one it
 # names as open is closed (merged or closed on GitHub, not here), so the Board shows no Merge for it, and merged, with
@@ -718,6 +741,7 @@ prsync() {
       # sync that saw the close.
       elif n=$(jq -er 'objects | select(.merged == null) | .number | numbers' "$LANDPR" 2>/dev/null); then
         prclosed "$n"
+        [ -z "$merged" ] || prtestedclear
         if [ -n "$merged" ] && ! relheld; then
           out=$(prmain {lk}>&-) || echo "conveyor: $BRANCH here was not brought to $REMOTE/$BRANCH after the merge: $out" >&2
         fi
@@ -843,6 +867,7 @@ mergeone() { # <who> [<n> [<zone>]]
     prstate "$n" '.merge = {time: $t, by: $w, sha: $s, result: "refused", reason: $r}' --arg w "$1" --arg s "$sha" --arg r "$(tail -c 1200 <<<"${out:-gh gave no reason}")"
     echo "conveyor: GitHub refused the merge of pull request #$n, which stays open: ${out:0:600}" >&2; return 1
   fi
+  prtestedclear
   prstate "$n" '.merged = $t | .merge = {time: $t, by: $w, sha: $s, result: "merged", reason: null}' --arg w "$1" --arg s "$sha"
   echo "conveyor: pull request #$n is merged into $REMOTE/$BRANCH"
   m=$(prmain) || { rc=3; echo "conveyor: $BRANCH here was not brought to $REMOTE/$BRANCH after the merge: $m" >&2; }
@@ -994,8 +1019,14 @@ idleone() {
 # the test files run before the push (pushtests(), hookalone()); ready, the push worktree, its dependencies and a test
 # slot being got; hook, git push and its pre-push hook running; ended, git push
 # failed and the push goes on to its end or to a next try; pushed, the remote holds the commit and the push ends.
-# At tests, pushtests() adds files, the test files its run chose, those done and those that failed (pushprog()).
-pushing() { jq -cn --argjson p "${pproc:-$BASHPID}" --arg s "$1" --arg g "$2" --arg l "${plog:-}" --arg st "${pstart:-}" '(now | todate) as $t | {pid:$p,since:$t,started:(if $st == "" then $t else $st end),sha:$s,stage:$g,base:$ARGS.positional} + (if $l == "" then {} else {log:$l} end)' --args "${before[@]+"${before[@]}"}" > "$PUSHING" 2>/dev/null || :; } # <commit> <stage>
+# Before tests, worktree, choosing and checking name the preparation steps (pushupdate()).
+pushing() { # <commit> <stage>
+  local t=$PUSHING.$BASHPID
+  jq -cn --argjson p "${pproc:-$BASHPID}" --arg s "$1" --arg g "$2" --arg l "${plog:-}" --arg st "${pstart:-}" '
+    (now | todate) as $t | {pid:$p,since:$t,started:(if $st == "" then $t else $st end),sha:$s,stage:$g,base:$ARGS.positional}
+    + (if $l == "" then {} else {log:$l} end)' --args "${before[@]+"${before[@]}"}" > "$t" &&
+    mv -f "$t" "$PUSHING" || rm -f "$t"
+}
 # Did the push's pre-push hook exit non-zero? Read from git's trace2 events of the push (the file given): the first
 # event is the push's own, and only its own children count (a check that runs git, or pushes in a test of its own,
 # writes its events there too, under another session id). No file, or no such event: no. hookcode() prints the
@@ -1021,7 +1052,7 @@ PUSHMATCH='def pushmatch($p):
 # (pushtests()) holds it while the push check is on (pushcheck()) or a landing still owes deferred checks. One of
 # every test file (PUSHALL) holds it only while that run is still the one that runs (pushall()): once the owner picks
 # the linked files, those run. Bug: that failure held the commit, so the run the owner picked never started.
-checkheld() { # [batchcheck: a later tip also waits for every open fix for the failed checks while the failed commit is unpushed]
+checkheld() { # [batchcheck: a later tip also waits for open fixes while the failed commit is unpushed]
   local tip on=true all=true
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
   pushcheck || on=false
@@ -1040,15 +1071,63 @@ checkheld() { # [batchcheck: a later tip also waits for every open fix for the f
   fi
   # A later failure may share an earlier entry, even when it has no entry of its own.
   if [ -e "$MAINRED" ]; then
-    # Keep an unpicked entry (empty card id) distinct from no matching entry.
-    cards=$(jq -r --argjson p "$held" "$PUSHMATCH"'.reds[] | select(pushmatch($p)) | "card:" + (.card // "")' "$MAINRED") || return 2
-    while IFS= read -r c; do
-      [ -n "$c" ] && redopen "${c#card:}" </dev/null && return 0
+    local entry landed changes paths=()
+    cards=$(jq -c --argjson p "$held" "$PUSHMATCH"'.reds[] | select(pushmatch($p))
+      | {card, paths: [.cases[]? | select({cases:[.]} | pushmatch($p)) | .file, .files[]?, (.links // {} | keys[])]}' "$MAINRED") || return 2
+    while IFS= read -r entry; do
+      [ -n "$entry" ] || continue
+      c=$(jq -r '.card // ""' <<<"$entry") || return 2
+      redopen "$c" </dev/null || continue
+      redlive "$c" </dev/null && return 0
+      # Record order distinguishes a landing in the same second from one before the block.
+      landed=$({ endedrecs && stdb ask lines cards </dev/null; } | jq -nr --arg c "$c" 'reduce inputs as $r (null;
+        if $r.card == $c and $r.step == "blocked" then []
+        elif . != null and $r.step == "landed" then . + [$r.sha] else . end) | .[]?') || return 2
+      [ -n "$landed" ] || return 0
+      mapfile -t paths < <(jq -r '.paths[]' <<<"$entry")
+      [ ${#paths[@]} != 0 ] || return 0
+      changes=$(git --literal-pathspecs rev-list --first-parent "$sha..$tip" -- "${paths[@]}") || return 2
+      grep -Fxq -f <(printf '%s\n' "$landed") <<<"$changes" || return 0
     done <<<"$cards"
   fi
   # A hand commit changes the tip without changing the last landing (the retry key).
   [ -n "${triedwhy:-}" ] || batchretry=1
   return 1
+}
+# Verify files outside the run against the pushed commit, even if main has moved again.
+pushkept() ( # <commit> <missing files>
+  local wt=$CARDS/pushtest mode fc skip TC_CMD cardkey suitekey='' cachewhy='' f
+  local -x CONVEYOR_DEPS_LINKS
+  packget test.cache mode test.fileCommand fc || return 2
+  [ "$mode" = manifest ] && [ -n "$fc" ] || return 1
+  trap 'pushwt "$wt"' EXIT
+  pushwt "$wt" "$1" || { echo "conveyor: cannot check kept passes at $1"; return 2; }
+  pushkeys
+  [ -z "$cachewhy" ] || { echo "conveyor: $cachewhy"; return 2; }
+  while IFS= read -r f; do pushhit "$f" || return 1; done <<<"$2"
+)
+# A previous failure need not name the cards whose cases this push cleared.
+pushfixes() { # <pushed commit>
+  local cards c REDRAN missing rc=0
+  cards=$(jq -r '.reds[] | select(.push == null and .post == null and (.cases | length) > 0)
+    | .card | strings | select(length > 0)' "$MAINRED") || return 1
+  while IFS= read -r c; do
+    [ -n "$c" ] && redopen "$c" </dev/null && ! redlive "$c" </dev/null || continue
+    REDRAN=$(redcases "$c") || { echo "conveyor: cannot read the cases of $c"; rc=1; continue; }
+    missing=$(jq -r --slurpfile passed <(printf '%s' "$PUSHPASS") '
+      [.[] | (.files[] // .file)] - $passed[0] | unique[]' <<<"$REDRAN") || { rc=1; continue; }
+    if [ -n "$missing" ]; then
+      pushkept "$1" "$missing" || { [ "$?" = 1 ] || rc=1; continue; }
+    fi
+    locked batchclose "$c" "$1" || rc=1
+  done <<<"$cards"
+  return "$rc"
+}
+# Under the records lock, leave a retried card or an entry with new failures alone.
+batchclose() { # <blocked card> <pushed commit>
+  local res
+  redopen "$1" && ! redlive "$1" || return 0
+  res=$(line "$1" 0 closed ok "$(jq -cn --arg s "$2" --argjson e "$(ending)" '{reason: "main passes its cases at \($s)"} + $e')") && redclosed "$1" "$res"
 }
 # Has the pack's remote this commit? Yes when the last push that worked to its branch, or that branch as last seen
 # here, holds it.
@@ -1313,7 +1392,7 @@ pushturn() {
       why="$PUSHBATCHWAIT"
     elif checkheld "$check"; then
       why="its last push failed its check on main's commit; no push starts until main moves"
-      [ "$check" != batchcheck ] || why="the batch waits for main to move and for each fix card of the failed checks to close or land"
+      [ "$check" != batchcheck ] || why="the batch waits for main to move and each fix card to close or land. A landing that changes a failed test or a linked file also clears a blocked card's hold"
     elif status=$? && [ "$status" != 1 ]; then
       pushstep=checkheld
       return "$status"
@@ -1571,7 +1650,7 @@ shotbasesweep() {
 tidy() { # <worktree> [keep]
   rm -f "$1.awake" "$1.plan.md" "$1.lintfiles"
   [ -z "${kwp:-}" ] || warmoff "${1##*/}" # the card's keep-warm ping (kwp, lib/claudelast.sh) ends and its warm line is written before its <worktree>.warm goes below
-  local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".warm.live "$1".warm.again "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".live.judge "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.tried "$1".out.resumed "$1".out.prompt "$1".out.codex "$1".out.cxbase "$1".out.clbase "$1".out.agybase "$1".out.noout "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait "$1".lintstop; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".docskept "$1".docsadvice "$1".bugproved; rm -rf "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
+  local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".warm.live "$1".warm.again "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".live.judge "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.tried "$1".out.resumed "$1".out.prompt "$1".out.codex "$1".out.cxbase "$1".out.clbase "$1".out.agybase "$1".out.noout "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait "$1".lintstop; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".docskept "$1".docsadvice "$1".bugproved; rm -rf "$1".attachments.d "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
 # The project's screenshots of a blocked change, kept local for the Board: the images
 # (PNG, JPEG, GIF, WebP) in the worktree folder the pack's review.screenshots names. With no images there,
 # keepshots() runs the project's command if set. Each is copied to <kept>/shots named by

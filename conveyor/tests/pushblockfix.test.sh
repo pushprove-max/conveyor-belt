@@ -118,7 +118,7 @@ t_pushblockneeds() {
   [ "$(jq -c '[.needsYou.blocked[] | select(.push)]' <<<"$s")" = '[]' ] || fail "with fix card $c on the belt, Needs you lists the push block: $(jq -c .needsYou.blocked <<<"$s")"
   fx_in "append \"\$(line $c 0 blocked fail '{\"reason\":\"build: no change\"}')\""; [ "$RC" = 0 ] || fail "the fix card's blocked line could not be written: $(cat "$T/$CASE/run.out")"
   s=$(loop snapshot --fresh 2>/dev/null)
-  [ "$(jq -c '[.needsYou.blocked[] | select(.push) | [.fix.card, .fix.state, (.reason | contains("Its fix card \($c) is blocked"))]]' --arg c "$c" <<<"$s")" = "[[\"$c\",\"blocked\",true]]" ] \
+  [ "$(jq -c '[.needsYou.blocked[] | [.name, .fix.card, .fix.state, .reason, .triage.recommended.action]]' <<<"$s")" = "[[\"Push\",\"$c\",\"blocked\",\"build: no change\",\"retry\"]]" ] \
     || fail "with fix card $c blocked, Needs you does not list the push block naming it: $(jq -c .needsYou.blocked <<<"$s")"
   echo fixed > "$R/fixed.txt" && git -C "$R" add fixed.txt && git -C "$R" commit -qm fix && l3=$(git -C "$R" rev-parse HEAD) || fail "the fix could not be committed"
   fx_in "append \"\$(line $c 0 landed ok '{\"sha\":\"$l3\",\"product\":true}')\""; [ "$RC" = 0 ] || fail "the fix card's landed line could not be written: $(cat "$T/$CASE/run.out")"
@@ -129,7 +129,7 @@ t_pushblockneeds() {
   # does not answer (owed(), lib/push.sh): the run lock is let go, and the item must still say Push now.
   exec {lk}>&-
   s=$(loop snapshot --fresh 2>/dev/null)
-  [ "$(jq -c '[.needsYou.blocked[] | select(.push) | [.fix.card, .fix.state, (.reason | contains("Its fix card \($c) landed") and contains("Push now") and (contains("start the loop") | not) and (contains("waits until a fix lands") | not))]]' --arg c "$c" <<<"$s")" = "[[\"$c\",\"landed\",true]]" ] \
+  [ "$(jq -c '[.needsYou.blocked[] | select(.push) | [.fix.card, .fix.state, (.reason | contains("Its fix card landed") and contains("Push now") and (contains("start the loop") | not) and (contains("waits until a fix lands") | not))]]' --arg c "$c" <<<"$s")" = "[[\"$c\",\"landed\",true]]" ] \
     || fail "with fix card $c landed, push=off and no loop running, Needs you does not list the push block naming it with Push now, or still says the push waits for a fix that is on main: $(jq -c .needsYou.blocked <<<"$s")"
 }
 

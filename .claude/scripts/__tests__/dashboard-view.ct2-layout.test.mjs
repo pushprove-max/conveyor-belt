@@ -886,7 +886,16 @@ test('at <=1100px Action Dock switches to fixed overlay and above 1100px inline 
   assert.match(plain, /\.action-dock\.expanded\s*\{[^}]*width:\s*min\(1080px,\s*calc\(100vw - 560px\)\);/, 'expanded dock clamps inline width');
   assert.match(plain, /@media \(min-width: 1101px\)\s*\{\s*&:not\(\.expanded\)\s*\{\s*width:\s*min\(680px,\s*50vw,\s*calc\(100vw - 560px\)\);/, 'ops-only dock clamps above 1100px');
   assert.match(plain, /@media \(min-width: 1101px\)\s*\{\s*&:not\(\.expanded\)\s*\{\s*width:\s*min\(740px,\s*calc\(100vw - 560px\)\);/, 'auto-filed pipeline dock clamps above 1100px');
-  assert.doesNotMatch(plain, /@media \((?:max-width:\s*860px|min-width:\s*861px)\)/, 'no stale 860/861px dock breakpoint remains');
+  // A dock selector can enclose the media query or sit inside it.
+  const blocks = [];
+  for (const [token] of plain.matchAll(/[^{};]*[{};]/g)) {
+    if (token.endsWith('}')) blocks.pop();
+    if (!token.endsWith('{')) continue;
+    blocks.push(token.trim());
+    if (blocks.some(rule => /\.action-dock\b/.test(rule))) {
+      assert.doesNotMatch(blocks.join(' '), /@media\s*\((?:max-width:\s*860px|min-width:\s*861px)\)/, 'no stale 860/861px dock breakpoint remains');
+    }
+  }
 });
 
 // Bug it catches (#3631 D2): .main-col was not an inline-size container, panel grids only collapsed on viewport @media

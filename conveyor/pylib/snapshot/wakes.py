@@ -66,7 +66,12 @@ def status(folder, now=None):
                     summaries.append(wake.readline(200).rstrip("\n"))
             except FileNotFoundError:
                 continue  # The owner drained it after the directory read.
-    return {"monitoring": monitoring, "delivery": delivery, "pendingCount": len(summaries), "pendingSummary": summaries}
+    result = {"monitoring": monitoring, "delivery": delivery, "pendingCount": len(summaries), "pendingSummary": summaries}
+    if folder:
+        requests = [read(folder, p.name) for p in Path(folder).glob("push-request-*.json") if not p.is_symlink()]
+        if requests:
+            result["pushRequests"] = requests
+    return result
 
 
 if __name__ == "__main__":

@@ -729,6 +729,10 @@ def indexed(f, k, issues, yes, config):
             if src == "cards":
                 raw.extend((n, line) for n, cid, line in db.execute("SELECT n,card,line FROM cards WHERE step='push'")
                            if (src, cid) not in ids)
+                # landingmerged counts earlier pull requests too, without needing their full card rows.
+                if isinstance(pr, dict) and pr.get("merged") is not None:
+                    raw.extend((n, line) for n, cid, line in db.execute("SELECT n,card,line FROM cards WHERE step='pushed'")
+                               if (src, cid) not in ids)
             setattr(k, src, [line for _, line in sorted(raw)])
         # Only drift needs older runs of the two latest engines. Keep them out of the live rows.
         if not tests and f.o.get("panel") != "heals":

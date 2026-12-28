@@ -310,7 +310,7 @@ def config(main):
 
 FIGURES = ('tokens', 'usd', 'usdKnown', 'notPriced', 'reading')   # a live card's figures: its counts, and whether its usage is read yet
 # watch.py sends the turn count, last output time and current action in live. Only snapshots carry live.at.
-LIVE_FIGURES = ('turns', 'lastOutputAt', 'action')
+LIVE_FIGURES = ('turns', 'lastOutputAt', 'action', 'actionAt')
 
 
 def figures_only(old, new):
@@ -731,7 +731,7 @@ class Feed:
             records = None if any(r['snap'] is None for r in recs) else [
                 {'repo': r['repo'], 'main': r['main'], 'snap': self.merged(r), 'steered': r['main'] == self.hmain, 'repoUrl': r['repoUrl'], 'lastPushAt': r['lastPushAt'],
                  'readAt': iso(r['readAt']), 'clocked': r['clocked'], 'live': not stale(r), 'retried': r['retried'],
-                 'issuesNow': None if stale(r) else r['issuesNow']}
+                 'unreachable': r['unreachable'], 'issuesNow': None if stale(r) else r['issuesNow']}
                 for r in recs]
             error = None
             if records is None:

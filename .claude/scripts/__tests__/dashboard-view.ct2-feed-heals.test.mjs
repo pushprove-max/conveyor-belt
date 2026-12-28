@@ -258,6 +258,48 @@ test('disconnected project switch resubscribes the WebSocket to the new project 
   assert.ok(panel(w, 'board').textContent.includes('Widgetshop queued item'));
 });
 
+test('Self-heals explains a cold read and replaces dated rows on the completion event', async () => {
+  const w = v2({ query: '?tab=selfheals&view=entries&project=sample&repo=sample', feed: true });
+  const first = scopedSnap('sample', 'run-a', { declined: 1 });
+  const base = w.fetch;
+  let rev = 1;
+  w.fetch = (url, opt) => {
+    if (url !== 'part?repo=sample&tab=heals') return base(url, opt);
+    const row = healList('sample', [healEntry('sample', 's1', `[P2] src/a.js:10 finding v${rev}`)]);
+    row.readAt = new Date(T0 - HOUR).toISOString();
+    const data = rev < 4 ? { heals: [healList('widgetshop', [])], healsMissing: [
+      { repo: 'sample', error: rev === 3 ? 'sample offline' : null },
+    ] } : { heals: [row] };
+    return Promise.resolve({ ok: true, status: rev === 1 ? 202 : 200, headers: { get: () => rev < 5 ? '60' : null },
+      json: async () => ({ panels: { declined: { data } } }) });
+  };
+  const feed = w.sources[0];
+  feed.readyState = 1;
+  feed.emit('open');
+  snap(w, first);
+  await settle();
+  frames(w);
+  const page = panel(w, 'selfheals');
+  assert.match(page.textContent, /Reading the self-heals list/);
+  for (rev of [2, 3, 4, 5]) {
+    feed.emit('panel', { id: 'declined', rev, partRevs: { heals: rev }, part: first.panels.declined, updatedAt: first.updatedAt });
+    await settle(); await settle();
+    frames(w);
+    if (rev === 2) {
+      assert.match(page.textContent, /Reading the self-heals list/);
+      continue;
+    }
+    if (rev === 3) {
+      assert.match(page.textContent, /could not read the self-heals list/i);
+      assert.doesNotMatch(page.textContent, /Self-heals list is empty/);
+      continue;
+    }
+    assert.ok(page.textContent.includes(`finding v${rev}`), page.textContent.slice(0, 250));
+    assert.equal(page.textContent.includes('read ' + w.DASH_APP.stamp(T0 - HOUR)), rev === 4);
+    assert.doesNotMatch(page.textContent, /Reading the self-heals list/);
+  }
+});
+
 // Bug it catches (#3550): applyPanel() replaced declined wholesale without preserving loaded heals on matching heals
 // partRev (even when declined's own panel rev bumped) or re-fetching on changed heals partRev, so trimmed declined
 // events wiped open Self-heals details or hung on a skeleton.

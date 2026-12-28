@@ -182,21 +182,25 @@ def sync(db, folder, t, *, check=False, limit=None):
         kept = db.execute("SELECT size, sum FROM files WHERE name = ?", (t,)).fetchone()
         current = kept and f.seek(0, 2) >= kept[0] and mark(f, kept[0]) == kept[1]
         cards = t in ("cards", "retried")
+        active = False
         if cards:
             from . import summaries
             stamp = json.dumps(pickhist.stat_key(os.path.join(folder, TABLES[t])))
             info = summaries.meta(db)
+            active = info.get("version") == summaries.SCHEMA_VERSION
             previous = info.get(t)
             if previous and previous != stamp:
                 old, new = json.loads(previous), json.loads(stamp)
                 current = current and old[2] == new[2] and old[1] < new[1]
+                # A reader with another layout can advance the file cursor without updating our summaries.
+                if active and kept and kept[0] > old[1]:
+                    current = False
         start = kept[0] if current else 0
         f.seek(start)
         if check:
             return bool(current and b"\n" not in f.readline())
         if current and not f.peek(1):
             return
-        active = cards and info and info.get("version") == summaries.SCHEMA_VERSION
         if not current:
             if active:
                 removed = set(db.execute(f"SELECT DISTINCT card FROM {t} WHERE card IS NOT NULL"))

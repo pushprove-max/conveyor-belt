@@ -97,7 +97,29 @@ if [ "$1" = lib/cart-all.test.js ]; then
 fi
 bash "$1"
 EOF
-  pushnow
+  # The Board used to keep the first run's full bar through both retries and the search.
+  pushnow 'pushstages; pushbeatcheck; push c2 2'
+  [ "$(wc -l < "$STUB/beats")" -eq 2 ] || fail "no heartbeat during retries: $(cat "$T/$CASE/push.out")"
+  node -e '
+    const assert = require("node:assert/strict");
+    global.window = global;
+    global.document = {};
+    require(process.argv[1] + "/app.js");
+    require(process.argv[1] + "/parts/units-data.js");
+    const records = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(s => JSON.parse(s));
+    const steps = records.filter(r => ["retry", "search"].includes(r.stage)).map(pushing =>
+      UNITS.beltRows({cards: [], pushes: [{pushing, unpushed: []}]})[0].batchPush.push);
+    const [a, b] = records.filter(r => r.stage === "tests").at(-1).files.failed;
+    assert.deepEqual(steps.map(p => [p.tag, p.file, p.bar?.done, p.bar?.chosen]), [
+      ["Checking failures", a, 0, 2], ["Checking failures", undefined, 1, 2],
+      ["Checking failures", b, 1, 2], ["Checking failures", undefined, undefined, undefined],
+      ["Finding the cause", "lib/cart.test.js", 0, 1], ["Finding the cause", undefined, undefined, undefined],
+    ]);
+    for (const p of steps) assert.equal(Number.isFinite(Date.parse(p.fileStarted)), !!p.file);
+    assert.match(steps[3].text, /2 done · 1 passed · 1 failed again/);
+    assert.match(steps[5].text, /broke 1 file: 1 of 1/);
+    assert.deepEqual(steps[5].facts, [["Failed again", "lib/cart.test.js"]]);
+  ' "$SRC/../.claude/dashboard" < "$STUB/stages" || fail "wrong retry progress: $(cat "$STUB/stages")"
   jq -es 'any(.step == "push" and .failedChecks == ["lib/cart.test.js"])' "$ST/cards.jsonl" >/dev/null &&
     [ "$(grep -cF ' lib/cart-all.test.js' "$STUB/ran")" = 2 ] &&
     jq -e '[.reds[].cases[].file] == ["lib/cart.test.js"]' "$ST/mainred.json" >/dev/null &&
@@ -186,9 +208,12 @@ t_batchfull() {
 # A no-tests pack ran linked files with a guessed command instead of just checking the batch.
 t_batchnotests() {
   local tip
-  batchfixture on 'git rev-parse HEAD > "$STUB/checked"'
+  # With no files, the panel still said Preparing while the batch check ran.
+  batchfixture on 'git rev-parse HEAD > "$STUB/checked" && cat "$PUSHING" > "$STUB/during"'
   tune '.test.command = "" | .test.cardSpine = []'
-  pushnow
+  pushnow 'export PUSHING; push c2 2'
+  jq -e '.stage == "tests" and .files == null' "$STUB/during" >/dev/null ||
+    fail "wrong push stage during batch checks: $(cat "$STUB/during" "$T/$CASE/push.out")"
   [ ! -e "$STUB/ran" ] && [ "$(cat "$STUB/checked")" = "$tip" ] &&
     [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||
     fail "no-tests batch ran files or missed checks: $(cat "$T/$CASE/push.out")"
@@ -344,17 +369,6 @@ t_pushbatchrelease() {
   [ "$(cat "$STUB/pushcalls")" = "c2 2" ] || fail "release did not flush the batch: $(cat "$T/$CASE/push.out")"
 }
 
-failbatch() {
-  pushnow
-  [ "$(st 'select(.step == "push") | "\(.kind) \(.check)"')" = "check lib/cart.test.js" ] \
-    || fail "the run before the push did not fail lib/cart.test.js: $(st 'select(.step == "push")') $(cat "$T/$CASE/push.out")"
-  [[ $(st 'select(.step == "push") | .reason') == *"waits for its fix card"* ]] || fail "failed batch promised a retry on any landing"
-}
-pickbatchfix() {
-  fx_in 'cd "$R" && locked redpick'; c=$(cat "$T/$CASE/run.out"); c=${c%% *}
-  [[ $c =~ -0$ ]] || fail "the main-fix card of the failed run was not picked: $(cat "$T/$CASE/run.out")"
-}
-
 # An earlier fix card that confirmed a repair without landing left a later failed batch held forever.
 t_pushbatchgreenclose() {
   local c tip
@@ -385,24 +399,6 @@ t_pushranfixowed() {
   pushsmallbatch
   failbatch
   assertfixowed good
-}
-
-redbatch() {
-  pushfix true
-  loop control rules push=on pushbatch=on pushbatchwhen=2 >/dev/null || fail "batch rules"
-  failbatch
-}
-
-batchlanding() { # <card> <issue>
-  git -C "$R" commit -qam "$1" --allow-empty && tip=$(git -C "$R" rev-parse HEAD) || fail "commit $1"
-  fx_in "append \"\$(line $1 $2 landed ok '{\"sha\":\"$tip\",\"product\":true}')\""
-  [ "$RC" = 0 ] || fail "landing $1: $(cat "$T/$CASE/run.out")"
-}
-
-expectfixhold() {
-  pushnow "$STUBPUSH$PUSHTURN"
-  [ ! -e "$STUB/pushcalls" ] && grep -q 'fix card' "$T/$CASE/push.out" ||
-    fail "open fix did not hold the due batch: $(cat "$T/$CASE/push.out")"
 }
 
 # A second failure without its own entry could hold a repair by another card forever.

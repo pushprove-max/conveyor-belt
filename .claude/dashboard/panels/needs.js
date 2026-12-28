@@ -233,17 +233,17 @@ window.DASH_APP.panel({
     return stopped ? stopped.length + openedRepos(d).length : 0;
   },
   count(d) {
-    return Object.values(itemsOf(d)).reduce((n, xs) => n + xs.length, 0) + openedShown(d);
+    return Object.values(this.counts(d)).reduce((n, size) => n + size, 0);
   },
   // Each group's count as count() sums them ({kind: n, decisions, opened}): index.html's Action Dock counts its filters
   // from them (parts/ct-shell-rules.js dockCounts).
   counts(d) {
-    return { ...Object.fromEntries(Object.entries(itemsOf(d)).map(([k, xs]) => [k, Array.isArray(xs) ? xs.length : 0])), opened: openedShown(d) };
+    return { ...Object.fromEntries(Object.entries(itemsOf(d)).map(([k, xs]) => [k, Array.isArray(xs) ? xs.filter(x => !x.push || !window.DASH_APP.needActions.pushOwner(x)).length : 0])), opened: openedShown(d) };
   },
   // The same part drawn again: the walk-through still reads the address (its walk).
   same(el, d, ctx) { needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx }); },
   // A list that was not read (cards.before null) is never "nothing".
-  isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && this.count(d) === 0; },
+  isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && !itemsOf(d).pushes.length && this.count(d) === 0; },
   // Drawn again while empty, in place (parts/app-feed.js drawBody): the fix cards opened with "N more" keep the focus.
   emptyInPlace: true,
   empty(el, ctx, d) {
@@ -287,7 +287,7 @@ window.DASH_APP.panel({
     // none, and is not grouped by the note, before the snapshot that drops it comes.
     const isGiven = (c) => given.has(`${c.repo}\n${c.card}`);
     const noteOf = (c) => (isGiven(c) ? null : foremanOf(c));
-    const hasNote = (c) => !isGiven(c) && foremanHas(c);
+    const hasNote = (c) => !isGiven(c) && (c.push ? !!window.DASH_APP.needActions.pushOwner(c) : foremanHas(c));
     // A row held, or whose note changes, keeps its node, with the Undo of the Hold (a row drawn anew loses it): its note
     // and its chip are set in place (show).
     const foremanChip = () => ctx.chip('Foreman has it', 'info');
@@ -300,7 +300,7 @@ window.DASH_APP.panel({
     let opened = new Set(), stepsOpen = new Set();
     const onMain = (c) => c.onMain === true && !isGiven(c);
     const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => onMain(c) ? `onMain:${c.repo}:${c.card}` : `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
-    keyOf.pushes = keyOf.blocked;
+    keyOf.pushes = (x) => `push:${x.repo}:${x.card}:${x.since}`;
     keyOf.whole = (x) => `whole:${x.repo}#${x.issue}:${x.since}`;
     const items = itemsOf(d);
     const bar = drawBatch(el, ctx, window.CT_SHELL.safeControls(items, isGiven));
@@ -382,15 +382,18 @@ window.DASH_APP.panel({
     // whole explanation, what Retry does, its output (outputOf, drawn at each refresh), where it stopped, its track,
     // every step and its reviews. The row is kept through a redraw (ctx.list), so that <details> stays as the owner
     // left it; a row drawn anew for the same card (retried) opens it when the old one was open (opened). A push that keeps failing is not a card to retry (its card has landed): the loop pushes again by itself;
-    // one that failed its check waits for main to move and, for a batch, for all matching fix cards to close or land. The loop pushes only
+    // one that failed its check waits for main to move and, for a batch, for the matching holds to clear. The loop pushes only
     // while Push on landing is on (owed(), conveyor/lib/push.sh): the hint says both, as the row does not read the rule. Once its
     // fix card landed (c.fix.state; listed then only while the rule is off or no loop runs), it says Push now.
-    // A landed fix: the check as code with the chip "on main", and its fix card with the chip "landed", then the step to take.
-    const fixedFacts = (c) => { const facts = h('span', 'fact-row'), card = typeof c.fix.card === 'string' ? c.fix.card : ''; facts.append(h('span', 'fact-label', 'The fix for'), ctx.text.named('test', String(c.check)), ctx.chip('on main', 'ok'), ...(card ? [h('span', 'fact-label', 'Fix card'), ctx.text.named('card', card), ctx.chip('landed', 'ok')] : [])); return facts; };
+    const fixedFacts = (c) => {
+      const facts = h('span', 'fact-row');
+      facts.append(h('span', 'fact-label', 'The fix for'), ctx.text.named('test', String(c.check)), ctx.chip('on main', 'ok'));
+      return facts;
+    };
     const retryHint = (c, n, again) => {
       const landed = c.push && c.check && c.fix && typeof c.fix === 'object' && c.fix.state === 'landed';
       const does = h('p', 'hint retry-does');
-      const batch = 'A batch waits until all fix cards for its failed checks or test files have closed or landed.';
+      const batch = 'A batch waits for each fix card to close or land. A blocked card releases its hold if a later landing changes a failed test file or a file linked to it.';
       does.append(...(landed ? [fixedFacts(c), ` ${batch} Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.`]
         : [c.push && c.check ? ['Fix ', ctx.text.named('test', String(c.check)), ` on main. ${batch} Main must also move before Conveyor tries again. Conveyor retries automatically if Auto-push landed cards is on. If it is off, use Push now.`]
         : c.push ? 'Conveyor pushes again by itself when the cause has a fix. You do not need to retry.'
@@ -543,7 +546,7 @@ window.DASH_APP.panel({
       if (cases.length) failing.append(ctx.text.count(cases.length, cases.length === 1 ? 'failing case' : 'failing cases', 'bad'), ctx.text.names('test', cases, null, `${x.repo} fails on main`));
       li.append(head, failing, h('p', 'reason', range));
       if (!filed) li.append(h('p', 'hint', 'Conveyor could not file an issue for it.'));
-      li.append(meta);
+      li.append(meta, ctx.copyActs([x.repo, range, ...cases].join('\n'), 'Copy test failure'));
       return li;
     };
     // A commit of the plugin's main a following project did not take: the commit and why; the project stays on its engine.
@@ -553,6 +556,7 @@ window.DASH_APP.panel({
       meta.append(h('span', null, x.repo), ctx.since(x.since, ' ago'));
       li.append(head, h('p', 'reason', typeof x.reason === 'string' && x.reason ? x.reason : 'Conveyor recorded no reason'),
         h('p', 'hint', 'The project stays on the Conveyor it has. It takes a later commit of the plugin’s main by itself when the check of that commit succeeds.'), meta);
+      li.append(ctx.copyActs([x.repo, x.commit, x.reason].join('\n'), 'Copy update failure'));
       return li;
     };
     // A run of the test rules that matched more files than one day's cap: it filed none. One line, the counts.
@@ -561,6 +565,7 @@ window.DASH_APP.panel({
       head.append(h('span', 'title', `The test rules matched ${x.matched} test files in one run, more than the ${x.cap} a day. Conveyor filed none of them.`), ctx.chip('Nothing filed', 'warn'));
       meta.append(h('span', null, x.repo), ctx.since(x.time, ' ago'));
       li.append(head, h('p', 'hint', 'See them with conveyor.sh testrules preview. Then change the rules, or raise perDay with conveyor.sh testrules guard perDay.'), meta);
+      li.append(ctx.copyActs('conveyor.sh testrules preview', 'Copy preview command'));
       return li;
     };
     // A link to the Rules tab's panel id for the row's project. The Rules tab shows one project (?project= and ?repo=): the
@@ -590,7 +595,7 @@ window.DASH_APP.panel({
       head.append(h('span', 'title', `${n} ${n === 1 ? 'model has' : 'models have'} no price, so the Board cannot show what ${n === 1 ? 'it costs' : 'they cost'}.`));
       const a = rulesLink(x, 'rules-prices', 'prices-see', 'View in Model prices'), meta = h('p', 'row-meta');
       a.title = x.models.join(', '); meta.append(ctx.tag(x.repo));
-      li.append(head, h('p', 'hint', 'Add each price there.'), a, meta);
+      li.append(head, h('p', 'hint', 'Add each price there.'), a, ctx.copyActs(x.models.join('\n'), 'Copy model names'), meta);
       return li;
     };
     // A kind of queued card that no lane takes while lanes do not lend themselves (queue.unserved of the snapshot): one
@@ -599,7 +604,7 @@ window.DASH_APP.panel({
       const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta');
       head.append(h('span', 'title', `No lane takes ${x.kind} cards: ${x.count} queued.`), ctx.chip('No lane', 'warn'));
       meta.append(ctx.tag(x.repo));
-      li.append(head, h('p', 'hint', 'Give a lane this kind, or let lanes lend themselves to any card.'), rulesLink(x, 'rules', 'lanes-see', 'View in Lanes', 'lanes'), meta);
+      li.append(head, h('p', 'hint', 'Give a lane this kind, or let lanes lend themselves to any card.'), rulesLink(x, 'rules', 'lanes-see', 'View in Lanes', 'lanes'), ctx.copyActs(x.kind, 'Copy card kind'), meta);
       return li;
     };
     // An issue whose section names a change, waiting for the yes before it is built: the section as written.
@@ -841,9 +846,9 @@ window.DASH_APP.panel({
     const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), asks: (x) => askPart.askRow(x, ctx, cardLink(x), sendChoice), decisions: decisionRow };
     const opsCard = (x, kind) => {
       const li = askPart.opsRow(x, { ...ctx, cardLink }, sendChoice, kind);
-      if (x.push && x.check) li.querySelector('.diag-strip').append(retryHint(x));
+      if (x.push && x.check && x.fix?.state !== 'blocked') li.querySelector('.diag-strip').append(retryHint(x));
       const more = h('details', 'block-more');
-      more.append(h('summary', null, 'Inspect diag & logs'), ...history(x));
+      more.append(h('summary', null, x.push ? 'Open the log' : 'Inspect diag & logs'), ...history(x));
       more.hidden = !x.tail && more.children.length < 2;
       li.dataset.card = `${x.repo}\n${x.card}`;
       more.open = opened.has(li.dataset.card);
@@ -851,6 +856,11 @@ window.DASH_APP.panel({
       return li;
     };
     make.pushes = opsCard;
+    make.pick = (x) => {
+      const li = entryRow(x);
+      li.append(ctx.copyActs([x.repo, x.title, x.reason].join('\n'), 'Copy pick settings'));
+      return li;
+    };
     for (const kind of ['stopped', 'nightly', 'heldCards']) make[kind] = (x) => askPart.opsRow(x, ctx, sendChoice, kind);
     make.whole = (x) => askPart.opsRow(x, ctx, sendChoice, 'whole');
     make.covered = (x) => {

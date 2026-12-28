@@ -153,12 +153,12 @@ test('a quiet revision after a cold read retries only when Tests is visible and 
   core.askParts();
   await tick();
   assert.ok(core.waiting({ id: 'tests' }));
-  core.retryTests(60099);
+  core.retryParts(60099);
   core.tab = 'overview';
-  core.retryTests(60100);
+  core.retryParts(60100);
   assert.equal(asks.length, 1);
   core.tab = 'tests';
-  core.retryTests(60101);
+  core.retryParts(60101);
   await tick();
   assert.equal(core.last.panels.tests.data.tests.files[0], 'fresh');
 });
@@ -175,7 +175,7 @@ test('a failed Tests read retries without another feed event and reports the err
   core.askParts();
   await tick();
   assert.equal(core.waiting({ id: 'tests' }).failed, 'timeout');
-  core.retryTests(60000);
+  core.retryParts(60000);
   await tick();
   assert.equal(core.last.panels.tests.data.tests.files[0], 'old');
   assert.equal(core.last.panels.tests.data.refreshError, 'refresh timed out');

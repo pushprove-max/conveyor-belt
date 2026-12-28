@@ -20,10 +20,47 @@ if CONVEYOR not in sys.path:
 asm = importlib.import_module("pylib.tests.asmfix")
 healthin = importlib.import_module("pylib.snapshot.healthin")
 server = importlib.import_module("pylib.recordserver")
+builder = importlib.import_module("pylib.summarybuild")
 upnext = importlib.import_module("pylib.snapshot.upnext")
 
 
 class Picks(unittest.TestCase):
+    def test_rebuild_cannot_force_an_archive_scan_or_hide_a_new_pick(self):
+        with tempfile.TemporaryDirectory() as st:
+            path = os.path.join(st, "cards.jsonl")
+            asm.write(path, asm.CARDS[0] + "\n")
+            asm.write(server.pickhist.source_path(st, "ended"), asm.line("legacy", 5, "closed", "00:00:01") + "\n")
+            asm.write(server.pickhist.source_path(st, "retried"), asm.line("retry", 11, "picked", "00:00:00") + "\n")
+            labels = asm.PACK["labels"]
+            assert isinstance(labels, dict)
+            opts = {"ctl": {}, "issues": asm.ISSUES, "own": [], "live": {}, "reds": [], "entries": [],
+                    "now": asm.NOW, "nowMax": 3, "cap0": 1, "lmax": 100, "mode": "", "release": None,
+                    "sh": 1, "fu": labels["followup"], "prio": labels["priorities"], "area": labels["areaPrefix"],
+                    "np": labels["nonProductAreas"], "guarded": [], "ow": [], "built": labels["built"],
+                    "nobenefit": "benefit", "shuts": [], "off": [], "far": {}, "parents": {}}
+
+            def ask():
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(server.run(st, ["upnext"], json.dumps(opts)), 0)
+                return json.loads(out.getvalue())["ready"]
+
+            raw = ask()
+            self.assertEqual([(r["id"], r["again"]) for r in raw], [(11, True)])
+            with contextlib.closing(server.tables.opened(st, builder.s.SOURCES, picks=server.pickhist.SOURCES)) as db:
+                db.commit()
+                with mock.patch.object(server, "read", wraps=server.read) as reads:
+                    with builder.locks.held(os.path.join(st, "state.db.build.lock")):
+                        self.assertEqual(ask(), raw)
+                        with mock.patch.object(builder.s, "RULE_VERSION", builder.s.RULE_VERSION + 1):
+                            self.assertEqual(ask(), raw)
+                    self.assertTrue(all(call.args[2] == "cards" for call in reads.call_args_list))
+                self.assertTrue(builder.ensure(db, st, None, force=True))
+                self.assertEqual(ask(), raw)
+                with open(path, "a") as fh:
+                    print(asm.line("new", 11, "picked", "03:00:00"), file=fh)
+                self.assertEqual(ask(), [])
+
     def dependency_picks(self, *steps):
         landed, active = "c20261110T010000-ex-0", "c20261110T020000-ex-0"
         lines = [{"card": landed, "issue": 0, "step": step} for step in ("picked", "landed", *steps)]

@@ -9,6 +9,18 @@ import vm from 'node:vm';
 const ctx = { window: {} };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/tests-runs.js', import.meta.url), 'utf8'), ctx);
 
+test('Explorer excludes slot wait from work and shows no ratio for missing or empty timings', () => {
+  const { workShare } = ctx.window.DASH_TESTS_RULES;
+  assert.equal(workShare({ runSec: 45, waitSec: 15 }), '75% work');
+  assert.equal(workShare({ runSec: 45 }), '');
+  assert.equal(workShare({ runSec: 0, waitSec: 0 }), '');
+});
+
+test('Explorer keeps the median change neutral at both colour thresholds', () => {
+  const { deltaTone } = ctx.window.DASH_TESTS_RULES;
+  assert.deepEqual([null, -0.06, -0.05, 0.2, 0.21].map(deltaTone), ['muted', 'ok', 'muted', 'muted', 'bad']);
+});
+
 // Files a, b and c are timed; u is not timed. Each has its CPU s and its Mutants caught.
 const files = [
   { file: 'a', cpu: 3, mut: 1, timed: true }, { file: 'u', cpu: 0, mut: 9, timed: false },

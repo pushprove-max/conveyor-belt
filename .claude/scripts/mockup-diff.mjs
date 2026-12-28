@@ -41,7 +41,7 @@ import { spawnSync } from 'node:child_process';
 // The terminal-cell width rule /units counts with (frames()): it sets CONVEYOR_CELLS.
 import '../../hooks/cells.js';
 
-// jsdom, loaded at its first use, not on import: conveyor.sh shots imports address(), snapshot() and boardPage() alone,
+// jsdom, loaded at its first use, not on import: conveyor.sh shots imports the snapshot and address helpers too,
 // from a plugin copy that may have no jsdom it can resolve. Bug: the import itself failed there on `Cannot find module`.
 let lib = null;
 export const jsdom = () => lib || (lib = createRequire(import.meta.url)('jsdom'));
@@ -250,10 +250,10 @@ const SHA = /^[0-9a-f]{64}$/;  // a version's digest, as parts/plan-file.js take
 // is not an object, or has no panels object (the page refuses such data, app-feed.js apply(), and draws nothing from
 // it, so a report would compare its empty view), or when its api is not an object or has a key of another shape.
 export function snapshotOf(file, validateOnly = false) {
-  let d;
+  let d, published;
   try {
     const raw = fs.readFileSync(file, 'utf8').trim();
-    const published = /^window\.DASH = ([\s\S]+);$/.exec(raw);
+    published = /^window\.DASH = ([\s\S]+);$/.exec(raw);
     d = JSON.parse(published ? published[1] : raw);
   } catch (e) { throw new Error(`${file}: not a JSON snapshot: ${e.message}`); }
   if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${file}: a snapshot is a JSON object`);
@@ -276,11 +276,17 @@ export function snapshotOf(file, validateOnly = false) {
       throw new Error(`${file}: the snapshot's api key ${JSON.stringify(k)} is not a host path with no query, as api/plans or ${MOCKUP_KEY}`);
     }
   }
-  if (!validateOnly) exportParts(dash.panels);
+  // Only the installed data.js can refer to rows on this host. JSON fixtures travel with their replies.
+  if (published && !validateOnly) exportParts(dash.panels);
   return { text: `window.DASH = ${JSON.stringify(dash)};`, api };
 }
 
-// Standalone pages have no /part server. One full snapshot per project also supplies logs and tails.
+// The snapshot's api keys have no query. Keep replies for different tabs and projects distinct.
+export function partKey(url) {
+  return `api/part/${url.searchParams.get('tab')}/${url.searchParams.get('repo')}`;
+}
+
+// One full snapshot per installed project also supplies logs and tails.
 function exportParts(panels) {
   const tests = panels.tests?.data, declined = panels.declined?.data;
   const parts = new Map();
@@ -335,7 +341,7 @@ function served(file, data, opts, at, api = {}) {
     win.fetch = (url, opt) => {
       let u = null;
       try { u = new URL(String(url), win.location.href); } catch { /* an address that does not parse: a 404 */ }
-      const k = u && u.origin === new URL(HOST).origin ? u.pathname.slice(1) : '';
+      const k = u && u.origin === new URL(HOST).origin ? (u.pathname === '/part' ? partKey(u) : u.pathname.slice(1)) : '';
       const get = !opt || !opt.method || String(opt.method).toUpperCase() === 'GET';
       const plain = k === MOCKUP_KEY, one = plain && typeof api[k] === 'string', sha = plain ? u.searchParams.get('sha256') || '' : '';
       // A snapshot answers a read only with the reply the host gives it: it holds the source, which the host gives
@@ -540,14 +546,26 @@ export function drawn(arg, wait = DATA_WAIT_MS, clicks = []) {
   if (!ok) throw new Error('its run gave no drawn page for each view');
   return list;
 }
-// shotViews(arg): {views, note}, the views of mockup argument arg that conveyor.sh shots pictures: drawn()'s,
-// with an empty note. Without jsdom only a static mockup can use the file as read.
-export function shotViews(arg) {
-  let found = true;
-  try { createRequire(import.meta.url).resolve('jsdom'); } catch { found = false; }
-  if (found) return { views: drawn(arg, DATA_WAIT_MS), note: '' };
+
+// Lane filing needs all navigation paths, including pages past the picture limit.
+export function filingViews(arg, paths) {
+  if (staticWithoutJsdom(arg) !== undefined) {
+    if (paths.some(p => p !== 'initial')) throw new Error('jsdom is required to check --view-click');
+    return [];
+  }
+  return runChild(arg, DATA_WAIT_MS, 'views', paths);
+}
+function staticWithoutJsdom(arg) {
+  try { createRequire(import.meta.url).resolve('jsdom'); return undefined; }
+  catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
   const html = readCapped(address(arg).file);
   if (/<script[\s/>]|<[a-z][^<>]*[\s/]on\w+\s*=/i.test(html)) throw new Error('jsdom is required to draw a scripted mockup');
+  return html;
+}
+// Without jsdom only a static mockup can use the file as read.
+export function shotViews(arg) {
+  const html = staticWithoutJsdom(arg);
+  if (html === undefined) return { views: drawn(arg, DATA_WAIT_MS), note: '' };
   return {
     views: [{ clicks: [], html }],
     note: 'jsdom cannot be loaded beside mockup-diff.mjs, so the mockup is pictured as its file is, with its scripts off, and no view that a click opens is pictured',

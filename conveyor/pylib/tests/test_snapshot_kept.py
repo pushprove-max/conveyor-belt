@@ -135,6 +135,12 @@ class SnapshotRows(unittest.TestCase):
         self.assertEqual(live["pushedCards"][0]["card"], old)
         self.assertEqual(live["cost"]["todayExact"], base["cost"]["todayExact"])
         self.assertIn({"card": a.LANDED, "issue": 4, "state": "landed", "sha": "a" * 40}, live["metrics"]["cards"])
+        # The live build used to lose the previous PR's issues from the merge record.
+        a.write(os.path.join(self.st, "landingpr.json"), '{"number":42,"merged":"2026-11-10T10:00:00Z"}')
+        merged = json.loads(self.build())["health"]["landingMerged"]
+        self.assertEqual(merged["cards"], [old, other])
+        self.args.remove("panel=live")
+        self.assertEqual(merged, json.loads(self.build())["health"]["landingMerged"])
 
     def test_live_history_key_tracks_land_and_midnight_without_rewriting_history(self):
         a = self.asm
@@ -207,10 +213,7 @@ class SnapshotRows(unittest.TestCase):
         true: k.cards and k.export come from one transaction."""
         self.build()
         f = self.asm.assemble.Facts(self.st, self.asm.assemble.parse(self.args))
-        _, yes, lintyes = f.names()
-        config = {"consts": self.asm.assemble.rowsio.consts(f, yes, lintyes),
-                  "prices": self.asm.assemble.parts.pk(f, "prices", {}),
-                  "code": self.asm.assemble._inputcode(f, True)}
+        config = self.asm.assemble.summary_config(f)
 
         def copy_with_append(hook_obj, hook_name, record_line):
             real, appended = getattr(hook_obj, hook_name), False

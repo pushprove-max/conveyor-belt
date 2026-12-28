@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """Derived card facts. Live updates share tables.sync's transaction. Builds commit in batches."""
-import functools
 import hashlib
 import json
 import os
@@ -49,17 +48,12 @@ CREATE INDEX ended_issue ON ended(issue);
 CREATE TABLE invalid(src TEXT,card TEXT,why TEXT,PRIMARY KEY(src,card)) WITHOUT ROWID
 """
 SCHEMA_VERSION = hashlib.sha256(SCHEMA.encode()).hexdigest()
+RULE_VERSION = 2
 PRICE_LOCK = threading.RLock()
 
 
-@functools.lru_cache(maxsize=1)
 def version():
-    from .snapshot import testhist
-    h = hashlib.sha256(SCHEMA.encode())
-    for path in (__file__, rowsview.__file__, views.__file__, views.schema.__file__, testhist.__file__):
-        with open(path, "rb") as f:
-            h.update(f.read())
-    return h.hexdigest()
+    return f"{SCHEMA_VERSION}:{RULE_VERSION}"
 
 
 def testkey(step):
@@ -134,8 +128,22 @@ def endlog(db, path, before, stamp):
     bump(db, SECTIONS, "ended")
 
 
+def otherloop(folder):
+    """Whether the loop that runs here uses another installed copy than this one. That copy owns the summaries: two
+    copies that each rebuild them for their own rules never end (#4399)."""
+    from .snapshot import facts, procs
+    from .snapshot.healthin import HEX_COMMIT
+    loop = facts.readjson(os.path.join(folder, "loop.json"))
+    commit = loop.get("commit") if isinstance(loop, dict) else None
+    return (isinstance(commit, str) and HEX_COMMIT.fullmatch(commit) and loop.get("checkout") is None
+            and loop.get("state") != "stopped" and commit not in os.path.realpath(__file__).split(os.sep)
+            and isinstance(loop.get("pid"), int) and procs.alive(loop["pid"], loop.get("started")))
+
+
 def target(folder, old, config):
-    code = version() if config or old.get("version") != SCHEMA_VERSION else old["code"]
+    code = version()
+    if old.get("version") == SCHEMA_VERSION and old["code"] != code and (not config or otherloop(folder)):
+        code = old["code"]
     return {"version": SCHEMA_VERSION, "code": code,
             "settings": json.dumps(config, sort_keys=True) if config else old.get("settings"),
             "months": json.dumps(months(folder), sort_keys=True),

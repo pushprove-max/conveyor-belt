@@ -34,6 +34,10 @@ Some pack settings that this site names:
   If those assembled static rules exceed 65,536 bytes or no longer match the card prompt, Conveyor keeps all rules in
   the user message instead. Changing a file in `ruleFiles` changes the system-rule hash, so warm Claude sessions
   invalidate and the next fix starts a new session.
+- `review.pageFiles` lists project files and folders in `.conveyor/project.json`. End a folder name with `/`.
+  For example, `"pageFiles": [".claude/dashboard/"]` covers each page in that folder. The list starts empty.
+  When an issue names a listed path, both lanes require `--mockup <file>` or `--no-mockup "<reason>"`.
+  See [Lane files](lanes.md#lane-files) for `--attach`, view checks and `--mockup-update`.
 - `review.proof`: the proof a review finding needs. `any`, the default, takes any proof that can be reproduced. `real`
   asks for a proof with what the project really runs ([How a card goes](cards.md#review-and-the-judge)).
 - `review.trustPaths`: globs of your project's files at a trust boundary, written as `tests.patterns` takes them
@@ -723,8 +727,10 @@ card still runs the usual Test step and checks before landing. Turn either rule 
 on each card. If Conveyor builds itself, run the loop from an install so it cannot load unchecked changes from main.
 
 If a check fails, Conveyor holds the batch. The push line names the landing that broke the file, or says that the
-file failed before those landings. The batch waits until main moves and all fix cards for the failed checks
-or test files close or land. If another card or a manual commit fixed main, you can shut the remaining fix cards.
+file failed before those landings. The batch waits for main to move and each fix card to close or land.
+If a fix card is blocked, a later landing releases its hold when it changes a failed test file or a file
+the record links to that test. After a successful push, Conveyor closes the blocked card if nobody took it
+again and each case file passed in the run or has a kept pass for the pushed commit.
 Conveyor retries the batch when it is due. In `/pulse`, a successful push stays green while main is ahead of the remote
 between batches.
 
@@ -745,6 +751,13 @@ Two settings in the control record change the run:
   Each file runs once unless it already passed with the same inputs. `all` runs
   every test file of main, each one alone, but not the pack's runners of the whole suite (`test.wholeCommands`).
   `conveyor.sh control rules pushbatchtests=<linked|all>` sets it.
+
+After a push test fails, both settings start from that run. Conveyor selects failed and unfinished files
+and the files linked to newer landings, including linked Card Spine files. A second try that passed counts
+as a pass. With `linked`, kept passes can reduce the list further. If the tested commit is outside the new
+commit's history or the push test settings, test commands or tools changed, Conveyor logs why and makes
+the usual selection. It does the same if any newer commit has no landing record, such as a commit you
+made by hand on main. This rule does not change the release suite.
 
 The rule needs a pack that can run one test file at a time: `test.fileCommand`, or a `test.list` form that gives the
 test command one file. If the pack cannot, Conveyor does not push, and the push line says why. The rule Push on

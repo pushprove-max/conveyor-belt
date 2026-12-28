@@ -89,9 +89,9 @@ t_researchfileedit() {
   grep -qxF 'issue view 5 -R example/alpha --json number,url,title,state,labels,body,comments' "$RF_GHLOG" || fail "wrong view request: $(cat "$RF_GHLOG")"
   jq -e '[.title,.state,.labels[].name,.body,.comments[].body] == ["Task","OPEN","bug","Details","One","Two"]' <<<"$resp" >/dev/null || fail "incomplete view: $resp"
 
-  # 1. {edit: 5, body: "x"} runs gh issue edit 5 --body-file ... -R example/alpha, triggers control refresh 5, and logs ruling.
+  # 1. A body edit runs gh issue edit 5 --body-file ... -R example/alpha, triggers control refresh 5, and logs ruling.
   resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
-    bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"x"}')
+    bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"Benefit: edit\n## Done when\n- Body changes."}')
   jq -e '.ok == true and .out == "https://github.com/example/alpha/issues/5"' <<<"$resp" >/dev/null \
     || fail "edit 5 failed: $resp"
   grep -qE '^issue edit 5 --body-file .*/body\.[A-Za-z0-9]+ -R example/alpha$' "$RF_GHLOG" \
@@ -109,7 +109,7 @@ t_researchfileedit() {
   resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_DIR=$RF_LD bash "$SRC/lanes/research-file" --view 5 2>&1) && fail "foreign view succeeded: $resp"
   [[ $resp == *'not issue #5 of example/alpha'* ]] || fail "wrong foreign view refusal: $resp"
   resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
-    bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"x"}')
+    bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"Benefit: edit\n## Done when\n- Body changes."}')
   jq -e '.ok == false and (.out | contains("other/beta"))' <<<"$resp" >/dev/null \
     || fail "foreign edit 5 was not refused: $resp"
   ! grep -q '^issue edit ' "$RF_GHLOG" || fail "gh issue edit ran for foreign issue: $(cat "$RF_GHLOG")"
@@ -120,7 +120,7 @@ t_researchfileedit() {
   : > "$RF_GHLOG"; : > "$RF_RL"
   echo 5 > "$RF_EDIT_FOREIGN"
   resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
-    bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"x"}')
+    bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"Benefit: edit\n## Done when\n- Body changes."}')
   jq -e '.ok == false and (.out | contains("other/beta"))' <<<"$resp" >/dev/null \
     || fail "foreign URL from gh issue edit was not refused: $resp"
   [ ! -s "$RF_RL" ] || fail "refused foreign gh issue edit logged a ruling: $(cat "$RF_RL")"
@@ -129,7 +129,7 @@ t_researchfileedit() {
   # 3. Direct CLI --edit 5 --title "New title" sends title + body and passes GH_REPO override ignored (-R example/alpha).
   : > "$RF_GHLOG"; : > "$RF_RL"
   resp=$(cd "$RF_W" && GH_REPO=other/evil CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_DIR=$RF_LD \
-    bash "$SRC/lanes/research-file" --edit 5 --title "New title" <<<'updated body' 2>&1) \
+    bash "$SRC/lanes/research-file" --edit 5 --title "New title" <<<$'Benefit: edit\n## Done when\n- Body changes.' 2>&1) \
     || fail "direct --edit with --title failed: $resp"
   grep -qE '^issue edit 5 --title New title --body-file .*/body\.[A-Za-z0-9]+ -R example/alpha$' "$RF_GHLOG" \
     || fail "missing expected gh issue edit with --title: $(cat "$RF_GHLOG")"
@@ -150,9 +150,9 @@ t_researchfileedit() {
   [ ! -s "$RF_GHLOG" ] || fail "gh ran despite whitespace-only body: $(cat "$RF_GHLOG")"
   resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_DIR=$RF_LD \
     bash "$SRC/lanes/research-file" --edit 5 --title "Better title" < /dev/null 2>&1) \
-    && fail "direct --edit with empty stdin unexpectedly succeeded: $resp"
-  [[ $resp == *'not edited:'*'empty or missing body'* ]] || fail "unexpected empty-stdin error: $resp"
-  [ ! -s "$RF_GHLOG" ] || fail "gh ran despite empty stdin: $(cat "$RF_GHLOG")"
+    || fail "title-only edit failed: $resp"
+  grep -qxF 'issue edit 5 --title Better title -R example/alpha' "$RF_GHLOG" || fail "title-only edit replaced the body"
+  : > "$RF_GHLOG"
   big=$(python3 -c 'import json; print(json.dumps({"edit": 5, "body": "a" * 65537}))')
   resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
     bash "$SRC/lanes/research-file" --serve <<<"$big")
@@ -164,7 +164,7 @@ t_researchfileedit() {
   : > "$RF_GHLOG"; : > "$RF_RL"
   jq -cn --arg m "$R" '{rulingPrefix:"r-1", records:[{repo:"alpha", main:$m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_DIR=$RF_LD \
-    bash "$SRC/lanes/research-file" --edit 5 <<<'body' 2>&1) \
+    bash "$SRC/lanes/research-file" --edit 5 <<<$'Benefit: edit\n## Done when\n- Body changes.' 2>&1) \
     && fail "direct --edit with invalid rulingPrefix unexpectedly succeeded: $resp"
   [[ $resp == *'edited #5, but not logged in rulings.jsonl:'* && $resp != *'not edited'* ]] \
     || fail "edit log-failure message contradicted what happened: $resp"
@@ -252,7 +252,7 @@ t_researchfileeditrefreshfail() {
 
   # 1. Exact proof input: gh issue edit exits 0, real control refresh 5 fails in openissues, filed returns block reason.
   resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
-    bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"x"}')
+    bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"Benefit: edit\n## Done when\n- Body changes."}')
   jq -e '.ok == false and .done == true and (.out | contains("Cannot check the release of example/alpha#5."))' <<<"$resp" >/dev/null \
     || fail "expected block reason with done true: $resp"
   grep -qE '^issue edit 5 --body-file .*/body\.[A-Za-z0-9]+ -R example/alpha$' "$RF_GHLOG" \
@@ -265,7 +265,7 @@ t_researchfileeditrefreshfail() {
   : > "$RF_GHLOG"; : > "$RF_RL"
   jq -cn --arg m "$R" '{rulingPrefix:"r-1", records:[{repo:"alpha", main:$m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_DIR=$RF_LD \
-    bash "$SRC/lanes/research-file" --edit 5 <<<'x' 2>&1) \
+    bash "$SRC/lanes/research-file" --edit 5 <<<$'Benefit: edit\n## Done when\n- Body changes.' 2>&1) \
     && fail "direct --edit with refresh and log failure unexpectedly succeeded: $resp"
   [[ $resp == *'edited #5, but not logged in rulings.jsonl:'* && $resp == *'Cannot check the release of example/alpha#5.'* && $resp != *'not edited'* ]] \
     || fail "combined refresh+log failure message lost a reason or contradicted what happened: $resp"
@@ -580,7 +580,7 @@ t_researchfileauthref() {
   jq '.tracker = {type: "github", repo: "example/alpha", authRef: "rf-good"}' "$R/.conveyor/project.json" > "$R/.conveyor/project.json.tmp" && mv "$R/.conveyor/project.json.tmp" "$R/.conveyor/project.json"
   : > "$RF_GHLOG"
   resp=$(cd "$RF_W" && env -u GH_TOKEN -u GH_ENTERPRISE_TOKEN RF_TOK="$saved" CONVEYOR_LANE=research CONVEYOR_MAIN="$R" \
-    CONVEYOR_FOREMAN_DIR="$RF_FILER" bash "$SRC/lanes/research-file" --serve <<<$'{"edit":5,"body":"x"}\n{"title":"T","body":"Benefit: authRef check\\n\\n## Done when\\n- ok"}')
+    CONVEYOR_FOREMAN_DIR="$RF_FILER" bash "$SRC/lanes/research-file" --serve <<<$'{"edit":5,"body":"Benefit: edit\\n## Done when\\n- Body changes."}\n{"title":"T","body":"Benefit: authRef check\\n\\n## Done when\\n- ok"}')
   [ "$(grep -c '"ok":true' <<<"$resp")" = 2 ] && [[ $resp != *"$saved"* ]] || fail "rf-good edit/create failed or leaked: $resp"
   [ "$(cut -f1 "$RF_GHLOG" | sort -u)" = 'GH_TOKEN' ] || fail "research-file missed GH_TOKEN: $(cat "$RF_GHLOG")"
   jq '.tracker.authRef = "rf-bad"' "$R/.conveyor/project.json" > "$R/.conveyor/project.json.tmp" && mv "$R/.conveyor/project.json.tmp" "$R/.conveyor/project.json"

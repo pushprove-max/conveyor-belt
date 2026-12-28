@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+// drawTabs calls draw again after /part has replaced the loading panels.
+window.CT_MARK_DRAWN = (app, cur, ids) => {
+  'use strict';
+  const main = document.getElementById('main-col');
+  if (!main) return;
+  const { dest, sub } = cur;
+  // Setup and Add project draw outside the panel grid.
+  const overlay = dest === 'rules' && (sub === 'setup'
+    ? document.getElementById('grid')?.dataset.rulesView === 'setup'
+    : sub === 'add-project' && main.querySelector('#project-wizard:not([hidden]) > *'));
+  const ready = app.loaded && (ids.length || overlay) && ids.every((id) => {
+    const p = app.panels.get(id);
+    return !p.dirty && !p.note && (p.state === 'ready' || p.state === 'empty') && !p.body.querySelector('[data-missing]');
+  });
+  app.setAttr(main, 'data-drawn', ready ? `${dest}/${sub}` : null);
+};

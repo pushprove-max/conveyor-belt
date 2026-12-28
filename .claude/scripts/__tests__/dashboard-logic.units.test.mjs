@@ -7,9 +7,107 @@ import { readFileSync } from 'node:fs';
 const window = { document: {} };
 window.window = window;
 vm.runInNewContext(readFileSync(new URL('../../dashboard/app.js', import.meta.url), 'utf8'), window);
-for (const file of ['app-text', 'app-followups', 'app-split', 'needs-actions', 'units-data']) {
+for (const file of ['app-text', 'app-followups', 'app-split', 'app-worker', 'needs-actions', 'units-data']) {
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/' + file + '.js', import.meta.url), 'utf8'), window);
 }
+
+test('Pulse counts a blocked push once, excludes it with the Foreman and restores it on a question', () => {
+  const repo = 'one', card = 'c20261219T090000-one-0';
+  const row = { repo, card, issue: 0, push: true, name: 'Push', fix: { card, state: 'blocked' } };
+  const read = () => window.UNITS.read({ board: { data: { repo } }, needs: { data: { cards: { waiting: [], blocked: [row] } } } });
+  assert.equal(read().needs[0].actionable, true);
+  const since = new Date().toISOString();
+  // A hand run needs no prior click. A second browser sees the pending request without local state.
+  row.foreman = { ask: false, since, note: 'Checking' };
+  assert.equal(read().counts[3], 0);
+  delete row.foreman;
+  row.pushAskedAt = since;
+  assert.equal(read().counts[3], 0);
+  assert.match(read().groups[0].has[0].note, /With the Foreman since/);
+  row.foreman = { ask: true, since, note: 'Retry?' };
+  assert.equal(read().counts[3], 1);
+  // A tab that missed the reply should not keep its local sending state.
+  window.DASH_APP.needActions.sentPush(repo, card);
+  delete row.foreman;
+  row.pushAskedAt = null;
+  assert.equal(read().counts[3], 1);
+});
+
+test('Worker activity hides patterns, worktree paths and wrappers from all four session streams', () => {
+  // Claude, Codex, OpenCode and Antigravity as watch emits them, including shared action names.
+  const cases = [
+    ['Searching the code for "Depends on"', 'Grep: [Dd]epends on', "command: /bin/bash -lc 'rg \"[Dd]epends on\" docs'", 'grep: \\bDepends.*on|', 'grep_search: [Dd]epends on'],
+    ['Searching the code', 'Grep: \\b.*|', 'command: rg ".*"', 'glob: *', 'find_by_name: .*'],
+    ['Reading push.sh', 'Read: /home/user/c20261228T163833-example-9/push.sh', 'command: cat lib/push.sh', 'read: lib/push.sh', 'view_file: lib/push.sh'],
+    ['Editing units-data.js', 'Edit: parts/units-data.js', 'file change: parts/units-data.js', 'write: parts/units-data.js', 'replace_file_content: parts/units-data.js'],
+    ['Running the test status.test.sh', 'Bash: bash tests/status.test.sh', "command: /bin/bash -lc 'bash tests/status.test.sh'", 'bash: tests/status.test.sh', 'run_command: bash tests/status.test.sh'],
+    ['Looking at the changes', 'Bash: git diff', "command: /bin/bash -lc '__cv_out() { git status -suall; }'", 'bash: git status', 'run_command: git diff'],
+    ['Looking at the history', 'Bash: git log', 'command: git show HEAD', 'bash: git blame x', 'run_command: git log'],
+    ['Reading a web page', 'WebFetch: https://example.com', 'command: curl https://example.com', 'webfetch: https://example.com', 'read_url_content'],
+    ['Searching the web', 'WebSearch', 'web search', 'websearch', 'search_web: docs'],
+    ['Working with a helper', 'Agent: check', 'collab tool call', 'task: check', 'invoke_subagent'],
+    ['Writing its answer', 'writing', 'agent message'],
+    ['Running a command check.sh', 'Bash: bash ./check.sh', "command: /bin/bash -lc '__cv_out() { bash /home/user/check.sh; }'", 'bash: ./check.sh', 'run_command: bash ./check.sh'],
+  ];
+  for (const [expected, ...actions] of cases) {
+    for (const action of actions) assert.equal(window.DASH_WORKER.words(action), expected, action);
+  }
+});
+
+test('Worker activity keeps engine messages and does not mistake pipes, redirects or option values for operands', () => {
+  const { words } = window.DASH_WORKER;
+  for (const action of ['the judge reads the findings', "the judge's input is written (git)", 'the fast resolver merges the conflicts']) {
+    assert.equal(words(action), action);
+  }
+  for (const suffix of [' | head -20', ' 2>/dev/null', '>output', '\ncat b.txt']) {
+    assert.equal(words('Bash: cat lib/push.sh' + suffix), 'Reading push.sh');
+  }
+  assert.equal(words('Bash: grep -A 5 foo x.js'), 'Searching the code for "foo"');
+  assert.equal(words('command: rg -g "*.js" "foo|bar" src'), 'Searching the code for "foo bar"');
+});
+
+test('Worker activity does not join relative path segments or shorten URLs in reasons', () => {
+  const action = 'waiting for main to change: conveyor/tests/push.test.sh: one fail on main at 0123456789ab too';
+  assert.equal(window.DASH_WORKER.words(action), action);
+  const reason = 'Push rejected by https://example.com/org/repo';
+  assert.equal(window.DASH_WORKER.description({ step: 'push', reason }), reason);
+  assert.equal(window.DASH_WORKER.words('waiting for /tmp/tests/push.test.sh'), 'waiting for push.test.sh');
+});
+
+test('Worker activity shows Starting instead of repeating the round after failed tests or a rebuild', () => {
+  const building = [
+    ['fix', 2, 'fix after failed tests'],
+    ['tests', 3, 'tests again'],
+    ['tests', 3, 'tests after the rebuild'],
+    ['review', 1, 'review 2 after the test fix'],
+    ['review', 1, 'review 3 after the rebuild'],
+  ].map(([step, at, label]) => ({ step, track: { at, label } }));
+  const rows = window.UNITS.read({ board: { data: { repo: 'one', building } } }).belt;
+  assert.equal(rows.length, building.length);
+  assert.equal(rows[0].activityStep, 'Fix');
+  for (const row of rows) assert.equal(row.command, 'Starting');
+});
+
+test('Worker activity drops the fix at review and times the action separately from silence', () => {
+  const c = { step: 'fix', track: { at: 2, label: 'fix after review 1' }, live: { step: 'fix', action: 'Grep: [Dd]epends on' } };
+  const read = () => window.UNITS.read({ board: { data: { repo: 'one', building: [c] } } }).belt[0];
+  const { clock } = window.DASH_WORKER;
+  const fix = read();
+  assert.equal(fix.activityStep + ' · ' + fix.command, 'Fix 1 · Searching the code for "Depends on"');
+  Object.assign(c, { step: 'review', review: 2, track: { at: 1 } });
+  const review = read();
+  assert.equal(review.activityStep + ' · ' + review.command, 'Review 2 · Starting');
+  assert.equal(review.live, null);
+  Object.assign(c, { step: 'landing', track: { at: 4, label: 'waiting for the landing turn' } });
+  assert.equal(read().command, 'Waiting for its turn to land');
+  Object.assign(c, { step: 'push', track: { at: 5, label: 'push failed; it is tried again', reason: 'Push rejected' } });
+  assert.equal(read().command, 'Push rejected');
+  c.track = { label: 'waiting for your decision' };
+  assert.equal(read().command, 'waiting for your decision');
+  assert.equal(clock(240000, 300000, 360000).text, '2 min');
+  assert.equal(clock(0, 0, 300000).warn, false);
+  assert.equal(clock(0, 0, 360000).text, 'no output for 6 min');
+});
 
 test('Pulse distinguishes split parts without numbering unrelated cards or invalid positions', () => {
   const { id } = window.UNITS;
@@ -117,10 +215,57 @@ test('Pulse shows no Push failed on a retry and leaves later landings out of the
   const repo = 'one';
   const cards = ['now', 'todo'].map((state, i) => ({ repo, card: 'c' + i, pushed: false,
     track: { steps: [...Array(5), { state }] } }));
-  const board = { repo, unpushed: cards, pushing: { sha: 'abc' } };
+  const board = { repo, unpushed: cards, pushing: { sha: 'abc', cards: [cards[0]] } };
   const view = window.UNITS.read({ board: { data: board }, landed: { data: { cards } } });
   assert.deepEqual(Array.from(view.landed, c => c.push), ['in this push', 'waits for push']);
   assert.equal(view.groups[0].push.waiting[0].card, 'c1');
+});
+
+test('Pulse and Live Floor never split five landings by one stale track or carry a later landing', () => {
+  const cards = Array.from({ length: 5 }, (_, i) => ({ repo: 'one', card: 'c' + i, pushed: false,
+    track: { steps: [...Array(5), { state: i ? 'todo' : 'now' }] } }));
+  const pushing = { stage: 'worktree', cards: cards.slice() };
+  const data = { repo: 'one', unpushed: cards, landed: cards, pushing };
+  const both = () => [window.UNITS.read({ board: { data }, landed: { data: { cards } } }).groups[0].push,
+    window.UNITS.beltRows({ cards: [], pushes: [data] })[0].batchPush.push];
+  for (const p of both()) {
+    assert.equal(p.head, '5 landings in one push');
+    assert.deepEqual([p.current.length, p.waiting.length], [5, 0]);
+  }
+  delete pushing.cards;
+  for (const p of both()) {
+    assert.equal(p.head, '5 landings');
+    assert.deepEqual([p.current.length, p.waiting.length], [0, 0]);
+  }
+  pushing.cards = cards.slice();
+  cards.push({ repo: 'one', card: 'late', pushed: false });
+  pushing.stage = 'checking';
+  pushing.files = { checked: 120, total: 379 };
+  for (const p of both()) {
+    assert.deepEqual(Array.from(p.waiting, c => c.card), ['late']);
+    assert.deepEqual([p.bar.done, p.bar.chosen], [120, 379]);
+  }
+  pushing.stage = 'tests';
+  pushing.files = { done: ['a'], chosen: ['a', 'b'], failed: ['a'], skipped: 1 };
+  for (const p of both()) {
+    assert.equal(p.text, '1 of 2 test files · 1 to check again · 1 skipped, passed before');
+    assert.deepEqual([p.bar.done, p.bar.chosen], [1, 2]);
+  }
+  pushing.files.resume = 'after the failed push of abc123456: 2 files that failed and 1 linked to 2 landings since';
+  for (const p of both()) assert.ok(p.text.endsWith(pushing.files.resume));
+});
+
+test('a long retry only warns on a lost heartbeat or a gone process, never on a lost Board connection', () => {
+  const { pushAge, pushProgress } = window.UNITS;
+  const now = Date.now(), before = seconds => new Date(now - seconds * 1000).toISOString();
+  const files = { chosen: ['a', 'b', 'c'], done: ['a', 'b'], failed: ['b'], now: 'c', started: before(600) };
+  const retry = pushProgress({ stage: 'retry', files });
+  assert.equal(retry.text, 'Running 3 failed files again, each alone: 2 done · 1 passed · 1 failed again');
+  assert.equal(window.UNITS.formatAge(retry.fileStarted), '10 min');
+  assert.equal(pushAge(before(60)), '');
+  assert.equal(pushAge(before(61)), 'No sign from the push for 1 min');
+  assert.equal(pushAge(before(180), false, true), '');
+  assert.match(pushAge(before(1), true), /No sign from the push.*gone/);
 });
 
 test('Pulse uses current push membership over stale tracks and never calls unreadable progress idle', () => {
@@ -170,7 +315,7 @@ test('Pulse keeps later landings out of a failed push and clears its failure on 
   const cards = Array.from({ length: 7 }, (_, i) => ({ repo, card: 'c' + i, pushed: false, usd: 2,
     track: { steps: [...Array(5), { state: i < 4 ? 'failed' : 'todo' }] } }));
   const board = { repo, unpushed: cards };
-  const pushError = { kind: 'check', sha: 'abc1234def', failedChecks: ['first.test', 'other.test'], fix: { state: 'build' } };
+  const pushError = { kind: 'check', sha: 'abc1234def', failedChecks: ['first.test', 'other.test'], fix: { state: 'build', since: new Date(Date.now() - 240000).toISOString() } };
   const health = { data: { records: [{ repo, pushError }] } };
   const read = () => window.UNITS.read({ board: { data: board }, landed: { data: { cards } }, health });
   const view = read(), push = view.groups[0].push;
@@ -178,11 +323,16 @@ test('Pulse keeps later landings out of a failed push and clears its failure on 
   assert.equal(push.tag, 'Push failed');
   assert.equal(push.text, '2 test files failed');
   assert.deepEqual([push.current.length, push.waiting.length], [4, 3]);
-  assert.deepEqual(Array.from(push.facts, f => f[1]), ['first.test', 'Main is red (abc1234) · building', 'The push runs again when the fix lands']);
+  assert.deepEqual(Array.from(push.facts, f => f[1]), ['first.test', 'other.test', 'in Build · 4 min', 'The push runs again when the fix lands']);
+  // Raw stage names lost the step time in Test and Land.
+  for (const [state, step, label] of [['test', 'tests', 'Test'], ['land', 'landing', 'Land']]) {
+    Object.assign(pushError.fix, { state, step });
+    assert.equal(read().groups[0].push.facts[2][1], 'in ' + label + ' · 4 min');
+  }
   assert.ok(view.landed.every(c => c.push !== 'Push failed' && c.usd === 2));
   assert.equal(window.UNITS.panelImpact('health', 'board', null, health), 'body');
   board.pushing = { stage: 'tests', files: { chosen: ['first.test'] } };
-  assert.equal(read().groups[0].push.text, 'not known of 1 test files · not known failed');
+  assert.equal(read().groups[0].push.text, '');
 });
 
 test('Pulse keeps a failed manual batch together despite pending tracks and never promises an automatic retry', () => {
@@ -206,6 +356,35 @@ test('Pulse keeps a failed manual batch together despite pending tracks and neve
     pushError.kind = kind;
     assert.equal(read().groups[0].push.facts[2][1], 'Use Push now');
   }
+});
+
+test('Pulse and Live Floor cannot report an idle push while the merge waits', () => {
+  const url = 'https://example.com/pull/42', control = {};
+  const board = { repo: 'one', control, unpushed: [], pushLast: { ok: true }, packLandAs: 'pr',
+    landingPr: { number: 42, url, cards: 2 }, packPrMerge: 'idle' };
+  const pulse = () => window.UNITS.read({ board: { data: board } });
+  const floor = () => window.UNITS.beltRows({ cards: [], pushes: [board] })[0]?.batchPush.push;
+  for (const [rule, suffix] of [[null, ' · Idle'], ['release', ' · Release'], ['button', '']]) {
+    control.prMerge = rule;
+    assert.equal(pulse().mergePr, 42);
+    for (const push of [pulse().groups[0].push, floor()]) {
+      assert.equal(push.head, '1 pull request waits' + suffix);
+      assert.equal(push.tag, 'Waits for merge');
+      assert.equal(push.tone, 'warn');
+      assert.equal(push.url, url);
+      assert.equal(push.text, '#42, 2 cards');
+    }
+  }
+  board.landingPr = null;
+  board.landingMerged = { number: 42, merged: '2026-12-28T12:00:00Z' };
+  assert.equal(pulse().mergePr, null);
+  for (const push of [pulse().groups[0].push, floor()]) {
+    assert.equal(push.tag, 'Merged');
+    assert.equal(push.at, board.landingMerged.merged);
+  }
+  control.landAs = 'main';
+  assert.equal(pulse().groups[0].push.tag, 'Pushed');
+  assert.equal(floor(), undefined);
 });
 
 test('Pulse never dates a successful push from a refusal or failure', () => {

@@ -39,13 +39,27 @@ Test, Land and Push. **Belt** shows each open card and marks steps that have run
 Each row shows the cost and a tag for its push. A landed fix card reads **Fixed main** with the commit.
 Choose **Push** in the top strip to see each project's push above Pick order. Open **In this push** or
 **Waiting for the next push** to see the landings. Pulse and Live Floor show each split part with its own title.
-They show the elapsed time and update the bar,
-the count of test files and the failures as files finish. When tests finish, look for **Push to GitHub**.
-After 30 seconds without news, the push shows the age of its data.
+Until Conveyor reads the landings in the push commit, you see only the total. Later landings wait for the next push.
+**Preparing** shows when Conveyor gets the worktree ready, chooses test files and checks for files that
+passed before with the same inputs. The bar counts the files checked. It starts again at **Testing**.
+**Testing** shows how many files ran, how many Conveyor skipped and how many it needs to check again.
+**Checking failures** runs those files again, each alone. You see how many finished, passed or failed again.
+**Finding the cause** looks for the landing that broke each file that failed twice.
+Pulse and Live Floor list those files. **Now** names the current file and shows how long it has run.
+The bar starts again at each step and disappears when the last file finishes.
+When the checks pass, look for **Push to GitHub**.
+
+After more than 60 seconds without a sign from the push, you see **No sign from the push for 3 min**
+with the time since the last sign. If the process is gone, the Board says so at once.
+If the Board cannot reach the build machine, it reports the connection problem instead.
 If Conveyor cannot read the push records, Health, Push & Checks and `/units` show the error.
 If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
 the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
 When nothing waits and the last push succeeded, **Pushed** shows the commit and how long ago the push ended.
+If **Send landed cards to** is **Pull request**, the Push row on Pulse and Live Floor says **1 pull request waits**
+and **Waits for merge**. The pull request number and card count link to the pull request. If Conveyor merges it
+automatically, the row names the **Merge pull request** rule, **Release** or **Idle**. After the merge, the row
+shows **Merged** and the time of the merge.
 In card titles and section headings, the pane shows text between backticks as code.
 Choose **Ready** or **Wait** to see Pick order. When Pulse shows more than one project, each Pick order row shows its
 project tag. You can undo Pause or resume a paused project and undo that.
@@ -539,7 +553,10 @@ show their loading state. If the data does not come, the panels show the error. 
 to try again. The **Waiting to build** tile adds the issues of all projects. It shows a dash until the Board has the
 data of each project.
 
-The Board reads the counts from `snapshot --live` and asks for the list when you open a tab.
+The Board reads the counts from `snapshot --live`. The server reads the Self-heals list when it starts and
+reads each project's entries again when they change. While you wait, the tab shows the last list and when
+the server read it. If a project has no list yet, the tab says **Reading the self-heals list** for that
+project. You can still see the entries that the Board has for other projects.
 The Self-heals tab shows when a filed issue enters the queue. The Tests tab shows when an Optimize issue
 closes before a card takes it. Both lists update while you keep the tab open.
 When you open a link to a project's Tests tab, the Board waits for that project's data before it shows the list.
@@ -1151,7 +1168,7 @@ panel, with no tab bar of the panel's own. AI CLIs, Performance and Machine Tuni
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
 own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Commit Patterns** the
 [Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
-view of the edits shows Test edits by cards, Removed by Optimize, Deleted from main and Recent actions. **Suite Reset** shows the
+view of the edits shows Test edits by cards, Removed by Optimize, Historical Deleted and Recent actions. **Suite Reset** shows the
 [Suite reset](#suite-reset) view alone. The **Diff Scan** view shows the
 [Diff Scan](#diff-scan) panel, and **Test Settings & Auto-file** shows the Test settings panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
@@ -1736,6 +1753,12 @@ A follow-up on the belt is not counted. The view opens at **List**. The count an
   the full test suite, the open Landing PR and the check run. Click the box, or its **Push & Checks**, to open that
   view for the project of the box.
 
+In Pulse, **Worker activity** shows the step and what the worker does now, such as
+**Fix 1 · Searching the code for "Depends on"**. Click the row to read the full action in code type.
+You can also point at the row to see it. The time on the right shows how long the action has run.
+After five minutes without output, a warning shows how long the worker has been silent.
+At the next step, **Starting** takes the place of the old action. Test shows progress when counts are available.
+
 Click **now:** on a Stages card or in the Card Inspector to open **Live Activity**. It shows the card's title, what the card does now and the raw
 command or action in a terminal box. **Open Card Inspector** opens the Card Inspector of the card.
 
@@ -1823,13 +1846,21 @@ The Board records each successful action in the ruling log.
   that closed part, not next to the one-sentence reason. The step where it failed shows as a red chip, such as
   **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**. When the project has a repository address, the issue
   that the Retry and Fix lines name is a link to its page.
+- **Push.** A failed push and its blocked fix share one row. It lists the failed files, the last failure
+  line saved for each, why the fix stopped and how many landings wait. **Open the log** shows the output.
+  **Retry the fix** (R) keeps the work. **Start the fix over** (F) drops it. **Ask the Foreman** (A)
+  sends the request to the project's Foreman. **With the Foreman since** gives the time. The count leaves
+  that row out on each device while the request waits or the Foreman works. A work note also takes
+  the row out of the count. A question from the Foreman puts it back. You can still retry or start over.
+  If the fix needs your approval, use **Approve** or **Decline** on its approval row.
+  When a fix is queued or runs, follow it in **Push & Checks**.
 - **A push that fails while Conveyor tries again.** When nothing else needs you, a line under the check mark shows
   the green chip **Nothing needs you**, a tile with the count of pushes that fail and are tried again, and, when a fix
   card for one is on the belt, **Fix card** with the issue of each fix card as a link and the chip **on the belt**.
   Only the first three fix cards show. When there are more, a button such as **2 more** shows the others in its place.
   If a check stops a push, the Board tracks the fix even when the change landed more than 30 days ago.
   When the fix card of a push that fails a check has landed, the blocked card shows the check as code with the chip
-  **on main**, and the fix card with the chip **landed**.
+  **on main**.
 - **The whole test fails on main.** The row shows a tile with the count of failing cases, then the first three
   cases as code. When there are more, a button such as **4 more** shows the others in its place.
 - **A card that asks you.** When a card's build session asks you a decision
@@ -2675,8 +2706,8 @@ for the capability comparison table.
      Under the boxes, a line says what the build machine has: `Installed: <version> at <path>`, or `Not installed on
      the build machine: setup can install it`. When Serena is not installed, you cannot check a box, and a rule that
      is on says `Serena rule on, but serena is not installed`. You can still clear a box that is checked.
-   - **Self-heals**: the models of the two buttons of the Self-heals tab, **Check which are fixed** and **Fix
-     comments**. The card lists five rows (count **5**): **Check: first reader**, **Check: second reader**, **Fix:
+   - **Self-heals**: the models of the two buttons of the Self-heals tab, **Run check now** and **Run
+     comment fix**. The card lists five rows (count **5**): **Check: first reader**, **Check: second reader**, **Fix:
      fixer**, **Fix: judge** and **Fix: larger model**. Search rules matches each step row on its own. Each row uses
      the same CLI, model and effort menus as **Builder**, **Reviewer** and **Judge**. The CLI menu lists **Default**
      (with the step's default model) and each installed CLI. When you pick **Default**, the model and effort menus stay
@@ -3521,14 +3552,16 @@ cards** On: each card by itself, or, with **Batch pushes after combined tests** 
 combined test run passes. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
 the suite is green, or when each failed case passes its rerun.
 
-Under the buttons, the Board shows the push. While it runs: the commit, what runs ("Tests before the push running",
+Under the buttons, the Board shows the push. While it runs: the commit, what runs ("Getting the worktree ready",
+"Choosing the test files", "Checking which test files can be skipped", **Testing**, **Checking failures**,
+**Finding the cause**, "Tests before the push running" for checks without files,
 "Getting the push ready (worktree, dependencies, test slot)", "Pre-push hook running", "Push running with no pre-push
 hook", "git push ended, finishing the push", or "Pushed, waiting for GitHub") and since when, its process, the time it
 has run. Below that are the cards in the push and when the push
 started, with the time since then, also for a hook that writes nothing. Then the **Push log** box shows the last 20
 lines of the push's log that are not blank, so you can read each line the pre-push hook writes. When the newest
-"N/M passed" line of a test run is older than those lines, it shows above the box. A push whose process is gone and that did not end shows as
-stale, with the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
+"N/M passed" line of a test run is older than those lines, it shows above the box. If the push stops without
+a result, you see **No sign from the push** and the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
 "started no push" and why. "Main is still N commits ahead of the remote" shows when it is, also while a push runs.
 While a push runs, N counts each commit on main that the remote does not have, also on a first push. Each push has its own log in
 the state folder ([Push](cards.md#push)).
@@ -3903,7 +3936,7 @@ The Tests tab splits into seven views in its ribbon:
 - **Commit Patterns**: the Commit patterns box.
 - **Diff Scan**: the [Diff Scan](#diff-scan) panel.
 - **Test Map & Suite Speed**: the Test map with the Suite speed box beside it.
-- The view of the edits: Test edits by cards, Removed by Optimize, Deleted from main, and Recent actions.
+- The view of the edits: Test edits by cards, Removed by Optimize, Historical Deleted, and Recent actions.
 - **Suite Reset**: the [Suite reset](#suite-reset) view.
 - **Test Settings & Auto-file**: the Test settings panel.
 
@@ -3923,7 +3956,7 @@ Took and Ended, and the reason when it failed. The Board refuses the button to
 a member. When the map is off, when `test.map` names a map that your project keeps itself, or when your language has no coverage tool, the part tells you and shows no button.
 A map that your project keeps itself shows as "Project-maintained map", with how many source files and test files it maps.
 
-When a made map is behind main, the part also shows **Update the test map**, before **Build the test map**. This is
+When a made map is behind main, the part shows **Update map** before **Rebuild**. This is
 also true after a failed run that kept the map. An
 update runs again only the test files that changed or cover a changed file
 (`conveyor.sh testmap update`, see [commands](commands.md)). Some changes make the update build the whole map. While
@@ -3952,7 +3985,7 @@ Open **Changes since previous run** to list the bounded preview of files in each
 `Showing X of Y.` when truncated) and **Largest timing increases** (up to five files with valid timings in both runs).
 A note explains that suite outcomes are recorded before isolated reruns, so they differ from causal verdicts. Click an
 active tracked file name to open its row in **File Explorer**. Files no longer tracked there (such as deleted or renamed
-tests) show as plain text; deleted tests appear under **Deleted from main**, or **Removed by Optimize** if a landed
+tests) show as plain text. Deleted tests appear under **Historical Deleted**, or **Removed by Optimize** if a landed
 Optimize card deleted or merged them, in the view of the edits.
 
 Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
@@ -3960,7 +3993,7 @@ that target: the cores of this machine, less the cores that `reserveCores` in th
 minutes. The chips show whether tmpfs, the worker pool and the manifest cache are on now. A setting that you apply
 shows in its chip at once.
 
-In the Suite speed box, the folded list **Most CPU used by card tests · 7 days** shows up to five tracked test files
+Below **Test Map** and **Suite Speed Trends**, **Most CPU used by card tests · 7 days** shows up to five tracked test files
 ranked by total recorded CPU seconds for card tests over the last seven days. If **Test history starts at** in the
 Test settings gives a later time, the list counts only tests since then. It has three
 columns: **File** (with the **Spine** chip when the file is in the Card Spine), **Recorded CPU** and **Timed card
@@ -3969,7 +4002,7 @@ hand runs, whole-suite runs, reused passes and carried timings are excluded. Whe
 measurement (wall-only or untimed runs), the note under the table states how many. When no card-test CPU was recorded
 in the last seven days, the list shows "No card-test CPU was recorded in the last 7 days."
 
-**Plan suite speedup** starts a session on the Tests model. The session reads the suite and plans the settings to
+**Plan suite speed** starts a session on the Tests model. The session reads the suite and plans the settings to
 change and the cards to file for the target (`conveyor.sh testaction suite-plan`, in
 [commands](commands.md)). It changes nothing. With no Tests model, the button is off and says "Set the Tests model
 first." While the plan runs, the box shows the time used. Select **Show output** to read the session log.
@@ -3990,7 +4023,9 @@ with all the cards in it. A run that started before the last card landed does no
 The times after show once a full-suite run tests a commit that contains all the landed cards. With no full-suite run before the plan, the drawer says that there
 are no times to compare.
 
-The Commit patterns box (Commit Pattern Scan) finds the kinds of bugs that come back in your git history, and proposes cards to stop them.
+**Commit Patterns** finds bugs that come back in your git history and proposes cards to stop them.
+The heading shows the saved commit and how many commits came after it. If your project has a Release Tier,
+its chip shows the file count and the date of the last whole run.
 Four tiles sit above the scan controls. **Pending Review** opens **Proposals** and shows how many cards you can file,
 how many are P0 or P1 and how many tiers have cards. **Self-Heal Triage** shows how many entries you can promote
 or drop, or the number of clusters. **Landed Impact** shows how many measured patterns recur less often. Click
@@ -4022,11 +4057,14 @@ after it started, **Run scan** comes back with a line that gives the time the bu
 bar of the time used. Select **Show output** to read the scan log. Only an admin can start or stop a
 scan.
 
-The line below the controls gives the last scan time and the day the scan read the counts. The counts can change
-after that day. The line leaves out closed and landed patterns.
+The scan box gives the last scan time and the pattern and card counts. It leaves out closed and landed patterns.
+Each tab shows its count. The line under the active tab marks your place. The date beside the tabs tells you
+when the scan read the counts. They can change after that day.
 
-**Proposals** shows the newest scan. Pick a tier to see its cards. The Board lists empty tiers together.
-Press `/` to search. Sort by **Highest recurrence**, **Severity** or **Card #**. **Reset filters** restores the
+**Proposals** shows the newest scan. Each tier shows its pattern count. Pick a tier to see its cards.
+The Board lists empty tiers together.
+Press `/` to search. Sort by **Highest recurrence**, **Severity** or **Card #**.
+When you filter or search, **Reset filters** appears. It restores the
 full list and the original order. Each pattern shows its severity, how often it comes back in a week and its
 status when filed or dismissed. A dismissed pattern also shows the reason. You
 cannot choose or edit a card of a dismissed or closed pattern. A `LINT` pattern with no
@@ -4039,7 +4077,9 @@ folder, lines of a moved file, and test files (unless the glob fits only test fi
 match passes shows `Matches <n> of <m> proof commits`. A match that does not pass is in the scan's skipped lines, with
 the reason, and its pattern stays.
 
-Each card shows a checkbox and the proof commits. Each commit links to GitHub when the project's origin is on
+The chips and path come first. Below the title, the card explains the problem and shows the rule it guards.
+The proof commits and the **Also fits** count, when available, sit beside the card buttons.
+Each commit links to GitHub when the project's origin is on
 GitHub. The card text starts folded. Click **Preview spec** to read the formatted text and any **Also fits**
 samples, or **Expand all specs** to read every visible card. **Edit** opens the title and text on that card.
 The card shows **Edited** until you restore both the original title and the original text.
@@ -4050,15 +4090,15 @@ and list item of your rule files: the core card rules, your project's card rules
 card's target is that file or a proof commit changed a file of that area. The scan counts content words. It leaves out
 common words such as "the" and "a", keeps "not", "never" and "without", cuts plural and tense endings (and a trailing
 "e") so forms such as "write" and "writing" count as one word, and counts each different word once. When 60%
-or more of the sentence's content words are in one rule, the card shows a note under its title:
+or more of the sentence's content words are in one rule, the card shows a **Rule overlap** note below **Guards**:
 `Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. When that cut ends in a code span, the note stops before the span. For a `LINT`, `TEST-INVARIANT` or
 `REFACTOR` card, the note also says "If this check replaces that rule, say so in the card's text before you file it."
 The note changes nothing: you decide. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a
 `RULE-AUDIT` card get no note.
 
 **Select all visible** checks the cards you can file in the current list. **Invert** reverses those checks.
-**Clear** clears all checks. When you check a card, a bar stays at the bottom of the page. It tells you how many
-checked cards the filters hide. **File N selected cards** files all checked cards with your edits, including
+**Clear** clears all checks. A checked card has a blue border. The bar at the foot of the page shows the
+count and numbers of the checked cards and how many the filters hide. **File N selected cards** files all checked cards with your edits, including
 those hidden by filters (`conveyor.sh pattern-scan file`). The Board sends
 up to 15 cards per request, in wave order. It waits for each request to finish before it sends the next.
 You can still search, sort and read cards while the Board files them. Changes to your selection apply to the next filing.
@@ -4068,7 +4108,7 @@ before you try again. Cards already filed stay filed. A card that is filed shows
 its issue or card. You cannot check it or edit it again. Click **Dismiss** to show a reason field on the pattern.
 Type one line and click **Confirm dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
-cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Confirm dismiss**, **File N selected
+cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop scan**, **Confirm dismiss**, **File N selected
 cards** and the buttons of the self-heal parts below send to the build machine.
 
 A closed pattern is a proposed pattern that no longer applies. The build machine does not file its cards. A scan closes
@@ -4123,13 +4163,14 @@ Open **Self-Heal Triage** after a scan that read the self-heals. Each queue has 
   **Batch cards filed** even after a reload. Otherwise, **Batch-fix cluster** files batch cards of the remaining entries
   (`conveyor.sh heals batch`). Click it, then click it again. A large group gets more than one batch card.
 - **Escalation Radar** ranks areas, files and families by how many self-heals moved up to harm before.
+  The number beside each column title counts all rows, including those hidden until you choose **Show all**.
   Use **Show all** to see more than six per list. The scan puts these patterns before P3 cleanup.
 
 For **Promote to Harm**, only the open entries that the model names are checked at first. A change
 of the entries that a button acts on ends its first click, and so does a wait of 5 s. Other changes on the page keep
 its question. For a large selection the Board sends one request at a time, with up to 400 entries per drop.
 The Board shows progress, the result or a refusal beside the button for each move or drop.
-To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
+To start a scan of the self-heals alone from the Self-heals tab, use **Audit patterns**
 ([Self-heals tab](#self-heals-tab)).
 
 **Landed Impact** shows the share of each outcome in a bar. Filter by outcome, search the table or click
@@ -4171,26 +4212,32 @@ nightly run is off (rules.nightly): the whole test on main runs only when you st
 **Nightly whole-suite test** on the Rules tab. When the Spine is set and **Run the Test step** is Off on the Rules
 tab, the next warning chip says "The Spine is set, but cards do not run it: Skip the Test step is on". Click it to
 open that rule. When the pack sets a Card Spine (`test.cardSpine`), a chip below them, in each Tests view too,
-says, for example, "Release Tier: 40 files, last whole run 11/16/2026": the number of test files that the Spine does
+says, for example, "Release Tier: 40 files · last whole run 11/16/2026": the number of test files that the Spine does
 not list, and the date of the last whole-suite run. The chip is a warning when that run is more than 14 days old or there is none. The date
 is the last time that every file ran together in Run full test suite, Push landed or a release (without reusing
 cached passes). A card, a run of chosen files by hand or a nightly whole run can have run files since then without
 moving that date, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
 ([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
 
-In **File Explorer**, press `/` to search. **Reset filters** clears the search and shows all statuses.
+When the search box is visible in **File Explorer**, **Diff Scan**, the view of the edits or **Suite Reset**,
+press `/` to search. In **File Explorer**, **Reset filters** clears the search and shows all statuses.
+**Timed Files** clears the status filter and keeps your search. **7d Card Test Steps** shows run time and
+slot wait. The work percentage is the share of that time spent running tests.
 **Select all visible** checks all files that match, including those past the first page. **Invert** reverses
 those checks. **Clear** also clears checks on files the filters hide. Open a row and click **Copy path** to copy its file name and path.
 
-The File Explorer table shows only the active tracked test files on `main`: each file's CPU seconds, its median, its last runs, the clock time of
-its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,
-Flaky and others). A file with an issue shows a link to it, "#NN". The runs are those of card Test steps, of
+The File Explorer table shows the active tracked test files on `main`. **CPU Now** and **Median** give CPU seconds.
+**vs Med** shows the change in red above 20% and green below −5%. **Last Runs** shows the times as bars.
+Then come **Clock/CPU**, **Caught**, **Mutants** and the status chips. A file with an issue links to it.
+Click a file to open **Overview**, **Timeline**, **Judge** and **Mutation** below the row. Overview gives the
+reasons, timed run count and time of the last run. Point at the time for the date. You can still sort by
+**Runs** and **Last run took** in the sort list. The runs are those of card Test steps, of
 whole-suite runs (Run full test suite, Push landed, and the suite of a release) and of runs of chosen files by hand,
 and the times the test-speed survey saved in `.conveyor/test-times.json`. A file that only a run by hand ran shows as
 run, with its result, and the page says "run by hand" for that run. The page names only a run of the whole suite as the
 last whole-suite run, never a run by hand. A file with no time yet shows
-"Not timed yet" in place of its timing figures and comes after the timed files. It still shows its Mutants caught,
-and a sort by Mutants caught puts it among the other files. A file with clock times only shows "Wall
+"Not timed yet" in place of its timing figures and comes after the timed files. It still shows **Mutants**,
+and a sort by **Mutants** puts it among the other files. A file with clock times only shows "Wall
 only": its test runner's report gives no CPU seconds, so its CPU columns and Last runs show a dash. A file that only whole-suite runs run
 (`wholeOnly` in the pack's `test.files`) shows "Whole suite only". Such a file starts other test files, and each of
 them is timed on its own. It shows "Runs other test files". It never shows Slower than usual or Waits, and you cannot
@@ -4201,11 +4248,11 @@ Each file of the Card Spine (the pack's `test.cardSpine`, see
 lists, the filters get "Spine" with the number of those files. Click it to show the Spine files only. With no Spine
 set, the page shows no Spine chip and no Spine filter.
 
-The table shows its first 100 rows. Under them, **Show 100 more** adds 100 rows and **Show all (N)** shows all N
+The table shows its first 50 rows. Under them, **Show 50 more** adds 50 rows and **Show all (N)** shows all N
 files. The search, the filter chips and the sort use all the files, not only the rows on the page. The row of a file
 that you open stays in the table, also when it comes after the first rows.
 
-A Wall only file has no CPU seconds because no test runner's report gives CPU time. The status says why and names the
+A Wall only file has no CPU seconds because no test runner's report gives CPU time. Overview says why and names the
 runner from the pack's `test.report`. With no `test.report`, the clock time came from a `TESTRUN sec` line of your test
 command with no CPU seconds. CPU seconds come from a `TESTRUN sec` line that `conveyor/tools/testtime.sh` prints, or
 that the pool worker of `test.poolCommand` prints for each file.
@@ -4218,7 +4265,7 @@ apply, and shows none. Then wrap each test file's run with the helper in your te
 file times).
 
 A Whole suite only file costs more than its own time. A card's Test step never runs it, so a change to it is tested
-only by a whole-suite run. The status gives the CPU seconds of the newest whole-suite run on record. To fix it, open
+only by a whole-suite run. Overview gives the CPU seconds of the newest whole-suite run on record. To fix it, open
 its row and click **Make it run alone**. The issue asks a card to make the file run by itself, or to move what it runs
 into test files that the runner can list, and to keep what it tests. Before the card goes to review, Conveyor checks
 two things. The pack must no longer mark the file `wholeOnly`. The file must pass when it runs alone with the change,
@@ -4240,9 +4287,9 @@ Conveyor gives each failure a verdict. Flaky: the case failed, then passed when 
 main too. Slow means the case ran out of time in a file the card did not change.
 Card: the card's own change made it fail, so the test did its job. Fails often counts the flaky, slow and main
 failures, and the failures from before Conveyor kept verdicts ("no verdict on record"). It never counts a card
-failure. The status of the file says the kinds as count tiles after "Failed:", for example **1** flaky and **1**
+failure. Overview shows the kinds as count tiles after "Failed:", for example **1** flaky and **1**
 failed on main too. A flaky count is amber and a failed on main too count is red.
-The status of a file with a catch says the Caught count, for example "caught 3 card changes". Card failures show
+Overview gives the Caught count, for example "caught 3 card changes". Card failures show
 apart, as "failed on 3 card changes". Point at that text to see the cards. A card failure counts in Caught only when
 its card landed and its landed change did not change the file. A case can also have the
 verdict "a build machine fault": it failed on main too, but its inputs did not change since it last passed, or the
@@ -4312,16 +4359,16 @@ step (than its last runs, when the run on main's code gives no CPU seconds).
 Conveyor also finds proxy checks with no model and no test run: it reads each test file of the default branch. A line
 that starts another test file or the suite runner is a proxy check. The suite runner is the pack's `test.command` or
 `test.full`, `.conveyor/test-full.sh`, or the suite runner of the Conveyor engine, and a test file is a path with `.test.` in its name. A line that calls a poll helper is a proxy check too. The poll helpers are in the pack's `test.pollHelpers`
-(`wait_until` when it is not set). The row of such a file shows the chip "Proxy checks" with the line numbers. Point
-at the chip to see the text of each line. Next to the chip, each line says what it does and gives the comment that
+(`wait_until` when it is not set). Point at the "Proxy checks" chip for the line numbers and text.
+In Overview, each line says what it does and gives the comment that
 says why: the comment at the end of the line, or the comment lines just above it. When there is no such comment, the
-line says so. In the Status cell, each chip and each line wraps, so the column stays narrow. When the table is
+line says so. When the table is
 wider than the panel (for example, a Small panel), the other columns (including File) scroll sideways while the Status
 column stays at the right edge of the panel, so you can read it without scrolling. Click the "Proxy checks N" filter chip to see only these files. A command that is only text in a
 heredoc can also show as a proxy check.
 
 A file with no run on record shows "Never run". A file whose runs are all before the test history start ran, so it
-does not show "Never run". When Conveyor can tell why, the status says it: the pack's
+does not show "Never run". When Conveyor can tell why, Overview gives the reason. The pack's
 `tests.patterns` or the test command do not match the file, loading the file fails (with the error), or the file is
 skipped (with its skip markers). Open its row for two actions. **Make it run** opens an issue that asks a card to
 make the test command run the file, or to fix what stops it. After the Test step of the card, Conveyor checks that
@@ -4335,7 +4382,7 @@ results. It runs no file that the pack marks `wholeOnly`. `conveyor.sh tests rec
 results of files that you ran with another command. The page shows such a run as "run by hand", with its result. The
 two commands are in [Commands](commands.md).
 
-The Mutants caught column shows the newest mutation check of a file, as "14 / 20": the check made 20 small changes
+The Mutants column shows the newest mutation check of a file, as "14 / 20": the check made 20 small changes
 (mutants) to the code that the file tests, and the file failed on 14 of them. The column shows a dash until a check of
 the file finishes with at least one mutant. It also shows a dash after a failed check or a check that ends with no
 mutants. Point at the count to see when the check ran and on which commit. A check that runs, waits in the
@@ -4356,7 +4403,7 @@ names. A row that a case name found shows that case beside the file name. The se
 
 On a phone, the table has no heading row. Each test file is a block. The first line has the checkbox and the file's
 name. Then come the figures, three to a line, each under the name of its column. Then comes the status, on its full
-width. A long note in the status shows only 2 lines: open the file to read all of it in Overview. The bar above the
+width. Open the file to read its notes in Overview. The bar above the
 table has the checkbox that selects every file that matches. To sort the table on a phone, pick a column in the
 **Sort by** list in that bar. It sorts as a first click on that column heading does. Click **Reverse** to reverse
 the order, as a second click on the heading does.
@@ -4517,11 +4564,12 @@ deleted file,
 these are the test files that the review of its card named.
 
 A test file deleted from `main` outside Optimize is not in the File Explorer table. It does not count in the Explorer
-figures or the Tests tab badge, and it has no selection checkbox. It appears under **Deleted from main** in the view of
+figures or the Tests tab badge, and it has no selection checkbox. **Historical Deleted** shows the file, its last recorded CPU time, last run and notes in the view of
 the edits, separate from **Removed by Optimize**. Click its name to open its read-only history. You can inspect its
 runs, Timeline, test edits, past Judge reports, mutation records and kept failure output, with no action buttons that run or change the file.
 
-In the view of the edits, click a count or its tab to open **Test Edits**, **Removed by Optimize**,
+In the edits view, each list opens with up to 50 rows. Click **Show 50 more** for the next page.
+Click a count or its tab to open **Test Edits**, **Removed by Optimize**,
 **Historical Deleted** or **Recent actions**. All except Historical Deleted share a search box. The tabs keep
 your search and filters. Click a tracked file in an edit or a merge to open it in File Explorer.
 
@@ -4576,7 +4624,8 @@ test that still covers each case of the file. Each file of an action on many fil
 its own answer. At most 3 test actions run at once. The others wait as queued and start in the order asked. Stop
 takes a queued one off before it starts.
 
-The three boxes in **Test Settings & Auto-file** show where each setting is saved.
+**Test Settings & Auto-file** puts the model seat beside the limits and survey. The rule cards are below them.
+Each box shows where its settings are saved. To change the seat, pick the CLI, model and effort, then click **Save seat**.
 
 - **Tests Model Seat** shows the CLI, model and effort that Judge and Explain the slowdown use. It
   is saved in the control record. "In force" shows the saved model, as the measures CLI, Model and Effort, only while
@@ -4595,7 +4644,7 @@ The three boxes in **Test Settings & Auto-file** show where each setting is save
   filed" (`conveyor/README.md`, The test-speed survey).
 - **Auto-File Rules** has a switch for each rule. Click **Enabled** or **Paused** to change it, then **Save**.
   The main switch for the test rules (`conveyor.sh testrules`), their guards and their fields are saved in the
-  pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
+  pack file. The preview of what the rules matched is under the switch. Open **Guards and filing log** below the rules.
   A rule with the measure `budget` shows no fields, only a line that says it is ignored: no test file has a CPU budget.
   Each log line shows its time, the chip "Filed" with the issue link or the chip "Stopped" with the measure By (the
   guard), the measure Rule and the file, with the rule and the file as code, then the reason. Each is in a box of its own (`conveyor/README.md`, Test actions).
@@ -4615,8 +4664,9 @@ files and of whole-suite runs on record. Under it, three steps show where you ar
 
 Four tiles count the test files of each class: **Spine candidates** (with their total run time), **Release Tier**,
 **Never failed** and **No run on record**. A file with too few runs counts with no run on record, and the plan keeps
-it. Press a tile to see its files, 100 at a time, with **Show 100 more** and **Show all**. Press it again to close the
-list. Each file shows its run time, its runs and failures, the cards that changed it and the date of its last change.
+it. The list starts with all classes, 50 files at a time, with **Show 50 more** and **Show all**. Press a tile
+to see one class. Press it again or pick **All shown** to see all classes. Each file shows its run time, its runs
+and failures, the cards that changed it and the date of its last change.
 
 **Bulk assign** changes all files in the open class, or all classes if none is open. Search by path to narrow
 the list first. Choose **Spine**, **Keep** or **Remove**. Remove skips files that a kept file loads.
@@ -4660,10 +4710,9 @@ test files", and no tiles and no plan. Run the whole suite, or wait for the next
 
 The Diff Scan panel, in the **Diff Scan** view of the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
 Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
-started and how many warnings the scan found. Under that, a table lists the warnings in `items` of `release/run.json`
-(at most 20). The record keeps any further warnings in `more`. For each listed warning, the table shows its kind, its
-pattern, its severity, its file and line, and what it found. The Severity column shows only when a warning
-in the table has a severity, and a warning with none shows a dash in it. When the project is on GitHub,
+started and how many warnings the scan found. Under that, cards show the warnings in `items` of `release/run.json`
+(at most 20). The record keeps any further warnings in `more`. Each card shows the kind, pattern, file and line,
+and what the scan found. When a warning has a severity, the cards show it or a dash for one with none. When the project is on GitHub,
 the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
 projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
 
@@ -4677,9 +4726,11 @@ dismiss the false ones." Under that line, a legend explains each kind that the t
 built into `commitaudit.py`, a **Pattern** is one of the patterns file, and a **Cascade** is a file whose review
 findings came in a burst.
 
-The tiles show the range of commits and the counts of active and dismissed warnings. Choose a kind or search
+The tiles show the range of commits and the counts of active and dismissed warnings. **Active Warnings** shows
+all kinds and keeps your search. Choose a kind or search
 the warnings. **Reset** clears both filters. **Copy ref** copies the file path and line number when there is one.
-**Select all visible** and the box in the table head check the warnings in view that can go in a card.
+**Select all visible** and the box above the warnings check all matches that can go in a card, across pages.
+For a long list of dismissed warnings, click **Show 50 more** to see the next page.
 **Invert** reverses those checks. With a row checked, a bar at the foot of the screen shows the project,
 "N selected", **File a fix card** and **Clear**. Click **File a fix card**
 twice: the first click asks "Click again to file 1 fix card", and the second sends `conveyor.sh release-scan file` with
@@ -4946,15 +4997,18 @@ that wait for you, with the kind harm: for example, a review finding that names 
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
 With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 
-- **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
-  days unseen, a Real bug does not expire". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens the Rules view at the **Automation & Foreman** group that holds it, for the project that **Show** shows. Under it is the time when the Board read the list. When a read fails, the tab keeps the last list and that time.
-- **Checks & Auto-Fix** actions (`view=tools`): holds **Audit self-heal patterns**, **Check which are fixed**, **Fix comments with <fixer>**, their run boxes, and the **Queued follow-up sort log** outside the title line.
-  **Audit self-heal patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
+- Each view starts with its name, the project and the active count. The line below gives the expiry
+  and when the Board read the list. Real bugs never expire. **What is a self-heal?** opens the guide.
+  **Rules › Self-heals** opens **Automation & Foreman** for the project in **Show**. Set **Self-heals expiry** there.
+  When a read fails, the tab keeps the last list and its read time.
+- **Checks & Auto-Fix** actions (`view=tools`): holds **Audit patterns**, **Run check now**, **Run comment fix with <fixer>**, their run boxes, and the **Queued follow-up sort log** outside the title line.
+  **Open results** takes you to **Tests** › **Commit Patterns** without starting a scan.
+  **Audit patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
   click it, then click it again. The Tests tab of that project then opens (on Control Tower v2, at **Commit
   Patterns**), and its Commit patterns box shows the scan
   ([Tests page](#tests-page)). When the tab shows more than one project, the button is off: pick one project in
   **Show**. When the build machine refuses the scan, the note under the header says why.
-  **Check which are fixed** checks each open entry of the Self-heals list and of the Docs list against main as it is
+  **Run check now** checks each open entry of the Self-heals list and of the Docs list against main as it is
   now, and drops the fixed entries whose file main changed (`conveyor.sh heals check`,
   [Harm or self-heals](cards.md#harm-or-self-heals)). A fixed entry whose file did not change stays on its list,
   marked for you to read. N in the ask, and the step cards, count the entries of the two lists. Click it, and it says "Click again
@@ -4971,12 +5025,12 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   own words, with what looks like a credential left out. That call's prompt, output and error output are kept, readable
   by the build machine's user alone, in `healscheck-failed/` (`ask`, `out` and `err`) beside `healscheck.json` in the
   state folder, until a later check fails. When they cannot be kept, the reason says so. When the tab shows more than one project, the
-  button is off, as **Audit self-heal patterns** is. When the build machine refuses, the note under the header says why.
+  button is off, as **Audit patterns** is. When the build machine refuses, the note under the header says why.
   After a check, the line "last check <date> <time>, N fixed of M, K of them docs" shows under the button. N and M
   count the two lists, and K is the part of N from the Docs list. A check that did not read the Docs list shows no
   "of them docs".
-  **Fix comments with <fixer>** fixes the open `cleanup` entries about a comment, a file header or doc text, with no
-  card (`conveyor.sh heals fix`, [Commands](commands.md)). The button names the fixer's model, such as **Fix comments
+  **Run comment fix with <fixer>** fixes the open `cleanup` entries about a comment, a file header or doc text, with no
+  card (`conveyor.sh heals fix`, [Commands](commands.md)). The button names the fixer's model, such as **Run comment fix
   with Haiku**. Click it, and it says "Click again to fix N comment entries
   (about $X)". N counts the entries that a run takes now: the entries of kind cleanup that name a file on main and
   have one of the words "comment", "header says", "doc says", "docs say" or "describes". The cost is N times the
@@ -5004,15 +5058,12 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
   `view=docs`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
   message; **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
-- **Tiles** (on **Overview & Areas**): **On the list**, with the issues and audits the entries come from (click to open
-  **Entries**). **Ready to batch**: the areas with 10 entries or more. **Seen again, last 7 days**: a sighting starts
-  the days of an entry again. **Leave in 7 days**: the entries that leave the list in 7 days or less. They stay in the
-  dropped entries. **Moved up to harm, 30 days**: the entries moved up in the last 30 days whose card has not landed or
-  closed, also those that a review found again later. When its card lands or closes, an entry leaves the tile. It stays
-  in **Dropped & Harm** with its card, or stays on the list if a later review put it back there.
-  Click **Seen again**, **Leave in 7 days**, or **Fixed, file unchanged** to jump to **Entries** filtered to what the
-  tile counts, with a line above the rows naming the filter and **× clear** to remove it. Click **Moved up to harm, 30
-  days** to jump to **Dropped & Harm**, where active harm cards sit above the dropped history.
+- **Overview & Areas** has six tiles. **Active** opens all entries. **Real Bugs** shows only harm findings.
+  **Seen Again** counts entries seen again in the last 7 days. **Leave in 7d** counts those with 7 days or less
+  left. **Unchanged** counts entries marked fixed whose file has not changed. Click one of these three tiles to
+  open **Entries** with that filter. **× clear** removes it.
+  **To Harm (30d)** opens **Dropped & Harm**. It counts findings moved up in the last 30 days whose card has
+  not landed or closed, including findings a review found again. The chip counts stuck cards.
   In **Dropped & Harm**, **Moved up to harm (30d)** lists blocked cards and cards with no record first.
   After the card id, a badge shows the card's state: **in flight** or **queued** (grey), or **blocked** or **no
   record** (red). A blocked card or one with no record gets **Queue again**: click it, then click it again. It runs
@@ -5020,10 +5071,6 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   note line under the header shows the answer. A snapshot of an older engine has no state: the row shows no badge and no button.
   A move that a later review listed again keeps its badge but has no **Queue again**: that review took its finding out
   of the dropped record, so `heals harm --again` has nothing to queue.
-  **Fixed, file unchanged**: the entries that the last check calls fixed, but whose file main did not change after
-  the entry. Read these. Click the tile to jump to **Entries** filtered to them.
-- **Checks & Auto-Fix** (`view=tools`): holds **Check which are fixed**, **Fix comments with <fixer>**, **Audit
-  self-heal patterns**, their run boxes, and the **Queued follow-up sort log** outside the header.
 - **Check which are fixed** box: on **Checks & Auto-Fix**, after a check started. It shows the state (**Running** and its
   minutes, **Done** with its date, time and duration, **Stopped** or **Failed**), main's commit and the cost (so far,
   while it runs). Until the check is done, three step cards show how far each step is, with "done / of" and a bar:
@@ -5058,14 +5105,14 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   lines: the entries that each model fixed, judged or took with its cost, the cost for each entry, and the commits
   that landed. A landing that failed shows its reason. Under them, the entries that the run took off the list, each
   as the dropped entries show it, with its chips and the comment before and after.
-- **Overview & Areas** (`view=areas`): splits area cards into **Ready to batch** (10 entries or more) and **Below
-  threshold**, each with its name, its count, and an age bar in three parts of the
-  days. When the area's group differs from its name, the card shows the group too. The legend gives each part's days, or its hours when an entry stays on the list for less than 3 days. A screen reader reads the count of each part. The card also shows the
-  kinds of its entries with their counts, "Ready to batch" at 10 entries or more, else "N more to batch", and
-  **Review batch**, which opens the batch sheet for the area. An entry has the area of the file that its finding names
+- **Overview & Areas** (`view=areas`) groups areas under **Ready to Batch** (10 entries or more) and
+  **Below Threshold**. Each card gives the group, area, entry count and how many more entries would reach 10.
+  The age line counts entries by days, or hours for short expiry settings. To review the area, click
+  **Batch area** or **Review batch**, which opens the batch sheet. Below the threshold, **View** shows all kinds of entries
+  for that project and area. An entry has the area of the file that its finding names
   ([Harm or self-heals](cards.md#harm-or-self-heals)). The **No area** card shows only when an entry has no area.
   Search by area name or group. Sort each group by **Most entries**, **Most real bugs** or **Area name**.
-  The bar above the kind buttons shows the share of each kind. Click the **Ready to batch** tile to clear the
+  The bar above the kind buttons shows the share of each kind. Click the **Ready to batch** button to clear the
   search and go to the first area ready for a batch.
   Click a kind pill on an area card to jump to **Entries** filtered to that area and kind. The line above the rows names
   the area and the kind, and the toolbar's area menu and kind chip match them. A pill and a tile do not filter together:
@@ -5073,32 +5120,33 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   and the sort. When **Show** picks another project, the filter ends.
 - **Entries** (`view=entries`): a search (finding, file or card), **Area** filter, **Sort** (**Leaves soonest**, **Newest**, **Seen most**, **Area**)
   and a filter chip for each kind with its count: **Waits longer**, **Runs again**, **Text fixes itself**, **Extra
-  work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each list row shows the
-  finding's level, its title, its kind, its file and line, its area, the issue it was found on (the card, for a card
-  with no GitHub issue) and, when it was seen again, a green count tile such as **2×** seen. At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "does not expire" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. When more
-  than 100 rows match (the search, the area menu, the chips, the tiles and the sort use all the entries), a line above the first row
-  shows "Showing N of M" (the N rows on the page, of the M rows that match), **Show 100 more** and **Show all (M)**.
-  **Show 100 more** adds the rows under the last row and the page does not scroll. When all rows show, the line reads
+  work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All kinds** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All kinds**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each list row shows the
+  finding's level, kind and area above its title, then its file and line, the issue it was found on (the card, for a card
+  with no GitHub issue) and, when it was seen again, a green count tile such as **2×** seen. At the right, "N d left" shows the days left. The text is amber at 7 days or less. A **Real bug** shows "does not expire", is in no **Leave in 7d** count, and comes last in **Leaves soonest**. When more
+  than 50 rows match (the search, the area menu, the chips, the tiles and the sort use all the entries), a line above the first row
+  shows "Showing N of M" (the N rows on the page, of the M rows that match), **Show 50 more** and **Show all (M)**.
+  **Show 50 more** adds the rows under the last row and the page does not scroll. When all rows show, the line reads
   "Showing all M".
 - **Dropped & Harm** (`view=dropped`): promotes **Moved up to harm (30d)** with blocked and no-record harm cards
-  (**Queue again**) first, above a searchable, reason-filterable **Dropped history** list (**All**, **Moved up to harm**,
+  (**Queue again**) first, above a searchable **Dropped History** table with reason filters (**All**, **Moved up to harm**,
   **Fixed on main**, **Expired**, **Dropped by you**), newest first.
   The stripe on each harm card shows its level. **Stuck only** hides cards that need no action.
-  In **Dropped history**, **Reset filters** clears the search and reason. **Copy** copies the file, line and title.
+  In **Dropped History**, **Reset filters** clears the search and reason. **Copy** copies the file, line and title.
+  Expand a finding to read its notes and proof when available.
   When there are more than 50 matching dropped entries, it shows the newest 50 rows first. A line at the bottom shows
   "Showing N of M" and **Show 50 more** (or the remaining count) to load the next page. Live refreshes keep your open
   rows and page size. When you change the filter or pick another project in **Show**, the list returns to the first 50
   rows. The live snapshot keeps all 30-day **Moved up to harm** entries, every row from the latest fix run, and the
   newest 200 remaining dropped entries. The badge and header show the exact total count; when entries are left out, the
-  header also shows how many are loaded and the footer shows how many are not loaded. The **Moved up to harm, 30 days**
-  tile and section read all 30-day harm entries (from both dropped and re-listed expired marks). Each dropped row shows its
-  file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
-  with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
-  and a card ID (a card filed with no issue) is a chip with no link. Then come the judge's reason
+  header also shows how many are loaded and the footer shows how many are not loaded. The **To Harm (30d)**
+  tile and section read all 30-day harm entries (from both dropped and re-listed expired marks). In Dropped History,
+  **Reason** shows a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green) and
+  **Issue / Card** shows the issue link, such as #77, or a card ID with no link. The card is the one filed for
+  the entry or the one that fixed it. Each row shows the file and line. Expand the finding to read the judge's reason
   and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and the second reader's reason,
   such as Sonnet's.
   An entry that a landed card fixed does not, also when a check marked it before.
-  Before the kind of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
+  After the kind and area of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
   or "Check: unsure" with the date of the check.
   An entry that a fix run left open has the chip **Still open**, with "not a comment job" when its fix needs a code
   change. An entry that a fix run fixed shows in the dropped entries with **Landed · Haiku, judged** or **Landed ·
@@ -5108,14 +5156,14 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   and a stale entry keeps **Already fixed · dropped** without the second model's chip. When the judge
   gave a grade other than correct, a chip gives it, such as **Judge: not true**. Under a landed entry, **Was** gives
   the comment lines before the change, struck through, and **Now** gives them after it.
-- **Detail panel**: click a list row on **Entries** to show it beside the list. Rows in **Dropped & Harm** do not open the detail panel: they show their reason and proof in the row. In a wide window, it stays in view while you scroll the
+- **Detail panel**: **Entries** opens the first matching row beside the list. Click another row to read it. Rows in **Dropped & Harm** do not open the detail panel: they show their reason and proof in the row. In a wide window, it stays in view while you scroll the
   list, and a panel taller than the window scrolls in itself. In a narrow window or column, clicking a row opens the
   detail in a drawer over the list. **Back to list** or **Esc** closes it and returns focus to that row without moving
   your place in the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, **The judge's reason**, the guard for an Already guarded entry (**Guarded by**),
   the **Proof**, the **Suggested Fix** if the review gives one, and the entry's history.
-  In the **Inspector**, **Copy** copies `file:line — title`. **Reset filters** clears the search and all entry filters. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
+  In the entry detail panel, **Copy** copies `file:line — title`. **Reset filters** clears the search and all entry filters. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
   then Sonnet" or "Haiku" with the default readers; "the first reader" and "the second reader" when no model of
   that check is on record; the date and main's commit), why, and for a fixed entry its file with "no change since the
   entry". For an entry that a fix run left open, **Last fix run** gives its chips, the reason and, when there is one,
@@ -5126,7 +5174,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   entry gets its own follow-up card at once and leaves the list. A card whose finding names a pipeline file is held
   for your yes, as a review follow-up is. A Real bug entry is already a harm finding, so on its row and in its
   detail panel the button reads **Queue harm card**: click it, then click it again, and it runs `conveyor.sh heals
-  harm <id>` as **Move up to harm** does. **Drop now** takes the entry off the list now, and it
+  harm <id>` as **Move up to harm** does. **Drop entry** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
   **Batch fix**, **Move up to harm**, **Drop selected** and **Clear**. With only Real bug rows checked,
   **Move up to harm** reads **Queue N harm cards**. The second click confirms the full count. The Board sends up
@@ -5153,18 +5201,22 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
+- **SSOT Drift**, **Silent Fallbacks** and **Guard Conflicts** keep the scan bar, count tiles and tabs even with
+  no findings. Use the tiles or tabs to see open, filed or dismissed findings. Filter open findings by condition
+  or priority, or search their text. **Show 50 more** adds 50 rows. With all projects in **Show**, you can read findings across
+  projects. Pick one project to run an audit or change a finding.
 - **SSOT Drift** (`view=ssot`) compares copies with their source at one commit
   ([Harm or self-heals](cards.md#harm-or-self-heals)). Enter a repository path such as `app/[slug]` to scan one area.
-  Click **Run SSOT audit** twice. Step cards show progress above earlier results.
+  Click **Run SSOT Drift audit** twice. Step cards show progress above earlier results.
   You can also stop the audit with **Stop** on the Tests tab.
   The coverage banner counts the groups the judge reviewed and lists skipped file counts.
   Filter by **Diverged**, **Bypass** or **Exact copy**.
   Select two or more findings and click **File N selected as batch** to file held cards.
   Conveyor groups findings by area up to `rules.batchsize` per card. Each card takes the highest priority in its group.
-  For one finding, open **Card spec** and select **File held** or **File & queue** twice.
+  For one finding, open **Preview card spec** and select **File held** or **File & queue** twice.
 
 - **Silent Fallbacks** (`view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
-  Choose one project and enter an optional area path. Select **Run fallback audit** twice to start a bounded scan.
+  Choose one project and enter an optional area path. Select **Run Silent Fallbacks audit** twice to start a bounded scan.
   The tab shows **LIVE** during the run and the open count afterward. You can stop the audit.
   Filter by **Hides failure**, **Masks missing** or **Silent degrade**.
   Read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
@@ -5173,7 +5225,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Check **Filed & Landed** for verification results.
 
 - **Guard Conflicts** (`view=guards`) shows where a guard blocks a feature or conflicts with another guard.
-  Choose a project and select **Run guard audit** twice.
+  Choose a project and select **Run Guard Conflicts audit** twice.
   Filter by **Breaks feature**, **Contradicts guard** or **False positive**.
   Read **Trigger** and **Broken functionality**, then compare the two verified quotes.
   Edit the card or select several findings to file a held batch. If a fix relaxes a security guard or
@@ -5183,11 +5235,11 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 
 For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
 The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
-as you type. **Reset** clears the search and the condition filter.
+as you type. **Reset** clears the search and the priority or condition filter.
 
 Compare the verified quotes side by side. **Copy** copies the code without the line numbers.
 If **SSOT Drift** warns that a quote may be cut, open the source file to copy the full code.
-Open **Card spec** to edit one card, or select **Expand all specs** to review all visible cards.
+Open **Preview card spec** to edit one card, or select **Expand all specs** to review all visible cards.
 To dismiss a finding, open **Dismiss**, enter a reason and select **Dismiss as intentional**.
 
 **Select all visible** checks the matching findings. **Invert** switches the checks on those findings.
@@ -5198,7 +5250,7 @@ Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and ski
 The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerprint changes.
 If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
 
-After a fix lands, run the audit's [`verify` command](commands.md). Read the badge under **Filed & Landed**.
+After a fix lands, run the audit's [`verify` command](commands.md). Read the **Verification** column in **Filed & Landed**.
 **Verified** means the check found no match in the original symbols or the guard accepted both saved and
 current inputs. **Still present** means the problem remains. **Could not verify** means the check lacked
 evidence or could not finish. A finding stays open if a later scan leaves it out.
@@ -5206,7 +5258,7 @@ evidence or could not finish. A finding stays open if a later scan leaves it out
 ### Batch sheet
 
 The batch sheet files the entries you keep in batch cards or docs sweep cards of at most `rules.batchsize` (10 at first) entries each. It opens from an area card's
-**Review batch**, from **Batch fix** in the "N selected" bar, from **Add to the <area> batch** in the detail
+**Batch area** or **Review batch**, from **Batch fix** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
 the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
 **Forward** or a reload opens it again with the same entries, and an entry you left out stays out. A link to it opens it with the entries of its area. When you leave out or add an entry there, a reload keeps that too. When **Show** picks another project, the sheet closes. On the other Board it opens in place of the page. From the bar, the sheet holds the rows you checked. It
@@ -5228,7 +5280,7 @@ the bar says to check the entries of one project only.
   filing into sequential waves of at most 400 entries, showing live wave progress. If a later wave fails, already
   filed waves leave the sheet and only unfiled entries remain kept. A note at the bottom shows the wave count and a
   **Keep first 400** button to trim kept entries to one wave.
-  **Cancel** and **Self-heals list** go back to the page. The focus goes back to the control that opened the sheet. When a reload or **Forward** opened it, the focus goes to the area's **Review batch**, or to its **File docs sweep card**.
+  **Cancel** and **Self-heals list** go back to the page. The focus goes back to the control that opened the sheet. When a reload or **Forward** opened it, the focus goes to the area's **Batch area** or **Review batch**, or to its **File docs sweep card**.
 - **Entries**: "Entries kept N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep
   shows no kind and no days left: each is docs drift, and the docs list never expires. Clear the checkbox to leave an entry out. The entry stays in

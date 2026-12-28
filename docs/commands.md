@@ -746,7 +746,7 @@ Tests:
   the scan's skipped lines with the reason. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
   `--diff`). A scan of the self-heals can also propose self-heals to move up to harm, to drop, or to fix as a batch.
   It never changes the self-heals lists. The Board's Commit patterns drawer shows these proposals. Its buttons run
-  `heals harm`, `heals drop` and `heals batch` on the entries that you pick, and **Audit self-heal patterns** on the
+  `heals harm`, `heals drop` and `heals batch` on the entries that you pick, and **Audit patterns** on the
   Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
@@ -871,7 +871,17 @@ Tests:
   `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
   Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address. For a page that runs
   scripts, `--data` gives the page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
-  with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
+  with a `panels` object. For Tests, include `panels.tests.data.tests` with its `files` list.
+  Suite Reset also needs the report in `panels.tests.data.tests.reset`. For Self-heals, include the
+  list of projects and their rows in `panels.declined.data.heals`.
+  You can also give either command the installed Board's `data.js` with `--data`. Both commands
+  read the Tests and Self-heals rows it refers to from the projects on that host.
+  If the Board asks for rows with `/part?repo=sample&tab=tests`, put the full JSON reply in the
+  snapshot's `api` object under `api/part/tests/sample`. Use `api/part/heals/sample` for Self-heals.
+  Replace `sample` with the project name. Both tools use `api/part/<tab>/<repo>` for each such read.
+  A Tests reply has `panels.tests.data.repo`, `testsSource` and `tests` in the same data object.
+  Set `testsSource` to the snapshot's `testsRev`. A Self-heals reply has `panels.declined.data.heals`.
+  Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
   that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. `shots` refuses that
   page with no `--data` only when no `data.js` file is in the same folder. With a `data.js` file there, as with the
@@ -887,7 +897,11 @@ Tests:
   scripts still gets its `--data` file checked, and a file with no `panels` object stops the run, but `shots` serves
   only the page's HTML and no `data.js`. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
-  it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
+  it runs. The card goes on if the run fails. These exit codes tell why:
+  - 1: The Board did not draw the view within 20 seconds, its code failed or the rows were missing.
+    `shots` prints the view, the text on the page and the addresses that failed. It keeps the other pictures.
+    Missing rows, a wait for rows that times out and a browser that fails to start cost no try.
+    A script that fails counts as a try.
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
   - 4: the browser ran past 120 seconds, and the command stopped it and all its processes.
   - 5: the card already ran `shots` 3 times in this round. Each fix round starts a new count.
@@ -1098,7 +1112,7 @@ identify a batch or let a card take its findings back on a retry.
   During a split, Conveyor lets the current check finish and keeps the branch if more checks remain. When no fix
   runs, it exits 2. `heals fix stop <run id>` stops the fix only when its `id` in `healsfix.json` is `<run id>`.
 
-  On the Board, **Fix comments with <fixer>** on the Self-heals tab runs `heals fix`, and **Stop the fix run** runs
+  On the Board, **Run comment fix with <fixer>** on the Self-heals tab runs `heals fix`, and **Stop the fix run** runs
   `heals fix stop <run id>` ([Self-heals tab](board.md#self-heals-tab)).
 
 Findings that repeat:
@@ -1513,6 +1527,10 @@ Lanes and the Foreman:
   is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
   branch. In a research lane, `research-file --view <issue>` reads one issue by number from the project
   repository and prints its title, state, labels, body and comments as JSON.
+  In either lane, run `research-file <title> [--mockup <file> | --no-mockup "<reason>"] [--attach <file>] < <body>`.
+  Use the same options for body edits. The pack setting `review.pageFiles` names paths that need a design or a reason.
+  For several views use `--view-click`, `--omit-view` and `--last`. Run `research-file --mockup-update <issue> <file>`
+  to replace the design. See [Lane files](lanes.md#lane-files).
   `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
   repository, refusing bodies over 65,536 characters or another repository's issue. In a research lane,
   `research-file --release <issue>...` releases up to 20 held issues in the project record, refusing missing or
@@ -1662,6 +1680,8 @@ Reading the belt:
   processor time in seconds). Such a fork spun on a core, and may spin still. `conveyor.sh doctor` shows a `warning:` line for each one,
   with its pid, its age, its processor time and the `kill` command that stops it.
 - `status [--json]` prints one view of the project from local state without a Foreman session, model calls, GitHub calls, or a background snapshot build. It shows the loop state (`running`, `paused`, `paused by guard`, `paused by daily limit`, `stopped`, and `pauseUntil` when set), machine pause state, engine version and commit, cap usage (`N/M`), cached weekly and five-hour usage guard percentages, queue counts (`ready`, `waiting`, `held`, noting when open issues are unknown), unpushed landed commits, active belt cards (issue or card ID, step, elapsed time, model, and title), and the Needs you count with one-line reasons. Add `--json` to print a stable JSON object for scripts.
+  If Conveyor cannot read `host.json`, the status report says so. If an update setting is invalid, `status` and
+  `snapshot` write the reason to standard error.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
   When a card lands a commit, Conveyor asks the model to compare it with the issue and write release notes.
   It skips split slices and review follow-ups. Use `conveyor.sh control rules relnotes=off` to stop these calls.

@@ -13,6 +13,7 @@ import signal
 import subprocess
 
 import dashboard_server_base as _base
+import dashboard_server_push as _push
 import dashboard_server_ssh as _ssh
 from dashboard_server_base import (
     ACCOUNT,
@@ -188,6 +189,8 @@ def control_ok(body):
             and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args']) and _base.undoes_ok(body)):
         return False
     a, v = body['action'], body['args']
+    if a == 'ask-push' and 'setup' in body:
+        return False
     # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold
     released = a == 'hold' and v[:1] == ['--released']
     if released and not (len(v) > 2 and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[1])):
@@ -197,7 +200,7 @@ def control_ok(body):
         return (1 <= n <= 50 and all(ISSUE.fullmatch(x) for x in v)) or (n == 1 and body['args'] == v and _base.REDCARD.fullmatch(v[0]) is not None)
     # Each group returns None only for actions it does not handle. A refusal is final.
     for check in (_loop_ok, _suite_ok, _seat_ok, _policy_ok, _blocked_ok, _finding_ok,
-                  _issue_ok, _release_ok, _settings_ok, _test_ok, _filing_ok):
+                  _issue_ok, _push.push_ok, _release_ok, _settings_ok, _test_ok, _filing_ok):
         result = check(a, v)
         if result is not None:
             return result
@@ -373,10 +376,6 @@ def _issue_ok(a, v):
 
 def _release_ok(a, v):
     n = len(v)
-    if a == 'full-test':  # Run full test suite (none), Push landed (push), Push anyway over the red run shown (anyway, its id)
-        return v in ([], ['push']) or (n == 2 and v[0] == 'anyway' and RUN_ID.fullmatch(v[1]) is not None)
-    if a == 'push-now':  # Push now: what landed, pushed with no full test run (pushtests() runs first, and runs test files only when the push check or Push after a combined test run asks; then the pre-push hook)
-        return n == 0
     if a == 'release-run':  # the Release panel's Release (the version typed), Draft notes and Run suite (prep, the version),
         # Release anyway over release-prep's red suite (anyway, the version), Release without tests (skip, the version) and
         # Stop (stop, the version of the run the panel shows: the engine stops no run of another version, so a late Stop never

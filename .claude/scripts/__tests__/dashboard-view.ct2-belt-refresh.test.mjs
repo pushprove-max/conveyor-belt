@@ -11,7 +11,7 @@ const test = cases(import.meta.url);
 test('Live Floor updates the open push as test files finish and leaves Tests at the hook', () => {
   const d = two(), part = d.panels.belt;
   const files = { done: [], chosen: ['a', 'b'], failed: [] };
-  const pushing = { stage: 'tests', started: iso(T0), updated: iso(T0 - 31000), files };
+  const pushing = { stage: 'tests', started: iso(T0 - 240000), updated: iso(T0 - 180000), files };
   part.data.pushes = [{ repo: 'sample', pushing, landed: [{ card: 'c1', title: null }],
     unpushed: [{ card: 'c1', issue: 1, since: iso(T0) }, { card: 'c2', issue: 2, since: iso(T0) }] }];
   pushing.cards = [{ card: 'c1' }, { card: 'c2' }];
@@ -26,14 +26,29 @@ test('Live Floor updates the open push as test files finish and leaves Tests at 
   w.sources[0].emit('panel', { id: 'belt', rev: 2, part, updatedAt: d.updatedAt });
   assert.equal(row.querySelector('progress'), bar);
   assert.equal(bar.position, 0.5);
-  assert.match(row.textContent, /1 of 2 test files.*1 failed/);
-  assert.match(row.textContent, /Data .* old/);
+  assert.match(row.textContent, /1 of 2 test files.*1 to check again/);
+  assert.match(row.textContent, /No sign from the push for 3 min/);
   assert.equal(row.querySelector('details[open]'), fold);
   assert.deepEqual(Array.from(fold.querySelectorAll('.title'), el => el.textContent), ['not known', 'Update the Board']);
+  delete pushing.cards;
+  part.data.pushes[0].unreachable = true;
   pushing.stage = 'hook';
   w.sources[0].emit('panel', { id: 'belt', rev: 3, part, updatedAt: d.updatedAt });
+  assert.equal(row.querySelector('details'), null, 'missing commit membership must remove both lists');
   assert.match(row.querySelector('.row-meta').textContent, /Push to GitHub/);
+  assert.match(row.textContent, /Cannot reach the build machine/);
+  assert.doesNotMatch(row.textContent, /No sign from the push/);
   assert.equal(row.querySelector('progress'), null);
+  // The row used to disappear as soon as the last landing was pushed.
+  const url = 'https://example.com/pull/42';
+  const push = part.data.pushes[0];
+  Object.assign(push, { pushing: null, unpushed: [], packLandAs: 'pr', landingPr: { number: 42, cards: 2, url } });
+  w.sources[0].emit('panel', { id: 'belt', rev: 4, part, updatedAt: d.updatedAt });
+  assert.equal(row.querySelector('a').href, url);
+  Object.assign(push, { landingPr: null, landingMerged: { number: 42, merged: iso(T0) } });
+  w.sources[0].emit('panel', { id: 'belt', rev: 5, part, updatedAt: d.updatedAt });
+  assert.equal(row.querySelector('a'), null);
+  assert.match(row.textContent, /Merged/);
 });
 
 // A refresh used to leave one card for a landing and lose the rest of the push.
@@ -45,7 +60,7 @@ test('Live Floor keeps one push per project and sends Push now for the waiting p
     return { repo, landed, unpushed: landed, fullTest: { command: true } };
   };
   const run = batch('sample', 8, '>'), wait = batch('widgetshop', 4, '.');
-  run.pushing = { started: iso(T0), sha: 'abcdef012', files: { done: ['a'], chosen: ['a', 'b'], failed: [] } };
+  run.pushing = { cards: run.landed, started: iso(T0), sha: 'abcdef012', files: { done: ['a'], chosen: ['a', 'b'], failed: [] } };
   wait.control = { rules: { push: true, pushbatch: true, pushbatchwhen: 5 } };
   belt.pushes = [run, wait];
   belt.cards = [belt.cards[0], { ...run.landed[0], landed: true }];
@@ -77,7 +92,7 @@ test('Live Floor keeps one push per project and sends Push now for the waiting p
   next(w, d);
   assert.equal(running.querySelector('details').open, false);
   assert.equal(running.querySelector('.fact-measure').textContent, started, 'failure must keep the push start time');
-  assert.match(running.textContent, /first\.test.*Main is red \(abcdef0\).*building.*In this push \(4\).*Waiting for the next push \(3\)/);
+  assert.match(running.textContent, /Commitabcdef0.*first\.test.*Fix cardin Build.*In this push \(4\).*Waiting for the next push \(3\)/);
   w.reply = record({});
   const now = () => waiting.querySelector('[data-act="push-now"]');
   now().click();
@@ -374,7 +389,7 @@ test('Card Inspector: volatile tokens/usd/live SSE updates keep Seats <select> a
   const inspTopBefore = $(w, '#card-inspect .insp-card .insp-top');
   assert.ok(selectsBefore.length >= 3, 'Seats & Actions Settings opened with <select> controls');
   selectsBefore[0].focus();
-  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: reading the code');
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: Reading app.js');
 
   // Emit volatile-only Belt SSE tick (tokens, usd, live): <select> nodes stay identical and summary patches in place.
   const s2 = mkSnap(2, 1, {
@@ -391,7 +406,7 @@ test('Card Inspector: volatile tokens/usd/live SSE updates keep Seats <select> a
   });
   assert.equal(w.document.activeElement, selectsBefore[0], 'focus stayed on the open seat <select>');
   assert.equal($(w, '#card-inspect .insp-card .insp-top'), inspTopBefore, '.insp-card patched in place');
-  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: changing the code');
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: Editing app.js');
   assert.match($(w, '#card-inspect .insp-card .insp-live').textContent, /5 model replies/);
 
   // Board-supplied seat change still updates Seats & Actions even when the Belt card is unchanged.
@@ -416,7 +431,7 @@ test('Card Inspector: volatile tokens/usd/live SSE updates keep Seats <select> a
   w.sources[0].emit('panel', { id: 'belt', rev: 3, part: s4.panels.belt, updatedAt: s4.updatedAt });
   frames(w);
   assert.equal($(w, '#card-inspect .insp-body > details.board-donewhen'), dwBefore, 'Done-when fold DOM node stayed identical across volatile tick');
-  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: running a command');
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: Running tests');
 
   // Switching to Steps & Timeline reflects the updated usd cost.
   $(w, '#card-inspect .insp-tabs [data-tab="steps"]').click();
@@ -459,7 +474,7 @@ test('Stages: skips hidden Belt list reconciliation and renders fresh rows when 
   assert.ok(belt.querySelector('.belt-stages .pcard[data-key="widgetshop:c9-99"]'), 'Stages view shows the new card');
   assert.equal(belt.querySelector('.belt-stages .pcard[data-key="widgetshop:c4-5"]'), null, 'Stages view dropped the removed card');
   assert.match($(w, '#card-inspect .insp-title').textContent, /Updated while in stages/);
-  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: running a command');
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: Running tests');
 
   // Switching back to List view reconciles and draws fresh rows.
   key(w, 'Escape');

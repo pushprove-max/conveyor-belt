@@ -44,6 +44,23 @@ These points cost the most when missed:
   Board's texts and the engine's reason texts follow `conveyor/rules/ste80.md`; `.conveyor/checks/readme-pages.sh`
   and `.conveyor/checks/readme.sh` check them on every card. On those pages the product is Conveyor, not Conveyor Belt (the plugin's name).
 
+## Filing an issue
+
+A card builds from its issue alone, on another machine. It has no access to your session, your reports or your files.
+These rules hold for each session that files an issue here: a lane, the Foreman or another CLI.
+
+- Put in all that the builder needs: the owner's words, `Benefit:` or `Guards:`, `## Design` for `## What to build`,
+  `## Cause` for a fix, and `## Done when` lines that a person can check.
+- A mockup or a picture that the owner approved is the spec. An issue for a page that has one is not complete without
+  it. File the issue held, store the HTML with `conveyor.sh mockup <issue> <file>` on the project's record (from another
+  machine: `foreman.sh ask <project> mockup <issue> <file>`), and only then write `Mockup: stored` on a line of its own
+  in the body. When you cannot store it, leave the issue held and send its number and the file's path to the Foreman.
+- When you change a mockup after that, store it again for each issue that is not built yet.
+- With no mockup for a change to how a page looks, write `Mockup: none (<reason>)`.
+- Do not name a path that only your machine has. Put the content in the body.
+- Write a dependency as `Depends on: #<n>` on a line of its own, with no other text.
+- Before you say that an issue is filed, read it again as its builder: is each file, picture, number and decision there?
+
 ## Tests
 
 - Tests run on the build machine, by the loop or by hand there. A session on the owner's Mac does not run them.

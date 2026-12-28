@@ -1,6 +1,34 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 
+# Slash prose used to block filing, and only parents with HTML passed attachments to their children.
+check_lane_attachments() {
+  local w=$1 out body
+  mkdir -p "$R/.claude/dashboard-old"
+  touch "$R/.claude/dashboard-old/data"
+  git -C "$R" add -f .claude/dashboard-old/data
+  body=$'Benefit: Compare p50/p95 for Claude/Codex/OpenCode 24/7.\nCompare Opus 4.5/4.6 at 50%/90%.\nCompare C++/Rust and C#/Java at +/-5.\nRead notes.txt and **.claude/dashboard-old/data**.\nSee **https://github.com/example/alpha/issues/7**.\nExample: `Depends on: #12`\n## Done when\n- Both times appear.'
+  out=$(cd "$w" && "$SRC/lanes/research-file" "Times" --attach notes.txt <<<"$body" 2>&1) || fail "refused slash prose: $out"
+  fx_in 'cardmockup "$STUB/part" 101 "{\"body\":\"Follow-up of #99: slice 1 of 2. Conveyor card c1-99\"}" &&
+    cardmockup "$STUB/review" 102 "{\"body\":\"Follow-up to #99 (Conveyor card c1-99)\"}"'
+  [ "$RC" = 0 ] && cmp "$w/notes.txt" "$STUB/part.attachments.d/notes.txt" &&
+    cmp "$w/notes.txt" "$STUB/review.attachments.d/notes.txt" && [ ! -e "$ST/mockups/99.html" ] || fail "lost parent attachments or invented a mockup"
+
+  # The nearer notes win even when the approved HTML comes with older notes.
+  echo '<p>approved</p>' > "$ST/mockups/7.html"
+  mkdir "$ST/mockups/lane-old"
+  echo 'old notes' > "$ST/mockups/lane-old/notes.txt"
+  echo lane-old > "$ST/mockups/7.bundle"
+  fx_in 'SLICEP=99 SLICEJ="{\"body\":\"Follow-up to #7 (Conveyor card c1-7)\"}"
+    cardmockup "$STUB/nested" 103 "{\"body\":\"Follow-up of #99: slice 1 of 2. Conveyor card c1-99\"}"'
+  [ "$RC" = 0 ] && cmp "$w/notes.txt" "$STUB/nested.attachments.d/notes.txt" &&
+    cmp "$ST/mockups/7.html" "$STUB/nested.mockup.html" || fail "parent files hid the ancestor mockup"
+
+  # A body replacement without --attach left stale files for later children.
+  out=$(cd "$w" && "$SRC/lanes/research-file" --edit 99 <<<"${body/notes.txt and /}" 2>&1) || fail "drop attachments: $out"
+  [ ! -e "$ST/mockups/99.bundle" ] || fail "removed notes still bound to #99"
+}
+
 rf_auth_stub() {
   # stub: records token env var name and argv for issue view/edit/create, refusing any wrong token.
   cat > "$STUB/rf-bin/gh" <<'EOF'

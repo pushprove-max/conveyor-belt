@@ -211,7 +211,7 @@
   // (heals batch|docs, .claude/scripts/dashboard_server_control.py), read from the Board's one copy of the control's
   // limits (DASH_APP.healsMax, parts/heals-audit.js). overBy(n): how many of n kept entries are past it, 0 when none.
   const most = () => window.DASH_APP.healsMax.batch, overBy = (n) => Math.max(0, n - most());
-  // An area card's age bar (ageBar(), parts/heals-page.js): the entries rs ({age, stays}, age in days or null) in three
+  // An area card's age line (ageLine(), parts/heals-page.js): the entries rs ({age, stays}, age in days or null) in three
   // parts by age, for days d, the days an entry stays unseen (a number, or null when not read). The parts end at whole
   // days, at least a day apart, and the last holds every older entry. Under 3 days, whole days would put the second end
   // at or past the day an entry leaves (healsexpiry(), conveyor/lib/heals.sh), so the parts end at thirds of the days, in

@@ -331,6 +331,12 @@ t_researchfiledirect() {
   cat > "$bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "$STUB/rf-gh"
+if [ "$2" = view ]; then
+  jq -cn --argjson n "$3" '{number:$n,url:"https://github.com/example/alpha/issues/\($n)",
+    state:(if $n == 99 then "OPEN" else "CLOSED" end),stateReason:"COMPLETED"}'
+  exit
+fi
+if [ "$2" = edit ]; then cat "$5" > "$STUB/rf-body"; else cat "$6" > "$STUB/rf-body"; fi
 echo 'https://github.com/example/alpha/issues/99'
 EOF
   chmod +x "$bin/gh"
@@ -341,13 +347,75 @@ EOF
   local -x CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> \"$calls\"; case \$CONVEYOR_CMD in control) printf '{\"start\":\"%s\"}\n' \"\$(cat \"$startf\")\" ;; 'control start '*) set -- \$CONVEYOR_CMD; echo \"\$3\" > \"$startf\" ;; 'control adopt'*) echo '{\"held\":[99]}' ;; 'plugin-issue --judge') echo 'project: own code' ;; esac"
   local -x PATH="$bin:$PATH"
 
-  # 1. Direct issue filing from the research worktree holds the issue and restores queue.
-  out=$(cd "$w" && CONVEYOR_RESEARCH_CLI=antigravity CONVEYOR_RESEARCH_DIR=$ld bash "$SRC/lanes/research-file" "Speed up scan" \
-    <<<$'Benefit: cuts scan time.\n## Done when\n- Scan completes in 1s.\n' 2>&1) || fail "direct research-file failed: $out"
+  # A missing page mockup used to reach gh. A failed store must stop it too.
+  local body=$'Benefit: cuts scan time.\n.claude/dashboard/index.html\n## Done when\n- Scan completes in 1s.'
+  mkdir -p "$R/.claude/dashboard"
+  touch "$R/.claude/dashboard/index.html" "$R/.claude/dashboard/example.js"
+  git -C "$R" add -f .claude/dashboard/index.html .claude/dashboard/example.js
+  tune '.review.pageFiles=[".claude/dashboard/"]'
+  echo '<html>private design</html>' > "$w/reports/research/tabs.html"
+  echo 'private notes' > "$w/notes.txt"
+  local -x CONVEYOR_RESEARCH_DIR=$ld
+  out=$(cd "$w" && "$SRC/lanes/research-file" "Page" <<<"$body" 2>&1) && fail "filed without mockup"
+  [[ $out == *--mockup*reports/research/tabs.html* ]] || fail "missing candidate: $out"
+  out=$(cd "$w" && "$SRC/lanes/research-file" "Path" <<<'reports/research/tabs.html' 2>&1) && fail "filed private path"
+  [[ $out == *--attach*reports/research/tabs.html* ]] || fail "missing path: $out"
+  out=$(cd "$w" && "$SRC/lanes/research-file" "Dependency" <<<'Depends on #12 (text)' 2>&1) && fail "filed unread dependency"
+  [[ $out == *'Depends on: #12'* ]] || fail "missing dependency form: $out"
+  out=$(cd "$w" && "$SRC/lanes/research-file" "Dependency" <<<'Benefit: the tabs match the mockup. Depends on: #4344' 2>&1) && fail "filed inline dependency"
+  [[ $out == *'line 1: write Depends on: #12'* ]] || fail "missing inline dependency form: $out"
+  out=$(cd "$w" && "$SRC/lanes/research-file" "Folder" <<<"${body%/index.html*}" 2>&1) && fail "filed page folder without mockup"
+  [[ $out == *'.claude/dashboard/ needs --mockup'* ]] || fail "missed folder without slash: $out"
+  touch "$ST/mockups"
+  out=$(cd "$w" && "$SRC/lanes/research-file" "Notes" --attach notes.txt <<<"$body" --no-mockup "data only" 2>&1) && fail "filed on store failure"
+  [[ $out == *'store failed'* && ! -e "$STUB/rf-gh" ]] || fail "gh ran or wrong refusal: $out"
+  rm -f "$ST/mockups"
+
+  # The issue starts held and its card gets the actual inputs, while gh gets only the names.
+  # Prose, tracked basenames and folders used to be refused as private paths.
+  body+=$'\nCheck CI/CD and/or example.js in .claude/dashboard. Part 1/3 runs 24/7.\nDepends on the host setting\nDepends on: #7, #9, other-org/tools#3'
+  echo '<nav><button onclick="document.title=1">Tests</button></nav><button onclick="document.title=2">Patterns</button>' > "$w/reports/research/tabs.html"
+  out=$(cd "$w" && CONVEYOR_RESEARCH_CLI=antigravity "$SRC/lanes/research-file" "Speed up scan" \
+    --mockup reports/research/tabs.html --view-click initial --view-click Tests --view-click 'Tests > Patterns' --attach notes.txt --last <<<"$body" 2>&1) || fail "direct research-file failed: $out"
+  local posted
+  posted=$(cat "$STUB/rf-body")
+  # The host has no local engine. Both pages must open Patterns before comparison.
+  [[ $posted == *'node "$CONVEYOR_ENGINE/../.claude/scripts/mockup-diff.mjs"'*'--mockup-click Tests --page-click Tests --mockup-click Patterns --page-click Patterns'*'bash "$CONVEYOR_ENGINE"/conveyor.sh'* ]] || fail "wrong host commands: $posted"
+  [[ $posted == *mockup-diff.mjs*'Take pictures with '*'shots "$PWD.mockup.html" .claude/dashboard/index.html'*'Mockup: stored'*'Attached: notes.txt'* && $posted != *private* ]] || fail "wrong posted text: $posted"
+  ( . "$SRC/lib/mockup.sh"; MOCKUPS=$ST/mockups cardmockup "$w" 99 "$(jq -cn --arg body "$posted" '{body:$body}')" ) || fail "card copy failed"
+  cmp "$w/reports/research/tabs.html" "$w.mockup.html" && cmp "$w/notes.txt" "$w.attachments.d/notes.txt" || fail "wrong card inputs"
   [[ $out == *'https://github.com/example/alpha/issues/99'* ]] || fail "missing issue URL: $out"
   grep -qxF 'alpha control start held' "$calls" && grep -qxF 'alpha control adopt 99' "$calls" && grep -qxF 'alpha control start queue filed' "$calls" \
     || fail "direct research-file did not hold/adopt/restore: $(cat "$calls")"
   [ "$(cat "$startf")" = queue ] || fail "start did not return to queue: $(cat "$startf")"
+
+  # A body edit must accept the generated commands and still check the page they name.
+  local edited
+  edited=$(sed '/^Mockup: stored/,$d' <<<"$posted")
+  out=$(cd "$w" && "$SRC/lanes/research-file" --edit 99 --mockup reports/research/tabs.html --attach notes.txt \
+    --view-click initial --view-click Tests --view-click 'Tests > Patterns' <<<"${edited/scan time/scan duration}" 2>&1) || fail "cannot edit generated steps: $out"
+  grep -q 'scan duration' "$STUB/rf-body" || fail "body edit was not posted"
+
+  # Updating an open issue must leave the running card's first copy alone and keep its covered views.
+  echo '<html>second design</html>' > "$w/reports/research/tabs.html"
+  out=$(cd "$w" && "$SRC/lanes/research-file" --mockup-update 99 reports/research/tabs.html 2>&1) || fail "mockup update: $out"
+  cmp "$w/reports/research/tabs.html" "$ST/mockups/99.html" && grep -q 'Patterns' "$w.mockup.html" || fail "wrong updated mockup"
+  local index=${ld%/*}/research-filer/issue-99.json
+  jq -e '.covered == ["initial","Tests","Tests > Patterns"]' "$index" >/dev/null || fail "mockup update dropped covered views"
+  # A follow-up inherits the updated mockup and the attachments from the original filing.
+  fx_in 'cardmockup "$STUB/child" 100 "{\"body\":\"Follow-up to #99 (Conveyor card c1-99)\"}"'
+  [ "$RC" = 0 ] && cmp "$ST/mockups/99.html" "$STUB/child.mockup.html" && cmp "$w/notes.txt" "$STUB/child.attachments.d/notes.txt" || fail "follow-up lost parent files"
+  fx_in 'SLICEP=100 SLICEJ="{\"body\":\"Follow-up of #99: slice 1 of 2. Conveyor card c1-99\"}"
+    cardmockup "$STUB/grandchild" 101 "{\"body\":\"Follow-up to #100 (Conveyor card c1-100)\"}"'
+  [ "$RC" = 0 ] && cmp "$ST/mockups/99.html" "$STUB/grandchild.mockup.html" && cmp "$w/notes.txt" "$STUB/grandchild.attachments.d/notes.txt" || fail "follow-up of a slice lost ancestor files"
+  out=$(cd "$w" && "$SRC/lanes/research-file" --mockup-update 98 reports/research/tabs.html 2>&1) && fail "updated completed issue"
+  [[ $out == *'#98 is already completed'* && ! -f "$ST/mockups/98.html" ]] || fail "missing completed issue: $out"
+
+  # An explicit withdrawal must remove both the next card's spec and the views counted for later filings.
+  out=$(cd "$w" && "$SRC/lanes/research-file" --edit 99 --no-mockup "data only" <<<"$body" 2>&1) || fail "withdraw mockup: $out"
+  grep -qxF 'Mockup: none (data only)' "$STUB/rf-body" && [ ! -e "$ST/mockups/99.html" ] && [ ! -e "$ST/mockups/99.bundle" ] && [ ! -e "$index" ] \
+    || fail "withdrawn mockup still approved or counted"
+  check_lane_attachments "$w"
 
   # 2. Invalid issue body (missing Done when) is refused before gh runs.
   rm -f "$STUB/rf-gh"

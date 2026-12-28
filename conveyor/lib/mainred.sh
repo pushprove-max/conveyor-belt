@@ -516,8 +516,62 @@ redrun() { # <worktree> <cases json>
 # holding <its file>): an entry made when the engine's runner named its case files' cases as its own (before issue 214)
 # is the case its case file names now.
 mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke it: "<sha> <card> <issue>">]
-  local key attribution rc cmd=''
-  [ -n "$4" ] || return 1
+  mainredbatch "$1" "$4" "$2" "$3" "${5:-}"
+}
+# Only a push (serialized by the push lock) reports several distinct cases. Keep their attribution
+# locks until publication. The subshell releases them on every exit.
+mainredbatch() ( # <card> <commit> (<case> <file> <landing>)...
+  local card=$1 commit=$2 lock rec pending=() changed='' i skip k rc=0
+  [ -n "$commit" ] || return 1
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    mainredprepare "$card" "$1" "$2" "$commit" "$3" || rc=1
+    shift 3
+  done
+  [ ${#pending[@]} != 0 ] || return "$rc"
+  mainredread || return 1
+  for ((i=0; i<${#pending[@]}; i+=3)); do
+    mainredcheck "${pending[i]}" "${pending[i+1]}" || return 1
+    [ -z "$skip" ] || continue
+    rec=$(jq -c --arg s "$commit" --slurpfile item <(printf '%s' "${pending[i+2]}") '$item[0] as $x |
+      if any(.[]; .sha == $s) then map(if .sha == $s then .cases += [$x] else . end)
+      else . + [{sha: $s, cases: [$x], card: null}] end | .[-100:]' <<<"$rec") || return 1
+    changed=1
+  done
+  [ -n "$changed" ] || return "$rc"
+  printf '{"reds":%s}\n' "$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
+    || { echo "conveyor: main is red: $commit: the main-is-red record could not be written" >&2; return 1; }
+  return "$rc"
+)
+mainredread() {
+  { exec {lock}>>"$MAINRED.lock"; } && flock "$lock" || {
+    echo "conveyor: the main-is-red record could not be locked for $commit" >&2
+    return 1
+  }
+  rec='[]'
+  [ -e "$MAINRED" ] || return 0
+  rec=$(jq -ce '.reds | arrays' "$MAINRED") || { echo "conveyor: cannot read reds from $MAINRED" >&2; return 1; }
+}
+# Check before discovery and again under the publication lock, against the latest record.
+mainredcheck() { # <case> <file>
+  local c same='def same($c; $f; $k): .case == $c or ($k != "" and (.case | endswith(": " + $k)) and any(.files[]?; . == $f));'
+  skip=1
+  k=${1#"$2: "}; [ "$k" != "$1" ] || k=''
+  # After redclosed() releases this lock, a fresh failure starts a new entry without the cases that passed.
+  c=$(jq -r --arg s "$commit" '.[] | select(.sha == $s) | .card // empty' <<<"$rec")
+  if redconfirmed "$c"; then
+    rec=$(jq -c --arg s "$commit" 'map(select(.sha != $s))' <<<"$rec") || return 1
+  fi
+  if ! jq -e --arg s "$commit" 'any(.[]; .sha == $s)' <<<"$rec" >/dev/null; then
+    while read -r c; do redopen "$c" || continue; return 0
+    done < <(jq -r --arg c "$1" --arg f "$2" --arg k "$k" "$same"'.[] | select(any(.cases[]; same($c; $f; $k))) | .card // ""' <<<"$rec")
+  elif jq -e --arg s "$commit" --arg c "$1" --arg f "$2" --arg k "$k" "$same"'any(.[]; .sha == $s and any(.cases[]; same($c; $f; $k)))' <<<"$rec" >/dev/null; then
+    return 0
+  fi
+  skip=''
+}
+mainredprepare() {
+  local key attribution cmd='' t re f fs tf by s lc li item
   # The test command itself (what testfails() names a run that wrote no log) is no case: it names no test to fix.
   ! { packget test.command cmd 2>/dev/null && [ "$2" = "$cmd" ]; } \
     || { echo "conveyor: main is red: the test command itself is no case, so it goes to no fix card" >&2; return 1; }
@@ -531,57 +585,37 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
     echo "conveyor: main is red: cannot lock $2 at $4 for attribution" >&2
     return 1
   }
-  mainredadd "$@"; rc=$?
-  exec {attribution}>&-
-  return "$rc"
-}
-mainredadd() { # mainred() with the case locked
-  local lock rec c t k re f fs tf by s lc li found='' same='def same($c; $f; $k): .case == $c or ($k != "" and (.case | endswith(": " + $k)) and any(.files[]?; . == $f));'
-  k=${2#"$3: "}; [ "$k" != "$2" ] || k=''
-  while :; do
-    { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null || { echo "conveyor: the main-is-red record could not be locked; $2 goes to no fix card" >&2; return 1; }
-    flock "$lock" || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be locked; $2 goes to no fix card" >&2; return 1; }
-    rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) || rec='[]'
-    # After redclosed() releases this lock, a fresh failure starts a new entry without the cases that passed.
-    c=$(jq -r --arg s "$4" '.[] | select(.sha == $s) | .card // empty' <<<"$rec")
-    if redconfirmed "$c"; then
-      rec=$(jq -c --arg s "$4" 'map(select(.sha != $s))' <<<"$rec") || { exec {lock}>&-; return 1; }
-    fi
-    if ! jq -e --arg s "$4" 'any(.[]; .sha == $s)' <<<"$rec" >/dev/null; then
-      while read -r c; do redopen "$c" || continue; exec {lock}>&-; return 0
-      done < <(jq -r --arg c "$2" --arg f "$3" --arg k "$k" "$same"'.[] | select(any(.cases[]; same($c; $f; $k))) | .card // ""' <<<"$rec")
-    elif jq -e --arg s "$4" --arg c "$2" --arg f "$3" --arg k "$k" "$same"'any(.[]; .sha == $s and any(.cases[]; same($c; $f; $k)))' <<<"$rec" >/dev/null; then
-      exec {lock}>&-; return 0
-    fi
-    [ -z "$found" ] || break
-    exec {lock}>&-
-    found=1
-    # The case's file: a runner names its cases' failures as its own, so the test files at main's commit that define the
-    # case (`t_<case>()`, `<case>()` or the name quoted), the named file alone when it is one of them; else the named
-    # file (a failure naming no case, or one no test file defines).
-    # The test files are those at that commit: its *.test.* files, by git's own glob, so a list of test files that fails
-    # or is empty still searches them (#1066: the runner's case was not found in its case file), and those
-    # testtracked() (lib/issues.sh) lists, the pack's tests.patterns, taken as paths, not globs.
-    fs=()
-    if [ -n "$k" ]; then
-      re=$(sed 's/[][\\.*^$+?(){}|/]/\\&/g' <<<"$k")
-      tf=(); mapfile -d '' -t tf < <(testtracked -z . "$4" 2>/dev/null)
-      mapfile -t fs < <(git grep -lE -e "(^|[^[:alnum:]_])(t_)?${re}\\(\\)|['\"]${re}['\"]" "$4" -- '*.test.*' "${tf[@]/#/:(literal)}" 2>/dev/null | sed "s/^$4://")
-      for f in "${fs[@]}"; do [ "$f" != "$3" ] || { fs=("$3"); break; }; done
-    fi
-    [ ${#fs[@]} -gt 0 ] || [ -z "$3" ] || fs=("$3")
-    t=''; [ ${#fs[@]} = 0 ] || t=$(git log -1 --format='%h %s' "$4" -- "${fs[@]}" 2>/dev/null)
-    by=null; [ -z "${5:-}" ] || { read -r s lc li <<<"$5"; by=$(landingof "$s" "$lc" "$li" "${fs[0]:-$3}" | jq -ce objects 2>/dev/null) || by=null; }
-    if [ -z "${5:-}" ] && [ ${#fs[@]} = 1 ]; then
-      by=$(brokeby "${fs[0]}" "$4" "$3" "$k" | jq -ce 'select(.sha)' 2>/dev/null) && blamed "$1" "$2" "$3" "$k" "$4" "$(jq -r .sha <<<"$by")" "${fs[@]}" || by=null
-    fi
-  done
-  jq -c --arg s "$4" --arg c "$2" --arg f "$3" --arg by "$1" --arg t "$t" --slurpfile b <(printf '%s' "$by") --args '$b[0] as $b | ({case: $c, file: $f, by: $by, files: $ARGS.positional, last: $t}
-      + if $b == null then {} else {landing: ($b | {sha, card, issue}), links: $b.links} end) as $x
-    | {reds: (if any(.[]; .sha == $s) then map(if .sha == $s then .cases += [$x] else . end) else . + [{sha: $s, cases: [$x], card: null}] end | .[-100:])}' \
-    "${fs[@]}" <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
-    || { exec {lock}>&-; echo "conveyor: main is red: $2: the main-is-red record could not be written" >&2; return 1; }
+  # A duplicate must wait for redclosed() before deciding the existing card still owns it.
+  local lock
+  mainredread && mainredcheck "$2" "$3" || {
+    [ -z "${lock:-}" ] || exec {lock}>&-
+    return 1
+  }
   exec {lock}>&-
+  [ -z "$skip" ] || return 0
+  # The case's file: a runner names its cases' failures as its own, so the test files at main's commit that define the
+  # case (`t_<case>()`, `<case>()` or the name quoted), the named file alone when it is one of them; else the named
+  # file (a failure naming no case, or one no test file defines).
+  # The test files are those at that commit: its *.test.* files, by git's own glob, so a list of test files that fails
+  # or is empty still searches them (#1066: the runner's case was not found in its case file), and those
+  # testtracked() (lib/issues.sh) lists, the pack's tests.patterns, taken as paths, not globs.
+  fs=()
+  if [ -n "$k" ]; then
+    re=$(sed 's/[][\\.*^$+?(){}|/]/\\&/g' <<<"$k")
+    tf=(); mapfile -d '' -t tf < <(testtracked -z . "$4" 2>/dev/null)
+    mapfile -t fs < <(git grep -lE -e "(^|[^[:alnum:]_])(t_)?${re}\\(\\)|['\"]${re}['\"]" "$4" -- '*.test.*' "${tf[@]/#/:(literal)}" 2>/dev/null | sed "s/^$4://")
+    for f in "${fs[@]}"; do [ "$f" != "$3" ] || { fs=("$3"); break; }; done
+  fi
+  [ ${#fs[@]} -gt 0 ] || [ -z "$3" ] || fs=("$3")
+  t=''; [ ${#fs[@]} = 0 ] || t=$(git log -1 --format='%h %s' "$4" -- "${fs[@]}" 2>/dev/null)
+  by=null; [ -z "${5:-}" ] || { read -r s lc li <<<"$5"; by=$(landingof "$s" "$lc" "$li" "${fs[0]:-$3}" | jq -ce objects 2>/dev/null) || by=null; }
+  if [ -z "${5:-}" ] && [ ${#fs[@]} = 1 ]; then
+    by=$(brokeby "${fs[0]}" "$4" "$3" "$k" | jq -ce 'select(.sha)' 2>/dev/null) && blamed "$1" "$2" "$3" "$k" "$4" "$(jq -r .sha <<<"$by")" "${fs[@]}" || by=null
+  fi
+  item=$(jq -cn --arg c "$2" --arg f "$3" --arg by "$1" --arg t "$t" --slurpfile b <(printf '%s' "$by") --args '$b[0] as $b | {case: $c, file: $f, by: $by, files: $ARGS.positional, last: $t}
+      + if $b == null then {} else {landing: ($b | {sha, card, issue}), links: $b.links} end' \
+    "${fs[@]}") || return 1
+  pending+=("$2" "$3" "$item")
 }
 # The landing that broke a test file on main without its card running it (issue 598; mainred()): of main's commits up to
 # <main's commit>, newest first, back to the last landing whose card's test step ran the file (its test lines name it in

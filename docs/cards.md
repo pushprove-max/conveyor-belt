@@ -653,7 +653,20 @@ The brief lists the cases that failed on main. The engine proves the fix by each
 each case as it is here, and do not remove a case or fold it into an other one. A case whose name is not in the
 run with your change blocks this card.
 
-After the build, the card runs each case on main with its change. A case passes when the run prints a pass line for
+Each session gets the latest list. Conveyor checks only the cases in that session’s brief. Cases that join after
+the last brief stay on the list for a new fix card when this one lands.
+
+If some cases already pass on main, the card proves the fix for the cases that still fail. Conveyor runs
+each passing whole file and each known flaky case once more on main. A case that fails the second run
+stays with the card. Every case must pass with the change, even one that passed on main. The review lists
+the cases that passed without the change. When the change passes, the main-red record marks those cases
+as repaired at the commit where they passed.
+
+If a case still fails with the change, the card gets one fix session with the case names and the end of each
+failed file’s output. Conveyor checks the cases again. If they pass, the card goes to review. If a case still fails,
+the card blocks.
+
+A case passes when the run prints a pass line for
 it: `ok <case>`, or the `ok <n> - <case>` line of a TAP report, as a Node test file prints. A case that is a whole file
 also passes when the file passes, and so does any case when the test runner keeps no log of its own. A case of an
 engine case file also passes when its case record says so, with no pass line. A case fails when the run prints a fail
@@ -1545,7 +1558,7 @@ The list is fixed in batches, by area. The Board's Self-heals tab splits into ei
 ([Self-heals tab](board.md#self-heals-tab)). When a project has no active self-heals entries, only **Overview & Areas**
 and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm**
 stay usable. **Overview & Areas** shows each area with all of its
-entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
+entries and their count. "Batch area" or "Review batch" on an area opens the batch sheet, which files the area's entries in batch
 cards of at most `rules.batchsize` entries each (10 at first). When you keep more than 400 entries in the batch sheet
 (for a self-heals batch or a docs sweep), the Board groups kept entries by primary file and splits both card counting
 and filing into sequential waves of up to 400 entries. Each wave shows live progress and gets its own wave number in
@@ -1594,7 +1607,7 @@ three models (`fixer`, `judge` and `second`) and `heals.fix.estimate`, the dolla
 Steps the pack leaves unset take their defaults from `control-defaults.json`
 ([Self-heals fix](configuration.md#self-heals-fix)). `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets
 a model on Claude, Codex or OpenCode in its place, and so do the **Self-heals** rows of the Rules tab. On the Board,
-**Fix comments with <fixer>** (the fixer's model, such as Haiku) on the Self-heals tab
+**Run comment fix with <fixer>** (the fixer's model, such as Haiku) on the Self-heals tab
 starts it and stops it, and shows each step and the result ([Self-heals tab](board.md#self-heals-tab)).
 Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it when
 one of the rules below is on. The Foreman's status gives the count and does not report the list as something to do.
@@ -1645,8 +1658,8 @@ If no candidates remain, Conveyor makes no model call. A verified pair can reope
 After a card lands, run the audit's [`verify` command](commands.md). It checks the original symbols or
 replays the inputs that exposed a guard conflict. If it cannot check the evidence, it reports `Could not verify`.
 
-For **SSOT Drift**, enter a repository path beside **Run SSOT audit** to limit the scan to one area.
-Leave it blank to scan the whole repository. Click **Run SSOT audit** twice or run `conveyor.sh testaction ssot-audit`.
+For **SSOT Drift**, enter a repository path beside **Run SSOT Drift audit** to limit the scan to one area.
+Leave it blank to scan the whole repository. Click **Run SSOT Drift audit** twice or run `conveyor.sh testaction ssot-audit`.
 Every kept finding passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when
 checks. The **Canonical** quote must include at least one line from a location listed for the candidate.
 The **Copy** quote must also include a line from one of those locations or name a candidate symbol in the code.
@@ -2210,17 +2223,29 @@ the pack sets `test.fileCommand` and more than one test slot is free, the
 files run side by side, each in its own process on its own test slot. With `test.cache` set to `"manifest"` and
 `test.fileCommand` set in the pack, Conveyor skips a file that passed on a card, in the full suite or before a push
 if the command and inputs still match. It keeps each file that passed on the first try even if another file failed.
-A file with `noCache` set to `true` always runs. With Push after a combined test run on, `linked` adds the Card Spine.
+A file with `noCache` set to `true` cannot use a kept pass. With Push after a combined test run on, `linked` adds the Card Spine.
 With `pushbatchtests` set to `all`, every test file runs. After the files pass, Conveyor runs the batch checks once.
 This run never runs a test runner or the whole suite. After all the files finish, Conveyor runs each failed file
 once more, alone, on the same commit. A file that passes the second time counts as passed. Conveyor adds it to
 the flaky-test record, handles its flaky issue as for the pre-push hook below and names it on the pushed line.
-If it fails twice, Conveyor runs it on each earlier landing
-in turn to find the landing that broke it. Then it files a main-fix card that names that landing, and it holds the
-push until main changes. With Push after a combined test run on, the batch also waits while any fix card for a
-failed check or test file is open. Once all those fix cards have closed or landed, Conveyor checks the changed
-main when the batch is due, even if you fixed it by hand. If the last open fix card lands, the loop pushes at once,
-even if the batch is not due. The Health panel and Needs you name the main-fix card as they do for a "Push
+For each file that fails twice, Conveyor checks earlier landings in turn to find the one that broke it.
+The next push runs the failed and unfinished files and the files linked to later landings. This includes
+linked Card Spine files. Other files that passed stay out, even if they passed on the second try or the run
+used `all`. The push panel and log show the counts. A second failure keeps the passes that still apply.
+When the push reaches the remote, Conveyor clears this record. For tests before a pull request merge,
+Conveyor clears the separate record when the pull request merges.
+After all searches finish, Conveyor files one main-fix card that names the failed tests and the landings
+it found. If Conveyor refuses a file, such as a shared helper, it reports why and records the other tests.
+If the search stops early, the next push tests the files again.
+After it files the card, Conveyor holds the push until main changes. With Push after a combined test run on,
+the batch also waits while any fix card for a failed check or test file is open. A blocked fix card stops
+holding the batch if a later landing changes a failed test file or a file that the failure record links to it.
+An unrelated landing leaves the hold in place.
+Once no fix card holds the batch, Conveyor checks main when the batch is due, even if you fixed it by hand.
+After each successful push, Conveyor checks the current cases of each blocked fix card that nobody took again.
+It closes the card if each test file passed in that run or has a kept pass valid for the pushed commit.
+If the last open fix card lands, the loop pushes at once, even if the batch is not due.
+The Health panel and Needs you name the main-fix card as they do for a "Push
 blocked" card. When a run of every file failed and you then set `pushbatchtests` to `linked`, the next push runs the
 linked files on the same commit. Push landed and Push anyway skip the file run. With batching on or deferred
 checks due, both still run the batch checks on the commit the full suite tested. The file run
@@ -2235,11 +2260,15 @@ it reports the error and holds the push. The last tested commit stays the same.
 Each push writes the pre-push hook's output, as it comes, to a log of its own: `pushlogs/<time>-<process>.log` in the
 state folder (`conveyor.sh state-dir` prints it). Conveyor keeps the newest 20 logs. Push now also writes the path of
 its push's log to `pushnow.log` in the state folder. While a push runs, the Board (under Push now) and `/pulse`
-(under the belt) show the commit and what runs: the tests before the push, the wait for the push's worktree,
+(under the belt) show the commit and what runs. Before the tests, look for "Getting the worktree ready",
+"Choosing the test files" and "Checking which test files can be skipped". After the tests, **Checking failures**
+runs each failed file alone. **Finding the cause** looks for the landing that broke each file that failed twice.
+Next come the wait for the push's worktree,
 dependencies and test slot, the pre-push hook, the end of `git push`, or, after the remote has the commit, the wait
 for GitHub. They also show the push's process, when that part started, the time it has run and the newest line of
 the pre-push hook's output. When that output has a runner's `N/M passed` line, they show that line. When the
-push's process is gone and the push did not end, they show the push as stale, with the path of its log. When the
+push's process is gone and the push did not end, the Board shows "No sign from the push. Its process is gone."
+In the terminal, `/pulse` marks the push as stale. Both `/pulse` and Push & Checks show the log path. When the
 push ends, they show if it passed or failed. A failed push shows the failed test (from a `FAILED <name>` line of the
 output, else the pre-push hook) and the path of its log, on the card too. When the remote still does not have all of
 main as it was at the end of the push, or Push now started no push, they say so. A push by hand that puts main on
@@ -2253,8 +2282,8 @@ pull request on GitHub), the push worker or Push now marks those cards pushed wi
 A push that fails is one of three kinds:
 
 - `check`: the pre-push hook failed (typecheck, tests, lint), or a test file failed twice before the push.
-  The loop waits for main's commit to change. A batch also waits until all fix cards for the failed checks
-  or test files close or land. When the pre-push hook failed, Conveyor makes
+  The loop waits for main's commit to change. A batch also waits for each fix card to close or land, unless
+  a landing releases a blocked card as described above. When the pre-push hook failed, Conveyor makes
   a fix card with no issue, titled "Push blocked: <check> fails on main". The loop starts it before the queued cards,
   and also when the cap is reached, as it starts a "Main is red" card. When that card lands and no other matching
   fix card is open, the loop pushes at once, even if the batch is not due. If origin has the blocked commit before

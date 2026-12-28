@@ -364,8 +364,8 @@ class Archived(unittest.TestCase):
 
         with mock.patch("time.time", return_value=asm.NOW):
             summaries = asm.assemble.records.summaries
-            with mock.patch.object(summaries, "version", summaries.version.__wrapped__), \
-                    mock.patch.multiple(rowsio.rowsview, __file__=__file__, row=old_row):
+            with mock.patch.object(summaries, "RULE_VERSION", summaries.RULE_VERSION - 1), \
+                    mock.patch.object(rowsio.rowsview, "row", old_row):
                 self.assertEqual(live_title(), "old title")
             with contextlib.closing(records.tables.connect(self.st)) as db:
                 config = records.summaries.settings(db)
@@ -382,6 +382,49 @@ class Archived(unittest.TestCase):
                 with mock.patch.object(builder, "fold", during_build):
                     self.assertTrue(builder.ensure(db, self.st, config))
             self.assertEqual(live_title(), "café")
+
+    def test_a_copy_beside_the_loop_of_another_copy_starts_no_rebuild(self):
+        """The Board's checkout and the installed loop rebuilt the summaries in turn, and the Board stood still (#4399)."""
+        summaries = records.summaries
+        procs = asm.assemble.procs
+        with mock.patch("time.time", return_value=asm.NOW), mock.patch.object(procs, "started", return_value="now"), \
+                mock.patch.object(procs, "state", return_value="S"):
+            rc, _, err = asm.run_in(self.st, self.args + ["panel=live"])
+            self.assertEqual(rc, 0, err)
+            loop = {"pid": os.getpid(), "started": "now", "commit": "a" * 40, "checkout": None}
+            with contextlib.closing(records.tables.connect(self.st)) as db:
+                config = summaries.settings(db)
+                with mock.patch.object(summaries, "RULE_VERSION", summaries.RULE_VERSION + 1):
+                    for change, ready in (({}, True), ({"state": "paused"}, True), ({"state": "stopped"}, False),
+                                          ({"checkout": "/x"}, False), ({"state": "running", "started": "old"}, False),
+                                          ({"state": "running"}, True)):
+                        with open(os.path.join(self.st, "loop.json"), "w") as f:
+                            json.dump({**loop, **change}, f)
+                        self.assertEqual(bool(summaries.current(db, self.st, config)), ready, change)
+
+                # An incompatible Board must read the append without replacing the loop's tables or hiding it from the loop.
+                before = summaries.meta(db)
+                with open(os.path.join(self.st, "cards.jsonl"), "a") as f:
+                    f.write(line(B, 2, "picked", "00:02:00") + "\n")
+                with mock.patch.object(summaries, "SCHEMA_VERSION", "other"):
+                    rc, live, err = asm.run_in(self.st, self.args + ["panel=live"])
+                    self.assertEqual(rc, 0, err)
+                    self.assertIn("reading the original records", err)
+                    self.assertIn(B, live)
+                    self.assertEqual(summaries.meta(db), before)
+                with contextlib.closing(records.tables.opened(self.st, ["cards"], config=config)) as owner, owner:
+                    self.assertEqual(owner.execute("SELECT card FROM card WHERE card=?", (B,)).fetchone(), (B,))
+
+            # The Board syncs a new line first. Its next read must leave the replay for the loop.
+            with open(os.path.join(self.st, "cards.jsonl"), "a") as f:
+                f.write(line(A, 1, "picked", "00:01:00") + "\n")
+            with mock.patch.object(summaries, "RULE_VERSION", summaries.RULE_VERSION + 1):
+                for read in ("sync", "next read"):
+                    with contextlib.closing(records.tables.opened(self.st, ["cards"], config=config)) as db, db:
+                        self.assertEqual(db.execute("SELECT card FROM foreign_fold").fetchall(), [(A,)], read)
+            with contextlib.closing(records.tables.opened(self.st, ["cards"], config=config)) as db, db:
+                self.assertEqual(db.execute("SELECT card FROM foreign_fold").fetchall(), [])
+                self.assertTrue(summaries.current(db, self.st, config))
 
     def test_unchanged_live_read_skips_card_rows_but_sees_new_append(self):
         records = asm.assemble.records

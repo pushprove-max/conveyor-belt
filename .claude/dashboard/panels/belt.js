@@ -45,18 +45,7 @@
     if (c.step === 'review') return `Review ${typeof c.review === 'number' ? c.review : ''}${c.of ? ` of ${c.of}` : ''}`.replace(/\s+/g, ' ').trim();
     return { push: 'Pushing', issue: 'Waiting for the issue to close', brief: 'Writing the brief', build: 'Building', fix: 'Fixing', tests: 'Running the changed tests', landing: 'Landing' }[c.step] || `Step: ${c.step}`;
   }
-  // A session's action as the stream gives it (lib/session.sh: "Bash: i=0; while …", "Edit: app.js", a Codex review's
-  // "command: npm test", an OpenCode "bash: …", or a word, "writing", "thinking") in words: the tool's kind of work,
-  // never the command or path itself (that is on tap). A tool called with nothing named ("Bash") is said the same way;
-  // another tool by its name; a word, as it is.
-  const ACTIONS = [[/^(bash|command)$/i, 'running a command'], [/^(read|grep|glob|ls|list)$/i, 'reading the code'],
-    [/^(edit|multiedit|write|notebookedit|patch)$/i, 'changing the code'], [/^(webfetch|websearch)$/i, 'looking something up'],
-    [/^(task|agent)$/i, 'handing part of the work to a helper']];
-  function actionSaid(a) {
-    const tool = /^([A-Za-z_]+)(:|$)/.exec(a), m = tool && ACTIONS.find(([re]) => re.test(tool[1]));
-    if (m) return m[1];
-    return tool && tool[2] === ':' ? `using ${tool[1]}` : a;
-  }
+  const actionSaid = window.DASH_WORKER.words;
   // The seconds since a running step's last output, counting each second: "6 s since its last output".
   const quietText = (iso, ctx) => `${ctx.took(Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000)))} since its last output`;
   function quiet(iso, ctx) {
@@ -142,13 +131,12 @@
     if (prog) parts.push(h('span', 'test-progress', prog));
     // The reason in full, and on hover and tap too.
     if (t && t.reason) parts.push(ctx.tip(h('span', 'failed', `Push failed: ${t.reason}`), `Push failed: ${t.reason}`));
-    const live = c.live && typeof c.live === 'object' ? c.live : null;
-    // What it does now, in words ("now: running a command"). A button, so the keyboard reaches it.
+    const live = window.DASH_WORKER.current(c);
     const actionEl = (a) => {
       const b = h('button', 'live-action', `now: ${actionSaid(a)}`);
       b.type = 'button';
       b.dataset.act = 'live-activity';
-      b.title = 'Open Live Activity: the raw command or action';
+      b.title = a;
       b.addEventListener('click', () => INSPECT.activity(ctx, c, actionSaid(a), null, (from) => inspect(ctx, c, from)));
       return b;
     };
@@ -237,6 +225,13 @@
     const h = ctx.h, head = h('div', 'row-main'), meta = h('p', 'row-meta');
     head.append(h('span', 'issue', waiting ? 'Next push' : 'Push'),
       h('span', 'title', waiting ? push.text : push.head));
+    if (push.pr) {
+      const label = h('span', null, push.text);
+      meta.append(ctx.chip(push.tag, push.tone), push.url ? ctx.text.linkTo(label, push.url) : label);
+      if (push.at) meta.append(ctx.clock(push.at));
+      meta.append(ctx.tag(b.repo));
+      return ctx.patch(li, [head, meta]);
+    }
     const times = h('span', 'card-times fact-row');
     if (waiting) times.append(ctx.text.measure('Oldest landed', ctx.clock(push.waiting.at(-1).time)));
     else {
@@ -245,15 +240,12 @@
     }
     meta.append(times, ctx.chip(push.tag, push.tone));
     if (push.running) meta.append(ctx.since(push.started));
-    if (push.updated) {
-      const age = h('span', 'warn', window.UNITS.pushAge(push.updated));
-      age.dataset.pushUpdated = push.updated;
-      meta.append(age);
-    }
+    meta.append(...window.UNITS.pushWarning(h, push));
     if (waiting) meta.append(ctx.text.measure(...push.facts[0]));
     else for (const value of push.text.split(' · ')) meta.append(h('span', null, value));
     meta.append(ctx.tag(b.repo));
     const parts = [head, meta];
+    if (push.file) parts.push(window.UNITS.pushFile(h, push));
     if (push.bar) {
       const bar = h('progress', 'pb-prog');
       bar.max = push.bar.chosen;
@@ -279,13 +271,14 @@
       const facts = h('dl', 'pb-dl');
       for (const [label, value] of push.facts) {
         const dd = h('dd');
-        if (label === 'First failure') dd.append(h('code', null, value));
+        if (window.UNITS.pushFileLabel(label)) dd.append(h('code', null, value));
         else ctx.text.fill(dd, value, ctx.text.repoOf(b), new Set(), 'text-sentence');
         facts.append(h('dt', null, label), dd);
       }
       parts.push(facts);
     }
     for (const [label, cards] of [['In this push', push.current], ['Waiting for the next push', push.waiting]]) {
+      if (push.undivided) break;
       const fold = h('details', 'landed-build-details'), list = h('ul', 'pb-ul');
       fold.dataset.key = label;
       fold.open = true;
@@ -332,7 +325,6 @@
     // Each second, whether or not a new snapshot came: the time since a running step's last output counts on, and
     // the step in progress beats now and then (a short motion replayed by the clock, none under reduced motion).
     tick(el, ctx) {
-      for (const n of el.querySelectorAll('[data-push-updated]')) n.textContent = window.UNITS.pushAge(n.dataset.pushUpdated);
       // The open Card Inspector's (its summary's live line: parts/belt-inspect.js); a row shows none.
       const insp = el.ownerDocument.getElementById('card-inspect');
       (insp ? Array.from(insp.querySelectorAll('time[data-output-at]')) : []).forEach((n) => {

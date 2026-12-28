@@ -33,7 +33,7 @@ ends). Every line has `type` and `at` (when it was printed):
             A snapshot line with snap, and each same line, has every: the seconds after this read's build began that
             the next refresh comes (REFRESH or IDLE_REFRESH, as refresh_every() says now): an unchanged snapshot is
             dated again only that often, and its reader shows it as old only once that time is past.
-  live      {cards: {<card>: {tokens, usd, usdKnown, notPriced, reading, atEnd, live: {turns, lastOutputAt, action}, files}}}: the running steps'
+  live      {cards: {<card>: {tokens, usd, usdKnown, notPriced, reading, atEnd, live: {step, turns, lastOutputAt, action, actionAt}, files}}}: the running steps'
             live records (conveyor.sh keeps <worktree>.live up to date every LIVE seconds), laid over the last
             snapshot's belt as that snapshot would have them (tokens and dollars so far, the step's own included).
             Every card with a running step is in it; one whose step ended is left out. At most one a second, and only
@@ -113,7 +113,7 @@ PUSH_EVERY = 2
 SNAPSHOT_LIMIT = 120  # bounds the read, including a first build with no kept view
 KILL_GRACE = 5  # after SIGTERM, the seconds a timed-out snapshot's process group has before SIGKILL
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
-               'pushing': 'push', 'pushlast': 'push',
+               'pushing': 'push', 'pushlast': 'push', 'landingpr.json': 'push',
                'record.error': 'record', 'dispatch.jsonl': 'record',
                'issues.json': 'record', 'loop.json': 'record', 'declined.jsonl': 'record', 'snapshot.live.json': 'kept',
                # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.
@@ -805,6 +805,7 @@ class Stream:
 
     @staticmethod
     def lay(live, done, models, prices=None):
+        from .snapshot.snapbelt import activity
         u = live.get('usage') if isinstance(live.get('usage'), dict) else None
         tokens = dict(done.get('tokens') or {'claude': 0, 'codex': 0})
         if u:
@@ -831,7 +832,7 @@ class Stream:
         # atEnd: no reading, and the running Claude session's answers all report usage 0 (session.sh's zero): its
         # route gives the cost only when the step ends (#391).
         return {'tokens': tokens, 'usd': usd, 'usdKnown': known, 'notPriced': gap, 'reading': reading, 'atEnd': not reading and live.get('zero') is True,
-                'live': {'turns': live.get('turns'), 'lastOutputAt': live.get('last'), 'action': live.get('action')},
+                'live': activity(live),
                 'files': live.get('files') if isinstance(live.get('files'), dict) else None}
 
     def send_live(self):

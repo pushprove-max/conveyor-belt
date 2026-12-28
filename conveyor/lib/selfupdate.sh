@@ -49,8 +49,11 @@ selfupdate_policy() {
     printf '%s\n' "$SELFUPDATE_DEFAULTS"
     return 0
   fi
-  err=$(jq -es 'length == 1 and (.[0] | type) == "object"' "$HOST" 2>&1 >/dev/null) \
-    || { echo "conveyor: $HOST: host file must be a single JSON object${err:+ ($err)}" >&2; return 2; }
+  if ! err=$(jq -es 'length == 1 and (.[0] | type) == "object"' "$HOST" 2>&1 >/dev/null); then
+    # Snapshot mhost() reports unreadable files, but does not validate .updates.
+    [ "${1:-}" = snapshot ] || echo "conveyor: $HOST: host file must be a single JSON object${err:+ ($err)}" >&2
+    return 2
+  fi
   out=$(jq -ce "${SELFUPDATE_VALIDATE_JQ} .updates | valid_updates" "$HOST" 2>&1) \
     || { echo "conveyor: $HOST: ${out#jq: error (at *:): }" >&2; return 2; }
   printf '%s\n' "$out"

@@ -1085,6 +1085,12 @@ The issue stays on hold until Conveyor confirms that it stored the mockup on the
 
 ### A blocked card that the Foreman takes
 
+In **Needs you**, a failed push and its blocked fix share the **Push** row. **Ask the Foreman** sends
+the project and the fix to the Foreman at its next wake. The row says **With the Foreman since** and
+leaves the count on each device. A plain note means the Foreman is working on the fix. To put the row
+back in the count, the Foreman uses `foreman.sh note <card> --ask <question>`. While you wait, you can choose
+**Retry the fix** to keep the work or **Start the fix over** to drop it. While the fix runs, see **Push & Checks**.
+
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it
 writes one line about it with `foreman.sh note <card> <what it does>`. The start text names the
 `foreman.sh procedures "<section>"` form for taking a blocked card, and this step uses the `"A blocked card you take"`

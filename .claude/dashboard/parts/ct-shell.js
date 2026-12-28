@@ -47,6 +47,7 @@
   // The panels of the view in view show; the tab's others are marked data-ct-off (ct-shell.css hides them) and
   // aria-hidden, and the page root carries the active destination and sub-view.
   function markView() {
+    byId('main-col')?.removeAttribute('data-drawn');
     const tab = destOf(cur.dest)[2], ids = idsOn(tab), on = new Set(shownPanels(cur.dest, cur.sub, ids));
     ids.forEach((id) => {
       const p = app.panels.get(id);
@@ -472,6 +473,7 @@
     drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawSteer(); drawAlerts(); TOP.place(app); tileLinks();
     if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
     upd.renderIfOpen();
+    window.CT_MARK_DRAWN(app, cur, shownPanels(cur.dest, cur.sub, idsOn(app.tab)));
   }
   // ---- the popovers: Scope, Machine Pulse and Menu, and app.js's Preferences, in the overlay slot ----
   const POPS = { 'pill-scope': ['scope-pop', () => drawScopePop()], 'pill-pulse': ['pulse-pop', () => drawPulseMore()], 'btn-mobile-menu': ['menu-pop', () => drawMenu()] };
@@ -883,9 +885,17 @@
     const frame = byId('term-frame');
     if (cur.dest === 'terminal' && frame && (e.target === frame || document.activeElement === frame)) { e.stopPropagation(); return; }
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
-    if (e.key === '/' && cur.dest === 'tests' && cur.sub === 'explorer') {
-      const search = document.querySelector('.tests-files .tests-search');
-      if (search && !search.closest('[hidden]')) { e.preventDefault(); DASH_FOCUS.focusInto(search); }
+    if (!OV.kind() && /^[a-z]$/i.test(e.key)) {
+      const button = e.target.closest?.('.ops-item')?.querySelector('button[data-key="' + e.key.toLowerCase() + '"]');
+      if (button) {
+        e.preventDefault();
+        if (!e.repeat) button.click();
+        return;
+      }
+    }
+    if (e.key === '/' && cur.dest === 'tests') {
+      const search = [...app.grid.querySelectorAll('.tests-search, .vfy-search')].find((el) => !el.closest('[hidden], [data-ct-off]'));
+      if (search) { e.preventDefault(); DASH_FOCUS.focusInto(search); }
       return;
     }
     if (cur.dest === 'selfheals' && !OV.kind() && ['/', 'j', 'k'].includes(e.key)) {

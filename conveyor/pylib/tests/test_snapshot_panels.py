@@ -479,12 +479,36 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             self.assertEqual(pl, jl, f"byte mismatch for {mode} line {i}")
         return py_out
 
+    def test_push_request_reaches_another_browser_only_for_the_requested_fix(self):
+        conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
+        fm["foremen"][0]["delivery"] = {"pushRequests": [{"repo": "p0", "card": "fix", "since": AT}]}
+        for record in conv["records"]:
+            record["snap"]["needsYou"]["blocked"] = [{"card": "fix", "issue": 0, "push": True}]
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        panels = json.loads(self._assert_parity("full", paths))["panels"]
+        rows = panels["needs"]["data"]["cards"]["blocked"]
+        self.assertEqual([(r["repo"], r.get("pushAskedAt")) for r in rows if r.get("push")], [("p0", AT), ("p1", None)])
+        # An expired Foreman note must not bring a consumed request back.
+        answered = json.loads(self._assert_parity("full", paths, fnt=json.dumps({"push/p0": AT})))["panels"]
+        self.assertFalse(any(r.get("pushAskedAt") for r in answered["needs"]["data"]["cards"]["blocked"]))
+
     def test_compact_board_does_not_drop_the_push_step_before_pulse_loads_landed(self):
         steps = [{}, {}, {}, {}, {}, {"state": "now"}]
         snap = _snap(landed=[{"card": "c1", "step": "landed", "pushed": False, "track": {"steps": steps}}])
         row = snapshot_panels._board_of({"repo": "one", "snap": snap}, None)["landed"][0]
         self.assertIs(row["pushed"], False)
         self.assertEqual(row["track"]["steps"][5]["state"], "now")
+
+    def test_push_panels_do_not_drop_merge_status_or_card_count(self):
+        snap = _snap(packLandAs="pr", packPrMerge="idle")
+        record = {"repo": "one", "snap": snap}
+        for key, value in (("landingPr", {"number": 42, "cards": 2, "url": "https://example.com/pull/42"}),
+                           ("landingMerged", {"number": 42, "merged": AT})):
+            snap["health"] = {key: value}
+            belt = snapshot_panels._panel_belt([record], None, [], [], [])["data"]
+            for row in (snapshot_panels._board_of(record, None), belt["pushes"][0]):
+                self.assertEqual(row[key], value)
+                self.assertEqual((row["packLandAs"], row["packPrMerge"]), ("pr", "idle"))
 
     def test_belt_keeps_push_progress_and_only_its_own_landing_details(self):
         """A commit reference alone lost the title, cost and batch state on Live Floor."""
@@ -509,6 +533,9 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self._assert_parity("limit", paths, fnt=fnt_s, inst="bbbbbbbbbbbb", idle="600")
         full = self._assert_parity("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
         panels = json.loads(full)["panels"]
+        # A cycle read has no record.live. It must not hide a gone push behind a connection error.
+        self.assertFalse(panels["board"]["data"]["unreachable"])
+        self.assertFalse(panels["belt"]["data"]["pushes"][0]["unreachable"])
         self.assertEqual(panels["board"]["data"]["unpushed"][0]["title"], "Update the Board")
         self.assertEqual(panels["belt"]["data"]["pushes"][0]["unpushed"][0]["title"], "Update the Board")
         self._assert_parity("history", paths)
@@ -788,19 +815,29 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         conv["records"][0]["live"] = True
         conv["records"][0]["issuesNow"] = line
         conv["records"][1]["live"] = False
+        conv["records"][1]["unreachable"] = True
+        conv["reachable"] = False
         conv["records"][1]["issuesNow"] = line
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
         self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
         py_out = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))
         self.assertTrue(py_out["panels"]["board"]["data"]["streamLive"])
+        # Live Floor must not blame a push for a different project's broken SSH stream.
+        self.assertEqual([p["unreachable"] for p in py_out["panels"]["belt"]["data"]["pushes"]], [False, True])
+        self.assertTrue(py_out["panels"]["board"]["data"]["others"]["p1"]["unreachable"])
         self.assertEqual(py_out["panels"]["board"]["data"]["issuesNow"], line)
         self.assertFalse(py_out["panels"]["board"]["data"]["others"]["p1"]["streamLive"])
         self.assertIsNone(py_out["panels"]["board"]["data"]["others"]["p1"]["issuesNow"])
         # Malformed issuesNow is dropped identically on both paths.
         conv["records"][0]["issuesNow"] = {"at": 123, "issues": []}
+        # The host answered with a snapshot error, so p1 is still stale but reachable.
+        conv["reachable"] = True
+        conv["records"][1]["unreachable"] = False
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
-        self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
-        self.assertIsNone(json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))["panels"]["board"]["data"]["issuesNow"])
+        panels = json.loads(self._assert_parity("full", paths, fnt=json.dumps(fnt), inst=""))["panels"]
+        self.assertIsNone(panels["board"]["data"]["issuesNow"])
+        self.assertFalse(panels["board"]["data"]["others"]["p1"]["unreachable"])
+        self.assertFalse(panels["belt"]["data"]["pushes"][1]["unreachable"])
 
     def test_cli_versions_parity_and_odd_inputs(self):
         """Bug caught: panels.py or dashboard_panels.sh omitting cliVersions, diverging in byte output,

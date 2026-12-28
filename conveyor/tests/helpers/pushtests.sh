@@ -34,6 +34,38 @@ pushpasslogs() { # <file>...
 pushcardpass() { # <file>...
   pushpasslogs "$@" && cardstore "$R" 1 && [ "$(wc -l < "$R.deps/.stored")" -eq "$#" ]
 }
+# Capture each write before the next stage replaces it in pushnow's shell.
+pushstages() {
+  eval "orig_$(declare -f pushupdate)"
+  pushupdate() {
+    orig_pushupdate "$@"
+    cat "$PUSHING" >> "$STUB/stages"
+  }
+}
+# Advance the heartbeat at a retry start. A progress write would mask a missing beat or a lost file.
+pushbeatcheck() {
+  mkfifo "$STUB/tick" "$STUB/tock" || exit 1
+  exec {tick}<>"$STUB/tick" {tock}<>"$STUB/tock" || exit 1
+  sleep() {
+    if [ "$1" != 10 ]; then command sleep "$@"; return; fi # sleep: only the heartbeat uses the test clock
+    read -r -t 30 <> "$STUB/tick"
+  }
+  touch() {
+    command touch "$@" || return
+    if [ "$*" = "-c $PUSHING" ]; then echo beat > "$STUB/tock"; fi
+  }
+  eval "beforebeat_$(declare -f pushupdate)"
+  pushupdate() {
+    beforebeat_pushupdate "$@"
+    if [ "$1" = retry ] && [ -n "$2" ]; then
+      touch -t 200001010000 "$PUSHING" "$STUB/old"
+      echo tick >&"$tick"
+      read -r -t 5 -u "$tock" && [ "$PUSHING" -nt "$STUB/old" ] &&
+        jq -e --arg f "$2" '.files.now == $f' "$PUSHING" || exit 1
+      echo "$2" >> "$STUB/beats"
+    fi
+  }
+}
 pushnow() { # [<what the loop's shell runs>]
   # The loop's shell, as `conveyor.sh run` starts it.
   # shellcheck disable=SC2034 # HERE is read by the lines of conveyor.sh and commands/run.sh run by the eval
@@ -49,3 +81,31 @@ pushnow() { # [<what the loop's shell runs>]
 # and issue to $STUB/pushcalls in place of a push.
 PUSHTURN='nopack="" new="" pusher="" tried="" triedat=0 PUSH_RETRY=600; pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"'
 STUBPUSH='push() { echo "$1 $2" >> "$STUB/pushcalls"; }; '
+
+failbatch() {
+  pushnow
+  [ "$(st 'select(.step == "push") | "\(.kind) \(.check)"')" = "check lib/cart.test.js" ] \
+    || fail "the run before the push did not fail lib/cart.test.js: $(st 'select(.step == "push")') $(cat "$T/$CASE/push.out")"
+  [[ $(st 'select(.step == "push") | .reason') == *"waits for its fix card"* ]] || fail "failed batch promised a retry on any landing"
+}
+pickbatchfix() {
+  fx_in 'cd "$R" && locked redpick'; c=$(cat "$T/$CASE/run.out"); c=${c%% *}
+  [[ $c =~ -0$ ]] || fail "the main-fix card of the failed run was not picked: $(cat "$T/$CASE/run.out")"
+}
+redbatch() {
+  pushfix true
+  loop control rules push=on pushbatch=on pushbatchwhen=2 >/dev/null || fail "batch rules"
+  failbatch
+}
+
+batchlanding() { # <card> <issue>
+  git -C "$R" commit -qam "$1" --allow-empty && tip=$(git -C "$R" rev-parse HEAD) || fail "commit $1"
+  fx_in "append \"\$(line $1 $2 landed ok '{\"sha\":\"$tip\",\"product\":true}')\""
+  [ "$RC" = 0 ] || fail "landing $1: $(cat "$T/$CASE/run.out")"
+}
+
+expectfixhold() {
+  pushnow "$STUBPUSH$PUSHTURN"
+  [ ! -e "$STUB/pushcalls" ] && grep -q 'fix card' "$T/$CASE/push.out" ||
+    fail "open fix did not hold the due batch: $(cat "$T/$CASE/push.out")"
+}

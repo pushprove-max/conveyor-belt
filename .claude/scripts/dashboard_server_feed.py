@@ -9,6 +9,7 @@ import re
 import ssl
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -158,7 +159,8 @@ def scope_texts(key, part):
         return {}
     if key == 'declined':
         if 'healParts' in d:
-            return {'heals': json.dumps([(x['repo'], x['rev']) for x in d['healParts']])}
+            scope = [(x['repo'], x['rev'], x.get('repoUrl')) for x in d['healParts']]
+            return {'heals': json.dumps([scope, d.get('healsBuild')])}
         return {'heals': json.dumps(d['heals'], sort_keys=True)} if isinstance(d.get('heals'), list) else {}
     if key in PROJECT_PARTS and 'others' in d:
         o = d.get('others') if isinstance(d.get('others'), dict) else {}
@@ -179,12 +181,12 @@ def fetch_part(directory, repo, tab, arg):
     return data
 
 
-class TestsAnswer:
-    """One project's last complete reply. Only /part requests start work."""
+class PartAnswer:
+    """One project's last complete Tests reply or Self-heals row."""
 
-    def __init__(self, directory, repo):
-        self.path = os.path.join(directory, 'cache', f'tests-{repo}.json')
-        self.repo = repo
+    def __init__(self, directory, repo, tab):
+        self.path = os.path.join(directory, 'cache', f'{tab}-{repo}.json')
+        self.repo, self.tab = repo, tab
         self.body = self.rev = self.error = None
         self.finished = 0
         self.busy = False
@@ -195,6 +197,12 @@ class TestsAnswer:
         except FileNotFoundError:
             return
         reply = json.loads(body)
+        if tab == 'heals':
+            row = reply['row']
+            if row['repo'] != repo or not isinstance(row['entries'], list):
+                raise ValueError(f'invalid Self-heals cache for {repo}')
+            self.rev, self.body = reply['rev'], row
+            return
         data = reply['panels']['tests']['data']
         if data['repo'] != repo or not isinstance(data['tests'], dict):
             raise ValueError(f'invalid Tests cache for {repo}')
@@ -203,13 +211,20 @@ class TestsAnswer:
     def build(self, feed, directory, source, parts, updated):
         error = None
         try:
-            row = fetch_part(directory, self.repo, 'tests', json.dumps(source))
-            data = parts['tests']['data']
-            data.update({k: row[k] for k in ('tests', 'testActions', 'testMap')})
-            if not isinstance(data['tests'], dict):
-                raise TypeError('missing Tests rows')
-            data['testsSource'] = data.pop('testsRev')
-            body = json.dumps({'panels': parts, 'updatedAt': updated}, separators=(',', ':')).encode()
+            row = fetch_part(directory, self.repo, self.tab, json.dumps(source))
+            if self.tab == 'heals':
+                if not isinstance(row['entries'], list):
+                    raise TypeError('missing Self-heals entries')
+                row['readAt'] = source.get('readAt')
+                reply = {'rev': source['rev'], 'row': row}
+            else:
+                data = parts['tests']['data']
+                data.update({k: row[k] for k in ('tests', 'testActions', 'testMap')})
+                if not isinstance(data['tests'], dict):
+                    raise TypeError('missing Tests rows')
+                data['testsSource'] = data.pop('testsRev')
+                reply = {'panels': parts, 'updatedAt': updated}
+            body = json.dumps(reply, separators=(',', ':')).encode()
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=os.path.dirname(self.path), delete=False) as tmp:
                 try:
@@ -220,47 +235,77 @@ class TestsAnswer:
                     os.unlink(tmp.name)
                     raise
         except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
-            error = f'could not read {self.repo} tests: {exc}'
-        with feed.panel_locks[self.repo, 'tests']:
+            error = f'could not read {self.repo} {self.tab}: {exc}'
+        with feed.panel_locks[self.repo, self.tab]:
             if not error:
-                self.rev, self.body = source['rev'], body
+                self.rev = source['rev']
+                self.body = row if self.tab == 'heals' else body
             self.error, self.busy, self.finished = error, False, time.time()
-        feed.tests_ready(self.repo)
+        feed.part_ready(self.repo, self.tab)
 
 
-def serve_tests(handler, feed, events, repo, parts):
-    key = (repo, 'tests')
-    data = parts['tests']['data']
-    source = {'repo': repo, 'repoUrl': data.get('repoUrl'), 'rev': data['testsRev']}
+def answer(feed, tab, source, parts=None, updated=None):
+    repo = source['repo']
+    if not _base.REPO.fullmatch(repo):
+        raise ValueError(f'invalid {tab} project {repo}')
+    key = (repo, tab)
+    directory = os.path.dirname(feed.path)
     with feed.panel_locks.setdefault(key, threading.Lock()):
         if key not in feed.panel_cache:
-            feed.panel_cache[key] = TestsAnswer(os.path.dirname(feed.path), repo)
+            feed.panel_cache[key] = PartAnswer(directory, repo, tab)
         kept = feed.panel_cache[key]
         stale = kept.rev != source['rev']
-        delay = kept.finished + 60 - time.time()
+        if tab == 'heals' and kept.body is not None:
+            stale |= kept.body.get('repoUrl') != source.get('repoUrl')
+        delay = kept.finished + 60 - time.time() if tab == 'tests' or kept.error else 0
         if stale and not kept.busy and delay <= 0:
             worker = threading.Thread(target=kept.build, daemon=True,
-                                      args=(feed, handler.directory, source, parts, events.data.get('updatedAt')))
+                                      args=(feed, directory, source, parts, updated))
             worker.start()
             kept.busy = True
             kept.error = None
-        body, error = kept.body, kept.error
         retry = 60 if kept.busy else max(1, int(delay) + 1)
-    headers = {'Retry-After': str(retry)} if stale else {}
-    if stale and error:
+        return kept.body, kept.error if stale else None, retry if stale else 0, kept.path
+
+
+def serve_rows(handler, feed, events, repo, tab, parts, sources):
+    updated = events.data.get('updatedAt')
+    path = None
+    if tab == 'tests':
+        data = parts['tests']['data']
+        source = {'repo': repo, 'repoUrl': data.get('repoUrl'), 'rev': data['testsRev']}
+        body, error, retry, path = answer(feed, tab, source, parts, updated)
+    else:
+        rows, missing, errors, retry = [], [], [], 0
+        for source in sources:
+            row, why, delay, _ = answer(feed, tab, source)
+            retry = max(retry, delay)
+            if why:
+                errors.append(why)
+            if row is not None:
+                # A later snapshot confirms unchanged entries, never entries from an older revision.
+                rows.append(row if delay else dict(row, readAt=source.get('readAt')))
+            else:
+                missing.append({'repo': source['repo'], 'error': why})
+        error = ' · '.join(errors)
+        parts['declined'] = {'error': None, 'data': {'heals': rows, 'healsMissing': missing}}
+        body = json.dumps({'panels': parts, 'updatedAt': updated}, separators=(',', ':')).encode() if rows else None
+    headers = {'Retry-After': str(retry)} if retry else {}
+    headers['X-Answered-At'] = str(int(time.time()) + 1)
+    if error:
         if body is None:
             return handler.reply(502, error, headers)
         return handler.json_reply(200, dict(json.loads(body), refreshError=error), {**headers, 'Cache-Control': 'no-store'})
     if body is None:
-        return handler.send_json(202, events.part(repo, 'tests'), headers)
+        return handler.send_json(202, events.part(repo, tab), headers)
     handler.tag = '"' + hashlib.sha256(body).hexdigest() + '"'
     if _base.etag_matches(handler.headers.get('If-None-Match'), handler.tag):
         handler.send_response(304)
         # A browser merges these headers into its saved 200, including an earlier retry delay.
         handler.send_header('Retry-After', headers.get('Retry-After', '0'))
+        handler.send_header('X-Answered-At', headers['X-Answered-At'])
         return handler.end_headers()
-    headers['X-Answered-At'] = str(int(time.time()) + 1)
-    return handler.send_json(200, body, headers, kept=(kept.path, handler.tag))
+    return handler.send_json(200, body, headers, kept=(path, handler.tag) if path else None)
 
 
 def serve_part(handler, feed, events, repo, tab, q):
@@ -277,32 +322,11 @@ def serve_part(handler, feed, events, repo, tab, q):
         d = part_data(panels.get('declined')) or {}
         t = part_data(parts.get('tests')) or {}
         sources = d.get('healParts') if tab == 'heals' else None
-        if t.get('testsRev'):
-            return serve_tests(handler, feed, events, repo, parts)
-        if not sources:
+        if not (t.get('testsRev') or sources):
             raise ValueError(f'no sources for {tab}')
-        scope = [(x['repo'], x['rev'], x.get('repoUrl')) for x in sources]
-        # Batch retries need the latest read time even when the host has the same entries.
-        reads = [x.get('readAt') for x in sources]
-        tag = '"' + hashlib.sha256(json.dumps([tab, scope, t, reads], sort_keys=True).encode()).hexdigest() + '"'
-        if _base.etag_matches(handler.headers.get('If-None-Match'), tag):
-            handler.tag = tag
-            handler.send_response(304)
-            return handler.end_headers()
-        key = (repo, tab)
-        with feed.panel_locks.setdefault(key, threading.Lock()):
-            prev, body, old_scope, rows = feed.panel_cache.get(key, (None, None, None, None))
-            if tag != prev:
-                if scope != old_scope:
-                    rows = [fetch_part(handler.directory, x['repo'], tab, json.dumps(x)) for x in sources]
-                heals = [dict(row, readAt=at) for row, at in zip(rows, reads)]
-                parts['declined'] = {'error': None, 'data': {'heals': heals}}
-                body = json.dumps({'panels': parts, 'updatedAt': events.data.get('updatedAt')}, separators=(',', ':')).encode()
-                feed.panel_cache[key] = tag, body, scope, rows
+        return serve_rows(handler, feed, events, repo, tab, parts, sources)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
         return handler.reply(502, f'could not read {repo} {tab}: {exc}')
-    handler.tag = tag
-    handler.send_json(200, body, {'X-Answered-At': str(int(time.time()) + 1)})
 
 
 def open_stream(handler, websocket):
@@ -435,8 +459,8 @@ class Events:
 
 
 class Feed:
-    """data.js as the page's live feed: one thread looks at the file every 0.2 s while at least one follower
-    is connected (sleeping when none are, so an idle server skips parsing and panel serialization) and, when it
+    """data.js as the page's live feed: one thread looks at the file at startup and every 0.2 s while a follower
+    is connected or the server keeps Self-heals rows warm and, when it
     changed, reads it whole; on-demand callers (GET /part, GET /bench, and each new feed follower) refresh
     synchronously via look(), and every feed client waits on the one condition for a newer version. Each panel's
     text (sorted keys), which a client compares to find the panels that changed, is worked out here once a version,
@@ -447,6 +471,8 @@ class Feed:
     def __init__(self, directory):
         self.path = os.path.join(directory, 'data.js')
         self.panel_cache, self.panel_locks, self.tests_builds = {}, {}, {}
+        self.heals_build = 0
+        self.heal_sources = None
         self.cond = threading.Condition()
         self.version, self.data, self.texts, self.events, self.seen = 0, None, None, None, None
         self.ranks, self.scope_ranks, self.read_scopes = {}, {}, {}
@@ -531,14 +557,26 @@ class Feed:
             return
         self.install(key, data)
 
-    def tests_ready(self, repo):
+    def part_ready(self, repo, tab):
         # Publish through the normal scoped panel revisions even if data.js hasn't changed.
         with self.loading:
-            self.tests_builds[repo] = self.tests_builds.get(repo, 0) + 1
+            if tab == 'tests':
+                self.tests_builds[repo] = self.tests_builds.get(repo, 0) + 1
+            else:
+                self.heals_build += 1
             self.install(self.seen, self.data)
 
     def install(self, key, data):
         panels = data['panels']
+        declined = part_data(panels.get('declined')) or {}
+        if declined.get('healParts'):
+            for source in declined['healParts']:
+                try:
+                    answer(self, 'heals', source)
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    print(f'could not prepare Self-heals for {source["repo"]}: {exc}', file=sys.stderr)
+            panels = dict(panels, declined=dict(panels['declined'], data=dict(declined, healsBuild=self.heals_build)))
+            data = dict(data, panels=panels)
         tests = part_data(panels.get('tests'))
         if tests and self.tests_builds:
             def marked(d):
@@ -551,6 +589,7 @@ class Feed:
         texts = {k: json.dumps(v, sort_keys=True) for k, v in data['panels'].items()}
         scopes, revs, part_revs = self._advance_revs(data['panels'], texts)
         with self.cond:
+            self.heal_sources = declined.get('healParts')
             self.seen, self.data, self.events, self.read, self.read_scopes = key, data, Events(data, revs, self.revs_run, part_revs), texts, scopes
             self.texts, self.version = self.publish(time.monotonic()), self.version + 1
             self.cond.notify_all()
@@ -585,16 +624,18 @@ class Feed:
 
     def run(self):
         self.gap = SEND_GAP
+        self.look()
         while True:
             with self.cond:
-                self.cond.wait_for(lambda: self.followers > 0 or self.stopped)
+                self.cond.wait_for(lambda: self.followers or self.stopped or self.heal_sources,
+                                   timeout=1 if self.data is None else None)
                 if self.stopped:
                     return
             self.look()
             due = self.release()
             delay = 0.2 if due is None else min(0.2, due)
             with self.cond:
-                self.cond.wait_for(lambda: self.stopped or self.followers == 0, delay)
+                self.cond.wait(delay)
 
     def wait(self, version, timeout):
         """(version, data, texts, events, read): the newest, once it is newer than `version` or `timeout` seconds have

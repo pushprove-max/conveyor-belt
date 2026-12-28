@@ -2,7 +2,10 @@
 """Live feed tests (dashboard_server_feed.py Events/Feed and dashboard_server_handler.py Handler.events()):
 project-scoped snapshot and incremental panel events, cross-project Rules model names, compact Self-heals summaries,
 idle-feed pause and on-demand refresh, reconnect rev monotonicity, and SEND_GAP coalescing."""
+import contextlib
+import functools
 import gzip
+import http.client
 import io
 import json
 import math
@@ -19,13 +22,15 @@ import dashboard_handlers as dh
 
 
 class _IdleCond(threading.Condition):
-    """Condition that signals an Event whenever a thread blocks with no timeout (Feed.run() idle wait)."""
+    """Signal when the feed waits for a follower or its first file."""
     def __init__(self):
         super().__init__()
         self.idle = threading.Event()
+        self.first = True
 
     def wait(self, timeout=None):
-        if timeout is None:
+        if self.first or timeout is None:
+            self.first = False
             self.idle.set()
         return super().wait(timeout)
 
@@ -337,31 +342,32 @@ class FeedEvents(unittest.TestCase):
         with mock.patch.object(dh.ds, 'json', spy):
             feed, cond = self._start_feed('feed-idle', initial=snap(0, 'k0'))
             with mock.patch.object(dh.ds, 'FEED', [feed]):
-                # Startup and stream updates with zero followers trigger zero background parsing or panel serialization.
+                # After startup a feed without Self-heals sources sleeps until asked.
+                initial = (spy.loads_count, spy.dumps_count)
                 self._replace_data(feed, snap(1, 'k1'))
                 self._replace_data(feed, snap(2, 'k2'))
-                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version, feed.data), (0, 0, 0, None),
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*initial, 1),
                                  'zero-follower updates must not trigger background Feed parsing or serialization')
 
                 # Direct GET /part synchronously refreshes to the newest snapshot and leaves Feed.run() idle.
                 cond.idle.clear()
                 r = dh.get('/part?repo=sample&tab=bench', self.jar)
-                self.assertEqual((r.status, r.json()['panels']['bench']['data']['v'], feed.version), (200, 2, 1))
+                self.assertEqual((r.status, r.json()['panels']['bench']['data']['v'], feed.version), (200, 2, 2))
                 self.assertTrue(cond.idle.wait(5), 'Feed.run() did not stay idle after GET /part refresh')
 
                 # Another update while still idle is not parsed in the background; bench_tag() refreshes it on demand.
                 before_bench = (spy.loads_count, spy.dumps_count)
                 self._replace_data(feed, snap(3, 'k3'))
-                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_bench, 1))
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_bench, 2))
                 cond.idle.clear()
                 tag = dh.ds.bench_tag()
-                self.assertEqual((json.loads(tag)['data']['runsKey'], feed.version), ('k3', 2))
+                self.assertEqual((json.loads(tag)['data']['runsKey'], feed.version), ('k3', 3))
                 self.assertTrue(cond.idle.wait(5), 'Feed.run() did not stay idle after bench_tag() refresh')
 
                 # Invalid data.js while idle is skipped in the background and retains last-good data for /part and /events.
                 before_bad = (spy.loads_count, spy.dumps_count)
                 self._replace_data(feed, 'window.DATA = {broken')
-                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_bad, 2))
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_bad, 3))
                 r_bad = dh.get('/part?repo=sample&tab=bench', self.jar)
                 self.assertEqual((r_bad.status, r_bad.json()['panels']['bench']['data']['v']), (200, 3))
 
@@ -370,19 +376,19 @@ class FeedEvents(unittest.TestCase):
                 ev1, body1 = s1.frames.get(timeout=5)
                 t1.join(5)
                 self.assertEqual((ev1, body1['panels']['bench']['data']['v'], body1['revs'], body1['revsRun']),
-                                 ('snapshot', 3, {'bench': 2}, feed.revs_run))
+                                 ('snapshot', 3, {'bench': 3}, feed.revs_run))
                 self.assertTrue(cond.idle.wait(5), 'Feed.run() did not return to idle after SSE follower disconnected')
 
                 # Repairing data.js while idle skips background parsing; subscribing parses it once and refreshes.
                 before_ok = (spy.loads_count, spy.dumps_count)
                 self._replace_data(feed, snap(4, 'k4'))
-                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_ok, 2))
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_ok, 3))
                 cond.idle.clear()
                 s2, t2 = self._open_events(feed, limit=1)
                 ev2, body2 = s2.frames.get(timeout=5)
                 t2.join(5)
                 self.assertEqual((ev2, body2['panels']['bench']['data']['v'], body2['revs'], body2['revsRun']),
-                                 ('snapshot', 4, {'bench': 3}, feed.revs_run))
+                                 ('snapshot', 4, {'bench': 4}, feed.revs_run))
                 self.assertTrue(cond.idle.wait(5), 'Feed.run() did not return to idle after second SSE follower left')
                 self.assertEqual(spy.loads_count - before_ok[0], 1, 'subscribe + woken run() must parse data.js once')
 
@@ -522,11 +528,133 @@ class FeedEvents(unittest.TestCase):
             self.assertNotIn('testsRev', out['tests']['data'])
             self.assertNotIn('healParts', out['declined']['data'])
 
+    def _wait_heals(self, feed, count):
+        with feed.cond:
+            self.assertTrue(feed.cond.wait_for(lambda: feed.heals_build >= count, 5))
+
+    def test_heals_first_open_never_waits_for_a_changed_project_even_after_restart(self):
+        directory = os.path.join(dh.TOP, 'heals')
+        os.makedirs(directory)
+        sources = [{'repo': repo, 'rev': 'a', 'readAt': '2026-12-17T00:00:01Z'} for repo in ('sample', 'other')]
+        panels = {'board': {'data': {'repo': 'sample', 'repos': ['sample', 'other']}},
+                  'declined': {'data': {'healParts': sources}}}
+        calls = []
+        entered = {x['repo']: threading.Event() for x in sources}
+        release = threading.Event()
+
+        def fetch(directory, repo, tab, arg):
+            rev = json.loads(arg)['rev']
+            calls.append((repo, rev))
+            entered[repo].set()
+            if not release.wait(5):
+                raise ValueError('GET waited for the build machine')
+            return {'repo': repo, 'entries': [{'id': rev, 'finding': 'x' * 800000}]}
+
+        # A direct helper call misses HTTP serialization and the first disk read after a server restart.
+        def get():
+            with contextlib.closing(http.client.HTTPConnection(*server.server_address, timeout=3)) as conn:
+                start = time.monotonic()
+                conn.request('GET', '/part?repo=sample&tab=heals', headers={'Cookie': self.jar.header()})
+                response = conn.getresponse()
+                body = response.read()
+                elapsed = time.monotonic() - start
+            if response.status == 202:
+                return None
+            self.assertEqual(response.status, 200, body[:100])
+            self.assertLess(elapsed, 0.5)
+            self.assertGreaterEqual(len(body), 1600000)
+            print(f'Self-heals {len(body)} bytes, {elapsed:.4f} s')
+            return json.loads(body)['panels']['declined']['data']['heals']
+
+        for rev in ('b', 'c'):
+            feed = dh.ds.Feed(directory)
+            if rev == 'c':
+                sources[0].update(rev=rev, readAt='2026-12-17T00:00:03Z')
+            self._replace_data(feed, json.dumps({'panels': panels}))
+            with mock.patch.object(dh.ds, 'FEED', [feed]), mock.patch.object(dh.ds._feed, 'fetch_part', fetch), \
+                    dh.ds.Server(('127.0.0.1', 0), functools.partial(dh.ds.Handler, directory=directory)) as server:
+                listener = threading.Thread(target=server.serve_forever, args=(0.01,))
+                runner = threading.Thread(target=feed.run)
+                listener.start()
+                runner.start()
+                try:
+                    if rev == 'b':
+                        self.assertTrue(entered['other'].wait(3) and entered['sample'].wait(3))
+                        self.assertIsNone(get())
+                        release.set()
+                        self._wait_heals(feed, 2)
+                        release.clear()
+                        entered['sample'].clear()
+                        sources[0].update(rev=rev, readAt='2026-12-17T00:00:02Z')
+                        self._replace_data(feed, json.dumps({'panels': panels}))
+                    self.assertTrue(entered['sample'].wait(3))
+                    old = get()
+                    self.assertEqual([r['entries'][0]['id'] for r in old], ['a' if rev == 'b' else 'b', 'a'])
+                    self.assertNotEqual(old[0]['readAt'], sources[0]['readAt'])
+                    before = feed.scope_ranks['declined', 'heals']
+                    release.set()
+                    self._wait_heals(feed, 3 if rev == 'b' else 1)
+                    self.assertGreater(feed.scope_ranks['declined', 'heals'], before)
+                    self.assertEqual(get()[0]['entries'][0]['id'], rev)
+                finally:
+                    release.set()
+                    feed.stop()
+                    runner.join(5)
+                    server.shutdown()
+                    listener.join(5)
+                    release.clear()
+                    entered['sample'].clear()
+        self.assertCountEqual(calls, [('sample', 'a'), ('other', 'a'), ('sample', 'b'), ('sample', 'c')])
+
+    def test_partial_heals_reports_missing_project_and_dates_kept_rows_after_failure(self):
+        feed, _ = self._start_feed('partial-heals')
+        sources = [{'repo': r, 'rev': 'a'} for r in ('sample', 'other')]
+        panels = {'board': {'data': {'repo': 'sample', 'repos': ['sample', 'other']}},
+                  'declined': {'data': {'healParts': sources}}}
+        path = '/part?repo=other&tab=heals'
+        release = threading.Event()
+
+        def fetch(directory, repo, tab, arg):
+            if repo == 'other':
+                if not release.wait(5):
+                    raise ValueError('GET waited for the missing project')
+                raise ValueError('other offline')
+            if json.loads(arg)['rev'] == 'b':
+                raise ValueError('sample offline')
+            return {'repo': repo, 'entries': [{'id': 'old'}]}
+
+        with mock.patch.object(dh.ds, 'FEED', [feed]), mock.patch.object(dh.ds._feed, 'fetch_part', fetch):
+            self._replace_data(feed, json.dumps({'panels': panels}))
+            feed.look()
+            try:
+                self._wait_heals(feed, 1)
+                partial = dh.get(path, self.jar)
+                data = partial.json()['panels']['declined']['data']
+                self.assertEqual(data['healsMissing'], [{'repo': 'other', 'error': None}])
+                self.assertEqual(data['heals'][0]['repo'], 'sample')
+                started = time.time()
+                cached = dh.get(path, self.jar, headers=[('If-None-Match', partial.headers['ETag'])])
+                self.assertEqual(cached.status, 304)
+                self.assertGreater(int(cached.headers['X-Answered-At']), started)
+            finally:
+                release.set()
+            self._wait_heals(feed, 2)
+            sources[0]['rev'] = 'b'
+            self._replace_data(feed, json.dumps({'panels': panels}))
+            feed.look()
+            self._wait_heals(feed, 3)
+            started = time.time()
+            failed = dh.get(path, self.jar)
+            self.assertEqual(failed.status, 200)
+            self.assertGreater(int(failed.headers['X-Answered-At']), started)
+            self.assertIn('sample offline', failed.json()['refreshError'])
+            self.assertIn('other offline', failed.json()['panels']['declined']['data']['healsMissing'][0]['error'])
+
     def test_compact_feed_builds_missing_parts_once_and_never_inlines_output(self):
         panels = {'tests': {'data': {'repo': 'sample', 'repos': ['sample'], 'testsRev': 'r1', 'tests': None}},
                   'declined': {'data': {'healParts': [{'repo': 'sample', 'rev': 'h1'}],
                                         'healsSummary': {'active': 1, 'byRepo': {'sample': 1}}}}}
-        feed, _ = self._start_feed('compact', initial='window.DATA = ' + json.dumps({'panels': panels}) + ';\n')
+        feed, _ = self._start_feed('compact')
 
         def fetch(directory, repo, tab, arg):
             if tab == 'output':
@@ -537,7 +665,9 @@ class FeedEvents(unittest.TestCase):
 
         path = '/part?repo=sample&tab='
         with mock.patch.object(dh.ds, 'FEED', [feed]), mock.patch.object(dh.ds._feed, 'fetch_part', side_effect=fetch) as build:
+            self._replace_data(feed, json.dumps({'panels': panels}))
             feed.look()
+            self._wait_heals(feed, 1)
             version = feed.version
             self.assertEqual(dh.get(path + 'tests', self.jar).status, 202)
             self.assertGreater(feed.wait(version, 5)[0], version)
@@ -545,7 +675,7 @@ class FeedEvents(unittest.TestCase):
             self.assertEqual(first.json()['panels']['tests']['data']['tests']['files'], [])
             self.assertEqual(dh.get(path + 'tests', self.jar).body, first.body)
             self.assertEqual(dh.get(path + 'tests', self.jar, headers=[('If-None-Match', first.headers['ETag'])]).status, 304)
-            self.assertEqual(build.call_count, 1)
+            self.assertEqual(build.call_count, 2)  # Self-heals warmed before the first GET.
             heals = dh.get(path + 'heals', self.jar)
             self.assertEqual(heals.json()['panels']['declined']['data']['heals'][0]['entries'], [{'id': 'a'}])
             # A batch retry must see a later host read even when no entry changed.
@@ -564,7 +694,7 @@ class FeedEvents(unittest.TestCase):
         panels = {'tests': {'data': {'repo': 'sample', 'repos': ['sample', 'other'], 'testsRev': 'a',
                                     'others': {'other': {'repo': 'other', 'testsRev': 'a'}}}},
                   'declined': {'data': {'healParts': [{'repo': 'sample', 'rev': 'h'}]}}}
-        feed, _ = self._start_feed('kept', initial=json.dumps({'panels': panels}))
+        feed, _ = self._start_feed('kept')
         entered, release = threading.Event(), threading.Event()
         builds = []
 
@@ -584,7 +714,9 @@ class FeedEvents(unittest.TestCase):
         feeds = [feed]
         with mock.patch.object(dh.ds, 'FEED', feeds), mock.patch.object(dh.ds._feed, 'fetch_part', fetch), \
                 mock.patch.object(dh.ds._feed, 'time', _ClockProxy(time, [0], wall)):
+            self._replace_data(feed, json.dumps({'panels': panels}))
             feed.look()
+            self._wait_heals(feed, 1)
             version = feed.version
             self.assertEqual(dh.get(path, self.jar).status, 202)
             self.assertGreater(feed.wait(version, 5)[0], version)

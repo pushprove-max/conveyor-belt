@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests › File Explorer (index.html), its table on a phone (issue 2679): ct-panels.css and ct-board.css hide its head row
-// and show each file as a block, so each figure shows under its heading (data-label), each long Status note is cut at
-// 2 lines with the whole text in its title, and a Sort select over the table sorts in place of the hidden headings.
+// and show each file as a block. The drawer holds the reasons at all widths.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
@@ -20,12 +19,10 @@ const heads = (w) => Array.from(tp(w).querySelectorAll('.tests-table thead .test
 // shows a bare number, or one under the wrong name.
 test('Tests on a phone: each figure cell of a file row has its column\'s heading as data-label', () => {
   const w = show(), row = rowOf(w, MERGE), cells = Array.from(row.children);
-  assert.deepEqual(heads(w).slice(1, -1), ['CPU s now', 'Median', 'Against its median', 'Last runs', 'Clock / CPU', 'Runs', 'Last run took', 'Caught', 'Mutants caught']);
+  assert.deepEqual(heads(w), ['Test File', 'CPU Now', 'Median', 'vs Med', 'Last Runs', 'Clock/CPU', 'Caught', 'Mutants', 'Status']);
   assert.deepEqual(cells.slice(1, -1).map((td) => td.dataset.label), heads(w).slice(1, -1), `the figure cells of ${MERGE}`);
 });
-
-// Bug it catches: a long Status note (here a wholeOnly file's cost sentence) ran to 15 lines or more in a phone's
-// narrow column. Its class must be the one ct-board.css cuts at 2 lines on a phone only, and its title the whole text.
+// A wholeOnly file's cost sentence must stay available in its drawer.
 // TA.snap() with a wholeOnly file, WHOLE, whose Status has a long note: what a change to it costs.
 // more: other fields of WHOLE.
 function withWhole(more = {}) {
@@ -34,18 +31,8 @@ function withWhole(more = {}) {
   t.files.push({ ...base, file: WHOLE, wholeOnly: true, slower: false, hollow: null, waits: null, ...more });
   return show(d);
 }
-test('Tests on a phone: a long status note carries the clamp class and its title holds the whole text', () => {
-  const note = rowOf(withWhole(), WHOLE).querySelector('.tests-whole-cost');
-  assert.ok(note.textContent.length > 80, `a note long enough to run past 2 lines: ${note.textContent}`);
-  assert.ok(note.classList.contains('tests-clamp'), `the note's classes: ${note.className}`);
-  assert.equal(note.title, note.textContent, 'the title holds the whole text');
-  // jsdom lays nothing out, so no line can be counted: this reads the rule that cuts the note at each width.
-  const clamp = (width) => /\.tests-files \.tests-table \.tests-clamp \{[^}]*-webkit-line-clamp: 2;/.test(cssAt(width));
-  assert.equal(clamp(390), true, 'the note is cut at 2 lines on a 390px phone');
-  assert.equal(clamp(1024), false, 'the note is whole on a 1024px tablet');
-});
 
-// TA.snap() with MERGE given a proxy check line whose why has a code span, and an issue, so a note sits between chips.
+// A proxy check whose reason contains code.
 const WHY = 'it waits for `git worktree remove` to end';
 function withProxy() {
   const d = snap(), f = d.panels.tests.data.tests.files.find((x) => x.file === MERGE);
@@ -53,43 +40,26 @@ function withProxy() {
   f.issue = 2600;
   return show(d);
 }
-// Bug it catches: the phone's layout of the notes changed the desktop and tablet Status too, where a proxy line's why
-// must still follow its chip in the same wrapping group, ahead of the issue link. Only the phone rule moves the notes
-// under the chips (order), and jsdom lays nothing out, so the rule is read at each width.
-test('Tests: a status note keeps its place after its chip on a desktop, and goes under the chips on a phone only', () => {
-  const chips = rowOf(withProxy(), MERGE).querySelector('.tests-status .rules-marks'), note = chips.querySelector('.tests-proxy-why');
-  assert.ok(note, `a proxy note among the chips of ${MERGE}: ${chips.textContent}`);
-  assert.ok(note.previousElementSibling.classList.contains('tests-proxy'), `the note before it: ${note.previousElementSibling.className}`);
-  assert.ok(note.nextElementSibling, `a chip after the note (the issue link): ${chips.textContent}`);
-  const under = (width) => /\.tests-files \.tests-table \.tests-clamp \{[^}]*order: 1;[^}]*flex: 0 0 100%;/.test(cssAt(width));
-  assert.equal(under(390), true, 'the notes go under the chips on a 390px phone');
-  assert.equal(under(1024), false, 'the notes stay in place on a 1024px tablet');
-});
-
-// Bug it catches: a note was drawn as plain text, so its backticks showed in place of a code span, in the row and in
-// the open file's Overview.
-test('Tests: a status note shows its code as a code span, in the row and in the Overview', () => {
-  const w = withProxy(), cut = rowOf(w, MERGE).querySelector('.tests-proxy-why');
-  const whole = open(w, MERGE).querySelector('.tests-overview .tests-notes-whole .tests-proxy-why');
-  for (const [where, el] of [['row', cut], ['Overview', whole]]) {
-    assert.equal(el.querySelector('code') && el.querySelector('code').textContent, 'git worktree remove', `the ${where} note of ${MERGE} for the why "${WHY}": ${el.innerHTML}`);
-    assert.ok(!el.textContent.includes('`'), `the ${where} note of ${MERGE} shows no backticks: ${el.textContent}`);
-  }
-  assert.equal(cut.title, cut.textContent, 'the title holds the whole text, as shown');
-});
-
-// Bug it catches: a phone cuts a note at 2 lines and has no hover for its title, so the rest of it could be read
-// nowhere: the open row's Overview shows each note whole, with no cut. WHOLE has a proxy line too, for two cut notes:
-// its "Failed:" note is count tiles, never cut (fact-row), so the Overview shows it too, uncut in both places.
-test('Tests on a phone: the Overview of an open file shows its cut status notes whole', () => {
+test('Explorer keeps long reasons out of closed rows and shows both in the four-tab drawer', () => {
   const w = withWhole({ proxy: [{ line: 133, kind: 'polls', text: 'until git worktree list', why: WHY }] });
-  const cut = Array.from(rowOf(w, WHOLE).querySelectorAll('.tests-clamp'), (s) => s.textContent);
-  const whole = open(w, WHOLE).querySelector('.tests-overview .tests-notes-whole');
-  assert.ok(whole, `the Overview of ${WHOLE} has its notes`);
-  assert.ok(cut.length >= 2 && cut.some((x) => x.startsWith('A change to it is tested only')), `the cut notes of ${WHOLE}: ${cut.join(' | ')}`);
-  const notes = Array.from(whole.children).filter((p) => !p.classList.contains('fact-row'));
-  assert.deepEqual(notes.map((p) => p.textContent), cut, `the notes in the Overview of ${WHOLE}`);
-  assert.equal(whole.querySelector('.tests-clamp'), null, 'no note in the Overview is cut');
+  const row = rowOf(w, WHOLE);
+  assert.doesNotMatch(row.textContent, /A change to it is tested only|it waits for|Failed:|failed on .*card change/);
+  const drawer = open(w, WHOLE);
+  assert.deepEqual(Array.from(drawer.querySelectorAll('[role="tab"]'), (t) => t.textContent.split(' ')[0]),
+    ['Overview', 'Timeline', 'Judge', 'Mutation']);
+  const notes = drawer.querySelector('.tests-notes-whole');
+  assert.match(notes.querySelector('.tests-whole-cost').textContent, /^A change to it is tested only/);
+  assert.equal(notes.querySelector('.tests-proxy-why code').textContent, 'git worktree remove');
+  [...drawer.querySelectorAll('button')].find((b) => b.textContent === 'Close drawer').click();
+  assert.equal(rowOf(w, WHOLE).querySelector('[aria-expanded]').getAttribute('aria-expanded'), 'false');
+});
+
+test('Explorer keeps the proxy chip and issue link when the reason moves to Overview', () => {
+  const chips = rowOf(withProxy(), MERGE).querySelector('.tests-status');
+  assert.equal(chips.querySelector('.tests-proxy').textContent, 'Proxy checks');
+  assert.match(chips.querySelector('.tests-proxy').title, /133: until git worktree list/);
+  assert.match(chips.textContent, /2600/);
+  assert.doesNotMatch(chips.textContent, /it waits for/);
 });
 
 // Bug it catches: the head row is hidden on a phone, so with no other way to sort, the table could not be sorted there;
@@ -249,7 +219,7 @@ function withUntimed() {
 test('Tests: a file never timed shows its Mutants caught, and sorts by it', () => {
   const w = withUntimed(), row = rowOf(w, UNTIMED);
   assert.equal(row.querySelector('.tests-untimed').textContent, 'Not timed yet', `the figures of ${UNTIMED}`);
-  assert.equal(row.querySelector('td[data-label="Mutants caught"]').textContent, '3 / 4', `Mutants caught of ${UNTIMED}`);
+  assert.equal(row.querySelector('td[data-label="Mutants"]').textContent, '3 / 4', `Mutants caught of ${UNTIMED}`);
   act(tp(w), 'sort-mutants').click();
   assert.equal(names(w)[0], UNTIMED, `the only file with a mutation check comes first by Mutants caught: ${names(w).join(', ')}`);
 });
@@ -292,6 +262,18 @@ test('Tests: a running suite plan in Recent actions names no file', () => {
   assert.doesNotMatch(li.textContent, /null/, 'its row shows no "null"');
 });
 
+test('Recent actions keeps the model and duration in separate cells when an action ends', () => {
+  const w = v2({ query: '?tab=tests&view=history' });
+  const a = TA.rec({ state: 'done', start: '2026-11-20T10:00:00Z', end: '2026-11-20T10:01:02Z' });
+  deliver(w, snap({ acts: [a] }));
+  act(tp(w), 'tab-history-actions').click();
+  const cells = TA.resultRow(w, a.id).cells;
+  assert.ok(cells[2].textContent.includes(a.model));
+  assert.match(cells[3].textContent, /Done/);
+  assert.equal(cells[4].textContent, '1:02');
+  assert.ok(act(cells[5], 'copy'));
+});
+
 // The Tests part of a window `width` px wide: index.html's stylesheets' rules at that width (cssAt) in a style element, so
 // getComputedStyle gives what that width shows (jsdom lays nothing out, but it applies the rules).
 const styled = (w, width) => { const s = w.document.createElement('style'); s.textContent = cssAt(width); w.document.head.append(s); return w; };
@@ -305,21 +287,18 @@ function withWall(over = {}) {
   return show(d);
 }
 
-// Bug it catches: the Overview's whole notes, there for a phone, showed on a desktop and a tablet too, so a Wall only
-// file's reason showed twice in its Overview (the diagnosis and the notes).
-test('Tests: the Overview shows the whole status notes on a phone only, and a Wall only reason once', () => {
+test('Explorer shows the Wall only reason once in Overview on phones and desktops', () => {
   for (const width of [1024, 390]) {
     const w = styled(withWall(), width), ov = open(w, WALL).querySelector('.tests-overview');
-    const notes = ov.querySelector('.tests-notes-whole'), why = rowOf(w, WALL).querySelector('.tests-wall-why').textContent;
-    assert.equal(notes ? style(notes).display : 'none', width > 700 ? 'none' : 'flex', `the notes of ${WALL} at ${width}px: ${notes && notes.textContent}`);
-    assert.equal(ov.textContent.split(why).length - 1, 1, `the Wall only reason "${why}" in the Overview of ${WALL} at ${width}px`);
+    assert.equal(style(ov.querySelector('.tests-notes-whole')).display, 'flex');
+    assert.equal(ov.textContent.split('No CPU time:').length - 1, 1);
+    assert.doesNotMatch(rowOf(w, WALL).textContent, /No CPU time:/);
   }
 });
-// Bug it catches: a file both wholeOnly and Wall only has the whole-suite sentence as its state, so dropping the Wall
-// only note from the phone's Overview left its reason only in the row's clamped Status cell.
+// A whole-suite diagnosis can hide the Wall only reason if Overview drops its note.
 test('Tests on a phone: the Overview of a wholeOnly file that is Wall only keeps its Wall only reason whole', () => {
   const w = styled(withWall({ wholeOnly: true }), 390), ov = open(w, WALL).querySelector('.tests-overview');
-  const why = rowOf(w, WALL).querySelector('.tests-wall-why').textContent, notes = ov.querySelector('.tests-notes-whole');
+  const why = 'No CPU time:', notes = ov.querySelector('.tests-notes-whole');
   assert.match(ov.querySelector('.tests-diag-state').textContent, /^This file runs only in whole-suite runs/, `the state of ${WALL}, wholeOnly and Wall only`);
   assert.equal(notes && notes.textContent.split(why).length - 1, 1, `the Wall only reason "${why}" in the Overview notes of ${WALL}: ${notes && notes.textContent}`);
 });
@@ -338,7 +317,7 @@ test('Tests on a phone: the head row is hidden and each file row is a 3-column g
 
 // Bug it catches: a file with no CPU run left Last runs blank, so a phone showed its label with nothing under it.
 test('Tests: a Wall only file shows a dash under Last runs', () => {
-  const td = rowOf(withWall(), WALL).querySelector('td[data-label="Last runs"]');
+  const td = rowOf(withWall(), WALL).querySelector('td[data-label="Last Runs"]');
   assert.equal(td.textContent, '—', `Last runs of ${WALL}, which has no CPU run`);
 });
 

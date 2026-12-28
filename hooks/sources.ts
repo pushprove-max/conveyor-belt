@@ -8,6 +8,7 @@ import type { Line, Seg } from './elements'
 import '../.claude/dashboard/parts/app-followups.js'
 // The Board's one source of a split's umbrella rules (splitUmbrella, splitNotBuilt): it sets DASH_SPLIT.
 import '../.claude/dashboard/parts/app-split.js'
+import '../.claude/dashboard/parts/app-worker.js'
 // The Board's one read of a window's Cost by step, Time in each step and By model, which /pulse shares with the Board
 // and the Desktop view (rateWinOf): it sets DASH_METRICS_READ.
 import '../.claude/dashboard/parts/metrics-read.js'
@@ -67,15 +68,15 @@ export type Times = { start: number | null; pickedAt: number | null; priorSec: n
 export type ForemanNote = { note: string; ask: boolean; since: number | null }
 // waitsOn: on a blocked card, the sibling card it waits on (the snapshot's needsYou.blocked waitsOn), null when it
 // waits on none, absent when the snapshot does not say (the Actions tab offers Retry fresh only on null). push: a
-// landed card whose push failed (needsYou.blocked push): Conveyor pushes it again by itself, and the Actions tab, as the
-// Board, offers it no button. check: on such a card, the check its push failed (needsYou.blocked check): it is not
+// failed push. Only a merged blocked fix (pushFix) can take card actions.
+// check: on such a card, the check its push failed (needsYou.blocked check): it is not
 // pushed again until a fix lands on main (checkheld(), conveyor/lib/push.sh). fixLanded: on such a card, set once its fix
 // card has landed (needsYou.blocked fix.state landed), to that card ('' when the snapshot names none): the fix is on main.
 // from: on a live feed's card, where its snapshot was read (boardOfFeed): the ssh target (empty for this machine, null when the feed
 // does not name it) and the record's main; absent on the host's own board, which the host file names. Its files are
 // read, and its actions sent, only there. shots: a card waiting for a yes to a visible change, its Before and After
 // pictures (shotsPart).
-export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; waitsOn?: string | null; push?: boolean; check?: string; fixLanded?: string; shots?: Shots; from?: { ssh: string | null; main: string } }
+export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; waitsOn?: string | null; push?: boolean; pushFix?: boolean; check?: string; fixLanded?: string; shots?: Shots; from?: { ssh: string | null; main: string } }
 // The Before and After pictures of a card waiting for a yes to a visible change (Shots), from the snapshot's
 // needsYou.waiting shots (yesshots(), conveyor/pylib/snapshot/parts.py) as the Board's shotsOf() reads them: only while
 // they were kept for the card's patch as it is now (shots.patch is its patch), of the first screenshot whose name is of
@@ -114,7 +115,14 @@ export type Track = { steps: Step[]; at: number | null; label: string; since: nu
 // that time the running session's route reports no usage until its step ends: "cost shown when the step ends".
 // tokens: the card's fresh tokens so far, both seats together (null when the snapshot does not give them).
 // live: the running step as it streams: what it is doing now, its turns so far and when it last printed.
-export type Live = { action: string; turns: number | null; lastOutputAt: number | null }
+export type Live = { step: string; action: string; actionAt: number | null; turns: number | null; lastOutputAt: number | null }
+const worker = (globalThis as unknown as { DASH_WORKER: {
+  words(action: string): string
+  description(card: Belt, live: Live | null): string
+  step(card: Belt, name: string | undefined): string
+  current(card: Belt): Live | null
+  clock(start: number | null, last: number | null, now: number): { text: string; warn: boolean }
+} }).DASH_WORKER
 // A card's dollars: usd, null while a step of it has no price; usdKnown, the dollars of its steps that are priced, and
 // notPriced, how many are not (null and 0 from a snapshot that does not give them); estimate, true when a step is
 // priced as an estimate (its usage was read only in part, or not at all).
@@ -363,7 +371,9 @@ const partOf = (x: any) => {
 }
 
 const pricedOf = (x: any): Priced => ({ usd: num(x.usd), usdKnown: num(x.usdKnown), notPriced: num(x.notPriced) ?? 0, estimate: x.estimate === true })
-const liveOf = (v: any): Live | null => (v && typeof v === 'object' ? { action: one(v.action), turns: num(v.turns), lastOutputAt: time(v.lastOutputAt) } : null)
+const liveOf = (v: any): Live | null => (v && typeof v === 'object' ? {
+  step: one(v.step), action: v.action ?? '', actionAt: time(v.actionAt), turns: num(v.turns), lastOutputAt: time(v.lastOutputAt),
+} : null)
 
 // The records' queues as one list. Each queue is already in the engine's pick order (a pinned issue can stand ahead of a
 // higher priority one), so one record's issues keep their order; only the heads of the queues are compared: follow-ups
@@ -528,7 +538,9 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
   const noteOf = (f: any): ForemanNote | null => (f && typeof f === 'object' && one(f.note) ? { note: one(f.note), ask: f.ask === true, since: time(f.since) } : null)
   const blocked = j.needsYou.blocked.map((x: any): Need => {
     const foreman = retried.includes(one(x.card)) ? null : noteOf(x.foreman)
+    const pushFix = x.push === true && x.issue === 0 && x.card && x.fix?.state === 'blocked' && x.fix.card === x.card
     return { ...card(x), ...timesOf(x), yes: false, text: one(x.reason), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), foreman,
+      ...(pushFix ? { pushFix: true } : {}),
       ...(x.waitsOn === null || typeof x.waitsOn === 'string' ? { waitsOn: x.waitsOn } : {}), ...(x.push === true ? { push: true, ...(one(x.check) ? { check: one(x.check), ...(isObj(x.fix) && x.fix.state === 'landed' ? { fixLanded: one(x.fix.card) } : {}) } : {}) } : {}) }
   })
   const lp = landingPrOf(j.health), pr = lp && { ...lp, found: prCardsOf(j, lp) }
@@ -1409,13 +1421,13 @@ const turnWait = (b: Belt, belt: Belt[]): { id: string, kind: string, text: stri
   const id = idOf(who), kind = m[1] ? 'lands' : 'next'
   return { id, kind, text: m[1] ? `${id} ${kind} first (landing turn)` : `${id} ${kind} batch (has the landing turn)` }
 }
-// The running step's live fields: `    now Bash: npm test · 3 turns · last output 4s ago`. None when it streams nothing.
+// The running step's live fields: `    now Running tests · 3 turns · last output 4s ago`. None when it streams nothing.
 // The Test step runs no model, so in place of its turns it shows how far the tests are: the file that runs now and its
 // time on it, `file 2 of 3: conveyor/tests/b.test.sh, 4m, 2 failed` (#433: the cases of the files that ended are no
 // total), else `142 of 205 tests · 2 failed`, else `3 of 6 test files` (and ` · 15 more files than selected` when more ran), else nothing.
 // belt: the snapshot's cards on the belt, where a card waiting for the landing turn finds the card that has it (turnWait).
 const liveLine = (b: Belt, belt: Belt[], now: number, w: number): Line[] => {
-  const l = b.live
+  const l = worker.current(b)
   if (!l || (!l.action && l.turns === null && l.lastOutputAt === null)) return []
   const ago = l.lastOutputAt === null ? '' : fmtStep((now - l.lastOutputAt) / 1000)
   const t = b.track, tests = t?.tests, files = t?.files
@@ -1425,7 +1437,7 @@ const liveLine = (b: Belt, belt: Belt[], now: number, w: number): Line[] => {
     : files ? `${files.run}${files.of === null ? '' : ` of ${files.of}`} test files${files.over ? ` · ${count(files.over, 'more file')} than selected` : ''}` : ''
   // The Test step's list: the changed tests (how many files) or the whole suite.
   const list = t?.at !== 3 || !t.list ? '' : t.list.mode === 'changed' ? `changed: ${count(t.list.files, 'file')}` : 'whole suite'
-  const parts = [l.action ? `now ${turnWait(b, belt)?.text || l.action}` : '', list, progress, ago ? `last output ${ago} ago` : ''].filter(Boolean)
+  const parts = [l.action ? `now ${turnWait(b, belt)?.text || worker.words(l.action)}` : '', list, progress, ago ? `last output ${ago} ago` : ''].filter(Boolean)
   return [fitWidth([{ t: `    ${parts.join(' · ')}`, d: true }], w)]
 }
 
@@ -1618,7 +1630,10 @@ const heldLines = (snap: Snap, w: number, lead: string): Line[] =>
 // it. Each part wraps to a line of its own rather than be cut: a part wider than the line goes on more lines, at its
 // spaces, and a word wider than the line (a log path) is broken.
 const LAST_PUSH_MS = 3_600_000
-const PUSH_STAGE: Record<string, string> = { tests: 'tests before the push running', ready: 'getting the push ready (worktree, dependencies, test slot)',
+const PUSH_STAGE: Record<string, string> = { worktree: 'Getting the worktree ready', choosing: 'Choosing the test files',
+  checking: 'Checking which test files can be skipped',
+  retry: 'Checking failures', search: 'Finding the cause',
+  tests: 'tests before the push running', ready: 'getting the push ready (worktree, dependencies, test slot)',
   hook: 'pre-push hook running', push: 'push running with no pre-push hook', ended: 'git push ended, finishing the push', pushed: 'pushed, waiting for GitHub' }
 const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (snap.pushes ?? []).filter(p => p.unknown || p.running || p.last).flatMap((p): Line[] => {
   const name = p.repo || snap.own || '', of = snap.loops.length > 1 && name ? `${name}: ` : '', r = p.running, l = p.last
@@ -2137,32 +2152,22 @@ const projectGroups = (snap: Snap) => {
 // An idle project in BUILD MATRIX and ON THE BELT: one dim line, `  bookstore 0/7 slots`.
 const idleLine = (l: Loop, w: number): Line => fitWidth([{ t: withWait(w, wait => `  ${l.repo} ${slotsOf(l, wait)}`), d: true }], w)
 
-// A live command made short: a path in the card's own worktree (its folder is named by the card id) reads
-// `worktree`, any other absolute or home path its last part, so no machine path is shown.
-const PATH_END = `[^\\s'"\`;|&)]`
-export const shortCommand = (cmd: string, card: string): string => {
-  const esc = card.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const inTree = card ? cmd.replace(new RegExp(`~?/${PATH_END}*?/${esc}(?=/|[\\s'"\`;|&)]|$)`, 'g'), 'worktree') : cmd
-  return inTree.replace(new RegExp(`(^|[\\s'"=(])(~?/${PATH_END}+)`, 'g'), (_, pre: string, p: string) => `${pre}${p.replace(/\/+$/, '').split('/').pop() || p}`)
-}
-// WORKER ACTIVITY: a line a card, its mark (it turns with `motion`), its ID and its live command made short; on the
-// right the tool and when the step started. A card that streams no command shows its step. A card that waits for the
-// landing turn shows the ID of the card that has it, then the kind of wait (turnWait). A card in its Test step
-// whose track gives test counts shows, in place of the command, a bar of its tests done of all: `▰▰▰▰▰▰▰▰▱▱ 72/89 · 3 failed`;
-// with no test counts but its test files run of all, a bar of those: `▰▰▰▱▱▱▱▱▱▱ 3/9 files`.
+// The same action and clock as Pulse, with test gauges and compact landing waits.
 export const activityModel = (s: State, snap: Snap, w: number, frame: number): Line[] => [
   section('WORKER ACTIVITY', '', w),
   ...(snap.belt.length ? [] : [empty('nothing on the belt')]),
   ...snap.belt.map((b): Line => {
-    const m = /^([A-Za-z][\w.-]*): ([\s\S]*)$/.exec(b.live?.action ?? '')
-    const wait = turnWait(b, snap.belt)
-    let what = wait?.text || (m ? shortCommand(m[2], b.card) : b.live?.action ? shortCommand(b.live.action, b.card) : stepOf(b))
+    const live = worker.current(b)
+    const wait = live && turnWait(b, snap.belt)
+    const at = b.track?.at ?? STEP_AT[b.step]
+    const step = worker.step(b, at === undefined ? b.step : STEP_NAMES[at])
+    let what = wait?.text || [step, worker.description(b, live)].filter(Boolean).join(' · ')
     const tests = b.track?.at === 3 ? b.track.tests : null
     // No case counts: the test files run of all, when the track knows how many (more ran than were selected: full).
     const files = b.track?.at === 3 && !tests && b.track.files?.of ? b.track.files : null
     const ran = files ? Math.min(files.run, files.of!) : 0
-    const at = b.track?.since ?? b.stepAt
-    let right = [m?.[1] ?? '', at === null ? '' : clockOf(at)].filter(Boolean).join(' · ')
+    const age = worker.clock(live?.actionAt ?? null, live?.lastOutputAt ?? null, s.now)
+    let right = age.text
     // A card that waits for the landing turn drops the clock when the clock would cut the ID of the card that has the
     // turn or the first letter of the kind of wait after it (`l` of `lands`, `n` of `next`): spread() gives the text
     // w - clock - 2 columns, and the cut text ends in `…`. When the row cuts them with no clock too, a part drops its
@@ -2175,8 +2180,9 @@ export const activityModel = (s: State, snap: Snap, w: number, frame: number): L
     if (wait && cuts(w)) what = `${plain(fitWidth([{ t: wait.id }], w - cols(`${workMark(frame)} ${own}  `) - 3))}${wait.text.slice(wait.id.length)}`
     const shown: Line = tests ? [...gauge(tests.of ? (100 * tests.done) / tests.of : 0), { t: ` ${tests.done}/${tests.of}${tests.failed ? ` · ${tests.failed} failed` : ''}` }]
       : files ? [...gauge((100 * ran) / files.of!), { t: ` ${ran}/${files.of} files` }] : [{ t: what }]
+    if (tests || files) shown.unshift({ t: 'Test · ' })
     const left: Line = [{ t: `${workMark(frame)} `, c: C.work }, { t: `${own}  `, c: C.name, b: true }, ...shown]
-    return spread(left, right ? { t: right, d: true } : null, w)
+    return spread(left, right ? { t: right, c: age.warn ? C.you : undefined, d: !age.warn } : null, w)
   }),
 ]
 

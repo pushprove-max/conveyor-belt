@@ -7,7 +7,7 @@
   const notice = document.querySelector('#notice');
   const pause = document.querySelector('#pause'), push = document.querySelector('#dock [data-act="push-now"]');
   const merge = document.querySelector('#dock [data-act="merge-pr"]');
-  let view, busy, armed, timer, hide, drawer;
+  let view, busy, armed, timer, hide, drawer, redraw;
   function refresh() {
     pause.textContent = view?.action === 'resume' ? '▶ Resume' : '⏸ Pause';
     pause.disabled = busy || !defs.has(view?.action);
@@ -50,6 +50,10 @@
     try {
       const result = await window.DASH_APP.post(machine ? '/machine' : '/control', body);
       if (!result.ok) throw new Error(await result.text());
+      if (action === 'ask-push') {
+        needActions.sentPush(repo, args[0]);
+        redraw();
+      }
       if (current !== view?.repo) return;
       show((machine ? 'Every project' : repo) + ' · ' + action + ' accepted');
       if (undo) {
@@ -112,7 +116,8 @@
     update(view);
     redraw();
   }
-  function controls(redraw) {
+  function controls(draw) {
+    redraw = draw;
     function update(next) {
       if (next?.repo !== view?.repo) {
         disarm();
@@ -157,6 +162,10 @@
   function cardButtons(c, keys) {
     const row = buttons();
     if (!c.actionable) return row;
+    if (c.push) {
+      for (const [id, name, key, args] of needActions.pushActions(c)) row.append(button(c.repo, id, name, args, keys && key));
+      return row;
+    }
     const target = needActions.target(c);
     const add = (id, name, key, more = []) => row.append(button(c.repo, id, name, [target, ...more], keys && key, [c.card, c.patch]));
     if (c.waiting) {
@@ -336,10 +345,15 @@
     result.replaceChildren(...previewNodes(raw, lines));
   }
   function cardBody(box, c) {
+    if (c.push) {
+      for (const [file, failure] of needActions.pushFailures(c)) box.append(line('inline', text.named('test', file), text.fill(h('span'), failure, text.repoOf(c))));
+      const n = c.unpushed.length;
+      box.append(dim(n === 1 ? '1 landing waits' : n + ' landings wait'));
+    }
     if (Array.isArray(c.reviews) && c.reviews.length) box.append(buttons(...c.reviews.map(r => part('tag subdued mono', 'R' + r.round + ' ' + r.verdict))));
     const tags = buttons();
     for (const tag of evidence(c)) {
-      const link = h('a', 'tag info mono', tag.kind + ': ' + tag.at.split('/').pop());
+      const link = h('a', 'tag info mono', c.push && tag.kind === 'log' ? 'Open the log' : tag.kind + ': ' + tag.at.split('/').pop());
       link.href = '#';
       link.onclick = event => { event.preventDefault(); preview(link, c, tag); };
       tags.append(link);
@@ -369,5 +383,5 @@
     }
     box.append(cardButtons(c, true));
   }
-  Object.assign(window.UNITS, { actions, boardLink, controls, cardBody });
+  Object.assign(window.UNITS, { actions, boardLink, controls, cardBody, cardButtons });
 })();

@@ -31,6 +31,66 @@ t_bugproofrename() {
   [[ $got == "exit 2"$'\n'*'with the change gave no result for `a.test: one`, so it proves nothing either way'* ]] || fail "no file result: $got"
 }
 
+# A partial repair used to block without showing the remaining failure to a fix session.
+redpartial() {
+  local repair=$1 got
+  redsetup ''
+  redworktree
+  got=$(eng '
+    c=cfix n=0 br="" from="" mode="" wt=$CONVEYOR_CARDS/cfix sf="" waitsec=0 mainsec=0 go=end fixed=0
+    issue=$(redissue cfix) && sprompt=$(issuepart "$issue") && rprompt=$sprompt || exit 1
+    sha=$(git rev-parse HEAD)
+    session() {
+      echo "${3:-build} ${4:-builder}" >> "$STUB/sessions"
+      if [ "${3:-build}" = build ]; then
+        # The passing file runs last and pushes the failure out of the last 30 lines.
+        for i in {1..40}; do
+          echo "t_pass$i() { :; }" >> "$1/c.test"
+          echo "pass$i" >> "$1/ok.txt"
+        done
+        [ "$repair" != yes ] || mainred c2 joined.test joined.test "$sha" || return 1
+      else
+        echo "$2" > "$STUB/fixprompt"
+        if [ "$repair" = yes ]; then
+          printf "%s\n" one joined.test >> "$1/ok.txt"
+          mainred c3 later.test later.test "$sha" || return 1
+        fi
+      fi
+      echo "{}"
+    }
+    checked() { record "$1" "$2" "$6" ok "$7"; }
+    block() { echo "$4" > "$STUB/block"; }
+    cardbuild
+    echo "route $go/$fixed/$tfix"
+    if [ "$repair" = yes ] && [ -z "$go" ]; then
+      # A proof fix before review must leave the first review its normal fix round.
+      finding="[P2] a.txt:1 the change drops a case"
+      printf "%s\n" "$finding" "VERDICT: NO-GO" > "$wt.review"
+      printf "{\"finding\":\"%s\",\"effect\":\"harm\",\"round1\":true}\n" "$finding" > "$wt.effects"
+      res=NO-GO fin="" earlier="" pass=1 rounds=0 rebased="" lfix="" privfix=0 p1fix=""
+      afterreview && echo "review $after $stop"
+      notesctl="" extra="{}"
+      landfile() { :; }
+      landfinish
+      locked redpick
+    fi' 2>&1) || fail "partial proof: $got"
+  [ "$(cat "$STUB/sessions")" = $'build builder\nfix testFix' ] &&
+    grep -qF '`a.test: one` still fails with the change' "$STUB/fixprompt" &&
+    grep -qF 'FAIL [one]: broken' "$STUB/fixprompt" || fail "missing fix or failed output: $got"
+  if [ "$repair" = yes ]; then
+    [[ $got == *'review fix'* ]] || fail "proof fix ended review early: $got"
+    [[ $got == *'route /1/1'* ]] && grep -qF 'joined.test' "$STUB/fixprompt" &&
+      grep -qF 'joined.test' "$STUB/redlist" &&
+      jq -e '.reds[0] | (.card != "" and .card != "cfix") and [.cases[].case] == ["later.test"]' "$ST/mainred.json" >/dev/null ||
+      fail "the fix missed the new case, checked a later one or lost it at landing: $got"
+  else
+    [[ $got == *'route end/1/1'* ]] && grep -qF '`a.test: one` still fails with the change' "$STUB/block" ||
+      fail "a second failure must block after one fix: $got"
+  fi
+}
+t_redpartialreview() { redpartial yes; }
+t_redpartialblock() { redpartial no; }
+
 # The files given, each line indented, for a failure message: the fixture's own run logs `== a.test.sh` and
 # `-- ok a.test.sh` lines, which the Test step running this file would read as a second test file and stop the run.
 indented() { cat "$@" 2>&1 | sed 's/^/  /'; } # <file>...

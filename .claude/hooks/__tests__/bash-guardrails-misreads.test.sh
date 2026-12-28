@@ -95,6 +95,24 @@ check 2 'AWS_PROFILE=dev env -C /tm* aws sts get-caller-identity' 'a glob in an 
 echo '{}' > "$pack"
 mkdir -p "$T/p/conveyor/privacy" "$T/p/conveyor/lib" "$T/p/scripts"
 : > "$T/p/conveyor/privacy/check.sh"; : > "$T/p/scripts/check.sh"
+# Inline rm -f sent both wrappers to a second reviewer. Keep cwd cleanup and test accounting working.
+for cmd in 'cd docs' 'node --max-old-space-size=4096 --test a.test.mjs'; do
+  if run_hook "$cmd" CONVEYOR_CARD=c1 CONVEYOR_DEADLINE='' CONVEYOR_TESTSTEPONLY=0 CONVEYOR_GUARD_STATE="$T/state" &&
+    wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' "$T/out") && [[ $wrapped != *'rm -f'* ]] &&
+    (
+      cd "$T/p" || exit 1
+      export TMPDIR="$T" CONVEYOR_BRIEFS="$T"
+      node() { echo ran; }
+      eval "$wrapped" > "$T/result" || exit 1
+      if [[ $cmd == cd* ]]; then
+        [[ $PWD == "$T/p/docs" && -n ${__cv_o:-} && ! -e $__cv_o.cwd ]]
+      else
+        grep -qx ran "$T/result"
+      fi
+    ) && { [[ $cmd == cd* ]] || grep -Eq '^[0-9]+[.][0-9]+$' "$T/state/"*.testsec; }; then
+    echo "ok   card wrapper $cmd"
+  else echo "FAIL card wrapper $cmd (rewrite: $(head -c 300 "$T/out"))"; FAIL=1; fi
+done
 # An implicit path follows cd. At the root only a card's shortened rg output is safe.
 check 0 'cd conveyor/lib && rg -n foo' 'implicit path ignored the bounded cd'
 for cmd in 'cd conveyor/lib && rg -n foo' 'rg -n foo | head -50' "rg -n 'foo\('" 'rg foo . | head' "rg -n 'CONVEYOR_WHOLE=1'"; do

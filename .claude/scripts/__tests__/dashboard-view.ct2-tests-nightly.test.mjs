@@ -31,7 +31,7 @@ const show = (words) => { const w = v2({ query: '?tab=tests&view=map&project=sam
 test('Tests page head: the nightly notice is a chip linked to the rule in each view, and none without it', () => {
   const w = show(WORDS), a = tp(w).querySelector('a.tests-nightly');
   assert.ok(a, `no nightly chip in the Test Map view's head: ${tp(w).outerHTML.slice(0, 600)}`);
-  assert.equal(a.parentElement.firstElementChild, a, `the chip is not the page's first part: ${a.parentElement.outerHTML.slice(0, 600)}`);
+  assert.equal(tp(w).querySelector('.vfy-head > h3 + a.tests-nightly'), a, 'the notice follows the view title');
   assert.equal(a.textContent, WORDS);
   assert.ok(a.querySelector('.chip, [class*="chip"]'), `the words are not drawn as a chip: ${a.outerHTML}`);
   const url = new URL(a.href, 'https://board.example.com/');
@@ -48,10 +48,7 @@ const shownIn = (view, id) => {
   const w = v2({ query: `?tab=tests&view=${view}` }); deliver(w, withWords(WORDS));
   const p = panel(w, id), a = p.querySelector('a.tests-nightly');
   assert.ok(a, `no nightly chip in the ${view} view's panel ${id}: ${p.outerHTML.slice(0, 600)}`);
-  // Heads the view: no element with text comes before the chip in the panel's body.
-  const before = Array.from(p.querySelector('.panel-body').querySelectorAll('*'))
-    .filter((x) => !x.contains(a) && (x.compareDocumentPosition(a) & w.Node.DOCUMENT_POSITION_FOLLOWING) && x.textContent.trim());
-  assert.deepEqual(before.map((x) => x.outerHTML.slice(0, 120)), [], `the chip is not the first part of ${id}`);
+  assert.equal(p.querySelector('.vfy-head > h3 + a.tests-nightly'), a, `the notice follows the title of ${id}`);
   assert.equal(a.textContent, WORDS);
   assert.equal(new URL(a.href, 'https://board.example.com/').searchParams.get('rule'), 'nightly', `the chip's link: ${a.href}`);
   // The next snapshot turns the rule on and changes nothing else of the view's own part: the chip goes all the same.
@@ -112,7 +109,7 @@ test('Tests page head: the Release Tier line warns for a last whole run 20 days 
   deliver(w, tier(20));
   const old = tp(w).querySelector('.tests-release');
   assert.ok(old, `no Release Tier line in the Tests page head: ${tp(w).outerHTML.slice(0, 600)}`);
-  assert.match(old.textContent, /^Release Tier: 5 files, last whole run \d\d\/\d\d\/2026$/);
+  assert.match(old.textContent, /^Release Tier: 5 files · last whole run \d\d\/\d\d\/2026$/);
   assert.ok(old.classList.contains('chip-warn'), `a run 20 days ago is not drawn in the warning colour: ${old.outerHTML}`);
   next(w, tier(2));
   const fresh = tp(w).querySelector('.tests-release');

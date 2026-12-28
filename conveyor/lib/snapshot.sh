@@ -526,7 +526,7 @@ blockwhy() {
 snapfacts() {
   local k cb bw rv hd cache check=null policy=null update
   if ! p_absent "$HOST"; then
-    policy=$(selfupdate_policy) || policy=null
+    policy=$(selfupdate_policy snapshot) || policy=null
   fi
   cache=$(_su_cache_path)
   if ! p_absent "$cache"; then

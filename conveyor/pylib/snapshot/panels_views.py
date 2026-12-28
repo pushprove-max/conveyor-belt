@@ -334,6 +334,9 @@ def _board_of(rec, host_name):
         "awaitingDeploy": None if ad is None else _few(ad, rec),
         "unpushed": unpushed,
         "fullTest": g(s, "fullTest"),
+        "landingMerged": g(s, "health", "landingMerged"),
+        "packLandAs": g(s, "packLandAs"),
+        "packPrMerge": g(s, "packPrMerge"),
         "releaseRun": rel_run,
         "landingPr": g(s, "health", "landingPr"),
         "pushing": g(s, "health", "pushing"),
@@ -341,6 +344,7 @@ def _board_of(rec, host_name):
         "open": _open_of(rec),
         "readAt": g(rec, "readAt"),
         "streamLive": g(rec, "live") is True,
+        "unreachable": g(rec, "unreachable") is True,
         "issuesNow": (
             g(rec, "issuesNow")
             if g(rec, "live") is True

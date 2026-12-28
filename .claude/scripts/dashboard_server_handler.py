@@ -29,6 +29,7 @@ import dashboard_server_pages as _pages
 import dashboard_server_patterns as _patterns
 import dashboard_server_plans as _plans
 import dashboard_server_projects as _projects
+import dashboard_server_push as _push
 import dashboard_server_spine as _spine
 import dashboard_server_ssh as _ssh
 import dashboard_server_term as _term
@@ -199,6 +200,8 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
             record = records.get(body['repo'])  # every action names its record, never main's by default
             if record is None:
                 return self.reply(409, 'conveyor/host.json has no record %s; nothing changed' % body['repo'])
+            if action == 'ask-push':
+                return _push.ask_push(self, body, user)
             today = datetime.datetime.now(ET).strftime('%Y-%m-%d')
             build = functools.partial(_control.control_script, main=main, today=today, record=record, user=user)
             script = None if files else build(action, args)

@@ -5,11 +5,28 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, tick, lostBody, cases, measures, P, TA, T0, key, act } from './dashboard-view.helpers.mjs';
-import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, next, settle, advance, tick, lostBody, cases, cssAt, cssRule, measures, P, TA, T0, key, act } from './dashboard-view.helpers.mjs';
+import { coreOf, v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, snap, tp, sp, rowOf, said, setSaid, type, reply } = TA;
+
+test('shots must wait for the active Tests rows and lose readiness on a missing Suite Reset report', async () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  const d = snap(), tests = d.panels.tests;
+  tests.data.testsSource = 'a';
+  d.panels.tests = { data: { repo: 'sample', repos: ['sample'], testsRev: 'a' } };
+  w.partBody = () => ({ panels: { tests } });
+  deliver(w, d);
+  const main = w.document.querySelector('main');
+  assert.equal(main.dataset.drawn, undefined);
+  await settle();
+  assert.ok(rowOf(w, MERGE));
+  assert.equal(main.dataset.drawn, 'tests/explorer');
+  w.document.querySelector('#subribbon [data-sub="reset"]').click();
+  assert.equal(main.dataset.drawn, undefined);
+  assert.equal(tp(w).querySelector('.tests-reset').dataset.missing, 'panels.tests.data.tests.reset');
+});
 
 test('Tests feed replaces a dated read without losing the open row, scroll or filter', async () => {
   const w = v2({ query: '?tab=tests&view=explorer', feed: true });
@@ -174,6 +191,22 @@ test('Settings keeps rule changes and slow file chip edits local until Save and 
   assert.deepEqual(w.posts.pop().body.args, ['slow-mark-clear', MERGE]);
 });
 
+test('Settings keeps the seat draft and open guards across refresh and Cancel restores the saved seat', () => {
+  const d = snap(), w = settingsOf(d);
+  const field = (key) => act(sp(w), 'tmodel-' + key);
+  assert.ok(field('save').disabled);
+  assert.equal(sp(w).querySelector('.tests-auto-extra summary').textContent, 'Guards and filing log', 'the guards fold needs a visible name');
+  sp(w).querySelector('.tests-auto-extra').open = true;
+  TA.pick(field('effort'), 'high');
+  next(w, d);
+  assert.ok(sp(w).querySelector('.tests-auto-extra').open);
+  assert.equal(field('effort').value, 'high');
+  assert.equal(field('save').disabled, false);
+  field('cancel').click();
+  assert.equal(field('effort').value, d.panels.tests.data.control.tests.effort);
+  assert.ok(field('save').disabled);
+});
+
 // Bug it catches: the CLI menu listed only the host's CLIs, so a saved seat whose CLI is not installed showed
 // "Default (none)", and In force, shown only while a change was unsaved, was hidden: the saved seat showed nowhere.
 test('Test settings: a saved Tests model whose CLI is not installed shows that CLI, and In force', () => {
@@ -209,8 +242,91 @@ test('Test settings: a Measure saved as flaky shows the count help of Limit befo
   assert.equal(help('runs'), 'This rule does not use this setting.', `${input}: the Runs in a row help`);
 });
 
-const workspace = (w, name) => Array.from(tp(w).querySelectorAll('.vfy-tabs button')).find((b) => b.textContent === name).click();
+const workspace = (w, name) => Array.from(tp(w).querySelectorAll('.vfy-tabs button')).find((b) => b.firstChild.textContent === name).click();
 const patternAct = (w, act) => tp(w).querySelector(`[data-act="pattern-${act}"]`);
+
+test('Commit patterns: all projects repeated the project and filed chips and styled paths and proofs as prose', () => {
+  const d = snap(), data = d.panels.tests.data;
+  data.repoUrl = P.replace(/\/issues$/, '');
+  data.tests.patternScan = { patterns: [{ id: 'p1', status: 'filed', filedIssue: 12 }],
+    latest: { id: 'scan', filed: { 1: '#12' }, cards: [{ ...filingCards(1)[0], proof: ['1234567'] }],
+      patterns: [{ id: 'p1', tier: 'LINT', severity: 'P1', target: 'a.js', summary: 'Repeat' }] } };
+  const w = v2({ query: '?tab=tests&view=patterns' });
+  deliver(w, d);
+  const meta = tp(w).querySelector('.vfy-meta');
+  assert.equal(meta.querySelector('.why-code').textContent, 'a.js');
+  assert.ok(tp(w).querySelector('.vfy-proofs a.tests-patterns-proof[href$="/commit/1234567"]'));
+  const chips = Array.from(meta.querySelectorAll('.chip'), (c) => c.textContent);
+  assert.ok(!chips.includes('sample'));
+  assert.deepEqual(chips.filter((s) => s.startsWith('Filed')), ['Filed as #12']);
+  assert.equal(cssRule('.tests-patterns .chip svg').display, 'none');
+  const path = cssRule('.vfy-meta .why-code');
+  assert.equal(path['font-style'], 'normal');
+  assert.equal(path.color, 'var(--text)');
+  assert.match(path.border, /solid/);
+  assert.equal(cssRule('.vfy-proofs .why-code')['font-style'], 'normal');
+  assert.equal(cssRule('.vfy-proofs .tests-patterns-proof')['text-decoration'], 'none');
+});
+
+test('Commit patterns: shared parts lost counts, card order and the selected or running state', async () => {
+  const d = snap(), t = d.panels.tests.data.tests;
+  t.releaseTier = { files: 4, lastWhole: new Date(T0).toISOString() };
+  t.patternScan = { watermarkSha: '123456789', commitsSinceWatermark: 3, latest: {
+    id: 'scan', start: new Date(T0).toISOString(),
+    patterns: [{ id: 'p1', tier: 'LINT', severity: 'P1', target: 'a.js', summary: 'Broken check',
+      alsoFits: { hits: 2, commits: 500, days: 19 } }],
+    cards: [{ ...filingCards(1)[0], proof: ['1234567'], rule: 'Keep the check.', note: 'See `a.js`.' }],
+  } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  deliver(w, d);
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const get = (s) => tp(w).querySelector(s);
+  assert.match(get('.vfy-head').textContent, /Commit Patterns.*Release Tier.*3 commits.*1234567/);
+  assert.match(get('.vfy-kpi.active').textContent, /Pending Review.*1 P1.*1 card.*1 active tier/);
+  assert.ok(get('.vfy-scan-row + .vfy-scan-note .tests-patterns-mark'));
+  assert.deepEqual(Array.from(tp(w).querySelectorAll('.vfy-tabs .vfy-count'), (x) => x.textContent), ['1', '0', '0', '0']);
+  assert.equal(get('.vfy-filters .active .vfy-count').textContent, '1');
+  assert.ok(get('.vfy-tools select + input'));
+  // Reset used to show even with no filter. A search or tier choice must bring it back.
+  assert.equal(patternAct(w, 'reset'), null);
+  type(patternAct(w, 'search'), 'Broken');
+  patternAct(w, 'reset').click();
+  assert.equal(patternAct(w, 'search').value, '');
+  get('[data-item="tier:LINT"]').click();
+  patternAct(w, 'reset').click();
+  assert.equal(patternAct(w, 'reset'), null);
+  assert.ok(get('.vfy-selbar .vfy-utility button'));
+  assert.match(get('.vfy-card.selected').textContent, /P1.*Lint checks.*a\.js.*Dismiss.*#1.*Check.*Broken check.*Guards:.*Proof:.*Preview spec.*Edit.*Copy/);
+  // Folding the spec hid the detector count and the rule note lost its label.
+  assert.equal(get('.tests-patterns-note strong').textContent.trim(), 'Rule overlap:');
+  assert.match(get('.vfy-proofs').textContent, /1234567.*Also fits 2\/500 \(19d\)$/);
+  assert.match(get('.vfy-dock').textContent, /1 of 1 cards selected.*#1.*Clear.*File 1/);
+  patternAct(w, 'preview').click();
+  assert.ok(get('.vfy-footer + .tests-patterns-body .tests-md'));
+  patternAct(w, 'dismiss').click();
+  assert.ok(get('.vfy-card .vfy-dismiss-bar input + button'));
+  const ui = w.DASH_APP.use('verify-ui', coreOf(w));
+  const q = { file: 'a.js', line: 2, text: '  a()' };
+  const pair = ui.quotePairEl(q, { ...q, file: 'b.js' });
+  assert.deepEqual(Array.from(pair.querySelectorAll('.vfy-quote-head + pre'), (x) => x.textContent), [q.text, q.text]);
+  assert.match(pair.textContent, /a\.js:2.*Copy.*b\.js:2.*Copy/);
+  assert.equal(ui.radarBarsEl([{ label: 'A', count: 3 }]).querySelector('strong + progress').value, 3);
+  workspace(w, 'Landed Impact');
+  assert.equal(patternAct(w, 'reset'), null);
+  get('[data-item^="outcome:"]:not([data-item="outcome:"])').click();
+  patternAct(w, 'reset').click();
+  workspace(w, 'History');
+  assert.equal(patternAct(w, 'reset'), null);
+  get('[data-item="closed"]').click();
+  patternAct(w, 'reset').click();
+  assert.ok(get('.vfy-table thead th[scope="col"]'));
+  assert.equal(get('.vfy-table tbody td').colSpan, 5);
+  t.patternScan.running = { id: 'run', action: 'pattern-scan', state: 'running', start: T0 };
+  next(w, d); await settle();
+  assert.ok(get('.vfy-scanlive .tests-box-head progress'));
+  assert.ok(get('.vfy-scanlive [data-act="pattern-stop"].btn-armed'), 'Stop scan looked quiet');
+  assert.ok(get('.vfy-scanlive .tests-out'));
+});
 
 test('Commit patterns: a second scan must not inherit an open spec or draft for the same card number', async () => {
   const d = snap(), at = (n) => ({ id: `scan-${n}`, start: new Date(T0 - 3600000 * (3 - n)).toISOString(), end: new Date(T0 - 3500000 * (3 - n)).toISOString(), patterns: [], cards: [] });
@@ -263,6 +379,7 @@ test('Commit patterns: filing 22 cards lost the first-wave prerequisite of the s
   const { w, answer, requests } = await startFiling(cards.reverse(), families);
   // Filing used to lock local controls, so a collapsed spec could not be read until the request ended.
   assert.equal(patternAct(w, 'file').disabled, true);
+  type(patternAct(w, 'search'), 'Check'); // Show Reset while keeping all 22 cards visible.
   for (const act of ['search', 'sort', 'reset', 'expand-specs', 'spec-copy', 'card', 'clear']) {
     assert.equal(patternAct(w, act).disabled, false, act);
   }
@@ -326,6 +443,7 @@ test('Commit patterns: Drop sent departed ids and hid refusals away from the but
     patternAct(w, kind + '-clear').click();
     assert.equal(row(kind).querySelector('button').disabled, true);
     patternAct(w, kind + '-all').click();
+    if (kind === 'harm') assert.equal(row(kind).querySelector('.btn-primary')?.textContent, 'Move 1 up to harm', 'Move looked quiet');
     press(kind);
     assert.equal(w.posts.length, before, 'first click sent ' + kind);
     assert.match(row(kind).textContent, /Click again/);
@@ -351,11 +469,27 @@ test('Commit patterns: a refresh hid the armed batch question and a family sampl
   data.tests.patternScan = { latest: { id: 'scan', patterns: [], cards: [],
     clusterBatches: [{ id: 'group1', area: 'lib', ids: ['first'] }, { id: 'group2', area: 'multi', ids: ['second'] }],
     selfHeals: { clusters: [{ id: 'race', sampleIds: ['first', 'sample'], count: 2, areaCount: 1 }],
-      escalationRadar: { count: 28, areas: Array.from({ length: 7 }, (_, i) => ({ area: 'dir' + i, count: i + 1 })) } } } };
+      escalationRadar: { count: 28, files: [{ file: 'a.js', count: 28 }], families: [{ family: 'race', count: 28 }],
+        areas: Array.from({ length: 7 }, (_, i) => ({ area: 'dir' + i, count: i + 1 })) } } } };
   const w = v2({ query: '?tab=tests&view=patterns&project=sample' });
   deliver(w, d);
   workspace(w, 'Self-Heal Triage');
-  const bars = () => tp(w).querySelectorAll('.vfy-radar progress');
+  const bars = () => tp(w).querySelectorAll('[data-item="radar:areas"] progress');
+  // The loose red lists lost the column boxes, total row counts and distinct colours.
+  const box = cssRule('.tests-patterns-radar-row');
+  assert.equal(box.background, 'var(--surface-2)');
+  assert.equal(box.padding, '12px');
+  assert.equal(box['border-radius'], '8px');
+  assert.match(box.border, /solid/);
+  for (const [kind, count, tone] of [['areas', 7, 'accent'], ['files', 1, 'bad'], ['families', 1, 'warn']]) {
+    const sel = `[data-item="radar:${kind}"]`;
+    const col = tp(w).querySelector(sel);
+    assert.equal(col.querySelector('.board-label span').textContent, String(count));
+    assert.ok(col.querySelector('progress'));
+    assert.equal(cssRule(sel + ' progress')['accent-color'], `var(--${tone})`);
+  }
+  // The radar called past moves generic hits.
+  assert.match(tp(w).querySelector('.tests-patterns-radar .chip').textContent, /28 moved to harm/);
   assert.equal(bars().length, 6);
   assert.equal(bars()[0].value, 7);
   patternAct(w, 'radar').click();
@@ -384,6 +518,7 @@ test('Commit patterns: File prevention card was active for members despite requi
   patternAct(w, 'entries').click();
   assert.match(tp(w).querySelector('.vfy-drawer').textContent, /entry1.*Copy IDs/);
   const file = () => tp(w).querySelector('[data-act="pattern-cluster-file"]');
+  assert.ok(file().classList.contains('btn-primary'), 'File prevention card looked quiet');
   w.DASH_APP.update.setMe({ role: 'member' });
   assert.equal(file().disabled, true);
   assert.equal(file().title, 'Only an admin can do this');
@@ -399,10 +534,10 @@ test('Commit patterns: a closed pattern leaves Proposals but keeps its reason in
   const tier = Array.from(dr.querySelectorAll('.tests-patterns-pattern')).map((x) => x.dataset.item);
   assert.deepEqual(tier, ['pattern:p1'], `${input}: the Lint tier`);
   const sum = tp(w).querySelector('.tests-patterns-mark').textContent;
-  assert.match(sum, /: 1 pattern, 0 cards\./, `${input}: the drawer's summary counts the closed pattern: ${sum}`);
+  assert.match(sum, /· 1 pattern, 0 cards\./, `${input}: the drawer's summary counts the closed pattern: ${sum}`);
   const day = (t) => w.DASH_APP.stamp(t, { date: true, time: false });
   assert.notEqual(day(T0 - 90000000), day(T0 - 3500000), `${input}: the fixture's scan starts and ends on one day`);
-  assert.ok(sum.endsWith(`The counts in each pattern are of ${day(T0 - 90000000)}.`), `${input}: the summary does not give the day the scan started: ${sum}`);
+  assert.equal(tp(w).querySelector('.vfy-tabs .vfy-utility').textContent, `Counts as of ${day(T0 - 90000000)}`, input);
   workspace(w, 'History');
   const row = tp(w).querySelector('[data-item="closed:c1"]');
   assert.match(row.textContent, /Closed.*its target lib\/a\.sh is no longer in the project/);
@@ -523,6 +658,31 @@ test('File Explorer & Tests badge: exclude deleted historical files from active 
   assert.equal(tp(w).querySelector('[data-figure="files"] .rules-big').textContent, '3', 'Timed files excludes active files with timedRuns 0 (clock time only)');
 });
 
+test('History pages edits in batches of 50 without losing new rows on refresh', () => {
+  const d = snap(), w = v2({ query: '?tab=tests&view=history' });
+  const t = d.panels.tests.data.tests;
+  t.edits = Array.from({ length: 51 }, (_, i) => ({ issue: i + 1, file: MERGE, removedAsserts: 1, time: d.updatedAt }));
+  deliver(w, d);
+  const edits = () => tp(w).querySelectorAll('.tests-edit');
+  assert.equal(edits().length, 50);
+  t.edits.push({ ...t.edits[0], issue: 52 });
+  next(w, d);
+  act(tp(w), 'list-more').click();
+  assert.equal(edits().length, 52);
+  assert.match(edits()[51].textContent, /#52/);
+});
+
+test('Timed Files clears the status filter and keeps the file search', () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  deliver(w, snap());
+  act(tp(w), 'figure-slower').click();
+  type(act(tp(w), 'search'), TA.X);
+  act(tp(w), 'figure-files').click();
+  assert.equal(tp(w).querySelector('[data-filter="all"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(tp(w).querySelectorAll('.tests-row').length, 1);
+  assert.ok(rowOf(w, TA.X));
+});
+
 test('Explorer toolbar follows the header after filtering and clears hidden selections', () => {
   const w = v2({ query: '?tab=tests&view=explorer' });
   deliver(w, snap());
@@ -546,8 +706,17 @@ test('Explorer toolbar follows the header after filtering and clears hidden sele
 test('History view: shows deleted historical files read-only separate from Removed by Optimize, preserves edits and Recent actions', () => {
   const { d, DELETED, OPT_GONE } = splitSnap();
   const w = v2({ query: '?tab=tests&view=history' }); deliver(w, d);
-  // Removed by Optimize preserves Optimize-removed files only.
+  // History must distinguish review, savings and running work, and label each filter for its tab.
+  const filter = () => tp(w).querySelector('.vfy-search').placeholder;
+  assert.equal(filter(), 'Filter file or issue (/)');
+  const localSearch = tp(w).querySelector('.vfy-search');
+  key(w, w.document.body, '/');
+  assert.equal(w.document.activeElement, localSearch, 'slash left Edits for the Board');
+  assert.deepEqual(Array.from(tp(w).querySelectorAll('.vfy-kpi-top .chip'), (c) => c.className),
+    ['chip chip-warn', 'chip chip-ok', 'chip chip-quiet', 'chip chip-info']);
+  assert.equal(tp(w).querySelector('.vfy-kpi-top .chip-ok').textContent, 'Saved CPU');
   act(tp(w), 'tab-history-removed').click();
+  assert.equal(filter(), 'Filter removed files (/)');
   const removedFiles = Array.from(tp(w).querySelectorAll('.tests-removed .tests-gone'), (el) => el.dataset.file);
   assert.deepEqual(removedFiles, [OPT_GONE], 'Removed by Optimize keeps only Optimize-removed files');
   // Test edits by cards preserves edits of deleted historical files.
@@ -557,14 +726,19 @@ test('History view: shows deleted historical files read-only separate from Remov
   // Deleted from main shows tracked === false non-removed files with no checkboxes.
   act(tp(w), 'tab-history-deleted').click();
   const hist = tp(w).querySelector('.tests-historical');
-  assert.ok(hist, 'History shows Deleted from main section');
+  assert.match(hist.querySelector('.tests-archive-note').textContent, /excluded from File Explorer/);
+  assert.deepEqual(Array.from(hist.querySelectorAll('th'), (th) => th.textContent), ['Historical File', 'Last Recorded CPU', 'Last Run', 'Note']);
+  const cells = hist.querySelector('.tests-historical-row').cells;
+  assert.equal(cells.length, 4, 'archive rows must not inherit Explorer columns');
+  assert.match(cells[1].textContent, /^15(\.0)?s$/);
+  assert.ok(cells[2].textContent && cells[2].textContent !== '—');
   const histRows = Array.from(hist.querySelectorAll('.tests-historical-row'), (r) => r.dataset.file);
   assert.deepEqual(histRows, [DELETED], 'Deleted from main lists only untracked non-removed files');
   assert.equal(hist.querySelectorAll('input[type="checkbox"]').length, 0, 'Deleted from main has no selection checkboxes');
   // Opening the historical row renders read-only runs, edits, judge report and mutation data with no mutation controls.
   hist.querySelector('[data-act="open"]').click();
   const detail = hist.querySelector('.tests-historical-open');
-  assert.ok(detail, 'clicking a deleted historical file opens its read-only detail');
+  assert.equal(detail.cells[0].colSpan, 4, 'the read-only drawer spans the archive columns');
   assert.match(detail.textContent, /Deleted from main: read-only history/, 'read-only notice is shown');
   const forbidden = ['judge', 'optimize', 'fix-failures', 'run', 'more', 'debug-case', 'flaky-back', 'optimize-verdict', 'stop'];
   forbidden.forEach((act) => assert.equal(detail.querySelector(`[data-act="${act}"]`), null, `read-only detail must not render ${act}`));
@@ -582,6 +756,7 @@ test('History view: shows deleted historical files read-only separate from Remov
   assert.equal(jp.querySelector('[data-act="optimize-verdict"]'), null, 'historical Judge tab omits Optimize with this verdict');
   // Recent actions keeps the Optimize filing for the deleted file and renders its name as plain text, not an Explorer goto button.
   act(tp(w), 'tab-history-actions').click();
+  assert.equal(filter(), 'Filter actions (/)');
   const rec = tp(w).querySelector('.tests-results');
   const gotoFiles = Array.from(rec.querySelectorAll('[data-act="goto"]'), (b) => b.textContent);
   assert.equal(gotoFiles.includes(MERGE), true, 'active file in Recent actions keeps goto button');
@@ -768,7 +943,7 @@ test('Commit patterns: a snapshot must not close specs, reset filters, or lose a
   act('expand-specs').click();
   editor().open = true;
   // The title and Edited chip lagged behind typing, and reverting both fields left a false Edited chip.
-  const edited = () => tp(w).querySelector('.tests-patterns-card').textContent.includes('Edited');
+  const edited = () => tp(w).querySelector('.vfy-meta').textContent.includes('Edited');
   act('card-title').focus();
   type(act('card-title'), 'Draft');
   assert.match(tp(w).querySelector('.tests-patterns-title').textContent, /Draft/);
@@ -1477,18 +1652,18 @@ test('Suite plan selection across waves skips filed cards and keeps the filing c
     cards: [1, 2, 3].map((n) => ({ n, wave: n, title: `Card ${n}`, body: 'Speed up tests' })) };
   deliver(w, d);
   const bar = () => tp(w).querySelector('.tests-speed-cards .vfy-selbar');
-  assert.equal(bar().firstChild.textContent, 'Select all visible (2)');
+  assert.equal(bar().firstChild.textContent, 'All 2 visible selected ✓');
   bar().children[1].click();
   assert.ok(act(tp(w), 'suite-file').disabled);
   bar().firstChild.click();
   assert.deepEqual(Array.from(tp(w).querySelectorAll('[data-act="suite-card"]'), (b) => b.checked), [true, false, true]);
 });
 
-// Bug it catches: Suite speed's weekly card-test CPU list opened by default, hid the Spine chip, exclusions note or
+// Bug it catches: Suite speed's weekly card-test CPU list was hidden by default, hid the Spine chip, exclusions note or
 // unmeasuredRuns count, collapsed on refresh, disabled its file buttons while another Tests action waited for its answer
 // (because it used a custom act name instead of goto, which still() keeps enabled), or failed to navigate to the
 // file's row in File Explorer via goto(file).
-test('Suite speed: weekly card-test CPU list starts folded, renders columns/Spine/note, stays open, stays enabled while busy, and opens File Explorer', async () => {
+test('Suite speed: weekly card-test CPU list starts open, renders columns/Spine/note, keeps its fold, stays enabled while busy, and opens File Explorer', async () => {
   const d = snap();
   d.panels.tests.data.tests.suiteNow = {
     run: { time: new Date(T0 - 3600000).toISOString(), wall: 40, yieldSec: null, cpu: 12.5, files: 3 },
@@ -1506,7 +1681,14 @@ test('Suite speed: weekly card-test CPU list starts folded, renders columns/Spin
   const w = v2({ query: '?tab=tests&view=map' }); deliver(w, d);
   const fold = () => tp(w).querySelector('.tests-speed-weekly');
   assert.ok(fold(), 'Suite speed renders the weekly card-test CPU fold');
-  assert.equal(fold().open, false, 'the weekly CPU fold starts collapsed');
+  // The numeric headings squeezed the file button to one letter per line on a phone.
+  const file = fold().querySelector('.tests-result-file');
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(390);
+  w.document.head.append(style);
+  assert.ok(parseFloat(w.getComputedStyle(file).minWidth) >= 120, 'leave room for a path segment before wrapping');
+  assert.equal(w.getComputedStyle(file.closest('.vfy-table')).overflowX, 'auto');
+  assert.equal(fold().open, true, 'the weekly CPU fold starts open');
   assert.equal(fold().querySelector('summary').textContent, 'Most CPU used by card tests · 7 days');
   assert.deepEqual(Array.from(fold().querySelectorAll('thead th'), (th) => th.textContent), ['File', 'Recorded CPU', 'Timed card runs']);
   const rows = Array.from(fold().querySelectorAll('tbody tr'));
@@ -1518,10 +1700,10 @@ test('Suite speed: weekly card-test CPU list starts folded, renders columns/Spin
   const note = fold().querySelector('.tests-speed-weekly-note').textContent;
   assert.match(note, /surveys, hand runs, whole-suite runs, reused passes, and carried timings are excluded/);
   assert.match(note, /3 card runs in this window had no CPU measurement/);
-  // Open the fold and ensure a snapshot refresh preserves its open state.
-  fold().open = true;
+  // Close the fold and ensure a snapshot refresh preserves its open state.
+  fold().open = false;
   next(w, d);
-  assert.equal(fold().open, true, 'weekly CPU fold stays open across refresh');
+  assert.equal(fold().open, false, 'weekly CPU fold stays closed across refresh');
   // Start a Tests page action and hold its reply so S.busy is true; the file button must stay enabled (act "goto").
   await settle();
   w.replies = { control: new Promise(() => {}) };

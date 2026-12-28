@@ -208,13 +208,15 @@ right-aligned and the title is what gives way.
   you answer. A Push
   that failed adds a fifth line, `✗` and the reason (the push's error, or that GitHub kept the issue open), cut to
   the width. From the live feed, while a step runs, a dim line follows: what it is doing now, its turns and the
-  seconds since its last output (`now Bash: npm test · 3 turns · last output 6s ago`). The Test step runs no model,
+  seconds since its last output (`now Running tests · 3 turns · last output 6s ago`). The Test step runs no model,
   so in place of its turns it shows how far the tests are: `142 of 205 tests · 2 failed · last output 23s ago`; while
   the feed gives no test count, the test files run (`3 of 6 test files`); with neither, only its last output. The
   list that the run got comes first: `changed: 7 files`.
   Under the cards, a line for the push of each project. While the push runs: the commit, what runs and since when,
   its process and the time it has run (`push on a1b2c3d4e5f6: pre-push hook running since 4:37 AM · pid 4242 · 3m`;
-  before the hook, `tests before the push running`, then `getting the push ready (worktree, dependencies, test
+  before the hook, `Getting the worktree ready`, `Choosing the test files`, `Checking which test files can be skipped`,
+  `tests before the push running`, then `Checking failures` and `Finding the cause` if needed,
+  then `getting the push ready (worktree, dependencies, test
   slot)`; after a failed `git push`, `git push ended, finishing the
   push`; after the remote has the commit, `pushed, waiting for GitHub`), then the newest line of the hook's output, or
   its `N/M passed` line. A part that does not fit the width goes on to the
@@ -402,9 +404,10 @@ A word wider than the pane breaks between whole characters.
   no `Cost`, and still shows `Age` when `Age` fits. When fewer than 6 columns are left after the other columns, the title is not shown. When a step of the card has no price, its
   cost shows as `$4.10+`, and the line under the row shows the dollars and the gap: `$4.10 + 1 step not priced`.
   When `Cost` is not shown, the cost of each card goes on the line under its row.
-- **WORKER ACTIVITY**: one line for each card: its mark, its issue and the command that runs now, made short. A path
-  in the card's worktree shows as `worktree` (`cd worktree/x && git add -A`), and any other path shows only its last
-  part. On the right: the tool (`Bash`) and the time the step started. A card that runs no command shows its step.
+- **WORKER ACTIVITY** shows each card's mark, issue, step and current action, such as **Review 2 · Reading push.sh**.
+  The time on the right shows how long the action has run. After five minutes without output, a warning shows how
+  long the worker has been silent. Each step shows **Starting** until the worker reports an action.
+  After tests fail, for example, the next fix starts with **Fix · Starting**.
   In its Test step, a card with test counts shows a bar of its tests done of all: `▰▰▰▰▰▰▰▰▱▱ 72/89 · 3 failed`. A card
   with only test file counts shows a bar of its test files run of all: `▰▰▰▱▱▱▱▱▱▱ 3/9 files`. This bar needs a total of
   test files above 0. A card with neither, or with test files run and no known total, shows its command or its step.
@@ -544,7 +547,9 @@ NEEDS YOU
   to the notes under step 1. After the release, the line is gone.
 - **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when the card has a GitHub
-  issue and Conveyor has a fix for its reason), `[ Hold ]` (when the card has a GitHub issue) and `[ Close ]`. A landed card whose push failed has no buttons: Conveyor pushes it again.
+  issue and Conveyor has a fix for its reason), `[ Hold ]` (when the card has a GitHub issue) and `[ Close ]`.
+  On the **Push** row, `[ Retry ]` and `[ Close ]` act on the blocked fix card. If the fix needs your
+  approval, use `[ Approve ]` or `[ Decline ]` on its approval row.
   When the push failed a check, the line says to land a fix for that check on main first. Conveyor then pushes again
   if Push on landing is on. If it is off, use `[ Push now ]`. When the fix card for that check has landed, the line
   says the fix is on main and tells you to use `[ Push now ]`.

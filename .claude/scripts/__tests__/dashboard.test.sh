@@ -175,7 +175,9 @@ q '.panels | all(.[]; has("error") and has("data"))' "every part is {error, data
 # --- a host with nothing on it: every list is a measured empty list, never null ---
 q '.panels.belt == {error: null, data: {cards: [], cap: 6, building: null, behind: [],
   pushes: ([{repo: "sample", lastPushAt: (1794000000 | todate)}, {repo: "widgetshop", lastPushAt: null}]
-    | map(. + {unpushed: [], landed: [], pushing: null, pushError: null, control: {rules: null},
+    | map(. + {unpushed: [], landed: [], pushing: null, pushError: null,
+               control: {rules: null, landAs: null, prMerge: null},
+               packLandAs: null, packPrMerge: null, landingMerged: null,
                fullTest: null, suite: null, landingPr: null, checkRun: null})),
   followups: [{repo: "sample", cards: [], queue: []}, {repo: "widgetshop", cards: [], queue: []}],
   byRepo: {sample: {cap: 3, building: null}, widgetshop: {cap: 3, building: null}}}}' "an empty belt is an empty list, with the builder slots of both records and each record's own"

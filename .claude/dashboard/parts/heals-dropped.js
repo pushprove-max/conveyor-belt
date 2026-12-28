@@ -12,22 +12,43 @@
   // A dropped entry, in Dropped & Harm and Fix comments rows: its title, where and why it left, and its notes.
   let stuckOnly = false;
   function goneEl(e, view) {
-    const li = h('li', e.dropped.why === 'harm' ? 'sh-harm' : null), meta = h('p', 'sh-row-meta'), WHY = { expired: 'expired', dropped: 'dropped by you', harm: 'moved up to harm', fixed: 'fixed on main' };
+    const history = view === 'history';
+    const li = h(history ? 'tr' : 'li', e.dropped.why === 'harm' ? 'sh-harm' : null), meta = h('p', 'sh-row-meta'), WHY = { expired: 'expired', dropped: 'dropped by you', harm: 'moved up to harm', fixed: 'fixed on main' };
     if (view === 'harm') li.classList.add('vfy-card', `sev-${levelOf(e) || 'info'}`);
     li.dataset.key = goneKey(e);  // the row of a drop, kept through a refresh
     // Why it left is a chip (moved up to harm red, fixed on main green), then filed: the card it was filed as (harm), or
     // the landed card that fixed it (fixed), an issue's link or a card's chip.
     const why = h('span', 'sh-gone-why'), f = e.dropped.filed, T = S.ctx.text;
     why.append(S.ctx.chip(WHY[e.dropped.why] || e.dropped.why, { harm: 'bad', fixed: 'ok' }[e.dropped.why]));
-    if (f) why.append(` ${e.dropped.why === 'fixed' ? 'by' : 'as'} `, typeof f === 'number' ? T.named('issue', `#${f}`, e.repoUrl ? `${e.repoUrl}/issues/${f}` : undefined) : T.named('card', String(f)));
+    const issue = f && (typeof f === 'number' ? T.named('issue', `#${f}`, e.repoUrl ? `${e.repoUrl}/issues/${f}` : undefined) : T.named('card', String(f)));
     // A move up to harm's card state (healsended(), the snapshot's state on the mark; none from an older engine): a
     // badge, bad when the card did not land and nothing runs it; Queue again (heals harm --again) only from a dropped harm record.
     const st = e.dropped.why === 'harm' && typeof e.dropped.state === 'string' ? e.dropped.state : null, bad = st === 'blocked' || st === 'no record', stuck = cards.isStuckHarm(e);
     if (st) why.append(' ', S.ctx.chip(st, bad ? 'bad' : 'quiet'));
-    meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`), why, S.ctx.since(e.dropped.time, ' ago'));
-    if (view === 'history') meta.append(copyRef(placeOf(text(e)), titleOf(e)));
+    const place = placeOf(text(e)), location = h('code', 'sh-at', place || `file ${NOT_READ}`);
+    const source = h('span', 'sh-from', `from ${fromOf(e)}`), when = S.ctx.since(e.dropped.time, ' ago');
+    const title = said(h('span', 'sh-row-title'), titleOf(e), e);
+    if (S.m.many) why.prepend(S.ctx.tag(e.repo));
+    if (history) meta.append(copyRef(place, titleOf(e)));
+    else {
+      if (issue) why.append(e.dropped.why === 'fixed' ? ' by ' : ' as ', issue);
+      meta.append(why, location, source, when);
+    }
     if (stuck) { const b = h('button', 'btn', 'Queue again'); b.type = 'button'; b.dataset.act = 'harm-again'; b.dataset.key = 'harm-again'; b.disabled = S.busy; meta.append(' ', S.ctx.twice(b, 'spend', 'Click again to queue its card', () => send([{ e, key: goneKey(e) }], 'again'))); }
-    li.append(said(h('span', 'sh-row-title'), titleOf(e), e), meta, ...chk.gone(e, meta), ...fix.gone(e, meta), ...notesOf(e));
+    const notes = [...chk.gone(e, meta), ...fix.gone(e, meta), ...notesOf(e)];
+    if (history) {
+      if (issue) notes.push(source);
+      const finding = h('td');
+      if (notes.length) {
+        const details = h('details'), summary = h('summary');
+        summary.append(title);
+        details.append(summary, ...notes);
+        finding.append(details);
+      } else finding.append(title);
+      li.appendChild(h('td')).append(why);
+      li.append(finding);
+      for (const part of [location, issue || source, when, meta]) li.appendChild(h('td')).append(part);
+    } else li.append(meta, title, ...notes);
     return li;
   }
 
@@ -37,15 +58,19 @@
     const toggle = h('button', 'sh-chip', 'Stuck only');
     toggle.type = 'button';
     toggle.onclick = () => { stuckOnly = !stuckOnly; draw(S.m, true); };
-    harmHead.append(h('h3', 'sh-sub', 'Moved up to harm (30d)'), harmCount, harmStuck, toggle);
+    const title = h('h3', 'sh-sub', 'Moved Up to Harm (30d) ');
+    title.append(harmCount, ' ', harmStuck);
+    harmHead.append(title, toggle);
     const harmList = h('ul', 'sh-dropped sh-harm-list'), harmNone = h('p', 'sh-none');
     harmSec.append(harmHead, harmNone, harmList);
 
     const histSec = h('section', 'sh-dropped-section'), histHead = h('div', 'sh-section-head');
     const histCount = h('span', 'sh-section-count');
-    histHead.append(h('h3', 'sh-sub', 'Dropped history'), histCount);
+    const history = h('h3', 'sh-sub', 'Dropped History ');
+    history.append(histCount);
+    histHead.append(history);
     const tools = h('div', 'sh-tools sh-dropped-tools'), q = h('input', 'sh-search sh-dropped-search'), chips = h('div', 'sh-chips sh-dropped-chips');
-    q.type = 'search'; q.value = S.dropQ; q.placeholder = 'Search dropped finding, file or card';
+    q.type = 'search'; q.value = S.dropQ;
     q.dataset.focus = 'dropped-search';
     q.setAttribute('aria-label', 'Search dropped entries by finding, file or card');
     const search = () => { S.dropQ = q.value; S.dropLimit = null; draw(S.m, true); S.ctx.textParts(pane); };
@@ -59,9 +84,12 @@
       search();
       S.ctx.focusInto(q);
     };
-    tools.append(q, chips, reset);
+    q.placeholder = 'Search dropped (/)';
+    tools.append(chips, reset, q);
 
-    const listEl = h('ul', 'sh-dropped sh-dropped-list'), noneEl = h('p', 'sh-none');
+    const listEl = h('div', 'sh-dropped-list'), noneEl = h('p', 'sh-none');
+    const { table } = window.DASH_APP.use('verify-ui', S.ctx);
+    table(listEl, ['Reason', 'Finding', 'Location', 'Issue / Card', 'When', ''], [], '');
     const more = h('div', 'sh-dropped-more'), moreCount = h('span', 'sh-dropped-count'), moreBtn = h('button', 'btn btn-quiet sh-dropped-more-btn');
     moreBtn.type = 'button'; moreBtn.dataset.act = 'dropped-more'; moreBtn.dataset.focus = 'dropped-more';
     moreBtn.addEventListener('click', () => {
@@ -125,8 +153,14 @@
     patch(ui.harmStuck, stuck ? [ctx.chip(`${stuck} stuck`, 'bad')] : []);
     ui.harmNone.hidden = harms.length > 0;
     ui.harmList.hidden = harms.length === 0;
-    if (harms.length) patch(ui.harmList, harms.map((e) => goneEl(e, 'harm')));
-    else if (ui.harmList.childNodes.length) ui.harmList.replaceChildren();
+    const more = ctx.more(`harm:${S.dropScope}:${stuckOnly}`, harms, part => {
+      patch(ui.harmList, part.map(e => goneEl(e, 'harm')));
+    }, cards.DROPPED_PAGE, ui.harmMore);
+    if (more !== ui.harmMore) {
+      if (ui.harmMore) ui.harmMore.replaceWith(more);
+      else ui.harmList.after(more);
+      ui.harmMore = more;
+    }
 
     // 2. Filterable, paginated dropped history.
     const total = m.lists.reduce((n, r) => n + window.CT_SHELL.droppedCount(r), 0);
@@ -139,8 +173,7 @@
     ui.noneEl.hidden = page.total > 0;
     if (page.total === 0) ctx.setText(ui.noneEl, gone.length ? 'No dropped entry matches this search or reason.' : truncated ? 'Dropped entries not loaded.' : 'No dropped entry yet.');
     ui.listEl.hidden = page.total === 0;
-    if (page.total > 0) patch(ui.listEl, page.items.map((e) => goneEl(e, 'history')));
-    else if (ui.listEl.childNodes.length) ui.listEl.replaceChildren();
+    patch(ui.listEl.querySelector('tbody'), page.items.map((e) => goneEl(e, 'history')));
     drawMore(ui, page, omitted, truncated);
   }
 

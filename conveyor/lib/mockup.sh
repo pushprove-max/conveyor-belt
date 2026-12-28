@@ -27,13 +27,23 @@
 # refused a read (3).
 cardmockup() { # <worktree> <issue number> <issue json>
   local n=$2 j=$3 i=0 rc f
+  local bundle
+  bundle=$(jq -r '.body // "" | split("\n")[] | capture("^Stored files: (?<id>lane-[a-zA-Z0-9_-]+)\\r?$").id' <<<"$j") || return 1
+  [ -z "$bundle" ] || cardattachments "$1" "$n" "$bundle" || return 1
   rm -f "$1.mockup.html" "$1.mockup.frames.txt"
   [ "$n" != 0 ] && [ -f "$MOCKUPS/$n.html" ] || n=''
-  [ -n "$n" ] || compgen -G "$MOCKUPS/*.html" > /dev/null || return 0
   while [ -z "$n" ]; do
     n=$(sliceparent "$j"); [ -n "$n" ] || n=$(fuparent "$j") # lib/paths.sh
     [ -n "$n" ] || return 0
+    # Keep the nearest bundle while looking for the first approved mockup.
+    if [ -z "$bundle" ] && [ -f "$MOCKUPS/$n.bundle" ]; then
+      bundle=$(<"$MOCKUPS/$n.bundle") && [[ $bundle =~ ^lane-[a-zA-Z0-9_-]+$ ]] || { echo "invalid stored files for #$n"; return 1; }
+      cardattachments "$1" "$n" "$bundle" || return 1
+    fi
     [ ! -f "$MOCKUPS/$n.html" ] || break
+    if ! compgen -G "$MOCKUPS/*.html" > /dev/null; then
+      [ -z "$bundle" ] && compgen -G "$MOCKUPS/*.bundle" > /dev/null || return 0
+    fi
     i=$((i + 1)); [ "$i" -lt "$FUDEPTHMAX" ] || return 0
     if [ -n "${SLICEP:-}" ] && [ "$n" = "$SLICEP" ] && [ -n "${SLICEJ:-}" ]; then j=$SLICEJ rc=0; else j=$(ghissue "$n" parent); rc=$?; fi # SLICEP, SLICEJ: the slice's parent, read as the card started (slicepre(), lib/paths.sh), not read again; a parent that read did not get (SLICEJ "") is read as any issue up the chain is (bug: its mockup search stopped there)
     [ "$rc" != 0 ] || [ "$n" != "${SLICEP:-}" ] || [ -n "${SLICEJ:-}" ] || j=$(ownedtext "$n" "$j") || rc=1 # as the owner approved its text (ownedtext(), lib/paths.sh), as sliceget() reads it: one held after the yes, or never released and not the owner's, is refused. Bug: its text now, which the owner never approved, chose the mockup
@@ -48,6 +58,19 @@ cardmockup() { # <worktree> <issue number> <issue json>
   [ -z "$f" ] || printf '%s\n' "Its terminal frames as text: $1.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in the frame's order, its labels and its marks. Name each line that differs and why. $MOCKUPMARKS" \
     'The review reports a line of a changed terminal view that differs from its frame, with no reason in the issue, as a P2 finding.' \
     'The review reports a marked run of a changed terminal view that has another emphasis than its mark, with no reason in the issue, as a P2 finding.'
+}
+cardattachments() { # <worktree> <issue> <bundle>
+  local f
+  [ -d "$MOCKUPS/$3" ] || { echo "missing stored files for #$2 ($3)"; return 1; }
+  if [ -f "$MOCKUPS/$3/mockup.html" ] && [ ! -f "$MOCKUPS/$2.html" ]; then
+    echo "missing approved mockup for #$2 ($3)"
+    return 1
+  fi
+  for f in "$MOCKUPS/$3"/*; do
+    [ "${f##*/}" != mockup.html ] || continue
+    mkdir -p "$1.attachments.d" && cp "$f" "$1.attachments.d/" || { echo "could not copy $f"; return 1; }
+    printf 'Attached: %s.attachments.d/%s\n' "$1" "${f##*/}"
+  done
 }
 MOCKUPFRAMESMAX=200000
 # The sentence of the frames line that gives the marks of the frames (issue 2917) their meaning.

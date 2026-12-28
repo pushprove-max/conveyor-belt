@@ -441,7 +441,8 @@ class NewHeldOnce(Watcher):
         common.filed_put("my acme", ["42"])
         common.filed_put("acme", ["41"])  # another record's issue 41 is not my acme's
         new = [{"kind": "you", "new": True}]
-        held = [{"issue": 41, "title": "Log  each\naudit read", "by": {"login": "other-agent", "role": "you"}, "reasons": new},
+        held = [{"issue": 41, "title": "Log  each\naudit read", "by": {"login": "other-agent", "role": "you"}, "reasons": new,
+                 "mockupNote": "Mockup: none (data only)"},
                 {"issue": 44, "title": "Rotate keys", "by": {"login": "phone-user", "role": "you"}, "reasons": new},
                 {"issue": 42, "title": "Foreman's own", "by": {"login": "other-agent", "role": "you"}, "reasons": new},
                 {"issue": 43, "title": "Held by you", "by": {"login": "other-agent", "role": "you"}, "reasons": [{"kind": "you"}]}]
@@ -458,6 +459,7 @@ class NewHeldOnce(Watcher):
         self.assertEqual(len(puts), 1, puts)
         lines = puts[0].split("\n")
         self.assertEqual(lines[0], "Conveyor: my acme: new, not released: #41 #44", puts[0])
+        self.assertIn("Mockup: none (data only)", puts[0])
         self.assertIn("my acme: #41 is held as new, not released, and the Foreman did not file it: Log each audit read "
                       "(opened by @other-agent)", puts[0])
         self.assertIn("#44 is held as new, not released, and the Foreman did not file it: Rotate keys (opened by @phone-user)", puts[0])

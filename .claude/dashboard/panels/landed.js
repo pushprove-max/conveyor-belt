@@ -60,8 +60,7 @@ const buildSummary = (c) => {
   if (d) counts.push(`${d} Done when`);
   return counts.length ? `Build details (${counts.join(' · ')})` : 'Build details';
 };
-const { isPart } = window.DASH_APP.needActions;
-const fileable = (c) => committed(c) && typeof c.body === 'string' && !isPart(c);
+const fileable = (c) => committed(c) && typeof c.body === 'string' && !window.DASH_APP.needActions.isPart(c);
 window.DASH_LANDED_RULES = { committed, fileable, followNames, releaseNotesOf, buildSummary };
 window.DASH_APP.panel({
   id: 'landed',
@@ -235,7 +234,7 @@ window.DASH_APP.panel({
       return box;
     };
     const rowIssue = (c) => {
-      const repo = isPart(c) && ctx.text.repoOf(c);
+      const repo = window.DASH_APP.needActions.isPart(c) && ctx.text.repoOf(c);
       if (!repo) return ctx.issueLink(c);
       const at = c.name.indexOf('#');
       const parent = ctx.issueLink({ issue: Number(c.name.slice(at + 1)) }, repo);

@@ -125,14 +125,18 @@ t_patternstoreroute() {
 dh.fresh(); jar = dh.login(trust=True, label="chain")[1]; dh.ds.FEED[0] = dh.ds.Feed(sys.argv[2])
 os.environ["CONVEYOR_MAIN"] = sys.argv[3]
 feed = dh.ds.FEED[0]
+import time
 feed.look()
-version = feed.version
 path = "/part?repo=p0&tab=tests"
-r = dh.get(path, jar)
-if r.status == 202:
-    if feed.wait(version, 30)[0] <= version:
-        sys.exit("Tests part did not finish")
+# The panels of the tab finish one by one, each with a new version, and the part is whole at 200.
+end = time.monotonic() + 30
+while True:
+    version = feed.version
     r = dh.get(path, jar)
+    left = end - time.monotonic()
+    if r.status != 202: break
+    if left <= 0: sys.exit(f"Tests part did not finish: {r.body}")
+    feed.wait(version, min(left, 1))
 if r.status != 200: sys.exit(f"{r.status} {r.body}")
 ps = r.json()["panels"]["tests"]["data"]
 print(r.status, json.dumps([x for x in ps.get("tests", {}).get("patternScan", {}).get("patterns", []) if x.get("id") == "g1"]))' "$web/__tests__" "$board" "$R" 2>&1)

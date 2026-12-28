@@ -16,6 +16,23 @@ const SNAP = {
 }
 const state = snap => ({ now: NOW, ...boardOf(parseFetch(fetchedOf({ ...SNAP, ...snap }))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
 const text = lines => lines.map(plain).join('\n')
+test('Worker activity replaces the raw search and step clock with the action and silence ages', () => {
+  const live = { step: 'fix', action: 'Grep: [Dd]epends on', actionAt: ago(2), lastOutputAt: ago(1) }
+  const steps = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) =>
+    ({ name, state: i < 2 ? 'done' : i === 2 ? 'now' : 'todo' }))
+  const s = state({ belt: [{ card: 'c1', issue: 9, step: 'fix', stepAt: ago(9), live, track: { steps, at: 2, label: 'fix after review 1' } }] })
+  const activity = () => activityModel(s, s.snap, 120, 0)
+  assert.match(text(activity()), /Fix 1 · Searching the code for "Depends on" +2 min/)
+  s.now += 300000
+  assert.ok(activity().flat().some(seg => seg.c === C.you && seg.t.includes('no output for 6 min')))
+})
+
+test('Worker activity keeps the first command when a live action spans lines', () => {
+  const live = { step: 'build', action: 'Bash: cat lib/push.sh\ncat b.txt' }
+  const s = state({ belt: [{ card: 'c1', issue: 9, step: 'build', live }] })
+  assert.match(text(activityModel(s, s.snap, 120, 0)), /Build · Reading push\.sh/)
+})
+
 test('the belt must not say testing while Test is getting ready', () => {
   const steps = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) =>
     ({ name, state: i < 3 ? 'done' : i === 3 ? 'now' : 'todo', ready: i === 3 }))
@@ -333,6 +350,14 @@ const twoState = (ownHealth, otherHealth) => ({
   ...boardOf(parseFetch(`${fetchedOf({ ...SNAP, health: ownHealth })}oven\t${JSON.stringify({ ...SNAP, health: otherHealth })}\n`)),
 })
 const viewsOf = s => [['tableText', tableText(s, 160)], ['paneParts', text(paneParts(s, 160, 0, true).rest)]]
+test('push preparation does not appear as a running hook in either view', () => {
+  for (const [stage, label] of [['worktree', 'Getting the worktree ready'], ['choosing', 'Choosing the test files'],
+    ['checking', 'Checking which test files can be skipped'], ['retry', 'Checking failures'], ['search', 'Finding the cause']]) {
+    const s = state({ health: { pushing: { stage, since: ago(1) } } })
+    for (const [view, out] of viewsOf(s)) assert.ok(out.includes(label), view + ' missed ' + label)
+  }
+})
+
 test('two-project push lines name the session project and the other project for passed, failed and running pushes', () => {
   // Bug (#3955): boardFrom() parses the session project with an empty repo so its cards show no project name, and
   // pushLines() used `${p.repo}: ` without falling back to snap.own, drawing `: Push of ...` for the own project.

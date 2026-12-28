@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import dashboard_handlers as dh
 
@@ -62,6 +63,31 @@ class TriageToControlContract(unittest.TestCase):
         with open(self.retried, 'w', encoding='utf-8'):
             pass
         self.snap_path = os.path.join(self.tmp, 'snap.json')
+
+    def test_push_question_reaches_the_project_foreman_without_running_a_remote_command(self):
+        import dashboard_server_handler as handler
+        import dashboard_server_term_foreman as foreman
+        card = 'c20261219T090000-sample-0'
+        body = dh.act('ask-push', card)
+        self.assertTrue(dh.ds.control_ok(body))
+        self.assertFalse(dh.ds.control_ok(dh.act('ask-push', '1')))
+        request = handler.Handler.__new__(handler.Handler)
+        request.reply = lambda code, *rest: self.assertEqual(code, 200, rest)
+        host = ({}, 'remote', '/missing', {'sample': '/missing'})
+        with patch.object(handler, 'conveyor_host', return_value=host), patch.object(handler._control, 'log_ruling'), \
+                patch.object(foreman, '_term_resolve_foreman_checkout', return_value={'foremanDir': self.st}) as resolve:
+            request._dispatch_control(body, False, 'owner', None)
+        resolve.assert_called_once_with('sample')
+        pending = os.path.join(self.st, 'pending')
+        wake, = os.listdir(pending)
+        with open(os.path.join(pending, wake), encoding='utf-8') as stream:
+            self.assertIn('sample: inspect the Push row for blocked fix ' + card, stream.read())
+        # The request used to disappear on another device, even before the first work note.
+        from pylib.snapshot import wakes
+        os.unlink(os.path.join(pending, wake))
+        shared, = wakes.status(self.st)['pushRequests']
+        self.assertEqual((shared['repo'], shared['card']), ('sample', card))
+        self.assertTrue(shared['since'])
 
     def _run_triage(self, snap):
         with open(self.snap_path, 'w', encoding='utf-8') as fh:
@@ -149,7 +175,7 @@ process.stdout.write(JSON.stringify(out));
 
         triaged = self._run_triage(snap)
         safe_rows = [row for row in triaged['needsYou']['blocked'] if row['triage']['safe'] is True]
-        self.assertEqual({row['card'] for row in safe_rows}, {p1, p4, c10, c0, c99},
+        self.assertEqual({row['card'] for row in safe_rows}, {p1, p4, c10, c0, 'push'},
                          f'expected all 5 blocked cards to have safe: true choices: {safe_rows}')
 
         payloads = self._safe_controls(triaged['needsYou'])

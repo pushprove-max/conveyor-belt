@@ -216,6 +216,14 @@ t_statusstates() {
   jq -e '.loop.machinePaused == null and .loop.machineHostUnread == true and .loop.machinePauseUntil == null' <<<"$out" >/dev/null \
     || fail "unreadable host mismatch: $out"
   grep -qF 'host file unreadable (picks stopped)' <<<"$txt" || fail "text missing unreadable host warning: $txt"
+
+  # Suppressing the duplicate host warning also hid invalid update settings in a readable file.
+  printf '{"updates":{"channel":"stable"}}\n' > "$host_file"
+  out=$(loop status --json 2>"$err"); rc=$?
+  rm -f "$host_file"
+  [ "$rc" = 0 ] && jq -e '.loop.machineHostUnread == false' <<<"$out" >/dev/null \
+    && grep -qF 'updates.channel must be releases or main, got "stable"' "$err" \
+    || fail "status lost the invalid channel error: rc=$rc err=$(cat "$err") out=$out"
 }
 
 # Bug caught: status spawned a background snapshot writer when snapshot.json was stale, showed stale pauseUntil/guard

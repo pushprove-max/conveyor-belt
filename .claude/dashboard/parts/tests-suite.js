@@ -7,8 +7,8 @@
 // (the accelerators now, tests.suiteNow.accelerators, so a setting applied shows at once), the last 20 whole-suite
 // run sparklines (tests.suiteNow.trend) with the comparison against the previous full run (tests.suiteNow.comparison:
 // transition counts, skip/todo reporting coverage and a folded list of file changes and top 5 slower files), and a
-// folded list of the top 5 tracked test files by recorded card-test CPU over the last 7 days
-// (tests.suiteNow.weeklyCardCost). Plan suite speedup sends POST control {action: suite-plan, args:
+// list of the top 5 tracked test files by recorded card-test CPU over the last 7 days
+// (tests.suiteNow.weeklyCardCost). Plan suite speed sends POST control {action: suite-plan, args:
 // [--target, <min>]} (`conveyor.sh testaction suite-plan`); with no Tests model it is disabled and says so. While a plan
 // runs, the box shows a bar of its time used, Show output, Stop (suite-plan [stop, <id>]) and Copy. The newest
 // plan that ended done (tests.suitePlan) opens in a drawer: a checkbox for each TOGGLE line with Apply N settings
@@ -120,10 +120,10 @@
     el.append(head, out, btns);
     return el;
   }
-  // Plan suite speedup, or why it cannot start.
+  // Plan suite speed, or why it cannot start.
   function planRow() {
     const h = S.ctx.h, row = h('div', 'tests-act-row'), seat = !!tmodel();
-    const b = button('Plan suite speedup', 'btn-primary', 'suite-plan', 'Plan suite speedup', () => {
+    const b = button('Plan suite speed', 'btn-primary', 'suite-plan', 'Plan suite speedup', () => {
       const m = S.spTarget.trim();
       if (!MINUTES.test(m) || Number(m) > MINUTES_MAX) { say(`Not started: the target is a whole number of minutes from 1 to ${MINUTES_MAX}.`); return; }
       send('suite-plan', ['--target', m], (t) => `Started: ${NAME}, target ${m} min. ${t.replace(/^conveyor: /, '')}`.trim());
@@ -269,19 +269,19 @@
     return d;
   }
 
-  // Top 5 tracked test files by recorded card-test CPU over the last 7 days (tests.suiteNow.weeklyCardCost), folded
-  // until opened. Clicking a file opens its File Explorer row via goto(file).
+  // Top 5 tracked test files by recorded card-test CPU over the last 7 days (tests.suiteNow.weeklyCardCost), open
+  // on first draw. Clicking a file opens its File Explorer row via goto(file).
   function weeklyCostPart() {
     const w = weekly();
     if (!w) return null;
     const h = S.ctx.h, d = h('details', 'tests-speed-weekly'), was = S.el && S.el.querySelector('.tests-speed-weekly');
-    d.open = !!(was && was.open);
+    d.open = was ? was.open : true;
     d.append(h('summary', null, 'Most CPU used by card tests · 7 days'));
     const rows = list(w.top).filter((x) => obj(x) && typeof x.file === 'string' && num(x.cpu) !== null && num(x.runs) !== null).slice(0, 5);
     if (!rows.length) {
       d.append(h('p', 'board-from tests-speed-weekly-empty', 'No card-test CPU was recorded in the last 7 days.'));
     } else {
-      const wrap = h('div', 'tests-speed-weekly-wrap'), table = h('table', 'tests-speed-weekly-table');
+      const wrap = h('div', 'tests-speed-weekly-wrap vfy-table'), table = h('table', 'tests-speed-weekly-table');
       const thead = h('thead'), hr = h('tr');
       hr.append(h('th', null, 'File'), h('th', 'tests-speed-weekly-num', 'Recorded CPU'), h('th', 'tests-speed-weekly-num', 'Timed card runs'));
       thead.append(hr);
@@ -472,20 +472,21 @@
     const tiles = h('div', 'vfy-kpis'), ui = window.DASH_APP.use('verify-ui', S.ctx);
     tiles.append(ui.kpiTileEl({ label: 'Test Map Coverage', value: m?.state === 'made' && num(m.tests) !== null
       ? `${m.tests} mapped` : m?.state || '—', sub: m?.state === 'made' ? `${list(m.notMapped).length} not mapped` : '' }),
-      ui.kpiTileEl({ label: 'Whole Suite Wall', value: clockTook(run?.wall) }),
-      ui.kpiTileEl({ label: 'Whole Suite CPU', value: num(run?.cpu) === null ? '—' : `${one(run.cpu)} s` }),
-      ui.kpiTileEl({ label: 'Accelerators', value: known ? `${on} of ${CHIPS.length} on` : 'Not known' }));
+      ui.kpiTileEl({ label: 'Whole Suite Wall', value: clockTook(run?.wall),
+        sub: num(now()?.cores) === null ? '' : `${now().cores} host cores` }),
+      ui.kpiTileEl({ label: 'Whole Suite CPU', value: clockTook(run?.cpu), sub: num(run?.cpu) === null ? '' : `${one(run.cpu)} CPU s` }),
+      ui.kpiTileEl({ label: 'Accelerators', value: known ? `${on} of ${CHIPS.length} on` : 'Not known',
+        sub: CHIPS.filter(([key]) => acc?.[key]?.on).map(([, label]) => label).join(' · ') }));
     const tr = trendPart(), cmp = comparison();
-    el.append(h('h3', 'board-head', 'Suite speed'), runLine());
+    el.append(h('h3', 'board-head', 'Suite Speed Trends'), chipsRow(), runLine());
     const waited = yieldLine();
     if (waited) el.append(waited);
     if (tr) el.append(tr);
     if (cmp) el.append(summaryPart(cmp), changesFold(cmp));
-    el.append(targetRow(), chipsRow());
-    el.append(a ? runBox(a) : planRow());
-    if (wc) el.append(wc);
-    if (p) el.append(drawer(p));
-    return map ? [tiles, map, el] : [tiles, el];
+    const box = h('section', 'tests-speed tests-speed-planning');
+    box.append(h('h3', 'board-head', 'Suite Speed Plan'), targetRow(), a ? runBox(a) : planRow());
+    if (p) box.append(drawer(p));
+    return [tiles, map, el, wc, box].filter(Boolean);
   }
 
   // The Tests page head's chip while the pack names test.main and the rule nightly is off (tests.nightlyOff, the
@@ -505,14 +506,14 @@
     const words = window.DASH_TESTS_RULES.spineOff(t && t.spine);
     return words ? window.DASH_APP.ruleChip(ctx, words, 'testskip', 'tests-spine-off', 'spine-rule', repo) : null;
   }
-  // The Tests page head's Release-Tier chip, with a Card Spine (tests.releaseTier): "Release Tier: <n> files, last whole
+  // The Tests page head's Release-Tier chip, with a Card Spine (tests.releaseTier): "Release Tier: <n> files · last whole
   // run <date>", a warning when that run is old or there is none (releaseLine(), parts/tests-runs.js); else none.
   // t and ctx: as nightlyChip's.
   function releaseChip(t = tests(), ctx = S.ctx) {
     const rt = t && t.releaseTier, r = window.DASH_TESTS_RULES.releaseLine(rt, ctx.parse(rt && rt.lastWhole), ctx.now());
     if (!r) return null;
     const run = r.at === null ? 'no whole run on record' : `last whole run ${ctx.stamp(r.at, { date: true, time: false })}`;
-    const el = ctx.chip(`Release Tier: ${plural(r.files, 'file', 'files')}, ${run}`, r.warn ? 'warn' : 'quiet');
+    const el = ctx.chip(`Release Tier: ${plural(r.files, 'file', 'files')} · ${run}`, r.warn ? 'warn' : 'quiet');
     el.classList.add('tests-release');
     return el;
   }

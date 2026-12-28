@@ -15,5 +15,36 @@ const FIXES = [
   const target = (c) => (c.issue === 0 && typeof c.card === 'string' && c.card ? c.card : String(c.issue));
   const isPart = (c) => c.issue === 0 && window.DASH_APP.text.splitPart(c.name);
   const hasFresh = (c) => isPart(c) && c.waitsOn === null;
-  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh };
+  // Cover the interval between POST acceptance and the next shared panel.
+  const sending = new Map();
+  const pushKey = (repo, card) => repo + '/' + card;
+  function sentPush(repo, card) {
+    sending.set(pushKey(repo, card), new Date().toISOString());
+  }
+  function pushOwner(c) {
+    if (!c.push || c.fix?.state !== 'blocked') return null;
+    const key = pushKey(c.repo, c.fix.card);
+    if (c.pushAskedAt !== undefined || c.foreman) sending.delete(key);
+    const sent = c.pushAskedAt || sending.get(key);
+    const note = c.foreman;
+    if (note?.ask && (!sent || note.since >= sent)) return null;
+    const since = note && !note.ask ? note.since : sent;
+    return since ? 'With the Foreman since ' + window.DASH_APP.text.clock(since) : null;
+  }
+  function pushFailures(c) {
+    const files = c.failedChecks || [];
+    const last = new Map();
+    let file = files.length === 1 ? files[0] : null;
+    for (const line of (c.excerpt || '').split('\n')) {
+      if (line.startsWith('== ')) file = line.slice(3);
+      else if (file && window.DASH_APP.text.FAILLINE.test(line)) last.set(file, line);
+    }
+    return files.map(name => [name, last.get(name) || 'No failure line in the log excerpt']);
+  }
+  function pushActions(c) {
+    if (c.fix?.state !== 'blocked') return [['push-now', 'Push now', 'n', []]];
+    return [['retry', 'Retry the fix', 'r', [c.fix.card]], ['retry-fresh', 'Start the fix over', 'f', [c.fix.card]],
+      ['ask-push', 'Ask the Foreman', 'a', [c.fix.card]]];
+  }
+  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, sentPush, pushOwner, pushActions, pushFailures };
 })();

@@ -121,7 +121,7 @@ def judgedline(lines):
     return out
 
 
-LIVEKEYS = ("step", "at", "turns", "last", "usage", "files", "tests", "list", "action", "waits", "before", "cli", "waitFor")
+LIVEKEYS = ("step", "at", "turns", "last", "usage", "files", "tests", "list", "action", "actionAt", "waits", "before", "cli", "waitFor")
 
 
 def livepart(v):
@@ -171,8 +171,8 @@ def withlive(allrows, old, models, live, proof, away, capoff, red, movedout=""):
         r["offCap"] = capoff.get(c) is True
         log = g(r, "x", "log") or []
         last = log[-1] if log else None
-        if v is not None and r.get("result") == "" and ((g(last, "step") == "start" and g(last, "of") == g(v, "step"))
-                                                        or isinstance(g(v, "cli"), str)):
+        if v is not None and r.get("result") == "" and (g(last, "of") == g(v, "step") if g(last, "step") == "start"
+                                                        else isinstance(g(v, "cli"), str)):
             r["live"] = livepart(v)
         if isinstance(p, dict) and r.get("result") == "" and g(last, "step") != "start":
             r["proof"] = {k: p.get(k) for k in ("at", "files", "tests", "list", "action")}

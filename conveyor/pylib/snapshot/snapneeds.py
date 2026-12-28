@@ -27,9 +27,9 @@ from .snapopen import onbelt, queued, shutcard
 from .track import reviews
 
 
-def isyes(s, c):
+def isyes(prefixes, c):
     r = alt(c.get("reason"), "")
-    return r.startswith((s.i["yes"], s.i["lintyes"]))
+    return r.startswith(prefixes)
 
 
 def common(s, c):
@@ -83,16 +83,15 @@ def pushwhy(h, chk, fx, ctl):
     pe = h.get("pushError") or {}
     if not chk:
         return "the push of main keeps failing"
-    who = pe.get("card") if pe.get("issue") == 0 else f"#{tostring(pe.get('issue'))}"
-    t = f"push blocked: {tostring(pe.get('check'))} failed after {tostring(who)}"
+    t = f"push blocked: {tostring(pe.get('check'))} failed"
     st = g(fx, "state")
     # A landed fix is on main: the push no longer waits for one (only for Push now or a loop to push it).
     if st != "landed":
         t += ". A retry will fail too, so the push waits until a fix lands on main"
     if fx is None:
         return t
-    t += ". Its fix card is not picked yet" if fx.get("card") is None else f". Its fix card {fx['card']} landed" if st == "landed" \
-        else f". Its fix card {tostring(fx['card'])} is {tostring(st)}"
+    t += ". Its fix card is not picked yet" if fx.get("card") is None else ". Its fix card landed" if st == "landed" \
+        else f". Its fix card is {tostring(st)}"
     r = g(alt(ctl, {}), "rules")
     if st == "landed" and isinstance(r, dict) and r.get("push") is False:
         t += ", and the rule Push when a card lands is off: push main with Push now"
@@ -109,26 +108,33 @@ def pushwhy(h, chk, fx, ctl):
     return t
 
 
-def pushitem(s):
-    h = s.h
+def pushitem(h, ctl, prefixes):
     pe = h.get("pushError")
     chk = g(pe, "kind") == "check"
     fx = g(pe, "fix") if isinstance(g(pe, "fix"), dict) else None
-    if not (jcmp(h.get("pushFails"), 2) >= 0 or chk) or (chk and fx is not None and fx.get("needsYou") is not True):
+    if not pe or (h.get("pushing") and not g(h, "pushing", "stale")) or not (jcmp(h.get("pushFails"), 2) >= 0 or chk):
         return []
-    u = [y for y in each(h.get("unpushed")) if y.get("card") in s.failed_push]
-    last = g(u[-1], "card") if u else None
-    out = []
-    for c in s.c:
-        if c.get("card") != last:
-            continue
-        names = ", ".join(tostring(y.get("card")) if y.get("issue") == 0 else f"#{tostring(y.get('issue'))}" for y in u)
-        tl = ([f"Log: {pe['log']}"] if isinstance(g(pe, "log"), str) else []) + ([pe["reason"]] if isinstance(g(pe, "reason"), str) else [])
-        out.append({"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "reason": pushwhy(h, chk, fx, s.ctl) + f". Not pushed: {names}",
-                    "tail": ". ".join(tl) if tl else None, "since": h.get("pushFailingSince"), "push": True,
-                    "check": g(pe, "check") if chk else None, "fix": fx if chk else None,
-                    "unpushed": [{"card": y.get("card"), "issue": y.get("issue")} for y in u], **common(s, c), **s.times(c)})
-    return out
+    blocked = g(fx, "state") == "blocked"
+    if blocked and isyes(prefixes, fx):
+        return []
+    if fx and not blocked and (not fx.get("needsYou") or (fx.get("card") and fx["state"] not in ("closed", "gone", "landed"))):
+        return []
+    carried = {y.get("card") for y in each(pe.get("cards"), True)}
+    u = [{"card": y.get("card"), "issue": y.get("issue")} for y in each(h.get("unpushed")) if y.get("card") in carried]
+    files = pe.get("failedChecks") or ([pe["check"]] if pe.get("check") else [])
+    title = "Push failed"
+    if files:
+        unit = "check" if not pe.get("failedChecks") or files[0].startswith("batch ") else "test file"
+        title = f"{len(files)} {unit}{'s' if len(files) != 1 else ''} failed"
+    if blocked:
+        title += ", and the fix is blocked"
+    tail = ([f"Log: {pe['log']}"] if pe.get("log") else []) + ([pe["reason"]] if pe.get("reason") else [])
+    if pe.get("excerpt"):
+        tail.append("\n" + pe["excerpt"])
+    return [{"card": g(fx, "card") if blocked else "push", "issue": 0, "name": "Push", "title": title,
+             "reason": (g(fx, "reason") or "Retry the fix or start it over.").splitlines()[0] if blocked else pushwhy(h, chk, fx, ctl),
+             "tail": ". ".join(tail) or None, "since": h.get("pushFailingSince"), "push": True,
+             "check": pe.get("check"), "fix": fx, "failedChecks": files, "excerpt": pe.get("excerpt"), "unpushed": u}]
 
 
 def stopped(h):
@@ -286,14 +292,17 @@ def shutdeps(s):
 def needsyou(s, queued_cards):
     """needsYou: the asks, the cards waiting for a yes, the blocked ones (the failing push among them) and the rest."""
     i, h = s.i, s.h
+    prefixes = (i["yes"], i["lintyes"])
+    pushes = pushitem(h, s.ctl, prefixes)
+    pushcard = pushes[0]["card"] if pushes else None
     return {"asks": [{"card": c.get("card"), "issue": c.get("issue"), "name": alt(c.get("name"), None), "title": c.get("title"),
                       "question": c["x"]["decision"].get("question"), "options": c["x"]["decision"].get("options"), "since": c.get("stepAt")}
                      for c in s.c if c.get("result") == "" and c.get("step") == "decision" and isinstance(g(c, "x", "decision"), dict)],
-            "waiting": [waiting(s, c) for c in s.c if c.get("step") == "blocked" and isyes(s, c)],
+            "waiting": [waiting(s, c) for c in s.c if c.get("step") == "blocked" and isyes(prefixes, c)],
             # Not a card blocked to be shut at once for a privacy hit (privshut()): the engine shuts it, and nothing
             # waits for the owner there.
-            "blocked": [blocked(s, c) for c in s.c if c.get("step") == "blocked" and not isyes(s, c)
-                        and not privshut(c, i.get("privshut", ""))] + pushitem(s),
+            "blocked": [blocked(s, c) for c in s.c if c.get("step") == "blocked" and not isyes(prefixes, c)
+                        and not privshut(c, i.get("privshut", "")) and c.get("card") != pushcard] + pushes,
             "before": h.get("before"), "engine": i["eng"], "testRules": i["tr"], "prices": i["np"], "stopped": stopped(h),
             "heldCards": [{"card": c["card"], "title": c["title"], "kind": c["cardKind"], "label": c["kind"], "created": c["created"],
                            "reason": "This card has no GitHub issue. It is held for your approval. Release it to build it or shut it to drop it."}

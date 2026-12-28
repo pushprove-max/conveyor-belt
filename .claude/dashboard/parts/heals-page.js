@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals tab (issue 1562, issue 3667): the self-heals workspace drawn from the Declined part's heals
 // (panels/declined.js registers it), split into eight Board v2 subribbon panes (SUBS.selfheals, parts/ct-shell-rules.js):
-//   shared header: title, lede, "What is a self-heal?" (aboutEl, issue 1622), expiry pill, Rules › Self-heals link,
+//   shared header: view title, "What is a self-heal?" (aboutEl, issue 1622), expiry pill, Rules › Self-heals link,
 //     when the list was read, and the shared page note (S.note);
 //   areas (Overview & Areas): compact 6-tile KPI strip (clickable tiles jump to filtered entries, or dropped for Harm)
 //     plus Ready to batch (READY entries or more) and Below threshold area cards whose kind pills jump to filtered entries;
@@ -23,7 +23,7 @@
 // five ways (WAYS). An entry with no date or a project with no days shows "not read" for its days left and its age.
 (() => {
   const DAY = 86400000, READY = 10, SOON = 7, LATELY = 7, HARMED = 30;
-  const ROWS = 100;  // the entry rows drawn at first, and added by each Show more (drawEntries)
+  const ROWS = 50;  // the entry rows drawn at first, and added by each Show more (drawEntries)
   const VIEWS = new Set(['areas', 'entries', 'docs', 'ssot', 'fallbacks', 'guards', 'tools', 'dropped']);
   // Each kind in the order of its chip and its pills: [kind, name, chip label when it differs from the name].
   const KINDS = [['harm', 'Real bug', 'Real bugs'], ['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
@@ -33,8 +33,6 @@
   const WAYS = new Set(KINDS.slice(1, 6).map(([k]) => k));
   const SORTS = [['leaves', 'Leaves soonest'], ['newest', 'Newest'], ['seen', 'Seen most'], ['area', 'Area']];
   const NOT_READ = 'not read';
-  const RULES_AT = { view: 'settings', group: 'automation' };  // where Rules › Self-heals opens (headEl, drawHead)
-  const CARDS_DOC ='https://github.com/pushprove-max/conveyor-belt/blob/main/docs/cards.md#harm-or-self-heals';
   // What the owner did here, through every redraw: the search, sort, area and kind filters, the row shown in the detail
   // panel, the rows checked, the entries moved or dropped here (gone: hidden until a snapshot no longer lists them), the
   // last answer of the host (note), dropped history filters and revealed page limit (dropQ, dropWhy, dropLimit, reset
@@ -169,10 +167,11 @@
   const TILE_SAID = { seen: `seen again, last ${LATELY} days`, leaving: `leave in ${SOON} days`, unchanged: 'fixed, file unchanged' };
   // An area card's kind pill counts the entries of one project, area and kind: no area and kind not read are '' here.
   const pillId = (repo, area, kind) => `${repo}|${area || ''}|${kind || ''}`;
-  // The rows shown in the Entries pane: filtered by search, area, kind, tile or area+kind pill, and sorted.
-  const shown = (m) => m.es.filter((r) => matches(r) && (S.kind === 'all' || r.kind === S.kind)
+  const matchesArea = (r) => (S.kind === 'all' || r.kind === S.kind)
     && (S.area === 'all' || (r.e.area || '') === S.area)
-    && (!TILES[S.tile] || TILES[S.tile](r, m)) && (!S.pill || pillId(r.e.repo, r.e.area, r.kind) === S.pill.id)).sort(SORT[S.sort]);
+    && (!S.pill || S.pill.repo === r.e.repo);
+  const shown = (m) => m.es.filter((r) => matches(r) && matchesArea(r)
+    && (!TILES[S.tile] || TILES[S.tile](r, m))).sort(SORT[S.sort]);
 
   function copyRef(place, title) {
     const ref = [place, title].filter(Boolean).join(' — ');
@@ -183,7 +182,7 @@
 
   // ---- small marks ----
   const h = (...a) => S.ctx.h(...a);
-  const pTag = (level) => { const t = h('span', `sh-p${level === 'P0' || level === 'P1' ? ' is-high' : ''}`, level || 'P?'); if (!level) t.title = 'level not read'; return t; };
+  const pTag = (level) => { const t = h('span', `sh-p${level === 'P0' || level === 'P1' ? ' is-high' : level === 'P2' ? ' is-medium' : ''}`, level || 'P?'); if (!level) t.title = 'level not read'; return t; };
   const kindPill = (kind) => { const p = h('span', `sh-kind sh-k-${kind || 'none'}`, kind ? NAMES[kind] : `kind ${NOT_READ}`); p.dataset.kind = kind || ''; return p; };
   // The judge's reason and the proof of entry e, each a line under a row that has no detail panel (a Docs row, a batch
   // sheet row, a dropped entry); none for one it does not give.
@@ -196,84 +195,20 @@
   // The page's note (S.note), often a host's answer: drawn as a finding's text is (said, linkless: it may name more
   // than one project), its backticks as code spans; drawn anew only when it changed.
   const noteTo = (el) => { if (el.dataset.said !== S.note) { el.dataset.said = S.note; el.replaceChildren(); said(el, S.note, {}, true); } };
-  // A Real bug does not expire, but Drop now (heals drop) can still take it off the list.
+  // A Real bug does not expire, but Drop entry (heals drop) can still take it off the list.
   const STAYS = 'does not expire';
   const daysLeft = (r) => (r.stays ? STAYS : r.left === null ? NOT_READ : `${r.left} d left`);
   // The detail's top pill and its last history step, in the same three cases as daysLeft.
   const leavesIn = (r) => (r.stays ? STAYS : r.left === null ? `leaves in: ${NOT_READ}` : `leaves in ${plural(r.left, 'day', 'days')}`);
   const leavesStep = (r) => (r.stays ? 'A Real bug does not expire: it stays on the list until it is fixed or dropped' : r.left === null ? `Leaves the list: ${NOT_READ}` : `Leaves the list in ${plural(r.left, 'day', 'days')} unless it is seen again`);
-  // The days left of the days an entry may stay unseen, as a ring: amber at SOON days or less; none for one not read.
-  function ring(r) {
-    const box = h('span', `sh-left${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`), NS = 'http://www.w3.org/2000/svg';
-    if (r.left !== null && r.days) {
-      const svg = document.createElementNS(NS, 'svg'), c = 2 * Math.PI * 8;
-      svg.setAttribute('viewBox', '0 0 20 20'); svg.setAttribute('class', 'sh-ring'); svg.setAttribute('aria-hidden', 'true');
-      [['sh-ring-track', c], ['sh-ring-left', c * Math.min(1, r.left / r.days)]].forEach(([cls, len]) => {
-        const o = document.createElementNS(NS, 'circle');
-        o.setAttribute('cx', '10'); o.setAttribute('cy', '10'); o.setAttribute('r', '8'); o.setAttribute('class', cls);
-        o.setAttribute('stroke-dasharray', `${len.toFixed(2)} ${c.toFixed(2)}`);
-        svg.append(o);
-      });
-      box.append(svg);
-    }
+  // Amber at SOON days or less.
+  function remaining(r) {
+    const box = h('span', `sh-left${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`);
     box.append(h('span', 'sh-left-n', daysLeft(r)));
     return box;
   }
 
-  // ---- the title line and the tiles ----
-  // "What is a self-heal?" (issue 1622): closed at first, so the list stays at the top; S.aboutOpen keeps it open
-  // through each redraw. Its words follow docs/cards.md, "Harm or self-heals". days: the Rules setting, else null.
-  const dropSaid = (days) => `An entry that nobody fixes, files in a batch card or sees again for ${days ? `${days} days` : 'the days of the setting'} leaves the list. The days are the Rules setting Self-heals expiry. A Real bug does not expire: it stays until it is fixed or dropped. The dropped entries keep each entry that leaves.`;
-  function aboutEl() {
-    const box = h('details', 'sh-about'), sum = h('summary', null, 'What is a self-heal?');
-    sum.dataset.focus = 'about';
-    box.open = S.aboutOpen;
-    box.addEventListener('toggle', () => { S.aboutOpen = box.open; });
-    const ul = h('ul', 'sh-about-list');
-    [['what', 'A self-heal is a failure that fixes itself: a card waits longer, a step runs again, or wrong text is corrected at the next poll or turn. Nothing stays broken.'],
-      ['harm', 'The judge sorts each review finding that it accepts by what its failure does. A harm finding gets a follow-up card at once. Harm is: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail, the belt is stuck until a person frees it, a step stops and nobody is told, private text is published, or a security hole opens.'],
-      ['kinds', 'Three kinds come to this list: Self-heals; Cleanup, when the fix changes nothing that the code does; and Already guarded, when another check already stops the bad result. The list also keeps Real bugs that wait for you: harm findings that got no follow-up card.'],
-      ['round', 'A finding on this list does not stop a card and gets no fix round. Batch cards, filed from this page, fix the entries of an area, in as many cards as the build machine makes of them.'],
-      ['drop', dropSaid(null)],
-      ['logs', 'A finding seen in real logs or records is harm, also when it heals itself. A finding with no kind is harm.'],
-    ].forEach(([k, text]) => { const li = h('li', null, text); li.dataset.about = k; ul.append(li); });
-    const more = h('p', 'sh-about-more');  // Harm or self-heals: the help dialog on index.html (parts/heals-help.js)
-    more.append('The full rules: ', help.control(ul), ' in docs/cards.md.');
-    box.append(sum, ul, more);
-    return box;
-  }
-  function headEl() {
-    const ctx = S.ctx, box = h('div', 'sh-head'), side = h('div', 'sh-head-side');
-    const title = h('div', 'sh-head-main');
-    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next check. Conveyor does not build them one by one. Fix them in batch cards for each area, or move one up to harm when it shows up in real logs. The Real bugs here wait for you until they are fixed or dropped.'));
-    title.append(aboutEl());
-    const pill = h('span', 'sh-pill');
-    const link = h('a', 'btn btn-quiet sh-rules', 'Rules › Self-heals');
-    link.addEventListener('click', (ev) => {
-      if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return; ev.preventDefault();  // a new tab or window opens it as a link
-      // The Rules view (settings, its second name: parts/rules-studio.js) at the Automation group, which holds the
-      // expiry setting (?group=, read by rules-rows.js at the Rules panel's draw, its search cleared). Both go in the
-      // jump's new address alone (goTo's set): put in this one, Back brought them back here.
-      ctx.goTo('rules', RULES_AT);
-    });
-    side.append(pill, link, h('p', 'sh-read'));
-    box.append(title, side);
-    return box;
-  }
-  // The shared header's values: the expiry days, the Rules › Self-heals link, and when the list was read.
-  function drawHead(m) {
-    const ctx = S.ctx, head = S.parts.head, days = daysSaid(m), side = head.querySelector('.sh-head-side');
-    // Rules › Self-heals opened in a new tab: the Rules view (?view=settings, parts/rules-studio.js) at the group that holds
-    // the expiry setting (?group=automation, rules-rows.js), for the project Show picked (?project= and ?repo=, as setProject writes
-    // them), so it opens that project's rules, not the project choice. Written at each draw: Show may change.
-    const only = ctx.param('project');
-    ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules', { ...RULES_AT, project: only, repo: only }));
-    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug does not expire` :`Days an entry stays: ${NOT_READ}`);
-    ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
-    const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');
-    read.hidden = at === null;
-    if (at !== null && read.dataset.at !== at) { read.dataset.at = at; if (read.lastChild) read.lastChild.replaceWith(ctx.since(at, ' ago')); else read.append('List read ', ctx.since(at, ' ago')); }
-  }
+  // Shared filters for Docs and the sort log.
   function filterTools(filters, labels, name, redraw) {
     const { pillsEl, searchEl } = window.DASH_APP.use('verify-ui', { h });
     const bar = h('div', 'sh-tools'), reset = h('button', 'btn btn-quiet', 'Reset filters');
@@ -314,52 +249,57 @@
     }).filter((line) => line.textContent.toLowerCase().includes(q));
   }
   // Clickable KPI tiles jump to filtered Entries (on: all entries; seen, leaving, unchanged: filtered) or Dropped & Harm (harm).
-  const TILE_LIST = [['on', 'On the list', ''], ['ready', 'Ready to batch', ''], ['seen', `Seen again, last ${LATELY} days`, 'ok'],
-    ['leaving', `Leave in ${SOON} days`, 'warn'], ['harm', `Moved up to harm, ${HARMED} days`, 'bad'], ['unchanged', 'Fixed, file unchanged', 'warn']];
+  const TILE_LIST = [['on', 'Active'], ['bugs', 'Real Bugs', 'Stays', 'bad'], ['seen', 'Seen Again'],
+    ['leaving', `Leave in ${SOON}d`, 'Soon', 'warn'], ['unchanged', 'Unchanged'], ['harm', `To Harm (${HARMED}d)`]];
   function tilesEl() {
     const box = h('div', 'sh-tiles vfy-kpis cols-6');
-    TILE_LIST.forEach(([k, label, tone]) => {
-      const t = h('button', `sh-tile vfy-kpi${tone ? ` is-${tone}` : ''}`);
+    const { kpiTileEl } = window.DASH_APP.use('verify-ui', S.ctx);
+    for (const [k, label, status, tone] of TILE_LIST) {
+      const t = kpiTileEl({ label, value: '', sub: ' ', status, tone, onClick: () => jumpTile(k) });
+      t.classList.add('sh-tile');
+      t.children[1].classList.add('sh-tile-n');
       t.dataset.tile = k;
-      t.append(h('span', 'sh-tile-label', label), h('span', 'sh-tile-n'), h('span', 'sh-tile-sub'));
-      t.type = 'button'; t.dataset.focus = `tile:${k}`;
-      t.addEventListener('click', () => jumpTile(k));
+      t.dataset.focus = `tile:${k}`;
       box.append(t);
-    });
+    }
     return box;
   }
-  // Each tile's count and line under it, written in its kept nodes.
   function drawTiles(m) {
-    const areas = areasOf(m.es), days = daysSaid(m) || NOT_READ;
-    // A card with no GitHub issue (issue 0) adds no issue.
-    const issues = new Set(m.es.filter((r) => r.e.issue && !isAudit(r.e)).map((r) => r.e.issue)), audits = new Set(m.es.filter((r) => r.e.issue && isAudit(r.e)).map((r) => r.e.issue));
-    const said = { on: [m.es.length, `from ${plural(issues.size, 'issue', 'issues')} and ${plural(audits.size, 'audit', 'audits')}`],
-      ready: [areas.filter((a) => a.rs.length >= READY).length, `areas with ${READY} or more entries`],
-      seen: [m.es.filter((r) => TILES.seen(r, m)).length, `a sighting resets its ${days} days`],
-      leaving: [m.es.filter((r) => TILES.leaving(r, m)).length, 'kept in Dropped, never erased'],
-      harm: [harmsOf(m).length, 'seen in real logs'], unchanged: [m.es.filter((r) => TILES.unchanged(r, m)).length, 'the check says fixed; read these'] };
-    Array.from(S.parts.tiles.children).forEach((t) => {
-      const [n, sub] = said[t.dataset.tile];
+    const areas = areasOf(m.es), harms = harmsOf(m), stuck = harms.filter(cards.isStuckHarm).length;
+    const sources = (audit) => new Set(m.es.filter(r => r.e.issue && isAudit(r.e) === audit).map(r => `${r.e.repo}:${r.e.issue}`)).size;
+    const said = { on: [m.es.length, `Across ${plural(areas.length, 'area', 'areas')}`],
+      bugs: [m.es.filter(r => r.kind === 'harm').length, 'Never expire'],
+      seen: [m.es.filter(r => TILES.seen(r, m)).length, `Last ${LATELY} days`],
+      leaving: [m.es.filter(TILES.leaving).length, 'Expiring soon'],
+      unchanged: [m.es.filter(TILES.unchanged).length, 'Fixed-unchanged'],
+      harm: [harms.length, 'Open Dropped & Harm'] };
+    for (const t of S.parts.tiles.children) {
+      const key = t.dataset.tile, [n, sub] = said[key];
+      if (key === 'on') t.title = `From ${plural(sources(false), 'issue', 'issues')} and ${plural(sources(true), 'audit', 'audits')}`;
+      if (key === 'harm') {
+        const top = t.firstChild;
+        if (top.children.length > 1) top.lastChild.remove();
+        if (stuck) top.append(S.ctx.chip(`${stuck} stuck`, 'bad'));
+      }
       S.ctx.setText(t.children[1], String(n));
       S.ctx.setText(t.children[2], sub);
-      S.ctx.setAttr(t, 'aria-pressed', String(S.tile === t.dataset.tile));
-    });
+      S.ctx.setAttr(t, 'aria-pressed', String(S.tile === key));
+    }
   }
-  // Ready stays on Overview. The other tiles open Dropped & Harm or Entries.
   function jumpTile(k) {
     if (k === 'ready') {
       const p = S.parts;
       if (p.panes.areas.hidden || p.areasGroups.hidden) return;
       p.areaSearch.value = '';
       drawAreas(S.m);
-      S.ctx.focusInto(p.readySec.hidden ? p.areaSearch : p.readySec.querySelector('button'));
+      S.ctx.focusInto(p.readySec.hidden ? p.areaSearch : p.readySec.querySelector('.sh-area-batch'));
       return;
     }
     if (k === 'harm') { S.tile = null; openView('dropped'); return; }
     S.q = '';
     S.parts.entriesWork.querySelector('input[type=search]').value = '';
-    S.kind = 'all';
-    S.tile = k === 'on' ? null : k;
+    S.kind = k === 'bugs' ? 'harm' : 'all';
+    S.tile = k === 'on' || k === 'bugs' ? null : k;
     S.pill = null;
     S.area = 'all';
     openView('entries');
@@ -377,46 +317,37 @@
     rs.forEach((r) => { const k = `${r.e.repo}|${r.e.area || ''}`; if (!by.has(k)) by.set(k, { repo: r.e.repo, area: r.e.area || null, rs: [] }); by.get(k).rs.push(r); });
     return Array.from(by.values()).sort((a, b) => b.rs.length - a.rs.length || (!a.area) - (!b.area) || String(a.area).localeCompare(String(b.area)));
   }
-  function ageBar(a) {
-    // Each entry counts in the part whose legend names its age (ageParts(), parts/heals-cards.js). A Real bug does not
-    // expire, so it is in no part: its share of the bar stays empty, and the label counts it apart.
+  function ageLine(a) {
+    // Real bugs do not expire, so the age line counts them separately.
     const { parts, unread, stay, unit, ends } = window.DASH_APP.use('heals-cards').ageParts(a.rs, num(a.rs[0] && a.rs[0].days));
     const names = !unit ? ['young', 'middle', 'leaving soon'] : [`0–${ends[0]} ${unit}s`, `${ends[0]}–${ends[1]} ${unit}s`, `${plural(ends[1], unit, `${unit}s`)} or more, leaving soon`];
-    const wrap = h('div', 'sh-age-wrap'), bar = h('div', 'sh-age'), legend = h('ul', 'sh-legend');
-    bar.setAttribute('role', 'img');
-    bar.setAttribute('aria-label', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}${stay ? `, no expiry: ${plural(stay, 'Real bug', 'Real bugs')}` : ''}`);
-    parts.forEach((n, i) => {
-      const seg = h('span', `sh-age-${i}`);
-      seg.style.width = `${a.rs.length ? (n * 100) / a.rs.length : 0}%`;
-      bar.append(seg);
-      const li = h('li', null);
-      li.append(h('span', `sh-dot sh-age-${i}`), names[i]);
-      legend.append(li);
-    });
-    wrap.append(bar, legend);
-    return wrap;
+    const age = h('p', 'sh-age', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}${stay ? `, no expiry: ${plural(stay, 'Real bug', 'Real bugs')}` : ''}`);
+    return age;
   }
-  // An area card, by its project and area (render's ctx.list): made once, its count, age bar, kind pills and foot
-  // written in place by fillArea. Its buttons read the entries of now when pressed.
   const areaRows = (es, repo, area) => es.filter((r) => r.e.repo === repo && (r.e.area || null) === area);
   function areaCard(a, many) {
     const card = h('article', 'sh-area'), place = areaOf(a.area);
     card.dataset.area = a.area || '';
-    const top = h('div', 'sh-area-top'), name = h('div', 'sh-area-name');
+    const top = h('div', 'sh-area-top'), name = h('h4', 'sh-area-name');
     name.append(...areaHead(place));
     if (many) name.append(S.ctx.tag(a.repo));
     top.append(name, h('span', 'sh-area-n'));
     const review = h('button', 'btn sh-area-batch', 'Review batch');
     review.type = 'button'; review.dataset.act = 'heals-batch';
     review.addEventListener('click', () => openSheet('batch', a.repo, a.area, areaRows(S.m.es, a.repo, a.area).sort(byLeft).map((r) => r.key)));
-    card.append(top, h('div', 'sh-age-wrap'), h('div', 'sh-distribution'), h('div', 'sh-pills'), h('p', 'sh-area-foot'), review);
+    const view = h('button', 'btn btn-quiet', 'View');
+    view.onclick = () => pickPill({ repo: a.repo, area: a.area, kind: 'all' }, true);
+    top.append(view, review);
+    card.append(top, h('div', 'sh-distribution'), h('div', 'sh-pills'), h('p', 'sh-age'), h('p', 'sh-area-foot'));
     return card;
   }
   function fillArea(card, a) {
-    const ctx = S.ctx, n = a.rs.length, kinds = new Map(), [top, age, distribution, pills, foot, review] = card.children;
+    const ctx = S.ctx, n = a.rs.length, kinds = new Map(), [top, distribution, pills, age, foot] = card.children;
+    const review = top.lastChild;
     a.rs.forEach((r) => kinds.set(r.kind, (kinds.get(r.kind) || 0) + 1));
-    ctx.setText(top.lastChild, String(n));
-    swap(age, ageBar(a));
+    ctx.setText(top.children[1], plural(n, 'entry', 'entries'));
+    top.children[1].className = `sh-area-n chip chip-${n >= READY ? 'info' : 'quiet'}`;
+    swap(age, ageLine(a));
     // A pill is a button: its kind and its count are two parts (ct-floor.css spaces them), and a click filters the entries
     // to what it counts (a second click ends the filter).
     const present = KINDS.concat([[null]]).map(([k]) => k).filter((k) => kinds.has(k));
@@ -438,8 +369,10 @@
       segment.append(h('span', 'sh-dot'));
       return segment;
     }));
-    ctx.toggle(foot, 'is-ready', n >= READY);
-    ctx.setText(foot, n >= READY ? '✓ Ready to batch' : `${READY - n} more to batch`);
+    ctx.setText(foot, n >= READY ? '' : `${READY - n} more to batch`);
+    foot.hidden = n >= READY;
+    top.children[2].hidden = n >= READY;
+    ctx.setText(review, n >= READY ? 'Batch area' : 'Review batch');
     ctx.toggle(review, 'btn-primary', n >= READY);
   }
   // Press a kind pill on an area card (jump: true opens Entries filtered to that area and kind), or clear it in Entries.
@@ -458,7 +391,7 @@
   // ---- the entries: toolbar, rows, detail panel, selection bar ----
   function toolbar() {
     const bar = h('div', 'sh-tools'), q = h('input', 'sh-search'), areaSel = h('select', 'sh-sort sh-area-filter'), sort = h('select', 'sh-sort'), chips = h('div', 'sh-chips');
-    q.type = 'search'; q.value = S.q; q.placeholder = 'Search finding, file or card'; q.dataset.focus = 'entries-search';
+    q.type = 'search'; q.value = S.q; q.dataset.focus = 'entries-search';
     q.setAttribute('aria-label', 'Search the entries by finding, file or card');
     q.addEventListener('input', () => { S.q = q.value; drawEntries(); });
     areaSel.setAttribute('aria-label', 'Filter the entries by area');
@@ -478,7 +411,8 @@
       drawEntries();
       S.ctx.focusInto(q);
     };
-    bar.append(q, al, sl, reset, chips);
+    q.placeholder = 'Search entries (/)';
+    bar.append(chips, reset, al, sl, q);
     return bar;
   }
   function drawAreaSelect(m) {
@@ -495,7 +429,7 @@
   function drawChips(m) {
     const by = new Map();
     m.es.forEach((r) => { if (r.kind) by.set(r.kind, (by.get(r.kind) || 0) + 1); });
-    S.ctx.list(S.parts.chips, [['all', 'All']].concat(KINDS.map(([k, name, chip]) => [k, chip || name])), ([k]) => k, ([k, label]) => {
+    S.ctx.list(S.parts.chips, [['all', 'All kinds']].concat(KINDS.map(([k, name, chip]) => [k, chip || name])), ([k]) => k, ([k, label]) => {
       const b = h('button', `sh-chip sh-k-${k}`);
       b.type = 'button'; b.dataset.kind = k; b.dataset.focus = `chip:${k}`;
       b.append(h('span', 'sh-dot', ''), `${label} `, h('span', 'sh-chip-n'));
@@ -525,7 +459,7 @@
     return li;
   }
   // Content signature for an active row: every input that fillRow renders besides selection and checkbox state, so
-  // clicking a row or toggling a checkbox skips rebuilding unchanged titles, metadata, chips and SVG rings.
+  // clicking a row or toggling a checkbox skips rebuilding unchanged titles, metadata, chips and days left.
   function rowSig(r, many) {
     const e = r.e, c = e.check && typeof e.check === 'object' ? [e.check.verdict ?? null, e.check.time ?? null, window.DASH_APP.form()] : null;
     const f = e.fix && typeof e.fix === 'object' && e.fix.result === 'open' ? fix.chipsOf(e.fix, fix.lineOf(e)) : null;
@@ -540,14 +474,17 @@
     if (li.dataset.rowSig === sig) return;
     ctx.setAttr(box, 'aria-label', `Select: ${r.title}`);
     ctx.setAttr(open, 'title', text(r.e).replace(/`/g, ''));
-    swap(open.firstChild, pTag(r.level));
+    const tags = h('span', 'sh-row-meta');
+    tags.append(pTag(r.level), kindPill(r.kind), h('code', 'sh-row-area', r.e.area || 'No area'),
+      ...chk.rowChips(r.e), ...fix.rowChips(r.e), ...(many ? [ctx.tag(r.e.repo)] : []));
+    swap(open.firstChild, tags);
     swap(open.lastChild, said(h('span', 'sh-row-title'), r.title, r.e, true));
     const meta = h('p', 'sh-row-meta');
-    meta.append(...chk.rowChips(r.e), ...fix.rowChips(r.e), kindPill(r.kind), h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-row-area', r.e.area || 'No area'), h('span', 'sh-from', `from ${fromOf(r.e)}`), ...(many ? [S.ctx.tag(r.e.repo)] : []));
+    meta.append(h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(r.e)}`));
     if (r.seen) { const seen = S.ctx.text.count(`${r.seen}×`, 'seen', 'ok'); seen.classList.add('sh-seen'); meta.append(seen); } // a count tile
     if (r.kind === 'harm') { const b = h('button', 'btn', 'Queue harm card'); b.type = 'button'; b.dataset.act = 'harm'; b.dataset.key = 'queue'; b.disabled = S.busy; meta.append(ctx.twice(b, 'spend', 'Click again to file its own follow-up card', () => { const c = S.m.es.find((x) => x.key === r.key); if (c) send([c], 'harm'); })); } // a Real bug row's Queue harm card (heals harm <id>, as the panel's): its meta is written in place (patch) and it is keyed, so an armed one stays when a chip comes before it
     if (r.kind === 'harm' && main.lastChild.className === 'sh-row-meta') patch(main.lastChild, Array.from(meta.childNodes)); else swap(main.lastChild, meta);
-    swap(left, ring(r));
+    swap(left, remaining(r));
     li.dataset.rowSig = sig;
   }
   // The control that has the focus (its data-focus), and the focus given back to the control drawn in its place: a row,
@@ -571,6 +508,10 @@
     }
     const rs = shown(m);
     S.shownRows = rs;
+    if (!rs.some(r => r.key === S.sel)) {
+      S.detailOpen = false;
+      S.sel = rs[0]?.key ?? null;
+    }
     p.entriesWork.querySelector('.sh-reset').hidden = !(S.q || S.area !== 'all' || S.kind !== 'all' || S.tile || S.pill);
     drawAreaSelect(m);
     drawChips(m);
@@ -586,7 +527,8 @@
       const x = h('button', 'btn btn-quiet sh-filter-clear', '× clear');
       x.type = 'button'; x.dataset.focus = 'pill-clear'; x.dataset.key = 'pill-clear'; x.setAttribute('aria-label', 'Clear the area and kind filter');
       x.addEventListener('click', () => { pickPill(null); refocus('entries-search'); });
-      return [`Showing: ${areaOf(S.pill.area).name}${m.many ? ` (${S.pill.repo})` : ''}, ${S.pill.kind ? NAMES[S.pill.kind] : `kind ${NOT_READ}`} `, x];
+      const label = S.pill.kind === 'all' ? 'All kinds' : NAMES[S.pill.kind] || `kind ${NOT_READ}`;
+      return [`Showing: ${areaOf(S.pill.area).name}${m.many ? ` (${S.pill.repo})` : ''}, ${label} `, x];
     });
     p.filter.hidden = !S.tile && !S.pill;
     // The rows by their key; with none shown, one line says why (its key, none, is no entry's: each holds a colon).
@@ -726,7 +668,7 @@
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
   const openSheet = (list, repo, area, keys) => { S.detailOpen = false; detail.putBackScroll(); sheet.open(list, repo, area, keys); };
-  let cards = null, sheet = null, audit = null, chk = null, fix = null, help = null, docs = null, ssot = null, fallbacks = null, guards = null, dropped = null, detail = null;
+  let cards = null, sheet = null, audit = null, chk = null, fix = null, header = null, docs = null, ssot = null, fallbacks = null, guards = null, dropped = null, detail = null;
   function drawAreas(m) {
     const p = S.parts, ctx = S.ctx;
     drawTiles(m);
@@ -738,12 +680,17 @@
     p.noAreas.hidden = groups.length > 0;
     const { ready, below } = cards.splitAreas(groups, READY);
     const keyFn = (a) => `${m.many}|${a.repo}|${a.area || ''}`;
-    p.readySec.hidden = !ready.length;
-    ctx.setText(p.readyCount, String(ready.length));
-    ctx.list(p.readyGrid, ready, keyFn, (a) => areaCard(a, m.many), fillArea);
-    p.belowSec.hidden = !below.length;
-    ctx.setText(p.belowCount, String(below.length));
-    ctx.list(p.belowGrid, below, keyFn, (a) => areaCard(a, m.many), fillArea);
+    const drawGroup = (key, items, section, count, grid) => {
+      section.hidden = !items.length;
+      ctx.setText(count, String(items.length));
+      const prev = section.querySelector('.show-more');
+      const more = ctx.more(key, items, part => {
+        ctx.list(grid, part, keyFn, a => areaCard(a, m.many), fillArea);
+      }, ROWS, prev);
+      if (more !== prev) section.append(more);
+    };
+    drawGroup('ready', ready, p.readySec, p.readyCount, p.readyGrid);
+    drawGroup('below', below, p.belowSec, p.belowCount, p.belowGrid);
   }
   function drawTools(m) {
     const p = S.parts;
@@ -757,7 +704,11 @@
   function drawLog() {
     const p = S.parts, lines = sortedOf(S.m.lists, S.ctx);
     p.logEmpty.hidden = lines.length > 0;
-    patch(p.sortLog, lines);
+    const more = S.ctx.more('sort-log', lines, part => patch(p.sortLog, part), ROWS, p.logMore);
+    if (more !== p.logMore) {
+      p.sortLog.after(more);
+      p.logMore = more;
+    }
   }
   function pruneState(m) {
     if (S.checked.size || S.sel !== null) {
@@ -766,7 +717,7 @@
       if (S.sel !== null && !keys.has(S.sel)) S.sel = null;
     }
     // A pressed pill or chosen area with no entries left (another project picked in Show, or entries gone) ends cleanly.
-    if (S.pill && !m.es.some((r) => pillId(r.e.repo, r.e.area, r.kind) === S.pill.id)) { S.pill = null; S.kind = 'all'; S.area = 'all'; }
+    if (S.pill && !m.es.some(matchesArea)) { S.pill = null; S.kind = 'all'; S.area = 'all'; }
     if (S.area !== 'all' && !m.es.some((r) => (r.e.area || '') === S.area)) S.area = 'all';
   }
   function render(el, d, ctx) {
@@ -791,7 +742,7 @@
     const p = S.parts;
     Object.entries(p.panes).forEach(([v, pane]) => { if (pane.hidden !== (v !== view)) pane.hidden = v !== view; });
     if (view !== 'entries' && (S.detailOpen || detail.detailShown())) detail.closeDetail(true);
-    drawHead(m);
+    header.drawHead(m);
     noteTo(p.note);
     if (view === 'areas') drawAreas(m);
     if (view === 'entries') drawEntries();
@@ -808,7 +759,11 @@
   function areaGroup(key, title) {
     const sec = h('section', 'sh-area-group'), head = h('div', 'sh-section-head'), count = h('span', 'sh-section-count'), grid = h('div', 'sh-area-grid');
     sec.dataset.group = key;
-    head.append(h('h3', 'sh-sub', title), count);
+    const ready = key === 'ready';
+    const heading = h('h3', 'sh-sub', title + ' ');
+    heading.append(S.ctx.chip(`${ready ? '≥' : '<'} ${READY} entries`, ready ? 'info' : 'quiet'));
+    head.append(heading, count);
+    if (!ready) head.append(h('span', 'sh-hint', 'Click any kind to see its entries.'));
     sec.append(head, grid);
     return { sec, count, grid };
   }
@@ -826,9 +781,10 @@
       setSet: (next) => { S.checked = next; },
       onChange: drawEntries,
     });
-    side.append(bar, filter, pickBar.el, rows);
+    pickBar.el.append(h('span', 'vfy-utility', 'Use j/k to step through entries'));
+    side.append(filter, rows, bar);
     split.append(side, detail);
-    entriesWork.append(tools, split);
+    entriesWork.append(tools, pickBar.el, split);
     entries.append(entriesEmpty, entriesWork);
     pane.append(entries);
     return { pane, parts: { entriesEmpty, entriesWork, areaSelect: tools.querySelector('.sh-area-filter'), chips: tools.querySelector('.sh-chips'), filter, pickBar, rows, split, detail, bar } };
@@ -836,26 +792,36 @@
   function toolsPane() {
     const pane = h('div', 'sh-pane sh-pane-tools'), toolsSec = h('section', 'sh-tools-pane'), toolsBar = h('div', 'sh-tools-bar');
     pane.dataset.view = 'tools';
-    const actGroup = (...kids) => { const g = h('div', 'sh-tool-item vfy-card'); g.append(...kids); return g; };
-    toolsBar.append(actGroup(chk.button(), chk.readEl()), actGroup(fix.button(), fix.readEl()), actGroup(audit.button()));
+    const actGroup = (title, description, button, ...status) => {
+      const g = h('div', 'sh-tool-item vfy-card');
+      g.append(h('h3', 'sh-sub', title), ...status, h('p', 'sh-hint', description), button);
+      return g;
+    };
+    toolsBar.append(
+      actGroup('Check Which Are Fixed', 'Check active entries and Docs against main.', chk.button(), chk.readEl()),
+      actGroup('Fix Comments', 'Update stale comments and docs on main.', fix.button(), fix.readEl()),
+      actGroup('Audit Self-Heal Patterns', 'Scan the Self-heals list for repeated findings.', audit.button(), S.ctx.chip('Cross-view', 'info')));
+    const results = h('button', 'btn btn-quiet', 'Open results');
+    results.onclick = () => S.ctx.goTo('tests', { view: 'patterns' });
+    toolsBar.lastChild.append(results);
     const chkBox = chk.boxEl(), fixBox = fix.boxEl();
     const sortSec = h('section', 'sh-sort-log'), sortLog = h('div', 'sh-sort-log-lines');
     const filters = filterTools(log, { all: 'All', harm: 'Harm', heals: 'Self-heals', docs: 'Docs' }, 'Search sort log', drawLog);
     const logEmpty = h('p', 'sh-none', 'No project matches this filter.');
-    sortSec.append(h('h3', 'sh-sub', 'Queued follow-up sort log'),
+    sortSec.append(h('h3', 'sh-sub', 'Queued Follow-Up Sort Log'),
       h('p', 'sh-hint', 'Filter projects by their current entries. The last sort gives totals only.'), filters, logEmpty, sortLog);
-    toolsSec.append(h('h3', 'sh-sub', 'Checks & Auto-Fix'), h('p', 'sh-lede', 'Check open entries against main, fix comment entries, or scan self-heal patterns for one project.'), toolsBar, chkBox, fixBox, sortSec);
+    toolsSec.append(toolsBar, chkBox, fixBox, sortSec);
     pane.append(toolsSec);
     return { pane, parts: { toolsBar, chkBox, fixBox, sortLog, logEmpty } };
   }
   function frame(el) {
-    const ctx = S.ctx, head = headEl(), note = h('p', 'sh-note');
+    const ctx = S.ctx, head = header.headEl(), note = h('p', 'sh-note');
     note.setAttribute('aria-live', 'polite');
 
     // 1. Overview & Areas pane: compact 6-tile KPI strip + Ready to batch / Below threshold area cards + empty state.
     const paneAreas = h('div', 'sh-pane sh-pane-areas'), tiles = tilesEl(), areasEmpty = emptyBox(ctx), areasGroups = h('section', 'sh-areas');
     paneAreas.dataset.view = 'areas';
-    const ready = areaGroup('ready', 'Ready to batch'), below = areaGroup('below', 'Below threshold');
+    const ready = areaGroup('ready', 'Ready to Batch'), below = areaGroup('below', 'Below Threshold');
     const controls = h('div', 'sh-tools'), areaSort = h('select', 'sh-sort');
     const { searchEl } = window.DASH_APP.use('verify-ui', { h });
     const areaSearch = searchEl('Search areas', '', () => drawAreas(S.m));
@@ -863,7 +829,11 @@
     areaSort.setAttribute('aria-label', 'Sort areas');
     for (const label of ['Most entries', 'Most real bugs', 'Area name']) areaSort.append(h('option', null, label));
     areaSort.onchange = () => drawAreas(S.m);
-    controls.append(areaSearch, areaSort);
+    const jump = h('button', 'btn btn-quiet', 'Ready to batch');
+    jump.dataset.tile = 'ready';
+    jump.onclick = () => jumpTile('ready');
+    areaSearch.placeholder = 'Filter areas (/)';
+    controls.append(h('span', 'sh-hint', 'Click a tile or kind pill to see matching entries.'), jump, areaSort, areaSearch);
     const noAreas = h('p', 'sh-none', 'No area matches this search.');
     areasGroups.append(controls, noAreas, ready.sec, below.sec);
     paneAreas.append(tiles, areasEmpty, areasGroups);
@@ -962,7 +932,7 @@
   }
   window.DASH_APP.part('heals-page', () => (cards = window.DASH_APP.use('heals-cards'),
     sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl, onFiled: (list, keys) => { if (list === 'docs' && docs) docs.clearFiled(keys); } }),
-    audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl: (e) => dropped.goneEl(e) }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
+    audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl: (e) => dropped.goneEl(e) }), header = window.DASH_APP.use('heals-head', { S, h, swap, daysSaid, NOT_READ }),
     docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar, matches, filterTools }),
     ssot = window.DASH_APP.use('heals-ssot', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
     fallbacks = window.DASH_APP.use('heals-fallbacks', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),

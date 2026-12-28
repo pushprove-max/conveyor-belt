@@ -2,7 +2,7 @@
 // The Self-heals tab's batch sheet (parts/heals-page.js asks for it by name, DASH_APP.use, with what it shares). On
 // index.html it is a drawer at the right, in the one overlay slot (parts/ct-overlays.js), over the page, which stays drawn
 // under it: the list keeps its scroll. On index.html, which has no overlay slot, it is drawn in place of the page. An
-// area card's Review batch, the bar's Batch fix, the detail panel's Add to the <area> batch and a docs area's
+// area card's Batch area or Review batch, the bar's Batch fix, the detail panel's Add to the <area> batch and a docs area's
 // File docs sweep card open it (open). The address names the open sheet (?sheet=<list>|<project>|<area>): Back closes
 // it, Forward and a reload open it again with the entries it had, those left out still out (a link: the area's entries, then as it had them once one is left out or added). The owner keeps or leaves out each
 // entry (and adds entries of other areas of that project), edits the card's title and level, and files it held or
@@ -53,7 +53,7 @@
     if (window.history.state && window.history.state.sheet === at) { shut = at; window.history.back(); } else goAddr(null, false);
   }
   const closeSheet = () => { leave(); S.ctx.redraw(); };
-  // The control on the page that opens sheet sh: its area's Review batch or File docs sweep card, read when the drawer
+  // The control on the page that opens sheet sh: its area's Batch area, Review batch or File docs sweep card, read when the drawer
   // closes (the page may have drawn it again). If the original area has no entries left (after a reload or another
   // filing), fall back to another visible area button of the same project (preferring an area still in the sheet), then
   // the selected Self-heals sub-tab, then any visible focusable control in S.el so Cancel, Self-heals list and Esc
@@ -447,13 +447,13 @@
     let mark = null, tries = 0;
     const read = () => (typeof window.fetch === 'function' ? window.fetch(`part?repo=${encodeURIComponent(sh.repo)}&tab=heals`) : Promise.reject(new Error('no fetch')))
       .then((r) => {
-        if (!r.ok) return null;
+        if (!r.ok || r.status === 202) return null;
         const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
-        return r.json().then((x) => ({ x, at }));
+        return r.json().then((x) => x.refreshError ? null : { x, at });
       })
       .catch(() => null)
       .then((a) => {
-        if (!a || (mark === null && !Number.isFinite(a.at))) { unknown(); return; }
+        if (!a || (mark === null && !(Number.isFinite(a.at) && a.at > 0))) { unknown(); return; }
         if (mark === null) mark = a.at * 1000;
         const now = listNow(a.x, sh), t = now && now.readAt !== null ? ctx.parse(now.readAt) : null;
         if (now === null || (t !== null && t >= mark)) { judgeList(v, a.x, say, wavePrefix); return; }

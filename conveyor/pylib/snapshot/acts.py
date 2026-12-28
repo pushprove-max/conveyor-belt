@@ -498,16 +498,20 @@ def endedrows(changed, st, kept, now, args):
     previous = g(kept, "health", "unpushed") or []
     names = {x["card"]: x["name"] for x in previous if x.get("name")}
     names.update(health.names(changed, old))
+    lp, lm = healthrun.landprs(f)
     current = health.withnames({"unpushed": pending, "pushing": push, "pushLast": last,
+                                "landingPr": health.landingpr(changed, lp), "landingMerged": health.landingmerged(changed, lm),
                                 "pushError": healthrun.pushcards(f, changed, error, nt),
                                 **health.pushfailures(changed, pending)}, names)
     health.pushtitles(current, changed, old, previous)
+    from .snapneeds import pushitem
+    _, yes, lintyes = f.names()
+    result = {"pushNow": current, "pushRows": pushitem({**current, **ctx}, ctl, (yes, lintyes))}
     if not now.get("ended"):
-        return {"pushNow": current}
+        return result
     wait = closewait(f)
     if wait is None:
         raise ValueError(f"{f.pack}: closeWait does not read")
-    _, yes, lintyes = f.names()
     consts = rowsio.consts(f, yes, lintyes)
     changed = [x for x in changed if x["card"] in now["ended"]]
     rows = [r for r in rowsview.rows(changed, consts) if r["result"] != ""]
@@ -531,7 +535,7 @@ def endedrows(changed, st, kept, now, args):
         held = [dict(snapopen.heldrow(s, x, {}, g(ctl, "held") or []), since=hs["time"]) for x in feed if x["number"] in off]
     current["unpushed"] = health.withnames(current["unpushed"], {r["card"]: r["name"] for r in rows})
     return {"endBelt": belt, "endHeld": held, "endCounts": {str(h["issue"]): snapopen.heldcount(h) for h in held},
-            "pushNow": current}
+            **result}
 
 
 if __name__ == "__main__":  # snapacts() (commands/snapshot.sh) runs it by PYMOD: the card lines on stdin, one a line

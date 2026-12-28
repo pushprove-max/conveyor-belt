@@ -336,9 +336,11 @@ _PANELS_JQ='
        today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
        unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), title, sha: (.sha // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
+       landingMerged: $s.health.landingMerged, packLandAs: $s.packLandAs, packPrMerge: $s.packPrMerge,
        releaseRun: ([($s.suites // [])[]? | objects | select(.kind == "release")][0] // null), landingPr: ($s.health.landingPr // null), pushing: ($s.health.pushing // null), pushLast: ($s.health.pushLast // null),
        open: openOf($r), readAt: ($r.readAt // null),
        streamLive: ($r.live == true),
+       unreachable: ($r.unreachable == true),
        issuesNow: (if $r.live == true and ($r.issuesNow | type) == "object" and ($r.issuesNow.at | type) == "string" and ($r.issuesNow.issues | type) == "array" then $r.issuesNow else null end)};
   # The Rules of one record: its rules and what they produce: the queue, the held and the skipped, the cards on the
   # belt (building, how many; onBelt, their issues) and the cards blocked, and the snapshot'"'"'s forecast. The page
@@ -404,7 +406,11 @@ _PANELS_JQ='
         ($now.waiting // [] | .[] | select(.card | IN($r.snap.needsYou.waiting[].card) | not) | stopped($r) + {sentence}))) as $waiting
   | ($R // [] | map(. as $r | nowOf($r) as $now
       | (.snap.needsYou.blocked[] | select($now == null or .push == true or (.card | IN($now.blocked[].card)))
-         | if .push == true and $r.snap.health.landingPr.number then .landingPr = $r.snap.health.landingPr else . end | tag($r) | skips($r)),
+         | if .push == true and $r.snap.health.landingPr.number then .landingPr = $r.snap.health.landingPr else . end | tag($r) | skips($r)
+         | if .push == true then .card as $card
+             | ([$fm.foremen[]?.delivery.pushRequests[]? | select(.repo == $r.repo and .card == $card) | .since] | last) as $sent
+             | if $sent then .pushAskedAt = (if $sent > ($fnt["push/" + $r.repo] // "") then $sent else null end) else . end
+           else . end),
         ($now.blocked // [] | .[] | select(.card | IN($r.snap.needsYou.blocked[].card) | not) | stopped($r) + {reason, tail: null}
           + (if has("waitsOn") and (.waitsOn | type | IN("string", "null")) then {waitsOn} else {} end)))) as $blocked
   | [$R // [] | .[] | select(nowOf(.) != null) | {repo, at: (.snap.snapshotAt // null), building: ((.snap.recordsNow.building | numbers) // 0)}] as $behind
@@ -489,9 +495,12 @@ _PANELS_JQ='
         building: (if $behind != [] then [$R[] | . as $r | first($behind[] | select(.repo == $r.repo) | .building | numbers)
             // ([$belt[] | select(.repo == $r.repo and counted)] | length)] | add else null end),
         behind: [$behind[] | {repo, at}], pushes: [$R[] | . as $r | .snap as $s | (INDEX($landed[] | select(.repo == $r.repo); .card)) as $day
-          | {landed: [($s.health.unpushed // [])[] | $day[.card] | objects | {card, name, title, time, usd, estimate, track: {steps: .track.steps}}],
-             pushing: $s.health.pushing, pushError: $s.health.pushError, control: {rules: $s.control.rules}, fullTest: $s.fullTest,
-             repo, lastPushAt: ($r.lastPushAt // null), unpushed: ($s.health.unpushed // null | if . == null then null else map(.title as $picked | {card, issue, name: (.name // null), sha: (.sha // null), since} + ($s.pushLandings[.card] // {}) | .title = (if (.title // "") == "" then $picked else .title end)) | few($r) end), suite: ($s.fullTest // null | if . == null then null elif .running != null then "running" else (.last.state // null) end), landingPr: ($s.health.landingPr // null | if (.number | type) == "number" then {number, url: (.url // null)} else null end), checkRun: ($s.checkRun // null | if (.done | type) == "number" and (.all | type) == "number" then {name: (.name // null), done, all, failed: (.counts.failed // 0)} else null end)}], followups: [$R[] | .snap as $s | {repo, cards: [($s.queue.cards // []) | arrays | .[] | objects | select(.cardKind == "followup") | {card, cardKind, held: (.held == true), rule: (.rule // null), waitsFor: (.waitsFor // []), release: (.release // null)}], queue: [(($s.queue.order // []) + ($s.queue.holding // [])) | arrays | .[] | objects | select(.followup == true) | {issue, followup}]}],
+          | {unreachable: ($r.unreachable == true),
+             landed: [($s.health.unpushed // [])[] | $day[.card] | objects | {card, name, title, time, usd, estimate, track: {steps: .track.steps}}],
+             pushing: $s.health.pushing, pushError: $s.health.pushError, fullTest: $s.fullTest,
+             control: ($s.control | {rules, landAs, prMerge}), packLandAs: $s.packLandAs, packPrMerge: $s.packPrMerge,
+             landingMerged: $s.health.landingMerged,
+             repo, lastPushAt: ($r.lastPushAt // null), unpushed: ($s.health.unpushed // null | if . == null then null else map(.title as $picked | {card, issue, name: (.name // null), sha: (.sha // null), since} + ($s.pushLandings[.card] // {}) | .title = (if (.title // "") == "" then $picked else .title end)) | few($r) end), suite: ($s.fullTest // null | if . == null then null elif .running != null then "running" else (.last.state // null) end), landingPr: ($s.health.landingPr // null | if (.number | type) == "number" then {number, cards, url: (.url // null)} else null end), checkRun: ($s.checkRun // null | if (.done | type) == "number" and (.all | type) == "number" then {name: (.name // null), done, all, failed: (.counts.failed // 0)} else null end)}], followups: [$R[] | .snap as $s | {repo, cards: [($s.queue.cards // []) | arrays | .[] | objects | select(.cardKind == "followup") | {card, cardKind, held: (.held == true), rule: (.rule // null), waitsFor: (.waitsFor // []), release: (.release // null)}], queue: [(($s.queue.order // []) + ($s.queue.holding // [])) | arrays | .[] | objects | select(.followup == true) | {issue, followup}]}],
         byRepo: ($R | map(.repo as $p | {key: .repo, value: {cap: (.snap.health.builderCap | if type == "number" then . else null end),
           building: (first($behind[] | select(.repo == $p) | .building | numbers) // null)}}) | from_entries)}} end),
    landed: panel_landed($R; $cerr; $landed),

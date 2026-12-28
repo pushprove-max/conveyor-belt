@@ -175,7 +175,8 @@ If Conveyor cannot find a light model, set the seat with the command above.
   a release waits for an unpushed commit in the batch. The loop pushes all the landings since the last push together,
   after their tests pass on main (even with `push.check` off). Lint, the project checks and `test.checkCommand` run
   once on the batch in place of the separate checks after landing. After a failure, the batch waits until main
-  moves and all fix cards for the failed checks or test files close or land.
+  moves and each fix card closes or lands. A blocked card releases its hold if a later landing changes
+  a failed test file or a file the record links to that test.
   With `push` on too, ordinary cards run only their own changed tests before landing. The Card Spine, linked
   tests and `test.checkCommand` wait for the batch. Main-red fix cards keep their full Test step. A fix for a
   failed batch check uses the same base as the batch. If Conveyor builds itself, run the loop
@@ -717,17 +718,17 @@ read the list of open issues. If the issue is closed on GitHub and has no open c
 A batch card shut before it lands gives its entries back, and `retry` of it takes them again, or is refused when
 another batch card holds them.
 `conveyor.sh heals harm <id>...` (the Board's "Move up to harm") files each entry as its own follow-up at once, and
-`conveyor.sh heals drop <id>...` (the Board's "Drop now") takes entries off the list. Either way the entry goes to
+`conveyor.sh heals drop <id>...` (the Board's "Drop entry") takes entries off the list. Either way the entry goes to
 the record of dropped entries with why it left, and each entry counts its sightings.
 `conveyor.sh heals harm --again <id>` gives back the blocked card of an entry moved up to harm, as `retry` does, or
 files a new card when its card has no record, and the dropped entry names it; a card in flight, queued, landed or
 closed files nothing (exit 2).
-`conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries of the self-heals list and of
+`conveyor.sh heals check` (the Board's "Run check now") checks the open entries of the self-heals list and of
 the docs list against main with calls of a
 first and a second reader: the defaults in `conveyor/lib/control-defaults.json` (`defaults.heals.check.first` and
 `check.second`), even when Claude does not list them, or the models that
 `conveyor.sh control heals check.first|check.second <model> [<effort>]` sets, on Claude, Codex or OpenCode. Each call
-can only read the copy of main. `conveyor.sh heals fix` (the Board's "Fix comments with <fixer>") runs its fixer,
+can only read the copy of main. `conveyor.sh heals fix` (the Board's "Run comment fix with <fixer>") runs its fixer,
 judge and larger model on the models that `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets, else on the
 pack's `heals.fix.*` (docs/configuration.md, Self-heals fix), else on `defaults.heals.fix.*` in
 `conveyor/lib/control-defaults.json`. The Board's Rules tab sets all five in its **Self-heals**
@@ -1738,11 +1739,13 @@ failure gets a verdict:
   commit that changed the case's file (the test file at main's commit that defines the case, `t_<case>()`,
   `<case>()` or the name quoted, when the failure names a runner such as the engine's `conveyor/conveyor.test.sh`),
   and asks for the cases to pass on main; it is labelled as a P0 bug and builds, is reviewed, tested, landed and
-  pushed like any card. Its proof is the cases, not a new test. After its build, each case the card holds runs alone
+  pushed like any card. Each session gets the current list of cases. After the build, each case in the session's brief runs alone
   on a test slot, as the test step runs it, on main's code at the commit the card was built on: first without the
   change, then with it. Each case must fail without the change and pass with it. The card need not add a test, and
-  the check does not run a test that it adds (its test step does). When a case still fails with the change, the
-  card is blocked with "<case> still fails with the change", with no review. When every case passes without the
+  the check does not run a test that it adds (its test step does). If a case still fails with the change, the card
+  gets one fix session with the case names and the end of each failed file's output. Conveyor checks the cases in
+  that session's brief again. If they pass, the card goes to review. If a case still fails, the card blocks before
+  review. Cases added after the last brief go to a new card when this one lands. When every case passes without the
   change, main is no longer red for them: the card closes as already done, with no review, and its change does not
   land. Its `closed` line names the cases. When some cases pass without the change and others fail, or a run gives
   no result for a case, the card is blocked, and the reason names the case. The output of each run is kept with the
@@ -4399,9 +4402,15 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 ## Python modules
 
 The daemon and the command line share the card summaries in `state.db`. Conveyor builds them again if
-you delete the database while the engine is stopped or the code that reads the cards changes.
+you delete the database while the engine is stopped, the table layout changes or the rules for the
+stored values change. While an installed loop runs, even when paused, a Board on another copy
+uses the loop's summaries. If the Board cannot read that table layout, it reads the original
+records and leaves the summaries to the loop.
+Edits to comments leave the summaries in use.
 One process builds large summaries in the background. If it stops, the next read resumes the build.
-While it runs, the Board, the full snapshot and the SWE benchmark read the original records.
+The next pick uses the live records and a separate index of retries and ended cards. If a file has
+changed since Conveyor indexed it, the pick reads that file. The Board, the full snapshot and the SWE
+benchmark read the original records when the current summaries cannot answer a request.
 The benchmark uses steps with a price above zero. Build errors go to `state.db.build.log`
 in the state folder. To rebuild the summaries by hand, run
 `python3 -S conveyor/pylib/state.py <state folder> --rebuild`. Keep the JSONL files and the monthly

@@ -11,6 +11,8 @@ win.window = win;
 const load = (file) => vm.runInNewContext(readFileSync(new URL('../../dashboard/' + file + '.js', import.meta.url), 'utf8'), win);
 for (const file of ['app', 'parts/app-text', 'parts/needs-actions', 'parts/belt-rules']) load(file);
 Object.assign(win.DASH_APP, { use: () => ({}), panel: () => {} });
+// Unbundled shots load both classic scripts in one scope. Redeclaring isPart broke Landed.
+load('panels/needs');
 load('panels/landed');
 const { committed, fileable, releaseNotesOf, buildSummary } = win.DASH_LANDED_RULES;
 const landed = { step: 'landed', sha: 'abc123', issue: 0 };

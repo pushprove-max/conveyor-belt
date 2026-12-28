@@ -16,6 +16,142 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 
+# Fixing cart alone repeated unrelated passes and could miss a previously green test linked to cart.
+t_pushfixlinks() {
+  local tip
+  pushfix true
+  echo : > "$R/lib/cart-extra.test.js"
+  echo : > "$R/lib/unrelated.test.js"
+  git -C "$R" add lib || fail "add linked and unrelated tests"
+  batchlanding first 3
+  failbatch
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 4
+  pushnow 'push repair 4' &&
+    [ "$(awk -v tip="$tip" '$1 == tip {print $2}' "$STUB/ran" | LC_ALL=C sort)" = $'lib/cart-extra.test.js\nlib/cart.test.js' ] &&
+    grep -qF '1 file that failed and 1 linked to 1 landing since' "$T/$CASE/push.out" ||
+    fail "fix missed a linked test or reran an unrelated pass: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# A hand commit between the failure and a fix landing left a broken test marked as passed.
+t_pushresumehand() {
+  local tip
+  pushfix true
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  echo good > "$R/lib/other.js"
+  echo 'grep -qx good lib/other.js' > "$R/lib/other.test.js"
+  git -C "$R" add lib || fail "add second test"
+  batchlanding first 3
+  failbatch
+  echo bad > "$R/lib/other.js"
+  git -C "$R" commit -qam hand || fail "hand commit"
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 4
+  pushnow
+  grep -qxF "$tip lib/other.test.js" "$STUB/ran" &&
+    jq -e '.failed == ["lib/other.test.js"]' "$ST/pushed.tested.failed" >/dev/null &&
+    grep -qF 'has no recorded landing' "$T/$CASE/push.out" ||
+    fail "fix landing hid the hand commit: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# A failed push used to repeat even unrelated passes. The second failure must keep the first fix.
+t_pushresume() {
+  local tip
+  pushfix true
+  tune '.test.cardSpine = ["lib/steady.test.js", "lib/changed.test.js"]'
+  loop control rules push=on pushbatch=on pushbatchtests=linked >/dev/null || fail "batch rules"
+  echo '[ -e "$STUB/tried" ] || { touch "$STUB/tried"; exit 1; }' > "$R/lib/steady.test.js"
+  echo : > "$R/lib/changed.test.js"
+  git -C "$R" add lib || fail "add tests"
+  batchlanding first 3
+  failbatch
+  echo good > "$R/lib/cart.js"
+  echo 'exit 1' > "$R/lib/changed.test.js"
+  batchlanding second 4
+  pushnow
+  jq -e '.failed == ["lib/changed.test.js"] and (.passed | sort) == ["lib/cart.test.js","lib/steady.test.js"]' \
+    "$ST/pushed.tested.failed" >/dev/null && ! grep -qxF "$tip lib/steady.test.js" "$STUB/ran" ||
+    fail "second failure lost a pass or repeated the flaky file: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+  echo : > "$R/lib/changed.test.js"
+  batchlanding repair 5
+  pushnow 'push repair 5' &&
+    [ "$(grep "^$tip " "$STUB/ran")" = "$tip lib/changed.test.js" ] &&
+    grep -qF '2 passed there and do not run again' "$T/$CASE/push.out" &&
+    [ ! -e "$ST/pushed.tested.failed" ] ||
+    fail "fix repeated an unrelated pass or kept the record: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# All must narrow too, but a changed command or an unrelated history must restore the normal selection.
+t_pushresumekey() {
+  local tip
+  pushfix true
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  failbatch
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 3
+  # shellcheck disable=SC2016 # expanded inside pushnow
+  pushnow 'cd "$R" && pushtests repair 3 "$tip" "$base" &&
+    [ "$(grep "^$tip " "$STUB/ran")" = "$tip lib/cart.test.js" ] || exit 1
+    jq --arg sha "$tip" ".sha = \$sha" "$PUSHED.tested.failed" > "$STUB/new" &&
+      mv "$STUB/new" "$PUSHED.tested.failed" || exit 2
+    : > "$STUB/ran"
+    ! pushtests c2 2 "$l2" "$base" && grep -qxF "$l2 a.test.sh" "$STUB/ran"' &&
+    grep -qF 'not in the history' "$T/$CASE/push.out" ||
+    fail "wrong selection for all or unrelated history: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+  tune '.test.fileCommand += " "'
+  batchlanding settings 4
+  pushnow 'cd "$R" && pushtests settings 4 "$tip" "$base"' &&
+    grep -qF 'settings, commands or tools changed' "$T/$CASE/push.out" &&
+    grep -qxF "$tip a.test.sh" "$STUB/ran" ||
+    fail "changed settings reused passes: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# A pick during the second landing search used to give the fix session only the first file.
+t_pushredtogether() {
+  pushfix true
+  tune '.test.wholeCommands = []'
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  printf '%s\n' '{"reds":[]}' > "$ST/mainred.json"
+  # Both files fail twice at the tip and pass on its parent. Stop inside the second parent run.
+  printf '%s\n' 'grep -qx good lib/cart.js' > "$STUB/one"
+  pushnow '
+    eval "orig_$(declare -f pushfile)"
+    first=""
+    pushfile() {
+      if [ "${3:-}" = 1 ]; then
+        if [ -n "$first" ] && [ "$first" != "$2" ]; then
+          jq -e ".reds == []" "$MAINRED" > /dev/null || exit 72
+          exit 73
+        fi
+        first=$2
+      fi
+      orig_pushfile "$@"
+    }
+    cd "$R" && pushtests c2 2 "$l2" "$base"
+  '
+  [ "$?" = 73 ] && jq -e '.reds == []' "$ST/mainred.json" >/dev/null ||
+    fail "interrupted search exposed a partial fix or missed the second file: $(cat "$ST/mainred.json" "$T/$CASE/push.out")"
+  pushnow
+  fx_in "redissue $l2"
+  jq -e '.body | contains("lib/cart.test.js") and contains("lib/cart-all.test.js")' "$T/$CASE/run.out" >/dev/null ||
+    fail "retry lost a failed file in the fix brief: $(cat "$T/$CASE/run.out" "$T/$CASE/push.out")"
+}
+
+# Refusing a shared helper used to drop the real test failure from the same push.
+t_pushredhelper() {
+  pushfix true
+  tune '.tests.patterns = ["tests/"]'
+  mkdir -p "$R/tests/helpers" &&
+    echo 'grep -qx good lib/cart.js' > "$R/tests/helpers/cart.js" &&
+    echo 'bash tests/helpers/cart.js' > "$R/tests/cart.test.js" &&
+    git -C "$R" add tests && git -C "$R" commit -qm tests || fail "shared helper fixture"
+  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
+  pushnow
+  grep -qF 'tests/helpers/cart.js is a shared test helper' "$T/$CASE/push.out" &&
+    jq -e '[.reds[].cases[].file] | index("tests/cart.test.js") != null and index("tests/helpers/cart.js") == null' "$ST/mainred.json" >/dev/null ||
+    fail "helper refusal lost or misfiled a push failure: $(cat "$T/$CASE/push.out" "$ST/mainred.json")"
+}
+
 # A lost answer after the fetch left the worker busy, preventing the loop from sending another turn.
 t_pushbusyretry() {
   setup '[]'
@@ -83,10 +219,172 @@ t_pushfixtransport() {
     || fail "after a transport failure, the landed fix card $c was held for the batch rule: $(cat "$STUB/pushcalls" "$T/$CASE/push.out" 2>&1)"
 }
 
+# A blocked fix held even a repair, or an unrelated landing retried a still-red push.
+t_batchblockedrepair() {
+  local c tip
+  redbatch
+  pickbatchfix
+  echo '## before' >> "$R/lib/cart.test.js"
+  batchlanding before 3
+  fx_in "record $c 0 blocked fail"
+  [ "$RC" = 0 ] || fail "block fix"
+  echo '## unrelated' >> "$R/lib/cart-all.test.js"
+  batchlanding other 4
+  expectfixhold
+  jq -e '.reds[].cases[].links["lib/cart.js"] | index("lib/cart.test.js")' "$ST/mainred.json" >/dev/null ||
+    fail "missing link: $(cat "$ST/mainred.json")"
+  echo broken > "$R/lib/cart.js"
+  batchlanding linked 5
+  pushnow "$PUSHTURN"
+  [ "$(st 'select(.step == "push" and .result == "fail") | .sha' | tail -1)" = "$tip" ] &&
+    [ -z "$(st 'select(.step == "closed")')" ] || fail "linked change did not retry and stay blocked: $(cat "$T/$CASE/push.out")"
+  echo 'grep -qx broken lib/cart.js' > "$R/lib/cart.test.js"
+  batchlanding repair 6
+  pushnow "$PUSHTURN"
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] &&
+    [[ $(st 'select(.step == "closed") | "\(.card) \(.reason)"') == "$c main passes its cases"* ]] &&
+    loop status --json | jq -e '.needsYou.count == 0' >/dev/null ||
+    fail "passing batch left a blocked fix: $(cat "$T/$CASE/push.out") $(st 'select(.step == "closed")')"
+}
+
 # Main-red fix card <card>'s picked line, then its blocked line, in the card records.
 blockedfix() { # <card>
   jq -cn --arg c "$1" '{card: $c, issue: 0, step: "picked", time: "2026-11-18T10:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", mainRed: "x"},
     {card: $c, issue: 0, step: "blocked", time: "2026-11-18T10:02:00Z", tokens: {claude: 0, codex: 0}, result: "failed", sha: "", reason: "tests failed"}' >> "$ST/cards.jsonl"
+}
+
+# A passing push closed a blocked fix for a second file outside its selected tests.
+t_batchunselected() {
+  local c tip
+  redbatch
+  pickbatchfix
+  fx_in "cd \"\$R\" && record $c 0 blocked fail && mainred other lib/extra.test.js lib/extra.test.js $l2"
+  [ "$RC" = 0 ] && jq -e --arg c "$c" 'any(.reds[]; .card == $c and (.cases | length) == 2)' "$ST/mainred.json" >/dev/null ||
+    fail "could not add the second failure to $c"
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 3
+  pushnow "$PUSHTURN"
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] &&
+    [ "$(grep "^$tip " "$STUB/ran")" = "$tip lib/cart.test.js" ] &&
+    [ -z "$(st 'select(.step == "closed")')" ] || fail "push cleared an untested case: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# A second failed file erased the first released fix before the passing push could close it.
+t_batchnextfailure() {
+  local c first tip
+  redbatch
+  pickbatchfix
+  first=$c
+  fx_in "record $first 0 blocked fail"
+  [ "$RC" = 0 ] || fail "block first fix"
+  loop control rules pushbatchtests=all >/dev/null || fail "run both files"
+  echo good > "$R/lib/cart.js"
+  echo 'exit 1' > "$R/lib/other.test.js"
+  git -C "$R" add lib/other.test.js || fail "add second file"
+  batchlanding repair 3
+  pushnow "$PUSHTURN"
+  [ "$(st 'select(.step == "push") | .check' | tail -1)" = lib/other.test.js ] &&
+    [ -z "$(st 'select(.step == "closed")')" ] || fail "expected only the second failure: $(cat "$T/$CASE/push.out")"
+  pickbatchfix
+  echo 'exit 0' > "$R/lib/other.test.js"
+  batchlanding "$c" 0
+  pushnow "$PUSHTURN"
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] &&
+    [ "$(st 'select(.step == "closed") | .card')" = "$first" ] &&
+    loop status --json | jq -e '.needsYou.count == 0' >/dev/null ||
+    fail "passing push forgot the first blocked fix: $(cat "$T/$CASE/push.out")"
+}
+
+# Losing the remote after tests passed left the blocked fix open on the successful retry.
+t_batchblockedtransport() {
+  local c tip turn
+  redbatch
+  pickbatchfix
+  fx_in "record $c 0 blocked fail"
+  [ "$RC" = 0 ] || fail "block fix"
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 3
+  git -C "$R" config remote.origin.pushurl "$T/$CASE/missing" || fail "disconnect push"
+  pushnow "$PUSHTURN"
+  [ "$(st 'select(.step == "push") | .kind' | tail -1)" = transport ] &&
+    grep -Fxq "$tip lib/cart.test.js" "$STUB/ran" && [ -z "$(st 'select(.step == "closed")')" ] ||
+    fail "expected failed transport after the pass: $(cat "$T/$CASE/push.out")"
+  git -C "$R" config --unset remote.origin.pushurl || fail "restore push"
+  # Finding the old check must not bypass pushRetry for the landing just tried.
+  turn=${PUSHTURN/tried=\"\" triedat=0/tried=\"repair 3 $tip\" triedat=\$SECONDS}
+  pushnow "$STUBPUSH$turn"
+  [ ! -e "$STUB/pushcalls" ] && grep -q pushRetry "$T/$CASE/push.out" ||
+    fail "released fix bypassed the transport retry delay: $(cat "$T/$CASE/push.out")"
+  pushnow "$PUSHTURN"
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] &&
+    [ "$(grep -Fxc "$tip lib/cart.test.js" "$STUB/ran")" = 1 ] &&
+    [ "$(st 'select(.step == "closed") | .card')" = "$c" ] &&
+    loop status --json | jq -e '.needsYou.count == 0' >/dev/null ||
+    fail "retry lost the passing fix or repeated tests: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# A hook refusal erased the blocked test fix before the next successful push.
+t_batchblockedhook() {
+  local c first tip
+  redbatch
+  pickbatchfix
+  first=$c
+  fx_in "record $c 0 blocked fail"
+  [ "$RC" = 0 ] || fail "block fix"
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 3
+  printf '%s\n' '#!/bin/sh' 'exit 1' > "$R/.git/hooks/pre-push" &&
+    chmod +x "$R/.git/hooks/pre-push" || fail "install refusing hook"
+  pushnow "$PUSHTURN"
+  [ "$(st 'select(.step == "push") | .check' | tail -1)" = "the pre-push hook" ] &&
+    [ -z "$(st 'select(.step == "closed")')" ] || fail "expected hook refusal: $(cat "$T/$CASE/push.out")"
+  pickbatchfix
+  chmod -x "$R/.git/hooks/pre-push" || fail "disable refusing hook"
+  batchlanding "$c" 0
+  pushnow "$PUSHTURN"
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] &&
+    [ "$(st 'select(.step == "closed") | .card')" = "$first" ] ||
+    fail "passing push after hook refusal forgot the blocked fix: $(cat "$T/$CASE/push.out")"
+}
+
+# A file outside the selected tests was overlooked even with a valid kept pass.
+t_batchkeptpass() {
+  local c tip
+  redbatch
+  pickbatchfix
+  echo true > "$R/lib/extra.test.js"
+  git -C "$R" add lib/extra.test.js && git -C "$R" commit -qm extra || fail "add extra test"
+  fx_in "cd \"\$R\" && record $c 0 blocked fail && mainred other lib/extra.test.js lib/extra.test.js $l2"
+  [ "$RC" = 0 ] || fail "add the extra case"
+  tune '.test.cache = "manifest"'
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 3
+  pushnow 'pushcardpass lib/extra.test.js || exit 1
+    '"$PUSHTURN"
+  [ "$(grep "^$tip " "$STUB/ran")" = "$tip lib/cart.test.js" ] &&
+    [ "$(st 'select(.step == "closed") | .card')" = "$c" ] ||
+    fail "kept pass did not cover the extra case: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# A passing push closed a second blocked card even though another case joined it during the push.
+t_batchlatecase() {
+  local c tip
+  redbatch
+  pickbatchfix
+  fx_in "record $c 0 blocked fail"
+  [ "$RC" = 0 ] || fail "block fix"
+  blockedfix cf
+  jq --arg s "$l1" '.reds += [(.reds[0] | .card = "cf" | .sha = $s)]' "$ST/mainred.json" > "$ST/extra" &&
+    mv "$ST/extra" "$ST/mainred.json" || fail "second fix entry"
+  echo good > "$R/lib/cart.js"
+  batchlanding repair 3
+  pushnow 'eval "orig_$(declare -f pushtests)"
+    pushtests() { orig_pushtests "$@" && mainred other lib/late.test.js lib/late.test.js '"$l1"'; }
+    '"$PUSHTURN"
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] &&
+    [ "$(st 'select(.step == "closed") | .card')" = "$c" ] &&
+    jq -e 'any(.reds[]; .card == "cf" and any(.cases[]; .file == "lib/late.test.js"))' "$ST/mainred.json" >/dev/null ||
+    fail "push did not close only the unchanged fix: $(cat "$T/$CASE/push.out") $(st 'select(.step == "closed")')"
 }
 
 # Bug it catches: Push now (pushnow(), lib/fulltest.sh) pushes a commit the loop holds again, and its check fails the

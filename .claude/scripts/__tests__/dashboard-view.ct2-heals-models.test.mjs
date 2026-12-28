@@ -342,7 +342,7 @@ test('Self-heals: Fix comments names the chosen fixer, and CLI-explicit unlisted
   const w2 = v2({ query: '?tab=selfheals&view=tools' });
   deliver(w2, d);
   const fix = () => w2.document.querySelector('.sh-fixrun-btn'), chk = () => w2.document.querySelector('.sh-check-btn');
-  assert.equal(fix().textContent, 'Fix comments with opencode:openrouter/vendor/custom-fixer');
+  assert.equal(fix().textContent, 'Run comment fix with opencode:openrouter/vendor/custom-fixer');
   chk().click();
   await settle();
   assert.equal(chk().textContent, 'Click again to check 1 entry (no estimate for this model)');

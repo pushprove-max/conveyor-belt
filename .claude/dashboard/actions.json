@@ -6,6 +6,7 @@
   {"id": "machine-resume", "presses": 1, "undo": "machine-pause", "key": "a"},
   {"id": "full-test-push", "presses": 2, "undo": null, "key": "l"},
   {"id": "push-now", "presses": 2, "undo": null, "key": "n"},
+  {"id": "ask-push", "presses": 1, "undo": null, "key": null},
   {"id": "full-test", "presses": 2, "undo": null, "key": "t"},
   {"id": "merge-pr", "presses": 2, "undo": null, "key": "g"},
   {"id": "retry", "presses": 2, "undo": null, "key": null},

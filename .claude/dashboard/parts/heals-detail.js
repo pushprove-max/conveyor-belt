@@ -98,7 +98,7 @@
   function detailEl(r) {
     if (!r) return [h('p', 'sh-detail-none', 'Pick an entry to see the judge\'s reason, its proof and its history.')];
     const ctx = S.ctx, e = r.e, out = [], top = h('div', 'sh-detail-top');
-    top.append(h('strong', null, 'Inspector'), copyRef(r.place, r.title), pTag(r.level), kindPill(r.kind), h('span', `sh-leaves${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`, leavesIn(r)));
+    top.append(pTag(r.level), kindPill(r.kind), h('span', `sh-leaves${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`, leavesIn(r)), copyRef(r.place, r.title));
     out.push(top, said(h('h4', 'sh-detail-title'), r.title, e));
     const dl = h('dl', 'sh-facts'), fact = (k, ...v) => { dl.append(h('dt', null, k)); const dd = h('dd', null); dd.append(...v); dl.append(dd); };
     fact('Area', e.area || 'No area');
@@ -109,6 +109,9 @@
     fact('File', r.place ? window.DASH_APP.text.codeEl(e.repoUrl, r.place, new Set(), 'sh-file').el : `file ${NOT_READ}`);
     fact('Seen again', r.seen ? `${r.seen}×, last ` : 'not seen again yet', ...(r.seen && e.seen ? [ctx.since(e.seen, ' ago')] : []));
     out.push(dl);
+    const proof = proofOf(e), suggested = fixOf(e);
+    out.push(h('p', 'sh-label', 'Proof'), said(h('div', 'sh-proof'), proof || `Proof ${NOT_READ}`, e));
+    if (suggested) out.push(h('p', 'sh-label', 'Suggested Fix'), said(h('div', 'sh-proof sh-suggested'), suggested, e));
     out.push(whyEl(e), ...chk.detailEls(r), ...fix.detailEls(r));  // Last check and Last fix run, keyed as the guard below
     if (r.kind === 'guarded') {
       // Keyed: a refresh that puts it in or takes it out does not move the parts after it (patch() matches the others by
@@ -118,18 +121,13 @@
       box.append(h('p', 'sh-label', 'Guarded by'), g ? window.DASH_APP.text.codeEl(e.repoUrl, g, new Set(), 'sh-file').el : h('span', null, `the guard is ${NOT_READ}`));
       out.push(box);
     }
-    const proof = proofOf(e);
-    out.push(h('p', 'sh-label', 'Proof'), said(h('div', 'sh-proof'), proof || `Proof ${NOT_READ}`, e));
-    const suggested = fixOf(e);
-    if (suggested) out.push(h('p', 'sh-label', 'Suggested Fix'), said(h('div', 'sh-proof sh-suggested'), suggested, e));
     const hist = h('ol', 'sh-history'), step = (s, t) => { const li = h('li', null, s); if (t) li.append(' ', ctx.since(t, ' ago')); hist.append(li); };
     step(`Found in the review of ${fromOf(e)}`, e.time);
     step(`Judged ${r.kind ? NAMES[r.kind].toLowerCase() : e.effect || 'self-heals'}`);
     step(r.seen ? `Seen again ${r.seen}×, last` : 'Not seen again yet', r.seen ? e.seen : null);
     step(leavesStep(r));
-    out.push(h('p', 'sh-label', 'History'), hist);
-    const acts = h('div', 'sh-acts'), add = h('button', 'btn btn-primary', `Add to the ${areaOf(e.area).name} batch`);
-    const up = h('button', 'btn', r.kind === 'harm' ? 'Queue harm card' : 'Move up to harm'), drop = h('button', 'btn btn-quiet', 'Drop now');
+    const acts = h('div', 'sh-acts'), add = h('button', 'btn btn-quiet', `Add to the ${areaOf(e.area).name} batch`);
+    const up = h('button', 'btn btn-primary', r.kind === 'harm' ? 'Queue harm card' : 'Move up to harm'), drop = h('button', 'btn btn-quiet', 'Drop entry');
     // A refresh keeps these buttons (the detail is written in place): each reads the entry of its key as it is now.
     const now = () => S.m.es.find((x) => x.key === r.key);
     add.type = 'button'; add.dataset.act = 'heals-batch';
@@ -141,8 +139,9 @@
     drop.type = 'button'; drop.dataset.act = 'drop'; drop.disabled = S.busy;
     ctx.twice(up, 'spend', 'Click again to file its own follow-up card', () => { const c = now(); if (c) send([c], 'harm'); });
     ctx.twice(drop, 'final', 'Click again to drop it now', () => { const c = now(); if (c) send([c], 'drop'); });
-    acts.append(add, up, drop);
+    acts.append(up, drop, add);
     out.push(acts, h('p', 'sh-hint', `${r.kind === 'harm' ? 'Queue its harm card' : 'Move up to harm'} when it shows up in real logs or records. It then gets its own follow-up card at once.`));
+    out.push(h('p', 'sh-label', 'History'), hist);
     return out;
   }
   function drawDetail(r) {

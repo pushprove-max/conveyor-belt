@@ -117,7 +117,7 @@
   // run the first click confirmed (repo; run, the id a stop names: `heals check stop <run id>` stops no other check,
   // such as one started from the CLI since the Board last drew), never on another one shown since.
   function make(sig, stop, ask, repo, run) {
-    const b = S.ctx.text.fill(h('button', 'btn btn-quiet sh-check-btn'), stop ? 'Stop check' : 'Check which are fixed', null, new Set(), 'notes');
+    const b = S.ctx.text.fill(h('button', 'btn btn-primary sh-check-btn'), stop ? 'Stop check' : 'Run check now', null, new Set(), 'notes');
     b.type = 'button'; b.dataset.act = stop ? 'heals-check-stop' : 'heals-check'; b.dataset.focus = 'heals-check'; b.dataset.sig = sig;
     if (!sig) return b;
     const words = S.ctx.text.fill(document.createDocumentFragment(), stop ? 'Click again to stop the check' : ask, null, new Set(), 'notes');

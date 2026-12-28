@@ -11,6 +11,9 @@
 # its output in the file, then this.
 [ $# = 2 ] && [ -f "$1" ] && [[ $2 =~ ^[0-9]+$ ]] || { echo "usage: outbrief.sh <output file> <exit code>" >&2; exit 2; }
 out=$1 rc=$2
+# The wrapper has read this folder note. The removal is here because Codex sends a command with `rm -f` in it to a second
+# model for approval, and the wrapper is in each command of a card session.
+rm -f "$out.cwd"
 # The limits, in characters (issue #1899). A line's newline counts in the head and tail budgets. A character is a byte
 # that is not a UTF-8 continuation byte (\200-\277): wc -m reads the locale, which may count bytes.
 OB_WHOLE=3500 OB_HEAD=2000 OB_TAIL=1200 OB_LINE=300

@@ -48,6 +48,30 @@ def file_digest(path: bytes, mode: int) -> bytes:
     return digest.hexdigest().encode()
 
 
+def digest(manifest: str, test: str, store: bool):
+    """Keep only fingerprints of the digest rows. Commands and environment values can be private."""
+    data = sys.stdin.buffer.read()
+    value = hashlib.sha256(data).hexdigest()
+    if store or not manifest.endswith("-" + value):
+        rows = data.split(b"\n")[:-1]
+        marks = [b"H " + hashlib.sha256(row).hexdigest().encode() + b"\n" for row in rows]
+        if store:
+            with open(manifest, "ab") as out:
+                out.writelines(marks)
+        else:
+            with open(manifest, "rb") as source:
+                old = {line for line in source if line.startswith(b"H ")}
+            reason = "earlier manifest has no input fingerprints" if not old else "input removed or reordered"
+            for row, mark in zip(rows, marks):
+                if old and mark not in old:
+                    kind, _, rest = row.partition(b"\t")
+                    name = rest.partition(b"\t")[0] if kind in (b"env", b"tool", b"test", b"F", b"M", b"D") else b""
+                    reason = os.fsdecode(kind + b" " + name).rstrip()
+                    break
+            print(f"tc: {test}: digest differs: {reason}", file=sys.stderr)
+    print(value)
+
+
 def parse(manifest: str, store: bool, root: bytes, parser: str, reads: bool = False) -> tuple[set[bytes], dict[bytes, tuple[int, bytes]]]:
     lines: set[bytes] = set()
     outside: dict[bytes, tuple[int, bytes]] = {}
@@ -56,6 +80,8 @@ def parse(manifest: str, store: bool, root: bytes, parser: str, reads: bool = Fa
     with open(manifest, "rb") as source:
         for number, row in enumerate(source, 1):
             line = row.removesuffix(b"\n")
+            if not store and line.startswith(b"H ") and re.fullmatch(rb"H [0-9a-f]{64}", line):
+                continue
             key, sep, expected = line.partition(b"\t")
             kind, space, path = key.partition(b" ")
             if store and re.fullmatch(rb"N [1-9][0-9]*", line):
@@ -174,6 +200,9 @@ def reads(folder: str):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1] == "digest" and len(sys.argv) == 5:
+            digest(sys.argv[2], sys.argv[3], sys.argv[4] == "store")
+            sys.exit(0)
         if sys.argv[1] == "reads" and len(sys.argv) == 3:
             reads(sys.argv[2])
             sys.exit(0)

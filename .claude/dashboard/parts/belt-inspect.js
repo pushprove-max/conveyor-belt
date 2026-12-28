@@ -89,7 +89,8 @@
     model.textContent = c.model ? `${ctx.modelName(c.model, c.repo)}${effort}` : 'no AI model in this step';
     facts.replaceChildren(...ui.facts(c));
     go.title = `Open the Card Inspector of ${refOf(c)}`;
-    const action = c.live && typeof c.live.action === 'string' ? c.live.action : '';
+    const action = window.DASH_WORKER.current(c)?.action;
+    now.title = action || '';
     now.hidden = !action;
     now.textContent = action ? `now: ${ui.said(action)}` : '';
   }

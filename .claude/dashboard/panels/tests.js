@@ -11,11 +11,9 @@
 // wait and their run time. A figure that counts the files of a status is a button that shows that status alone, as
 // its filter chip does.
 // The table, one row a test file (every test file of main's checkout, run or not): a checkbox and the file, CPU s now,
-// median, change against its own median, its last runs as bars (oldest first), clock against CPU, runs on record,
-// the clock time its newest run took (Last run took, with that run's date and time on hover), Caught (#75: the card test
+// median, change against its own median, its last runs as bars (oldest first), clock against CPU, Caught (#75: the card test
 // steps it failed whose landed change left it as it was; the times it was edited until it passed, on hover), and its status
-// (chips; its issue as a link, "#NN"; Runs other test files, Whole suite only and, for a file with NEVER runs on
-// record or more and no catch, Never caught anything as grey text). A file with no CPU or clock time on
+// chips and issue link. Overview has the timed run count, last run time and reasons. A file with no CPU or clock time on
 // record shows "Not timed yet" in place of its figures and comes after the timed files (by name, it sorts as any
 // other); one with clock times only (its runner's report gives no CPU time) shows "Wall only". Each column heading has a hint on hover and on focus. A file the pack marks wholeOnly (a runner that starts
 // other test files whole, each of them timed on its own) has "Runs other test files", is never Slower than usual or
@@ -74,7 +72,7 @@
 // (the pack's test.report) and, by the engine's plan (the snapshot's settings.cpuTime), either has Record CPU time,
 // which previews the pack's test command wrapped in conveyor/tools/testtime.sh before an admin saves it
 // (`conveyor.sh test-settings cpu-time <file>`), or says why no action is shown (wallWhy()).
-// Mutation checks (#79): the column Mutants caught ("14 / 20": its newest done check with a mutant or more, "—" with none, including failed or 0-mutant checks; when it ran and
+// Mutation checks (#79): the column Mutants ("14 / 20": its newest done check with a mutant or more, "—" with none, including failed or 0-mutant checks; when it ran and
 // on which commit on hover; "queued", "running" or "paused" beside it); an opened row's check state (queued with its
 // place, running with mutant n of m, paused, failed or done) and surviving mutants (source and line, before and after,
 // "tests still passed"). Mutation check, in More and in the bar, sends POST control {action: mutate, args: [file...]}
@@ -142,7 +140,7 @@
   const WAITS = 2;         // a file waits more than it works when its last run took more than this times its CPU time
   const FAILS = 2;         // a file fails often when this many test steps or more failed in it, not counting those a card's own change made fail (failsOf())
   const NEVER = 20;        // a file with this many runs on record or more and no catch shows "Never caught anything"
-  const ROWS = 100;        // the table's rows drawn at first, and added by each Show more (#2628; ctx.more in parts/tests-rows.js table)
+  const ROWS = 50;         // Files drawn at first and added by each Show more.
   const SEARCH_DEBOUNCE_MS = 150;  // Explorer search input redraw debounce window (ms)
   const PACK = 'Pack file: this project';
   const CONTROL = 'Control record: this project';  // `conveyor.sh control tests`
@@ -298,19 +296,21 @@
   // null in every column but File and Mutants caught), and the hint its heading shows on hover and on focus. A first click sorts the file
   // names A to Z and every other column highest first.
   const COLS = [
-    ['file', 'File', (f) => f.file, 'The path of the test file. Click a name to see its runs and its actions.'],
-    ['cpu', 'CPU s now', (f) => num(f.cpu), 'CPU seconds of its newest timed run.'],
+    ['file', 'Test File', (f) => f.file, 'The path of the test file. Click a name to see its runs and its actions.'],
+    ['cpu', 'CPU Now', (f) => num(f.cpu), 'CPU seconds of its newest timed run.'],
     ['median', 'Median', (f) => num(f.median), 'The median CPU seconds of its runs on record.'],
-    ['change', 'Against its median', (f) => num(f.change), 'CPU s now against its median. Above 0% it is slower than usual.'],
-    ['runs', 'Last runs', (f) => { const c = list(f.runs).filter(obj).map((r) => num(r.cpu)).filter((x) => x !== null); return c.length ? Math.max(...c) : null; },
+    ['change', 'vs Med', (f) => num(f.change), 'CPU s now against its median. Above 0% it is slower than usual.'],
+    ['runs', 'Last Runs', (f) => { const c = list(f.runs).filter(obj).map((r) => num(r.cpu)).filter((x) => x !== null); return c.length ? Math.max(...c) : null; },
       'The CPU seconds of its last runs, oldest first.'],
-    ['clock', 'Clock / CPU', (f) => num((obj(f.lastRun) || {}).clockPerCpu), 'Wall time divided by CPU time. Above 2× the file waits more than it works.'],
-    ['count', 'Runs', (f) => (list(f.runs).length ? num(f.timedRuns) || 0 : null), 'The runs on record that have a CPU time.'],
-    ['took', 'Last run took', (f) => num((obj(f.lastRun) || {}).sec), 'The clock time of its newest run. Point at a time to see when it ran.'],
+    ['clock', 'Clock/CPU', (f) => num((obj(f.lastRun) || {}).clockPerCpu), 'Wall time divided by CPU time. Above 2× the file waits more than it works.'],
     ['caught', 'Caught', (f) => num(f.caught), 'The card test steps it failed whose landed change left it as it was: the fix went into the code. Point at a count to see how often it was edited until it passed.'],
-    ['mutants', 'Mutants caught', (f) => { const m = mutDone(f); return m ? m.killed / m.of : null; },
+    ['mutants', 'Mutants', (f) => { const m = mutDone(f); return m ? m.killed / m.of : null; },
       'Its newest mutation check: the mutants (small changes to the code it tests) it caught, of those made. Point at a count to see when the check ran and on which commit.'],
     ['status', 'Status', (f) => (look(f) ? 100 : 0) + marks(f).length, 'What needs a look first, then the other marks of the file.']];
+  const SORTS = COLS.concat([
+    ['count', 'Runs', (f) => (list(f.runs).length ? num(f.timedRuns) || 0 : null), 'The runs on record that have a CPU time.'],
+    ['took', 'Last run took', (f) => num((obj(f.lastRun) || {}).sec), 'The clock time of its newest run. Point at a time to see when it ran.'],
+  ]);
 
   // where: the panel the action came from (S.from at its click, by default now): an answer that comes later is said
   // there, though the reader has clicked in the other panel since.
@@ -887,7 +887,7 @@
   // What the parts of this file hold (parts/tests-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use.
   const shared = { NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, rules, dk, inForce,
-    shown, marks, look, timed, wallOnly, clockTook, COLS, say, button, row, section, setting, control, ACTS,
+    shown, marks, look, timed, wallOnly, clockTook, COLS, SORTS, say, button, row, section, setting, control, ACTS,
     FILES_MAX, RUNNER_WHY, ENDED, MODEL, OTHER, ID, BODY_MAX, TITLE_MAX, NO_SEAT, WAIT, SENDING, ta, ctlTests,
     actions, mmss, limitOf, used, seatOf, tmodel, hollowOf, proxyOf, proxySaid, hollowSaid, verdictOf, causesOf,
     causeSaid, failsOf, caughtOf, partsOf, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,

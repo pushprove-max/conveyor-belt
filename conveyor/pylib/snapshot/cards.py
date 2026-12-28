@@ -246,8 +246,9 @@ def landstate(rows):
                 o["filing"] = f
             if fu is not None:
                 o["fu"] = fu
-        elif c not in each(alt(o.get("seen"), [])):
-            o.update(card=c, done=done, filing=None if f == "failed" else f, fu=fu, seen=[*each(alt(o.get("seen"), [])), c])
+        elif c not in o.setdefault("seen", set()):
+            o["seen"].add(c)
+            o.update(card=c, done=done, filing=None if f == "failed" else f, fu=fu)
     return acc.values()
 
 

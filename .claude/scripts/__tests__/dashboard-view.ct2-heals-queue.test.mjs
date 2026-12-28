@@ -215,6 +215,15 @@ const pageNote = (w) => Array.from(w.document.querySelectorAll('.sh-note')).find
 // The page's note (not the sheet's) where the reader can see it: in no hidden pane. null: none is shown.
 const shownNote = (w) => { const n = Array.from(w.document.querySelectorAll('.sh-note')).find((x) => !x.closest('.sh-sheet') && !x.closest('[hidden]')); return n ? n.textContent : null; };
 
+test('Batch sheet: a failed refresh cannot confirm that kept entries survived an unanswered filing', async () => {
+  const w = await fileUnanswered(['bug1', 'bug2', 'cln'], {}, SEEN, { end(c, page) {
+    const kept = page.partBody;
+    page.partBody = () => ({ ...kept(), refreshError: 'sample offline' });
+    c.no(new Error('network error'));
+  } });
+  assert.match(w.document.querySelector('.sh-sheet .sh-note').textContent, /not known whether the entries were filed/);
+});
+
 test('Batch sheet: a timed-out filing checks the list instead of claiming nothing was filed', async () => {
   const w = await fileUnanswered([], { bug1: 101, bug2: 102, cln: 'c-103' }, SEEN, {
     end: (_, page) => advance(page, (page.DASH_LIMITS.default + 10) * 1000),
@@ -385,15 +394,15 @@ test('Entries smart selection and bulk Drop selected keep all matching entries a
   await settle();
 
   const pickBar = doc.querySelector('.sh-entries .sh-pick-bar');
-  assert.equal(pickBar.querySelector('.sh-pick').textContent, 'Select all visible (100)');
+  assert.equal(pickBar.querySelector('.sh-pick').textContent, 'Select all visible (50)');
   assert.equal(pickBar.querySelector('[data-act="pick-400"]').textContent, 'First 400 (1 wave)');
   assert.equal(pickBar.querySelector('[data-act="pick-matching"]').textContent, 'All matching (120)');
 
   pickBar.querySelector('[data-act="pick-all"]').click();
   await settle();
-  assert.equal(doc.querySelector('.sh-bar .sh-bar-n').textContent, '100 selected');
+  assert.equal(doc.querySelector('.sh-bar .sh-bar-n').textContent, '50 selected');
   assert.equal(barUp(w).disabled, false);
-  assert.equal(pickBar.querySelector('[data-act="pick-clear"]').textContent, 'Clear (100)');
+  assert.equal(pickBar.querySelector('[data-act="pick-clear"]').textContent, 'Clear (50)');
   pickBar.querySelector('.vfy-selbar button').click();
   assert.equal(doc.querySelector('.sh-entries .vfy-dock').hidden, true, 'Invert clears a fully checked page');
   assert.equal(doc.querySelector('.sh-bar .sh-harm-hint'), null);

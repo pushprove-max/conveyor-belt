@@ -56,6 +56,15 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/conveyor/foreman/filing-hook.sh filing"
+          }
+        ]
+      },
+      {
         "matcher": "Bash",
         "hooks": [
           {

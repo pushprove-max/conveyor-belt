@@ -184,6 +184,7 @@
       if (shown.wait && !shown.wait.failed) {
         p.body.replaceChildren(skeleton());
         if (partOf(mod.id) === 'tests') p.body.prepend(h('p', 'tests-fact', 'Reading the tests'));
+        if (mod.id === 'selfheals') p.body.prepend(h('p', 'tests-fact', 'Reading the self-heals list'));
         p.ctx.headActs();
         putCount(p, null);
         return 'loading';
@@ -202,8 +203,21 @@
       // An empty panel is given its data too: what it says under its tick may need it (Needs you's retried pushes).
       else if (state === 'empty') mod.empty(p.body, p.ctx, data);
       else mod.render(p.body, data, p.ctx);
-      if (partOf(mod.id) === 'tests' && data?.refreshError) {
-        p.note = unread('The Board could not refresh the tests. It shows the last read and will try again.', data.refreshError);
+      p.readTime?.remove();
+      if (mod.id === 'selfheals' && data?.healsStale) {
+        const reads = data.heals.map((row) => {
+          const at = parse(row.readAt);
+          return `${row.repo} · ${at === null ? 'read time unknown' : 'read ' + stamp(at)}`;
+        });
+        for (const row of data.healsMissing || []) {
+          reads.push(`${row.repo} · ${row.error ? 'No list available' : 'Reading the self-heals list'}`);
+        }
+        p.readTime = h('p', 'tests-fact', reads.join(' · '));
+        p.body.prepend(p.readTime);
+      }
+      if ((partOf(mod.id) === 'tests' || mod.id === 'selfheals') && data?.refreshError) {
+        const list = mod.id === 'selfheals' ? 'the self-heals list' : 'the tests';
+        p.note = unread(`The Board could not refresh ${list}. It shows the last read and will try again.`, data.refreshError);
         p.body.prepend(p.note);
       }
       putCount(p, state === 'ready' && mod.count ? mod.count(data) : null);
@@ -211,7 +225,9 @@
       state = 'error';
       p.ctx.headActs();
       // The page's own fault: what to try, and the error itself on tap.
-      p.body.replaceChildren(stateBlock('error', `The Board could not draw ${mod.title}`,'Reload the page to draw it again.'));
+      const error = stateBlock('error', `The Board could not draw ${mod.title}`, 'Reload the page to draw it again.');
+      error.dataset.drawError = mod.id;
+      p.body.replaceChildren(error);
       tip(p.body.querySelector('.state-detail'), details(String((e && e.message) || e)));
     }
     return state;
@@ -532,6 +548,7 @@
     if (el.dataset.word !== word) { el.dataset.word = word; el.replaceChildren(chip(word, tone)); }
     // The restart is in the head only while the mark says the feed has a fault; else it is in the Health panel.
     const rs = byId('restart'), fault = FEED_FAULTS.includes(word);
+    window.UNITS?.tickPush(doc, fault);
     // The button takes room in the head line: a head draw queued for this frame fits it then, after its tiles.
     if (rs.hidden === fault) { rs.hidden = !fault; if (!headQueued) refit(); }
     // It runs on every 1 s tick: each value is written only when it differs.
@@ -555,7 +572,7 @@
     if (app.tipAt && !app.tipAt.isConnected) closeTip();
     const t = now();
     setText(byId('clock'), stamp(t, { seconds: true }));
-    app.retryTests(t);
+    app.retryParts(t);
     doc.querySelectorAll('time[data-since]').forEach((el) => {
       const off = Number(el.dataset.offset) || 0;
       const text = ago(t - sinceMs(el) + off * 1000) + (el.dataset.suffix || '');

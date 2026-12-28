@@ -121,5 +121,10 @@
       reason: a.slowOnPurpose || a.rootCause,
     };
   }
-  window.DASH_TESTS_RULES = { planFacts, planSeconds, runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack, spineSet, hollowIndex };
+  function workShare({ runSec, waitSec }) {
+    if (!Number.isFinite(runSec) || !Number.isFinite(waitSec) || runSec + waitSec <= 0) return '';
+    return `${Math.round(100 * runSec / (runSec + waitSec))}% work`;
+  }
+  const deltaTone = (change) => change > 0.2 ? 'bad' : change < -0.05 ? 'ok' : 'muted';
+  window.DASH_TESTS_RULES = { workShare, deltaTone, planFacts, planSeconds, runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack, spineSet, hollowIndex };
 })();

@@ -84,7 +84,7 @@ test('effLine: a count the time limit ended is not a counted landed pattern', ()
 test('patternRow: a matched pattern has the Matches chip of its proof commits, another pattern none', () => {
   shared.S.ctx = { h: node, chip: (chip, tone) => ({ chip, tone }), text: { fill: (el) => el } };
   const chips = (p) => api.patternRow({ id: 's' }, { severity: 'P2', target: 'a.sh', summary: 's', ...p }, [], { why: new Map() }, '')
-    .kids.filter((k) => k && k.chip && k.chip.startsWith('Matches'));
+    .kids[0].kids.filter((k) => k && k.chip && k.chip.startsWith('Matches'));
   assert.deepEqual(chips({ id: 'm', match: 'x', matchGlob: '*.sh', matchProof: { shows: 2, of: 3 } }),
     [{ chip: 'Matches 2 of 3 proof commits', tone: 'ok' }]);
   assert.deepEqual(chips({ id: 'n', match: null, matchProof: null }), []);
@@ -134,10 +134,13 @@ test('patternRow: a card\'s similar-rule note shows under its title, a card with
   const parts = (li) => li.kids.filter((k) => k && typeof k === 'object').map((k) => [k.cls, k.text]);
   const [one, two] = ul.kids.map(parts);
   const at = (xs, cls) => xs.findIndex(([c]) => c === cls);
-  // From the title to the body: the title, the proof line and then the note, nothing else between.
-  assert.deepEqual(one.slice(at(one, 'tests-patterns-title'), at(one, 'why-block tests-patterns-body')), [
-    ['tests-patterns-title', '1. Lint sed'], ['board-from', 'Proof:'], ['why-code', SHA.slice(0, 7)],
-    ['tests-fact tests-patterns-note', NOTE]]);
+  // The diagnosis and rule overlap must precede proof and actions.
+  assert.deepEqual(one.slice(at(one, 'vfy-title'), at(one, 'why-block tests-patterns-body')), [
+    ['vfy-title', undefined], ['tests-patterns-summary', 's'], ['tests-fact tests-patterns-note', undefined], ['vfy-footer', undefined]]);
+  assert.deepEqual(ul.kids[0].kids.find((k) => k.cls === 'tests-fact tests-patterns-note').kids.map((k) => k.text), ['Rule overlap: ', NOTE]);
+  assert.equal(ul.kids[0].kids[1].kids[1].text, 'Lint sed');
+  const proof = ul.kids[0].kids.find((k) => k.cls === 'vfy-footer').kids[0];
+  assert.deepEqual(proof.kids.map((k) => k.text), ['Proof:', SHA.slice(0, 7)]);
   assert.equal(at(two, 'tests-fact tests-patterns-note'), -1);
 });
 
@@ -153,22 +156,22 @@ test('patternRow: a card of a closed pattern can be neither chosen nor edited, a
     [{ n: 1, title: 'Lint it', pattern: 'p', proof: [], body: 'B', note: null }],
     { why: new Map(), edits: new Map(), cards: new Set([1]) }, '');
   const card = (row) => row.kids.find((k) => k && k.cls === 'tests-list tests-patterns-cards').kids[0];
-  const has = (xs, cls) => xs.some((k) => k && k.cls === cls);
+    const hasEditor = (row) => card(row).kids.find((k) => k.cls === 'vfy-footer').kids.some((k) => k.cls === 'editor');
   try {
     storePatterns = [{ id: 'p', status: 'closed', closedReason: WHY }];
     const shut = draw(), box = card(shut).kids.find((k) => k && k.tag === 'input');
     assert.equal(box.disabled, true);
     assert.equal(box.checked, false);
-    assert.equal(has(card(shut).kids, 'editor'), false);
-    const canDismiss = (row) => row.kids.some((k) => k?.dataset?.act === 'pattern-dismiss');
+    assert.equal(hasEditor(shut), false);
+    const canDismiss = (row) => row.kids[0].kids.some((k) => k?.dataset?.act === 'pattern-dismiss');
     assert.equal(canDismiss(shut), false);
-    assert.deepEqual(shut.kids.filter((k) => k && (k.chip === 'Closed' || k.cls === 'tests-patterns-why')).map((k) => k.chip || k.text),
+    assert.deepEqual(shut.kids[0].kids.filter((k) => k && (k.chip === 'Closed' || k.cls === 'tests-patterns-why')).map((k) => k.chip || k.text),
       ['Closed', WHY]);
     storePatterns = [{ id: 'p', status: 'proposed', closedReason: null }];
     const open = draw();
     assert.equal(canDismiss(open), true);
     assert.equal(card(open).kids.find((k) => k && k.tag === 'input').disabled, false);
-    assert.equal(has(card(open).kids, 'editor'), true);
+    assert.equal(hasEditor(open), true);
   } finally { storePatterns = []; }
 });
 

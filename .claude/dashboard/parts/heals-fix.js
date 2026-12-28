@@ -137,8 +137,8 @@
   // fixer: the short name of the fixer a start runs on (fixerOf), null when the list names none.
   const fixerOf = (x) => { const m = x ? chk.modelOf(x, 'fix.fixer').model : null; return m ? short(m) : null; };
   function make(sig, mode, ask, repo, run, fixer) {
-    const label = mode === 'land' ? 'Land the saved work' : mode === 'stop' ? 'Stop the fix run' : mode === 'none' ? 'No comment or doc entry is open' : `Fix comments${fixer ? ` with ${fixer}` : ''}`;
-    const b = S.ctx.text.fill(h('button', 'btn btn-quiet sh-fixrun-btn'), label, null, new Set(), 'notes');
+    const label = mode === 'land' ? 'Land the saved work' : mode === 'stop' ? 'Stop the fix run' : mode === 'none' ? 'No comment or doc entry is open' : `Run comment fix${fixer ? ` with ${fixer}` : ''}`;
+    const b = S.ctx.text.fill(h('button', 'btn btn-primary sh-fixrun-btn'), label, null, new Set(), 'notes');
     b.type = 'button'; b.dataset.act = run ? `heals-fix-${mode}` : 'heals-fix'; b.dataset.focus = mode === 'land' ? b.dataset.act : 'heals-fix'; b.dataset.sig = sig;
     if (!sig || mode === 'none') return b;
     const words = S.ctx.text.fill(document.createDocumentFragment(), mode === 'stop' ? 'Click again to stop the fix run' : ask, null, new Set(), 'notes');

@@ -17,7 +17,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { click, items, limitOf, load, shotViews, snapshotOf } from '../mockup-diff.mjs';
+import { click, filingViews, items, limitOf, load, shotViews, snapshotOf } from '../mockup-diff.mjs';
 import { cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -71,6 +71,17 @@ const heading = (h) => (/<h1>([^<]*)<\/h1>/.exec(h) || [])[1];
 // Bug it catches (E1 of #3266's second follow-up): the shots command with a mockup and a page and no --mockup-click pictured
 // the mockup once loaded alone, so the Plan mockup's Decisions and Mockup lab stages, locked until a plan opens, had no
 // picture at any width. shotViews(), the call shots makes, must give each stage's view, with no script left in it.
+test('filing finds navigation buttons past the picture limit and rejects a click that changes nothing', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'views-'));
+  try {
+    const file = path.join(dir, 'mock.html');
+    const tabs = Array.from({ length: 14 }, (_, i) => `<button onclick="document.title='${i}'">Tab ${i}</button>`);
+    fs.writeFileSync(file, `<nav><button class="on">Nothing</button><button>Same</button><button>Same</button>${tabs.join('')}</nav>`);
+    assert.equal(filingViews(file, ['Tab 13']).length, 15);
+    assert.throws(() => filingViews(file, ['Nothing']), /opens nothing/);
+  } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
 test('shotViews with no label unlocks the locked Plan stages and gives each stage view', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'walk-'));
   try {
@@ -160,12 +171,15 @@ test('shotViews in a copy with no jsdom gives the mockup file as read and a note
     assert.throws(() => createRequire(copy).resolve('jsdom'), { code: 'MODULE_NOT_FOUND' }, 'jsdom resolves from the copy, so the case shows nothing');
     const html = '<p>Static</p>';
     fs.writeFileSync(path.join(dir, 'mock.html'), html);
-    const { shotViews: copied } = await import(pathToFileURL(copy).href);
+    const { shotViews: copied, filingViews: fileViews } = await import(pathToFileURL(copy).href);
+    assert.deepEqual(fileViews(path.join(dir, 'mock.html'), ['initial']), []);
+    assert.throws(() => fileViews(path.join(dir, 'mock.html'), ['Go']), /jsdom is required/);
     const { views, note } = copied(path.join(dir, 'mock.html'));
     assert.deepEqual(views, [{ clicks: [], html }]);
     assert.match(note, /^jsdom cannot be loaded beside mockup-diff\.mjs, so the mockup is pictured as its file is, with its scripts off/);
     fs.writeFileSync(path.join(dir, 'scripted.html'), '<button onclick="x()">Go</button>');
     assert.throws(() => copied(path.join(dir, 'scripted.html')), { message: 'jsdom is required to draw a scripted mockup' });
+    assert.throws(() => fileViews(path.join(dir, 'scripted.html'), []), /jsdom is required/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -177,6 +191,24 @@ test('limitOf reads valid mockup-max.json and rejects invalid shapes', () => {
     '{"bytes": true}', '{"bytes": "8"}', '{"bytes": 8, "extra": 1}']) {
     assert.throws(() => limitOf(bad), /mockup-max\.json/, `accepted invalid limit JSON: ${bad}`);
   }
+});
+
+test('a cut snapshot supplies its own Tests rows instead of reading the host project', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-part-'));
+  try {
+    const snap = path.join(dir, 'rows.json');
+    const tests = { data: { repo: 'sample', testsRev: 'a' } };
+    const answer = { panels: { tests: { data: { repo: 'sample', testsSource: 'a', tests: { files: [{ file: 'row.test.sh' }] } } } } };
+    fs.writeFileSync(snap, JSON.stringify({ panels: { tests }, api: { 'api/part/tests/sample': answer } }));
+    const { text, api } = snapshotOf(snap);
+    const page = path.join(dir, 'page.html');
+    fs.writeFileSync(page, `<script>
+      const s = document.createElement('script'); s.src = 'data.js';
+      s.onload = () => { s.remove(); window.rows = fetch('/part?repo=sample&tab=tests').then(r => r.json()); };
+      document.head.append(s);</script>`);
+    const dom = await load(page, text, 5000, api);
+    try { assert.deepEqual(await dom.window.rows, answer); } finally { dom.window.close(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // Bug it catches (review E1 of the plan/mockup snapshot key): the snapshot's plan/mockup was one text, served for every

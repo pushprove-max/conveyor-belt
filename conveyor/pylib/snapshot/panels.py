@@ -265,8 +265,12 @@ def _panel_belt(records, cerr, belt, landed, behind):
                 details.append({**{k: g(c, k) for k in ("card", "name", "title", "time", "usd", "estimate")},
                                 "track": {"steps": g(c, "track", "steps")}})
         pushes.append({
+            "unreachable": g(r, "unreachable") is True,
             "landed": details, "pushing": g(s, "health", "pushing"), "pushError": g(s, "health", "pushError"),
-            "control": {"rules": g(s, "control", "rules")}, "fullTest": g(s, "fullTest"),
+            "fullTest": g(s, "fullTest"),
+            "control": {key: g(s, "control", key) for key in ("rules", "landAs", "prMerge")},
+            "packLandAs": g(s, "packLandAs"), "packPrMerge": g(s, "packPrMerge"),
+            "landingMerged": g(s, "health", "landingMerged"),
             "repo": p, "lastPushAt": g(r, "lastPushAt"),
             "unpushed": None if unp is None else _few(
                 [{"card": g(x, "card"), "issue": g(x, "issue"), "name": g(x, "name"),
@@ -274,7 +278,7 @@ def _panel_belt(records, cerr, belt, landed, behind):
                   "title": g(s, "pushLandings", g(x, "card"), "title") or g(x, "title")}
                  for x in unp], r),
             "suite": None if ft is None else ("running" if g(ft, "running") is not None else g(ft, "last", "state")),
-            "landingPr": {"number": g(lp, "number"), "url": g(lp, "url")} if isnum(g(lp, "number")) else None,
+            "landingPr": {key: g(lp, key) for key in ("number", "cards", "url")} if isnum(g(lp, "number")) else None,
             "checkRun": {"name": g(cr, "name"), "done": g(cr, "done"), "all": g(cr, "all"),
                          "failed": _opt_field(g(cr, "counts"), "failed", 0)}
             if isnum(g(cr, "done")) and isnum(g(cr, "all")) else None,
@@ -589,6 +593,12 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, cli
     belt = [_skips(_tag(c, r), r) for r in (records or []) for c in g(r, "snap", "belt")]
     landed = _landed_cards(records)
     waiting, blocked, behind = _collect_live_needs(records)
+    requests = {(x["repo"], x["card"]): x["since"] for f in each(g(fm, "foremen"), True)
+                for x in each(g(f, "delivery", "pushRequests"), True)}
+    for row in blocked:
+        sent = requests.get((row["repo"], row.get("card")))
+        if row.get("push") and sent:
+            row["pushAskedAt"] = sent if sent > fnt.get("push/" + row["repo"], "") else None
     has_cr = records is not None and any(isinstance(g(r, "snap"), dict) and "checkRun" in r["snap"] for r in records)
     runs = (
         {"checkRuns": [{**g(r, "snap", "checkRun"), "repo": g(r, "repo")}

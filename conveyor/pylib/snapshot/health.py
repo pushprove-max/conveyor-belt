@@ -33,6 +33,7 @@ from ..rowsview import (
     truth,
     wholeend,
 )
+from .snapbelt import STEPOF
 
 ISSUE = re.compile(r"-([0-9]+)$")
 DAY = 86400
@@ -301,7 +302,23 @@ def pusherror(rec, old, ahead, red, ctx):
     if x.get("kind") == "check":
         if x.get("failedChecks") is not None:
             o["failedChecks"] = x["failedChecks"]
-        o["fix"] = fixof(x.get("check"), red, cards(rec), old, ctx)
+        # A retry can pick a new card before main-red names it. Match the failed commit.
+        pick = next((p for p in reversed(rec) if p.get("step") == "picked" and x.get("sha")
+                     and p.get("mainRed") == x["sha"] and (p.get("time") or "") >= (x.get("time") or "")), None)
+        if pick:
+            red = [{"check": x.get("check"), "card": pick["card"]}]
+        cs = cards(rec)
+        fix = o["fix"] = fixof(x.get("check"), red, cs, old, ctx)
+        if fix and fix["card"]:
+            card = next((c for c in cs if c["card"] == fix["card"]), None)
+            if card:
+                line = card["end"] or card["stage"]
+                fix["since"] = line.get("time")
+                step = STEPOF.get(fix["state"])
+                if step and step != fix["state"]:
+                    fix["step"] = step
+                if fix["state"] == "blocked":
+                    fix["reason"] = line.get("reason")
     return o
 
 

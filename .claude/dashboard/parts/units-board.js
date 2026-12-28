@@ -44,8 +44,13 @@
     el.textContent = formatAge(iso, { offset, mode, suffix });
     return el;
   }
+  function tickAction(el) {
+    const age = window.DASH_WORKER.clock(Date.parse(el.dataset.actionAt), Date.parse(el.dataset.outputAt), Date.now());
+    if (el.textContent !== age.text) el.textContent = age.text;
+    el.className = age.warn ? 'warn' : 'muted';
+  }
   function tickTimes(root) {
-    for (const el of root.querySelectorAll('[data-push-updated]')) el.textContent = window.UNITS.pushAge(el.dataset.pushUpdated);
+    for (const el of root.querySelectorAll('[data-action-at]')) tickAction(el);
     for (const el of root.querySelectorAll('[data-age-iso]')) {
       const next = formatAge(el.dataset.ageIso, {
         offset: Number(el.dataset.ageOffset) || 0,
@@ -172,7 +177,16 @@
     }
     const has = v.groups.flatMap(g => g.has);
     if (has.length) out.append(band('Foreman has it', has.length));
-    for (const c of has) out.append(line('row owned', label(c), part('grow', c.note), c.since ? ageSpan('muted', c.since) : dim(c.age)));
+    for (const c of has) {
+      const row = line('row owned', label(c), part('grow', c.note), c.since ? ageSpan('muted', c.since) : dim(c.age));
+      if (c.push) {
+        row.dataset.needCard = c.key;
+        row.tabIndex = 0;
+        if (c.foreman?.note) row.append(text.fill(h('span'), c.foreman.note, text.repoOf(c)));
+        row.append(window.UNITS.cardButtons(c, true));
+      }
+      out.append(row);
+    }
   }
 
   function bars(card) {
@@ -186,16 +200,35 @@
     el.setAttribute('aria-label', card.bars.map(b => b.name + ': ' + b.state).join(', '));
     return el;
   }
-  function activity(c, compact) {
+  function activity(c) {
     const p = c.progress;
     if (p) {
-      const count = p.file ? `file ${p.number} of ${p.of}` : p.done + '/' + p.of;
+      const count = p.file ? `file ${p.number} of ${p.of}` : p.files ? `${p.done} of ${p.of} files` : p.done + '/' + p.of;
       const bar = meter(p.done, p.of, count + (p.failed ? ' (' + p.failed + ' failed)' : ''));
       if (p.file) bar.title = p.file;
       if (p.failed) bar.classList.add('warn');
       return bar;
     }
-    return part('mono grow muted', (!compact && c.tool ? c.tool + ': ' : '') + (c.command || '—'));
+    return part('grow muted', c.command);
+  }
+  function workerRow(c, expanded) {
+    const age = h('time');
+    age.dataset.actionAt = c.live?.actionAt || '';
+    age.dataset.outputAt = c.live?.lastOutputAt || '';
+    tickAction(age);
+    const step = c.activityStep;
+    const raw = c.live?.action;
+    const content = h(raw ? 'summary' : 'div', 'row');
+    content.append(label(c));
+    if (step && !c.command.startsWith(step) && !c.command.startsWith('Waiting for its turn')) content.append(part('', step + ' · '));
+    content.append(activity(c), age);
+    if (!raw) return content;
+    content.title = raw;
+    const details = h('details');
+    details.dataset.workerKey = c.key;
+    details.open = expanded.has(c.key);
+    details.append(content, h('code', 'mono', raw));
+    return details;
   }
   function detail(c, belt) {
     const box = line(belt ? 'stack' : 'mx-detail');
@@ -220,6 +253,7 @@
     } else stepEl = part(warn ? 'warn grow' : 'grow', c.stepText);
     box.append(line('inline', stepEl, belt ? bars(c) : start));
     box.append(belt ? line('inline', activity(c), start) : activity(c));
+    if (c.live?.action) box.append(h('code', 'mono', c.live.action));
     return box;
   }
   function matrix(out, g) {
@@ -248,7 +282,7 @@
     }
     out.append(row(dim('Click any row for live step detail')));
   }
-  function builds(out, v, belt) {
+  function builds(out, v, belt, body) {
     for (const g of v.groups) {
       const slots = g.slots + (belt ? ' slots' : '') + (g.paused ? ' (paused)' : '');
       if (!g.belt.length) {
@@ -265,7 +299,8 @@
     }
     if (belt) return;
     out.append(band('Worker activity', v.belt.length + ' active'));
-    for (const c of v.belt) out.append(row(label(c), activity(c, true), part('tag subdued', c.tool), dim(c.since && clock(c.since))));
+    const expanded = new Set(Array.from(body.querySelectorAll('details[open][data-worker-key]'), el => el.dataset.workerKey));
+    for (const c of v.belt) out.append(workerRow(c, expanded));
   }
 
   function pushes(out, v, body) {
@@ -279,22 +314,20 @@
       tag.className = 'tag ' + p.tone;
       tag.textContent = p.tag;
       count.className = p.tag === 'Pushed' ? 'mono grow' : 'grow';
-      count.textContent = p.text;
+      if (p.url) count.replaceChildren(text.linkTo(part('', p.text), p.url));
+      else count.textContent = p.text;
       while (status.children.length > 2) status.lastElementChild.remove();
       if (p.at) status.append(ageSpan('muted', p.at, { suffix: p.running ? '' : ' ago' }));
-      else if (p.tag !== 'Waiting' && p.tag !== 'not known') status.append(dim('not known'));
-      if (p.updated) {
-        const age = part('warn', window.UNITS.pushAge(p.updated));
-        age.dataset.pushUpdated = p.updated;
-        status.append(age);
-      }
+      else if (!p.pr && p.tag !== 'Waiting' && p.tag !== 'not known') status.append(dim('not known'));
+      status.append(...window.UNITS.pushWarning(h, p));
       out.append(head, status);
+      if (p.file) out.append(window.UNITS.pushFile(h, p));
       if (p.bar) {
         const bar = meter(p.bar.done, p.bar.chosen, null, p.bar.progress, previous.get(repo + '/bar'));
         bar.dataset.pushKey = repo + '/bar';
         out.append(line('row pb-bar', bar));
       }
-      for (const [key, value] of p.facts) out.append(line('row pb-fact', dim(key), part(key === 'First failure' ? 'mono' : 'grow', value)));
+      for (const [key, value] of p.facts) out.append(line('row pb-fact', dim(key), part(window.UNITS.pushFileLabel(key) ? 'mono' : 'grow', value)));
       for (const [name, cards] of [['In this push', p.current], ['Waiting for the next push', p.waiting]]) {
         if (!cards.length) continue;
         const fold = h('details', 'pb-fold'), key = repo + '/' + name;
@@ -354,7 +387,7 @@
     partFaults(out, v);
     out.append(machine);
     if (tab === 'needs' || tab === 'board') needs(out, v, select, tab === 'board');
-    if (tab === 'belt' || tab === 'board') builds(out, v, tab === 'belt');
+    if (tab === 'belt' || tab === 'board') builds(out, v, tab === 'belt', body);
     if (tab === 'board') {
       pushes(out, v, body);
       picks(out, v);
