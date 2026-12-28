@@ -1250,7 +1250,7 @@ CODEXLOGIN=conveyor-openai
 CODEXIDLEMS=60000 # a stream that sends nothing for this long is cut and retried (Codex's own default is 300000)
 # The context size, in tokens, at which a card's Codex session (a build, fix or rebase, a review, a judge) compacts
 # (-c model_auto_compact_token_limit): a session on a Codex that can (codexcaps() isolate) reads no user config, so
-# without it Codex's model default applies; a Codex that cannot still reads the user's config (codexiso()).
+# without it Codex's model default applies. Older versions read the selected home's config (codexiso()).
 # shellcheck disable=SC2034 # read by lib/session.sh and lib/review.sh
 CODEXCOMPACT=240000
 # Serena, the one MCP server a card session may get, by the rule Serena (serenaargs()), after codexmcpoff()'s settings.
@@ -1318,7 +1318,7 @@ CXSTRICT='walk(if type == "object" and (.properties | type) == "object" then (.r
 # in the model's context (Codex still finds the skills of $HOME/.agents/skills and $CODEX_HOME/skills, and its bundled
 # ones: skills.include_instructions=false keeps their list out, skills.bundled.enabled=false the bundled ones), and, on
 # Codex's own login (no provider in CODEX_PX yet), the provider CODEXLOGIN; then only the project's .codex/config.toml
-# servers are turned off (codexmcpoff project). A Codex that cannot reads the user's config, and each server of both
+# servers are turned off (codexmcpoff project). Older versions read the selected home's config, and each server of both
 # files is turned off (codexmcpoff).
 codexiso() {
   local c

@@ -189,11 +189,11 @@ cannot queue it from the Board or change it in Rules. To release it, add a comme
 a line in the issue text counts.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
-(its MCP servers), so a card never sees your mail, drives or notes. Codex sessions do not read your Codex
-`config.toml` when your Codex has `--ignore-user-config`: your notify hooks, MCP servers, plugins and `.rules` files
-stay out, the model gets no list of your skills or of Codex's own, and a stream that sends nothing for 60 seconds is
-retried. An older Codex reads that file, and
-each MCP server in it is turned off. The one MCP server a card session can get is Serena, a code search tool, when the
+(its MCP servers), so a card never sees your mail, drives or notes. Conveyor gives Codex a separate home for
+builds, fixes, reviews and judge calls. It links your login there. Your personal instructions, hooks, plugins and
+skills stay in your own home. A fix that resumes an older thread still uses the home where that thread started.
+On Codex with `--ignore-user-config`, Conveyor retries a stream that sends nothing for 60 seconds.
+The one MCP server a card session can get is Serena, a code search tool, when the
 rule Serena names the session ([The rule Serena](configuration.md#the-rule-serena)).
 
 For each Codex step, the card record shows how many approval checks Codex ran and what it checked.

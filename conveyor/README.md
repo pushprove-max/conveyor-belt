@@ -1025,9 +1025,10 @@ card's briefs folder (`CONVEYOR_BRIEFS`). Codex opens the shared `shots.lock` fo
 in the step's temporary folder until the step ends. A command that writes anywhere else fails.
 The engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
 `codex exec` has no person to ask: Codex itself reviews each command that needs approval, in place of sending the
-request to a person and failing it. When `codex exec` supports `--ignore-user-config` and `--ignore-rules`, Conveyor
-passes both so the session does not read the user's `~/.codex/config.toml` (only older Codex versions without those
-flags still read it). Codex's web search is turned off (`web_search="disabled"`) in a build, a review, a
+request to a person and failing it. Builds, fixes, reviews and judge calls use `$XDG_DATA_HOME/conveyor/codex`
+as their Codex home. Only the login file links to the user's home. Older threads resume in their original home.
+Conveyor also passes `--ignore-user-config` and `--ignore-rules` when Codex supports both.
+Codex's web search is turned off (`web_search="disabled"`) in a build, a review, a
 judge, a pick question and a test action: it is a tool Codex runs on its side, which no hook is given.
 A build, fix or rebase session, a Codex review, a Codex judge and a Codex test action or debugger compact their context at 240000 tokens
 (`-c model_auto_compact_token_limit=240000`, `CODEXCOMPACT` in `lib/control.sh`). Without it, Codex uses its model's
@@ -1079,8 +1080,8 @@ conditions above. Guards that cannot run (no settings file, the runner failing) 
 Claude session goes unenforced in a Codex one, so the card's report names none. The seat refuses to start, and the
 card blocks saying why, when Codex is not on PATH, its `exec` has no `--dangerously-bypass-hook-trust` (an older Codex,
 whose hooks would wait on a trust prompt and never run), `node` is not on PATH, the guard hook, `opencode/screen.mjs`
-or `opencode/guard.sh` is missing, or the card's settings file is. Hooks the host's user set for Codex
-(`~/.codex/hooks.json`) still run beside the guard hook.
+or `opencode/guard.sh` is missing, or the card's settings file is. Personal hooks in
+`~/.codex/hooks.json` run beside the guard hook only when a fix resumes a thread in the user's home.
 
 ## Agent programs
 
@@ -1194,7 +1195,7 @@ date.
 | `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `pylib/snapshot/hostcli.py` `climodels()`, `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
 | `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
 | `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
-| `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` of the Codex folder (`CODEX_HOME`, else `~/.codex`), with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
+| `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` in Conveyor's Codex home or the user's, with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
 | `token_usage_record` lines in the same session file, with `payload.usage.input_tokens` and `payload.usage.cached_input_tokens` | `jq/reviewread.jq` reads the first request for `cacheFirst` in `codexreview()`, `judgetry()` and `stopuse()` | none | not run with a live Codex |
 | `compacted` lines in the session file of a thread | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/codexread.jq` (`diag.compactions`), for `session1()` and `stopped()` | none | not seen: no run has shown the compaction |
 | `session_meta` line's `payload.cli_version`, and `payload.service_tier` of a `session_meta` or `turn_context` line or `payload.thread_settings.service_tier` of an `event_msg` line of `payload.type: "thread_settings_applied"`, in the session file of a thread | `jq/codexread.jq` (`diag.cli`, `diag.serviceTier`), for `session1()` and `stopped()` | none | not seen: no check run has read them |

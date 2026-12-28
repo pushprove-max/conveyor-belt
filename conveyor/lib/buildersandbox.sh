@@ -47,7 +47,7 @@ cxmounts() { # <worktree>
 }
 
 # Protect every waiting card's answer from the builder and its children, even with CONVEYOR_CARDRUN unset.
-buildersandbox() { # <worktree> [debug]
+buildersandbox() { # <worktree> [debug|builder CLI]
   local root wt f main ledger dir shotsroot shotsdir temp
   root=$(cd "$CARDS" && pwd -P) && wt=$(pwd -P) || return 1
   shotsroot=$wt.shots.d shotsdir=$wt.shots.d/shots
@@ -77,7 +77,7 @@ buildersandbox() { # <worktree> [debug]
     [[ $indexdir == "$main/.git/worktrees/"* ]] || { echo "conveyor: unexpected Git directory $indexdir" >&2; return 1; }
   fi
   local st='' hostdir='' shotslock='' path tree writable
-  local params=() readonly_binds=() rules='' lockrule=''
+  local params=() readonly_binds=() rules='' lockrule='' cx='' except=''
   for tree in ST HOSTDIR DATADIR; do
     case $tree in
       ST) path=${ST:-} ;;
@@ -107,11 +107,18 @@ buildersandbox() { # <worktree> [debug]
         rules+=' (deny file-write* (require-all (subpath (param "HOSTDIR")) (require-not (literal (param "SHOTSLOCK")))))'
         lockrule=' (allow file-write* (literal (param "SHOTSLOCK")))' ;;
       DATADIR)
-        [[ $f != "$main"/* && $f != "$root"/* && $f != "${st:-/}"/* && $f != "${hostdir:-/}"/* && $f != "$hostdir" && $f != "$st" ]] || continue ;;
+        [[ $f != "$main"/* && $f != "$root"/* && $f != "${st:-/}"/* && $f != "${hostdir:-/}"/* && $f != "$hostdir" && $f != "$st" ]] || continue
+        # Codex writes its rollouts and SQLite state below the otherwise read-only data folder.
+        if [[ ${2:-} == codex && ${CODEX_HOME:-} == "$CXHOME" ]]; then
+          cx=$(p_realpath "$CXHOME") && [ "$cx" = "$f/codex" ] || { echo "cannot isolate $CXHOME" >&2; return 1; }
+          params+=(-D "CXHOME=$cx")
+          except=' (require-not (subpath (param "CXHOME")))'
+        fi
+        [[ $main != "$f/"* ]] || except+=' (require-not (subpath (param "MAIN")))' ;;
     esac
     params+=(-D "$tree=$f")
-    if [[ $tree == DATADIR && $main == "$f/"* ]]; then
-      rules+=' (deny file-write* (require-all (subpath (param "DATADIR")) (require-not (subpath (param "MAIN")))))'
+    if [ -n "$except" ]; then
+      rules+=' (deny file-write* (require-all (subpath (param "DATADIR"))'"$except"'))'
     elif [ "$tree" != HOSTDIR ]; then
       rules+=" (deny file-write* (subpath (param \"$tree\")))"
     fi
@@ -138,6 +145,7 @@ buildersandbox() { # <worktree> [debug]
   else
     # A private /proc hides the parent's writable mounts.
     KEEP+=(bwrap --bind / / --dev /dev --unshare-pid --proc /proc "${tmpbinds[@]}" --ro-bind "$main" "$main" "${readonly_binds[@]}")
+    [ -z "$cx" ] || KEEP+=(--bind "$cx" "$cx")
     for f in "$objects" "$indexdir"; do
       [ "$f" = "$wt" ] || KEEP+=(--bind "$f" "$f")
     done

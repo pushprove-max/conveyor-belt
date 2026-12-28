@@ -2549,9 +2549,16 @@ proxy.
   Claude gets the key as its API key (`x-api-key`), never as a Bearer token.
 
 Conveyor gives Codex's route to each Codex session as Codex's own provider settings, so Codex's `config.toml` does
-not change. With no `codexProxy`, Codex uses its own login. A Codex with `--ignore-user-config` does not read
-`config.toml`, so the provider that the file names is not used. An older Codex uses that provider. A key that Codex keeps
+not change. With no `codexProxy`, Codex uses its own login. A key that Codex keeps
 itself, from `codex login --with-api-key`, is Codex's own login: the `subscription` route.
+
+For builds, fixes, reviews and judge calls, Conveyor sets `CODEX_HOME` to
+`$XDG_DATA_HOME/conveyor/codex` (normally `~/.local/share/conveyor/codex`). Codex stores its sessions there.
+Only `auth.json` links to your Codex home (`$CODEX_HOME` if you set it, otherwise `~/.codex`).
+If the login is missing or Codex refuses it, run `codex login` in your terminal.
+Cards still read the project's `AGENTS.md`. They do not load your personal instructions, plugins, skills or hooks.
+When a fix resumes a thread in your old home, it keeps that home's settings. Your terminal sessions and lanes
+keep their own home.
 
 The host file never holds a key, only the name of its variable. Each session reads the key when it starts, from the
 first of these that has it:

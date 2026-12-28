@@ -693,7 +693,8 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
   local h stop a=() j=(--json)
   cd "$1" && mkdir -p "$1.briefs" || exit 1; ! h=$(sgbindir) || export PATH="$h:$PATH" # PATH: the plugin's bin/ when ast-grep is installed (bin/ast-grep runs: sgbindir(), lib/agy.sh), for each CLI, so the session runs `ast-grep` by name: a card session loads no plugin, so its CLI puts no bin/ there
   export CONVEYOR_ENGINE=$HERE CONVEYOR_CARD=${1##*/} CONVEYOR_BRIEFS=$1.briefs CONVEYOR_TESTSTEPONLY=0 CONVEYOR_PLAN_REQUIRED=0 CONVEYOR_DEADLINE=$(($(date +%s) + BUILD_TIMEOUT)); ! teststeponly || CONVEYOR_TESTSTEPONLY=1; [ "${PLANREQ:-}" != 1 ] || CONVEYOR_PLAN_REQUIRED=1 # PLAN_REQUIRED: 1 only in a build session that buildsession() (lib/decision.sh) runs with PLANREQ 1 (planneed(), lib/modelpick.sh), its resumes too, for the hook conveyor/guards/plan-before-edit.sh; 0 in every other session, whatever the loop inherited; no tool list changes with it, so the prompt cache stays whole. DEADLINE: when the session's timeout below ends, for the command guard's wr_deadline(), which refuses a command timeout that reaches it. BRIEFS: kept long outputs (tools/outbrief.sh), gone with the card. TESTSTEPONLY: the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), 1 on, 0 off whatever the loop inherited, for the card's command guard (conveyor/guards/bash-guardrails.sh), which refuses the session's test commands while it is on.
-  buildersandbox "$1" || exit 1
+  [ "$6" != codex ] || cxcardargs "${7:-}" 2> "$1.err" || exit 1
+  buildersandbox "$1" "$6" || exit 1
   case $6 in
     codex) export CLAUDE_PROJECT_DIR=$1
       # The hook's command, each word single-quoted for the shell Codex runs it with, as a TOML string (JSON's escapes are TOML's).
@@ -706,7 +707,6 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       a+=(--add-dir "$1.shots.d")
       cxmounts "$1" || exit 1
       a+=(--add-dir "$CONVEYOR_BRIEFS")
-      codexargs # its provider, when its route is the proxy
       codexsb workspace-write
       [ -z "${7:-}" ] || { a+=(resume "$7" --json); j=(); } # the thread it resumes (session1()): `codex exec <sandbox, folder, write folders> resume <thread_id> --json <the rest> -`, as exec takes those three before its resume command
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec "${j[@]}" "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \

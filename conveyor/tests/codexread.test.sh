@@ -24,6 +24,57 @@ EOF
   [ "$RC" = 0 ] && grep -qx two "$FXWT/a.txt" || fail "Codex mount preparation failed: $(cat "$T/$CASE/run.out")"
 }
 
+# The builder's read-only data mount used to prevent Codex writing its rollout.
+t_codexmount() {
+  cxroundsetup
+  fx_wt : a.txt base
+  fx_in 'cd "$FXWT" && mkdir "$FXWT.briefs" && cxcardargs || exit 1
+    data=$(p_realpath "${VERSIONS%/*}") && home=$(p_realpath "$CODEX_HOME") || exit 2
+    KEEP=(); p_darwin() { return 1; }; buildersandbox "$FXWT" codex || exit 3
+    [[ " ${KEEP[*]} " == *" --ro-bind $data $data "*"--bind $home $home "* ]] || exit 4
+    KEEP=(); p_darwin() { return 0; }; buildersandbox "$FXWT" codex || exit 5
+    [[ " ${KEEP[*]} " == *" CXHOME=$home "*" (require-not (subpath (param \"CXHOME\")))"* ]]'
+  [ "$RC" = 0 ] || fail "Codex rollout folder not writable inside the data mount ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A build and fix used to load personal instructions and hooks. Renewing the login must reach the same thread.
+t_codexcardhome() {
+  cxwarm 'echo renewed > "$CODEX_HOME/new"; mv "$CODEX_HOME/new" "$CODEX_HOME/auth.json"'
+  [ "$(cat "$STUB/cx-homes")" = "$(printf '%s\n' "$CXTESTHOME first" "$CXTESTHOME renewed")" ] &&
+    [ "$(readlink "$CXTESTHOME/auth.json")" = "$CODEX_HOME/auth.json" ] &&
+    [ ! -e "$CXTESTHOME/AGENTS.md" ] && [ ! -e "$CXTESTHOME/hooks.json" ] &&
+    [ -f "$CODEX_HOME/AGENTS.md" ] && [ -f "$CODEX_HOME/hooks.json" ] &&
+    [ "$(jq -r .resumedFix "$T/$CASE/fix")" = true ] || fail "wrong Codex home or login: $(cat "$STUB/cx-homes")"
+}
+
+# Losing the old rollout on upgrade would send a resumed fix to an empty home.
+t_codexoldhome() {
+  cxwarm 'mv "$CXHOME/sessions/2026/"*.jsonl "$CODEX_HOME/sessions/2026/" || exit 7'
+  [ "$(tail -1 "$STUB/cx-homes")" = "$CODEX_HOME first" ] &&
+    [ "$(jq -r .resumedFix "$T/$CASE/fix")" = true ] || fail "the fix lost the pre-upgrade thread: $(cat "$STUB/cx-homes")"
+}
+
+# Charging the build again on resume would price the fix at $0.045 instead of $0.015.
+t_codexhomeprice() {
+  cxroundsetup
+  seatset model gpt-6.1-sol
+  cat > "$STUB/cx-cmd" <<'EOF'
+if [[ " $* " == *" resume th-1 "* ]]; then set -- 15000 1500; else set -- 10000 1000; fi
+cxstart th-1 "$1" 0 "$2"
+echo '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":5000}}}}' >> "$(cxrollof th-1)"
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
+echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":$1,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":$2}}"
+EOF
+  fx_wt : a.txt base
+  fx_in 'echo "{}" > "$FXWT.settings"
+    for step in build fix; do
+      fields=$(session1 "$FXWT" brief "$step" "${step/build/builder}") && record c7 7 "$step" ok "$fields" || exit 1
+      jq -s --arg s "$step" "map(select(.step == \$s))" "$ST/cards.jsonl" | stepsusd
+    done'
+  [ "$RC" = 0 ] && [ "$(tail -2 "$T/$CASE/run.out")" = $'0.03\n0.015' ] ||
+    fail "wrong build and resumed fix prices: $(cat "$T/$CASE/run.out"); $(st .usage)"
+}
+
 # A completed fix used to charge every earlier turn again. These are the token_count totals at three
 # successive task_complete events in a Codex exec 0.179.0 rollout, with the thread id replaced.
 t_codexrounds() {

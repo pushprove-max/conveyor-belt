@@ -128,8 +128,38 @@ cxthread() { # <events file>
   local id
   id=$(grep -m 1 '"thread.started"' "$1" 2>/dev/null) && id=$(jq -r '.thread_id // empty' <<<"$id" 2>/dev/null) && [[ $id =~ ^[0-9A-Za-z-]+$ ]] && printf '%s\n' "$id"
 }
-# The session file Codex keeps for thread <id> under its home; nothing when there is none.
-cxroll() { [[ ${1:-} =~ ^[0-9A-Za-z-]+$ ]] && find "${CODEX_HOME:-$HOME/.codex}/sessions" -type f -name "rollout-*-$1.jsonl" -print -quit 2>/dev/null; } # <thread id>
+# Search the card home first. A thread started before isolation stays in its original home.
+CXHOME=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/codex
+cxroll() { # <thread id>
+  local d roll
+  [[ ${1:-} =~ ^[0-9A-Za-z-]+$ ]] || return 1
+  for d in "$CXHOME" "${CODEX_HOME:-$HOME/.codex}"; do
+    [ -d "$d/sessions" ] || continue
+    roll=$(find "$d/sessions" -type f -name "rollout-*-$1.jsonl" -print -quit) || return 1
+    if [ -n "$roll" ]; then printf '%s\n' "$roll"; return 0; fi
+  done
+}
+# Only card CLI children change home. A login renewed by codex login replaces the link target.
+cxcardargs() { # [thread to resume]
+  local user=${CODEX_HOME:-$HOME/.codex} roll
+  if [ -n "${1:-}" ]; then
+    roll=$(cxroll "$1") || return 1
+    if [[ $roll == "$user/sessions/"* ]]; then
+      codexargs
+      return
+    fi
+  fi
+  if [ -L "$CXHOME" ] || [ "$user" = "$CXHOME" ]; then
+    echo "cannot isolate the Codex card home at $CXHOME" >&2
+    return 1
+  fi
+  mkdir -p -m 700 "$CXHOME" || return 1
+  if [ "$(readlink "$CXHOME/auth.json")" != "$user/auth.json" ]; then
+    ln -sfn "$user/auth.json" "$CXHOME/auth.json" || return 1
+  fi
+  export CODEX_HOME=$CXHOME
+  codexargs
+}
 # The running total of the last token count in Codex session file <file> (its total_token_usage, one JSON object);
 # nothing when it has none.
 cxtotal() { grep '"token_count"' "$1" | jq -Rc 'fromjson? | select(.payload.type? == "token_count") | .payload.info.total_token_usage | objects' | tail -n 1; } # <file>

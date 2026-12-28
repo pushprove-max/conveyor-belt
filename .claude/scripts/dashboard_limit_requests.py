@@ -280,20 +280,21 @@ def codex(sessions_dir, now):
     call, so readAt is the event's own time.
     """
     out = dict(_usage.pace(None, None, now), windowStart=None, resetsAt=None, readAt=None)
-    if not sessions_dir or not os.path.isdir(sessions_dir):
+    if not sessions_dir:
         return out
     # As in requests(): a deleted path is gone, one that cannot be read may hold the newest reading.
     files, unread = [], []
-    for root, _, names in os.walk(sessions_dir, onerror=lambda e: isinstance(e, FileNotFoundError) or unread.append(e)):
-        for n in names:
-            if n.endswith(".jsonl"):
-                p = os.path.join(root, n)
-                try:
-                    files.append((os.stat(p).st_mtime, p))
-                except FileNotFoundError:
-                    pass
-                except OSError as e:
-                    unread.append(e)
+    for folder in codex_sources(sessions_dir):
+        for root, _, names in os.walk(folder, onerror=lambda e: isinstance(e, FileNotFoundError) or unread.append(e)):
+            for n in names:
+                if n.endswith(".jsonl"):
+                    p = os.path.join(root, n)
+                    try:
+                        files.append((os.stat(p).st_mtime, p))
+                    except FileNotFoundError:
+                        pass
+                    except OSError as e:
+                        unread.append(e)
     best = None
     for i, (mtime, path) in enumerate(sorted(files, reverse=True)):
         # Past the ten newest, only a file modified inside the window can hold a reading not yet reset.
@@ -332,13 +333,16 @@ def codex_subscription(sessions_dir):
     """
     if not sessions_dir:
         return False
-    try:
-        if not stat.S_ISDIR(os.stat(sessions_dir).st_mode):
-            return False
-    except (FileNotFoundError, NotADirectoryError):
+    for folder in codex_sources(sessions_dir):
+        try:
+            if stat.S_ISDIR(os.stat(folder).st_mode):
+                break
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return None
+    else:
         return False
-    except OSError:
-        return None
     home = os.path.dirname(os.path.abspath(sessions_dir))
     try:
         with open(os.path.join(home, "auth.json")) as f:
@@ -708,4 +712,5 @@ def codex_sources(sessions):
     Review panes run with CODEX_HOME=~/.codex-review; a test points CONVEYOR_CODEX_REVIEW_HOME at a temp folder so it
     never reads real spend. With no Codex folder at all, Codex spend stays not measured."""
     review = os.environ.get("CONVEYOR_CODEX_REVIEW_HOME") or os.path.expanduser("~/.codex-review")
-    return [sessions, os.path.join(review, "sessions")] if sessions else []
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return [sessions, os.path.join(review, "sessions"), os.path.join(data, "conveyor", "codex", "sessions")] if sessions else []
