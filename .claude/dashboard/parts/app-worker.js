@@ -5,7 +5,7 @@
   const card = /c\d{8}T\d{6}-[\w.-]+/g;
   const file = path => path.trim().replace(/['"]+$/, '').split('/').pop().replace(card, '');
   const named = (verb, path) => [verb, file(path)].filter(Boolean).join(' ');
-  const status = text => text.replace(card, 'another card').replace(/(?:~|\$HOME|\/)\S+/g, file);
+  const status = text => text.replace(card, 'another card').replace(/(?<=^|[\s("'[])(?:~|\$HOME)?\/\S+/g, file);
   function search(pattern) {
     const words = pattern.replace(card, '').replace(/(?:~|\/|\$HOME\/)\S*/g, ' ')
       .replace(/\[([a-z])\1\]/gi, '$1').replace(/\[[^\]]*\]|\\[a-z]|\{\d+,?\d*\}/gi, ' ')
@@ -80,7 +80,8 @@
     if (live?.action) return words(live.action);
     if (c.track?.label === 'waiting for the landing turn') return 'Waiting for its turn to land';
     const detail = c.track?.reason || c.reason || c.track?.label;
-    return detail && !/^(?:review \d+(?: of \d+)?|fix after review \d+|building|tests|landing|lint)$/i.test(detail)
+    const round = /^(?:review \d+(?: of \d+| after the (?:test fix|rebuild))?|fix after (?:review \d+|failed tests)|tests(?: again| after the rebuild)?)$/i;
+    return detail && !round.test(detail) && !/^(?:building|landing|lint)$/i.test(detail)
       ? status(detail) : 'Starting';
   }
   function clock(start, last, now) {

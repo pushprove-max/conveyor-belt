@@ -66,6 +66,28 @@ test('Worker activity keeps engine messages and does not mistake pipes, redirect
   assert.equal(words('command: rg -g "*.js" "foo|bar" src'), 'Searching the code for "foo bar"');
 });
 
+test('Worker activity does not join relative path segments or shorten URLs in reasons', () => {
+  const action = 'waiting for main to change: conveyor/tests/push.test.sh: one fail on main at 0123456789ab too';
+  assert.equal(window.DASH_WORKER.words(action), action);
+  const reason = 'Push rejected by https://example.com/org/repo';
+  assert.equal(window.DASH_WORKER.description({ step: 'push', reason }), reason);
+  assert.equal(window.DASH_WORKER.words('waiting for /tmp/tests/push.test.sh'), 'waiting for push.test.sh');
+});
+
+test('Worker activity shows Starting instead of repeating the round after failed tests or a rebuild', () => {
+  const building = [
+    ['fix', 2, 'fix after failed tests'],
+    ['tests', 3, 'tests again'],
+    ['tests', 3, 'tests after the rebuild'],
+    ['review', 1, 'review 2 after the test fix'],
+    ['review', 1, 'review 3 after the rebuild'],
+  ].map(([step, at, label]) => ({ step, track: { at, label } }));
+  const rows = window.UNITS.read({ board: { data: { repo: 'one', building } } }).belt;
+  assert.equal(rows.length, building.length);
+  assert.equal(rows[0].activityStep, 'Fix');
+  for (const row of rows) assert.equal(row.command, 'Starting');
+});
+
 test('Worker activity drops the fix at review and times the action separately from silence', () => {
   const c = { step: 'fix', track: { at: 2, label: 'fix after review 1' }, live: { step: 'fix', action: 'Grep: [Dd]epends on' } };
   const read = () => window.UNITS.read({ board: { data: { repo: 'one', building: [c] } } }).belt[0];
