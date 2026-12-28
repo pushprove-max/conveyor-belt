@@ -804,8 +804,8 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
     | select($n != "" or $x.state == "open" or .time > $s
         or ($x.state == "landed" and any($c[]; .step == "landed" and (.card | IN($ids[])) and (.time // "") > $s))
         or ($x.state == "closed" and (any($c[]; .step == "closed" and .card == $now and (.time // "") > $s) or ($x.card | IN($prevCards[])))))
-    | $x] | sort_by(.card));
-  def onbelt: map(select(.step | IN("push", "pushed", "issue", "bugproof", "whole") | not)) | group_by(.card)
+    | $x] | sort_by(.card));'
+RELFIXJQ+=' def onbelt: '"$CARDGROUPS"'
     | map(select(any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not));'
 # Trim a step's stderr file to one concise line (up to 300 chars) and report the failing relfixes() step.
 relfixerr() { # <stderr file> [fallback msg]

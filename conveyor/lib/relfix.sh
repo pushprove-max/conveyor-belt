@@ -113,7 +113,7 @@ relkept() { # <version> <the run's start> <issues json> [the last read's fixes j
         cs=$(stdb ask lines cards) && ce=$(endedrecs) || return 1
         seen=$(printf '%s\n%s' "$ce" "$cs" | jq -cs --arg s "$2" --argjson f "$f" '($f
           + map(select((.step | IN("landed", "closed")) and (.time // "") > $s) | .issue | numbers)
-          + (map(select(.step | IN("push", "pushed", "issue", "bugproof", "whole") | not)) | group_by(.card)
+          + ('"$CARDGROUPS"'
             | map(select(any(.[]; .step | IN("filed", "landed", "closed")) | not) | .[].issue | numbers))) | unique') || return 1
       fi
       jq -en --argjson n "$n" --argjson s "$seen" '$n | IN($s[])' > /dev/null || continue

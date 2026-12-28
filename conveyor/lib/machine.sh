@@ -450,7 +450,7 @@ restartnowread() { jq -ce 'if type == "array" and all(.[]; type == "object" and 
 # turnsay()).
 restartnowopen() {
   ( export STATE=$1/cards.jsonl; CONVEYOR_STDB_DIRECT=1 stdb ask lines cards 2>/dev/null | skipunknown \
-      | jq -rs '[group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not))
+      | jq -rs "$CARDGROUPS"' | [.[] | select(all(.step | IN("landed", "closed", "blocked") | not))
         | (map(select(.step == "worktree" or (.step == "start" and .of == "split"))) | any(.[]; .offService == true)) as $o
         | (map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string"))
         | last) as $w | [.[0].card, (if $o then "out" else "in" end), ($w.pid // ""), ($w.started // "")] | @tsv] | .[]' 2>/dev/null )

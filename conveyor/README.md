@@ -4675,6 +4675,7 @@ Subcommands:
 - `self-update status [--json]`: makes no network calls. It reports the running version, commit, source,
   `machineCommit`, `defaultVersion`, policy, pin, launcher state (`user-managed`, `homebrew`, `absent`, or `other`),
   cached check, local installs, active cards, release run status, and each project's pin, follow, and engine state.
+  A finished umbrella review does not count as an active card.
 - `self-update versions [--limit 20] [--json]`: makes no network calls. It merges local installs with cached releases
   and accepts `--limit` from `1` to `50`.
 - `self-update apply [--target <sha|tag>] [--now] [--auto]`: starts a detached five-phase switch. `--now` skips waiting
