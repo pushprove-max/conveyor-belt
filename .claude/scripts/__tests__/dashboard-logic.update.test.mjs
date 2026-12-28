@@ -271,6 +271,31 @@ test('a live checkout cannot look up to date from the matching host install', ()
   assert.equal(R.hasUpdate(cu), true);
 });
 
+test('checkout version views lost Main and invented stable releases when the Host policy was missing', () => {
+  const cu = { policy: { channel: 'main', mode: 'auto', when: 'idle' }, checkedAt: '2026-12-28T09:20:00Z' };
+  const opts = { checkedAgo: '10 min ago' };
+  assert.equal(R.pulseBlockOf(cu, opts).metaLine, 'Checked 10 min ago · Main');
+  const row = R.healthChecksOf(cu, opts)[0];
+  assert.match(row.text, /Main/);
+  assert.match(row.next, /Checked 10 min ago/);
+  for (const view of [R.pulseBlockOf({}), R.healthChecksOf({})[0]]) {
+    assert.match(JSON.stringify(view), /Update policy not known/);
+    assert.doesNotMatch(JSON.stringify(view), /Stable releases|Not checked yet|Auto · when idle/);
+  }
+});
+
+test('missing policy printed a default mode and null channel in the palette', () => {
+  const settings = R.paletteEntriesOf({}).find(entry => entry.dest === 'rules');
+  assert.equal(settings.hint, 'Update policy not known');
+});
+
+test('missing policy hid live worker progress and recovery instructions in Health', () => {
+  const next = state => R.healthChecksOf({ policy: null, worker: { state, step: 3 } })[0].next;
+  assert.match(next('blocked'), /Resolve the update error, then retry/);
+  assert.match(next('draining'), /Draining active work/);
+  assert.equal(next('applying'), 'Step 3 of 5 is running.');
+});
+
 test('pulsePipOf and pulseBlockOf cover blocked, applying, draining, available, drift, and up-to-date states', () => {
   const upToDate = baseCu({ latest: { version: '1.61.0', commit: SHA_OLD } });
   assert.equal(R.pulsePipOf(upToDate), null);

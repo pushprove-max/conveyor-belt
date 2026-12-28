@@ -31,7 +31,11 @@ EOF
 # writerend prints true if the plain reader reused the marked snapshot.
 # writersetup: the case's setup with one open issue: an empty issues list dates ISSUESREAD at each ask of GitHub, an
 # input, so the writer would build every time.
-writersetup() { setup "$(jq -cs . <(issue 1 2026-11-01 P2))"; }
+writersetup() {
+  # Keep update-check.json inside the files writerkept dates with the snapshot.
+  export XDG_CACHE_HOME=$T/$CASE/cache
+  setup "$(jq -cs . <(issue 1 2026-11-01 P2))"
+}
 writerkept() {
   local t
   jq -c '. + {kept: true}' "$ST/snapshot.json" > "$ST/snapshot.json.new" && mv -f "$ST/snapshot.json.new" "$ST/snapshot.json" \

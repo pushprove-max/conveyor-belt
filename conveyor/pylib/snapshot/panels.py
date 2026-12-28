@@ -695,6 +695,12 @@ def _conveyor_update(conv, records, inst, cupd, skipped, board_ver, board_root):
     hc = _hex_commit(host_commit)
     bc = _hex_commit(board_commit)
     commit_drift = hc is not None and bc is not None and not (hc.startswith(bc) or bc.startswith(hc))
+    if cupd is None:
+        for record in records or []:
+            update = g(record, "snap", "health", "machineUpdate")
+            if isinstance(update, dict):
+                cupd = {key: update.get(key) for key in ("policy", "channel", "checkedAt", "error")}
+                break
     return {
         **(cupd if isinstance(cupd, dict) else {}),
         "skipped": skipped,

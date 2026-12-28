@@ -95,7 +95,7 @@
 #           last heard from as of the last change; the page takes how long ago from alive.js), update (--update's last word: {checkedAt, head, error, ahead (main's commits origin/main lacks, else null), moved:
 #           {from, to, at, restart, restartFailed?} | null, install? (the plugin's install an installed Board runs from:
 #           board_install; head, error, ahead and moved are then null)}; null before its first run, or when its install
-#           is not this Board's), conveyorUpdate (conveyor-update.json for this install when present, plus skipped from
+#           is not this Board's), conveyorUpdate (conveyor-update.json for this install or health.machineUpdate, plus skipped from
 #           update-dismissed.json, drift, host {name, version, commit}, and board {version, commit}), cliVersions
 #           (cli-versions.json object when regular and valid, else null).
 #   lanes   records: for each record of the host file, its repo, fast (branch, commits ahead of main, landing: the
@@ -376,7 +376,8 @@ _PANELS_JQ='
        else $cc end) as $bc
     | (($hv | type) == "string" and ($bv | type) == "string" and $hv != $bv) as $vd
     | (($hc | ishex) and ($bc | ishex) and (($hc | startswith($bc)) or ($bc | startswith($hc)) | not)) as $cd
-    | ($cu // {}) + {skipped: $sk, drift: ($vd or $cd),
+    | ($cu // first($R // [] | .[] | .snap.health? | objects | .machineUpdate | objects
+        | {policy, channel, checkedAt, error}) // {}) + {skipped: $sk, drift: ($vd or $cd),
         host: {name: ($conv.host // null), version: $hv, commit: $hc},
         board: {version: $bv, commit: $bc}};
   $conv.records as $R | $conv.error as $cerr

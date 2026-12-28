@@ -449,7 +449,7 @@ def body(f, k, c, r, old, v):
                 "homes": hostcli.homes(v["host"]), "refused": lp_["refused"], "untimed": lp_["untimed"], "split": lp_["split"],
                 "unchecked": lp_["unchecked"], "report": tr, "routes": hostcli.routesnow(f), "quarantined": quarantined(f),
                 "unknownRecords": unknown(k), "serviceOld": healthin.machinerefuses(f), "machineCommit": mc, "machineVersion": mv,
-                "postCheckError": posterror(f.st),
+                "machineUpdate": f.o.get("machineupdate"), "postCheckError": posterror(f.st),
                 "machineHold": mh, "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st),
                 "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"]),
                 "trackerType": m.tracker_type, "trackerHealth": m.tracker_health})

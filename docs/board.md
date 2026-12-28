@@ -2081,7 +2081,9 @@ The Board records each successful action in the ruling log.
   `/api/update` endpoints ([Board update endpoints](configuration.md#board-update-endpoints)). When an installed Board
   reports Conveyor update status, Health replaces **Dashboard code** with these rows:
   - **Conveyor version**: shows the running version (or build host and Board versions), the machine-wide channel, and
-    any active pin, drain, apply step, or block reason. Everyone gets **Versions / Rollback** (or **View details**
+    any active pin, drain, apply step, or block reason. If the Board has no update record, it shows the build
+    machine's policy and last check. If the policy is missing, you see **Update policy not known**.
+    Everyone gets **Versions / Rollback** (or **View details**
     when blocked). Admins also get **Unpin** (when pinned) and **Check now**. Members see **Admin only**.
   - **Host / Board drift**: appears only when the Board and build host differ in version or commit. Admins get
     **Sync Board** to match the build host. Members see **Admin only**.

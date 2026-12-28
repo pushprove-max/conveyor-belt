@@ -596,6 +596,16 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(cu["board"], {"version": "1.61.0", "commit": host_sha})
         self.assertEqual(cu["autoSkipReason"], "outside-window")
 
+    def test_checkout_lost_host_policy_and_check(self):
+        conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
+        update = {"policy": {"mode": "auto", "channel": "main", "when": "idle"}, "channel": "main",
+                  "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 600)), "error": None}
+        conv["records"][0]["snap"]["health"]["machineUpdate"] = update
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        for result in (self._run_py_panels("full", paths), self._run_jq_panels("full")):
+            cu = json.loads(result)["panels"]["health"]["data"]["conveyorUpdate"]
+            self.assertEqual({key: cu[key] for key in update}, update)
+
     def test_conveyor_update_drift_and_odd_inputs_parity(self):
         """Bug caught: SSH host-vs-Board version/commit drift misreported, checkout mode losing drift, or invalid/symlink
         update-dismissed.json and wrong-install conveyor-update.json leaking stale state."""
