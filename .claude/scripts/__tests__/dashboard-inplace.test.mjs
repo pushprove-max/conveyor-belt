@@ -304,7 +304,8 @@ const PANELS = [
     title: () => null,
     untitled: () => true,
     rename: (d) => { d.panels.tests.data.tests.settings.files['conveyor/tests/e2e.test.sh'].slowOnPurpose += RENAMED; },
-    renamed: (body) => [[body.querySelector('[data-limit="purpose"] li'), `conveyor/tests/e2e.test.sh: runs the whole loop${RENAMED}`]],
+    renamed: (body) => [[body.querySelector('[data-limit="purpose"] .tests-purpose[data-file="conveyor/tests/e2e.test.sh"]'),
+      `conveyor/tests/e2e.test.sh · runs the whole loop${RENAMED}×`]],
     parts: (row) => [row.querySelector(':scope > .rules-key > .board-label')],
     // The hard box row comes when a snapshot first sets settings.box, and it is the panel's one row that can come or
     // go: none leaves. Bug it catches: a refresh that rebuilds Test limits when that row first comes. Before it comes,
