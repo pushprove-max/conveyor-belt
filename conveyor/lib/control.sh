@@ -3110,12 +3110,13 @@ nowjoined() { # <control record>
 # (lockstamp(), lib/records.sh), is the last write before the lock is free. Fails only when the line is not appended:
 # the issue is then put back in now, with its nowAt. A now list it cannot write is said on stderr.
 pickedput() { # <picked line> <issue> <card>
-  local c n new left='' at
+  local c n new left='' at l=$1
   c=$(ctl) && n=$(nowof "$c") && { [[ ,${n:1:-1}, != *",$2,"* ]] \
-    || { at=$(jq -c --arg n "$2" '.nowAt[$n]' <<<"$c") && new=$(jq -c --argjson n "$2" '.now -= [$n] | if .nowAt == null then . else .nowAt |= del(.[$n | tostring]) end' <<<"$c") \
+    || { l=$(jq -c '.now = true' <<<"$1") || return 1
+      at=$(jq -c --arg n "$2" '.nowAt[$n]' <<<"$c") && new=$(jq -c --argjson n "$2" '.now -= [$n] | if .nowAt == null then . else .nowAt |= del(.[$n | tostring]) end' <<<"$c") \
       && [ -n "$new" ] && ctlput "$c" "$new" && left=1; }; } \
     || echo "conveyor: #$2 stays in the control record's now list, though card $3 of it was picked" >&2
-  append "$(lockstamp "$1")" && return 0
+  append "$(lockstamp "$l")" && return 0
   # Put back with its nowAt (the ask's number), so adopted() does not take the request as older than every read.
   [ -z "$left" ] || { c=$(ctl) && new=$(jq -c --argjson n "$2" --argjson at "$at" 'if ((.now // []) | index($n)) != null then . else .now = (.now // []) + [$n] end
       | if $at == null then . else .nowAt = ((.nowAt // {}) + {($n | tostring): $at}) end' <<<"$c") \
@@ -3126,9 +3127,15 @@ pickedput() { # <picked line> <issue> <card>
 # Under the lock, as pickedput() for an issue: once testpick() (lib/testaction.sh) picked the card of an entry of
 # TACARDS, by the now pick or any other, each of <names> (the entry's id, its cards before and the new card) leaves the
 # record's now list. A now list it cannot write is said on stderr.
-nowpicked() { # <names, a JSON list> <card>
-  local c new
-  c=$(ctl) && { [[ $(nowof "$c") != *'"'* ]] || { new=$(jq -c --argjson k "$1" '.now -= $k' <<<"$c") && [ -n "$new" ] && ctlput "$c" "$new"; }; } \
+nowpicked() { # <names, a JSON list> <card> <picked line>
+  local c new='' l=$3
+  c=$(ctl) || return 1
+  if [[ $(nowof "$c") == *'"'* ]]; then
+    new=$(jq -c --argjson k "$1" '.now -= $k' <<<"$c") || return 1
+    if [ "$(nowof "$new")" != "$(nowof "$c")" ]; then l=$(jq -c '.now = true' <<<"$l") || return 1; fi
+  fi
+  append "$(lockstamp "$l")" || return 1
+  [ -z "$new" ] || ctlput "$c" "$new" \
     || echo "conveyor: card $2 stays in the control record's now list, though it was picked" >&2
 }
 # The sha256 of an issue's or queued card's title and body (compact JSON [title, body]):

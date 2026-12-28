@@ -663,6 +663,7 @@ class CardRecord(Shape):
     testFile: str | None = ABSENT
     noIssue: str | None = ABSENT
     beyond: Annotated[Literal["main is red", "control now"], ALT] = ABSENT
+    now: Literal[True] = ABSENT
     lane: Annotated[float, ALT, lambda v: v >= 1 and whole(v)] = ABSENT
     cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
     origin: Annotated[Origin, ALT] = ABSENT
