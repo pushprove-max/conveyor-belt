@@ -483,7 +483,8 @@ pushfile() { # <worktree> <test file> [<fresh>]
 # While they run, and at their end, the
 # push record names the files done and failed (pushprog()).
 pushside() { # <worktree> <test.fileCommand> <file>...
-  local w=$1 fc=$2 f s lf l=$1.testlog/files wp me=$BASHPID; shift 2
+  local w=$1 fc=$2 f s lf l=$1.testlog/files wp me=$BASHPID push_load_live; shift 2
+  push_load_live=$(loadlive)
   lf=$(loadfactor); s=$(awk -v n="${TEST_TIMEOUT:-3600}" -v f="$lf" "$LOADSCALE")
   # While the files run, the push record names those whose end line the run's log has (pushprog()), each second.
   # sleep: the run's log has no event to wait on, and the watcher is ended as the run ends. It holds none of the

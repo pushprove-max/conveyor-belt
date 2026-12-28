@@ -978,7 +978,9 @@ output gives the limit of the `# timeout:` line and the factor. Conveyor also mu
 time limit of a card's whole test run (`testTimeout`) and the time limit of a push and its pre-push hook
 (`pushTimeout`) by the factor. When a card's test run goes past its multiplied limit, the reason of the card gives
 that multiplied limit. The push check runs each file alone with `testTimeout` as its limit, and
-multiplies that limit by the factor too. This limit does not grow when the factor gets higher. When a file runs past it, the reason of the held push gives the limit and the
+multiplies that limit by the factor too. This limit stays fixed. For a batch of files, the push check reads the
+load again as each file starts and gives the file that factor for its own waits.
+When a file runs past the limit, the reason of the held push gives the limit and the
 factor. In loop, card and snapshot runs (such as `conveyor.sh run`, `conveyor.sh serve` and `conveyor.sh snapshot`),
 Conveyor gives the usage guard's Claude limit reading 30 seconds times the factor. A busy machine then does not stop
 that reading before it gets an answer. `conveyor.sh health` and `conveyor.sh bench swe` keep the 30-second limit.

@@ -15,6 +15,26 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 
+# The push sampled an idle machine before launching its files. Their own waits expired under load.
+t_pushfileload() {
+  local d=$T/$CASE
+  setup '[]'
+  mkdir -p "$d/wt" "$d/wt.testlog" && touch "$d/wt/"{a,b,c}.test.sh || fail "cannot make the push worktree"
+  # The batch starts idle. Once fileeach opens the run log, both file commands need the busy budget.
+  printf '%s\n' 'echo "$CONVEYOR_LOAD_FACTOR" > "$1.factor"' > "$d/wt/budget" || fail "cannot write the test command"
+  fx_in 'unset CONVEYOR_LOAD_FACTOR
+    work=${STUB%/*}/wt
+    nproc() { echo 2; }
+    p_load() { if [ -s "$work.testlog/files" ]; then echo 6; else echo 2; fi; }
+    pushprog() { :; }
+    how=side trace="" bad=()
+    pushside "$work" "bash budget" a.test.sh b.test.sh &&
+      CONVEYOR_LOAD_FACTOR=1.5 pushside "$work" "bash budget" c.test.sh && [ ${#bad[@]} = 0 ]'
+  [ "$RC" = 0 ] && [ "$(<"$d/wt/a.test.sh.factor")" = 3 ] && [ "$(<"$d/wt/b.test.sh.factor")" = 3 ] &&
+    [ "$(<"$d/wt/c.test.sh.factor")" = 1.5 ] ||
+    fail "push files missed the busy or inherited budget: $(cat "$d/wt/"*.factor "$d/run.out" "$d/wt.log" 2>&1)"
+}
+
 # The end of a pre-push hook's output when its budget ended while its check secret-scan ran: the killed check is
 # printed FAILED and RED, then the over-budget line with the host's load, then the hook's own summary.
 KILLED='push-checks: FAILED secret-scan
