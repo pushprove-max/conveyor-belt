@@ -118,7 +118,8 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
       --argjson at "${at:-null}" --arg eff "${9:-}" '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl
         + (if $ag == "claude" and $eff != "" then {effort: $eff} else {} end)
         + (if $mu == null then {} else {mu: $mu} end)
-        + (if $at == null then {} else {agyTotal: $at} end)' >"$1.claudelast.new" 2>/dev/null \
+        + (if $at == null then {} else {agyTotal: $at} end)
+        + (if $ag == "codex" and $cx.id == $id then {cxTotal: $cx.total} else {} end)' --argjson cx "${cxThread:-null}" >"$1.claudelast.new" 2>/dev/null \
     && mv -f "$1.claudelast.new" "$1.claudelast" || { rm -f "$1.claudelast" "$1.claudelast.new" "$roll"; }
 }
 # The thread a Codex stream opens with (the thread_id of its first thread.started event): letters, digits and dashes,
@@ -131,25 +132,7 @@ cxthread() { # <events file>
 cxroll() { [[ ${1:-} =~ ^[0-9A-Za-z-]+$ ]] && find "${CODEX_HOME:-$HOME/.codex}/sessions" -type f -name "rollout-*-$1.jsonl" -print -quit 2>/dev/null; } # <thread id>
 # The running total of the last token count in Codex session file <file> (its total_token_usage, one JSON object);
 # nothing when it has none.
-cxtotal() { grep '"token_count"' "$1" 2>/dev/null | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null; } # <file>
-# The usage of a resumed Codex try from its session file's running total <now>, less <before>, the total its thread
-# held as the try began: nothing when no count came since (the earlier try's own total is not this try's).
-cxsince() { # <now> <before>
-  [ -n "$1" ] || return 0; [ -n "$2" ] || { printf '%s\n' "$1"; return 0; }
-  jq -cn --argjson r "$1" --argjson b "$2" 'if $r == $b then empty else $r | with_entries(if (.value | type) == "number" then .value -= (($b[.key] | numbers) // 0) else . end) end' 2>/dev/null
-}
-# The usage of the Codex try whose stream is <output file>, from session file <file>'s running total <now>: less the
-# total that file held as the try began when the try resumed its thread (<output file>.cxbase, {file, total}, which
-# session1() writes for a resumed try alone), else <now> whole. session1(), watch() (its live usage) and stopped() read
-# it, as a resumed fix shares the build's session file: a resumed try with no new count used nothing, so its usage is
-# <now> with each count 0 (a line priced at $0, not one with no usage read, which the Board prices at a median).
-cxtry() { # <output file> <file> <now>
-  local b u
-  b=$(jq -cn --arg f "$2" 'first(inputs) | select(.file == $f) | .total | objects' "$1.cxbase" 2>/dev/null) || b=''
-  u=$(cxsince "$3" "$b")
-  if [ -z "$u" ] && [ -n "$b" ] && [ -n "$3" ]; then u=$(jq -c 'with_entries(if (.value | type) == "number" then .value = 0 else . end)' <<<"$3" 2>/dev/null); fi
-  [ -z "$u" ] || printf '%s\n' "$u"
-}
+cxtotal() { grep '"token_count"' "$1" | jq -Rc 'fromjson? | select(.payload.type? == "token_count") | .payload.info.total_token_usage | objects' | tail -n 1; } # <file>
 # The totals by model the Claude session <id> had before a try resumes it, as <worktree>.out.clbase ({id, total}),
 # for SESSIONREAD (its named argument clb, clbaseof()), which takes them off the try's result's modelUsage (the
 # session's totals so far): the larger of what <worktree>.out gives (CLMU: the step's try before, when it ran that

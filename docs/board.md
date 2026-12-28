@@ -533,6 +533,8 @@ that all projects use, of the machine's limit. With no limit for the machine, **
 bar, and its hover text says there is no limit for the machine. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
 figures can differ. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
 follows when steps have no price. Point at a measure to read its full words.
+When Codex resumes a session, the Board charges each round only for its own tokens. Conveyor subtracts the
+previous thread total when Codex gives a running total. It uses a count for one turn as it stands.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the cost measure shows "$412.30 of
 $800.00" with a bar, and the **Cost today** tile shows "of $800.00" after its figure. On a desktop the name, the state
 chip and the two measures are one line. On a phone the same parts wrap onto more lines.

@@ -10,9 +10,8 @@ from pylib import codexstream
 
 
 class CodexStream(unittest.TestCase):
-    def test_resume_excludes_previous_spend_and_progress_messages(self):
+    def test_resume_leaves_thread_total_for_reader_and_excludes_progress_messages(self):
         total = {"inputTokens": 110, "cachedInputTokens": 15, "outputTokens": 40}
-        before = {"input_tokens": 100, "cached_input_tokens": 12, "output_tokens": 30}
         notifications = [
             ("item/completed", {"item": {"type": "agentMessage", "id": "a", "text": "progress"}}),
             ("item/completed", {"item": {"type": "agentMessage", "id": "b", "text": "page"}}),
@@ -21,10 +20,10 @@ class CodexStream(unittest.TestCase):
         ]
         lines = (json.dumps({"method": method, "params": params}) for method, params in notifications)
         with patch("sys.stdout", new_callable=io.StringIO) as out:
-            codexstream.events(lines, "thread", "2", before)
+            codexstream.events(lines, "thread", "2")
         page, end = map(json.loads, out.getvalue().splitlines())
         self.assertEqual(page["item"]["text"], "page")
-        self.assertEqual(end["usage"], {"input_tokens": 10, "cached_input_tokens": 3, "output_tokens": 10})
+        self.assertEqual(end["usage"], {"input_tokens": 110, "cached_input_tokens": 15, "output_tokens": 40})
 
     def test_missing_deltas_fall_back_until_version_changes(self):
         def schema(args, **_):

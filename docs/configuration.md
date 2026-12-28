@@ -1220,6 +1220,10 @@ run `conveyor.sh heals fix land <run id>` or click **Land the saved work** twice
 
 ## Dollar limits
 
+When Codex resumes a session, only the new tokens count toward the limits. If Codex gives the total for the
+thread, Conveyor subtracts the previous counts for fresh input, cache writes, cache reads and output.
+If Codex gives the counts for the turn alone, Conveyor uses them as they are.
+
 The rules `cardusd` and `issueusd` set the most a card can spend, and the most all the cards of one issue can spend
 together. Each is a whole number of dollars from 1 to 100000, or `off`. At first `cardusd` is 10 and `issueusd` is 25.
 `conveyor.sh control rules cardusd=<dollars|off>` and `conveyor.sh control rules issueusd=<dollars|off>` set them.

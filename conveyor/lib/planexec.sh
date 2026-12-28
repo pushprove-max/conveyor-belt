@@ -7,7 +7,7 @@
 # seat's file is removed once it is priced, before another seat starts (prvgroup() of lib/planreview.sh). Bug: a seat
 # run with --ephemeral that timed out left no usage, so its spend had no price and the plan ran nothing more.
 planexec() {
-  local d a partial=() thread='' roll total args=() stream=()
+  local d a partial=() thread='' prev roll args=() stream=()
   if [ "${5:-}" = mockup ]; then partial=(--include-partial-messages); fi
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
   case $1 in
@@ -17,9 +17,9 @@ planexec() {
     codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
       cd "$4" && codexargs && codexsb read-only || exit 1
       args=(--json --skip-git-repo-check "${CODEX_SB[@]}")
-      if [[ ${5:-} != resend && ${5:-} != repair && -n ${6:-} ]] && thread=$(cxthread "${6%/*}/$(($7 - 1)).out") && roll=$(cxroll "$thread") && [ -n "$roll" ]; then
-        total=$(cxtotal "$roll")
-        jq -cn --arg f "$roll" --argjson t "${total:-null}" '{file: $f, total: $t}' > "$6.out.cxbase" || exit 1
+      if [[ ${5:-} != resend && ${5:-} != repair && -n ${6:-} ]] && prev=${6%/*}/$(($7 - 1)).out \
+        && thread=$(cxthread "$prev") && roll=$(cxroll "$thread") && [ -n "$roll" ]; then
+        cxbase "$6.out" "$thread" "$roll" "$prev.cxthread" || exit 1
         args=("${CODEX_SB[@]}" resume "$thread" --json --skip-git-repo-check)
       else thread=''; fi
       if [[ ${5:-} = mockup ]]; then
