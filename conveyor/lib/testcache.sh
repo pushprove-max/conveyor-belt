@@ -43,15 +43,21 @@ cachesums() { # <worktree>
     && git -C "$1" hash-object --no-filters --stdin-paths < "$d/entries" > "$d/hashes" && paste "$d/hashes" "$d/lines"; } || rc=1
   rm -rf "$d"; return $rc
 }
+tc_testfiles() { # <worktree>
+  git -C "$1" -c core.quotePath=false ls-files | testpaths
+}
+tc_testkeys() { # test paths on stdin
+  local f k
+  while IFS= read -r f; do
+    k=$(tc_key "$f") || exit 1
+    printf '%s\t%s\n' "$k" "$f"
+  done
+}
 # Latest repository inputs by test. Only tc_check can establish a hit.
 tc_allreads() ( # <worktree>
   set -o pipefail
   [ -d "${ST:?}/testcache/v1" ] || return 0
-  local f k
-  git -C "$1" -c core.quotePath=false ls-files | testpaths | while IFS= read -r f; do
-    k=$(tc_key "$f") || exit 1
-    printf '%s\t%s\n' "$k" "$f"
-  done | python3 -IS "${CODE:-$HERE}/pylib/testdeps.py" reads "$ST/testcache/v1"
+  tc_testfiles "$1" | tc_testkeys | python3 -IS "${CODE:-$HERE}/pylib/testdeps.py" reads "$ST/testcache/v1"
 )
 # The test line of a card that reuses the whole pass its tests had on the change it still holds (testedhere(),
 # cardlanding() in lib/cardland.sh). Its why names each test file that pass kept
@@ -131,7 +137,7 @@ tc_links() { # <worktree>
 # $ST/testcache/v1/, named <key>-<digest> or <key>-<card HEAD>-<digest> (tc_key(), tc_digest()), that holds
 # the run's read manifest (cachedeps(), with fingerprints on outside reads). tc_check() keeps a test off when one of its kept
 # manifests, hashed again in the worktree, gives the digest it is kept under: each file it read, each path it found
-# missing and each folder it listed is as it was at that pass. The TC_KEEP passes used last are kept (tc_prune()). The
+# missing and each folder it listed is as it was at that pass. tc_prune protects each file's candidates. The
 # digest holds the test's command (TC_CMD, set by the caller), the values of the environment names in TC_ENV and the
 # version of each tool in TC_TOOLS (installed apart from bash and the system, so an update of one changes no other
 # input: each tool .conveyor/test-machine.sh installs on its own, as the tracer does not record its paths). The manifest is hashed after the run, so a test that changes a file of the repository that it read is not one to keep.
@@ -308,12 +314,29 @@ tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
   tmp=$(mktemp "$dir/.$k.XXXXXXXX") || return 1
   printf '%s\n' "$l" > "$tmp" && h=$(tc_digest "$1" "$2" "$l" "$tmp" store) &&
     mv -f "$tmp" "$dir/$k-$h" || { rm -f "$tmp"; return 1; }
-  TC_STORED=$k-$h; [ "${TC_NOPRUNE:-}" = 1 ] || tc_prune "$dir"
+  TC_STORED=$k-$h; [ "${TC_NOPRUNE:-}" = 1 ] || tc_prune "$dir" "$1"
 }
-# Of the passes in the folder, the TC_KEEP stored or hit last (the file's time) stay; the others are removed. Hidden
-# files (a pass being written) are not counted. Two prunes side by side remove the same files.
-tc_prune() { # <folder>
-  local f
+# Main, cards and pushes share the reserve. Hash each live path once across all checkouts.
+tc_prune() { # <folder> <worktree>
+  local f wt live ordered
+  local -a passes=("$1"/*)
+  [ "${#passes[@]}" -gt "$TC_KEEP" ] || return 0
+  # A pass added during discovery can belong to a worktree we have not seen.
   # shellcheck disable=SC2012 # the names contain only hex digits and hyphens
-  ls -t "$1" | tail -n +$((TC_KEEP + 1)) | while IFS= read -r f; do rm -f "$1/$f"; done
+  ordered=$(ls -t "$1") || return 1
+  live=$(set -o pipefail
+    git -C "$2" worktree list --porcelain -z | while IFS= read -r -d '' wt; do
+      [[ $wt == 'worktree '* ]] || continue
+      wt=${wt#worktree }
+      [ -e "$wt/.git" ] || continue
+      tc_testfiles "$wt" | while IFS= read -r f; do
+        if [ -f "$wt/$f" ]; then printf '%s\n' "$f"; fi
+      done || exit 1
+    done | LC_ALL=C sort -u | tc_testkeys | cut -f1) || return 1
+  awk -F- -v keep="$TC_KEEP" -v reserve="$TC_CANDIDATES" '
+    FILENAME == ARGV[1] { live[$0] = 1; next }
+    ($1 in live) && ++seen[$1] <= reserve { keep--; next }
+    { extra[++n] = $0 }
+    END { for (i = 1; i <= n; i++) if (i > keep) print extra[i] }
+  ' <(printf '%s\n' "$live") - <<<"$ordered" | while IFS= read -r f; do rm -f "$1/$f" || exit 1; done
 }

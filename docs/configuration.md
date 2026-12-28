@@ -1015,10 +1015,19 @@ package files in each parent folder up to the checkout root. The test runs again
 Conveyor keeps no pass if any linked folder the test reads has no matching file or is absent from the table.
 Keep the linked dependencies in sync with the package files. Conveyor does not check each file inside the link.
 
+Conveyor keeps the eight most recent passes of each current test file, or all its passes if it has fewer.
+A file counts while it exists on main or in any linked worktree.
+Passes for removed files and older cache formats count toward the store limit without a reserved place.
+It fills the space left in the store with the passes it used most recently. The store can exceed
+5,000 passes to keep each file's share.
+
+For a test that starts Bubblewrap (`bwrap`), Conveyor checks the files that the test read in the
+sandbox at their paths outside it. For a bind that copies a file, the whole source file counts.
+
 These test files always run:
 
 - a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);
-- a file that starts Bubblewrap (`bwrap`). Conveyor cannot check that the trace includes every read inside the sandbox.
+- a file whose sandbox hides reads or prevents Conveyor from checking the trace;
 - a file that reads an input that Conveyor cannot read again or that changes
   between the test's read and the cache check. The run log names the test file, the path and the reason.
 - each file of a run of failed cases alone.

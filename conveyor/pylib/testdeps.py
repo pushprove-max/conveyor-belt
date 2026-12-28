@@ -76,6 +76,7 @@ def parse(manifest: str, store: bool, root: bytes, parser: str, reads: bool = Fa
     lines: set[bytes] = set()
     outside: dict[bytes, tuple[int, bytes]] = {}
     code = {}
+    launches = {}
     end = 0
     with open(manifest, "rb") as source:
         for number, row in enumerate(source, 1):
@@ -84,6 +85,14 @@ def parse(manifest: str, store: bool, root: bytes, parser: str, reads: bool = Fa
                 continue
             key, sep, expected = line.partition(b"\t")
             kind, space, path = key.partition(b" ")
+            if store and re.fullmatch(rb"[BA] [1-9][0-9]*\n", row):
+                if kind == b"B" and path not in launches:
+                    launches[path] = number
+                elif kind == b"A" and path in launches:
+                    del launches[path]
+                else:
+                    raise ValueError(f"line {number}: unexpected sandbox trace event")
+                continue
             if store and re.fullmatch(rb"N [1-9][0-9]*", line):
                 end = max(end, int(path))
                 continue
@@ -117,6 +126,8 @@ def parse(manifest: str, store: bool, root: bytes, parser: str, reads: bool = Fa
             else:
                 lines.add(key)
 
+    if launches:
+        raise ValueError(f"line {next(iter(launches.values()))}: sandbox did not confirm tracing")
     for key in list(lines):
         if key.startswith(b"S "):
             lines.remove(key)
