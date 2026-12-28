@@ -92,7 +92,7 @@ test('Live Floor keeps one push per project and sends Push now for the waiting p
   next(w, d);
   assert.equal(running.querySelector('details').open, false);
   assert.equal(running.querySelector('.fact-measure').textContent, started, 'failure must keep the push start time');
-  assert.match(running.textContent, /first\.test.*Main is red \(abcdef0\).*building.*In this push \(4\).*Waiting for the next push \(3\)/);
+  assert.match(running.textContent, /Commitabcdef0.*first\.test.*Fix cardin Build.*In this push \(4\).*Waiting for the next push \(3\)/);
   w.reply = record({});
   const now = () => waiting.querySelector('[data-act="push-now"]');
   now().click();
