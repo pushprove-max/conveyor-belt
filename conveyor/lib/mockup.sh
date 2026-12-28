@@ -12,7 +12,8 @@
 # lib/ghlimit.sh; a slice's parent is the read cardopen() made, SLICEJ, bug: a second read that GitHub's limit refused
 # sent the slice back to the queue; one that read did not get is read again and kept only as the owner approved its
 # text, ownedtext(), lib/paths.sh, so a parent held after the yes, or never released and not the owner's, gives no
-# mockup), and none is read when no mockup is stored. An issue up the chain that cannot be read gives no mockup
+# mockup). The search takes the nearest attached files and can read parents for those files alone, even when
+# no mockup is stored. An issue up the chain that cannot be read gives no mockup
 # (said on stderr), as before the chain was read; one GitHub's limit refused fails with 3, printing that issue's number,
 # so cardopen() (lib/card.sh) gives the card back and names it. Any other card of issue 0 gets none. A copy left from an earlier start is removed first.
 # Sourced by lib/card.sh.
