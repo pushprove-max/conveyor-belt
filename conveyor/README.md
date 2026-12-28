@@ -1698,7 +1698,9 @@ limit fired is kept as a result), or a run that wrote logs in
 test file and whose output names no failing case, so its only failure is the test command itself. It is also a failed
 run that logged the line `TESTRUN host<TAB><file><TAB><why>`, also when another file of the run failed: the runner
 did not start that file because of a problem of the host, such as no room in the temp space, so the run is not whole.
-The reason is the first such why. A card's run that passes is also a run with no result when its list names cases of a file, the file's runner writes case
+The reason is the first such why. A run also gives no result if the test command exits with code 126 or 127.
+When Conveyor runs each file alone, it reads that exit from `TESTRUN cannotrun<TAB><file><TAB><exit>`.
+A card's run that passes is also a run with no result when its list names cases of a file, the file's runner writes case
 records (see below), and no record is of that file: the filter ran no case. Before the step runs again, Conveyor records
 what that run passed in `<worktree>.rerun`, keeps its `off` lines (flaky cases and cache hits), removes that file's
 `ok`, `fail` and `pass` lines, and adds a `fail` line with no case for that file. The next try skips the files that
@@ -1729,8 +1731,10 @@ test-fix round.
 Before a failure goes to the fix session, what still did not pass after the run again runs on main (a fix session cannot repair main or the
 machine): in a worktree of main's commit as it is now, on a test
 slot, each failing file alone through the pack's `test.fileCommand`, its `CONVEYOR_TEST_RERUN` list naming every
-other file of the card's runs as passed. Each
-failure gets a verdict:
+other file of the card's runs as passed. If neither run names a failed case, each must report a
+`FAIL: <why>` line or a failure location in a stack trace for that file. Otherwise the failure
+stays with the card because the runner may have stopped before it started a test.
+Each failure gets a verdict:
 
 - **main**: the same case failed on main too (a timeout or a kill there says nothing of the case), an input of its
   file changed since its last recorded pass, and a control passed beside it, no control could run, or main changed

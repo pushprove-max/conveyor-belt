@@ -2,8 +2,10 @@
 # A card's failures that are not its own: what still did not pass runs again on main (verdicts()), a failure the machine
 # makes holds the loop (machinehold(), the repair lane: repairlane()), and a case that fails on main goes to the fix
 # card of main's commit (mainred(), redpick(), redrun()), while the cards it fails wait for main (mainwait()). Sourced by lib/testrun.sh.
+# A file exit alone can be a startup failure. An unnamed test can still report a failure line or location.
 MAINFAILJQ='def mainfail($x; $stops): .file == $x.file and
-  ((.cases == [] and $x.case == null) or any(.cases[]; .timedOut != true and
+  ((.cases == [] and $x.case == null and (.fail or .at)) or
+   any(.cases[]; .timedOut != true and
     (.name == $x.case or ($x.case == null and ($x.file | IN($stops[]))))));'
 # Before a card's failure goes to its fix session (card()), what still did not pass after the run again runs on main
 # (the owner, 2026-11-14: a fix session cannot repair main or the machine): in a worktree of main's commit as it is now
@@ -12,7 +14,7 @@ MAINFAILJQ='def mainfail($x; $stops): .file == $x.file and
 # naming every other file of the card's runs as passed (those of its last run, and those its own list names) and, of a
 # file with failing cases, those cases; a file that failed naming no case or ran out of time, as `fail\t<file>` with no
 # case (the command runs it whole: on main's clean tree nothing else selects it). Each failure's verdict, as notpassed() names it:
-# - main: the same case (or the same file failing naming no case) failed on main too, an input of its file changed
+# - main: the same case or unnamed file failure occurred on main too, an input of its file changed
 #   since its last recorded pass (the file has no pass in the test results cache with main's content: mainhits()),
 #   and a control passed beside it, or no control could run (below), or a change to main explains it (mainchanged()). A timeout or a kill on main says nothing of the case.
 #   A file the card's run ran out of time in (a unit naming no case) failed on main too when main's run failed that file
@@ -88,6 +90,7 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
      ($u[] | . as $x | {case: (if .case == null then .file else "\(.file): \(.case)" end), file,
        # An unnamed stop can match any failure in that file on main, but never another timeout.
        verdict: (if $m != null and ($x | IN($um[])) and any($m.files[]?; mainfail($x; $lt))
+         and ($x.case != null or ($x.file | IN($lt[])) or any($l.files[]?; mainfail($x; [])))
          then (if $x.file | IN($h[]) then "machine" elif $ctl == [] or $ctl - $cf != [] then "main" else "controls" end)
          elif $x.file != "" and ($x | IN($um[]) and IN($late[])) then "slow" else "card" end)}
        + if $x.file | IN($nt[]) then {why: "no test file: a selection error"} elif $x.file | IN($nf[]) then {why: "the runner found no tests in it: a selection error"} else {} end)]') || v='[]'

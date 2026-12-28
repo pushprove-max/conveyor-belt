@@ -804,12 +804,26 @@ noresult() { # <worktree> <exit> <file>...
   done
   return 1
 }
+# fileeach exits 1 even when a file command could not start. Its log keeps the command's exit.
+cannotrun() { # <exit> [log...]
+  case $1 in 126|127) echo "the test command could not run (exit $1)"; return 0 ;; esac
+  shift
+  [ "$#" -gt 0 ] || return 1
+  awk -F '\t' '$1 == "TESTRUN cannotrun" {
+    if (NF != 3 || $2 == "" || $3 !~ /^(126|127)$/)
+      printf "%s:%d: invalid TESTRUN cannotrun record\n", FILENAME, FNR
+    else printf "the test command could not run (exit %s, for %s)\n", $3, $2
+    found = 1
+    exit
+  } END { exit !found }' "$@"
+}
 # A card's test run that failed with no result (card(): it proves nothing, so none of it runs on main, goes to the
 # main-red record, a wait for main or a fix session; the test step runs again): it was killed by a signal (an exit
 # over 128: the service stopping or restarting), or its time ran out with no test file begun and not ended and none
 # failed (the runner itself, not a test, ran out of time; a file that failed and then ran out of time in its runner's
 # cleanup is a result), or its runner wrote logs that name nothing it ran (no `TESTRUN`, `== ` or `-- ` line), or its only failure is the test command itself (testfails()'s name for a run that logged no file, when its
-# output names no failing case either), or a host problem kept a file from starting, whatever else failed (hostonly()). Or it
+# output names no failing case either), or a host problem kept a file from starting (hostonly()), or a command
+# could not run (exit 126 or 127, including a file's TESTRUN cannotrun record), whatever else failed. Or it
 # passed with a file whose filter ran no case (nocases(): <worktree>.noresult). Prints why; fails on a result, as a run that passed with a changed test file that ran no case is (<worktree>.zerocase, nocasewhy(): lib/zerotests.sh).
 voidrun() { # <worktree> <exit>
   local l=() f cmd h
@@ -825,6 +839,7 @@ voidrun() { # <worktree> <exit>
   [ ${#l[@]} -gt 0 ] && ! grep -qE '^(TESTRUN |== |-- )' "${l[@]}" 2>/dev/null && { echo "exit $2: the runner's logs name no test it ran"; return 0; }
   # cardfailed() (lib/cardland.sh) reads this reason's start, with hostwaited(), to leave such a run out of its count of runs with no result.
   [ ${#l[@]} -eq 0 ] || ! h=$(hostonly "${l[@]}") || { echo "exit $2: a problem of the host, not of a test: $h"; return 0; }
+  if h=$(cannotrun "$2" "${l[@]}"); then echo "exit $2: $h"; return 0; fi
   # Logs that name tests it ran are a result: the command failed on a check of its own (a lint, shellcheck, a map
   # check), which its output says and a fix session can act on (#195 was blocked three times for its own warnings).
   [ ${#l[@]} -eq 0 ] || return 1
