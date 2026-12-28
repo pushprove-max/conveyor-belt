@@ -15,6 +15,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltestcases.sh"
 
 # Changing the batch rule must not let an unchanged failing test through on the same commit.
 t_pushswitchfailed() {
@@ -59,6 +60,17 @@ t_pushownfolder() {
   [ "$(cat "$STUB/ran")" = "$tip __tests__/a.test.js" ] &&
     [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||
     fail "push ran data or a helper: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+}
+
+# Bug it catches: push-now gave its PUSHBY to each test file it ran, so a test of the push rule pushed with the rule off
+# and failed, and the push stopped.
+t_pushnowenv() {
+  pushfix true
+  # shellcheck disable=SC2016 # expanded by the stand-in runner
+  echo 'echo "$1 ${PUSHBY-unset}" >> "$STUB/ran"' > "$STUB/one"
+  loop push-now > "$T/$CASE/push.out" 2>&1 || fail "push-now failed: $(cat "$T/$CASE/push.out")"
+  ftpushdone
+  [ "$(sort -u "$STUB/ran")" = 'lib/cart.test.js unset' ] || fail "push-now gave its own variables to the test file: $(cat "$STUB/ran" 2>&1)"
 }
 
 # After a failed push only the failed file and the test files a later landing changed run: a file that just links to the

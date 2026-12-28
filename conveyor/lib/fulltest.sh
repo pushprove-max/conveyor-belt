@@ -334,7 +334,8 @@ pushnow() {
   # The push file names this job while it pushes (pushing()), and push() clears it and writes the push's result, by now, at the end (pushlast());
   # $PUSHNOW_LOG gets push()'s line naming the push's own log at once. The job is a process group of its own, as a full test run is (fulltest()).
   set -m; ( set +m; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2
-    RELKEPT=$hk PUSHBY=now push "$c" "$n" ) > "$PUSHNOW_LOG" 2>&1 < /dev/null 8>&- &
+    # Set, not given on push's line: bash exports those to the test files, whose own pushes then ignored the push rule.
+    RELKEPT=$hk; PUSHBY=now; push "$c" "$n" ) > "$PUSHNOW_LOG" 2>&1 < /dev/null 8>&- &
   set +m; exec {hk}>&-
   echo "conveyor: main (${sha:0:12}) is being pushed through the pre-push hook, with no full test run"
 }
@@ -370,9 +371,9 @@ fullline() { jq -c --arg t "$(clock)" --arg i "$(od -An -N6 -tx1 /dev/urandom | 
 # lib/push.sh), not an older push line's reason; when a release run refused it (push() exit 3), that reason (RELNOPUSH);
 # else the reason of the card's last push line.
 fullpush() { # <commit> <card> <issue>
-  local rc t w
+  local rc t w PUSHBY=full # not on push's line: see push-now
   t=$(date -u +%FT%TZ)
-  PUSHBY=full push "$2" "$3" "$1" > /dev/null 2>&1; rc=$?
+  push "$2" "$3" "$1" > /dev/null 2>&1; rc=$?
   if atorigin "$1"; then echo '{"ok":true,"reason":null}'
   elif w=$(jq -er --arg c "$2" --arg t "$t" 'select(.by == "full" and .card == $c and .started == false and .time >= $t) | .why // empty' "$PUSHFULL" 2>/dev/null); then
     jq -cn --arg r "$w" '{ok: false, reason: $r}'
