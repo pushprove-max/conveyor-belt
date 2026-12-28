@@ -190,9 +190,10 @@ window.DASH_APP.panel({
       }
       // Each Last push row with landed cards not pushed has the row's Push landed and Push now: the pair greys a button
       // that cannot work now and says why, so the row does not guess that from the push's state.
-      const pair = r.unpushed.length ? lastPair(r) : null;
+      const pair = r.unpushed?.length ? lastPair(r) : null;
       // A failing push: one line of how long and which check, its output under "Show output" (drawn when opened: lazy).
-      if (r.pushFailingSince) {
+      if (r.pushing?.unknown) check(`Last push${of}`, ctx.chip('Unknown', 'warn'), plain(r.pushing.unknown));
+      else if (r.pushFailingSince) {
         const e = r.pushError || {}, line = h('span', 'detail');
         line.append('Push failing for ', ctx.since(r.pushFailingSince, ''), typeof e.check === 'string' && e.check ? `: ${e.check} failed` : '');
         // A failed check's fix card (pushError.fix) that leaves the owner nothing to do (needsYou false) keeps it out of Needs you.
@@ -206,7 +207,7 @@ window.DASH_APP.panel({
               : `Conveyor is not running, so it does not push it. To push it, ${steps.pushHow(pair) || 'use Push now'}.`}`
               : `Conveyor's fix card ${fx.card || 'for it'} is ${fx.state === 'queued' ? 'queued' : `at ${fx.state}`}. The push waits until a fix lands on main. When that card lands, Conveyor pushes if Auto-push landed cards is on. If it is off, ${steps.pushHow(pair) || 'use Push now'}.`)
             : 'It is in Needs you. The push waits until a fix lands on main, and Conveyor does not try it again before that.';
-      } else if (r.unpushed.length) {
+      } else if (r.unpushed?.length) {
         check(`Last push${of}`, ctx.chip(`${r.unpushed.length} not pushed`, 'warn'), 'oldest landed', ctx.since(r.unpushed[0].since, ' ago'), pair).next = `Conveyor pushes after each landing. If Auto-push landed cards is off, ${steps.pushHow(pair) || 'Push landed on the Overview tab pushes them'}.`;
       } else check(`Last push${of}`, ctx.chip('All pushed', 'ok'), r.lastPushAt ? 'pushed' : 'no push recorded', r.lastPushAt ? ctx.since(r.lastPushAt, ' ago') : null);
       if (r.stuck.length) {

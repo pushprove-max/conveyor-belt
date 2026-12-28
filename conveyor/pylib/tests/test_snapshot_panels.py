@@ -686,6 +686,14 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(cu["host"], {"name": "devbox", "version": None, "commit": None})
         self.assertIsNone(doc["panels"]["machine"]["data"])
 
+    def test_health_does_not_turn_an_unreadable_push_into_a_live_one(self):
+        conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
+        unknown = {"unknown": "Cannot read push records"}
+        conv["records"][0]["snap"]["health"].update(pushing=unknown, unpushed=None)
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        for data in (self._run_py_panels("full", paths), self._run_jq_panels("full")):
+            self.assertEqual(json.loads(data)["panels"]["health"]["data"]["records"][0]["pushing"], unknown)
+
     def test_standalone_health_dropped_restart_reason(self):
         conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
         conv["records"][0]["snap"]["health"]["restartWait"] = "the issue check"

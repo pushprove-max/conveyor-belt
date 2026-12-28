@@ -123,6 +123,19 @@ test('Pulse shows no Push failed on a retry and leaves later landings out of the
   assert.equal(view.groups[0].push.waiting[0].card, 'c1');
 });
 
+test('Pulse uses current push membership over stale tracks and never calls unreadable progress idle', () => {
+  const repo = 'one';
+  const cards = ['todo', 'now'].map((state, i) => ({ repo, card: 'c' + i, pushed: false,
+    track: { steps: [...Array(5), { state }] } }));
+  const data = { repo, unpushed: cards, pushing: { cards: [cards[0]], stage: 'tests' } };
+  const read = () => window.UNITS.read({ board: { data }, landed: { data: { cards } } });
+  const { current, waiting } = read().groups[0].push;
+  assert.deepEqual([current[0].card, waiting[0].card], ['c0', 'c1']);
+  data.pushing = { unknown: 'Cannot read push records' };
+  assert.equal(read().groups[0].push.text, data.pushing.unknown);
+  assert.equal(read().canPush, false);
+});
+
 test('Pulse dates a failed push from failure even when the start was earlier or unrecorded', () => {
   const repo = 'one', pushError = { time: '2026-01-01T00:39:00Z' };
   const board = { data: { repo, unpushed: [{ card: 'c1' }] } };

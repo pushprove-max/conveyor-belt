@@ -45,6 +45,7 @@
     return el;
   }
   function tickTimes(root) {
+    for (const el of root.querySelectorAll('[data-push-updated]')) el.textContent = window.UNITS.pushAge(el.dataset.pushUpdated);
     for (const el of root.querySelectorAll('[data-age-iso]')) {
       const next = formatAge(el.dataset.ageIso, {
         offset: Number(el.dataset.ageOffset) || 0,
@@ -58,8 +59,7 @@
       el.classList.toggle(el.dataset.warnClass || 'accent-warn', stepWarn(el.dataset.warnSince));
     }
   }
-  function meter(done, of, caption, ariaLabel = caption) {
-    const el = h('progress');
+  function meter(done, of, caption, ariaLabel = caption, el = h('progress')) {
     el.max = of;
     el.value = done;
     el.setAttribute('aria-label', ariaLabel);
@@ -268,15 +268,32 @@
     for (const c of v.belt) out.append(row(label(c), activity(c, true), part('tag subdued', c.tool), dim(c.since && clock(c.since))));
   }
 
-  function pushes(out, v) {
+  function pushes(out, v, body) {
+    const previous = new Map(Array.from(body.querySelectorAll('[data-push-key]'), el => [el.dataset.pushKey, el]));
     for (const { repo, push: p } of v.groups) {
       const head = band('Push', join(repo, p.head));
       if (p === v.groups[0].push) head.id = 'push';
-      const status = line('row pb-head', part('tag ' + p.tone, p.tag), part(p.tag === 'Pushed' ? 'mono grow' : 'grow', p.text));
+      const status = previous.get(repo) || line('row pb-head', part(''), part(''));
+      status.dataset.pushKey = repo;
+      const [tag, count] = status.children;
+      tag.className = 'tag ' + p.tone;
+      tag.textContent = p.tag;
+      count.className = p.tag === 'Pushed' ? 'mono grow' : 'grow';
+      count.textContent = p.text;
+      while (status.children.length > 2) status.lastElementChild.remove();
       if (p.at) status.append(ageSpan('muted', p.at, { suffix: p.running ? '' : ' ago' }));
       else if (p.tag !== 'Waiting' && p.tag !== 'not known') status.append(dim('not known'));
+      if (p.updated) {
+        const age = part('warn', window.UNITS.pushAge(p.updated));
+        age.dataset.pushUpdated = p.updated;
+        status.append(age);
+      }
       out.append(head, status);
-      if (p.bar) out.append(line('row pb-bar', meter(p.bar.done, p.bar.chosen, null, p.bar.progress)));
+      if (p.bar) {
+        const bar = meter(p.bar.done, p.bar.chosen, null, p.bar.progress, previous.get(repo + '/bar'));
+        bar.dataset.pushKey = repo + '/bar';
+        out.append(line('row pb-bar', bar));
+      }
       for (const [key, value] of p.facts) out.append(line('row pb-fact', dim(key), part(key === 'First failure' ? 'mono' : 'grow', value)));
       for (const [name, cards] of [['In this push', p.current], ['Waiting for the next push', p.waiting]]) {
         if (!cards.length) continue;
@@ -284,11 +301,12 @@
         const summary = h('summary', '', name + ' ');
         summary.append(dim(cards.length));
         fold.append(summary);
-        fold.open = open.has(key);
+        fold.dataset.pushKey = key;
+        fold.open = previous.get(key)?.open ?? open.has(key);
         fold.ontoggle = () => fold.open ? open.add(key) : open.delete(key);
         for (const c of cards) fold.append(line('row pb-item', dim(c.time ? clock(c.time) : 'not known'), label(c),
           part('grow', c.title || 'not known')));
-        out.append(fold);
+        out.append(previous.get(key)?.isEqualNode(fold) ? previous.get(key) : fold);
       }
     }
   }
@@ -338,7 +356,7 @@
     if (tab === 'needs' || tab === 'board') needs(out, v, select, tab === 'board');
     if (tab === 'belt' || tab === 'board') builds(out, v, tab === 'belt');
     if (tab === 'board') {
-      pushes(out, v);
+      pushes(out, v, body);
       picks(out, v);
     }
     if (tab === 'landed' || tab === 'board') landings(out, v, tab === 'landed');

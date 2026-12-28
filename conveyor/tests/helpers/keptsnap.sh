@@ -16,6 +16,16 @@ keptline() {
     '{card: $c, issue: $n, step: $s, time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "r"} * $x' >> "$ST/cards.jsonl" \
     || fail "the line $3 of $1 could not be written"
 }
+# Kept reads now derive the failure from its landing and push records.
+keptpushfailure() {
+  local sha c=c20261116T100000-r-1
+  git -C "$R" commit -q --allow-empty -m landing || fail "no landing"
+  sha=$(git -C "$R" rev-parse HEAD)
+  keptline "$c" 1 picked 2026-11-16T09:00:00Z
+  keptline "$c" 1 landed 2026-11-16T10:00:00Z "{\"sha\":\"$sha\",\"product\":true}"
+  keptline "$c" 1 push 2026-11-16T10:01:00Z '{"result":"fail","kind":"check","check":"x","sha":"aaaa"}'
+  jq -cn --arg c "${1:-}" '{reds:[{push:{check:"x"},card:(if $c == "" then null else $c end)}]}' > "$ST/mainred.json"
+}
 # keptread holds the build and GitHub locks so `loop snapshot` cannot refresh the kept snapshot.
 keptread() {
   local a b rc

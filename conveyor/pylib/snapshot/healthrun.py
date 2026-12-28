@@ -21,11 +21,14 @@ ENDS = re.compile(r"^#{1,2}[ \t\r\n\f\v]")
 PLANLINE = re.compile(r"^Plan: [A-Za-z0-9][A-Za-z0-9._-]{0,63} [0-9a-f]{12}$")  # a plan's filing's line, no wording as the body's last (SEE)
 
 
+def healthlines(lines):
+    return views.health(views.records("".join(x + "\n" for x in lines).encode("utf-8", "surrogateescape")))
+
+
 def recs(f, k):
     """Read the health fields of cards and retries once per build."""
     if k.health is None:
-        k.health = tuple(views.health(views.records("".join(x + "\n" for x in lines).encode("utf-8", "surrogateescape")))
-                         for lines in (k.cards, k.retried))
+        k.health = tuple(healthlines(lines) for lines in (k.cards, k.retried))
     return k.health
 
 def section(body):

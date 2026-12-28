@@ -47,6 +47,11 @@ const running = (o) => (b) => {
 };
 const state = (w) => shown(w, 'board-push').querySelector('[data-push="landed"] .board-push-state');
 
+test('Push & Checks shows a read error instead of a running pre-push hook', () => {
+  const w = page(b => { b.unpushed = null; b.pushing = { unknown: 'Cannot read push records' }; });
+  assert.equal(state(w).textContent, 'Cannot read push records');
+});
+
 // Bug it catches: the running view showed the last push's ahead, counted from that push's main commit, so a first
 // push (no pushLast) and the landings since the last push showed no count. It shows the push's own count now.
 test('a push in progress says how far main is ahead, with no push ended before it', () => {

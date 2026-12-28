@@ -382,6 +382,8 @@ def _panel_belt3d(records, cerr, host_name, belt, waiting, blocked, landed):
 def _health_record(r):
     h = g(r, "snap", "health")
     pg = g(h, "pushing")
+    if isinstance(pg, dict):
+        pg = {"unknown": pg["unknown"]} if pg.get("unknown") else {"stale": pg.get("stale") is True}
     fl = g(r, "snap", "flaky")
     return {
         "repo": g(r, "repo"), "repoUrl": g(r, "repoUrl"), "lastPushAt": g(r, "lastPushAt"),
@@ -393,7 +395,7 @@ def _health_record(r):
         **({"recordError": h["recordError"]} if g(h, "recordError") else {}),
         "loop": g(h, "loop"), "guard": g(h, "guard"), "state": g(h, "state"),
         "newest": g(h, "newest"), "stuck": g(h, "stuck"), "unpushed": g(h, "unpushed"),
-        "pushing": {"stale": pg.get("stale") is True} if isinstance(pg, dict) else None,
+        "pushing": pg if isinstance(pg, dict) else None,
         "pushError": g(h, "pushError"), "pushFailingSince": g(h, "pushFailingSince"),
         "gh": g(h, "gh"), "ghReached": g(h, "ghReached"), "diskFreeKb": g(h, "diskFreeKb"),
         "builderCap": g(h, "builderCap"), "models": g(h, "models"), "cycles": g(h, "cycles"),

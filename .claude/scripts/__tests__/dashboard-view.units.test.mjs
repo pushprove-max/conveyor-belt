@@ -1697,12 +1697,14 @@ test('/pulse Pick order tags every row with its own project when more than one p
 
 // A running push used to sit under Pick order and replace each landing's cost.
 // When Pulse shows only one project, Pick order rows must carry no project tag.
-test('/pulse Pick order omits project tags when one project is shown', () => {
+test('/pulse Pick order omits project tags when one project is shown and live push progress keeps the open fold', () => {
   const w = pulseDom('https://example.com/pulse');
   try {
     const doc = w.document;
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    let feed;
+    mockFeed(w, s => { feed = s; });
     for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
     const snapshot = full();
     const cards = Array.from({ length: 8 }, (_, i) => ({
@@ -1721,7 +1723,7 @@ test('/pulse Pick order omits project tags when one project is shown', () => {
       others: {},
     };
     snapshot.panels.machine.data.projects = [{ repo: 'sample', mode: 'run', used: 0, cap: 2 }];
-    deliver(w, snapshot);
+    feed.emit('snapshot', snapshot);
 
     const head = doc.querySelector('#pick');
     assert.ok(head && !head.textContent.includes('sample'));
@@ -1746,6 +1748,20 @@ test('/pulse Pick order omits project tags when one project is shown', () => {
     for (const r of rows) {
       assert.ok(!r.textContent.includes('sample'), `single-project row must not name sample: ${r.textContent}`);
     }
+    const bar = doc.querySelector('.pb-bar progress');
+    const part = snapshot.panels.board, push = part.data.pushing;
+    push.files.done.push('b');
+    push.files.failed.push('b');
+    push.updated = new Date(Date.now() - 31000).toISOString();
+    feed.emit('panel', { id: 'board', rev: 2, part });
+    assert.equal(doc.querySelector('.pb-bar progress'), bar);
+    assert.equal(bar.position, 1);
+    assert.match(doc.querySelector('.pb-head').textContent, /2 of 2 test files · 1 failed.*Data .* old/);
+    assert.equal(doc.querySelector('.pb-fold[open]'), fold);
+    push.stage = 'hook';
+    feed.emit('panel', { id: 'board', rev: 3, part });
+    assert.match(doc.querySelector('.pb-head').textContent, /Push to GitHub/);
+    assert.equal(doc.querySelector('.pb-bar'), null);
   } finally {
     w.close();
   }

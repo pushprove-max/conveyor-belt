@@ -39,6 +39,7 @@ t_snapretryheld() {
 t_snappastcall() {
   local c=c20261117T100000-r-0 now
   setup '[]'
+  keptpushfailure
   now=$(utcat "$EPOCHSECONDS")
   keptsnap '{"belt": [], "health": {"loop": true, "pushError": {"kind": "check", "check": "x", "sha": "aaaa", "fix": {"card": null, "state": "queued", "needsYou": false}}}}'
   keptline "$c" 0 picked "$now" '{"mainRed": "aaaa"}'
@@ -46,6 +47,53 @@ t_snappastcall() {
   keptline "$c" 0 hiddenauthor "$now" '{"usage":{"output":100}}'
   keptread | jq -e --arg c "$c" '.health.pushError.fix | .card == $c and .state == "brief"' >/dev/null ||
     fail "the fix card $c did not stay at brief after a past call"
+}
+
+# A push that wrote no new card line stayed invisible until the next full build.
+t_snaplivepush() {
+  local c=c20261116T100000-r-1 sha now before run
+  setup '[]'
+  git -C "$R" commit -q --allow-empty -m landing || fail "no landing"
+  sha=$(git -C "$R" rev-parse HEAD)
+  now=$(utcat "$EPOCHSECONDS")
+  keptline "$c" 1 picked "$now"
+  keptline "$c" 1 landed "$now" "{\"sha\":\"$sha\",\"product\":true}"
+  loop snapshot --live --fresh >/dev/null || fail "no live snapshot"
+  before=$(cksum "$ST/snapshot.live.json")
+  local -x CONVEYOR_SNAPWHY=kept
+  run=$(jq -cn --argjson pid "$$" --arg t "$now" --arg sha "$sha" \
+    '{pid:$pid,since:$t,started:$t,sha:$sha,stage:"tests",files:{chosen:["a","b"],done:[],failed:[]}}')
+  echo "$run" > "$ST/pushing"
+  loop snapshot --live | jq -e --arg t "$now" --arg c "$c" '.health |
+    .pushing.stage == "tests" and .pushing.started == $t and [.pushing.cards[].card] == [$c] and
+    [.unpushed[].card] == [$c] and .pushing.updated != null' >/dev/null || fail "the push missed its landing"
+  jq '.files.done=["a"] | .files.failed=["a"]' <<<"$run" > "$ST/pushing"
+  loop snapshot --live | jq -e '.health.pushing.files | .done == ["a"] and .failed == ["a"]' >/dev/null || fail "old test progress"
+  echo '{' > "$ST/pushing"
+  loop snapshot --live 2>"$T/$CASE/bad-push" | jq -e '.health.pushing.unknown' >/dev/null || fail "an unreadable push looked idle"
+  grep -q 'pushing: invalid push record' "$T/$CASE/bad-push" || fail "missing push record diagnostic"
+  jq -cn --arg t "$now" '{time:$t,ok:false,started:true}' > "$ST/pushlast"
+  keptline "$c" 1 push "$now" "{\"sha\":\"$sha\",\"result\":\"fail\",\"reason\":\"rejected\"}"
+  rm -f "$ST/pushing"
+  loop snapshot --live | jq -e --arg t "$now" '.health | .pushing == null and .pushLast.ok == false and
+    .pushError.reason == "rejected" and .pushFails == 1 and .pushFailingSince == $t' >/dev/null ||
+    fail "the first failure lost its count or start time"
+  [ "$(cksum "$ST/snapshot.live.json")" = "$before" ] || fail "push progress rebuilt the snapshot"
+}
+
+# A kept read called a retried fix gone. A later success left the old failure time for the Foreman.
+t_snapretriedpush() {
+  local c=c20261117T100000-r-0
+  setup '[]'
+  keptline "$c" 0 picked 2026-11-17T10:00:00Z '{"mainRed":"aaaa"}'
+  mv "$ST/cards.jsonl" "$ST/retried.jsonl"
+  keptpushfailure "$c"
+  keptsnap '{"belt":[],"health":{"loop":true,"state":"running","pushFails":1,"pushFailingSince":"2026-11-16T10:01:00Z"}}'
+  keptread | jq -e --arg c "$c" '.health.pushError.fix | .card == $c and .state == "queued" and
+    .needsYou == false and .name == "Main is red (aaaa)"' >/dev/null || fail "retried fix lost its name or looked gone"
+  git -C "$R" update-ref refs/remotes/origin/main HEAD || fail "could not mark the landing pushed"
+  keptread | jq -e '.health | .pushError == null and .pushFails == 0 and .pushFailingSince == null' >/dev/null ||
+    fail "the successful push left a failure for the Foreman"
 }
 
 # land-branch left the old part in Needs you and Foreman's blocked lists. Keep the preceding build

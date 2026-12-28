@@ -473,6 +473,35 @@ def endedrows(changed, st, kept, now, args):
 
     f = Facts(st, parse(args))
     ctl = control(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"), records.ctlfacts(f))
+    running = healthin.pushing(f, f.clock())
+    last = healthin.pushlast(f)
+    for key, value in (("PUSHING", running), ("PUSHLAST", last)):
+        try:
+            stamp = os.stat(f.path(key)).st_mtime
+        except FileNotFoundError:
+            continue
+        if value is None:
+            raise ValueError(f"{f.path(key)}: invalid push record")
+        if key == "PUSHING":
+            from .jqv import todate
+            running["updated"] = todate(stamp)
+    ahead, nt, last = healthrun.pushes(f, ctl, last)
+    pending = health.unpushed(changed, set(ahead))
+    ctx = {key: g(kept, "health", key) for key in ("loop", "state", "only")}
+    red = records.redpush(readjson(f.path("MAINRED")))
+    old = healthrun.healthlines(records.ask(st, [("lines", ["retried"])])[0]) if red else []
+    error = health.pusherror(changed, old, set(ahead), red, {**ctx, "ctl": ctl})
+    push = healthrun.pushcards(f, changed, running, nt)
+    if push is not None:
+        del push["base"]
+        push["ahead"] = len(ahead)
+    names = {x["card"]: x["name"] for x in g(kept, "health", "unpushed") or [] if x.get("name")}
+    names.update(health.names(changed, old))
+    current = health.withnames({"unpushed": pending, "pushing": push, "pushLast": last,
+                                "pushError": healthrun.pushcards(f, changed, error, nt),
+                                **health.pushfailures(changed, pending)}, names)
+    if not now.get("ended"):
+        return {"pushNow": current}
     wait = closewait(f)
     if wait is None:
         raise ValueError(f"{f.pack}: closeWait does not read")
@@ -480,10 +509,7 @@ def endedrows(changed, st, kept, now, args):
     consts = rowsio.consts(f, yes, lintyes)
     changed = [x for x in changed if x["card"] in now["ended"]]
     rows = [r for r in rowsview.rows(changed, consts) if r["result"] != ""]
-    ahead, nt, _ = healthrun.pushes(f, ctl, None)
-    hs = {"time": f.clockstr(), "unpushed": health.unpushed(changed, set(ahead)),
-          "pushError": healthrun.pushcards(f, changed, g(kept, "health", "pushError"), nt),
-          "pushing": healthrun.pushcards(f, changed, healthin.pushing(f, f.clock()), nt)}
+    hs = {"time": f.clockstr(), **current}
     op = g(kept, "open", "issues")
     iss = None if op is None else [{"number": x["issue"]} for x in op if x["issue"] not in now["endClosed"]]
     s = Snap({"hs": hs, "control": ctl, "all": [rows, []], "max": consts["max"], "iss": iss, "wait": wait,
@@ -501,8 +527,9 @@ def endedrows(changed, st, kept, now, args):
         if feed is None:
             raise ValueError(f"{f.github}: cannot read the open issues for the kept snapshot")
         held = [dict(snapopen.heldrow(s, x, {}, g(ctl, "held") or []), since=hs["time"]) for x in feed if x["number"] in off]
+    current["unpushed"] = health.withnames(pending, {**names, **{r["card"]: r["name"] for r in rows}})
     return {"endBelt": belt, "endHeld": held, "endCounts": {str(h["issue"]): snapopen.heldcount(h) for h in held},
-            "unpushed": health.withnames(hs["unpushed"], {r["card"]: r["name"] for r in rows})}
+            "pushNow": current}
 
 
 if __name__ == "__main__":  # snapacts() (commands/snapshot.sh) runs it by PYMOD: the card lines on stdin, one a line
@@ -510,8 +537,9 @@ if __name__ == "__main__":  # snapacts() (commands/snapshot.sh) runs it by PYMOD
 
     from ..views import enc, records
     got = records(sys.stdin.buffer.read())
-    out = {"acts": keptacts(got)}
-    if len(sys.argv) > 1:
-        with open(sys.argv[2], encoding="utf-8") as stream, open(3, encoding="utf-8") as now:
-            out.update(endedrows(got, sys.argv[1], json.load(stream), json.load(now), sys.argv[3:]))
+    with open(sys.argv[2], encoding="utf-8") as stream, open(3, encoding="utf-8") as now:
+        changes = json.load(now) or {}
+        ids = set(changes.get("lines", []))
+        out = {"acts": keptacts([x for x in got if x["card"] in ids])}
+        out.update(endedrows(got, sys.argv[1], json.load(stream), changes, sys.argv[3:]))
     print(enc(out))

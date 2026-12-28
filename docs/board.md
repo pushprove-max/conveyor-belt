@@ -38,7 +38,10 @@ Test, Land and Push. **Belt** shows each open card and marks steps that have run
 **Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
 Each row shows the cost and a tag for its push. A landed fix card reads **Fixed main** with the commit.
 Choose **Push** in the top strip to see each project's push above Pick order. Open **In this push** or
-**Waiting for the next push** to see the landings. While tests run, the bar shows how many files have finished.
+**Waiting for the next push** to see the landings. Pulse and Live Floor show the elapsed time and update the bar,
+the count of test files and the failures as files finish. When tests finish, look for **Push to GitHub**.
+After 30 seconds without news, the push shows the age of its data.
+If Conveyor cannot read the push records, Health, Push & Checks and `/units` show the error.
 If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
 the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
 When nothing waits and the last push succeeded, **Pushed** shows the commit and how long ago the push ended.
