@@ -593,6 +593,12 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, cli
     belt = [_skips(_tag(c, r), r) for r in (records or []) for c in g(r, "snap", "belt")]
     landed = _landed_cards(records)
     waiting, blocked, behind = _collect_live_needs(records)
+    requests = {(x["repo"], x["card"]): x["since"] for f in each(g(fm, "foremen"), True)
+                for x in each(g(f, "delivery", "pushRequests"), True)}
+    for row in blocked:
+        sent = requests.get((row["repo"], row.get("card")))
+        if row.get("push") and sent:
+            row["pushAskedAt"] = sent if sent > fnt.get("push/" + row["repo"], "") else None
     has_cr = records is not None and any(isinstance(g(r, "snap"), dict) and "checkRun" in r["snap"] for r in records)
     runs = (
         {"checkRuns": [{**g(r, "snap", "checkRun"), "repo": g(r, "repo")}

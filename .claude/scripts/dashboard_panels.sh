@@ -406,7 +406,11 @@ _PANELS_JQ='
         ($now.waiting // [] | .[] | select(.card | IN($r.snap.needsYou.waiting[].card) | not) | stopped($r) + {sentence}))) as $waiting
   | ($R // [] | map(. as $r | nowOf($r) as $now
       | (.snap.needsYou.blocked[] | select($now == null or .push == true or (.card | IN($now.blocked[].card)))
-         | if .push == true and $r.snap.health.landingPr.number then .landingPr = $r.snap.health.landingPr else . end | tag($r) | skips($r)),
+         | if .push == true and $r.snap.health.landingPr.number then .landingPr = $r.snap.health.landingPr else . end | tag($r) | skips($r)
+         | if .push == true then .card as $card
+             | ([$fm.foremen[]?.delivery.pushRequests[]? | select(.repo == $r.repo and .card == $card) | .since] | last) as $sent
+             | if $sent then .pushAskedAt = (if $sent > ($fnt["push/" + $r.repo] // "") then $sent else null end) else . end
+           else . end),
         ($now.blocked // [] | .[] | select(.card | IN($r.snap.needsYou.blocked[].card) | not) | stopped($r) + {reason, tail: null}
           + (if has("waitsOn") and (.waitsOn | type | IN("string", "null")) then {waitsOn} else {} end)))) as $blocked
   | [$R // [] | .[] | select(nowOf(.) != null) | {repo, at: (.snap.snapshotAt // null), building: ((.snap.recordsNow.building | numbers) // 0)}] as $behind

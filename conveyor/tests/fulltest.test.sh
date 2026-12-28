@@ -300,7 +300,8 @@ t_pushnow() {
   s=$(loop snapshot --fresh); l=$(jq -r '.health.pushLast.log' <<<"$s")
   [[ $l == "$ST"/pushlogs/*.log ]] && grep -q 'FAILED fast-checks' "$l" && grep -qF "$l" "$ST/pushnow.log" \
     || fail "the failed push's log is not kept beside the push record with the hook's output, or pushnow.log does not name it: $l, $(cat "$ST/pushnow.log")"
-  [ "$(jq -c --arg l "$l" '[(.needsYou.blocked[] | select(.issue == 7) | [(.reason | test("fast-checks failed")), (.tail | startswith("Log: \($l). "))]),
+  # A failed pre-push hook was mislabeled as a test file.
+  [ "$(jq -c --arg l "$l" '[(.needsYou.blocked[] | select(.push and .name == "Push" and .title == "1 check failed") | [(.reason | test("fast-checks failed")), (.tail | startswith("Log: \($l). "))]),
       (.health.pushLast | [.by, .started, .ok, .ahead, .check, .sha])]' <<<"$s")" = "[[true,true],[\"now\",true,false,1,\"fast-checks\",\"$A\"]]" ] \
     || fail "the card does not name the failed test and the log, or the push's result does not say main is still ahead: $(jq -c '[.needsYou.blocked, .health.pushLast]' <<<"$s")"
   # The hook passes: main reaches the remote through it, the card is marked pushed.

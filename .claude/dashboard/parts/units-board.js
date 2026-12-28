@@ -171,7 +171,16 @@
     }
     const has = v.groups.flatMap(g => g.has);
     if (has.length) out.append(band('Foreman has it', has.length));
-    for (const c of has) out.append(line('row owned', label(c), part('grow', c.note), c.since ? ageSpan('muted', c.since) : dim(c.age)));
+    for (const c of has) {
+      const row = line('row owned', label(c), part('grow', c.note), c.since ? ageSpan('muted', c.since) : dim(c.age));
+      if (c.push) {
+        row.dataset.needCard = c.key;
+        row.tabIndex = 0;
+        if (c.foreman?.note) row.append(text.fill(h('span'), c.foreman.note, text.repoOf(c)));
+        row.append(window.UNITS.cardButtons(c, true));
+      }
+      out.append(row);
+    }
   }
 
   function bars(card) {

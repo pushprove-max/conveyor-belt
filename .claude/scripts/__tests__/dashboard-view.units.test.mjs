@@ -270,6 +270,13 @@ test('/pulse guards the current target and count, and reopens evidence without s
     update();
     assert.equal($('.shots'), null);
     await twice('Retry fresh', null, 'retry', [blocked.card, '--fresh']);
+    // Asking the Foreman used to leave the owner with no way to retry.
+    Object.assign(blocked, { push: true, name: 'Push', fix: { card: blocked.card, state: 'blocked' }, unpushed: [] });
+    update();
+    click('Ask the Foreman a');
+    await check('ask-push', [blocked.card]);
+    assert.match($('.owned[data-need-card]').textContent, /With the Foreman since/);
+    await twice('Retry the fix r', null, 'retry', [blocked.card]);
   } finally { w.close(); }
 });
 

@@ -479,6 +479,19 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             self.assertEqual(pl, jl, f"byte mismatch for {mode} line {i}")
         return py_out
 
+    def test_push_request_reaches_another_browser_only_for_the_requested_fix(self):
+        conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
+        fm["foremen"][0]["delivery"] = {"pushRequests": [{"repo": "p0", "card": "fix", "since": AT}]}
+        for record in conv["records"]:
+            record["snap"]["needsYou"]["blocked"] = [{"card": "fix", "issue": 0, "push": True}]
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        panels = json.loads(self._assert_parity("full", paths))["panels"]
+        rows = panels["needs"]["data"]["cards"]["blocked"]
+        self.assertEqual([(r["repo"], r.get("pushAskedAt")) for r in rows if r.get("push")], [("p0", AT), ("p1", None)])
+        # An expired Foreman note must not bring a consumed request back.
+        answered = json.loads(self._assert_parity("full", paths, fnt=json.dumps({"push/p0": AT})))["panels"]
+        self.assertFalse(any(r.get("pushAskedAt") for r in answered["needs"]["data"]["cards"]["blocked"]))
+
     def test_compact_board_does_not_drop_the_push_step_before_pulse_loads_landed(self):
         steps = [{}, {}, {}, {}, {}, {"state": "now"}]
         snap = _snap(landed=[{"card": "c1", "step": "landed", "pushed": False, "track": {"steps": steps}}])

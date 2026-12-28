@@ -628,8 +628,10 @@ foremen() { # <conveyor part>
 foreman_notes() { local f=$CACHE/foreman-notes.json old='' new
   [ ! -f "$f" ] || IFS= read -r -d '' old < "$f" || true
   new=$(jq -c --arg t '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' --arg o "$old" 'def ok: strings | select(test($t));
-    reduce (.records | arrays | .[] | objects | select(.repo | type == "string") | .repo as $p | .snap | objects | (.foremanNoteAt, (.needsYou | objects | .blocked
-      | arrays | .[] | objects | .foreman | objects | select(.note | type == "string") | .since)) | ok | {p: $p, t: .}) as $x
+    # Keep the push note time separately so an expired note cannot revive an answered request.
+    reduce (.records | arrays | .[] | objects | select(.repo | type == "string") | .repo as $p | .snap | objects |
+      (.foremanNoteAt | ok | {p: $p, t: .}), (.needsYou | objects | .blocked | arrays | .[] | objects | . as $row
+      | .foreman | objects | select(.note | type == "string") | .since | ok | {p: ($p, ("push/" + $p | select($row.push == true))), t: .})) as $x
       ((try ($o | fromjson | objects | with_entries(select(.value | ok))) catch null) // {}; .[$x.p] = ([.[$x.p] // "", $x.t] | max))' "$RUN/conveyor.json") || return 1
   if [ -n "${RUN:-}" ]; then
     printf '%s\n' "$new" > "$RUN/foreman-notes.json" || return 1

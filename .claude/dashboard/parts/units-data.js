@@ -191,18 +191,19 @@
     return owners(repo, details, waiting, retried);
   }
   function actionable(c, retried) {
-    return !c.decision && !c.summaryOnly && !c.push && !retried.has(keyOf(c)) &&
+    return !c.decision && !c.summaryOnly && !retried.has(keyOf(c)) &&
       Number.isInteger(c.issue) && (c.issue > 0 || (c.issue === 0 && !!c.card));
   }
   function owners(repo, details, waiting, retried) {
     const needs = [], has = [];
     for (const c of details.values()) {
-      const owner = c.foreman?.note && !c.foreman.ask;
+      const assigned = c.push && window.DASH_APP.needActions.pushOwner(c);
+      const owner = assigned || (c.foreman?.note && !c.foreman.ask);
       const yes = c.sentence || waiting.some(x => keyOf(x) === keyOf(c));
-      (owner ? has : needs).push({ ...c, repo, key: repo + '/' + keyOf(c), label: yes ? 'YES?' : c.decision ? 'Decision' : 'BLOCKED',
-        kind: yes ? 'Visible change' : c.decision ? 'Decision' : 'Blocked', waiting: !!yes,
+      (owner ? has : needs).push({ ...c, repo, key: repo + '/' + keyOf(c), label: c.push ? 'Push' : yes ? 'YES?' : c.decision ? 'Decision' : 'BLOCKED',
+        kind: c.push ? 'Push' : yes ? 'Visible change' : c.decision ? 'Decision' : 'Blocked', waiting: !!yes,
         actionable: actionable(c, retried),
-        tone: yes || c.decision ? 'warn' : 'bad', note: c.foreman?.note || c.sentence || c.reason, age: duration(seconds(c.since)) });
+        tone: yes || c.decision ? 'warn' : 'bad', note: assigned || c.foreman?.note || c.sentence || c.reason, age: duration(seconds(c.since)) });
     }
     return { needs, has };
   }
@@ -312,11 +313,12 @@
       const needsFix = error.kind === 'check' && fix?.state !== 'landed';
       const commit = error.sha?.slice(0, 7);
       const name = fix?.name || byCard.get(fix?.card)?.name || (commit ? 'Main is red (' + commit + ')' : fix?.card || unknown);
-      const state = fix?.state === 'build' ? 'building' : fix?.state;
+      const state = fix?.state, step = names[window.DASH_APP.stepAt(fix?.step || state)];
       facts.push(['First failure', failed?.[0] || error.check || unknown],
         ...rows(failed).slice(1).map(file => ['Also failed', file]),
-        ['Fix card', fix ? join(state === 'landed' ? fixedName(name) : name, state || unknown) : unknown],
-        ['Next', fix?.needsYou ? 'Check Needs you' :
+        ['Fix card', step ? join('in ' + step, fix.since && formatAge(fix.since)) :
+          fix ? join(state === 'landed' ? fixedName(name) : name, state || unknown) : unknown],
+        ['Next', !step && fix?.needsYou ? 'Check Needs you' :
           manual ? starts(b.control.rules) + (needsFix ? ' when the fix lands' : '') :
           needsFix ? 'The push runs again when the fix lands' : state === 'landed' ? 'The push runs again' : 'Conveyor tries again']);
       return { ...info, head: size + ' in this push', tag: 'Push failed', tone: 'bad', at: error.time, started: error.started,

@@ -883,6 +883,14 @@
     const frame = byId('term-frame');
     if (cur.dest === 'terminal' && frame && (e.target === frame || document.activeElement === frame)) { e.stopPropagation(); return; }
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    if (!OV.kind() && /^[a-z]$/i.test(e.key)) {
+      const button = e.target.closest?.('.ops-item')?.querySelector('button[data-key="' + e.key.toLowerCase() + '"]');
+      if (button) {
+        e.preventDefault();
+        if (!e.repeat) button.click();
+        return;
+      }
+    }
     if (e.key === '/' && cur.dest === 'tests') {
       const search = [...app.grid.querySelectorAll('.tests-search, .vfy-search')].find((el) => !el.closest('[hidden], [data-ct-off]'));
       if (search) { e.preventDefault(); DASH_FOCUS.focusInto(search); }

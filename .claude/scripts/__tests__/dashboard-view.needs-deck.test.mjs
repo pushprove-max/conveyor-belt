@@ -1,9 +1,69 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { cases, contrast, cssBlock, cssVars, full, settle } from './dashboard-view.helpers.mjs';
-import { live, $ } from './dashboard-view.ct2-helpers.mjs';
+import { live, $, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+test('Every Needs you kind offers an action and Retry the fix targets the blocked fix alone', async () => {
+  const d = full(), data = d.panels.needs.data, { cards, entries } = data;
+  const [base] = cards.blocked, { repo, since } = base;
+  const id = 'c20261219T090000-sample-0';
+  cards.blocked.push({ repo, since, issue: 0, name: 'Push', card: id, push: true, fix: { card: id, state: 'blocked' },
+    title: '2 test files failed, and the fix is blocked', failedChecks: ['a.test', 'b.test'], reason: 'Build stopped',
+    excerpt: '== a.test\nFAIL first\nFAIL last\n== b.test\nERROR second', unpushed: [{ issue: 1 }] });
+  cards.asks = [{ ...base, card: 'c3-17', question: 'Which format?', options: ['CSV', 'PDF'] }];
+  cards.before = [{ ...base, section: 'A change' }];
+  cards.pipeline = [base];
+  cards.farDeps = [{ ...base, ref: 'other#1', line: 'Depends on: other#1' }];
+  data.tests = [base];
+  data.engines = [{ ...base, commit: 'abcd123' }];
+  data.testRules = [{ ...base, time: since, matched: 4, cap: 3 }];
+  data.prices = [{ repo, models: ['sample'] }];
+  data.unserved = [{ repo, kind: 'feature', count: 1 }];
+  for (const kind of ['stopped', 'nightly', 'whole', 'pick']) entries[kind] = [base];
+  entries.heldCards = [{ ...base, issue: 0, card: 'c3-0', label: 'Held' }];
+  entries.shutDeps = [{ ...base, dependency: 9 }];
+  entries.covered = [{ ...base, sha: 'a'.repeat(40), priority: 'P2' }];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  const row = kind => $(w, `.needs-deck-canvas [data-group="${kind}"] .rows > li`);
+  for (const kind of [...data.kinds.map(k => k.kind), 'decisions', 'pushes']) {
+    assert.ok(row(kind)?.querySelector('button:not(:disabled)'), kind + ' ' + $(w, '.needs-deck-canvas .state-detail')?.outerHTML);
+  }
+  const push = row('pushes');
+  assert.match(push.textContent, /a\.test.*FAIL last.*b\.test.*ERROR second/);
+  assert.match(push.textContent, /Build stopped/);
+  const actions = [...push.querySelectorAll('.act-row button')];
+  assert.deepEqual(actions.map(b => b.textContent), ['Retry the fix', 'Start the fix over', 'Ask the Foreman']);
+  actions[0].click();
+  await settle();
+  assert.deepEqual(w.posts, [{ url: 'control', body: { repo, action: 'retry', args: [id] } }]);
+  for (const [index, action, flags] of [[1, 'retry', ['--fresh']], [2, 'ask-push', []]]) {
+    const card = 'c20261219T09000' + index + '-sample-0';
+    cards.blocked[1] = { ...cards.blocked[1], card, fix: { card, state: 'blocked' } };
+    w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+    // The focused Push row displayed shortcuts that did nothing.
+    row('pushes').focus();
+    key(w, index === 1 ? 'f' : 'a', w.document.activeElement);
+    await settle();
+    assert.deepEqual(w.posts.at(-1), { url: 'control', body: { repo, action, args: [card, ...flags] } });
+  }
+  assert.match(row('pushes').textContent, /With the Foreman since/);
+  assert.ok(row('pushes').classList.contains('is-foreman'));
+  assert.equal(w.DASH_APP.stoppedOf(data).some(x => x.push), false);
+  key(w, 'r', row('pushes'));
+  await settle();
+  assert.deepEqual(w.posts.at(-1).body, { repo, action: 'retry', args: [cards.blocked[1].card] });
+  // A work note used to return the row to the owner just as the Foreman took it.
+  cards.blocked[1].foreman = { note: 'Checking', since: new Date().toISOString(), ask: false };
+  w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+  assert.match(row('pushes').textContent, /With the Foreman since/);
+  assert.equal(w.DASH_APP.stoppedOf(data).some(x => x.push), false);
+  cards.blocked[1].foreman = { note: 'Retry?', since: new Date().toISOString(), ask: true };
+  w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+  assert.equal(row('pushes').classList.contains('is-foreman'), false);
+  assert.ok(w.DASH_APP.stoppedOf(data).some(x => x.push));
+});
 
 test('A refused retry shows the reason without exposing the origin guard’s HTML page', async () => {
   const d = full(), card = d.panels.needs.data.cards.blocked[0];

@@ -57,6 +57,8 @@ def diagnose($group;$rows):
        ["The card reached its dollar limit.", choice("Retry with $30";"retry";[.issue,"--usd",30]), [$review]]
      elif $ask then
        ["The card needs a design decision.", choice("Answer";"answer";[.card // .id]), [$review]]
+     elif $group == "blocked" and .push == true and .fix.state == "blocked" then
+       [.reason, choice("Retry the fix";"retry";[.fix.card]), [choice("Start the fix over";"retry";[.fix.card,"--fresh"])]]
      elif $group == "blocked" and .push == true then
        ["Main has changes to push.", choice("Push now";"push-now";[]), [choice("Merge PR";"merge-pr";[])],true,
         {kind:"push-retry",label:"Retry a failed push once"}]

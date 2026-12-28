@@ -23,6 +23,19 @@ const SNAP = {
 }
 const snapOf = extra => boardOf(parseFetch(`paths\t/r/ws\t/r/home\tbookstore\nfast\tnone\nhost\tbuildbox\tssh\t0\nbookstore\t${JSON.stringify({ ...SNAP, ...extra })}\n`)).snap
 const flush = () => new Promise(r => setImmediate(r))
+
+test('merging a blocked fix into Push keeps Retry and Close off landed cards and on the fix', async () => {
+  const { actionsOf } = await import('./actions.ts')
+  const card = 'c2-0', push = { card, issue: 0, name: 'Push', push: true, reason: 'build: no change', fix: { card, state: 'blocked' } }
+  const snap = snapOf({ needsYou: { waiting: [], blocked: [push, { ...push, card: 'c1-1', issue: 1 }] } })
+  const rows = actionsOf(snap, NOW).find(s => s.title === 'NEEDS YOU').rows
+  assert.deepEqual(rows.flatMap(r => r.acts.map(a => [a.id, a.args])), [['retry', [card]], ['close', [card]]])
+  // A plain work note on a merged fix must leave the owner's list.
+  push.foreman = { note: 'Checking', ask: false, since: SNAP.time }
+  const owned = snapOf({ needsYou: { waiting: [], blocked: [push] } })
+  assert.equal(owned.needs.length, 0)
+  assert.equal(owned.foremanHas[0].card, card)
+})
 // Every node of a drawn tree (globalThis.h's nodes), depth first.
 const nodes = el => (el && typeof el === 'object' ? (Array.isArray(el) ? el.flatMap(nodes) : [el, ...(el.children ?? []).flatMap(nodes)]) : [])
 const buttonsOf = el => nodes(el).filter(n => n.type === 'Button')

@@ -546,7 +546,9 @@ NEEDS YOU
   to the notes under step 1. After the release, the line is gone.
 - **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when the card has a GitHub
-  issue and Conveyor has a fix for its reason), `[ Hold ]` (when the card has a GitHub issue) and `[ Close ]`. A landed card whose push failed has no buttons: Conveyor pushes it again.
+  issue and Conveyor has a fix for its reason), `[ Hold ]` (when the card has a GitHub issue) and `[ Close ]`.
+  On the **Push** row, `[ Retry ]` and `[ Close ]` act on the blocked fix card. If the fix needs your
+  approval, use `[ Approve ]` or `[ Decline ]` on its approval row.
   When the push failed a check, the line says to land a fix for that check on main first. Conveyor then pushes again
   if Push on landing is on. If it is off, use `[ Push now ]`. When the fix card for that check has landed, the line
   says the fix is on main and tells you to use `[ Push now ]`.

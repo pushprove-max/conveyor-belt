@@ -57,7 +57,11 @@
         fill(note, result.taken || result.localError ? result.said : `Not done: ${result.said}`);
         return;
       }
-      note.append(ctx.chip('Handled', 'ok'));
+      if (action === 'ask-push') {
+        lock(false);
+        window.DASH_APP.needActions.sentPush(x.repo, args[0]);
+        ctx.redraw();
+      } else note.append(ctx.chip('Handled', 'ok'));
       if (option) note.append(' ', sentNote(Number(option) - 1));
     };
     return { note, submit };
@@ -136,9 +140,20 @@
     box.append(note, triageDetails(x, kind, ctx, fill));
     return box;
   }
-  function opsDiagnostic(x, h, fill, kind) {
+  function opsDiagnostic(x, ctx, fill, kind) {
+    const { h } = ctx;
     const diag = h('div', 'diag-strip');
     const { diag: reason, guardrail, recommended } = x.triage || {};
+    if (x.push) {
+      for (const [file, line] of window.DASH_APP.needActions.pushFailures(x)) {
+        const row = h('div', 'why-block');
+        row.append(ctx.text.named('test', file), ' ', fill(h('span'), line));
+        diag.append(row);
+      }
+      diag.append(fill(h('div', 'why-block'), x.reason || ''));
+      if (x.foreman?.note) diag.append(fill(h('div'), x.foreman.note));
+      return diag;
+    }
     if (kind === 'whole') diag.append(fill(h('div'), x.title || x.reason || 'The whole-feature review did not run.'));
     else if (kind === 'pipeline' && x.cost) {
       if (reason && reason !== x.title) diag.append(fill(h('div'), reason));
@@ -151,8 +166,20 @@
   function pushControls(x, ctx, head, fill, button) {
     const pr = x.landingPr?.number, merge = Number.isSafeInteger(pr) && pr > 0;
     const n = x.unpushed?.length, commits = n === 1 ? 'commit' : 'commits';
-    const title = merge ? `Landing PR #${pr}` : x.title || x.card;
-    head.append(ctx.chip('PUSH BLOCKED', 'bad'), fill(ctx.h('span'), n ? `${title} (${n} landed ${commits} waiting)` : title));
+    head.append(ctx.chip('Push', 'bad'), fill(ctx.h('span'), x.title || 'Push failed'));
+    if (n) head.append(ctx.chip(n === 1 ? '1 landing waits' : n + ' landings wait', 'warn'));
+    if (x.fix?.state === 'blocked') {
+      const { pushOwner, pushActions } = window.DASH_APP.needActions;
+      const since = pushOwner(x);
+      if (since) head.append(ctx.chip(since, 'info'));
+      for (const [id, name, key, args] of pushActions(x)) {
+        const fresh = id === 'retry-fresh';
+        const control = button(name, fresh ? 'retry' : id, fresh ? [...args, '--fresh'] : args, id === 'retry' ? 'rec-btn btn-ok' : 'alt-btn');
+        control.dataset.key = key;
+        control.setAttribute('aria-keyshortcuts', key);
+      }
+      return;
+    }
     button(n ? `Push now · Pushes ${n} ${commits}` : 'Push now', 'push-now', [], 'rec-btn btn-ok');
     if (merge) button(`Merge PR #${pr}`, 'merge-pr', [String(pr)], 'alt-btn');
   }
@@ -193,6 +220,7 @@
       b.dataset.act = JSON.stringify([x.repo, action, args]);
       b.addEventListener('click', () => submit(action, args));
       form.append(b);
+      return b;
     };
     if (kind === 'whole') {
       wholeDismissControls(x, ctx, sent, li, head, form, note, fill);
@@ -215,6 +243,7 @@
       button(`Release #${issue}`, 'release', [String(issue)], 'alt-btn');
       button('Keep held', 'hold', [String(issue)], 'alt-btn');
     } else if (push) {
+      if (x.fix?.state === 'blocked') li.tabIndex = 0;
       pushControls(x, ctx, head, fill, button);
       if (triage) standingControls(x, ctx, sent, form, fill);
     } else {
@@ -224,7 +253,7 @@
     }
     head.append(ctx.tag(x.repo));
     box.append(form, note);
-    li.append(head, opsDiagnostic(x, h, fill, kind), box);
+    li.append(head, opsDiagnostic(x, ctx, fill, kind), box);
     return li;
   }
   function standingControls(x, ctx, sent, form, fill) {

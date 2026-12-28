@@ -431,15 +431,6 @@ snapheld() {
           | if $v == null then . else .[$k] = $v end) end'
   fi
 }
-# Of the main-red fix cards picked since the build ($z: recordsNow's redPicks, snapprint()), whether ended since or
-# not (bug: a fix card picked and blocked before the next build was named nowhere), the one of the commit whose push failed its
-# check (health.pushError.sha) is the push block's fix card when the build named none or named that card (the build
-# read the main-red record before the pick): pushError.fix is {card, issue, state: its step, name}, needsYou only when
-# no loop runs, as health says of a card in progress (FIXHOLDNOW, after it, gives the state health reads). So a wake
-# does not miss a fix card the same snapshot shows on the belt (issue 2061).
-PUSHFIXNOW=' | (.health | objects | select(.pushError | objects | .kind == "check" and (.fix | type) == "object")) |= (.loop as $lp | .pushError as $e
-    | ([$z[] | select(.mainRed == $e.sha and (.card | type) == "string")] | last) as $p
-    | if $p != null and ($e.fix.card == null or $e.fix.card == $p.card) then .pushError.fix = ($p | {card, issue, state: .step, name} + {needsYou: ($lp != true)}) else . end)'
 # snapprint()'s filter of a kept snapshot when recordsNow names cards with a line since (lines): a card that waited on
 # its decision (needsYou.asks) leaves them once any line follows that decision (the answer, the shut, a block or a next
 # decision came), so it leaves the Board's Needs you at once, not at the next build; a next question shows from the
@@ -467,14 +458,6 @@ ENDEDNOW=$'\n'$(<"$HERE/jq/endednow.jq") || { echo "conveyor: $HERE/jq/endednow.
 ACTSNOW=' | (.belt | arrays) |= map(if type == "object" and (.card | type) == "string" and ($r.acts[.card] | type) == "object"
     then $r.acts[.card] as $a | .acts = ([.acts | arrays | .[] | select($a.test == true and IN("land", "fix"))] + if $a.shut == true then ["shut"] else [] end)
       | (.done | objects) |= (.step = $a.begun) else . end)'
-# snapprint()'s filter, after the started cards, of a push block's fix card (health.pushError.fix) with a line since
-# (recordsNow's holds): its state is the one health gives (holder(), pylib/snapshot/health.py), and needsYou is true
-# when no loop runs or that state asks the owner. A fix card on the kept belt that blocked since was else in its
-# build with needsYou false, and a started one had the belt's step (build after its brief line) where health reads
-# its last step line (brief).
-FIXHOLDNOW=' | (.health | objects | select(.pushError | objects | .kind == "check" and (.fix | objects | .card | type) == "string")) |= (.loop as $lp
-    | .pushError.fix.card as $fc | (($r.holds | objects | .[$fc]) // null) as $h
-    | if ($h | type) == "object" then .pushError.fix += {state: $h.state, needsYou: ($lp != true or $h.needsYou == true)} else . end)'
 # snapprint()'s filter, last, of each read (a kept snapshot's too) while a card's decision has its answer from `decide`
 # and its own process has not read it ($am: answeredmarks(), lib/paths.sh): the card leaves needsYou.asks and
 # health.asks, as `conveyor.sh health` leaves it, and its decision row on the belt (one recordsNow started, or put in
@@ -609,13 +592,13 @@ snapprint() {
   # they end when the Foreman's watcher stops renewing them (its session gone), which changes no input of the build.
   # While renewed at most NOTELEASE seconds ago, a blocked card with a note gets it as foreman {note, ask, since}: one
   # of recordsNow's blocked (a card blocked after the build began, which then joins needsYou.blocked too) and one of
-  # the kept needsYou.blocked (below), but not the push item, and only when the card was blocked before the note was
+  # the kept needsYou.blocked (below), including the push item for a blocked fix, only when the card was blocked before the note was
   # written (a card blocked again since has a note of an earlier block). One program more, only while there are notes.
   # The notes go to jq as a file ($fn, na; nf only while renewed): as an argument, a long line is too long for one.
   local ns='' nt='' nj='' na='' nf='' rr
   { { read -r ns nt; IFS= read -r nj; } < "$NOTES"; } 2>/dev/null && [ -n "$ns" ] && [[ $nt =~ ^[0-9]+$ ]] \
     && na='(($fn | try fromjson catch null | objects) // {}) as $fn | ' && [ $((EPOCHSECONDS - nt)) -le "$NOTELEASE" ] \
-    && nf='def noted($held): map(if .push != true and (.card | type) == "string" and ($fn[.card] | type) == "object"
+    && nf='def noted($held): map(if (.card | type) == "string" and ($fn[.card] | type) == "object"
           and ($held == null or (.card | IN($held[]))) and (($fn[.card].since | strings) // "") >= ((.since | strings) // "")
         then . + {foreman: ($fn[.card] | {note: ((.note | strings) // ""), ask: (.ask == true), since: ((.since | strings) // null)})} else . end);'
   # recordsReadAt (epoch seconds, to the millisecond) is the clock just before recordsNow's read, never after it: the
@@ -630,7 +613,7 @@ snapprint() {
   snapupdate
   if [ -n "$readrows" ]; then
     [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$na$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
-    if [ "$readrows" != null ]; then readrows=$(jq -c 'del(.pushNow)' <<<"$r"); fi
+    if [ "$readrows" != null ]; then readrows=$(jq -c 'del(.pushNow, .pushRows)' <<<"$r"); fi
     printf -v rn '"recordsNow":%s,"recordsReadAt":%d.%03d,' "$readrows" $((ra / 1000)) $((ra % 1000))
   fi
   local sf; now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0)); snapfailjson
@@ -641,7 +624,7 @@ snapprint() {
   # picked line names), so the Rules tab's lanes do not give it a second lane. Neither goes by title: a fix's title
   # grows with the cases that fail on its commit before the pick, and two entries can share one. Its issue leaves the held issues
   # (open.held); held or queued, its countIn (open.issues: the Board's count filters) is belt and open.split the tally of countIn (with no countIn, the count
-  # of the split it was held in goes to the belt's), as a build lists no issue on the belt as held or queued. A main-red fix of a failed push check is its fix card (PUSHFIXNOW).
+  # of the split it was held in goes to the belt's), as a build lists no issue on the belt as held or queued.
   # A card of its issue in Needs you (needsYou waiting and blocked, but for the push item, which names a landing not
   # pushed) leaves it when the records now hold it neither blocked nor waiting (recordsNow): retry took its lines out.
   # One the records still hold stays: a land-branch card can start beside a blocked card of its issue (pickbranch(),
@@ -688,8 +671,12 @@ snapprint() {
   [[ $r != *'"endBelt":{'* ]] || jf+="$kb$ENDEDNOW"
   jf+=' | (.health | objects) += ($r.pushNow // {pushing: {unknown: "Cannot read push records"}, pushLast: null,
     pushError: null, pushFails: null, pushFailingSince: null, unpushed: null, landingPr: null, landingMerged: null})'
-  [[ $r != *'"redPicks":[{'* ]] || jf+=' | $r.redPicks as $z'"$PUSHFIXNOW"
-  [[ $r != *'"holds":{"'* ]] || jf+=$FIXHOLDNOW; [ -z "$am" ] || jf+=$ANSNOW; [[ $r != *'"acts":{"'* ]] || jf+=$ACTSNOW
+  # The same records read supplies the push panel and its one actionable row, including a replacement fix.
+  jf+=' | ($r.pushRows // []) as $pushes
+    | (.needsYou | objects | .blocked | arrays) |=
+        (map(select(.push != true and (.card | IN($pushes[].card) | not))) + $pushes)'
+  [ -z "$nf" ] || jf+=" | $nf (.needsYou | objects | .blocked | arrays) |= noted(null)"
+  [ -z "$am" ] || jf+=$ANSNOW; [[ $r != *'"acts":{"'* ]] || jf+=$ACTSNOW
   # Release and Shut change the waiting cards before the next build replaces the Board's snapshot.
   local heldargs=()
   if [ "$TESTACTS/cards.json" -nt "$KEPT" ]; then
@@ -753,17 +740,13 @@ RECPARTS='([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((
 # belt, snapprint() adds followup, as a build gives it: true when its kind is followup or the kept queue's next, order,
 # holding or waiting, or the kept open.held (an issue a rule skipped), lists its issue as a follow-up, so the Board's
 # follow-up counts keep a card that moves from Queue to the belt); mainRed and entry: the
-# main commit (redpick()) and the Tests page entry (testpick()) its picked line names, else null}; redPicks, each
-# main-red fix card picked since that the kept belt does not hold and the records still hold, ended since or not, as
-# {card, issue, name, step, mainRed} (PUSHFIXNOW); steps, {card: {step,
+# main commit (redpick()) and the Tests page entry (testpick()) its picked line names, else null}; steps, {card: {step,
 # at}} of each card the kept belt holds with a step line since and no closing line since: its step as started gives it,
 # and at, the time of that step line (STEPSNOW); ended, {card: {step, at}} of kept or newly picked cards
 # with a closing line since (ENDEDNOW replaces or removes their rows); lines, each card with a line
 # since (one the kept snapshot names stuck has moved on: the Foreman's watcher, recheck(); one of the kept
 # needsYou.asks no longer waits on the question kept: ASKSNOW leaves it out); asked, each card whose last line since
-# is a decision line, with that line's time (ASKSNOW keeps the ask of that time); holds, each card of no GitHub issue
-# with a line since, as {state, needsYou}: its state as health's holder() reads it, and needsYou when that state asks
-# the owner whether or not a loop runs (FIXHOLDNOW); gone, each card the kept snapshot holds
+# is a decision line, with that line's time (ASKSNOW keeps the ask of that time); gone, each card the kept snapshot holds
 # blocked (health's blocked and waiting, needsYou's, and the held issues' card reasons) that retry gave back
 # or land-branch replaced (GONENOW leaves it out; the archive moves no blocked card). Nothing is
 # printed when the pack names no owner. A line since is one stamped at <snapshotAt> or later, or a card's line past
@@ -842,20 +825,10 @@ recordsnow() { # <snapshotAt> [<counts>]
              | (map(select(.step == "picked")) | last) as $p
              | {card: .[0].card, issue: $p.issue, name: $names[.[0].card], title: $titles[.[0].card], lane: ($p.lane // null), cardKind: ($p.cardKind // null),
                 mainRed: ($p.mainRed // null), entry: ($p.entry // null), step: (stepof(stepline) // "brief"), stepAt: last.time, landed: false, fromRecords: true}],
-         redPicks: [$new | group_by(.card)[] | select(any(.step == "picked") and $have[.[0].card] != null and $onbelt[.[0].card] == null)
-             | (map(select(.step == "picked")) | last) as $p | select(($p.mainRed | type) == "string")
-             | {card: .[0].card, issue: $p.issue, name: $names[.[0].card], step: (stepof(stepline) // "brief"), mainRed: $p.mainRed}],
          steps: ([$new | group_by(.card)[] | select($onbelt[.[0].card] != null and $ended[.[0].card] == null) | stepline as $l | select($l != null)
            | {key: .[0].card, value: {step: stepof($l), at: $l.time}}] | from_entries),
          lines: ([$new[].card] | unique),
          asked: ([$new | group_by(.card)[] | last | select(.step == "decision") | {key: .card, value: .time}] | from_entries),
-         # holder() of health (pylib/snapshot/health.py), of the lines since: the closing line (a pushed one is of a
-         # landed card), else the last line but a push and the lines rowsview.NOTL leaves out (a start line: its step).
-         holds: ([$new | group_by(.card)[] | select((.[0].issue // 0) == 0) | .[0].card as $h
-           | (if $ended[$h] != null then ($ended[$h].step | if . == "pushed" then "landed" else . end)
-              else map(select(.step | IN("push", "landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "hiddenauthor", "relnotes") | not)) | last
-                | if . == null then null elif .step == "start" then (.of | strings) // null else .step end end) as $st
-           | select($st != null) | {key: $h, value: {state: $st, needsYou: (($st | IN("blocked", "closed")) or ($st == "landed" and $push == false))}}] | from_entries),
          gone: ([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | .card | strings]
            + [$s.needsYou | objects | (.blocked, .waiting) | arrays | .[] | objects | select(.push != true) | .card | strings]
            + [$s.open | objects | .held | arrays | .[] | objects | .reasons | arrays | .[] | objects | select(.kind == "card" and .step == "blocked") | .card | strings]

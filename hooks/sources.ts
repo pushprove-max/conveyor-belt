@@ -67,15 +67,15 @@ export type Times = { start: number | null; pickedAt: number | null; priorSec: n
 export type ForemanNote = { note: string; ask: boolean; since: number | null }
 // waitsOn: on a blocked card, the sibling card it waits on (the snapshot's needsYou.blocked waitsOn), null when it
 // waits on none, absent when the snapshot does not say (the Actions tab offers Retry fresh only on null). push: a
-// landed card whose push failed (needsYou.blocked push): Conveyor pushes it again by itself, and the Actions tab, as the
-// Board, offers it no button. check: on such a card, the check its push failed (needsYou.blocked check): it is not
+// failed push. Only a merged blocked fix (pushFix) can take card actions.
+// check: on such a card, the check its push failed (needsYou.blocked check): it is not
 // pushed again until a fix lands on main (checkheld(), conveyor/lib/push.sh). fixLanded: on such a card, set once its fix
 // card has landed (needsYou.blocked fix.state landed), to that card ('' when the snapshot names none): the fix is on main.
 // from: on a live feed's card, where its snapshot was read (boardOfFeed): the ssh target (empty for this machine, null when the feed
 // does not name it) and the record's main; absent on the host's own board, which the host file names. Its files are
 // read, and its actions sent, only there. shots: a card waiting for a yes to a visible change, its Before and After
 // pictures (shotsPart).
-export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; waitsOn?: string | null; push?: boolean; check?: string; fixLanded?: string; shots?: Shots; from?: { ssh: string | null; main: string } }
+export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; waitsOn?: string | null; push?: boolean; pushFix?: boolean; check?: string; fixLanded?: string; shots?: Shots; from?: { ssh: string | null; main: string } }
 // The Before and After pictures of a card waiting for a yes to a visible change (Shots), from the snapshot's
 // needsYou.waiting shots (yesshots(), conveyor/pylib/snapshot/parts.py) as the Board's shotsOf() reads them: only while
 // they were kept for the card's patch as it is now (shots.patch is its patch), of the first screenshot whose name is of
@@ -528,7 +528,9 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
   const noteOf = (f: any): ForemanNote | null => (f && typeof f === 'object' && one(f.note) ? { note: one(f.note), ask: f.ask === true, since: time(f.since) } : null)
   const blocked = j.needsYou.blocked.map((x: any): Need => {
     const foreman = retried.includes(one(x.card)) ? null : noteOf(x.foreman)
+    const pushFix = x.push === true && x.issue === 0 && x.card && x.fix?.state === 'blocked' && x.fix.card === x.card
     return { ...card(x), ...timesOf(x), yes: false, text: one(x.reason), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), foreman,
+      ...(pushFix ? { pushFix: true } : {}),
       ...(x.waitsOn === null || typeof x.waitsOn === 'string' ? { waitsOn: x.waitsOn } : {}), ...(x.push === true ? { push: true, ...(one(x.check) ? { check: one(x.check), ...(isObj(x.fix) && x.fix.state === 'landed' ? { fixLanded: one(x.fix.card) } : {}) } : {}) } : {}) }
   })
   const lp = landingPrOf(j.health), pr = lp && { ...lp, found: prCardsOf(j, lp) }

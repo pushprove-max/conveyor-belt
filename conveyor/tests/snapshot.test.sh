@@ -401,6 +401,39 @@ t_snapkeptfixstep() {
   [ "$s" = '["c20261117T100000-r-0","brief",false]' ] || fail "the fix card picked since, at its brief: pushError.fix is $s"
 }
 
+# A new pick for the same push left the old fix and a landed title in Needs you.
+t_snapreplacementfix() {
+  local old=c20261117T100000-r-0 new=c20261117T101000-r-0 now stamp
+  setup '[]'
+  keptpushfailure "$old"
+  keptline "$old" 0 picked 2026-11-17T10:00:00Z '{"mainRed":"aaaa"}'
+  keptline "$old" 0 blocked 2026-11-17T10:01:00Z '{"result":"blocked","reason":"Build stopped"}'
+  keptsnap '{"belt":[],"health":{"loop":true},"needsYou":{"blocked":[{"push":true,"card":"landed","title":"Unrelated landing"}]}}'
+  printf -v stamp '%(%Y%m%d%H%M.%S)T' "$((EPOCHSECONDS - 600))"
+  touch -t "$stamp" "$ST/snapshot.json"
+  keptread | jq -e --arg c "$old" '.needsYou.blocked | length == 1 and
+    .[0].card == $c and .[0].name == "Push" and .[0].reason == "Build stopped"' >/dev/null ||
+    fail "the stale landing hid the blocked fix"
+  # The merged row used to print the reason alone, with no subject.
+  [[ $(loop status) == *"Push blocked (x): Build stopped"* ]] || fail "status lost the blocked push and check"
+  loop retry "$old" || fail "Retry the fix did not give back the blocked card"
+  keptread | jq -e '.needsYou.blocked == [] and .health.pushError.fix.state == "queued"' >/dev/null ||
+    fail "the push stayed in Needs you after retry"
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  keptline "$new" 0 picked "$now" '{"mainRed":"aaaa"}'
+  keptline "$new" 0 start "$now" '{"of":"build"}'
+  keptread | jq -e --arg c "$new" '.needsYou.blocked == [] and
+    (.health.pushError.fix | .card == $c and .state == "build" and .since != null)' >/dev/null ||
+    fail "the kept push row survived the replacement fix in Build"
+  # Raw stage names left Pulse without a step or elapsed time.
+  keptline "$new" 0 start "$now" '{"of":"test"}'
+  keptread | jq -e --arg now "$now" '.health.pushError.fix | .step == "tests" and .since == $now' >/dev/null ||
+    fail "the fix lost its Test step or start time"
+  keptline "$new" 0 start "$now" '{"of":"land"}'
+  keptread | jq -e --arg now "$now" '.health.pushError.fix | .step == "landing" and .since == $now' >/dev/null ||
+    fail "the fix lost its Land step or start time"
+}
+
 # Bug it catches (#2038): a follow-up held by you alone ({kind: you}) and released since lost that reason and got
 # none, so `foreman status` said "you released it" and not that it still waits for its parent to land, as a build says.
 t_snapkeptreleased() {

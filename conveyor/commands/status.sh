@@ -138,7 +138,8 @@ def need_item($k; $title):
      reason: ("\(ref) needs your yes: \((.sentence // .reason // .title // "") | squeeze)")}
   elif $k == "blocked" then
     {kind: $k, card: (.card // null), issue: (.issue // null), name: (.name // null),
-     reason: (if .push == true then ((.reason // "push blocked") | squeeze)
+     reason: (if .push == true and .fix.state == "blocked" then ("Push blocked (\(.check)): \(.reason)" | squeeze)
+              elif .push == true then ((.reason // "push blocked") | squeeze)
               else "\(ref) is blocked: \((.reason // "blocked") | squeeze)" end)}
   elif $k == "heldCards" then
     {kind: $k, card: (.card // null), issue: 0, name: (.title // null),

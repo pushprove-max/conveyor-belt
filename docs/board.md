@@ -1840,13 +1840,21 @@ The Board records each successful action in the ruling log.
   that closed part, not next to the one-sentence reason. The step where it failed shows as a red chip, such as
   **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**. When the project has a repository address, the issue
   that the Retry and Fix lines name is a link to its page.
+- **Push.** A failed push and its blocked fix share one row. It lists the failed files, the last failure
+  line saved for each, why the fix stopped and how many landings wait. **Open the log** shows the output.
+  **Retry the fix** (R) keeps the work. **Start the fix over** (F) drops it. **Ask the Foreman** (A)
+  sends the request to the project's Foreman. **With the Foreman since** gives the time. The count leaves
+  that row out on each device while the request waits or the Foreman works. A work note also takes
+  the row out of the count. A question from the Foreman puts it back. You can still retry or start over.
+  If the fix needs your approval, use **Approve** or **Decline** on its approval row.
+  When a fix is queued or runs, follow it in **Push & Checks**.
 - **A push that fails while Conveyor tries again.** When nothing else needs you, a line under the check mark shows
   the green chip **Nothing needs you**, a tile with the count of pushes that fail and are tried again, and, when a fix
   card for one is on the belt, **Fix card** with the issue of each fix card as a link and the chip **on the belt**.
   Only the first three fix cards show. When there are more, a button such as **2 more** shows the others in its place.
   If a check stops a push, the Board tracks the fix even when the change landed more than 30 days ago.
   When the fix card of a push that fails a check has landed, the blocked card shows the check as code with the chip
-  **on main**, and the fix card with the chip **landed**.
+  **on main**.
 - **The whole test fails on main.** The row shows a tile with the count of failing cases, then the first three
   cases as code. When there are more, a button such as **4 more** shows the others in its place.
 - **A card that asks you.** When a card's build session asks you a decision

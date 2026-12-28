@@ -30,10 +30,11 @@ class S:
     one blocked and the last unpushed card of a failing push."""
 
     def __init__(self):
-        self.i = {"yes": YES, "lintyes": "lint policy needs a yes: ", "allp": {"c2": ["a.txt"]}, "shots": {}, "onm": [], "eng": None,
+        self.i: dict = {"yes": YES, "lintyes": "lint policy needs a yes: ", "allp": {"c2": ["a.txt"]}, "shots": {}, "onm": [], "eng": None,
                   "tr": None, "np": None, "iss": None, "q": None, "shuts": ["shut", "owner shut", "engine shut"]}
-        self.h = {"time": "2026-12-07T00:00:00Z", "pushFails": 2, "unpushed": [{"card": "c4", "issue": 7}]}
-        self.failed_push = {"c4"}
+        pending = [{"card": "c4", "issue": 7}]
+        self.h: dict = {"time": "2026-12-07T00:00:00Z", "pushFails": 2, "unpushed": pending,
+                  "pushError": {"kind": "transport", "cards": pending}}
         self.ctl, self.perr = None, None
         self.c = [card("c1", result="", step="decision", x={"log": LOG, "decision": {"question": "q?", "options": ["a", "b"]}}),
                   card("c2", reason=YES + "a visible change", x={"log": LOG, "visible": "yes: a visible change"}),
@@ -46,12 +47,22 @@ class S:
 
 
 class NoPaths(unittest.TestCase):
+    def test_push_does_not_replace_approval_with_retry(self):
+        s = S()
+        for prefix in (YES, s.i["lintyes"]):
+            fix = s.c[1]
+            fix["reason"] = prefix + "changed policy"
+            s.h["pushError"].update(kind="check", check="lint", fix={**fix, "state": "blocked"})
+            rows = needs.needsyou(s, [])
+            self.assertEqual([c["card"] for c in rows["waiting"]], ["c2"])
+            self.assertEqual([c["card"] for c in rows["blocked"]], ["c3"])
+
     def test_no_card_of_needsyou_gives_paths(self):
         # Bug it catches: the snapshot still writes paths (test, log, changed, finding) on an ask, a card waiting for a
         # yes, a blocked card or the push item, though no view reads them.
         n = needs.needsyou(S(), [])
         got = {k: [c["card"] for c in n[k]] for k in ("asks", "waiting", "blocked")}
-        self.assertEqual(got, {"asks": ["c1"], "waiting": ["c2"], "blocked": ["c3", "c4"]})
+        self.assertEqual(got, {"asks": ["c1"], "waiting": ["c2"], "blocked": ["c3", "push"]})
         for k in ("asks", "waiting", "blocked"):
             for c in n[k]:
                 self.assertNotIn("paths", c, f"{k} {c['card']}")

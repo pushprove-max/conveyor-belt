@@ -88,7 +88,7 @@ EXPECT = {
     "lineparts0": ('{"blocked":[],"waiting":[],"unpushed":[],"pushFailingSince":null,"pushFails":0,"pushFlaky":null,"refused":[]'
         ',"untimed":0,"split":null,"unchecked":0}'),
     "pusherror": ('{"time":"2026-11-10T02:20:00Z","sha":"s1","reason":"r2","kind":"check","check":"lint","card":"cA","issue":1,'
-        '"log":"/l","fix":{"card":"cE","issue":0,"state":"build","needsYou":false}}'),
+        '"log":"/l","fix":{"card":"cE","issue":0,"state":"build","needsYou":false,"since":"2026-11-10T07:01:00Z"}}'),
     "pusherror2": ('{"time":"2026-11-10T02:20:00Z","sha":"s1","reason":"r2","kind":"check","check":"lint","card":"cA","issue":1,'
         '"log":"/l","fix":{"card":null,"state":"queued","needsYou":true}}'),
     "landing": ('[{"number":41,"url":"u","merge":"m","carried":["cZ","cD"],"cards":2},{"number":40,"merged":"2026-11-10T10:30'

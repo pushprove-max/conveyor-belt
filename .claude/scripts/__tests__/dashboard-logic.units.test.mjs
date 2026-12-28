@@ -11,6 +11,28 @@ for (const file of ['app-text', 'app-followups', 'app-split', 'needs-actions', '
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/' + file + '.js', import.meta.url), 'utf8'), window);
 }
 
+test('Pulse counts a blocked push once, excludes it with the Foreman and restores it on a question', () => {
+  const repo = 'one', card = 'c20261219T090000-one-0';
+  const row = { repo, card, issue: 0, push: true, name: 'Push', fix: { card, state: 'blocked' } };
+  const read = () => window.UNITS.read({ board: { data: { repo } }, needs: { data: { cards: { waiting: [], blocked: [row] } } } });
+  assert.equal(read().needs[0].actionable, true);
+  const since = new Date().toISOString();
+  // A hand run needs no prior click. A second browser sees the pending request without local state.
+  row.foreman = { ask: false, since, note: 'Checking' };
+  assert.equal(read().counts[3], 0);
+  delete row.foreman;
+  row.pushAskedAt = since;
+  assert.equal(read().counts[3], 0);
+  assert.match(read().groups[0].has[0].note, /With the Foreman since/);
+  row.foreman = { ask: true, since, note: 'Retry?' };
+  assert.equal(read().counts[3], 1);
+  // A tab that missed the reply should not keep its local sending state.
+  window.DASH_APP.needActions.sentPush(repo, card);
+  delete row.foreman;
+  row.pushAskedAt = null;
+  assert.equal(read().counts[3], 1);
+});
+
 test('Pulse distinguishes split parts without numbering unrelated cards or invalid positions', () => {
   const { id } = window.UNITS;
   const name = 'Split part of #3409', part = { n: 2, of: 4 };
@@ -215,7 +237,7 @@ test('Pulse keeps later landings out of a failed push and clears its failure on 
   const cards = Array.from({ length: 7 }, (_, i) => ({ repo, card: 'c' + i, pushed: false, usd: 2,
     track: { steps: [...Array(5), { state: i < 4 ? 'failed' : 'todo' }] } }));
   const board = { repo, unpushed: cards };
-  const pushError = { kind: 'check', sha: 'abc1234def', failedChecks: ['first.test', 'other.test'], fix: { state: 'build' } };
+  const pushError = { kind: 'check', sha: 'abc1234def', failedChecks: ['first.test', 'other.test'], fix: { state: 'build', since: new Date(Date.now() - 240000).toISOString() } };
   const health = { data: { records: [{ repo, pushError }] } };
   const read = () => window.UNITS.read({ board: { data: board }, landed: { data: { cards } }, health });
   const view = read(), push = view.groups[0].push;
@@ -223,7 +245,12 @@ test('Pulse keeps later landings out of a failed push and clears its failure on 
   assert.equal(push.tag, 'Push failed');
   assert.equal(push.text, '2 test files failed');
   assert.deepEqual([push.current.length, push.waiting.length], [4, 3]);
-  assert.deepEqual(Array.from(push.facts, f => f[1]), ['first.test', 'other.test', 'Main is red (abc1234) · building', 'The push runs again when the fix lands']);
+  assert.deepEqual(Array.from(push.facts, f => f[1]), ['first.test', 'other.test', 'in Build · 4 min', 'The push runs again when the fix lands']);
+  // Raw stage names lost the step time in Test and Land.
+  for (const [state, step, label] of [['test', 'tests', 'Test'], ['land', 'landing', 'Land']]) {
+    Object.assign(pushError.fix, { state, step });
+    assert.equal(read().groups[0].push.facts[2][1], 'in ' + label + ' · 4 min');
+  }
   assert.ok(view.landed.every(c => c.push !== 'Push failed' && c.usd === 2));
   assert.equal(window.UNITS.panelImpact('health', 'board', null, health), 'body');
   board.pushing = { stage: 'tests', files: { chosen: ['first.test'] } };

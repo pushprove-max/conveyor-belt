@@ -670,16 +670,17 @@ def locked(fn, *a):
         lockfree(fd)
 
 
-def pending_put(text):
+def pending_put(text, *, directory=None):
     """text becomes one pending wake, made beside its place and moved in; False when it is not written."""
     tmp = ""
+    folder = PENDING if directory is None else directory
     try:
-        os.makedirs(PENDING, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".put.", dir=PENDING)
+        os.makedirs(folder, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".put.", dir=folder)
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8", "surrogateescape"))
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        os.rename(tmp, f"{PENDING}/{stamp}-{os.getpid()}-{os.path.basename(tmp)[len('.put.'):]}.wake")
+        os.rename(tmp, f"{folder}/{stamp}-{os.getpid()}-{os.path.basename(tmp)[len('.put.'):]}.wake")
     except OSError:
         if tmp:
             try:
