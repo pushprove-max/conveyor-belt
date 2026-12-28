@@ -679,10 +679,10 @@ class RuleBoundaries(Base):
             self.assert_stored_bad_values(k, (("on", "field rules"), (1, "field rules"), (None, "field rules")))
 
     def test_sweep_and_batch_flag_boundaries(self):
-        """Bug caught: docsfix, docsweeps, harmbatch or healbatch read as true on a record saved before the rule existed,
+        """Bug caught: docsweeps, harmbatch or healbatch read as true on a record saved before the rule existed,
         dropped the key instead of storing false when turned off, polluted rules.never, accepted values other than
         on/off or non-boolean stored values, or changed the record on refusal."""
-        flags = ("docsfix", "docsweeps", "harmbatch", "healbatch")
+        flags = ("docsweeps", "harmbatch", "healbatch")
         bad = ("maybe", "true", "shadow", "")
         self.assertEqual([self.read_current()["rules"][k] for k in flags], [False] * len(flags))
         for k in flags:
@@ -703,14 +703,12 @@ class RuleBoundaries(Base):
         for k in flags:
             self.assert_stored_bad_values(k, (("on", "field rules"), (1, "field rules"), (None, "field rules")))
 
-    def test_grown_independent_of_split(self):
-        """An older record with split on must not enable the staged check or accept invalid modes."""
-        self.put({"rules": {"split": "on"}})
-        self.assertEqual(self.read_current()["rules"]["grown"], "off")
-        for mode in ("shadow", "on", "off"):
-            r = self.rec("rules", f"grown={mode}", keys=["prefix=area:"])
-            self.assertEqual((r["rules"]["grown"], r["rules"]["split"]), (mode, "on"))
-        self.assert_rule_bad_values("grown", ("maybe", ""))
+    def test_retired_rules_load_but_cannot_be_set(self):
+        """Old controls must still load without re-enabling retired gates."""
+        self.put({"rules": {"split": "on", "grown": "on", "docsfix": True, "bugproof": True}})
+        self.assertEqual(self.read_current()["rules"]["split"], "on")
+        for key in ("grown", "docsfix", "bugproof"):
+            self.assert_rule_bad_values(key, ("on",))
         self.assert_stored_bad_values("grown", (("maybe", "field rules"), (True, "field rules")))
 
     def test_lint_visible_push_and_split_boundaries(self):

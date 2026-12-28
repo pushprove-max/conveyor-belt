@@ -136,10 +136,6 @@ If Conveyor cannot find a light model, set the seat with the command above.
   gate's lint fix left: while no other session changes it, it has no review gate, because the landing gate checks it. Off, no lint command runs in a card and the brief has no `# Lint` section.
 - `willcheck`: **What the review will check**, on by default. Run `conveyor.sh control rules willcheck=off` to skip
   the scan of past findings and omit this section from build and review fix prompts. Use `willcheck=on` to restore it.
-- `docsfix` is off by default. The reviewer sees unanswered docs matches as hints. Run
-  `conveyor.sh control rules docsfix=on` to send them to a separate fix session instead.
-- `bugproof`: **Prove a bug card's tests**, off by default. Only `true` turns it on. The card keeps the value it
-  started with. Set it with `control rules bugproof=on` or `control rules bugproof=off`.
 - `failfast`: the rule Stop a card's tests at the first failure, on by default. On, a card's test step ends at its
   first failed case: no other test file or case starts, the files that still run stop, and the step names the files
   that did not run. Each file's command gets `CONVEYOR_TEST_FAILFAST=1`. Each worker of `test.poolCommand` gets a
@@ -158,7 +154,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   `pytest --version`, `python3 -m pytest --version` or `npx vitest --version`. Off, the card rules are the text
   of their files.
 - `testskip`: the rule Skip the Test step, off by default. On, a card runs no test in its Test step: not the run
-  before its first review (it writes no test line), not the step's run, and not the cases that prove a fix on main's code (the bug-card check, a main-red fix card's cases).
+  before its first review (it writes no test line), not the step's run, and not the cases that prove a fix on main's code (the checks of main-red, push and post-landing repairs).
   The card's test line has the result `skipped` and the reason `the rule Skip the Test step is on: no test ran`, and
   the card goes on to land. Lint, the product checks, the project's checks, the reviews, the landing, the run before
   a push and a release's suite do not change. A build or fix session keeps its own test runs, its card rules and its
@@ -219,14 +215,6 @@ If Conveyor cannot find a light model, set the seat with the command above.
   Conveyor asks the judge one more time with the reason and the first answer. The judge is told to keep each slice to at most `split.partFiles` files; Conveyor does not count them in the answer. The judge also gets your decisions on the issue, as a build gets them, and your comments on the issue. It is told to put the slices in the order that the issue gives: the numbered steps of your newest decision (by its time), or else the `Depends on` lines between its items. The slice of each later step waits for the slice of the step before it. Shadow records the verdict on the card's
   `split` line, and the card builds the issue whole. On files the slices as follow-ups (`Follow-up of #N`) and as
   sub-issues of the issue, and holds the issue as their umbrella; Conveyor closes it when all its slices are closed. Off checks no issue.
-- `grown`: the rule Split grown changes is off by default. Set it with `conveyor.sh control rules grown=<off|shadow|on>`.
-  Off skips the check before review. The `split` rule still controls the check before the build.
-  With Shadow or On, a card whose change grows past `split.growFiles` files (`*.md` left out), or a split part's past `split.partFiles`,
-  asks the judge one time before its next review: keep, or keep the core change and move the rest into 1 to 5
-  follow-up slices (a split part's slices are part cards). If the slices together would move three files or fewer,
-  Conveyor keeps the change whole and says why on the card's `grown` line. For larger splits, Shadow records
-  the answer on that line. On files the slices, drops their files from the change in one fix session, and goes on
-  ([Split large issues](../docs/configuration.md#split-large-issues)).
 - `pick`: the rule Pick settings is `off` by default. Set it with `conveyor.sh control rules pick=off` or `pick=on`.
   With `on`, after the split check and before the build, Conveyor puts each card in a group and records the builder that the rule
   chooses for it, as `pick` on each step line of the card from then on, up to its end. The choice is the project's builder, or the
@@ -269,7 +257,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   rebase session gets the smaller of the dollars left under the active limits as its `--max-budget-usd`. With less
   than $1 left under any active limit, the session does not start and the card is blocked.
 
-Every rule is on by default, except `p3fix`, `push` and `visible`, which are off, `pick` and `grown`, which are `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
+Every rule is on by default, except `p3fix`, `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
@@ -782,7 +770,7 @@ The `judge` field of the review's line then keeps the last 2,000 characters of t
 A review that the judge reads also leaves a line of step `judge` in the card's records, written right before the review's
 line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, `cli` (the CLI
 its seat ran it on), and `judgedAt`, the time the judge's call ended. A build, fix, rebase or review line has `cli` too, and
-so does a stopped one, a fit line with a judge call, a split line that asked the judge (a split below the threshold asks no judge and has no `cli`), a grown or seats line and a keep-warm ping's line:
+so does a stopped one, a fit line with a judge call, a split line that asked the judge (a split below the threshold asks no judge and has no `cli`), a seats line and a keep-warm ping's line:
 `claude`, `codex`, `opencode` or `antigravity`, from the seat that ran it, never worked out from its tokens; a line written
 before this field has none. A running step's live record names it as `seatCli`. The snapshot gives each record of the
 card's track that ran a model its `model`, `effort`, `usd` and that `cli` (null with none on its line), the step that runs
@@ -892,8 +880,7 @@ seconds ago or less, with a context under 120,000 tokens. Otherwise the fix star
 its own part of the prompt: What the review will check (when on), the earlier attempts at the issue, the fix
 instructions and the findings. It does not get the card's
 brief again. It gets the whole prompt when the last session compacted its context at any time, when the card's brief changed since
-that session got it, or when Conveyor cannot tell (OpenCode and `agy`). The fixes for the mechanical checks (docs
-lines, the project's checks, lint, the persisted-contract check, no linked test, the size split and missing commit
+that session got it, or when Conveyor cannot tell (OpenCode and `agy`). The fixes for the mechanical checks (the project's checks, lint, the persisted-contract check, no linked test and missing commit
 trailers, before the review, in the Test step or before the card lands) continue the session in the same way on the
 builder's seat, with only their own part of the prompt. A Claude
 fix continues it only when its tools, Serena and route are the same as the session had. A resumed fix that the CLI cannot find runs once more as a new session, with the whole prompt
@@ -994,7 +981,7 @@ call goes to `guard.sh`.
 | Guard | Claude session | OpenCode session |
 | --- | --- | --- |
 | Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; the guard refuses an `aws` call without a named profile (`AWS_PROFILE` or `--profile`) only if you set `guards.awsProfileFence` to `true` in `.conveyor/project.json`. The check is off by default. When on, it also applies when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `shell` call; a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
-| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, `plan-before-edit.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit` and `write` call, given as Claude's Edit and Write, and on each file of a `patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
+| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh` (only for cards in the main-red record), `decided-write-guard.sh`, `plan-before-edit.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit` and `write` call, given as Claude's Edit and Write, and on each file of a `patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `opencode run` denies its question tool, and the plugin refuses it |
 | No subagent (`--disallowedTools Agent`) | flag | the plugin refuses `subagent` |
@@ -1069,7 +1056,7 @@ call goes to `guard.sh`. A refusal is exit 2 with the hook's message, which Code
 | Guard | Claude session | Codex session |
 | --- | --- | --- |
 | Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; the guard refuses an `aws` call without a named profile (`AWS_PROFILE` or `--profile`) only if you set `guards.awsProfileFence` to `true` in `.conveyor/project.json`. The check is off by default. When on, it also applies when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks | PreToolUse hooks, matcher `Bash` | the hook runs them on each command (Codex names its shell tool `Bash`); a command a hook rewrites runs as rewritten. Commands run without a terminal (`--disable unified_exec_tty`), so their input is closed: Codex's `write_stdin`, which types into a command already running and is given no PreToolUse hook, can then only wait for more output, and keys sent with it are refused by Codex ("stdin is closed for this session"), so no command typed into a running shell gets past the guards. A Codex that does not know the feature fails to start rather than run with it on |
-| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, `plan-before-edit.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the hook runs them on each file of an `apply_patch` call (Codex's file tool), read as for OpenCode (`opencode/screen.mjs`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch, and a patch that does not read as one is refused |
+| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh` (only for cards in the main-red record), `decided-write-guard.sh`, `plan-before-edit.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the hook runs them on each file of an `apply_patch` call (Codex's file tool), read as for OpenCode (`opencode/screen.mjs`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch, and a patch that does not read as one is refused |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path; Codex has no Read tool (it reads with commands, which a Claude session's Bash may do too) |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `codex exec` does not run `request_user_input`, and the hook refuses it |
 | No subagent (`--disallowedTools Agent`) | flag | the hook refuses `spawn_agent` and every other agent tool |
@@ -1507,7 +1494,7 @@ The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
 - `lib/testlines.sh`: the lines that a test file ran of a file it read, and the test files that a change reaches by
   them.
 - `lib/mainred.sh`: the run on main of the tests that did not pass, the machine hold, and the fix cards of a red main.
-- `lib/bugproof.sh`: the bug-card check.
+- `lib/bugproof.sh`: proof for main-red, push and post-landing repairs.
 - `lib/speedproof.sh`: the checks of the fix cards that the Tests page files.
 - `lib/donewhen.sh`: the project's checks, the commit trailers, the Done-when check and the review findings.
 - `lib/failat.sh`: where a test failed, read from the stack traces in its output.
@@ -1992,11 +1979,8 @@ Vitest, Jest, Mocha or Playwright in each `package.json` from the file's folder 
 It runs the first runner it finds from the test file's own package. If it finds none, it checks for a Bun lock. For `.ts` and `.tsx` files
 without a runner, it stops before it runs Node.
 When it has no runner for a file to run, the card stops at its test step under Needs you, and the reason names
-`test.fileCommand` and the file. With `bugproof` on, a bug card with a test file and a fix stops earlier,
-at Build: its bug-card check cannot run, and the card is blocked with that reason (Bug cards: the new tests fail
-without the fix). A bug card whose change is only test files, or only comments in other `.js`, `.mjs`, `.cjs`, `.ts`,
-`.mts` or `.cts` files with or without test files, has no check to run, and with a test file it stops at its test
-step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build when the check is on. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no changed test names has no check to run either, and stops at its test step. A card with no test file to run passes its
+`test.fileCommand` and the file. A push or post-landing repair can stop at Build if the check cannot run.
+A card with no test file to run passes its
 test step. [Which tests a card
 runs](../docs/configuration.md#which-tests-a-card-runs) says which files are on the list.
 The list is the test files the card's change adds or changes (`"by": "own"`; a shared helper is none). Conveyor also
@@ -2150,12 +2134,12 @@ command again.
 Conveyor gives a card's build session `CONVEYOR_PLAN_REQUIRED=1` when `cardgroup()` puts the issue in a `code` group, a
 `medium` or `large` group, or a `pipeline` group, or when the card is a retry, also of a card with no GitHub issue. The
 size and kind are the groups of the rule Pick settings, from the pack's `split` limits, also when that rule is off. The
-rebuild of a bug card whose new tests do not fail without the fix gets the same value. With 1, the build brief tells the
+rebuild of a push or post-landing repair whose new tests do not fail without the fix gets the same value. With 1, the build brief tells the
 session to write its plan to the file `plan` in the card's briefs folder, and the guard `plan-before-edit.sh` refuses
 other edits until a complete plan (`## Cause` or `## Design`, `## Invariants`, `## Reuse`, and `## Tests`, each with at
 least 20 non-space characters) is in that file. Writes to the plan file itself and to `.conveyor/decision.json` are always
 allowed ([Card sessions](../docs/cards.md)). Every other session gets `CONVEYOR_PLAN_REQUIRED=0`: the first build of a
-`small docs` card and each fix, test fix, rebase, docs fix and check fix session.
+`small docs` card and each fix, test fix, rebase and check fix session.
 Conveyor changes no `--tools` or `--disallowedTools` value for it, so the
 session keeps its prompt cache. Each new build session starts with no plan, and so does a try that starts again from
 nothing after an API refusal or a stall: Conveyor removes the plan of an earlier session or try first. A session that
@@ -2698,8 +2682,7 @@ runs the gate again. A repeated finding blocks the card. New findings can get a 
 After a tool or session fix, the kept review, a kept patch's review
 (a retry that lands it) and a kept test pass no longer stand: the review session of the same pass reads the fixed
 change. The fix counts as no review. A later fix or rebuild session that adds a finding gets one new fix session at
-the next pass's gate. When a card is split for its size (`growcheck`), the gate runs again after the split's fix
-session, before the review of that pass.
+the next pass's gate.
 
 The landing gate (`lintgate` with `land`) is in the landing loop, in `cardtest()`, each time the product checks run: after
 the parse check of a merge onto main (`parses`), before the product checks and the changed tests. It uses the same
@@ -3028,11 +3011,10 @@ are your own, and do not count. Such a problem goes to the plugin's repository, 
 ## Bug cards: the new tests fail without the fix
 
 A card whose issue has the pack's type label (`labels.type`, a bug) asks the builder for a failing test.
-With **Prove a bug card's tests** off, the default, the `bugproof` line says `skipped` and names the rule.
-No test file is locked. The review judges a missing test and whether each new test would fail without the fix.
+On an ordinary bug card, no test file is locked. The review judges a missing test and whether each new test would fail without the fix.
 Main-red fixes keep their checks, including push and post-landing checks. Test speed checks also run as before.
 
-With the rule on, Conveyor checks the card after its build and before its review.
+For a push or post-landing repair, Conveyor checks the card after its build and before its review.
 The test files its change adds or changes (paths the pack's `tests.patterns` match, [How test files are
 found](../docs/configuration.md#how-test-files-are-found)) run on main's code without the fix, alone, in a worktree of
 the commit the card was built on (`cards/mainrun/<card>.unfixed`), each file alone through the pack's
@@ -3088,14 +3070,14 @@ match, test helpers in a test folder too) and nothing else but test helpers besi
 as in a fix to a test that main made wrong. A test helper beside a test file is a file in the same folder that a
 changed test file names by its name without its extension, and that no other file names but a test file and the pack.
 It has no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though
-correct. Its `bugproof` line (result `skipped`) has the reason "the change has no product code", the card goes on to
+correct. The card goes on to
 its review, and its Test step runs the changed test files. A change to `.conveyor/project.json` with no test file is
 checked.
 A change to test files and to pages (`.md`, `.txt`, `.rst`) that no changed test names is not checked either. Such a
 page is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no test that the
 change changes names. A test that the change does not change can still read it. A page that they link to a test, or that a changed test names, can be the fix, so a change
-to that page is checked. The result says the change is test-only but for those pages, and the card's `bugproof`
-line (result `skipped`) gives the reason. The review judges whether each changed test still checks what it was
+to that page is checked.
+The review judges whether each changed test still checks what it was
 written to check. A change that changes only comments in its product files, with or without test files, is
 not checked either, as a comment changes no behaviour and no test of it can fail without the fix. Only
 `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts` product files can be so: the `//` and `/* */` comments are found
@@ -3108,7 +3090,7 @@ A change that adds or changes no test file is checked another way. The check run
 `## Done when` section names, and the test files it names as failing (under `## What fails` or in its title), alone, on main's code with the fix and without it. It runs them even when the test map
 or the links give the change a test file. At least one must fail without the fix, and they must pass with it. When the
 issue names no test file and no test links to the change, Conveyor skips the check if the change edits only documents
-(`.md`, `.txt`, `.rst`) or comments (writing a `bugproof` line with result `skipped`). For changed product code with no
+(`.md`, `.txt`, `.rst`) or comments. For changed product code with no
 linked or named test, Conveyor asks for a focused test. If the build still supplies none, Conveyor blocks the card.
 
 A bug card that speeds up one test file is checked another way too. This is an issue whose title starts "Speed up the

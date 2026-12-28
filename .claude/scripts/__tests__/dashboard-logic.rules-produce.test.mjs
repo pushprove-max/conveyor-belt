@@ -139,7 +139,7 @@ test('nextPlan keeps an urgent retry and a now card ahead of a pinned issue', ()
 // Order first (bulk('order'), parts/rules-produce.js) run through its part, with run() caught: the steps it sends and
 // the Undo it keeps. RELEASE_MAX 50, as the page's (panels/rules.js).
 const ROWCOPY = {
-  willcheck: ['What the review will check'], bugproof: ["Prove a bug card's tests"], p3fix: ['Fix P3 review findings'],
+  willcheck: ['What the review will check'], p3fix: ['Fix P3 review findings'],
   batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'],
 };
 function orderFirst(issues) {

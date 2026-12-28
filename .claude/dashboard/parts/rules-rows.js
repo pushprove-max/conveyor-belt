@@ -597,22 +597,20 @@
   function rulesSplit(el, r) {
     const h = S.ctx.h;
     // Older engines omit unsupported rules. Keep those choices disabled.
-    for (const key of ['split', 'grown']) {
-      const at = ['off', 'shadow', 'on'].includes(r[key]) ? r[key] : null;
-      const name = ROWCOPY[key][0];
-      const to = (v, label) => {
-        const b = choice(label, `${key}-${v}`, `${name}: ${label.toLowerCase()}`, at === v, () => {
-          if (at !== v) send('rules', [`${key}=${v}`], null, ['rules', [`${key}=${at}`]]);
-        });
-        b.disabled = at === null;
-        return b;
-      };
-      el.append(row(key, ...ROWCOPY[key],
-        seg(name, to('off', 'Off'), to('shadow', 'Shadow'), to('on', 'On')),
-        at === null ? newer(false) : at === 'shadow' ? h('span', 'board-from rules-off', key === 'split'
-          ? 'shadow: the verdict is recorded, and the issue is built whole' : 'shadow: the verdict is recorded, and the change stays whole')
-          : at === 'off' ? offLine(false, key === 'split' ? 'no issue is checked' : 'no change is checked before review') : null));
-    }
+    const key = 'split';
+    const at = ['off', 'shadow', 'on'].includes(r[key]) ? r[key] : null;
+    const name = ROWCOPY[key][0];
+    const to = (v, label) => {
+      const b = choice(label, `${key}-${v}`, `${name}: ${label.toLowerCase()}`, at === v, () => {
+        if (at !== v) send('rules', [`${key}=${v}`], null, ['rules', [`${key}=${at}`]]);
+      });
+      b.disabled = at === null;
+      return b;
+    };
+    el.append(row(key, ...ROWCOPY[key],
+      seg(name, to('off', 'Off'), to('shadow', 'Shadow'), to('on', 'On')),
+      at === null ? newer(false) : at === 'shadow' ? h('span', 'board-from rules-off', 'shadow: the verdict is recorded, and the issue is built whole')
+        : at === 'off' ? offLine(false, 'no issue is checked') : null));
   }
   function rulesTestIssues(el, r) {
     // The Skip GitHub issues switches, in Automation & Foreman under Foreman acts without asking (#1330, #1346, #1347): On starts the card

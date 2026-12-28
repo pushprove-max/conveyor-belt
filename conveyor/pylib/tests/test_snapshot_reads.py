@@ -552,7 +552,7 @@ class PickList(unittest.TestCase):
 
     def test_ownlines_fence_kind(self):
         # Bug it catches (self-heals list hdc0a3095dccb, its review E1): ownlines (snapshot/upnext/, the snapshot's twin of
-        # snapshot/upnext/) and bodylines (BODYLINES, lib/grow.sh) read fences with a parser of their own, so a ~~~ line inside a
+        # snapshot/upnext/) and bodylines (BODYLINES, lib/splithelpers.sh) read fences with a parser of their own, so a ~~~ line inside a
         # ``` block ended it, and a fence after a list marker (`- ~~~`) opened none: the slice note in that block was
         # read as the issue's own. Both now read the one fence reader (pylib/fences.py), the shell through ownbodied().
         # A body that reader refuses (HTML) is read whole; a body with no slice note has no lines read; an empty or
@@ -588,13 +588,13 @@ class PickList(unittest.TestCase):
                 ["<details>", "    " + note], ["Work for this slice includes <<EOF", "    More work follows.", "    " + note],
                 ["- ## Pasted"], ["- Work for this slice:", "", "  \t " + note]]
         self.assertEqual([upnext.ownlines(b) for b in bodies], want)
-        prog = '. conveyor/lib/grow.sh && ownbodied "$1" | jq -c "$BODYLINES map(bodylines)"'
+        prog = '. conveyor/lib/splithelpers.sh && ownbodied "$1" | jq -c "$BODYLINES map(bodylines)"'
         r = subprocess.run(["bash", "-c", prog, "_", json.dumps([{"number": i + 1, "body": b} for i, b in enumerate(bodies)])],
                            cwd=os.path.dirname(CONVEYOR), capture_output=True, check=False)
         self.assertEqual((r.returncode, json.loads(r.stdout or "null")), (0, want), r.stderr.decode()[:600])
         # A reader that did not go through ownbodied() stops rather than read the note as the issue's own.
         with self.assertRaises(AssertionError):
-            jq(quoted("lib/grow.sh", "BODYLINES") + " map(bodylines)", [{"number": 1, "body": bodies[0]}])
+            jq(quoted("lib/splithelpers.sh", "BODYLINES") + " map(bodylines)", [{"number": 1, "body": bodies[0]}])
 
     def test_split_hold_note(self):
         # Bugs it catches, as t_picksplitnote, through the snapshot's split hold (splitwait): a slice whose note is

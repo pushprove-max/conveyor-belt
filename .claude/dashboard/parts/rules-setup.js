@@ -42,7 +42,6 @@
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project', reviewstops: 'a row that sets nothing: why the last 50 cards stopped reviewing',
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
-    'rules.docsfix': 'no row sets it: conveyor.sh control rules docsfix=on sends unanswered docs matches to a separate fix session',
     'rules.p2followups':'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
     defaults: 'Conveyor reads the model defaults from control-defaults.json outside the control record',
@@ -61,7 +60,7 @@
   function onbHas(k, c) {
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     if (DEFAULT_OFF.has(k)) return typeof r[k] === 'boolean';
-    if (k === 'split' || k === 'grown') return ['off', 'shadow', 'on'].includes(r[k]);
+    if (k === 'split') return ['off', 'shadow', 'on'].includes(r[k]);
     if (k === 'dep-guard') return typeof c.depGuard === 'boolean';
     if (k === 'push-check') return typeof S.d.pushCheck === 'boolean';
     return true;
@@ -109,7 +108,7 @@
   }
   // onbDefault of a rule of the record's rules (r): What to build, Never build, Push on landing, Approve visible
   // changes, Flaky-test issues start held, Automatic docs sweeps, Harm batches, Self-heals batches, Split large issues,
-  // Split grown changes, Follow-up depth, the review rules; null for another. at: the record with that rule at its default.
+  // Follow-up depth, the review rules; null for another. at: the record with that rule at its default.
   function onbRuleDefault(k, r, at) {
     if (k === 'build') return [BUILDS.map(([, n]) => n).join(', '), [['rules', BUILDS.map(([b]) => `${b}=on`)]], at({}, Object.fromEntries(BUILDS.map(([b]) => [b, true])))];
     if (k === 'never') {
@@ -120,7 +119,6 @@
     if (DEFAULT_OFF.has(k)) return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
     // Split large issues: on, as control-defaults.json has it.
     if (k === 'split') return ['On', [['rules', ['split=on']]], at({}, { split: 'on' })];
-    if (k === 'grown') return ['Off', [['rules', ['grown=off']]], at({}, { grown: 'off' })];
     // Follow-up depth: 3, as control-defaults.json has it.
     if (k === 'followupdepth') return ['3', [['rules', ['followupdepth=3']]], at({}, { followupdepth: 3 })];
     // Quiet hours: off (null), as control-defaults.json has it.

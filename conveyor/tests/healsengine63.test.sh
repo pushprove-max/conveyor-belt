@@ -155,25 +155,6 @@ t_h63gatecited() {
     || fail "a lint fix that edited a cited file whose evidence still held started a DWFIX, or one that took the cited file out did not (want fix line, rest, checked()): $(cat "$T/$CASE/run.out")"
 }
 
-# Self-heals entry h32233454a7da. Bug it catches: when a size split restores an existing file to HEAD (moving a cited
-# test case to a follow-up slice), the file still exists on disk so donewhen() leaves no note and checkedgate() kept
-# the stale D1 claim without falling back to checked() and DWFIX. Dropping an unrelated file keeps D1 met.
-t_h63gatesplit() {
-  setup '[]'
-  fx_wt 'echo new >> page.md; echo x >> other.md' page.md old other.md old
-  jq -cn '{number: 7, title: "t", body: "## Done when\n- page.md names the step"}' > "$T/$CASE/issue" || fail "the issue"
-  # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'i=$(cat "$T/$CASE/issue"); dwsave "$FXWT" "$i" "$(printf "%s\n" "## Done when" "D1 met: page.md names the step")"
-    checked() { echo "checked() and its DWFIX"; }; record() { echo "fix line"; }; ownerwait() { :; }; checkedrest() { echo "rest"; }
-    git -C "$FXWT" restore --source=HEAD --staged --worktree -- other.md
-    DWDROPPED=other.md checkedgate c7 7 "$FXWT" "$i" prompt fix "{}"
-    git -C "$FXWT" restore --source=HEAD --staged --worktree -- page.md
-    echo kept >> "$FXWT/other.md"
-    DWDROPPED=page.md checkedgate c7 7 "$FXWT" "$i" prompt fix "{}"'
-  [ "$(cat "$T/$CASE/run.out")" = $'fix line\nrest\nchecked() and its DWFIX' ] \
-    || fail "a size split dropping a cited existing file did not fall back to checked(), or dropping an unrelated file did (want fix line, rest, checked()): $(cat "$T/$CASE/run.out")"
-}
-
 # Self-heals entry h38b9fc206542. Bug it catches: a closed parent with an invalid `Depends on:` line was omitted from
 # pickparents (same as an unreadable parent), so pickfar() forced a full pick on every idle turn even though no remote
 # issue can make the follow-up ready. The follow-up stays unpicked, and an unreadable closed parent still forces a pick.

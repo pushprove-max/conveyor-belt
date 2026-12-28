@@ -73,12 +73,6 @@
           },
           {
             "type": "command",
-            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/bugfix-test-lock.sh",
-            "timeout": 30,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
             "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/decided-write-guard.sh",
             "timeout": 30,
             "onFailure": "block"

@@ -239,8 +239,8 @@ t_fixsessionresume() {
   [ "$(jq -c '[.fixSession, .resumedFix]' "$T/$CASE/line")" = '["resume",true]' ] \
     || fail "the resumed review fix's journal line: $(cat "$T/$CASE/line")"
 }
-# Bug it catches: fixSession fresh also turned off the resume of a mechanical gate fix (WARMRESUME: the docs, lint,
-# contract, zero-tests, size-split, checks and trailer fixes), which the issue keeps; and such a fix is no review or
+# Bug it catches: fixSession fresh also turned off the resume of a mechanical gate fix (WARMRESUME: lint,
+# contract, zero-tests, checks and trailer fixes), which the issue keeps; and such a fix is no review or
 # test fix round, so its line names no fixSession.
 t_fixsessiongate() {
   setup '[]'

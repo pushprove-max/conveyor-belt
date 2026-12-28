@@ -136,7 +136,7 @@ freezecard() {
 # `shut <issue | card id>` (#1030): each open card named, every one of the issue's or the one card, is ended as
 # endcard() ends a card stuck in flight, whatever its step and whether its process runs, outside the records' lock,
 # and blocked with OWNSHUT, its work kept; shut() then closes it. A card in its land step is left as it is (shutends()): its change may be going onto main (but one whose landing failed and that waits for room under the cap, caphold() in lib/cardland.sh, is ended: no landing of it is under way, and it has filed no follow-ups, as it files them once it has landed; its waitFor is cap then). So is one that has begun filing issues (its last start line is of file: the slices of a split, lib/slices.sh), as halt() leaves it: ended there, it would leave some of them open on GitHub, or a split's umbrella not held.
-# A card that has filed them and begun its next step (a grown split's fix, growcheck()) is ended as any other. Bug: shut ended a card while it filed the slices of a split, before splitwithdraw() could close the slices it had filed. The card's processes are stopped
+# A card that has filed them and begun its next step is ended as any other. Bug: shut ended a card while it filed the slices of a split, before splitwithdraw() could close the slices it had filed. The card's processes are stopped
 # (freeze()) before its step is read, so a card that runs writes no line between that read and its end; one left is
 # started again (unless a signal had stopped it before). A database call of the card's (pylib.state; state.py on an older engine) is let finish: it
 # starts no other, and stopped, it would hold the database's write transaction, so the reads here would wait for it

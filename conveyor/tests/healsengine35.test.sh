@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine, each by a direct call of the function that had the fault: the
-# open slices a failed create left on GitHub (splitlost(), lib/grow.sh, through ghissues()) and the reasons of a card's
+# open slices a failed create left on GitHub (splitlost(), lib/splithelpers.sh, through ghissues()) and the reasons of a card's
 # test list (listcmd(), lib/cardlist.sh: readcap() and listreasons()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -61,7 +61,7 @@ t_h35readfrom() {
   [ ! -s "$T/$CASE/scans" ] || fail "listcmd scanned the pass cache again (cachereaders()) $(grep -c . "$T/$CASE/scans") times to name the readers' sources"
 }
 
-# Self-heals entry h2bee3f28b4ad. Bug it catches: ghissues() (lib/grow.sh) parsed each live openissues() page twice
+# Self-heals entry h2bee3f28b4ad. Bug it catches: ghissues() (lib/splithelpers.sh) parsed each live openissues() page twice
 # with jq (`jq -e 'arrays'` then `jq length`). One `jq -e 'arrays | length'` call must both validate and count each
 # page, and still reject non-array or multi-value output.
 t_h35ghissuesonejq() {

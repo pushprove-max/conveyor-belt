@@ -341,7 +341,7 @@ class Cards(unittest.TestCase):
 
     def test_queue_cards_unrecorded_split(self):
         """The first slice card of #7, whose split card cX was given back before a split line recorded its plan
-        (SPLITUNREC, lib/grow.sh). Bug caught: testpick() holds it, but the Board listed it ready, as its row had no
+        (SPLITUNREC, lib/splithelpers.sh). Bug caught: testpick() holds it, but the Board listed it ready, as its row had no
         wait; it waits on #7 until a card of #7 records the plan (a split line of cX)."""
         sl = {"id": "s1", "card": None, "title": "S", "time": "t1", "label": "Split part of #7",
               "body": "Follow-up of #7: slice 1 of 2. Conveyor card cX split #7.\nDo it."}

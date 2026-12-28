@@ -640,7 +640,7 @@ stepsusd() {
 }
 # What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions, reviews
 # and keep-warm pings (warm lines: warmstop(), lib/claudelast.sh; one with no usage reached no model and costs
-# nothing, so it leaves no total unpriced), the judge calls of a grown change (grown lines: growcheck(), lib/slices.sh)
+# nothing, so it leaves no total unpriced), the judge calls of a grown change (grown lines: legacy records)
 # and of the fast resolver (fit lines: fitrec(), lib/claim.sh), hidden tests and release notes, each with usage or unread (a call
 # whose usage could not be read, so the total is unpriced), their step lines hold (stepsusd), a failed one a blocked line keeps (spent) too, and each judge call a review line (or that failed session) holds in its judge, a step of its own as the Board's trial cost prices it (swe_cost(),
 # bench/swe.sh): a judge with no sec (judgecall() writes it once a call ran) ran no call and costs nothing. Each is at

@@ -116,7 +116,7 @@ testcardact() { # <hold | release | shut> <card id>...
 }
 # The owner's `control release <issue>` of the umbrella of a split into cards with no GitHub issue, once control()
 # (lib/control.sh) saved the release on the issue, which stays held as the umbrella: each part of the split (an entry
-# labelled "Split part of #<issue>" with that parent, as splitcards() and growparts() make them) held by the hold it
+# labelled "Split part of #<issue>" with that parent, as splitcards() makes them) held by the hold it
 # was made with (filedheld: the issue was held then) loses that hold (testcardact()), so it is picked in its turn. One
 # line a part on stderr: each part released, and each part that stays held for another reason: a wait on the cards
 # its `Depends on:` lines name that are not done (by testpick()'s reading: TALANDED, TADEPLANDED, lib/paths.sh), a
@@ -263,7 +263,7 @@ cardjoin() { # <card id> <its lines> <"declined", "decided" or "" (Approve)>
 # the owner; refused, naming its state (tcfixed(), lib/partwait.sh), for one in flight, landed or closed as already done,
 # its entry trimmed from TACARDS after it landed (tcput(), lib/testaction.sh) among them.
 # Also on a split part with no GitHub issue (#2108: kind issue, labelled "Split part of #<n>", with a parent, as
-# splitcards() and growparts() file it), whose first decision follows DECIDEPART, as it has no Findings section: bug, a
+# splitcards() files it), whose first decision follows DECIDEPART, as it has no Findings section: bug, a
 # part blocked on the owner's question could only be given back with no answer. Also on a release notes card (#2146: kind
 # issue, labelled "Release notes", no parent, as release-prep of an older engine filed it), whose first decision
 # follows DECIDENOTES: bug, a notes card blocked on the owner's question was retried with no answer, and blocked again.

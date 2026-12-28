@@ -122,7 +122,7 @@ t_slotlandmerge() {
     }
     speedfile() { echo a.txt; }
     fixproof() { tests "$2"; }
-    growcheck() { return 0; }; reusable() { return 1; }
+    growbeside() { return 0; }; reusable() { return 1; }
     # Clearing mode after a repair used to drop the kept merge rank on pass two.
     prereview() {
       [ "$CONVEYOR_TEST_LANDING" = 1 ] || exit 6

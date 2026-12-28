@@ -2309,13 +2309,13 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 
 1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on,
    Follow-up depth, Your new issues start in, Collaborators' issues start in, Outside issues, Flaky-test issues start
-   held, Split large issues and its limits, and Split grown changes.
+   held, Split large issues and its limits.
 2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Build prompt, Reviewer,
    Judge, Findings the Judge always accepts, Fix P3 review findings, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
 3. **Belt & lanes**: Cards at once, Lanes and Quiet hours (UTC).
-4. **Testing & checks**: Lint check, What the review will check, Prove a bug card's tests, Run the Test step,
+4. **Testing & checks**: Lint check, What the review will check, Run the Test step,
    Skip Test step at 1 card at once,
    Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure,
    Release suite mode, Test files at once, Release suite runs on and Nightly whole-suite test.
@@ -2572,7 +2572,7 @@ for the capability comparison table.
    - **Where new issues start**: **Your new issues start in** (Queue or Held), **Collaborators' issues start in** (Queue
      or Held: `conveyor.sh control start collaborator queue|held`), **Outside issues** (always Held: its one choice
      does nothing) and **Flaky-test issues start held** (On or Off).
-   - **Large issue splitting**: **Split large issues** and its limits, then **Split grown changes**.
+   - **Large issue splitting**: **Split large issues** and its limits.
 2. **Models & AI**
    - **Reviews**: the review rules of `conveyor.sh control rules` ([Commands](commands.md)). A rule that you have not
      set shows the pack's value, or the default, with a line that says which.
@@ -2696,9 +2696,7 @@ for the capability comparison table.
 4. **Testing & checks**
    - **Card checks**: **Lint check** runs lint before each review and at landing.
      **What the review will check** is On by default. Turn it Off to skip the scan of past findings
-     and leave this section out of build and review fix prompts. **Prove a bug card's tests** is Off
-     by default. The review judges whether the new tests would fail without the fix. Turn it On to run the tests
-     on main's code before review. **Stop a card's tests at the first
+     and leave this section out of build and review fix prompts. **Stop a card's tests at the first
      failure** is On by default. On, a card's test step ends at its first failed case, and the step names the test
      files that did not run. Off, the step runs every case that it selects. A release runs every case with either
      setting. A main-red fix card does not stop at its first failure, but it keeps off flaky cases and files that
@@ -2988,9 +2986,6 @@ issue that reaches one limit goes to the Judge. With the rule Off, the limits ha
 you set with the command, and that the row does not list, shows as one more choice. Click a number to set the limit in
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
 does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
-
-**Split grown changes** is off by default. It controls the [check before review](configuration.md#a-change-that-grows-while-it-is-built).
-Shadow records the Judge's answer. On lets Conveyor move files into follow-ups.
 
 **Auto-pick models by card group** has two settings, Off and On. Off is the default. With On, Conveyor records
 each card's group, its builder and the Judge's choice of seats. The card uses those seats for the build and review.
@@ -3850,7 +3845,7 @@ issue number, as a link, and the issue title.
   text starts with the list that the run got: "changed: 7 files" ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
   After the run ends, the card's Tests bar in its track shows a chip with the number of cases that its last run ran,
   "205 tests". A run whose runner did not count its cases has no chip.
-- A bug card shows "Proof run" on the Build step while its new tests run on main without its fix, with its test files
+- A push or post-landing repair shows "Proof run" at Build while its tests run on main without its fix, with its test files
   run, "297 of 1161 test files". While all the test slots are in use, it shows "waiting for a test slot". No review
   runs then.
 - The card shows `lint` while lint runs, including at landing. It says "waiting for a test slot (n of N in use)"

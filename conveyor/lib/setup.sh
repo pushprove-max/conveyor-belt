@@ -1999,8 +1999,7 @@ doctorloops() {
 # which says how to get a newer one. The project's checks need jq and git; without either they are named as not checked.
 # Setup's suggestion of a test.fileCommand, while the pack sets none and the project's test files run alone as plain
 # scripts (fileguess()): a card runs each of its test files alone through it. Without a runner the card stops at Test,
-# or earlier at Build when bugproof() checks the fix. Prove a bug card's tests is off by default, but fixes for
-# push or post-landing checks get the Build check even when the rule is off.
+# or earlier at Build when bugproof() checks a fix for a push or post-landing failure.
 filehint() {
   local fc g
   packget test.fileCommand fc 2>/dev/null && [ -z "$fc" ] && g=$(fileguess "$MAIN") && [ -n "$g" ] || return 0

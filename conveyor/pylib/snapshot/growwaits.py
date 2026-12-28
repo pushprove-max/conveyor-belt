@@ -3,7 +3,7 @@
 reads them into its follow-up chains ($rp, beside $fc): a card with no GitHub issue whose `Depends on:` names such a
 closed slice waits on its parent and on those slices, so the snapshot's queue.cards shows the same wait (tcqueue(),
 cards.py). Its jq defs: $gl (the grown lines' filed slices), $nh (a start line's handed items with to, and growto()),
-sliceby and slicefiles (GROWSLICE, lib/grow.sh), bodylines (BODYLINES, there: ownlines(), snapshot/upnext/) and openedby
+sliceby and slicefiles (GROWSLICE, lib/splithelpers.sh), bodylines (BODYLINES, there: ownlines(), snapshot/upnext/) and openedby
 (OPENEDBY, lib/paths.sh: openedby(), snapshot/upnext/)."""
 import re
 
@@ -59,7 +59,7 @@ def grownlines(al):
 
 
 def growto(al, iss, ow):
-    """growto($al; $iss; $ow) (GROWTO, lib/grow.sh): for each handed item with no to, the open slices you opened that were
+    """growto($al; $iss; $ow) (GROWTO, lib/splithelpers.sh): for each handed item with no to, the open slices you opened that were
     filed in its place."""
     out = []
     for x in al:

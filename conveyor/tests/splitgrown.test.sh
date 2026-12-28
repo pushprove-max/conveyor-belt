@@ -192,56 +192,16 @@ t_splitoversizetwice() {
     fail "second overage missing from split reason"
 }
 
-# Split on must ask about the issue without asking again about the five staged files.
-t_grownoff() {
-  slices on '{"verdict":"keep","why":"one change"}' "[$(big 7)]"
-  tune '.split.growFiles = 3'
-  fx_wt "$FIVE" src/s1.sh 'main s1'
-  fx_in 'splitcheck c7 7 && growcheck c7 7 "$FXWT" "$(big 7)" brief'
-  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] &&
-    st 'select(.step == "split" or .step == "grown")' | jq -se 'length == 1 and .[0].split.verdict == "keep"' >/dev/null ||
-    fail "expected only the pre-build verdict, got $(judged) calls and exit $RC"
-}
-
-# Turning the judge off must not let a patch duplicate an open slice from a stopped filing.
+# A retry must still stop beside the open slice of an interrupted legacy filing.
 t_grownoffbeside() {
-  grownagain "" 'began c6 7 file "{\"replaces\":[],\"slices\":[{\"files\":[\"src/s1.sh\"]}]}" || exit 3
-    CARDCTL="{\"rules\":{\"grown\":\"off\"}}"; ' '["src/s1.sh"]'
-  [ "$RC" = 1 ] && [ "$(judged)" = 0 ] && grep -q 'Split grown changes' "$STUB/filed" &&
+  slices off '{}' "[$(big 7)]"
+  fx_wt 'echo more >> src/s1.sh' src/s1.sh 'main s1'
+  jq -cn '{number:101,authorAssociation:"OWNER",body:"Follow-up of #7: slice 1 of 1. Conveyor card c6 moved this part out of its change for #7\n\n## The files of that change this slice builds again\n- src/s1.sh"}' > "$STUB/filed"
+  : > "$STUB/list-filed"
+  # shellcheck disable=SC2016
+  fx_in 'began c6 7 file "{\"replaces\":[],\"slices\":[{\"files\":[\"src/s1.sh\"]}]}" || exit 3
+    growbeside c7 7 "$FXWT"'
+  [ "$RC" = 1 ] && [ "$(judged)" = 0 ] &&
     st 'select(.step == "blocked")' | jq -e '.reason | contains("src/s1.sh")' >/dev/null ||
-    fail "expected the earlier slice of src/s1.sh to block the patch with grown off (exit $RC)"
-}
-
-# Shadow must record the proposed split even with pre-build splitting off, without removing files.
-t_grownshadow() {
-  grown shadow
-  fx_wt "$FIVE" src/s1.sh 'main s1'
-  fx_in 'growcheck c7 7 "$FXWT" "$(big 7)" brief'
-  [ "$RC" = 0 ] && [ ! -s "$STUB/filed" ] && [ "$(git -C "$FXWT" diff --cached --name-only | wc -l)" -eq 5 ] &&
-    st 'select(.step == "grown")' | jq -e '.grown.mode == "shadow" and .grown.verdict == "split"' >/dev/null ||
-    fail "expected a proposed split with the patch intact: $(grownwhy)"
-}
-
-# A late split used to drop three files from the patch and file a follow-up.
-t_grownthree() {
-  grownagain "$(jq -c '.core += [.slices[0].files[0]] | .slices[0].files |= .[1:]' <<<"$GROWN")" ""
-  [ "$RC" = 0 ] && [ ! -s "$STUB/filed" ] && [ "$(git -C "$FXWT" diff --cached --name-only | wc -l)" -eq 5 ] &&
-    st 'select(.step == "grown")' | jq -e '.result == "kept" and (.grown.why | contains("3 files"))' >/dev/null ||
-    fail "three files should stay on the card: $(grownwhy)"
-}
-
-# Four files across two small slices must still split and keep the parent mockup.
-t_splitmockupgrown() {
-  grown on
-  tune '.split.partFiles = 3'
-  jq -c '.slices[0] as $s | .slices = [($s | .files |= .[:2]), ($s | .title = "second" | .files |= .[2:])]' <<<"$GROWN" > "$STUB/answer"
-  fx_wt "$FIVE" src/s1.sh 'main s1'
-  mkdir -p "$ST/mockups" && echo '<main>Cards</main>' > "$ST/mockups/7.html" || fail "store mockup"
-  fx_in 'append "$(line c7 0 picked ok "{\"noIssue\":\"Split part of #7\"}")"
-    session() { echo "{}"; }
-    checked() { :; }
-    growcheck c7 0 "$FXWT" "$(big 0)" brief'
-  [ "$RC" = 2 ] && grep -q 'every UI slice.*visual parity.*doneWhen' "$STUB/prompt" &&
-    jq -e '.cards | length == 2 and all(.[]; .body | contains("Mockup: stored (inherited from #7)"))' "$ST/testactions/cards.json" >/dev/null \
-    || fail "grown split lost the parent mockup (exit $RC): $(cat "$T/$CASE/run.out")"
+    fail "expected the earlier slice of src/s1.sh to block the patch (exit $RC)"
 }

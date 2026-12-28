@@ -358,23 +358,11 @@ donewhen() { # <worktree> <issue json> [<the reply, in place of the last session
   k=$(jq -c --rawfile r <(if [ $# -gt 2 ]; then printf '%s\n' "$3"; else lastreply "$1.out" whole; fi) \
     --slurpfile m <(printf '%s\n' "$m") --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN" <<<"$2") || { echo "the Done-when jq: exit $?" >&2; return 1; }
   [ -n "$k" ] || return 0
-  local dp q
   while IFS=$'\t' read -r n p; do
-    if [[ /$p/ != */../* ]] && { [ -e "$1/$p" ] || { [[ $p != */* ]] && git -C "$1" ls-files | awk -F/ -v p="$p" '$NF == p {f = 1} END {exit !f}'; }; }; then
-      if [ -n "${DWDROPPED:-}" ]; then
-        q=$p; while [[ $q == ./* ]]; do q=${q#./}; done
-        while IFS= read -r dp; do
-          [ -n "$dp" ] || continue
-          if [ "$dp" = "$q" ] || { [[ $q != */* ]] && [ "${dp##*/}" = "$q" ]; }; then
-            miss=$(jq -c --argjson n "$n" --arg p "$p" '. + [{n: $n, p: $p, moved: true}]' <<<"$miss"); break
-          fi
-        done <<<"$DWDROPPED"
-      fi
-    else
-      miss=$(jq -c --argjson n "$n" --arg p "$p" '. + [{n: $n, p: $p}]' <<<"$miss")
-    fi
+    if [[ /$p/ != */../* ]] && { [ -e "$1/$p" ] || { [[ $p != */* ]] && git -C "$1" ls-files | awk -F/ -v p="$p" '$NF == p {f = 1} END {exit !f}'; }; }; then continue; fi
+    miss=$(jq -c --argjson n "$n" --arg p "$p" '. + [{n: $n, p: $p}]' <<<"$miss")
   done < <(jq -r '.paths[] | "\(.n)\t\(.p)"' <<<"$k")
-  miss=$(jq -c 'unique_by([.n, .p])[] | "D\(.n): names \(.p), \(if .moved then "which this split moved out of the change" else "which is not in this worktree" end)"' <<<"$miss" | jq -sc .)
+  miss=$(jq -c 'unique_by([.n, .p])[] | "D\(.n): names \(.p), which is not in this worktree"' <<<"$miss" | jq -sc .)
   # A met item whose cited paths hold no test file of this worktree, while the change has a code file (a changed file
   # that is no test file, not under docs/ and not a .md file), is a note for the review alone: "D<n> cites no test
   # file." Never a block, as an item about docs or settings is still met; a withdrawn item gets none. A test file is one the test commands select
@@ -565,31 +553,20 @@ ownerwait() { # <card> <issue> <worktree> <step> <prompt> <issue json> [saved re
 # lines: doneLines). An unchanged question gets one resume (ownerwait()). A failed check is not a block:
 # one fix session is told the failed items, as a NO-GO's findings
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
-# After any docs fix, checkedrest() saves the reply for a narrow gate fix (checkedgate(), lib/dwwhy.sh)
+# checkedrest() saves the reply for a narrow gate fix (checkedgate(), lib/dwwhy.sh)
 # and starts the keep-warm ping (warmon(), lib/claudelast.sh).
 checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields> [seat] [full prompt]
   local dwr
   dwchecked "$@" || return 1; dwr=$(lastreply "$3.out" whole) # the reply that check read, saved by checkedrest() for a gate fix's check (checkedgate(), lib/dwwhy.sh)
   checkedrest "$1" "$2" "$3" "$4" "$5" "$dwr"
 }
-# The docs part of checked(): the hits docdrift() gives the staged change (which donewhen() staged) that the last
-# sessions did not keep go to review or, with rules.docsfix on, one fix session. A hit never blocks the card (a name match can be
-# a false hit); the session's edit does when the Done-when check on it fails (dwagain(), lib/dwwhy.sh: a TODO it adds
-# that the reply does not name). Fails when the card blocked.
-docschecked() { # <card> <issue> <worktree> <the sessions' prompt> <issue json> <tree before> <reply> (dwagain())
-  local h t cc=${CARDCTL:-} fix
+# Send unanswered docdrift hits to review as advice.
+docschecked() { # <card> <issue> <worktree>
+  local h
   h=$(docdrift "$3") || { block "$1" "$2" "$3" "the engine could not read the docs lines the change names"; return 1; }
   rm -f "$3.docsadvice" || return 1
   [ -n "$h" ] || return 0
-  { [ -n "$cc" ] || cc=$(ctl); } && fix=$(jq -r '.rules.docsfix' <<<"$cc") || { block "$1" "$2" "$3" "the engine could not read rules.docsfix"; return 1; }
-  if [ "$fix" != true ]; then
-    printf '%s\n' "$h" > "$3.docsadvice" || { block "$1" "$2" "$3" "the engine could not save the docs hints for review"; return 1; }
-    return 0
-  fi
-  began "$1" "$2" fix
-  t=$DOCSFIX$'\n'$h; t=$(WARMRESUME=1 session "$3" "$4"$'\n\n'"$t" fix builder "$t" "$4") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
-  dwagain "$1" "$2" "$3" "$5" "$6" "$7" "$t" "docs lines name a changed name: ${h//$'\n'/; }" || return 1
-  ownerwait "$1" "$2" "$3" fix "$4" "$5" "$7"
+  printf '%s\n' "$h" > "$3.docsadvice" || { block "$1" "$2" "$3" "the engine could not save the docs hints for review"; return 1; }
 }
 dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>: the Done-when part of checked()
   local k t f r e failures tried=${ownertried:-} ownerseat=${8:-builder} ownerprompt=${9:-$5}

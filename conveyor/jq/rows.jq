@@ -192,9 +192,9 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                # before it: cardfix(), card.sh): why it ended (stop), with this card's own reviews
                # (the record's pass, given as own) and rounds then (card.sh loopstop()).
                loopEnd: (if .step == "review" or .step == "filed" or .step == "loopend" then loopend else null end),
-               # A grown line (growcheck(), lib/slices.sh): the files of the change before, and after the split (On); its rule
+               # A grown line (legacy records): the files of the change before, and after the split (On); its rule
                # (mode), the slices filed and the judge's why: the track names an On split with none filed "kept whole", with its why.
-               # A split part's slice cards (cards): the snapshot's sliceCards of its umbrella waits for them too (SPLITGROWN, lib/grow.sh).
+               # A split part's slice cards (cards): the snapshot's sliceCards of its umbrella waits for them too (SPLITGROWN, lib/splithelpers.sh).
                grown: (if .step == "grown" then {files: .grown.files, after: (.grown.after // null), mode: .grown.mode, filed: .grown.filed, why: .grown.why}
                  + (if (.grown.cards | type) == "array" then {cards: .grown.cards} else {} end) else null end),
                # A judge line takes no time between lines: the judge's seconds are part of its review line's (see fold()); its
@@ -278,7 +278,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
            # priced at its model as the engine's spent() prices it (SPENTSTEPS, lib/records.sh). One with no sec ran no call
            # and costs nothing (spent(), lib/records.sh), so it is no step. So is a split line with no sec: its judge was
            # not asked (splitcall(), lib/slices.sh); one with sec holds that call's tokens and usage, which the Board prices.
-           # So is a grown line (growcheck(), lib/slices.sh), whose judge is asked by splitcall() too.
+           # So is a grown line (legacy records), whose judge is asked by splitcall() too.
            # A warm line is priced as a judge line is; one with no usage reached no model, so it is no step either (spent()).
            # So is a fit line (fitrec(), lib/claim.sh): one with a usage holds the fast resolver's judge call, and one with
            # unread a call whose usage could not be read, a step with no price.

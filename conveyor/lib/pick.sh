@@ -496,7 +496,7 @@ depsback() { # <card> <issue> <worktree> [<judge line fields>]
 }
 # The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept(). relyes() there adds the owner's `Visible change approved:` lines since the release to relbody()'s kept text.
 . "${BASH_SOURCE[0]%/*}/relfix.sh" && . "${BASH_SOURCE[0]%/*}/benefit.sh" || return 1
-. "${BASH_SOURCE[0]%/*}/grow.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1
 # The server assigns a lane from the loop's running cards. The picked line records the kind and any assigned lane.
 . "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/pickserver.sh" || return 1

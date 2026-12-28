@@ -265,7 +265,7 @@
          # How the card took up its issue's kept patch, as its worktree line says ("resumed from the kept patch of card
          # <card>: ...", or why it was built from nothing); null for a card whose worktree line gives no reason.
          kept: ([$log[] | select(.step == "worktree") | .reason // "" | select(. != "")] | first),
-         # The card split for its size (growcheck(), lib/slices.sh): the files of its change before and after; else null.
+         # The card split for its size (legacy records): the files of its change before and after; else null.
          grown: ([$log[] | select(.step == "grown" and .grown.after != null) | .grown] | last | if . == null then null else {before: .files, after} end),
          files: (if $kind == "test" then ($c.live // {} | .files // null) elif $kind == "proof" then $c.proof.files else null end),
          tests: (if $kind == "test" then ($c.live // {} | .tests // null) elif $kind == "proof" then $c.proof.tests else null end),
@@ -316,8 +316,8 @@
                   # The parent's one review of all its parts (wrrec(), lib/whole.sh).
                   elif $l.step == "whole" then "Whole review"
                   elif $l.step == "grown" then (if $l.grown.after != null then "split for its size: \($l.grown.files) files, \($l.grown.after) after"
-                    # On, a split with no filed slices on its line (growcheck(), lib/slices.sh): the change was kept whole. Its slices
-                    # were not filed, or were filed and withdrawn (growclose()); why says which.
+                    # On, a split with no filed slices on its line (legacy records): the change was kept whole. Its slices
+                    # were not filed, or were filed and withdrawn; why says which.
                     elif $l.result == "split" and $l.grown.mode == "on" and $l.grown.filed == null then "kept whole: \($l.grown.files) files"
                     elif $l.result == "split" then "would split for its size: \($l.grown.files) files" else "kept at its size: \($l.grown.files) files" end)
                   else $l.step end),

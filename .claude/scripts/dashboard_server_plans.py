@@ -562,7 +562,7 @@ class Plans:
 
     def plan_issues(self, rec):
         script = (f'cd -- {shlex.quote(rec[4])} || exit 1; {_base.portable_path(rec[3])}'
-                  f'. {shlex.quote(rec[3] + "/conveyor/lib/grow.sh")} '
+                  f'. {shlex.quote(rec[3] + "/conveyor/lib/splithelpers.sh")} '
                   '&& ghissues open number,title,labels,body')
         run = self.plan_host(rec[0], rec[1], script, 15)
         if run is None:

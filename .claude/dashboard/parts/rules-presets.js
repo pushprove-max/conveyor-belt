@@ -45,7 +45,7 @@
   const ID = 'rules-presets';
   const SEATS = ['model', 'reviewer', 'judge', 'tests'];
   // The rules a preset can set, as lib/preset.sh's PRESETRULES (under the record's rules) and PRESETTOP.
-  const UNDER = new Set(['P0', 'P1', 'P2', 'P3', 'followups', 'push', 'visible', 'lint', 'bugproof', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch',
+  const UNDER = new Set(['P0', 'P1', 'P2', 'P3', 'followups', 'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch',
     'pushbatchwhen', 'pushbatchtests', 'split', 'pick', 'cardusd', 'issueusd', 'dayusd', 'healsdays', 'batchsize', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
     'blockrun', 'followupdepth', 'docsweeps', 'harmbatch', 'healbatch', 'flakyheld', 'never', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop']);
   // The fix seats: a seat as the others, but one that names a model alone is kept by a save (presetrules(), lib/preset.sh).
@@ -67,7 +67,6 @@
     ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'spend', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
     ['suiteAtOnce', 'Test files at once', 'Test files a parallel release suite runs together, and the slot limit for Run full test suite and Push landed.', 'testing', { step: [1, 999], from: 2 }], ['suiteMode', null, null, 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
     ['suiteMachine', 'Release suite runs on', "The machine a release's full suite runs on.", 'testing', 'machine'],
-    ['bugproof', null, null, 'testing', ON],
     ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case.', 'testing', ON], ['teststeponly', null, null, 'testing', ON],
     // The record keeps rules.testskip (true skips the step), shown the other way round, as on the Rules tab.
     ['testskip', 'Run the Test step', "A card's Test step runs the tests of its change.", 'testing', [[false, 'On', 'Off'], [true, 'Off', 'On']]],

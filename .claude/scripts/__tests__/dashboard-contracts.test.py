@@ -252,11 +252,11 @@ class ReleaseNotesControlContract(unittest.TestCase):
         self.assertTrue(script.endswith(' control'))
 
 
-class GrownControlContract(unittest.TestCase):
-    def test_control_ok_accepts_grown_shadow_on_save_and_undo(self):
-        body = {'action': 'rules', 'args': ['grown=shadow'], 'repo': 'sample'}
+class SplitControlContract(unittest.TestCase):
+    def test_control_ok_accepts_split_shadow_on_save_and_undo(self):
+        body = {'action': 'rules', 'args': ['split=shadow'], 'repo': 'sample'}
         self.assertTrue(dh.ds.control_ok(body))
-        self.assertTrue(dh.ds.control_ok({**body, 'undoes': [['rules', ['grown=off']]]}))
+        self.assertTrue(dh.ds.control_ok({**body, 'undoes': [['rules', ['split=off']]]}))
 
 
 class TimedPauseAndQuietControlContract(unittest.TestCase):

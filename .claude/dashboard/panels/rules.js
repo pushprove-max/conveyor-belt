@@ -16,7 +16,7 @@
 // Follow-ups), Never build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your new issues start in and Collaborators' issues start in (Queue
 // or Held), Outside issues (Held), Wait for the issues it depends on (On or Off; drawn disabled, "needs a newer engine", for a project whose control record has no depGuard), Split large issues (Off,
 // Shadow or On; disabled the same way for a record with no rules.split; under it, a row for each of its four limits in force, for a snapshot with packSplit),
-// Split grown changes (Off, Shadow or On), Auto-pick models by card group (Off or
+// Auto-pick models by card group (Off or
 // On; disabled the same way for a record with no rules.pick; and each seat's models, each with a checkbox and its lowest and highest effort, and Save, for a snapshot with packPick),
 // Self-heals expiry (days), Auto-file docs sweeps (On or Off), Card, Issue and Project daily dollar limit (Off, dollars or Other; no row for a record without the limit). Auto-push landed cards (On or Off;
 // disabled the same way for a record with no rules.push), Send landed cards to (Main or Pull request, the record's landAs or else the pack's; disabled the same way for a record with no landAs), Merge
@@ -93,7 +93,6 @@
   ];
   // The name and what it does of each rule the Rules tab and the Presets editor both show in full, by its row's data-rule: the one source of both.
   const ROWCOPY = { willcheck: ['What the review will check', 'Conveyor scans past findings for the build and review fixes.'],
-    bugproof: ["Prove a bug card's tests", "a bug card's new tests run on main's code without the fix, and must fail there; off, the review judges them"],
     p3fix: ['Fix P3 review findings', 'On treats P3 findings like P2 findings. Off lists them as MINOR without a fix or follow-up unless a P0 or P1 makes the review skip the judge. This rule leaves queue picks unchanged.'],
     'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from the pick ranges. A seat set on a single card always wins.'], reviewsmax: ['Most reviews per card', 'After this many reviews, Conveyor stops fixing P2 and P3 findings. The usual filing rules apply. It keeps fixing and reviewing P0 and P1 findings. Later changes still get reviewed. Default 3.'], reviewsmin: ['Least reviews per card', 'Before this round, the card fixes findings that need work. A clean review always ends the reviews. Default 1.'], minorstop: ['Minor findings end the reviews', 'On lets a review with only new P2 findings or P3 findings marked for repair end the reviews at the minimum or later. Off keeps fixing them up to the limit.'], reviewstops: ['Why the last 50 cards stopped reviewing', "Which rule ended the reviews of each of the last 50 cards, from this project's review records."],
     batchsize: ['Batch card size', 'The most entries one batch card or docs sweep card holds.'],
@@ -103,8 +102,7 @@
     'fix-session': ['Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt."],
     cap: ['Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count'],
     push: ['Auto-push landed cards', 'Conveyor pushes each card when it lands, or the cards together after their combined test run when Batch pushes after combined tests is On'],
-    split: ['Split large issues', 'the Judge reads a large issue before its build and says whether to build it as 2 or 3 follow-ups'],
-    grown: ['Split grown changes', 'before review, the Judge checks whether to move files from a large change into follow-ups'] };
+    split: ['Split large issues', 'the Judge reads a large issue before its build and says whether to build it as 2 or 3 follow-ups'] };
   // Batch card size in force, of the record's rules r: rules.batchsize, a whole number from 1 to 20, else 10, as
   // healsbatchmax() (lib/heals.sh) reads it.
   const batchSize = (r) => { const n = r && typeof r === 'object' ? r.batchsize : null; return Number.isInteger(n) && n >= 1 && n <= 20 ? n : 10; };
@@ -117,11 +115,11 @@
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [
     ['queue', 'Queue & intake', 'Choose which issues enter the belt and where they start.', [['filter', 'Issue filtering', 'build', 'never', 'dep-guard', 'followupdepth'],
-      ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'grown']]],
+      ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']]],
     ['models', 'Models & AI', 'Choose who builds, reviews, judges and writes release notes.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'p3fix', 'reviewstops'], ['seats', 'Card seats', 'builder', 'build-prompt', 'fix-session', 'reviewer', 'judge', 'judge-always', 'relnotes'],
       ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'lanes', 'quiet'], ['host', 'Host resources', 'cores']]],
-    ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'bugproof', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
+    ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
       ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
       ['prepush', 'Pre-push verification', 'push-check', 'pushbatch']]],
@@ -240,7 +238,7 @@
   // The one quiet-hours window check for both undoOf (WORD_BACK.quiet) and the row's Save validation (rules-rows.js).
   const quietOk = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(v) && v.slice(0, 5) !== v.slice(6);
   const WORD_BACK = {
-    split: word(['off', 'shadow', 'on']), grown: word(['off', 'shadow', 'on']), pick: word(['off', 'on']), pushbatchtests: word(['linked', 'all']),
+    split: word(['off', 'shadow', 'on']), pick: word(['off', 'on']), pushbatchtests: word(['linked', 'all']),
     pushbatchwhen: (v) => (Number.isInteger(v) ? String(v) : typeof v === 'string' && /^\d\d:\d\d$/.test(v) ? v : null),
     quiet: (v) => (v === null || v === undefined ? 'off' : quietOk(v) ? v : null),
     serena: (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? serenaArg(v) : null),

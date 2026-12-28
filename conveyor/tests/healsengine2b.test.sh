@@ -3,7 +3,7 @@
 # timeout: 60
 # Engine cases of a self-heals cleanup batch of area:engine: middle push bases in contractrange() (lib/contract.sh),
 # no-issue Optimize card IDs in Bash testspart() (lib/testfiles.sh), and splitmade(), growopen() (lib/slices.sh),
-# splitlost() and growshut() (lib/grow.sh) sharing SLICENOTE (lib/grow.sh).
+# splitlost() and growshut() (lib/splithelpers.sh) sharing SLICENOTE (lib/splithelpers.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -64,7 +64,7 @@ t_testspartoptid() {
 }
 
 # Bug it catches (self-heals h135b99276016): splitmade() and growopen() (lib/slices.sh), and splitlost() and growshut()
-# (lib/grow.sh) share SLICENOTE (lib/grow.sh) with sliceby() and splitnote: splitmade() matches only split slices of the
+# (lib/splithelpers.sh) share SLICENOTE (lib/splithelpers.sh) with sliceby() and splitnote: splitmade() matches only split slices of the
 # card and parent; splitlost() matches split and grown slices of the card, parent and place (not other places or #70);
 # growopen() parses slice position even when the owner cut the card name and rejects 0; growshut() marks a closed slice
 # with its card name cut as unsure for its own parent alone.

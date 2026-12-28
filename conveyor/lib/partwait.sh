@@ -660,7 +660,7 @@ umbrellaback() { # <issue> [fresh]
   return "$rc"
 }
 # gh_write()'s GHGATE for umbrellas()' close (lib/slices.sh) of an umbrella with slices plainly shut (CUT, of
-# umbrellas(): their current cards, PLAINSHUT in lib/grow.sh): the card records lock, left in GHGATEFD and held until gh
+# umbrellas(): their current cards, PLAINSHUT in lib/splithelpers.sh): the card records lock, left in GHGATEFD and held until gh
 # has ended (as idlegate(), lib/push.sh), and each card still has its plain shut line. A `retry <umbrella>`
 # (umbrellaback(), above, under that lock) moves it to the retried records. Bug: a retry that ended after umbrellas()
 # read the records queued the slice again, and the umbrella still closed. The plain shut line must be the card's last

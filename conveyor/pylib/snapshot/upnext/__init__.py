@@ -135,7 +135,7 @@ def level(ls, prio):
 
 
 def ownbody(body):
-    """ownbody (ownbodied(), lib/grow.sh) of a body: its text without its fenced code blocks and indented code, as the
+    """ownbody (ownbodied(), lib/splithelpers.sh) of a body: its text without its fenced code blocks and indented code, as the
     one fence reader (pylib/fences.py) keeps it, by its loose read when it refuses the body."""
     t = body.replace("\r\n", "\n").removesuffix("\r")
     try:
@@ -145,7 +145,7 @@ def ownbody(body):
 
 
 def ownlines(body):
-    """bodylines (BODYLINES, lib/grow.sh) of an issue as ownbodied() reads it: a body with a
+    """bodylines (BODYLINES, lib/splithelpers.sh) of an issue as ownbodied() reads it: a body with a
     slice note has its fenced code blocks and its indented code taken out by the one fence reader (pylib/fences.py, which
     knows list items and headings; its loose read when it refuses the body), and its quoted lines; a
     body with none has no lines read. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, a

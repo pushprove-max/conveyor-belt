@@ -39,7 +39,7 @@ CARDID = re.compile(rf"{DEPID}(?![A-Za-z0-9_])")
 CARDNUM = re.compile(r"-([1-9][0-9]*)$")
 FROMLINE = re.compile(r"^From: ([A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?), who opened the issue this follows up\.$", re.MULTILINE)
 HEAL = "Conveyor's self-heals list holds the findings"
-# splitnote (SPLITUNREC, lib/grow.sh), on a line of a body: p the parent, c the card its split note names (None for a
+# splitnote (SPLITUNREC, lib/splithelpers.sh), on a line of a body: p the parent, c the card its split note names (None for a
 # grown slice's note).
 SLICE = r"^\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\. Conveyor card (?<c>[^ ]+) split #)?"
 
@@ -64,7 +64,7 @@ def labels(x):
 
 
 def unrecorded(lines):
-    """unrecorded (SPLITUNREC, lib/grow.sh) of the card lines (the live and the retried records): each card whose plan
+    """unrecorded (SPLITUNREC, lib/splithelpers.sh) of the card lines (the live and the retried records): each card whose plan
     of a split (a start line with plan) no split line records, neither its own nor that of a card that finished it
     (split.resumed)."""
     rec = {y for x in lines if x.get("step") == "split"
@@ -480,7 +480,7 @@ def cardsof(tid, d, none):
 
 
 def splitgrown(ids, grown, tid):
-    """SPLITGROWN (lib/grow.sh): the entry ids with the cards each one's grown change was cut into, theirs in turn."""
+    """SPLITGROWN (lib/splithelpers.sh): the entry ids with the cards each one's grown change was cut into, theirs in turn."""
     while True:
         k = [c for d in ids for c in [d, *cardsof(tid, d, [])]]
         n = list(ids)

@@ -223,7 +223,7 @@ class Cli(unittest.TestCase):
 
     def test_loose_html(self):
         # Bugs it catches (the review of the loose read), in both readers of a slice note: the pick's (ownbodied(),
-        # lib/grow.sh, runs main with code 2) and the snapshot's (upnext.ownlines). The lines of a comment left open on
+        # lib/splithelpers.sh, runs main with code 2) and the snapshot's (upnext.ownlines). The lines of a comment left open on
         # its first line, which GitHub hides, were kept, so the note in it held the issue as a slice; and `- <span>`
         # after `- Work` was read as that paragraph's text, not a new item's HTML block, so its `~~~` hid the note
         # GitHub shows, and the slice lost its hold.
