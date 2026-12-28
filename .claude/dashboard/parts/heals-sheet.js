@@ -447,13 +447,13 @@
     let mark = null, tries = 0;
     const read = () => (typeof window.fetch === 'function' ? window.fetch(`part?repo=${encodeURIComponent(sh.repo)}&tab=heals`) : Promise.reject(new Error('no fetch')))
       .then((r) => {
-        if (!r.ok) return null;
+        if (!r.ok || r.status === 202) return null;
         const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
-        return r.json().then((x) => ({ x, at }));
+        return r.json().then((x) => x.refreshError ? null : { x, at });
       })
       .catch(() => null)
       .then((a) => {
-        if (!a || (mark === null && !Number.isFinite(a.at))) { unknown(); return; }
+        if (!a || (mark === null && !(Number.isFinite(a.at) && a.at > 0))) { unknown(); return; }
         if (mark === null) mark = a.at * 1000;
         const now = listNow(a.x, sh), t = now && now.readAt !== null ? ctx.parse(now.readAt) : null;
         if (now === null || (t !== null && t >= mark)) { judgeList(v, a.x, say, wavePrefix); return; }

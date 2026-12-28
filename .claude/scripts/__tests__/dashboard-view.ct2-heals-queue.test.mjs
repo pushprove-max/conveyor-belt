@@ -215,6 +215,15 @@ const pageNote = (w) => Array.from(w.document.querySelectorAll('.sh-note')).find
 // The page's note (not the sheet's) where the reader can see it: in no hidden pane. null: none is shown.
 const shownNote = (w) => { const n = Array.from(w.document.querySelectorAll('.sh-note')).find((x) => !x.closest('.sh-sheet') && !x.closest('[hidden]')); return n ? n.textContent : null; };
 
+test('Batch sheet: a failed refresh cannot confirm that kept entries survived an unanswered filing', async () => {
+  const w = await fileUnanswered(['bug1', 'bug2', 'cln'], {}, SEEN, { end(c, page) {
+    const kept = page.partBody;
+    page.partBody = () => ({ ...kept(), refreshError: 'sample offline' });
+    c.no(new Error('network error'));
+  } });
+  assert.match(w.document.querySelector('.sh-sheet .sh-note').textContent, /not known whether the entries were filed/);
+});
+
 test('Batch sheet: a timed-out filing checks the list instead of claiming nothing was filed', async () => {
   const w = await fileUnanswered([], { bug1: 101, bug2: 102, cln: 'c-103' }, SEEN, {
     end: (_, page) => advance(page, (page.DASH_LIMITS.default + 10) * 1000),
