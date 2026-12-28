@@ -271,10 +271,16 @@
   const verdictChip = (v) => S.ctx.chip(v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');
   // How an action ended: its state and time, when, its CLI, model and effort (a run has none), and its verdict (unless
   // its box shows it on the verdict line: chip false) or result.
-  function result(a, chip = true) {
+  function result(a, chip = true, cells) {
     const h = S.ctx.h, t0 = Date.parse(a.start || ''), t1 = Date.parse(a.end || '');
-    const took = Number.isNaN(t0) || Number.isNaN(t1) ? '' : ` in ${mmss((t1 - t0) / 1000)}`;
-    const out = [h('span', 'tests-result', `${ENDED[a.state] || String(a.state)}${took} · ${S.ctx.when(a.end || a.start)} · ${a.action === 'run' ? 'engine command, no session' : `${a.cli} · ${a.model} · ${a.effort}`}`)];
+    const took = Number.isNaN(t0) || Number.isNaN(t1) ? '' : mmss((t1 - t0) / 1000);
+    const model = a.action === 'run' ? 'engine command, no session' : `${a.cli} · ${a.model} · ${a.effort}`;
+    if (cells) {
+      cells.model.append(model);
+      cells.took.append(took || '—');
+    }
+    const state = ENDED[a.state] || String(a.state);
+    const out = [h('span', 'tests-result', `${state}${!cells && took ? ` in ${took}` : ''} · ${S.ctx.when(a.end || a.start)}${cells ? '' : ` · ${model}`}`)];
     if (chip && a.action === 'judge' && typeof a.verdict === 'string') out.push(verdictChip(a.verdict));
     if (a.action === 'run' && typeof a.result === 'string') {  // the run's result: fail, or its other value
       const bad = a.result === 'fail';

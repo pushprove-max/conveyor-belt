@@ -7,7 +7,7 @@
 // commands/tests-reset.sh resetboard()): each tracked test file with its class, runs, failures, cards and the test files
 // that load it (loadedBy), the plan file, and the runs the report needs. Each open of the view asks the host for a new
 // report (POST control {action: tests-reset, args: [report]}). Four tiles count the
-// classes; a press on one lists its files, 100 at a time (ctx.more). Each file has a three-way switch, Spine, Keep and
+// classes; a press on one filters the list, 50 at a time (ctx.more). Each file has a three-way switch, Spine, Keep and
 // Remove; Remove is off, with its reason, for a file that a kept test file loads. Under the tiles, the replay of
 // `tests reset replay` (the report's replay) gives the past bugs this plan would miss and lists them with their test
 // files, each with the same switch; with no replay, the command. Save plan posts the four lists
@@ -30,7 +30,6 @@
   // The switch's state of a file with no plan file, by its class: what `tests reset plan` gives it, but the plan's
   // cap on the Spine's files, which the owner sets here.
   const BY_CLASS = { 'spine candidate': 'spine', 'release tier': 'keep', 'never failed': 'remove' };
-  const PAGE = 100;  // the files of a tile drawn at a time
   const str = (v) => typeof v === 'string';
   const numOr = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const strs = (v) => (Array.isArray(v) ? v.filter(str) : []);
@@ -162,7 +161,7 @@
   }
 
   // ---- the view ----
-  let S, h, button, send, dk, near, draw, whyN = 0;
+  let ROWS, S, h, button, send, dk, near, draw, whyN = 0;
   const secs = (x) => `${Math.round(x)} s`;
   // The view's open asks the host for a new report; its answer comes with a snapshot. An open is a draw with no Suite
   // reset of this project on the page (the panel's last draw showed another view, or another project), or the first
@@ -181,21 +180,25 @@
     return el;
   }
   function tile(t, on) {
-    const b = button('', 'tests-tile tests-reset-tile vfy-kpi', 'reset-tile', `${t.label}: ${plural(t.rows.length, 'file')}`, () => {
-      S.rsTile.set(dk('tile'), on ? null : t.key); draw();
-    });
-    b.dataset.tile = t.key; b.setAttribute('aria-pressed', String(on));
-    const sub = { spine: t.sec === null ? 'no time on record' : `${secs(t.sec)} in all`, release: 'failed before', never: 'no failure on record', none: 'or too few runs · kept' }[t.key];
-    b.append(h('span', 'tests-tile-big', String(t.rows.length)), h('span', 'tests-tile-label', t.label), h('span', 'tests-tile-sub', sub));
+    const ui = window.DASH_APP.use('verify-ui', S.ctx);
+    const status = { spine: 'Every card', release: 'Pre-release', never: 'Candidates', none: 'Undecided' }[t.key];
+    const b = ui.kpiTileEl({ label: t.label, status, value: t.rows.length, active: on,
+      sub: t.sec === null ? 'No time on record' : `${secs(t.sec)} median total`,
+      onClick: () => { S.rsTile.set(dk('tile'), on ? null : t.key); draw(); } });
+    b.classList.add('tests-tile', 'tests-reset-tile');
+    b.querySelector('.vfy-kpi-val').classList.add('tests-tile-big');
+    b.dataset.act = 'reset-tile';
+    b.dataset.tile = t.key;
+    b.setAttribute('aria-label', `${t.label}: ${plural(t.rows.length, 'file')}`);
     return b;
   }
   function fileRow(r, rep, d) {
     const el = h('li', 'rules-row tests-reset-file'), key = h('div', 'rules-key'), ctl = h('div', 'rules-ctl');
     el.dataset.file = r.file;
     const days = rep.days === null ? '' : ` in ${rep.days} days`;
-    const why = [r.med === null ? 'no time' : `${Math.round(r.med * 10) / 10} s`, `${plural(r.runs, 'run')}, ${plural(r.fails, 'failure')}`,
-      r.cards ? `${plural(r.cards, 'card')} changed it${days}` : `no card changed it${days}`, r.last ? `last change ${r.last}` : 'no change in git'];
-    key.append(h('code', 'tests-reset-path', r.file), h('span', 'rules-what', why.join(' · ')));
+    const med = r.med === null ? 'No time' : `${Math.round(r.med * 10) / 10} s`;
+    const changes = r.cards ? `${plural(r.cards, 'card')} changed it${days}` : `No card changed it${days}`;
+    key.append(h('code', 'tests-reset-path', r.file), h('span', 'rules-what', `${changes} · ${r.last ? `last change ${r.last}` : 'no change in git'}`));
     const by = d.blocked.get(r.file), now = d.state.get(r.file), seg = h('span', 'rules-seg');
     seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', `The plan for ${r.file}`);
     let reason = null;
@@ -216,7 +219,8 @@
       seg.append(b);
     });
     ctl.append(seg);
-    el.append(key, ctl);
+    el.append(key, S.ctx.chip(r.class, 'quiet'), h('span', 'tests-num', med),
+      h('span', 'tests-num', `${plural(r.runs, 'run')} / ${plural(r.fails, 'failure')}`), ctl);
     return el;
   }
   function picksOf(rows) {
@@ -276,7 +280,7 @@
     S.rsBugs.set(dk('bugs'), { key: shown.key, shas: new Set([...shown.shas, ...mo.bugs.map((b) => b.sha)]) });
     el.append(h('p', mo.n ? 'warn-note' : 'tests-fact', `${mo.n} of ${mo.m} past bugs would be missed by this plan`));
     if (!mo.bugs.length) return el;
-    const ul = h('ul', 'tests-reset-files tests-reset-bugs');
+    const ul = h('ul', 'tests-reset-bugs');
     ul.append(...mo.bugs.map((b) => {
       const li = h('li', 'tests-reset-bug'), head = h('p', 'tests-fact'), fs = h('ul', 'tests-reset-files');
       li.dataset.sha = b.sha; li.dataset.item = `reset-bug:${b.sha}`;
@@ -296,7 +300,6 @@
   }
   function resetPart() {
     const el = h('section', 'tests-reset');
-    el.append(h('h3', 'board-head', 'Suite reset'));
     if (S.d.repo === null) return el;
     ask(S.d.repo);
     el.dataset.repo = S.d.repo;
@@ -322,8 +325,14 @@
     const rows = (tileRows ? tileRows.rows : rep.rows).filter((r) => r.file.toLowerCase().includes(query));
     const bar = h('div', 'vfy-selbar');
     const ui = window.DASH_APP.use('verify-ui', S.ctx);
-    bar.append(ui.searchEl('Search reset files', S.rsQuery, (q) => { S.rsQuery = q; draw(); }),
-      h('strong', '', `Bulk assign (${rows.length})`));
+    const filters = ui.pillsEl(['all', ...ts.map((t) => t.key)], on || 'all', (key) => {
+      S.rsTile.set(dk('tile'), key === 'all' ? null : key);
+      draw();
+    }, (key) => key === 'all' ? 'All shown' : ts.find((t) => t.key === key).label);
+    filters.querySelectorAll('button').forEach((b) => b.classList.add('vfy-tab-pill'));
+    filters.append(ui.searchEl('Filter test file path (/)', S.rsQuery, (q) => { S.rsQuery = q; draw(); }));
+    el.append(filters);
+    bar.append(h('strong', '', `Bulk assign ${rows.length} visible across all pages`));
     for (const [k, label] of [['spine', 'All → Spine'], ['keep', 'All → Keep'], ['remove', 'All unlocked → Remove']]) {
       const targets = bulkTargets(rows, d, k);
       const b = button(label, 'btn-quiet', `reset-all-${k}`, label, () => {
@@ -341,18 +350,25 @@
       draw();
     }));
     el.append(bar);
-    if ((tileRows || query) && rows.length) {
+    if (rows.length) {
       // As the Explorer's table does (parts/tests-rows.js): placed() keeps the Show more box on the page, so its buttons
       // act through the kept box, which this draw's more() sets to its items; a press draws the view again, from the
       // page's state, as this draw's list is off the page by then. The box is placed by its tile (data-item): placed()
       // keeps a box of the same place, and another tile's box would keep the go of that tile's list (ctx.more's kept).
       const ul = h('ul', 'tests-reset-files'), kept = S.el && S.el.querySelector('section.tests-reset > .show-more');
       ul.dataset.item = 'reset-tile-files';
+      const head = h('li', 'tests-reset-head');
+      head.dataset.heading = '';
+      for (const label of ['Test File', 'Class', 'Median', 'Runs / Fails', 'Assignment']) head.append(h('span', 'vfy-label', label));
       let drawn = false;
-      const more = S.ctx.more(`reset-${on}`, rows, (items) => { if (drawn) { draw(); return; } drawn = true; ul.replaceChildren(...items.map((r) => fileRow(r, rep, d))); }, PAGE, kept);
+      const more = S.ctx.more(`reset-${on}`, rows, (items) => {
+        if (drawn) return draw();
+        drawn = true;
+        ul.replaceChildren(head, ...items.map((r) => fileRow(r, rep, d)));
+      }, ROWS, kept);
       more.dataset.item = `reset-more:${on}`;
       el.append(ul, more === kept ? more.cloneNode(true) : more);
-    } else if (tileRows || query) el.append(h('p', 'tests-fact', query ? 'No test file matches.' : 'No test file is in this class.'));
+    } else el.append(h('p', 'tests-fact', query ? 'No test file matches.' : 'No test file is in this class.'));
     const off = reviewWhy(d, rep);
     const dock = totalsRow(d, tot, off, rep.committedId);
     if (armed && !off) dock.append(review(rep, tot));
@@ -365,8 +381,8 @@
   // The first press of Review and apply keeps id, the blob id of the committed plan it reviews (armedFor()).
   function totalsRow(d, tot, off, id) {
     const sum = h('div', 'vfy-dock tests-act-row tests-reset-totals'), line = h('span', 'tests-fact');
-    line.append('Draft Plan · ', h('b', null, String(tot.spine)), ` Spine (${secs(tot.sec)}) · `, h('b', null, String(tot.keep)), ' Keep · ',
-      h('b', null, String(tot.remove)), ` Remove (${tot.share}%)`);
+    line.append('Draft Plan · ', S.ctx.chip(`Spine: ${tot.spine} (${secs(tot.sec)})`, 'info'),
+      S.ctx.chip(`Keep: ${tot.keep}`, 'ok'), S.ctx.chip(`Remove: ${tot.remove} (${tot.share}%)`, 'warn'));
     const go = button('Review and apply', 'btn-primary', 'reset-review', 'Review and apply: see what the apply does', () => {
       S.rsArm.set(dk('arm'), id); S.rsResult.delete(dk('result')); S.keep = { act: 'reset-apply' }; draw();
     });
@@ -384,7 +400,7 @@
     return sum;
   }
   window.DASH_APP.part('tests-reset', function (shared) {
-    ({ S, button, send, dk, near, draw } = shared);
+    ({ ROWS, S, button, send, dk, near, draw } = shared);
     if (S) {
       h = (...a) => S.ctx.h(...a);
       Object.assign(S, { rsQuery: '', rsTile: new Map(), rsPicks: new Map(), rsArm: new Map(), rsResult: new Map(), rsBugs: new Map() });

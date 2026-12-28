@@ -3942,7 +3942,7 @@ Took and Ended, and the reason when it failed. The Board refuses the button to
 a member. When the map is off, when `test.map` names a map that your project keeps itself, or when your language has no coverage tool, the part tells you and shows no button.
 A map that your project keeps itself shows as "Project-maintained map", with how many source files and test files it maps.
 
-When a made map is behind main, the part also shows **Update the test map**, before **Build the test map**. This is
+When a made map is behind main, the part shows **Update map** before **Rebuild**. This is
 also true after a failed run that kept the map. An
 update runs again only the test files that changed or cover a changed file
 (`conveyor.sh testmap update`, see [commands](commands.md)). Some changes make the update build the whole map. While
@@ -3979,7 +3979,7 @@ that target: the cores of this machine, less the cores that `reserveCores` in th
 minutes. The chips show whether tmpfs, the worker pool and the manifest cache are on now. A setting that you apply
 shows in its chip at once.
 
-In the Suite speed box, the folded list **Most CPU used by card tests · 7 days** shows up to five tracked test files
+Below **Test Map** and **Suite Speed Trends**, **Most CPU used by card tests · 7 days** shows up to five tracked test files
 ranked by total recorded CPU seconds for card tests over the last seven days. If **Test history starts at** in the
 Test settings gives a later time, the list counts only tests since then. It has three
 columns: **File** (with the **Spine** chip when the file is in the Card Spine), **Recorded CPU** and **Timed card
@@ -3988,7 +3988,7 @@ hand runs, whole-suite runs, reused passes and carried timings are excluded. Whe
 measurement (wall-only or untimed runs), the note under the table states how many. When no card-test CPU was recorded
 in the last seven days, the list shows "No card-test CPU was recorded in the last 7 days."
 
-**Plan suite speedup** starts a session on the Tests model. The session reads the suite and plans the settings to
+**Plan suite speed** starts a session on the Tests model. The session reads the suite and plans the settings to
 change and the cards to file for the target (`conveyor.sh testaction suite-plan`, in
 [commands](commands.md)). It changes nothing. With no Tests model, the button is off and says "Set the Tests model
 first." While the plan runs, the box shows the time used. Select **Show output** to read the session log.
@@ -4206,18 +4206,23 @@ moving that date, and the table shows the last run of each file. `conveyor.sh do
 ([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
 
 In **File Explorer**, press `/` to search. **Reset filters** clears the search and shows all statuses.
+**Timed Files** clears the status filter and keeps your search. **7d Card Test Steps** shows run time and
+slot wait. The work percentage is the share of that time spent running tests.
 **Select all visible** checks all files that match, including those past the first page. **Invert** reverses
 those checks. **Clear** also clears checks on files the filters hide. Open a row and click **Copy path** to copy its file name and path.
 
-The File Explorer table shows only the active tracked test files on `main`: each file's CPU seconds, its median, its last runs, the clock time of
-its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,
-Flaky and others). A file with an issue shows a link to it, "#NN". The runs are those of card Test steps, of
+The File Explorer table shows the active tracked test files on `main`. **CPU Now** and **Median** give CPU seconds.
+**vs Med** shows the change in red above 20% and green below −5%. **Last Runs** shows the times as bars.
+Then come **Clock/CPU**, **Caught**, **Mutants** and the status chips. A file with an issue links to it.
+Click a file to open **Overview**, **Timeline**, **Judge** and **Mutation** below the row. Overview gives the
+reasons, timed run count and time of the last run. Point at the time for the date. You can still sort by
+**Runs** and **Last run took** in the sort list. The runs are those of card Test steps, of
 whole-suite runs (Run full test suite, Push landed, and the suite of a release) and of runs of chosen files by hand,
 and the times the test-speed survey saved in `.conveyor/test-times.json`. A file that only a run by hand ran shows as
 run, with its result, and the page says "run by hand" for that run. The page names only a run of the whole suite as the
 last whole-suite run, never a run by hand. A file with no time yet shows
-"Not timed yet" in place of its timing figures and comes after the timed files. It still shows its Mutants caught,
-and a sort by Mutants caught puts it among the other files. A file with clock times only shows "Wall
+"Not timed yet" in place of its timing figures and comes after the timed files. It still shows **Mutants**,
+and a sort by **Mutants** puts it among the other files. A file with clock times only shows "Wall
 only": its test runner's report gives no CPU seconds, so its CPU columns and Last runs show a dash. A file that only whole-suite runs run
 (`wholeOnly` in the pack's `test.files`) shows "Whole suite only". Such a file starts other test files, and each of
 them is timed on its own. It shows "Runs other test files". It never shows Slower than usual or Waits, and you cannot
@@ -4228,11 +4233,11 @@ Each file of the Card Spine (the pack's `test.cardSpine`, see
 lists, the filters get "Spine" with the number of those files. Click it to show the Spine files only. With no Spine
 set, the page shows no Spine chip and no Spine filter.
 
-The table shows its first 100 rows. Under them, **Show 100 more** adds 100 rows and **Show all (N)** shows all N
+The table shows its first 50 rows. Under them, **Show 50 more** adds 50 rows and **Show all (N)** shows all N
 files. The search, the filter chips and the sort use all the files, not only the rows on the page. The row of a file
 that you open stays in the table, also when it comes after the first rows.
 
-A Wall only file has no CPU seconds because no test runner's report gives CPU time. The status says why and names the
+A Wall only file has no CPU seconds because no test runner's report gives CPU time. Overview says why and names the
 runner from the pack's `test.report`. With no `test.report`, the clock time came from a `TESTRUN sec` line of your test
 command with no CPU seconds. CPU seconds come from a `TESTRUN sec` line that `conveyor/tools/testtime.sh` prints, or
 that the pool worker of `test.poolCommand` prints for each file.
@@ -4245,7 +4250,7 @@ apply, and shows none. Then wrap each test file's run with the helper in your te
 file times).
 
 A Whole suite only file costs more than its own time. A card's Test step never runs it, so a change to it is tested
-only by a whole-suite run. The status gives the CPU seconds of the newest whole-suite run on record. To fix it, open
+only by a whole-suite run. Overview gives the CPU seconds of the newest whole-suite run on record. To fix it, open
 its row and click **Make it run alone**. The issue asks a card to make the file run by itself, or to move what it runs
 into test files that the runner can list, and to keep what it tests. Before the card goes to review, Conveyor checks
 two things. The pack must no longer mark the file `wholeOnly`. The file must pass when it runs alone with the change,
@@ -4267,9 +4272,9 @@ Conveyor gives each failure a verdict. Flaky: the case failed, then passed when 
 main too. Slow means the case ran out of time in a file the card did not change.
 Card: the card's own change made it fail, so the test did its job. Fails often counts the flaky, slow and main
 failures, and the failures from before Conveyor kept verdicts ("no verdict on record"). It never counts a card
-failure. The status of the file says the kinds as count tiles after "Failed:", for example **1** flaky and **1**
+failure. Overview shows the kinds as count tiles after "Failed:", for example **1** flaky and **1**
 failed on main too. A flaky count is amber and a failed on main too count is red.
-The status of a file with a catch says the Caught count, for example "caught 3 card changes". Card failures show
+Overview gives the Caught count, for example "caught 3 card changes". Card failures show
 apart, as "failed on 3 card changes". Point at that text to see the cards. A card failure counts in Caught only when
 its card landed and its landed change did not change the file. A case can also have the
 verdict "a build machine fault": it failed on main too, but its inputs did not change since it last passed, or the
@@ -4339,16 +4344,16 @@ step (than its last runs, when the run on main's code gives no CPU seconds).
 Conveyor also finds proxy checks with no model and no test run: it reads each test file of the default branch. A line
 that starts another test file or the suite runner is a proxy check. The suite runner is the pack's `test.command` or
 `test.full`, `.conveyor/test-full.sh`, or the suite runner of the Conveyor engine, and a test file is a path with `.test.` in its name. A line that calls a poll helper is a proxy check too. The poll helpers are in the pack's `test.pollHelpers`
-(`wait_until` when it is not set). The row of such a file shows the chip "Proxy checks" with the line numbers. Point
-at the chip to see the text of each line. Next to the chip, each line says what it does and gives the comment that
+(`wait_until` when it is not set). Point at the "Proxy checks" chip for the line numbers and text.
+In Overview, each line says what it does and gives the comment that
 says why: the comment at the end of the line, or the comment lines just above it. When there is no such comment, the
-line says so. In the Status cell, each chip and each line wraps, so the column stays narrow. When the table is
+line says so. When the table is
 wider than the panel (for example, a Small panel), the other columns (including File) scroll sideways while the Status
 column stays at the right edge of the panel, so you can read it without scrolling. Click the "Proxy checks N" filter chip to see only these files. A command that is only text in a
 heredoc can also show as a proxy check.
 
 A file with no run on record shows "Never run". A file whose runs are all before the test history start ran, so it
-does not show "Never run". When Conveyor can tell why, the status says it: the pack's
+does not show "Never run". When Conveyor can tell why, Overview gives the reason. The pack's
 `tests.patterns` or the test command do not match the file, loading the file fails (with the error), or the file is
 skipped (with its skip markers). Open its row for two actions. **Make it run** opens an issue that asks a card to
 make the test command run the file, or to fix what stops it. After the Test step of the card, Conveyor checks that
@@ -4362,7 +4367,7 @@ results. It runs no file that the pack marks `wholeOnly`. `conveyor.sh tests rec
 results of files that you ran with another command. The page shows such a run as "run by hand", with its result. The
 two commands are in [Commands](commands.md).
 
-The Mutants caught column shows the newest mutation check of a file, as "14 / 20": the check made 20 small changes
+The Mutants column shows the newest mutation check of a file, as "14 / 20": the check made 20 small changes
 (mutants) to the code that the file tests, and the file failed on 14 of them. The column shows a dash until a check of
 the file finishes with at least one mutant. It also shows a dash after a failed check or a check that ends with no
 mutants. Point at the count to see when the check ran and on which commit. A check that runs, waits in the
@@ -4383,7 +4388,7 @@ names. A row that a case name found shows that case beside the file name. The se
 
 On a phone, the table has no heading row. Each test file is a block. The first line has the checkbox and the file's
 name. Then come the figures, three to a line, each under the name of its column. Then comes the status, on its full
-width. A long note in the status shows only 2 lines: open the file to read all of it in Overview. The bar above the
+width. Open the file to read its notes in Overview. The bar above the
 table has the checkbox that selects every file that matches. To sort the table on a phone, pick a column in the
 **Sort by** list in that bar. It sorts as a first click on that column heading does. Click **Reverse** to reverse
 the order, as a second click on the heading does.
@@ -4544,11 +4549,12 @@ deleted file,
 these are the test files that the review of its card named.
 
 A test file deleted from `main` outside Optimize is not in the File Explorer table. It does not count in the Explorer
-figures or the Tests tab badge, and it has no selection checkbox. It appears under **Deleted from main** in the view of
+figures or the Tests tab badge, and it has no selection checkbox. **Historical Deleted** shows the file, its last recorded CPU time, last run and notes in the view of
 the edits, separate from **Removed by Optimize**. Click its name to open its read-only history. You can inspect its
 runs, Timeline, test edits, past Judge reports, mutation records and kept failure output, with no action buttons that run or change the file.
 
-In the view of the edits, click a count or its tab to open **Test Edits**, **Removed by Optimize**,
+In the edits view, each list opens with up to 50 rows. Click **Show 50 more** for the next page.
+Click a count or its tab to open **Test Edits**, **Removed by Optimize**,
 **Historical Deleted** or **Recent actions**. All except Historical Deleted share a search box. The tabs keep
 your search and filters. Click a tracked file in an edit or a merge to open it in File Explorer.
 
@@ -4603,7 +4609,8 @@ test that still covers each case of the file. Each file of an action on many fil
 its own answer. At most 3 test actions run at once. The others wait as queued and start in the order asked. Stop
 takes a queued one off before it starts.
 
-The three boxes in **Test Settings & Auto-file** show where each setting is saved.
+**Test Settings & Auto-file** puts the model seat beside the limits and survey. The rule cards are below them.
+Each box shows where its settings are saved. To change the seat, pick the CLI, model and effort, then click **Save seat**.
 
 - **Tests Model Seat** shows the CLI, model and effort that Judge and Explain the slowdown use. It
   is saved in the control record. "In force" shows the saved model, as the measures CLI, Model and Effort, only while
@@ -4622,7 +4629,7 @@ The three boxes in **Test Settings & Auto-file** show where each setting is save
   filed" (`conveyor/README.md`, The test-speed survey).
 - **Auto-File Rules** has a switch for each rule. Click **Enabled** or **Paused** to change it, then **Save**.
   The main switch for the test rules (`conveyor.sh testrules`), their guards and their fields are saved in the
-  pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
+  pack file. The preview of what the rules matched is under the switch. Open **Guards and filing log** below the rules.
   A rule with the measure `budget` shows no fields, only a line that says it is ignored: no test file has a CPU budget.
   Each log line shows its time, the chip "Filed" with the issue link or the chip "Stopped" with the measure By (the
   guard), the measure Rule and the file, with the rule and the file as code, then the reason. Each is in a box of its own (`conveyor/README.md`, Test actions).
@@ -4642,8 +4649,9 @@ files and of whole-suite runs on record. Under it, three steps show where you ar
 
 Four tiles count the test files of each class: **Spine candidates** (with their total run time), **Release Tier**,
 **Never failed** and **No run on record**. A file with too few runs counts with no run on record, and the plan keeps
-it. Press a tile to see its files, 100 at a time, with **Show 100 more** and **Show all**. Press it again to close the
-list. Each file shows its run time, its runs and failures, the cards that changed it and the date of its last change.
+it. The list starts with all classes, 50 files at a time, with **Show 50 more** and **Show all**. Press a tile
+to see one class. Press it again or pick **All shown** to see all classes. Each file shows its run time, its runs
+and failures, the cards that changed it and the date of its last change.
 
 **Bulk assign** changes all files in the open class, or all classes if none is open. Search by path to narrow
 the list first. Choose **Spine**, **Keep** or **Remove**. Remove skips files that a kept file loads.
@@ -4687,10 +4695,9 @@ test files", and no tiles and no plan. Run the whole suite, or wait for the next
 
 The Diff Scan panel, in the **Diff Scan** view of the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
 Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
-started and how many warnings the scan found. Under that, a table lists the warnings in `items` of `release/run.json`
-(at most 20). The record keeps any further warnings in `more`. For each listed warning, the table shows its kind, its
-pattern, its severity, its file and line, and what it found. The Severity column shows only when a warning
-in the table has a severity, and a warning with none shows a dash in it. When the project is on GitHub,
+started and how many warnings the scan found. Under that, cards show the warnings in `items` of `release/run.json`
+(at most 20). The record keeps any further warnings in `more`. Each card shows the kind, pattern, file and line,
+and what the scan found. When a warning has a severity, the cards show it or a dash for one with none. When the project is on GitHub,
 the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
 projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
 
@@ -4704,9 +4711,11 @@ dismiss the false ones." Under that line, a legend explains each kind that the t
 built into `commitaudit.py`, a **Pattern** is one of the patterns file, and a **Cascade** is a file whose review
 findings came in a burst.
 
-The tiles show the range of commits and the counts of active and dismissed warnings. Choose a kind or search
+The tiles show the range of commits and the counts of active and dismissed warnings. **Active Warnings** shows
+all kinds and keeps your search. Choose a kind or search
 the warnings. **Reset** clears both filters. **Copy ref** copies the file path and line number when there is one.
-**Select all visible** and the box in the table head check the warnings in view that can go in a card.
+**Select all visible** and the box above the warnings check all matches that can go in a card, across pages.
+For a long list of dismissed warnings, click **Show 50 more** to see the next page.
 **Invert** reverses those checks. With a row checked, a bar at the foot of the screen shows the project,
 "N selected", **File a fix card** and **Clear**. Click **File a fix card**
 twice: the first click asks "Click again to file 1 fix card", and the second sends `conveyor.sh release-scan file` with

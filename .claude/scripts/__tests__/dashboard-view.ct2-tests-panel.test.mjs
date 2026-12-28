@@ -5,7 +5,7 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, tick, lostBody, cases, cssRule, measures, P, TA, T0, key, act } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, tick, lostBody, cases, cssAt, cssRule, measures, P, TA, T0, key, act } from './dashboard-view.helpers.mjs';
 import { coreOf, v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -172,6 +172,22 @@ test('Settings keeps rule changes and slow file chip edits local until Save and 
   act(sp(w), 'slow-mark-save').click();
   await settle(); await settle();
   assert.deepEqual(w.posts.pop().body.args, ['slow-mark-clear', MERGE]);
+});
+
+test('Settings keeps the seat draft and open guards across refresh and Cancel restores the saved seat', () => {
+  const d = snap(), w = settingsOf(d);
+  const field = (key) => act(sp(w), 'tmodel-' + key);
+  assert.ok(field('save').disabled);
+  assert.equal(sp(w).querySelector('.tests-auto-extra summary').textContent, 'Guards and filing log', 'the guards fold needs a visible name');
+  sp(w).querySelector('.tests-auto-extra').open = true;
+  TA.pick(field('effort'), 'high');
+  next(w, d);
+  assert.ok(sp(w).querySelector('.tests-auto-extra').open);
+  assert.equal(field('effort').value, 'high');
+  assert.equal(field('save').disabled, false);
+  field('cancel').click();
+  assert.equal(field('effort').value, d.panels.tests.data.control.tests.effort);
+  assert.ok(field('save').disabled);
 });
 
 // Bug it catches: the CLI menu listed only the host's CLIs, so a saved seat whose CLI is not installed showed
@@ -625,6 +641,31 @@ test('File Explorer & Tests badge: exclude deleted historical files from active 
   assert.equal(tp(w).querySelector('[data-figure="files"] .rules-big').textContent, '3', 'Timed files excludes active files with timedRuns 0 (clock time only)');
 });
 
+test('History pages edits in batches of 50 without losing new rows on refresh', () => {
+  const d = snap(), w = v2({ query: '?tab=tests&view=history' });
+  const t = d.panels.tests.data.tests;
+  t.edits = Array.from({ length: 51 }, (_, i) => ({ issue: i + 1, file: MERGE, removedAsserts: 1, time: d.updatedAt }));
+  deliver(w, d);
+  const edits = () => tp(w).querySelectorAll('.tests-edit');
+  assert.equal(edits().length, 50);
+  t.edits.push({ ...t.edits[0], issue: 52 });
+  next(w, d);
+  act(tp(w), 'list-more').click();
+  assert.equal(edits().length, 52);
+  assert.match(edits()[51].textContent, /#52/);
+});
+
+test('Timed Files clears the status filter and keeps the file search', () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  deliver(w, snap());
+  act(tp(w), 'figure-slower').click();
+  type(act(tp(w), 'search'), TA.X);
+  act(tp(w), 'figure-files').click();
+  assert.equal(tp(w).querySelector('[data-filter="all"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(tp(w).querySelectorAll('.tests-row').length, 1);
+  assert.ok(rowOf(w, TA.X));
+});
+
 test('Explorer toolbar follows the header after filtering and clears hidden selections', () => {
   const w = v2({ query: '?tab=tests&view=explorer' });
   deliver(w, snap());
@@ -648,8 +689,14 @@ test('Explorer toolbar follows the header after filtering and clears hidden sele
 test('History view: shows deleted historical files read-only separate from Removed by Optimize, preserves edits and Recent actions', () => {
   const { d, DELETED, OPT_GONE } = splitSnap();
   const w = v2({ query: '?tab=tests&view=history' }); deliver(w, d);
-  // Removed by Optimize preserves Optimize-removed files only.
+  // History must distinguish review, savings and running work, and label each filter for its tab.
+  const filter = () => tp(w).querySelector('.vfy-search').placeholder;
+  assert.equal(filter(), 'Filter file or issue (/)');
+  assert.deepEqual(Array.from(tp(w).querySelectorAll('.vfy-kpi-top .chip'), (c) => c.className),
+    ['chip chip-warn', 'chip chip-ok', 'chip chip-quiet', 'chip chip-info']);
+  assert.equal(tp(w).querySelector('.vfy-kpi-top .chip-ok').textContent, 'Saved CPU');
   act(tp(w), 'tab-history-removed').click();
+  assert.equal(filter(), 'Filter removed files (/)');
   const removedFiles = Array.from(tp(w).querySelectorAll('.tests-removed .tests-gone'), (el) => el.dataset.file);
   assert.deepEqual(removedFiles, [OPT_GONE], 'Removed by Optimize keeps only Optimize-removed files');
   // Test edits by cards preserves edits of deleted historical files.
@@ -659,14 +706,19 @@ test('History view: shows deleted historical files read-only separate from Remov
   // Deleted from main shows tracked === false non-removed files with no checkboxes.
   act(tp(w), 'tab-history-deleted').click();
   const hist = tp(w).querySelector('.tests-historical');
-  assert.ok(hist, 'History shows Deleted from main section');
+  assert.match(hist.querySelector('.tests-archive-note').textContent, /excluded from File Explorer/);
+  assert.deepEqual(Array.from(hist.querySelectorAll('th'), (th) => th.textContent), ['Historical File', 'Last Recorded CPU', 'Last Run', 'Note']);
+  const cells = hist.querySelector('.tests-historical-row').cells;
+  assert.equal(cells.length, 4, 'archive rows must not inherit Explorer columns');
+  assert.match(cells[1].textContent, /^15(\.0)?s$/);
+  assert.ok(cells[2].textContent && cells[2].textContent !== '—');
   const histRows = Array.from(hist.querySelectorAll('.tests-historical-row'), (r) => r.dataset.file);
   assert.deepEqual(histRows, [DELETED], 'Deleted from main lists only untracked non-removed files');
   assert.equal(hist.querySelectorAll('input[type="checkbox"]').length, 0, 'Deleted from main has no selection checkboxes');
   // Opening the historical row renders read-only runs, edits, judge report and mutation data with no mutation controls.
   hist.querySelector('[data-act="open"]').click();
   const detail = hist.querySelector('.tests-historical-open');
-  assert.ok(detail, 'clicking a deleted historical file opens its read-only detail');
+  assert.equal(detail.cells[0].colSpan, 4, 'the read-only drawer spans the archive columns');
   assert.match(detail.textContent, /Deleted from main: read-only history/, 'read-only notice is shown');
   const forbidden = ['judge', 'optimize', 'fix-failures', 'run', 'more', 'debug-case', 'flaky-back', 'optimize-verdict', 'stop'];
   forbidden.forEach((act) => assert.equal(detail.querySelector(`[data-act="${act}"]`), null, `read-only detail must not render ${act}`));
@@ -684,6 +736,7 @@ test('History view: shows deleted historical files read-only separate from Remov
   assert.equal(jp.querySelector('[data-act="optimize-verdict"]'), null, 'historical Judge tab omits Optimize with this verdict');
   // Recent actions keeps the Optimize filing for the deleted file and renders its name as plain text, not an Explorer goto button.
   act(tp(w), 'tab-history-actions').click();
+  assert.equal(filter(), 'Filter actions (/)');
   const rec = tp(w).querySelector('.tests-results');
   const gotoFiles = Array.from(rec.querySelectorAll('[data-act="goto"]'), (b) => b.textContent);
   assert.equal(gotoFiles.includes(MERGE), true, 'active file in Recent actions keeps goto button');
@@ -1586,11 +1639,11 @@ test('Suite plan selection across waves skips filed cards and keeps the filing c
   assert.deepEqual(Array.from(tp(w).querySelectorAll('[data-act="suite-card"]'), (b) => b.checked), [true, false, true]);
 });
 
-// Bug it catches: Suite speed's weekly card-test CPU list opened by default, hid the Spine chip, exclusions note or
+// Bug it catches: Suite speed's weekly card-test CPU list was hidden by default, hid the Spine chip, exclusions note or
 // unmeasuredRuns count, collapsed on refresh, disabled its file buttons while another Tests action waited for its answer
 // (because it used a custom act name instead of goto, which still() keeps enabled), or failed to navigate to the
 // file's row in File Explorer via goto(file).
-test('Suite speed: weekly card-test CPU list starts folded, renders columns/Spine/note, stays open, stays enabled while busy, and opens File Explorer', async () => {
+test('Suite speed: weekly card-test CPU list starts open, renders columns/Spine/note, keeps its fold, stays enabled while busy, and opens File Explorer', async () => {
   const d = snap();
   d.panels.tests.data.tests.suiteNow = {
     run: { time: new Date(T0 - 3600000).toISOString(), wall: 40, yieldSec: null, cpu: 12.5, files: 3 },
@@ -1608,7 +1661,14 @@ test('Suite speed: weekly card-test CPU list starts folded, renders columns/Spin
   const w = v2({ query: '?tab=tests&view=map' }); deliver(w, d);
   const fold = () => tp(w).querySelector('.tests-speed-weekly');
   assert.ok(fold(), 'Suite speed renders the weekly card-test CPU fold');
-  assert.equal(fold().open, false, 'the weekly CPU fold starts collapsed');
+  // The numeric headings squeezed the file button to one letter per line on a phone.
+  const file = fold().querySelector('.tests-result-file');
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(390);
+  w.document.head.append(style);
+  assert.ok(parseFloat(w.getComputedStyle(file).minWidth) >= 120, 'leave room for a path segment before wrapping');
+  assert.equal(w.getComputedStyle(file.closest('.vfy-table')).overflowX, 'auto');
+  assert.equal(fold().open, true, 'the weekly CPU fold starts open');
   assert.equal(fold().querySelector('summary').textContent, 'Most CPU used by card tests · 7 days');
   assert.deepEqual(Array.from(fold().querySelectorAll('thead th'), (th) => th.textContent), ['File', 'Recorded CPU', 'Timed card runs']);
   const rows = Array.from(fold().querySelectorAll('tbody tr'));
@@ -1620,10 +1680,10 @@ test('Suite speed: weekly card-test CPU list starts folded, renders columns/Spin
   const note = fold().querySelector('.tests-speed-weekly-note').textContent;
   assert.match(note, /surveys, hand runs, whole-suite runs, reused passes, and carried timings are excluded/);
   assert.match(note, /3 card runs in this window had no CPU measurement/);
-  // Open the fold and ensure a snapshot refresh preserves its open state.
-  fold().open = true;
+  // Close the fold and ensure a snapshot refresh preserves its open state.
+  fold().open = false;
   next(w, d);
-  assert.equal(fold().open, true, 'weekly CPU fold stays open across refresh');
+  assert.equal(fold().open, false, 'weekly CPU fold stays closed across refresh');
   // Start a Tests page action and hold its reply so S.busy is true; the file button must stay enabled (act "goto").
   await settle();
   w.replies = { control: new Promise(() => {}) };

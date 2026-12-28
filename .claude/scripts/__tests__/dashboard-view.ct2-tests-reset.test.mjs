@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests › Suite Reset (index.html; parts/tests-reset.js): the view of `conveyor.sh tests reset`
 // from the snapshot's tests.reset. Its open asks for a new report; four tiles count the classes; a pressed tile lists
-// its files 100 at a time, each with the three-way switch Spine, Keep, Remove (Remove off, with its reason, for a file a
+// its files 50 at a time, each with the three-way switch Spine, Keep, Remove (Remove off, with its reason, for a file a
 // kept test file loads); Save plan posts the four lists; Review and apply posts the apply only on its second press, then
 // shows the branch and the leftover lines, or the refusal; with too few whole runs the view gives the reason and no plan.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (the page).
@@ -12,7 +12,7 @@ import { v2 } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 const { snap, tp } = TA;
 const row = (file, cls, o = {}) => ({ file, class: cls, med: 2, runs: 12, fails: 0, cards: 0, last: '2026-12-01', loadedBy: [], ...o });
-// 150 never-failed files (one page is 100), one of them (h) loaded by the kept Release-Tier file r.
+// 150 never-failed files (one page is 50), one of them (h) loaded by the kept Release-Tier file r.
 const NEVER = Array.from({ length: 149 }, (_, i) => row(`t/n${String(i).padStart(3, '0')}.test.sh`, 'never failed'));
 const ROWS = [row('t/k.test.sh', 'spine candidate', { fails: 2 }), row('t/r.test.sh', 'release tier', { fails: 1 }),
   row('t/h.test.sh', 'never failed', { loadedBy: ['t/r.test.sh'] }), ...NEVER, row('t/none.test.sh', 'no run on record', { runs: 0, med: null })];
@@ -91,20 +91,20 @@ test('Suite Reset bulk changes leave locked helpers kept and search limits assig
 
 // Bug it catches: the view's open asks no new report (it would show one up to an hour old), the tiles count the wrong
 // class or are plain text in place of the site's tile buttons, a press lists another class's files or all at once
-// (150 rows drawn in place of 100), or a file a kept test file loads may be switched to Remove, with no reason said.
-test('Suite Reset: the open asks for the report, four tiles, the files of a pressed tile 100 at a time, Remove off for a loaded file', async () => {
+// (150 rows drawn in place of 50), or a file a kept test file loads may be switched to Remove, with no reason said.
+test('Suite Reset: the open asks for the report, four tiles, the files of a pressed tile 50 at a time, Remove off for a loaded file', async () => {
   const w = show();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'tests-reset', args: ['report'], repo: 'sample' }]], 'the open asks for a report once');
   assert.deepEqual(['spine', 'release', 'never', 'none'].map((k) => [k, tile(w, k).matches('button.tests-tile'), tile(w, k).querySelector('.tests-tile-big').textContent]),
     [['spine', true, '1'], ['release', true, '1'], ['never', true, '150'], ['none', true, '1']]);
-  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 0, 'no tile pressed: no files');
+  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 50, 'all classes appear on the first page before a tile is pressed');
   tile(w, 'never').click();
   assert.equal(tile(w, 'never').getAttribute('aria-pressed'), 'true');
   const files = Array.from(view(w).querySelectorAll('.tests-reset-file'), (r) => r.dataset.file);
-  assert.equal(files.length, 100, 'the first page of the tile');
+  assert.equal(files.length, 50, 'the first page of the tile');
   assert.ok(files.every((f) => f === 't/h.test.sh' || f.startsWith('t/n')), `a file of another class: ${files}`);
-  assert.ok(view(w).querySelector('[data-act="list-more"]').textContent.includes('Show 100 more'));
+  assert.ok(view(w).querySelector('[data-act="list-more"]').textContent.includes('Show 50 more'));
   // The switch: three parts of one group; h is kept for r, so its Remove is off with the reason beside it.
   const seg = fileRow(w, 't/h.test.sh').querySelector('.rules-seg[role="group"]');
   assert.deepEqual(Array.from(seg.querySelectorAll('button'), (b) => [b.textContent, b.getAttribute('aria-pressed'), b.disabled]),
@@ -112,11 +112,13 @@ test('Suite Reset: the open asks for the report, four tiles, the files of a pres
   const why = w.document.getElementById(sw(w, 't/h.test.sh', 'remove').getAttribute('aria-describedby'));
   assert.ok(why && why.textContent.includes('Loaded by 1 kept test file: t/r.test.sh'), `the reason: ${why && why.textContent}`);
   assert.equal(sw(w, 't/n000.test.sh', 'remove').getAttribute('aria-pressed'), 'true', 'a never-failed file no kept file loads is removed');
-  // Bug it catches: Show 100 more drawn from the first draw's plan (the kept box's old callback), so a switch moved
+  // Bug it catches: Show 50 more drawn from the first draw's plan (the kept box's old callback), so a switch moved
   // after that draw shows its old part again.
   sw(w, 't/n000.test.sh', 'keep').click();
   view(w).querySelector('[data-act="list-more"]').click();
-  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 150, 'Show 100 more draws the rest');
+  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 100, 'Show 50 more draws the next page');
+  view(w).querySelector('[data-act="list-more"]').click();
+  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 150, 'the third page draws the rest');
   assert.deepEqual(['keep', 'remove'].map((k) => sw(w, 't/n000.test.sh', k).getAttribute('aria-pressed')), ['true', 'false'], 'the moved switch after Show more');
   // Bug it catches: a reopen of the view in the same page asks no new report (it would show a plan that
   // `tests reset plan` replaced since), or a redraw of the open view asks one each time.
@@ -136,15 +138,17 @@ test('Suite Reset: the open asks for the report, four tiles, the files of a pres
 });
 
 // Bug it catches: after a direct switch from one tile to another, placed() kept the first tile's Show more box, whose
-// go paged the first tile: Show 100 more on Never failed then left it at 100 of 150 rows and hid the button.
-test('Suite Reset: Show 100 more after a direct tile switch pages the tile now shown', async () => {
+// go paged the first tile: Show 50 more on Never failed then left it at 50 of 150 rows and hid the button.
+test('Suite Reset: Show 50 more after a direct tile switch pages the tile now shown', async () => {
   const w = show();
   await settle();
   tile(w, 'release').click();
   tile(w, 'never').click();
-  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 100, 'the first page of Never failed');
+  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 50, 'the first page of Never failed');
   view(w).querySelector('[data-act="list-more"]').click();
-  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 150, 'Show 100 more draws the rest of Never failed');
+  assert.equal(w.document.activeElement, view(w).querySelectorAll('.tests-reset-file')[50], 'the heading must not shift focus to the last old file');
+  assert.equal(view(w).querySelector('.vfy-search').placeholder, 'Filter test file path (/)');
+  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 100, 'Show 50 more draws the next page of Never failed');
 });
 
 // Bug it catches: Save plan posts something other than the plan's four lists (a switch moved here lost, a file kept
@@ -242,6 +246,7 @@ test('Suite Reset: the missed past bugs of the replay under the tiles, each file
   assert.deepEqual(bugs.map((b) => b.dataset.sha), ['a1b2c3d4e5f6a7', 'e5', 'f6'], 'the bugs the replay missed alone (f6 kept now: h is on Keep)');
   assert.ok(bugs[0].querySelector('.chip-bad') && bugs[0].querySelector('code').textContent === 'a1b2c3d4e5f6', bugs[0].innerHTML);
   assert.ok(!bugs[0].textContent.includes('`') && bugs[0].querySelector('.tests-reset-subject code'), 'the subject\'s backticks as a code span');
+  assert.equal(part().querySelector('.tests-reset-files > .tests-reset-bug'), null, 'the five-column file grid must not squeeze a replay group');
   const seg = (sha, f, k) => part().querySelector(`.tests-reset-bug[data-sha="${sha}"] .tests-reset-file[data-file="${f}"] [data-act="reset-${k}"]`);
   assert.deepEqual(['spine', 'keep', 'remove'].map((k) => seg('e5', 't/n000.test.sh', k).getAttribute('aria-pressed')), ['false', 'false', 'true']);
   // n000 kept: a1 and e5 each have a failing file kept, so neither is missed; both stay listed, kept now.

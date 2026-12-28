@@ -192,11 +192,17 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 /* Test settings (issue 1088): a section's heading is larger than a row's label; where it saves is said once under it.
    Every row's label column has one width, so the controls start in one column, and each control is as wide as its
    value (a number field as wide as a few digits). The preview and the log are boxes apart from the rows. */
-.tests-set-part + .tests-set-part { margin-top: var(--sp-4); }
+.tests-limits .tests-set-part { margin-top: var(--sp-2); }
 .tests-set-head { font-size: var(--fs-lg); font-weight: 650; color: var(--text); }
 .tests-set-part > .tests-where { margin-top: 2px; }
-.tests-set .rules-row { grid-template-columns: 26ch minmax(0, 1fr); }
-.tests-set .rules-ctl .field { flex: 0 0 auto; width: auto; }
+.tests-set .rules-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 8px 0; gap: 8px; }
+.tests-set .rules-ctl { justify-content: end; }
+.tests-auto-rules, .tests-auto-guards { display: grid; gap: 10px; margin-top: 12px; }
+.tests-auto-rules > p, .tests-auto-guards > p { grid-column: 1 / -1; }
+.tests-auto-rules .tests-rule { background: var(--surface-2); border: 1px solid var(--border); align-content: start; }
+.tests-rule .rules-row { border-color: var(--border); }
+.tests-rule .rules-ctl input.field { width: 8ch; }
+.tests-set .rules-ctl .field { flex: 0 0 auto; width: auto; max-width: 100%; }
 .tests-set .rules-ctl .field.rules-load { width: 10ch; }
 .tests-set-box { margin: var(--sp-3) 0; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--surface-2); border-radius: var(--radius-sm); background: var(--surface-2); }
 .panel[data-panel="tests-settings"] > .panel-body { container: test-settings / inline-size; }
@@ -227,12 +233,25 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 /* The Suite reset view (parts/tests-reset.js): its tiles are buttons that list their files, each file a row with a
    three-way switch (.rules-seg). */
 .tests-reset-steps { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-1) 0 var(--sp-2); }
-.tests-reset-tiles { grid-template-columns: repeat(auto-fit, minmax(14ch, 1fr)); margin-bottom: var(--sp-2); }
+.tests-reset-tiles { margin-bottom: var(--sp-2); }
+.tests-reset-files, .tests-reset-head { border-radius: 10px; }
+.tests-reset-files { border: 1px solid var(--border); overflow: hidden; }
+.tests-reset-head { background: var(--surface-2); }
+.tests-reset-files > li {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: center; justify-items: start; padding: 9px 12px; gap: 8px; font-size: var(--fs-sm);
+}
+.tests-reset-files > li > :last-child { justify-self: end; }
+@media (max-width: 900px) {
+  .tests-reset-files > li { grid-template-columns: minmax(0, 1fr); }
+  .tests-reset-files .tests-reset-head { display: none; }
+  .tests-reset-files > li > :last-child { justify-self: start; }
+}
 .tests-reset-tile { height: auto; min-height: 0; align-items: flex-start; justify-content: flex-start; text-align: left; white-space: normal;
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--text); }
 .tests-reset-totals > .tests-fact { margin-right: auto; }
 .tests-reset-tile[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -1px; }
-.tests-reset-files { list-style: none; margin: 0; padding: 0; }
+.tests-reset-files, .tests-reset-bugs { list-style: none; margin: 0; padding: 0; }
 .tests-reset-path, .tests-reset-lines code { overflow-wrap: anywhere; }
 .tests-reset-lines { margin: 0 0 var(--sp-2); padding-left: var(--sp-4); }
 /* The missed past bugs of the replay: each bug's head set off from the file row above it. */
@@ -285,7 +304,7 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 /* The run where a landed Optimize took effect (issue 74). */
 .tests-bar-opt { background: var(--warn); box-shadow: 0 -3px 0 var(--text); }
 .tests-run-mark { font-weight: 600; }
-.tests-results-list, .tests-auto-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); list-style: none; font-size: var(--fs-sm); }
+.tests-auto-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); list-style: none; font-size: var(--fs-sm); }
 /* Suite speed's trend sparklines, previous-run summary, and folded diff list (parts/tests-suite.js). */
 .tests-speed-trend { display: grid; gap: var(--sp-1); }
 .tests-speed-trends { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
@@ -436,8 +455,8 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .panel:has(.vfy-panel):not([data-collapsed="true"]) > .panel-head .panel-title {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }
-[data-ct-sub="patterns"] #panel-tests .state-pick { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0; }
-[data-ct-sub="patterns"] #panel-tests .project-pick { margin: 0; }
+:is(#panel-tests, #panel-tests-settings) .state-pick { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0; }
+:is(#panel-tests, #panel-tests-settings) .project-pick { margin: 0; }
 .panel:has(.vfy-panel) > .panel-body { padding: 0; }
 .vfy-panel, .tests-patterns-drawer, .tests-patterns-history, .tests-patterns-landed {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
@@ -519,21 +538,52 @@ button.vfy-tab-pill[aria-pressed="true"]:not(.vfy-tabs > button) { color: var(--
 .vfy-dock.sh-bar { margin: 0; padding: 11px 16px; background: var(--surface); color: var(--text); border-radius: 12px; }
 .vfy-dock [data-act="pattern-clear"] { margin-inline-start: auto; }
 .vfy-dock .board-from { overflow-wrap: anywhere; max-height: 3.5em; overflow: auto; }
-.tests-set > .section-box {
-  min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm);
+.tests-set > .section-box, .tests-map, .tests-speed, .tests-speed-weekly {
+  min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--surface); margin: 0;
 }
+.tests-speed, .tests-map { align-content: start; }
+.tests-speed-weekly summary { cursor: pointer; font-weight: 650; margin-bottom: 8px; }
+.tests-files > .tests-filters { align-items: center; gap: 6px; }
+.tests-files .tests-filters > .tests-filters { margin: 0 0 0 auto; }
+.tests-files .vfy-selbar { margin-bottom: 12px; }
+.tests-files .vfy-table :is(th, td) { padding: 5px 8px; }
+.tests-files .tests-table th:not(:first-child, :last-child) { text-align: right; }
+.tests-files .tests-sort { text-transform: inherit; }
+.tests-file .tests-name { font-family: var(--mono); font-size: var(--fs-xs); }
+.tests-open > td { background: var(--surface-2); }
+.tests-auto-extra { margin-top: 12px; }
+.tests-auto-extra summary { cursor: pointer; }
+.tests-auto-preview { overflow-x: auto; }
+@media (min-width: 701px) {
+  .tests-files .tests-sort-pick { display: flex; justify-content: end; }
+  .tests-files .tests-sort-all { display: none; }
+  .tests-files .tests-name { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  .tests-files .tests-name:is(:hover, :focus, [aria-expanded=true]) { white-space: normal; }
+}
 .tests-set .tests-purpose { display: inline-flex; white-space: normal; overflow-wrap: anywhere; }
-.tests-set .rules-ctl select { max-width: 100%; }
-@container test-settings (min-width: 900px) {
+@container test-settings (min-width: 680px) {
   .tests.tests-set { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tests-set > :not(.section-box), .tests-set > .tests-auto { grid-column: 1 / -1; }
-  .tests-set > :is(.tests-actions, .tests-limits) .rules-row { grid-template-columns: minmax(0, 1fr); }
+  .tests-auto-rules { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tests-auto-guards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .tests-reset:has(.vfy-dock), .rows:has(+ .vfy-dock) { padding-bottom: var(--tests-dock-max); }
-.release-scan-view .vfy-kpis { margin-block: var(--sp-2); }
-.release-scan-table { border-collapse: separate; border-spacing: 0 var(--sp-2); }
-.release-scan-table .vfy-card > td:first-child { border-left: inherit; }
+.panel .panel-body.vfy-panel { padding: 0 18px 24px; }
+.release-scan-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.release-scan-view .vfy-search { margin-left: auto; }
+.release-scan-means, .release-scan-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tests-archive-note, .release-scan-means { padding: 10px 14px; background: var(--info-bg); border-radius: 8px; }
+.release-scan-means .release-scan-legend { margin: 0; }
+.release-scan-table { border-collapse: separate; border-spacing: 0 8px; }
+@media (min-width: 701px) {
+  .release-scan-table, .release-scan-table tbody { display: grid; gap: 10px; }
+  .release-scan-table thead th:not(.release-scan-pick) { display: none; }
+  .release-scan-table .vfy-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .release-scan-table .vfy-card > td { border: 0; padding: 0; }
+  .release-scan-table .release-scan-acts { margin-left: auto; }
+  .release-scan-table .release-scan-sum { order: 1; flex-basis: 100%; padding-left: 28px; }
+}
 .release-scan-table .release-scan-acts { white-space: normal; }
 .release-scan-acts .output-acts { display: inline-flex; }
 .vfy-search { max-width: 100%; }

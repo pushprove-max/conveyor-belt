@@ -127,7 +127,9 @@ for (const width of [390, 1440]) {
     const all = view(w).querySelector('thead input[data-act="release-scan-pick-all"]');
     assert.ok(all && shown(all), `the check-all box is hidden at ${width} px: ${all && all.closest('thead').outerHTML}`);
     const named = Array.from(view(w).querySelectorAll('thead th')).filter((th) => th.textContent === 'Kind');
-    assert.equal(shown(named[0]), width > 700, `the Kind column name at ${width} px`);
+    assert.equal(shown(named[0]), false, `warning cards show a Kind column heading at ${width} px`);
+    const kind = view(w).querySelector('.release-scan-kind');
+    assert.ok(kind && shown(kind), `the warning card's kind is hidden at ${width} px`);
   });
 }
 
@@ -370,7 +372,12 @@ test('Diff Scan: the "do not stop a release" line, the legend of the kinds prese
   const w = page(scan([SLEEP, REAL]));
   assert.ok(flat(view(w)).includes(MEANS), `no line on what the warnings mean: ${flat(view(w)).slice(0, 600)}`);
   assert.deepEqual(legend(w), ['Trap a pattern built into commitaudit.py.', 'Pattern one of the patterns file.']);
-  view(w).querySelectorAll('.release-scan-legend > li > .chip').forEach((c) => assert.deepEqual([...c.classList].slice(0, 2), ['chip', 'chip-quiet'], c.outerHTML));
+  assert.equal(view(w).querySelector('.vfy-search').placeholder, 'Filter warnings (/)');
+  // A grey legend or plain row loses the warning kind's colour.
+  for (const selector of ['.release-scan-legend .chip', '.release-scan-kind .chip']) {
+    assert.deepEqual(Array.from(view(w).querySelectorAll(selector), (c) => [c.textContent, c.classList[1]]).sort(),
+      [['Pattern', 'chip-info'], ['Trap', 'chip-bad']]);
+  }
   rows(w).forEach((r) => {
     const box = r.querySelector('label.sh-pick > input[type="checkbox"][data-act="release-scan-pick"]');
     assert.ok(box, `no check box: ${r.outerHTML}`);
@@ -406,6 +413,26 @@ test('Diff Scan: the "do not stop a release" line stays while warnings not shown
   assert.ok(t.includes(MEANS), `no "do not stop a release" line with a warning not shown: ${t}`);
 });
 
+test('Active Warnings clears the kind filter without losing the search', () => {
+  const w = page(scan([SLEEP, REAL, { ...REAL, file: 'conveyor/tests/b.test.sh' }]));
+  TA.type(view(w).querySelector('.vfy-search'), 'conveyor/tests');
+  const pick = (selector, label) => [...view(w).querySelectorAll(selector)].find((b) => b.textContent.startsWith(label)).click();
+  pick('.vfy-tab-pill', 'Pattern');
+  assert.deepEqual(ids(w), ['test-sleep']);
+  pick('.vfy-kpi', 'Active Warnings');
+  assert.deepEqual(ids(w), ['test-sleep', 'raw-realpath']);
+});
+
+test('Diff Scan pages warnings without excluding the next page from Select all visible', () => {
+  const w = page(scan(Array.from({ length: 51 }, (_, i) => ({ ...SLEEP, line: i + 1 }))));
+  assert.equal(rows(w).length, 50);
+  view(w).querySelector('.vfy-selbar button').click();
+  assert.equal(view(w).querySelector('.sh-bar-n').textContent, '51 selected');
+  act(view(w), 'list-more').click();
+  assert.equal(rows(w).length, 51);
+  assert.ok(act(rows(w)[50], 'release-scan-pick').checked);
+});
+
 test('Diff Scan bulk picks skip filed warnings, invert only matches and keep hidden picks in the dock', () => {
   const w = page(scan([SLEEP, { ...REAL, severity: 'P1' }, { ...REAL, line: 8, filed: 42 }]));
   const bar = () => view(w).querySelector('.vfy-selbar');
@@ -418,10 +445,10 @@ test('Diff Scan bulk picks skip filed warnings, invert only matches and keep hid
   assert.equal(view(w).querySelector('.vfy-dock .sh-bar-n').textContent, '1 selected');
   act(view(w), 'release-scan-reset').click();
   assert.equal(rows(w).length, 3);
-  [...view(w).querySelectorAll('.rules-tog')].find((b) => b.textContent === 'Pattern').click();
+  [...view(w).querySelectorAll('.rules-tog')].find((b) => b.textContent === 'Pattern 1').click();
   assert.deepEqual(ids(w), ['test-sleep']);
   assert.ok(act(rows(w)[0], 'release-scan-pick').checked);
-  bar().lastChild.click();
+  bar().querySelectorAll('button')[2].click();
   assert.equal(view(w).querySelector('.vfy-dock'), null);
 });
 

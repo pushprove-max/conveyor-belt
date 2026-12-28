@@ -5,7 +5,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/tests.js, set when tests.js asks for the part (DASH_APP.part, at the end).
-  let PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
+  let ROWS, PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
     section, setting, ACTS, bulk, RUNNER_WHY, MODEL, OTHER, ID, NO_SEAT, SENDING, ta, CAME, LOST, printableLine,
     ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send, copy,
     actArgs, actSaid, stopButton, result, running, queued, live, queuedSaid, actNow, shows, asking, field,
@@ -35,23 +35,31 @@
     const model = select('tmodel-model', 'Tests model: model', v.cli ? [['', 'Pick a model']].concat(listed.map((m) => [m, m]), [[OTHER, 'Other…']]) : [['', 'No model']],
       typed ? OTHER : v.model, (x) => (x === OTHER ? edit({ other: true, model: listed.includes(v.model) ? '' : v.model }) : edit({ model: x, other: false })));
     model.disabled = !v.cli;
-    const out = [cli, model];
+    const out = [row('cli', 'CLI', 'Installed on the build machine', null, cli)];
+    const models = [model];
     if (typed) {
-      out.push(field('tmodel-model-other', 'Tests model: model, not listed', v.model, (x) => { S.tmodel.set(repo, Object.assign({}, S.tmodel.get(repo) || v, { model: x, other: true })); mark(); },
+      models.push(field('tmodel-model-other', 'Tests model: model, not listed', v.model, (x) => { S.tmodel.set(repo, Object.assign({}, S.tmodel.get(repo) || v, { model: x, other: true })); mark(); },
         { placeholder: `a ${v.cli} model`, max: 192 }));
     }
     const effort = select('tmodel-effort', 'Tests model: effort', [['', 'Default effort']].concat(list(of && of.efforts).filter((e) => typeof e === 'string').map((e) => [e, e])), v.effort, (x) => edit({ effort: x }));
     effort.disabled = !v.cli;
     const flag = S.ctx.chip('Unsaved', 'warn');
-    const save = button('Save', 'btn-primary', 'tmodel-save', 'Save the Tests model: CLI, model and effort', () => seatSave(repo));
+    const save = button('Save seat', 'btn-primary', 'tmodel-save', 'Save the Tests model: CLI, model and effort', () => seatSave(repo));
     const cancel = button('Cancel', 'btn-quiet', 'tmodel-cancel', 'Put the Tests model back as it is in force', () => { S.tmodel.delete(repo); draw(); });
     // In force says what is saved only while the selects show another value (an unsaved change): else it repeats them.
     // A saved CLI this host does not have lists no efforts, so its effort cannot show: In force shows then too.
     const was = seatWas(h, inForce);
     const lost = !!set.cli && !obj(clis[set.cli]);
-    function mark() { const on = unsaved(); [flag, save, cancel].forEach((x) => { x.hidden = !on; }); was.hidden = !on && !lost; }
+    function mark() {
+      const on = unsaved();
+      flag.hidden = !on;
+      save.disabled = cancel.disabled = !on;
+      was.hidden = !on && !lost;
+    }
     mark();
-    out.push(effort, flag, save, cancel, was);
+    out.push(row('model', 'Model', 'Selected model ID', null, ...models),
+      row('effort', 'Effort', 'Reasoning budget', null, effort),
+      row('tmodel', 'Tests model', 'Judge and Explain the slowdown use this seat. Run uses none.', null, flag, cancel, save, was));
     return out;
   }
   // The Tests model's CLI menu: Default, each CLI of this host, and a picked CLI this host does not have (off its
@@ -89,7 +97,7 @@
   }
   function actionsHead() {
     const el = section('tests-actions section-box', 'Tests Model Seat', CONTROL);
-    el.append(row('tmodel', 'Model for Tests actions', 'Judge and Explain the slowdown use this CLI, model and effort. Run uses none.', null, ...seatCtl()));
+    el.append(...seatCtl());
     return el;
   }
 
@@ -361,23 +369,32 @@
         every.filter((f) => obj(f.mutation)).map((f) => ({ t: f.mutation.end || f.mutation.at, f, file: f.file })))
       .sort((x, y) => (Date.parse(y.t) || 0) - (Date.parse(x.t) || 0));
     const tiles = h('div', 'vfy-kpis'), tabs = h('div', 'vfy-tabs');
-    for (const [key, label, value] of [['edits', 'Test Edits', edits.length], ['removed', 'Removed by Optimize', gone.length],
-      ['deleted', 'Historical Deleted', deleted.length], ['actions', 'Recent Actions', items.length]]) {
+    const weak = edits.filter(weakened).length;
+    for (const [key, label, value, title, status, tone, sub] of [
+      ['edits', 'Test Edits', edits.length, 'Weakened Edits', 'Review', 'warn', `Out of ${edits.length} card test edits`],
+      ['removed', 'Removed by Optimize', gone.length, 'Removed by Optimize', 'Saved CPU', 'ok', 'Deleted or merged test files'],
+      ['deleted', 'Historical Deleted', deleted.length, 'Historical Deleted', 'Archive', 'quiet', 'Untracked outside Optimize'],
+      ['actions', 'Recent Actions', items.length, 'Recent Actions', `${all.filter(running).length} running`, 'info', 'Judge, Run, Debug & Mutation log'],
+    ]) {
       const active = S.historyTab === key, onClick = () => { S.historyTab = key; draw(); };
-      tiles.append(ui.kpiTileEl({ label, value, active, onClick }));
+      tiles.append(ui.kpiTileEl({ label: title, value: key === 'edits' ? weak : value, status, tone, sub, active, onClick }));
       const tab = button(label, active ? 'active' : '', `tab-history-${key}`, label, onClick);
+      tab.append(ui.countEl(value));
       tab.setAttribute('aria-pressed', String(active));
       tabs.append(tab);
     }
     const parts = [tiles, tabs];
     if (S.historyTab === 'deleted') return [...parts, deleted.length ? historicalSection(deleted, every) : h('p', 'board-from', 'No deleted files.')];
-    parts.push(ui.searchEl('Search test history', S.historyQuery, (q) => { S.historyQuery = q; draw(); }));
+    const filter = { edits: 'file or issue', removed: 'removed files', actions: 'actions' };
+    parts.push(ui.searchEl(`Filter ${filter[S.historyTab]} (/)`, S.historyQuery, (q) => { S.historyQuery = q; draw(); }));
     const query = S.historyQuery.trim().toLowerCase();
     const matches = (...fields) => fields.join(' ').toLowerCase().includes(query);
     if (S.historyTab === 'edits') parts.push(editsSection(every, rows, edits.filter((e) => matches(e.file, e.card, e.issue, editSaid(e)))));
     if (S.historyTab === 'removed') parts.push(removed(gone.filter((f) => matches(f.file, ...optsOf(f).flatMap((o) => [o.issue, o.fix, ...list(o.into)]))), rows));
     if (S.historyTab === 'actions') {
-      parts.push(ui.pillsEl(['All', 'Judge', 'Run', 'Mutation', 'Debug'], S.actionType, (type) => { S.actionType = type; draw(); }));
+      const pills = ui.pillsEl(['All', 'Judge', 'Run', 'Mutation', 'Debug'], S.actionType, (type) => { S.actionType = type; draw(); });
+      pills.querySelectorAll('button').forEach((b) => b.classList.add('vfy-tab-pill'));
+      parts.push(pills);
       parts.push(recent(all, rows, items.filter(({ a, f, o, file }) => {
         const kind = f ? 'mutation' : a?.action || 'optimize';
         return (S.actionType === 'All' || S.actionType.toLowerCase() === kind)
@@ -386,15 +403,32 @@
     }
     return parts;
   }
+  function historyTable(el, items, labels, render, empty) {
+    const key = `history-${S.historyTab}`;
+    const kept = S.el.querySelector(`.show-more[data-item="${key}"]`);
+    let drawn = false;
+    const more = S.ctxs.tests.more(key, items, (part) => {
+      if (drawn) return draw();
+      drawn = true;
+      window.DASH_APP.use('verify-ui', S.ctx).table(el, labels, part.map(render), empty);
+    }, ROWS, kept);
+    more.dataset.item = key;
+    el.append(more === kept ? more.cloneNode(true) : more);
+  }
+  function historyRow(cls, ...cells) {
+    const tr = S.ctx.h('tr', cls);
+    for (const value of cells) tr.appendChild(S.ctx.h('td')).append(value);
+    return tr;
+  }
   function recent(all, rows, items) {
     const h = S.ctx.h, el = h('section', 'tests-results');
     el.append(h('h3', 'board-head', `Recent actions: ${all.filter(running).length} running, ${all.filter(queued).length} queued`));
-    if (!items.length) { el.append(h('p', 'board-from', 'No actions to show.')); return el; }
-    const ul = h('ul', 'tests-results-list');
-    items.forEach(({ t, a, o, f, file }) => {
-      const li = h('li', 'tests-result-row'), line = h('div', 'tests-result-line'), name = a ? ACTS[a.action] || String(a.action) : f ? 'Mutation' : 'Optimize';
-      const ref = file ? [fileEl(file, rows)] : [];
-      line.append(h('span', 'board-from', S.ctx.when(t)), h('span', 'board-label', name), ...ref);
+    historyTable(el, items, ['Action', 'File', 'Model', 'Result', 'Took', 'Controls'], ({ t, a, o, f, file }) => {
+      const line = h('div', 'tests-result-line'), name = a ? ACTS[a.action] || String(a.action) : f ? 'Mutation' : 'Optimize';
+      const model = h('span', 'fact-row'), took = h('span'), controls = h('div', 'tests-result-line');
+      const action = h('div');
+      action.append(S.ctx.chip(name, 'info'), h('div', 'board-from', S.ctx.when(t)));
+      const li = historyRow('tests-result-row', action, file ? fileEl(file, rows) : '—', model, line, took, controls);
       if (f) {
         li.dataset.item = `mutation|${file}`;
         line.append(...mutNow(f));
@@ -407,38 +441,36 @@
         if (running(a)) {
           // Its seat as measures (an engine command its words), and its time used as Runs, of its limit with a bar.
           const lim = limitOf(a), u = used(a);
-          line.append(...(a.action === 'run' ? [h('span', 'board-from', 'engine command, no session')] : seatFacts(a.cli, a.model, a.effort)),
-            lim ? S.ctx.text.measure('Runs', mmss(u), mmss(lim), u / lim) : S.ctx.text.measure('Runs', mmss(u)));
+          model.append(...(a.action === 'run' ? [h('span', 'board-from', 'engine command, no session')] : seatFacts(a.cli, a.model, a.effort)));
+          took.append(lim ? S.ctx.text.measure('Runs', mmss(u), mmss(lim), u / lim) : S.ctx.text.measure('Runs', mmss(u)));
         } else if (queued(a)) line.append(h('span', 'board-from', queuedSaid(a)));
-        else line.append(...result(a));
-        if (live(a) && ID.test(a.id)) line.append(stopButton(a, `Stop: ${actSaid(a)}`));
-        else if (a.hasText && !S.texts.has(a.id)) line.append(S.showOutput(a));
-        else line.append(button('Copy', 'btn-quiet', 'copy', `Copy the text: ${actSaid(a)}`, () => copy(S.texts.get(a.id) || '')));
+        else line.append(...result(a, true, { model, took }));
+        if (live(a) && ID.test(a.id)) controls.append(stopButton(a, `Stop: ${actSaid(a)}`));
+        else if (a.hasText && !S.texts.has(a.id)) controls.append(S.showOutput(a));
+        else controls.append(button('Copy', 'btn-quiet', 'copy', `Copy the text: ${actSaid(a)}`, () => copy(S.texts.get(a.id) || '')));
         if (a.hasText && S.texts.has(a.id)) line.append(h('pre', 'tests-out', S.texts.get(a.id)));
       }
-      li.append(line);
-      ul.append(li);
-    });
-    el.append(ul);
+      return li;
+    }, 'No actions to show.');
     return el;
   }
   // ---- Removed by Optimize: each file a landed Optimize deleted or merged, with its last numbers ----
   function removed(gone, rows) {
-    const h = S.ctx.h, el = h('section', 'tests-removed'), ul = h('ul', 'tests-list');
+    const h = S.ctx.h, el = h('section', 'tests-removed');
     el.append(h('h3', 'board-head', 'Removed by Optimize'));
-    if (!gone.length) el.append(h('p', 'board-from', 'No removed files to show.'));
-    gone.forEach((f) => {
-      const o = optsOf(f).find((x) => x.state === 'landed' && (x.fix === 'deleted' || x.fix === 'merged')) || {}, li = h('li', 'tests-gone fact-row'), T = S.ctx.text;
-      li.dataset.file = f.file;
-      li.append(T.named('file', f.file), T.measure('Its last run', `${one(f.cpu)} CPU s`), T.measure('Its median', `${one(f.median)} CPU s`));
-      if (num(o.issue) !== null || typeof o.name === 'string') li.append(S.ctx.issueLink(o));
-      li.append(T.measure('Fix', o.fix || 'removed'));
-      if (o.landed) li.append(T.measure('Landed', S.ctx.when(o.landed)));
-      const into = intoEl(o, '', rows);
-      li.append(into ? T.measure('Its cases are now in', into) : h('span', 'board-from', 'No test file is on record for its cases.'));
-      ul.append(li);
-    });
-    el.append(ul);
+    historyTable(el, gone, ['Removed File', 'Action', 'Before → After', 'Destination / Coverage', 'Issue'], (f) => {
+      const o = optsOf(f).find((x) => x.state === 'landed' && (x.fix === 'deleted' || x.fix === 'merged')) || {}, T = S.ctx.text;
+      const action = h('div'), times = h('div', 'fact-row'), gain = gainOf(o);
+      action.append(S.ctx.chip(o.fix || 'removed', 'ok'));
+      if (o.landed) action.append(T.measure('Landed', S.ctx.when(o.landed)));
+      if (gain) times.append(gainSaid(gain));
+      times.append(T.measure('Its last run', `${one(f.cpu)} CPU s`), T.measure('Its median', `${one(f.median)} CPU s`));
+      const tr = historyRow('tests-gone', T.named('file', f.file), action, times,
+        intoEl(o, '', rows) || 'No test file is on record for its cases.',
+        num(o.issue) !== null || typeof o.name === 'string' ? S.ctx.issueLink(o) : '—');
+      tr.dataset.file = f.file;
+      return tr;
+    }, 'No removed files to show.');
     return el;
   }
 
@@ -472,36 +504,29 @@
   }
   // One edit: its card's issue, the file, its time and its counts.
   function editLine(e, rows, any) {
-    const h = S.ctx.h, li = h('li', 'tests-edit fact-row'), counts = h('span', 'tests-edit-counts fact-row');
+    const counts = S.ctx.h('span', 'tests-edit-counts fact-row');
+    if (weakened(e)) counts.append(S.ctx.chip('Weakened', 'warn'));
+    counts.append(...editParts(e));
+    const li = historyRow('tests-edit', editIssue(e, any), rows.has(e.file) ? fileEl(e.file, rows) : S.ctx.text.named('file', e.file), counts, S.ctx.when(e.time));
     li.dataset.file = e.file;
     // Its key (tests-rows.js PLACE): its card and file, as two cards can edit one file.
     li.dataset.item = `${e.card ?? e.issue ?? e.time}|${e.file}`;
-    li.append(editIssue(e, any));
-    li.append(rows.has(e.file) ? fileEl(e.file, rows) : S.ctx.text.named('file', e.file));
-    counts.append(...editParts(e));
-    li.append(h('span', 'board-from', S.ctx.when(e.time)), counts);
     return li;
-  }
-  function editsList(edits, label, rows, any) {
-    const ul = S.ctx.h('ul', 'tests-runs tests-edits-list');
-    ul.setAttribute('aria-label', label);
-    edits.forEach((e) => ul.append(editLine(e, rows, any)));
-    return ul;
   }
   function editsSection(files, rows, all) {
     const h = S.ctx.h, el = h('section', 'tests-edits'), weak = all.filter(weakened), any = anyIssueUrl(files);
     el.append(h('h3', 'board-head', 'Test edits by cards'));
     const bar = h('div', 'tests-filters');
     bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'Show the test edits');
-    [['weakened', 'Weakened', weak.length], ['all', 'All edits', all.length]].forEach(([k, name, n]) => {
-      const b = button(`${name} ${n}`, 'rules-tog', 'edits-filter', `${name}: ${n} ${n === 1 ? 'edit' : 'edits'}`, () => { S.edits = k; draw(); say(`Showing: ${name}`); });
+    [['weakened', 'Weakened only', weak.length], ['all', 'All edits', all.length]].forEach(([k, name, n]) => {
+      const b = button(`${name} (${n})`, 'vfy-tab-pill', 'edits-filter', `${name}: ${n} ${n === 1 ? 'edit' : 'edits'}`, () => { S.edits = k; draw(); say(`Showing: ${name}`); });
       b.dataset.filter = k; b.setAttribute('aria-pressed', String(S.edits === k));
       bar.append(b);
     });
     const shown = S.edits === 'all' ? all : weak;
-    el.append(bar, shown.length ? editsList(shown, 'Test edits by cards, newest first', rows, any)
-      : S.historyQuery.trim() ? h('p', 'board-from', 'No edits match.')
-      : h('p', 'board-from', S.edits === 'all' ? 'No landed card changed a test file that main had.' : 'No landed card weakened a test file that main had.'));
+    el.append(bar);
+    historyTable(el, shown, ['Issue', 'Test File', 'Changes Detected', 'When'], (e) => editLine(e, rows, any),
+      S.historyQuery.trim() ? 'No edits match.' : S.edits === 'all' ? 'No landed card changed a test file that main had.' : 'No landed card weakened a test file that main had.');
     return el;
   }
 
@@ -576,11 +601,12 @@
     const h = S.ctx.h, r = rules(), named = obj(tests() && tests().rules), el = section('tests-auto section-box', 'Auto-File Rules', named ? PACK : null);
     if (!named) { el.append(h('p', 'board-from', 'The build machine names no auto-file rules. It runs an older Conveyor.')); return el; }
     const on = shown('rules-on') === 'true', confirm = asking('on');
+    el.querySelector('.tests-set-head').append(' ', S.ctx.chip(on ? 'On' : 'Off', on ? 'ok' : 'quiet'));
     const sw = on
       ? actBtn('Turn off', 'auto-off', 'Turn auto-file off', () => sendRule('rules-on', ['off'], 'false', 'Auto-file is now Off.'))
-      : actBtn('Turn on', 'auto-on', 'Turn auto-file on: shows the preview first', () => { S.ask = { kind: 'on', repo: S.d.repo }; S.keep = { act: 'auto-on-confirm' }; draw(); say('Check the preview. Then click "Turn on: confirm".'); });
+      : actBtn('Turn on (preview matches)', 'auto-on', 'Turn auto-file on: shows the preview first', () => { S.ask = { kind: 'on', repo: S.d.repo }; S.keep = { act: 'auto-on-confirm' }; draw(); say('Check the preview. Then click "Turn on: confirm".'); });
     el.append(row('auto-switch', 'Auto-file test issues', 'One switch for all the rules. On: the rules file issues after each card test step. Off: they file none.', null,
-      h('span', 'board-value', on ? 'On' : 'Off'), confirm ? null : sw));
+      confirm ? null : sw));
     if (confirm && !on) {
       const c = h('div', 'tests-preview');
       c.dataset.armed = '';
@@ -590,7 +616,6 @@
       el.append(c);
     }
     el.append(previewTable(r));
-    el.append(autoGuards());
     // The rules, each with its fields.
     const rs = h('div', 'tests-auto-rules');
     rs.append(h('p', 'board-head', 'Rules'));
@@ -598,7 +623,10 @@
     if (!all.length) rs.append(h('p', 'board-from', 'No rule. Add one with conveyor.sh testrules add on the build machine.'));
     all.forEach((x) => rs.append(autoRule(x)));
     el.append(rs);
-    el.append(autoLog(r));
+    const extras = h('details', 'tests-auto-extra');
+    extras.open = !!S.setEl.querySelector('.tests-auto-extra[open]');
+    extras.append(h('summary', null, 'Guards and filing log'), autoGuards(), autoLog(r));
+    el.append(extras);
     return el;
   }
   // The guards for all the auto-file rules (autofile).
@@ -689,7 +717,7 @@
     send('testrules', args, () => said, (t, at) => { S.pending.set(dk(key), { key, v, was, at, read: S.read }); });
   }
   window.DASH_APP.part('tests-actions', function (shared) {
-    ({ PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
+    ({ ROWS, PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
       section, setting, ACTS, bulk, RUNNER_WHY, MODEL, OTHER, ID, NO_SEAT, SENDING, CAME, LOST, printableLine,
       ta, ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send,
       copy, actArgs, actSaid, stopButton, result, running, queued, live, queuedSaid, actNow, shows, asking, field,
