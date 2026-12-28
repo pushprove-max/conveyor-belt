@@ -30,8 +30,10 @@ test('Live Floor updates the open push as test files finish and leaves Tests at 
   assert.match(row.textContent, /Data .* old/);
   assert.equal(row.querySelector('details[open]'), fold);
   assert.deepEqual(Array.from(fold.querySelectorAll('.title'), el => el.textContent), ['not known', 'Update the Board']);
+  delete pushing.cards;
   pushing.stage = 'hook';
   w.sources[0].emit('panel', { id: 'belt', rev: 3, part, updatedAt: d.updatedAt });
+  assert.equal(row.querySelector('details'), null, 'missing commit membership must remove both lists');
   assert.match(row.querySelector('.row-meta').textContent, /Push to GitHub/);
   assert.equal(row.querySelector('progress'), null);
   // The row used to disappear as soon as the last landing was pushed.
@@ -55,7 +57,7 @@ test('Live Floor keeps one push per project and sends Push now for the waiting p
     return { repo, landed, unpushed: landed, fullTest: { command: true } };
   };
   const run = batch('sample', 8, '>'), wait = batch('widgetshop', 4, '.');
-  run.pushing = { started: iso(T0), sha: 'abcdef012', files: { done: ['a'], chosen: ['a', 'b'], failed: [] } };
+  run.pushing = { cards: run.landed, started: iso(T0), sha: 'abcdef012', files: { done: ['a'], chosen: ['a', 'b'], failed: [] } };
   wait.control = { rules: { push: true, pushbatch: true, pushbatchwhen: 5 } };
   belt.pushes = [run, wait];
   belt.cards = [belt.cards[0], { ...run.landed[0], landed: true }];

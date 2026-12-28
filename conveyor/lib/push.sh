@@ -238,7 +238,7 @@ pushone() { # <card> <issue> [<commit>]
   at=${want:-refs/heads/$BRANCH}
   sha=$want
   if [ -n "$want" ] || sha=$(mainsha); then
-    pushing "$sha" tests; pushtests "$1" "$2" "$sha" "${before[@]}" || return 1; at=$sha
+    pushing "$sha" worktree; pushtests "$1" "$2" "$sha" "${before[@]}" || return 1; at=$sha
   fi
   # A pre-push hook that failed naming test files that each pass alone (hookalone()) failed under load, not in the
   # code: the same commit is pushed again through the hook, once (rh), never with --no-verify, as a hook that exited at
@@ -275,7 +275,7 @@ pushone() { # <card> <issue> [<commit>]
     # runs there (pushtests()) before the merge is pushed, and a file that fails on it holds the push as on main's commit.
     at=refs/heads/$BRANCH
     beforemerge=$PUSHFLAKY
-    if m=$(mainsha); then pushing "$m" tests; pushtests "$1" "$2" "$m" "${before[@]}" || return 1; at=$m; fi
+    if m=$(mainsha); then pushing "$m" worktree; pushtests "$1" "$2" "$m" "${before[@]}" || return 1; at=$m; fi
   done
   [ $rc != 0 ] && [ -z "$rh" ] && [ $rc != 124 ] && [ $rc != 137 ] && hookfailed "$wt.trace" || break
   pushing "$sha" tests; m=$(hookalone "$sha" "$out") || { [ -z "$m" ] || out+=$'\n'"conveyor: $m"; break; }
@@ -998,8 +998,14 @@ idleone() {
 # the test files run before the push (pushtests(), hookalone()); ready, the push worktree, its dependencies and a test
 # slot being got; hook, git push and its pre-push hook running; ended, git push
 # failed and the push goes on to its end or to a next try; pushed, the remote holds the commit and the push ends.
-# At tests, pushtests() adds files, the test files its run chose, those done and those that failed (pushprog()).
-pushing() { jq -cn --argjson p "${pproc:-$BASHPID}" --arg s "$1" --arg g "$2" --arg l "${plog:-}" --arg st "${pstart:-}" '(now | todate) as $t | {pid:$p,since:$t,started:(if $st == "" then $t else $st end),sha:$s,stage:$g,base:$ARGS.positional} + (if $l == "" then {} else {log:$l} end)' --args "${before[@]+"${before[@]}"}" > "$PUSHING" 2>/dev/null || :; } # <commit> <stage>
+# Before tests, worktree, choosing and checking name the preparation steps (pushupdate()).
+pushing() { # <commit> <stage>
+  local t=$PUSHING.$BASHPID
+  jq -cn --argjson p "${pproc:-$BASHPID}" --arg s "$1" --arg g "$2" --arg l "${plog:-}" --arg st "${pstart:-}" '
+    (now | todate) as $t | {pid:$p,since:$t,started:(if $st == "" then $t else $st end),sha:$s,stage:$g,base:$ARGS.positional}
+    + (if $l == "" then {} else {log:$l} end)' --args "${before[@]+"${before[@]}"}" > "$t" &&
+    mv -f "$t" "$PUSHING" || rm -f "$t"
+}
 # Did the push's pre-push hook exit non-zero? Read from git's trace2 events of the push (the file given): the first
 # event is the push's own, and only its own children count (a check that runs git, or pushes in a test of its own,
 # writes its events there too, under another session id). No file, or no such event: no. hookcode() prints the

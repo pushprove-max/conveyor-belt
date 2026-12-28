@@ -2249,7 +2249,8 @@ it reports the error and holds the push. The last tested commit stays the same.
 Each push writes the pre-push hook's output, as it comes, to a log of its own: `pushlogs/<time>-<process>.log` in the
 state folder (`conveyor.sh state-dir` prints it). Conveyor keeps the newest 20 logs. Push now also writes the path of
 its push's log to `pushnow.log` in the state folder. While a push runs, the Board (under Push now) and `/pulse`
-(under the belt) show the commit and what runs: the tests before the push, the wait for the push's worktree,
+(under the belt) show the commit and what runs. Before the tests, look for "Getting the worktree ready",
+"Choosing the test files" and "Checking which test files can be skipped". Next come the tests, the wait for the push's worktree,
 dependencies and test slot, the pre-push hook, the end of `git push`, or, after the remote has the commit, the wait
 for GitHub. They also show the push's process, when that part started, the time it has run and the newest line of
 the pre-push hook's output. When that output has a runner's `N/M passed` line, they show that line. When the

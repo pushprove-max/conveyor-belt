@@ -186,9 +186,12 @@ t_batchfull() {
 # A no-tests pack ran linked files with a guessed command instead of just checking the batch.
 t_batchnotests() {
   local tip
-  batchfixture on 'git rev-parse HEAD > "$STUB/checked"'
+  # With no files, the panel still said Preparing while the batch check ran.
+  batchfixture on 'git rev-parse HEAD > "$STUB/checked" && cat "$PUSHING" > "$STUB/during"'
   tune '.test.command = "" | .test.cardSpine = []'
-  pushnow
+  pushnow 'export PUSHING; push c2 2'
+  jq -e '.stage == "tests" and .files == null' "$STUB/during" >/dev/null ||
+    fail "wrong push stage during batch checks: $(cat "$STUB/during" "$T/$CASE/push.out")"
   [ ! -e "$STUB/ran" ] && [ "$(cat "$STUB/checked")" = "$tip" ] &&
     [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||
     fail "no-tests batch ran files or missed checks: $(cat "$T/$CASE/push.out")"

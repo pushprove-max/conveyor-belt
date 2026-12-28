@@ -1716,7 +1716,7 @@ test('/pulse Pick order omits project tags when one project is shown and live pu
       ...snapshot.panels.board.data,
       ...pickBoardFixture('sample', {
         followId: 'c-fu-one', waitFor: 302, heldIssue: 401,
-        push: { unpushed: cards, pushing: { started: new Date().toISOString(),
+        push: { unpushed: cards, pushing: { cards, started: new Date().toISOString(),
           files: { chosen: ['a', 'b'], done: ['a'], failed: [] } } },
       }),
       repos: ['sample'],

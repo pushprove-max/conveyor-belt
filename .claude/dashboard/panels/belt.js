@@ -293,6 +293,7 @@
       parts.push(facts);
     }
     for (const [label, cards] of [['In this push', push.current], ['Waiting for the next push', push.waiting]]) {
+      if (push.undivided) break;
       const fold = h('details', 'landed-build-details'), list = h('ul', 'pb-ul');
       fold.dataset.key = label;
       fold.open = true;

@@ -68,10 +68,43 @@ pushhit() { # <test file>
     { [ "$cardkey" != "$TC_CMD" ] && TC_CMD=$cardkey tc_check "$wt" "$1"; } ||
     { [ -n "$suitekey" ] && TC_CMD=$suitekey tc_check "$wt" "$1"; }
 }
+# Check independent files together. Each slot has its own writable input memo.
+# Reap in selection order so the run and its failure report keep that order.
+pushfilter() {
+  local dir i j pid pids=() total=${#fs[@]} last rc width=8
+  dir=$(mktemp -d) || return 1
+  pushupdate checking 0 "$total"
+  last=${EPOCHREALTIME/[.,]/}
+  for ((i=0; i<total; i+=width)); do
+    pids=()
+    for ((j=0; j<width && i+j<total; j++)); do
+      ( TC_BATCH=$dir/$j
+        : >> "$TC_BATCH" || exit 2
+        pushhit "${fs[i+j]}"
+      ) &
+      pids+=("$!")
+    done
+    j=$i
+    for pid in "${pids[@]}"; do
+      rc=0
+      wait "$pid" || rc=$?
+      if ((rc == 1)); then run+=("${fs[j]}")
+      elif ((rc)); then why="cache check for ${fs[j]} exited $rc"; fi
+      j=$((j + 1))
+      if ((${EPOCHREALTIME/[.,]/} - last >= 1000000)); then
+        pushupdate checking "$j" "$total"
+        last=${EPOCHREALTIME/[.,]/}
+      fi
+    done
+    [ -z "$why" ] || break
+  done
+  rm -rf "$dir"
+  [ -z "$why" ]
+}
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
   local -A fat=() # why each failed file failed (pushfile()), which the reason gives after the landing that broke it
-  local mode trace='' skip run=() how=one TC_CMD TC_BATCH FS_STORED
+  local mode trace='' skip run=() how=one TC_CMD skipped=0 FS_STORED
   local -x CONVEYOR_DEPS_LINKS
   shift 3
   local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() TEST_SPINE own=()
@@ -132,6 +165,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   fi
   pushwt "$wt" "$sha" && { [ -z "$tc" ] || slot_pool; } \
     || { pushwt "$wt"; record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) '{sha: $s, reason: "the worktree or the test slots of the run before the push could not be had", sec: $t, kind: "transport"}')"; return 1; }
+  pushupdate choosing
   names > /dev/null 2>&1 || :
   # With the rule Push after a combined test run on and its pushbatchtests all, every test file of the commit
   # (testtracked()) but the pack's runners of the whole suite (SUITERUNNERS); else the files linked to the landings.
@@ -160,27 +194,28 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     if ! trace=$(cardtrace "$wt"); then cachewhy='cannot start the read tracer'
     else
       pushkeys
-      [ -n "$cachewhy" ] || TC_BATCH=$(mktemp) || cachewhy='cannot make the file for input checks'
     fi
     if [ -n "$cachewhy" ]; then
       echo "conveyor: before the push, Conveyor $cachewhy. All selected files run without the test cache." >&2
       trace=''
-    else
-      for f in "${fs[@]}"; do
-        [ -z "$all" ] && pushhit "$f" && continue
-        run+=("$f")
-      done
-      rm -f "$TC_BATCH"
+    elif [ -z "$all" ]; then
+      if ! pushfilter; then
+        why=${why:-cannot make the folder for input checks}
+        pushwt "$wt"
+        pushreadfail
+        return 1
+      fi
       l=${#fs[@]}
       fs=("${run[@]}")
+      skipped=$((l - ${#fs[@]}))
       if [ "$l" != "${#fs[@]}" ]; then
         echo "conveyor: before the push of ${sha:0:12}, $((l - ${#fs[@]})) test file(s) $what passed before with the same inputs and do not run again" >&2
       fi
     fi
   fi
   if [ ${#fs[@]} != 0 ]; then
-    [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
     pushprog "$(printf '%s\n' "${fs[@]}")" '' ''
+    [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
     # More than one file, and a slot of the pool free beside the run's own: side by side (pushside()); else one at a time.
     if [ ${#fs[@]} -gt 1 ] && [ -n "$fc" ] && [ $((SLOT_N - $(slot_used))) -gt 0 ]; then
       echo "conveyor: before the push of ${sha:0:12}, ${#fs[@]} test file(s) $what run, each alone, side by side on the free test slots (${#lands[@]} landing(s) since the last push)" >&2
@@ -248,6 +283,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     fi
   fi
   if [ ${#bad[@]} = 0 ] && [ -n "$batch" ]; then
+    [ ${#fs[@]} != 0 ] || pushupdate tests
     CONVEYOR_CHECKS_BASE=$base postreport "$base" "$base" "$sha" "$wt" "$wt.testlog" pushtest "$rows" || rc=$?
     rm -rf "$wt.checks" "$wt.lint"
   fi
@@ -351,17 +387,23 @@ pushside() { # <worktree> <test.fileCommand> <file>...
   done
   pushprog "$(printf '%s\n' "$@")" "$(printf '%s\n' "$@")" "$(printf '%s\n' "${bad[@]}")"
 }
-# The progress of the run before the push (pushtests()) in the push record ($PUSHING, pushing(), lib/push.sh), as
-# files: {chosen: the test files it runs, done: those of them that ended, failed: those of them that failed}: chosen in
-# the run's order; done and failed in the order the caller gives, which is the order they ended while the run goes on,
-# but the run's own order in the last write of a side-by-side run (pushside()); so health (lib/views.sh) gives them to
-# the Board while the push runs. Only the record of this shell's push (pproc, else this shell): a run with no push record of its own (the idle
-# merge's) writes none.
+# In $PUSHING, files holds checked and total during cache checks. For tests it holds the skipped count
+# and the lists chosen, done and failed. Chosen follows run order. Done and failed follow completion
+# order until pushside() writes them in run order at the end. Checks alone have no files.
+# Only update this push's record. An idle merge has none of its own.
 pushprog() { # <chosen, a line each> <done, a line each> <failed, a line each>
+  pushupdate tests "$@"
+}
+pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed>]
   local t=$PUSHING.$BASHPID # this shell's own: the watcher's write never meets the run's
   [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" = "${pproc:-$BASHPID}" ] || return 0
-  jq -c --arg c "$1" --arg d "$2" --arg f "$3" 'def l: split("\n") | map(select(. != ""));
-    . + {files: {chosen: ($c | l), done: ($d | l), failed: ($f | l)}}' "$PUSHING" > "$t" 2>/dev/null && mv -f "$t" "$PUSHING" || rm -f "$t"
+  jq -c --arg stage "$1" --arg c "${2:-}" --arg d "${3:-}" --arg f "${4:-}" --argjson skipped "${skipped:-0}" '
+    def l: split("\n") | map(select(. != ""));
+    if .stage != $stage then .since = (now | todate) | .stage = $stage else . end |
+    if $c == "" and $skipped == 0 then del(.files)
+    elif $stage == "checking" then .files = {checked: ($c | tonumber), total: ($d | tonumber)}
+    else .files = {chosen: ($c | l), done: ($d | l), failed: ($f | l), skipped: $skipped} end' "$PUSHING" > "$t" &&
+    mv -f "$t" "$PUSHING" || rm -f "$t"
 }
 # The test files a failed pre-push hook names as failing (hookalone()), one a line: each test file of <commit>
 # (testtracked(), lib/issues.sh) that a line of the hook's output names, whole or after a /, on a line that says it

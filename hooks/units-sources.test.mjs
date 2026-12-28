@@ -333,6 +333,14 @@ const twoState = (ownHealth, otherHealth) => ({
   ...boardOf(parseFetch(`${fetchedOf({ ...SNAP, health: ownHealth })}oven\t${JSON.stringify({ ...SNAP, health: otherHealth })}\n`)),
 })
 const viewsOf = s => [['tableText', tableText(s, 160)], ['paneParts', text(paneParts(s, 160, 0, true).rest)]]
+test('push preparation does not appear as a running hook in either view', () => {
+  for (const [stage, label] of [['worktree', 'Getting the worktree ready'], ['choosing', 'Choosing the test files'],
+    ['checking', 'Checking which test files can be skipped']]) {
+    const s = state({ health: { pushing: { stage, since: ago(1) } } })
+    for (const [view, out] of viewsOf(s)) assert.ok(out.includes(label), view + ' missed ' + label)
+  }
+})
+
 test('two-project push lines name the session project and the other project for passed, failed and running pushes', () => {
   // Bug (#3955): boardFrom() parses the session project with an empty repo so its cards show no project name, and
   // pushLines() used `${p.repo}: ` without falling back to snap.own, drawing `: Push of ...` for the own project.

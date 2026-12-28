@@ -1618,7 +1618,9 @@ const heldLines = (snap: Snap, w: number, lead: string): Line[] =>
 // it. Each part wraps to a line of its own rather than be cut: a part wider than the line goes on more lines, at its
 // spaces, and a word wider than the line (a log path) is broken.
 const LAST_PUSH_MS = 3_600_000
-const PUSH_STAGE: Record<string, string> = { tests: 'tests before the push running', ready: 'getting the push ready (worktree, dependencies, test slot)',
+const PUSH_STAGE: Record<string, string> = { worktree: 'Getting the worktree ready', choosing: 'Choosing the test files',
+  checking: 'Checking which test files can be skipped',
+  tests: 'tests before the push running', ready: 'getting the push ready (worktree, dependencies, test slot)',
   hook: 'pre-push hook running', push: 'push running with no pre-push hook', ended: 'git push ended, finishing the push', pushed: 'pushed, waiting for GitHub' }
 const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (snap.pushes ?? []).filter(p => p.unknown || p.running || p.last).flatMap((p): Line[] => {
   const name = p.repo || snap.own || '', of = snap.loops.length > 1 && name ? `${name}: ` : '', r = p.running, l = p.last

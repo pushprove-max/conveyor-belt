@@ -117,10 +117,42 @@ test('Pulse shows no Push failed on a retry and leaves later landings out of the
   const repo = 'one';
   const cards = ['now', 'todo'].map((state, i) => ({ repo, card: 'c' + i, pushed: false,
     track: { steps: [...Array(5), { state }] } }));
-  const board = { repo, unpushed: cards, pushing: { sha: 'abc' } };
+  const board = { repo, unpushed: cards, pushing: { sha: 'abc', cards: [cards[0]] } };
   const view = window.UNITS.read({ board: { data: board }, landed: { data: { cards } } });
   assert.deepEqual(Array.from(view.landed, c => c.push), ['in this push', 'waits for push']);
   assert.equal(view.groups[0].push.waiting[0].card, 'c1');
+});
+
+test('Pulse and Live Floor never split five landings by one stale track or carry a later landing', () => {
+  const cards = Array.from({ length: 5 }, (_, i) => ({ repo: 'one', card: 'c' + i, pushed: false,
+    track: { steps: [...Array(5), { state: i ? 'todo' : 'now' }] } }));
+  const pushing = { stage: 'worktree', cards: cards.slice() };
+  const data = { repo: 'one', unpushed: cards, landed: cards, pushing };
+  const both = () => [window.UNITS.read({ board: { data }, landed: { data: { cards } } }).groups[0].push,
+    window.UNITS.beltRows({ cards: [], pushes: [data] })[0].batchPush.push];
+  for (const p of both()) {
+    assert.equal(p.head, '5 landings in one push');
+    assert.deepEqual([p.current.length, p.waiting.length], [5, 0]);
+  }
+  delete pushing.cards;
+  for (const p of both()) {
+    assert.equal(p.head, '5 landings');
+    assert.deepEqual([p.current.length, p.waiting.length], [0, 0]);
+  }
+  pushing.cards = cards.slice();
+  cards.push({ repo: 'one', card: 'late', pushed: false });
+  pushing.stage = 'checking';
+  pushing.files = { checked: 120, total: 379 };
+  for (const p of both()) {
+    assert.deepEqual(Array.from(p.waiting, c => c.card), ['late']);
+    assert.deepEqual([p.bar.done, p.bar.chosen], [120, 379]);
+  }
+  pushing.stage = 'tests';
+  pushing.files = { done: ['a'], chosen: ['a', 'b'], failed: ['a'], skipped: 1 };
+  for (const p of both()) {
+    assert.equal(p.text, '1 of 2 test files · 1 failed · 1 skipped, passed before');
+    assert.deepEqual([p.bar.done, p.bar.chosen], [1, 2]);
+  }
 });
 
 test('Pulse uses current push membership over stale tracks and never calls unreadable progress idle', () => {
@@ -182,7 +214,7 @@ test('Pulse keeps later landings out of a failed push and clears its failure on 
   assert.ok(view.landed.every(c => c.push !== 'Push failed' && c.usd === 2));
   assert.equal(window.UNITS.panelImpact('health', 'board', null, health), 'body');
   board.pushing = { stage: 'tests', files: { chosen: ['first.test'] } };
-  assert.equal(read().groups[0].push.text, 'not known of 1 test files · not known failed');
+  assert.equal(read().groups[0].push.text, '');
 });
 
 test('Pulse keeps a failed manual batch together despite pending tracks and never promises an automatic retry', () => {

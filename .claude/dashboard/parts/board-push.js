@@ -228,7 +228,9 @@
     return b;
   }
   // What runs at each stage of a push (pushing() in conveyor/lib/push.sh); a record with no stage is the hook's.
-  const PUSH_STAGE = { tests: 'Tests before the push running', ready: 'Getting the push ready (worktree, dependencies, test slot)',
+  const PUSH_STAGE = { worktree: 'Getting the worktree ready', choosing: 'Choosing the test files',
+    checking: 'Checking which test files can be skipped',
+    tests: 'Tests before the push running', ready: 'Getting the push ready (worktree, dependencies, test slot)',
     hook: 'Pre-push hook running', push: 'Push running with no pre-push hook', ended: 'git push ended, finishing the push', pushed: 'Pushed, waiting for GitHub' };
   // The push (health's pushing and pushLast), so a slow push is told from a stuck one. In progress: what runs (its
   // stage, PUSH_STAGE), since when, on which commit, its process and the time it has taken, then the last lines of

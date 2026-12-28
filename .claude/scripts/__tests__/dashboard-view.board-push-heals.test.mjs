@@ -47,6 +47,15 @@ const running = (o) => (b) => {
 };
 const state = (w) => shown(w, 'board-push').querySelector('[data-push="landed"] .board-push-state');
 
+test('Push & Checks refreshes preparation steps without calling them the pre-push hook', () => {
+  const w = page(running({ stage: 'worktree' }));
+  assert.match(state(w).textContent, /Getting the worktree ready/);
+  next(w, snap(running({ stage: 'choosing' })));
+  assert.match(state(w).textContent, /Choosing the test files/);
+  next(w, snap(running({ stage: 'checking' })));
+  assert.match(state(w).textContent, /Checking which test files can be skipped/);
+});
+
 test('Push & Checks shows a read error instead of a running pre-push hook', () => {
   const w = page(b => { b.unpushed = null; b.pushing = { unknown: 'Cannot read push records' }; });
   assert.equal(state(w).textContent, 'Cannot read push records');

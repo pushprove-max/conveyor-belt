@@ -39,8 +39,11 @@ Test, Land and Push. **Belt** shows each open card and marks steps that have run
 Each row shows the cost and a tag for its push. A landed fix card reads **Fixed main** with the commit.
 Choose **Push** in the top strip to see each project's push above Pick order. Open **In this push** or
 **Waiting for the next push** to see the landings. Pulse and Live Floor show each split part with its own title.
-They show the elapsed time and update the bar,
-the count of test files and the failures as files finish. When tests finish, look for **Push to GitHub**.
+Until Conveyor reads the landings in the push commit, you see only the total. Later landings wait for the next push.
+**Preparing** shows when Conveyor gets the worktree ready, chooses test files and checks for files that
+passed before with the same inputs. The bar counts the files checked. It starts again at **Testing**.
+You see the elapsed time, the files done and chosen, the failures and how many files Conveyor skipped.
+When tests finish, look for **Push to GitHub**.
 After 30 seconds without news, the push shows the age of its data.
 If Conveyor cannot read the push records, Health, Push & Checks and `/units` show the error.
 If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
@@ -3528,7 +3531,8 @@ cards** On: each card by itself, or, with **Batch pushes after combined tests** 
 combined test run passes. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
 the suite is green, or when each failed case passes its rerun.
 
-Under the buttons, the Board shows the push. While it runs: the commit, what runs ("Tests before the push running",
+Under the buttons, the Board shows the push. While it runs: the commit, what runs ("Getting the worktree ready",
+"Choosing the test files", "Checking which test files can be skipped", "Tests before the push running",
 "Getting the push ready (worktree, dependencies, test slot)", "Pre-push hook running", "Push running with no pre-push
 hook", "git push ended, finishing the push", or "Pushed, waiting for GitHub") and since when, its process, the time it
 has run. Below that are the cards in the push and when the push

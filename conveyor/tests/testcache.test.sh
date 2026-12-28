@@ -353,6 +353,51 @@ t_pushcachewhy() {
     fail "missing tracer error or test run: $(cat "$T/$CASE/push.out" 2>&1)"
 }
 
+# The Board called setup Testing and showed three unknown counts before the first file.
+t_pushpreparing() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
+  pushfix true
+  tune '.test.cache = "manifest"'
+  # Capture the real push writes in order. The last record alone loses the steps before tests.
+  pushnow 'cd "$R" || exit 1
+    for i in 3 4 5; do
+      git commit -q --allow-empty -m landing &&
+        record "c$i" "$i" landed ok "$(jq -cn --arg sha "$(git rev-parse HEAD)" "{sha: \$sha, product:false}")" || exit 1
+    done
+    eval "orig_$(declare -f pushtests)"
+    eval "orig_$(declare -f pushupdate)"
+    pushtests() { cat "$PUSHING" > "$STUB/stages"; orig_pushtests "$@"; }
+    pushupdate() { orig_pushupdate "$@"; cat "$PUSHING" >> "$STUB/stages"; }
+    push c5 5'
+  # Replay the first record with a live pid so the snapshot reads membership from the push commit.
+  head -1 "$STUB/stages" | jq --argjson pid "$$" '.pid = $pid' > "$ST/pushing"
+  loop snapshot --live --fresh | jq -e '.health | select(.pushing.cards | length == 5)' > "$STUB/first" ||
+    fail "first snapshot missed a landing"
+  node -e '
+    const assert = require("node:assert/strict");
+    global.window = global;
+    global.document = {};
+    require(process.argv[1] + "/app.js");
+    require(process.argv[1] + "/parts/units-data.js");
+    const records = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(s => JSON.parse(s));
+    assert.ok(!records[0].files);
+    const {pushing: {cards}, unpushed} = JSON.parse(require("node:fs").readFileSync(process.argv[2]));
+    const steps = new Map();
+    for (const r of records) {
+      const b = { pushing: {...r, cards}, unpushed };
+      const p = window.UNITS.beltRows({cards: [], pushes: [b]})[0].batchPush.push;
+      assert.deepEqual([p.head, p.current.length, p.waiting.length], ["5 landings in one push", 5, 0]);
+      if (!steps.has(r.stage)) steps.set(r.stage, [p.tag, p.text, p.bar?.chosen]);
+    }
+    assert.deepEqual([...steps.values()], [
+      ["Preparing", "Getting the worktree ready", undefined],
+      ["Preparing", "Choosing the test files for 5 landings", undefined],
+      ["Preparing", "Checking which test files can be skipped: 0 of 1", 1],
+      ["Testing", "0 of 1 test files · 0 failed", 1],
+    ]);
+  ' "$SRC/../.claude/dashboard" "$STUB/first" < "$STUB/stages" || fail "push stages: $(cat "$T/$CASE/push.out" "$STUB/stages")"
+}
+
 # A failed push lost its two good passes. A later edit to one input must expire just its reader.
 t_pushpartialcache() {
   [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null || return 0 # cachedeps needs Linux and gcc
@@ -370,7 +415,7 @@ t_pushpartialcache() {
     echo : > lib/cart.test.js && git commit -qam fix || exit 4
     : > "$STUB/ran"
     pushtests c4 4 "$(git rev-parse HEAD)" "$base" &&
-      jq -e ".files | .chosen == [\"lib/cart.test.js\"] and .done == .chosen" "$PUSHING" &&
+      jq -e ".files | .chosen == [\"lib/cart.test.js\"] and .done == .chosen and .skipped == 2" "$PUSHING" &&
       [ "$(cut -d" " -f2 "$STUB/ran")" = lib/cart.test.js ] || exit 5
     echo second > dep && git commit -qam input || exit 6
     : > "$STUB/ran"

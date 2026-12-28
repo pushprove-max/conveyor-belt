@@ -207,11 +207,16 @@
       tag: unknown, tone: 'warn', text: b.pushing.unknown, unknown: true };
     const run = b.pushing?.stale ? null : b.pushing;
     const manual = b.control?.rules?.push === false;
+    const undivided = run && !Array.isArray(run.cards);
     const carried = new Set(rows((run || error)?.cards).map(c => c.card));
     const byCard = new Map(landed.map(c => [c.card, c]));
     const current = [], waiting = [], facts = [];
     for (const item of rows(unpushed)) {
       const c = byCard.get(item.card);
+      if (undivided) {
+        if (c) Object.assign(c, { push: 'landed', pushTone: 'subdued' });
+        continue;
+      }
       // The kept track may predate this batch or still describe its predecessor.
       if (c && Array.isArray((run || error)?.cards)) {
         c.push = carried.has(item.card) ? 'in this push' : 'waits for push';
@@ -221,20 +226,40 @@
       const row = c ? { ...c, title: c.title || item.title } : { ...item, name: fixedName(item.name), time: item.since };
       (inside ? current : waiting).push(row);
     }
-    const n = unpushed ? current.length : unknown;
+    const n = undivided ? unpushed?.length : run ? carried.size : current.length;
     const size = n + (n === 1 ? ' landing' : ' landings');
     const info = { current: current.reverse(), waiting: waiting.reverse(), facts };
     if (run) {
       const files = run.files;
       const testing = run.stage ? run.stage === 'tests' : !!files;
-      const done = files?.done?.length, chosen = files?.chosen?.length;
-      const progress = (done ?? unknown) + ' of ' + (chosen ?? unknown) + ' test files';
-      return { ...info, head: size + ' in one push', tag: testing ? 'Testing' : 'Pushing', tone: 'info',
-        commit: run.sha?.slice(0, 7), testing: Boolean(testing),
-        text: testing ? progress + ' · ' + (files?.failed?.length ?? unknown) + ' failed' :
-          ['ready', 'hook', 'pushed', 'ended', 'push'].includes(run.stage) ? 'Push to GitHub' : run.stage || unknown,
+      const checking = run.stage === 'checking';
+      const preparing = checking || run.stage === 'worktree' || run.stage === 'choosing';
+      let text = ['ready', 'hook', 'pushed', 'ended', 'push'].includes(run.stage) ? 'Push to GitHub' : run.stage || unknown;
+      let bar = null;
+      if (run.stage === 'worktree') text = 'Getting the worktree ready';
+      if (run.stage === 'choosing') text = 'Choosing the test files' + (undivided ? '' : ' for ' + size);
+      if (checking) {
+        text = 'Checking which test files can be skipped';
+        if (Number.isInteger(files?.checked) && files.total > 0) {
+          text += ': ' + files.checked + ' of ' + files.total;
+          bar = { done: files.checked, chosen: files.total, progress: text };
+        }
+      }
+      if (testing) {
+        text = '';
+        if ([files?.done, files?.chosen, files?.failed].every(Array.isArray)) {
+          const done = files.done.length, chosen = files.chosen.length;
+          const progress = done + ' of ' + chosen + ' test files';
+          text = progress + ' · ' + files.failed.length + ' failed';
+          if (files.skipped) text += ' · ' + files.skipped + ' skipped, passed before';
+          if (chosen) bar = { done, chosen, progress };
+        }
+      }
+      return { ...info, head: undivided ? (n == null ? '' : size) : size + ' in one push',
+        tag: preparing ? 'Preparing' : testing ? 'Testing' : 'Pushing', tone: 'info',
+        commit: run.sha?.slice(0, 7), testing: preparing || testing, text, bar, undivided,
         updated: run.updated, at: run.started, started: run.started, running: true,
-        bar: testing && chosen && done != null ? { done, chosen, progress } : null };
+      };
     }
     if (error) {
       const fix = error.fix, failed = error.failedChecks;
