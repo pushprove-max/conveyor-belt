@@ -52,6 +52,12 @@ t_snapkeptlint() {
       | map(.track = {at: (if .step == "review" then 1 else 0 end), steps: [{},{},{},{},{},{}]}
             | .track.steps[.track.at].state = "now")}')"
   now=$(utcat "$EPOCHSECONDS")
+  # A reply check fix before review moved to Fix until the full snapshot put it back on Build.
+  keptline "$c" 7 build "$now" '{"doneWhen":{"items":1,"met":0,"failed":["D1: missing evidence"]}}'
+  keptline "$c" 7 start "$now" '{"of":"fix"}'
+  keptread | jq -e '.belt[] | select(.issue == 7) | .step == "fix" and .track.at == 0 and
+    .track.steps[0].state == "now" and .track.steps[0].replyFix == "now"' >/dev/null ||
+    fail "reply check fix left Build"
   keptline "$c" 7 build "$now"
   keptline "$c" 7 start "$now" '{"of":"lint","before":"review"}'
   # A lint fix stays on Build. A review's fix since the snapshot moves the next lint to Fix.
@@ -170,6 +176,9 @@ t_snaplivepush() {
   echo '{' > "$ST/pushing"
   loop snapshot --live 2>"$T/$CASE/bad-push" | jq -e '.health.pushing.unknown' >/dev/null || fail "an unreadable push looked idle"
   grep -q 'pushing: invalid push record' "$T/$CASE/bad-push" || fail "missing push record diagnostic"
+  local status
+  status=$(loop status 2>"$T/$CASE/status-err") && [[ $status == *"unpushed: unknown"* ]] ||
+    fail "status counted unreadable push records as zero: $status"
   jq -cn --arg t "$now" '{time:$t,ok:false,started:true}' > "$ST/pushlast"
   keptline "$c" 0 push "$now" "{\"sha\":\"$sha\",\"result\":\"fail\",\"reason\":\"rejected\"}"
   rm -f "$ST/pushing"

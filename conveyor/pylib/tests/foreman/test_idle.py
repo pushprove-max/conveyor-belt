@@ -212,6 +212,10 @@ class Idle(unittest.TestCase):
     def test_problems_of_each_snapshot(self):
         # Runs the watcher's PROBLEMS in jq, with idle.py's verdict as $idle, as the watcher gives it.
         snaps = tuple((f"problem {e!r}", s, "[7]" if s == CLOSED else "[]") for e, s in PROBLEM)
+        # An unreadable push record woke both the awaited and the owed step for an unpushed landing.
+        unknown = snap({"pushing": {"unknown": "Cannot read push records"}, "unpushed": None},
+                       metrics={"cards": [{"issue": 7, "state": "landed", "card": "c1"}]})
+        snaps += (("unknown push", unknown, "[]"),)
         r = subprocess.run(["bash", "-c", RUN, "_", watch_jq.problems(), KINDS, idle.IDLETEXT, HIST,
                             *(x for _, s, closed in snaps for x in (json.dumps(idle.idle(s)), (idle.idlerow(json.loads(s)) or ("", ""))[0], s, closed))],
                            capture_output=True, text=True, check=False, env=dict(os.environ, NOW=str(NOW)))
@@ -220,6 +224,7 @@ class Idle(unittest.TestCase):
         out = head.split("\n")
         self.assertEqual(len(out), len(snaps) + 1, f"not one line of rows a snapshot: {head!r}")
         rows = {name: [x.replace("\x1e", "\t") for x in got.split("\x1f") if x] for (name, _, _), got in zip(snaps, out, strict=False)}
+        self.assertFalse(any(x.startswith(("landed:7:", "owed:7:")) for x in rows["unknown push"]), rows["unknown push"])
         # Each PROBLEM snapshot gives its problem in the real PROBLEMS, so the corpus holds the problem it names; the
         # first gives the idle row alone, so each other row comes from what its snapshot adds.
         for e, s in PROBLEM:

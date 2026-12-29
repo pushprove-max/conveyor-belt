@@ -161,6 +161,11 @@ t_pushresume() {
   git -C "$R" add lib || fail "add tests"
   batchlanding first 3
   failbatch
+  # A PR merge with an unchanged first-parent tree made the fix repeat unrelated passes.
+  local side merge
+  side=$(git -C "$R" commit-tree HEAD^{tree} -p HEAD -m remerge) &&
+    merge=$(git -C "$R" commit-tree HEAD^{tree} -p HEAD -p "$side" -m merged) &&
+    git -C "$R" merge -q --ff-only "$merge" || fail "merge PR before the fix"
   echo good > "$R/lib/cart.js"
   echo 'exit 1' > "$R/lib/changed.test.js"
   batchlanding second 4

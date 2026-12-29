@@ -145,6 +145,15 @@ class HistoryWaits(Watcher):
         self.assertEqual(self.poll(renew), 0)
         self.assertEqual(watch_conveyor.await_of("acme"), "[[5,2]]")
 
+    def test_unknown_push_cannot_consume_a_wait_as_closed(self):
+        self.put("await-acme.txt", "7\n")
+        self.snap["open"] = {"issues": [{"issue": 10}]}
+        self.snap["health"].update(pushing={"unknown": "Cannot read push records"}, unpushed=None)
+        self.snap["metrics"] = {"cards": [{"issue": 7, "state": "landed", "card": "c7"}]}
+        self.assertEqual(self.poll(self.fail), 1)  # No wake.
+        self.assertEqual(self.reads, 0)
+        self.assertEqual(watch_conveyor.await_of("acme"), "[[7,1]]")
+
     def test_wait_filed_after_the_issue_read_loses_its_landing(self):
         # The feed has read through #199 when the Foreman starts waiting for the newly filed #200.
         self.snap["open"] = {"issues": [{"issue": 199}]}
@@ -276,7 +285,8 @@ class KeptKeys(Watcher):
         with open(R.SEEN, "w", encoding="utf-8") as fh:
             fh.write(seen)
         snap = dict(snap, recordsNewer=False, queue=snap.get("queue", {"next": []}), open={"held": []},
-                    health={"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "time": T})
+                    health={"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "time": T,
+                            **snap.get("health", {})})
 
         def ask(repo, main, what, *a, **k):
             return (0, json.dumps(snap)) if what == "snapshot" else (124, "")
@@ -286,6 +296,16 @@ class KeptKeys(Watcher):
             rows = r.rows()
         self.assertEqual(r.outcome, "ok", f"the snapshot read whole: {common._read(r.errf)}")
         return [R.f(x, 1) for x in rows]
+
+    def test_unknown_push_keeps_reported_checks_and_blocks_from_waking_again(self):
+        snap = {"belt": [], "health": {"pushing": {"unknown": "Cannot read push records"},
+                                       "unpushed": None, "pushFailingSince": None, "pushError": None}}
+        reported = ["owed:5:123", "push", "push:abc123"]
+        seen = "".join(f"acme/{key}\n" for key in reported + ["pushok:abc123:old"])
+        keys = self.keys(snap, seen)
+        for key in reported:
+            self.assertIn(key, keys)
+        self.assertNotIn("pushok:abc123:old", keys)
 
     # Bug it catches (#1961's follow-up): a snapshot built before a control change (controlNewer) has no idle row, so
     # the reported idle key left conveyor-reported.txt with its marker, and two polls of the rebuilt snapshot woke the

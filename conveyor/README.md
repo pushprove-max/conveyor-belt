@@ -192,6 +192,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   failed in the last push. For cards without an issue that left their tests to the push, it also runs
   the test files linked to their changes.
   `all` runs every test file of main except the pack's runners of the whole suite.
+  After a failed run, a pull request merge that leaves the files on main unchanged keeps the tests that passed.
 - `serena`: the rule Serena, the card sessions that start with Serena, a code search tool: a list of `build`, `fix`,
   `testfix`, `review` and `judge`, empty (off) by default (`conveyor.sh control rules serena=<role,...|off>`). A
   Claude session of a role in the list gets Serena as its one MCP server, from the file `<card>.mcp.json` beside the
@@ -1709,7 +1710,8 @@ test file and whose output names no failing case, so its only failure is the tes
 run that logged the line `TESTRUN host<TAB><file><TAB><why>`, also when another file of the run failed: the runner
 did not start that file because of a problem of the host, such as no room in the temp space, so the run is not whole.
 The reason is the first such why. A run also gives no result if the test command exits with code 126 or 127.
-When Conveyor runs each file alone, it reads that exit from `TESTRUN cannotrun<TAB><file><TAB><exit>`.
+When Conveyor runs each file alone, `TESTRUN cannotrun<TAB><file><TAB><exit>` means the shell could not start
+the command. If a test starts and calls a missing function, Conveyor sends the failure to a fix round.
 A card's run that passes is also a run with no result when its list names cases of a file, the file's runner writes case
 records (see below), and no record is of that file: the filter ran no case. Before the step runs again, Conveyor records
 what that run passed in `<worktree>.rerun`, keeps its `off` lines (flaky cases and cache hits), removes that file's
@@ -4175,6 +4177,7 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 - While card summaries rebuild, `status` reads the original records without printing a progress message.
 - Text mode prints the repo, loop state (with `pauseUntil` and guard hold text when set), engine version and commit, cap usage (`N/M`), cached usage guard percentages, queue counts (`ready`, `waiting`, `held`), unpushed landed commits, active belt cards, and Needs you items with one-line reasons.
 - `--json` prints one JSON object with `repo`, `time`, `snapshotAt`, `snapshotAge`, `recordsNewer`, `controlNewer`, `loop`, `engine`, `cap`, `belt`, `queue`, `unpushedCount`, `needsYou`, and `guard`.
+  If Conveyor cannot read the push records, status shows `unpushed: unknown` and `unpushedCount` is `null`.
 
 ## The snapshot
 

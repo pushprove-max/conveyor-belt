@@ -18,7 +18,7 @@ declare -F testhome > /dev/null || . "${BASH_SOURCE[0]%/*}/testgit.sh" || return
 # other logs together name more times than its `== <file>` lines was run by another file's run too (wideeach() reads
 # that as well). A file's end line is logged by the file's own process as its command ends, as a run one at a time
 # logs it, never later by the run (which can be waiting for a slot then): a run stopped after a file passed keeps that
-# pass in the log. Exits 1 when a file failed. A file whose command exits 126 or 127 (it could not run) has a line
+# pass in the log. Exits 1 when a file failed. A command the launch shell could not run (126 or 127) has a line
 # `TESTRUN cannotrun<TAB><file><TAB><exit>` after its `-- FAIL` line.
 # side (a card's list, filecmd() files): the files run side by side, each in its own process on a test slot of its own
 # (lib/slots.sh, the library CONVEYOR_TEST_SLOTS names): the run's home slot when no other file of the run is on it
@@ -165,7 +165,7 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
       fi
       times > "$tf" || exit 1
       ts=${EPOCHREALTIME/,/.}
-      CONVEYOR_TEST_SLOTWAIT=$wf CONVEYOR_TEST_STOP=$st CONVEYOR_TEST_FILE=$f CONVEYOR_TEST_N=$i CONVEYOR_TEST_RED=${red:+$red/$i.red} CONVEYOR_TEST_END=$([ "$s" = 0 ] || echo $((EPOCHSECONDS + s))) timeout --kill-after=10 0 bash -c "$fc"' "$CONVEYOR_TEST_FILE"' < /dev/null & p=$!
+      CONVEYOR_TEST_SLOTWAIT=$wf CONVEYOR_TEST_STOP=$st CONVEYOR_TEST_FILE=$f CONVEYOR_TEST_N=$i CONVEYOR_TEST_RED=${red:+$red/$i.red} CONVEYOR_TEST_END=$([ "$s" = 0 ] || echo $((EPOCHSECONDS + s))) timeout --kill-after=10 0 bash -c "$fc"' "$CONVEYOR_TEST_FILE"' "conveyor-file-$i" < /dev/null & p=$!
       [ "$s" = 0 ] || { fe_clock "$p" "$s" "$wf" "$n" "$gf.$i" < /dev/null > /dev/null 2>&1 & c=$!; }; wait "$p"; x=$?
       te=${EPOCHREALTIME/,/.}
       times >> "$tf" || exit 1
@@ -224,7 +224,14 @@ fe_finish() {
   if [ "$x" = 124 ] && [ "$n" != 0 ]; then end=timeout
   elif [ "$x" != 0 ]; then end=FAIL; fi
   printf '%s-- %s %s\n' "${timing:+$timing$'\n'}" "$end" "$f" || return 1
-  if [ "$x" = 126 ] || [ "$x" = 127 ]; then printf 'TESTRUN cannotrun\t%s\t%s\n' "$f" "$x"; fi
+  # Bash prefixes its own diagnostics with $0. A missing function inside the test also exits 127.
+  if [ "$x" = 126 ] || [ "$x" = 127 ]; then
+    local output=${CONVEYOR_TEST_LOG%log}
+    [ -z "$sl" ] || output=$o/$i
+    if grep -q "^conveyor-file-$i:" "$output"; then
+      printf 'TESTRUN cannotrun\t%s\t%s\n' "$f" "$x"
+    elif [ "$?" != 1 ]; then return 1; fi
+  fi
 }
 # fileeach()'s own parts, called by it alone (they read and set its variables), so filecmd() puts their text in its
 # command too. File <n>'s begin, logged (and printed, when the run prints as it goes), and its time limit read (fn,

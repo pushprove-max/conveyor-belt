@@ -373,8 +373,11 @@ execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model>] [--ef
     local mark=$ld/$cli-unmetered rc=0
     {
       flock -s 9 && touch "$mark" || return 1
+      # Bash runs this trap after the foreground CLI ends, still under the shared lock.
+      trap 'touch "$mark" || exit 1; exit 129' HUP
       "${launch[@]}" 9>&- || rc=$?
       touch "$mark" || return 1
+      trap - HUP
       return "$rc"
     } 9>>"$mark"
     return 1
