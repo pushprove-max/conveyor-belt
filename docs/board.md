@@ -19,7 +19,8 @@ The pane shows all projects. The controls act on the primary project unless you 
 The header adds the hourly rates for the projects in view and shows today's spend for the same projects.
 A project with no running hours in the last 24 hours adds zero to the combined rates.
 If the Board could not read a project's rate, the header shows a dash for that rate.
-If Pulse cannot read another project's Board or Tests part, it shows a fault mark with the reason until that part updates.
+If Pulse cannot read another project's Board or Tests part, it shows a fault mark with the reason.
+While the pane is visible, Pulse tries again every 15 seconds. The mark clears when the read succeeds.
 Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 
 If you use SSH and the host's checkout is absent from this machine, the Board looks for a local checkout
@@ -82,6 +83,7 @@ When a button asks you to confirm, press it again within five seconds. Press **u
 On **Needs**, choose a card to open or fold it. With focus on that card, press **a** to approve,
 **d** to decline, **r** to retry, **f** to fix, **h** to hold or **c** to close it.
 Choose a changed file, test, log or finding to open the evidence drawer in the pane.
+If a read fails, the drawer shows the reason alongside any lines it could read.
 Read the saved lines. For a file, choose **Copy Path** to copy its path. Choose **Before** or **After** to enlarge
 a screenshot. Choose **Close** or press **Esc** to return to the card.
 
@@ -4730,6 +4732,8 @@ here is the one the commands read. The view changes nothing on main. The view ha
 `conveyor.sh tests reset replay` from a shell before you apply. The view shows the result of the last replay.
 
 When you open the view, or go back to it from another page of the Board, it asks the build machine for a new report. The report shows with the next update of the page.
+The date above the file list tells you when the build machine made the report. If the request fails, the view shows
+the reason and keeps the last report if one exists.
 The Board shows the last report until the new one is ready. The head of the view gives the number of test
 files and of whole-suite runs on record. Under it, three steps show where you are: **1. Report**, **2. Your plan** and
 **3. Apply**.

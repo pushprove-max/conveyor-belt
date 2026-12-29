@@ -36,7 +36,7 @@
   const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-  // The report of tests t (t.reset), checked: {whole, need, few, days, tag, branch, file, rows, plan, committed,
+  // The report of tests t (t.reset), checked: {at, whole, need, few, days, tag, branch, file, rows, plan, committed,
   // committedId}, each row {file, class, med, runs, fails, cards, last, loadedBy}; plan null unless it is the four lists
   // of paths; committed (the plan as committed on main) the same, and null too with no blob id (committedId), which
   // the apply sends so that it refuses a plan that main changed after this report. null when t has no report, or one
@@ -49,7 +49,7 @@
       loadedBy: strs(x.loadedBy) }));
     const lists = (x) => (isObj(x) && LISTS.every((k) => Array.isArray(x[k])) ? Object.fromEntries(LISTS.map((k) => [k, strs(x[k])])) : null);
     const id = str(r.committedId) && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(r.committedId) ? r.committedId : null;
-    return { whole: r.whole, need: r.need, few: str(r.few) ? r.few : 'not enough runs on record to judge the test files', days: numOr(r.days),
+    return { at: str(r.at) ? r.at : null, whole: r.whole, need: r.need, few: str(r.few) ? r.few : 'not enough runs on record to judge the test files', days: numOr(r.days),
       tag: str(r.tag) ? r.tag : null, branch: str(r.branch) ? r.branch : null, file: str(r.file) ? r.file : null, rows, plan: lists(r.plan),
       committed: id ? lists(r.committed) : null, committedId: id, replay: replayOf(r.replay) };
   }
@@ -166,13 +166,22 @@
   // The view's open asks the host for a new report; its answer comes with a snapshot. An open is a draw with no Suite
   // reset of this project on the page (the panel's last draw showed another view, or another project), or the first
   // draw since the Tests tab was shown again (the Board keeps the panel with its section while another tab shows:
-  // S.rsVisit, the tab visit of the last ask, DASH_APP.visits); a redraw of the view asks nothing. The draw runs
+  // S.rsReport.visit, the tab visit of the last ask, DASH_APP.visits); a redraw of the view asks nothing. The draw runs
   // before placed() puts its parts on the page, so S.el still holds the last one.
-  function ask(repo) {
+  async function ask(repo) {
     const was = S.el && S.el.querySelector('section.tests-reset'), visit = window.DASH_APP.visits;
-    if (was && was.dataset.repo === repo && S.rsVisit === visit) return;
-    S.rsVisit = visit;
-    S.ctx.post('control', { action: 'tests-reset', args: ['report'], repo }).catch(() => {});
+    if (was && was.dataset.repo === repo && S.rsReport?.visit === visit) return;
+    const request = { visit, error: null };
+    S.rsReport = request;
+    try {
+      const r = await S.ctx.post('control', { action: 'tests-reset', args: ['report'], repo });
+      if (r.ok) return;
+      const reason = await window.DASH_APP.textOrStatus(r);
+      request.error = S.ctx.refusal(reason.trim() || `The Board answered ${r.status}.`);
+    } catch (e) {
+      request.error = e?.localError || e?.message || window.DASH_APP.NO_ANSWER;
+    }
+    if (S.rsReport === request && S.d.repo === repo) draw('tests');
   }
   function steps(at) {
     const el = h('div', 'tests-reset-steps');
@@ -303,13 +312,17 @@
     if (S.d.repo === null) return el;
     ask(S.d.repo);
     el.dataset.repo = S.d.repo;
+    const error = S.rsReport.error;
+    if (error) el.append(S.ctx.text.fill(h('p', 'warn-note'), `Could not get a new report. ${error}`, null, new Set(), 'reset'));
     const rep = resetOf(S.d.tests);
     if (!rep) {
       el.dataset.missing = 'panels.tests.data.tests.reset';
-      el.append(h('p', 'tests-fact', 'Reading the report of the test files. It shows here with the next update.'));
+      if (!error) el.append(h('p', 'tests-fact', 'Reading the report of the test files. It shows here with the next update.'));
       return el;
     }
-    el.append(h('p', 'tests-fact', `${plural(rep.rows.length, 'test file')} · ${plural(rep.whole, 'whole run')} on record`));
+    const at = S.ctx.parse(rep.at);
+    const date = at === null ? 'Report date not read' : `Report from ${S.ctx.stamp(at, { date: true })}`;
+    el.append(h('p', 'tests-fact', `${date} · ${plural(rep.rows.length, 'test file')} · ${plural(rep.whole, 'whole run')} on record`));
     if (rep.whole < rep.need) {
       const few = rep.few.charAt(0).toUpperCase() + rep.few.slice(1);
       el.append(h('p', 'warn-note', `${few}: the report needs ${plural(rep.need, 'whole run')}, and ${rep.whole} ${rep.whole === 1 ? 'is' : 'are'} on record. Run the whole suite, or wait for the next release.`));
