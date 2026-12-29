@@ -14,6 +14,94 @@ t_perfcli() {
     fail "Antigravity changed Claude judge requests: $(head -c 800 "$T/$CASE/run.out")"
 }
 
+perf_fixture() {
+  fx_in '. "$HERE/lib/busy.sh" && . "$HERE/lib/tuning.sh" && . "$HERE/lib/perf.sh" || exit 9
+    perf_json() { echo "{}"; }
+    slot_pool() { SLOT_N=1; }
+    slot_used() { echo 0; }
+    CONVEYOR_HOOK_FIRE_LOG=$CARDS/hooks.jsonl
+    '"$1"
+}
+
+# Separate asks copied the histories through shell variables and let the host reader see a different card list.
+t_perfoneread() {
+  setup '[]'
+  jq -cn '{card:"c3",step:"test",time:(now|floor|todate),slotWait:17}' >> "$ST/cards.jsonl"
+  jq -cn '{time:(now|floor|todate),slots:4}' >> "$ST/samples.jsonl"
+  perf_fixture 'eval "real_$(declare -f stdb)"
+    stdb() { echo "$*" >> "$ST/asks"; real_stdb "$@"; }
+    perf_json() { [ "$READ" != "$STATE" ] && jq -s "{seen: .[-1].card}" "$READ"; }
+    perf_rangejson 7d "$ST/perf.jsonl"'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$ST/asks")" -eq 1 ] &&
+    jq -e '.seen == "c3" and .pipeline.slotWaitSec == 17 and .pipeline.activeCards == 4' "$T/$CASE/run.out" >/dev/null ||
+    fail "perf did not share one records read: $(head -c 500 "$T/$CASE/run.out")"
+}
+
+# A second range used to checksum and parse every finished output again. Reusing the first range's totals
+# would also leak older events into Live, or hide a later append.
+t_perfstreamreuse() {
+  setup '[]'
+  local d=$T/$CASE/cards
+  mkdir -p "$d" "$ST/kept/c1"
+  jq -cn 'def at($s): (now - $s | floor | todate);
+    {type:"system",subtype:"init",written_at:at(650)},
+    {type:"assistant",timestamp:at(640),message:{usage:{input_tokens:80}}},
+    {type:"user",timestamp:at(30)},
+    {type:"assistant",timestamp:at(27),message:{usage:{input_tokens:20}}}' > "$d/c1.out"
+  perf_fixture 'stamp=$EPOCHSECONDS
+    unset EPOCHSECONDS
+    EPOCHSECONDS=$stamp
+    cksum() {
+      if [[ ${FUNCNAME[1]} == perf_streams ]]; then echo sum >> "$CARDS/reads"; fi
+      command cksum "$@"
+    }
+    head() {
+      if [[ ${!#} == "$CARDS/c1.out" ]]; then echo parse >> "$CARDS/reads"; fi
+      command head "$@"
+    }
+    report() { perf_rangejson "$1" "$ST/perf.jsonl" > "$CARDS/$2"; }
+    report 7d cold && report 7d warm && report 5m live || exit 1
+    cat "$CARDS/reads" > "$CARDS/initial" || exit 1
+    echo "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":99}}}" >> "$CARDS/c1.out"
+    report 7d grown || exit 1
+    cat "$CARDS/c1.out" > "$ST/kept/c1/c1.out"
+    report 7d copied'
+  [ "$RC" = 0 ] || fail "perf ranges failed: $(head -c 800 "$T/$CASE/run.out")"
+  [ "$(cat "$d/initial")" = $'sum\nparse' ] || fail "unchanged output read again: $(cat "$d/initial")"
+  cmp "$d/cold" "$d/warm" || fail "cache changed the same 7d report"
+  jq -e '.ai.claude.peakContextTokens == 80' "$d/cold" >/dev/null || fail "7d missed the older peak"
+  jq -e '.ai.claude | .peakContextTokens == 20 and .ttftSec == 3' "$d/live" >/dev/null || fail "Live reused older events"
+  jq -e '.ai.claude.peakContextTokens == 99' "$d/grown" >/dev/null || fail "growth left a stale peak"
+  jq -e '.ai.claude.sessions == 1' "$d/copied" >/dev/null || fail "a kept copy counted twice"
+}
+
+# A running Codex review can gain events in its session file without its output changing. A damaged
+# reading must be rebuilt, and a removed review must not leave a reading past the longest range.
+t_perfstreamlive() {
+  setup '[]'
+  local d=$T/$CASE/cards
+  mkdir -p "$d"
+  echo '{"card":"c2","step":"worktree","pid":42,"started":"then"}' > "$d/recs"
+  echo '{"type":"thread.started","thread_id":"test"}' > "$d/c2.events"
+  echo '{"type":"compacted","timestamp":"2026-01-01T00:01:00Z"}' > "$d/c2.session"
+  fx_in '. "$HERE/lib/busy.sh" && . "$HERE/lib/perf.sh" || exit 9
+    p_alive() { [ "$1" = 42 ]; }
+    streams() { perf_streams 0 "$CARDS" "$EPOCHSECONDS"; }
+    streams || exit 1
+    echo "{\"type\":\"compacted\",\"timestamp\":\"2026-01-01T00:02:00Z\"}" >> "$CARDS/c2.session"
+    streams || exit 1
+    echo "{\"card\":\"c2\",\"step\":\"closed\"}" >> "$CARDS/recs"
+    streams || exit 1
+    files=("$ST"/perf-streams/*)
+    [ -f "${files[0]}" ] || exit 1
+    echo broken > "${files[0]}"
+    streams 2> "$CARDS/error" || exit 1
+    rm "$CARDS/c2.events" && streams && [ -f "${files[0]}" ] || exit 1
+    touch -t 200001010000 "${files[0]}" && streams && [ ! -e "${files[0]}" ]'
+  [ "$RC" = 0 ] && jq -es 'map(.compactions) == [1,2,2,2]' "$T/$CASE/run.out" >/dev/null ||
+    fail "live, damaged or expired review gave wrong readings: $(head -c 800 "$T/$CASE/run.out")"
+}
+
 # Dropping zero waits shifts both ranks. With 101 waits the nearest ranks are 96 and 100.
 t_perfwaits() {
   setup '[]'
