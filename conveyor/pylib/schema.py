@@ -119,7 +119,7 @@ class Speed(Shape):
         if not {"medians", "pairs", "wins", "winRule"}.intersection(d):
             return "outcome" not in d or (d["outcome"] == "fail" and d["before"] is None and d["after"] is None)
         # The first pair always counts. Later pairs can reuse a saved result.
-        # Version 11 stored CPU wins only and had no small gain outcome.
+        # Versions 11 and 12 stored CPU wins only and had no small gain outcome.
         count_wall = "winRule" in d
         return ({"medians", "pairs", "wins", "outcome"} <= d.keys() and 1 <= len(d["pairs"]) <= 5
                 and (count_wall or d["outcome"] != "small gain")

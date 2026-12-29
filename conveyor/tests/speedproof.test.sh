@@ -335,11 +335,11 @@ t_pairlive() {
     fail "watchdog missed live proof: $(cat "$wt.unfixed" "$T/$CASE/run.out")"
 }
 
-# Retry a block from the proof that counted saved passes and ignored wall savings and small gains.
+# Reusing version 12 leaves cards blocked even when their wall savings now pass.
 t_pairretry() {
   setup '[]'
   fx_in '
-    turncards() { echo "{\"card\":\"c7\",\"issue\":7,\"step\":\"blocked\",\"speedcheck\":11}"; }
+    turncards() { echo "{\"card\":\"c7\",\"issue\":7,\"step\":\"blocked\",\"speedcheck\":12}"; }
     locked() { echo "$*" >> "$STUB/retries"; }
     speedretry
     speedretry'
