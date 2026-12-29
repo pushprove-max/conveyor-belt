@@ -116,6 +116,7 @@ test('v2 Setup: a record with every rule is asked each row the Rules panel draws
   // Finish: the last step's defaults, then onboarded.
   const fin = (await sent(w, () => act(box(w), 'onboard-next').click())).at(-1);
   assert.equal(fin.action, 'onboarded');
+  assert.equal(w.document.activeElement, w.document.getElementById('page-title'), 'Finish must not lose focus on the hidden panel title');
   assert.deepEqual([...fin.args].sort(), all.filter((k) => k !== 'judge-always').sort(), 'Finish records each rule asked (Always accept is the Judge\'s)');
 });
 

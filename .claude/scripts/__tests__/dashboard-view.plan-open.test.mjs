@@ -473,6 +473,7 @@ test('decision actions stay in flow, the canvas excludes the subbar and categori
   const canvas = $(w, '.plan-studio > .subbar + .plan-canvas');
   // A centered parent can move the whole header even when .plan-head itself starts at the left.
   const headerStyle = (sel) => w.getComputedStyle($(w, '.plan-studio ' + sel));
+  assert.equal(headerStyle('#plan-question').fontSize, '14.5px', 'the decision question must not grow to page heading size');
   assert.equal(headerStyle('.subbar-inner').justifyContent, 'space-between');
   assert.notEqual(headerStyle('.subbar-nav').justifyContent, 'center');
   assert.equal(headerStyle('.plan-tools').width, '100%');

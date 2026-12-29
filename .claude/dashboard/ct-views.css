@@ -911,7 +911,7 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 .plan-studio .plan-decisions { gap: 10px; }
 .plan-studio .plan-reply { background: var(--surface-2); }
 .plan-studio .doc-header { text-align: left; }
-.plan-studio .doc-header h1 { font-size: 14.5px; letter-spacing: normal; }
+.plan-studio .doc-header h2 { font-size: 14.5px; letter-spacing: normal; }
 .plan-studio .doc-desc { margin: 0; }
 .plan-studio .plan-dec-head-acts { justify-content: flex-start; }
 .plan-studio .options-grid { gap: 10px; margin-bottom: 14px; }
@@ -949,20 +949,13 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 }
 
 /* Verify workspaces. The tile count sets the number of columns (3, 4 or 6). */
-.panel:has(.vfy-panel) { position: relative; width: 100%; max-width: 1284px; justify-self: center; }
-.panel:has(.vfy-panel):not([data-collapsed="true"]) > .panel-head {
-  position: absolute; top: 11px; right: 8px; z-index: 1; border: 0; padding: 0;
-}
-.panel:has(.vfy-panel):not([data-collapsed="true"]) > .panel-head .panel-title {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-}
 :is(#panel-tests, #panel-tests-settings) .state-pick { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0; }
 :is(#panel-tests, #panel-tests-settings) .project-pick { margin: 0; }
 .panel:has(.vfy-panel) > .panel-body { padding: 0; }
 .vfy-panel, .tests-patterns-drawer, .tests-patterns-history, .tests-patterns-landed {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
 }
-.vfy-panel { padding: 0 18px 24px; overflow-wrap: anywhere; }
+.vfy-panel { padding: 0 0 24px; overflow-wrap: anywhere; }
 .vfy-head, .vfy-scan-row, .vfy-scan-note, .vfy-tabs, .vfy-tools, .vfy-selbar, .vfy-dismiss-bar,
 .vfy-quote-head, .vfy-dock, .vfy-meta, .vfy-footer, .vfy-proofs {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
@@ -1084,7 +1077,6 @@ button.vfy-tab-pill[aria-pressed="true"]:not(.vfy-tabs > button) { color: var(--
   .tests-auto-guards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .tests-reset:has(.vfy-dock), .rows:has(+ .vfy-dock) { padding-bottom: var(--tests-dock-max); }
-.panel .panel-body.vfy-panel { padding: 0 18px 24px; }
 .release-scan-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .release-scan-view .vfy-search { margin-left: auto; }
 .release-scan-means, .release-scan-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

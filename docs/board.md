@@ -4940,8 +4940,10 @@ Conveyor ([Release](#release)). A row names the project, the tag and the commit 
 started and how many warnings the scan found. Under that, cards show the warnings in `items` of `release/run.json`
 (at most 20). The record keeps any further warnings in `more`. Each card shows the kind, pattern, file and line,
 and what the scan found. When a warning has a severity, the cards show it or a dash for one with none. When the project is on GitHub,
-the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
-projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
+the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list.
+The **Diff Scan** page heading shows the total number of warnings across all projects.
+If the project has a Card Spine, the Release Tier notice appears below the heading.
+If no scan found a warning, the heading shows no number. Read each row to see if its scan ran.
 
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
 last run was a `release`, which runs no scan, when the last run is a `release-prep` that has not written its scan yet,

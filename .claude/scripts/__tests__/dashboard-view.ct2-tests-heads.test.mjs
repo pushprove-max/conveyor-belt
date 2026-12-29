@@ -4,11 +4,24 @@
 // project.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, tick, settle, cases, panel, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, tick, settle, cases, panel, TA, T0, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp } = TA;
+
+test('File Explorer at 390 px does not double the page padding', () => {
+  const w = v2({ query: '?tab=tests&view=explorer', width: 390 });
+  deliver(w, snap());
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(390);
+  w.document.head.append(style);
+  const content = tp(w).querySelector('.vfy-panel');
+  const layers = [content, content.closest('.panel-body'), content.closest('.page-panel > .panel-body')];
+  for (const side of ['paddingLeft', 'paddingRight']) {
+    assert.equal(layers.reduce((sum, el) => sum + parseFloat(w.getComputedStyle(el)[side]), 0), 18, side);
+  }
+});
 
 test('Commit Patterns keeps a typed model when changing effort with no listed models', async () => {
   const w = v2({ query: '?tab=tests&view=patterns' });
