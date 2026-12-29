@@ -3261,7 +3261,8 @@ Calls with no record stay out of these rows.
 
 In **Telemetry › Cost & Judge Replay**, **Cost of cards today** also shows what Claude and Codex
 sessions cost across all projects on the machine that runs the Board. The line names the machine.
-It includes requests outside project folders and appears only if the Board read a request there today.
+It includes requests outside project folders. If there were no requests today, the Board hides the line.
+If the Board cannot read all requests, it shows a warning. An unused CLI needs no session folder.
 **Limit week** appears under the seven-day card cost. A green **Landed** chip
 marks each landed card in the table. **Retried** has a warning chip. **First review GO** appears beside the spend figures.
 It shows the share of reviewed cards that passed on the first review and landed in the last 7 days.

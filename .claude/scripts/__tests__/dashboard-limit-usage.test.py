@@ -313,17 +313,28 @@ class RequestCacheAndRows(unittest.TestCase):
             root = Path(tmp)
             projects = root / "projects"
             projects.mkdir()
+            env = {"PP_HOST": "", "CONVEYOR_SCRATCH": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp + "/review", "XDG_DATA_HOME": tmp}
+
+            def build(folder, now=MIDWEEK_NOW):
+                return _run_build("missing", root / "usage", now, root, folder, root / "sessions", [tmp], env)[1]
+
+            # Without Codex, Cost warned about unread requests even on an idle Claude-only machine.
+            idle = build(projects, MIDWEEK_NOW - 1)["machineToday"]
+            self.assertEqual(idle["requests"], 0)
+            self.assertTrue(idle["complete"])
             log = projects / "sessions.jsonl"
             log.write_text(_claude_line(MIDWEEK_NOW, "only", tmp))
             os.utime(log, (MIDWEEK_NOW, MIDWEEK_NOW))
-            env = {"PP_HOST": "", "CONVEYOR_SCRATCH": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp + "/review", "XDG_DATA_HOME": tmp}
-            _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, projects, root / "sessions", [tmp], env)
+            out = build(projects)
             self.assertEqual(out["today"]["requests"], 1)
+            self.assertEqual(out["machineToday"]["requests"], 1)
+            self.assertTrue(out["machineToday"]["complete"])
             self.assertFalse(out["outside"]["Foreman"]["partial"])
             # A missing Claude folder is harmless too, but a non-directory still signals a failed read.
             for folder, partial in ((root / "absent", False), (log, True)):
-                _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, folder, root / "sessions", [tmp], env)
+                out = build(folder)
                 self.assertEqual(out["outside"]["Foreman"]["partial"], partial)
+                self.assertEqual(out["machineToday"]["complete"], not partial)
 
     def test_outside_sessions_are_priced_separately_from_cards_and_personal_work(self):
         # Bug: the project filter lost lanes and temporary worktrees, and the machine total included personal work.
