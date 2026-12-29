@@ -914,6 +914,7 @@ runlock() {
   ( . "$HERE/lib/planmock.sh" && planpreviewclean ) || :
   # Said now (sayself()), for a card it adopted that begins a step before its first check: the commit read as its files loaded (RAN), which a checkout's HEAD can move past, not the one the loop before it restarted on (turnrestart()).
   self=$(p_started $$); sayself "$RAN" "$([ -n "$OWN" ] || echo "$HERE")"; exec {sl}>&-
+  resumeactions
 }
 runaccel() {
   [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --startup

@@ -96,14 +96,13 @@ speedplan() { # <issue json> <file> <verdict>
         and (.challengerNotes.disposition | IN("APPROVE","REVISE")) and (.challengerNotes.objections | texts))' <<<"$1"
 }
 
-# A planned Optimize brief gives the plan and paired thresholds. Only a missing or unreadable profile needs a HEAD run.
-# For other speed-up or Optimize cards, the build brief gives the file's CPU seconds on record (its median, testspart()); its cases, as
-# its runner names them in a run of the file alone on the commit the card is built on ($CARDS/mainrun/<card>.cases), with their count and their
-# average CPU seconds; and what the check passes (speedproof()), with test.splitAllowance
+# A planned Optimize brief gives the plan and paired thresholds. Without a measured profile, count
+# case starts on the build commit. Other briefs give the recorded CPU seconds, the estimated average
+# per case and what the check passes (speedproof()), with test.splitAllowance
 # for each file's start-up. The CPU seconds are recentcpu()'s figure (its recent runs, else its median on record): a split is held to it, and a file
 # kept whole to its run on main's code in the check's own step, that figure only when that run fails or gives none. What it passes follows the verdict (optverdict()).
 speedbrief() { # <card> <worktree> <test file> <issue json>
-  local mwt=$CARDS/mainrun/$1.cases f=$3 sa=0 before='' k='' sha rc bw='' v plan='' measured=''
+  local f=$3 sa=0 before='' k='' bw='' v plan='' measured=''
   v=$(optverdict "$4" any)
   if plan=$(speedplan "$4" "$f" "$v"); then
     if jq -e --arg f "$f" '
@@ -118,32 +117,31 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
     packget test.splitAllowance sa || return 1
     before=$(recentcpu "$4" "$f"); bw=${before#*$'\t'}; before=${before%%$'\t'*}
   fi
-  if [ -z "$measured" ] && sha=$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) && [ "$(git -C "$2" cat-file -t "$sha:$f" 2>/dev/null)" = blob ] \
-    && { git worktree remove --force "$mwt"; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
-      && git worktree add -q --detach "$mwt" "$sha" && deps "$mwt"; } > /dev/null 2>&1 < /dev/null; then
-    printf 'fail\t%s\n' "$f" > "$mwt.rerun"; tests "$mwt" test.fileCommand alone; rc=$?
-    # The run is of the file alone: every case its runner names is the file's, under whichever file the log puts it (a
-    # runner of case files, such as the engine's conveyor/conveyor.test.sh, logs them under its own name).
-    k=$(testfails "$mwt.test" "$rc" 2>/dev/null | jq -r '[(.passcases + .okcases)[]?.cases[]?, .files[]?.cases[]?.name | select(. != "")] | unique | length | select(. > 0)' 2>/dev/null)
+  # The issue can name the file. Read only its committed blob, without following links in the worktree.
+  if [ -z "$measured" ]; then
+    k=$(set -o pipefail
+      git -C "$2" cat-file blob "HEAD:$f" 2>/dev/null | caserows "$f" |
+        awk 'NR > 1 { n++ } END { if (n) print n }') || k=unreadable
   fi
-  git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null
   jq -rn --arg f "$f" --argjson a "$sa" --arg c "$before" --arg bw "$bw" --arg k "$k" --arg v "$v" --arg sl "$STABLINE" --arg ms "$MAINSLACK" --rawfile plan <(printf %s "$plan") '
     def r: . * 100 | round / 100; "it costs on main'"'"'s code, run alone in the same step of the check (the CPU seconds above only when that run fails or gives no CPU seconds)" as $m |
+    (if $k == "unreadable" then "The case count is unknown because the committed file could not be read or parsed."
+     else "No case starts could be counted in the file." end) as $unknown |
     ($c | tonumber? // null) as $c | ($k | tonumber? // null) as $k
     | "# The target of this card",
       (if $plan != "" then
         "Saved Optimize plan for \($f)", $plan,
         (if ($plan | fromjson | has("profile")) then empty
          else "The saved profile is missing or unreadable. " +
-           (if $k == null then "The HEAD run gave no case count." else "The HEAD run found \($k) cases." end) end),
+           (if $k == null then $unknown else "The file has \($k) case starts." end) end),
         "Cut median CPU time across all affected files by at least 20% and 1 CPU s. Win all three pairs or four of five after a tiebreak."
       else
       "The test file \($f) " + (if $c == null then "has no CPU seconds on record."
         elif $bw == "its median on record" then "used \($c) CPU s on record (the median of its runs)."
         else "used \($c) CPU s in its recent runs (the median of those this issue lists)." end),
-      (if $k == null then "Its runner named none of its cases in a run of it alone on main'"'"'s code, so their count is not known."
-       elif $c == null then "It has \($k) cases."
-       else "It has \($k) cases, about \($c / $k | r) CPU s each on average (its runner does not give the CPU seconds of each case)." end),
+      (if $k == null then $unknown
+       elif $c == null then "It has \($k) case starts."
+       else "It has \($k) case starts, about \($c / $k | r) CPU s each on average." end),
       "The check passes a split only when every case passes and the files'"'"' CPU seconds summed are at most the CPU seconds above plus a start-up allowance of \($a) CPU s (the pack'"'"'s test.splitAllowance, when it cannot be measured) for each file the split adds.",
       if $v == "any" then "This issue names no verdict: a change that keeps the file whole must make it cost less than \($m)."
       else "The verdict of this issue is \($v). " + {
@@ -726,7 +724,10 @@ HOLLOW_JQ='def cases: [table[] | any(.ext[]; . == "py") as $py
 # that closes its opener (shopen) is on it, after a trailing comment is dropped (shstart: from a "#" after a blank outside
 # quotes): t_x() { f; } # it's a note, or t_x() { f; }; t_y() { g; }.
 casestarts() { # <worktree> <test file>
-  jq -Rsr --arg f "$2" "$TESTEDIT_TABLE$HOLLOW_JQ"'row($f) as $t
+  caserows "$2" < "$1/$2"
+}
+caserows() { # <test file> with its contents on stdin
+  jq -Rsr --arg f "$1" "$TESTEDIT_TABLE$HOLLOW_JQ"'row($f) as $t
       | if $t == null then "none" else split("\n") as $ls | [$ls[] | if $t.sh and test($t.case) then shstart else {text: ., one: false} end] as $sl | [$sl[].text] as $lc | [$ls[] | tq] as $tq
         | (if $t.sh then [[$lc[] | if test($t.case) then sub(shopen; "") else . end] | shst] else [] end) as $st | (if $t.close == null then [] elif $t.sh then [$st[] | shin] else [$ls | jsin] end) as $tx
         | (if $t.sh then [$st[].q] elif $t.close then [$ls[] | false] else [foreach $tq[] as $n ({s: 0}; {p: .s, s: (.s + $n)}; .p % 2 == 1)] end) as $fx | [range(0; $ls | length) | select(($ls[.] | test($t.case)) and ($fx[.] | not))] as $k
@@ -736,7 +737,7 @@ casestarts() { # <worktree> <test file>
             elif $t.close then first(range($a; $z) | select(($tx[.] | not) and ($ls[.] | ind) <= $in and ($lc[.] | test($t.close)))) // ($z - 1)
             else (first(foreach range($a + 1; $z) as $j ({q: $tq[$a]}; {p: .q, q: (.q + $tq[$j])};
                 select(.p % 2 == 0 and ($ls[$j] | test($t.note) | not) and ($ls[$j] | ind) <= $in) | $j)) // $z) - 1 end) as $e
-          | "\($a + 1)\t\($e + 1)\t\($ls[$a] | plain)"] | join("\n") end' "$1/$2" 2>/dev/null
+          | "\($a + 1)\t\($e + 1)\t\($ls[$a] | plain)"] | join("\n") end' 2>/dev/null
 }
 # The cases, one a line, that an indirect issue's DIRECT lines (tadirect()) say must keep passing (optproof(), #827):
 # only the names <test file> defines on the commit the card was built on (casesgone() of a copy of it), as a judge may

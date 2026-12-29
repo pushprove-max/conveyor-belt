@@ -180,13 +180,15 @@ t_pairtimes() {
     fail "stale CPU, mixed timings or a 15% saving passed: $(cat "$T/$CASE/run.out")"
 }
 
-# A measured brief must skip HEAD, but a corrupt profile must still run the target on HEAD.
+# Neither a measured profile nor an unreadable one should start a test run for the brief.
 t_pairbrief() {
   sp_setup
   fx_in '
     cd "$CONVEYOR_MAIN" || exit 1
     tests() { cat "$1.rerun" >> "$STUB/runs"; }
-    testfails() { echo "{\"okcases\":[{\"cases\":[\"one\",\"two\"]}]}"; }
+    printf "t_one() { :; }\nt_two() { :; }\n" > tests/slow.test.sh
+    git add tests/slow.test.sh && git commit -qm "two cases" || exit 1
+    echo "t_uncommitted() { :; }" >> tests/slow.test.sh
     brief() {
       local issue
       issue=$(jq -cn --argjson p "$1" '"'"'{sha:"abc",profile:$p,rootCause:"a:1",levers:["reuse"],
@@ -197,8 +199,8 @@ t_pairbrief() {
     brief "{\"file\":\"tests/slow.test.sh\",\"sha\":\"abc\",\"caseCount\":1,\"cases\":[{\"case\":\"hot\",\"sec\":7}]}" > "$STUB/measured" &&
       [ ! -e "$STUB/runs" ] && brief "\"bad\""'
   [ "$RC" = 0 ] && grep -q '"case":"hot".*"a:1".*"reuse".*"a".*"keep".*"wait"' "$STUB/measured" &&
-    [ "$(cat "$STUB/runs")" = $'fail\ttests/slow.test.sh' ] && grep -q 'HEAD run found 2 cases' "$T/$CASE/run.out" ||
-    fail "lost profile or wrong HEAD fallback: $(cat "$STUB/measured" "$T/$CASE/run.out")"
+    [ ! -e "$STUB/runs" ] && grep -q '2 case starts' "$T/$CASE/run.out" ||
+    fail "brief lost the profile, ran HEAD or missed case starts: $(cat "$STUB/measured" "$T/$CASE/run.out")"
 }
 
 sp_plan() {

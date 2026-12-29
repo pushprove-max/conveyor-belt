@@ -2,6 +2,23 @@
 # Shared fixture builders for conveyor/tests/ssotaudit.test.sh: seed duplicate helpers/contracts and build valid or
 # intentionally malformed FINDING + CARD judge blocks.
 
+# Stop after parsing the first wave, before the runner can start the second.
+ssot_stop_after_parse() {
+  local ta=$ST/testactions py
+  py=$(command -v python3)
+  rm -f "$T/$CASE/hold-wave-2" "$STUB/ta-args"
+  cat > "$STUB/python3" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == */ssotaudit.py && " \$* " == *" --check-judge "* && ! -e "$T/$CASE/sent-term" ]]; then
+  : > "$T/$CASE/sent-term"
+  p=\$(jq -r '.pid // empty' "$ta/"*.json 2>/dev/null | head -n 1) # pipe: single running record pid
+  [ -z "\$p" ] || kill -TERM "\$p" 2>/dev/null
+fi
+exec "$py" "\$@"
+EOF
+  chmod +x "$STUB/python3" || fail "python3 stop-between-waves wrapper"
+}
+
 ssot_wave_judge() {
   local p1=$1 p2=$2 p3=$3
   # stub: multi-wave judge replies with findings for each pairId present in its wave dossier and supports a wave-2 barrier.

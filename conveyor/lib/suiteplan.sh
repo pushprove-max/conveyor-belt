@@ -306,7 +306,9 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
       elif $priority != null then .cards |= (arrays | map(. + {wave: ($priority[.condition] // 1), depends: []}))
       else . end' "$f" 2>/dev/null) \
     || { echo "conveyor: no $what $id; nothing filed" >&2; exec {lock}>&-; return 2; }
-  [ "$(jq -r '.state' <<<"$rec")" = "done" ] && jq -e '.cards | arrays | length > 0' <<<"$rec" > /dev/null \
+  jq -e --arg priority "$priority" '
+    (.state == "done" or ($priority != "" and (.state | IN("failed", "stopped", "timed out"))))
+    and (.cards | arrays | length > 0)' <<<"$rec" > /dev/null \
     || { echo "conveyor: the $what $id has no cards to file (state $(jq -r '.state' <<<"$rec")); nothing filed" >&2; exec {lock}>&-; return 2; }
   c=$(ctl 2>/dev/null) || c=''
   nocard=$(jq -r '.rules.testissues == false' <<<"$c" 2>/dev/null) || nocard=false

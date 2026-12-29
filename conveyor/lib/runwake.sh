@@ -1,4 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
+# At loop startup, load the action runners only if a previous queue needs service.
+resumeactions() (
+  [ -d "$TESTACTS" ] || return 0
+  [ "$(tarecords '' 'any(.[]; .state == "queued")')" = true ] || return 0
+  . "$HERE/lib/testdebug.sh" || return 1
+  . "$HERE/lib/suiteplan.sh" || return 1
+  . "$HERE/lib/optimizeplan.sh" || return 1
+  . "$HERE/lib/codeaudit.sh" || return 1
+  . "$HERE/lib/testcardact.sh" || return 1
+  . "$HERE/lib/mutate.sh" || return 1
+  taqueue
+)
 # Read the writer's time before the exit file goes away. A killed card has no exit file.
 slotreleased() { # <kind> <mark> [landing card]
   local at

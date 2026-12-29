@@ -3151,9 +3151,10 @@ and `into` lists the test files that a split adds or that a merge changes (empty
 removes the file and changes another test file is a merge into that file; one that changes no other test file is a
 delete.
 
-For a speed-up or Optimize card without a plan, the file runs alone on main's code before the build to
-count its cases. The brief gives the CPU seconds of the file's recent runs (their median, or its median on record),
-its count of cases and their average CPU seconds. A split may take those CPU seconds plus a start-up allowance for
+For a speed-up or Optimize card without a measured profile, Conveyor counts case starts in the committed file
+without running it. For a card without a plan, the brief gives the median CPU seconds of the file's recent runs
+or its median on record. When the count and the median are available, it also gives the estimated average CPU
+seconds per case. A split may take the median CPU seconds plus a start-up allowance for
 each file it adds, as above. A change that keeps the file and adds no test file is held to the limit that the lists
 above give for its verdict. That limit comes from runs on main's code in the same step. The check uses the figure in
 the brief only when the run of the file on main's code fails or gives no CPU seconds, as above. The brief also says how the check above takes a split, and what the issue's verdict asks. It includes a rebuild
@@ -3810,8 +3811,10 @@ by pair id across waves, and number accepted cards `1..M`. Truncated, stopped, f
 `watermarkSha`. Each completed wave saves its findings, cards and skips. Omitted findings stay `Open`, and unreviewed findings never enter card
 build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT audit and refuses any other action.
 
-`conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of a done SSOT
-audit through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and
+After an SSOT audit ends, you can file cards from its completed waves even if a later wave failed, stopped or
+ran out of time.
+`conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files those cards
+through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and
 starts cards or issues held or queued with `--held` or `--queue`, refuses findings that are `Dismissed`, `Filed`,
 `Landed` or `Verified`, and marks each filed finding `Filed` in `testactions/ssot/findings.json`. With `--batch` and two
 or more unfiled cards, `ca_filebatch()` validates every selected card through `ca_held()`, `issueform()` and

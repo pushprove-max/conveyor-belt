@@ -214,7 +214,7 @@ ca_merge() { # <merged json> <wave json> <wave number>
 ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file>...
   local r=$1 wt=$2 cov=$3 bdir=$4; shift 4
   local id sha area cli model effort f lim=$TESTACTION_TIMEOUT acct t0=$EPOCHSECONDS state='done' why=null rc=0 rem i=0 bcount=$#
-  local bf bpath pids gone p wtxt wev wres merged='{"findings":[],"cards":[],"skipped":[]}' hv='{}' me=$BASHPID ssotwh=true
+  local bf bpath pids gone p wtxt wev wres next merged='{"findings":[],"cards":[],"skipped":[]}' hv='{}' me=$BASHPID ssotwh=true
   jqget "$r" id id commit sha area area cli cli model model effort effort || { tadrop "$wt"; return 1; }
   f=$TESTACTS/$id
   acct=$(ctlacct "$(ctl 2>/dev/null)"); [ "$cli" != claude ] || claudedyn
@@ -244,21 +244,20 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
       state=failed; why="the text of $CA_LABEL audit wave $i/$bcount could not be read"; break
     fi
     if [ -n "$stopped" ]; then state=stopped; break; fi
-    merged=$(ca_merge "$merged" "$wres" "$i") \
+    next=$(ca_merge "$merged" "$wres" "$i") \
       || { state=failed; why="the results of $CA_LABEL audit wave $i/$bcount could not be merged"; break; }
     ca_store "$r" "$wres" "$cov" "$((i == bcount))"; rc=$?
-    if [ "$rc" = 3 ] || [ -n "$stopped" ]; then state=stopped; break
+    if [ "$rc" = 3 ]; then state=stopped; break
     elif [ "$rc" != 0 ]; then
       state=failed; why="the findings of $CA_LABEL audit wave $i/$bcount could not be kept in $TESTACTS/$CA_STORE"; break
     fi
+    merged=$next
   done
-  hv=$(jq -cn --argjson cov "$cov" '{findings: [], cards: [], skipped: [], coverage: $cov, modelSkipped: false, watermarkHeld: true}')
-  if [ "$state" = 'done' ] && [ -z "$stopped" ]; then
-    merged=$(jq -c '.cards |= (to_entries | map(.value + {n: (.key + 1)}))' <<<"$merged")
-    hv=$(jq -cn --slurpfile m <(printf '%s' "$merged") --argjson cov "$cov" --argjson wh "$ssotwh" '$m[0] + {coverage: $cov, modelSkipped: false, watermarkHeld: $wh}')
-  else
-    [ -z "$stopped" ] || state=stopped
-  fi
+  [ -z "$stopped" ] || state=stopped
+  [ "$state" = done ] || ssotwh=true
+  hv=$(jq -c --argjson cov "$cov" --argjson wh "$ssotwh" '
+    .cards |= (to_entries | map(.value + {n: (.key + 1)}))
+    | . + {coverage: $cov, modelSkipped: false, watermarkHeld: $wh}' <<<"$merged")
   ca_finish "$r" "$f" "$state" "$why" "$hv"
   tadrop "$wt"
   taqueue

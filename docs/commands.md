@@ -723,7 +723,10 @@ Tests:
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
   cause of one case, each in a copy of main that it can change.
-  `testaction judge` checks test health, failures and hollow cases.
+  When the loop restarts, it picks up queued actions. If a machine fault interrupts a run, the action
+  shows the reason. The judge leaves that run out of the test results.
+  `testaction judge` checks test health, failures and hollow cases. It gets the 20 newest timings.
+  `testaction explain` gets up to 20 timings around the rise in CPU time. Both show how many runs they left out.
   `testaction optimize <file>` profiles one file at the tip of main and prints the plan ID. The Tests seat reads
   the profile. Only an `OPTIMIZE` verdict gets a second read. Neither session changes the files or queues a card.
   If `worktree.setup` fails before profiling starts, the plan records the command and its error.
@@ -816,8 +819,9 @@ Tests:
   (`conveyor/README.md`, Test actions).
 - `pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of a pattern scan as an accepted limit.
   Later scans do not propose it again (`conveyor/README.md`, Test actions).
-- `ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of an SSOT audit that
-  ended done and sets each filed finding to `Filed` in `testactions/ssot/findings.json`. On the Board, an admin can
+- `ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of an SSOT audit
+  and sets each filed finding to `Filed` in `testactions/ssot/findings.json`. If a code audit stops, fails or runs
+  out of time, you can still file cards from the waves it finished. On the Board, an admin can
   file all 40 cards of a wave in one request, including edits to each title and body. With `--batch` and two or more
   unfiled cards, it validates every selected card first, groups them by area (`labels.areaPaths`), splits each area
   group by the `rules.batchsize` rule (and further if a combined body would pass the body limit), files one combined
