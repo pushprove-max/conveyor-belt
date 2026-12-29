@@ -214,9 +214,10 @@
 
   // Which step a reason a run printed belongs to: the notes, the suite, else the release.
   function stepOf(reason, run, files) {
+    if (/^the whole suite failed on\b/i.test(reason)) return null;
     // reljudge and release print each test again. The file rows already hold these cases.
     if (files.some(({ file, tests }) => reason.startsWith(file + ':') || reason === file
-      || tests.some(({ name }) => reason.startsWith(name + ':')))) return null;
+      || tests.some(({ name, output }) => reason.startsWith(name + ':') || (output && reason === 'failed: ' + output)))) return null;
     if (/^(?:failed files:|FAIL \[)|: rerun |so it blocks the release/i.test(reason)
       || files.some(({ file }) => reason.startsWith('failed: ' + file))) return files.length ? null : 1;
     if (/docs\/releases\/|notes/i.test(reason)) return 0;

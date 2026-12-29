@@ -177,6 +177,50 @@ class ReleaseClosing(unittest.TestCase):
             self.assertIs(release.release(f).get("closing"), True, "a live pid-only record holding the lock must read closing")
         self.assertNotIn("closing", release.release(f), "a reused live pid with a free lock must not read closing")
 
+    def test_release_adds_area_labels_from_pack(self):
+        """Bug caught (#4508 E3, E5): release() returned alone entries with no area field and ignored cases/files.failed
+        when alone was empty; it also must reuse areaof() from conveyor/lib/areas.sh so unmatched root files keep other."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        rd = os.path.join(d, "cards", "release")
+        os.makedirs(rd)
+        pack = {
+            "labels.areaPaths": {
+                "paths": {
+                    ".claude/scripts/": "area:board",
+                    "conveyor/": "area:other-engine",
+                    "conveyor/tests/": "area:engine/tests",
+                },
+                "other": "area:plugin",
+            },
+            "labels.areaPrefix": "area:",
+        }
+        f = type("F", (), {"main": d, "cards": os.path.join(d, "cards"), "o": {"branch": "main"},
+                           "get": lambda _, k: pack.get(k)})()
+        rec = {"kind": "release", "step": "release-prep", "version": "1.2.0", "state": "failed", "sha": "a" * 40,
+               "ended": "2026-12-01T10:00:00Z", "alone": [
+                   {"case": ".claude/scripts/__tests__/a.test.mjs: one", "verdict": "failed", "line": "boom"},
+                   {"case": "conveyor/tests/b.test.sh: two", "verdict": "failed", "line": "boom"},
+                   {"case": "plain.test.sh: three", "verdict": "failed", "line": "boom"},
+                   {"case": "conveyor/tests/c.test.sh: four", "verdict": "failed", "area": "Custom"},
+               ]}
+        with open(os.path.join(rd, "run.json"), "w", encoding="utf-8") as out:
+            json.dump(rec, out)
+        got = release.release(f)
+        self.assertEqual([c.get("area") for c in got["alone"]], ["Board", "Engine", "Plugin", "Custom"])
+        self.assertEqual(got["fileAreas"]["conveyor/tests/b.test.sh"], "Engine")
+        self.assertEqual(got["fileAreas"]["plain.test.sh"], "Plugin")
+        with open(os.path.join(rd, "run.json"), encoding="utf-8") as stored:
+            self.assertNotIn("area", json.load(stored)["alone"][0], "release() must not mutate run.json")
+        # relsuite release writes cases strings and files.failed with empty alone.
+        rec2 = {"kind": "release", "step": "release", "version": "1.2.0", "state": "failed", "sha": "a" * 40,
+                "ended": "2026-12-01T10:00:00Z", "alone": [], "cases": [".claude/scripts/__tests__/a.test.mjs: one"],
+                "files": {"failed": [".claude/scripts/__tests__/a.test.mjs", "conveyor/tests/b.test.sh"]}}
+        with open(os.path.join(rd, "run.json"), "w", encoding="utf-8") as out:
+            json.dump(rec2, out)
+        got2 = release.release(f)
+        self.assertEqual(got2["fileAreas"], {".claude/scripts/__tests__/a.test.mjs": "Board", "conveyor/tests/b.test.sh": "Engine"})
+
 
 if __name__ == "__main__":
     unittest.main()

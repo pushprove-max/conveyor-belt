@@ -636,6 +636,41 @@ class EmptyRead(unittest.TestCase):
             self.assertEqual(rc, 0, err)
             self.assertEqual([c["waitsFor"] for c in json.loads(out)["queue"]["cards"]], [[]], out[:600])
 
+    def test_fulltest_closed_case_issues_handoff(self):
+        """Bug caught (E1, E2): assemble.inputs() must hand both the open-issue list and its readAt (from the list or
+        issuesread.json when empty) to parts.fulltest(), so closed case issues are marked only when the read is newer
+        than the finished run and left untouched during the feed-cache gap."""
+        with tempfile.TemporaryDirectory() as d:
+            st, args = fixture(d)
+            write(os.path.join(st, "fulltest.jsonl"), json.dumps({
+                "kind": "run", "state": "failed", "time": "2026-11-10T11:00:00Z", "cases": [
+                    {"case": "a: one", "verdict": "fix", "issue": 42},
+                    {"case": "b: two", "verdict": "fix", "issue": 77},
+                ]}) + "\n")
+            open_42 = {**ISSUES[0], "number": 42, "title": "forty-two"}
+            # Stale cached feed read before the run ended must not mark newly-filed #77 closed.
+            write(os.path.join(d, "github", "issues"), json.dumps([{**open_42, "readAt": "2026-11-10T10:55:00Z"}]))
+            rc, out, err = run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            stale_cases = json.loads(out)["fullTest"]["last"]["cases"]
+            self.assertNotIn("closed", stale_cases[0])
+            self.assertNotIn("closed", stale_cases[1])
+            # Fresh read after the run ended marks absent #77 closed while keeping #42 open.
+            write(os.path.join(d, "github", "issues"), json.dumps([{**open_42, "readAt": "2026-11-10T11:05:00Z"}]))
+            rc, out, err = run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            fresh_cases = json.loads(out)["fullTest"]["last"]["cases"]
+            self.assertNotIn("closed", fresh_cases[0])
+            self.assertIs(fresh_cases[1].get("closed"), True)
+            # Empty open-issue list reads readAt from issuesread.json via cards.readat().
+            write(os.path.join(d, "github", "issues"), "[]")
+            write(os.path.join(st, "issuesread.json"), '{"readAt":"2026-11-10T11:05:00Z"}\n')
+            rc, out, err = run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            empty_cases = json.loads(out)["fullTest"]["last"]["cases"]
+            self.assertIs(empty_cases[0].get("closed"), True)
+            self.assertIs(empty_cases[1].get("closed"), True)
+
 
 class QueueRecords(unittest.TestCase):
     def setUp(self):

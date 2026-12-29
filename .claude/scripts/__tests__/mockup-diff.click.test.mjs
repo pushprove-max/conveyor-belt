@@ -100,6 +100,39 @@ test('shotViews with no label unlocks the locked Plan stages and gives each stag
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// Bug it catches (F2): mockup-run.mjs's walk() only clicked data-stage buttons and role="tab", so a mockup using a
+// segmented aria-pressed button picker (Release / Push & Checks / Landed Today) only pictured its initial view.
+// Standalone toggle buttons outside a single-selected picker group must not be clicked as views.
+test('shotViews walks mutually-exclusive aria-pressed view picker buttons and ignores standalone toggles', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'picker-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'mock.html'), `<!DOCTYPE html><html><body>
+      <div class="pick">
+        <button data-v="rel" aria-pressed="true">Release</button>
+        <button data-v="push" aria-pressed="false">Push &amp; Checks</button>
+        <button data-v="landed" aria-pressed="false">Landed Today</button>
+      </div>
+      <button id="wrap" aria-pressed="false">Wrap</button>
+      <section id="v-rel"><h1>Release</h1></section>
+      <section id="v-push" hidden><h1>Push &amp; Checks</h1></section>
+      <section id="v-landed" hidden><h1>Landed Today</h1></section>
+      <script>
+        const show = (v) => {
+          for (const b of document.querySelectorAll('.pick button')) b.setAttribute('aria-pressed', b.dataset.v === v);
+          for (const s of ['rel', 'push', 'landed']) document.getElementById('v-' + s).hidden = s !== v;
+        };
+        document.querySelector('.pick').addEventListener('click', (e) => { if (e.target.dataset.v) show(e.target.dataset.v); });
+        document.getElementById('wrap').addEventListener('click', (e) => {
+          e.target.setAttribute('aria-pressed', e.target.getAttribute('aria-pressed') !== 'true');
+          document.body.dataset.wrap = e.target.getAttribute('aria-pressed');
+        });
+      </script></body></html>`);
+    const { views } = shotViews(path.join(dir, 'mock.html'));
+    assert.deepEqual(views.map((v) => v.clicks), [[], ['Release', 'Push & Checks'], ['Release', 'Push & Checks', 'Landed Today']]);
+    assert.ok(views.every((v) => !v.html.includes('data-wrap=')), 'standalone toggle button was not clicked');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // Bug it catches: a mockup's script sent an XMLHttpRequest to a server of its author's from the machine that ran shots
 // (jsdom leaves it on, and node's permission model leaves the network open). The server here is the author's: it must
 // see no connection, and the mockup must see its request fail.

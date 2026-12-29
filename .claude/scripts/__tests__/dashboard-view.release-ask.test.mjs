@@ -12,13 +12,15 @@ test('Release: failed files buried fix cards and printed relnotes rerun logs und
   const d = full(), rec = d.panels.release.data.records[0], file = d.panels.tests.data.tests.files[0].file;
   rec.release.drafts = [rec.release.next];
   const files = [file, ...Array.from({ length: 11 }, (_, i) => `test-${i}.js`)];
-  const alone = files.map((f) => ({ case: f + ': relnotes', verdict: 'failed', line: 'FAIL [relnotes]: bad `tag`' }));
+  const alone = files.map((f) => ({ case: f + ': relnotes', verdict: 'failed', line: 'FAIL [relnotes]: bad `tag`', area: 'Engine' }));
   alone[0].output = 'expected tag was missing';
-  alone.push({ case: file + ': second', verdict: 'failed', line: 'second check failed', output: 'second output kept' });
-  alone.push({ case: 'retry.sh: once', verdict: 'flaky', line: 'timed out' });
+  alone[0].area = 'Board';
+  alone.push({ case: file + ': second', verdict: 'failed', line: '✖ second (0.9ms): TypeError [Error]: board.querySelectorAll is not a function (at ' + file + ':51: board.querySelectorAll())', output: 'second output kept' });
+  alone.push({ case: 'retry.sh: once', verdict: 'flaky', line: 'timed out', area: 'Engine' });
   rec.suites = [{ kind: 'release', version: rec.release.next, step: 'release-prep', state: 'failed', sha: rec.release.head,
     since: d.updatedAt, ended: d.updatedAt, files: { failed: [...files, 'retry.sh'], done: 746, of: 746 }, alone,
-    reasons: [`${file}: relnotes: failed (raw log): rerun failed, so it blocks the release`],
+    reasons: [`${file}: relnotes: failed (raw log): rerun failed, so it blocks the release`,
+      `the whole suite failed on ${rec.release.head.slice(0, 12)} (exit 1; its output is in /path/release/wt.test); a failing status is posted`],
     fixes: [{ issue: 63, state: 'open' }, { issue: 64, state: 'open' }] }];
   const w = telemetryPage('release', { list: ['release', 'belt', 'tests'] });
   deliver(w, d);
@@ -36,12 +38,15 @@ test('Release: failed files buried fix cards and printed relnotes rerun logs und
   assert.equal(rows[0].open, true);
   assert.equal(panel.querySelectorAll('.failed-file[open]').length, 1);
   assert.match(rows[12].textContent, /once.*timed out/);
-  assert.doesNotMatch(panel.textContent, /raw log|so it blocks|FAIL \[/);
+  assert.doesNotMatch(panel.textContent, /raw log|so it blocks|FAIL \[|the whole suite failed on|wt\.test/);
   assert.doesNotMatch(panel.querySelector('.release-steps').textContent, /relnotes/);
   assert.equal(rows[0].querySelector('.failed-case code').textContent, 'tag');
-  // One Show output control sits beside Open in Tests even when multiple cases keep output (E5).
+  assert.match(rows[0].textContent, /board\.querySelectorAll is not a function/);
+  assert.match(rows[0].querySelector('summary').textContent, /Board/);
+  assert.match(rows[1].querySelector('summary').textContent, /Engine/);
+  // One Show output control sits beside Open in Tests on every file row (#4508), even when multiple cases keep output (E5).
   assert.equal(rows[0].querySelectorAll('.failed-case .output').length, 0);
-  assert.equal(panel.querySelectorAll('.failed-file .failed-actions .output').length, 1);
+  assert.equal(panel.querySelectorAll('.failed-file .failed-actions .output').length, 13);
   rows[0].querySelector('.output summary').click();
   assert.match(rows[0].querySelector('.output[open]').textContent, /expected tag was missing/);
   assert.match(rows[0].querySelector('.output[open]').textContent, /second output kept/);
@@ -152,9 +157,11 @@ test('Release: the notes link and guarded step buttons must stay with their own 
   assert.equal(cards().length, 2);
   const [a, b] = cards();
   // A row puts short controls beside the version and wraps longer ones against the left edge.
+  // Bug it catches (follow-up of #4496): .release-red .release-version kept height: 28px from .release-info .release-version,
+  // making the wrapped summary card at 390 px 6 px taller than the mockup and pushing the three step cards down.
   const style = w.document.createElement('style');
   w.document.head.append(style);
-  for (const width of [1440, 1280]) {
+  for (const width of [1440, 1280, 390]) {
     style.textContent = cssAt(width);
     for (const card of [a, b]) {
       const head = card.querySelector('.release-head');
@@ -163,6 +170,7 @@ test('Release: the notes link and guarded step buttons must stay with their own 
       assert.equal(box.flexDirection, card === b ? 'row' : 'column');
       assert.equal(box.alignItems, 'center');
       assert.equal(box.gap, card === b ? '8px' : '12px');
+      assert.equal(w.getComputedStyle(card.querySelector('.release-version')).height, card === b ? 'auto' : '28px');
     }
   }
   style.remove();

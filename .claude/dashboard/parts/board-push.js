@@ -97,14 +97,17 @@
       const all = [...data.failed, ...data.flaky];
       const failedRows = tests.splitVerdict(all, false), flakyRows = tests.splitVerdict(all, true);
       const nextData = { ...data, failed: failedRows };
-      const opts = { unit: 'test', flakyNote: FLAKY_NOTE, repoUrl: rec().repoUrl || rec().url,
-        foldOpen: (file, fallback) => foldOpen(file, (y) => y.dataset.file === file, fallback) };
+      const opts = (flaky) => {
+        const kind = flaky ? 'flaky' : 'failed';
+        return { unit: 'test', flakyNote: FLAKY_NOTE, repoUrl: rec().repoUrl || rec().url,
+          foldOpen: (file, fallback) => foldOpen(`${kind}:${file}`, (y) => y.dataset.file === file && y.dataset.verdict === kind, fallback) };
+      };
       if (failedRows.length) {
         const behind = num((run?.behind != null ? run : x)?.behind);
         box.append(tests.action(S.ctx, rec(), nextData, tests.fullRunNext(behind, nextData), runSuiteButton('full-test-rerun', fullOff())));
-        box.append(tests.group(S.ctx, rec().repo, failedRows, false, x, opts));
+        box.append(tests.group(S.ctx, rec().repo, failedRows, false, x, opts(false)));
       }
-      if (flakyRows.length) box.append(tests.group(S.ctx, rec().repo, flakyRows, true, x, opts));
+      if (flakyRows.length) box.append(tests.group(S.ctx, rec().repo, flakyRows, true, x, opts(true)));
     }
     return box;
   }
@@ -311,8 +314,13 @@
     const view = window.DASH_APP.use('board-push-view', { S, num, short, suiteSummary });
     const d = rec(), checks = issues(d.checkRuns).filter((r) => r && r.repo === d.repo);
     const rel = releaseOf(), newest = newestRun(f, rel), merge = mergeCtl();
-    const landed = landedCtl(un, f, off, view, newest, merge);
-    el.append(view.tiles(d, un, f, rel, newest, checks[0], merge), landed, ...checks.map(SHARED.checkTile), fullCtl(f, rel, newest));
+    const landed = landedCtl(un, f, off, view, newest, merge), full = fullCtl(f, rel, newest);
+    const box = full.querySelector('.failed-next'), rb = landed.querySelector('[data-act="full-test"]');
+    if (box && rb) {
+      if (box.querySelector('[data-act="full-test"]')) rb.remove();
+      else box.append(rb);
+    }
+    el.append(view.tiles(d, un, f, rel, newest, checks[0], merge), landed, ...checks.map(SHARED.checkTile), full);
     // One help line, under the first reason a button cannot work (none while each one can).
     const why = el.querySelector('.board-push-why');
     if (why) why.insertAdjacentElement('afterend', h('p', 'board-from help-line', autoPushHelp(ctlNow())));
@@ -505,9 +513,12 @@
     const all = tests ? [...tests.failed, ...tests.flaky] : null;
     const nFail = tests ? countTests(tests.failed, false) : null;
     const nFlaky = all ? countTests(all, true) : num(result.flaky);
-    const nRedFiles = Array.isArray(result.red) && result.red.length ? result.red.length : (num(result.failed) > 0 ? num(result.failed) : 0);
+    const relSame = result.kind === 'release' && isObj(rel) && rel.sha === result.sha && (!result.version || rel.version === result.version) && Array.isArray(rel.alone) && rel.alone.length > 0;
+    const nRedFiles = relSame ? window.DASH_APP.use('failed-tests').groups(rel).failed.length : Array.isArray(result.red) ? result.red.length : 0;
+    const nFailed = num(result.failed) > 0 ? num(result.failed) : 0;
     const label = red ? (nFail !== null && nFail > 0 ? `${nFail} ${nFail === 1 ? 'test fails' : 'tests fail'}`
-      : nRedFiles > 0 ? `${nRedFiles} ${nRedFiles === 1 ? 'file fails' : 'files fail'}` : 'Failed')
+      : nRedFiles > 0 ? `${nRedFiles} ${nRedFiles === 1 ? 'file fails' : 'files fail'}`
+        : nFailed > 0 ? `${nFailed} failed` : 'Failed')
       : green ? 'Passed'
         : flaky ? (nFlaky !== null && nFlaky > 0 ? `${nFlaky} ${nFlaky === 1 ? 'test' : 'tests'} flaky` : 'Flaky')
           : cut ? 'Cut short' : state === 'error' ? 'Did not run' : state;
@@ -582,7 +593,7 @@
     const h = S.ctx.h, box = h('div', 'board-push-last'), at = short(r.sha), state = String(r.state || '');
     box.dataset.state = state; box.dataset.kind = String(r.kind || '');
     const word = state ? state[0].toUpperCase() + state.slice(1) : 'Ended';
-    const counts = [num(r.done) !== null ? `${r.done} done` : '', num(r.failed) !== null ? `${r.failed} failed` : ''].filter(Boolean);
+    const counts = (num(r.done) ?? 0) > 0 || (num(r.failed) ?? 0) > 0 ? [num(r.done) !== null ? `${r.done} done` : '', num(r.failed) !== null ? `${r.failed} failed` : ''].filter(Boolean) : [];
     const head = h('span', 'board-push-head', `${word} on ${at}${counts.length ? `: ${counts.join(', ')}` : ''}, ${byOf(r)}`);
     if (S.ctx.parse(r.time) !== null) { const age = h('span', 'board-push-age', ' '); age.append(S.ctx.since(r.time, ' ago')); head.append(age); }
     box.append(S.ctx.chip(state, state === 'passed' ? 'ok' : 'warn'), head);

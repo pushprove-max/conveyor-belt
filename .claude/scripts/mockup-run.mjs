@@ -62,8 +62,15 @@ async function open() {
 
 // The walk's limits: the views it keeps, and the buttons it tries, each in a new window, to unlock a locked stage.
 const MOST_VIEWS = 12, MOST_TRIES = 40;
-// A view control: a Plan stage button (data-stage) or a tab, whose click draws another view in place.
-const isView = (x) => x.stage || x.kind === 'tab';
+// A view control: a Plan stage button (data-stage), a tab, or a button in a single-selected aria-pressed picker group.
+function isPicker(x) {
+  if (x.kind !== 'button' || !x.el.hasAttribute('aria-pressed')) return false;
+  const parent = x.el.parentElement;
+  if (!parent) return false;
+  const group = [...parent.children].filter((el) => el.tagName === 'BUTTON' && el.hasAttribute('aria-pressed'));
+  return group.length >= 2 && group.filter((el) => el.getAttribute('aria-pressed') === 'true').length === 1;
+}
+const isView = (x) => x.stage || x.kind === 'tab' || isPicker(x);
 // walk(w, views): with no labels, the views a click opens, added to views ({clicks, html}, a view whose HTML is
 // already there left out). It clicks each enabled view control of window w, in page order, read again after each
 // click, each text once. When a view control is still disabled (the approved Plan mockup locks stages 2 to 5 until a

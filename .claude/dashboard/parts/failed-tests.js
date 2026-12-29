@@ -11,7 +11,7 @@
 
   function fullRunNext(behind, data) {
     const failedTests = data.failed.flatMap((r) => r.tests.filter((t) => !t.flaky));
-    const uncovered = failedTests.filter((t) => !(t.issue > 0));
+    const uncovered = failedTests.filter((t) => !(t.issue > 0) || t.issueClosed);
     const fixReasons = [...new Set(uncovered.map((t) => t.noFixWhy).filter(Boolean)
       .map((s) => s.replace(/\s*No issue filed\.?$/i, '').trim()).filter(Boolean))];
     const parts = [];
@@ -33,53 +33,165 @@
     return parts.join(' ');
   }
 
-  function reason(line, name, key) {
-    const first = typeof line === 'string' ? line.split(/[\r\n]/, 1)[0].trim() : '';
-    const { said } = window.DASH_APP.caseParts({ name, line: first });
-    let s = said.replace(/^(?:not ok \d+ (?:- )?|✖ |FAIL \[[^\]]*\]:\s*)/, '');
-    for (const label of [key, name]) {
-      if (s.startsWith(label) && /^(?:$|[:\s(])/.test(s.slice(label.length))) {
-        s = s.slice(label.length).replace(/^[:\s-]+/, '');
-        break;
+  const isFilePath = (s) => typeof s === 'string' && !/\s/.test(s) && /(?:\/|\.[a-z0-9]{1,8}$)/i.test(s);
+  const isJobName = (s) => typeof s === 'string' && /^[a-z0-9][a-z0-9_-]*$/i.test(s) && !isFilePath(s);
+
+  function splitCase(c, key) {
+    const ownFile = typeof c === 'object' && typeof c.file === 'string' ? c.file : '';
+    if (isFilePath(ownFile)) {
+      const name = key.startsWith(ownFile + ': ') ? key.slice(ownFile.length + 2) : key;
+      return { file: ownFile, name, job: '' };
+    }
+    const parts = key.split(': ');
+    if (parts.length >= 2 && isJobName(parts[0])) {
+      if (isFilePath(parts[1])) {
+        return { file: parts[1], name: parts.slice(2).join(': ') || 'Whole file', job: parts[0] };
+      }
+      const line = typeof c === 'object' && typeof c.line === 'string' ? c.line.trim() : '';
+      if ((parts[0].includes('-') && (!ownFile || ownFile === parts[0])) || line === parts[0]) {
+        return { file: parts.slice(1).join(': '), name: 'Whole check', job: parts[0] };
       }
     }
+    const file = ownFile || parts[0];
+    const name = key.startsWith(file + ': ') ? key.slice(file.length + 2) : key;
+    return { file, name, job: '' };
+  }
+
+  function stripJob(text, job) {
+    if (typeof text !== 'string') return '';
+    let s = text.trim();
+    if (!job) return s.replace(/^FAIL \[[^\]]*\]:\s*/, '');
+    if (s === job) return '';
+    if (s.startsWith(job + ': ')) s = s.slice(job.length + 2).trim();
+    return s.replace(/^FAIL \[[^\]]*\]:\s*/, '');
+  }
+
+  function reason(line, name, key, file, job, hasOutput = true) {
+    const first = typeof line === 'string' ? line.split(/[\r\n]/, 1)[0].trim() : '';
+    const { said, place } = window.DASH_APP.caseParts({ name, line: first });
+    let s = said.replace(/^(?:not ok \d+ (?:- )?|✖ |FAIL \[[^\]]*\]:\s*)/, '');
+    for (const label of [key, ...(job ? [`${job}: ${file}`, job] : []), name].filter(Boolean)) {
+      if (s.startsWith(label) && /^(?:$|[:\s(])/.test(s.slice(label.length))) {
+        s = s.slice(label.length).replace(/^[:\s-]+/, '');
+        if (!s) break;
+      }
+    }
+    const lead = /^(.+?)\s*\(\d+(?:\.\d+)?\s*(?:ms|s)\)\s*:\s+([\s\S]+)$/.exec(s);
+    if (lead && name && (name === lead[1] || name.startsWith(lead[1] + ':'))) s = lead[2];
     s = s.replace(/^\(\d+(?:\.\d+)?\s*(?:ms|s)\)\s*:?\s*/, '')
-      .replace(/\s+\(\d+(?:\.\d+)?\s*(?:ms|s)\)$/, '').trim();
-    return Array.from(s).slice(0, 160).join('') || 'Failed with no message. Its output has the details.';
+      .replace(/\s+\(\d+(?:\.\d+)?\s*(?:ms|s)\)$/, '')
+      .replace(/^[A-Za-z]*Error(?:\s*\[[^\]]+\])?:\s+/, '').trim();
+    if (!s && place) {
+      const m = /^[^()\s]+:(\d+)(?::\s*([\s\S]*))?$/.exec(place);
+      if (m) s = m[2]?.trim() ? `Line ${m[1]}: ${m[2].trim()}` : `Line ${m[1]}`;
+    }
+    return Array.from(s).slice(0, 160).join('') || (hasOutput
+      ? 'Failed with no message. Its output has the details.'
+      : 'Failed with no message. No output was kept.');
+  }
+
+  // Match the "failed: ..." lines relsuite release saves in run.reasons when it runs no alone judgments.
+  function caseMatchesLine(cand, name) {
+    if (!name) return false;
+    if (cand.startsWith(`FAIL [${name}]: `)) return true;
+    if (cand === `✖ ${name}` || cand.startsWith(`✖ ${name} (`) || cand.startsWith(`✖ ${name}:`)) return true;
+    const tap = /^not ok \d+ (?:- )?/.exec(cand);
+    if (!tap) return false;
+    const rest = cand.slice(tap[0].length);
+    return rest === name || rest.startsWith(`${name}:`) || rest.startsWith(`${name} (`);
+  }
+
+  function reasonLines(reasons, file, name) {
+    const out = [];
+    for (const r of reasons) {
+      if (typeof r !== 'string' || !r.startsWith('failed: ')) continue;
+      const rest = r.slice(8);
+      if (file && rest.startsWith(`${file}: `)) {
+        const cand = rest.slice(file.length + 2);
+        if (name === file || caseMatchesLine(cand, name)) out.push(cand);
+      } else if (file && name === file && (rest === file || rest.startsWith(`${file} (at `))) {
+        out.push(rest);
+      } else if ((!file || name === file) && caseMatchesLine(rest, name)) {
+        out.push(rest);
+      }
+    }
+    return out;
+  }
+
+  function caseFromLine(line, file) {
+    const first = typeof line === 'string' ? line.split(/[\r\n]/, 1)[0].trim() : '';
+    const { said } = window.DASH_APP.caseParts({ name: '', line: first });
+    const fail = /^FAIL \[([^\]]+)\]: /.exec(said);
+    if (fail) return fail[1];
+    const tap = /^not ok \d+ (?:- )?(.+?)(?:\s*#.*)?$/.exec(said);
+    if (tap) return tap[1].trim();
+    const node = /^✖ (.+?) \(\d+(?:\.\d+)?\s*(?:ms|s)\)(?:: |$)/.exec(said);
+    if (node) return node[1].trim();
+    if (said.startsWith('✖ ')) return said.slice(2).trim();
+    return file;
   }
 
   function groups(run) {
     const files = new Map(), judged = new Set(), late = new Set(list(run.timedout));
     const paths = new Set(list(run.files?.failed)), alone = list(run.alone);
+    const reasons = list(run.reasons);
+    const fileAreas = run.fileAreas && typeof run.fileAreas === 'object' ? run.fileAreas : null;
     function add(c) {
       const key = typeof c === 'string' ? c : c?.case;
       if (typeof key !== 'string' || !key) return;
-      const file = c.file || key.split(': ', 1)[0];
-      const name = key.startsWith(file + ': ') ? key.slice(file.length + 2) : key;
+      const { file, name, job } = splitCase(c, key);
       const id = file + ': ' + name;
       if (judged.has(id)) return;
       judged.add(id);
-      if (!files.has(file)) files.set(file, { file, area: c.area, tests: [] });
+      const area = (typeof c === 'object' ? c.area : undefined) || fileAreas?.[file];
+      if (!files.has(file)) files.set(file, { file, area, job, tests: [] });
+      else {
+        const row = files.get(file);
+        if (area && !row.area) row.area = area;
+        if (job && !row.job) row.job = job;
+      }
       const flaky = c.verdict === 'flaky';
-      const line = typeof c === 'object' ? c.line : '';
+      const ownLine = typeof c === 'object' ? c.line : '';
+      const lines = ownLine ? [ownLine] : reasonLines(reasons, file, name);
       const timed = late.has(key) || late.has(name);
+      const reran = c.verdict === 'failed' || c.verdict === 'fix' || (Array.isArray(c.runs) && c.runs.includes('failed'));
       const issue = typeof c === 'object' && Number.isInteger(c.issue) && c.issue > 0 ? c.issue : null;
+      const issueClosed = Boolean(issue && typeof c === 'object' && c.closed === true);
       const noFixWhy = typeof c === 'object' && c.verdict === 'fix' && !issue && typeof c.why === 'string' && c.why.trim() ? c.why.trim() : null;
-      files.get(file).tests.push({ name, flaky, reran: c.verdict === 'failed' || c.verdict === 'fix',
-        issue, noFixWhy,
-        reused: typeof c === 'object' && c.reused === true,
-        output: c.output, why: flaky && !line && !timed ? '' : reason(line || (timed ? 'Timed out' : ''), name, key) });
+      const reused = typeof c === 'object' && c.reused === true;
+      if (!ownLine && !alone.length && name === file && lines.length > 0) {
+        const seen = new Set();
+        for (const l of lines) {
+          const caseName = caseFromLine(l, file);
+          const caseId = file + ': ' + caseName;
+          if (seen.has(l) || (caseId !== id && judged.has(caseId))) continue;
+          seen.add(l);
+          judged.add(caseId);
+          const output = stripJob(l, job);
+          const caseTimed = timed || late.has(caseName) || late.has(caseId);
+          files.get(file).tests.push({ name: caseName, flaky, reran, issue, issueClosed, noFixWhy, reused,
+            output, why: flaky && !l && !caseTimed ? '' : reason(l || (caseTimed ? 'Timed out' : ''), caseName, caseId, file, job, Boolean(output)) });
+        }
+        return;
+      }
+      const line = lines[0] || '';
+      const output = typeof c === 'object' && typeof c.output === 'string' && c.output.trim()
+        ? c.output : stripJob(line, job);
+      files.get(file).tests.push({ name, flaky, reran, issue, issueClosed, noFixWhy, reused,
+        output, why: flaky && !line && !timed ? '' : reason(line || (timed ? 'Timed out' : ''), name, key, file, job, Boolean(output)) });
     }
     // suiteprog's progress marks can be bare case names, hashes or paths with colons.
     // Once the reruns have judgments, only those judgments pair a failure with its file.
     if (alone.length) alone.forEach(add);
     else for (const c of list(run.cases)) {
-      if (typeof c !== 'string' || !paths.size || paths.has(c.split(': ', 1)[0])) add(c);
+      if (typeof c !== 'string' || !paths.size || paths.has(splitCase(c, c).file)) add(c);
     }
     for (const file of paths) if (!files.has(file)) add(file);
     const failed = [], flaky = [], names = new Map();
     for (const row of files.values()) {
-      const base = row.file.split('/').pop();
+      const base = row.file.includes('/')
+        ? row.file.split('/').pop()
+        : (row.job && /\s/.test(row.file) ? row.file.trim().split(/\s+/).pop() : row.file);
       row.label = base;
       if (names.has(base)) {
         const other = names.get(base);
@@ -100,7 +212,7 @@
     const byIssue = new Map();
     for (const row of rows) {
       for (const t of row.tests) {
-        if (t.flaky || !(t.issue > 0)) continue;
+        if (t.flaky || !(t.issue > 0) || t.issueClosed) continue;
         if (!byIssue.has(t.issue)) byIssue.set(t.issue, { issue: t.issue, state: 'open', files: [], fromCases: true });
         const f = byIssue.get(t.issue);
         if (!f.files.includes(row.file)) f.files.push(row.file);
@@ -136,6 +248,7 @@
       const summary = fold.querySelector(':scope > summary') || h('summary');
       const body = fold.querySelector(':scope > .failed-body') || h('div', 'failed-body');
       fold.dataset.file = file;
+      fold.dataset.verdict = flaky ? 'flaky' : 'failed';
       const sumParts = [h('code', null, label)];
       summary.title = file;
       if (area) sumParts.push(chip(area, 'quiet'));
@@ -150,7 +263,8 @@
         if (t.flaky && !flaky) head.append(chip('Flaky', 'warn'));
         if (t.issue > 0) {
           const link = ctx.issueLink({ issue: t.issue, url: opts.repoUrl ? `${opts.repoUrl}/issues/${t.issue}` : undefined }, repo);
-          const label = `Fix card #${t.issue}${t.reused ? ' (reused)' : ''}`;
+          const tags = [t.reused ? 'reused' : '', t.issueClosed ? 'closed' : ''].filter(Boolean);
+          const label = `Fix card #${t.issue}${tags.length ? ` (${tags.join(', ')})` : ''}`;
           link.classList.add('failed-fix-link');
           if (link.matches?.('a,button')) link.classList.add('push-sha');
           link.textContent = label;
@@ -168,6 +282,11 @@
       if (output) {
         output.querySelector('summary').classList.add('btn');
         actions.append(output);
+      } else {
+        const none = button(h, 'Show output', () => {});
+        none.disabled = true;
+        none.title = 'No output was kept for this run.';
+        actions.append(none);
       }
       actions.append(button(h, 'Open in Tests', () => {
         ctx.goTo('tests', { testFile: file, view: 'explorer', repo, project: repo, filter: null, fixfails: null });
@@ -202,7 +321,7 @@
     const tests = failed.flatMap((row) => row.tests.filter((t) => !t.flaky));
     const n = tests.length;
     const fromCases = fixes.length > 0 && fixes.every((f) => f.fromCases);
-    const uncovered = fromCases ? tests.filter((t) => !(t.issue > 0)).length : 0;
+    const uncovered = fromCases ? tests.filter((t) => !(t.issue > 0) || t.issueClosed).length : 0;
     box.append(h('strong', null, !fixes.length
       ? `${count(n, 'test')} failed in the last full run, and no card fixes ${n === 1 ? 'it' : 'them'}.`
       : blocked ? 'Needs attention. Conveyor will not restart the suite by itself.'
