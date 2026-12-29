@@ -462,16 +462,18 @@ pinskips() { pinends && [ -z "${reviver:-}${archiver:-}${checker:-}${batcher:-}"
 cardsbusy() { # [wake: a card that waits for its seat's CLI or for room under the cap is woken first]
   local p c on='' off='' past pidle marks previous="${landingcards:-} ${waitingland:-}"
   cardsrun
+  # An exit since turnended frees no slot for turnpicked until the next dispatch processes it.
+  unreaped=$((${#mine[@]} - running))
   othercards=$(cardsother "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)") || return 1
   others=$(grep -c . <<<"$othercards")
-  # The cards counted against the cap (building): every card running, in any step and waiting or not, but a card that lands (offcap()). running still counts every card: the loop ends only once none is left.
+  # The cap counts unreaped cards and all running cards except those that land (offcap()).
   # A card that waits for its seat's CLI starts its step again once the host lists the CLI (cliwake()). A card whose landing did not land works again once there is room under the cap (caphold(), lib/cardland.sh), counting active `land-branch` cards (others) too.
   # A stopped loop lets it go too: stop (halt(), in turnended() before this) ended each held card but one that has filed slices, which it leaves to finish, and the stopped loop starts no card that could take its room.
   for p in "${!mine[@]}"; do c=${mine[$p]% *}; grep -qxF -- "$c" <<<"$runcards" || continue; if [ -e "$CARDS/$c.nocap" ]; then off+="$p $c"$'\n'; else on+="$p $c"$'\n'; fi; done
-  [ -z "${1:-}" ] || { cliwake "$off$on"; capfree "$off$on" "$cap" "$others"; }
+  [ -z "${1:-}" ] || { cliwake "$off$on"; capfree "$off$on" "$cap" "$((others + unreaped))"; }
   read -r past pidle rev tst marks <<<"$(offcap "$off")"
   IFS='|' read -r landingcards waitingland <<<"$marks"
-  building=$((running - past)); [ "$building" -ge 0 ] || building=0; building=$((building + others)) # a land-branch card's too
+  building=$((running - past + others + unreaped))
   slotrecount "$previous" "$landingcards"
   idles=$(( $(idle "$on") + pidle )) # every waiting card, for the machine's count and loop.json
   # The machine's count (inuse, room()): every card that builds, reviews, tests or lands, the waiting ones left out.
@@ -568,12 +570,12 @@ turnsleep() {
 }
 
 turnsay() { # Write loop.json when the counts or state change, including between starts.
-  # building: the cards counted against the cap, and waiting: those left out of the machine's count as they only wait (health()); reviewing and testing: those in their review (with the judge) or test step and not waiting (offcap());
+  # building: live cards counted against the cap, excluding slots held for exits. waiting: those left out of the machine's count as they only wait (health()); reviewing and testing: those in their review (with the judge) or test step and not waiting (offcap());
   # running: every card of the loop in progress, waiting or not, in whatever step (the Foreman's count on the belt); cards: their card ids (cardsrun()), so the snapshot tells one landed since this check from one landed before it.
   # others: the ids of the `land-branch` cards building counts (cardsother()), so the snapshot does not count one again (recordsnow(), commands/snapshot.sh).
   # only: the issues of a run limited by --only (ONLY), null for none: such a loop picks no fix card (pick(), lib/pick.sh), which health says.
   turnsleep
-  say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "${why:-${issuewhy:-}}" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$building" --argjson w "$idles" \
+  say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "${why:-${issuewhy:-}}" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$((building - ${unreaped:-0}))" --argjson w "$idles" \
     --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" --argjson br "$blockrun" --arg bp "$bhold" --argjson o "${ONLY:-null}" \
     --arg oc "${othercards:-}" --argjson since "${restartsince:-null}" --arg wait "${restartwhy:-}" \
     '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort), others: ($oc | split("\n") | map(select(. != "")) | sort), blockRun: $br, blockPause: (if $bp == "" then null else $bp end), only: $o}
@@ -930,7 +932,7 @@ run() { # [max-cards] [serve]
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f sorter='' nudged='' runcards='' runseen='' swept=''
   local dayspend='' blockrun='[]' bhold='' mhold htold='' swarn='' stold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000
   local landingcards='' others=0 othercards='' # the loop's count of the land-branch cards in building (turncount()), which its pick counts again (turnpick()), and their ids (loop.json's others)
-  local inuse hb rev tst
+  local inuse hb rev tst unreaped=0
   local scanner='' reviver='' archiver='' surveyor='' checker='' scanat=0 lostat=0 archiveat=''
   : "$tester" "$surveyor" "$pushwoke" # Read by turnside in runjobs.sh and pushwake in runwake.sh.
   local -A stuck=()
