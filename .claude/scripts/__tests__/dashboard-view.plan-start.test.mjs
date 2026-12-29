@@ -1270,32 +1270,32 @@ test('all paid Plan buttons render .cost-hint with runUsd or Paid run, drop stal
   for (const sel of ['#plan-clear', '#plan-dec-prev', '#plan-dec-next']) {
     assert.equal(hint(sel), null, `free control ${sel} has no .cost-hint`);
   }
-  // 3. Draft & Review: Draft/Re-draft and Revise plan show ~$0.08; free actions have no .cost-hint.
+  // 3. Draft & Review: Draft/Re-draft and Revise plan show Paid run; free actions have no .cost-hint.
   $(w, '#plan-document').click();
   await settle(); await settle();
   for (const sel of ['#plan-rv-draft', '#plan-revise-send']) {
-    assert.equal(hint(sel)?.textContent, '~$0.08', `${sel} shows estimated run cost`);
+    assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} has no draft price`);
   }
   for (const sel of ['#btn-open-drawer', '#plan-md-copy', '#plan-md-download', '#plan-preflight']) {
     assert.equal(hint(sel), null, `free control ${sel} has no .cost-hint`);
   }
-  // Reseating Planner effort drops the stale runUsd estimate and falls back to Paid run across Draft and Decisions.
+  // A new effort drops the estimate on Decisions and keeps the draft cue.
   choose(w, '#plan-planner-effort', 'medium');
   for (const sel of ['#plan-rv-draft', '#plan-revise-send']) {
-    assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} drops stale runUsd after reseat`);
+    assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} keeps the draft cue after reseat`);
   }
   $(w, '#plan-stage-2').click();
   for (const sel of ['#plan-apply', '#plan-more', '#plan-send-choices']) {
     assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} drops stale runUsd after reseat`);
   }
   assert.equal($(w, '#plan-more').title, 'Generate 4 more options with the planner (paid run)', '+ 4 More tooltip agrees with cost cue after reseat');
-  // Last decision Draft Plan -> shows ~$0.08 when ready to draft and falls back to Paid run when reseated.
+  // Draft plan keeps its cue across a change of seat.
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${undrafted.id}`).click();
   $(w, '#plan-dec-2').click();
-  assert.equal(hint('#plan-dec-next')?.textContent, '~$0.08', 'Draft plan -> shows estimated run cost');
+  assert.equal(hint('#plan-dec-next')?.textContent, 'Paid run', 'Draft plan -> has no draft price');
   choose(w, '#plan-planner-effort', 'medium');
-  assert.equal(hint('#plan-dec-next')?.textContent, 'Paid run', 'Draft plan -> drops stale runUsd after reseat');
+  assert.equal(hint('#plan-dec-next')?.textContent, 'Paid run', 'Draft plan -> keeps the draft cue after reseat');
   // Retry last turn in #plan-bar (resumable plan) shows ~$0.08 and drops stale runUsd after reseat.
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${resumable.id}`).click();

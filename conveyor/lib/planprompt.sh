@@ -19,6 +19,43 @@ PLANMOCKASK="Make the mockup from the plan's current decisions.
 6. Return one HTML page with nothing before or after it.
 7. Put all styles in one <style> block first. Write the visible page from top to bottom, then hidden parts such as dialogs and menus last. Do not use a script to build the page."
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
+# Mark fences as planmarked does. Keep a slot for lines the Markdown reader hides
+# so the ranges still point into the original answer, including after HTML comments.
+plantalk() {
+  local d=$1 x ids
+  ids=$(while IFS= read -r x; do
+    plandecread "$d/artifacts/decision/$x" || exit 1
+  done < <(plandecnames "$d") | jq -sc '[.[].id | strings]') || return 1
+  python3 -IS -c 'import json, re, sys
+sys.path.insert(0, sys.argv[1])
+import fences
+mode = ""
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg["role"] == "user":
+        mode = msg.get("mode", "")
+    if msg["role"] == "assistant" and not mode and "decision" in msg["text"].lower():
+        reader = fences.Reader(False, "", True, loose=True)
+        marked = []
+        msg["lines"] = re.findall(r"[^\r\n]*(?:\r\n?|\n|$)", msg["text"])
+        for i, raw in enumerate(msg["lines"], 1):
+            out = []
+            reader.record(i, raw.rstrip("\r\n"), out)
+            marked.append(out[0] if out else "")
+        msg["marked"] = "\n".join(marked)
+    print(json.dumps(msg))' "${FENCES_PY%/*}" < "$d/messages.jsonl" |
+    jq -rs --argjson ids "$ids" --argjson max "$PLANDECBYTES" "$PLANDECJQ"'
+      [.[] | select(.role == "note") | [.run, (.text | capture("^decision block (?<n>[0-9]+) not saved:").n | tonumber)]] as $skip |
+      .[] | .run as $run | if .marked and .mockup == null and .formatError == null then
+        (.marked | fenceranges("decision") | to_entries | reverse) as $blocks |
+        .text = (reduce $blocks[] as $b (.lines;
+            ($b.value.text | decblock($max) | .dec.id) as $id |
+            if ($ids | index($id)) and ($skip | index([[$run, $b.key + 1]]) == null) then
+              .[$b.value.start:($b.value.end + 1)] = ["[decision \($id) saved]\n"]
+            else . end) | join(""))
+      else . end |
+      "## \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "You" end)\n\n\(.text)\n"'
+}
 # <id> [kind] [retry reason] <worktree> [draft findings]: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
 # as plango() starts the run, under the plan's lock), so a decision saved after the last turn reaches it, then the
 # accepted findings since the last answer (for drafts, all accepted versions still missing from the saved draft), then
@@ -35,7 +72,7 @@ planprompt() {
     printf '%s\n\n' "$PLANMOCKASK"
     [ -z "${3:-}" ] || printf 'Try again because %s.\n\n' "$3"
   fi
-  jq -r '"## \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "You" end)\n\n\(.text)\n"' "$PLANS/$1/messages.jsonl"
+  plantalk "$PLANS/$1" || return 1
   while IFS= read -r x; do
     [ -n "$hd" ] || { hd=1; printf '## The decisions of the plan as they are now\n\n'; }
     printf '### decision/%s\n\n%s\n\n' "$x" "$(<"$PLANS/$1/artifacts/decision/$x")"

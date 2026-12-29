@@ -50,6 +50,9 @@ t_opchallenge() {
       and .challengerNotes.disposition == "REVISE"' "$ta/$id.json" >/dev/null ||
     fail "wrong seats, plan or revision: $id $(cat "$ta/$id.json" "$ta/$id.err")"
   [ ! -e "$(nicards)" ] && [ ! -e "$STUB/filed" ] || fail "planning filed a card"
+  opfixture_run 'testaction optimize f.test.sh || exit 1; wait'
+  [ "$(cat "$T/$CASE/run.out")" = "$id" ] && [ "$(wc -l < "$STUB/calls")" -eq 2 ] ||
+    fail "asking again ran new sessions for an unbuilt plan"
   out=$(loop optimize-plan build "$id" 2>&1) || fail "build failed: $out"
   jq -e --slurpfile plan "$ta/$id.json" '.cards | length == 1 and .[0].title == "Optimize the test file f.test.sh"
     and ((.[0].body | split("\n\n")[1] | fromjson) == ($plan[0] | {sha,profile,rootCause,levers,permittedHelpers,expectedSavings,invariants,challengerNotes}))' \
@@ -126,7 +129,7 @@ t_opbulkstop() {
     {sha:$sha,action:"optimize",state:"done"} +
     ({file:"g.test.sh",verdict:"KEEP",id:"cccccccccccc"},
      {file:("6.test.sh","5.test.sh"),verdict:"INCONCLUSIVE",rootCause:"Unknown: no evidence"},
-     {file:("4.test.sh","3.test.sh"),verdict:"OPTIMIZE",rootCause:"a.txt:1 setup",permittedHelpers:["a.txt"]})' > "$ST/testactions/history.json"
+     {file:("4.test.sh","3.test.sh"),verdict:"OPTIMIZE",built:"2026-11-02T00:00:00Z",rootCause:"a.txt:1 setup",permittedHelpers:["a.txt"]})' > "$ST/testactions/history.json"
   mkfifo "$STUB/block" "$STUB/ready" || fail "setup barrier"
   opfixture_run '
     export CONVEYOR_NOW=1793664000

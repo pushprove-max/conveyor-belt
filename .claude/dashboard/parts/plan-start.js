@@ -394,8 +394,10 @@
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
   // Upfront cost cue for a paid LLM action button: estimated run cost (~$X.XX) when known for the selected seat
-  // (plan.seatUsd for review actions, PLAN_DEC.moreUsd for planner actions), else "Paid run".
+  // (plan.seatUsd for review actions, PLAN_DEC.moreUsd for chat), else "Paid run".
+  // The mean across all planner runs cannot price a draft.
   function paidActionHint(ctx, plan, seat, kind = 'planner') {
+    if (kind === 'draft') return 'Paid run';
     const D = window.PLAN_DEC;
     const u = kind === 'review' ? D.reviewSeatUsd(plan, seat) : D.moreUsd(null, plan, seat);
     return u === null ? 'Paid run' : ctx.money(u, true);

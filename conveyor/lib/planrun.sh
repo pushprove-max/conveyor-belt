@@ -44,7 +44,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       is made (planrun(), plangrounded()). A live mockup can have <n>.preview.html and <n>.preview.json.
 # A run reads only: it works in a detached worktree of main ($CARDS/plans/<id>.<n>) that no one may write, with the
 # CLI's read-only tools (planexec()). A resend starts fresh with just the answer and format errors.
-# Other turns get the whole talk and Codex can resume its thread. A plan's
+# Each turn starts fresh. The prompt supplies the context for that turn. A plan's
 # runs, errors and spend are written under PLANS alone: no card record, control record or limit mark, so a plan that
 # fails, spends or meets a rate limit stops no card. Sourced by commands/plan.sh.
 PLANS=$ST/plans

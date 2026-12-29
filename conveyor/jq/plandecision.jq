@@ -34,14 +34,18 @@ def decwhy:
 # example), each up to its closing line of backticks or tildes. A block that ends with no such line (the end of the
 # answer, or a list item's end) gives null. decblocks: its decision blocks; a draft turn's plan and issues blocks are
 # read here too (plandraftsave(), lib/plandraft.sh).
-def fenceblocks($w):
-  reduce split("\n")[] as $x ({b: [], c: null};
+# Keep the line range so a prompt can replace a saved block without changing its neighbours.
+def fenceranges($w):
+  reduce (split("\n") | to_entries[]) as $line ({b: [], c: null};
+    $line.value as $x |
     (if .c == null then .
      elif ($x | startswith("\u0001")) then .c += [$x[1:]]
-     elif ($x | test("\\A\\s*(?:```+|~~~+)\\s*\\z")) then .b += [.c | join("\n")] | .c = null
+     elif ($x | test("\\A\\s*(?:```+|~~~+)\\s*\\z")) then
+       .b += [{start: .start, end: $line.key, text: (.c | join("\n"))}] | .c = null
      else .b += [null] | .c = null end)
-    | if .c == null and ($x | test("\\A\u0002\\s*(?:```+|~~~+)[ \\t]*" + $w + "\\s*\\z"; "i")) then .c = [] else . end)
+    | if .c == null and ($x | test("\\A\u0002\\s*(?:```+|~~~+)[ \\t]*" + $w + "\\s*\\z"; "i")) then .c = [] | .start = $line.key else . end)
   | .b + (if .c == null then [] else [null] end);
+def fenceblocks($w): fenceranges($w) | map(.text);
 def decblocks: fenceblocks("decision");
 # decnorm: normalize planner shorthand before decwhy: an option's pros or cons list of texts becomes one "; "-joined
 # text, and a comparison row object {label, cells} of text and list of texts becomes [label, cells...]. Any other value

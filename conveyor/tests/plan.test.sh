@@ -290,6 +290,10 @@ t_plandecsave() {
     || fail "the talk has no note of each block not saved, with its reason: $(cat "$ST/plans/$id/messages.jsonl")"
   for i in $(seq 1 13); do pl_dec "b$i" 2; done > "$STUB/pl-answer" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
   pl_wait "$id" 'done'
+  [ "$(grep -Fxc '[decision store saved]' "$STUB/pl-prompt")" = 2 ] &&
+    grep -Fxq 'Two ways to store it:' "$STUB/pl-prompt" && grep -Fq '{"id": "x",' "$STUB/pl-prompt" &&
+    [ "$(grep -c '"id":"store"' "$STUB/pl-prompt")" = 1 ] ||
+    fail "planner repeated saved decision blocks or lost the current decision, prose or rejected block"
   [ "$(loop plan list | jq -c '.[0].decisionNames | length')" = 13 ] && [ -f "$ST/plans/$id/artifacts/decision/b12" ] \
     && [ ! -e "$ST/plans/$id/artifacts/decision/b13" ] || fail "a turn of 13 blocks did not save the first 12 alone: $(ls "$ST/plans/$id/artifacts/decision")"
   [ "$(pl_talknotes "$id" | tail -n 1)" = 'decision block 13 not saved: a turn saves 12 decision blocks at most' ] \

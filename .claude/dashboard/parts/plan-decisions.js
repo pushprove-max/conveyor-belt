@@ -458,7 +458,7 @@ ${bodyCss}
     const act = nextAction(api.plan, next, api.busy);
     const nextBtn = api.button(h, act.label, nextClass(chosen), 'plan-dec-next', false,
       () => next ? api.go(next.id) : api.document(act.draft));
-    if (act.draft) nextBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
+    if (act.draft) nextBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat, 'draft'));
     const help = ctx.text.fill(h('p', 'plan-dec-dock-help'),
       'Send note asks the planner to change this decision with or without a pick. Get 4 more options asks for more choices. Both cost money.',
       '', new Set(), 'why');

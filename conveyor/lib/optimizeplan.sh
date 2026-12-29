@@ -17,7 +17,8 @@ opask() { # optimize <file> | optimize-bulk <file>...
     fi
     r=$(jq -cn --argjson now "$now" --arg f "$f" --arg h "$sha" --slurpfile runs <(printf '%s' "$facts") '
       (first(inputs[] | select(.file == $f)) // {}) as $old
-      | {file:$f, cached:(if $old.sha == $h and $old.verdict == "KEEP" then $old.id else null end),
+      | {file:$f, cached:(if $old.sha == $h and ($old.verdict == "KEEP" or
+             ($old.verdict == "OPTIMIZE" and $old.built == null)) then $old.id else null end),
          helper:(if $old.sha == $h and $old.verdict == "OPTIMIZE" then
              ($old.rootCause | split(":")[0]) as $path
              | if $path != $f and ($path | IN($old.permittedHelpers[])) then $path else "" end
