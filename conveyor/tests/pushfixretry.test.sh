@@ -52,7 +52,7 @@ t_pushsearchreuse() {
     fail "two probes should share one parent setup: $(cat "$T/$CASE/push.out" "$STUB/ran" "$STUB/setups")"
 }
 
-# Changing the batch rule must not let an unchanged failing test through on the same commit.
+# Switching from all to linked must retry the old failure without rerunning the whole batch.
 t_pushswitchfailed() {
   pushfix true early
   loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "all batch rules"
@@ -61,8 +61,9 @@ t_pushswitchfailed() {
   : > "$STUB/ran"
   pushnow
   grep -qxF "$l2 lib/cart.test.js" "$STUB/ran" &&
+    ! grep -qF 'a.test.sh' "$STUB/ran" &&
     [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$base" ] ||
-    fail "switching to linked lost the failed test: $(cat "$STUB/ran" "$T/$CASE/push.out")"
+    fail "switching to linked lost the failure, reran all files or pushed: $(cat "$STUB/ran" "$T/$CASE/push.out")"
 }
 
 # Without explicit patterns a push missed default test names.
@@ -84,15 +85,18 @@ t_pushownpatterns() {
 t_pushownfolder() {
   local tip
   pushfix true early
-  tune '.tests.patterns = ["__tests__/"]'
-  mkdir -p "$R/__tests__/fixtures"
+  tune '.tests.patterns = ["__tests__/", "tests/"]'
+  mkdir -p "$R/__tests__/fixtures" "$R/tests/helpers"
   echo '{}' > "$R/__tests__/fixtures/a.json"
   echo : > "$R/__tests__/supporting.js"
   echo : > "$R/__tests__/a.test.js"
+  echo 'exit 1' > "$R/tests/helpers/db.ts"
+  echo '{}' > "$R/tests/data.json"
+  echo '# imports helpers/db' > "$R/tests/read.test.sh"
   git -C "$R" add -A || fail "add tests and data"
   batchlanding tests 3
   pushnow
-  [ "$(cat "$STUB/ran")" = "$tip __tests__/a.test.js" ] &&
+  [ "$(LC_ALL=C sort "$STUB/ran")" = "$(printf '%s __tests__/a.test.js\n%s tests/read.test.sh' "$tip" "$tip")" ] &&
     [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||
     fail "push ran data or a helper: $(cat "$STUB/ran" "$T/$CASE/push.out")"
 }
@@ -123,35 +127,6 @@ t_pushfixlinks() {
     [ "$(awk -v tip="$tip" '$1 == tip {print $2}' "$STUB/ran" | LC_ALL=C sort)" = lib/cart.test.js ] &&
     grep -qF '1 file that failed and 0 selected for 1 landing since' "$T/$CASE/push.out" ||
     fail "the fix did not run the failed file alone: $(cat "$T/$CASE/push.out" "$STUB/ran")"
-}
-
-# A folder pattern made the push run an imported helper and a fixture as tests.
-t_pushchangedhelpers() {
-  local tip
-  pushfix true early
-  tune '.tests.patterns = ["tests/"]'
-  mkdir -p "$R/tests/helpers"
-  echo 'exit 1' > "$R/tests/helpers/db.ts"
-  echo '{}' > "$R/tests/data.json"
-  echo '# imports helpers/db' > "$R/tests/read.test.sh"
-  git -C "$R" add tests || fail "add test and helpers"
-  batchlanding tests 3
-  pushnow 'cd "$R" && pushtests tests 3 "$tip" "$base"' &&
-    [ "$(cat "$STUB/ran")" = "$tip tests/read.test.sh" ] ||
-    fail "push selected helpers or missed the test: $(cat "$T/$CASE/push.out" "$STUB/ran")"
-}
-
-# Switching from all to linked dropped a failed test that predates the landings.
-t_pushretrymode() {
-  pushfix true early
-  loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
-  failbatch
-  loop control rules pushbatchtests=linked >/dev/null || fail "change push selection"
-  : > "$STUB/ran"
-  pushnow 'cd "$R" && ! pushtests c2 2 "$l2" "$base"' &&
-    grep -qxF "$l2 lib/cart.test.js" "$STUB/ran" &&
-    ! grep -qF 'a.test.sh' "$STUB/ran" ||
-    fail "mode change lost the failure or reran all files: $(cat "$T/$CASE/push.out" "$STUB/ran")"
 }
 
 # A hand commit between the failure and a fix landing left a broken test marked as passed.

@@ -536,7 +536,7 @@ def _panel_cost(records, cerr, lim):
         sessions = {
             "todayUsd": g(lim_obj, "today", "spentUsd"),
             "todayComplete": bool(tc),
-            "outside": g(lim_obj, "outside"), "outsidePartial": g(lim_obj, "outsidePartial"),
+            "outside": g(lim_obj, "outside"),
             "buildCosts": [g(r, "snap", "cost", "outside") for r in records or []],
             "weekUsd": g(lim_obj, "cost", "week"),
             "unpricedRequests": g(lim_obj, "cost", "unpricedRequests"),

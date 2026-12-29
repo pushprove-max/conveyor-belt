@@ -155,7 +155,8 @@ pushresume() {
     return 1
   fi
   # Settings or a hand commit can invalidate passes, but a tracked failure still needs a retry.
-  priorfailed=$(jq -r '.failed[]?' "$failedrun") || return 1
+  priorfailed=${results#"$prev"}
+  priorfailed=${priorfailed#$'\n'}
   if [ -z "$resultkey" ] || [ "$resultkey" != "$(jq -r .key "$failedrun")" ]; then
     echo "conveyor: push test settings, commands or tools changed or could not be read since $prev" >&2
     return 1

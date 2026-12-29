@@ -237,11 +237,10 @@ class RequestCacheAndRows(unittest.TestCase):
             self.assertIsNone(out["outside"]["Lanes"]["tokens"])
             self.assertIsNone(out["outside"]["Lanes"]["usd"])
             self.assertTrue(out["outside"]["Lanes"]["unmetered"])
-            self.assertTrue(out["outsidePartial"])
             # An ended session must not leave every later day unknown.
             _, later = _run_build("missing", root / "usage", MIDWEEK_NOW + limit.DAY, root,
                                   root / "projects", root / "sessions", [tmp], env)
-            self.assertFalse(later["outsidePartial"])
+            self.assertFalse(later["outside"]["Lanes"].get("unmetered"))
 
     def test_unmetered_lane_does_not_hide_codex_read_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -277,11 +276,11 @@ class RequestCacheAndRows(unittest.TestCase):
             env = {"PP_HOST": "", "CONVEYOR_SCRATCH": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp + "/review", "XDG_DATA_HOME": tmp}
             _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, projects, root / "sessions", [tmp], env)
             self.assertEqual(out["today"]["requests"], 1)
-            self.assertFalse(out["outsidePartial"])
+            self.assertFalse(out["outside"]["Foreman"]["partial"])
             # A missing Claude folder is harmless too, but a non-directory still signals a failed read.
             for folder, partial in ((root / "absent", False), (log, True)):
                 _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, folder, root / "sessions", [tmp], env)
-                self.assertEqual(out["outsidePartial"], partial)
+                self.assertEqual(out["outside"]["Foreman"]["partial"], partial)
 
     def test_outside_sessions_are_priced_separately_from_cards_and_personal_work(self):
         # Bug: the project filter lost lanes and temporary worktrees, and the machine total included personal work.

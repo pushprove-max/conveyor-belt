@@ -751,7 +751,8 @@
   // (its default length: how many rows it shows, or 'all'), rowSelector (what one of its rows is; default '.rows > li'),
   // rowsOnly (true: with none of its rows it has no rows, and is not measured by the blocks of its body: rowsOf()),
   // render, empty, error, isEmpty, and optionally count, tick, away() (called while the layout or shell leaves it out
-  // of view: another tab's, hidden, collapsed or data-ct-off; applyLayout and ct-shell.js), same and attention(data)
+  // of view: another tab's, hidden, collapsed or data-ct-off; applyLayout and ct-shell.js),
+  // expanded() (called after applyLayout unhides a collapsed panel's body, even without a render), same and attention(data)
   // (how many things on it need the owner: the count on its tab), and folded(data, ctx, body) (called in place of render
   // while it is collapsed or hidden by data-ct-off: defer() in parts/app-feed.js; it draws nothing in its body, but may
   // keep state on it for tick or shared views, as Declined and Board do), and projects (true: it lists rows of every project, each naming its repo, so
